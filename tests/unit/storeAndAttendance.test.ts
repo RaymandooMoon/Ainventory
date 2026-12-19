@@ -668,7 +668,7 @@ describe('useStudioStageEconomy hook helpers & OutfitStudioView wiring (Step 5-1
       'utf8'
     );
     const studioSrc = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/OutfitStudioView.jsx'),
+      path.join(REPO_ROOT, 'src/components/OutfitStudioView.tsx'),
       'utf8'
     );
 

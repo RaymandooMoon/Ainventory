@@ -1221,7 +1221,7 @@ test.describe('Executable User Process Map — CBT Founder 1-Click Approval E2E'
             rootCauseKo: '설정 변경 상태가 하단 문구 계산식에 반영되지 않습니다.',
             proposedFixKo: '단일 파생 상태로 연결해 즉시 갱신합니다.',
             implementationSteps: ['상태 확인', '바인딩 수정', '검증 후 배포'],
-            targetFiles: ['src/components/OutfitStudioView.jsx'],
+            targetFiles: ['src/components/OutfitStudioView.tsx'],
             deployImpactKo: '프론트엔드 UI만 반영',
             riskLevel: 'low',
           },

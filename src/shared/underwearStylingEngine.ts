@@ -108,7 +108,7 @@ function parseDetailsObject(garment: LooseGarment) {
  * Eligible: jeans/denim, sweatpants/joggers/track pants, cargo/parachute/baggy/wide street pants.
  * Excluded: skirts, formal tailored suit slacks, leggings.
  */
-export function isSaggingEligibleBottom(garment: LooseGarment) {
+export function isSaggingEligibleBottom(garment: LooseGarment | null | undefined) {
   if (!garment || typeof garment !== 'object') return false;
   const category = String(garment.category || '').trim().toLowerCase();
   if (category && category !== 'bottom' && category !== 'bottoms') return false;
@@ -151,7 +151,7 @@ const MALE_UNDERWEAR_NAME_RE =
  * Explicitly tagged items (`target_gender: 'male' | 'female'`) are strictly restricted;
  * untagged items fall back to subcategory/name heuristics while keeping true unisex thermal innerwear visible.
  */
-export function doesUnderwearMatchGender(garment: LooseGarment, gender = 'male') {
+export function doesUnderwearMatchGender(garment: LooseGarment | null | undefined, gender = 'male') {
   if (!garment || typeof garment !== 'object') return false;
   const target = String(gender || 'male').trim().toLowerCase() === 'female' ? 'female' : 'male';
   const details = parseDetailsObject(garment);

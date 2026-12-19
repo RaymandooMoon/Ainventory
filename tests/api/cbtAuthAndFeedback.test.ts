@@ -1061,7 +1061,7 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
             rootCauseKo: '설정 변경 상태가 하단 문구 계산식에 반영되지 않습니다.',
             proposedFixKo: '단일 파생 상태로 연결해 즉시 갱신합니다.',
             implementationSteps: ['상태 확인', '바인딩 수정', '검증 및 배포'],
-            targetFiles: ['src/components/OutfitStudioView.jsx'],
+            targetFiles: ['src/components/OutfitStudioView.tsx'],
             deployImpactKo: '프론트엔드 UI만 반영',
             riskLevel: 'low',
           },

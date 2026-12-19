@@ -66,7 +66,7 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
         category: 'improvement',
         route: '/app#outfits',
         message: '설정을 변경해도 하단 문구는 바뀌지 않음',
-        expectedFile: 'src/components/OutfitStudioView.jsx',
+        expectedFile: 'src/components/OutfitStudioView.tsx',
       },
       {
         id: 2,
@@ -166,7 +166,7 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
         rootCauseKo: '설정 변경 상태가 하단 문구에 동기화되지 않습니다.',
         proposedFixKo: '단일 파생 상태로 연결합니다.',
         implementationSteps: ['상태 확인', '바인딩 수정', '검증 후 배포'],
-        targetFiles: ['src/components/OutfitStudioView.jsx'],
+        targetFiles: ['src/components/OutfitStudioView.tsx'],
         deployImpactKo: '프론트엔드 UI만 반영',
         riskLevel: 'low',
       },
@@ -229,7 +229,7 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
 
 describe('Antigravity autonomous dev runner safety guardrails and self-healing loop', () => {
   test('enforces editable file guardrails, path canonicalization, scrubbed env, and deploy target detection', () => {
-    assert.equal(isSafeEditableRepoFile('src/components/OutfitStudioView.jsx', REPO_ROOT), true);
+    assert.equal(isSafeEditableRepoFile('src/components/OutfitStudioView.tsx', REPO_ROOT), true);
     assert.equal(isSafeEditableRepoFile('server/vtonService.js', REPO_ROOT), true);
     assert.equal(isSafeEditableRepoFile('.github/workflows/cbt-daily-triage.yml', REPO_ROOT), false);
     assert.equal(isSafeEditableRepoFile('.oxlintrc.json', REPO_ROOT), false);
@@ -273,7 +273,7 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     assert.equal(scrubbed.GEMINI_API_KEY, undefined);
     assert.equal(scrubbed.ACTIONS_ID_TOKEN_REQUEST_TOKEN, undefined);
 
-    assert.deepEqual(detectDeployTargets(['src/components/OutfitStudioView.jsx']), {
+    assert.deepEqual(detectDeployTargets(['src/components/OutfitStudioView.tsx']), {
       backendChanged: false,
       frontendChanged: true,
     });

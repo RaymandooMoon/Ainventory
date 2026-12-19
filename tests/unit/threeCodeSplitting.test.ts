@@ -59,7 +59,7 @@ describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () =
     assert.doesNotMatch(scissorSrc, /from\s+['"]three(?:\/|['"])/);
     assert.match(scissorSrc, /webglCapabilities\.ts/);
 
-    const studioSrc = readRepoFile('src/components/OutfitStudioView.jsx');
+    const studioSrc = readRepoFile('src/components/OutfitStudioView.tsx');
     assert.doesNotMatch(studioSrc, /import\s+StoreModal\s+from\s+['"]\.\/StoreModal\.(?:jsx|tsx)['"]/);
     assert.match(studioSrc, /LazyStoreModalHost/);
 

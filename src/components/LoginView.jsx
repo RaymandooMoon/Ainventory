@@ -540,7 +540,7 @@ export default function LoginView({
     const cancelPaint = scheduleAfterFirstPaint(() => {
       cancelIdle = scheduleIdleTask(() => {
         void prefetchSampleGarments();
-        void import('./OutfitStudioView.jsx').catch(() => {});
+        void import('./OutfitStudioView.tsx').catch(() => {});
         void import('../services/vton2DService.ts')
           .then((m) => m.loadShowcaseDemoVtonSlices('stylized_isometric'))
           .catch(() => {});
@@ -1200,7 +1200,7 @@ export default function LoginView({
   const handleGetStarted = () => {
     if (!isIntro) return;
     triggerHaptic('selection');
-    void import('./OutfitStudioView.jsx');
+    void import('./OutfitStudioView.tsx');
     setAuthStage('auth');
   };
 

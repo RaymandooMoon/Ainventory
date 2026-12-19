@@ -231,7 +231,7 @@ export function inferSuspectedFiles(report) {
     }
   }
   if (/outfits|studio|fitting|avatar|vton|스튜디오|피팅|착장|아바타|코디|빼입|넣입|자켓|아우터/.test(combined)) {
-    pushUnique('src/components/OutfitStudioView.jsx');
+    pushUnique('src/components/OutfitStudioView.tsx');
     pushUnique('src/components/Studio2DFittingViewer.tsx');
     if (/css|버튼|겹쳐|레이아웃|여백|모바일|overflow|overlap|layout|잘림|깨짐/i.test(combined)) {
       pushUnique('src/components/Studio2DFittingViewer.css');
@@ -244,7 +244,7 @@ export function inferSuspectedFiles(report) {
   if (/바지|인치|사이즈|슬라이더|치수|허리|기장/.test(combined)) {
     pushUnique('src/components/AddGarmentModal.tsx');
     pushUnique('src/components/ItemDetailSheet.tsx');
-    pushUnique('src/components/OutfitStudioView.jsx');
+    pushUnique('src/components/OutfitStudioView.tsx');
   }
   if (/본인\s*사진|프로필\s*사진|내\s*사진|얼굴\s*사진|얼굴\s*다시|얼굴\s*등록|사진\s*변경|캐릭터|아바타\s*생성/.test(combined)) {
     pushUnique('src/components/SkinToneAnalysisModal.tsx');
@@ -393,7 +393,7 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
       rootCauseKo: `${route} 경로에서 null/undefined 상태 접근으로 런타임 예외가 발생했습니다.`,
       proposedFixKo: '상태 초기화 방어 분기와 null-safe 가드를 추가하고 동일 조건의 회귀 테스트를 보강합니다.',
       implementationSteps: [
-        `${files[0] || 'src/components/OutfitStudioView.jsx'}에서 콘솔 오류 지점의 상태 접근을 확인합니다.`,
+        `${files[0] || 'src/components/OutfitStudioView.tsx'}에서 콘솔 오류 지점의 상태 접근을 확인합니다.`,
         '예외 발생 경로에 안전한 기본값·가드 로직을 추가합니다.',
         '재현 케이스 단위 테스트를 추가하고 전체 검증 통과 후 배포합니다.',
       ],
@@ -408,11 +408,11 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
       rootCauseKo: `${route} 화면의 설정 변경 상태가 하단 안내 문구 상태(또는 i18n 키)에 즉시 동기화되지 않아 이전 텍스트가 유지됩니다.`,
       proposedFixKo: '설정 변경 핸들러와 하단 안내 문구 렌더링을 단일 파생 상태로 연결해 선택 즉시 문구가 갱신되도록 수정합니다.',
       implementationSteps: [
-        `${files[0] || 'src/components/OutfitStudioView.jsx'}에서 설정 토글 상태와 하단 안내 문구 계산식을 대조합니다.`,
+        `${files[0] || 'src/components/OutfitStudioView.tsx'}에서 설정 토글 상태와 하단 안내 문구 계산식을 대조합니다.`,
         '설정 값이 바뀔 때 하단 문구가 실시간으로 재계산되도록 바인딩을 정리합니다.',
         '한영 문구 쌍과 단위 테스트를 검증한 뒤 배포합니다.',
       ],
-      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'src/utils/i18n.ts'],
+      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.tsx', 'src/utils/i18n.ts'],
       deployImpactKo,
       riskLevel: 'low',
     };
@@ -442,7 +442,7 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
         'server/vtonService.js 프롬프트 빌더에 선택된 착장 아이템만 착용하고 미선택 아우터를 추가하지 않는 가드를 보강합니다.',
         '프론트/백엔드 단위 테스트 및 빌드 검증 후 반영합니다.',
       ],
-      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'server/vtonService.js'],
+      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.tsx', 'server/vtonService.js'],
       deployImpactKo: '프론트엔드(Cloudflare Workers) 및 백엔드 VTON 프롬프트(Cloud Run 서울) 동시 반영',
       riskLevel: 'medium',
     };
@@ -453,11 +453,11 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
       rootCauseKo: `${route} 피팅 화면에서 본인 전신/얼굴 사진을 교체하는 진입 버튼이 설정 시트 깊숙이 숨어 있어 테스터가 찾기 어렵습니다.`,
       proposedFixKo: '피팅 스튜디오 상단 또는 아바타 카드에 "내 사진 변경" 바로가기 버튼을 배치해 사진 교체 모달로 즉시 이동하게 개선합니다.',
       implementationSteps: [
-        `${files[0] || 'src/components/OutfitStudioView.jsx'}에서 기존 사진 업로드/교체 모달 트리거를 확인합니다.`,
+        `${files[0] || 'src/components/OutfitStudioView.tsx'}에서 기존 사진 업로드/교체 모달 트리거를 확인합니다.`,
         'Apple HIG 무채색 버튼으로 "내 사진 변경" 진입점을 노출하고 한영 라벨을 맞춥니다.',
         '접근성·단위 테스트·빌드 검증 후 배포합니다.',
       ],
-      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'src/components/AccountSettingsSheet.tsx'],
+      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.tsx', 'src/components/AccountSettingsSheet.tsx'],
       deployImpactKo,
       riskLevel: 'low',
     };

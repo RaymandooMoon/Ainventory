@@ -2,10 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useResetOnChange } from '../hooks/useResetOnChange.ts';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { applyStudioSlotSwap } from '../services/a2uiDecisionSurfaces.ts';
-import {
-  bridgeLegacyPropsToAvatarSpec,
-  useAvatarSpec,
-} from '../services/avatarSpecStore.ts';
+import { bridgeLegacyPropsToAvatarSpec, useAvatarSpec } from '../services/avatarSpecStore.ts';
 import {
   ACCESSORY_SUBTREE_SLOTS,
   ALL_EQUIPPABLE_SLOT_KEYS,
@@ -102,6 +99,9 @@ import {
   writeStoredLookStyleConfig,
 } from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.ts';
+import type { LooseRecord } from '../types/records.ts';
+import { isPresent } from '../types/records.ts';
+import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.tsx'));
 import {
@@ -122,6 +122,56 @@ import { notifyGmpQuotaExceeded } from '../services/mapsClientService.ts';
 import '../styles/atelierTokens.css';
 import '../styles/sharedClosetWishlist.css';
 import './OutfitWardrobeDrawer.css';
+import { errorMessageOf } from '../utils/errorDetails.ts';
+import type { StudioGarmentLike, StudioWeatherData } from './studio/outfitStudioFormatters.ts';
+import type { StudioSlotsMap } from './studio/outfitStudioSlots.ts';
+import type { FittingSlotKey, FittingTabKey } from '../services/fittingRenderer.ts';
+import type { TopTuckSlots } from '../shared/topTuckMode.ts';
+import type { WeatherDayTarget } from '../utils/tomorrowPromptPolicy.ts';
+import type { WeatherAnchorRect, WeatherIslandOpenTrigger } from './weather/weatherIslandLayout.ts';
+import type { CalendarSavedModalState } from './studio/StudioAuxiliaryDialogs.tsx';
+import type { SavedOutfitSummaryLike } from './studio/StudioWardrobeDrawer.tsx';
+import type {
+  SelectedTpoPlace,
+  StylingDensityPreference,
+} from '../services/stylingPreferenceStore.ts';
+import type { StudioCityOption } from './studio/outfitStudioConstants.ts';
+import type {
+  CuratedStudioRecommendation,
+  StudioRecommendationLike,
+} from './studio/outfitStudioRecommendations.ts';
+import type { HeaderUtilityNavProps } from './ui/HeaderNav.tsx';
+
+export interface OutfitStudioViewProps {
+  user?: LooseRecord | null;
+  activeCloset?: string;
+  garments?: StudioGarmentLike[];
+  wishlistGarments?: StudioGarmentLike[];
+  theme?: HeaderUtilityNavProps['theme'];
+  lang?: 'ko' | 'en';
+  skinProfile?: LooseRecord | null;
+  bodySpec?: LooseRecord | null;
+  onUpdateSkinProfile?: (profile: LooseRecord) => void;
+  onToggleTheme?: () => void;
+  onOpenProfile?: (tab?: string) => void;
+  onOpenAccount?: HeaderUtilityNavProps['onOpenAccount'];
+  onOpenSkinToneModal?: () => void;
+  onOpenBodyProfile?: () => void;
+  preEquippedGarment?: StudioGarmentLike | null;
+  onConsumePreEquipped?: () => void;
+  onClosetUpdated?: (garment?: StudioGarmentLike | null) => void;
+  onGarmentRegistered?: (
+    garment: StudioGarmentLike | null,
+    savedToWishlist?: boolean,
+    xpAwards?: LooseRecord | null
+  ) => void;
+  onNavigateTab?: (tab: string) => void;
+  onRequestPremiumFeature?: (featureKey: string, onGranted?: () => void) => void;
+  showToast?: (message: string) => void;
+}
+
+type ScenarioSnapshot = LooseRecord;
+type LookVariantSelection = Record<number, number>;
 
 export default function OutfitStudioView({
   user,
@@ -145,7 +195,7 @@ export default function OutfitStudioView({
   onNavigateTab,
   onRequestPremiumFeature,
   showToast,
-}) {
+}: OutfitStudioViewProps) {
   const [addGarmentModalOpen, setAddGarmentModalOpen] = useState(false);
   const handleOpenAddGarment = useCallback(() => {
     if (!guardUserPermission(user, 'btn:closet:add')) return;
@@ -162,11 +212,12 @@ export default function OutfitStudioView({
     preEquipWishlistId !== null && wishlistDrawerState.preEquipId !== preEquipWishlistId
       ? true
       : wishlistDrawerState.enabled;
-  const setIncludeWishlistInDrawer = (updater) => {
+  const setIncludeWishlistInDrawer = (updater: boolean | ((current: boolean) => boolean)) => {
     setWishlistDrawerState((prev) => {
       const current =
         preEquipWishlistId !== null && prev.preEquipId !== preEquipWishlistId ? true : prev.enabled;
-      const nextEnabled = typeof updater === 'function' ? Boolean(updater(current)) : Boolean(updater);
+      const nextEnabled =
+        typeof updater === 'function' ? Boolean(updater(current)) : Boolean(updater);
       return { preEquipId: preEquipWishlistId, enabled: nextEnabled };
     });
   };
@@ -198,7 +249,7 @@ export default function OutfitStudioView({
 
   const isDemoShowcaseAccount = useMemo(() => isDemoVtonAccount(user), [user]);
 
-  const [rawSlots, setSlots] = useState(() => {
+  const [rawSlots, setSlots] = useState<StudioSlotsMap>(() => {
     if (preEquippedGarment) {
       return buildInitialStudioSlots(garments, preEquippedGarment, isDemoShowcaseAccount);
     }
@@ -215,31 +266,34 @@ export default function OutfitStudioView({
     return { ...EMPTY_STUDIO_SLOTS };
   });
   const [hasExplicitSlotState, setHasExplicitSlotState] = useState(true);
-  const [activeSlotKey, setActiveSlotKey] = useState(() =>
+  const [activeSlotKey, setActiveSlotKey] = useState<FittingSlotKey>(() =>
     preEquippedGarment ? mapGarmentToDefaultSubSlot(preEquippedGarment) : 'top'
   );
   const [occasionFilter, setOccasionFilter] = useState('all');
   const [seasonFilter, setSeasonFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerSearchOpen, setDrawerSearchOpen] = useState(false);
-  const [drawerVisibleCount, setDrawerVisibleCount] = useState(
+  const [drawerVisibleCount, setDrawerVisibleCount] = useState<number>(
     STUDIO_DRAWER_BATCH_CONFIG.initialCount
   );
-  const drawerLoadMoreRef = useRef(null);
-  const [selectedInspectorId, setSelectedInspectorId] = useState(
+  const drawerLoadMoreRef = useRef<HTMLDivElement | null>(null);
+  const [selectedInspectorId, setSelectedInspectorId] = useState<number | string | null>(
     () => preEquippedGarment?.id ?? null
   );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [weatherPopupOpen, setWeatherPopupOpen] = useState(false);
-  const [weatherAnchorRect, setWeatherAnchorRect] = useState(null);
-  const [weatherOpenTrigger, setWeatherOpenTrigger] = useState('tap');
+  const [weatherAnchorRect, setWeatherAnchorRect] = useState<WeatherAnchorRect | null>(null);
+  const [weatherOpenTrigger, setWeatherOpenTrigger] = useState<WeatherIslandOpenTrigger>('tap');
   const handleCloseWeatherPopup = useCallback(() => {
     setWeatherPopupOpen(false);
   }, []);
   const [manualRainUmbrellaCleared, setManualRainUmbrellaCleared] = useState(false);
   const [lookStyleConfig, setLookStyleConfig] = useState(() => readStoredLookStyleConfig());
   const isPremiumUser = useMemo(() => hasPremiumFeatureAccess(user), [user]);
-  const [selectedVariantByLook, setSelectedVariantByLook] = useState({ 0: 0, 1: 0 });
+  const [selectedVariantByLook, setSelectedVariantByLook] = useState<LookVariantSelection>({
+    0: 0,
+    1: 0,
+  });
   const [lastAppliedLookIdx, setLastAppliedLookIdx] = useState(0);
   const [userEditedFromRec, setUserEditedFromRec] = useState(() => Boolean(preEquippedGarment));
   const [explanationPopupOpen, setExplanationPopupOpen] = useState(false);
@@ -247,10 +301,10 @@ export default function OutfitStudioView({
   useEffect(() => {
     selectedVariantByLookRef.current = selectedVariantByLook;
   }, [selectedVariantByLook]);
-  const pendingVariantUnlockRef = useRef(null);
+  const pendingVariantUnlockRef = useRef<LooseRecord | null>(null);
   const [pendingUnlockTick, setPendingUnlockTick] = useState(0);
   const [saggingFit, setSaggingFit] = useState(false);
-  const [topTuckMode, setTopTuckMode] = useState('auto');
+  const [topTuckMode, setTopTuckMode] = useState<string>('auto');
   const [streetSaggingPrompt, setStreetSaggingPrompt] = useState(false);
   const [underwearSimModalOpen, setUnderwearSimModalOpen] = useState(false);
 
@@ -258,18 +312,20 @@ export default function OutfitStudioView({
   const provisionalInitialSlotsRef = useRef(
     Boolean(!preEquippedGarment && !isDemoShowcaseAccount && garments.length > 0)
   );
-  const [initialWeatherResolved, setInitialWeatherResolved] = useState(
-    () => Boolean(preEquippedGarment || isDemoShowcaseAccount)
+  const [initialWeatherResolved, setInitialWeatherResolved] = useState(() =>
+    Boolean(preEquippedGarment || isDemoShowcaseAccount)
   );
   const forceAutoApplyWeatherRef = useRef(false);
-  const scenarioSnapshotsRef = useRef({});
-  const ensuredSeedClosetsRef = useRef(new Set());
+  const scenarioSnapshotsRef = useRef<Record<string, ScenarioSnapshot>>({});
+  const ensuredSeedClosetsRef = useRef(new Set<string>());
 
   const [cityKey] = useState('seoul');
-  const [scenarioKey, setScenarioKey] = useState('live');
-  const [dayTarget, setDayTarget] = useState('today');
-  const [gpsCoords] = useState(null);
-  const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
+  const [scenarioKey, setScenarioKey] = useState<string>('live');
+  const [dayTarget, setDayTarget] = useState<WeatherDayTarget>('today');
+  const [gpsCoords] = useState<{ lat: number; lon: number; label?: string } | null>(null);
+  const [selectedPlace, setSelectedPlace] = useState<SelectedTpoPlace | null>(() =>
+    getStoredSelectedPlace()
+  );
 
   const [stylingPref, setStylingPref] = useState(() => getStoredStylingPreference());
   const stylingPrefRef = useRef(stylingPref);
@@ -289,26 +345,28 @@ export default function OutfitStudioView({
     };
   }, []);
 
-  const [weatherPayload, setWeatherPayload] = useState(null);
-  const [activeRecId, setActiveRecId] = useState(null);
-  const activeRecIdRef = useRef(null);
+  const [weatherPayload, setWeatherPayload] = useState<LooseRecord | null>(null);
+  const [activeRecId, setActiveRecId] = useState<string | null>(null);
+  const activeRecIdRef = useRef<string | null>(null);
   const [loggingTomorrow, setLoggingTomorrow] = useState(false);
   const [showTomorrowPrompt, setShowTomorrowPrompt] = useState(false);
   const tomorrowPromptEvaluatedRef = useRef(false);
-  const autoEquippedUmbrellaIdRef = useRef(null);
+  const autoEquippedUmbrellaIdRef = useRef<number | string | null>(null);
 
-  const [savedOutfits, setSavedOutfits] = useState([]);
+  const [savedOutfits, setSavedOutfits] = useState<SavedOutfitSummaryLike[]>([]);
   const [outfitTitle, setOutfitTitle] = useState('');
   const [goldTitleAnimNonce, setGoldTitleAnimNonce] = useState(0);
   const [isGoldTitleWriting, setIsGoldTitleWriting] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
   const [loggingWornToday, setLoggingWornToday] = useState(false);
   const [ootdShareOpen, setOotdShareOpen] = useState(false);
-  const [calendarSavedModal, setCalendarSavedModal] = useState(null);
+  const [calendarSavedModal, setCalendarSavedModal] = useState<CalendarSavedModalState | null>(
+    null
+  );
   const hasCustomOutfitTitleRef = useRef(false);
   const outfitTitleRef = useRef('');
   const titleGenCounterRef = useRef(0);
-  const goldTitleTimerRef = useRef(null);
+  const goldTitleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevEquippedTitleSigRef = useRef('');
 
   useEffect(() => {
@@ -323,7 +381,7 @@ export default function OutfitStudioView({
     };
   }, []);
 
-  const triggerGoldAutoOutfitTitle = useCallback((nextTitle) => {
+  const triggerGoldAutoOutfitTitle = useCallback((nextTitle: string) => {
     const clean = String(nextTitle || '').trim();
     if (!clean) return;
     setOutfitTitle(clean);
@@ -367,12 +425,9 @@ export default function OutfitStudioView({
     onRequestPremiumFeature,
   });
 
-  const activeParentTab = useMemo(
-    () => resolveParentFittingTab(activeSlotKey),
-    [activeSlotKey]
-  );
+  const activeParentTab = useMemo(() => resolveParentFittingTab(activeSlotKey), [activeSlotKey]);
 
-  const handleSelectTopFittingTab = useCallback((tabKey) => {
+  const handleSelectTopFittingTab = useCallback((tabKey: FittingTabKey) => {
     triggerHaptic('selection');
     setSelectedInspectorId(null);
     if (tabKey === 'outer') {
@@ -388,7 +443,7 @@ export default function OutfitStudioView({
     } else if (tabKey === 'jewelry') {
       setActiveSlotKey((prev) => (isJewelrySlotKey(prev) ? prev : 'jwl_neck'));
     } else {
-      setActiveSlotKey(tabKey);
+      setActiveSlotKey(tabKey as FittingSlotKey);
     }
   }, []);
 
@@ -415,7 +470,7 @@ export default function OutfitStudioView({
   const reloadOutfits = useCallback(async () => {
     try {
       const q = encodeURIComponent(activeCloset || 'sample');
-      const res = await apiFetch(`/outfits?closet=${q}`);
+      const res = await apiFetch<{ outfits?: SavedOutfitSummaryLike[] }>(`/outfits?closet=${q}`);
       setSavedOutfits(res.outfits || []);
     } catch {
       // keep local state
@@ -425,7 +480,7 @@ export default function OutfitStudioView({
   useEffect(() => {
     let cancelled = false;
     const q = encodeURIComponent(activeCloset || 'sample');
-    apiFetch(`/outfits?closet=${q}`)
+    apiFetch<{ outfits?: SavedOutfitSummaryLike[] }>(`/outfits?closet=${q}`)
       .then((res) => {
         if (!cancelled) {
           setSavedOutfits(res.outfits || []);
@@ -440,9 +495,8 @@ export default function OutfitStudioView({
   }, [activeCloset]);
 
   const effectiveGender =
-    (user && !user.isSampleDemo
-      ? user.gender
-      : bodySpec?.gender || skinProfile?.gender) === 'female'
+    (user && !user.isSampleDemo ? user.gender : bodySpec?.gender || skinProfile?.gender) ===
+    'female'
       ? 'female'
       : 'male';
 
@@ -569,7 +623,7 @@ export default function OutfitStudioView({
       params.set('location_label', gpsCoords.label || 'GPS');
     }
 
-    apiFetch(`/weather/recommendations?${params.toString()}`)
+    apiFetch<LooseRecord>(`/weather/recommendations?${params.toString()}`)
       .then(async (rawData) => {
         if (cancelled) return;
         let data = rawData;
@@ -631,7 +685,7 @@ export default function OutfitStudioView({
         };
         const effectivePremium = Boolean(isPremiumUser);
         const recs = curateStyledRecommendations({
-          rawRecs: data?.recommendations,
+          rawRecs: data?.recommendations as StudioRecommendationLike[] | undefined,
           garments,
           weather: effectiveW,
           lookStyleConfig,
@@ -645,17 +699,14 @@ export default function OutfitStudioView({
 
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
         forceAutoApplyWeatherRef.current = false;
-        if (
-          recs.length > 0 &&
-          (shouldForceOverwriteSlots || !userModifiedSlotsRef.current)
-        ) {
+        if (recs.length > 0 && (shouldForceOverwriteSlots || !userModifiedSlotsRef.current)) {
           const chosenRecIdx = Math.max(
             0,
             recs.findIndex((r) => r.id === activeRecIdRef.current)
           );
           const chosenRec = recs[chosenRecIdx] || recs[0];
           const activeVarIdx = effectivePremium
-            ? selectedVariantByLookRef.current[chosenRecIdx] ?? 0
+            ? (selectedVariantByLookRef.current[chosenRecIdx] ?? 0)
             : 0;
           const activeVariant =
             chosenRec?.variants?.[activeVarIdx] &&
@@ -675,7 +726,11 @@ export default function OutfitStudioView({
             autoEquippedUmbrellaIdRef.current = null;
           }
           setSlots((prev) => {
-            if (isDemoShowcaseAccount && !shouldForceOverwriteSlots && !userModifiedSlotsRef.current) {
+            if (
+              isDemoShowcaseAccount &&
+              !shouldForceOverwriteSlots &&
+              !userModifiedSlotsRef.current
+            ) {
               provisionalInitialSlotsRef.current = false;
               return Object.values(prev).some(Boolean)
                 ? prev
@@ -689,7 +744,7 @@ export default function OutfitStudioView({
               return prev;
             }
             provisionalInitialSlotsRef.current = false;
-            return mappedSlots;
+            return mappedSlots as StudioSlotsMap;
           });
           if (
             !isDemoShowcaseAccount &&
@@ -754,7 +809,12 @@ export default function OutfitStudioView({
   ]);
 
   const weather = useMemo(
-    () => resolveEffectiveStudioWeather(weatherPayload?.weather, scenarioKey, dayTarget),
+    () =>
+      resolveEffectiveStudioWeather(
+        weatherPayload?.weather as StudioWeatherData | null | undefined,
+        scenarioKey,
+        dayTarget
+      ),
     [weatherPayload, scenarioKey, dayTarget]
   );
 
@@ -762,7 +822,7 @@ export default function OutfitStudioView({
     scenarioKey === 'rainy_cool' || weather?.isRainy || weather?.isRaining
   );
 
-  const handleDestinationPlaceSelected = useCallback((nextPlace) => {
+  const handleDestinationPlaceSelected = useCallback((nextPlace: SelectedTpoPlace | null) => {
     scenarioSnapshotsRef.current = {};
     userModifiedSlotsRef.current = false;
     forceAutoApplyWeatherRef.current = true;
@@ -801,8 +861,7 @@ export default function OutfitStudioView({
   // Auto-seed 5 material items ONLY for built-in showcase closets (`sample`, `husband`, `wife`) —
   // never pollute a real member's personal closet with unrequested accessories or underwear.
   useEffect(() => {
-    const needsSubSlotCheck =
-      isAccessorySlotKey(activeSlotKey) || isJewelrySlotKey(activeSlotKey);
+    const needsSubSlotCheck = isAccessorySlotKey(activeSlotKey) || isJewelrySlotKey(activeSlotKey);
     if (!needsSubSlotCheck && !isRainyWeatherActive) return;
 
     const closetKey = activeCloset || 'sample';
@@ -827,7 +886,7 @@ export default function OutfitStudioView({
       body: JSON.stringify({ closet_owner: closetKey }),
     })
       .then((res) => {
-        if (!cancelled && res?.inserted > 0) {
+        if (!cancelled && Number(res?.inserted) > 0) {
           onClosetUpdated?.();
         }
       })
@@ -847,7 +906,7 @@ export default function OutfitStudioView({
         ? buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
         : rawSlots;
 
-    const next = { ...EMPTY_STUDIO_SLOTS };
+    const next: StudioSlotsMap = { ...EMPTY_STUDIO_SLOTS };
     if (garments.length === 0) {
       for (const key of ALL_EQUIPPABLE_SLOT_KEYS) {
         next[key] = baseSlots[key] || null;
@@ -855,9 +914,7 @@ export default function OutfitStudioView({
       return next;
     }
 
-    const byId = new Map(
-      [...garments, ...wishlistGarments].map((g) => [Number(g.id), g])
-    );
+    const byId = new Map([...garments, ...wishlistGarments].map((g) => [Number(g.id), g]));
     for (const key of ALL_EQUIPPABLE_SLOT_KEYS) {
       const cur = baseSlots[key];
       if (!cur) continue;
@@ -877,7 +934,7 @@ export default function OutfitStudioView({
         garments.find((g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)) || null;
       if (firstUmbrella) {
         next.acc_umbrella = firstUmbrella;
-        autoEquippedUmbrellaIdRef.current = firstUmbrella.id;
+        autoEquippedUmbrellaIdRef.current = firstUmbrella.id ?? null;
       }
     } else if (
       !shouldAutoEquipUmbrella &&
@@ -904,18 +961,13 @@ export default function OutfitStudioView({
 
   const equippedWishlistCount = useMemo(
     () =>
-      ALL_EQUIPPABLE_SLOT_KEYS.reduce(
-        (acc, key) => (slots[key]?.is_wishlist ? acc + 1 : acc),
-        0
-      ),
+      ALL_EQUIPPABLE_SLOT_KEYS.reduce((acc, key) => (slots[key]?.is_wishlist ? acc + 1 : acc), 0),
     [slots]
   );
 
   const equippedTitleSig = useMemo(
     () =>
-      ALL_EQUIPPABLE_SLOT_KEYS.map((slotKey) => `${slotKey}:${slots[slotKey]?.id ?? ''}`).join(
-        '|'
-      ),
+      ALL_EQUIPPABLE_SLOT_KEYS.map((slotKey) => `${slotKey}:${slots[slotKey]?.id ?? ''}`).join('|'),
     [slots]
   );
 
@@ -943,7 +995,7 @@ export default function OutfitStudioView({
 
   const hasGenderMismatchedUnderwear = Boolean(
     (slots.underwear && !doesUnderwearMatchGender(slots.underwear, activeProfileGender)) ||
-      (slots.underwear_top && !doesUnderwearMatchGender(slots.underwear_top, activeProfileGender))
+    (slots.underwear_top && !doesUnderwearMatchGender(slots.underwear_top, activeProfileGender))
   );
 
   useEffect(() => {
@@ -1029,7 +1081,7 @@ export default function OutfitStudioView({
   ]);
 
   const equippedItems = useMemo(() => {
-    return ALL_EQUIPPABLE_SLOT_KEYS.map((k) => slots[k]).filter(Boolean);
+    return ALL_EQUIPPABLE_SLOT_KEYS.map((k) => slots[k]).filter(isPresent);
   }, [slots]);
 
   const equippedCountByParentTab = useMemo(() => {
@@ -1048,8 +1100,9 @@ export default function OutfitStudioView({
     };
   }, [slots]);
 
-  useResetOnChange([activeSlotKey, occasionFilter, seasonFilter, searchQuery, mobileSheetOpen], () =>
-    setDrawerVisibleCount(STUDIO_DRAWER_BATCH_CONFIG.initialCount)
+  useResetOnChange(
+    [activeSlotKey, occasionFilter, seasonFilter, searchQuery, mobileSheetOpen],
+    () => setDrawerVisibleCount(STUDIO_DRAWER_BATCH_CONFIG.initialCount)
   );
 
   useEffect(() => {
@@ -1079,11 +1132,14 @@ export default function OutfitStudioView({
   );
   const effectiveSaggingFit = isBottomSaggingEligible && saggingFit;
   const topTuckEligible = useMemo(
-    () => isTopTuckEligible(slots, { saggingFit: effectiveSaggingFit }),
+    () => isTopTuckEligible(slots as TopTuckSlots, { saggingFit: effectiveSaggingFit }),
     [slots, effectiveSaggingFit]
   );
   const effectiveTopTuckMode = useMemo(
-    () => resolveEffectiveTopTuckMode(topTuckMode, slots, { saggingFit: effectiveSaggingFit }),
+    () =>
+      resolveEffectiveTopTuckMode(topTuckMode, slots as TopTuckSlots, {
+        saggingFit: effectiveSaggingFit,
+      }),
     [topTuckMode, slots, effectiveSaggingFit]
   );
 
@@ -1096,7 +1152,14 @@ export default function OutfitStudioView({
       outerGarment: outerTarget,
       gender: activeProfileGender,
     });
-  }, [slots.underwear, slots.underwear_top, slots.onepiece, slots.bottom, slots.top, activeProfileGender]);
+  }, [
+    slots.underwear,
+    slots.underwear_top,
+    slots.onepiece,
+    slots.bottom,
+    slots.top,
+    activeProfileGender,
+  ]);
 
   const findPreferredHipHopUnderwear = useCallback(
     (catalog = garments) => {
@@ -1116,21 +1179,21 @@ export default function OutfitStudioView({
     [garments, activeProfileGender]
   );
 
-  const applySaggingPolicyForStyle = useCallback((_styleKey, mappedSlots) => {
+  const applySaggingPolicyForStyle = useCallback((_styleKey: string, mappedSlots: LooseRecord) => {
     setSaggingFit(false);
     setStreetSaggingPrompt(false);
-    return mappedSlots;
+    return mappedSlots as StudioSlotsMap;
   }, []);
 
   const uniqueSavedOutfits = useMemo(() => deduplicateSavedOutfits(savedOutfits), [savedOutfits]);
 
-  const cities = weatherPayload?.cities?.length ? weatherPayload.cities : DEFAULT_CITIES;
+  const cities: readonly StudioCityOption[] = weatherPayload?.cities?.length
+    ? weatherPayload.cities
+    : DEFAULT_CITIES;
   const scenarios = useMemo(() => {
     const rawList = Array.isArray(weatherPayload?.scenarios) ? weatherPayload.scenarios : [];
     const byKey = new Map(
-      rawList
-        .filter((item) => item && typeof item.key === 'string')
-        .map((item) => [item.key, item])
+      rawList.filter((item) => item && typeof item.key === 'string').map((item) => [item.key, item])
     );
     return DEFAULT_SCENARIOS.map((def) => {
       const matched = byKey.get(def.key);
@@ -1143,7 +1206,7 @@ export default function OutfitStudioView({
   const recommendations = useMemo(
     () =>
       curateStyledRecommendations({
-        rawRecs: weatherPayload?.recommendations,
+        rawRecs: weatherPayload?.recommendations as StudioRecommendationLike[] | undefined,
         garments,
         weather,
         lookStyleConfig,
@@ -1180,7 +1243,7 @@ export default function OutfitStudioView({
 
   const effectiveActiveRec = recommendations[activeLookIdx] || recommendations[0] || null;
 
-  const activeVariantIdx = effectivePremiumAccess ? selectedVariantByLook[activeLookIdx] ?? 0 : 0;
+  const activeVariantIdx = effectivePremiumAccess ? (selectedVariantByLook[activeLookIdx] ?? 0) : 0;
 
   const activeVariantObj = useMemo(() => {
     const candidate = effectiveActiveRec?.variants?.[activeVariantIdx];
@@ -1197,12 +1260,12 @@ export default function OutfitStudioView({
   }, [effectiveActiveRec, activeVariantIdx]);
 
   const originalVariantItemIds = useMemo(() => {
-    if (!activeVariantObj || garments.length === 0) return new Set();
+    if (!activeVariantObj || garments.length === 0) return new Set<number>();
     const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, weather, {
       allowOutdoorUmbrella: isEquippedStageOutdoor,
     });
     const filtered = applyStylingDensityFilter(rawMapped, stylingPref, weather);
-    return new Set(
+    return new Set<number>(
       Object.values(filtered)
         .filter(Boolean)
         .map((g) => Number(g.id))
@@ -1266,7 +1329,7 @@ export default function OutfitStudioView({
     [selectedPlace, cityKey, gpsCoords, cities, weather, lang]
   );
 
-  const handleSelectScenario = (nextScenario) => {
+  const handleSelectScenario = (nextScenario: string) => {
     if (!nextScenario || nextScenario === scenarioKey) return;
     if (Object.values(rawSlots).some(Boolean)) {
       scenarioSnapshotsRef.current[weatherSnapshotScopeKey] = {
@@ -1318,7 +1381,7 @@ export default function OutfitStudioView({
         (g) => isWearableStudioGarment(g) && isUmbrellaGarment(g)
       );
       if (firstUmbrella) {
-        autoEquippedUmbrellaIdRef.current = firstUmbrella.id;
+        autoEquippedUmbrellaIdRef.current = firstUmbrella.id ?? null;
         setSlots((prev) => ({ ...prev, acc_umbrella: firstUmbrella }));
         setHasExplicitSlotState(true);
       }
@@ -1326,7 +1389,7 @@ export default function OutfitStudioView({
     triggerHaptic('selection');
   };
 
-  const handleSelectDayTarget = (nextDayTarget) => {
+  const handleSelectDayTarget = (nextDayTarget: string) => {
     const normalized = nextDayTarget === 'tomorrow' ? 'tomorrow' : 'today';
     if (normalized === dayTarget) return;
     if (Object.values(rawSlots).some(Boolean)) {
@@ -1349,7 +1412,12 @@ export default function OutfitStudioView({
   };
 
   const syncAutoOutfitTitleForRec = useCallback(
-    (rec, variantObj, nextSlots, styleKey) => {
+    (
+      rec: CuratedStudioRecommendation | null,
+      variantObj: LooseRecord | null,
+      nextSlots: StudioSlotsMap,
+      styleKey?: string
+    ) => {
       if (hasCustomOutfitTitleRef.current) return;
       const directorTitle =
         lang === 'en'
@@ -1377,7 +1445,7 @@ export default function OutfitStudioView({
   );
 
   const handleApplyRecommendation = useCallback(
-    (rec, variantIndexOverride = null) => {
+    (rec: CuratedStudioRecommendation | null, variantIndexOverride: number | null = null) => {
       if (!rec) return;
       const recIndex = Math.max(
         0,
@@ -1386,7 +1454,7 @@ export default function OutfitStudioView({
       const rawVarIdx =
         variantIndexOverride !== null && variantIndexOverride !== undefined
           ? Number(variantIndexOverride)
-          : selectedVariantByLookRef.current[recIndex] ?? 0;
+          : (selectedVariantByLookRef.current[recIndex] ?? 0);
       const targetVarIdx = effectivePremiumAccess ? Math.max(0, Math.min(2, rawVarIdx)) : 0;
 
       if (rawVarIdx > 0 && !effectivePremiumAccess) {
@@ -1450,7 +1518,7 @@ export default function OutfitStudioView({
   );
 
   const handleSelectLookVariant = useCallback(
-    (lookIndex, variantIdx, options = {}) => {
+    (lookIndex: number, variantIdx: number, options: { openExplanation?: boolean } = {}) => {
       const safeLookIdx = lookIndex === 1 ? 1 : 0;
       const safeVarIdx = Math.max(0, Math.min(2, Number(variantIdx) || 0));
       const openExplanation = Boolean(options?.openExplanation);
@@ -1548,7 +1616,7 @@ export default function OutfitStudioView({
     handleApplyRecommendation,
   ]);
 
-  const handleUpdateStylingPref = (patch) => {
+  const handleUpdateStylingPref = (patch: Partial<StylingDensityPreference>) => {
     triggerHaptic('selection');
     const nextPref = { ...stylingPrefRef.current, ...patch };
     stylingPrefRef.current = nextPref;
@@ -1560,7 +1628,9 @@ export default function OutfitStudioView({
         0,
         recommendations.findIndex((r) => r.id === activeRecommendation.id)
       );
-      const activeVarIdx = effectivePremiumAccess ? selectedVariantByLookRef.current[recIndex] ?? 0 : 0;
+      const activeVarIdx = effectivePremiumAccess
+        ? (selectedVariantByLookRef.current[recIndex] ?? 0)
+        : 0;
       const activeVar =
         activeRecommendation.variants?.[activeVarIdx] &&
         !activeRecommendation.variants[activeVarIdx].locked &&
@@ -1577,11 +1647,15 @@ export default function OutfitStudioView({
         (recIndex === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
       setSlots(applySaggingPolicyForStyle(resolvedStyleKey, filtered));
     } else {
-      setSlots((prev) => applyStylingDensityFilter(prev, nextPref, weather));
+      setSlots((prev) => applyStylingDensityFilter(prev, nextPref, weather) as StudioSlotsMap);
     }
   };
 
-  const handleToggleUvAccessorySlot = (slotKey, garment, isEquipped) => {
+  const handleToggleUvAccessorySlot = (
+    slotKey: string,
+    garment: LooseRecord,
+    isEquipped: boolean
+  ) => {
     if (!slotKey || !garment) return;
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
@@ -1593,11 +1667,15 @@ export default function OutfitStudioView({
     showToast?.(
       isEquipped
         ? tx(lang, `${garment.name} 착용을 해제했어요.`, `Removed ${garment.name}.`)
-        : tx(lang, `자외선 대비 ${garment.name}을(를) 착용했어요.`, `Equipped ${garment.name} for UV protection.`)
+        : tx(
+            lang,
+            `자외선 대비 ${garment.name}을(를) 착용했어요.`,
+            `Equipped ${garment.name} for UV protection.`
+          )
     );
   };
 
-  const handleChangeLookStyle = (lookIndex, nextStyleKey) => {
+  const handleChangeLookStyle = (lookIndex: number, nextStyleKey: string) => {
     if (!VALID_LOOK_STYLE_KEYS.has(nextStyleKey)) return;
     triggerHaptic('selection');
     const nextConfig =
@@ -1613,7 +1691,7 @@ export default function OutfitStudioView({
     });
 
     const nextRecs = curateStyledRecommendations({
-      rawRecs: weatherPayload?.recommendations,
+      rawRecs: weatherPayload?.recommendations as StudioRecommendationLike[] | undefined,
       garments,
       weather,
       lookStyleConfig: nextConfig,
@@ -1628,8 +1706,8 @@ export default function OutfitStudioView({
     const prevRecAtIdx = recommendations[lookIndex];
     const isTargetLookActive = Boolean(
       (prevRecAtIdx && activeRecId === prevRecAtIdx.id) ||
-        (targetRec && activeRecId === targetRec.id) ||
-        (lookIndex === 0 && !activeRecId && !userModifiedSlotsRef.current)
+      (targetRec && activeRecId === targetRec.id) ||
+      (lookIndex === 0 && !activeRecId && !userModifiedSlotsRef.current)
     );
     if (targetRec && isTargetLookActive) {
       userModifiedSlotsRef.current = false;
@@ -1645,14 +1723,20 @@ export default function OutfitStudioView({
       const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, weather);
       const finalizedSlots = applySaggingPolicyForStyle(nextStyleKey, mapped);
       setSlots(finalizedSlots);
-      syncAutoOutfitTitleForRec(targetRec, targetRec.variants?.[0] || targetRec, finalizedSlots, nextStyleKey);
+      syncAutoOutfitTitleForRec(
+        targetRec,
+        targetRec.variants?.[0] || targetRec,
+        finalizedSlots,
+        nextStyleKey
+      );
     }
   };
 
-  const handleQuickSelectSkinPreset = (preset) => {
+  const handleQuickSelectSkinPreset = (preset: LooseRecord | null) => {
     if (!preset) return;
     const seasonInfo =
-      SEASON_BEST_SWATCHES[preset.personalColor] || SEASON_BEST_SWATCHES.autumn_warm;
+      SEASON_BEST_SWATCHES[preset.personalColor as keyof typeof SEASON_BEST_SWATCHES] ||
+      SEASON_BEST_SWATCHES.autumn_warm;
     triggerHaptic('selection');
     if (!userModifiedSlotsRef.current) {
       forceAutoApplyWeatherRef.current = true;
@@ -1713,14 +1797,15 @@ export default function OutfitStudioView({
       );
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) || tx(lang, '기록 실패', 'Failed to log outfit')
+        localizeApiMessage(errorMessageOf(err), lang) ||
+          tx(lang, '기록 실패', 'Failed to log outfit')
       );
     } finally {
       setLoggingTomorrow(false);
     }
   };
 
-  const handleToggleEquip = (item) => {
+  const handleToggleEquip = (item: StudioGarmentLike) => {
     const { nextSlots, targetSlotKey, isUnequipping } = computeToggledEquipSlots(
       slots,
       item,
@@ -1741,8 +1826,8 @@ export default function OutfitStudioView({
     setSlots(nextSlots);
   };
 
-  const handleUnequipSlot = (slotKey) => {
-    const removedId = slots[slotKey]?.id;
+  const handleUnequipSlot = (slotKey: string) => {
+    const removedId = slots[slotKey as FittingSlotKey]?.id;
     if (removedId != null) {
       setSelectedInspectorId((prev) => (prev === removedId ? null : prev));
     }
@@ -1758,7 +1843,7 @@ export default function OutfitStudioView({
     setSlots({ ...slots, [slotKey]: null });
   };
 
-  const handleSaveOutfit = async (e) => {
+  const handleSaveOutfit = async (e?: { preventDefault?: () => void } | null) => {
     e?.preventDefault?.();
     if (!guardUserPermission(user, 'btn:outfits:save')) return;
     const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
@@ -1827,7 +1912,8 @@ export default function OutfitStudioView({
       });
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) || tx(lang, '저장 실패', 'Failed to save outfit')
+        localizeApiMessage(errorMessageOf(err), lang) ||
+          tx(lang, '저장 실패', 'Failed to save outfit')
       );
     } finally {
       setSavingOutfit(false);
@@ -1880,7 +1966,7 @@ export default function OutfitStudioView({
       );
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '오늘 착용 기록에 실패했어요.', 'Could not log today wear.')
       );
     } finally {
@@ -1888,7 +1974,7 @@ export default function OutfitStudioView({
     }
   };
 
-  const handleApplySavedOutfit = (outfit) => {
+  const handleApplySavedOutfit = (outfit: LooseRecord) => {
     const next = buildSlotsFromSavedOutfit(outfit, garments);
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
@@ -1902,7 +1988,7 @@ export default function OutfitStudioView({
   };
 
   const handleRestoreHistorySlots = useCallback(
-    (slotGarmentIds) => {
+    (slotGarmentIds: Readonly<Record<string, number | string | null | undefined>> | null) => {
       const restored = buildSlotsFromHistoryIds(slotGarmentIds, garments);
       if (!restored) return false;
       userModifiedSlotsRef.current = true;
@@ -1917,13 +2003,13 @@ export default function OutfitStudioView({
     [garments]
   );
 
-  const handleDeleteSavedOutfit = async (outfitId) => {
+  const handleDeleteSavedOutfit = async (outfitId: number | string) => {
     try {
       await apiFetch(`/outfits/${outfitId}`, { method: 'DELETE' });
       await reloadOutfits();
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '코디 삭제에 실패했습니다.', 'Failed to delete outfit.')
       );
     }
@@ -1934,7 +2020,7 @@ export default function OutfitStudioView({
     triggerHaptic('selection');
     const closetTabBtn =
       typeof document !== 'undefined'
-        ? document.querySelector('[data-nav-tab="closet"]')
+        ? document.querySelector<HTMLElement>('[data-nav-tab="closet"]')
         : null;
     if (closetTabBtn && typeof closetTabBtn.click === 'function') {
       closetTabBtn.click();
@@ -1960,9 +2046,20 @@ export default function OutfitStudioView({
             '새깅 팬츠 핏 ON — AI 피팅 생성 시 로우 드롭 & 밴드 노출이 반영됩니다',
             'Sagging Fit ON — low-drop waist & exposed band will apply on AI Try-On'
           )
-        : tx(lang, '새깅 팬츠 핏 OFF — 기본 웨이스트 핏으로 전환됨', 'Sagging Fit OFF — standard waist fit')
+        : tx(
+            lang,
+            '새깅 팬츠 핏 OFF — 기본 웨이스트 핏으로 전환됨',
+            'Sagging Fit OFF — standard waist fit'
+          )
     );
-  }, [effectiveSaggingFit, slots.underwear, findPreferredHipHopUnderwear, garments, lang, showToast]);
+  }, [
+    effectiveSaggingFit,
+    slots.underwear,
+    findPreferredHipHopUnderwear,
+    garments,
+    lang,
+    showToast,
+  ]);
 
   const handleCycleTopTuckMode = useCallback(() => {
     triggerHaptic('selection');
@@ -1986,15 +2083,13 @@ export default function OutfitStudioView({
         )
       );
     } else {
-      showToast?.(
-        tx(lang, '상의 연출을 자동으로 돌렸어요.', 'Top styling reset to auto.')
-      );
+      showToast?.(tx(lang, '상의 연출을 자동으로 돌렸어요.', 'Top styling reset to auto.'));
     }
   }, [effectiveTopTuckMode, lang, showToast]);
 
-  const handleSelectSubSlotKey = (nextSlotKey) => {
+  const handleSelectSubSlotKey = (nextSlotKey: string) => {
     setSelectedInspectorId(null);
-    setActiveSlotKey(nextSlotKey);
+    setActiveSlotKey(nextSlotKey as FittingSlotKey);
   };
 
   const handleResetDrawerFilters = () => {
@@ -2057,9 +2152,9 @@ export default function OutfitStudioView({
     onNavigateTab?.('calendar');
   };
 
-  const handleSwapExplanationGarment = (slotKey, replacement) => {
+  const handleSwapExplanationGarment = (slotKey: string, replacement: GarmentRecord | null) => {
     if (!replacement) return;
-    const wearableOwned = garments.filter((g) => isWearableStudioGarment(g));
+    const wearableOwned = garments.filter((g) => isWearableStudioGarment(g)) as GarmentRecord[];
     const precheck = applyStudioSlotSwap({}, slotKey, Number(replacement.id), wearableOwned);
     if (!precheck.ok || !precheck.swappedGarment) return;
     const ownedMatch = precheck.swappedGarment;
@@ -2069,16 +2164,21 @@ export default function OutfitStudioView({
     setActiveRecId(null);
     triggerHaptic('selection');
     setSlots((prev) => {
-      const applied = applyStudioSlotSwap(prev, slotKey, Number(ownedMatch.id), wearableOwned);
+      const applied = applyStudioSlotSwap(
+        prev as Record<string, GarmentRecord | null>,
+        slotKey,
+        Number(ownedMatch.id),
+        wearableOwned
+      );
       if (!applied.ok) return prev;
       if (
         (slotKey === 'top' || slotKey === 'top_mid' || slotKey === 'bottom') &&
         applied.nextSlots.onepiece &&
         !isSwimwearGarment(applied.nextSlots.onepiece)
       ) {
-        return { ...applied.nextSlots, onepiece: null };
+        return { ...applied.nextSlots, onepiece: null } as StudioSlotsMap;
       }
-      return applied.nextSlots;
+      return applied.nextSlots as StudioSlotsMap;
     });
     showToast?.(
       tx(
@@ -2225,7 +2325,7 @@ export default function OutfitStudioView({
             activeSlotKey={activeSlotKey}
             onSelectSlot={(slotKey) => {
               setSelectedInspectorId(null);
-              setActiveSlotKey(slotKey);
+              setActiveSlotKey(slotKey as FittingSlotKey);
               if (window.innerWidth < 600) {
                 setMobileSheetOpen(true);
               }
@@ -2233,7 +2333,7 @@ export default function OutfitStudioView({
             onUnequipSlot={handleUnequipSlot}
             onRestoreHistorySlots={handleRestoreHistorySlots}
             onQuickSelectPreset={handleQuickSelectSkinPreset}
-            onOpenSkinToneModal={(tabHint) => {
+            onOpenSkinToneModal={(tabHint?: string) => {
               if (typeof tabHint === 'string' && onOpenProfile) {
                 onOpenProfile(tabHint);
               } else if (onOpenSkinToneModal) {

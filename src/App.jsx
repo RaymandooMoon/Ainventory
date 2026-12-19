@@ -132,7 +132,7 @@ import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
 const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.tsx'));
 const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.tsx'));
-const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.jsx'));
+const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.tsx'));
 const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.tsx'));
 const StatsView = lazyWithChunkRetry(() => import('./components/StatsView.tsx'));
 const SkinToneAnalysisModal = lazyWithChunkRetry(
@@ -935,7 +935,7 @@ export default function App() {
     const cancelIdle = scheduleIdleTask(() => {
       if (cancelled) return;
       void prefetchSampleGarments();
-      void import('./components/OutfitStudioView.jsx').catch(() => {});
+      void import('./components/OutfitStudioView.tsx').catch(() => {});
       void import('./services/vton2DService.ts')
         .then((m) => m.loadShowcaseDemoVtonSlices('stylized_isometric'))
         .catch(() => {});

@@ -181,7 +181,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
   });
 
   it('wires all extracted UI components cleanly inside OutfitStudioView without breaking parent test boundaries', () => {
-    const studioSrc = readRepoFile('src/components/OutfitStudioView.jsx');
+    const studioSrc = readRepoFile('src/components/OutfitStudioView.tsx');
 
     assert.match(studioSrc, /import StudioTopHeaderBar from '\.\/studio\/StudioTopHeaderBar\.tsx';/);
     assert.match(
@@ -207,7 +207,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
     assert.match(studioSrc, /<StudioWardrobeDrawer[\s\S]*?variant="mobile"/);
     assert.match(studioSrc, /<StudioAuxiliaryDialogs/);
 
-    // Existing static unit test contracts stay in OutfitStudioView.jsx
+    // Existing static unit test contracts stay in OutfitStudioView.tsx
     assert.match(studioSrc, /const AddGarmentModal = lazy\(\(\) => import\('\.\/AddGarmentModal\.tsx'\)\);/);
     assert.match(studioSrc, /<AddGarmentModal[\s\S]*?open=\{addGarmentModalOpen\}/);
     assert.match(studioSrc, /<LazyStoreModalHost/);
@@ -227,7 +227,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
       assert.doesNotMatch(
         studioSrc,
         new RegExp(`const\\s+${helperName}\\s*=`),
-        `expected ${helperName} to be extracted out of OutfitStudioView.jsx`
+        `expected ${helperName} to be extracted out of OutfitStudioView.tsx`
       );
     }
   });

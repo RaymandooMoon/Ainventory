@@ -867,7 +867,7 @@ export function isGarmentCompatibleWithStudioSlot(
 }
 
 /**
- * Pure, immutable Studio slot-swap applier used by `OutfitStudioView.jsx` and unit tests.
+ * Pure, immutable Studio slot-swap applier used by `OutfitStudioView.tsx` and unit tests.
  * Fail-closed: verifies `slotKey` allowlist, owned garment existence, active status,
  * slot-category compatibility (blocks `onepiece` in `top`), and non-swimwear `onepiece` clearing.
  */

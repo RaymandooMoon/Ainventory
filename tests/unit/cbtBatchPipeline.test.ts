@@ -144,7 +144,7 @@ describe('CBT triage heuristic & Gemini classification', () => {
       })
     );
     assert.equal(consoleBug.bucket, 'agent_auto');
-    assert.ok(consoleBug.suspectedFiles.includes('src/components/OutfitStudioView.jsx'));
+    assert.ok(consoleBug.suspectedFiles.includes('src/components/OutfitStudioView.tsx'));
   });
 
   test('classifyFeedbackWithGemini parses JSON via x-goog-api-key header, enforces safety override, and falls back on errors', async () => {

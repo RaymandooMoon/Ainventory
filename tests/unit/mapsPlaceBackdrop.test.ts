@@ -759,7 +759,7 @@ test('formatPlaceBackdropLoadError and OutfitStudioView wiring keep place backdr
     'utf8'
   );
   const studioSrc = fs.readFileSync(
-    path.join(REPO_ROOT, 'src/components/OutfitStudioView.jsx'),
+    path.join(REPO_ROOT, 'src/components/OutfitStudioView.tsx'),
     'utf8'
   );
 
@@ -792,7 +792,7 @@ test('formatPlaceBackdropLoadError and OutfitStudioView wiring keep place backdr
     assert.doesNotMatch(
       studioSrc,
       new RegExp(`\\b${deadSymbol}\\b`),
-      `expected dead symbol ${deadSymbol} to be removed from OutfitStudioView.jsx`
+      `expected dead symbol ${deadSymbol} to be removed from OutfitStudioView.tsx`
     );
   }
 });

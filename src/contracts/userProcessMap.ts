@@ -756,7 +756,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['POST /api/outfits', 'GET /api/outfits'],
       telemetryEvent: 'outfit_saved',
     },
-    sourceFiles: ['src/components/OutfitStudioView.jsx', 'src/components/EditorialFlatLayBoard.tsx'],
+    sourceFiles: ['src/components/OutfitStudioView.tsx', 'src/components/EditorialFlatLayBoard.tsx'],
     coverage: {
       e2e: ['tests/e2e/inclusive-isometric-vton.spec.ts', 'tests/e2e/vton-2d-viewer.spec.ts'],
       api: ['tests/api/garmentMetadataCrud.test.ts'],
@@ -847,7 +847,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/components/weather/WeatherDynamicIsland.css',
       'src/components/StageStreetViewMapSheet.tsx',
       'src/components/WeatherCanvasOverlay.tsx',
-      'src/components/OutfitStudioView.jsx',
+      'src/components/OutfitStudioView.tsx',
       'src/components/studio/useStudioPlaceBackdrop.ts',
       'src/components/Studio25DCanvas.tsx',
       'src/components/Studio2DFittingViewer.tsx',
@@ -917,7 +917,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       apiEndpoints: ['GET /api/user/economy', 'PUT /api/user/economy', 'POST /api/user/economy/tx'],
     },
     sourceFiles: [
-      'src/components/OutfitStudioView.jsx',
+      'src/components/OutfitStudioView.tsx',
       'src/components/studio/useStudioStageEconomy.ts',
       'src/components/StoreModal.tsx',
       'src/components/BackgroundPickerModal.tsx',

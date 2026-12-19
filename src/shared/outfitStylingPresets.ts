@@ -2,7 +2,7 @@
  * Shared Outfit Styling Presets, Cooldown Parsing & Style/TPO Affinity Rules
  * ---------------------------------------------------------------------------
  * Pure isomorphic module shared by server (`server/engine.js`,
- * `server/dailyOutfitDirectorService.js`) and client (`OutfitStudioView.jsx`,
+ * `server/dailyOutfitDirectorService.js`) and client (`OutfitStudioView.tsx`,
  * `standaloneFallback.ts`).
  */
 

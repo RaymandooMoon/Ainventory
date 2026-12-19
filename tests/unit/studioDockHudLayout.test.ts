@@ -20,7 +20,7 @@ describe('Studio stage HUD layout, bottom-right Add (+) button, and unified 0°/
 
   it('wires the bottom-right Add Clothing (+) button end-to-end from App -> OutfitStudioView -> Studio25DCanvas -> Studio2DFittingViewer', () => {
     const appSrc = readText('src/App.jsx');
-    const studioSrc = readText('src/components/OutfitStudioView.jsx');
+    const studioSrc = readText('src/components/OutfitStudioView.tsx');
     const canvasSrc = readText('src/components/Studio25DCanvas.tsx');
     const viewerSrc = readText('src/components/Studio2DFittingViewer.tsx');
 

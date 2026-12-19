@@ -17,6 +17,8 @@ declare global {
     gm_authFailure?: () => void;
     /** Set by the marketing-site live embed while the app iframe is on screen. */
     __AINVTRY_EMBED_VISIBLE__?: boolean;
+    /** E2E hook that pins the studio clock to a given hour. */
+    __AINVENTORY_HOUR_OVERRIDE__?: number;
     /** Injected by the Capacitor native shell; absent on the web. */
     Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
     google?: {
