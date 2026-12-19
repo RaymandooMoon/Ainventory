@@ -68,10 +68,10 @@ import {
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,
 } from '../shared/garmentAcquisition.ts';
-import GarmentObject25D from './GarmentObject25D.jsx';
+import GarmentObject25D from './GarmentObject25D.tsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import '../styles/garmentAcquisition.css';
 import './StoreQuickCheckModal.css';
 

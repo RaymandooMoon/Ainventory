@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { localizeColorName, tx } from '../utils/i18n.ts';
-import GarmentObject25D from './GarmentObject25D.jsx';
+import GarmentObject25D from './GarmentObject25D.tsx';
 
 export function CompactPreviewBar({
   lang = 'ko',

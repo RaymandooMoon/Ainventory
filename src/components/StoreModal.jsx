@@ -20,7 +20,7 @@ import {
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import {
   GachaPortalErrorBoundary,
   GachaPortalLoadingBackdrop,

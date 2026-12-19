@@ -20,7 +20,7 @@ import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { buildNewsletterSubscribersCsv } from '../utils/newsletterCsv.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
-import { TopRightUtilityActions } from './common/AppUI.jsx';
+import { TopRightUtilityActions } from './common/AppUI.tsx';
 import AdminNewsletterPanel from './admin/AdminNewsletterPanel.tsx';
 import AdminCbtAnalyticsPanel from './admin/AdminCbtAnalyticsPanel.tsx';
 import AdminCbtFeedbackPanel from './admin/AdminCbtFeedbackPanel.tsx';

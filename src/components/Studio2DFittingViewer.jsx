@@ -151,11 +151,11 @@ import {
 } from '../shared/topTuckMode.ts';
 import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
-import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';
+import FittingStyleOptionsModal from './FittingStyleOptionsModal.tsx';
 import StageGroundDeck from './FittingWeatherGroundDeck.tsx';
 import StageParallaxForegroundPlane from './StageParallaxForegroundPlane.tsx';
 import StageStreetViewMapSheet from './StageStreetViewMapSheet.tsx';
-import StudioGarmentImage from './StudioGarmentImage.jsx';
+import StudioGarmentImage from './StudioGarmentImage.tsx';
 import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
 import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
 import { getStageParallaxSpec } from '../utils/stageParallaxCatalog.ts';

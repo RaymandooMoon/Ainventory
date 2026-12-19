@@ -25,7 +25,7 @@ import {
 } from '../services/closetService.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 
 interface SharedClosetModalProps {
   open: boolean;

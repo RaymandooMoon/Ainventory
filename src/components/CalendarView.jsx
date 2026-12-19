@@ -40,7 +40,7 @@ import {
 import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.jsx';
 import TravelPackingSheet from './TravelPackingSheet.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
-import { TopRightUtilityActions } from './common/AppUI.jsx';
+import { TopRightUtilityActions } from './common/AppUI.tsx';
 import './calendar/calendarEditorial.css';
 
 function escapeIcsField(value) {

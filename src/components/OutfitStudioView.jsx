@@ -59,7 +59,7 @@ import {
 } from '../utils/tomorrowPromptPolicy.ts';
 import LazyStoreModalHost from './gacha/LazyStoreModalHost.tsx';
 import Studio25DCanvas from './Studio25DCanvas.jsx';
-import StudioUvSuggestionCard from './StudioUvSuggestionCard.jsx';
+import StudioUvSuggestionCard from './StudioUvSuggestionCard.tsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
 import StudioAuxiliaryDialogs from './studio/StudioAuxiliaryDialogs.tsx';
 import StudioTopHeaderBar from './studio/StudioTopHeaderBar.tsx';

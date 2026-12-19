@@ -3,7 +3,7 @@ import { ArrowRight, Award, Clock, Layers, Tag } from 'lucide-react';
 import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
-import GarmentObject25D from '../GarmentObject25D.jsx';
+import GarmentObject25D from '../GarmentObject25D.tsx';
 
 function computeEffectiveCpw(item) {
   if (Number(item?.cpw) > 0) return Math.round(Number(item.cpw));

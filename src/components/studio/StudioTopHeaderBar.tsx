@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { Moon, Store, Sun } from 'lucide-react';
 import { tx } from '../../utils/i18n.ts';
 import AppHeaderBrand from '../common/AppHeaderBrand.tsx';
-import { TopRightUtilityActions } from '../common/AppUI.jsx';
+import { TopRightUtilityActions } from '../common/AppUI.tsx';
 import { prefetchStoreModal } from '../gacha/storeModalLoader.ts';
 
 interface TopRightUtilityAdapterProps {

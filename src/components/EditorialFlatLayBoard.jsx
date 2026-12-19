@@ -31,7 +31,7 @@ import {
   shortestAngleDeltaDeg,
 } from '../utils/turnaroundPhysics.ts';
 import { computeGroundShadowScaleX } from '../utils/turnaroundMorph.ts';
-import StudioGarmentImage from './StudioGarmentImage.jsx';
+import StudioGarmentImage from './StudioGarmentImage.tsx';
 
 const StudioCharacterRelightCanvas = lazy(
   () => import('./three/StudioCharacterRelightCanvas.tsx')

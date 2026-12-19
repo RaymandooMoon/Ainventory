@@ -24,7 +24,7 @@ import {
   tx,
 } from '../../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
-import GarmentObject25D from '../GarmentObject25D.jsx';
+import GarmentObject25D from '../GarmentObject25D.tsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.jsx';
 import {
   inferWeatherKey,

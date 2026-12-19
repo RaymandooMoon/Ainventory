@@ -143,7 +143,7 @@ describe('Garment Registration In-Progress Draft Persistence & Scroll-Dismiss Gu
   });
 
   it('guards ResponsiveSheetModal against accidental body scroll-dismiss while registering and wires resume/discard UI in AddGarmentModal & NewAcquisitionWizard', () => {
-    const appUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/common/AppUI.jsx'), 'utf8');
+    const appUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/common/AppUI.tsx'), 'utf8');
     assert.match(appUiSrc, /dragDismissFromHandleOnly = false/);
     assert.match(appUiSrc, /if \(!fromHandle && dragDismissFromHandleOnlyRef\.current\) return;/);
 

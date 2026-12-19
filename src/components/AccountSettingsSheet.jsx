@@ -69,7 +69,7 @@ import {
 } from '../utils/weatherSurfaceTheme.ts';
 import BrandLogo from './auth/BrandLogo.tsx';
 import AiConnectorSettingsPanel from './ai/AiConnectorSettingsPanel.tsx';
-import { LegalDisclosureModal, ResponsiveSheetModal } from './common/AppUI.jsx';
+import { LegalDisclosureModal, ResponsiveSheetModal } from './common/AppUI.tsx';
 
 /**
  * Account Settings, Language Switcher, 1-Tap Profile Shortcut, Theme Appearance,

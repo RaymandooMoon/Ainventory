@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Check, FileText, ShieldCheck, Sparkles, X } from 'lucide-react';
-import StudioGarmentImage from '../StudioGarmentImage.jsx';
+import StudioGarmentImage from '../StudioGarmentImage.tsx';
 import { HeaderUtilityNav, PageHeaderNav } from '../ui/HeaderNav.tsx';
+import type { HeaderUtilityNavProps, PageHeaderNavProps } from '../ui/HeaderNav.tsx';
 import { apiFetch, formatKRW } from '../../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import {
@@ -13,8 +15,9 @@ import {
   subscribeStatusCapsule,
   triggerHaptic,
 } from '../../utils/nativeBridge.ts';
+import type { StatusCapsulePayload } from '../../utils/nativeBridge.ts';
 
-function isDocumentEnglish(lang) {
+function isDocumentEnglish(lang?: string | null) {
   if (lang === 'en') return true;
   if (lang === 'ko') return false;
   return typeof document !== 'undefined' && document.documentElement.lang === 'en';
@@ -35,7 +38,7 @@ export function TopRightUtilityActions({
   theme,
   onToggleTheme,
   extraActions = null,
-}) {
+}: HeaderUtilityNavProps) {
   return (
     <HeaderUtilityNav
       skinProfile={skinProfile}
@@ -49,7 +52,7 @@ export function TopRightUtilityActions({
   );
 }
 
-export function PageHeader({ eyebrow, title, subtitle, actions }) {
+export function PageHeader({ eyebrow, title, subtitle, actions }: PageHeaderNavProps) {
   return (
     <PageHeaderNav
       eyebrow={eyebrow}
@@ -60,7 +63,21 @@ export function PageHeader({ eyebrow, title, subtitle, actions }) {
   );
 }
 
-export function HorizontalChipRail({ items = [], activeKey, onSelect, ariaLabel }) {
+export interface ChipRailItem {
+  key: string;
+  label: ReactNode;
+  icon?: ReactNode;
+  count?: number;
+}
+
+export interface HorizontalChipRailProps {
+  items?: ReadonlyArray<ChipRailItem>;
+  activeKey?: string | null;
+  onSelect?: (key: string) => void;
+  ariaLabel?: string;
+}
+
+export function HorizontalChipRail({ items = [], activeKey, onSelect, ariaLabel }: HorizontalChipRailProps) {
   const resolvedAriaLabel = ariaLabel || (isDocumentEnglish() ? 'Filter options' : '필터 선택');
   return (
     <div className="ui-chip-rail" role="tablist" aria-label={resolvedAriaLabel}>
@@ -90,7 +107,13 @@ export function HorizontalChipRail({ items = [], activeKey, onSelect, ariaLabel 
   );
 }
 
-export function KpiMetricStrip({ items = [] }) {
+export interface KpiMetricItem {
+  label: string;
+  value: ReactNode;
+  sub?: ReactNode;
+}
+
+export function KpiMetricStrip({ items = [] }: { items?: ReadonlyArray<KpiMetricItem> }) {
   return (
     <div className="ui-kpi-strip">
       {items.map((m) => (
@@ -103,6 +126,40 @@ export function KpiMetricStrip({ items = [] }) {
     </div>
   );
 }
+
+export interface ResponsiveSheetModalProps {
+  id?: string;
+  open: boolean;
+  onClose?: () => void;
+  title?: ReactNode;
+  eyebrow?: ReactNode;
+  actions?: ReactNode;
+  maxWidth?: number | string;
+  lang?: string;
+  expandable?: boolean;
+  defaultExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  peekThrough?: boolean;
+  dragDismissFromHandleOnly?: boolean;
+  children?: ReactNode;
+  footer?: ReactNode;
+}
+
+type SheetGestureEvent = {
+  type: string;
+  pointerType?: string;
+  button?: number;
+  target: EventTarget | null;
+  touches?: ArrayLike<{ clientX: number; clientY: number }>;
+  changedTouches?: ArrayLike<{ clientX: number; clientY: number }>;
+  clientX?: number;
+  clientY?: number;
+  cancelable?: boolean;
+  preventDefault?: () => void;
+  stopPropagation?: () => void;
+};
+
+type TimerHandle = ReturnType<typeof setTimeout>;
 
 /**
  * Spring Physics Bottom Sheet / Modal with Drag-to-Dismiss, Escape & Hardware Back Stack (Reqs 9.a, 13.a)
@@ -123,7 +180,7 @@ export function ResponsiveSheetModal({
   dragDismissFromHandleOnly = false,
   children,
   footer,
-}) {
+}: ResponsiveSheetModalProps) {
   const isSheetExpandable = Boolean(expandable ?? id === 'outfit-mobile-wardrobe-sheet');
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -131,12 +188,12 @@ export function ResponsiveSheetModal({
   const [hasEntered, setHasEntered] = useState(false);
   const [isDismissing, setIsDismissing] = useState(false);
 
-  const dialogRef = useRef(null);
-  const previousFocusRef = useRef(null);
-  const suppressTimerRef = useRef(null);
-  const suppressChildTimerRef = useRef(null);
-  const dismissTimerRef = useRef(null);
-  const enterTimerRef = useRef(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const suppressTimerRef = useRef<TimerHandle | null>(null);
+  const suppressChildTimerRef = useRef<TimerHandle | null>(null);
+  const dismissTimerRef = useRef<TimerHandle | null>(null);
+  const enterTimerRef = useRef<TimerHandle | null>(null);
   const dragYRef = useRef(0);
   const isDraggingRef = useRef(false);
   const isExpandedRef = useRef(Boolean(defaultExpanded));
@@ -147,7 +204,16 @@ export function ResponsiveSheetModal({
   const onExpandedChangeRef = useRef(onExpandedChange);
   const suppressBackdropClickRef = useRef(false);
   const suppressChildClickRef = useRef(false);
-  const gestureRef = useRef({
+  const gestureRef = useRef<{
+    active: boolean;
+    fromHandle: boolean;
+    lockedOut: boolean;
+    startX: number;
+    startY: number;
+    startTime: number;
+    maxDistance: number;
+    scrollEl: Element | null;
+  }>({
     active: false,
     fromHandle: false,
     lockedOut: false,
@@ -197,7 +263,7 @@ export function ResponsiveSheetModal({
     }, 340);
 
     if (typeof document !== 'undefined') {
-      previousFocusRef.current = document.activeElement;
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
     }
     const popBack = pushBackHandler(() => {
       onCloseRef.current?.();
@@ -233,7 +299,7 @@ export function ResponsiveSheetModal({
       }, 80);
     };
 
-    const handleKeyDown = (e) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -242,7 +308,7 @@ export function ResponsiveSheetModal({
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
-        const focusables = dialogRef.current.querySelectorAll(
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
           'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         );
         if (!focusables.length) return;
@@ -263,7 +329,7 @@ export function ResponsiveSheetModal({
       }
     };
 
-    const readEventPoint = (e) => {
+    const readEventPoint = (e: SheetGestureEvent) => {
       if (e.touches && e.touches.length > 0) {
         return { x: e.touches[0].clientX, y: e.touches[0].clientY };
       }
@@ -276,7 +342,7 @@ export function ResponsiveSheetModal({
       return null;
     };
 
-    const handleWindowMove = (e) => {
+    const handleWindowMove = (e: SheetGestureEvent) => {
       const g = gestureRef.current;
       if (!g.active || g.lockedOut || isDismissingRef.current) return;
       const pt = readEventPoint(e);
@@ -321,7 +387,7 @@ export function ResponsiveSheetModal({
       }
 
       if (e.cancelable) {
-        e.preventDefault();
+        e.preventDefault?.();
       }
 
       const nextDragY = dy < 0 ? (isExpandableRef.current ? dy : 0) : dy;
@@ -435,7 +501,7 @@ export function ResponsiveSheetModal({
 
   if (!open) return null;
 
-  const findScrollableContainer = (targetEl) => {
+  const findScrollableContainer = (targetEl: Element | null) => {
     if (!targetEl || typeof window === 'undefined') return null;
     const gridScroll = targetEl.closest('.atelier-drawer-grid-scroll');
     if (gridScroll && dialogRef.current?.contains(gridScroll)) {
@@ -454,7 +520,7 @@ export function ResponsiveSheetModal({
     return null;
   };
 
-  const beginSheetGesture = (e, fromHandle) => {
+  const beginSheetGesture = (e: SheetGestureEvent, fromHandle: boolean) => {
     if (isDismissingRef.current || gestureRef.current.active) return;
     if (!fromHandle && dragDismissFromHandleOnlyRef.current) return;
     if (e.type === 'pointerdown' && e.pointerType === 'mouse' && e.button !== 0) return;
@@ -468,7 +534,7 @@ export function ResponsiveSheetModal({
     const clientY = e.touches?.[0]?.clientY ?? e.clientY ?? 0;
 
     if (fromHandle) {
-      e.stopPropagation();
+      e.stopPropagation?.();
     }
 
     gestureRef.current = {
@@ -483,14 +549,18 @@ export function ResponsiveSheetModal({
     };
   };
 
-  const handleDragZoneClick = (e) => {
-    e.stopPropagation();
-    if (!isSheetExpandable || suppressChildClickRef.current || isDismissingRef.current) return;
-    const next = !isExpandedRef.current;
+  const applyExpandedState = (next: boolean) => {
+    if (!isSheetExpandable || isDismissingRef.current) return;
     isExpandedRef.current = next;
     setIsExpanded(next);
     onExpandedChangeRef.current?.(next);
     triggerHaptic('selection');
+  };
+
+  const handleDragZoneClick = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    if (suppressChildClickRef.current) return;
+    applyExpandedState(!isExpandedRef.current);
   };
 
   const upwardExpandPx =
@@ -547,7 +617,11 @@ export function ResponsiveSheetModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? headingId : undefined}
-        aria-label={title || eyebrow || tx(lang, '시트 대화상자', 'Sheet Dialog')}
+        aria-label={
+          (typeof title === 'string' && title) ||
+          (typeof eyebrow === 'string' && eyebrow) ||
+          tx(lang, '시트 대화상자', 'Sheet Dialog')
+        }
         data-sheet-panel="true"
         data-sheet-expanded={isSheetExpandable ? (isExpanded ? 'true' : 'false') : undefined}
         data-sheet-peek={peekThrough ? 'true' : undefined}
@@ -557,7 +631,7 @@ export function ResponsiveSheetModal({
           transform: computedTransform,
           transition: computedTransition,
           '--sheet-drag-expand': upwardExpandPx > 0 ? `${upwardExpandPx}px` : undefined,
-        }}
+        } as CSSProperties}
         onAnimationEnd={(e) => {
           if (e.target === e.currentTarget) {
             setHasEntered(true);
@@ -649,7 +723,14 @@ export function ResponsiveSheetModal({
 
 export const BottomSheet = ResponsiveSheetModal;
 
-export function EmptyStateBox({ icon, title, description, action }) {
+export interface EmptyStateBoxProps {
+  icon?: ReactNode;
+  title?: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+}
+
+export function EmptyStateBox({ icon, title, description, action }: EmptyStateBoxProps) {
   return (
     <div className="ui-empty-box hig-fade-in">
       {icon && <div className="ui-empty-icon" style={{ marginBottom: 8 }}>{icon}</div>}
@@ -668,10 +749,10 @@ export function EmptyStateBox({ icon, title, description, action }) {
  * Dynamic Island Minimal Top Status Capsule (Req 13.b, 14.a)
  */
 export function StatusCapsule() {
-  const [payload, setPayload] = useState(null);
+  const [payload, setPayload] = useState<StatusCapsulePayload | null>(null);
 
   useEffect(() => {
-    let timer = null;
+    let timer: TimerHandle | null = null;
     const unsub = subscribeStatusCapsule((next) => {
       setPayload(next);
       if (timer) clearTimeout(timer);
@@ -700,7 +781,17 @@ export function StatusCapsule() {
 /**
  * Skeleton Shimmer Placeholders (Req 13.c — Replaces Spinning Loaders)
  */
-export function SkeletonShimmer({ height = 140, width = '100%', radius = 16, style = {} }) {
+export function SkeletonShimmer({
+  height = 140,
+  width = '100%',
+  radius = 16,
+  style = {},
+}: {
+  height?: number | string;
+  width?: number | string;
+  radius?: number | string;
+  style?: CSSProperties;
+}) {
   return (
     <div
       className="hig-skeleton"
@@ -710,7 +801,7 @@ export function SkeletonShimmer({ height = 140, width = '100%', radius = 16, sty
   );
 }
 
-export function SkeletonWardrobeGrid({ count = 6, lang }) {
+export function SkeletonWardrobeGrid({ count = 6, lang }: { count?: number; lang?: string }) {
   const isEn = isDocumentEnglish(lang);
   return (
     <div className="hig-cutout-grid" aria-label={isEn ? 'Loading wardrobe' : '옷장 로딩 중'}>
@@ -725,7 +816,7 @@ export function SkeletonWardrobeGrid({ count = 6, lang }) {
   );
 }
 
-export function SkeletonBentoGrid({ count = 3, lang }) {
+export function SkeletonBentoGrid({ count = 3, lang }: { count?: number; lang?: string }) {
   const isEn = isDocumentEnglish(lang);
   return (
     <div className="hig-bento-grid" aria-label={isEn ? 'Loading insights' : '인사이트 로딩 중'}>
@@ -734,6 +825,17 @@ export function SkeletonBentoGrid({ count = 3, lang }) {
       ))}
     </div>
   );
+}
+
+export interface MorphActionButtonProps {
+  icon?: ReactNode;
+  label?: ReactNode;
+  morphedLabel?: ReactNode;
+  className?: string;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => unknown;
+  disabled?: boolean;
+  id?: string;
+  lang?: string;
 }
 
 /**
@@ -748,11 +850,11 @@ export function MorphActionButton({
   disabled = false,
   id,
   lang,
-}) {
+}: MorphActionButtonProps) {
   const [morphed, setMorphed] = useState(false);
   const resolvedMorphedLabel = morphedLabel || (isDocumentEnglish(lang) ? 'Done' : '완료');
 
-  const handlePress = async (e) => {
+  const handlePress = async (e: MouseEvent<HTMLButtonElement>) => {
     if (disabled) return;
     triggerHaptic('light');
     await onClick?.(e);
@@ -777,7 +879,20 @@ export function MorphActionButton({
 /**
  * Pre-Permission Rationale Modal for Camera / Photo Library (Req 10.c)
  */
-export function PermissionNoticeModal({ open, mode = 'camera', lang, onConfirm, onClose }) {
+export interface ConsentModalProps {
+  open: boolean;
+  lang?: string;
+  onConfirm?: () => void;
+  onClose?: () => void;
+}
+
+export function PermissionNoticeModal({
+  open,
+  mode = 'camera',
+  lang,
+  onConfirm,
+  onClose,
+}: ConsentModalProps & { mode?: 'camera' | 'library' | string }) {
   const isEn = isDocumentEnglish(lang);
   const resolvedLang = isEn ? 'en' : 'ko';
   return (
@@ -832,7 +947,7 @@ export function PermissionNoticeModal({ open, mode = 'camera', lang, onConfirm, 
 /**
  * Explicit Local Biometric Processing Notice & Consent Modal (Req 10.c)
  */
-export function BiometricConsentModal({ open, lang, onConfirm, onClose }) {
+export function BiometricConsentModal({ open, lang, onConfirm, onClose }: ConsentModalProps) {
   const [checked, setChecked] = useState(true);
   const isEn = isDocumentEnglish(lang);
   const resolvedLang = isEn ? 'en' : 'ko';
@@ -911,8 +1026,17 @@ export function BiometricConsentModal({ open, lang, onConfirm, onClose }) {
 /**
  * App Store / Play Store Privacy Policy & Terms of Service Disclosure Modal (Req 10)
  */
-function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko' }) {
-  const [doc, setDoc] = useState(initialDoc);
+type LegalDocKey = 'privacy' | 'terms';
+
+interface LegalDisclosureModalProps {
+  open?: boolean;
+  initialDoc?: LegalDocKey;
+  onClose?: () => void;
+  lang?: string;
+}
+
+function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko' }: LegalDisclosureModalProps) {
+  const [doc, setDoc] = useState<LegalDocKey>(initialDoc);
   const isEn = lang === 'en';
 
   return (
@@ -1021,7 +1145,7 @@ function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko
 /**
  * App Store / Play Store Privacy Policy & Terms of Service Disclosure Modal (Req 10)
  */
-export function LegalDisclosureModal({ open, initialDoc = 'privacy', onClose, lang = 'ko' }) {
+export function LegalDisclosureModal({ open, initialDoc = 'privacy', onClose, lang = 'ko' }: LegalDisclosureModalProps) {
   if (!open) return null;
   return (
     <LegalDisclosureModalInner
@@ -1033,9 +1157,28 @@ export function LegalDisclosureModal({ open, initialDoc = 'privacy', onClose, la
   );
 }
 
-function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
-  const [samples, setSamples] = useState([]);
-  const [selectedKeys, setSelectedKeys] = useState([]);
+interface SampleCatalogItem {
+  key?: string;
+  sampleKey?: string;
+  name?: string;
+  price?: number;
+  image_url?: string;
+  [field: string]: unknown;
+}
+
+export interface SampleImportSheetProps {
+  open?: boolean;
+  onClose?: () => void;
+  targetOwner?: string | null;
+  onImported?: (count: number) => void;
+  lang?: string;
+}
+
+const sampleKeyOf = (item: SampleCatalogItem): string => String(item.key || item.sampleKey || '');
+
+function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }: SampleImportSheetProps) {
+  const [samples, setSamples] = useState<SampleCatalogItem[]>([]);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const isEn = isDocumentEnglish(lang);
@@ -1043,12 +1186,12 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
 
   useEffect(() => {
     let active = true;
-    apiFetch('/sample-catalog')
+    apiFetch<{ samples?: SampleCatalogItem[] }>('/sample-catalog')
       .then((res) => {
         if (!active) return;
         const list = res.samples || [];
         setSamples(list);
-        setSelectedKeys(list.slice(0, 5).map((item) => item.key || item.sampleKey));
+        setSelectedKeys(list.slice(0, 5).map(sampleKeyOf));
       })
       .catch((err) => {
         if (active) {
@@ -1066,7 +1209,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
     };
   }, [resolvedLang]);
 
-  const toggleKey = (key) => {
+  const toggleKey = (key: string) => {
     triggerHaptic('selection');
     setSelectedKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -1077,7 +1220,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
     if (selectedKeys.length === 0) return;
     setImporting(true);
     try {
-      const res = await apiFetch('/garments/import-samples', {
+      const res = await apiFetch<{ count?: number; importedCount?: number }>('/garments/import-samples', {
         method: 'POST',
         body: JSON.stringify({
           sample_keys: selectedKeys,
@@ -1089,7 +1232,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
       onClose?.();
     } catch (err) {
       emitStatusCapsule(
-        localizeApiMessage(err?.message, resolvedLang) ||
+        localizeApiMessage((err as Error | null)?.message, resolvedLang) ||
           tx(resolvedLang, '샘플 아이템 가져오기에 실패했습니다', 'Failed to import sample items')
       );
     } finally {
@@ -1125,7 +1268,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
                 setSelectedKeys(
                   selectedKeys.length === samples.length
                     ? []
-                    : samples.map((s) => s.key || s.sampleKey)
+                    : samples.map(sampleKeyOf)
                 )
               }
             >
@@ -1137,7 +1280,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
 
           <div className="sample-import-grid">
             {samples.map((item) => {
-              const itemKey = item.key || item.sampleKey;
+              const itemKey = sampleKeyOf(item);
               const checked = selectedKeys.includes(itemKey);
               const displayName = localizeGarmentName(item.name, resolvedLang);
               return (
@@ -1198,7 +1341,7 @@ function SampleImportSheetInner({ onClose, targetOwner, onImported, lang }) {
 /**
  * Selective Sample Closet Import Sheet for Logged-in Users (Req 8.a)
  */
-export function SampleImportSheet({ open, onClose, targetOwner, onImported, lang }) {
+export function SampleImportSheet({ open, onClose, targetOwner, onImported, lang }: SampleImportSheetProps) {
   if (!open) return null;
   return (
     <SampleImportSheetInner

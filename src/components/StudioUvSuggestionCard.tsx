@@ -3,6 +3,15 @@ import { Check, Sun, X } from 'lucide-react';
 import { buildUvSmartSuggestion } from '../utils/uvSmartAccessory.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import type { GarmentRecord, LooseRecord } from '../types/records.ts';
+
+interface StudioUvSuggestionCardProps {
+  weather?: LooseRecord | null;
+  garments?: GarmentRecord[] | null;
+  slots?: LooseRecord | null;
+  onToggleAccessorySlot?: (slotKey: string, garment: GarmentRecord, isEquipped: boolean) => void;
+  lang?: string;
+}
 
 /**
  * Non-intrusive UV Smart Accessory 1-Tap Suggestion Card.
@@ -15,7 +24,7 @@ export default function StudioUvSuggestionCard({
   slots,
   onToggleAccessorySlot,
   lang = 'ko',
-}) {
+}: StudioUvSuggestionCardProps) {
   const [dismissedKey, setDismissedKey] = useState('');
 
   const scopeKey = `${weather?.date || 'today'}:${weather?.cityKey || 'default'}:${weather?.uvIndex || 0}`;
@@ -71,7 +80,7 @@ export default function StudioUvSuggestionCard({
             {suggestion.candidates.map((cand) => {
               const g = cand.garment;
               const thumb = g.image_url || g.thumbnail_url || '';
-              const label = localizeGarmentName(g, lang) || g.name;
+              const label = localizeGarmentName(g.name, lang) || g.name;
               return (
                 <button
                   key={`${cand.slotKey}-${g.id}`}

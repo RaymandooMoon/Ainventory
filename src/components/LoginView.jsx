@@ -41,7 +41,7 @@ import BrandLogo from './auth/BrandLogo.tsx';
 import GoogleSignInButton from './auth/GoogleSignInButton.tsx';
 import GoogleSignInFallbackModal from './auth/GoogleSignInFallbackModal.tsx';
 import { normalizeLoginThreeVariant } from './auth/loginThreeVariants.ts';
-import { LegalDisclosureModal } from './common/AppUI.jsx';
+import { LegalDisclosureModal } from './common/AppUI.tsx';
 import {
   getGoogleClientId,
   isGoogleSignInConfigured,

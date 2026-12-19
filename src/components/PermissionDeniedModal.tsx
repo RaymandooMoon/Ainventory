@@ -14,7 +14,24 @@ import { tx } from '../utils/i18n.ts';
  *   or receives an HTTP 403 PERMISSION_DENIED response from the server.
  * - Displays "권한이 없습니다." with a direct clickable email link to contact the Admin.
  */
-export default function PermissionDeniedModal({ open, detail, user, lang = 'ko', onClose }) {
+interface PermissionDeniedDetail {
+  permissionCode?: string | null;
+  featureLabelKo?: string | null;
+  featureLabelEn?: string | null;
+  adminContactEmail?: string | null;
+  username?: string | null;
+  message?: string | null;
+}
+
+interface PermissionDeniedModalProps {
+  open: boolean;
+  detail?: PermissionDeniedDetail | null;
+  user?: { username?: string | null; adminContactEmail?: string | null } | null;
+  lang?: string;
+  onClose?: () => void;
+}
+
+export default function PermissionDeniedModal({ open, detail, user, lang = 'ko', onClose }: PermissionDeniedModalProps) {
   const [copied, setCopied] = useState(false);
 
   useResetOnChange([open], () => {
@@ -23,7 +40,7 @@ export default function PermissionDeniedModal({ open, detail, user, lang = 'ko',
 
   useEffect(() => {
     if (!open) return undefined;
-    const handleKey = (e) => {
+    const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', handleKey);

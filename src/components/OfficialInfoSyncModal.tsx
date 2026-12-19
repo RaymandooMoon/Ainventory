@@ -5,8 +5,25 @@ import {
   applyOfficialSyncSelection,
   buildOfficialSyncFields,
 } from '../utils/garmentRegistrationStepper.ts';
+import type {
+  OfficialSyncFieldKey,
+  OfficialWebMatchLike,
+  RegistrationCurrentValues,
+} from '../utils/garmentRegistrationStepper.ts';
 import { tx } from '../utils/i18n.ts';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
+
+interface OfficialInfoSyncModalProps {
+  open: boolean;
+  lang?: string;
+  webMatch?: OfficialWebMatchLike | null;
+  currentValues?: RegistrationCurrentValues;
+  currentFrontImage?: string | null;
+  officialImageCutout?: string | null;
+  onClose?: () => void;
+  onConfirmSync?: (result: ReturnType<typeof applyOfficialSyncSelection>) => void;
+  onRunStudioInstead?: () => void;
+}
 
 export default function OfficialInfoSyncModal({
   open,
@@ -18,7 +35,7 @@ export default function OfficialInfoSyncModal({
   onClose,
   onConfirmSync,
   onRunStudioInstead,
-}) {
+}: OfficialInfoSyncModalProps) {
   const fieldRows = useMemo(
     () => buildOfficialSyncFields(webMatch, currentValues, lang),
     [webMatch, currentValues, lang]
@@ -30,7 +47,7 @@ export default function OfficialInfoSyncModal({
   const shouldSeedSelection = Boolean(open && webMatch?.found);
   const defaultSelectedKeys = () =>
     new Set(fieldRows.filter((r) => r.defaultChecked).map((r) => r.key));
-  const [selectedKeys, setSelectedKeys] = useState(() =>
+  const [selectedKeys, setSelectedKeys] = useState<Set<OfficialSyncFieldKey>>(() =>
     shouldSeedSelection ? defaultSelectedKeys() : new Set()
   );
   const [syncPhoto, setSyncPhoto] = useState(() => (shouldSeedSelection ? hasOfficialPhoto : true));
@@ -46,7 +63,7 @@ export default function OfficialInfoSyncModal({
   const allSelected = fieldRows.length > 0 && selectedKeys.size === fieldRows.length;
   const totalSelectedCount = selectedKeys.size + (hasOfficialPhoto && syncPhoto ? 1 : 0);
 
-  const toggleField = (key) => {
+  const toggleField = (key: OfficialSyncFieldKey) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);

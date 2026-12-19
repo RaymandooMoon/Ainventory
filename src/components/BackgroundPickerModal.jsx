@@ -48,7 +48,7 @@ import {
 import { filterPlacesByEyeLevelStreetView } from '../services/streetViewProbeService.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 
 /**
  * 18-Stage Architectural & Cyberpunk Neon Backdrop + Google Maps Real-Place Backdrop & Spatial Lighting Picker Modal.

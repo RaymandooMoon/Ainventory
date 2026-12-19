@@ -24,7 +24,7 @@ import {
 } from '../../three/megascans/megascansMaterialLoader.ts';
 import { tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, triggerHaptic } from '../../utils/nativeBridge.ts';
-import { ResponsiveSheetModal } from '../common/AppUI.jsx';
+import { ResponsiveSheetModal } from '../common/AppUI.tsx';
 import {
   createStudioEnvironmentTexture,
   detectSoftwareWebGlFromContext,

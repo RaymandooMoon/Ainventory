@@ -81,7 +81,7 @@ import {
 import Character25DMannequin from './Character25DMannequin.jsx';
 import FaceCorrectionModal from './FaceCorrectionModal.jsx';
 import FaceLandmarkMeshOverlay from './FaceLandmarkMeshOverlay.tsx';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import '../styles/atelierTokens.css';
 import './AvatarStudioModal.css';
 

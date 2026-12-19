@@ -1,4 +1,30 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { GarmentRecord } from '../types/records.ts';
+
+type Rgb = { r: number; g: number; b: number };
+
+interface FloodFillProfile {
+  distLimit: number;
+  stepLimit: number;
+  shadowLumDrop: number;
+  chromaLimit: number;
+}
+
+export interface StudioGarmentImageProps {
+  item?: GarmentRecord | null;
+  src?: string | null;
+  colorHex?: string | null;
+  category?: string | null;
+  subcategory?: string | null;
+  alt?: string;
+  className?: string;
+  style?: CSSProperties;
+  imgStyle?: CSSProperties;
+  allowStorePhoto?: boolean;
+  eager?: boolean;
+  fetchPriority?: 'high' | 'low' | 'auto';
+}
 import { cutoutStudioBackdropToRgba } from '../services/cutoutService.ts';
 import { hexToRgb } from '../shared/colorMath.ts';
 import {
@@ -11,22 +37,22 @@ import { supportsCanvasWebpEncode } from '../utils/iosSafariCompat.ts';
 import { withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { resolveImageLoadingProps } from '../utils/resourcePriority.ts';
 
-function rgbDist(a, b) {
+function rgbDist(a: Rgb, b: Rgb) {
   return Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
 }
 
-function smoothstep(e0, e1, x) {
+function smoothstep(e0: number, e1: number, x: number) {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 }
 
 const MAX_TINTED_LRU_ENTRIES = 256;
-const TINTED_URL_CACHE = new Map();
-const PENDING_TINTS = new Map();
+const TINTED_URL_CACHE = new Map<string, string>();
+const PENDING_TINTS = new Map<string, Promise<string>>();
 
 const MAX_CONCURRENT_PACKSHOT_JOBS = 2;
 let activePackshotJobs = 0;
-const packshotJobQueue = [];
+const packshotJobQueue: Array<() => void> = [];
 
 function pumpPackshotQueue() {
   while (activePackshotJobs < MAX_CONCURRENT_PACKSHOT_JOBS && packshotJobQueue.length > 0) {
@@ -37,7 +63,7 @@ function pumpPackshotQueue() {
   }
 }
 
-function enqueuePackshotWork(workFn) {
+function enqueuePackshotWork(workFn: () => unknown): Promise<unknown> {
   return new Promise((resolve) => {
     packshotJobQueue.push(() => {
       Promise.resolve()
@@ -54,15 +80,15 @@ function enqueuePackshotWork(workFn) {
   });
 }
 
-function readLruCachedUrl(key) {
+function readLruCachedUrl(key: string): string | null {
   if (!TINTED_URL_CACHE.has(key)) return null;
-  const val = TINTED_URL_CACHE.get(key);
+  const val = TINTED_URL_CACHE.get(key) ?? null;
   TINTED_URL_CACHE.delete(key);
-  TINTED_URL_CACHE.set(key, val);
+  if (val !== null) TINTED_URL_CACHE.set(key, val);
   return val;
 }
 
-function writeLruCachedUrl(key, url) {
+function writeLruCachedUrl(key: string, url: string) {
   if (TINTED_URL_CACHE.has(key)) {
     TINTED_URL_CACHE.delete(key);
   }
@@ -82,7 +108,15 @@ function writeLruCachedUrl(key, url) {
   TINTED_URL_CACHE.set(key, url);
 }
 
-function runBorderFloodFill(d, w, h, bgR, bgG, bgB, profile) {
+function runBorderFloodFill(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  bgR: number,
+  bgG: number,
+  bgB: number,
+  profile: FloodFillProfile
+) {
   const { distLimit, stepLimit, shadowLumDrop, chromaLimit } = profile;
   const nPx = w * h;
   const bgMask = new Uint8Array(nPx);
@@ -95,7 +129,7 @@ function runBorderFloodFill(d, w, h, bgR, bgG, bgB, profile) {
   const bgGn = bgG / bgLum;
   const bgBn = bgB / bgLum;
 
-  const tryAccept = (p, fromP) => {
+  const tryAccept = (p: number, fromP: number) => {
     if (bgMask[p]) return;
     const i = p * 4;
     if (d[i + 3] < 16) {
@@ -172,7 +206,7 @@ function runBorderFloodFill(d, w, h, bgR, bgG, bgB, profile) {
   return { bgMask, bgCount: tail, coreBgRatio };
 }
 
-function pruneForegroundSpeckles(bgMask, w, h, minIslandPx = 64) {
+function pruneForegroundSpeckles(bgMask: Uint8Array, w: number, h: number, minIslandPx = 64) {
   const nPx = w * h;
   const visited = new Uint8Array(nPx);
   const stack = new Int32Array(nPx);
@@ -238,7 +272,7 @@ const CUTOUT_PROFILES = [
   { distLimit: 5.5, stepLimit: 2.8, shadowLumDrop: 0, chromaLimit: 0 },
 ];
 
-function encodeCanvasObjectUrl(canvas) {
+function encodeCanvasObjectUrl(canvas: HTMLCanvasElement): Promise<string> {
   const mimeType = supportsCanvasWebpEncode() ? 'image/webp' : 'image/png';
   const quality = mimeType === 'image/webp' ? 0.92 : undefined;
   return new Promise((resolve) => {
@@ -267,17 +301,22 @@ function encodeCanvasObjectUrl(canvas) {
   });
 }
 
-function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcategory = '') {
+function getGarmentTintedPackshot(
+  srcUrl: string,
+  targetHex: string,
+  shouldTint = true,
+  subcategory = ''
+): Promise<string> {
   const key = `v5|${srcUrl}|${shouldTint ? (targetHex || '').toUpperCase() : 'RAW_CUTOUT'}`;
   const cached = readLruCachedUrl(key);
   if (cached) {
     return Promise.resolve(cached);
   }
   if (PENDING_TINTS.has(key)) {
-    return PENDING_TINTS.get(key);
+    return PENDING_TINTS.get(key) as Promise<string>;
   }
 
-  const job = new Promise((resolve) => {
+  const job = new Promise<string>((resolve) => {
     if (typeof document === 'undefined') {
       resolve(srcUrl);
       return;
@@ -299,6 +338,7 @@ function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcateg
           canvas.width = w;
           canvas.height = h;
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) throw new Error('2d canvas context unavailable');
           ctx.drawImage(img, 0, 0, w, h);
           const imgData = ctx.getImageData(0, 0, w, h);
           const d = imgData.data;
@@ -644,7 +684,7 @@ const StudioGarmentImage = memo(function StudioGarmentImage({
   allowStorePhoto = false,
   eager = false,
   fetchPriority,
-}) {
+}: StudioGarmentImageProps) {
   const rawSrc = src || item?.image_url || '';
   const cat = category || item?.category || 'top';
   const sub = subcategory || item?.subcategory || 'knit';
@@ -729,14 +769,14 @@ const StudioGarmentImage = memo(function StudioGarmentImage({
   const cacheKey = `v5|${resolvedSrc}|${shouldTintSeed ? targetHex.toUpperCase() : 'RAW_CUTOUT'}`;
 
   const imagePriorityProps = resolveImageLoadingProps({ eager, priority: fetchPriority });
-  const containerRef = useRef(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [isNearViewport, setIsNearViewport] = useState(
     () =>
       Boolean(eager || imagePriorityProps.fetchPriority === 'high') ||
       typeof IntersectionObserver === 'undefined'
   );
-  const [asyncTinted, setAsyncTinted] = useState(null);
-  const [failedKey, setFailedKey] = useState(null);
+  const [asyncTinted, setAsyncTinted] = useState<{ key: string; url: string } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (eager || imagePriorityProps.fetchPriority === 'high') {
@@ -790,8 +830,8 @@ const StudioGarmentImage = memo(function StudioGarmentImage({
   const rawDisplaySrc = failedKey === cacheKey ? fallbackSeedSrc : computedSrc;
   const displaySrc = withPublicBaseUrl(rawDisplaySrc);
 
-  const imgRef = useRef(null);
-  const [loadedSrc, setLoadedSrc] = useState(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const isReady =
     loadedSrc === displaySrc ||
     Boolean(displaySrc && (displaySrc.startsWith('data:') || displaySrc.startsWith('blob:')));

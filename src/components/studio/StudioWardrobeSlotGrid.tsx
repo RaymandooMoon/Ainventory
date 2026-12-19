@@ -9,7 +9,7 @@ import {
 } from '../../services/fittingRenderer.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
-import GarmentObject25D from '../GarmentObject25D.jsx';
+import GarmentObject25D from '../GarmentObject25D.tsx';
 import {
   resolveBagCarryBadge,
   resolveGarmentDisplayName,

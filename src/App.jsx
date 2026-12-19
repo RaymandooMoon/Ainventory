@@ -1,8 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, Calendar, Layers, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from './contracts/carbonDesignContract.ts';
-import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx';
-import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
+import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.tsx';
+import PermissionDeniedModal from './components/PermissionDeniedModal.tsx';
 import AppErrorBoundary from './components/AppErrorBoundary.tsx';
 import { BottomTabBar } from './components/ui/BottomTabBar.tsx';
 import {

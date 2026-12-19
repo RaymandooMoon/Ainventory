@@ -1,8 +1,27 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import StudioGarmentImage from './StudioGarmentImage.jsx';
+import type { CSSProperties, PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from 'react';
+import StudioGarmentImage from './StudioGarmentImage.tsx';
+import type { StudioGarmentImageProps } from './StudioGarmentImage.tsx';
+
+export interface GarmentObject25DProps {
+  item?: StudioGarmentImageProps['item'];
+  src?: string | null;
+  category?: string | null;
+  subcategory?: string | null;
+  colorHex?: string | null;
+  alt?: string;
+  interactive?: boolean;
+  maxTiltDeg?: number;
+  padding?: string;
+  className?: string;
+  stageId?: string;
+  style?: CSSProperties;
+  eager?: boolean;
+  fetchPriority?: StudioGarmentImageProps['fetchPriority'];
+}
 
 /** True for user-owned image sources (inline data, uploads, blobs) that may show the original photo. */
-function isLocalPhotoSource(raw) {
+function isLocalPhotoSource(raw: unknown) {
   const url = typeof raw === 'string' ? raw : '';
   return url.startsWith('data:') || url.startsWith('/uploads/') || url.startsWith('blob:');
 }
@@ -29,10 +48,10 @@ const GarmentObject25D = memo(function GarmentObject25D({
   style = {},
   eager = false,
   fetchPriority,
-}) {
-  const stageRef = useRef(null);
+}: GarmentObject25DProps) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef(0);
-  const pendingCoordsRef = useRef(null);
+  const pendingCoordsRef = useRef<{ x: number; y: number } | null>(null);
   const [tilt, setTilt] = useState({ nx: 0, ny: 0, active: false });
 
   useEffect(() => {
@@ -59,7 +78,7 @@ const GarmentObject25D = memo(function GarmentObject25D({
   }, []);
 
   const updateTiltFromClientXY = useCallback(
-    (clientX, clientY) => {
+    (clientX: number, clientY: number) => {
       pendingCoordsRef.current = { x: clientX, y: clientY };
       if (typeof requestAnimationFrame !== 'function') {
         flushTiltCoords();
@@ -82,7 +101,7 @@ const GarmentObject25D = memo(function GarmentObject25D({
   }, []);
 
   const handlePointerMove = useCallback(
-    (e) => {
+    (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!interactive) return;
       updateTiltFromClientXY(e.clientX, e.clientY);
     },
@@ -90,7 +109,7 @@ const GarmentObject25D = memo(function GarmentObject25D({
   );
 
   const handleTouchMove = useCallback(
-    (e) => {
+    (e: ReactTouchEvent<HTMLDivElement>) => {
       if (!interactive || !e.touches?.[0]) return;
       updateTiltFromClientXY(e.touches[0].clientX, e.touches[0].clientY);
     },

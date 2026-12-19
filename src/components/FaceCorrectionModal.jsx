@@ -7,7 +7,7 @@ import {
 } from '../utils/faceAnalysisDiagnostics.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 
 function buildInitialBox(initialBox, detectedFaces, selectedFaceIndex) {
   if (

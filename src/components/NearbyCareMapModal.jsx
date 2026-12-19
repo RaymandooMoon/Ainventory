@@ -22,7 +22,7 @@ import {
 } from '../utils/garmentCareEngine.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 
 const DEFAULT_SEOUL_CENTER = { lat: 37.5665, lng: 126.978 };
 const GOOGLE_MAPS_MAP_ID =

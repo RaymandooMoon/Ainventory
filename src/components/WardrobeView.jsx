@@ -42,12 +42,12 @@ import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
 import AddGarmentModal from './AddGarmentModal.jsx';
 import BatchGarmentUploadSheet from './BatchGarmentUploadSheet.tsx';
 import ClosetSwitcherDropdown from './ClosetSwitcherDropdown.tsx';
-import GarmentObject25D from './GarmentObject25D.jsx';
+import GarmentObject25D from './GarmentObject25D.tsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import SmartLaundryBasketModal from './SmartLaundryBasketModal.jsx';
 import StoreQuickCheckModal from './StoreQuickCheckModal.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
-import { TopRightUtilityActions } from './common/AppUI.jsx';
+import { TopRightUtilityActions } from './common/AppUI.tsx';
 import '../styles/sharedClosetWishlist.css';
 
 const WARDROBE_INITIAL_VISIBLE = 16;

@@ -17,7 +17,7 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
-import { TopRightUtilityActions } from './common/AppUI.jsx';
+import { TopRightUtilityActions } from './common/AppUI.tsx';
 import {
   MostWornRankingCard,
   UnwornSleeperCard,

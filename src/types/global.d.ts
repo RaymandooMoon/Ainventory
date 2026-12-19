@@ -13,6 +13,10 @@ declare global {
   }
 
   interface Window {
+    /** Google Maps JS API auth-failure hook (quota / key errors). */
+    gm_authFailure?: () => void;
+    /** Injected by the Capacitor native shell; absent on the web. */
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
     google?: {
       accounts?: {
         id?: {

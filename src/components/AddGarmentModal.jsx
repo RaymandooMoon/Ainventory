@@ -71,8 +71,8 @@ import {
   CompactPreviewBar,
   OfficialProductProposalCard,
 } from './GarmentRegistrationBanner.jsx';
-import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
-import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import OfficialInfoSyncModal from './OfficialInfoSyncModal.tsx';
+import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
   formatCareSummaryTokens,

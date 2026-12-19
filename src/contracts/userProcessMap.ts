@@ -1709,7 +1709,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     sourceFiles: [
       'site/dev-office/index.html',
-      'src/main.jsx',
+      'src/main.tsx',
       'src/dev-hq/main.tsx',
       'src/dev-hq/DevHqApp.tsx',
       'src/dev-hq/AinTalkWidget.tsx',

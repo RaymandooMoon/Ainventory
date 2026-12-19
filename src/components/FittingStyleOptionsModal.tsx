@@ -1,15 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Shirt, Sparkles, X } from 'lucide-react';
-import StudioGarmentImage from './StudioGarmentImage.jsx';
+import StudioGarmentImage from './StudioGarmentImage.tsx';
 import {
   TOP_TUCK_OPTIONS,
   getTopTuckOptionMeta,
   normalizeTopTuckMode,
 } from '../shared/topTuckMode.ts';
+import type { TopTuckMode } from '../shared/topTuckMode.ts';
+import type { GarmentRecord } from '../types/records.ts';
 import '../styles/fittingStyleModal.css';
 
-export default function FittingStyleOptionsModal(props) {
+export interface FittingStyleOptionsModalProps {
+  open?: boolean;
+  lang?: string;
+  theme?: 'light' | 'dark' | string;
+  initialMode?: TopTuckMode | string;
+  topGarment?: GarmentRecord | null;
+  bottomGarment?: GarmentRecord | null;
+  isRegenerateContext?: boolean;
+  onConfirm?: (mode: TopTuckMode) => void;
+  onClose?: () => void;
+}
+
+export default function FittingStyleOptionsModal(props: FittingStyleOptionsModalProps) {
   if (!props.open || typeof document === 'undefined') return null;
   return <FittingStyleOptionsModalDialog {...props} />;
 }
@@ -23,12 +37,12 @@ function FittingStyleOptionsModalDialog({
   isRegenerateContext = false,
   onConfirm,
   onClose,
-}) {
+}: FittingStyleOptionsModalProps) {
   const isEn = lang === 'en';
   const [selectedMode, setSelectedMode] = useState(() => normalizeTopTuckMode(initialMode));
 
   useEffect(() => {
-    const handleKeyDown = (event) => {
+    const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
