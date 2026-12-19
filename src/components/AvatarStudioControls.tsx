@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type Dispatch,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import {
   AVATAR_ARCHETYPE_OPTIONS,
@@ -15,12 +26,42 @@ import {
   resolveCoupledBodyMetrics,
   sanitizeAvatarSpec,
   validateHeightCmInput,
+  type AvatarAnthropometrics,
+  type AvatarAppearance,
+  type AvatarArchetypePreset,
+  type AvatarCoupledSoftTissue,
+  type AvatarFramePreset,
+  type AvatarSpec,
+  type ChestContourForm,
+  type HeightValidationResult,
 } from '../services/avatarSpecStore.ts';
-import { MST_BASE_LEVELS, getMstSwatch } from '../services/monkSkinTone.ts';
+import {
+  MST_BASE_LEVELS,
+  getMstSwatch,
+  type MstLevel,
+  type MstSwatch,
+  type MstUndertone,
+} from '../services/monkSkinTone.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 
-const UNIQUE_LEGACY_BODY_SHAPE_BY_ARCHETYPE = {
+/** Draft-spec updater shared by every studio control (functional `setState`). */
+export type AvatarDraftSpecSetter = Dispatch<SetStateAction<AvatarSpec>>;
+
+interface DraftSpecControlProps {
+  lang?: string;
+  draftSpec: AvatarSpec;
+  onChangeDraftSpec: AvatarDraftSpecSetter;
+}
+
+interface HeightInputProps {
+  heightInputText?: string;
+  onHeightInputChange?: (nextText: string) => void;
+  onHeightValidationError?: (result: Extract<HeightValidationResult, { valid: false }>) => void;
+  heightInputRef?: RefObject<HTMLInputElement | null>;
+}
+
+const UNIQUE_LEGACY_BODY_SHAPE_BY_ARCHETYPE: Partial<Record<AvatarArchetypePreset, string>> = {
   petite: 'slim',
   rectangle: 'standard_balanced',
   inverted_triangle: 'upper_developed',
@@ -37,46 +78,45 @@ function isDarkSwatch(hex = '#DFBA9B') {
   return (r * 299 + g * 587 + b * 114) / 1000 < 145;
 }
 
-function formatSignedBiasPct(value) {
+function formatSignedBiasPct(value: number) {
   const pct = Math.round((Number(value) || 0) * 100);
   if (pct > 0) return `+${pct}%`;
   return `${pct}%`;
 }
 
-function defaultChestFormForFrameKey(frameKey, currentChestForm) {
+function defaultChestFormForFrameKey(
+  frameKey: AvatarFramePreset,
+  currentChestForm: ChestContourForm
+): ChestContourForm {
   if (frameKey === 'feminine') return 'contoured';
   if (frameKey === 'masculine') return 'pectoral';
   if (frameKey === 'androgynous') return 'flat';
   return currentChestForm || 'flat';
 }
 
-function formatFriendlyMstLabel(level, undertone, lang = 'ko') {
-  const utOpt =
-    MST_UNDERTONE_OPTIONS.find((u) => u.key === undertone) || MST_UNDERTONE_OPTIONS[1];
+function formatFriendlyMstLabel(level: number, undertone: string, lang = 'ko') {
+  const utOpt = MST_UNDERTONE_OPTIONS.find((u) => u.key === undertone) || MST_UNDERTONE_OPTIONS[1];
   const utWord = lang === 'en' ? utOpt.shortEn : utOpt.shortKo;
   return lang === 'en' ? `Tone ${level} ${utWord}` : `${level}호 ${utWord}`;
 }
 
-function getMstBaseLevelName(level, lang = 'ko') {
-  const found =
-    MST_BASE_LEVELS.find((item) => item.level === Number(level)) || MST_BASE_LEVELS[3];
+function getMstBaseLevelName(level: number, lang = 'ko') {
+  const found = MST_BASE_LEVELS.find((item) => item.level === Number(level)) || MST_BASE_LEVELS[3];
   return lang === 'en' ? found.labelEn : found.labelKo;
 }
 
 /**
  * Piecewise linear interpolation for Body Volume Slider (`0% -> 0.80`, `50% -> 1.00`, `100% -> 1.30`).
  */
-function bodyPctToScale(pct) {
+function bodyPctToScale(pct: number) {
   const safePct = Math.max(0, Math.min(100, Number(pct) || 0));
-  return safePct <= 50
-    ? 0.8 + (safePct / 50) * 0.2
-    : 1.0 + ((safePct - 50) / 50) * 0.3;
+  return safePct <= 50 ? 0.8 + (safePct / 50) * 0.2 : 1.0 + ((safePct - 50) / 50) * 0.3;
 }
 
 /**
  * Inverse piecewise mapping (`0.80 -> 0%`, `1.00 -> 50%`, `100% -> 1.30`).
  */
-function bodyScaleToPct(scale) {
+function bodyScaleToPct(scale: number) {
   const s = Number(scale) || 1.0;
   return s <= 1.0
     ? Math.round(Math.max(0, Math.min(50, ((s - 0.8) / 0.2) * 50)))
@@ -90,6 +130,20 @@ function bodyScaleToPct(scale) {
  * - When `isPointerDraggingRef.current === false` (keyboard arrow keys OR Playwright's `setRangeSliderValue`),
  *   commits synchronously in 0ms!
  */
+export interface BufferedAtelierSliderProps {
+  label: ReactNode;
+  ariaLabel?: string;
+  sliderKey: string;
+  min: number;
+  max: number;
+  step?: number;
+  value: number;
+  formatValue?: (value: number) => ReactNode;
+  onCommit: (nextValue: number) => void;
+  variant?: 'default' | 'editorial';
+  headerRightSlot?: ReactNode;
+}
+
 export function BufferedAtelierSlider({
   label,
   ariaLabel,
@@ -102,7 +156,7 @@ export function BufferedAtelierSlider({
   onCommit,
   variant = 'default',
   headerRightSlot = null,
-}) {
+}: BufferedAtelierSliderProps) {
   const numericProp = Number(value);
   const safePropVal = Math.min(
     max,
@@ -114,7 +168,7 @@ export function BufferedAtelierSlider({
 
   const isPointerDraggingRef = useRef(false);
   const latestValRef = useRef(safePropVal);
-  const timerRef = useRef(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onCommitRef = useRef(onCommit);
 
   useEffect(() => {
@@ -129,7 +183,7 @@ export function BufferedAtelierSlider({
   }, []);
 
   const flushCommit = useCallback(
-    (nextVal) => {
+    (nextVal: number) => {
       clearPendingTimer();
       latestValRef.current = nextVal;
       onCommitRef.current?.(nextVal);
@@ -180,7 +234,7 @@ export function BufferedAtelierSlider({
     };
   }, []);
 
-  const handleChange = (e) => {
+  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     const parsed = Number(e.target.value);
     const clamped = Math.min(max, Math.max(min, Number.isFinite(parsed) ? parsed : min));
     latestValRef.current = clamped;
@@ -221,7 +275,7 @@ export function BufferedAtelierSlider({
         max={max}
         step={step}
         value={displayVal}
-        aria-label={ariaLabel || label}
+        aria-label={ariaLabel || (typeof label === 'string' ? label : undefined)}
         style={{ '--slider-fill-pct': `${fillPct.toFixed(2)}%` }}
         onPointerDown={handlePointerStart}
         onMouseDown={handlePointerStart}
@@ -252,7 +306,7 @@ export function PrimaryBodyAtelierSliders({
   onHeightInputChange,
   onHeightValidationError,
   heightInputRef,
-}) {
+}: DraftSpecControlProps & HeightInputProps) {
   const anthro = draftSpec.anthropometrics;
   const currentHeightCm = Math.min(
     MAX_AVATAR_HEIGHT_CM,
@@ -266,7 +320,7 @@ export function PrimaryBodyAtelierSliders({
   const effectiveHeightText = isControlledHeightText ? heightInputText : fallbackHeightText;
 
   const updateHeightText = useCallback(
-    (nextText) => {
+    (nextText: string) => {
       if (onHeightInputChange) {
         onHeightInputChange(nextText);
       } else {
@@ -285,7 +339,7 @@ export function PrimaryBodyAtelierSliders({
   const bodyVolumePct = bodyScaleToPct(avgScale);
 
   const handleCommitHeight = useCallback(
-    (nextHeight) => {
+    (nextHeight: number) => {
       const rounded = Math.round(nextHeight);
       updateHeightText(String(rounded));
       onChangeDraftSpec((prev) =>
@@ -301,7 +355,7 @@ export function PrimaryBodyAtelierSliders({
     [onChangeDraftSpec, updateHeightText]
   );
 
-  const handleDirectHeightChange = (e) => {
+  const handleDirectHeightChange = (e: ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
     updateHeightText(raw);
     const check = validateHeightCmInput(raw, lang);
@@ -319,7 +373,7 @@ export function PrimaryBodyAtelierSliders({
   };
 
   const triggerHeightValidation = useCallback(
-    (rawValue) => {
+    (rawValue: string) => {
       const check = validateHeightCmInput(rawValue, lang);
       if (!check.valid) {
         triggerHaptic('warning');
@@ -344,7 +398,7 @@ export function PrimaryBodyAtelierSliders({
     [lang, onChangeDraftSpec, onHeightValidationError, updateHeightText]
   );
 
-  const handleDirectHeightKeyDown = (e) => {
+  const handleDirectHeightKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       triggerHeightValidation(effectiveHeightText);
@@ -361,11 +415,7 @@ export function PrimaryBodyAtelierSliders({
         inputMode="decimal"
         data-height-cm-input="true"
         aria-invalid={isHeightTextInvalid ? 'true' : 'false'}
-        aria-label={tx(
-          lang,
-          '신장 직접 입력 (100~230cm)',
-          'Direct height input (100 to 230 cm)'
-        )}
+        aria-label={tx(lang, '신장 직접 입력 (100~230cm)', 'Direct height input (100 to 230 cm)')}
         placeholder="170"
         value={effectiveHeightText}
         className={`atelier-height-cm-input tabular-nums ${
@@ -379,7 +429,7 @@ export function PrimaryBodyAtelierSliders({
   );
 
   const handleCommitWeight = useCallback(
-    (nextWeight) => {
+    (nextWeight: number) => {
       onChangeDraftSpec((prev) =>
         sanitizeAvatarSpec({
           ...prev,
@@ -394,7 +444,7 @@ export function PrimaryBodyAtelierSliders({
   );
 
   const handleCommitBodyVolume = useCallback(
-    (nextPct) => {
+    (nextPct: number) => {
       const nextScale = Number(bodyPctToScale(nextPct).toFixed(3));
       onChangeDraftSpec((prev) =>
         sanitizeAvatarSpec({
@@ -423,7 +473,7 @@ export function PrimaryBodyAtelierSliders({
         max={200}
         step={1}
         value={clampedSliderHeightCm}
-        formatValue={(val) => `${Math.round(val)} cm`}
+        formatValue={(val: number) => `${Math.round(val)} cm`}
         headerRightSlot={heightDirectInputSlot}
         onCommit={handleCommitHeight}
       />
@@ -436,7 +486,7 @@ export function PrimaryBodyAtelierSliders({
         max={150}
         step={1}
         value={clampedWeightKg}
-        formatValue={(val) => `${Math.round(val)} kg`}
+        formatValue={(val: number) => `${Math.round(val)} kg`}
         onCommit={handleCommitWeight}
       />
       <BufferedAtelierSlider
@@ -448,7 +498,7 @@ export function PrimaryBodyAtelierSliders({
         max={100}
         step={1}
         value={bodyVolumePct}
-        formatValue={(val) => `${Math.round(val)}%`}
+        formatValue={(val: number) => `${Math.round(val)}%`}
         onCommit={handleCommitBodyVolume}
       />
     </div>
@@ -465,6 +515,9 @@ export function MstSkinToneControls({
   onChangeDraftSpec,
   onSelectMstSwatch,
   showMstCodeBadge = false,
+}: DraftSpecControlProps & {
+  onSelectMstSwatch?: (swatch: MstSwatch) => void;
+  showMstCodeBadge?: boolean;
 }) {
   const appearance = draftSpec.appearance;
   const resolvedMstSwatch = getMstSwatch(appearance.mstLevel, appearance.mstUndertone);
@@ -478,7 +531,7 @@ export function MstSkinToneControls({
     MST_UNDERTONE_OPTIONS.find((u) => u.key === appearance.mstUndertone) ||
     MST_UNDERTONE_OPTIONS[1];
 
-  const handlePickMstCell = (nextLevel, nextUndertone) => {
+  const handlePickMstCell = (nextLevel: MstLevel, nextUndertone: MstUndertone) => {
     triggerHaptic('selection');
     const swatch = getMstSwatch(nextLevel, nextUndertone);
     onChangeDraftSpec((prev) =>
@@ -615,11 +668,11 @@ export function HairAndFacialFeaturesControls({
   lang = 'ko',
   draftSpec,
   onChangeDraftSpec,
-}) {
+}: DraftSpecControlProps) {
   const appearance = draftSpec.appearance;
 
   const patchAppearance = useCallback(
-    (partialApp) => {
+    (partialApp: Partial<AvatarAppearance>) => {
       onChangeDraftSpec((prev) =>
         sanitizeAvatarSpec({
           ...prev,
@@ -723,8 +776,7 @@ export function HairAndFacialFeaturesControls({
           aria-label={tx(lang, '헤어 컬러 프리셋', 'Hair Color Swatches')}
         >
           {HAIR_COLOR_SWATCHES.map((sw) => {
-            const selected =
-              appearance.hairColorHex.toUpperCase() === sw.hex.toUpperCase();
+            const selected = appearance.hairColorHex.toUpperCase() === sw.hex.toUpperCase();
             const checkStroke = isDarkSwatch(sw.hex) ? '#FFFFFF' : '#1D1D1F';
             const label = lang === 'en' ? sw.labelEn : sw.labelKo;
             return (
@@ -741,11 +793,10 @@ export function HairAndFacialFeaturesControls({
                   patchAppearance({ hairColorHex: sw.hex });
                 }}
               >
-                <span
-                  className="avatar-hair-color-dot"
-                  style={{ backgroundColor: sw.hex }}
-                >
-                  {selected && <Check size={14} strokeWidth={3} color={checkStroke} aria-hidden="true" />}
+                <span className="avatar-hair-color-dot" style={{ backgroundColor: sw.hex }}>
+                  {selected && (
+                    <Check size={14} strokeWidth={3} color={checkStroke} aria-hidden="true" />
+                  )}
                 </span>
               </button>
             );
@@ -896,7 +947,7 @@ export function HairAndFacialFeaturesControls({
               max: 1.4,
             },
           ].map((ctrl) => {
-            const val = Number(appearance[ctrl.key] ?? 1);
+            const val = Number(appearance[ctrl.key as keyof AvatarAppearance] ?? 1);
             return (
               <BufferedAtelierSlider
                 key={ctrl.key}
@@ -907,8 +958,8 @@ export function HairAndFacialFeaturesControls({
                 max={ctrl.max}
                 step={0.02}
                 value={val}
-                formatValue={(v) => `${Math.round(v * 100)}%`}
-                onCommit={(nextVal) => patchAppearance({ [ctrl.key]: nextVal })}
+                formatValue={(v: number) => `${Math.round(v * 100)}%`}
+                onCommit={(nextVal: number) => patchAppearance({ [ctrl.key]: nextVal })}
               />
             );
           })}
@@ -926,7 +977,7 @@ export function MstSkinAndAppearanceControls({
   draftSpec,
   onChangeDraftSpec,
   onSelectMstSwatch,
-}) {
+}: DraftSpecControlProps & { onSelectMstSwatch?: (swatch: MstSwatch) => void }) {
   return (
     <div className="avatar-studio-stack">
       <MstSkinToneControls
@@ -957,18 +1008,17 @@ export function InclusiveBodyMorphControls({
   onHeightValidationError,
   heightInputRef,
   genderLocked = false,
-}) {
+}: DraftSpecControlProps & HeightInputProps & { genderLocked?: boolean }) {
   const anthro = draftSpec.anthropometrics;
   const soft = draftSpec.coupledSoftTissue;
   const coupledMetrics = resolveCoupledBodyMetrics(draftSpec);
   const bmiDisplay = coupledMetrics.bmi.toFixed(1);
 
   const activeFrameMeta =
-    AVATAR_FRAME_OPTIONS.find((f) => f.key === draftSpec.framePreset) ||
-    AVATAR_FRAME_OPTIONS[2];
+    AVATAR_FRAME_OPTIONS.find((f) => f.key === draftSpec.framePreset) || AVATAR_FRAME_OPTIONS[2];
 
   const patchAnthropometrics = useCallback(
-    (partialAnthro) => {
+    (partialAnthro: Partial<AvatarAnthropometrics>) => {
       onChangeDraftSpec((prev) =>
         sanitizeAvatarSpec({
           ...prev,
@@ -983,7 +1033,7 @@ export function InclusiveBodyMorphControls({
   );
 
   const patchSoftTissue = useCallback(
-    (partialSoft) => {
+    (partialSoft: Partial<AvatarCoupledSoftTissue>) => {
       onChangeDraftSpec((prev) =>
         sanitizeAvatarSpec({
           ...prev,
@@ -997,7 +1047,7 @@ export function InclusiveBodyMorphControls({
     [onChangeDraftSpec]
   );
 
-  const handleSelectFrame = (frameKey) => {
+  const handleSelectFrame = (frameKey: AvatarFramePreset) => {
     if (genderLocked) return;
     triggerHaptic('selection');
     onChangeDraftSpec((prev) =>
@@ -1016,7 +1066,7 @@ export function InclusiveBodyMorphControls({
     );
   };
 
-  const handleSelectArchetype = (archKey) => {
+  const handleSelectArchetype = (archKey: AvatarArchetypePreset) => {
     triggerHaptic('selection');
     onChangeDraftSpec((prev) => {
       let nextChestForm = prev.anthropometrics.chestForm;
@@ -1294,8 +1344,8 @@ export function InclusiveBodyMorphControls({
           max={1.4}
           step={0.02}
           value={anthro.chestScale || 1}
-          formatValue={(v) => `${Math.round(v * 100)}%`}
-          onCommit={(nextVal) => patchAnthropometrics({ chestScale: nextVal })}
+          formatValue={(v: number) => `${Math.round(v * 100)}%`}
+          onCommit={(nextVal: number) => patchAnthropometrics({ chestScale: nextVal })}
         />
 
         <div className="avatar-studio-section-divider" aria-hidden="true" />
@@ -1314,7 +1364,7 @@ export function InclusiveBodyMorphControls({
 
         <div className="avatar-fine-sliders-grid">
           {regionalSliders.map((ctrl) => {
-            const val = Number(anthro[ctrl.key] ?? 1);
+            const val = Number(anthro[ctrl.key as keyof AvatarAnthropometrics] ?? 1);
             return (
               <BufferedAtelierSlider
                 key={ctrl.key}
@@ -1325,8 +1375,8 @@ export function InclusiveBodyMorphControls({
                 max={ctrl.max}
                 step={0.02}
                 value={val}
-                formatValue={(v) => `${Math.round(v * 100)}%`}
-                onCommit={(nextVal) => patchAnthropometrics({ [ctrl.key]: nextVal })}
+                formatValue={(v: number) => `${Math.round(v * 100)}%`}
+                onCommit={(nextVal: number) => patchAnthropometrics({ [ctrl.key]: nextVal })}
               />
             );
           })}
@@ -1401,16 +1451,12 @@ export function InclusiveBodyMorphControls({
             },
             {
               key: 'extremityPlumpnessBias',
-              label: tx(
-                lang,
-                '손목 · 손등 · 발목 · 발등 볼륨',
-                'Wrists, Hands, Ankles & Instep'
-              ),
+              label: tx(lang, '손목 · 손등 · 발목 · 발등 볼륨', 'Wrists, Hands, Ankles & Instep'),
               min: -0.4,
               max: 0.7,
             },
           ].map((ctrl) => {
-            const val = Number(soft[ctrl.key] ?? 0);
+            const val = Number(soft[ctrl.key as keyof AvatarCoupledSoftTissue] ?? 0);
             return (
               <BufferedAtelierSlider
                 key={ctrl.key}
@@ -1421,8 +1467,8 @@ export function InclusiveBodyMorphControls({
                 max={ctrl.max}
                 step={0.05}
                 value={val}
-                formatValue={(v) => formatSignedBiasPct(v)}
-                onCommit={(nextVal) => patchSoftTissue({ [ctrl.key]: nextVal })}
+                formatValue={(v: number) => formatSignedBiasPct(v)}
+                onCommit={(nextVal: number) => patchSoftTissue({ [ctrl.key]: nextVal })}
               />
             );
           })}

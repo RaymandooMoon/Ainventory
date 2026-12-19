@@ -49,8 +49,8 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather\)/);
   });
 
-  it('enforces 4 live-camera-only inputs + LivePossessionCamera (zero gallery uploads) in AddGarmentModal.jsx', () => {
-    const src = readRepoFile('src/components/AddGarmentModal.jsx');
+  it('enforces 4 live-camera-only inputs + LivePossessionCamera (zero gallery uploads) in AddGarmentModal.tsx', () => {
+    const src = readRepoFile('src/components/AddGarmentModal.tsx');
     const fileInputMatches = src.match(/type="file"/g) || [];
     assert.equal(fileInputMatches.length, 4, 'Must only expose 4 camera-capture inputs (front/back/neck/care) with zero gallery inputs');
     assert.doesNotMatch(src, /CARBON_DOM_CONTRACT\.wardrobeGalleryInputId/);
@@ -61,8 +61,8 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /realClosetKey=\{effectiveRealCloset\}/);
   });
 
-  it('defaults official acquisitions to wishlist and requires live camera or receipt proof for owned closet saves in NewAcquisitionWizard.jsx', () => {
-    const src = readRepoFile('src/components/NewAcquisitionWizard.jsx');
+  it('defaults official acquisitions to wishlist and requires live camera or receipt proof for owned closet saves in NewAcquisitionWizard.tsx', () => {
+    const src = readRepoFile('src/components/NewAcquisitionWizard.tsx');
     assert.match(src, /defaultSaveTarget\s*=\s*'wishlist'/);
     assert.match(src, /data-official-save-target="wishlist"/);
     assert.match(src, /data-official-save-target="closet"/);
@@ -82,10 +82,10 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(src, /Try with My Closet/);
   });
 
-  it('implements Stitch UI-1 B BatchGarmentUploadSheet (max 10, existing photos allowed, concurrency-2, opacity sync) and wires it in WardrobeView.jsx', () => {
+  it('implements Stitch UI-1 B BatchGarmentUploadSheet (max 10, existing photos allowed, concurrency-2, opacity sync) and wires it in WardrobeView.tsx', () => {
     const sheetSrc = readRepoFile('src/components/BatchGarmentUploadSheet.tsx');
     const sheetCss = readRepoFile('src/components/BatchGarmentUploadSheet.css');
-    const wardrobeSrc = readRepoFile('src/components/WardrobeView.jsx');
+    const wardrobeSrc = readRepoFile('src/components/WardrobeView.tsx');
 
     assert.match(sheetSrc, /export const MAX_BATCH_UPLOAD_ITEMS = 10;/);
     assert.match(sheetSrc, /const PROCESSING_CONCURRENCY = 2;/);
@@ -118,7 +118,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     const appSrc = readRepoFile('src/App.jsx');
     const studioSrc = readRepoFile('src/components/OutfitStudioView.jsx');
     const studioSlotsSrc = readRepoFile('src/components/studio/outfitStudioSlots.ts');
-    const flatLaySrc = readRepoFile('src/components/EditorialFlatLayBoard.jsx');
+    const flatLaySrc = readRepoFile('src/components/EditorialFlatLayBoard.tsx');
     const onboardingSrc = readRepoFile('src/components/onboarding/OnboardingWizardModal.tsx');
 
     assert.match(appSrc, /handleTryStoreCandidateInStudio/);
@@ -134,7 +134,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
       'src/components/BatchGarmentUploadSheet.tsx',
       'src/components/StatsView.tsx',
       'src/components/stats/StatsEditorialRankings.tsx',
-      'src/components/NewAcquisitionWizard.jsx',
+      'src/components/NewAcquisitionWizard.tsx',
       'src/components/StoreQuickCheckModal.tsx',
     ];
     const forbidden = [/누끼/, /오류 로그/, /원천 차단/, /파편화된/, /effortlessly/i, /seamless/i];

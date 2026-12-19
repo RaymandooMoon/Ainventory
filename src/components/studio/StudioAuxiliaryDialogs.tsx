@@ -7,7 +7,7 @@ import type {
 } from '../../services/placeBackdropStore.ts';
 import { tx } from '../../utils/i18n.ts';
 import type { StageEconomyState, StageLightingPresetId } from '../../utils/stageBackgroundCatalog.ts';
-import BackgroundPickerModal from '../BackgroundPickerModal.jsx';
+import BackgroundPickerModal from '../BackgroundPickerModal.tsx';
 import { ResponsiveSheetModal } from '../common/AppUI.tsx';
 import ResaleListingKitModal from '../ResaleListingKitModal.tsx';
 import OutfitExplanationPopup, { type OutfitExplanationData } from './OutfitExplanationPopup.tsx';

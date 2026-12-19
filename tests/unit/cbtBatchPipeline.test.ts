@@ -107,7 +107,7 @@ describe('CBT triage heuristic & Gemini classification', () => {
       })
     );
     assert.equal(overlap.bucket, 'agent_auto');
-    assert.ok(overlap.suspectedFiles.includes('src/components/WardrobeView.jsx'));
+    assert.ok(overlap.suspectedFiles.includes('src/components/WardrobeView.tsx'));
 
     const typoKo = classifyFeedbackHeuristic(
       makeReport({
@@ -168,7 +168,7 @@ describe('CBT triage heuristic & Gemini classification', () => {
                       summaryKo: '모바일 옷장 하단 버튼 겹침 제보',
                       recommendationKo: 'WardrobeView 하단 여백과 z-index를 조정해 PR로 수정합니다.',
                       confidence: 0.94,
-                      suspectedFiles: ['src/components/WardrobeView.jsx', '../secret.txt'],
+                      suspectedFiles: ['src/components/WardrobeView.tsx', '../secret.txt'],
                     }),
                   },
                 ],
@@ -186,7 +186,7 @@ describe('CBT triage heuristic & Gemini classification', () => {
     });
     assert.equal(okResult.source, 'gemini');
     assert.equal(okResult.bucket, 'agent_auto');
-    assert.deepEqual(okResult.suspectedFiles, ['src/components/WardrobeView.jsx']);
+    assert.deepEqual(okResult.suspectedFiles, ['src/components/WardrobeView.tsx']);
     assert.equal(seenRequests.length, 1);
     assert.ok(!seenRequests[0].url.includes(mockCredential), 'API key must never appear in URL');
     assert.equal(seenRequests[0].headers['x-goog-api-key'], mockCredential);
@@ -224,7 +224,7 @@ describe('CBT triage heuristic & Gemini classification', () => {
 
     assert.match(md, /CBT 제보 #12/);
     assert.match(md, /agent_auto/);
-    assert.match(md, /src\/components\/WardrobeView\.jsx/);
+    assert.match(md, /src\/components\/WardrobeView\.tsx/);
     assert.match(md, /스크린샷 보기/);
     assert.match(md, /TypeError: cannot read property width/);
 
@@ -410,7 +410,7 @@ describe('CBT 08:00 KST daily digest email rendering & delivery', () => {
       triageBucket: 'agent_auto',
       triageSummary: '모바일 옷장 하단 버튼 겹침 수정',
       triageRecommendation: 'WardrobeView 하단 여백을 보정했습니다.',
-      suspectedFiles: ['src/components/WardrobeView.jsx'],
+      suspectedFiles: ['src/components/WardrobeView.tsx'],
       githubIssueUrl: 'https://github.com/RaymandooMoon/Ainventory/issues/202',
       githubPrUrl: 'https://github.com/RaymandooMoon/Ainventory/pull/305',
       verificationPassed: true,

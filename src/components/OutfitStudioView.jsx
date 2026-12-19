@@ -103,7 +103,7 @@ import {
 } from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.ts';
 
-const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
+const AddGarmentModal = lazy(() => import('./AddGarmentModal.tsx'));
 import {
   TOP_TUCK_MODES,
   isTopTuckEligible,

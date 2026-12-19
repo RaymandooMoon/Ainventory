@@ -15,6 +15,8 @@ declare global {
   interface Window {
     /** Google Maps JS API auth-failure hook (quota / key errors). */
     gm_authFailure?: () => void;
+    /** Set by the marketing-site live embed while the app iframe is on screen. */
+    __AINVTRY_EMBED_VISIBLE__?: boolean;
     /** Injected by the Capacitor native shell; absent on the web. */
     Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
     google?: {

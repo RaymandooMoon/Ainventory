@@ -10,8 +10,8 @@ function readText(relPath: string): string {
 }
 
 describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
-  it('wires feedback and cbt_gate tabs into AdminManagementView.jsx while keeping existing tabs intact', () => {
-    const src = readText('src/components/AdminManagementView.jsx');
+  it('wires feedback and cbt_gate tabs into AdminManagementView.tsx while keeping existing tabs intact', () => {
+    const src = readText('src/components/AdminManagementView.tsx');
 
     // Existing tabs remain intact
     assert.match(src, /data-admin-subtab="users"/);
@@ -34,7 +34,7 @@ describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
     assert.match(src, /subTab === 'cbt_gate'[\s\S]*?<AdminCbtGatePanel\b/);
 
     // Admin user creation payload sends both display_name and displayName cleanly
-    const createUserIdx = src.indexOf("apiFetch('/admin/users'");
+    const createUserIdx = src.search(/apiFetch(?:<[^>]+>)?\(\s*'\/admin\/users'/);
     assert.ok(createUserIdx > -1, 'POST /admin/users call must exist');
     const createPayloadSlice = src.slice(createUserIdx, createUserIdx + 360);
     assert.match(createPayloadSlice, /display_name:\s*resolvedDisplayName/);

@@ -149,7 +149,7 @@ import {
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
 } from '../shared/topTuckMode.ts';
-import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
+import EditorialFlatLayBoard from './EditorialFlatLayBoard.tsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
 import FittingStyleOptionsModal from './FittingStyleOptionsModal.tsx';
 import StageGroundDeck from './FittingWeatherGroundDeck.tsx';

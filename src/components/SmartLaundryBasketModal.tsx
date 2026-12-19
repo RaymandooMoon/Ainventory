@@ -52,7 +52,7 @@ export interface SmartLaundryBasketModalProps {
   garments?: LooseGarment[];
   lang?: string;
   onOpenCareMap: (garment: LooseGarment | null, serviceType?: CareMapServiceType) => void;
-  onOpenCareArchive: (section: string) => void;
+  onOpenCareArchive?: (section: string) => void;
   showToast?: (message: string) => void;
 }
 

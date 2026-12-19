@@ -225,7 +225,7 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/utils/i18n.ts');
   }
   if (/closet|wardrobe|옷장/.test(combined)) {
-    pushUnique('src/components/WardrobeView.jsx');
+    pushUnique('src/components/WardrobeView.tsx');
     if (/css|버튼|겹쳐|레이아웃|여백|모바일|overflow|overlap|layout/i.test(combined)) {
       pushUnique('src/styles/atelierTokens.css');
     }
@@ -242,12 +242,12 @@ export function inferSuspectedFiles(report) {
     }
   }
   if (/바지|인치|사이즈|슬라이더|치수|허리|기장/.test(combined)) {
-    pushUnique('src/components/AddGarmentModal.jsx');
-    pushUnique('src/components/ItemDetailSheet.jsx');
+    pushUnique('src/components/AddGarmentModal.tsx');
+    pushUnique('src/components/ItemDetailSheet.tsx');
     pushUnique('src/components/OutfitStudioView.jsx');
   }
   if (/본인\s*사진|프로필\s*사진|내\s*사진|얼굴\s*사진|얼굴\s*다시|얼굴\s*등록|사진\s*변경|캐릭터|아바타\s*생성/.test(combined)) {
-    pushUnique('src/components/SkinToneAnalysisModal.jsx');
+    pushUnique('src/components/SkinToneAnalysisModal.tsx');
     pushUnique('src/services/skinToneAnalyzer.ts');
     pushUnique('src/components/Studio2DFittingViewer.jsx');
     pushUnique('src/services/vton2d/profile.ts');
@@ -259,14 +259,14 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/components/StatsView.tsx');
   }
   if (/addgarment|등록|업로드|옷\s*추가|garment/.test(combined)) {
-    pushUnique('src/components/AddGarmentModal.jsx');
+    pushUnique('src/components/AddGarmentModal.tsx');
   }
   if (/shared|초대|공유\s*옷장/.test(combined)) {
     pushUnique('src/components/SharedClosetModal.tsx');
     pushUnique('src/styles/sharedClosetWishlist.css');
   }
   if (/skin|face|피부톤|얼굴/.test(combined)) {
-    pushUnique('src/components/SkinToneAnalysisModal.jsx');
+    pushUnique('src/components/SkinToneAnalysisModal.tsx');
   }
   if (/laundry|세탁|케어/.test(combined)) {
     pushUnique('src/components/SmartLaundryBasketModal.tsx');
@@ -275,10 +275,10 @@ export function inferSuspectedFiles(report) {
     pushUnique('src/components/LoginView.jsx');
   }
   if (/account|settings|계정|설정|탈퇴/.test(combined)) {
-    pushUnique('src/components/AccountSettingsSheet.jsx');
+    pushUnique('src/components/AccountSettingsSheet.tsx');
   }
   if (/detail|상세/.test(combined)) {
-    pushUnique('src/components/ItemDetailSheet.jsx');
+    pushUnique('src/components/ItemDetailSheet.tsx');
   }
   if (/^\/(#|$)|홈페이지|랜딩|site/.test(combined)) {
     pushUnique('src/data/content.ts');
@@ -378,7 +378,7 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
       rootCauseKo: `${route} 화면(${report?.viewport || '모바일 뷰포트'})에서 여백·overflow 또는 z-index 우선순위가 겹쳐 요소가 가려집니다.`,
       proposedFixKo: '모바일 안전 영역과 컨테이너 flex/grid 간격을 정리해 버튼·텍스트 겹침을 해소합니다.',
       implementationSteps: [
-        `${files[0] || 'src/components/WardrobeView.jsx'}의 반응형 레이아웃과 하단 고정 영역 높이를 점검합니다.`,
+        `${files[0] || 'src/components/WardrobeView.tsx'}의 반응형 레이아웃과 하단 고정 영역 높이를 점검합니다.`,
         '8pt 간격 토큰 기준으로 여백·줄바꿈·z-index를 보정하고 다크/라이트 테마 대비를 유지합니다.',
         'lint·typecheck·unit test·빌드 검증 후 배포합니다.',
       ],
@@ -423,11 +423,11 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
       rootCauseKo: '하의/상의 사이즈 입력이 단일 텍스트나 고정 옵션 위주로 구성되어 바지 인치(24~38인치)나 44·55·66·S/M/L 선택 UX가 불편합니다.',
       proposedFixKo: '카테고리에 맞춰 바지는 인치 슬라이더(예: 24~38인치)와 표준 사이즈(44/55/66, S/M/L) 프리셋 칩을 함께 선택할 수 있게 개선합니다.',
       implementationSteps: [
-        `${files[0] || 'src/components/AddGarmentModal.jsx'}의 사이즈 입력 컨트롤을 카테고리별(하의 인치 슬라이더 + 상의/공용 사이즈 칩)로 확장합니다.`,
+        `${files[0] || 'src/components/AddGarmentModal.tsx'}의 사이즈 입력 컨트롤을 카테고리별(하의 인치 슬라이더 + 상의/공용 사이즈 칩)로 확장합니다.`,
         '기존 저장된 사이즈 값과 하위 호환되도록 직렬화·표시 포맷을 유지합니다.',
         '모바일 터치 조작성과 단위 테스트·빌드를 검증한 뒤 배포합니다.',
       ],
-      targetFiles: files.length > 0 ? files : ['src/components/AddGarmentModal.jsx', 'src/components/ItemDetailSheet.jsx'],
+      targetFiles: files.length > 0 ? files : ['src/components/AddGarmentModal.tsx', 'src/components/ItemDetailSheet.tsx'],
       deployImpactKo,
       riskLevel: 'medium',
     };
@@ -457,7 +457,7 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
         'Apple HIG 무채색 버튼으로 "내 사진 변경" 진입점을 노출하고 한영 라벨을 맞춥니다.',
         '접근성·단위 테스트·빌드 검증 후 배포합니다.',
       ],
-      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'src/components/AccountSettingsSheet.jsx'],
+      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'src/components/AccountSettingsSheet.tsx'],
       deployImpactKo,
       riskLevel: 'low',
     };

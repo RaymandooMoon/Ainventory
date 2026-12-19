@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Camera,
   Check,
@@ -22,9 +22,14 @@ import {
   CARBON_DOM_CONTRACT,
   WARDROBE_CATEGORY_OPTIONS,
   normalizeWardrobeCategoryKey,
+  type GarmentRecord,
 } from '../contracts/carbonDesignContract.ts';
 import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
-import { promoteWishlistGarmentApi } from '../services/closetService.ts';
+import {
+  promoteWishlistGarmentApi,
+  type OwnershipScope,
+  type RealClosetSummary,
+} from '../services/closetService.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
@@ -41,6 +46,8 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
   resolveGarmentCareProfile,
+  type TumbleDryPolicy,
+  type WashMethod,
 } from '../utils/garmentCareEngine.ts';
 import {
   localizeApiMessage,
@@ -74,8 +81,38 @@ import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import '../styles/garmentAcquisition.css';
 import './StoreQuickCheckModal.css';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
 
-function resolveAssetUrl(rawUrl, category = 'top', subcategory = 'knit') {
+type AppLang = 'ko' | 'en';
+
+/** A garment row as the detail sheet edits it: loose DB columns with a known id. */
+type DetailGarment = LooseGarment & { id: number | string; category?: string; name?: string };
+type PromoteParams = Parameters<typeof promoteWishlistGarmentApi>[1];
+
+export interface ItemDetailSheetProps {
+  user?: LooseRecord | null;
+  garment: DetailGarment | null;
+  realClosets?: RealClosetSummary[];
+  activeRealClosetKey?: string;
+  open?: boolean;
+  lang?: AppLang;
+  onClose: () => void;
+  onUpdated?: (garment: LooseGarment) => void;
+  onDeleted?: (garmentId: number | string, wasWishlistItem: boolean) => void;
+  onPromotedToCloset?: (garment: LooseGarment, closetKey: string) => void;
+  onTryInOutfits?: (garment: LooseGarment) => void;
+  onRequestPremiumFeature?: (featureKey: string, onGranted?: () => void) => void;
+  onXpAwarded?: (award: LooseRecord) => void;
+  onProgressionUpdated?: (progression: LooseRecord) => void;
+  showToast?: (message: string) => void;
+}
+
+type ItemDetailContentProps = Omit<ItemDetailSheetProps, 'open' | 'garment'> & {
+  garment: DetailGarment;
+};
+import { errorMessageOf } from '../utils/errorDetails.ts';
+
+function resolveAssetUrl(rawUrl: unknown, category = 'top', subcategory = 'knit') {
   const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!trimmed) {
     return withPublicBaseUrl(resolveStudioSeedUrl('', category, subcategory));
@@ -86,13 +123,13 @@ function resolveAssetUrl(rawUrl, category = 'top', subcategory = 'knit') {
   return withPublicBaseUrl(trimmed);
 }
 
-async function loadGarmentSourceAsDataUrl(rawUrl) {
+async function loadGarmentSourceAsDataUrl(rawUrl: unknown): Promise<string | null> {
   const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!trimmed) return null;
   if (trimmed.startsWith('data:image/')) return trimmed;
 
   const resolvedUrl = withPublicBaseUrl(trimmed);
-  const headers = {};
+  const headers: Record<string, string> = {};
   const token = getStoredToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -103,7 +140,7 @@ async function loadGarmentSourceAsDataUrl(rawUrl) {
 
   const objectUrl = URL.createObjectURL(blob);
   try {
-    return await new Promise((resolve) => {
+    return await new Promise<string | null>((resolve) => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
@@ -146,7 +183,7 @@ async function loadGarmentSourceAsDataUrl(rawUrl) {
 
 const QUICK_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'FREE'];
 
-const CARE_WASH_METHOD_OPTIONS = [
+const CARE_WASH_METHOD_OPTIONS: ReadonlyArray<{ key: WashMethod; ko: string; en: string }> = [
   { key: 'dry_clean_only', ko: '드라이클리닝', en: 'Dry Clean' },
   { key: 'wool_delicate', ko: '울·니트 코스', en: 'Wool Cycle' },
   { key: 'hand_wash', ko: '단독 손세탁', en: 'Hand Wash' },
@@ -154,7 +191,7 @@ const CARE_WASH_METHOD_OPTIONS = [
   { key: 'spot_clean', ko: '부분 케어', en: 'Spot Care' },
 ];
 
-const CARE_TUMBLE_OPTIONS = [
+const CARE_TUMBLE_OPTIONS: ReadonlyArray<{ key: TumbleDryPolicy; ko: string; en: string }> = [
   { key: 'no_tumble_flat', ko: '뉘어 건조 (건조기 불가)', en: 'Flat Dry' },
   { key: 'no_tumble_hang', ko: '그늘 건조 (건조기 불가)', en: 'Line Dry' },
   { key: 'low_heat', ko: '저온 건조', en: 'Low Heat' },
@@ -176,7 +213,7 @@ function ItemDetailContent({
   onXpAwarded,
   onProgressionUpdated,
   showToast,
-}) {
+}: ItemDetailContentProps) {
   const isWishlistItem = Boolean(garment.is_wishlist);
   const isOfficialLocked = Boolean(garment.official_locked);
   const isPossessionVerified = Boolean(garment.possession_verified);
@@ -197,9 +234,7 @@ function ItemDetailContent({
     realClosets.find((c) => c.closetKey === activeRealClosetKey) || realClosets[0] || null;
   const isInSharedCloset = Boolean(
     !isWishlistItem &&
-      realClosets.some(
-        (c) => c.closetKey === garment.closet_owner && c.closetType === 'shared'
-      )
+    realClosets.some((c) => c.closetKey === garment.closet_owner && c.closetType === 'shared')
   );
   const initialDisplayName = localizeGarmentName(garment.name || '', lang);
   const initialDisplayBrand = localizeBrandName(garment.brand || '', lang);
@@ -215,7 +250,11 @@ function ItemDetailContent({
   const [fit, setFit] = useState(() => garment.fit || '');
   const [size, setSize] = useState(() => garment.size || '');
   const [price, setPrice] = useState(() =>
-    garment.price > 0 ? String(garment.price) : garment.purchase_price > 0 ? String(garment.purchase_price) : ''
+    garment.price > 0
+      ? String(garment.price)
+      : garment.purchase_price > 0
+        ? String(garment.purchase_price)
+        : ''
   );
   const [purchaseDate, setPurchaseDate] = useState(() => garment.purchase_date || '');
   const [purchaseStore, setPurchaseStore] = useState(() => garment.purchase_store || '');
@@ -224,27 +263,27 @@ function ItemDetailContent({
     () => garment.material_composition || ''
   );
   const [careTip, setCareTip] = useState(() => garment.care_tip || '');
-  const [garmentDetails, setGarmentDetails] = useState(() => garment.garment_details || {});
-  const [careProfile, setCareProfile] = useState(() => resolveGarmentCareProfile(garment));
-  const [ownershipScope, setOwnershipScope] = useState(
-    () => garment.ownership_scope || 'personal'
+  const [garmentDetails, setGarmentDetails] = useState<LooseRecord>(
+    () => garment.garment_details || {}
   );
+  const [careProfile, setCareProfile] = useState(() => resolveGarmentCareProfile(garment));
+  const [ownershipScope, setOwnershipScope] = useState(() => garment.ownership_scope || 'personal');
   const [wishlistUrl, setWishlistUrl] = useState(() => garment.wishlist_url || '');
   const [dupChecking, setDupChecking] = useState(false);
-  const [dupAnalysis, setDupAnalysis] = useState(null);
-  const [dupCheckId, setDupCheckId] = useState(null);
-  const [dupDecision, setDupDecision] = useState(null);
+  const [dupAnalysis, setDupAnalysis] = useState<LooseRecord | null>(null);
+  const [dupCheckId, setDupCheckId] = useState<string | number | null>(null);
+  const [dupDecision, setDupDecision] = useState<string | null>(null);
   const [dupDecisionBusy, setDupDecisionBusy] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [promoteTargetKey, setPromoteTargetKey] = useState(
     () => activeRealClosetKey || activeRealClosetMeta?.closetKey || user?.defaultCloset || ''
   );
-  const [promoteScope, setPromoteScope] = useState('personal');
+  const [promoteScope, setPromoteScope] = useState<OwnershipScope>('personal');
   const [promoteProofMode, setPromoteProofMode] = useState('live_camera');
   const [promoteLiveCamOpen, setPromoteLiveCamOpen] = useState(false);
-  const [promoteLiveCapture, setPromoteLiveCapture] = useState(null);
+  const [promoteLiveCapture, setPromoteLiveCapture] = useState<LooseRecord | null>(null);
   const [promoteReceiptData, setPromoteReceiptData] = useState('');
-  const promoteReceiptInputRef = useRef(null);
+  const promoteReceiptInputRef = useRef<HTMLInputElement | null>(null);
   const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
@@ -261,8 +300,9 @@ function ItemDetailContent({
   const [refiningStudio, setRefiningStudio] = useState(false);
 
   useEffect(() => {
-    const syncBasket = (ev) => {
-      const next = ev?.detail || loadLaundryBasket();
+    const syncBasket = (ev: Event) => {
+      const next =
+        (ev as CustomEvent<ReturnType<typeof loadLaundryBasket>>)?.detail || loadLaundryBasket();
       setInLaundryBasket(next.garmentIds.includes(Number(garment.id)));
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
@@ -275,8 +315,8 @@ function ItemDetailContent({
 
   const handleReRefineStudioCutout = async () => {
     if (refiningStudio || isOfficialLocked) return;
-    if (!guardUserPermission(user, 'vision:analyze', lang, showToast)) return;
-    if (!guardUserPermission(user, 'closet:write', lang, showToast)) return;
+    if (!guardUserPermission(user, 'vision:analyze')) return;
+    if (!guardUserPermission(user, 'closet:write')) return;
 
     const sourceUrl = garment.original_front_url || garment.image_url;
     if (!sourceUrl) {
@@ -312,7 +352,7 @@ function ItemDetailContent({
         );
       }
 
-      const refineRes = await apiFetch('/garments/studio-cutout', {
+      const refineRes = await apiFetch<{ studioImageDataUrl?: string }>('/garments/studio-cutout', {
         method: 'POST',
         body: JSON.stringify({
           image_data: imageDataUrl,
@@ -357,7 +397,7 @@ function ItemDetailContent({
       );
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(
             lang,
             '스튜디오 보정에 실패했어요. 잠시 후 다시 시도해 주세요.',
@@ -388,27 +428,30 @@ function ItemDetailContent({
       const isMember = Boolean(
         user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
       );
-      const res = await apiFetch('/shopping/analyze', {
-        method: 'POST',
-        body: JSON.stringify({
-          closet_owner: targetRealKey,
-          save_history: isMember,
-          candidate_name: name.trim() || garment.name,
-          category,
-          subcategory: garment.subcategory || 'knit',
-          color_name: garment.color_name || '차콜',
-          color_hex: garment.color_hex || '#2F3136',
-          price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
-          image_url: garment.image_url,
-        }),
-      });
+      const res = await apiFetch<{ analysis?: LooseRecord; checkId?: string | number }>(
+        '/shopping/analyze',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            closet_owner: targetRealKey,
+            save_history: isMember,
+            candidate_name: name.trim() || garment.name,
+            category,
+            subcategory: garment.subcategory || 'knit',
+            color_name: garment.color_name || '차콜',
+            color_hex: garment.color_hex || '#2F3136',
+            price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
+            image_url: garment.image_url,
+          }),
+        }
+      );
       setDupAnalysis(res?.analysis || null);
       setDupCheckId(res?.checkId ?? null);
       setDupDecision(null);
       triggerHaptic('selection');
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '중복 확인을 완료하지 못했어요.', 'Could not check duplicates.')
       );
     } finally {
@@ -416,7 +459,7 @@ function ItemDetailContent({
     }
   };
 
-  const handleDupDecision = async (decision) => {
+  const handleDupDecision = async (decision: string) => {
     if (dupDecisionBusy) return;
     setDupDecisionBusy(true);
     try {
@@ -453,7 +496,7 @@ function ItemDetailContent({
       }
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '결정을 저장하지 못했어요.', 'Could not save decision.')
       );
     } finally {
@@ -461,7 +504,7 @@ function ItemDetailContent({
     }
   };
 
-  const handlePromoteReceiptFile = (file) => {
+  const handlePromoteReceiptFile = (file: File | null | undefined) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onerror = () => {
@@ -521,7 +564,7 @@ function ItemDetailContent({
     }
     setPromoting(true);
     try {
-      const payload = {
+      const payload: PromoteParams = {
         targetClosetKey: promoteTargetKey,
         ownershipScope: promoteScope,
         purchaseStore: purchaseStore.trim(),
@@ -552,7 +595,7 @@ function ItemDetailContent({
       );
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '옷장으로 옮기지 못했어요.', 'Failed to move item to closet.')
       );
     } finally {
@@ -560,14 +603,13 @@ function ItemDetailContent({
     }
   };
 
-  const handleSave = async (e) => {
+  const handleSave = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!guardUserPermission(user, 'btn:closet:edit_delete')) return;
     setSaving(true);
     try {
       const trimmedMemo = memo.trim();
-      const resolvedMemo =
-        trimmedMemo === initialDisplayMemo ? rawMemoSource : trimmedMemo;
+      const resolvedMemo = trimmedMemo === initialDisplayMemo ? rawMemoSource : trimmedMemo;
 
       let payload;
       if (isOfficialLocked) {
@@ -635,12 +677,16 @@ function ItemDetailContent({
       onUpdated?.(res?.garment || { ...garment, ...payload });
       showToast?.(
         isOfficialLocked
-          ? tx(lang, '개인 메모와 구매 정보를 저장했어요.', 'Personal notes and purchase details saved.')
+          ? tx(
+              lang,
+              '개인 메모와 구매 정보를 저장했어요.',
+              'Personal notes and purchase details saved.'
+            )
           : tx(lang, '아이템 정보가 저장되었습니다.', 'Item details saved.')
       );
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '저장에 실패했습니다.', 'Failed to save changes.')
       );
     } finally {
@@ -659,7 +705,7 @@ function ItemDetailContent({
       showToast?.(tx(lang, '아이템이 삭제되었습니다.', 'Item deleted.'));
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '삭제에 실패했습니다.', 'Failed to delete item.')
       );
     } finally {
@@ -673,7 +719,7 @@ function ItemDetailContent({
     purchasePrice > 0
       ? `₩${Math.round(purchasePrice / Math.max(1, wearCount)).toLocaleString('ko-KR')}`
       : Array.isArray(garment.seasons) && garment.seasons.length > 0
-        ? garment.seasons.map((s) => localizeSeason(s, lang)).join('·')
+        ? garment.seasons.map((s: string) => localizeSeason(s, lang)).join('·')
         : tx(lang, '사계절', 'All-Season');
 
   return (
@@ -691,16 +737,17 @@ function ItemDetailContent({
         />
         {garment.color_hex && (
           <div className="hig-detail-color-chip tabular-nums">
-            <span
-              className="hig-detail-color-dot"
-              style={{ backgroundColor: garment.color_hex }}
-            />
+            <span className="hig-detail-color-dot" style={{ backgroundColor: garment.color_hex }} />
             <span>{localizeColorName(garment.color_name, lang) || garment.color_hex}</span>
           </div>
         )}
 
         {(hasBackImage || hasOriginalFront) && (
-          <div className="hig-detail-side-switcher" role="tablist" aria-label={tx(lang, '사진 면 전환', 'Switch garment view')}>
+          <div
+            className="hig-detail-side-switcher"
+            role="tablist"
+            aria-label={tx(lang, '사진 면 전환', 'Switch garment view')}
+          >
             <button
               type="button"
               role="tab"
@@ -765,12 +812,8 @@ function ItemDetailContent({
           </span>
         </div>
         <div className="hig-detail-kpi-cell">
-          <span className="hig-detail-kpi-label">
-            {tx(lang, '소재', 'MATERIAL')}
-          </span>
-          <span className="hig-detail-kpi-value">
-            {localizeMaterialLabel(fabric, lang)}
-          </span>
+          <span className="hig-detail-kpi-label">{tx(lang, '소재', 'MATERIAL')}</span>
+          <span className="hig-detail-kpi-value">{localizeMaterialLabel(fabric, lang)}</span>
         </div>
       </div>
 
@@ -781,8 +824,18 @@ function ItemDetailContent({
           data-item-detail-rarity-panel="true"
           style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <span className={`inv-rarity-pill ${rarity.isUnidentified && rarity.tier === 'normal' ? 'inv-grade-unidentified' : rarity.tokens.cssClass}`}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span
+              className={`inv-rarity-pill ${rarity.isUnidentified && rarity.tier === 'normal' ? 'inv-grade-unidentified' : rarity.tokens.cssClass}`}
+            >
               <ShieldCheck size={12} aria-hidden="true" />
               <span>
                 {lang === 'en' ? rarity.tokens.labelEn : rarity.tokens.labelKo}
@@ -827,7 +880,10 @@ function ItemDetailContent({
             )}
           </div>
           {!isPossessionVerified && (
-            <p style={{ margin: 0, fontSize: '0.75rem', lineHeight: 1.45, opacity: 0.72 }} data-ownership-proof-note="true">
+            <p
+              style={{ margin: 0, fontSize: '0.75rem', lineHeight: 1.45, opacity: 0.72 }}
+              data-ownership-proof-note="true"
+            >
               {garment.ownership_proof_method === 'receipt'
                 ? tx(
                     lang,
@@ -858,13 +914,30 @@ function ItemDetailContent({
             </div>
           )}
           {canUseAuthenticityGuard && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid var(--ag-border, rgba(255,255,255,0.1))' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                paddingTop: 6,
+                borderTop: '1px solid var(--ag-border, rgba(255,255,255,0.1))',
+              }}
+            >
               <span style={{ fontSize: '0.75rem', opacity: 0.78 }}>
                 {authenticityStatus === 'authentic'
-                  ? tx(lang, '정품 인증 완료 · 디지털 인증서 발급됨', 'Authenticated · Certificate issued')
+                  ? tx(
+                      lang,
+                      '정품 인증 완료 · 디지털 인증서 발급됨',
+                      'Authenticated · Certificate issued'
+                    )
                   : authenticityStatus === 'pending'
                     ? tx(lang, '정가품 감정이 진행 중입니다', 'Authenticity check in progress')
-                    : tx(lang, '글로벌·국내 제휴 정가품 검사', 'Global & Domestic Authenticity Guard')}
+                    : tx(
+                        lang,
+                        '글로벌·국내 제휴 정가품 검사',
+                        'Global & Domestic Authenticity Guard'
+                      )}
               </span>
               {authenticityStatus === 'authentic' || authenticityStatus === 'pending' ? (
                 <button
@@ -977,14 +1050,17 @@ function ItemDetailContent({
       <LivePossessionCamera
         open={liveVerifyOpen}
         purpose="possession_verify"
-        garmentId={garment.id}
+        garmentId={Number(garment.id)}
         lang={lang}
         title={tx(lang, '실물 소유 라이브 인증', 'Live Physical Verification')}
         onCaptured={async (capture) => {
           setLiveVerifyOpen(false);
           setVerifyingPossession(true);
           try {
-            const res = await verifyGarmentPossession(garment.id, capture.captureProofToken);
+            const res = await verifyGarmentPossession(
+              Number(garment.id),
+              capture.captureProofToken
+            );
             if (res?.ok && res.garment) {
               triggerHaptic('medium');
               onUpdated?.({ ...res.garment, rarity: res.rarity });
@@ -1000,12 +1076,16 @@ function ItemDetailContent({
             } else {
               showToast?.(
                 res?.error ||
-                  tx(lang, '실물 인증을 완료하지 못했어요.', 'Could not verify physical possession.')
+                  tx(
+                    lang,
+                    '실물 인증을 완료하지 못했어요.',
+                    'Could not verify physical possession.'
+                  )
               );
             }
           } catch (err) {
             showToast?.(
-              localizeApiMessage(err?.message, lang) ||
+              localizeApiMessage(errorMessageOf(err), lang) ||
                 tx(lang, '실물 인증 중 오류가 발생했어요.', 'Verification failed. Please retry.')
             );
           } finally {
@@ -1070,7 +1150,10 @@ function ItemDetailContent({
       )}
 
       {/* Unboxed Spec Summary Line (Fit + Wearing Details + Official/Wishlist Link) */}
-      {(fitLabel || detailTags.length > 0 || garment.official_source_url || garment.wishlist_url) && (
+      {(fitLabel ||
+        detailTags.length > 0 ||
+        garment.official_source_url ||
+        garment.wishlist_url) && (
         <div className="hig-detail-spec-strip">
           <div className="hig-detail-spec-text">
             {[
@@ -1168,7 +1251,11 @@ function ItemDetailContent({
               data-wish-dup-check-btn="true"
               onClick={() => void handleCheckDuplicate()}
             >
-              {dupChecking ? <Loader2 size={15} className="animate-spin" /> : <SearchCheck size={15} />}
+              {dupChecking ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <SearchCheck size={15} />
+              )}
               <span>{tx(lang, '중복 확인', 'Check duplicates')}</span>
             </button>
             <button
@@ -1198,17 +1285,27 @@ function ItemDetailContent({
                     : tx(lang, '옷장에 겹치는 옷이 없어요', 'No duplicate items found')}
                 </span>
                 <span className="tabular-nums">
-                  {tx(lang, `유사도 ${dupAnalysis.maxSimilarity || 0}%`, `${dupAnalysis.maxSimilarity || 0}% match`)}
+                  {tx(
+                    lang,
+                    `유사도 ${dupAnalysis.maxSimilarity || 0}%`,
+                    `${dupAnalysis.maxSimilarity || 0}% match`
+                  )}
                 </span>
               </div>
-              {dupAnalysis.summary && <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>}
+              {dupAnalysis.summary && (
+                <p className="text-xs opacity-75 m-0">{dupAnalysis.summary}</p>
+              )}
 
               {Array.isArray(dupAnalysis.similarItems) && dupAnalysis.similarItems.length > 0 && (
                 <div data-item-dup-similar="true">
                   <div className="sc-dup-sub-heading">
                     <span>{tx(lang, '내 옷장 비슷한 옷', 'Similar in Your Closet')}</span>
                     <span className="tabular-nums opacity-70">
-                      {tx(lang, `${dupAnalysis.similarItems.length}벌`, `${dupAnalysis.similarItems.length} items`)}
+                      {tx(
+                        lang,
+                        `${dupAnalysis.similarItems.length}벌`,
+                        `${dupAnalysis.similarItems.length} items`
+                      )}
                     </span>
                   </div>
                   <div className="sc-dup-similar-rail">
@@ -1224,7 +1321,11 @@ function ItemDetailContent({
                         >
                           <div className="sc-dup-similar-media">
                             <img
-                              src={resolveAssetUrl(simItem.image_url, simItem.category, simItem.subcategory)}
+                              src={resolveAssetUrl(
+                                simItem.image_url,
+                                simItem.category,
+                                simItem.subcategory
+                              )}
                               alt={simTitle}
                               loading="lazy"
                             />
@@ -1241,56 +1342,57 @@ function ItemDetailContent({
                 </div>
               )}
 
-              {Array.isArray(dupAnalysis.pairingOutfits) && dupAnalysis.pairingOutfits.length > 0 && (
-                <div data-item-dup-pairings="true">
-                  <div className="sc-dup-sub-heading">
-                    <span>{tx(lang, '내 옷과 어울리는 코디', 'Outfits with Your Closet')}</span>
-                  </div>
-                  <div className="sc-dup-pairing-list">
-                    {dupAnalysis.pairingOutfits.map((outfit, idx) => {
-                      const existing = Array.isArray(outfit.existingItems)
-                        ? outfit.existingItems
-                        : [];
-                      const label =
-                        lang === 'en'
-                          ? idx === 0
-                            ? 'Daily Pairing'
-                            : idx === 1
-                              ? 'Work Smart'
-                              : 'Weekend Casual'
-                          : outfit.label || tx(lang, '추천 코디', 'Outfit Pairing');
-                      return (
-                        <div
-                          key={outfit.key || `dup-pair-${idx}`}
-                          className="sc-dup-pairing-card"
-                          data-item-dup-pairing-card={outfit.key || idx}
-                        >
-                          <div className="sc-dup-pairing-thumbs">
-                            {existing.slice(0, 3).map((g, gIdx) => (
-                              <div
-                                key={`${outfit.key || idx}-${g.id ?? gIdx}`}
-                                className="sc-dup-pairing-thumb"
-                              >
-                                <img
-                                  src={resolveAssetUrl(g.image_url, g.category, g.subcategory)}
-                                  alt={localizeGarmentName(g.name || '', lang)}
-                                  loading="lazy"
-                                />
-                              </div>
-                            ))}
+              {Array.isArray(dupAnalysis.pairingOutfits) &&
+                dupAnalysis.pairingOutfits.length > 0 && (
+                  <div data-item-dup-pairings="true">
+                    <div className="sc-dup-sub-heading">
+                      <span>{tx(lang, '내 옷과 어울리는 코디', 'Outfits with Your Closet')}</span>
+                    </div>
+                    <div className="sc-dup-pairing-list">
+                      {dupAnalysis.pairingOutfits.map((outfit, idx) => {
+                        const existing = Array.isArray(outfit.existingItems)
+                          ? outfit.existingItems
+                          : [];
+                        const label =
+                          lang === 'en'
+                            ? idx === 0
+                              ? 'Daily Pairing'
+                              : idx === 1
+                                ? 'Work Smart'
+                                : 'Weekend Casual'
+                            : outfit.label || tx(lang, '추천 코디', 'Outfit Pairing');
+                        return (
+                          <div
+                            key={outfit.key || `dup-pair-${idx}`}
+                            className="sc-dup-pairing-card"
+                            data-item-dup-pairing-card={outfit.key || idx}
+                          >
+                            <div className="sc-dup-pairing-thumbs">
+                              {existing.slice(0, 3).map((g: LooseGarment, gIdx: number) => (
+                                <div
+                                  key={`${outfit.key || idx}-${g.id ?? gIdx}`}
+                                  className="sc-dup-pairing-thumb"
+                                >
+                                  <img
+                                    src={resolveAssetUrl(g.image_url, g.category, g.subcategory)}
+                                    alt={localizeGarmentName(g.name || '', lang)}
+                                    loading="lazy"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold truncate">{label}</span>
+                              <span className="opacity-65 shrink-0 tabular-nums">
+                                {tx(lang, `보유 ${existing.length}벌`, `${existing.length} owned`)}
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="font-semibold truncate">{label}</span>
-                            <span className="opacity-65 shrink-0 tabular-nums">
-                              {tx(lang, `보유 ${existing.length}벌`, `${existing.length} owned`)}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
               <div className="sc-dup-decision-row" data-item-dup-decisions="true">
                 <button
@@ -1334,11 +1436,10 @@ function ItemDetailContent({
                   </button>
                 ))}
               </div>
-              {realClosets.find((c) => c.closetKey === promoteTargetKey)?.closetType === 'shared' && (
+              {realClosets.find((c) => c.closetKey === promoteTargetKey)?.closetType ===
+                'shared' && (
                 <>
-                  <span className="sc-section-label">
-                    {tx(lang, '소유 구분', 'Ownership')}
-                  </span>
+                  <span className="sc-section-label">{tx(lang, '소유 구분', 'Ownership')}</span>
                   <div className="hig-quick-size-chips">
                     <button
                       type="button"
@@ -1398,7 +1499,11 @@ function ItemDetailContent({
                         style={{ width: 44, height: 44, borderRadius: 10, objectFit: 'cover' }}
                       />
                       <span style={{ flex: 1, fontSize: 12, fontWeight: 600 }}>
-                        {tx(lang, '실물 라이브 촬영 완료 (+40 XP)', 'Live verification ready (+40 XP)')}
+                        {tx(
+                          lang,
+                          '실물 라이브 촬영 완료 (+40 XP)',
+                          'Live verification ready (+40 XP)'
+                        )}
                       </span>
                       <button
                         type="button"
@@ -1420,7 +1525,13 @@ function ItemDetailContent({
                       }}
                     >
                       <Camera size={13} aria-hidden="true" style={{ marginRight: 5 }} />
-                      <span>{tx(lang, '라이브 카메라로 1회 실물 촬영', 'Take 1 Live Verification Photo')}</span>
+                      <span>
+                        {tx(
+                          lang,
+                          '라이브 카메라로 1회 실물 촬영',
+                          'Take 1 Live Verification Photo'
+                        )}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -1465,7 +1576,13 @@ function ItemDetailContent({
                       onClick={() => promoteReceiptInputRef.current?.click()}
                     >
                       <ReceiptText size={13} aria-hidden="true" style={{ marginRight: 5 }} />
-                      <span>{tx(lang, '영수증 · 주문내역 사진 올리기', 'Attach Receipt or Order Screenshot')}</span>
+                      <span>
+                        {tx(
+                          lang,
+                          '영수증 · 주문내역 사진 올리기',
+                          'Attach Receipt or Order Screenshot'
+                        )}
+                      </span>
                     </button>
                   )}
                   <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45, opacity: 0.72 }}>
@@ -1522,7 +1639,11 @@ function ItemDetailContent({
       )}
 
       {/* Editable Metadata Form */}
-      <form onSubmit={handleSave} className="hig-detail-edit-form" data-official-locked={isOfficialLocked ? 'true' : 'false'}>
+      <form
+        onSubmit={handleSave}
+        className="hig-detail-edit-form"
+        data-official-locked={isOfficialLocked ? 'true' : 'false'}
+      >
         {isOfficialLocked && (
           <div className="acq-notice-box" data-item-detail-lock-notice="true">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
@@ -1920,7 +2041,11 @@ function ItemDetailContent({
               {formatCareSummaryTokens(careProfile, lang).join(' · ')}
             </div>
 
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tx(lang, '세탁 방식', 'Wash Method')}>
+            <div
+              className="flex flex-wrap gap-1.5"
+              role="radiogroup"
+              aria-label={tx(lang, '세탁 방식', 'Wash Method')}
+            >
               {CARE_WASH_METHOD_OPTIONS.map((opt) => {
                 const active = careProfile.washMethod === opt.key;
                 return (
@@ -2037,7 +2162,11 @@ function ItemDetailContent({
                   className="w-14 h-14 rounded-lg object-cover border border-black/10 dark:border-white/15 shrink-0"
                 />
                 <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                  {tx(lang, '등록 시 촬영한 내부 세탁탭 사진이 보관되어 있습니다.', 'Captured care label photo archived.')}
+                  {tx(
+                    lang,
+                    '등록 시 촬영한 내부 세탁탭 사진이 보관되어 있습니다.',
+                    'Captured care label photo archived.'
+                  )}
                 </span>
               </div>
             )}
@@ -2057,8 +2186,16 @@ function ItemDetailContent({
                   );
                   showToast?.(
                     added
-                      ? tx(lang, '스마트 세탁 바구니에 담았습니다.', 'Added to Smart Laundry Basket.')
-                      : tx(lang, '세탁 바구니에서 제외했습니다.', 'Removed from Smart Laundry Basket.')
+                      ? tx(
+                          lang,
+                          '스마트 세탁 바구니에 담았습니다.',
+                          'Added to Smart Laundry Basket.'
+                        )
+                      : tx(
+                          lang,
+                          '세탁 바구니에서 제외했습니다.',
+                          'Removed from Smart Laundry Basket.'
+                        )
                   );
                 }}
                 className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
@@ -2098,7 +2235,11 @@ function ItemDetailContent({
             id="detail-care-input"
             type="text"
             className="hig-native-input"
-            placeholder={tx(lang, '드라이클리닝 또는 찬물 단독 세탁', 'Dry clean or cold gentle wash')}
+            placeholder={tx(
+              lang,
+              '드라이클리닝 또는 찬물 단독 세탁',
+              'Dry clean or cold gentle wash'
+            )}
             value={careTip}
             disabled={isOfficialLocked}
             onChange={(e) => setCareTip(e.target.value)}
@@ -2177,13 +2318,15 @@ function ItemDetailContent({
         open={resaleKitOpen}
         onClose={() => setResaleKitOpen(false)}
         initialTab="resale"
-        garment={{
-          ...garment,
-          name,
-          brand,
-          fabric,
-          price: Number(price) || garment.price || 0,
-        }}
+        garment={
+          {
+            ...garment,
+            name,
+            brand,
+            fabric,
+            price: Number(price) || garment.price || 0,
+          } as GarmentRecord
+        }
         lang={lang}
         showToast={showToast}
       />
@@ -2207,7 +2350,7 @@ export default function ItemDetailSheet({
   onXpAwarded,
   onProgressionUpdated,
   showToast,
-}) {
+}: ItemDetailSheetProps) {
   if (!open || !garment) return null;
 
   const displayTitle = localizeGarmentName(garment.name, lang);

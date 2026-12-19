@@ -16,11 +16,9 @@ import {
   CARBON_DOM_CONTRACT,
   WARDROBE_PILL_FILTERS,
   normalizeWardrobeCategoryKey,
+  type GarmentRecord,
 } from '../contracts/carbonDesignContract.ts';
-import {
-  classifyAccessoryOrJewelryPart,
-  isJewelryGarment,
-} from '../services/fittingRenderer.ts';
+import { classifyAccessoryOrJewelryPart, isJewelryGarment } from '../services/fittingRenderer.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
@@ -39,7 +37,7 @@ import {
 } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { computeNextVisibleBatch } from '../utils/resourcePriority.ts';
-import AddGarmentModal from './AddGarmentModal.jsx';
+import AddGarmentModal from './AddGarmentModal.tsx';
 import BatchGarmentUploadSheet from './BatchGarmentUploadSheet.tsx';
 import ClosetSwitcherDropdown from './ClosetSwitcherDropdown.tsx';
 import GarmentObject25D from './GarmentObject25D.tsx';
@@ -49,6 +47,51 @@ import StoreQuickCheckModal from './StoreQuickCheckModal.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.tsx';
 import '../styles/sharedClosetWishlist.css';
+import type { RealClosetSummary } from '../services/closetService.ts';
+import type { CareMapServiceType } from '../utils/garmentCareEngine.ts';
+import type { StoreQuickCheckStudioPayload } from './StoreQuickCheckModal.tsx';
+import type { HeaderUtilityNavProps } from './ui/HeaderNav.tsx';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
+
+export interface WardrobeViewProps {
+  user?: LooseRecord | null;
+  activeCloset?: string;
+  garments?: LooseGarment[];
+  wishlistGarments?: LooseGarment[];
+  realClosets?: RealClosetSummary[];
+  wishlistClosetKey?: string | null;
+  wardrobeMode?: string;
+  onChangeWardrobeMode?: (mode: string) => void;
+  onSelectRealCloset?: (closetKey: string) => void;
+  onOpenShareModal?: () => void;
+  onTryInOutfits?: (garment: LooseGarment) => void;
+  onTryStoreCandidateInStudio?: (payload: StoreQuickCheckStudioPayload) => void;
+  loading?: boolean;
+  theme?: HeaderUtilityNavProps['theme'];
+  lang?: 'ko' | 'en';
+  skinProfile?: HeaderUtilityNavProps['skinProfile'];
+  progression?: LooseRecord | null;
+  onOpenMasterySheet?: () => void;
+  onOpenClosetAi?: () => void;
+  onOpenProfile?: HeaderUtilityNavProps['onOpenProfile'];
+  onOpenAccount?: HeaderUtilityNavProps['onOpenAccount'];
+  onSelectGarment?: (garment: LooseGarment) => void;
+  onGarmentRegistered?: (
+    garment: LooseGarment | null,
+    savedToWishlist?: boolean,
+    xpAwards?: LooseRecord | null
+  ) => void;
+  onClosetUpdated?: (garment: LooseGarment | null) => void;
+  onRequestPremiumFeature?: (featureKey: string, onGranted?: () => void) => void;
+  onOpenCareArchive?: (section: string) => void;
+  showToast?: (message: string) => void;
+}
+
+interface CareMapState {
+  open: boolean;
+  garment: LooseGarment | null;
+  serviceType: CareMapServiceType | null;
+}
 
 const WARDROBE_INITIAL_VISIBLE = 16;
 const WARDROBE_VISIBLE_BATCH = 20;
@@ -101,7 +144,7 @@ export default function WardrobeView({
   realClosets = [],
   wishlistClosetKey: _wishlistClosetKey = null,
   wardrobeMode = 'real',
-  onChangeWardrobeMode: _onChangeWardrobeMode,
+  onChangeWardrobeMode,
   onSelectRealCloset,
   onOpenShareModal,
   onTryInOutfits: _onTryInOutfits,
@@ -121,7 +164,7 @@ export default function WardrobeView({
   onRequestPremiumFeature,
   onOpenCareArchive,
   showToast,
-}) {
+}: WardrobeViewProps) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeSubPart, setActiveSubPart] = useState('all');
   const [rarityFilter, setRarityFilter] = useState('all');
@@ -132,7 +175,7 @@ export default function WardrobeView({
   }); // 'all' | 'me' | 'shared' | `u:${id}`
   const ownerFilter =
     ownerFilterSelection.scope === ownerFilterScope ? ownerFilterSelection.value : 'all';
-  const setOwnerFilter = (nextValue) => {
+  const setOwnerFilter = (nextValue: string) => {
     setOwnerFilterSelection({ scope: ownerFilterScope, value: nextValue });
   };
   const [searchQuery, setSearchQuery] = useState('');
@@ -143,8 +186,12 @@ export default function WardrobeView({
   const [storeCheckOpen, setStoreCheckOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
   const [laundryCount, setLaundryCount] = useState(() => loadLaundryBasket().garmentIds.length);
-  const [careMapState, setCareMapState] = useState({ open: false, garment: null, serviceType: null });
-  const ensuredSeedRef = useRef(new Set());
+  const [careMapState, setCareMapState] = useState<CareMapState>({
+    open: false,
+    garment: null,
+    serviceType: null,
+  });
+  const ensuredSeedRef = useRef(new Set<string>());
 
   const isMemberAccount = Boolean(
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
@@ -175,8 +222,9 @@ export default function WardrobeView({
   }, [isSharedCloset, activeRealClosetMeta, lang]);
 
   useEffect(() => {
-    const syncBasketCount = (ev) => {
-      const next = ev?.detail || loadLaundryBasket();
+    const syncBasketCount = (ev: Event) => {
+      const next =
+        (ev as CustomEvent<ReturnType<typeof loadLaundryBasket>>)?.detail || loadLaundryBasket();
       setLaundryCount(Array.isArray(next.garmentIds) ? next.garmentIds.length : 0);
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasketCount);
@@ -209,8 +257,7 @@ export default function WardrobeView({
     if (ownerFilter === 'me') {
       return displaySourceGarments.filter(
         (item) =>
-          item.ownership_scope !== 'shared' &&
-          Number(item.owner_user_id || myUserId) === myUserId
+          item.ownership_scope !== 'shared' && Number(item.owner_user_id || myUserId) === myUserId
       );
     }
     if (ownerFilter.startsWith('u:')) {
@@ -304,10 +351,19 @@ export default function WardrobeView({
   }, [categoryFilteredGarments, rarityById, rarityFilter, searchQuery, sortBy, lang]);
 
   const [visibleCount, setVisibleCount] = useState(WARDROBE_INITIAL_VISIBLE);
-  const loadMoreSentinelRef = useRef(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   useResetOnChange(
-    [activeCategory, activeSubPart, rarityFilter, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode],
+    [
+      activeCategory,
+      activeSubPart,
+      rarityFilter,
+      ownerFilter,
+      searchQuery,
+      sortBy,
+      activeCloset,
+      wardrobeMode,
+    ],
     () => setVisibleCount(WARDROBE_INITIAL_VISIBLE)
   );
 
@@ -355,12 +411,12 @@ export default function WardrobeView({
     ensuredSeedRef.current.add(guardKey);
 
     let cancelled = false;
-    apiFetch('/garments/ensure-material-seeds', {
+    apiFetch<{ inserted?: number }>('/garments/ensure-material-seeds', {
       method: 'POST',
       body: JSON.stringify({ closet_owner: closetKey }),
     })
       .then((res) => {
-        if (!cancelled && res?.inserted > 0) {
+        if (!cancelled && Number(res?.inserted) > 0) {
           onGarmentRegistered?.(null);
         }
       })
@@ -463,7 +519,7 @@ export default function WardrobeView({
           {isMemberAccount && realClosets.length > 0 ? (
             <ClosetSwitcherDropdown
               realClosets={realClosets}
-              activeRealClosetKey={activeCloset}
+              activeRealClosetKey={activeCloset || ''}
               lang={lang}
               onSelectCloset={(key) => {
                 onSelectRealCloset?.(key);
@@ -663,10 +719,7 @@ export default function WardrobeView({
 
       {/* Relocated Wardrobe Item Count Pill (Cleanly clear of top-bar utilities) */}
       <div className="hig-wardrobe-meta-row">
-        <span
-          id={CARBON_DOM_CONTRACT.wardrobeItemCountId}
-          className="hig-item-count tabular-nums"
-        >
+        <span id={CARBON_DOM_CONTRACT.wardrobeItemCountId} className="hig-item-count tabular-nums">
           {displaySourceGarments.length} ITEMS
         </span>
       </div>
@@ -824,7 +877,9 @@ export default function WardrobeView({
                 const wearCount = Number(item.wear_count || 0);
                 const isAboveFold = idx < WARDROBE_HIGH_PRIORITY_COUNT;
 
-                const rarity = rarityById.get(item.id) || computeGarmentInventoryGrade(item, displaySourceGarments);
+                const rarity =
+                  rarityById.get(item.id) ||
+                  computeGarmentInventoryGrade(item, displaySourceGarments);
                 const frameClass =
                   rarity.isUnidentified && rarity.tier === 'normal'
                     ? 'inv-grade-unidentified'
@@ -878,14 +933,19 @@ export default function WardrobeView({
                         )}
                       </div>
                       <div className="hig-garment-meta">
-                        <span className={`hig-garment-name inv-rarity-name ${rarity.tokens.cssClass}`}>
+                        <span
+                          className={`hig-garment-name inv-rarity-name ${rarity.tokens.cssClass}`}
+                        >
                           {displayName}
                         </span>
                         {subtitle ? (
                           <span className="hig-garment-brand tabular-nums">{subtitle}</span>
                         ) : null}
                         {badgeText ? (
-                          <span className={`inv-rarity-pill ${pillClass}`} style={{ marginTop: 4, alignSelf: 'flex-start' }}>
+                          <span
+                            className={`inv-rarity-pill ${pillClass}`}
+                            style={{ marginTop: 4, alignSelf: 'flex-start' }}
+                          >
                             {badgeText}
                           </span>
                         ) : null}
@@ -914,7 +974,11 @@ export default function WardrobeView({
         isSharedCloset={isSharedCloset}
         lang={lang}
         onClose={() => setAddModalOpen(false)}
-        onRegistered={(created, _savedToWishlist, xpAwards) => {
+        onRegistered={(
+          created: LooseGarment | null,
+          _savedToWishlist: boolean,
+          xpAwards: LooseRecord | null
+        ) => {
           onGarmentRegistered?.(created, false, xpAwards);
         }}
         showToast={showToast}
@@ -928,7 +992,7 @@ export default function WardrobeView({
         lang={lang}
         onOpenCareMap={(garment, serviceType) => {
           setLaundryModalOpen(false);
-          setCareMapState({ open: true, garment, serviceType });
+          setCareMapState({ open: true, garment, serviceType: serviceType ?? null });
         }}
         onOpenCareArchive={onOpenCareArchive}
         showToast={showToast}
@@ -955,13 +1019,13 @@ export default function WardrobeView({
         user={user}
         lang={lang}
         theme={theme}
-        garments={garments}
+        garments={garments as GarmentRecord[]}
         activeCloset={activeCloset}
         onClosetUpdated={(created) => {
           if (created) {
             onGarmentRegistered?.(created, false);
           }
-          onClosetUpdated?.(created);
+          onClosetUpdated?.(created ?? null);
         }}
         onTryInStudio={
           onTryStoreCandidateInStudio

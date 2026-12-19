@@ -184,7 +184,7 @@ test('P0-2: sanitizeGarmentCareProfile safely defaults fallback when called with
 });
 
 test('P0-2: AddGarmentModal passes fallback to sanitizeGarmentCareProfile and hides raw JS errors', () => {
-  const src = readRepoFile('src/components/AddGarmentModal.jsx');
+  const src = readRepoFile('src/components/AddGarmentModal.tsx');
   assert.ok(
     !/sanitizeGarmentCareProfile\(\{\s*\.\.\.a\.care_profile[\s\S]{0,220}?\}\s*\)/.test(src),
     'AddGarmentModal must pass an explicit inferred fallback argument to sanitizeGarmentCareProfile'
@@ -268,7 +268,7 @@ test('P1-2: garmentFitSummary syncs stale waist tokens in AI name and builds liv
   });
   assert.deepEqual(noBeltTokens, ['고무줄 밴딩', '벨트 불가']);
 
-  const addGarmentSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+  const addGarmentSrc = readRepoFile('src/components/AddGarmentModal.tsx');
   assert.ok(
     addGarmentSrc.includes('data-garment-fit-summary="true"'),
     'AddGarmentModal Step 2 must render a live reactive fit summary banner'
@@ -279,7 +279,7 @@ test('P1-2: garmentFitSummary syncs stale waist tokens in AI name and builds liv
 // [P1-3] CBT #3 (Issue #24): Obvious "본인 사진 변경" entry point across tabs
 // ============================================================================
 test('P1-3: SkinToneAnalysisModal & AccountSettingsSheet provide direct portrait change entry points', () => {
-  const modalSrc = readRepoFile('src/components/SkinToneAnalysisModal.jsx');
+  const modalSrc = readRepoFile('src/components/SkinToneAnalysisModal.tsx');
   assert.ok(
     modalSrc.includes('data-profile-change-photo-btn="true"'),
     'AI Fitting Model card in SkinToneAnalysisModal must include a clickable portrait change button across all tabs'
@@ -289,7 +289,7 @@ test('P1-3: SkinToneAnalysisModal & AccountSettingsSheet provide direct portrait
     'Portrait change button must provide clear localized KO/EN copy'
   );
 
-  const settingsSrc = readRepoFile('src/components/AccountSettingsSheet.jsx');
+  const settingsSrc = readRepoFile('src/components/AccountSettingsSheet.tsx');
   assert.ok(
     settingsSrc.includes('본인 사진 변경'),
     'AccountSettingsSheet must expose an unmistakable 본인 사진 변경 shortcut'
@@ -390,7 +390,7 @@ test('P2-1: garmentSizeSystem supports inch slider, KR 44-88, KR 85-115, alpha, 
     'GarmentSizePicker must render an accessible inch/mm range slider, tabpanel, and preserve #add-garment-size-input'
   );
 
-  const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+  const modalSrc = readRepoFile('src/components/AddGarmentModal.tsx');
   assert.ok(
     modalSrc.includes('GarmentSizePicker') && !modalSrc.includes('QUICK_SIZES'),
     'AddGarmentModal must integrate GarmentSizePicker and remove duplicate legacy QUICK_SIZES'

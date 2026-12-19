@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,7 +25,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import NewAcquisitionWizard from './NewAcquisitionWizard.jsx';
+import NewAcquisitionWizard from './NewAcquisitionWizard.tsx';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import '../styles/garmentAcquisition.css';
 import {
@@ -37,6 +45,9 @@ import {
   loadGarmentDraft,
   normalizeDraftScopeKey,
   saveGarmentDraft,
+  type AddGarmentExistingDraft,
+  type GarmentRegistrationDraft,
+  type NewAcquisitionDraft,
 } from '../services/garmentDraftStore.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
@@ -67,10 +78,7 @@ import {
   WAIST_TYPE_OPTIONS,
   computeTemperatureRange,
 } from '../shared/garmentMetadata.ts';
-import {
-  CompactPreviewBar,
-  OfficialProductProposalCard,
-} from './GarmentRegistrationBanner.tsx';
+import { CompactPreviewBar, OfficialProductProposalCard } from './GarmentRegistrationBanner.tsx';
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
@@ -85,6 +93,42 @@ import {
   syncGarmentNameWithWaistType,
 } from '../utils/garmentFitSummary.ts';
 import GarmentSizePicker from './garment/GarmentSizePicker.tsx';
+import { errorMessageOf } from '../utils/errorDetails.ts';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
+
+type RegisteredCallback = (
+  garment: LooseGarment | null,
+  savedToWishlist: boolean,
+  xpAwards: LooseRecord | null
+) => void;
+
+interface AddGarmentFormProps {
+  activeCloset?: string;
+  isWishlistMode?: boolean;
+  isSharedCloset?: boolean;
+  lang?: 'ko' | 'en';
+  initialDraft?: AddGarmentExistingDraft | null;
+  onDraftChange?: (draft: AddGarmentExistingDraft) => void;
+  onClose?: () => void;
+  onRegistered?: RegisteredCallback;
+  showToast?: (message: string) => void;
+}
+
+export interface AddGarmentModalProps {
+  open: boolean;
+  activeCloset?: string;
+  realClosetKey?: string;
+  wishlistClosetKey?: string;
+  isWishlistMode?: boolean;
+  isSharedCloset?: boolean;
+  lang?: 'ko' | 'en';
+  onClose?: () => void;
+  onRegistered?: RegisteredCallback;
+  showToast?: (message: string) => void;
+}
+
+type AddGarmentModalContentProps = Omit<AddGarmentModalProps, 'open'>;
+type GarmentEntryMode = 'choose' | GarmentRegistrationDraft['entryMode'];
 
 const ACCESSORY_SUBTYPE_OPTIONS = [
   { key: 'bag', ko: '크로스·숄더백', en: 'Crossbody / Shoulder' },
@@ -122,18 +166,18 @@ function AddGarmentForm({
   onClose,
   onRegistered,
   showToast,
-}) {
+}: AddGarmentFormProps) {
   const isWishlistTarget = Boolean(
     isWishlistMode || String(activeCloset || '').includes('__wishlist')
   );
-  const frontCameraRef = useRef(null);
-  const backCameraRef = useRef(null);
-  const tagCameraRef = useRef(null);
-  const careLabelCameraRef = useRef(null);
+  const frontCameraRef = useRef<HTMLInputElement | null>(null);
+  const backCameraRef = useRef<HTMLInputElement | null>(null);
+  const tagCameraRef = useRef<HTMLInputElement | null>(null);
+  const careLabelCameraRef = useRef<HTMLInputElement | null>(null);
 
   const mountedRef = useRef(true);
   const dirtyFieldsRef = useRef(
-    new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : [])
+    new Set<string>(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : [])
   );
   const cutoutRunIdRef = useRef(0);
 
@@ -166,21 +210,25 @@ function AddGarmentForm({
   const [loadingSlot, setLoadingSlot] = useState('');
 
   // Background cutout pipeline state
-  const [activePreviewSide, setActivePreviewSide] = useState(() =>
+  const [activePreviewSide, setActivePreviewSide] = useState<'front' | 'back'>(() =>
     initialDraft?.activePreviewSide === 'back' ? 'back' : 'front'
   );
   const [showOriginal, setShowOriginal] = useState(() => Boolean(initialDraft?.showOriginal));
-  const [frontCutout, setFrontCutout] = useState(() => initialDraft?.frontCutout ?? null);
-  const [backCutout, setBackCutout] = useState(() => initialDraft?.backCutout ?? null);
+  const [frontCutout, setFrontCutout] = useState<LooseRecord | null>(
+    () => initialDraft?.frontCutout ?? null
+  );
+  const [backCutout, setBackCutout] = useState<LooseRecord | null>(
+    () => initialDraft?.backCutout ?? null
+  );
   const [cutoutStatusFront, setCutoutStatusFront] = useState(() =>
     initialDraft?.cutoutStatusFront === 'processing'
       ? 'idle'
-      : initialDraft?.cutoutStatusFront ?? 'idle'
+      : (initialDraft?.cutoutStatusFront ?? 'idle')
   );
   const [cutoutStatusBack, setCutoutStatusBack] = useState(() =>
     initialDraft?.cutoutStatusBack === 'processing'
       ? 'idle'
-      : initialDraft?.cutoutStatusBack ?? 'idle'
+      : (initialDraft?.cutoutStatusBack ?? 'idle')
   );
   const [needsStudioFront, setNeedsStudioFront] = useState(() =>
     Boolean(initialDraft?.needsStudioFront)
@@ -188,24 +236,22 @@ function AddGarmentForm({
   const [needsStudioBack, setNeedsStudioBack] = useState(() =>
     Boolean(initialDraft?.needsStudioBack)
   );
-  const [studioBusySide, setStudioBusySide] = useState('');
-  const [cutoutSource, setCutoutSource] = useState(
-    () => initialDraft?.cutoutSource ?? 'local_ml'
-  );
+  const [studioBusySide, setStudioBusySide] = useState<'' | 'front' | 'back'>('');
+  const [cutoutSource, setCutoutSource] = useState(() => initialDraft?.cutoutSource ?? 'local_ml');
 
   // AI analysis + Official Brand DB Lookup & Sync Modal state
   const [analysisStatus, setAnalysisStatus] = useState(() =>
-    initialDraft?.analysisStatus === 'analyzing'
-      ? 'idle'
-      : initialDraft?.analysisStatus ?? 'idle'
+    initialDraft?.analysisStatus === 'analyzing' ? 'idle' : (initialDraft?.analysisStatus ?? 'idle')
   ); // idle | analyzing | ready | fallback
   const [analysisNote, setAnalysisNote] = useState(() => initialDraft?.analysisNote ?? '');
   const [webLookupStatus, setWebLookupStatus] = useState(() =>
     initialDraft?.webLookupStatus === 'searching'
       ? 'idle'
-      : initialDraft?.webLookupStatus ?? 'idle'
+      : (initialDraft?.webLookupStatus ?? 'idle')
   ); // idle | searching | found | not_found | applied_all | applied_info_only | dismissed
-  const [webMatch, setWebMatch] = useState(() => initialDraft?.webMatch ?? null);
+  const [webMatch, setWebMatch] = useState<LooseRecord | null>(
+    () => initialDraft?.webMatch ?? null
+  );
   const [officialImageCutout, setOfficialImageCutout] = useState(
     () => initialDraft?.officialImageCutout ?? null
   );
@@ -237,16 +283,16 @@ function AddGarmentForm({
   );
 
   // Step 2: Wearing details, seasons, mood, fit note
-  const [garmentDetails, setGarmentDetails] = useState(() => initialDraft?.garmentDetails ?? {});
+  const [garmentDetails, setGarmentDetails] = useState<LooseRecord>(
+    () => initialDraft?.garmentDetails ?? {}
+  );
   const [seasons, setSeasons] = useState(() =>
     Array.isArray(initialDraft?.seasons) && initialDraft.seasons.length > 0
       ? [...initialDraft.seasons]
       : ['봄', '가을']
   );
   const [thickness, setThickness] = useState(() => initialDraft?.thickness ?? 'medium');
-  const [waterResistant, setWaterResistant] = useState(() =>
-    Boolean(initialDraft?.waterResistant)
-  );
+  const [waterResistant, setWaterResistant] = useState(() => Boolean(initialDraft?.waterResistant));
   const [styleMood, setStyleMood] = useState(() => initialDraft?.styleMood ?? 'minimal');
   const [formality, setFormality] = useState(() => initialDraft?.formality ?? 'smart');
   const [fitNote, setFitNote] = useState(() => initialDraft?.fitNote ?? '');
@@ -269,7 +315,7 @@ function AddGarmentForm({
     () => initialDraft?.materialComposition ?? ''
   );
   const [careTip, setCareTip] = useState(() => initialDraft?.careTip ?? '');
-  const [careProfileOverride, setCareProfileOverride] = useState(
+  const [careProfileOverride, setCareProfileOverride] = useState<LooseRecord | null>(
     () => initialDraft?.careProfileOverride ?? null
   );
   const [officialSourceUrl, setOfficialSourceUrl] = useState(
@@ -413,9 +459,7 @@ function AddGarmentForm({
         inferred
       );
     }
-    return careLabelPreview
-      ? { ...inferred, careLabelImageUrl: careLabelPreview }
-      : inferred;
+    return careLabelPreview ? { ...inferred, careLabelImageUrl: careLabelPreview } : inferred;
   }, [
     name,
     category,
@@ -429,7 +473,7 @@ function AddGarmentForm({
     careLabelPreview,
   ]);
 
-  const markDirty = (field) => {
+  const markDirty = (field: string) => {
     dirtyFieldsRef.current.add(field);
   };
 
@@ -452,7 +496,7 @@ function AddGarmentForm({
         ? JEWELRY_SUBTYPE_OPTIONS
         : SUBCATEGORY_OPTIONS_BY_CATEGORY[category] || null;
 
-  const handleSelectCategory = (nextCat, userTriggered = true) => {
+  const handleSelectCategory = (nextCat: string, userTriggered = true) => {
     if (userTriggered) markDirty('category');
     setCategory(nextCat);
     if (nextCat === 'accessory') {
@@ -470,7 +514,7 @@ function AddGarmentForm({
     }
   };
 
-  const handleSelectSubpart = (nextSub) => {
+  const handleSelectSubpart = (nextSub: string) => {
     markDirty('subcategory');
     setSubcategory(nextSub);
     if (BAG_SUBCATEGORY_SET.has(nextSub)) {
@@ -480,7 +524,10 @@ function AddGarmentForm({
     }
   };
 
-  const handlePickPhoto = async (slot, event) => {
+  const handlePickPhoto = async (
+    slot: 'front' | 'back' | 'tag' | 'care_label',
+    event: ChangeEvent<HTMLInputElement>
+  ) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
@@ -510,7 +557,7 @@ function AddGarmentForm({
       triggerHaptic('selection');
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '사진을 불러오지 못했습니다.', 'Failed to read photo.')
       );
     } finally {
@@ -518,10 +565,10 @@ function AddGarmentForm({
     }
   };
 
-  const triggerWebLookup = async (params, { openModalOnMatch = false } = {}) => {
+  const triggerWebLookup = async (params: LooseRecord, { openModalOnMatch = false } = {}) => {
     setWebLookupStatus('searching');
     try {
-      const res = await apiFetch('/garments/web-lookup', {
+      const res = await apiFetch<{ match?: LooseRecord }>('/garments/web-lookup', {
         method: 'POST',
         body: JSON.stringify({ ...params, lang }),
       });
@@ -601,7 +648,7 @@ function AddGarmentForm({
       };
 
       if (tagPreviews.length > 0) {
-        const visionRes = await apiFetch('/garments/vision-analyze', {
+        const visionRes = await apiFetch<{ analysis?: LooseRecord }>('/garments/vision-analyze', {
           method: 'POST',
           body: JSON.stringify({
             front_image: frontCutout?.cutoutDataUrl || frontPreview || null,
@@ -639,8 +686,12 @@ function AddGarmentForm({
     } catch (err) {
       if (mountedRef.current) {
         showToast?.(
-          localizeApiMessage(err?.message, lang) ||
-            tx(lang, '라벨 분석 및 공식 DB 검색에 실패했습니다.', 'Label scan & brand DB search failed.')
+          localizeApiMessage(errorMessageOf(err), lang) ||
+            tx(
+              lang,
+              '라벨 분석 및 공식 DB 검색에 실패했습니다.',
+              'Label scan & brand DB search failed.'
+            )
         );
       }
     } finally {
@@ -693,7 +744,9 @@ function AddGarmentForm({
           setFrontCutout(frontRes);
           frontCutoutPreview = frontRes?.cutoutDataUrl || null;
           setCutoutStatusFront('ready_local');
-          setCutoutSource(frontRes.providerId === 'ondevice-ml-cutout-v1' ? 'local_ml' : 'client_fast');
+          setCutoutSource(
+            frontRes.providerId === 'ondevice-ml-cutout-v1' ? 'local_ml' : 'client_fast'
+          );
           if (frontRes.quality?.needsStudioRefinement) {
             setNeedsStudioFront(true);
           }
@@ -733,7 +786,7 @@ function AddGarmentForm({
       const visionFrontImage = frontCutoutPreview || frontPreview;
       const visionBackImage = backCutoutPreview || backPreview;
       try {
-        const res = await apiFetch('/garments/vision-analyze', {
+        const res = await apiFetch<{ analysis?: LooseRecord }>('/garments/vision-analyze', {
           method: 'POST',
           body: JSON.stringify({
             front_image: visionFrontImage,
@@ -847,8 +900,8 @@ function AddGarmentForm({
         setAnalysisStatus('fallback');
         setAnalysisNote(
           sanitizeAnalysisErrorMessage(
-            err?.message,
-            localizeApiMessage(err?.message, lang),
+            errorMessageOf(err),
+            localizeApiMessage(errorMessageOf(err), lang),
             lang
           )
         );
@@ -856,7 +909,7 @@ function AddGarmentForm({
     })();
   };
 
-  const handleRunStudioRefinement = async (side = activePreviewSide) => {
+  const handleRunStudioRefinement = async (side: 'front' | 'back' = activePreviewSide) => {
     const sourceImg = side === 'back' ? backPreview : frontPreview;
     if (!sourceImg || studioBusySide) return;
 
@@ -865,7 +918,7 @@ function AddGarmentForm({
     else setCutoutStatusBack('processing_studio');
 
     try {
-      const res = await apiFetch('/garments/studio-cutout', {
+      const res = await apiFetch<{ studioImageDataUrl?: string }>('/garments/studio-cutout', {
         method: 'POST',
         body: JSON.stringify({
           image_data: sourceImg,
@@ -907,8 +960,8 @@ function AddGarmentForm({
         else setCutoutStatusBack(backCutout ? 'ready_local' : 'needs_studio');
         showToast?.(
           sanitizeAnalysisErrorMessage(
-            err?.message,
-            localizeApiMessage(err?.message, lang),
+            errorMessageOf(err),
+            localizeApiMessage(errorMessageOf(err), lang),
             lang,
             {
               ko: 'AI 스튜디오 보정을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.',
@@ -922,7 +975,7 @@ function AddGarmentForm({
     }
   };
 
-  const applyOfficialMatchFields = (includePhoto) => {
+  const applyOfficialMatchFields = (includePhoto: boolean) => {
     if (!webMatch) return;
     if (webMatch.official_name) setName(webMatch.official_name);
     if (webMatch.brand) setBrand(webMatch.brand);
@@ -952,14 +1005,20 @@ function AddGarmentForm({
       );
     } else {
       setWebLookupStatus('applied_info_only');
-      showToast?.(
-        tx(lang, '공식 상품 정보를 반영했어요.', 'Applied official product specs.')
-      );
+      showToast?.(tx(lang, '공식 상품 정보를 반영했어요.', 'Applied official product specs.'));
     }
     triggerHaptic('medium');
   };
 
-  const handleConfirmSyncModal = ({ patch, applyOfficialPhoto, appliedCount }) => {
+  const handleConfirmSyncModal = ({
+    patch,
+    applyOfficialPhoto,
+    appliedCount,
+  }: {
+    patch: LooseRecord;
+    applyOfficialPhoto: boolean;
+    appliedCount: number;
+  }) => {
     if (patch.name) {
       markDirty('name');
       setName(patch.name);
@@ -1026,7 +1085,7 @@ function AddGarmentForm({
     );
   };
 
-  const handleToggleSeason = (seasonKey) => {
+  const handleToggleSeason = (seasonKey: string) => {
     markDirty('seasons');
     setSeasons((prev) => {
       if (prev.includes(seasonKey)) {
@@ -1036,13 +1095,13 @@ function AddGarmentForm({
     });
   };
 
-  const updateDetailField = (key, value) => {
+  const updateDetailField = (key: string, value: unknown) => {
     markDirty('garmentDetails');
     if (analysisStatus === 'fallback') {
       setAnalysisNote('');
     }
     setGarmentDetails((prev) => {
-      const next = { ...prev, [key]: value };
+      const next: LooseRecord = { ...prev, [key]: value };
       if (key === 'waist_type') {
         const opt = WAIST_TYPE_OPTIONS.find((o) => o.key === value);
         if (opt) next.belt_compatible = opt.defaultBelt;
@@ -1050,11 +1109,11 @@ function AddGarmentForm({
       return next;
     });
     if (key === 'waist_type' && !dirtyFieldsRef.current.has('name')) {
-      setName((prevName) => syncGarmentNameWithWaistType(prevName, value, lang));
+      setName((prevName) => syncGarmentNameWithWaistType(prevName, String(value ?? ''), lang));
     }
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e?: FormEvent<HTMLFormElement>) => {
     e?.preventDefault?.();
     const requiresBackPhoto = false;
     if (!frontPreview || (requiresBackPhoto && !backPreview)) {
@@ -1080,15 +1139,14 @@ function AddGarmentForm({
 
     setSubmitting(true);
     try {
-      const catOption =
-        categoryOptions.find((opt) => opt.key === category) || categoryOptions[0];
+      const catOption = categoryOptions.find((opt) => opt.key === category) || categoryOptions[0];
       const resolvedSubcategory = subcategory || catOption.defaultSubcategory;
       const targetOwner = !activeCloset || activeCloset === 'all' ? 'sample' : activeCloset;
       const tempRange = computeTemperatureRange(seasons, thickness);
 
       const primaryFrontImage =
         usingOfficialPhoto && (officialImageCutout || webMatch?.official_image_data)
-          ? officialImageCutout || webMatch.official_image_data
+          ? officialImageCutout || webMatch?.official_image_data
           : frontCutout?.cutoutDataUrl || frontPreview;
 
       const resolvedBackImage = backCutout?.cutoutDataUrl || backPreview || null;
@@ -1096,7 +1154,7 @@ function AddGarmentForm({
         ? frontCutout?.cutoutDataUrl || frontPreview
         : null;
 
-      const res = await apiFetch('/garments', {
+      const res = await apiFetch<{ garment?: LooseGarment; xpAwards?: LooseRecord }>('/garments', {
         method: 'POST',
         body: JSON.stringify({
           closet_owner: targetOwner,
@@ -1164,11 +1222,11 @@ function AddGarmentForm({
         category,
         target: 'closet',
       });
-      onRegistered?.(res?.garment, false, res?.xpAwards || null);
+      onRegistered?.(res?.garment ?? null, false, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '등록 중 오류가 발생했습니다.', 'Failed to save item.')
       );
     } finally {
@@ -1341,7 +1399,11 @@ function AddGarmentForm({
       <nav
         className="hig-reg-top-stepper"
         data-garment-capture-stepper="true"
-        aria-label={tx(lang, '의류 촬영 및 등록 진행 단계', 'Garment capture and registration progress')}
+        aria-label={tx(
+          lang,
+          '의류 촬영 및 등록 진행 단계',
+          'Garment capture and registration progress'
+        )}
       >
         <div className="hig-reg-stepper-head">
           <span className="hig-reg-stepper-title">
@@ -1379,7 +1441,9 @@ function AddGarmentForm({
                 <button
                   type="button"
                   className="hig-reg-stepper-node-btn"
-                  disabled={!clickable && !(stage.id === 'save' && stepperState.canSave && step === 0)}
+                  disabled={
+                    !clickable && !(stage.id === 'save' && stepperState.canSave && step === 0)
+                  }
                   onClick={() => {
                     if (clickable) setStep(0);
                     else if (stage.id === 'save' && stepperState.canSave && step === 0) {
@@ -1393,10 +1457,14 @@ function AddGarmentForm({
                   <span className="hig-reg-stepper-label">
                     {stage.shortLabel}
                     {stage.required && !isDone && (
-                      <span className="hig-reg-stepper-req" aria-hidden="true">*</span>
+                      <span className="hig-reg-stepper-req" aria-hidden="true">
+                        *
+                      </span>
                     )}
                   </span>
-                  {isActive && <span className="sr-only">{tx(lang, '현재 단계', 'Current step')}</span>}
+                  {isActive && (
+                    <span className="sr-only">{tx(lang, '현재 단계', 'Current step')}</span>
+                  )}
                 </button>
               </li>
             );
@@ -1484,7 +1552,9 @@ function AddGarmentForm({
                   {tx(lang, '1. 앞면 사진', '1. Front View')}
                 </span>
                 <span className={`hig-capture-required-dot ${frontPreview ? 'is-done' : ''}`}>
-                  {frontPreview ? tx(lang, '필수 · 완료', 'Required · Done') : tx(lang, '필수 1장', 'Required')}
+                  {frontPreview
+                    ? tx(lang, '필수 · 완료', 'Required · Done')
+                    : tx(lang, '필수 1장', 'Required')}
                 </span>
               </div>
 
@@ -1519,9 +1589,7 @@ function AddGarmentForm({
             </div>
 
             {/* Slot 2: Back (Optional for 360° accuracy) */}
-            <div
-              className={`hig-capture-slot-card ${backPreview ? 'is-filled' : ''}`}
-            >
+            <div className={`hig-capture-slot-card ${backPreview ? 'is-filled' : ''}`}>
               <div className="hig-capture-slot-header">
                 <span className="hig-capture-slot-title">
                   {tx(lang, '2. 뒷면 사진', '2. Back View')}
@@ -1628,7 +1696,9 @@ function AddGarmentForm({
               {/* Sub-slot B: Internal Wash Care Label */}
               <div className={`hig-label-slot-box ${careLabelPreview ? 'is-filled' : ''}`}>
                 <div className="hig-label-slot-head">
-                  <span>{tx(lang, '내부 세탁 케어 라벨 (품번·혼용률)', 'Care Label (SKU & Fiber)')}</span>
+                  <span>
+                    {tx(lang, '내부 세탁 케어 라벨 (품번·혼용률)', 'Care Label (SKU & Fiber)')}
+                  </span>
                   {careLabelPreview && <Check size={12} />}
                 </div>
                 {careLabelPreview ? (
@@ -1672,7 +1742,9 @@ function AddGarmentForm({
                 type="button"
                 className="hig-web-manual-search-btn"
                 data-label-brand-db-search-btn="true"
-                disabled={tagPreviews.length === 0 || labelSearchBusy || webLookupStatus === 'searching'}
+                disabled={
+                  tagPreviews.length === 0 || labelSearchBusy || webLookupStatus === 'searching'
+                }
                 onClick={handleLabelBrandDbSearch}
               >
                 {labelSearchBusy || webLookupStatus === 'searching' ? (
@@ -1682,8 +1754,16 @@ function AddGarmentForm({
                 )}
                 <span>
                   {labelSearchBusy || webLookupStatus === 'searching'
-                    ? tx(lang, '라벨 판독 및 공식 브랜드 DB 검색 중...', 'Scanning label & searching brand DB...')
-                    : tx(lang, '촬영한 라벨로 공식 브랜드 DB 검색', 'Search Official Brand DB from Label')}
+                    ? tx(
+                        lang,
+                        '라벨 판독 및 공식 브랜드 DB 검색 중...',
+                        'Scanning label & searching brand DB...'
+                      )
+                    : tx(
+                        lang,
+                        '촬영한 라벨로 공식 브랜드 DB 검색',
+                        'Search Official Brand DB from Label'
+                      )}
                 </span>
               </button>
 
@@ -1760,7 +1840,7 @@ function AddGarmentForm({
             cutoutStatusBack={cutoutStatusBack}
             needsStudioFront={needsStudioFront}
             needsStudioBack={needsStudioBack}
-            studioBusySide={studioBusySide}
+            studioBusySide={studioBusySide || null}
             onRunStudioRefinement={handleRunStudioRefinement}
             category={category}
             colorHex={colorHex}
@@ -1781,7 +1861,11 @@ function AddGarmentForm({
           />
 
           {/* Step Indicator Bar */}
-          <div className="hig-step-bar" role="tablist" aria-label={tx(lang, '등록 단계', 'Registration steps')}>
+          <div
+            className="hig-step-bar"
+            role="tablist"
+            aria-label={tx(lang, '등록 단계', 'Registration steps')}
+          >
             {[
               { id: 1, ko: '1. 핵심 확인', en: '1. Core' },
               { id: 2, ko: '2. 착용·피팅', en: '2. Fit & Style' },
@@ -1847,9 +1931,7 @@ function AddGarmentForm({
               {/* Subcategory */}
               {subtypeOptions && (
                 <div className="hig-field-group">
-                  <label className="hig-field-label">
-                    {tx(lang, '세부 분류', 'Subcategory')}
-                  </label>
+                  <label className="hig-field-label">{tx(lang, '세부 분류', 'Subcategory')}</label>
                   <div className="hig-pill-row" data-add-subpart-group={category}>
                     {subtypeOptions.map((opt) => {
                       const selected = subcategory === opt.key;
@@ -1948,10 +2030,7 @@ function AddGarmentForm({
                 <div className="hig-field-label-row">
                   <label className="hig-field-label">{tx(lang, '색상', 'Color')}</label>
                   <label className="hig-color-picker-trigger">
-                    <span
-                      className="hig-detail-color-dot"
-                      style={{ backgroundColor: colorHex }}
-                    />
+                    <span className="hig-detail-color-dot" style={{ backgroundColor: colorHex }} />
                     <span className="tabular-nums">{colorName || colorHex}</span>
                     <input
                       type="color"
@@ -1978,10 +2057,7 @@ function AddGarmentForm({
                           setColorHex(sw.hex);
                         }}
                       >
-                        <span
-                          className="hig-swatch-circle"
-                          style={{ backgroundColor: sw.hex }}
-                        />
+                        <span className="hig-swatch-circle" style={{ backgroundColor: sw.hex }} />
                         <span>{tx(lang, sw.nameKo, sw.nameEn)}</span>
                       </button>
                     );
@@ -1996,7 +2072,12 @@ function AddGarmentForm({
                   {GARMENT_MATERIAL_OPTIONS.filter((m) =>
                     category === 'jewelry'
                       ? true
-                      : !['18K Yellow Gold', '925 Sterling Silver', 'Sculptural Bronze', 'Platinum & Pearl'].includes(m.key)
+                      : ![
+                          '18K Yellow Gold',
+                          '925 Sterling Silver',
+                          'Sculptural Bronze',
+                          'Platinum & Pearl',
+                        ].includes(m.key)
                   ).map((mat) => {
                     const selected = material === mat.key;
                     return (
@@ -2070,7 +2151,11 @@ function AddGarmentForm({
                 <>
                   <div className="hig-field-group">
                     <label className="hig-field-label">
-                      {tx(lang, '허리 방식 · 벨트 착용 가능 여부', 'Waistband & Belt Compatibility')}
+                      {tx(
+                        lang,
+                        '허리 방식 · 벨트 착용 가능 여부',
+                        'Waistband & Belt Compatibility'
+                      )}
                     </label>
                     <div className="hig-pill-row">
                       {WAIST_TYPE_OPTIONS.map((opt) => (
@@ -2159,7 +2244,9 @@ function AddGarmentForm({
                     </div>
                   </div>
                   <div className="hig-field-group">
-                    <label className="hig-field-label">{tx(lang, '소매 기장', 'Sleeve Length')}</label>
+                    <label className="hig-field-label">
+                      {tx(lang, '소매 기장', 'Sleeve Length')}
+                    </label>
                     <div className="hig-pill-row">
                       {SLEEVE_LENGTH_OPTIONS.map((opt) => (
                         <button
@@ -2180,7 +2267,9 @@ function AddGarmentForm({
               {category === 'outer' && (
                 <>
                   <div className="hig-field-group">
-                    <label className="hig-field-label">{tx(lang, '아우터 총장', 'Coat Length')}</label>
+                    <label className="hig-field-label">
+                      {tx(lang, '아우터 총장', 'Coat Length')}
+                    </label>
                     <div className="hig-pill-row">
                       {OUTER_LENGTH_OPTIONS.map((opt) => (
                         <button
@@ -2196,7 +2285,9 @@ function AddGarmentForm({
                     </div>
                   </div>
                   <div className="hig-field-group">
-                    <label className="hig-field-label">{tx(lang, '여밈 · 발수', 'Closure & Weather')}</label>
+                    <label className="hig-field-label">
+                      {tx(lang, '여밈 · 발수', 'Closure & Weather')}
+                    </label>
                     <div className="hig-pill-row">
                       {OUTER_CLOSURE_OPTIONS.map((opt) => (
                         <button
@@ -2319,7 +2410,9 @@ function AddGarmentForm({
 
               {/* Style Mood & Formality */}
               <div className="hig-field-group">
-                <label className="hig-field-label">{tx(lang, '스타일 무드 · 격식도', 'Style Mood')}</label>
+                <label className="hig-field-label">
+                  {tx(lang, '스타일 무드 · 격식도', 'Style Mood')}
+                </label>
                 <div className="hig-pill-row">
                   {STYLE_MOOD_OPTIONS.map((mOpt) => (
                     <button
@@ -2545,9 +2638,7 @@ function AddGarmentForm({
                     />
                   </div>
                   <div className="hig-field-group">
-                    <span className="hig-field-label">
-                      {tx(lang, '구매 관심도', 'Priority')}
-                    </span>
+                    <span className="hig-field-label">{tx(lang, '구매 관심도', 'Priority')}</span>
                     <div className="hig-quick-size-chips">
                       {[
                         { key: 'high', ko: '꼭 사고 싶어요', en: 'Must Have' },
@@ -2600,7 +2691,11 @@ function AddGarmentForm({
                   id="add-garment-comp-input"
                   type="text"
                   className="hig-native-input"
-                  placeholder={tx(lang, '예: 면 98%, 폴리우레탄 2%', 'e.g. 98% Cotton, 2% Elastane')}
+                  placeholder={tx(
+                    lang,
+                    '예: 면 98%, 폴리우레탄 2%',
+                    'e.g. 98% Cotton, 2% Elastane'
+                  )}
                   value={materialComposition}
                   onChange={(e) => {
                     markDirty('materialComposition');
@@ -2845,7 +2940,9 @@ function AddGarmentForm({
         officialImageCutout={officialImageCutout}
         onClose={() => setSyncModalOpen(false)}
         onConfirmSync={handleConfirmSyncModal}
-        onRunStudioInstead={frontPreview ? () => handleRunStudioRefinement('front') : null}
+        onRunStudioInstead={
+          frontPreview ? () => void handleRunStudioRefinement('front') : undefined
+        }
       />
     </form>
   );
@@ -2861,13 +2958,15 @@ function AddGarmentModalContent({
   onClose,
   onRegistered,
   showToast,
-}) {
+}: AddGarmentModalContentProps) {
   const effectiveRealCloset = realClosetKey || activeCloset;
   const effectiveWishlistCloset = wishlistClosetKey || activeCloset;
   const draftScopeKey = normalizeDraftScopeKey(effectiveRealCloset || activeCloset);
 
-  const [savedDraft, setSavedDraft] = useState(() => getGarmentDraftSync(draftScopeKey));
-  const [entryMode, setEntryMode] = useState(() => {
+  const [savedDraft, setSavedDraft] = useState<GarmentRegistrationDraft | null>(() =>
+    getGarmentDraftSync(draftScopeKey)
+  );
+  const [entryMode, setEntryMode] = useState<GarmentEntryMode>(() => {
     const syncDraft = getGarmentDraftSync(draftScopeKey);
     return syncDraft ? syncDraft.entryMode : 'choose';
   }); // 'choose' | 'new_acquisition' | 'existing'
@@ -2895,9 +2994,9 @@ function AddGarmentModalContent({
   }, [draftScopeKey]);
 
   const handleExistingDraftChange = useCallback(
-    (existingPayload) => {
+    (existingPayload: AddGarmentExistingDraft) => {
       if (registeredJustNowRef.current) return;
-      const nextDraft = {
+      const nextDraft: GarmentRegistrationDraft = {
         version: 1,
         scopeKey: draftScopeKey,
         entryMode: 'existing',
@@ -2919,9 +3018,9 @@ function AddGarmentModalContent({
   );
 
   const handleNewAcquisitionDraftChange = useCallback(
-    (newAcqPayload) => {
+    (newAcqPayload: NewAcquisitionDraft) => {
       if (registeredJustNowRef.current) return;
-      const nextDraft = {
+      const nextDraft: GarmentRegistrationDraft = {
         version: 1,
         scopeKey: draftScopeKey,
         entryMode: 'new_acquisition',
@@ -2954,7 +3053,7 @@ function AddGarmentModalContent({
   }, [draftScopeKey, lang, showToast]);
 
   const handleCompletedRegistration = useCallback(
-    (created, savedToWish, xpAwards) => {
+    (created: LooseGarment | null, savedToWish: boolean, xpAwards: LooseRecord | null) => {
       registeredJustNowRef.current = true;
       clearGarmentDraft(draftScopeKey);
       setSavedDraft(null);
@@ -2965,7 +3064,10 @@ function AddGarmentModalContent({
   );
 
   const handleSafeClose = useCallback(() => {
-    if (!registeredJustNowRef.current && hasMeaningfulGarmentDraft(getGarmentDraftSync(draftScopeKey))) {
+    if (
+      !registeredJustNowRef.current &&
+      hasMeaningfulGarmentDraft(getGarmentDraftSync(draftScopeKey))
+    ) {
       showToast?.(
         tx(
           lang,
@@ -3103,9 +3205,7 @@ function AddGarmentModalContent({
                   <span className="acq-mode-name">
                     {tx(lang, '라이브 카메라로 실물 등록', 'Live Camera Registration')}
                   </span>
-                  <span className="acq-mode-pill">
-                    {tx(lang, '실물 인증', 'Verified Own')}
-                  </span>
+                  <span className="acq-mode-pill">{tx(lang, '실물 인증', 'Verified Own')}</span>
                 </span>
                 <p className="acq-mode-copy">
                   {tx(
@@ -3125,7 +3225,9 @@ function AddGarmentModalContent({
               <div className="acq-draft-banner-copy">
                 <span className="acq-draft-banner-title">
                   <RotateCcw size={13} aria-hidden="true" />
-                  <span>{tx(lang, '작성하던 옷 정보를 불러왔어요', 'Resumed your in-progress item')}</span>
+                  <span>
+                    {tx(lang, '작성하던 옷 정보를 불러왔어요', 'Resumed your in-progress item')}
+                  </span>
                 </span>
                 {draftSummaryTitle && (
                   <span className="acq-draft-banner-sub">{draftSummaryTitle}</span>
@@ -3175,7 +3277,9 @@ function AddGarmentModalContent({
               <div className="acq-draft-banner-copy">
                 <span className="acq-draft-banner-title">
                   <RotateCcw size={13} aria-hidden="true" />
-                  <span>{tx(lang, '작성하던 옷 정보를 불러왔어요', 'Resumed your in-progress item')}</span>
+                  <span>
+                    {tx(lang, '작성하던 옷 정보를 불러왔어요', 'Resumed your in-progress item')}
+                  </span>
                 </span>
                 {draftSummaryTitle && (
                   <span className="acq-draft-banner-sub">{draftSummaryTitle}</span>
@@ -3215,9 +3319,7 @@ function AddGarmentModalContent({
             isWishlistMode={isWishlistMode && !realClosetKey}
             isSharedCloset={isSharedCloset}
             lang={lang}
-            initialDraft={
-              savedDraft?.entryMode === 'existing' ? savedDraft.existing || null : null
-            }
+            initialDraft={savedDraft?.entryMode === 'existing' ? savedDraft.existing || null : null}
             onDraftChange={handleExistingDraftChange}
             onClose={handleSafeClose}
             onRegistered={(created, _savedToWish, xpAwards) =>
@@ -3242,7 +3344,7 @@ export default function AddGarmentModal({
   onClose,
   onRegistered,
   showToast,
-}) {
+}: AddGarmentModalProps) {
   if (!open) return null;
 
   return (

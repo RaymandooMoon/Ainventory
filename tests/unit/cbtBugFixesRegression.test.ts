@@ -237,7 +237,7 @@ test('CBT #23: studio cutout preserves authentic garment logos and ItemDetailShe
   );
 
   const itemDetailSrc = fs.readFileSync(
-    path.join(REPO_ROOT, 'src/components/ItemDetailSheet.jsx'),
+    path.join(REPO_ROOT, 'src/components/ItemDetailSheet.tsx'),
     'utf8'
   );
   assert.ok(

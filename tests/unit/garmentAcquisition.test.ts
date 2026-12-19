@@ -536,9 +536,9 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
 
   it('keeps user-facing copy free of disallowed jargon in all new acquisition UI files', () => {
     const uiFiles = [
-      'src/components/NewAcquisitionWizard.jsx',
-      'src/components/AddGarmentModal.jsx',
-      'src/components/ItemDetailSheet.jsx',
+      'src/components/NewAcquisitionWizard.tsx',
+      'src/components/AddGarmentModal.tsx',
+      'src/components/ItemDetailSheet.tsx',
       'src/shared/garmentAcquisition.ts',
     ];
     for (const rel of uiFiles) {

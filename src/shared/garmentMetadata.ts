@@ -140,9 +140,14 @@ export const SHOE_HEEL_OPTIONS = Object.freeze([
   { key: 'high', ko: '하이 (7cm+)', en: 'High' },
 ]);
 
-export const QUICK_FIT_NOTES_BY_CATEGORY = Object.freeze({
+export const QUICK_FIT_NOTES_BY_CATEGORY: Readonly<
+  Record<string, ReadonlyArray<{ ko: string; en: string }>>
+> = Object.freeze({
   bottom: [
-    { ko: '올려 입으면 복사뼈, 내려 입으면 끌려요', en: 'Ankle-length worn high, drags if worn low' },
+    {
+      ko: '올려 입으면 복사뼈, 내려 입으면 끌려요',
+      en: 'Ankle-length worn high, drags if worn low',
+    },
     { ko: '벨트 없이 편하게 입는 밴딩 핏', en: 'Easy elastic waist, no belt needed' },
     { ko: '밑단 한 번 롤업하면 비율이 좋아요', en: 'Looks best with a single cuff roll-up' },
   ],
@@ -161,7 +166,9 @@ export const QUICK_FIT_NOTES_BY_CATEGORY = Object.freeze({
   ],
 });
 
-export const SUBCATEGORY_OPTIONS_BY_CATEGORY = Object.freeze({
+export const SUBCATEGORY_OPTIONS_BY_CATEGORY: Readonly<
+  Record<string, ReadonlyArray<{ key: string; ko: string; en: string }>>
+> = Object.freeze({
   top: [
     { key: 'knit', ko: '니트 · 스웨터', en: 'Knit / Sweater' },
     { key: 'shirt', ko: '셔츠 · 블라우스', en: 'Shirt / Blouse' },
@@ -273,7 +280,9 @@ export function isGeneratedCameraFilename(rawName = '') {
     .trim();
   if (!base) return true;
   if (/^\d{6,}$/.test(base)) return true;
-  if (/^(img|pxl|dsc|photo|image|screenshot|kakaotalk|mvimg|vid|capture|camera)[-_ ]?\d+/i.test(base)) {
+  if (
+    /^(img|pxl|dsc|photo|image|screenshot|kakaotalk|mvimg|vid|capture|camera)[-_ ]?\d+/i.test(base)
+  ) {
     return true;
   }
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(base)) {

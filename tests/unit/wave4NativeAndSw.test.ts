@@ -63,7 +63,7 @@ describe('Wave 4 Native iOS/Android Packaging, Service Worker Push & Humanized N
   });
 
   it('renders AccountSettingsSheet notifications card with Humanized monochrome copy', () => {
-    const src = readRepoFile('src/components/AccountSettingsSheet.jsx');
+    const src = readRepoFile('src/components/AccountSettingsSheet.tsx');
     assert.match(src, /data-account-notifications-card="true"/);
     assert.match(src, /data-notif-toggle=\{item\.field\}/);
     assert.match(src, /매일 아침 날씨 코디 알림 \(07:30\)/);

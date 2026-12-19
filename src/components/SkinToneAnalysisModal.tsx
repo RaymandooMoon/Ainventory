@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -38,6 +47,8 @@ import {
   sanitizeAvatarSpec,
   setAvatarSpec,
   validateHeightCmInput,
+  type AvatarViewAngleDeg,
+  type HeightValidationResult,
 } from '../services/avatarSpecStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../services/monkSkinTone.ts';
 import { saveServerHandednessConfig } from '../services/profileConfigService.ts';
@@ -51,6 +62,12 @@ import {
   findClosestSkinPreset,
   normalizeSeasonKey,
   translateSubTypeLabel,
+  type CropSourceRect,
+  type LightingCalibrationKey,
+  type MstSwatch,
+  type NormalizedFaceBox,
+  type PersonalColorSeasonKey,
+  type SkinTonePreset,
 } from '../services/skinToneAnalyzer.ts';
 import {
   VTON_STYLE_PREF_EVENT,
@@ -77,15 +94,50 @@ import {
   InclusiveBodyMorphControls,
   MstSkinToneControls,
   PrimaryBodyAtelierSliders,
-} from './AvatarStudioControls.jsx';
-import Character25DMannequin from './Character25DMannequin.jsx';
+} from './AvatarStudioControls.tsx';
+import Character25DMannequin from './Character25DMannequin.tsx';
 import FaceCorrectionModal from './FaceCorrectionModal.tsx';
 import FaceLandmarkMeshOverlay from './FaceLandmarkMeshOverlay.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
 import '../styles/atelierTokens.css';
 import './AvatarStudioModal.css';
+import type { LooseRecord } from '../types/records.ts';
 
-const SAMPLE_PORTRAIT_BUTTONS = [
+type ProfileStudioTab = 'skin' | 'body' | 'hair';
+type ThemeName = 'light' | 'dark';
+
+interface ProfileApplyOptions {
+  throwOnError?: boolean;
+}
+
+export interface SkinToneAnalysisModalProps {
+  open: boolean;
+  initialTab?: ProfileStudioTab | string;
+  lang?: 'ko' | 'en';
+  onClose: () => void;
+  user?: LooseRecord | null;
+  skinProfile?: LooseRecord | null;
+  bodySpec?: LooseRecord | null;
+  theme?: string;
+  onApplySkinProfile?: (profile: LooseRecord, options?: ProfileApplyOptions) => unknown;
+  onApplyBodySpec?: (bodySpec: LooseRecord, options?: ProfileApplyOptions) => unknown;
+}
+
+interface RunAnalysisOptions {
+  isUserUpload?: boolean;
+  updateFacePhoto?: boolean;
+  skipNeuralDetector?: boolean;
+  manualFaceBox?: NormalizedFaceBox;
+  selectedFaceIndex?: number;
+  previousCropRect?: CropSourceRect;
+}
+import { errorMessageOf } from '../utils/errorDetails.ts';
+
+const SAMPLE_PORTRAIT_BUTTONS: ReadonlyArray<{
+  key: PersonalColorSeasonKey;
+  ko: string;
+  en: string;
+}> = [
   { key: 'spring_warm', ko: '봄 웜', en: 'Spring' },
   { key: 'summer_cool', ko: '여름 쿨', en: 'Summer' },
   { key: 'autumn_warm', ko: '가을 웜', en: 'Autumn' },
@@ -99,7 +151,7 @@ const LIGHTING_SEGMENT_LABELS = {
   raw_original: { ko: '원본', en: 'Original' },
 };
 
-const HUMAN_TONE_TIERS = {
+const HUMAN_TONE_TIERS: Record<number, { ko: string; en: string }> = {
   1: { ko: '페어', en: 'Fair' },
   2: { ko: '아이보리', en: 'Ivory' },
   3: { ko: '라이트', en: 'Light' },
@@ -112,14 +164,14 @@ const HUMAN_TONE_TIERS = {
   10: { ko: '딥 리치', en: 'Rich Deep' },
 };
 
-const HUMAN_UNDERTONE_WORDS = {
+const HUMAN_UNDERTONE_WORDS: Record<string, { ko: string; en: string }> = {
   cool: { ko: '쿨', en: 'Cool' },
   neutral: { ko: '뉴트럴', en: 'Neutral' },
   warm: { ko: '웜', en: 'Warm' },
   olive: { ko: '올리브', en: 'Olive' },
 };
 
-function formatHumanToneLabel(mstLevel, mstUndertone, lang = 'ko') {
+function formatHumanToneLabel(mstLevel: number, mstUndertone: string, lang = 'ko') {
   const safeLevel = Math.max(1, Math.min(10, Math.round(Number(mstLevel) || 4)));
   const tier = HUMAN_TONE_TIERS[safeLevel] || HUMAN_TONE_TIERS[4];
   const ut = HUMAN_UNDERTONE_WORDS[mstUndertone] || HUMAN_UNDERTONE_WORDS.neutral;
@@ -138,28 +190,43 @@ function isDarkSwatch(hex = '#DFBA9B') {
   return (r * 299 + g * 587 + b * 114) / 1000 < 145;
 }
 
-function findOptionLabel(options, key, lang, useShort = true) {
+function findOptionLabel(
+  options: ReadonlyArray<{
+    key: string;
+    shortKo?: string;
+    shortEn?: string;
+    labelKo?: string;
+    labelEn?: string;
+  }>,
+  key: string,
+  lang: string,
+  useShort = true
+) {
   const found = options.find((item) => item.key === key);
   if (!found) return '';
   if (useShort) return lang === 'en' ? found.shortEn : found.shortKo;
   return lang === 'en' ? found.labelEn : found.labelKo;
 }
 
-function readDocumentTheme() {
+function readDocumentTheme(): ThemeName | null {
   if (typeof document === 'undefined') return null;
   const raw = document.documentElement.getAttribute('data-theme');
   return raw === 'dark' || raw === 'light' ? raw : null;
 }
 
-function resolveProfileTheme(themeProp) {
+function resolveProfileTheme(themeProp?: string): ThemeName {
   if (themeProp === 'dark' || themeProp === 'light') {
     return themeProp;
   }
   return readDocumentTheme() || 'light';
 }
 
-function useResolvedProfileTheme(themeProp) {
-  const [domMutation, setDomMutation] = useState({
+function useResolvedProfileTheme(themeProp?: string) {
+  const [domMutation, setDomMutation] = useState<{
+    forProp?: string;
+    mutated: boolean;
+    domTheme: ThemeName | null;
+  }>({
     forProp: themeProp,
     mutated: false,
     domTheme: null,
@@ -198,18 +265,18 @@ function ProfileModalContent({
   theme,
   onApplySkinProfile,
   onApplyBodySpec,
-}) {
+}: SkinToneAnalysisModalProps) {
   const resolvedTheme = useResolvedProfileTheme(theme);
-  const modalBodyRef = useRef(null);
-  const galleryInputRef = useRef(null);
-  const cameraInputRef = useRef(null);
-  const faceHeroSectionRef = useRef(null);
-  const manualToneSectionRef = useRef(null);
-  const heightInputRef = useRef(null);
-  const errorConfirmBtnRef = useRef(null);
-  const photoGuideRegisterBtnRef = useRef(null);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const faceHeroSectionRef = useRef<HTMLElement | null>(null);
+  const manualToneSectionRef = useRef<HTMLDivElement | null>(null);
+  const heightInputRef = useRef<HTMLInputElement | null>(null);
+  const errorConfirmBtnRef = useRef<HTMLButtonElement | null>(null);
+  const photoGuideRegisterBtnRef = useRef<HTMLButtonElement | null>(null);
   const analysisSeqRef = useRef(0);
-  const fileReaderRef = useRef(null);
+  const fileReaderRef = useRef<FileReader | null>(null);
 
   useLayoutEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -232,13 +299,11 @@ function ProfileModalContent({
   const isSignedAccount = Boolean(user && !user.isSampleDemo);
 
   const accountFallbackGender =
-    (isSignedAccount
-      ? user?.gender
-      : bodySpec?.gender || skinProfile?.gender) === 'female'
+    (isSignedAccount ? user?.gender : bodySpec?.gender || skinProfile?.gender) === 'female'
       ? 'female'
       : 'male';
 
-  const [activeTab, setActiveTab] = useState(() => {
+  const [activeTab, setActiveTab] = useState<ProfileStudioTab>(() => {
     if (initialTab === 'body') return 'body';
     if (initialTab === 'hair') return 'hair';
     return 'skin';
@@ -274,25 +339,27 @@ function ProfileModalContent({
     };
   }, []);
 
-  const updateDraftStylingPref = useCallback((patch) => {
-    triggerHaptic('selection');
-    setDraftStylingPref((prev) => {
-      const next = { ...prev, ...patch };
-      saveStoredStylingPreference(next);
-      return next;
-    });
-  }, []);
+  const updateDraftStylingPref = useCallback(
+    (patch: Partial<ReturnType<typeof getStoredStylingPreference>>) => {
+      triggerHaptic('selection');
+      setDraftStylingPref((prev) => {
+        const next = { ...prev, ...patch };
+        saveStoredStylingPreference(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const [heightInputText, setHeightInputText] = useState(() =>
     String(
-      bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec.anthropometrics
-        .heightCm
+      bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec.anthropometrics.heightCm
     )
   );
-  const [profileErrorModal, setProfileErrorModal] = useState(null);
+  const [profileErrorModal, setProfileErrorModal] = useState<LooseRecord | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
 
-  const handleHeightValidationError = useCallback((check) => {
+  const handleHeightValidationError = useCallback((check: HeightValidationResult) => {
     if (!check || check.valid) return;
     setProfileErrorModal({
       title: check.title,
@@ -327,7 +394,7 @@ function ProfileModalContent({
         errorConfirmBtnRef.current?.focus?.();
       });
     }
-    const onKeyDown = (event) => {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -350,7 +417,7 @@ function ProfileModalContent({
         photoGuideRegisterBtnRef.current?.focus?.();
       });
     }
-    const onKeyDown = (event) => {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
@@ -361,7 +428,8 @@ function ProfileModalContent({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [photoGuideModalOpen, handleDismissPhotoGuideModal]);
 
-  const [previewAngleDeg, setPreviewAngleDeg] = useState(DEFAULT_ISO_VIEW_ANGLE);
+  const [previewAngleDeg, setPreviewAngleDeg] =
+    useState<AvatarViewAngleDeg>(DEFAULT_ISO_VIEW_ANGLE);
 
   const [draftSubType, setDraftSubType] = useState(() => {
     const initial = bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec;
@@ -371,10 +439,8 @@ function ProfileModalContent({
     ) {
       return skinProfile.subTypeLabelKo;
     }
-    return findClosestSkinPreset(
-      initial.appearance.skinToneHex,
-      initial.appearance.personalColor
-    ).subTypeLabelKo;
+    return findClosestSkinPreset(initial.appearance.skinToneHex, initial.appearance.personalColor)
+      .subTypeLabelKo;
   });
 
   const [draftPresetKey, setDraftPresetKey] = useState(() => {
@@ -386,27 +452,25 @@ function ProfileModalContent({
     ) {
       return skinProfile.presetKey;
     }
-    return findClosestSkinPreset(
-      initial.appearance.skinToneHex,
-      initial.appearance.personalColor
-    ).key;
+    return findClosestSkinPreset(initial.appearance.skinToneHex, initial.appearance.personalColor)
+      .key;
   });
 
-  const [lightingMode, setLightingMode] = useState('auto_d65');
+  const [lightingMode, setLightingMode] = useState<LightingCalibrationKey>('auto_d65');
   const [sourceImageUrl, setSourceImageUrl] = useState('');
   const [candidateFaceUrl, setCandidateFaceUrl] = useState(
     () =>
-      bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec.appearance
-        .facePhotoUrl || ''
+      bridgeLegacyPropsToAvatarSpec({ skinProfile, bodySpec, user }).spec.appearance.facePhotoUrl ||
+      ''
   );
-  const [analysisResult, setAnalysisResult] = useState(null);
+  const [analysisResult, setAnalysisResult] = useState<LooseRecord | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isSampleSource, setIsSampleSource] = useState(false);
   const [faceCorrectionOpen, setFaceCorrectionOpen] = useState(false);
-  const [manualFaceBox, setManualFaceBox] = useState(null);
-  const [selectedFaceIndex, setSelectedFaceIndex] = useState(null);
-  const [memorizedAt, setMemorizedAt] = useState(null);
+  const [manualFaceBox, setManualFaceBox] = useState<NormalizedFaceBox | null>(null);
+  const [selectedFaceIndex, setSelectedFaceIndex] = useState<number | null>(null);
+  const [memorizedAt, setMemorizedAt] = useState<number | null>(null);
 
   // Hydrate memorized face identity from IndexedDB so refreshing the page restores my face & analysis
   useEffect(() => {
@@ -486,11 +550,7 @@ function ProfileModalContent({
 
   const isFacePhotoActive = Boolean(draftFacePhotoUrl);
   const effectiveFaceThumb =
-    draftFacePhotoUrl ||
-    candidateFaceUrl ||
-    analysisResult?.previewDataUrl ||
-    sourceImageUrl ||
-    '';
+    draftFacePhotoUrl || candidateFaceUrl || analysisResult?.previewDataUrl || sourceImageUrl || '';
   const hasCandidatePortrait = Boolean(effectiveFaceThumb);
   const hasPhotoForLighting = Boolean(sourceImageUrl || draftFacePhotoUrl);
   const hasPhotoForEmptyCheck = Boolean(
@@ -501,7 +561,7 @@ function ProfileModalContent({
     !analyzing &&
     !errorMsg &&
     !isSampleSource &&
-    Boolean(analysisResult) &&
+    analysisResult !== null &&
     !analysisResult.faceDetected;
 
   const faceQualityReport = useMemo(() => {
@@ -546,7 +606,7 @@ function ProfileModalContent({
 
   const hasUnsavedPortraitChange = (draftFacePhotoUrl || null) !== committedFacePhotoUrl;
 
-  const handleSelectVtonStyle = (nextStyle) => {
+  const handleSelectVtonStyle = (nextStyle: string) => {
     triggerHaptic('selection');
     if (nextStyle === 'stylized_isometric') {
       setPendingPhotoForRealism(false);
@@ -628,21 +688,20 @@ function ProfileModalContent({
     }
   };
 
-  const handleStepPreviewAngle = (direction) => {
+  const handleStepPreviewAngle = (direction: 'cw' | 'ccw') => {
     triggerHaptic('selection');
-    const turnaroundAngles = [0, 45, 90, 180];
+    const turnaroundAngles: AvatarViewAngleDeg[] = [0, 45, 90, 180];
     setPreviewAngleDeg((prev) => {
       const idx = turnaroundAngles.indexOf(prev);
       const safeIdx = idx >= 0 ? idx : 1;
       const step = direction === 'cw' ? 1 : -1;
-      const nextIdx =
-        (safeIdx + step + turnaroundAngles.length) % turnaroundAngles.length;
+      const nextIdx = (safeIdx + step + turnaroundAngles.length) % turnaroundAngles.length;
       return turnaroundAngles[nextIdx];
     });
   };
 
-  const downscaleUserPortrait = (rawDataUrl, maxDim = 512, quality = 0.88) =>
-    new Promise((resolve) => {
+  const downscaleUserPortrait = (rawDataUrl: string, maxDim = 512, quality = 0.88) =>
+    new Promise<string>((resolve) => {
       if (typeof document === 'undefined' || typeof Image === 'undefined') {
         resolve(rawDataUrl);
         return;
@@ -676,17 +735,16 @@ function ProfileModalContent({
     });
 
   const runAnalysis = async (
-    imgSrc,
-    nextLighting = lightingMode,
-    focusPoint = undefined,
-    options = {}
+    imgSrc: string,
+    nextLighting: LightingCalibrationKey = lightingMode,
+    focusPoint: { x: number; y: number } | undefined = undefined,
+    options: RunAnalysisOptions = {}
   ) => {
     if (!imgSrc) return;
     const isUserUpload = Boolean(options.isUserUpload);
     const updateFacePhoto = options.updateFacePhoto ?? isUserUpload;
     const skipNeuralDetector = Boolean(options.skipNeuralDetector);
-    const nextManualBox =
-      options.manualFaceBox !== undefined ? options.manualFaceBox : undefined;
+    const nextManualBox = options.manualFaceBox !== undefined ? options.manualFaceBox : undefined;
     const nextSelectedIdx =
       typeof options.selectedFaceIndex === 'number' ? options.selectedFaceIndex : undefined;
     const requestSeq = ++analysisSeqRef.current;
@@ -752,9 +810,7 @@ function ProfileModalContent({
             skinToneHex: res.skinToneHex,
             personalColor: res.personalColor,
             facePhotoUrl:
-              resolvedFaceUrl !== undefined
-                ? resolvedFaceUrl
-                : prev.appearance.facePhotoUrl,
+              resolvedFaceUrl !== undefined ? resolvedFaceUrl : prev.appearance.facePhotoUrl,
           },
         })
       );
@@ -770,7 +826,7 @@ function ProfileModalContent({
         '사진을 불러오지 못했거나 얼굴 피부톤을 추출할 수 없습니다. 밝은 조명의 정면 사진으로 다시 시도하거나 아래 수동 피부톤을 선택해 주세요.',
         'Could not decode the photo or extract skin tone. Please choose another front-lit portrait or select a tone manually below.'
       );
-      const localized = localizeApiMessage(err?.message, lang);
+      const localized = localizeApiMessage(errorMessageOf(err), lang);
       setErrorMsg(localized || fallbackErr);
     } finally {
       if (analysisSeqRef.current === requestSeq) {
@@ -779,7 +835,7 @@ function ProfileModalContent({
     }
   };
 
-  const handleFileChange = (e) => {
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -873,7 +929,7 @@ function ProfileModalContent({
     }
   };
 
-  const handleSelectSamplePortrait = (seasonKey) => {
+  const handleSelectSamplePortrait = (seasonKey: PersonalColorSeasonKey) => {
     triggerHaptic('selection');
     const sampleUrl = createSyntheticSamplePortrait(seasonKey);
     if (!sampleUrl) return;
@@ -942,6 +998,9 @@ function ProfileModalContent({
   const handleConfirmFaceCorrection = ({
     manualFaceBox: nextBox,
     selectedFaceIndex: nextIdx,
+  }: {
+    manualFaceBox?: NormalizedFaceBox | null;
+    selectedFaceIndex?: number | null;
   }) => {
     setFaceCorrectionOpen(false);
     const targetSrc = sourceImageUrl || draftFacePhotoUrl || candidateFaceUrl;
@@ -969,7 +1028,7 @@ function ProfileModalContent({
     }
   };
 
-  const handleChangeLighting = (nextMode) => {
+  const handleChangeLighting = (nextMode: LightingCalibrationKey) => {
     triggerHaptic('selection');
     setLightingMode(nextMode);
     const lightingTargetUrl = sourceImageUrl || draftFacePhotoUrl || candidateFaceUrl;
@@ -982,13 +1041,12 @@ function ProfileModalContent({
         updateFacePhoto: false,
         skipNeuralDetector: isSampleSource,
         manualFaceBox: manualFaceBox || undefined,
-        selectedFaceIndex:
-          typeof selectedFaceIndex === 'number' ? selectedFaceIndex : undefined,
+        selectedFaceIndex: typeof selectedFaceIndex === 'number' ? selectedFaceIndex : undefined,
       });
     }
   };
 
-  const handlePreviewTapFocus = (e) => {
+  const handlePreviewTapFocus = (e: ReactMouseEvent<HTMLElement>) => {
     const cropRect = analysisResult?.cropSourceRect || analysisResult?.cropRect;
     if (!sourceImageUrl || !cropRect || analyzing) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1011,7 +1069,7 @@ function ProfileModalContent({
     );
   };
 
-  const handlePickPreset = (preset) => {
+  const handlePickPreset = (preset: SkinTonePreset) => {
     triggerHaptic('selection');
     const mst = findClosestMstFromHex(preset.skinToneHex);
     setDraftPresetKey(preset.key);
@@ -1030,7 +1088,7 @@ function ProfileModalContent({
     );
   };
 
-  const handleCustomHexChange = (e) => {
+  const handleCustomHexChange = (e: ChangeEvent<HTMLInputElement>) => {
     const hex = String(e.target.value || '').toUpperCase();
     if (!/^#[0-9A-F]{6}$/.test(hex)) return;
     const closest = findClosestSkinPreset(hex, draftSeason);
@@ -1050,13 +1108,13 @@ function ProfileModalContent({
     );
   };
 
-  const handleSelectMstSwatch = (swatch) => {
+  const handleSelectMstSwatch = (swatch: MstSwatch) => {
     const closest = findClosestSkinPreset(swatch.hex, swatch.personalColor);
     setDraftPresetKey(closest.key);
     setDraftSubType(closest.subTypeLabelKo);
   };
 
-  const commitAvatarStudioChanges = async (primarySource) => {
+  const commitAvatarStudioChanges = async (primarySource: 'skin' | 'body' | 'hair' | string) => {
     if (savingProfile) return;
 
     const heightCheck = validateHeightCmInput(heightInputText, lang);
@@ -1125,7 +1183,9 @@ function ProfileModalContent({
 
       // Execute profile persistence steps sequentially so `PUT /api/profile/config` and
       // `POST /api/auth/profile` never race on the same user row or overwrite concurrent fields.
-      const saveSteps = [() => saveServerHandednessConfig(cleanedSpec.dominantHand)];
+      const saveSteps: Array<() => Promise<unknown>> = [
+        () => saveServerHandednessConfig(cleanedSpec.dominantHand),
+      ];
       if (primarySource === 'body') {
         if (skinChanged) {
           saveSteps.push(() =>
@@ -1159,7 +1219,7 @@ function ProfileModalContent({
         // Ignore rollback storage errors
       }
       triggerHaptic('warning');
-      const rawMessage = err instanceof Error ? err.message : '';
+      const rawMessage = err instanceof Error ? errorMessageOf(err) : '';
       const localized = rawMessage ? localizeApiMessage(rawMessage, lang) : '';
       setProfileErrorModal({
         title: tx(lang, '프로필 설정 저장 실패', 'Failed to Save Profile Settings'),
@@ -1178,8 +1238,7 @@ function ProfileModalContent({
   };
 
   const activeSeasonMeta = SEASON_BEST_SWATCHES[draftSeason] || SEASON_BEST_SWATCHES.autumn_warm;
-  const localizedSeasonLabel =
-    lang === 'en' ? activeSeasonMeta.labelEn : activeSeasonMeta.labelKo;
+  const localizedSeasonLabel = lang === 'en' ? activeSeasonMeta.labelEn : activeSeasonMeta.labelKo;
   const humanToneLabel = formatHumanToneLabel(draftMstLevel, draftMstUndertone, lang);
   const unifiedToneBadgeText = `${humanToneLabel} · ${localizedSeasonLabel}`;
   const bestPaletteSwatches = useMemo(
@@ -1187,15 +1246,12 @@ function ProfileModalContent({
     [draftSeason, activeSeasonMeta.colors]
   );
   const localizedSubType =
-    lang === 'en'
-      ? translateSubTypeLabel(draftSubType, draftSeason)
-      : draftSubType;
+    lang === 'en' ? translateSubTypeLabel(draftSubType, draftSeason) : draftSubType;
 
   const activeAngleMeta =
     ISO_VIEW_ANGLE_OPTIONS.find((item) => item.angleDeg === previewAngleDeg) ||
     ISO_VIEW_ANGLE_OPTIONS[0];
-  const localizedAngleLabel =
-    lang === 'en' ? activeAngleMeta.labelEn : activeAngleMeta.labelKo;
+  const localizedAngleLabel = lang === 'en' ? activeAngleMeta.labelEn : activeAngleMeta.labelKo;
 
   const previewSkinProfile = useMemo(
     () => ({
@@ -1508,8 +1564,16 @@ function ProfileModalContent({
               </span>
               <span className="profile-ai-status-chip">
                 {fallbackGender === 'female'
-                  ? tx(lang, '여성 체형 · 원피스/언더웨어 시뮬레이션', 'Female · Dress & Innerwear Sim')
-                  : tx(lang, '남성 체형 · 새깅 핏/언더웨어 시뮬레이션', 'Male · Sagging Fit & Innerwear Sim')}
+                  ? tx(
+                      lang,
+                      '여성 체형 · 원피스/언더웨어 시뮬레이션',
+                      'Female · Dress & Innerwear Sim'
+                    )
+                  : tx(
+                      lang,
+                      '남성 체형 · 새깅 핏/언더웨어 시뮬레이션',
+                      'Male · Sagging Fit & Innerwear Sim'
+                    )}
               </span>
             </div>
 
@@ -1524,9 +1588,7 @@ function ProfileModalContent({
                 data-profile-gender-toggle="male"
                 aria-pressed={fallbackGender === 'male'}
                 disabled={Boolean(user?.genderLocked)}
-                className={`profile-vton-style-btn ${
-                  fallbackGender === 'male' ? 'is-active' : ''
-                }`}
+                className={`profile-vton-style-btn ${fallbackGender === 'male' ? 'is-active' : ''}`}
                 onClick={() => {
                   if (user?.genderLocked) return;
                   triggerHaptic('selection');
@@ -1631,9 +1693,7 @@ function ProfileModalContent({
               <button
                 type="button"
                 aria-pressed={draftStylingPref.includeBag}
-                onClick={() =>
-                  updateDraftStylingPref({ includeBag: !draftStylingPref.includeBag })
-                }
+                onClick={() => updateDraftStylingPref({ includeBag: !draftStylingPref.includeBag })}
                 className={`profile-density-toggle-btn ${
                   draftStylingPref.includeBag ? 'is-active' : ''
                 }`}
@@ -1794,16 +1854,14 @@ function ProfileModalContent({
                     aria-label={tx(lang, '피부톤 상세 측정 수치', 'Detailed Skin Tone Metrics')}
                   >
                     <span>
-                      {tx(lang, '추출 색상', 'Color')}{' '}
-                      <strong>{draftHex.toUpperCase()}</strong>
+                      {tx(lang, '추출 색상', 'Color')} <strong>{draftHex.toUpperCase()}</strong>
                     </span>
                     <span>{resolvedMstSwatch.code}</span>
                     {analysisResult ? (
                       <>
                         <span>
                           L* {analysisResult.lab.L.toFixed(1)} · a*{' '}
-                          {analysisResult.lab.a.toFixed(1)} · b*{' '}
-                          {analysisResult.lab.b.toFixed(1)}
+                          {analysisResult.lab.a.toFixed(1)} · b* {analysisResult.lab.b.toFixed(1)}
                         </span>
                         <span>
                           ITA° {analysisResult.lab.itaDeg.toFixed(1)}° ·{' '}
@@ -1872,7 +1930,7 @@ function ProfileModalContent({
                             }}
                           />
                         )}
-                        {analysisResult.pins.map((pin) => (
+                        {analysisResult.pins.map((pin: LooseRecord) => (
                           <span
                             key={pin.id}
                             data-skin-pin-id={pin.id}
@@ -2043,7 +2101,11 @@ function ProfileModalContent({
                   role="alert"
                 >
                   <div className="skin-state-header">
-                    <AlertTriangle size={18} className="skin-state-icon-danger" aria-hidden="true" />
+                    <AlertTriangle
+                      size={18}
+                      className="skin-state-icon-danger"
+                      aria-hidden="true"
+                    />
                     <div className="skin-state-copy">
                       <strong>
                         {tx(
@@ -2070,7 +2132,9 @@ function ProfileModalContent({
                       onClick={handleJumpToManualSkinTone}
                     >
                       <Palette size={14} aria-hidden="true" />
-                      <span>{tx(lang, '수동 피부톤 선택으로 이동', 'Select Skin Tone Manually')}</span>
+                      <span>
+                        {tx(lang, '수동 피부톤 선택으로 이동', 'Select Skin Tone Manually')}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -2161,10 +2225,7 @@ function ProfileModalContent({
                               )}
                         </strong>
                         {memorizedAt && isFacePhotoActive && (
-                          <span
-                            className="face-memorized-pill"
-                            data-face-memorized-badge="true"
-                          >
+                          <span className="face-memorized-pill" data-face-memorized-badge="true">
                             <BookmarkCheck size={11} aria-hidden="true" />
                             <span>{tx(lang, '얼굴 기억됨', 'Memorized')}</span>
                           </span>
@@ -2206,7 +2267,11 @@ function ProfileModalContent({
                       type="button"
                       data-reset-face-photo-btn="true"
                       className="avatar-switch-btn is-subtle"
-                      aria-label={tx(lang, '등록한 얼굴 사진 바로 지우기', 'Clear saved face photo')}
+                      aria-label={tx(
+                        lang,
+                        '등록한 얼굴 사진 바로 지우기',
+                        'Clear saved face photo'
+                      )}
                       title={tx(lang, '등록한 얼굴 사진 바로 지우기', 'Clear saved face photo')}
                       onClick={handleResetFacePhoto}
                     >
@@ -2311,8 +2376,7 @@ function ProfileModalContent({
 
               <div className="skin-preset-grid">
                 {SKIN_TONE_MANNEQUIN_PRESETS.map((preset) => {
-                  const selected =
-                    draftPresetKey === preset.key && draftHex === preset.skinToneHex;
+                  const selected = draftPresetKey === preset.key && draftHex === preset.skinToneHex;
                   const checkStroke = isDarkSwatch(preset.skinToneHex) ? '#FFFFFF' : '#1D1D1F';
                   return (
                     <button
@@ -2483,8 +2547,8 @@ function ProfileModalContent({
                       {Math.round(draftSpec.anthropometrics.waistScale * 100)}%
                     </span>
                     <span className="studio-summary-metric-pill">
-                      {tx(lang, '힙', 'Hip')}{' '}
-                      {Math.round(draftSpec.anthropometrics.hipScale * 100)}%
+                      {tx(lang, '힙', 'Hip')} {Math.round(draftSpec.anthropometrics.hipScale * 100)}
+                      %
                     </span>
                     <span className="studio-summary-metric-pill">
                       {draftSpec.dominantHand === 'left'
@@ -2508,7 +2572,7 @@ function ProfileModalContent({
               <div className="avatar-face-photo-row" data-user-face-active="true">
                 <div className="avatar-face-photo-info">
                   <img
-                    src={draftFacePhotoUrl}
+                    src={draftFacePhotoUrl ?? undefined}
                     alt={tx(lang, '내 얼굴 레퍼런스', 'My face reference')}
                     className="avatar-face-photo-thumb"
                   />
@@ -2710,7 +2774,7 @@ export default function SkinToneAnalysisModal({
   theme,
   onApplySkinProfile,
   onApplyBodySpec,
-}) {
+}: SkinToneAnalysisModalProps) {
   if (!open) {
     return (
       <ResponsiveSheetModal

@@ -99,12 +99,12 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(css, /font-variant-numeric:\s*tabular-nums/);
   });
 
-  it('upgrades ItemDetailSheet.jsx duplicate panel with similarItems cards, pairingOutfits thumbnails, and Skip/Buy decision calls', () => {
-    const detailSrc = readRepoFile('src/components/ItemDetailSheet.jsx');
+  it('upgrades ItemDetailSheet.tsx duplicate panel with similarItems cards, pairingOutfits thumbnails, and Skip/Buy decision calls', () => {
+    const detailSrc = readRepoFile('src/components/ItemDetailSheet.tsx');
 
     assert.match(detailSrc, /dupAnalysis\.similarItems/);
     assert.match(detailSrc, /data-item-dup-similar-card=/);
-    assert.match(detailSrc, /resolveAssetUrl\(simItem\.image_url/);
+    assert.match(detailSrc, /resolveAssetUrl\(\s*simItem\.image_url/);
     assert.match(detailSrc, /dupAnalysis\.pairingOutfits/);
     assert.match(detailSrc, /data-item-dup-pairing-card=/);
     assert.match(detailSrc, /\/shopping\/decision/);
@@ -114,8 +114,8 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(detailSrc, /구매할게요/);
   });
 
-  it('enforces live-camera 1-photo registration (zero gallery uploads, zero wishlist entry) in AddGarmentModal.jsx', () => {
-    const addModalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+  it('enforces live-camera 1-photo registration (zero gallery uploads, zero wishlist entry) in AddGarmentModal.tsx', () => {
+    const addModalSrc = readRepoFile('src/components/AddGarmentModal.tsx');
 
     assert.match(addModalSrc, /LivePossessionCamera/);
     assert.match(addModalSrc, /data-live-front-camera-btn="true"/);
@@ -126,8 +126,8 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(addModalSrc, /앞면 사진 1장만 있으면 바로 등록할 수 있어요\./);
   });
 
-  it('wires permission-guarded monochrome Store Check entry button and StoreQuickCheckModal in WardrobeView.jsx', () => {
-    const wardrobeSrc = readRepoFile('src/components/WardrobeView.jsx');
+  it('wires permission-guarded monochrome Store Check entry button and StoreQuickCheckModal in WardrobeView.tsx', () => {
+    const wardrobeSrc = readRepoFile('src/components/WardrobeView.tsx');
 
     assert.match(wardrobeSrc, /import StoreQuickCheckModal from '\.\/StoreQuickCheckModal\.tsx';/);
     assert.match(wardrobeSrc, /ScanSearch/);
@@ -137,7 +137,7 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(wardrobeSrc, /guardUserPermission\(user,\s*'shopping:write'\)/);
     assert.match(
       wardrobeSrc,
-      /<StoreQuickCheckModal[\s\S]*?user=\{user\}[\s\S]*?lang=\{lang\}[\s\S]*?theme=\{theme\}[\s\S]*?garments=\{garments\}[\s\S]*?activeCloset=\{activeCloset\}[\s\S]*?onClosetUpdated=/
+      /<StoreQuickCheckModal[\s\S]*?user=\{user\}[\s\S]*?lang=\{lang\}[\s\S]*?theme=\{theme\}[\s\S]*?garments=\{garments(?: as GarmentRecord\[\])?\}[\s\S]*?activeCloset=\{activeCloset\}[\s\S]*?onClosetUpdated=/
     );
   });
 

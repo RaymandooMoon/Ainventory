@@ -8,10 +8,16 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent,
 } from 'react';
 import { ArrowLeft, Check, MoveHorizontal, Share2, X } from 'lucide-react';
-import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
-import { getMstSwatch } from '../services/monkSkinTone.ts';
+import { CARBON_DOM_CONTRACT, type GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import { getMstSwatch, type MstSwatch } from '../services/monkSkinTone.ts';
 import {
   DEFAULT_TURNAROUND_ANGLE,
   computeMannequinFloorPlacement,
@@ -21,7 +27,12 @@ import {
   normalizeViewerMode,
   normalizeVtonStyleMode,
   resolve360AngleRenderSpec,
+  type MannequinFloorPlacement,
+  type NormalizedVtonProfile,
 } from '../services/vton2DService.ts';
+import type { AvatarSpec } from '../services/avatarSpecStore.ts';
+import type { StageLightingFrame } from '../utils/stageLightingEngine.ts';
+import type { StudioCharacterRelightCanvasProps } from './three/StudioCharacterRelightCanvas.tsx';
 import { getStoredLang, localizeGarmentName } from '../utils/i18n.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
 import { scheduleIdleTask } from '../utils/resourcePriority.ts';
@@ -32,15 +43,61 @@ import {
 } from '../utils/turnaroundPhysics.ts';
 import { computeGroundShadowScaleX } from '../utils/turnaroundMorph.ts';
 import StudioGarmentImage from './StudioGarmentImage.tsx';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
 
-const StudioCharacterRelightCanvas = lazy(
-  () => import('./three/StudioCharacterRelightCanvas.tsx')
-);
+/** One equipped garment on the board, keyed by its wear slot. */
+export interface FlatLayLayer {
+  slotKey: string;
+  garment: GarmentRecord | LooseGarment;
+}
+
+interface AiImageContentBounds {
+  src: string;
+  identityKey: string;
+  topRatio: number;
+  bottomRatio: number;
+}
+
+interface AiImageProbe {
+  ratio: number;
+  bounds: AiImageContentBounds | null;
+}
+
+/** Payload of a horizontal swipe that rotates the turnaround by one or more 45° steps. */
+export interface FlatLaySwipeRotate {
+  stepSign: 1 | -1;
+  fastFlick: boolean;
+  velocityPxPerMs: number;
+  dx: number;
+  startOffsetDeg?: number;
+}
+
+/** Save / log / share controls the studio passes down for the primary flat-lay stage. */
+export interface FlatLayOutfitSaveBar {
+  onSave?: (event: FormEvent<HTMLFormElement>) => void;
+  title?: string;
+  onTitleChange?: (title: string) => void;
+  onClearTitle?: () => void;
+  isGoldTitleWriting?: boolean;
+  goldTitleAnimNonce?: number | string;
+  saving?: boolean;
+  canSave?: boolean;
+  onLogWornToday?: () => void;
+  loggingWornToday?: boolean;
+  onOpenOotdShare?: () => void;
+}
+
+interface PanOffset {
+  x: number;
+  y: number;
+}
+
+const StudioCharacterRelightCanvas = lazy(() => import('./three/StudioCharacterRelightCanvas.tsx'));
 
 const SWIPE_MIN_DISTANCE_PX = 40;
 const SWIPE_FAST_FLICK_VELOCITY_PX_PER_MS = 0.8;
 
-const SLOT_EDITORIAL_PRIORITY = {
+const SLOT_EDITORIAL_PRIORITY: Record<string, number> = {
   outer: 1,
   outer_mid: 1.5,
   onepiece: 2,
@@ -73,7 +130,7 @@ const SLOT_EDITORIAL_PRIORITY = {
   jwl_brooch: 23,
 };
 
-const SLOT_BADGE_LABELS = {
+const SLOT_BADGE_LABELS: Record<string, { ko: string; en: string }> = {
   outer: { ko: 'OUTER', en: 'OUTER' },
   outer_mid: { ko: 'MID OUTER', en: 'MID OUTER' },
   top_mid: { ko: 'MID TOP', en: 'MID TOP' },
@@ -107,7 +164,7 @@ const SLOT_BADGE_LABELS = {
   jwl_brooch: { ko: 'BROOCH', en: 'BROOCH' },
 };
 
-function clamp(val, min, max) {
+function clamp(val: number, min: number, max: number) {
   return Math.max(min, Math.min(max, val));
 }
 
@@ -118,9 +175,9 @@ function nowMs() {
 }
 
 const AI_BOUNDS_CACHE_MAX = 48;
-const aiImageBoundsCache = new Map();
+const aiImageBoundsCache = new Map<string, AiImageProbe>();
 
-function readCachedAiImageProbe(src) {
+function readCachedAiImageProbe(src: string): AiImageProbe | null {
   const hit = aiImageBoundsCache.get(src);
   if (!hit) return null;
   aiImageBoundsCache.delete(src);
@@ -128,7 +185,7 @@ function readCachedAiImageProbe(src) {
   return hit;
 }
 
-function writeCachedAiImageProbe(src, entry) {
+function writeCachedAiImageProbe(src: string, entry: AiImageProbe) {
   if (!src) return;
   if (aiImageBoundsCache.has(src)) {
     aiImageBoundsCache.delete(src);
@@ -144,7 +201,7 @@ function writeCachedAiImageProbe(src, entry) {
  * Orders equipped garments & accessories in editorial priority for a 100% unfolded,
  * non-overlapping responsive CSS Grid lookbook board where every item is visible at once.
  */
-function computeFlatLayPlacements(layers) {
+function computeFlatLayPlacements(layers: readonly FlatLayLayer[]): FlatLayLayer[] {
   return [...layers].sort((a, b) => {
     const pa = SLOT_EDITORIAL_PRIORITY[a.slotKey] ?? 99;
     const pb = SLOT_EDITORIAL_PRIORITY[b.slotKey] ?? 99;
@@ -152,12 +209,34 @@ function computeFlatLayPlacements(layers) {
   });
 }
 
-function resolveFlatLayGridMetrics(count) {
+function resolveFlatLayGridMetrics(count: number) {
   if (count <= 1) return { cols: 1, rows: 1 };
   if (count === 2) return { cols: 2, rows: 1 };
   if (count <= 4) return { cols: 2, rows: 2 };
   if (count <= 6) return { cols: 3, rows: 2 };
   return { cols: 3, rows: Math.ceil(count / 3) };
+}
+
+interface FlatLayLookbookSurfaceProps {
+  placements: FlatLayLayer[];
+  activeSlotKey?: string | null;
+  onSelectSlot?: (slotKey: string) => void;
+  onUnequipSlot?: (slotKey: string) => void;
+  canReturnToCharacter?: boolean;
+  onCloseFlatLay?: () => void;
+  resolvedLang: 'ko' | 'en';
+  mstSwatch: MstSwatch;
+  heightCm: number;
+  weightKg: number;
+  angleDeg: number;
+  isSynthesizing?: boolean;
+  postLoginRevealActive?: boolean;
+  postLoginProgress?: number;
+  onUserInteractFlatLay?: () => void;
+  saggingFit?: boolean;
+  asPrimaryStageTarget?: boolean;
+  transformStyle?: CSSProperties;
+  outfitSaveBar?: FlatLayOutfitSaveBar | null;
 }
 
 const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
@@ -180,9 +259,9 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
   asPrimaryStageTarget,
   transformStyle,
   outfitSaveBar = null,
-}) {
+}: FlatLayLookbookSurfaceProps) {
   const isEn = resolvedLang === 'en';
-  const titleInputRef = useRef(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const { cols, rows } = useMemo(
     () => resolveFlatLayGridMetrics(placements.length),
     [placements.length]
@@ -212,7 +291,9 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
               type="button"
               data-flatlay-close-btn="true"
               className="editorial-flatlay-close-btn is-icon-only"
-              aria-label={isEn ? 'Return to character fitting view' : '캐릭터 피팅 화면으로 돌아가기'}
+              aria-label={
+                isEn ? 'Return to character fitting view' : '캐릭터 피팅 화면으로 돌아가기'
+              }
               title={isEn ? 'Back to Character' : '캐릭터로 돌아가기'}
               onClick={(e) => {
                 e.stopPropagation();
@@ -346,9 +427,7 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
           aria-valuemax={100}
           aria-valuenow={Math.round(clamp(postLoginProgress, 0, 100))}
           aria-label={
-            isEn
-              ? 'Lookbook preview before showing character'
-              : '착장 확인 후 캐릭터로 전환'
+            isEn ? 'Lookbook preview before showing character' : '착장 확인 후 캐릭터로 전환'
           }
         >
           <div className="editorial-flatlay-countdown-track">
@@ -412,9 +491,9 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
                   : baseSlotBadge;
             const allowStorePhoto = Boolean(
               garment.image_url &&
-                (garment.image_url.startsWith('data:') ||
-                  garment.image_url.startsWith('/uploads/') ||
-                  garment.image_url.startsWith('blob:'))
+              (garment.image_url.startsWith('data:') ||
+                garment.image_url.startsWith('/uploads/') ||
+                garment.image_url.startsWith('blob:'))
             );
 
             return (
@@ -449,9 +528,7 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
                     type="button"
                     className="editorial-flatlay-remove-btn"
                     data-flatlay-remove-slot={slotKey}
-                    aria-label={
-                      isEn ? `Remove ${displayName}` : `${displayName} 착용 해제`
-                    }
+                    aria-label={isEn ? `Remove ${displayName}` : `${displayName} 착용 해제`}
                     title={isEn ? 'Remove item' : '착용 해제'}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -497,11 +574,15 @@ const CuratorialSpecSheet = memo(function CuratorialSpecSheet({
   mstSwatch,
   profile,
   transformStyle,
+}: {
+  placements: FlatLayLayer[];
+  resolvedLang: 'ko' | 'en';
+  mstSwatch: MstSwatch;
+  profile: NormalizedVtonProfile;
+  transformStyle?: CSSProperties;
 }) {
   const isEn = resolvedLang === 'en';
-  const bmi = (
-    profile.weightKg / Math.pow(Math.max(1.2, profile.heightCm / 100), 2)
-  ).toFixed(1);
+  const bmi = (profile.weightKg / Math.pow(Math.max(1.2, profile.heightCm / 100), 2)).toFixed(1);
 
   return (
     <div
@@ -547,6 +628,57 @@ const CuratorialSpecSheet = memo(function CuratorialSpecSheet({
  * ② 100% Gemini Multimodal Multi-Angle Virtual Try-On Stage (`0°..315°` 360° swipe rotation,
  *    velocity-sensitive `±45°` step vs `180°` fast flick, full-body floor baseline contact).
  */
+export interface EditorialFlatLayBoardProps {
+  slots?: LooseRecord | null;
+  layers?: FlatLayLayer[] | null;
+  activeSlotKey?: string | null;
+  onSelectSlot?: (slotKey: string) => void;
+  onUnequipSlot?: (slotKey: string) => void;
+  stageMode?: string;
+  styleMode?: string;
+  aiImageUrl?: string | null;
+  aiLoading?: boolean;
+  effectiveWeather?: string;
+  theme?: string;
+  skinToneHex?: string | null;
+  personalColor?: string | null;
+  skinProfile?: LooseRecord | null;
+  bodySpec?: LooseRecord | null;
+  user?: LooseRecord | null;
+  avatarSpec?: AvatarSpec | null;
+  avatarConfigHash?: string | null;
+  personReferenceUrl?: string | null;
+  viewAngleDeg?: number;
+  angleSlices?: StudioCharacterRelightCanvasProps['angleSlices'];
+  continuousAngleDeg?: number;
+  isAngleScrubbing?: boolean;
+  scrollResidualYawDeg?: number;
+  forceMirrorX?: boolean;
+  onSwipeRotate?: (swipe: FlatLaySwipeRotate) => void;
+  onTapCharacter?: () => void;
+  onCloseFlatLay?: () => void;
+  canReturnToCharacter?: boolean;
+  compareActive?: boolean;
+  compareSplitPct?: number;
+  onCompareSplitChange?: (pct: number) => void;
+  zoom?: number;
+  pan?: PanOffset;
+  onZoomChange?: (zoom: number) => void;
+  onPanChange?: (pan: PanOffset) => void;
+  onFloorPlacementChange?: (placement: MannequinFloorPlacement) => void;
+  threeStageAvailable?: boolean;
+  stageLightingFrame?: StageLightingFrame | null;
+  auraTier?: string;
+  angularVelocityDegPerSec?: number;
+  postLoginRevealActive?: boolean;
+  postLoginProgress?: number;
+  onUserInteractFlatLay?: () => void;
+  saggingFit?: boolean;
+  legacyMode?: string;
+  lang?: string;
+  outfitSaveBar?: FlatLayOutfitSaveBar | null;
+}
+
 const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   slots = null,
   layers: explicitLayers = null,
@@ -596,7 +728,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   legacyMode,
   lang,
   outfitSaveBar = null,
-}) {
+}: EditorialFlatLayBoardProps) {
   const viewerMode = normalizeViewerMode(legacyMode);
   const resolvedStyleMode = normalizeVtonStyleMode(styleMode);
   const safeAngleDeg = normalizeTurnaround360Angle(viewAngleDeg, DEFAULT_TURNAROUND_ANGLE);
@@ -668,10 +800,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     return equippedGarments;
   }, [explicitLayers, equippedGarments]);
 
-  const placements = useMemo(
-    () => computeFlatLayPlacements(resolvedLayers),
-    [resolvedLayers]
-  );
+  const placements = useMemo(() => computeFlatLayPlacements(resolvedLayers), [resolvedLayers]);
 
   const safeZoom = 1;
   const safePanX = 0;
@@ -693,8 +822,8 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onEmbedVisibility = (event) => {
-      const visible = event?.detail?.visible !== false;
+    const onEmbedVisibility = (event: Event) => {
+      const visible = (event as CustomEvent<{ visible?: boolean }>)?.detail?.visible !== false;
       setEmbedVisible(visible);
       if (!visible && isIosSafariRuntime()) {
         setRelightCanvasReady(false);
@@ -724,24 +853,24 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     }, 320);
   }, [hasAiImage, aiPrimaryPainted, relightMountReady]);
 
-  const stageRef = useRef(null);
-  const aiImgRef = useRef(null);
-  const outgoingGhostImgRef = useRef(null);
-  const motionBlurFeRef = useRef(null);
-  const bridgeRafRef = useRef(null);
-  const prevCommittedFrameRef = useRef(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const aiImgRef = useRef<HTMLImageElement | null>(null);
+  const outgoingGhostImgRef = useRef<HTMLImageElement | null>(null);
+  const motionBlurFeRef = useRef<SVGFEGaussianBlurElement | null>(null);
+  const bridgeRafRef = useRef<number | null>(null);
+  const prevCommittedFrameRef = useRef<LooseRecord | null>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [aiImgAspect, setAiImgAspect] = useState(0.76);
-  const [aiContentBounds, setAiContentBounds] = useState(null);
+  const [aiContentBounds, setAiContentBounds] = useState<AiImageContentBounds | null>(null);
   const [isPanning, setIsPanning] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
   const [isRotatingDrag, setIsRotatingDrag] = useState(false);
   const [swipeDragPx, setSwipeDragPx] = useState(0);
   const [isSliderDragging, setIsSliderDragging] = useState(false);
 
-  const recenterTimerRef = useRef(null);
-  const pinchPointersRef = useRef(new Map());
-  const pinchSessionRef = useRef(null);
+  const recenterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinchPointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchSessionRef = useRef<LooseRecord | null>(null);
   const liveZoomRef = useRef(safeZoom);
   liveZoomRef.current = safeZoom;
 
@@ -753,7 +882,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   }, []);
 
   const measureAiImageEl = useCallback(
-    (img, expectedSrc) => {
+    (img: HTMLImageElement | null, expectedSrc: string) => {
       const cached = expectedSrc ? readCachedAiImageProbe(expectedSrc) : null;
       if (cached) {
         setAiImgAspect((prev) => (Math.abs(prev - cached.ratio) < 0.005 ? prev : cached.ratio));
@@ -789,7 +918,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
       probe.height = th;
       try {
         const ctx = probe.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return;
+        if (!ctx || !img) return;
         ctx.drawImage(img, 0, 0, tw, th);
         const data = ctx.getImageData(0, 0, tw, th).data;
         const topCornersTransparent = data[3] <= 36 && data[(tw - 1) * 4 + 3] <= 36;
@@ -894,7 +1023,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   }, []);
 
   const handleAiImageLoad = useCallback(
-    (e) => {
+    (e: SyntheticEvent<HTMLImageElement>) => {
       setAiPrimaryPainted(true);
       const src = aiImageUrl || e.currentTarget.currentSrc || e.currentTarget.src || '';
       measureAiImageEl(e.currentTarget, src);
@@ -951,9 +1080,9 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     return clearRecenterTimer;
   }, [hasAiImage, isPanning, isPinching, safePanX, safePanY, onPanChange, clearRecenterTimer]);
 
-  const gestureRef = useRef(null);
+  const gestureRef = useRef<LooseRecord | null>(null);
 
-  const clampPanOffset = useCallback((nextX, nextY, currentZoom) => {
+  const clampPanOffset = useCallback((nextX: number, nextY: number, currentZoom: number) => {
     if (currentZoom <= 1.01) return { x: 0, y: 0 };
     const el = stageRef.current;
     const width = el?.clientWidth || 380;
@@ -977,7 +1106,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     const el = stageRef.current;
     if (!el || !canPinchZoom) return undefined;
 
-    const handleTouchStart = (e) => {
+    const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 2) return;
       const target = e.target;
       if (target instanceof Element && target.closest('[data-vton-compare-slider], button')) {
@@ -1002,7 +1131,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
       }
     };
 
-    const handleTouchMove = (e) => {
+    const handleTouchMove = (e: TouchEvent) => {
       if (e.touches.length !== 2) return;
       e.preventDefault();
       if (pinchPointersRef.current.size >= 2 && pinchSessionRef.current?.source === 'pointer') {
@@ -1030,7 +1159,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
       }
     };
 
-    const handleTouchEnd = (e) => {
+    const handleTouchEnd = (e: TouchEvent) => {
       if (e.touches.length >= 2) return;
       if (pinchSessionRef.current?.source === 'touch') {
         pinchSessionRef.current = null;
@@ -1058,14 +1187,11 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   }, [canPinchZoom, clearRecenterTimer, onZoomChange, onPanChange]);
 
   const handleStagePointerDown = useCallback(
-    (e) => {
+    (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.pointerType === 'mouse' && e.button !== undefined && e.button !== 0) return;
       suppressNextClickRef.current = false;
       const target = e.target;
-      if (
-        target instanceof Element &&
-        target.closest('[data-vton-compare-slider], button')
-      ) {
+      if (target instanceof Element && target.closest('[data-vton-compare-slider], button')) {
         return;
       }
 
@@ -1150,7 +1276,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const handleStagePointerMove = useCallback(
-    (e) => {
+    (e: ReactPointerEvent<HTMLDivElement>) => {
       if (pinchPointersRef.current.has(e.pointerId)) {
         pinchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
@@ -1247,7 +1373,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const finishStagePointer = useCallback(
-    (e, isCancel = false) => {
+    (e: ReactPointerEvent<HTMLDivElement>, isCancel = false) => {
       const wasTrackedInPinch = pinchPointersRef.current.delete(e.pointerId);
       if (wasTrackedInPinch) {
         try {
@@ -1310,7 +1436,9 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
       if (
         !isCancel &&
         (finalMode === 'swipe-rotate' ||
-          (finalMode === 'swipe-candidate' && absDx >= SWIPE_MIN_DISTANCE_PX && absDx > absDy * 1.1)) &&
+          (finalMode === 'swipe-candidate' &&
+            absDx >= SWIPE_MIN_DISTANCE_PX &&
+            absDx > absDy * 1.1)) &&
         absDx >= SWIPE_MIN_DISTANCE_PX &&
         onSwipeRotate
       ) {
@@ -1331,23 +1459,23 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const handleStagePointerUp = useCallback(
-    (e) => finishStagePointer(e, false),
+    (e: ReactPointerEvent<HTMLDivElement>) => finishStagePointer(e, false),
     [finishStagePointer]
   );
 
   const handleStagePointerCancel = useCallback(
-    (e) => finishStagePointer(e, true),
+    (e: ReactPointerEvent<HTMLDivElement>) => finishStagePointer(e, true),
     [finishStagePointer]
   );
 
-  const handleStagePointerLeave = useCallback((e) => {
+  const handleStagePointerLeave = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && !e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       pinchPointersRef.current.delete(e.pointerId);
     }
   }, []);
 
   const handleStageClick = useCallback(
-    (e) => {
+    (e: ReactMouseEvent<HTMLDivElement>) => {
       if (suppressNextClickRef.current) {
         suppressNextClickRef.current = false;
         return;
@@ -1367,15 +1495,24 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
         onCloseFlatLay();
       }
     },
-    [hasAiImage, placements.length, compareActive, onTapCharacter, canReturnToCharacter, onCloseFlatLay]
+    [
+      hasAiImage,
+      placements.length,
+      compareActive,
+      onTapCharacter,
+      canReturnToCharacter,
+      onCloseFlatLay,
+    ]
   );
 
   const handleStageKeyDown = useCallback(
-    (e) => {
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
       const target = e.target;
       if (
         target instanceof Element &&
-        target.closest('[data-vton-compare-slider], [data-flatlay-item-slot], input, textarea, select, button')
+        target.closest(
+          '[data-vton-compare-slider], [data-flatlay-item-slot], input, textarea, select, button'
+        )
       ) {
         return;
       }
@@ -1426,7 +1563,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const updateCompareFromClientX = useCallback(
-    (clientX) => {
+    (clientX: number) => {
       const el = stageRef.current;
       if (!el || !onCompareSplitChange) return;
       const rect = el.getBoundingClientRect();
@@ -1438,7 +1575,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const handleSliderPointerDown = useCallback(
-    (e) => {
+    (e: ReactPointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
       setIsSliderDragging(true);
       updateCompareFromClientX(e.clientX);
@@ -1452,7 +1589,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const handleSliderPointerMove = useCallback(
-    (e) => {
+    (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!isSliderDragging) return;
       e.stopPropagation();
       updateCompareFromClientX(e.clientX);
@@ -1461,7 +1598,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const handleSliderPointerUp = useCallback(
-    (e) => {
+    (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!isSliderDragging) return;
       e.stopPropagation();
       setIsSliderDragging(false);
@@ -1475,7 +1612,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   );
 
   const handleSliderKeyDown = useCallback(
-    (e) => {
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
       if (!onCompareSplitChange) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -1520,7 +1657,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   }, [kineticBlurPx]);
 
   const buildLayerTransformString = useCallback(
-    ({ mirrorXFlag, extraYawDeg = 0 }) => {
+    ({ mirrorXFlag, extraYawDeg = 0 }: { mirrorXFlag: boolean; extraYawDeg?: number }) => {
       const dragNudgeX = isRotatingDrag ? clamp(swipeDragPx * 0.14, -12, 12) : 0;
       const dragYawDeg = isRotatingDrag ? clamp(swipeDragPx * 0.08, -7, 7) : 0;
       const totalYawDeg =
@@ -1678,7 +1815,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     incomingEl.style.transformOrigin = floorPlacement.soleTransformOrigin;
 
     const startTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const tick = (nowTs) => {
+    const tick = (nowTs: number) => {
       const elapsed = Math.max(0, nowTs - startTs);
       const progress = Math.min(1, elapsed / durationMs);
       const bridge = computeCrossfadeBridgeState({
@@ -1820,11 +1957,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
                   style={shadowTransformStyle}
                 />
               )}
-              <div
-                className="studio-stage-aura"
-                data-aura-tier={auraTier}
-                aria-hidden="true"
-              />
+              <div className="studio-stage-aura" data-aura-tier={auraTier} aria-hidden="true" />
               <svg
                 aria-hidden="true"
                 width="0"
@@ -1841,11 +1974,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
                     height="108%"
                     colorInterpolationFilters="sRGB"
                   >
-                    <feGaussianBlur
-                      ref={motionBlurFeRef}
-                      in="SourceGraphic"
-                      stdDeviation="0 0"
-                    />
+                    <feGaussianBlur ref={motionBlurFeRef} in="SourceGraphic" stdDeviation="0 0" />
                   </filter>
                 </defs>
               </svg>
@@ -1896,7 +2025,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
                 />
                 <img
                   ref={aiImgRef}
-                  src={aiImageUrl}
+                  src={aiImageUrl ?? undefined}
                   loading="eager"
                   decoding="async"
                   fetchPriority="high"
@@ -2011,15 +2140,12 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
             <span className={`studio-2d-compare-tag ${safeSplit < 14 ? 'is-muted' : ''}`}>
               {hasAiImage ? (isEn ? 'FLAT-LAY' : '플랫레이') : isEn ? 'SPEC' : '스펙'}
             </span>
-            <span
-              className={`studio-2d-compare-tag is-after ${safeSplit > 86 ? 'is-muted' : ''}`}
-            >
+            <span className={`studio-2d-compare-tag is-after ${safeSplit > 86 ? 'is-muted' : ''}`}>
               {hasAiImage ? (isEn ? 'AI VTON' : 'AI 피팅') : isEn ? 'LOOKBOOK' : '룩북'}
             </span>
           </div>
         </>
       )}
-
     </div>
   );
 });

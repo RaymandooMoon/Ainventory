@@ -224,7 +224,7 @@ describe('Apple iOS Safari / iPhone Air compatibility contract', () => {
 
   it('prevents WebKit preserve-3d lazy-image blackouts, WebGL buffer wipe, and double-character relight ghosting', () => {
     const garmentImgSrc = readRepoFile('src/components/StudioGarmentImage.tsx');
-    const flatLaySrc = readRepoFile('src/components/EditorialFlatLayBoard.jsx');
+    const flatLaySrc = readRepoFile('src/components/EditorialFlatLayBoard.tsx');
     const viewerCss = readRepoFile('src/components/Studio2DFittingViewer.css');
     const relightSrc = readRepoFile('src/components/three/StudioCharacterRelightCanvas.tsx');
     const prioritySrc = readRepoFile('src/utils/resourcePriority.ts');

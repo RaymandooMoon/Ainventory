@@ -31,15 +31,89 @@ import {
 } from '../shared/garmentAcquisition.ts';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import '../styles/garmentAcquisition.css';
+import { errorMessageOf } from '../utils/errorDetails.ts';
+import type { NewAcquisitionDraft } from '../services/garmentDraftStore.ts';
+import type { LooseGarment, LooseRecord } from '../types/records.ts';
 
-const SCREENSHOT_SLOTS = [
-  { key: 'main', required: true, ko: '대표 상품 화면', en: 'Main product page', hintKo: '상품 사진과 이름, 가격', hintEn: 'Photo, title & price' },
-  { key: 'back', required: false, ko: '뒷면 사진 화면', en: 'Back view', hintKo: '뒷모습 이미지 (선택)', hintEn: 'Back photo (optional)' },
-  { key: 'size', required: false, ko: '사이즈 실측표', en: 'Size chart', hintKo: '실측 cm 표 (선택)', hintEn: 'Measurements (optional)' },
-  { key: 'care', required: false, ko: '소재와 세탁 정보', en: 'Fabric & care', hintKo: '소재 혼용률, 세탁법 (선택)', hintEn: 'Composition & care' },
+type ScreenshotSlotKey = 'main' | 'back' | 'size' | 'care';
+type ScreenshotMap = Record<ScreenshotSlotKey, string | null>;
+
+type LiveCaptureProof = {
+  captureProofToken: string;
+  frameADataUrl: string;
+};
+
+/** `POST /garments/tag-inspect` and `/garments/capture-inspect` response. */
+interface OfficialLookupResponse {
+  found?: boolean;
+  official_lookup_token?: string;
+  snapshot?: LooseRecord;
+  duplicate_check?: LooseRecord | null;
+  reason?: string;
+}
+
+export interface NewAcquisitionWizardProps {
+  wishlistClosetKey?: string | null;
+  realClosetKey?: string | null;
+  fallbackClosetKey?: string | null;
+  defaultSaveTarget?: 'wishlist' | 'closet';
+  lang?: string;
+  initialDraft?: NewAcquisitionDraft | null;
+  onDraftChange?: (draft: NewAcquisitionDraft) => void;
+  onBackToChoice?: () => void;
+  onSwitchToExisting?: () => void;
+  onRegistered?: (
+    garment: LooseGarment | null,
+    savedToWishlist: boolean,
+    xpAwards: LooseRecord | null
+  ) => void;
+  onClose?: () => void;
+  showToast?: (message: string) => void;
+}
+
+const SCREENSHOT_SLOTS: ReadonlyArray<{
+  key: ScreenshotSlotKey;
+  required: boolean;
+  ko: string;
+  en: string;
+  hintKo: string;
+  hintEn: string;
+}> = [
+  {
+    key: 'main',
+    required: true,
+    ko: '대표 상품 화면',
+    en: 'Main product page',
+    hintKo: '상품 사진과 이름, 가격',
+    hintEn: 'Photo, title & price',
+  },
+  {
+    key: 'back',
+    required: false,
+    ko: '뒷면 사진 화면',
+    en: 'Back view',
+    hintKo: '뒷모습 이미지 (선택)',
+    hintEn: 'Back photo (optional)',
+  },
+  {
+    key: 'size',
+    required: false,
+    ko: '사이즈 실측표',
+    en: 'Size chart',
+    hintKo: '실측 cm 표 (선택)',
+    hintEn: 'Measurements (optional)',
+  },
+  {
+    key: 'care',
+    required: false,
+    ko: '소재와 세탁 정보',
+    en: 'Fabric & care',
+    hintKo: '소재 혼용률, 세탁법 (선택)',
+    hintEn: 'Composition & care',
+  },
 ];
 
-function compressUploadedImage(file, maxEdge = 1440, quality = 0.86) {
+function compressUploadedImage(file: Blob, maxEdge = 1440, quality = 0.86): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했어요.'));
@@ -82,25 +156,29 @@ export default function NewAcquisitionWizard({
   onRegistered,
   onClose,
   showToast,
-}) {
+}: NewAcquisitionWizardProps) {
   const isEn = lang === 'en';
-  const [channel, setChannel] = useState(() =>
+  const [channel, setChannel] = useState<'offline' | 'online'>(() =>
     initialDraft?.channel === 'online' ? 'online' : 'offline'
   ); // 'offline' | 'online'
-  const [onlineInputMode, setOnlineInputMode] = useState(() =>
+  const [onlineInputMode, setOnlineInputMode] = useState<'url' | 'capture'>(() =>
     initialDraft?.onlineInputMode === 'capture' ? 'capture' : 'url'
   ); // 'url' | 'capture'
 
   // Offline tag/barcode state
-  const [tagPrimaryImg, setTagPrimaryImg] = useState(() => initialDraft?.tagPrimaryImg ?? null);
-  const [tagSecondaryImg, setTagSecondaryImg] = useState(() => initialDraft?.tagSecondaryImg ?? null);
+  const [tagPrimaryImg, setTagPrimaryImg] = useState<string | null>(
+    () => initialDraft?.tagPrimaryImg ?? null
+  );
+  const [tagSecondaryImg, setTagSecondaryImg] = useState<string | null>(
+    () => initialDraft?.tagSecondaryImg ?? null
+  );
   const [detectedBarcode, setDetectedBarcode] = useState(() => initialDraft?.detectedBarcode ?? '');
   const [manualQuery, setManualQuery] = useState(() => initialDraft?.manualQuery ?? '');
 
   // Online URL & capture state
   const [productUrl, setProductUrl] = useState(() => initialDraft?.productUrl ?? '');
   const [captureNotice, setCaptureNotice] = useState(() => initialDraft?.captureNotice ?? '');
-  const [screenshots, setScreenshots] = useState(() => ({
+  const [screenshots, setScreenshots] = useState<ScreenshotMap>(() => ({
     main: initialDraft?.screenshots?.main ?? null,
     back: initialDraft?.screenshots?.back ?? null,
     size: initialDraft?.screenshots?.size ?? null,
@@ -111,11 +189,15 @@ export default function NewAcquisitionWizard({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [lookupToken, setLookupToken] = useState(() => initialDraft?.lookupToken ?? '');
-  const [snapshot, setSnapshot] = useState(() => initialDraft?.snapshot ?? null);
-  const [duplicateCheck, setDuplicateCheck] = useState(() => initialDraft?.duplicateCheck ?? null);
+  const [snapshot, setSnapshot] = useState<LooseRecord | null>(
+    () => initialDraft?.snapshot ?? null
+  );
+  const [duplicateCheck, setDuplicateCheck] = useState<LooseRecord | null>(
+    () => initialDraft?.duplicateCheck ?? null
+  );
   const [selectedSize, setSelectedSize] = useState(() => initialDraft?.selectedSize ?? '');
   const [personalNote, setPersonalNote] = useState(() => initialDraft?.personalNote ?? '');
-  const [saveTarget, setSaveTarget] = useState(() => {
+  const [saveTarget, setSaveTarget] = useState<'wishlist' | 'closet'>(() => {
     if (initialDraft?.saveTarget === 'closet' || initialDraft?.saveTarget === 'wishlist') {
       return initialDraft.saveTarget === 'wishlist' && !wishlistClosetKey
         ? 'closet'
@@ -123,12 +205,12 @@ export default function NewAcquisitionWizard({
     }
     return defaultSaveTarget === 'closet' || !wishlistClosetKey ? 'closet' : 'wishlist';
   });
-  const [proofMode, setProofMode] = useState(() =>
+  const [proofMode, setProofMode] = useState<'live_camera' | 'receipt'>(() =>
     initialDraft?.proofMode === 'receipt' ? 'receipt' : 'live_camera'
   ); // 'live_camera' | 'receipt'
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
-  const [liveCaptureProof, setLiveCaptureProof] = useState(
-    () => initialDraft?.liveCaptureProof ?? null
+  const [liveCaptureProof, setLiveCaptureProof] = useState<LiveCaptureProof | null>(
+    () => (initialDraft?.liveCaptureProof as LiveCaptureProof | null | undefined) ?? null
   );
   const [receiptImageData, setReceiptImageData] = useState(
     () => initialDraft?.receiptImageData ?? ''
@@ -184,10 +266,10 @@ export default function NewAcquisitionWizard({
     receiptImageData,
   ]);
 
-  const tagPrimaryRef = useRef(null);
-  const tagSecondaryRef = useRef(null);
-  const receiptInputRef = useRef(null);
-  const shotInputRefs = useRef({});
+  const tagPrimaryRef = useRef<HTMLInputElement | null>(null);
+  const tagSecondaryRef = useRef<HTMLInputElement | null>(null);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
+  const shotInputRefs = useRef<Partial<Record<ScreenshotSlotKey, HTMLInputElement | null>>>({});
 
   const resetResult = () => {
     setLookupToken('');
@@ -200,19 +282,21 @@ export default function NewAcquisitionWizard({
     setErrorMsg('');
   };
 
-  const applyLookupSuccess = (token, snap, dup) => {
+  const applyLookupSuccess = (token: string, snap: LooseRecord, dup?: LooseRecord | null) => {
     setLookupToken(token);
     setSnapshot(snap);
     setDuplicateCheck(dup || null);
-    const sizes = Array.isArray(snap?.available_sizes) ? snap.available_sizes : [];
+    const sizes: string[] = Array.isArray(snap?.available_sizes) ? snap.available_sizes : [];
     const tagSize = String(snap?.detected_tag_size || '').trim();
-    const matchedTagSize =
-      tagSize && sizes.find((s) => s.toUpperCase() === tagSize.toUpperCase());
+    const matchedTagSize = tagSize && sizes.find((s) => s.toUpperCase() === tagSize.toUpperCase());
     setSelectedSize(matchedTagSize || (sizes.length === 1 ? sizes[0] : ''));
     setErrorMsg('');
   };
 
-  const handleTagPhotoFile = async (slot, file) => {
+  const handleTagPhotoFile = async (
+    slot: 'primary' | 'secondary',
+    file: File | null | undefined
+  ) => {
     if (!file) return;
     setErrorMsg('');
     try {
@@ -234,7 +318,9 @@ export default function NewAcquisitionWizard({
         );
       }
     } catch (err) {
-      setErrorMsg(err?.message || tx(lang, '사진을 불러오지 못했어요.', 'Failed to read photo.'));
+      setErrorMsg(
+        errorMessageOf(err) || tx(lang, '사진을 불러오지 못했어요.', 'Failed to read photo.')
+      );
     }
   };
 
@@ -254,7 +340,7 @@ export default function NewAcquisitionWizard({
     setBusy(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/garments/tag-inspect', {
+      const res = await apiFetch<OfficialLookupResponse>('/garments/tag-inspect', {
         method: 'POST',
         body: JSON.stringify({
           tag_images: tagImages,
@@ -278,7 +364,7 @@ export default function NewAcquisitionWizard({
       }
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '공식 정보를 조회하지 못했어요.', 'Official lookup failed.')
       );
     } finally {
@@ -300,7 +386,11 @@ export default function NewAcquisitionWizard({
       // clipboard permission denied
     }
     showToast?.(
-      tx(lang, '입력창을 길게 눌러 링크를 붙여넣어 주세요.', 'Paste the product link into the field.')
+      tx(
+        lang,
+        '입력창을 길게 눌러 링크를 붙여넣어 주세요.',
+        'Paste the product link into the field.'
+      )
     );
   };
 
@@ -308,7 +398,11 @@ export default function NewAcquisitionWizard({
     const trimmed = productUrl.trim();
     if (!trimmed.startsWith('https://')) {
       setErrorMsg(
-        tx(lang, 'https://로 시작하는 쇼핑몰 상품 링크를 넣어주세요.', 'Enter a valid https:// product link.')
+        tx(
+          lang,
+          'https://로 시작하는 쇼핑몰 상품 링크를 넣어주세요.',
+          'Enter a valid https:// product link.'
+        )
       );
       return;
     }
@@ -317,10 +411,13 @@ export default function NewAcquisitionWizard({
     setErrorMsg('');
     setCaptureNotice('');
     try {
-      const res = await apiFetch('/garments/url-ingest', {
-        method: 'POST',
-        body: JSON.stringify({ url: trimmed, lang }),
-      });
+      const res = await apiFetch<OfficialLookupResponse & { status?: string; message?: string }>(
+        '/garments/url-ingest',
+        {
+          method: 'POST',
+          body: JSON.stringify({ url: trimmed, lang }),
+        }
+      );
       if (res?.status === 'ready' && res?.official_lookup_token && res?.snapshot) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
@@ -336,13 +433,17 @@ export default function NewAcquisitionWizard({
         setOnlineInputMode('capture');
       } else {
         setErrorMsg(
-          tx(lang, '링크에서 정보를 읽지 못했어요. 화면 캡처로 올려주세요.', 'Could not read the link. Upload screenshots instead.')
+          tx(
+            lang,
+            '링크에서 정보를 읽지 못했어요. 화면 캡처로 올려주세요.',
+            'Could not read the link. Upload screenshots instead.'
+          )
         );
         setOnlineInputMode('capture');
       }
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '링크를 분석하지 못했어요.', 'Could not analyze link.')
       );
     } finally {
@@ -350,14 +451,20 @@ export default function NewAcquisitionWizard({
     }
   };
 
-  const handleScreenshotFile = async (slotKey, file) => {
+  const handleScreenshotFile = async (
+    slotKey: ScreenshotSlotKey,
+    file: File | null | undefined
+  ) => {
     if (!file) return;
     setErrorMsg('');
     try {
       const dataUrl = await compressUploadedImage(file, 1440, 0.86);
       setScreenshots((prev) => ({ ...prev, [slotKey]: dataUrl }));
     } catch (err) {
-      setErrorMsg(err?.message || tx(lang, '캡처 이미지를 불러오지 못했어요.', 'Failed to load screenshot.'));
+      setErrorMsg(
+        errorMessageOf(err) ||
+          tx(lang, '캡처 이미지를 불러오지 못했어요.', 'Failed to load screenshot.')
+      );
     }
   };
 
@@ -370,7 +477,11 @@ export default function NewAcquisitionWizard({
     ].filter(Boolean);
     if (orderedShots.length === 0) {
       setErrorMsg(
-        tx(lang, '대표 상품 화면 캡처를 1장 이상 올려주세요.', 'Upload at least one product screenshot.')
+        tx(
+          lang,
+          '대표 상품 화면 캡처를 1장 이상 올려주세요.',
+          'Upload at least one product screenshot.'
+        )
       );
       return;
     }
@@ -378,7 +489,7 @@ export default function NewAcquisitionWizard({
     setBusy(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/garments/screenshot-ingest', {
+      const res = await apiFetch<OfficialLookupResponse>('/garments/screenshot-ingest', {
         method: 'POST',
         body: JSON.stringify({
           screenshots: orderedShots,
@@ -401,7 +512,7 @@ export default function NewAcquisitionWizard({
       }
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '캡처 분석 중 오류가 발생했어요.', 'Screenshot analysis failed.')
       );
     } finally {
@@ -415,7 +526,7 @@ export default function NewAcquisitionWizard({
     return formatMeasurementEntries({ unit: 'cm', selected_size: selectedSize, metrics }, lang);
   }, [snapshot, selectedSize, lang]);
 
-  const handleReceiptFile = async (file) => {
+  const handleReceiptFile = async (file: File | null | undefined) => {
     if (!file) return;
     setErrorMsg('');
     try {
@@ -424,7 +535,8 @@ export default function NewAcquisitionWizard({
       triggerHaptic('selection');
     } catch (err) {
       setErrorMsg(
-        err?.message || tx(lang, '영수증 이미지를 불러오지 못했어요.', 'Could not read receipt photo.')
+        errorMessageOf(err) ||
+          tx(lang, '영수증 이미지를 불러오지 못했어요.', 'Could not read receipt photo.')
       );
     }
   };
@@ -464,7 +576,7 @@ export default function NewAcquisitionWizard({
       const targetCloset = savingToWishlist
         ? wishlistClosetKey
         : realClosetKey || fallbackClosetKey;
-      const payload = {
+      const payload: LooseRecord = {
         closet_owner: targetCloset,
         save_target: savingToWishlist ? 'wishlist' : 'closet',
         official_lookup_token: lookupToken,
@@ -482,7 +594,7 @@ export default function NewAcquisitionWizard({
         payload.receipt_image_data = receiptImageData;
       }
 
-      const res = await apiFetch('/garments', {
+      const res = await apiFetch<{ garment?: LooseGarment; xpAwards?: LooseRecord }>('/garments', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -516,7 +628,7 @@ export default function NewAcquisitionWizard({
       onClose?.();
     } catch (err) {
       setErrorMsg(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '저장에 실패했어요. 다시 시도해 주세요.', 'Failed to save item.')
       );
     } finally {
@@ -533,12 +645,7 @@ export default function NewAcquisitionWizard({
     return (
       <div className="acq-wizard" data-official-review-step="true">
         <div className="acq-top-nav">
-          <button
-            type="button"
-            className="acq-back-link"
-            onClick={resetResult}
-            disabled={saving}
-          >
+          <button type="button" className="acq-back-link" onClick={resetResult} disabled={saving}>
             <ChevronLeft size={15} aria-hidden="true" />
             <span>{isEn ? 'Re-scan / Retry' : '다시 조회'}</span>
           </button>
@@ -567,7 +674,10 @@ export default function NewAcquisitionWizard({
 
           <div className="acq-photo-card">
             {snapshot.back_image_data ? (
-              <img src={snapshot.back_image_data} alt={`${snapshot.official_name || 'Back'} back`} />
+              <img
+                src={snapshot.back_image_data}
+                alt={`${snapshot.official_name || 'Back'} back`}
+              />
             ) : (
               <div className="acq-photo-empty">
                 <ImageIcon size={20} aria-hidden="true" />
@@ -592,8 +702,12 @@ export default function NewAcquisitionWizard({
               ? 'Selecting a size fills in its official measurements automatically. Official details cannot be edited after lookup.'
               : '사이즈를 고르면 해당 사이즈의 공식 실측이 자동으로 채워져요. 불러온 공식 정보는 수정할 수 없어요.'}
           </p>
-          <div className="acq-size-chips" role="radiogroup" aria-label={isEn ? 'Official size' : '공식 사이즈 선택'}>
-            {(snapshot.available_sizes || []).map((sz) => {
+          <div
+            className="acq-size-chips"
+            role="radiogroup"
+            aria-label={isEn ? 'Official size' : '공식 사이즈 선택'}
+          >
+            {(snapshot.available_sizes || []).map((sz: string) => {
               const active = selectedSize === sz;
               return (
                 <button
@@ -664,7 +778,7 @@ export default function NewAcquisitionWizard({
             </div>
             {hasDuplicates && Array.isArray(duplicateCheck.similar_items) && (
               <div className="acq-dup-items">
-                {duplicateCheck.similar_items.map((item) => (
+                {duplicateCheck.similar_items.map((item: LooseGarment) => (
                   <span key={item.id} className="acq-dup-chip">
                     <span
                       className="acq-color-swatch"
@@ -708,7 +822,9 @@ export default function NewAcquisitionWizard({
               </span>
             </div>
             <div className="acq-spec-cell">
-              <span className="acq-spec-label">{isEn ? 'Style code / Barcode' : '품번 / 바코드'}</span>
+              <span className="acq-spec-label">
+                {isEn ? 'Style code / Barcode' : '품번 / 바코드'}
+              </span>
               <span className="acq-spec-val tabular-nums">
                 {[snapshot.product_code, snapshot.barcode].filter(Boolean).join(' / ') || '-'}
               </span>
@@ -722,9 +838,12 @@ export default function NewAcquisitionWizard({
               </span>
             </div>
             <div className="acq-spec-cell is-full">
-              <span className="acq-spec-label">{isEn ? 'Material & composition' : '소재와 혼용률'}</span>
+              <span className="acq-spec-label">
+                {isEn ? 'Material & composition' : '소재와 혼용률'}
+              </span>
               <span className="acq-spec-val">
-                {[snapshot.fabric, snapshot.material_composition].filter(Boolean).join(' · ') || '-'}
+                {[snapshot.fabric, snapshot.material_composition].filter(Boolean).join(' · ') ||
+                  '-'}
               </span>
             </div>
             <div className="acq-spec-cell is-full">
@@ -754,7 +873,11 @@ export default function NewAcquisitionWizard({
           <div className="acq-mode-row">
             <span className="acq-spec-label">{isEn ? 'Save to' : '저장할 위치'}</span>
           </div>
-          <div className="acq-size-chips" role="tablist" aria-label={isEn ? 'Save destination' : '저장할 위치'}>
+          <div
+            className="acq-size-chips"
+            role="tablist"
+            aria-label={isEn ? 'Save destination' : '저장할 위치'}
+          >
             {wishlistClosetKey && (
               <button
                 type="button"
@@ -804,7 +927,11 @@ export default function NewAcquisitionWizard({
                   {isEn ? 'Ownership check required' : '보유 확인 (택 1 필수)'}
                 </span>
               </div>
-              <div className="acq-size-chips" role="tablist" aria-label={isEn ? 'Proof method' : '보유 확인 방식'}>
+              <div
+                className="acq-size-chips"
+                role="tablist"
+                aria-label={isEn ? 'Proof method' : '보유 확인 방식'}
+              >
                 <button
                   type="button"
                   role="tab"
@@ -883,7 +1010,11 @@ export default function NewAcquisitionWizard({
                         }}
                       >
                         <Camera size={14} aria-hidden="true" style={{ marginRight: 6 }} />
-                        <span>{isEn ? 'Take 1 Live Verification Photo' : '라이브 카메라로 1회 실물 촬영'}</span>
+                        <span>
+                          {isEn
+                            ? 'Take 1 Live Verification Photo'
+                            : '라이브 카메라로 1회 실물 촬영'}
+                        </span>
                       </button>
                     </>
                   )}
@@ -933,7 +1064,11 @@ export default function NewAcquisitionWizard({
                       onClick={() => receiptInputRef.current?.click()}
                     >
                       <ReceiptText size={14} aria-hidden="true" style={{ marginRight: 6 }} />
-                      <span>{isEn ? 'Attach Receipt or Order Screenshot' : '영수증 · 주문내역 사진 올리기'}</span>
+                      <span>
+                        {isEn
+                          ? 'Attach Receipt or Order Screenshot'
+                          : '영수증 · 주문내역 사진 올리기'}
+                      </span>
                     </button>
                   )}
                   <p className="acq-panel-sub" style={{ margin: 0, fontSize: 11.5 }}>
@@ -1020,12 +1155,7 @@ export default function NewAcquisitionWizard({
   return (
     <div className="acq-wizard" data-new-acquisition-wizard="true">
       <div className="acq-top-nav">
-        <button
-          type="button"
-          className="acq-back-link"
-          onClick={onBackToChoice}
-          disabled={busy}
-        >
+        <button type="button" className="acq-back-link" onClick={onBackToChoice} disabled={busy}>
           <ChevronLeft size={15} aria-hidden="true" />
           <span>{isEn ? 'Registration type' : '등록 방식 선택'}</span>
         </button>
@@ -1079,7 +1209,9 @@ export default function NewAcquisitionWizard({
         <div className="acq-panel" data-acq-offline-panel="true">
           <h4 className="acq-panel-title">
             <Barcode size={16} aria-hidden="true" />
-            <span>{isEn ? 'Scan or upload hang tag / barcode' : '택이나 바코드 사진을 올려주세요'}</span>
+            <span>
+              {isEn ? 'Scan or upload hang tag / barcode' : '택이나 바코드 사진을 올려주세요'}
+            </span>
           </h4>
           <p className="acq-panel-sub">
             {isEn
@@ -1144,8 +1276,12 @@ export default function NewAcquisitionWizard({
               ) : (
                 <>
                   <Camera size={20} aria-hidden="true" />
-                  <span className="acq-upload-label">{isEn ? 'Price tag / Barcode' : '가격택 / 바코드'}</span>
-                  <span className="acq-upload-hint">{isEn ? 'Required (or enter code)' : '품번과 바코드가 보이게'}</span>
+                  <span className="acq-upload-label">
+                    {isEn ? 'Price tag / Barcode' : '가격택 / 바코드'}
+                  </span>
+                  <span className="acq-upload-hint">
+                    {isEn ? 'Required (or enter code)' : '품번과 바코드가 보이게'}
+                  </span>
                 </>
               )}
             </div>
@@ -1181,8 +1317,12 @@ export default function NewAcquisitionWizard({
               ) : (
                 <>
                   <ScanLine size={20} aria-hidden="true" />
-                  <span className="acq-upload-label">{isEn ? 'Care / Inner tag' : '품번 / 세탁탭 (선택)'}</span>
-                  <span className="acq-upload-hint">{isEn ? 'Improves accuracy' : '함께 올리면 더 정확해요'}</span>
+                  <span className="acq-upload-label">
+                    {isEn ? 'Care / Inner tag' : '품번 / 세탁탭 (선택)'}
+                  </span>
+                  <span className="acq-upload-hint">
+                    {isEn ? 'Improves accuracy' : '함께 올리면 더 정확해요'}
+                  </span>
                 </>
               )}
             </div>
@@ -1215,7 +1355,10 @@ export default function NewAcquisitionWizard({
             type="button"
             className="acq-primary-btn"
             data-acq-offline-submit="true"
-            disabled={busy || (!tagPrimaryImg && !tagSecondaryImg && !detectedBarcode.trim() && !manualQuery.trim())}
+            disabled={
+              busy ||
+              (!tagPrimaryImg && !tagSecondaryImg && !detectedBarcode.trim() && !manualQuery.trim())
+            }
             onClick={handleRunOfflineLookup}
           >
             {busy ? <Loader2 size={16} className="animate-spin" /> : <ScanLine size={16} />}
@@ -1234,7 +1377,9 @@ export default function NewAcquisitionWizard({
         <div className="acq-panel" data-acq-online-url-panel="true">
           <h4 className="acq-panel-title">
             <Globe size={16} aria-hidden="true" />
-            <span>{isEn ? 'Paste the product page link' : '쇼핑몰 상품 링크를 붙여넣어 주세요'}</span>
+            <span>
+              {isEn ? 'Paste the product page link' : '쇼핑몰 상품 링크를 붙여넣어 주세요'}
+            </span>
           </h4>
           <p className="acq-panel-sub">
             {isEn
@@ -1258,7 +1403,11 @@ export default function NewAcquisitionWizard({
               onClick={handlePasteUrl}
               disabled={busy}
             >
-              <Clipboard size={14} style={{ display: 'inline', marginRight: 4 }} aria-hidden="true" />
+              <Clipboard
+                size={14}
+                style={{ display: 'inline', marginRight: 4 }}
+                aria-hidden="true"
+              />
               {isEn ? 'Paste' : '붙여넣기'}
             </button>
           </div>
@@ -1369,7 +1518,11 @@ export default function NewAcquisitionWizard({
                   >
                     {preview ? (
                       <>
-                        <img src={preview} alt={isEn ? slot.en : slot.ko} className="acq-upload-preview" />
+                        <img
+                          src={preview}
+                          alt={isEn ? slot.en : slot.ko}
+                          className="acq-upload-preview"
+                        />
                         <button
                           type="button"
                           className="acq-upload-remove"
@@ -1433,9 +1586,7 @@ export default function NewAcquisitionWizard({
               onClick={onSwitchToExisting}
             >
               <span>
-                {isEn
-                  ? 'Switch to Owned Item Registration'
-                  : '기존에 있던 옷으로 직접 등록하기'}
+                {isEn ? 'Switch to Owned Item Registration' : '기존에 있던 옷으로 직접 등록하기'}
               </span>
             </button>
           )}

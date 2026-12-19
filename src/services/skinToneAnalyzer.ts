@@ -821,7 +821,7 @@ interface DetectedFaceBox {
   landmarks?: LandmarkPointNorm[];
 }
 
-interface CropSourceRect {
+export interface CropSourceRect {
   sx: number;
   sy: number;
   side: number;

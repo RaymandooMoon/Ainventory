@@ -6,9 +6,52 @@ import {
   normalizeViewerMode,
 } from '../services/vton2DService.ts';
 import { getStoredLang } from '../utils/i18n.ts';
-import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
+import EditorialFlatLayBoard, {
+  type EditorialFlatLayBoardProps,
+} from './EditorialFlatLayBoard.tsx';
 
-const FRAME_LABELS = {
+type FlatLayPassThroughProps = Pick<
+  EditorialFlatLayBoardProps,
+  | 'skinToneHex'
+  | 'personalColor'
+  | 'skinProfile'
+  | 'bodySpec'
+  | 'user'
+  | 'avatarSpec'
+  | 'avatarConfigHash'
+  | 'personReferenceUrl'
+  | 'slots'
+  | 'compareActive'
+  | 'compareSplitPct'
+  | 'onCompareSplitChange'
+  | 'zoom'
+  | 'pan'
+  | 'onZoomChange'
+  | 'onPanChange'
+  | 'lang'
+  | 'legacyMode'
+>;
+
+export interface Character25DMannequinProps extends FlatLayPassThroughProps {
+  viewAngleDeg?: number;
+  onViewAngleChange?: (angleDeg: number) => void;
+  theme?: string;
+  compact?: boolean;
+  afterImageUrl?: string | null;
+  beforeImageUrl?: string | null;
+  isLoading?: boolean;
+  mode?: string;
+  viewMode?: string;
+  renderMode?: string;
+  /** Legacy 3D/2.5D props, accepted and ignored. */
+  gender?: unknown;
+  weather?: unknown;
+  cameraPreset?: unknown;
+  presetNonce?: unknown;
+  onUserOrbit?: unknown;
+}
+
+const FRAME_LABELS: Record<string, { ko: string; en: string }> = {
   feminine: { ko: '여성형', en: 'Feminine' },
   masculine: { ko: '남성형', en: 'Masculine' },
   androgynous: { ko: '중성형', en: 'Androgynous' },
@@ -56,7 +99,7 @@ const Character25DMannequin = memo(function Character25DMannequin({
   cameraPreset: _legacyCameraPreset,
   presetNonce: _legacyPresetNonce,
   onUserOrbit: _legacyOnUserOrbit,
-}) {
+}: Character25DMannequinProps) {
   void _legacyBeforeImageUrl;
   void _legacyGender;
   void _legacyWeather;
@@ -98,8 +141,7 @@ const Character25DMannequin = memo(function Character25DMannequin({
   if (compact) {
     const frameKey = profile.avatarSpec.framePreset || 'androgynous';
     const frameLabel =
-      FRAME_LABELS[frameKey]?.[isEn ? 'en' : 'ko'] ||
-      FRAME_LABELS.androgynous[isEn ? 'en' : 'ko'];
+      FRAME_LABELS[frameKey]?.[isEn ? 'en' : 'ko'] || FRAME_LABELS.androgynous[isEn ? 'en' : 'ko'];
 
     return (
       <div

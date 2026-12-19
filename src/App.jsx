@@ -130,18 +130,18 @@ import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
 
 const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
-const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.jsx'));
-const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.jsx'));
+const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.tsx'));
+const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.tsx'));
 const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.jsx'));
 const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.tsx'));
 const StatsView = lazyWithChunkRetry(() => import('./components/StatsView.tsx'));
 const SkinToneAnalysisModal = lazyWithChunkRetry(
-  () => import('./components/SkinToneAnalysisModal.jsx')
+  () => import('./components/SkinToneAnalysisModal.tsx')
 );
 const AccountSettingsSheet = lazyWithChunkRetry(
-  () => import('./components/AccountSettingsSheet.jsx')
+  () => import('./components/AccountSettingsSheet.tsx')
 );
-const AdminManagementView = lazyWithChunkRetry(() => import('./components/AdminManagementView.jsx'));
+const AdminManagementView = lazyWithChunkRetry(() => import('./components/AdminManagementView.tsx'));
 const OnboardingWizardModal = lazyWithChunkRetry(
   () => import('./components/onboarding/OnboardingWizardModal.tsx')
 );
@@ -940,7 +940,7 @@ export default function App() {
         .then((m) => m.loadShowcaseDemoVtonSlices('stylized_isometric'))
         .catch(() => {});
       if (!isEmbedMode) {
-        void import('./components/WardrobeView.jsx').catch(() => {});
+        void import('./components/WardrobeView.tsx').catch(() => {});
       }
     }, 550);
     return () => {

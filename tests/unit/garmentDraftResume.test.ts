@@ -148,7 +148,7 @@ describe('Garment Registration In-Progress Draft Persistence & Scroll-Dismiss Gu
     assert.match(appUiSrc, /if \(!fromHandle && dragDismissFromHandleOnlyRef\.current\) return;/);
 
     const addModalSrc = fs.readFileSync(
-      path.join(ROOT, 'src/components/AddGarmentModal.jsx'),
+      path.join(ROOT, 'src/components/AddGarmentModal.tsx'),
       'utf8'
     );
     assert.match(addModalSrc, /dragDismissFromHandleOnly=\{entryMode !== 'choose'\}/);
@@ -160,7 +160,7 @@ describe('Garment Registration In-Progress Draft Persistence & Scroll-Dismiss Gu
     assert.match(addModalSrc, /Resumed your in-progress item/);
 
     const wizardSrc = fs.readFileSync(
-      path.join(ROOT, 'src/components/NewAcquisitionWizard.jsx'),
+      path.join(ROOT, 'src/components/NewAcquisitionWizard.tsx'),
       'utf8'
     );
     assert.match(wizardSrc, /initialDraft = null/);

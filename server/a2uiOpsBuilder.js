@@ -450,7 +450,7 @@ export function resolveOrSynthesizeCbtPlan(report) {
   const targetFiles = route.startsWith('/dev')
     ? ['src/dev-hq/DevHqApp.tsx']
     : route.startsWith('/admin')
-      ? ['src/components/AdminManagementView.jsx']
+      ? ['src/components/AdminManagementView.tsx']
       : ['src/App.jsx'];
 
   return {

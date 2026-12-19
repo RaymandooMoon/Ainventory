@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import {
   Archive,
   Bell,
@@ -31,11 +31,7 @@ import {
   isSiteDemoUser,
   setStoredToken,
 } from '../utils/api.ts';
-import {
-  buildGoogleOAuthStartUrl,
-  detectAppBasePath,
-  toAppPath,
-} from '../utils/appRouter.ts';
+import { buildGoogleOAuthStartUrl, detectAppBasePath, toAppPath } from '../utils/appRouter.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { localizeApiMessage, localizeUserName, tx } from '../utils/i18n.ts';
 import {
@@ -44,6 +40,7 @@ import {
   getStoredThemePreference,
   openExternalOAuthUrl,
   triggerHaptic,
+  type ThemePreference,
 } from '../utils/nativeBridge.ts';
 import { getOfflineQueueCount, purgeAllLocalUserData } from '../utils/offlineSync.ts';
 import {
@@ -69,7 +66,72 @@ import {
 } from '../utils/weatherSurfaceTheme.ts';
 import BrandLogo from './auth/BrandLogo.tsx';
 import AiConnectorSettingsPanel from './ai/AiConnectorSettingsPanel.tsx';
-import { LegalDisclosureModal, ResponsiveSheetModal } from './common/AppUI.tsx';
+import { LegalDisclosureModal, ResponsiveSheetModal, type LegalDocKey } from './common/AppUI.tsx';
+import type { HeaderUtilityNavProps } from './ui/HeaderNav.tsx';
+import type { LooseRecord } from '../types/records.ts';
+
+interface AdminRoleRow extends LooseRecord {
+  code: string;
+  permissions: string[];
+}
+
+interface RbacOverview {
+  roles: AdminRoleRow[];
+  users: LooseRecord[];
+  permissions?: LooseRecord[];
+}
+
+interface NotificationPrefsState {
+  loaded: boolean;
+  saving: boolean;
+  dailyWeatherEnabled: boolean;
+  dailyWeatherHourKst: number;
+  sleeperWeeklyEnabled: boolean;
+  subscriptionCount: number;
+  vapidPublicKey: string | null;
+  webPushConfigured: boolean;
+}
+
+interface NotificationPrefsResponse {
+  prefs?: Partial<Omit<NotificationPrefsState, 'loaded' | 'saving'>>;
+  vapidPublicKey?: string | null;
+  webPushConfigured?: boolean;
+}
+
+interface LinkedProvidersState {
+  loaded: boolean;
+  hasPassword: boolean;
+  canUnlinkGoogle: boolean;
+  providers: LooseRecord[];
+}
+
+export interface AccountSettingsSheetProps {
+  open: boolean;
+  onClose: () => void;
+  user?: LooseRecord | null;
+  skinProfile?: LooseRecord | null;
+  bodySpec?: { heightCm?: number; weightKg?: number } | null;
+  theme?: string;
+  lang?: 'ko' | 'en';
+  onChangeLang?: (lang: 'ko' | 'en') => void;
+  onOpenProfile?: HeaderUtilityNavProps['onOpenProfile'];
+  onOpenOnboarding?: () => void;
+  onClearStarterCapsule?: () => void;
+  onOpenSampleImport?: () => void;
+  onOpenAdminPage?: () => void;
+  onOpenMegascansLab?: () => void;
+  onRequestPremiumFeature?: (featureKey: string, onGranted?: () => void) => void;
+  onOpenProSubscription?: () => void;
+  onOpenCareArchive?: (tab: 'care' | 'backup') => void;
+  onOpenClosetAi?: () => void;
+  onLogout?: () => void;
+  onAccountDeleted?: () => void;
+}
+
+type AccountSettingsContentProps = Omit<AccountSettingsSheetProps, 'open'> & {
+  onOpenLegalDoc?: (doc: LegalDocKey) => void;
+};
+import { errorMessageOf } from '../utils/errorDetails.ts';
 
 /**
  * Account Settings, Language Switcher, 1-Tap Profile Shortcut, Theme Appearance,
@@ -96,7 +158,7 @@ function AccountSettingsContent({
   onLogout,
   onAccountDeleted,
   onOpenLegalDoc,
-}) {
+}: AccountSettingsContentProps) {
   const [themePref, setThemePref] = useState(() => getStoredThemePreference());
   const [navOpacity, setNavOpacity] = useState(() => getStoredNavOpacity());
   const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
@@ -113,9 +175,7 @@ function AccountSettingsContent({
     if (weatherSurface.disabled) {
       const res = setWeatherGlassDisabled(false, user);
       setWeatherSurface(res.state);
-      emitStatusCapsule(
-        tx(lang, '실시간 날씨 글래스를 켰어요', 'Live weather glass enabled')
-      );
+      emitStatusCapsule(tx(lang, '실시간 날씨 글래스를 켰어요', 'Live weather glass enabled'));
       return;
     }
 
@@ -137,9 +197,7 @@ function AccountSettingsContent({
             isPremium: true,
           });
           setWeatherSurface(unlocked.state);
-          emitStatusCapsule(
-            tx(lang, '클린 글래스로 바꿨어요', 'Switched to Clean Glass')
-          );
+          emitStatusCapsule(tx(lang, '클린 글래스로 바꿨어요', 'Switched to Clean Glass'));
         });
       } else {
         onOpenProSubscription?.();
@@ -150,9 +208,7 @@ function AccountSettingsContent({
     const res = setWeatherGlassDisabled(true, user);
     setWeatherSurface(res.state);
     if (res.allowed) {
-      emitStatusCapsule(
-        tx(lang, '클린 글래스로 바꿨어요', 'Switched to Clean Glass')
-      );
+      emitStatusCapsule(tx(lang, '클린 글래스로 바꿨어요', 'Switched to Clean Glass'));
     }
   };
   const isAdminUser =
@@ -166,7 +222,7 @@ function AccountSettingsContent({
   const [adminCurrencyInput, setAdminCurrencyInput] = useState(() =>
     String(loadStoredEconomyState().iBalance ?? 0)
   );
-  const [rbacOverview, setRbacOverview] = useState(null);
+  const [rbacOverview, setRbacOverview] = useState<RbacOverview | null>(null);
   const [rbacSelectedRole, setRbacSelectedRole] = useState('site_demo');
   const [rbacSaving, setRbacSaving] = useState(false);
   const [passwordSectionOpen, setPasswordSectionOpen] = useState(false);
@@ -176,7 +232,7 @@ function AccountSettingsContent({
   const [passwordError, setPasswordError] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
   const canManageLinkedAccounts = Boolean(user) && !user?.isSampleDemo && !isSiteDemo;
-  const [providersState, setProvidersState] = useState(() => ({
+  const [providersState, setProvidersState] = useState<LinkedProvidersState>(() => ({
     loaded: false,
     hasPassword: (user?.authProvider || 'email') === 'email',
     canUnlinkGoogle: false,
@@ -185,7 +241,7 @@ function AccountSettingsContent({
   const [googleOAuthCodeFlowEnabled, setGoogleOAuthCodeFlowEnabled] = useState(false);
   const [confirmUnlinkGoogle, setConfirmUnlinkGoogle] = useState(false);
   const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
-  const [notifPrefs, setNotifPrefs] = useState(() => ({
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefsState>(() => ({
     loaded: false,
     saving: false,
     dailyWeatherEnabled: false,
@@ -213,7 +269,7 @@ function AccountSettingsContent({
   useEffect(() => {
     if (!canManageLinkedAccounts) return undefined;
     let active = true;
-    apiFetch('/notifications/prefs', { timeoutMs: 3500 })
+    apiFetch<NotificationPrefsResponse>('/notifications/prefs', { timeoutMs: 3500 })
       .then((res) => {
         if (!active || !res || typeof res !== 'object') return;
         const p = res.prefs || {};
@@ -236,7 +292,7 @@ function AccountSettingsContent({
     };
   }, [canManageLinkedAccounts]);
 
-  const registerWebPushIfAvailable = async (vapidPublicKey) => {
+  const registerWebPushIfAvailable = async (vapidPublicKey: string) => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     try {
       let permission = window.Notification.permission;
@@ -276,12 +332,14 @@ function AccountSettingsContent({
     }
   };
 
-  const handleToggleNotification = async (field) => {
+  const handleToggleNotification = async (field: 'daily_weather' | 'sleeper_weekly') => {
     if (notifPrefs.saving) return;
     const nextDaily =
       field === 'daily_weather' ? !notifPrefs.dailyWeatherEnabled : notifPrefs.dailyWeatherEnabled;
     const nextSleeper =
-      field === 'sleeper_weekly' ? !notifPrefs.sleeperWeeklyEnabled : notifPrefs.sleeperWeeklyEnabled;
+      field === 'sleeper_weekly'
+        ? !notifPrefs.sleeperWeeklyEnabled
+        : notifPrefs.sleeperWeeklyEnabled;
     const enabling =
       (field === 'daily_weather' && nextDaily) || (field === 'sleeper_weekly' && nextSleeper);
 
@@ -297,14 +355,14 @@ function AccountSettingsContent({
       if (enabling && notifPrefs.vapidPublicKey) {
         await registerWebPushIfAvailable(notifPrefs.vapidPublicKey);
       }
-      const res = await apiFetch('/notifications/prefs', {
+      const res = await apiFetch<NotificationPrefsResponse>('/notifications/prefs', {
         method: 'PUT',
         body: JSON.stringify({
           dailyWeatherEnabled: nextDaily,
           sleeperWeeklyEnabled: nextSleeper,
         }),
       });
-      const saved = res?.prefs || {};
+      const saved: NonNullable<NotificationPrefsResponse['prefs']> = res?.prefs || {};
       setNotifPrefs((prev) => ({
         ...prev,
         loaded: true,
@@ -312,7 +370,9 @@ function AccountSettingsContent({
         dailyWeatherEnabled:
           saved.dailyWeatherEnabled !== undefined ? Boolean(saved.dailyWeatherEnabled) : nextDaily,
         sleeperWeeklyEnabled:
-          saved.sleeperWeeklyEnabled !== undefined ? Boolean(saved.sleeperWeeklyEnabled) : nextSleeper,
+          saved.sleeperWeeklyEnabled !== undefined
+            ? Boolean(saved.sleeperWeeklyEnabled)
+            : nextSleeper,
         subscriptionCount: Number(saved.subscriptionCount ?? prev.subscriptionCount ?? 0),
       }));
       emitStatusCapsule(
@@ -324,14 +384,12 @@ function AccountSettingsContent({
       setNotifPrefs((prev) => ({
         ...prev,
         saving: false,
-        dailyWeatherEnabled:
-          field === 'daily_weather' ? !nextDaily : prev.dailyWeatherEnabled,
-        sleeperWeeklyEnabled:
-          field === 'sleeper_weekly' ? !nextSleeper : prev.sleeperWeeklyEnabled,
+        dailyWeatherEnabled: field === 'daily_weather' ? !nextDaily : prev.dailyWeatherEnabled,
+        sleeperWeeklyEnabled: field === 'sleeper_weekly' ? !nextSleeper : prev.sleeperWeeklyEnabled,
       }));
       triggerHaptic('warning');
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '알림 설정을 저장하지 못했어요', 'Could not save notification preference')
       );
     }
@@ -341,8 +399,10 @@ function AccountSettingsContent({
     if (!canManageLinkedAccounts || isAdminUser) return undefined;
     let active = true;
     Promise.all([
-      apiFetch('/auth/providers').catch(() => null),
-      apiFetch('/auth/config', { timeoutMs: 3500 }).catch(() => null),
+      apiFetch<Partial<LinkedProvidersState>>('/auth/providers').catch(() => null),
+      apiFetch<{ googleOAuthCodeFlowEnabled?: boolean }>('/auth/config', { timeoutMs: 3500 }).catch(
+        () => null
+      ),
     ]).then(([provRes, cfgRes]) => {
       if (!active) return;
       if (provRes && typeof provRes === 'object') {
@@ -401,13 +461,11 @@ function AccountSettingsContent({
       }
       setConfirmUnlinkGoogle(false);
       triggerHaptic('light');
-      emitStatusCapsule(
-        tx(lang, 'Google 계정 연결이 해제되었습니다', 'Google account unlinked')
-      );
+      emitStatusCapsule(tx(lang, 'Google 계정 연결이 해제되었습니다', 'Google account unlinked'));
     } catch (err) {
       triggerHaptic('warning');
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, 'Google 연결 해제에 실패했습니다', 'Failed to unlink Google account')
       );
     } finally {
@@ -417,8 +475,10 @@ function AccountSettingsContent({
 
   useEffect(() => {
     if (!isAdminUser || typeof window === 'undefined') return undefined;
-    const syncEconomy = (ev) => {
-      const next = ev?.detail || loadStoredEconomyState();
+    const syncEconomy = (ev: Event) => {
+      const next =
+        (ev as CustomEvent<ReturnType<typeof loadStoredEconomyState>>)?.detail ||
+        loadStoredEconomyState();
       setEconomyState(next);
       setAdminCurrencyInput(String(next.iBalance ?? 0));
     };
@@ -429,7 +489,7 @@ function AccountSettingsContent({
   useEffect(() => {
     if (!isAdminUser) return undefined;
     let active = true;
-    apiFetch('/admin/roles')
+    apiFetch<RbacOverview>('/admin/roles')
       .then((data) => {
         if (active && data?.roles) {
           setRbacOverview(data);
@@ -443,7 +503,7 @@ function AccountSettingsContent({
     };
   }, [isAdminUser]);
 
-  const handleToggleRolePermission = async (roleCode, permCode) => {
+  const handleToggleRolePermission = async (roleCode: string, permCode: string) => {
     if (!rbacOverview || rbacSaving) return;
     const targetRole = rbacOverview.roles.find((r) => r.code === roleCode);
     if (!targetRole) return;
@@ -453,17 +513,23 @@ function AccountSettingsContent({
       : [...targetRole.permissions, permCode];
     setRbacSaving(true);
     try {
-      const res = await apiFetch(`/admin/roles/${encodeURIComponent(roleCode)}/permissions`, {
-        method: 'PUT',
-        body: JSON.stringify({ permissions: nextPerms }),
-      });
+      const res = await apiFetch<{ permissions?: string[] }>(
+        `/admin/roles/${encodeURIComponent(roleCode)}/permissions`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ permissions: nextPerms }),
+        }
+      );
       setRbacOverview((prev) =>
         prev
           ? {
               ...prev,
               roles: prev.roles.map((r) =>
                 r.code === roleCode
-                  ? { ...r, permissions: Array.isArray(res?.permissions) ? res.permissions : nextPerms }
+                  ? {
+                      ...r,
+                      permissions: Array.isArray(res?.permissions) ? res.permissions : nextPerms,
+                    }
                   : r
               ),
             }
@@ -472,7 +538,7 @@ function AccountSettingsContent({
       emitStatusCapsule(tx(lang, '역할 권한이 저장되었습니다', 'Role permissions updated'));
     } catch (err) {
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '권한 변경 실패', 'Failed to update permissions')
       );
     } finally {
@@ -480,7 +546,7 @@ function AccountSettingsContent({
     }
   };
 
-  const handleChangePassword = async (e) => {
+  const handleChangePassword = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (changingPassword) return;
     setPasswordError('');
@@ -518,7 +584,7 @@ function AccountSettingsContent({
 
     setChangingPassword(true);
     try {
-      const res = await apiFetch('/auth/password', {
+      const res = await apiFetch<{ token?: string }>('/auth/password', {
         method: 'POST',
         body: JSON.stringify({
           currentPassword,
@@ -544,7 +610,7 @@ function AccountSettingsContent({
     } catch (err) {
       triggerHaptic('warning');
       setPasswordError(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '비밀번호 변경에 실패했습니다.', 'Failed to change password.')
       );
     } finally {
@@ -552,7 +618,7 @@ function AccountSettingsContent({
     }
   };
 
-  const handleChangeUserRole = async (targetUserId, nextRoleCode) => {
+  const handleChangeUserRole = async (targetUserId: number | string, nextRoleCode: string) => {
     if (!rbacOverview || rbacSaving) return;
     setRbacSaving(true);
     try {
@@ -573,7 +639,7 @@ function AccountSettingsContent({
       emitStatusCapsule(tx(lang, '사용자 권한이 변경되었습니다', 'User role updated'));
     } catch (err) {
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '사용자 역할 변경 실패', 'Failed to update user role')
       );
     } finally {
@@ -581,7 +647,7 @@ function AccountSettingsContent({
     }
   };
 
-  const handleThemeSelect = (nextPref, event) => {
+  const handleThemeSelect = (nextPref: ThemePreference, event?: MouseEvent<HTMLElement>) => {
     triggerHaptic('selection');
     runCircularThemeTransition({
       event,
@@ -601,7 +667,7 @@ function AccountSettingsContent({
       emitStatusCapsule(tx(lang, '동기화 완료', 'Sync complete'));
     } catch (err) {
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) || tx(lang, '동기화 오류', 'Sync failed')
+        localizeApiMessage(errorMessageOf(err), lang) || tx(lang, '동기화 오류', 'Sync failed')
       );
     } finally {
       setSyncing(false);
@@ -623,7 +689,7 @@ function AccountSettingsContent({
       onAccountDeleted?.();
     } catch (err) {
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) ||
+        localizeApiMessage(errorMessageOf(err), lang) ||
           tx(lang, '계정 삭제 오류', 'Failed to delete account')
       );
     } finally {
@@ -653,7 +719,8 @@ function AccountSettingsContent({
               <ShieldCheck size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
               {lang === 'en'
                 ? user?.roleMeta?.nameEn || (isSiteDemo ? 'Site Demo Role' : user?.role || 'Member')
-                : user?.roleMeta?.nameKo || (isSiteDemo ? '사이트 데모 권한' : user?.role || '일반 회원')}
+                : user?.roleMeta?.nameKo ||
+                  (isSiteDemo ? '사이트 데모 권한' : user?.role || '일반 회원')}
               {user?.isPremium && !isSiteDemo ? (
                 <span
                   style={{
@@ -1126,8 +1193,8 @@ function AccountSettingsContent({
         </div>
         <div className="hig-grid-2">
           {[
-            { key: 'ko', label: lang === 'en' ? 'Korean' : '한국어' },
-            { key: 'en', label: 'English' },
+            { key: 'ko' as const, label: lang === 'en' ? 'Korean' : '한국어' },
+            { key: 'en' as const, label: 'English' },
           ].map((opt) => (
             <button
               key={opt.key}
@@ -1149,7 +1216,11 @@ function AccountSettingsContent({
       {/* Bottom Navigation Bar Transparency Control (Default 50%) */}
       <div className="hig-sheet-card" data-nav-opacity-card="true">
         <div className="hig-sheet-row-between" style={{ marginBottom: 8 }}>
-          <label htmlFor="settings-nav-opacity-slider" className="hig-caption" style={{ fontWeight: 620 }}>
+          <label
+            htmlFor="settings-nav-opacity-slider"
+            className="hig-caption"
+            style={{ fontWeight: 620 }}
+          >
             {tx(lang, '하단 내비게이션 바 불투명도', 'Bottom Navigation Bar Opacity')}
           </label>
           <span
@@ -1336,7 +1407,7 @@ function AccountSettingsContent({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {[
               {
-                field: 'daily_weather',
+                field: 'daily_weather' as const,
                 checked: notifPrefs.dailyWeatherEnabled,
                 title: tx(
                   lang,
@@ -1350,7 +1421,7 @@ function AccountSettingsContent({
                 ),
               },
               {
-                field: 'sleeper_weekly',
+                field: 'sleeper_weekly' as const,
                 checked: notifPrefs.sleeperWeeklyEnabled,
                 title: tx(lang, '잠자는 옷 주간 알림', 'Weekly Idle Wardrobe Reminder'),
                 desc: tx(
@@ -1366,10 +1437,7 @@ function AccountSettingsContent({
                 style={{ gap: 12, alignItems: 'center' }}
               >
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div
-                    className="hig-body"
-                    style={{ fontWeight: 620, wordBreak: 'keep-all' }}
-                  >
+                  <div className="hig-body" style={{ fontWeight: 620, wordBreak: 'keep-all' }}>
                     {item.title}
                   </div>
                   <div className="hig-caption" style={{ wordBreak: 'keep-all' }}>
@@ -1478,9 +1546,13 @@ function AccountSettingsContent({
         <div className="hig-caption">{tx(lang, '화면 테마', 'Appearance')}</div>
         <div className="hig-grid-3">
           {[
-            { key: 'light', label: tx(lang, '라이트', 'Light'), icon: <Sun size={14} /> },
-            { key: 'dark', label: tx(lang, '다크', 'Dark'), icon: <Moon size={14} /> },
-            { key: 'system', label: tx(lang, '시스템', 'System'), icon: <Sparkles size={14} /> },
+            { key: 'light' as const, label: tx(lang, '라이트', 'Light'), icon: <Sun size={14} /> },
+            { key: 'dark' as const, label: tx(lang, '다크', 'Dark'), icon: <Moon size={14} /> },
+            {
+              key: 'system' as const,
+              label: tx(lang, '시스템', 'System'),
+              icon: <Sparkles size={14} />,
+            },
           ].map((opt) => (
             <button
               key={opt.key}
@@ -1522,55 +1594,59 @@ function AccountSettingsContent({
           </button>
         </div>
 
-        {!user?.isSampleDemo && !isSiteDemo && (onOpenOnboarding || onOpenSampleImport || (Number(user?.starterCapsuleCount || 0) > 0 && onClearStarterCapsule)) && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {onOpenOnboarding && (
-              <button
-                id="settings-open-onboarding-btn"
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  triggerHaptic('selection');
-                  onClose?.();
-                  onOpenOnboarding?.();
-                }}
-              >
-                {tx(lang, '온보딩 가이드 다시 실행', 'Re-run Setup Guide')}
-              </button>
-            )}
-            {Number(user?.starterCapsuleCount || 0) > 0 && onClearStarterCapsule && (
-              <button
-                id="settings-clear-starter-capsule-btn"
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  triggerHaptic('selection');
-                  onClearStarterCapsule?.();
-                }}
-              >
-                {tx(
-                  lang,
-                  `스타터 캡슐 정리 (${user.starterCapsuleCount}벌)`,
-                  `Clear Starter Capsule (${user.starterCapsuleCount})`
-                )}
-              </button>
-            )}
-            {onOpenSampleImport && (
-              <button
-                id="settings-open-sample-import-btn"
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  if (!guardUserPermission(user, 'btn:closet:sample_import')) return;
-                  onClose?.();
-                  onOpenSampleImport?.();
-                }}
-              >
-                {tx(lang, '샘플 아이템 선택 가져오기', 'Import Sample Closet Items')}
-              </button>
-            )}
-          </div>
-        )}
+        {!user?.isSampleDemo &&
+          !isSiteDemo &&
+          (onOpenOnboarding ||
+            onOpenSampleImport ||
+            (Number(user?.starterCapsuleCount || 0) > 0 && onClearStarterCapsule)) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {onOpenOnboarding && (
+                <button
+                  id="settings-open-onboarding-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    onClose?.();
+                    onOpenOnboarding?.();
+                  }}
+                >
+                  {tx(lang, '온보딩 가이드 다시 실행', 'Re-run Setup Guide')}
+                </button>
+              )}
+              {Number(user?.starterCapsuleCount || 0) > 0 && onClearStarterCapsule && (
+                <button
+                  id="settings-clear-starter-capsule-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    onClearStarterCapsule?.();
+                  }}
+                >
+                  {tx(
+                    lang,
+                    `스타터 캡슐 정리 (${user?.starterCapsuleCount}벌)`,
+                    `Clear Starter Capsule (${user?.starterCapsuleCount})`
+                  )}
+                </button>
+              )}
+              {onOpenSampleImport && (
+                <button
+                  id="settings-open-sample-import-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    if (!guardUserPermission(user, 'btn:closet:sample_import')) return;
+                    onClose?.();
+                    onOpenSampleImport?.();
+                  }}
+                >
+                  {tx(lang, '샘플 아이템 선택 가져오기', 'Import Sample Closet Items')}
+                </button>
+              )}
+            </div>
+          )}
       </div>
 
       {/* Admin Only: i Currency & Draw / Streak Testing Panel */}
@@ -1579,7 +1655,11 @@ function AccountSettingsContent({
           <div className="hig-sheet-row-between" style={{ marginBottom: 8 }}>
             <div>
               <div className="hig-body" style={{ fontWeight: 700 }}>
-                {tx(lang, '관리자 테스트 · 재화(i) 및 출석 조정', 'Admin QA · Currency (i) & Streak')}
+                {tx(
+                  lang,
+                  '관리자 테스트 · 재화(i) 및 출석 조정',
+                  'Admin QA · Currency (i) & Streak'
+                )}
               </div>
               <div className="hig-caption tabular-nums" data-admin-current-i="true">
                 {tx(
@@ -1604,7 +1684,11 @@ function AccountSettingsContent({
                   setEconomyState(next);
                   setAdminCurrencyInput(String(next.iBalance));
                   emitStatusCapsule(
-                    tx(lang, `재화 ${next.iBalance} i로 변경됨`, `Balance set to ${next.iBalance} i`)
+                    tx(
+                      lang,
+                      `재화 ${next.iBalance} i로 변경됨`,
+                      `Balance set to ${next.iBalance} i`
+                    )
                   );
                 }}
               >
@@ -1653,9 +1737,7 @@ function AccountSettingsContent({
                 triggerHaptic('selection');
                 const next = resetAdminFreeDraw();
                 setEconomyState(next);
-                emitStatusCapsule(
-                  tx(lang, '오늘의 무료 뽑기 초기화됨', 'Daily free draw reset')
-                );
+                emitStatusCapsule(tx(lang, '오늘의 무료 뽑기 초기화됨', 'Daily free draw reset'));
               }}
             >
               <span>{tx(lang, '무료 뽑기 초기화', 'Reset Free Draw')}</span>
@@ -1671,7 +1753,11 @@ function AccountSettingsContent({
                   const next = setAdminAttendanceStreak(streakVal);
                   setEconomyState(next);
                   emitStatusCapsule(
-                    tx(lang, `연속 출석 ${next.attendanceStreak}일 설정`, `Streak set to ${next.attendanceStreak}d`)
+                    tx(
+                      lang,
+                      `연속 출석 ${next.attendanceStreak}일 설정`,
+                      `Streak set to ${next.attendanceStreak}d`
+                    )
                   );
                 }}
               >
@@ -1715,7 +1801,7 @@ function AccountSettingsContent({
             if (!activeRole) return null;
             return (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                {rbacOverview.permissions.map((perm) => {
+                {(rbacOverview.permissions || []).map((perm) => {
                   const granted = activeRole.permissions.includes(perm.code);
                   const lockedAdminPerm =
                     activeRole.code === 'admin' &&
@@ -1892,8 +1978,8 @@ export default function AccountSettingsSheet({
   onOpenClosetAi,
   onLogout,
   onAccountDeleted,
-}) {
-  const [legalDoc, setLegalDoc] = useState(null);
+}: AccountSettingsSheetProps) {
+  const [legalDoc, setLegalDoc] = useState<LegalDocKey | null>(null);
 
   return (
     <>

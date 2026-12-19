@@ -25,7 +25,7 @@ describe('Studio stage HUD layout, bottom-right Add (+) button, and unified 0°/
     const viewerSrc = readText('src/components/Studio2DFittingViewer.jsx');
 
     assert.match(appSrc, /<OutfitStudioView[\s\S]*?onGarmentRegistered=\{handleGarmentRegistered\}/);
-    assert.match(studioSrc, /const AddGarmentModal = lazy\(\(\) => import\('\.\/AddGarmentModal\.jsx'\)\);/);
+    assert.match(studioSrc, /const AddGarmentModal = lazy\(\(\) => import\('\.\/AddGarmentModal\.tsx'\)\);/);
     assert.match(studioSrc, /guardUserPermission\(user,\s*'btn:closet:add'\)/);
     assert.match(studioSrc, /<Studio25DCanvas[\s\S]*?onOpenAddGarment=\{handleOpenAddGarment\}/);
     assert.match(studioSrc, /<AddGarmentModal[\s\S]*?open=\{addGarmentModalOpen\}/);

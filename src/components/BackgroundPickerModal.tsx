@@ -44,17 +44,55 @@ import {
 import {
   buildPlacePhotoProxyUrl,
   searchDestinationPlacesWithLocation,
+  type PlaceSearchCandidate,
 } from '../services/mapsClientService.ts';
+import type {
+  PlaceBackdropDataState,
+  PlaceBackdropPreference,
+} from '../services/placeBackdropStore.ts';
+import type { StageEconomyState } from '../utils/stageBackgroundCatalog.ts';
 import { filterPlacesByEyeLevelStreetView } from '../services/streetViewProbeService.ts';
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.tsx';
+import { errorMessageOf } from '../utils/errorDetails.ts';
 
 /**
  * 18-Stage Architectural & Cyberpunk Neon Backdrop + Google Maps Real-Place Backdrop & Spatial Lighting Picker Modal.
  * Lets users toggle real destination Place Photos / Street View with 3-step out-of-focus blur + slider,
  * search strictly for eye-level Street View supported places, equip unlocked architectural stages, and customize lighting.
  */
+export interface StageLightingUpdate {
+  lightingPreset?: string;
+  lightingIntensity?: number;
+}
+
+export interface GpsCoords {
+  lat?: number;
+  lon?: number;
+}
+
+export interface BackgroundPickerModalProps {
+  open: boolean;
+  onClose: () => void;
+  lang?: string;
+  economyState?: StageEconomyState | null;
+  onSelectBackground?: (backgroundId: string) => void;
+  onUpdateLighting?: (update: StageLightingUpdate) => void;
+  onOpenStore?: () => void;
+  placeBackdropPref?: PlaceBackdropPreference | null;
+  placeBackdropData?: PlaceBackdropDataState | null;
+  streetViewUnavailable?: boolean;
+  streetViewBillingRequired?: boolean;
+  selectedPlaceName?: string;
+  gpsCoords?: GpsCoords | null;
+  onSelectVerifiedPlace?: (candidate: PlaceSearchCandidate) => void;
+  onUpdatePlaceBackdropPref?: (patch: Partial<PlaceBackdropPreference>) => void;
+  onOpenMapAdjuster?: () => void;
+  onRefreshPlaceBackdrop?: () => void;
+  defaultLightingIntensity?: number;
+}
+
 export default function BackgroundPickerModal({
   open,
   onClose,
@@ -74,8 +112,8 @@ export default function BackgroundPickerModal({
   onOpenMapAdjuster,
   onRefreshPlaceBackdrop,
   defaultLightingIntensity = DEFAULT_LIGHTING_INTENSITY,
-}) {
-  const unlockedSet = new Set(economyState?.unlockedIds || ['c_atelier_plaster']);
+}: BackgroundPickerModalProps) {
+  const unlockedSet = new Set<string>(economyState?.unlockedIds || ['c_atelier_plaster']);
   const equippedId = economyState?.equippedBackgroundId || 'c_atelier_plaster';
   const equippedItem = getStageBackgroundById(equippedId);
   const unlockedCount = unlockedSet.size;
@@ -135,7 +173,8 @@ export default function BackgroundPickerModal({
     selectedPlaceName ||
     tx(lang, '현재 선택 지역', 'Current Location');
   const sourceLabelKo = effectiveSourceMode === 'place_photo' ? '장소 사진' : '눈높이 거리뷰';
-  const sourceLabelEn = effectiveSourceMode === 'place_photo' ? 'Place Photo' : 'Eye-Level Street View';
+  const sourceLabelEn =
+    effectiveSourceMode === 'place_photo' ? 'Place Photo' : 'Eye-Level Street View';
 
   const [isScrubbingBrightness, setIsScrubbingBrightness] = useState(false);
   const [isScrubbingBlur, setIsScrubbingBlur] = useState(false);
@@ -199,7 +238,11 @@ export default function BackgroundPickerModal({
             <div className="stage-bg-picker-summary-text">
               <strong className="stage-bg-picker-current-name">
                 {isPlaceBackdropEnabled
-                  ? tx(lang, `실제 장소 · ${placeDisplayTitle}`, `Real Place · ${placeDisplayTitle}`)
+                  ? tx(
+                      lang,
+                      `실제 장소 · ${placeDisplayTitle}`,
+                      `Real Place · ${placeDisplayTitle}`
+                    )
                   : lang === 'en'
                     ? equippedItem.nameEn
                     : equippedItem.nameKo}
@@ -257,7 +300,11 @@ export default function BackgroundPickerModal({
           <section
             className="stage-bg-place-panel"
             data-maps-place-backdrop-panel="true"
-            aria-label={tx(lang, 'Google Maps 실제 장소 배경 설정', 'Google Maps real-place backdrop settings')}
+            aria-label={tx(
+              lang,
+              'Google Maps 실제 장소 배경 설정',
+              'Google Maps real-place backdrop settings'
+            )}
           >
             <div className="stage-bg-place-head">
               <div className="stage-bg-place-head-copy">
@@ -320,7 +367,11 @@ export default function BackgroundPickerModal({
                       <MapPin size={14} strokeWidth={2.2} aria-hidden="true" />
                       <span>
                         <strong>
-                          {tx(lang, '하단 구글 맵에서 내 위치 직접 조절', 'Adjust Standing Spot on Google Map')}
+                          {tx(
+                            lang,
+                            '하단 구글 맵에서 내 위치 직접 조절',
+                            'Adjust Standing Spot on Google Map'
+                          )}
                         </strong>
                         <small>
                           {tx(
@@ -398,14 +449,21 @@ export default function BackgroundPickerModal({
                     <span className="stage-bg-place-label">
                       <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                       <span>
-                        {tx(lang, 'Google Maps 장소 정보를 동기화하는 중…', 'Syncing Google Maps place…')}
+                        {tx(
+                          lang,
+                          'Google Maps 장소 정보를 동기화하는 중…',
+                          'Syncing Google Maps place…'
+                        )}
                       </span>
                     </span>
                   </div>
                 )}
 
                 {!placeBackdropData?.loading && !hasPlacePhotos && streetViewBillingRequired && (
-                  <div className="stage-bg-place-status-box" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
+                  <div
+                    className="stage-bg-place-status-box"
+                    style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}
+                  >
                     <span>
                       {tx(
                         lang,
@@ -413,7 +471,14 @@ export default function BackgroundPickerModal({
                         `${placeDisplayTitle} has verified outdoor Street View, but Google blocked live rendering because Billing is not enabled on the linked Google Cloud project.`
                       )}
                     </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
                       <a
                         href="https://console.cloud.google.com/project/_/billing/enable?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
                         target="_blank"
@@ -437,17 +502,20 @@ export default function BackgroundPickerModal({
                   </div>
                 )}
 
-                {!placeBackdropData?.loading && !hasPlacePhotos && streetViewUnavailable && !streetViewBillingRequired && (
-                  <div className="stage-bg-place-status-box">
-                    <span>
-                      {tx(
-                        lang,
-                        '이 장소 주변에는 야외 지면 눈높이 거리뷰가 없어 캐릭터 비율이 자연스러운 기본 아틀리에 배경을 유지합니다.',
-                        'No outdoor ground-level Street View found near here; keeping your eye-level studio backdrop.'
-                      )}
-                    </span>
-                  </div>
-                )}
+                {!placeBackdropData?.loading &&
+                  !hasPlacePhotos &&
+                  streetViewUnavailable &&
+                  !streetViewBillingRequired && (
+                    <div className="stage-bg-place-status-box">
+                      <span>
+                        {tx(
+                          lang,
+                          '이 장소 주변에는 야외 지면 눈높이 거리뷰가 없어 캐릭터 비율이 자연스러운 기본 아틀리에 배경을 유지합니다.',
+                          'No outdoor ground-level Street View found near here; keeping your eye-level studio backdrop.'
+                        )}
+                      </span>
+                    </div>
+                  )}
 
                 {!placeBackdropData?.loading && placeBackdropData?.quotaExceeded && (
                   <div className="stage-bg-place-status-box">
@@ -525,7 +593,8 @@ export default function BackgroundPickerModal({
                     </div>
                     <div className="stage-bg-place-chip-grid is-cols-4" role="group">
                       {STREET_VIEW_HEADING_OPTIONS.map((opt) => {
-                        const selected = Number(resolvedPlacePref.streetViewHeading || 0) === opt.heading;
+                        const selected =
+                          Number(resolvedPlacePref.streetViewHeading || 0) === opt.heading;
                         return (
                           <button
                             key={opt.heading}
@@ -648,19 +717,20 @@ export default function BackgroundPickerModal({
                     <>
                       <span aria-hidden="true">·</span>
                       <span>{streetViewInfo?.copyright || '© Google'}</span>
-                      {effectiveSourceMode === 'street_view' && streetViewInfo?.reportProblemLink && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <a
-                            href={streetViewInfo.reportProblemLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <span>{tx(lang, '이미지 문제 신고', 'Report a problem')}</span>
-                            <ExternalLink size={10} aria-hidden="true" />
-                          </a>
-                        </>
-                      )}
+                      {effectiveSourceMode === 'street_view' &&
+                        streetViewInfo?.reportProblemLink && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <a
+                              href={streetViewInfo.reportProblemLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <span>{tx(lang, '이미지 문제 신고', 'Report a problem')}</span>
+                              <ExternalLink size={10} aria-hidden="true" />
+                            </a>
+                          </>
+                        )}
                     </>
                   )}
                 </div>
@@ -677,7 +747,11 @@ export default function BackgroundPickerModal({
             '--bg-slider-lamp-power': sliderLampPower.toFixed(3),
             '--bg-slider-lamp-rgb': sliderLampRgb,
           }}
-          aria-label={tx(lang, '공간 광원 색상 및 밝기 설정', 'Stage lighting color and brightness')}
+          aria-label={tx(
+            lang,
+            '공간 광원 색상 및 밝기 설정',
+            'Stage lighting color and brightness'
+          )}
         >
           <div className="stage-bg-lighting-head">
             <div className="stage-bg-lighting-title-row">
@@ -815,7 +889,11 @@ export default function BackgroundPickerModal({
                                   'B+ Tier · Open-Sky Courtyard (Weather)'
                                 )
                               : tier === 'B'
-                                ? tx(lang, 'B등급 · 에디토리얼 테라스', 'B-Tier · Editorial Terrace')
+                                ? tx(
+                                    lang,
+                                    'B등급 · 에디토리얼 테라스',
+                                    'B-Tier · Editorial Terrace'
+                                  )
                                 : tx(lang, 'C등급 · 베이직 스튜디오', 'C-Tier · Basic Studio')}
                   </strong>
                 </div>
@@ -871,9 +949,7 @@ export default function BackgroundPickerModal({
                     >
                       <div className="stage-bg-card-media">
                         <img src={withPublicBaseUrl(bg.imageUrl)} alt={title} loading="lazy" />
-                        <span className={`stage-tier-badge is-tier-${tierSlug}`}>
-                          {bg.tier}
-                        </span>
+                        <span className={`stage-tier-badge is-tier-${tierSlug}`}>{bg.tier}</span>
                         {unlocked && (
                           <span
                             className="stage-bg-stack-badge tabular-nums"
@@ -934,13 +1010,23 @@ export default function BackgroundPickerModal({
   );
 }
 
-function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlace }) {
+interface StreetViewOnlyPlaceSearchProps {
+  lang?: string;
+  gpsCoords?: GpsCoords | null;
+  onSelectPlace: (candidate: PlaceSearchCandidate) => void;
+}
+
+function StreetViewOnlyPlaceSearch({
+  lang = 'ko',
+  gpsCoords = null,
+  onSelectPlace,
+}: StreetViewOnlyPlaceSearchProps) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState<PlaceSearchCandidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [filteredOutCount, setFilteredOutCount] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
-  const timerRef = useRef(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seqRef = useRef(0);
 
   useEffect(() => {
@@ -949,7 +1035,7 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
     };
   }, []);
 
-  const handleChange = (rawVal) => {
+  const handleChange = (rawVal: string) => {
     setQuery(rawVal);
     setErrorMsg('');
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -985,8 +1071,12 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
         setResults([]);
         setFilteredOutCount(0);
         setErrorMsg(
-          err?.message ||
-            tx(lang, '거리뷰 지원 장소 검색에 실패했습니다.', 'Failed to search Street View places.')
+          errorMessageOf(err) ||
+            tx(
+              lang,
+              '거리뷰 지원 장소 검색에 실패했습니다.',
+              'Failed to search Street View places.'
+            )
         );
       } finally {
         if (seqRef.current === reqSeq) {
@@ -1003,7 +1093,9 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
       <div className="stage-bg-place-row-head">
         <span className="stage-bg-place-label">
           <Compass size={13} aria-hidden="true" />
-          <span>{tx(lang, '눈높이 거리뷰 지원 장소 검색', 'Search Eye-Level Street View Places')}</span>
+          <span>
+            {tx(lang, '눈높이 거리뷰 지원 장소 검색', 'Search Eye-Level Street View Places')}
+          </span>
         </span>
         <span className="stage-bg-place-meta">
           {tx(lang, '야외 거리뷰 확인된 곳만 표시', 'Verified outdoor only')}
@@ -1022,7 +1114,11 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
             'e.g., Seongsu Cafe Street, Shibuya, Champs-Elysees…'
           )}
           className="stage-bg-place-search-input"
-          aria-label={tx(lang, '눈높이 거리뷰 지원 장소 검색', 'Search Street View supported places')}
+          aria-label={tx(
+            lang,
+            '눈높이 거리뷰 지원 장소 검색',
+            'Search Street View supported places'
+          )}
         />
         {searching && (
           <Loader2
@@ -1093,4 +1189,3 @@ function StreetViewOnlyPlaceSearch({ lang = 'ko', gpsCoords = null, onSelectPlac
     </div>
   );
 }
-

@@ -1031,7 +1031,7 @@ export function BiometricConsentModal({ open, lang, onConfirm, onClose }: Consen
 /**
  * App Store / Play Store Privacy Policy & Terms of Service Disclosure Modal (Req 10)
  */
-type LegalDocKey = 'privacy' | 'terms';
+export type LegalDocKey = 'privacy' | 'terms';
 
 interface LegalDisclosureModalProps {
   open?: boolean;

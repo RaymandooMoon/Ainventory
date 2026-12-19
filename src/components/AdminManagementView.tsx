@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   BarChart3,
   Check,
@@ -21,12 +21,49 @@ import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { buildNewsletterSubscribersCsv } from '../utils/newsletterCsv.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.tsx';
-import AdminNewsletterPanel from './admin/AdminNewsletterPanel.tsx';
+import AdminNewsletterPanel, {
+  type AdminNewsletterOverview,
+} from './admin/AdminNewsletterPanel.tsx';
+import type { NewsletterSubscriberRow } from '../utils/newsletterCsv.ts';
+import type { HeaderUtilityNavProps } from './ui/HeaderNav.tsx';
+import type { LooseRecord } from '../types/records.ts';
 import AdminCbtAnalyticsPanel from './admin/AdminCbtAnalyticsPanel.tsx';
 import AdminCbtFeedbackPanel from './admin/AdminCbtFeedbackPanel.tsx';
 import AdminCbtGatePanel from './admin/AdminCbtGatePanel.tsx';
+import { errorMessageOf } from '../utils/errorDetails.ts';
 
-const EMPTY_NEWSLETTER_OVERVIEW = {
+/** A user row from `GET /admin/roles` (account columns plus effective permissions). */
+type AdminUserRow = LooseRecord;
+
+interface AdminRoleRow extends LooseRecord {
+  code: string;
+  permissions: string[];
+}
+
+interface AdminRolesOverview {
+  users?: AdminUserRow[];
+  roles?: AdminRoleRow[];
+  permissions?: LooseRecord[];
+  adminContactEmail?: string;
+}
+
+interface PermissionWriteResponse {
+  overrides?: Record<string, string>;
+  permissions?: string[];
+}
+
+export interface AdminManagementViewProps {
+  user?: (LooseRecord & { id?: number | string; role?: string | null; permissions?: string[] | null }) | null;
+  theme?: HeaderUtilityNavProps['theme'];
+  lang?: string;
+  skinProfile?: HeaderUtilityNavProps['skinProfile'];
+  onOpenProfile?: HeaderUtilityNavProps['onOpenProfile'];
+  onOpenAccount?: HeaderUtilityNavProps['onOpenAccount'];
+  onUserPermissionsChanged?: (permissions: string[] | undefined) => void;
+  showToast?: (message: string) => void;
+}
+
+const EMPTY_NEWSLETTER_OVERVIEW: AdminNewsletterOverview = {
   total: 0,
   activeCount: 0,
   pendingCount: 0,
@@ -53,18 +90,19 @@ export default function AdminManagementView({
   onOpenAccount,
   onUserPermissionsChanged,
   showToast,
-}) {
+}: AdminManagementViewProps) {
   const isAdmin = hasUserPermission(user, 'admin:manage_roles');
-  const [overview, setOverview] = useState(null);
-  const [newsletterData, setNewsletterData] = useState(EMPTY_NEWSLETTER_OVERVIEW);
+  const [overview, setOverview] = useState<AdminRolesOverview | null>(null);
+  const [newsletterData, setNewsletterData] =
+    useState<AdminNewsletterOverview>(EMPTY_NEWSLETTER_OVERVIEW);
   const [newsletterError, setNewsletterError] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [subTab, setSubTab] = useState('users'); // 'users' | 'roles' | 'newsletter' | 'feedback' | 'cbt_gate'
   const [cbtRefreshKey, setCbtRefreshKey] = useState(0);
-  const [feedbackCount, setFeedbackCount] = useState(null);
-  const [cbtGateCount, setCbtGateCount] = useState(null);
-  const [selectedUserId, setSelectedUserId] = useState(null);
+  const [feedbackCount, setFeedbackCount] = useState<number | null>(null);
+  const [cbtGateCount, setCbtGateCount] = useState<number | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<number | string | null>(null);
   const [selectedRoleCode, setSelectedRoleCode] = useState('site_demo');
   const [searchQuery, setSearchQuery] = useState('');
   const [savingKey, setSavingKey] = useState('');
@@ -84,8 +122,8 @@ export default function AdminManagementView({
     setNewsletterError('');
     try {
       const [rolesResult, newsletterResult] = await Promise.allSettled([
-        apiFetch('/admin/roles'),
-        apiFetch('/admin/newsletter/subscribers'),
+        apiFetch<AdminRolesOverview>('/admin/roles'),
+        apiFetch<Partial<AdminNewsletterOverview>>('/admin/newsletter/subscribers'),
       ]);
 
       if (rolesResult.status === 'fulfilled') {
@@ -101,8 +139,12 @@ export default function AdminManagementView({
         });
       } else {
         setErrorMsg(
-          rolesResult.reason?.message ||
-            tx(lang, '관리자 권한 데이터를 불러오지 못했습니다.', 'Failed to load admin permissions.')
+          errorMessageOf(rolesResult.reason) ||
+            tx(
+              lang,
+              '관리자 권한 데이터를 불러오지 못했습니다.',
+              'Failed to load admin permissions.'
+            )
         );
       }
 
@@ -180,28 +222,35 @@ export default function AdminManagementView({
     overview?.adminContactEmail || user?.adminContactEmail
   );
 
-  const handleToggleUserPermission = async (targetUser, permissionCodes, nextAllowed) => {
+  const handleToggleUserPermission = async (
+    targetUser: AdminUserRow,
+    permissionCodes: string | string[],
+    nextAllowed: boolean
+  ) => {
     if (!targetUser || savingKey) return;
     const codes = Array.isArray(permissionCodes) ? permissionCodes : [permissionCodes];
     const primaryCode = codes[0];
     setSavingKey(`${targetUser.id}:${primaryCode}`);
     triggerHaptic('selection');
 
-    const overridesPayload = {};
+    const overridesPayload: Record<string, 'grant' | 'deny'> = {};
     for (const code of codes) {
       overridesPayload[code] = nextAllowed ? 'grant' : 'deny';
     }
 
     try {
-      const res = await apiFetch(`/admin/users/${targetUser.id}/permissions`, {
-        method: 'PUT',
-        body: JSON.stringify({ overrides: overridesPayload }),
-      });
+      const res = await apiFetch<PermissionWriteResponse>(
+        `/admin/users/${targetUser.id}/permissions`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ overrides: overridesPayload }),
+        }
+      );
       setOverview((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
-          users: prev.users.map((u) =>
+          users: (prev.users || []).map((u) =>
             u.id === targetUser.id
               ? {
                   ...u,
@@ -224,13 +273,15 @@ export default function AdminManagementView({
         )
       );
     } catch (err) {
-      showToast?.(err?.message || tx(lang, '권한 저장에 실패했습니다.', 'Failed to save permission.'));
+      showToast?.(
+        errorMessageOf(err) || tx(lang, '권한 저장에 실패했습니다.', 'Failed to save permission.')
+      );
     } finally {
       setSavingKey('');
     }
   };
 
-  const handleChangeUserRole = async (targetUser, nextRoleCode) => {
+  const handleChangeUserRole = async (targetUser: AdminUserRow, nextRoleCode: string) => {
     if (!targetUser || savingKey) return;
     setSavingKey(`role:${targetUser.id}`);
     triggerHaptic('selection');
@@ -248,25 +299,30 @@ export default function AdminManagementView({
         )
       );
     } catch (err) {
-      showToast?.(err?.message || tx(lang, '역할 변경에 실패했습니다.', 'Failed to update role.'));
+      showToast?.(
+        errorMessageOf(err) || tx(lang, '역할 변경에 실패했습니다.', 'Failed to update role.')
+      );
     } finally {
       setSavingKey('');
     }
   };
 
-  const handleResetUserOverrides = async (targetUser) => {
+  const handleResetUserOverrides = async (targetUser: AdminUserRow) => {
     if (!targetUser || savingKey) return;
     setSavingKey(`reset:${targetUser.id}`);
     triggerHaptic('selection');
     try {
-      const res = await apiFetch(`/admin/users/${targetUser.id}/permissions`, {
-        method: 'DELETE',
-      });
+      const res = await apiFetch<PermissionWriteResponse>(
+        `/admin/users/${targetUser.id}/permissions`,
+        {
+          method: 'DELETE',
+        }
+      );
       setOverview((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
-          users: prev.users.map((u) =>
+          users: (prev.users || []).map((u) =>
             u.id === targetUser.id
               ? {
                   ...u,
@@ -289,15 +345,17 @@ export default function AdminManagementView({
         )
       );
     } catch (err) {
-      showToast?.(err?.message || tx(lang, '초기화에 실패했습니다.', 'Failed to reset overrides.'));
+      showToast?.(
+        errorMessageOf(err) || tx(lang, '초기화에 실패했습니다.', 'Failed to reset overrides.')
+      );
     } finally {
       setSavingKey('');
     }
   };
 
-  const handleToggleRoleDefaultPermission = async (roleCode, permCode) => {
+  const handleToggleRoleDefaultPermission = async (roleCode: string, permCode: string) => {
     if (!overview || savingKey) return;
-    const roleObj = overview.roles.find((r) => r.code === roleCode);
+    const roleObj = (overview.roles || []).find((r) => r.code === roleCode);
     if (!roleObj) return;
     setSavingKey(`roleperm:${roleCode}:${permCode}`);
     triggerHaptic('selection');
@@ -314,24 +372,29 @@ export default function AdminManagementView({
       });
       await loadOverview();
       showToast?.(
-        tx(lang, `'${roleCode}' 역할 기본 권한이 업데이트되었습니다.`, `Updated '${roleCode}' defaults.`)
+        tx(
+          lang,
+          `'${roleCode}' 역할 기본 권한이 업데이트되었습니다.`,
+          `Updated '${roleCode}' defaults.`
+        )
       );
     } catch (err) {
       showToast?.(
-        err?.message || tx(lang, '역할 권한 저장에 실패했습니다.', 'Failed to update role defaults.')
+        errorMessageOf(err) ||
+          tx(lang, '역할 권한 저장에 실패했습니다.', 'Failed to update role defaults.')
       );
     } finally {
       setSavingKey('');
     }
   };
 
-  const handleCreateUser = async (e) => {
+  const handleCreateUser = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (creatingUser) return;
     setCreatingUser(true);
     try {
       const resolvedDisplayName = newDisplayName.trim() || newUsername.trim();
-      const created = await apiFetch('/admin/users', {
+      const created = await apiFetch<{ user?: AdminUserRow }>('/admin/users', {
         method: 'POST',
         body: JSON.stringify({
           username: newUsername.trim(),
@@ -352,22 +415,33 @@ export default function AdminManagementView({
       }
       showToast?.(tx(lang, '신규 사용자가 생성되었습니다.', 'New user account created.'));
     } catch (err) {
-      showToast?.(err?.message || tx(lang, '사용자 생성에 실패했습니다.', 'Failed to create user.'));
+      showToast?.(
+        errorMessageOf(err) || tx(lang, '사용자 생성에 실패했습니다.', 'Failed to create user.')
+      );
     } finally {
       setCreatingUser(false);
     }
   };
 
-  const handleToggleSubscriberStatus = async (subscriber, nextStatus) => {
+  const handleToggleSubscriberStatus = async (
+    subscriber: NewsletterSubscriberRow,
+    nextStatus: string
+  ) => {
     if (!subscriber?.id || savingKey) return;
     setSavingKey(`nl:${subscriber.id}`);
     triggerHaptic('selection');
     try {
-      const res = await apiFetch(`/admin/newsletter/subscribers/${subscriber.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const updatedRow = res?.subscriber || { ...subscriber, status: nextStatus };
+      const res = await apiFetch<{ subscriber?: NewsletterSubscriberRow }>(
+        `/admin/newsletter/subscribers/${subscriber.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      const updatedRow = res?.subscriber || {
+        ...subscriber,
+        status: nextStatus,
+      };
       setNewsletterData((prev) => {
         const nextList = prev.subscribers.map((row) =>
           row.id === subscriber.id ? updatedRow : row
@@ -399,7 +473,7 @@ export default function AdminManagementView({
       );
     } catch (err) {
       showToast?.(
-        err?.message ||
+        errorMessageOf(err) ||
           tx(lang, '구독 상태 변경에 실패했습니다.', 'Failed to update subscriber status.')
       );
     } finally {
@@ -407,7 +481,7 @@ export default function AdminManagementView({
     }
   };
 
-  const handleDeleteSubscriber = async (subscriber) => {
+  const handleDeleteSubscriber = async (subscriber: NewsletterSubscriberRow) => {
     if (!subscriber?.id || savingKey) return;
     setSavingKey(`nl-del:${subscriber.id}`);
     triggerHaptic('selection');
@@ -438,7 +512,7 @@ export default function AdminManagementView({
       );
     } catch (err) {
       showToast?.(
-        err?.message ||
+        errorMessageOf(err) ||
           tx(lang, '구독자 삭제에 실패했습니다.', 'Failed to delete subscriber.')
       );
     } finally {
@@ -446,7 +520,7 @@ export default function AdminManagementView({
     }
   };
 
-  const handleExportSubscribersCsv = (rows) => {
+  const handleExportSubscribersCsv = (rows: readonly NewsletterSubscriberRow[]) => {
     if (!Array.isArray(rows) || rows.length === 0) return;
     triggerHaptic('selection');
     const csv = buildNewsletterSubscribersCsv(rows);
@@ -474,7 +548,9 @@ export default function AdminManagementView({
       <section className="hig-screen-container admin-console-screen" aria-label="Admin">
         <div className="admin-console-denied-card">
           <Lock size={28} />
-          <h1 className="admin-console-selected-name">{tx(lang, '권한이 없습니다.', 'Access Denied')}</h1>
+          <h1 className="admin-console-selected-name">
+            {tx(lang, '권한이 없습니다.', 'Access Denied')}
+          </h1>
           <p className="admin-console-subtitle">
             {tx(
               lang,
@@ -827,7 +903,8 @@ export default function AdminManagementView({
                       const effSet = new Set(selectedUser.effectivePermissions || []);
                       const menuAllowed = effSet.has(menu.menuPermissionCode);
                       const menuOverride = selectedUser.overrides?.[menu.menuPermissionCode];
-                      const menuBusy = savingKey === `${selectedUser.id}:${menu.menuPermissionCode}`;
+                      const menuBusy =
+                        savingKey === `${selectedUser.id}:${menu.menuPermissionCode}`;
 
                       return (
                         <div
@@ -1033,7 +1110,9 @@ export default function AdminManagementView({
                           key={perm.code}
                           type="button"
                           disabled={locked || Boolean(savingKey)}
-                          onClick={() => handleToggleRoleDefaultPermission(activeRole.code, perm.code)}
+                          onClick={() =>
+                            handleToggleRoleDefaultPermission(activeRole.code, perm.code)
+                          }
                           className={`admin-console-role-perm-btn ${granted ? 'is-granted' : ''}`}
                         >
                           <div className="admin-console-btn-meta">

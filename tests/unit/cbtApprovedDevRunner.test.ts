@@ -73,14 +73,14 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
         category: 'improvement',
         route: '/app#outfits',
         message: '바지는 인치를 선택할수 있도록 슬라이더로 변경해주세요.',
-        expectedFile: 'src/components/AddGarmentModal.jsx',
+        expectedFile: 'src/components/AddGarmentModal.tsx',
       },
       {
         id: 3,
         category: 'improvement',
         route: '/app#outfits',
         message: '본인 사진 변경은 어디서 하나요',
-        expectedFile: 'src/components/SkinToneAnalysisModal.jsx',
+        expectedFile: 'src/components/SkinToneAnalysisModal.tsx',
       },
       {
         id: 4,
@@ -287,17 +287,17 @@ describe('Antigravity autonomous dev runner safety guardrails and self-healing l
     });
 
     const largeSource = fs.readFileSync(
-      path.join(REPO_ROOT, 'src/components/SkinToneAnalysisModal.jsx'),
+      path.join(REPO_ROOT, 'src/components/SkinToneAnalysisModal.tsx'),
       'utf8'
     );
     const fullCtx = buildSmartFileContext(
-      'src/components/SkinToneAnalysisModal.jsx',
+      'src/components/SkinToneAnalysisModal.tsx',
       largeSource,
       { message: '얼굴 다시 등록한뒤에 캐릭터가 안만들어져요', route: '/app#outfits' },
       null,
       ''
     );
-    assert.equal(fullCtx.file, 'src/components/SkinToneAnalysisModal.jsx');
+    assert.equal(fullCtx.file, 'src/components/SkinToneAnalysisModal.tsx');
     assert.equal(fullCtx.windowed, false);
     assert.equal(fullCtx.content.length, largeSource.length);
 

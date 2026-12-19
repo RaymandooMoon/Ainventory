@@ -208,7 +208,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
     assert.match(studioSrc, /<StudioAuxiliaryDialogs/);
 
     // Existing static unit test contracts stay in OutfitStudioView.jsx
-    assert.match(studioSrc, /const AddGarmentModal = lazy\(\(\) => import\('\.\/AddGarmentModal\.jsx'\)\);/);
+    assert.match(studioSrc, /const AddGarmentModal = lazy\(\(\) => import\('\.\/AddGarmentModal\.tsx'\)\);/);
     assert.match(studioSrc, /<AddGarmentModal[\s\S]*?open=\{addGarmentModalOpen\}/);
     assert.match(studioSrc, /<LazyStoreModalHost/);
     assert.doesNotMatch(studioSrc, /import\s*\{\s*prefetchStoreModal\s*\}/);

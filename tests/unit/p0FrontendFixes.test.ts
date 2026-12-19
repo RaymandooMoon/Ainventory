@@ -175,12 +175,12 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     assert.match(loginSrc, /trimmedInviteCode \? \{ inviteCode: trimmedInviteCode \} : \{\}/);
   });
 
-  it('strips room backgrounds on-device before calling /garments/vision-analyze in AddGarmentModal.jsx with safe fallback', () => {
-    const modalSrc = readText('src/components/AddGarmentModal.jsx');
+  it('strips room backgrounds on-device before calling /garments/vision-analyze in AddGarmentModal.tsx with safe fallback', () => {
+    const modalSrc = readText('src/components/AddGarmentModal.tsx');
 
     const cutoutIdx = modalSrc.indexOf('await runOnDeviceMlCutout(frontPreview');
     const backCutoutIdx = modalSrc.indexOf('await runOnDeviceMlCutout(backPreview');
-    const visionIdx = modalSrc.indexOf("await apiFetch('/garments/vision-analyze'", cutoutIdx);
+    const visionIdx = modalSrc.indexOf("('/garments/vision-analyze'", cutoutIdx);
 
     assert.ok(cutoutIdx > 0, 'Expected front on-device cutout call');
     assert.ok(backCutoutIdx > cutoutIdx, 'Expected back on-device cutout call after front');
