@@ -1,0 +1,29 @@
+{
+  "name": "projects/11505180160165595336",
+  "projectId": "11505180160165595336",
+  "title": "A inventory UI rev",
+  "feature": "Onboarding 2.0 (4-step setup)",
+  "url": "https://stitch.withgoogle.com/projects/11505180160165595336",
+  "status": "AWAITING_USER_SELECTION",
+  "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+  "promptSource": ".stitch/next-prompt.md",
+  "syncedAt": "2026-12-19T19:22:00Z",
+  "variants": {
+    "a": {
+      "screenId": "46546d86c28a410fa30747f7ced9633c",
+      "title": "iNVTRY — Apple HIG 온보딩 위자드 모달 (4단계 & 보류 배너)",
+      "deviceType": "MOBILE",
+      "size": "780x1768",
+      "html": ".stitch/designs/onboarding-v2-stitch-a.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-a.png"
+    },
+    "b": {
+      "screenId": "cd9f837ffb854182909ca0e9f2c65b48",
+      "title": "iNVTRY — Apple Store Configurator Split Onboarding Modal",
+      "deviceType": "DESKTOP",
+      "size": "2560x2048",
+      "html": ".stitch/designs/onboarding-v2-stitch-b.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-b.png"
+    }
+  }
+}
