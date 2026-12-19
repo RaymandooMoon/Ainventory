@@ -11,7 +11,7 @@ function readText(relPath: string): string {
 
 describe('Studio stage HUD layout, bottom-right Add (+) button, and unified 0°/360° control', () => {
   it('merges 0° Front and 360° into a single centered dock button without a split 360° chip', () => {
-    const viewerSrc = readText('src/components/Studio2DFittingViewer.jsx');
+    const viewerSrc = readText('src/components/Studio2DFittingViewer.tsx');
     assert.match(viewerSrc, /data-angle-center-reset="true"/);
     assert.match(viewerSrc, /data-angle-360-trigger=\{canTrigger360 \? 'true' : undefined\}/);
     assert.doesNotMatch(viewerSrc, /className="studio-angle-360-chip/);
@@ -21,8 +21,8 @@ describe('Studio stage HUD layout, bottom-right Add (+) button, and unified 0°/
   it('wires the bottom-right Add Clothing (+) button end-to-end from App -> OutfitStudioView -> Studio25DCanvas -> Studio2DFittingViewer', () => {
     const appSrc = readText('src/App.jsx');
     const studioSrc = readText('src/components/OutfitStudioView.jsx');
-    const canvasSrc = readText('src/components/Studio25DCanvas.jsx');
-    const viewerSrc = readText('src/components/Studio2DFittingViewer.jsx');
+    const canvasSrc = readText('src/components/Studio25DCanvas.tsx');
+    const viewerSrc = readText('src/components/Studio2DFittingViewer.tsx');
 
     assert.match(appSrc, /<OutfitStudioView[\s\S]*?onGarmentRegistered=\{handleGarmentRegistered\}/);
     assert.match(studioSrc, /const AddGarmentModal = lazy\(\(\) => import\('\.\/AddGarmentModal\.tsx'\)\);/);

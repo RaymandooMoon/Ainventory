@@ -58,7 +58,7 @@ import {
   shouldShowTomorrowOutfitPrompt,
 } from '../utils/tomorrowPromptPolicy.ts';
 import LazyStoreModalHost from './gacha/LazyStoreModalHost.tsx';
-import Studio25DCanvas from './Studio25DCanvas.jsx';
+import Studio25DCanvas from './Studio25DCanvas.tsx';
 import StudioUvSuggestionCard from './StudioUvSuggestionCard.tsx';
 import WeatherDynamicIslandModal from './weather/WeatherDynamicIslandModal.tsx';
 import StudioAuxiliaryDialogs from './studio/StudioAuxiliaryDialogs.tsx';

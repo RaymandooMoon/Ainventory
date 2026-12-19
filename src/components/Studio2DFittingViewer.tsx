@@ -111,10 +111,7 @@ import {
   normalizeLightingPreset,
   tierToCssSlug,
 } from '../utils/stageBackgroundCatalog.ts';
-import {
-  computeSolarEphemeris,
-  resolveStageLightingFrame,
-} from '../utils/stageLightingEngine.ts';
+import { computeSolarEphemeris, resolveStageLightingFrame } from '../utils/stageLightingEngine.ts';
 import { resolveOutdoorSkyPhase } from '../utils/outdoorCelestialSky.ts';
 import {
   formatWeatherCapsuleDateTime,
@@ -139,10 +136,7 @@ import {
   hasSeenWeatherIslandHint,
   markWeatherIslandHintSeen,
 } from './weather/weatherIslandLayout.ts';
-import {
-  scheduleAfterFirstPaint,
-  staggeredImagePreload,
-} from '../utils/resourcePriority.ts';
+import { scheduleAfterFirstPaint, staggeredImagePreload } from '../utils/resourcePriority.ts';
 import {
   getTopTuckOptionMeta,
   isTopTuckEligible,
@@ -168,6 +162,125 @@ import {
 import '../styles/atelierTokens.css';
 import './Studio2DFittingViewer.css';
 import './weather/WeatherDynamicIsland.css';
+import type { LooseRecord } from '../types/records.ts';
+import type { AvatarSpec } from '../services/avatarSpecStore.ts';
+import type { StylingDensityPreference } from '../services/stylingPreferenceStore.ts';
+import type { TopTuckMode } from '../shared/topTuckMode.ts';
+import type { FlatLayOutfitSaveBar, FlatLaySwipeRotate } from './EditorialFlatLayBoard.tsx';
+import type { TurnaroundInertiaState } from '../utils/turnaroundPhysics.ts';
+import type { MannequinFloorPlacement } from '../services/vton2d/stageGeometry.ts';
+import type { PlaceBackdropVisualProp } from './FittingAtelierBackdrop.tsx';
+import type { SelectedTpoPlace } from '../services/stylingPreferenceStore.ts';
+import type * as React from 'react';
+import type { StageStreetViewMapSheetProps } from './StageStreetViewMapSheet.tsx';
+
+/** Viewport rect of the weather capsule the Dynamic Island expands from. */
+import type { VtonNotificationPopup, VtonStyleMode } from '../services/vton2DService.ts';
+
+type OptionalUiEvent = { stopPropagation?: () => void; preventDefault?: () => void } | null;
+type StageMode = 'ai-vton' | 'flatlay';
+type StageFloorPlacement = Omit<MannequinFloorPlacement, 'topRatio' | 'bottomRatio'> & {
+  topRatio: number | null;
+  bottomRatio: number | null;
+};
+type TimerId = ReturnType<typeof setTimeout>;
+
+/** Per-scenario snapshot of the last generated turnaround (front image plus angle slices). */
+interface ScenarioVtonSnapshot {
+  imageUrl?: string | null;
+  sheetImageUrl?: string | null;
+  angleSlices: Partial<Record<number, string>>;
+  frontOnlyDegraded?: boolean;
+  notificationPopup?: VtonNotificationPopup | null;
+}
+
+interface ScenarioVtonSnapshotMeta {
+  sheetImageUrl?: string | null;
+  frontOnlyDegraded?: boolean;
+  notificationPopup?: VtonNotificationPopup | null;
+}
+
+export interface WeatherIslandAnchor {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+export interface Studio2DFittingViewerProps {
+  slots?: LooseRecord | null;
+  renderResult?: LooseRecord | null;
+  theme?: string;
+  skinProfile?: LooseRecord | null;
+  bodySpec?: LooseRecord | null;
+  user?: LooseRecord | null;
+  avatarSpec?: AvatarSpec | null;
+  avatarConfigHash?: string | null;
+  viewAngleDeg?: number;
+  onViewAngleChange?: (angleDeg: number) => void;
+  weather?: LooseRecord | null;
+  dayTarget?: string;
+  scenarioKey?: string;
+  locationLabel?: string;
+  onOpenWeatherPopup?: (anchor: WeatherIslandAnchor | null, trigger?: string) => void;
+  weatherPopupOpen?: boolean;
+  recommendations?: LooseRecord[];
+  activeRecId?: string | number | null;
+  activeLookIdx?: number;
+  lookStyleConfig?: LooseRecord | null;
+  selectedVariantByLook?: LooseRecord | null;
+  isActiveVariantCustomEdited?: boolean;
+  onSelectLookVariant?: (
+    lookIdx: number,
+    variantIdx: number,
+    options?: { openExplanation?: boolean }
+  ) => void;
+  onAiLookGenerated?: (payload: LooseRecord) => void;
+  activeSlotKey?: string | null;
+  onSelectSlot?: (slotKey: string) => void;
+  onUnequipSlot?: (slotKey: string) => void;
+  onRestoreHistorySlots?: (slotGarmentIds: LooseRecord) => void;
+  stageBackgroundId?: string | null;
+  lightingPreset?: string | null;
+  lightingIntensity?: number | null;
+  placeBackdrop?: (PlaceBackdropVisualProp & LooseRecord) | null;
+  onUpdatePlaceBackdropBlur?: (blurPx: number) => void;
+  placeMapAdjusterOpen?: boolean;
+  onTogglePlaceMapAdjuster?: () => void;
+  onClosePlaceMapAdjuster?: () => void;
+  onSelectPlaceMapSpot?: StageStreetViewMapSheetProps['onSelectSpot'];
+  onChangePlaceBackdropHeading?: (headingDeg: number) => void;
+  onResetPlaceMapSpot?: StageStreetViewMapSheetProps['onResetSpot'];
+  onOpenBackgroundPicker?: () => void;
+  onRequestPremiumFeature?: (featureKey: string, onGranted?: () => void) => void;
+  onOpenMobileDrawer?: () => void;
+  onOpenAddGarment?: () => void;
+  mobileDrawerOpen?: boolean;
+  lang?: string;
+  saggingFit?: boolean;
+  topTuckMode?: TopTuckMode;
+  onTopTuckModeChange?: (mode: TopTuckMode) => void;
+  forceRefresh?: boolean;
+  forceRefreshNonce?: number;
+  mode?: string;
+  viewMode?: string;
+  renderMode?: string;
+  legacyMode?: string;
+  stylingPref?: StylingDensityPreference | null;
+  onUpdateStylingPref?: (patch: Partial<StylingDensityPreference>) => void;
+  selectedPlace?: SelectedTpoPlace | null;
+  outfitSaveBar?: FlatLayOutfitSaveBar | null;
+  isProvisionalInitialSlots?: boolean;
+  /** Legacy 3D / 2.5D props, accepted and ignored. */
+  onApplyRecommendation?: unknown;
+  onQuickSelectPreset?: unknown;
+  onOpenSkinToneModal?: unknown;
+  onOpenBodyModal?: unknown;
+  cameraPreset?: unknown;
+  presetNonce?: unknown;
+  onUserOrbit?: unknown;
+  gender?: unknown;
+}
 
 const StudioThreeStageLayer = lazy(() => import('./three/StudioThreeStageLayer.tsx'));
 
@@ -184,7 +297,7 @@ function readStoredAutoGenEnabled() {
   return false;
 }
 
-function writeStoredAutoGenEnabled(enabled) {
+function writeStoredAutoGenEnabled(enabled: boolean) {
   try {
     if (typeof localStorage !== 'undefined') {
       if (enabled) {
@@ -198,7 +311,10 @@ function writeStoredAutoGenEnabled(enabled) {
   }
 }
 
-function preloadImageUrls(urls, activeUrl = null) {
+function preloadImageUrls(
+  urls: ReadonlyArray<string | null | undefined>,
+  activeUrl: string | null = null
+) {
   if (typeof Image === 'undefined' || !Array.isArray(urls) || urls.length === 0) return;
   const resolvedActive =
     typeof activeUrl === 'string' && activeUrl.length > 0
@@ -277,7 +393,10 @@ const WEATHER_CAPSULE_SHORT_LABELS = {
   mild: { ko: '포근', en: 'Mild' },
 };
 
-function renderWeatherCapsuleIcon(effectiveWeather, scenarioKey) {
+function renderWeatherCapsuleIcon(
+  effectiveWeather: string | null | undefined,
+  scenarioKey: string | null | undefined
+) {
   if (effectiveWeather === 'sunshower') return <CloudSun size={15} />;
   if (effectiveWeather === 'thunderstorm') return <CloudLightning size={15} />;
   if (effectiveWeather === 'dry_lightning') return <Zap size={15} />;
@@ -303,7 +422,7 @@ function getLocalDayKey(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-function isKeyActionableReason(reason) {
+function isKeyActionableReason(reason: unknown) {
   return isStudioKeyActionableReason(reason);
 }
 
@@ -385,7 +504,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   selectedPlace = null,
   outfitSaveBar = null,
   isProvisionalInitialSlots = false,
-}) {
+}: Studio2DFittingViewerProps) {
   void _legacyQuickSelectPreset;
   void _legacyOpenBodyModal;
   void _legacyCameraPreset;
@@ -398,7 +517,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const rawLegacyMode = legacyMode ?? mode ?? viewMode ?? renderMode;
   const viewerMode = normalizeViewerMode(rawLegacyMode);
-  const resolvedTheme = theme === 'dark' ? 'dark' : 'light';
+  const resolvedTheme: 'dark' | 'light' = theme === 'dark' ? 'dark' : 'light';
   const resolvedLang = lang === 'en' || lang === 'ko' ? lang : getStoredLang();
   const isEn = resolvedLang === 'en';
 
@@ -439,7 +558,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const isInertiaActiveRef = useRef(false);
   const angleScrollRef = useRef(angleScrollDeg);
   const lastScrollSampleRef = useRef({ deg: angleScrollDeg, ts: 0 });
-  const inertiaRafRef = useRef(null);
+  const inertiaRafRef = useRef<number | null>(null);
 
   const viewAngleRef = useRef(viewAngleDeg);
   useEffect(() => {
@@ -454,14 +573,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
   }, [viewAngleDeg]);
 
-  const angleSpec = useMemo(
-    () => resolve360AngleRenderSpec(viewAngleDeg),
-    [viewAngleDeg]
-  );
+  const angleSpec = useMemo(() => resolve360AngleRenderSpec(viewAngleDeg), [viewAngleDeg]);
   const canonicalSliceAngle = angleSpec.canonicalSliceAngle;
 
-  const spinTimersRef = useRef([]);
-  const swipeBadgeTimerRef = useRef(null);
+  const spinTimersRef = useRef<TimerId[]>([]);
+  const swipeBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [swipeHudBadgeVisible, setSwipeHudBadgeVisible] = useState(false);
 
   const clearSpinTimers = useCallback(() => {
@@ -490,11 +606,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, []);
 
   const commitAngleDeg = useCallback(
-    (nextRawAngle) => {
-      const normalized = normalizeTurnaround360Angle(
-        nextRawAngle,
-        DEFAULT_TURNAROUND_ANGLE
-      );
+    (nextRawAngle: number) => {
+      const normalized = normalizeTurnaround360Angle(nextRawAngle, DEFAULT_TURNAROUND_ANGLE);
       viewAngleRef.current = normalized;
       setInternalViewAngleDeg(normalized);
       onViewAngleChange?.(normalized);
@@ -504,12 +617,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const expanding360Ref = useRef(false);
   const latestReadyTurnaroundCountRef = useRef(0);
-  const latestResolvedAiUrlRef = useRef(null);
+  const latestResolvedAiUrlRef = useRef<string | null>(null);
   const latestIsDemoAccountRef = useRef(false);
-  const triggerExpand360Ref = useRef(null);
+  const triggerExpand360Ref = useRef<((signedDeg: number) => void) | null>(null);
 
   const handleSwipeRotate = useCallback(
-    ({ stepSign, fastFlick, velocityPxPerMs, startOffsetDeg = 0 }) => {
+    ({ stepSign, fastFlick, velocityPxPerMs, startOffsetDeg = 0 }: FlatLaySwipeRotate) => {
       clearSpinTimers();
       isScrubbingScrollRef.current = false;
       setIsScrubbingScroll(false);
@@ -581,7 +694,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       let lastCommitted360 = viewAngleRef.current;
       let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-      const stepFrame = (nowTs) => {
+      const stepFrame = (nowTs: number) => {
         const dtSec = Math.min(0.05, Math.max(0.004, (nowTs - lastTs) / 1000));
         lastTs = nowTs;
 
@@ -623,7 +736,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleAngleScrollChange = useCallback(
-    (e) => {
+    (e: React.ChangeEvent<HTMLInputElement>) => {
       clearSpinTimers();
       const rawVal = Number(e.target.value);
       const nextScroll = resolveSignedAngleScrollState(rawVal);
@@ -702,7 +815,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
 
     clearSpinTimers();
-    let physicsState = {
+    let physicsState: TurnaroundInertiaState = {
       angleDeg: curScroll,
       velocityDegPerSec: 0,
       targetDetentDeg: targetDetent,
@@ -710,7 +823,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isInertiaActiveRef.current = true;
     let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-    const settleFrame = (nowTs) => {
+    const settleFrame = (nowTs: number) => {
       const dtSec = Math.min(0.05, Math.max(0.004, (nowTs - lastTs) / 1000));
       lastTs = nowTs;
       const next = stepTurnaroundInertia(physicsState, {
@@ -740,7 +853,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, [clearSpinTimers, commitAngleDeg]);
 
   const handleJumpAngleScroll = useCallback(
-    (targetSignedDeg) => {
+    (targetSignedDeg: number) => {
       if (
         Math.abs(targetSignedDeg) >= 20 &&
         latestReadyTurnaroundCountRef.current <= 1 &&
@@ -766,18 +879,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const activeFacePhotoUrl =
-    skinProfile?.portraitDataUrl ||
-    resolvedAvatarSpec?.appearance?.facePhotoUrl ||
-    null;
+    skinProfile?.portraitDataUrl || resolvedAvatarSpec?.appearance?.facePhotoUrl || null;
   const hasFacePhoto = Boolean(activeFacePhotoUrl);
 
   const isDemoAccount = useMemo(() => isDemoVtonAccount(user), [user]);
 
-  const initialPostLoginRevealRef = useRef(null);
+  const initialPostLoginRevealRef = useRef<boolean | null>(null);
   if (initialPostLoginRevealRef.current === null) {
     initialPostLoginRevealRef.current = consumePostLoginReveal();
   }
-  const [stageMode, setStageMode] = useState(() =>
+  const [stageMode, setStageMode] = useState<StageMode>(() =>
     initialPostLoginRevealRef.current && !isDemoAccount ? 'flatlay' : 'ai-vton'
   );
   const [postLoginRevealActive, setPostLoginRevealActive] = useState(() =>
@@ -788,8 +899,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   postLoginRevealActiveRef.current = postLoginRevealActive;
   const [frontOnlyDegraded, setFrontOnlyDegraded] = useState(false);
   const [frontOnlyToastVisible, setFrontOnlyToastVisible] = useState(false);
-  const [frontOnlyPopupInfo, setFrontOnlyPopupInfo] = useState(null);
-  const frontOnlyToastTimerRef = useRef(null);
+  const [frontOnlyPopupInfo, setFrontOnlyPopupInfo] = useState<VtonNotificationPopup | null>(null);
+  const frontOnlyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearFrontOnlyFallbackState = useCallback(() => {
     if (frontOnlyToastTimerRef.current) {
       clearTimeout(frontOnlyToastTimerRef.current);
@@ -799,10 +910,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setFrontOnlyToastVisible(false);
     setFrontOnlyPopupInfo(null);
   }, []);
-  const [storedStylePref, setStoredStylePref] = useState(() =>
-    getStoredVtonStylePreference()
-  );
-  const [historyOverrideStyle, setHistoryOverrideStyle] = useState(null);
+  const [storedStylePref, setStoredStylePref] = useState(() => getStoredVtonStylePreference());
+  const [historyOverrideStyle, setHistoryOverrideStyle] = useState<VtonStyleMode | null>(null);
 
   const styleMode =
     historyOverrideStyle ||
@@ -811,7 +920,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       hasFacePhoto,
     });
 
-  const [aiState, setAiState] = useState(null);
+  const [aiState, setAiState] = useState<LooseRecord | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [progressiveBgAnglesLoading, setProgressiveBgAnglesLoading] = useState(false);
   const [readyTurnaroundCount, setReadyTurnaroundCount] = useState(0);
@@ -819,24 +928,24 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const vtonPhaseStartedAtRef = useRef(0);
   const [firstLookCountdownActive, setFirstLookCountdownActive] = useState(false);
   const [firstLookRemainingMs, setFirstLookRemainingMs] = useState(FIRST_LOOK_DELAY_MS);
-  const [justLitAngles, setJustLitAngles] = useState([]);
-  const [statusToast, setStatusToast] = useState(null);
+  const [justLitAngles, setJustLitAngles] = useState<number[]>([]);
+  const [statusToast, setStatusToast] = useState<LooseRecord | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [fixModalOpen, setFixModalOpen] = useState(false);
   const [styleOptionsModalOpen, setStyleOptionsModalOpen] = useState(false);
   const [styleModalContext, setStyleModalContext] = useState('generate');
   const [localTopTuckMode, setLocalTopTuckMode] = useState(() => normalizeTopTuckMode(topTuckMode));
-  const [fixPresetKeys, setFixPresetKeys] = useState(['coat_length']);
+  const [fixPresetKeys, setFixPresetKeys] = useState<string[]>(['coat_length']);
   const [fixCustomNote, setFixCustomNote] = useState('');
   const [isRepairingAngle, setIsRepairingAngle] = useState(false);
   const [fixFeedbackMsg, setFixFeedbackMsg] = useState('');
   const pendingCorrectionHintRef = useRef('');
 
   const firstLookDeadlineRef = useRef(0);
-  const firstLookTimerRef = useRef(null);
+  const firstLookTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const firstLookPreGenActiveRef = useRef(false);
   const userCanceledPreGenRef = useRef(false);
-  const justLitTimersRef = useRef([]);
+  const justLitTimersRef = useRef<TimerId[]>([]);
 
   const clearFirstLookCountdown = useCallback(() => {
     if (firstLookTimerRef.current) {
@@ -849,42 +958,39 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setFirstLookRemainingMs(0);
   }, []);
 
-  const startFirstLookCountdown = useCallback(
-    (durationMs = FIRST_LOOK_DELAY_MS) => {
-      if (firstLookTimerRef.current) {
-        clearInterval(firstLookTimerRef.current);
-        firstLookTimerRef.current = null;
-      }
-      const clampedMs = Math.max(1000, Number(durationMs) || FIRST_LOOK_DELAY_MS);
-      let remainingMs = clampedMs;
-      let lastTickAt = Date.now();
-      firstLookDeadlineRef.current = lastTickAt + clampedMs;
-      firstLookPreGenActiveRef.current = true;
-      setFirstLookRemainingMs(clampedMs);
-      setFirstLookCountdownActive(true);
-      firstLookTimerRef.current = setInterval(() => {
-        const now = Date.now();
-        // Cap per-tick step so a single main-thread hitch cannot skip the visible 5→4→3→2→1 countdown
-        // while keeping total wall-clock duration true to FIRST_LOOK_DELAY_MS on slower CPUs/SwiftShader.
-        const elapsed = Math.min(850, Math.max(50, now - lastTickAt));
-        lastTickAt = now;
-        remainingMs = Math.max(0, remainingMs - elapsed);
-        firstLookDeadlineRef.current = now + remainingMs;
-        setFirstLookRemainingMs(remainingMs);
-        if (remainingMs <= 0) {
-          if (firstLookTimerRef.current) {
-            clearInterval(firstLookTimerRef.current);
-            firstLookTimerRef.current = null;
-          }
-          firstLookPreGenActiveRef.current = false;
-          setFirstLookCountdownActive(false);
+  const startFirstLookCountdown = useCallback((durationMs = FIRST_LOOK_DELAY_MS) => {
+    if (firstLookTimerRef.current) {
+      clearInterval(firstLookTimerRef.current);
+      firstLookTimerRef.current = null;
+    }
+    const clampedMs = Math.max(1000, Number(durationMs) || FIRST_LOOK_DELAY_MS);
+    let remainingMs = clampedMs;
+    let lastTickAt = Date.now();
+    firstLookDeadlineRef.current = lastTickAt + clampedMs;
+    firstLookPreGenActiveRef.current = true;
+    setFirstLookRemainingMs(clampedMs);
+    setFirstLookCountdownActive(true);
+    firstLookTimerRef.current = setInterval(() => {
+      const now = Date.now();
+      // Cap per-tick step so a single main-thread hitch cannot skip the visible 5→4→3→2→1 countdown
+      // while keeping total wall-clock duration true to FIRST_LOOK_DELAY_MS on slower CPUs/SwiftShader.
+      const elapsed = Math.min(850, Math.max(50, now - lastTickAt));
+      lastTickAt = now;
+      remainingMs = Math.max(0, remainingMs - elapsed);
+      firstLookDeadlineRef.current = now + remainingMs;
+      setFirstLookRemainingMs(remainingMs);
+      if (remainingMs <= 0) {
+        if (firstLookTimerRef.current) {
+          clearInterval(firstLookTimerRef.current);
+          firstLookTimerRef.current = null;
         }
-      }, 100);
-    },
-    []
-  );
+        firstLookPreGenActiveRef.current = false;
+        setFirstLookCountdownActive(false);
+      }
+    }, 100);
+  }, []);
 
-  const flashJustLitAngle = useCallback((angleDeg) => {
+  const flashJustLitAngle = useCallback((angleDeg: number) => {
     const normalized = Number(angleDeg);
     if (!Number.isFinite(normalized)) return;
     setJustLitAngles((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
@@ -924,14 +1030,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   // Smart Credit-Saver & Persistent History Gallery state
   const [autoGenEnabled, setAutoGenEnabled] = useState(() => readStoredAutoGenEnabled());
   const [stagedNeedsApply, setStagedNeedsApply] = useState(false);
-  const [historyItems, setHistoryItems] = useState([]);
+  const [historyItems, setHistoryItems] = useState<LooseRecord[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [densityMenuOpen, setDensityMenuOpen] = useState(false);
   const [rationaleOpen, setRationaleOpen] = useState(false);
   const [originalModalOpen, setOriginalModalOpen] = useState(false);
   const [originalModalZoomed, setOriginalModalZoomed] = useState(false);
-  const [originalImgDims, setOriginalImgDims] = useState(null);
-  const [pinnedHistoryItem, setPinnedHistoryItem] = useState(null);
+  const [originalImgDims, setOriginalImgDims] = useState<LooseRecord | null>(null);
+  const [pinnedHistoryItem, setPinnedHistoryItem] = useState<LooseRecord | null>(null);
   const [dayKey, setDayKey] = useState(() => getLocalDayKey());
   const [clockNow, setClockNow] = useState(() => new Date());
 
@@ -944,7 +1050,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const zoom = 1;
   const pan = useMemo(() => ({ x: 0, y: 0 }), []);
   const [threeStageAvailable, setThreeStageAvailable] = useState(false);
-  const viewerContainerRef = useRef(null);
+  const viewerContainerRef = useRef<HTMLDivElement | null>(null);
   const [threeStageMountReady, setThreeStageMountReady] = useState(false);
   const [embedVisible, setEmbedVisible] = useState(() =>
     typeof window !== 'undefined' ? window.__AINVTRY_EMBED_VISIBLE__ !== false : true
@@ -958,8 +1064,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onEmbedVisibility = (event) => {
-      const visible = event?.detail?.visible !== false;
+    const onEmbedVisibility = (event: Event) => {
+      const detail = (event as CustomEvent<{ visible?: boolean } | null>).detail;
+      const visible = detail?.visible !== false;
       setEmbedVisible(visible);
       if (!visible && isIosSafariRuntime()) {
         setThreeStageAvailable(false);
@@ -968,7 +1075,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     window.addEventListener('ainvtry:embed-visibility', onEmbedVisibility);
     return () => window.removeEventListener('ainvtry:embed-visibility', onEmbedVisibility);
   }, []);
-  const [floorPlacement, setFloorPlacement] = useState(() => ({
+  const [floorPlacement, setFloorPlacement] = useState<StageFloorPlacement>(() => ({
     effectiveBaseScale: 1,
     soleTransformOrigin: '50% 95.5%',
     soleStageTopPct: 85.5,
@@ -977,7 +1084,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     topRatio: null,
     bottomRatio: null,
   }));
-  const handleFloorPlacementChange = useCallback((next) => {
+  const handleFloorPlacementChange = useCallback((next: MannequinFloorPlacement | null) => {
     if (!next || typeof next !== 'object') return;
     setFloorPlacement((prev) => {
       if (
@@ -996,10 +1103,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, []);
   const [compareActive, setCompareActive] = useState(false);
   const [compareSplitPct, setCompareSplitPct] = useState(50);
-  const [activeHudTouchId, setActiveHudTouchId] = useState(null);
+  const [activeHudTouchId, setActiveHudTouchId] = useState<string | null>(null);
   const [isAngleInteracting, setIsAngleInteracting] = useState(false);
 
-  const wornSlotsDockRef = useRef(null);
+  const wornSlotsDockRef = useRef<HTMLDivElement | null>(null);
   const [wornDockOverflow, setWornDockOverflow] = useState({
     canScrollUp: false,
     canScrollDown: false,
@@ -1009,9 +1116,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     const el = wornSlotsDockRef.current;
     if (!el) {
       setWornDockOverflow((prev) =>
-        prev.canScrollUp || prev.canScrollDown
-          ? { canScrollUp: false, canScrollDown: false }
-          : prev
+        prev.canScrollUp || prev.canScrollDown ? { canScrollUp: false, canScrollDown: false } : prev
       );
       return;
     }
@@ -1026,7 +1131,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     );
   }, []);
 
-  const handleWornDockJumpTop = useCallback((e) => {
+  const handleWornDockJumpTop = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     const el = wornSlotsDockRef.current;
     if (!el) return;
@@ -1034,7 +1139,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     el.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleWornDockJumpBottom = useCallback((e) => {
+  const handleWornDockJumpBottom = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     const el = wornSlotsDockRef.current;
     if (!el) return;
@@ -1042,7 +1147,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, []);
 
-  const handleHudTouchStart = useCallback((touchId) => {
+  const handleHudTouchStart = useCallback((touchId: string) => {
     setActiveHudTouchId(touchId);
     triggerHaptic('selection');
   }, []);
@@ -1052,20 +1157,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, []);
 
   const [showWeatherHint, setShowWeatherHint] = useState(() => !hasSeenWeatherIslandHint());
-  const weatherCapsuleElRef = useRef(null);
+  const weatherCapsuleElRef = useRef<HTMLButtonElement | null>(null);
   const weatherHoldTimerRef = useRef(0);
-  const weatherHoldStartRef = useRef(null);
-  const weatherHoldPointerIdRef = useRef(null);
+  const weatherHoldStartRef = useRef<LooseRecord | null>(null);
+  const weatherHoldPointerIdRef = useRef<number | null>(null);
   const weatherHoldFiredAtRef = useRef(0);
   const weatherHoldCancelledByMoveRef = useRef(false);
 
-  const setWeatherCapsulePressVisual = useCallback((el, active) => {
-    const node = el ?? weatherCapsuleElRef.current;
-    if (!node) return;
-    node.classList.toggle('is-long-pressing', active);
-    node.classList.toggle('is-interacting', active);
-    node.setAttribute('data-weather-press-state', active ? 'holding' : 'idle');
-  }, []);
+  const setWeatherCapsulePressVisual = useCallback(
+    (el: HTMLElement | null | undefined, active: boolean) => {
+      const node = el ?? weatherCapsuleElRef.current;
+      if (!node) return;
+      node.classList.toggle('is-long-pressing', active);
+      node.classList.toggle('is-interacting', active);
+      node.setAttribute('data-weather-press-state', active ? 'holding' : 'idle');
+    },
+    []
+  );
 
   const clearWeatherHoldTimer = useCallback(() => {
     if (weatherHoldTimerRef.current) {
@@ -1101,7 +1209,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, []);
 
   const expandWeatherIslandFromElement = useCallback(
-    (el, trigger) => {
+    (el: HTMLElement | null | undefined, trigger?: string) => {
       markWeatherIslandHintSeen();
       setShowWeatherHint(false);
       setHistoryOpen(false);
@@ -1123,7 +1231,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleWeatherCapsulePointerDown = useCallback(
-    (e) => {
+    (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       if (weatherPopupOpen) return;
       if (e.isPrimary === false) return;
@@ -1151,7 +1259,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleWeatherCapsulePointerMove = useCallback(
-    (e) => {
+    (e: React.PointerEvent<HTMLElement>) => {
       const origin = weatherHoldStartRef.current;
       if (!origin) return;
       if (
@@ -1161,7 +1269,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       ) {
         return;
       }
-      if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > WEATHER_LONG_PRESS_MOVE_CANCEL_PX) {
+      if (
+        Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > WEATHER_LONG_PRESS_MOVE_CANCEL_PX
+      ) {
         weatherHoldCancelledByMoveRef.current = true;
         clearWeatherHoldTimer();
       }
@@ -1170,7 +1280,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleWeatherCapsulePointerEnd = useCallback(
-    (e) => {
+    (e?: React.PointerEvent<HTMLElement>) => {
       if (
         weatherHoldPointerIdRef.current !== null &&
         e?.pointerId !== undefined &&
@@ -1184,7 +1294,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleWeatherCapsuleClick = useCallback(
-    (e) => {
+    (e: React.MouseEvent<HTMLElement>) => {
       e.stopPropagation();
       clearWeatherHoldTimer();
       const cancelledByDrag = e.detail > 0 && weatherHoldCancelledByMoveRef.current;
@@ -1200,8 +1310,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [clearWeatherHoldTimer, expandWeatherIslandFromElement]
   );
 
-  const abortControllerRef = useRef(null);
-  const toastTimerRef = useRef(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasInitialAutoRunRef = useRef(false);
   const userApprovedGenRef = useRef(false);
   const forceBypassCacheRef = useRef(false);
@@ -1220,7 +1330,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, []);
 
   useEffect(() => {
-    let midnightTimerId = null;
+    let midnightTimerId: TimerId | null = null;
 
     const scheduleNextMidnight = () => {
       if (midnightTimerId) {
@@ -1312,8 +1422,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   // Sync server-side profile configuration (`handedness`) updates immediately into VTON pipeline
   useEffect(() => {
-    const handleProfileConfigUpdated = (ev) => {
-      const detail = ev?.detail;
+    const handleProfileConfigUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<LooseRecord | null>)?.detail;
       const nextHand = normalizeHandedness(detail?.handedness, 'right');
       if (resolvedAvatarSpec?.dominantHand === nextHand) {
         return;
@@ -1347,7 +1457,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     ) {
       return undefined;
     }
-    const handleKeyDown = (ev) => {
+    const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape' || ev.defaultPrevented) return;
       if (styleOptionsModalOpen) {
         ev.preventDefault();
@@ -1402,7 +1512,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     onClosePlaceMapAdjuster,
   ]);
 
-  const showToast = useCallback((reason) => {
+  const showToast = useCallback((reason: string) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
@@ -1465,10 +1575,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [resolvedBgItem]
   );
 
-  const effectiveWeather = useMemo(
-    () => resolveEffectiveWeatherFromRaw(weather),
-    [weather]
-  );
+  const effectiveWeather = useMemo(() => resolveEffectiveWeatherFromRaw(weather), [weather]);
   const stageEffectiveWeather = isStageOutdoor ? effectiveWeather : 'clear';
 
   useEffect(() => {
@@ -1594,15 +1701,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return () => clearInterval(id);
   }, [activeProgressPhaseKey]);
 
-  const scenarioVtonSnapshotsRef = useRef({});
-  const completedProgressiveKeysRef = useRef(new Set());
+  const scenarioVtonSnapshotsRef = useRef<Record<string, ScenarioVtonSnapshot>>({});
+  const completedProgressiveKeysRef = useRef(new Set<string>());
   const [scenarioSnapEpoch, setScenarioSnapEpoch] = useState(0);
 
   const recordScenarioVtonSnapshot = useCallback(
-    (targetKey, angleDeg, imageUrl, angleSlicesMap = null, meta = null) => {
+    (
+      targetKey: string,
+      angleDeg: number | null | undefined,
+      imageUrl: string | null | undefined,
+      angleSlicesMap: Partial<Record<number, string>> | null = null,
+      meta: ScenarioVtonSnapshotMeta | null = null
+    ) => {
       if (!targetKey || (!imageUrl && !angleSlicesMap)) return;
-      const prev = scenarioVtonSnapshotsRef.current[targetKey] || { angleSlices: {} };
-      const nextSlices = {
+      const prev: ScenarioVtonSnapshot = scenarioVtonSnapshotsRef.current[targetKey] || {
+        angleSlices: {},
+      };
+      const nextSlices: Partial<Record<number, string>> = {
         ...prev.angleSlices,
         ...(angleSlicesMap || {}),
       };
@@ -1622,11 +1737,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const prevFacePhotoRef = useRef(activeFacePhotoUrl);
-  const pendingFacePhotoApproveRef = useRef(null);
+  const pendingFacePhotoApproveRef = useRef<string | null>(null);
   const prevEffectiveWeatherRef = useRef(vtonEffectiveWeather);
-  const pendingWeatherApproveRef = useRef(null);
+  const pendingWeatherApproveRef = useRef<string | null>(null);
   const prevScenarioKeyRef = useRef(normalizedScenarioKey);
-  const pendingScenarioApproveRef = useRef(null);
+  const pendingScenarioApproveRef = useRef<string | null>(null);
   const pendingScenarioSlotHydrationRef = useRef(false);
   const pendingScenarioHydrationUntilRef = useRef(0);
   const prevRefreshNonceRef = useRef(forceRefreshNonce);
@@ -1757,7 +1872,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     void historyCount;
     void scenarioSnapEpoch;
     if (forceRefresh) return null;
-    const angularDist = (a, b) => {
+    const angularDist = (a: number, b: number) => {
       const diff = Math.abs(a - b) % 360;
       return diff > 180 ? 360 - diff : diff;
     };
@@ -1906,7 +2021,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
     const weatherTabJustChanged = Boolean(
       pendingWeatherApproveRef.current === vtonEffectiveWeather ||
-        pendingScenarioApproveRef.current === normalizedScenarioKey
+      pendingScenarioApproveRef.current === normalizedScenarioKey
     );
 
     if (!isVtonPipelineActive || equippedCount === 0) {
@@ -1949,10 +2064,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       completedProgressiveKeysRef.current.delete(scenarioVtonKey);
     }
     const isUserApproved = Boolean(
-      isForceBypass ||
-        userApprovedGenRef.current ||
-        facePhotoJustApplied ||
-        weatherTabJustChanged
+      isForceBypass || userApprovedGenRef.current || facePhotoJustApplied || weatherTabJustChanged
     );
 
     if (
@@ -2044,7 +2156,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         : null;
 
     if (syncHit) {
-      const siblingMap = {};
+      const siblingMap: Partial<Record<number, string>> = {};
       let foundSheetUrl = syncHit.sheetImageUrl || null;
       for (const deg of TURNAROUND_ANGLES) {
         const mem = peekMemoryAiVtonSlice({
@@ -2106,25 +2218,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
     if (demoShowcaseEnabled && !isForceBypass) {
       const activeDemoStyle = normalizeVtonStyleMode(snap.styleMode);
-      const snapHandedness = normalizeHandedness(
-        snap.resolvedAvatarSpec?.dominantHand,
-        'right'
-      );
-      const cachedDemoUrl = peekShowcaseDemoVtonSlice(
-        activeDemoStyle,
-        snap.canonicalSliceAngle,
-        {
-          handedness: snapHandedness,
-          hasEquippedBag: snap.hasEquippedBag,
-          bagGarment: snap.equippedBagGarment || null,
-        }
-      );
+      const snapHandedness = normalizeHandedness(snap.resolvedAvatarSpec?.dominantHand, 'right');
+      const cachedDemoUrl = peekShowcaseDemoVtonSlice(activeDemoStyle, snap.canonicalSliceAngle, {
+        handedness: snapHandedness,
+        hasEquippedBag: snap.hasEquippedBag,
+        bagGarment: snap.equippedBagGarment || null,
+      });
       if (cachedDemoUrl) {
-        recordScenarioVtonSnapshot(
-          scenarioVtonKey,
-          snap.canonicalSliceAngle,
-          cachedDemoUrl
-        );
+        recordScenarioVtonSnapshot(scenarioVtonKey, snap.canonicalSliceAngle, cachedDemoUrl);
         forceBypassCacheRef.current = false;
         userApprovedGenRef.current = false;
         pendingFacePhotoApproveRef.current = null;
@@ -2157,7 +2258,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     abortControllerRef.current = controller;
     const isDirectDemoClick = manualDemoRef.current;
     manualDemoRef.current = false;
-    let delayTimerId = null;
+    let delayTimerId: TimerId | null = null;
 
     const runPipeline = async () => {
       if (!isForceBypass && !resumingIncompleteCache) {
@@ -2194,7 +2295,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           );
           if (controller.signal.aborted) return;
 
-          const siblingMap = {
+          const siblingMap: Partial<Record<number, string>> = {
             [hitAngle]: idbHit.slice.imageUrl,
           };
           let foundSheetUrl = idbHit.slice.sheetImageUrl || null;
@@ -2207,21 +2308,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             }
           });
           const existingSnap = scenarioVtonSnapshotsRef.current[scenarioVtonKey];
-          recordScenarioVtonSnapshot(
-            scenarioVtonKey,
-            hitAngle,
-            idbHit.slice.imageUrl,
-            siblingMap,
-            {
-              ...(existingSnap?.frontOnlyDegraded
-                ? {
-                    frontOnlyDegraded: true,
-                    notificationPopup: existingSnap.notificationPopup || null,
-                  }
-                : {}),
-              ...(foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : {}),
-            }
-          );
+          recordScenarioVtonSnapshot(scenarioVtonKey, hitAngle, idbHit.slice.imageUrl, siblingMap, {
+            ...(existingSnap?.frontOnlyDegraded
+              ? {
+                  frontOnlyDegraded: true,
+                  notificationPopup: existingSnap.notificationPopup || null,
+                }
+              : {}),
+            ...(foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : {}),
+          });
           preloadImageUrls(Object.values(siblingMap));
 
           const needsRemainingAngles = shouldResumeIncompleteTurnaround({
@@ -2265,9 +2360,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
       const hasSiblingComboSlice = TURNAROUND_ANGLES.some(
         (deg) =>
-          Boolean(
-            scenarioVtonSnapshotsRef.current[scenarioVtonKey]?.angleSlices?.[deg]
-          ) ||
+          Boolean(scenarioVtonSnapshotsRef.current[scenarioVtonKey]?.angleSlices?.[deg]) ||
           Boolean(
             peekMemoryAiVtonSlice({
               avatarConfigHash: snap.resolvedAvatarHash,
@@ -2317,19 +2410,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       );
       const isInitialRecommendedPreGen = Boolean(
         (!hasInitialAutoRunRef.current || firstLookPreGenActiveRef.current) &&
-          !userCanceledPreGenRef.current &&
-          !isExplicitUserTrigger &&
-          !isDirectDemoClick &&
-          !demoShowcaseEnabled &&
-          !autoGenEnabled &&
-          !postLoginRevealActiveRef.current
+        !userCanceledPreGenRef.current &&
+        !isExplicitUserTrigger &&
+        !isDirectDemoClick &&
+        !demoShowcaseEnabled &&
+        !autoGenEnabled &&
+        !postLoginRevealActiveRef.current
       );
 
       const delayMs =
-        isInitialRecommendedPreGen ||
-        isDirectDemoClick ||
-        isForceBypass ||
-        demoShowcaseEnabled
+        isInitialRecommendedPreGen || isDirectDemoClick || isForceBypass || demoShowcaseEnabled
           ? 0
           : weatherTabJustChanged
             ? 210
@@ -2365,9 +2455,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         resolveHandednessPromise
           .then((serverCfg) => {
             if (controller.signal.aborted) return null;
-            const resolvedHand = serverCfg.hasStoredRecord
-              ? serverCfg.handedness
-              : fallbackHand;
+            const resolvedHand = serverCfg.hasStoredRecord ? serverCfg.handedness : fallbackHand;
             if (
               serverCfg.hasStoredRecord &&
               resolvedHand !== liveSnap.resolvedAvatarSpec?.dominantHand &&
@@ -2409,10 +2497,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             setAiLoading(false);
             setProgressiveBgAnglesLoading(false);
             const targetUrl =
-              slices?.[liveSnap.canonicalSliceAngle] ||
-              slices?.[0] ||
-              slices?.[45] ||
-              null;
+              slices?.[liveSnap.canonicalSliceAngle] || slices?.[0] || slices?.[45] || null;
             if (slices) {
               preloadImageUrls(Object.values(slices), targetUrl);
             }
@@ -2710,7 +2795,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   ]);
 
   const handleEnableDemoShowcase = useCallback(
-    (e) => {
+    (e?: OptionalUiEvent) => {
       e?.stopPropagation?.();
       if (equippedCount === 0) {
         showToast('empty_outfit');
@@ -2765,7 +2850,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleApproveStagedSynthesis = useCallback(
-    (e) => {
+    (e?: OptionalUiEvent) => {
       e?.stopPropagation?.();
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
@@ -2788,10 +2873,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [user, equippedCount, topTuckEligible, runApprovedStagedSynthesis, showToast]
   );
 
-  const resolvedAiImageUrlRef = useRef(null);
+  const resolvedAiImageUrlRef = useRef<string | null>(null);
 
   const handleOpenStyleOptionsModal = useCallback(
-    (e) => {
+    (e?: OptionalUiEvent) => {
       e?.stopPropagation?.();
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
@@ -2811,7 +2896,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleConfirmStyleOptions = useCallback(
-    (chosenMode) => {
+    (chosenMode: unknown) => {
       const normalizedNext = normalizeTopTuckMode(chosenMode);
       const isSameModeRestyle =
         styleModalContext === 'restyle' && normalizedNext === effectiveTopTuckMode;
@@ -2828,7 +2913,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleRetryAiSynthesis = useCallback(
-    (e) => {
+    (e?: OptionalUiEvent) => {
       e?.stopPropagation?.();
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
@@ -2869,7 +2954,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const buildCombinedFixDirective = useCallback(() => {
-    const presetDirectives = {
+    const presetDirectives: Record<string, string> = {
       coat_length:
         'Keep the outermost coat silhouette, full hem length, and hood/collar color 100% identical to 0° Direct Front across all 8 angles — NEVER shrink a long coat into a short bomber jacket on side or rear views.',
       angle_turn:
@@ -2889,7 +2974,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return parts.join(' ').slice(0, 360);
   }, [fixPresetKeys, fixCustomNote]);
 
-  const handleOpenFixModal = useCallback((e) => {
+  const handleOpenFixModal = useCallback((e?: OptionalUiEvent) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
     setOriginalModalOpen(false);
@@ -2898,14 +2983,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setFixModalOpen(true);
   }, []);
 
-  const handleToggleFixPreset = useCallback((key) => {
+  const handleToggleFixPreset = useCallback((key: string) => {
     setFixPresetKeys((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
     );
   }, []);
 
   const handleRegenerateAllWithFix = useCallback(
-    (e) => {
+    (e?: OptionalUiEvent) => {
       e?.stopPropagation?.();
       pendingCorrectionHintRef.current = buildCombinedFixDirective();
       setFixModalOpen(false);
@@ -2915,21 +3000,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleRepairCurrentAngle = useCallback(
-    async (e) => {
+    async (e?: OptionalUiEvent) => {
       e?.stopPropagation?.();
       if (isRepairingAngle || equippedCount === 0) return;
       const targetAngle = canonicalSliceAngle;
       const frontAnchorUrl =
-        scenarioVtonSnapshotsRef.current[scenarioVtonKey]?.slices?.[0] ||
-        peekMemoryAiVtonSlice(
-          buildAiVtonCacheKey({
-            avatarConfigHash: resolvedAvatarHash,
-            outfitComboId,
-            styleMode,
-            effectiveWeather,
-            angleDeg: 0,
-          })
-        )?.imageUrl ||
+        scenarioVtonSnapshotsRef.current[scenarioVtonKey]?.angleSlices?.[0] ||
+        peekMemoryAiVtonSlice({
+          avatarConfigHash: resolvedAvatarHash,
+          outfitComboId,
+          styleMode,
+          effectiveWeather,
+          angleDeg: 0,
+        })?.imageUrl ||
         null;
 
       setIsRepairingAngle(true);
@@ -3027,7 +3110,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
   }, [forceRefreshNonce, handleRetryAiSynthesis]);
 
-  const handleToggleAutoGen = useCallback((e) => {
+  const handleToggleAutoGen = useCallback((e?: OptionalUiEvent) => {
     e?.stopPropagation?.();
     setAutoGenEnabled((prev) => {
       const next = !prev;
@@ -3037,7 +3120,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, []);
 
   const handleToggleHistoryPopover = useCallback(
-    (e) => {
+    (e?: OptionalUiEvent) => {
       e?.preventDefault?.();
       e?.stopPropagation?.();
       setDensityMenuOpen(false);
@@ -3054,7 +3137,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleSelectHistoryItem = useCallback(
-    (item) => {
+    (item: LooseRecord) => {
       abortControllerRef.current?.abort();
       setAiLoading(false);
       setStatusToast(null);
@@ -3103,7 +3186,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleDeleteHistoryItem = useCallback(
-    (e, item) => {
+    (e: OptionalUiEvent, item: LooseRecord) => {
       e?.stopPropagation?.();
       void deleteCachedAiVtonOutfit({
         avatarConfigHash: item.avatarConfigHash,
@@ -3111,9 +3194,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         styleMode: item.styleMode,
         effectiveWeather: item.effectiveWeather || null,
       }).then(() => {
-        setPinnedHistoryItem((prev) =>
-          prev?.groupKey === item.groupKey ? null : prev
-        );
+        setPinnedHistoryItem((prev) => (prev?.groupKey === item.groupKey ? null : prev));
         refreshHistoryList();
       });
     },
@@ -3128,7 +3209,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, [equippedCount]);
 
   const handleFlatLayUnequipSlot = useCallback(
-    (slotKey) => {
+    (slotKey: string) => {
       if (!onUnequipSlot || !slotKey) return;
       if (stageMode === 'flatlay') {
         keepFlatLayOpenOnNextComboRef.current = true;
@@ -3145,13 +3226,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       const snapEntry = scenarioVtonSnapshotsRef.current[scenarioVtonKey];
       const hasCurrentSlice = Boolean(
         snapEntry?.angleSlices?.[canonicalSliceAngle] ||
-          peekMemoryAiVtonSlice({
-            avatarConfigHash: resolvedAvatarHash,
-            outfitComboId,
-            styleMode,
-            effectiveWeather: vtonEffectiveWeather,
-            angleDeg: canonicalSliceAngle,
-          })?.imageUrl
+        peekMemoryAiVtonSlice({
+          avatarConfigHash: resolvedAvatarHash,
+          outfitComboId,
+          styleMode,
+          effectiveWeather: vtonEffectiveWeather,
+          angleDeg: canonicalSliceAngle,
+        })?.imageUrl
       );
       if (!hasCurrentSlice) {
         commitAngleDeg(0);
@@ -3173,16 +3254,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const hasPinnedHistoryOverride = Boolean(
     pinnedHistoryItem &&
-      (pinnedHistoryItem.outfitComboId !== outfitComboId ||
-        pinnedHistoryItem.avatarConfigHash !== resolvedAvatarHash ||
-        pinnedHistoryItem.styleMode !== styleMode ||
-        (pinnedHistoryItem.effectiveWeather &&
-          pinnedHistoryItem.effectiveWeather !== vtonEffectiveWeather))
+    (pinnedHistoryItem.outfitComboId !== outfitComboId ||
+      pinnedHistoryItem.avatarConfigHash !== resolvedAvatarHash ||
+      pinnedHistoryItem.styleMode !== styleMode ||
+      (pinnedHistoryItem.effectiveWeather &&
+        pinnedHistoryItem.effectiveWeather !== vtonEffectiveWeather))
   );
 
-  const isShowingPinnedHistory = Boolean(
-    stageMode === 'ai-vton' && hasPinnedHistoryOverride
-  );
+  const isShowingPinnedHistory = Boolean(stageMode === 'ai-vton' && hasPinnedHistoryOverride);
 
   const pinnedHistorySliceUrl = useMemo(() => {
     if (!hasPinnedHistoryOverride || !pinnedHistoryItem) return null;
@@ -3207,11 +3286,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const pinnedHistoryForceMirrorX = Boolean(
     stageMode === 'ai-vton' &&
-      hasPinnedHistoryOverride &&
-      pinnedHistoryItem &&
-      canonicalSliceAngle === 225 &&
-      !pinnedHistoryItem.angleSlices?.[225] &&
-      (pinnedHistoryItem.angleSlices?.[90] || pinnedHistoryItem.angleSlices?.[45])
+    hasPinnedHistoryOverride &&
+    pinnedHistoryItem &&
+    canonicalSliceAngle === 225 &&
+    !pinnedHistoryItem.angleSlices?.[225] &&
+    (pinnedHistoryItem.angleSlices?.[90] || pinnedHistoryItem.angleSlices?.[45])
   );
 
   const availableAiImageUrl =
@@ -3299,7 +3378,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     async (targetSignedDeg = 180) => {
       if (expanding360Ref.current) return;
       const liveSnap = latestInputsRef.current;
-      if (!liveSnap || !liveSnap.slots || Object.values(liveSnap.slots).filter(Boolean).length === 0) {
+      if (
+        !liveSnap ||
+        !liveSnap.slots ||
+        Object.values(liveSnap.slots).filter(Boolean).length === 0
+      ) {
         return;
       }
       expanding360Ref.current = true;
@@ -3392,13 +3475,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         setProgressiveBgAnglesLoading(false);
       }
     },
-    [
-      commitAngleDeg,
-      flashJustLitAngle,
-      flashSwipeAngleBadge,
-      recordScenarioVtonSnapshot,
-      showToast,
-    ]
+    [commitAngleDeg, flashJustLitAngle, flashSwipeAngleBadge, recordScenarioVtonSnapshot, showToast]
   );
 
   const trigger360OrPrompt = useCallback(
@@ -3413,7 +3490,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleOpenOriginalImage = useCallback(
-    (e) => {
+    (e: React.MouseEvent<HTMLElement>) => {
       e.preventDefault();
       e.stopPropagation();
       triggerHaptic('selection');
@@ -3433,14 +3510,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [onRequestPremiumFeature]
   );
 
-  const handleCloseOriginalModal = useCallback((e) => {
+  const handleCloseOriginalModal = useCallback((e?: OptionalUiEvent) => {
     e?.stopPropagation?.();
     setOriginalModalOpen(false);
     setOriginalModalZoomed(false);
   }, []);
 
   const handleDownloadOriginalImage = useCallback(
-    async (e) => {
+    async (e: React.MouseEvent<HTMLElement>) => {
       e.preventDefault();
       e.stopPropagation();
       if (!originalModalImageUrl || typeof document === 'undefined') return;
@@ -3472,7 +3549,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const readyCanonicalAngles = useMemo(() => {
     void scenarioSnapEpoch;
     void historyCount;
-    const set = new Set();
+    const set = new Set<number>();
     if (isShowingPinnedHistory && pinnedHistoryItem?.angleSlices) {
       for (const deg of TURNAROUND_ANGLES) {
         if (pinnedHistoryItem.angleSlices[deg]) set.add(deg);
@@ -3535,7 +3612,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const resolvedAngleSlices = useMemo(() => {
     void scenarioSnapEpoch;
     void historyCount;
-    const map = {};
+    const map: Partial<Record<number, string>> = {};
     if (isShowingPinnedHistory && pinnedHistoryItem?.angleSlices) {
       for (const deg of TURNAROUND_ANGLES) {
         const u = pinnedHistoryItem.angleSlices[deg];
@@ -3600,7 +3677,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   ]);
 
   const handleSelectFlatLaySlot = useCallback(
-    (slotKey) => {
+    (slotKey: string) => {
       if (firstLookPreGenActiveRef.current) {
         cancelInitialBackgroundPreGenToStaged();
       }
@@ -3633,7 +3710,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   useEffect(() => {
     if (!canReturnToCharacter) return undefined;
-    const handleEscLookbook = (ev) => {
+    const handleEscLookbook = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape') return;
       if (ev.defaultPrevented || weatherPopupOpen || historyOpen) return;
       if (
@@ -3659,11 +3736,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     stageMode === 'ai-vton' && resolvedAiImageUrl
       ? Boolean(
           isShowingPinnedHistory ||
-            scenarioSnapSliceUrl ||
-            memorySlice ||
-            fallbackSameComboMemorySlice ||
-            aiState?.fromCache ||
-            demoSliceUrl
+          scenarioSnapSliceUrl ||
+          memorySlice ||
+          fallbackSameComboMemorySlice ||
+          aiState?.fromCache ||
+          demoSliceUrl
         )
       : flatLayCached;
 
@@ -3701,7 +3778,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const isStagePremiumUser = useMemo(() => hasPremiumFeatureAccess(user), [user]);
   const activeStageRec = stageLookRecommendations[resolvedActiveStageLookIdx] || null;
   const activeStageVariantIdx = isStagePremiumUser
-    ? selectedVariantByLook?.[resolvedActiveStageLookIdx] ?? 0
+    ? (selectedVariantByLook?.[resolvedActiveStageLookIdx] ?? 0)
     : 0;
 
   const capsuleTempC = useMemo(() => {
@@ -3772,22 +3849,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const hasStatusCapsuleVisible = Boolean(
     !effectiveCompareActive &&
-      !historyOpen &&
-      statusCapsuleSpec &&
-      statusToast &&
-      (equippedCount > 0 || statusToast.reason === 'empty_outfit')
+    !historyOpen &&
+    statusCapsuleSpec &&
+    statusToast &&
+    (equippedCount > 0 || statusToast.reason === 'empty_outfit')
   );
 
   const hasStagedBarVisible = Boolean(
     !effectiveCompareActive &&
-      !historyOpen &&
-      !statusToast &&
-      !postLoginRevealActive &&
-      stageMode === 'ai-vton' &&
-      equippedCount > 0 &&
-      stagedNeedsApply &&
-      !aiLoading &&
-      !resolvedAiImageUrl
+    !historyOpen &&
+    !statusToast &&
+    !postLoginRevealActive &&
+    stageMode === 'ai-vton' &&
+    equippedCount > 0 &&
+    stagedNeedsApply &&
+    !aiLoading &&
+    !resolvedAiImageUrl
   );
 
   const hasPinnedBannerVisible = Boolean(
@@ -3865,7 +3942,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     ]
   );
 
-  const viewerRootRef = useRef(null);
+  const viewerRootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = viewerRootRef.current;
     if (!el) return;
@@ -3891,10 +3968,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)
         ? `${r}, ${g}, ${b}`
         : '255, 229, 180';
-    const lampPower = Math.max(
-      0,
-      Math.min(1, Number(stageLightingFrame.intensityPct ?? 50) / 100)
-    );
+    const lampPower = Math.max(0, Math.min(1, Number(stageLightingFrame.intensityPct ?? 50) / 100));
     el.style.setProperty('--stage-slider-lamp-power', lampPower.toFixed(3));
     el.style.setProperty('--stage-slider-lamp-rgb', lampRgb);
   }, [
@@ -3908,9 +3982,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     const el = wornSlotsDockRef.current;
     if (!el || equippedCount === 0) {
       setWornDockOverflow((prev) =>
-        prev.canScrollUp || prev.canScrollDown
-          ? { canScrollUp: false, canScrollDown: false }
-          : prev
+        prev.canScrollUp || prev.canScrollDown ? { canScrollUp: false, canScrollDown: false } : prev
       );
       return undefined;
     }
@@ -3941,9 +4013,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [resolvedBgItem?.id]
   );
   const [backdropParallaxReady, setBackdropParallaxReady] = useState(false);
-  const stageParallaxEnabled = Boolean(
-    stageParallaxSpec && !placeBackdrop?.active && embedVisible
-  );
+  const stageParallaxEnabled = Boolean(stageParallaxSpec && !placeBackdrop?.active && embedVisible);
   useStageParallaxRig({
     containerRef: viewerRootRef,
     enabled: stageParallaxEnabled && backdropParallaxReady,
@@ -3953,7 +4023,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   return (
     <div
-      ref={(el) => { viewerRootRef.current = el; viewerContainerRef.current = el; }}
+      ref={(el) => {
+        viewerRootRef.current = el;
+        viewerContainerRef.current = el;
+      }}
       id={CARBON_DOM_CONTRACT.studio25dCanvasId}
       className={`studio-25d-canvas studio-2d-vton-viewer is-weather-${stageEffectiveWeather} ${isStageOutdoor ? `is-tod-${timeOfDay} is-outdoor-sky` : 'is-indoor-ivory'} ${isRainy ? 'is-weather-rain' : ''} ${isWindy ? 'is-weather-wind' : ''}`.trim()}
       data-fitting-mode={viewerMode}
@@ -3963,11 +4036,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       data-has-status-capsule={hasStatusCapsuleVisible ? 'true' : 'false'}
       data-has-staged-bar={hasStagedBarVisible ? 'true' : 'false'}
       data-has-top-banner={
-        isHoldingForFirstLookCountdown ||
-        aiLoading ||
-        hasPinnedBannerVisible
-          ? 'true'
-          : 'false'
+        isHoldingForFirstLookCountdown || aiLoading || hasPinnedBannerVisible ? 'true' : 'false'
       }
       data-first-look-countdown={isHoldingForFirstLookCountdown ? 'true' : 'false'}
       data-has-bg-picker={showStageBgPickerBtn ? 'true' : 'false'}
@@ -3993,9 +4062,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       data-vton-provider={activeProvider}
       data-vton-cached={isCachedHit ? 'true' : 'false'}
       data-vton-loading={
-        (aiLoading || isHoldingForFirstLookCountdown) && !postLoginRevealActive
-          ? 'true'
-          : 'false'
+        (aiLoading || isHoldingForFirstLookCountdown) && !postLoginRevealActive ? 'true' : 'false'
       }
       data-vton-bg-angles-loading={progressiveBgAnglesLoading ? 'true' : 'false'}
       data-view-angle={viewAngleDeg}
@@ -4021,12 +4088,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         lightingIntensity={clampedLightingIntensity}
         placeBackdrop={placeBackdrop}
         onParallaxActiveChange={setBackdropParallaxReady}
-        heightCm={
-          bodySpec?.heightCm ??
-          resolvedAvatarSpec?.body?.heightCm ??
-          user?.heightCm ??
-          172
-        }
+        heightCm={bodySpec?.heightCm ?? user?.heightCm ?? 172}
       />
 
       {/* Layer 1A (z-10): Feathered Cyclorama Floor Deck + Wet Mirror Reflection (Contact AO delegated to Three.js) */}
@@ -4077,12 +4139,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               soleStageTopPct={floorPlacement.soleStageTopPct}
               topRatio={floorPlacement.topRatio}
               bottomRatio={floorPlacement.bottomRatio}
-              heightCm={
-                bodySpec?.heightCm ??
-                resolvedAvatarSpec?.body?.heightCm ??
-                user?.heightCm ??
-                172
-              }
+              heightCm={bodySpec?.heightCm ?? user?.heightCm ?? 172}
               mirrorX={angleSpec.mirrorX || pinnedHistoryForceMirrorX}
               onWebGlAvailabilityChange={setThreeStageAvailable}
             />
@@ -4126,62 +4183,66 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             </span>
           </div>
         </>
-      ) : (() => {
-        const vtonProgress = computeVtonStageProgress({
-          aiLoading: Boolean(aiLoading && !postLoginRevealActive),
-          progressiveBgAnglesLoading: Boolean(progressiveBgAnglesLoading && !postLoginRevealActive),
-          isRepairingAngle: Boolean(isRepairingAngle && !postLoginRevealActive),
-          singleShot360: initialVtonStrategy.singleShot360,
-          readyAnglesCount: readyTurnaroundCount,
-          totalAnglesCount: TURNAROUND_ANGLES.length,
-          elapsedMs: vtonProgressElapsedMs,
-          activeAngleDeg: canonicalSliceAngle,
-          equippedCount,
-          lang: resolvedLang,
-        });
-        if (!vtonProgress.visible) return null;
-        return (
-          <>
-            <div aria-hidden="true" className="studio-vton-progress-track">
-              <div
-                className="studio-vton-progress-fill is-determinate"
-                style={{ width: `${vtonProgress.progressPct}%` }}
-              />
-            </div>
-            <div
-              className={`studio-vton-step-status is-with-bar tabular-nums ${
-                vtonProgress.phase === 'turnaround_streaming' ? 'is-bg-angles' : ''
-              }`.trim()}
-              data-vton-loading-steps="true"
-              data-vton-progress-phase={vtonProgress.phase}
-              data-vton-progress-pct={vtonProgress.progressPct}
-              role="status"
-              aria-live="polite"
-            >
-              <div className="studio-vton-step-top-row">
-                <span className="studio-vton-step-badge">{vtonProgress.badge}</span>
-                <span className="studio-vton-step-label">{vtonProgress.label}</span>
-                <span className="studio-vton-step-pct tabular-nums">
-                  {vtonProgress.progressPct}%
-                </span>
-              </div>
-              <div
-                className="studio-vton-pill-bar-track"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={vtonProgress.progressPct}
-                aria-label={vtonProgress.label}
-              >
+      ) : (
+        (() => {
+          const vtonProgress = computeVtonStageProgress({
+            aiLoading: Boolean(aiLoading && !postLoginRevealActive),
+            progressiveBgAnglesLoading: Boolean(
+              progressiveBgAnglesLoading && !postLoginRevealActive
+            ),
+            isRepairingAngle: Boolean(isRepairingAngle && !postLoginRevealActive),
+            singleShot360: initialVtonStrategy.singleShot360,
+            readyAnglesCount: readyTurnaroundCount,
+            totalAnglesCount: TURNAROUND_ANGLES.length,
+            elapsedMs: vtonProgressElapsedMs,
+            activeAngleDeg: canonicalSliceAngle,
+            equippedCount,
+            lang: resolvedLang,
+          });
+          if (!vtonProgress.visible) return null;
+          return (
+            <>
+              <div aria-hidden="true" className="studio-vton-progress-track">
                 <div
-                  className="studio-vton-pill-bar-fill"
+                  className="studio-vton-progress-fill is-determinate"
                   style={{ width: `${vtonProgress.progressPct}%` }}
                 />
               </div>
-            </div>
-          </>
-        );
-      })()}
+              <div
+                className={`studio-vton-step-status is-with-bar tabular-nums ${
+                  vtonProgress.phase === 'turnaround_streaming' ? 'is-bg-angles' : ''
+                }`.trim()}
+                data-vton-loading-steps="true"
+                data-vton-progress-phase={vtonProgress.phase}
+                data-vton-progress-pct={vtonProgress.progressPct}
+                role="status"
+                aria-live="polite"
+              >
+                <div className="studio-vton-step-top-row">
+                  <span className="studio-vton-step-badge">{vtonProgress.badge}</span>
+                  <span className="studio-vton-step-label">{vtonProgress.label}</span>
+                  <span className="studio-vton-step-pct tabular-nums">
+                    {vtonProgress.progressPct}%
+                  </span>
+                </div>
+                <div
+                  className="studio-vton-pill-bar-track"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={vtonProgress.progressPct}
+                  aria-label={vtonProgress.label}
+                >
+                  <div
+                    className="studio-vton-pill-bar-fill"
+                    style={{ width: `${vtonProgress.progressPct}%` }}
+                  />
+                </div>
+              </div>
+            </>
+          );
+        })()
+      )}
 
       {/* Layer 4 (z-55+): 3-Zone Dynamic Top HUD — Left [BG + Icon Controls] | Center [Dynamic Island Weather] | Right [Look 1/2 + 1·2·3 + Wardrobe] */}
       <div
@@ -4266,48 +4327,49 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               >
                 <Sparkles size={13} strokeWidth={2.15} aria-hidden="true" />
               </button>
-              {topTuckEligible && (() => {
-                const stagedTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
-                const stagedTuckLabel =
-                  effectiveTopTuckMode === 'auto'
-                    ? isEn
-                      ? 'Tuck'
-                      : '넣입·빼입'
-                    : isEn
-                      ? stagedTuckMeta.shortEn
-                      : stagedTuckMeta.shortKo;
-                return (
-                  <button
-                    type="button"
-                    data-vton-staged-tuck-btn="true"
-                    aria-haspopup="dialog"
-                    aria-expanded={styleOptionsModalOpen}
-                    aria-label={
-                      isEn
-                        ? `${stagedTuckLabel} · Choose top hem styling`
-                        : `${stagedTuckLabel} · 상의 연출 선택`
-                    }
-                    title={
-                      isEn
-                        ? `${stagedTuckLabel} · Choose top hem styling`
-                        : `${stagedTuckLabel} · 상의 연출 선택`
-                    }
-                    className={`studio-vton-autogen-btn is-icon-only ${
-                      effectiveTopTuckMode !== 'auto' ? 'is-active' : ''
-                    } ${activeHudTouchId === 'staged-tuck' ? 'is-interacting' : ''}`.trim()}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      handleHudTouchStart('staged-tuck');
-                    }}
-                    onPointerUp={handleHudTouchEnd}
-                    onPointerCancel={handleHudTouchEnd}
-                    onPointerLeave={handleHudTouchEnd}
-                    onClick={handleOpenStyleOptionsModal}
-                  >
-                    <Shirt size={12} strokeWidth={2.1} aria-hidden="true" />
-                  </button>
-                );
-              })()}
+              {topTuckEligible &&
+                (() => {
+                  const stagedTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+                  const stagedTuckLabel =
+                    effectiveTopTuckMode === 'auto'
+                      ? isEn
+                        ? 'Tuck'
+                        : '넣입·빼입'
+                      : isEn
+                        ? stagedTuckMeta.shortEn
+                        : stagedTuckMeta.shortKo;
+                  return (
+                    <button
+                      type="button"
+                      data-vton-staged-tuck-btn="true"
+                      aria-haspopup="dialog"
+                      aria-expanded={styleOptionsModalOpen}
+                      aria-label={
+                        isEn
+                          ? `${stagedTuckLabel} · Choose top hem styling`
+                          : `${stagedTuckLabel} · 상의 연출 선택`
+                      }
+                      title={
+                        isEn
+                          ? `${stagedTuckLabel} · Choose top hem styling`
+                          : `${stagedTuckLabel} · 상의 연출 선택`
+                      }
+                      className={`studio-vton-autogen-btn is-icon-only ${
+                        effectiveTopTuckMode !== 'auto' ? 'is-active' : ''
+                      } ${activeHudTouchId === 'staged-tuck' ? 'is-interacting' : ''}`.trim()}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        handleHudTouchStart('staged-tuck');
+                      }}
+                      onPointerUp={handleHudTouchEnd}
+                      onPointerCancel={handleHudTouchEnd}
+                      onPointerLeave={handleHudTouchEnd}
+                      onClick={handleOpenStyleOptionsModal}
+                    >
+                      <Shirt size={12} strokeWidth={2.1} aria-hidden="true" />
+                    </button>
+                  );
+                })()}
               <button
                 type="button"
                 data-vton-autogen-toggle="true"
@@ -4406,9 +4468,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               >
                 <span className="atelier-weather-capsule-hint-dot" />
                 <span>
-                  {isEn
-                    ? 'Hold or tap for weather & looks'
-                    : '꾹 누르거나 탭해 날씨와 코디 열기'}
+                  {isEn ? 'Hold or tap for weather & looks' : '꾹 누르거나 탭해 날씨와 코디 열기'}
                 </span>
               </div>
             )}
@@ -4421,9 +4481,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               data-stage-look-switcher="true"
               role="group"
               aria-label={
-                isEn
-                  ? 'Switch AI Look and options 1, 2, 3'
-                  : 'AI 코디 Look 전환 및 1·2·3 해설'
+                isEn ? 'Switch AI Look and options 1, 2, 3' : 'AI 코디 Look 전환 및 1·2·3 해설'
               }
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
@@ -4444,7 +4502,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                       onClick={(e) => {
                         e.stopPropagation();
                         const nextVarIdx = isStagePremiumUser
-                          ? selectedVariantByLook?.[lIdx] ?? 0
+                          ? (selectedVariantByLook?.[lIdx] ?? 0)
                           : 0;
                         onSelectLookVariant(lIdx, nextVarIdx, { openExplanation: false });
                       }}
@@ -4471,7 +4529,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     e.stopPropagation();
                     const nextLookIdx = resolvedActiveStageLookIdx === 0 ? 1 : 0;
                     const nextVarIdx = isStagePremiumUser
-                      ? selectedVariantByLook?.[nextLookIdx] ?? 0
+                      ? (selectedVariantByLook?.[nextLookIdx] ?? 0)
                       : 0;
                     onSelectLookVariant(nextLookIdx, nextVarIdx, { openExplanation: false });
                   }}
@@ -4622,11 +4680,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               data-has-raw-sheet={hasRawOriginalSheet ? 'true' : 'false'}
               aria-haspopup="dialog"
               aria-expanded={effectiveOriginalModalOpen}
-              aria-label={
-                isEn
-                  ? 'View Nano Banana original generated image'
-                  : '원본 이미지 보기'
-              }
+              aria-label={isEn ? 'View Nano Banana original generated image' : '원본 이미지 보기'}
               title={
                 hasRawOriginalSheet
                   ? isEn
@@ -4660,14 +4714,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               }`.trim()}
               data-stage-map-adjuster-toggle="true"
               aria-pressed={placeMapAdjusterOpen}
-              aria-label={
-                isEn ? 'Adjust standing location on Google Map' : '구글 맵 위치 조절'
-              }
-              title={
-                isEn
-                  ? 'Adjust standing location on Google Map'
-                  : '위치 조절'
-              }
+              aria-label={isEn ? 'Adjust standing location on Google Map' : '구글 맵 위치 조절'}
+              title={isEn ? 'Adjust standing location on Google Map' : '위치 조절'}
               onClick={(e) => {
                 e.stopPropagation();
                 triggerHaptic('selection');
@@ -4685,11 +4733,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               aria-haspopup="dialog"
               aria-expanded={fixModalOpen}
               aria-label={isEn ? 'Fix generated fitting image' : '생성 이미지 교정'}
-              title={
-                isEn
-                  ? 'Fix generated fitting image'
-                  : '이미지 교정'
-              }
+              title={isEn ? 'Fix generated fitting image' : '이미지 교정'}
               className={`studio-vton-original-link studio-vton-fix-btn ${
                 isRepairingAngle ? 'is-busy' : ''
               }`.trim()}
@@ -4703,42 +4747,43 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           {topTuckEligible &&
             !postLoginRevealActive &&
             !hasStagedBarVisible &&
-            !hasPinnedBannerVisible && (() => {
-            const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
-            const visibleChipText =
-              effectiveTopTuckMode === 'auto'
-                ? isEn
-                  ? 'Tuck'
-                  : '넣입·빼입'
-                : isEn
-                  ? activeTuckMeta.shortEn
-                  : activeTuckMeta.shortKo;
-            const tuckLabel = isEn
-              ? `${visibleChipText} · Top hem styling (Current: ${activeTuckMeta.labelEn})`
-              : `${visibleChipText} · 상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
-            return (
-              <button
-                type="button"
-                data-vton-style-options-trigger="true"
-                data-top-tuck-mode={effectiveTopTuckMode}
-                aria-haspopup="dialog"
-                aria-expanded={styleOptionsModalOpen}
-                aria-label={tuckLabel}
-                title={tuckLabel}
-                className={`studio-vton-original-link studio-vton-style-options-btn ${
-                  effectiveTopTuckMode !== 'auto' ? 'is-active' : ''
-                }`.trim()}
-                disabled={aiLoading || isRepairingAngle}
-                onClick={handleOpenStyleOptionsModal}
-              >
-                <Shirt size={14} strokeWidth={2.05} aria-hidden="true" />
-                <span className="studio-vton-style-options-label">{visibleChipText}</span>
-                {effectiveTopTuckMode !== 'auto' && (
-                  <span className="studio-vton-style-options-dot" aria-hidden="true" />
-                )}
-              </button>
-            );
-          })()}
+            !hasPinnedBannerVisible &&
+            (() => {
+              const activeTuckMeta = getTopTuckOptionMeta(effectiveTopTuckMode);
+              const visibleChipText =
+                effectiveTopTuckMode === 'auto'
+                  ? isEn
+                    ? 'Tuck'
+                    : '넣입·빼입'
+                  : isEn
+                    ? activeTuckMeta.shortEn
+                    : activeTuckMeta.shortKo;
+              const tuckLabel = isEn
+                ? `${visibleChipText} · Top hem styling (Current: ${activeTuckMeta.labelEn})`
+                : `${visibleChipText} · 상의 연출 설정 (현재: ${activeTuckMeta.labelKo})`;
+              return (
+                <button
+                  type="button"
+                  data-vton-style-options-trigger="true"
+                  data-top-tuck-mode={effectiveTopTuckMode}
+                  aria-haspopup="dialog"
+                  aria-expanded={styleOptionsModalOpen}
+                  aria-label={tuckLabel}
+                  title={tuckLabel}
+                  className={`studio-vton-original-link studio-vton-style-options-btn ${
+                    effectiveTopTuckMode !== 'auto' ? 'is-active' : ''
+                  }`.trim()}
+                  disabled={aiLoading || isRepairingAngle}
+                  onClick={handleOpenStyleOptionsModal}
+                >
+                  <Shirt size={14} strokeWidth={2.05} aria-hidden="true" />
+                  <span className="studio-vton-style-options-label">{visibleChipText}</span>
+                  {effectiveTopTuckMode !== 'auto' && (
+                    <span className="studio-vton-style-options-dot" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })()}
         </div>
       )}
 
@@ -4767,9 +4812,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         effectiveWeather={effectiveWeather}
         theme={resolvedTheme}
         skinToneHex={
-          skinProfile?.skinToneHex ||
-          resolvedAvatarSpec?.appearance?.skinToneHex ||
-          '#DFBA9B'
+          skinProfile?.skinToneHex || resolvedAvatarSpec?.appearance?.skinToneHex || '#DFBA9B'
         }
         personalColor={
           skinProfile?.personalColor ||
@@ -4815,22 +4858,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       {stageParallaxSpec?.tierLevel === '4-plane-cinema' && (
         <StageParallaxForegroundPlane
           backgroundId={resolvedBgItem.id}
-          heightCm={
-            bodySpec?.heightCm ??
-            resolvedAvatarSpec?.body?.heightCm ??
-            user?.heightCm ??
-            172
-          }
+          heightCm={bodySpec?.heightCm ?? user?.heightCm ?? 172}
           isOutdoor={isStageOutdoor}
-          isNeonScene={Boolean(stageLightingFrame.isNeonScene || resolvedBgItem.lightingRig?.isNeonScene)}
+          isNeonScene={Boolean(
+            stageLightingFrame.isNeonScene || resolvedBgItem.lightingRig?.isNeonScene
+          )}
           theme={resolvedTheme}
           timeOfDay={timeOfDay}
           active={Boolean(
             stageParallaxEnabled &&
-              backdropParallaxReady &&
-              stageMode === 'ai-vton' &&
-              !canReturnToCharacter &&
-              !effectiveCompareActive
+            backdropParallaxReady &&
+            stageMode === 'ai-vton' &&
+            !canReturnToCharacter &&
+            !effectiveCompareActive
           )}
           backdropBrightness={stageLightingFrame.backdropBrightness}
           backdropSaturate={stageLightingFrame.backdropSaturate}
@@ -4839,7 +4879,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       )}
 
       {/* Layer 3 (z-30): 2D foreground weather overlay — WebGL-lost fallback only; three.js owns weather otherwise */}
-      {shouldRenderWeatherOverlay({ canReturnToCharacter: Boolean(canReturnToCharacter), threeStageAvailable }) && (
+      {shouldRenderWeatherOverlay({
+        canReturnToCharacter: Boolean(canReturnToCharacter),
+        threeStageAvailable,
+      }) && (
         <WeatherCanvasOverlay
           weather={stageEffectiveWeather}
           isDark={resolvedTheme === 'dark'}
@@ -4866,44 +4909,44 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
       {/* Pinned History Banner when viewing a past generated outfit different from current wardrobe slots */}
       {hasPinnedBannerVisible && (
-          <div
-            className="studio-vton-pinned-banner"
-            data-vton-pinned-banner="true"
-            onClick={(e) => e.stopPropagation()}
+        <div
+          className="studio-vton-pinned-banner"
+          data-vton-pinned-banner="true"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <History size={12} />
+          <span className="studio-vton-pinned-label">
+            {isEn
+              ? `Saved fit: ${pinnedHistoryItem?.outfitLabel}`
+              : `보관함 피팅: ${pinnedHistoryItem?.outfitLabel}`}
+          </span>
+          <button
+            type="button"
+            data-vton-unpin-btn="true"
+            className="studio-vton-toast-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPinnedHistoryItem(null);
+              setHistoryOverrideStyle(null);
+            }}
           >
-            <History size={12} />
-            <span className="studio-vton-pinned-label">
-              {isEn
-                ? `Saved fit: ${pinnedHistoryItem.outfitLabel}`
-                : `보관함 피팅: ${pinnedHistoryItem.outfitLabel}`}
-            </span>
-            <button
-              type="button"
-              data-vton-unpin-btn="true"
-              className="studio-vton-toast-action"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPinnedHistoryItem(null);
-                setHistoryOverrideStyle(null);
-              }}
-            >
-              <span>{isEn ? 'Current Outfit' : '현재 코디 보기'}</span>
-            </button>
-          </div>
-        )}
+            <span>{isEn ? 'Current Outfit' : '현재 코디 보기'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Slim Studio Status Capsule (bottom HUD rail) — calm, single-line, one primary inline action.
           Replaces the former red-dot alert box so AI model fitting reads as a studio feature. */}
       {!effectiveCompareActive &&
         !historyOpen &&
         statusCapsuleSpec &&
-        (equippedCount > 0 || statusToast.reason === 'empty_outfit') && (
+        (equippedCount > 0 || statusToast?.reason === 'empty_outfit') && (
           <div
             className={`studio-vton-status-toast studio-status-capsule ${showAngleDock ? 'is-above-angle-dock' : ''}`}
             data-vton-status-toast="true"
             data-studio-status-capsule="true"
-            data-toast-reason={statusToast.reason}
-            title={statusToast.reason}
+            data-toast-reason={statusToast?.reason}
+            title={statusToast?.reason}
             role="status"
             aria-live="polite"
             onPointerDown={(e) => e.stopPropagation()}
@@ -4940,7 +4983,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 type="button"
                 data-vton-demo-btn="true"
                 className="studio-status-capsule-quiet"
-                aria-label={isEn ? 'Preview a sample AI model fitting' : '샘플 AI 모델 피팅 미리 보기'}
+                aria-label={
+                  isEn ? 'Preview a sample AI model fitting' : '샘플 AI 모델 피팅 미리 보기'
+                }
                 onClick={handleEnableDemoShowcase}
               >
                 <span>{isEn ? 'Sample' : '샘플로 보기'}</span>
@@ -5054,9 +5099,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                       loading="lazy"
                     />
                     <div className="studio-vton-history-meta">
-                      <span className="studio-vton-history-title">
-                        {item.outfitLabel}
-                      </span>
+                      <span className="studio-vton-history-title">{item.outfitLabel}</span>
                       <span className="studio-vton-history-sub">
                         <span>
                           {item.styleMode === 'stylized_isometric'
@@ -5078,9 +5121,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                       data-vton-history-delete={item.outfitComboId}
                       className="studio-vton-history-del-btn"
                       aria-label={
-                        isEn
-                          ? `Delete ${item.outfitLabel}`
-                          : `${item.outfitLabel} 보관함에서 삭제`
+                        isEn ? `Delete ${item.outfitLabel}` : `${item.outfitLabel} 보관함에서 삭제`
                       }
                       onClick={(e) => handleDeleteHistoryItem(e, item)}
                     >
@@ -5182,9 +5223,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     eager
                     allowStorePhoto={Boolean(
                       layer.garment.image_url &&
-                        (layer.garment.image_url.startsWith('data:') ||
-                          layer.garment.image_url.startsWith('/uploads/') ||
-                          layer.garment.image_url.startsWith('blob:'))
+                      (layer.garment.image_url.startsWith('data:') ||
+                        layer.garment.image_url.startsWith('/uploads/') ||
+                        layer.garment.image_url.startsWith('blob:'))
                     )}
                     style={{ width: '100%', height: '100%' }}
                   />
@@ -5201,9 +5242,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     type="button"
                     className="studio-worn-slot-remove"
                     aria-label={
-                      isEn
-                        ? `Remove ${displayGarmentName}`
-                        : `${layer.garment.name} 착장 해제`
+                      isEn ? `Remove ${displayGarmentName}` : `${layer.garment.name} 착장 해제`
                     }
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -5245,186 +5284,188 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
-        {stylingPref && onUpdateStylingPref && (() => {
-          const activeDensityMeta =
-            STYLING_DENSITY_OPTIONS.find((opt) => opt.key === stylingPref.density) ||
-            STYLING_DENSITY_OPTIONS[1];
-          const rationaleNote = buildOutfitRationaleNote({
-            slots,
-            weather,
-            selectedPlace,
-            stylingPref,
-            skinProfile,
-            lang: resolvedLang,
-          });
-          return (
-            <div className="studio-stage-inline-pill-stack">
-              {/* In-Stage Styling Density + Bag/Acc Button & Popover */}
-              <div className="studio-stage-popover-anchor">
-                <button
-                  type="button"
-                  data-studio-density-trigger="true"
-                  aria-haspopup="dialog"
-                  aria-expanded={densityMenuOpen}
-                  aria-label={
-                    isEn
-                      ? `Styling Density (${activeDensityMeta.labelEn})`
-                      : `착장 밀도 (${activeDensityMeta.labelKo})`
-                  }
-                  title={
-                    isEn
-                      ? `Styling Density: ${activeDensityMeta.labelEn}`
-                      : `착장 밀도: ${activeDensityMeta.labelKo}`
-                  }
-                  className={`studio-stage-hud-chip-btn ${densityMenuOpen ? 'is-open' : ''}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    triggerHaptic('selection');
-                    setHistoryOpen(false);
-                    setRationaleOpen(false);
-                    setDensityMenuOpen((prev) => !prev);
-                  }}
-                >
-                  <SlidersHorizontal size={16} strokeWidth={2.05} aria-hidden="true" />
-                </button>
-
-                {densityMenuOpen && (
-                  <div
-                    className="studio-stage-glass-popover is-density-popover"
-                    data-studio-density-bar="true"
-                    role="dialog"
-                    aria-label={isEn ? 'Styling Density & Extras' : '착장 밀도 및 소품 설정'}
-                    onPointerDown={(e) => e.stopPropagation()}
-                  >
-                    <div className="studio-stage-popover-head">
-                      <strong>{isEn ? 'Styling Density' : '착장 밀도'}</strong>
-                      <button
-                        type="button"
-                        className="studio-stage-popover-close"
-                        aria-label={isEn ? 'Close' : '닫기'}
-                        onClick={() => setDensityMenuOpen(false)}
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                    <div
-                      className="studio-stage-density-seg"
-                      role="group"
-                      aria-label={isEn ? 'Styling Density' : '착장 밀도 선택'}
-                    >
-                      {STYLING_DENSITY_OPTIONS.map((opt) => {
-                        const active = stylingPref.density === opt.key;
-                        return (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            aria-pressed={active}
-                            className={`studio-stage-density-opt ${active ? 'is-active' : ''}`}
-                            onClick={() => {
-                              triggerHaptic('selection');
-                              onUpdateStylingPref({ density: opt.key });
-                            }}
-                          >
-                            {isEn ? opt.labelEn : opt.labelKo}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="studio-stage-density-extras">
-                      <button
-                        type="button"
-                        aria-pressed={Boolean(stylingPref.includeBag)}
-                        className={`studio-stage-extra-toggle ${
-                          stylingPref.includeBag ? 'is-active' : ''
-                        }`}
-                        onClick={() => {
-                          triggerHaptic('selection');
-                          onUpdateStylingPref({ includeBag: !stylingPref.includeBag });
-                        }}
-                      >
-                        {isEn ? 'Bag' : '가방'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={Boolean(stylingPref.includeAccessory)}
-                        className={`studio-stage-extra-toggle ${
-                          stylingPref.includeAccessory ? 'is-active' : ''
-                        }`}
-                        onClick={() => {
-                          triggerHaptic('selection');
-                          onUpdateStylingPref({
-                            includeAccessory: !stylingPref.includeAccessory,
-                          });
-                        }}
-                      >
-                        {isEn ? 'Accessory' : '액세서리'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* In-Stage Style Note ("스타일 노트") Button & Popover */}
-              {rationaleNote.equippedCount > 0 && (
+        {stylingPref &&
+          onUpdateStylingPref &&
+          (() => {
+            const activeDensityMeta =
+              STYLING_DENSITY_OPTIONS.find((opt) => opt.key === stylingPref.density) ||
+              STYLING_DENSITY_OPTIONS[1];
+            const rationaleNote = buildOutfitRationaleNote({
+              slots,
+              weather,
+              selectedPlace,
+              stylingPref,
+              skinProfile,
+              lang: resolvedLang,
+            });
+            return (
+              <div className="studio-stage-inline-pill-stack">
+                {/* In-Stage Styling Density + Bag/Acc Button & Popover */}
                 <div className="studio-stage-popover-anchor">
                   <button
                     type="button"
-                    data-studio-rationale-trigger="true"
+                    data-studio-density-trigger="true"
                     aria-haspopup="dialog"
-                    aria-expanded={rationaleOpen}
-                    aria-label={isEn ? 'Style Note' : '스타일 노트'}
-                    title={isEn ? 'Style Note' : '스타일 노트'}
-                    className={`studio-stage-hud-chip-btn ${rationaleOpen ? 'is-open' : ''}`}
+                    aria-expanded={densityMenuOpen}
+                    aria-label={
+                      isEn
+                        ? `Styling Density (${activeDensityMeta.labelEn})`
+                        : `착장 밀도 (${activeDensityMeta.labelKo})`
+                    }
+                    title={
+                      isEn
+                        ? `Styling Density: ${activeDensityMeta.labelEn}`
+                        : `착장 밀도: ${activeDensityMeta.labelKo}`
+                    }
+                    className={`studio-stage-hud-chip-btn ${densityMenuOpen ? 'is-open' : ''}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       triggerHaptic('selection');
                       setHistoryOpen(false);
-                      setDensityMenuOpen(false);
-                      setRationaleOpen((prev) => !prev);
+                      setRationaleOpen(false);
+                      setDensityMenuOpen((prev) => !prev);
                     }}
                   >
-                    <FileText size={16} strokeWidth={2.05} aria-hidden="true" />
+                    <SlidersHorizontal size={16} strokeWidth={2.05} aria-hidden="true" />
                   </button>
 
-                  {rationaleOpen && (
+                  {densityMenuOpen && (
                     <div
-                      className="studio-stage-glass-popover is-rationale-popover"
-                      data-outfit-rationale-card="true"
+                      className="studio-stage-glass-popover is-density-popover"
+                      data-studio-density-bar="true"
                       role="dialog"
-                      aria-label={isEn ? 'Outfit Style Note' : '코디 스타일링 노트'}
+                      aria-label={isEn ? 'Styling Density & Extras' : '착장 밀도 및 소품 설정'}
                       onPointerDown={(e) => e.stopPropagation()}
                     >
                       <div className="studio-stage-popover-head">
-                        <strong>{isEn ? 'Style Note' : '스타일 노트'}</strong>
+                        <strong>{isEn ? 'Styling Density' : '착장 밀도'}</strong>
                         <button
                           type="button"
                           className="studio-stage-popover-close"
                           aria-label={isEn ? 'Close' : '닫기'}
-                          onClick={() => setRationaleOpen(false)}
+                          onClick={() => setDensityMenuOpen(false)}
                         >
                           <X size={13} />
                         </button>
                       </div>
-                      <p className="studio-stage-rationale-headline tabular-nums">
-                        {rationaleNote.headline}
-                      </p>
-                      <div className="studio-stage-rationale-list">
-                        {rationaleNote.items.map((item) => (
-                          <div key={item.key} className="studio-stage-rationale-row">
-                            <span className="studio-stage-rationale-label">{item.label}</span>
-                            <span className="studio-stage-rationale-summary tabular-nums">
-                              {item.summary}
-                            </span>
-                          </div>
-                        ))}
+                      <div
+                        className="studio-stage-density-seg"
+                        role="group"
+                        aria-label={isEn ? 'Styling Density' : '착장 밀도 선택'}
+                      >
+                        {STYLING_DENSITY_OPTIONS.map((opt) => {
+                          const active = stylingPref.density === opt.key;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              aria-pressed={active}
+                              className={`studio-stage-density-opt ${active ? 'is-active' : ''}`}
+                              onClick={() => {
+                                triggerHaptic('selection');
+                                onUpdateStylingPref({ density: opt.key });
+                              }}
+                            >
+                              {isEn ? opt.labelEn : opt.labelKo}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="studio-stage-density-extras">
+                        <button
+                          type="button"
+                          aria-pressed={Boolean(stylingPref.includeBag)}
+                          className={`studio-stage-extra-toggle ${
+                            stylingPref.includeBag ? 'is-active' : ''
+                          }`}
+                          onClick={() => {
+                            triggerHaptic('selection');
+                            onUpdateStylingPref({ includeBag: !stylingPref.includeBag });
+                          }}
+                        >
+                          {isEn ? 'Bag' : '가방'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={Boolean(stylingPref.includeAccessory)}
+                          className={`studio-stage-extra-toggle ${
+                            stylingPref.includeAccessory ? 'is-active' : ''
+                          }`}
+                          onClick={() => {
+                            triggerHaptic('selection');
+                            onUpdateStylingPref({
+                              includeAccessory: !stylingPref.includeAccessory,
+                            });
+                          }}
+                        >
+                          {isEn ? 'Accessory' : '액세서리'}
+                        </button>
                       </div>
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })()}
+
+                {/* In-Stage Style Note ("스타일 노트") Button & Popover */}
+                {rationaleNote.equippedCount > 0 && (
+                  <div className="studio-stage-popover-anchor">
+                    <button
+                      type="button"
+                      data-studio-rationale-trigger="true"
+                      aria-haspopup="dialog"
+                      aria-expanded={rationaleOpen}
+                      aria-label={isEn ? 'Style Note' : '스타일 노트'}
+                      title={isEn ? 'Style Note' : '스타일 노트'}
+                      className={`studio-stage-hud-chip-btn ${rationaleOpen ? 'is-open' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('selection');
+                        setHistoryOpen(false);
+                        setDensityMenuOpen(false);
+                        setRationaleOpen((prev) => !prev);
+                      }}
+                    >
+                      <FileText size={16} strokeWidth={2.05} aria-hidden="true" />
+                    </button>
+
+                    {rationaleOpen && (
+                      <div
+                        className="studio-stage-glass-popover is-rationale-popover"
+                        data-outfit-rationale-card="true"
+                        role="dialog"
+                        aria-label={isEn ? 'Outfit Style Note' : '코디 스타일링 노트'}
+                        onPointerDown={(e) => e.stopPropagation()}
+                      >
+                        <div className="studio-stage-popover-head">
+                          <strong>{isEn ? 'Style Note' : '스타일 노트'}</strong>
+                          <button
+                            type="button"
+                            className="studio-stage-popover-close"
+                            aria-label={isEn ? 'Close' : '닫기'}
+                            onClick={() => setRationaleOpen(false)}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                        <p className="studio-stage-rationale-headline tabular-nums">
+                          {rationaleNote.headline}
+                        </p>
+                        <div className="studio-stage-rationale-list">
+                          {rationaleNote.items.map((item) => (
+                            <div key={item.key} className="studio-stage-rationale-row">
+                              <span className="studio-stage-rationale-label">{item.label}</span>
+                              <span className="studio-stage-rationale-summary tabular-nums">
+                                {item.summary}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         <button
           type="button"
           data-vton-history-btn="true"
@@ -5505,8 +5546,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             {isEn
               ? frontOnlyPopupInfo?.messageEn ||
                 'Due to a temporary connection issue, only the front view is shown.'
-              : frontOnlyPopupInfo?.messageKo ||
-                '일시적인 통신 오류로 정면 모습만 표시됩니다.'}
+              : frontOnlyPopupInfo?.messageKo || '일시적인 통신 오류로 정면 모습만 표시됩니다.'}
           </span>
         </div>
       )}
@@ -5762,22 +5802,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               triggerHaptic('selection');
             }}
             onChange={handleAngleScrollChange}
-            onPointerUp={(e) => {
+            onPointerUp={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
-            onPointerCancel={(e) => {
+            onPointerCancel={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
-            onTouchEnd={(e) => {
+            onTouchEnd={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
             onKeyUp={handleAngleScrollRelease}
-            onBlur={(e) => {
+            onBlur={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
           />
         </div>
@@ -5798,10 +5838,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             }
             onClick={handleCloseOriginalModal}
           >
-            <div
-              className="studio-original-lightbox-dialog"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="studio-original-lightbox-dialog" onClick={(e) => e.stopPropagation()}>
               <div className="studio-original-lightbox-header">
                 <div className="studio-original-lightbox-title-group">
                   <strong className="studio-original-lightbox-title">
@@ -5961,10 +5998,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             aria-label={isEn ? 'Fix AI Fitting Image' : '피팅 이미지 교정'}
             onClick={() => !isRepairingAngle && setFixModalOpen(false)}
           >
-            <div
-              className="studio-vton-fix-dialog"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="studio-vton-fix-dialog" onClick={(e) => e.stopPropagation()}>
               <div className="studio-original-lightbox-header">
                 <div className="studio-original-lightbox-title-group">
                   <strong className="studio-original-lightbox-title">
@@ -5988,7 +6022,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               </div>
 
               <div className="studio-vton-fix-body">
-                <div className="studio-vton-fix-chips" role="group" aria-label={isEn ? 'Correction presets' : '교정 항목 선택'}>
+                <div
+                  className="studio-vton-fix-chips"
+                  role="group"
+                  aria-label={isEn ? 'Correction presets' : '교정 항목 선택'}
+                >
                   {[
                     { key: 'coat_length', ko: '아우터·기장 불일치', en: 'Coat / Hem Length' },
                     { key: 'angle_turn', ko: '각도·방향 중복/오류', en: 'Angle / Direction' },
@@ -6063,7 +6101,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   >
                     <RefreshCw size={14} aria-hidden="true" />
                     <span>
-                      {isEn ? 'Regenerate All 8 Angles with Fix' : '전체 8각도 교정 규칙 적용 재생성'}
+                      {isEn
+                        ? 'Regenerate All 8 Angles with Fix'
+                        : '전체 8각도 교정 규칙 적용 재생성'}
                     </span>
                   </button>
                 </div>

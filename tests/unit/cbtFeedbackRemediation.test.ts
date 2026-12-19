@@ -199,7 +199,7 @@ test('P0-2: AddGarmentModal passes fallback to sanitizeGarmentCareProfile and hi
 // [P1-1] CBT #4 (Issue #25): Top tuck control visible pre-gen & no silent bypass
 // ============================================================================
 test('P1-1: Studio2DFittingViewer exposes labeled top-tuck trigger pre-generation and avoids profile bypass', () => {
-  const viewerSrc = readRepoFile('src/components/Studio2DFittingViewer.jsx');
+  const viewerSrc = readRepoFile('src/components/Studio2DFittingViewer.tsx');
 
   // Must NOT gate topTuckEligible solely behind resolvedAiImageUrl on the stage utility stack
   assert.ok(

@@ -1,7 +1,10 @@
 import { memo } from 'react';
 import { normalizeViewerMode } from '../services/vton2DService.ts';
-import Studio2DFittingViewer from './Studio2DFittingViewer.jsx';
+import Studio2DFittingViewer from './Studio2DFittingViewer.tsx';
+import type { Studio2DFittingViewerProps } from './Studio2DFittingViewer.tsx';
 import './Studio2DFittingViewer.css';
+
+export type Studio25DCanvasProps = Studio2DFittingViewerProps;
 
 /**
  * Compatibility wrapper delegating `#studio-25d-canvas` directly to `Studio2DFittingViewer`.
@@ -76,7 +79,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   selectedPlace = null,
   outfitSaveBar = null,
   isProvisionalInitialSlots = false,
-}) {
+}: Studio25DCanvasProps) {
   const normalizedMode = normalizeViewerMode(legacyMode ?? mode ?? viewMode ?? renderMode);
 
   return (

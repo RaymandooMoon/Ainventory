@@ -1023,7 +1023,7 @@ test('All accounts synthesize full 8-angle 360° in a single 4x2 call (single-fr
   // Verify Studio2DFittingViewer & progressiveSynthesis orchestrator wire unified single-shot 360°
   const repoRoot = process.cwd();
   const studioSrc = fs.readFileSync(
-    path.join(repoRoot, 'src/components/Studio2DFittingViewer.jsx'),
+    path.join(repoRoot, 'src/components/Studio2DFittingViewer.tsx'),
     'utf8'
   );
   assert.match(studioSrc, /resolveInitialVtonSynthesisStrategy/);
