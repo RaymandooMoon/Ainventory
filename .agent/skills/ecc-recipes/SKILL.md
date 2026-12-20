@@ -1,6 +1,6 @@
 ---
 name: ecc-recipes
-description: Map a described workflow to the right ECC command group with run-order and stop condition, or browse all command-group recipe families read live from the commands directory. Advisory only — never executes. Use when asked which commands run a workflow, the command sequence for a task, or to list ECC pipelines; not for executing the task (route to the command itself), single-command docs (use ecc-guide), or prompt rewrites (use prompt-optimizer).
+description: Map a described workflow to the right ECC command group with run-order and stop condition, or browse all command-group recipe families read live from the commands directory. Advisory only — never executes. Use when asked which commands run a workflow, the command sequence for a task, or to list ECC pipelines; not for executing the task (route to the command itself), single-command docs (use ecc-guide), or prompt rewrites.
 argument-hint: <workflow description | empty=list all>
 origin: community
 author: KyawZinLatt
@@ -13,11 +13,8 @@ metadata:
 One entry point for "which group of ECC slash-commands runs my workflow, in what
 order, and when do I stop." Also browses every command-group recipe family.
 
-Fills the gap between two existing skills:
-
-- `ecc-guide` — lists commands and where to read docs, but as a flat catalog.
-- `prompt-optimizer` — matches a task to components, but outputs a single prompt,
-  not a multi-command group with run-order and stop condition.
+Fills a gap left by `ecc-guide`, which lists commands and where to read docs, but as a
+flat catalog rather than a multi-command group with run-order and stop condition.
 
 This skill adds: **family grouping + run-order + stop condition.**
 
@@ -33,7 +30,7 @@ This skill adds: **family grouping + run-order + stop condition.**
 
 - User wants the task done now — route to the actual command, don't describe it.
 - User wants deep docs for ONE command — use `ecc-guide`.
-- User wants a draft prompt rewritten — use `prompt-optimizer`.
+- User wants a draft prompt rewritten — rewrite it directly; this skill only maps workflows.
 
 ## Core Principle
 
@@ -146,5 +143,5 @@ pass review N consecutive times (add a max-iteration backstop to bound burn).
 
 - Not an executor — advisory only.
 - Not per-command deep docs — that's `ecc-guide`.
-- Not prompt rewriting — that's `prompt-optimizer`.
+- Not prompt rewriting.
 - Never hardcode command counts or member lists — always live-read.
