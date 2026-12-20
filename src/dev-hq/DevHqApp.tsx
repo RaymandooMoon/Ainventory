@@ -25,9 +25,7 @@ import {
   conveneBoardVote,
   createInitialOfficeSimState,
   decorateActorDesk,
-  getCameraPresetForZone,
   injectChairmanDirective,
-  pickActorAtScreenPoint,
   stepOfficeSimulation,
   syncRealOperationsToSim,
 } from './officeSimEngine';

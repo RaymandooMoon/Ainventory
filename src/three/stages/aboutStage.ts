@@ -27,7 +27,6 @@
 
 import * as THREE from 'three';
 import {
-  DEFAULT_STAGE_INTERACTION_STATE,
   STAGE_CAMERA_PRESETS,
   type MoodMode,
   type StageContext,

@@ -103,7 +103,7 @@ export default function WardrobeView({
   onChangeWardrobeMode: _onChangeWardrobeMode,
   onSelectRealCloset,
   onOpenShareModal,
-  onTryInOutfits,
+  onTryInOutfits: _onTryInOutfits,
   onTryStoreCandidateInStudio,
   loading = false,
   theme = 'light',

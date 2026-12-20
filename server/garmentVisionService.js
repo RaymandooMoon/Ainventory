@@ -7,6 +7,7 @@ import {
   getServerGeminiClient,
   isNanoBanana3Model,
 } from './geminiClient.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from './pngAlphaUtils.js';
 import { decodeValidatedDataUrl, detectImageMimeType } from './vtonService.js';
 import {
@@ -459,8 +460,9 @@ export async function analyzeGarmentPhotos({
     });
   }
 
+  const visionModel = resolveGarmentVisionModel();
   const response = await ai.models.generateContent({
-    model: resolveGarmentVisionModel(),
+    model: visionModel,
     contents: { parts },
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -581,6 +583,7 @@ export async function analyzeGarmentPhotos({
     },
   });
 
+  recordGeminiUsage({ feature: 'garment_vision_analyze', model: visionModel, response });
   const parsed = parseJsonLoose(response.text);
   if (!parsed || typeof parsed !== 'object') {
     const err = new Error('AI 의류 분석 결과를 파싱하지 못했습니다.');
@@ -769,14 +772,16 @@ export async function lookupOfficialGarmentOnWeb({
     .filter(Boolean)
     .join('\n');
 
+  const lookupModel = resolveGarmentLookupModel();
   const response = await ai.models.generateContent({
-    model: resolveGarmentLookupModel(),
+    model: lookupModel,
     contents: prompt,
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       tools: [{ googleSearch: {} }],
     },
   });
+  recordGeminiUsage({ feature: 'garment_vision_lookup', model: lookupModel, response });
 
   const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
   const sources = [];
@@ -1014,6 +1019,7 @@ export async function generateStudioCutoutImage({
           ],
           config: strategy.config,
         });
+        recordGeminiUsage({ feature: 'garment_vision_cutout', model: cutoutModel, response });
 
         const parts = response.candidates?.[0]?.content?.parts || [];
         const imagePart = parts.find((p) => p?.inlineData?.data);

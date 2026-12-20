@@ -10,6 +10,10 @@ import {
   buildPixelAvatarPack,
   validatePixelAvatarPack,
 } from '../avatar/pixelAvatarPack.ts';
+import {
+  readCachedPixelAvatarPack,
+  writeCachedPixelAvatarPack,
+} from '../avatar/pixelAvatarPackCache.ts';
 import { PIXEL_H, PIXEL_W } from '../avatar/pixelCanvas.ts';
 
 export interface CharmPackSummary {
@@ -30,7 +34,24 @@ export function buildCharmPackSummary(input: {
 }): CharmPackSummary {
   const dimensionsLabel = `${PIXEL_W}×${PIXEL_H}`;
   try {
+    const cleanOwner = String(input.ownerId ?? '').trim();
     const look = toPixelLook(input.appearance);
+    const lookKey = `${look.body}|${look.outfit}|${look.hair}|${look.accessory}`;
+    if (cleanOwner) {
+      const hit = readCachedPixelAvatarPack({ ownerId: cleanOwner, lookKey, pose: input.pose });
+      if (hit) {
+        return Object.freeze({
+          ok: true,
+          version: hit.pack.version,
+          width: hit.pack.width,
+          height: hit.pack.height,
+          byteLength: hit.byteLength,
+          kbLabel: (hit.byteLength / 1024).toFixed(1),
+          dimensionsLabel: `${hit.pack.width}×${hit.pack.height}`,
+          contentKey: hit.pack.contentKey,
+        });
+      }
+    }
     const layer = composePixelAvatar(look, input.pose);
     const pack = buildPixelAvatarPack(layer, input.ownerId);
     const check = validatePixelAvatarPack(pack, {
@@ -49,6 +70,7 @@ export function buildCharmPackSummary(input: {
         contentKey: null,
       });
     }
+    writeCachedPixelAvatarPack({ ownerId: pack.ownerId, lookKey, pose: input.pose, pack });
     return Object.freeze({
       ok: true,
       version: pack.version,

@@ -22,6 +22,7 @@
  */
 
 import crypto from 'node:crypto';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import {
   selectDistinctVariantsFromCandidates,
 } from '../src/shared/outfitStylingEngine.js';
@@ -432,6 +433,7 @@ async function callDirectorGemini({ fetchImpl, apiKey, modelName, systemPrompt, 
   });
   if (!resp.ok) return { ok: false, reason: `http_${resp.status}` };
   const data = await resp.json();
+  recordGeminiUsage({ feature: 'daily_outfit_director', model: modelName, response: data });
   const { text } = extractGeminiReply(data);
   const parsed = parseJsonFromLlmText(text);
   if (!parsed) return { ok: false, reason: 'invalid_json' };

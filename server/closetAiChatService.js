@@ -41,6 +41,7 @@ import {
 import { buildClosetA2uiMessages, sanitizeA2uiStreamError } from './a2uiClosetBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 export {
   deleteClosetAiSession,
@@ -404,6 +405,7 @@ async function callManagedGemini({
   });
   if (!resp.ok) return { ok: false, status: resp.status, reason: 'http_error' };
   const data = await resp.json();
+  recordGeminiUsage({ feature: 'closet_ai_chat', model: modelName, response: data });
   const { text, droppedToolCalls } = extractGeminiReply(data);
   warnDroppedToolCalls('managed_gemini', droppedToolCalls);
   if (!text) return { ok: false, status: resp.status, reason: 'empty_reply' };
