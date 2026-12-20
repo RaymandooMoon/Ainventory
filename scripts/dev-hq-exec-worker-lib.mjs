@@ -12,6 +12,8 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 
 export const SENSITIVE_CHILD_ENV_KEYS = Object.freeze([
@@ -507,3 +509,97 @@ export function startJobTelemetry(job, emit) {
   }
   return { track, complete };
 }
+
+/**
+ * Fingerprint-only token descriptor (inspired by muse-gadget-sdk token_fp.h).
+ * Never returns or exposes any character of the raw secret.
+ */
+export function formatTokenFingerprint(rawToken) {
+  const token = String(rawToken ?? '').trim();
+  if (!token) {
+    return { present: false, length: 0, sha256Prefix: null, label: 'missing' };
+  }
+  const sha256Prefix = computeSha256(token).slice(0, 12);
+  return {
+    present: true,
+    length: token.length,
+    sha256Prefix,
+    label: `present len=${token.length} sha256=${sha256Prefix}`,
+  };
+}
+
+/**
+ * Writes a redacted, size-bounded crash report atomically (0600 temp file + fsync + rename).
+ * Inspired by muse-gadget-sdk linux/error_report.py (`protocols/ERROR_REPORT.md`).
+ * @param {string} reportPath
+ * @param {{ reason?: string, message?: string, activeJobId?: string | null, now?: Date | string }} [opts]
+ */
+export function writeCrashReportAtomic(reportPath, { reason, message = '', activeJobId = null, now = new Date() } = {}) {
+  const target = path.resolve(String(reportPath));
+  const dir = path.dirname(target);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const sanitized = sanitizeVmSessionLine(String(message || reason || 'unclean_exit'), 140);
+  const payload = {
+    version: 1,
+    reason: String(reason || 'unclean_exit').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 64) || 'unclean_exit',
+    message: sanitized?.text || 'unclean_exit',
+    activeJobId: activeJobId ? String(activeJobId).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 48) : null,
+    at: now instanceof Date ? now.toISOString() : String(now),
+  };
+  const tmpPath = `${target}.tmp.${process.pid}.${Date.now()}`;
+  const fd = fs.openSync(tmpPath, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, `${JSON.stringify(payload)}\n`, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmpPath, target);
+  try {
+    const dirFd = fs.openSync(dir, 'r');
+    try {
+      fs.fsyncSync(dirFd);
+    } finally {
+      fs.closeSync(dirFd);
+    }
+  } catch {
+    // Directory fsync is best-effort on filesystems that disallow dir fds
+  }
+  return payload;
+}
+
+/** Reads and validates a pending crash report without throwing on corrupt or missing files. */
+export function readPendingCrashReport(reportPath) {
+  try {
+    const target = path.resolve(String(reportPath));
+    if (!fs.existsSync(target)) return null;
+    const raw = fs.readFileSync(target, 'utf8');
+    if (raw.length > 4096) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (parsed.version !== 1 || typeof parsed.reason !== 'string') return null;
+    const sanitized = sanitizeVmSessionLine(String(parsed.message || parsed.reason), 140);
+    return {
+      reason: parsed.reason.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 64) || 'unclean_exit',
+      message: sanitized?.text || 'unclean_exit',
+      activeJobId: typeof parsed.activeJobId === 'string'
+        ? parsed.activeJobId.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 48) || null
+        : null,
+      at: typeof parsed.at === 'string' ? parsed.at.slice(0, 40) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Clears a pending crash report once acknowledged by the server. */
+export function clearCrashReport(reportPath) {
+  try {
+    const target = path.resolve(String(reportPath));
+    if (fs.existsSync(target)) fs.unlinkSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+

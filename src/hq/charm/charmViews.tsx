@@ -1,10 +1,13 @@
-/** Presentational pieces of the Charm view (mockup A with B's roster and activity, decision 12/11). */
+/** Presentational pieces of the Charm view (A+B combined: focus ring, pack badge, adaptive Watch/Widget previews). */
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import type { HqLang } from '../hqCopy.ts';
-import { CHARM_COPY, charmActivityLabel, charmStateLabel, fillCharmCopy } from './charmCopy.ts';
+import { CHARM_COPY, charmActivityLabel, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
 import type { CharmAgent, CharmDecisionError } from './charmApi.ts';
 import { outfitTone } from './charmModel.ts';
-import type { CharmApproval, CharmAuditEntry, CharmMood, CharmProgress } from './charmModel.ts';
+import type { CharmApproval, CharmAuditEntry, CharmMood, CharmProgress, CharmState, CharmSurfaceMode } from './charmModel.ts';
+import type { CharmPackSummary } from './charmPack.ts';
+import { PixelAvatar } from '../avatar/PixelAvatar.tsx';
 import { CharmFigure } from './CharmFigure.tsx';
 
 const initials = (name: string) => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2) || '?';
@@ -20,6 +23,148 @@ export function CharmHeader({ agent, progress, lang, onOffice }: { agent: CharmA
       </div>
       <button type="button" className="hq-charm-pill-btn" data-testid="hq-charm-office" onClick={onOffice}>{t.wholeOffice}</button>
     </header>
+  );
+}
+
+export function CharmSurfaceToggle({
+  mode,
+  lang,
+  onChange,
+}: {
+  mode: CharmSurfaceMode;
+  lang: HqLang;
+  onChange: (next: CharmSurfaceMode) => void;
+}) {
+  const t = CHARM_COPY[lang];
+  return (
+    <div className="hq-charm-mode-bar">
+      <span className="hq-charm-mode-label">{t.surfaceLabel}</span>
+      <div className="hq-charm-surface-toggle" role="group" aria-label={t.viewToggleLabel} data-testid="hq-charm-surface-toggle">
+        <button
+          type="button"
+          className={mode === 'phone' ? 'is-on' : undefined}
+          aria-pressed={mode === 'phone'}
+          data-testid="hq-charm-mode-phone"
+          onClick={() => onChange('phone')}
+        >
+          {t.phoneMode}
+        </button>
+        <button
+          type="button"
+          className={mode === 'watch' ? 'is-on' : undefined}
+          aria-pressed={mode === 'watch'}
+          data-testid="hq-charm-mode-watch"
+          onClick={() => onChange('watch')}
+        >
+          {t.watchMode}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function CharmFocusRing({
+  state,
+  progressPct,
+  size = 252,
+  strokeWidth = 3.5,
+  className,
+  children,
+}: {
+  state: CharmState;
+  progressPct: number;
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const clamped = Math.max(0, Math.min(100, progressPct));
+  const r = (size - strokeWidth * 2 - 4) / 2;
+  const circumference = 2 * Math.PI * r;
+  const dashOffset = circumference * (1 - clamped / 100);
+  const center = size / 2;
+  return (
+    <div
+      className={`hq-charm-ring is-${state.toLowerCase()}${className ? ` ${className}` : ''}`}
+      style={{ width: size, height: size }}
+      data-testid="hq-charm-focus-ring"
+    >
+      <svg className="hq-charm-ring-svg" viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle className="hq-charm-ring-track" cx={center} cy={center} r={r} strokeWidth={strokeWidth} />
+        <circle
+          className="hq-charm-ring-arc"
+          cx={center}
+          cy={center}
+          r={r}
+          strokeWidth={strokeWidth}
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform={`rotate(-90 ${center} ${center})`}
+        />
+      </svg>
+      <div className="hq-charm-ring-halo" aria-hidden="true" />
+      <div className="hq-charm-ring-content">{children}</div>
+    </div>
+  );
+}
+
+export function CharmAdaptivePreviews({
+  agent,
+  mood,
+  progress,
+  pack,
+  pendingCount,
+  lang,
+  onSelectWatch,
+}: {
+  agent: CharmAgent;
+  mood: CharmMood;
+  progress: CharmProgress;
+  pack: CharmPackSummary;
+  pendingCount: number;
+  lang: HqLang;
+  onSelectWatch: () => void;
+}) {
+  const t = CHARM_COPY[lang];
+  const watchShort = charmWatchStateLabel(lang, mood.state);
+  const stateText = charmStateLabel(lang, mood.state);
+  const widgetCaption = pendingCount > 0
+    ? fillCharmCopy(t.widgetWaiting, { name: agent.displayName, n: pendingCount })
+    : fillCharmCopy(t.widgetState, { name: agent.displayName, state: stateText });
+  const packCaption = pack.ok
+    ? fillCharmCopy(t.packSize, { v: pack.version, kb: pack.kbLabel })
+    : t.packUnavailable;
+  return (
+    <section className="hq-charm-previews-wrap" data-testid="hq-charm-previews">
+      <h2 className="hq-charm-previews-title">{t.smallerScreens}</h2>
+      <div className="hq-charm-previews">
+        <button
+          type="button"
+          className={`hq-charm-preview-card hq-charm-watch-card is-${mood.state.toLowerCase()}`}
+          aria-label={fillCharmCopy(t.watchPreviewLabel, { name: agent.displayName, state: stateText })}
+          data-testid="hq-charm-watch-tile"
+          onClick={onSelectWatch}
+        >
+          <CharmFocusRing state={mood.state} progressPct={progress.progressPct} size={116} strokeWidth={3} className="is-mini">
+            <PixelAvatar appearance={agent.appearance} pose={mood.pose} scale={1.5} />
+          </CharmFocusRing>
+          <strong className="hq-charm-watch-label">{watchShort}</strong>
+        </button>
+        <button
+          type="button"
+          className={`hq-charm-preview-card hq-charm-widget-card is-${mood.state.toLowerCase()}`}
+          aria-label={fillCharmCopy(t.widgetPreviewLabel, { name: agent.displayName })}
+          data-testid="hq-charm-widget-card"
+          onClick={onSelectWatch}
+        >
+          <div className="hq-charm-widget-frame">
+            <PixelAvatar appearance={agent.appearance} pose={mood.pose} scale={1.5} />
+            <span className="hq-charm-widget-pill">{widgetCaption}</span>
+          </div>
+          <small className="hq-charm-widget-meta">{packCaption}</small>
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -96,10 +241,37 @@ export function CharmApprovalCard({
   );
 }
 
-export function CharmLookCard({ agent, progress, lang }: { agent: CharmAgent; progress: CharmProgress; lang: HqLang }) {
+export function CharmLookCard({
+  agent,
+  progress,
+  lang,
+  todayCostUsd,
+  costSpike,
+}: {
+  agent: CharmAgent;
+  progress: CharmProgress;
+  lang: HqLang;
+  todayCostUsd?: number;
+  costSpike?: boolean;
+}) {
   const t = CHARM_COPY[lang];
+  const showSpend = typeof todayCostUsd === 'number';
   return (
     <div className="hq-charm-look">
+      {showSpend ? (
+        <div className="hq-charm-stats-row">
+          <div className="hq-charm-stat-box" data-testid="hq-charm-spend">
+            <span className="hq-charm-stat-label">{t.todayLabel}</span>
+            <strong className="hq-charm-stat-value">${todayCostUsd.toFixed(2)}</strong>
+            <small className={costSpike ? 'is-alert' : undefined}>{costSpike ? t.spendHigh : t.spendNormal}</small>
+          </div>
+          <div className="hq-charm-stat-box">
+            <span className="hq-charm-stat-label">{t.lookShort}</span>
+            <strong className="hq-charm-stat-value">{fillCharmCopy(t.percentLabel, { n: progress.progressPct })}</strong>
+            <small>{fillCharmCopy(t.streakShort, { n: progress.streakDays })}</small>
+          </div>
+        </div>
+      ) : null}
       <div className="hq-charm-look-row">
         <div className="hq-charm-swatch" style={{ background: outfitTone(agent.appearance) }} aria-hidden="true" />
         <div>
@@ -109,7 +281,11 @@ export function CharmLookCard({ agent, progress, lang }: { agent: CharmAgent; pr
       </div>
       <div className="hq-charm-progress">
         <span>{t.nextLook}</span>
-        <span>{fillCharmCopy(t.tasksLeft, { n: progress.tasksToNextLook })}</span>
+        <span>
+          {showSpend
+            ? fillCharmCopy(t.tasksLeft, { n: progress.tasksToNextLook })
+            : `${fillCharmCopy(t.tasksLeft, { n: progress.tasksToNextLook })} · ${fillCharmCopy(t.percentLabel, { n: progress.progressPct })}`}
+        </span>
       </div>
       <div className="hq-charm-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.progressPct}>
         <i style={{ width: `${progress.progressPct}%` }} />

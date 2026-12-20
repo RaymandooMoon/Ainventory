@@ -42,6 +42,25 @@ const EN = {
   actApprovalRequest: 'Asked for approval',
   actAppearance: 'Picked a new look',
   actOther: 'Did some work',
+  surfaceLabel: 'Screen size',
+  phoneMode: 'Phone',
+  watchMode: 'Watch',
+  viewToggleLabel: 'Preview screen size',
+  smallerScreens: 'Smaller screens',
+  watchStageHint: 'Compact view for watch tiles and home widgets.',
+  watchPreviewLabel: 'Watch tile preview for {name}: {state}',
+  widgetPreviewLabel: 'Home widget preview for {name}',
+  packDimensions: 'Pack v{v} · {dim}',
+  packSize: 'Pack v{v} · {kb} KB',
+  packUnavailable: 'Pack check needed',
+  widgetWaiting: '{name} · {n} waiting',
+  widgetState: '{name} · {state}',
+  todayLabel: 'Today',
+  spendNormal: 'Normal',
+  spendHigh: 'Higher than usual',
+  lookShort: 'Look',
+  streakShort: '{n}-day streak',
+  percentLabel: '{n}%',
 } as const;
 
 export type CharmCopyKey = keyof typeof EN;
@@ -82,6 +101,25 @@ const KO: Record<CharmCopyKey, string> = {
   actApprovalRequest: '승인을 요청함',
   actAppearance: '새 옷을 고름',
   actOther: '일을 함',
+  surfaceLabel: '화면 크기',
+  phoneMode: '휴대폰',
+  watchMode: '워치',
+  viewToggleLabel: '미리보기 화면 크기',
+  smallerScreens: '작은 화면 미리보기',
+  watchStageHint: '워치 타일과 홈 위젯에 보이는 화면입니다.',
+  watchPreviewLabel: '{name} 워치 타일 미리보기: {state}',
+  widgetPreviewLabel: '{name} 홈 위젯 미리보기',
+  packDimensions: '팩 v{v} · {dim}',
+  packSize: '팩 v{v} · {kb} KB',
+  packUnavailable: '팩 확인 필요',
+  widgetWaiting: '{name} · 대기 {n}건',
+  widgetState: '{name} · {state}',
+  todayLabel: '오늘 사용',
+  spendNormal: '평소 수준',
+  spendHigh: '평소보다 많음',
+  lookShort: '현재 옷',
+  streakShort: '{n}일 연속',
+  percentLabel: '{n}%',
 };
 
 export const CHARM_COPY: Readonly<Record<HqLang, Readonly<Record<CharmCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });
@@ -91,8 +129,17 @@ const STATE_LABELS: Readonly<Record<HqLang, Readonly<Record<CharmState, string>>
   ko: { APPROVAL_REQUEST: '확인 필요', ALERT: '문제 있음', WORKING: '일하는 중', BREAK: '쉬는 중' },
 });
 
+const WATCH_STATE_LABELS: Readonly<Record<HqLang, Readonly<Record<CharmState, string>>>> = Object.freeze({
+  en: { APPROVAL_REQUEST: 'WAIT', ALERT: 'CHECK', WORKING: 'WORK', BREAK: 'REST' },
+  ko: { APPROVAL_REQUEST: '대기', ALERT: '확인', WORKING: '작업', BREAK: '휴식' },
+});
+
 export function charmStateLabel(lang: HqLang, state: CharmState): string {
   return STATE_LABELS[lang][state];
+}
+
+export function charmWatchStateLabel(lang: HqLang, state: CharmState): string {
+  return WATCH_STATE_LABELS[lang][state];
 }
 
 export function fillCharmCopy(template: string, vars: Readonly<Record<string, string | number>>): string {
