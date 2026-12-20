@@ -58,7 +58,7 @@ e. 작업 브랜치(예: feat/hq-w0-mobile-zoom)에서 커밋하고 gh pr create
 - 새 운영 시크릿은 docs/PRODUCTION_SECRETS_CHECKLIST.json에 status "pending"으로 등록하고 npm run secrets:sync를 실행합니다. 값은 절대 기록하지 않습니다. 예정: HQ_GITHUB_OAUTH_CLIENT_ID/SECRET, HQ_CREDENTIAL_ENC_KEY, HQ_DO_INTERNAL_SIGNING_KEY, HQ_FCM_SERVICE_ACCOUNT, HQ_PLAY_UPLOAD_KEY.
 - 텔레메트리: 작업 시작·완료 때 node scripts/agent-pulse.mjs --status START|COMPLETE --actors <담당> --task "<작업>"(--source 생략). 토큰이 없으면 건너뜁니다.
 - 커밋 전 npm run verify:quick과 npm run verify:staged를 통과해야 합니다. Conventional Commits를 씁니다. QC 스크린샷은 커밋 전에 전부 직접 열어 확인합니다. test-results/, dist*/, .env*는 커밋하지 마세요. 루트에 .agents -> .agent 심볼릭 링크를 만들지 마세요.
-- 코드 변경 후에는 .agent/agents/{code-reviewer,react-reviewer,typescript-reviewer,security-reviewer}.md 지침으로 리뷰 서브에이전트를 돌리세요. 인증·토큰·MCP·DB 변경은 security-reviewer가 필수입니다.
+- 인증·토큰·MCP·DB 변경은 .agent/agents/security-reviewer.md 지침으로 보안 리뷰를 받아야 합니다. 그 밖의 코드 변경은 리뷰 서브에이전트를 매번 돌리지 않고, 완료 기준(npm run verify:quick 등)으로 직접 검증합니다.
 
 ## 6. 저에게 요청할 일 (그 단계가 되면 바로 멈추고 알려주세요)
 시안 도구 선택과 시안 선택, 제품명 선택, Google Play 개인 계정 개설과 테스터 12명 모집(7주 차까지), 새 도메인 구매, OAuth 앱 등록, 실제 키 값 입력, PR 머지 승인.

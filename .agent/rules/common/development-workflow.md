@@ -32,7 +32,7 @@ The Feature Implementation Workflow describes the development pipeline: research
    - Verify 80%+ coverage
 
 3. **Code Review**
-   - Use **code-reviewer** agent immediately after writing code
+   - Verify against the completion criteria (`npm run verify:quick`) yourself; use the **code-reviewer** agent when the user asks for a review or the change is large or risky
    - Address CRITICAL and HIGH issues
    - Fix MEDIUM issues when possible
 

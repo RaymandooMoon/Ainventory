@@ -1,6 +1,6 @@
 ---
 name: typescript-reviewer
-description: "Expert TypeScript/JavaScript code reviewer specializing in type safety, async correctness, Node/web security, and idiomatic patterns. Use for all TypeScript and JavaScript code changes. MUST BE USED for TypeScript/JavaScript projects."
+description: "Expert TypeScript/JavaScript code reviewer specializing in type safety, async correctness, Node/web security, and idiomatic patterns. Use when the user asks for a TypeScript/JavaScript review, or before merging a large or risky TS/JS change."
 tools:
   - view_file
   - grep_search

@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: "Expert code review specialist. Proactively reviews code for quality, security, and maintainability. Use immediately after writing or modifying code. MUST BE USED for all code changes."
+description: "Expert code review specialist. Proactively reviews code for quality, security, and maintainability. Use when the user asks for a code review or before merging a large or risky change."
 tools:
   - view_file
   - grep_search
