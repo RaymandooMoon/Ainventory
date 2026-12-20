@@ -87,7 +87,7 @@ For a specific feature name:
 ## Related Commands
 
 - `/project-init` for stack-aware ECC onboarding of a target project
-- `/harness-audit` for deterministic repo readiness scoring
+- `/instruction-audit` for auditing AGENTS.md and `.agent/` instructions
 - `/skill-health` for skill quality checks
 - `/skill-create` for extracting a new skill from local git history
 - `/security-scan` for Claude/OpenCode configuration security review

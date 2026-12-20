@@ -184,7 +184,7 @@ Needs approval before apply: <yes/no>
 ## Related Surfaces
 
 - `/project-init`: stack-aware onboarding plan for a target repo
-- `/harness-audit`: deterministic readiness scorecard
+- `/instruction-audit`: audit AGENTS.md and `.agent/` for stale or conflicting instructions
 - `/skill-health`: skill quality review
 - `/skill-create`: generate a new skill from local git history
 - `/security-scan`: inspect Claude/OpenCode configuration security
