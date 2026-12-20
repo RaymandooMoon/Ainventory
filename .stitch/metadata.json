@@ -1889,5 +1889,32 @@
     "asset": "assets/5323736661276971081",
     "displayName": "Mooncrew — Pixel Isometric Office",
     "created": "2026-12-12"
+  },
+  "mooncrewCharmMuseVariants": {
+    "projectId": "11505180160165595336",
+    "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+    "lastSyncTime": "2026-12-20T14:18:00Z",
+    "status": "APPROVED_IMPLEMENTED",
+    "selected": "A+B combined (Focus Ring + Pack Badge + Adaptive Watch/Widget Previews + 2-col Today/Look Stats)",
+    "inspiration": "meta/muse-gadget-sdk (Apache-2.0 patterns only; no Jollybot assets)",
+    "screens": [
+      {
+        "variant": "A",
+        "screenId": "77ba16cc34104f3fb71317ed8e9951ad",
+        "title": "Mooncrew Charm — Companion View (Variant A: Focus Ring & Live States)",
+        "html": ".stitch/designs/mooncrew-charm-muse-a.html",
+        "png": ".stitch/designs/mooncrew-charm-muse-a.png",
+        "bonusSpriteId": "2ee32f71b10941268b5ef28998103dbd"
+      },
+      {
+        "variant": "B",
+        "screenId": "475bf7d099b44bd2a16757b03c177f1b",
+        "previousScreenId": "9b9ae35a15ac4ea797a295a75ff24f8b",
+        "title": "Mooncrew Charm — Companion View (Variant B v2: Adaptive Phone, Watch & Widget Preview)",
+        "html": ".stitch/designs/mooncrew-charm-muse-b.html",
+        "png": ".stitch/designs/mooncrew-charm-muse-b-v2.png",
+        "auditNote": "Header shortened to Charm (no truncation); broken Stitch aida/ URLs replaced with working Variant A public Claire sprite data URI and re-rendered via headless Chrome @2x."
+      }
+    ]
   }
 }

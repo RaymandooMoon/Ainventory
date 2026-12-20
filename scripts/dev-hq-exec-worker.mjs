@@ -52,18 +52,23 @@ import {
   buildDirectCliInvocation,
   buildStrippedCliEnv,
   buildTriQuotaCliArgs,
+  clearCrashReport,
   computeSha256,
   detectQuotaError,
+  formatTokenFingerprint,
   hasBinaryNumstat,
   parseAroAuditVerdict,
   parseNullSeparatedPaths,
+  readPendingCrashReport,
   sanitizeVmSessionLine,
   selectExecutableEngine,
   startJobTelemetry,
+  writeCrashReportAtomic,
 } from './dev-hq-exec-worker-lib.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const TRI_QUOTA_BIN = path.join(os.homedir(), '.local', 'bin', 'tri-quota');
+const CRASH_REPORT_PATH = path.join(os.homedir(), '.cache', 'ainvtry-dev-hq-worker-crash.json');
 
 function loadLocalEnvSafe() {
   for (const candidate of [path.join(REPO_ROOT, '.env.local'), path.join(os.homedir(), '.config', 'ainvtry-worker.env')]) {
@@ -1149,8 +1154,39 @@ async function handleDevJob(job, engineStates) {
   }
 }
 
+let pendingCrashReport = readPendingCrashReport(CRASH_REPORT_PATH);
+
+process.on('uncaughtException', (err) => {
+  try {
+    writeCrashReportAtomic(CRASH_REPORT_PATH, {
+      reason: 'uncaught_exception',
+      message: err instanceof Error ? err.message : String(err),
+      activeJobId,
+    });
+  } catch {
+    // Best-effort crash journal
+  }
+  console.error(`[dev-hq-worker] Fatal uncaught exception: ${sanitizeVmSessionLine(err instanceof Error ? err.message : String(err), 140)?.text || 'error'}`);
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  try {
+    writeCrashReportAtomic(CRASH_REPORT_PATH, {
+      reason: 'unhandled_rejection',
+      message: reason instanceof Error ? reason.message : String(reason),
+      activeJobId,
+    });
+  } catch {
+    // Best-effort crash journal
+  }
+  console.error(`[dev-hq-worker] Fatal unhandled rejection: ${sanitizeVmSessionLine(reason instanceof Error ? reason.message : String(reason), 140)?.text || 'error'}`);
+  process.exit(1);
+});
+
 async function sendHeartbeat() {
   const engines = probeLocalAuthAndQuota();
+  const crashToSend = pendingCrashReport;
   await workerApi('/worker/heartbeat', {
     workerId: WORKER_ID,
     hostLabel: HOST_LABEL,
@@ -1158,13 +1194,19 @@ async function sendHeartbeat() {
     activeJobId,
     autoMergeEnabled: !PR_ONLY && !DRY_RUN,
     engines,
+    ...(crashToSend ? { lastCrash: crashToSend } : {}),
   });
+  if (crashToSend) {
+    clearCrashReport(CRASH_REPORT_PATH);
+    pendingCrashReport = null;
+  }
   return engines;
 }
 
 async function main() {
+  const tokenFp = formatTokenFingerprint(WORKER_TOKEN);
   console.log(
-    `[dev-hq-worker] Starting ${WORKER_ID} (${HOST_LABEL}) -> ${BASE_URL} (tenant=${TENANT_ID}, autoMerge=${!PR_ONLY && !DRY_RUN}, dryRun=${DRY_RUN})`
+    `[dev-hq-worker] Starting ${WORKER_ID} (${HOST_LABEL}) -> ${BASE_URL} (tenant=${TENANT_ID}, token=${tokenFp.label}, autoMerge=${!PR_ONLY && !DRY_RUN}, dryRun=${DRY_RUN}${pendingCrashReport ? `, pendingCrash=${pendingCrashReport.reason}` : ''})`
   );
   let lastHeartbeatMs = 0;
   let cachedEngines = await sendHeartbeat();
