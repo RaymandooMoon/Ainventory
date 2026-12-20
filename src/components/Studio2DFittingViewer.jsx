@@ -3734,26 +3734,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return 12;
   }, [weather, effectiveWeather, scenarioKey]);
 
-  const capsuleFeelsLikeC = useMemo(() => {
-    if (typeof weather?.feelsLikeTemp === 'number' && Number.isFinite(weather.feelsLikeTemp)) {
-      return Math.round(weather.feelsLikeTemp);
-    }
-    if (
-      typeof weather?.feelsLikeMin === 'number' &&
-      typeof weather?.feelsLikeMax === 'number' &&
-      Number.isFinite(weather.feelsLikeMin) &&
-      Number.isFinite(weather.feelsLikeMax)
-    ) {
-      return Math.round(weather.feelsLikeMin * 0.45 + weather.feelsLikeMax * 0.55);
-    }
-    return null;
-  }, [weather]);
-
-  const capsuleUvIndex = useMemo(() => {
-    const uv = Number(weather?.uvIndex);
-    return Number.isFinite(uv) && uv > 0 ? Math.round(uv) : null;
-  }, [weather]);
-
   const capsuleStatusWord = useMemo(() => {
     if (scenarioKey === 'warm_spring') {
       return isEn ? WEATHER_CAPSULE_SHORT_LABELS.mild.en : WEATHER_CAPSULE_SHORT_LABELS.mild.ko;
