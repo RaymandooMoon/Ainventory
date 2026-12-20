@@ -6,20 +6,11 @@ description: "Context window management, model tier routing, and incremental bui
 
 ## Model Selection Strategy
 
-**Haiku** (90% of Sonnet capability, 3x cost savings):
-- Lightweight agents with frequent invocation
-- Pair programming and code generation
-- Worker agents in multi-agent systems
+Pick the tier per task, and re-check current capability and pricing on each model release rather than relying on fixed ratios:
 
-**Sonnet** (Best coding model):
-- Main development work
-- Orchestrating multi-agent workflows
-- Complex coding tasks
-
-**Opus** (Deepest reasoning):
-- Complex architectural decisions
-- Maximum reasoning requirements
-- Research and analysis tasks
+- **Haiku**: lightweight, frequently invoked agents and reading-heavy workers in multi-agent systems.
+- **Sonnet**: everyday implementation work where speed matters.
+- **Opus**: the default for complex coding, architectural decisions, and research; lower `effort` before switching down a tier.
 
 ## Context Window Management
 
@@ -41,7 +32,7 @@ For Fable models, Sonnet 5 and later, and Opus 4.7 and later, use effort to cont
 rather than a fixed token budget. Available levels depend on the model.
 
 Control thinking via:
-- **Effort**: Use `/effort` in a session, `--effort <level>` at launch, or `CLAUDE_CODE_EFFORT_LEVEL`. Save a per-model level in `modelSettings` in `.agent/settings.json`; the older user-level `effortLevel` key does not apply to Opus 5.5 or newer models.
+- **Effort**: Use `/effort` in a session, `--effort <level>` at launch, or `CLAUDE_CODE_EFFORT_LEVEL`. Save a per-model level in `modelSettings` in the agent's settings file (`.claude/settings.json` for Claude Code); the older user-level `effortLevel` key does not apply to Opus 5.5 or newer models.
 - **Toggle**: Option+T (macOS) / Alt+T (Windows/Linux), or `alwaysThinkingEnabled` in settings. These cannot disable thinking on Opus 5.5, Sonnet 5.5, or Fable models.
 - **Fixed budget**: Claude Code ignores positive `MAX_THINKING_TOKENS` values on adaptive reasoning models. On Opus 4.6 or Sonnet 4.6, set `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1` to use a fixed budget with `MAX_THINKING_TOKENS`.
 - **Verbose mode**: Ctrl+O to see thinking output
@@ -52,8 +43,6 @@ and [environment variables](https://code.claude.com/docs/en/env-vars) for suppor
 For complex tasks requiring deep reasoning:
 1. Choose a higher supported effort level, such as `/effort high`
 2. Enable **Plan Mode** for structured approach
-3. Use multiple critique rounds for thorough analysis
-4. Use split role sub-agents for diverse perspectives
 
 ## Build Troubleshooting
 

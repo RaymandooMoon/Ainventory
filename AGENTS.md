@@ -61,8 +61,8 @@ npm run hooks:install
 
 | 계층 | 경로 | 온디맨드 참조 안내 |
 | :--- | :--- | :--- |
-| **도메인 규칙 (32개)** | [.agent/rules/README.md](.agent/rules/README.md), `.agent/rules/{common,typescript,react,web}/*.md` | 상시 게이트 2개 외 29개 규칙 `model_decision` 참조 |
-| **역할별 에이전트 (33개)** | `.agent/agents/*.md` | `planner`, `architect`, `process-map-curator`, `pr-test-analyzer`, `code-reviewer`, `react-reviewer`, `tdd-guide` 등 (`model: inherit`) |
+| **도메인 규칙 (31개)** | [.agent/rules/README.md](.agent/rules/README.md), `.agent/rules/{common,typescript,react,web}/*.md` | 상시 게이트 2개 외 29개 규칙 `model_decision` 참조 |
+| **역할별 에이전트 (36개)** | `.agent/agents/*.md` | `planner`, `architect`, `process-map-curator`, `pr-test-analyzer`, `code-reviewer`, `react-reviewer`, `tdd-guide` 등 (`model: inherit`) |
 | **워크플로우 (74개) & 스킬 (85개)** | `.agent/workflows/*.md`, `.agent/skills/<name>/SKILL.md` | ECC(68) + Stitch(16) + `humanizer`(1) — `lookup_skill` 호출 |
 | **모드 · 훅 · 원본 백업** | `.agent/contexts/*.md`, `.agent/hooks/*.mjs`, [.agent/reference/CLAUDE.orig.md](.agent/reference/CLAUDE.orig.md), [.agent/reference/AGENTS.orig.md](.agent/reference/AGENTS.orig.md) | 모드 컨텍스트, 커밋 품질 게이트, 업스트림 원문 백업 |
 
@@ -79,7 +79,7 @@ npm run hooks:install
 
 ## Core Principles & Standards Summary
 
-1. **Agent-First & Parallel Delegation** — Delegate complex planning (`planner`), architecture (`architect`), TDD (`tdd-guide`), UPM curation (`process-map-curator`), and reviews (`code-reviewer`, `react-reviewer`, `typescript-reviewer`, `security-reviewer`, `pr-test-analyzer`) proactively using `model: 'inherit'` and default `inherit` workspace mode.
+1. **Delegation when it pays** — Role agents (`planner`, `architect`, `tdd-guide`, `process-map-curator`, `code-reviewer`, `react-reviewer`, `typescript-reviewer`, `security-reviewer`, `pr-test-analyzer`; `model: 'inherit'`) are for large, independent work or a gate that names them; do small tasks and verification yourself. See [agents.md](.agent/rules/common/agents.md).
 2. **Test-Driven (`80%+` Coverage)** — Follow `RED → GREEN → REFACTOR` across unit (`npm run test:unit`), API (`npm run test:api`), and Playwright E2E (`npm run test:e2e`). Detailed rules: [.agent/rules/common/testing.md](.agent/rules/common/testing.md).
 3. **Security-First** — Never hardcode secrets; validate all boundary inputs; parameterize SQL; sanitize HTML; verify auth/RBAC and rate limits. Detailed rules: [.agent/rules/common/security.md](.agent/rules/common/security.md).
 4. **Immutability & Cohesive Files** — Always return new copies rather than mutating objects in place; keep functions `<50` lines and files `<800` lines; handle all errors explicitly without silent swallowing. Detailed rules: [.agent/rules/common/coding-style.md](.agent/rules/common/coding-style.md).

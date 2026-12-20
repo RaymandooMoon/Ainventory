@@ -27,28 +27,19 @@ Agent(subagent_type: "ecc:planner", prompt: "...")
 
 The full roster lives in `.agent/agents/`.
 
-## Immediate Agent Usage
+## Delegating to subagents
 
-No user prompt needed:
-1. Complex feature requests - Use **ecc:planner** agent
-2. Code just written/modified - Use **ecc:code-reviewer** agent
-3. Bug fix or new feature - Use **ecc:tdd-guide** agent
-4. Architectural decision - Use **ecc:architect** agent
+Subagents multiply cost and time: each one re-establishes context, re-explores, and reports back, and you then re-read its report. Delegate only when the payoff clearly exceeds that overhead.
 
-## Parallel Task Execution
+Use subagents for:
+- Large tasks that are genuinely independent and parallelizable, such as a wide multi-file investigation.
+- Gates that a project rule names explicitly (for example, the UPM `pr-test-analyzer` check in `user-process-map-gate.md`).
 
-ALWAYS use parallel Task execution for independent operations:
+Don't use subagents for:
+- Work you could finish yourself in a handful of tool calls: a few file reads, a handful of edits, a simple search.
+- Review or verification of your own work; that belongs in your main loop unless a project gate names a reviewer.
 
-```markdown
-# GOOD: Parallel execution
-Launch 3 agents in parallel:
-1. Agent 1: Security analysis of auth module
-2. Agent 2: Performance review of cache system
-3. Agent 3: Type checking of utilities
-
-# BAD: Sequential when unnecessary
-First agent 1, then agent 2, then agent 3
-```
+When you do delegate, brief the subagent precisely the first time, keep spawn counts low, and send independent subagents in one message so they run concurrently.
 
 ## Delegation Completion Contract
 
@@ -58,13 +49,4 @@ Applies to every agent at every depth (parent, child, grandchild):
 2. **If you delegate, you own collection.** Wait for results, integrate them, then return. Fire-and-forget delegation is forbidden.
 3. **Decompose only when the work cannot fit in one context.** Do not re-delegate a task already sized for a single agent — depth is an outcome, not a plan.
 
-> Rationale: observed failure mode — research agents followed "Parallel Task Execution" above, spawned children, and returned "waiting" as their final answer. All children completed successfully but their results were orphaned. The parallel rule without a completion contract produces zombie tasks.
-
-## Multi-Perspective Analysis
-
-For complex problems, use split role sub-agents:
-- Factual reviewer
-- Senior engineer
-- Security expert
-- Consistency reviewer
-- Redundancy checker
+> Rationale: observed failure mode — research agents spawned children in parallel, and returned "waiting" as their final answer. All children completed successfully but their results were orphaned. The parallel rule without a completion contract produces zombie tasks.

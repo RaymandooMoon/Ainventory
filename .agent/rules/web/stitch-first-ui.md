@@ -5,8 +5,8 @@ trigger: always_on
 
 # Stitch-First UI Design Rule (필수 법칙)
 
-**앞으로 Ainventory의 모든 UI 디자인은 반드시 Google Stitch를 통해 진행한다.**
-All new or changed UI design (screens, layouts, components, visual redesigns) MUST be designed in Google Stitch first. Code is written only after a design has been chosen by the user. Before starting, ask the user which tool to use (Stitch, `apple-design` build mode, or both); see 시안 도구 선택 게이트 below. The Mandatory Workflow applies when Stitch is chosen.
+**Ainventory의 새 UI 디자인은 아래 시안 도구 선택 게이트를 거쳐 사용자가 고른 시안으로 시작한다.**
+All new or changed UI design (screens, layouts, components, visual redesigns) starts from a design mockup. Code is written only after a design has been chosen by the user. Before starting, ask the user which tool to use (Stitch, `apple-design` build mode, or both); see 시안 도구 선택 게이트 below. The Mandatory Workflow applies when Stitch is chosen.
 
 ## Scope
 
