@@ -22,6 +22,14 @@ export const BODY_ESTIMATE_FIELD_COPY = {
     ko: '사진은 기기에서 피부톤만 확인했어요. 키와 몸무게를 직접 입력해 주세요.',
     en: 'We only checked skin tone on your device. Please type in your height and weight.',
   },
+  withdrawn: {
+    ko: 'AI 처리 동의가 철회되어 키와 몸무게는 추정하지 않았어요. 직접 입력해 주세요.',
+    en: 'AI processing consent was withdrawn, so height and weight were not estimated. Please type them in.',
+  },
+  unverified: {
+    ko: '동의 상태를 확인하지 못해 사진은 보내지 않았어요. 키와 몸무게를 직접 입력해 주세요.',
+    en: "Couldn't verify consent, so your photo wasn't sent. Please type in your height and weight.",
+  },
 } as const;
 
 export type BodyFieldsSource =
@@ -30,6 +38,7 @@ export type BodyFieldsSource =
   | 'photo_estimate'
   | 'photo_unavailable'
   | 'consent_declined'
+  | 'consent_withdrawn'
   | 'manual';
 
 export interface OnboardingBodyFieldsState {
@@ -74,8 +83,13 @@ export function createInitialBodyFieldsState(
 }
 
 export function applyPhotoBodyEstimate(
-  estimate: OnboardingBodyMeasurementEstimate | null | undefined
+  estimate: OnboardingBodyMeasurementEstimate | null | undefined,
+  prev?: OnboardingBodyFieldsState
 ): OnboardingBodyFieldsState {
+  const isUserOwned = prev?.source === 'saved' || prev?.source === 'manual';
+  const hasPrevHeight = Boolean(prev?.heightInput.trim());
+  const hasPrevWeight = Boolean(prev?.weightInput.trim());
+
   if (
     estimate &&
     Number.isFinite(estimate.heightCm) &&
@@ -85,11 +99,28 @@ export function applyPhotoBodyEstimate(
     estimate.weightKg >= 30 &&
     estimate.weightKg <= 200
   ) {
+    const nextHeight = String(Math.round(estimate.heightCm));
+    const nextWeight = String(Math.round(estimate.weightKg));
+    if (isUserOwned && prev) {
+      if (hasPrevHeight && hasPrevWeight) {
+        return { ...prev };
+      }
+      if (hasPrevHeight || hasPrevWeight) {
+        return {
+          heightInput: hasPrevHeight ? prev.heightInput : nextHeight,
+          weightInput: hasPrevWeight ? prev.weightInput : nextWeight,
+          source: prev.source,
+        };
+      }
+    }
     return {
-      heightInput: String(Math.round(estimate.heightCm)),
-      weightInput: String(Math.round(estimate.weightKg)),
+      heightInput: nextHeight,
+      weightInput: nextWeight,
       source: 'photo_estimate',
     };
+  }
+  if (isUserOwned && prev && (hasPrevHeight || hasPrevWeight)) {
+    return { ...prev };
   }
   return {
     heightInput: '',
@@ -101,7 +132,10 @@ export function applyPhotoBodyEstimate(
 export function applyDeclinedConsentBodyState(
   prev: OnboardingBodyFieldsState
 ): OnboardingBodyFieldsState {
-  if (prev.source === 'saved' || prev.source === 'manual') {
+  if (
+    (prev.source === 'saved' || prev.source === 'manual') &&
+    (prev.heightInput.trim() || prev.weightInput.trim())
+  ) {
     return { ...prev };
   }
   return {
@@ -109,6 +143,64 @@ export function applyDeclinedConsentBodyState(
     weightInput: '',
     source: 'consent_declined',
   };
+}
+
+export function applyWithdrawnConsentBodyState(
+  prev: OnboardingBodyFieldsState
+): OnboardingBodyFieldsState {
+  if (
+    (prev.source === 'saved' || prev.source === 'manual') &&
+    (prev.heightInput.trim() || prev.weightInput.trim())
+  ) {
+    return { ...prev };
+  }
+  return {
+    heightInput: '',
+    weightInput: '',
+    source: 'consent_withdrawn',
+  };
+}
+
+export function getOnboardingBodyStepSubtitle(
+  source: BodyFieldsSource
+): { readonly ko: string; readonly en: string } {
+  switch (source) {
+    case 'photo_estimate':
+      return {
+        ko: '사진으로 추정한 값을 미리 채워 두었어요. 인바디 차트를 탭하거나 숫자를 직접 고쳐 주세요.',
+        en: 'Prefilled from your photo. Tap any InBody cell or edit the numbers below.',
+      };
+    case 'photo_unavailable':
+      return {
+        ko: '이 사진만으로는 키와 몸무게를 추정하기 어려워요. 아래에 직접 입력해 주세요.',
+        en: "Couldn't estimate height and weight from this photo. Please type them in below.",
+      };
+    case 'consent_declined':
+      return {
+        ko: '사진은 기기에서 피부톤만 확인했어요. 키와 몸무게를 아래에 직접 입력해 주세요.',
+        en: 'We only checked skin tone on your device. Please type in your height and weight below.',
+      };
+    case 'consent_withdrawn':
+      return {
+        ko: 'AI 처리 동의가 철회되어 키와 몸무게는 추정하지 않았어요. 아래에 직접 입력해 주세요.',
+        en: 'AI processing consent was withdrawn, so height and weight were not estimated. Please type them in below.',
+      };
+    case 'saved':
+      return {
+        ko: '저장해 둔 키와 몸무게를 불러왔어요. 인바디 차트를 탭하거나 숫자를 직접 고쳐 주세요.',
+        en: 'Loaded from your saved measurements. Tap any InBody cell or edit the numbers below.',
+      };
+    case 'manual':
+      return {
+        ko: '직접 입력한 키와 몸무게가 반영되어 있어요. 인바디 차트를 탭하거나 숫자를 더 고칠 수 있어요.',
+        en: 'Using the height and weight you entered. Tap any InBody cell or adjust the numbers below.',
+      };
+    case 'default':
+      return {
+        ko: '성별·연령대 평균 체형이 기본으로 채워져 있어요. 인바디 차트와 수치를 직접 수정할 수 있어요.',
+        en: 'Starts with demographic averages. Tap any InBody cell or edit the values below.',
+      };
+  }
 }
 
 export function applyDemographicDefaultBodyFields(

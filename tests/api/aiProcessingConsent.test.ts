@@ -31,6 +31,7 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
   let synthCalls = 0;
   let onboardingAnalyzerCalls = 0;
   let nextOnboardingAnalyzerResult: Record<string, unknown> | null = null;
+  let nextOnboardingAnalyzerError: Error | null = null;
 
   async function registerUser(email: string): Promise<{ id: number; token: string }> {
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
@@ -101,6 +102,11 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
       createApiRouter({
         onboardingPhotoAnalyzer: async () => {
           onboardingAnalyzerCalls += 1;
+          if (nextOnboardingAnalyzerError) {
+            const err = nextOnboardingAnalyzerError;
+            nextOnboardingAnalyzerError = null;
+            throw err;
+          }
           return nextOnboardingAnalyzerResult;
         },
       })
@@ -122,9 +128,11 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
   it('grants and withdraws consent; refuses sample guests and bad payloads', async () => {
     const user = await registerUser('consent-endpoint@example.com');
 
-    const me0 = await (
-      await fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${user.token}` } })
-    ).json();
+    const me0Res = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    assert.match(String(me0Res.headers.get('cache-control') || ''), /no-store/);
+    const me0 = await me0Res.json();
     assert.equal(me0.user.aiProcessingConsentAt, null);
 
     assert.equal((await postConsent(null, { granted: true })).status, 401);
@@ -144,6 +152,11 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     const withdraw = await withdrawRes.json();
     assert.equal(withdraw.aiProcessingConsentAt, null);
     assert.equal(withdraw.user.aiProcessingConsentAt, null);
+
+    const meAfterWithdraw = await (
+      await fetch(`${baseUrl}/api/auth/me`, { headers: { Authorization: `Bearer ${user.token}` } })
+    ).json();
+    assert.equal(meAfterWithdraw.user.aiProcessingConsentAt, null);
   });
 
   it('refuses the realistic try-on (synthesize, jobs, preview) with 428 until the member agrees', async () => {
@@ -270,6 +283,28 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     assert.equal(lowConfBody.bodyEstimate, null);
     assert.equal(lowConfBody.estimate.heightCm, null);
 
+    // 4b. Sub-threshold confidence (0.599) must be compared before rounding so it does not pass.
+    nextOnboardingAnalyzerResult = {
+      heightCm: 165,
+      weightKg: 54,
+      photoScope: 'full_body',
+      confidence: 0.599,
+    };
+    const edgeConfBody = await (await analyzePhoto()).json();
+    assert.equal(edgeConfBody.bodyEstimate, null);
+    assert.equal(edgeConfBody.estimate.confidence, 'low');
+    assert.equal(edgeConfBody.estimate.confidenceScore, 0.599);
+
+    // 4c. Missing photoScope must not bypass the visibility check.
+    nextOnboardingAnalyzerResult = {
+      heightCm: 165,
+      weightKg: 54,
+      confidence: 0.9,
+    };
+    const missingScopeBody = await (await analyzePhoto()).json();
+    assert.equal(missingScopeBody.bodyEstimate, null);
+    assert.equal(missingScopeBody.estimate.photoScope, 'face_only');
+
     // 5. Out-of-bounds height (>220) or weight (<30) -> null.
     nextOnboardingAnalyzerResult = {
       heightCm: 260,
@@ -286,6 +321,30 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
       confidence: 0.9,
     };
     assert.equal((await (await analyzePhoto()).json()).bodyEstimate, null);
+
+    // 5b. Analyzer errors containing raw Base64 image bytes are redacted before logging.
+    const rawBase64 = TINY_PNG.split(',')[1] || '';
+    assert.ok(rawBase64.length >= 32);
+    nextOnboardingAnalyzerError = new Error(
+      `Upstream rejected {"inlineData":{"data":"${rawBase64}"}}`
+    );
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+    let errBody: { analyzedByAi: boolean; bodyEstimate: unknown };
+    try {
+      const errRes = await analyzePhoto();
+      assert.equal(errRes.status, 200);
+      errBody = await errRes.json();
+    } finally {
+      console.warn = origWarn;
+    }
+    assert.equal(errBody.analyzedByAi, false);
+    assert.equal(errBody.bodyEstimate, null);
+    assert.match(warnLines.join('\n'), /\[redacted-base64\]/);
+    assert.equal(warnLines.join('\n').includes(rawBase64), false);
 
     // 6. Member edits prefilled height/weight and saves via PATCH /api/auth/onboarding (up to 200 kg).
     const editRes = await fetch(`${baseUrl}/api/auth/onboarding`, {

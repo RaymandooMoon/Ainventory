@@ -200,6 +200,7 @@ async function handleGetSignedUploadUrl(req, res, deps) {
 
 export function registerAuthSessionAndUploadsRoutes(router, deps) {
   router.get('/auth/me', deps.requireStrictUserAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     res.json({ user: req.user });
   });
 

@@ -9,15 +9,18 @@ import {
   BODY_ESTIMATE_WEIGHT_MAX_KG,
   BODY_ESTIMATE_WEIGHT_MIN_KG,
   sanitizeBodyMeasurementEstimate,
+  sanitizeOnboardingErrorMessage,
 } from '../../server/onboardingRoutes.js';
 import {
   BODY_ESTIMATE_FIELD_COPY,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
   applyPhotoBodyEstimate,
+  applyWithdrawnConsentBodyState,
   createInitialBodyFieldsState,
   editHeightInput,
   editWeightInput,
+  getOnboardingBodyStepSubtitle,
   nudgeHeightInput,
   nudgeWeightInput,
   parseOnboardingBodyFields,
@@ -65,17 +68,42 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       { heightCm: 172, weightKg: 29, confidence: 0.9, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 201, confidence: 0.9, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: 0.59, photoScope: 'full_body' },
+      { heightCm: 172, weightKg: 65, confidence: 0.599, photoScope: 'full_body' },
+      { heightCm: 172, weightKg: 65, confidence: '0.595', photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: 'low', photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: 1.4, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: -0.1, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: 'face_only' },
       { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: 'no_person' },
       { heightCm: 172, weightKg: 65, confidence: 0.9, bodyVisible: false },
+      { heightCm: 172, weightKg: 65, confidence: 0.9 },
+      { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: '' },
+      { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: '   ' },
+      { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: null },
       { heightCm: null, weightKg: 65, confidence: 0.9, photoScope: 'full_body' },
     ];
     for (const sample of cases) {
       assert.equal(sanitizeBodyMeasurementEstimate(sample), null, JSON.stringify(sample));
     }
+  });
+
+  it('redacts both image data URLs and standalone Base64 payloads in analyzer error logs', () => {
+    const rawPng =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const rawJpeg = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+
+    const fromDataUrl = sanitizeOnboardingErrorMessage(
+      new Error(`Bad image data:image/png;base64,${rawPng} rejected`)
+    );
+    assert.equal(fromDataUrl, 'Bad image [redacted-image] rejected');
+
+    const fromRawPayload = sanitizeOnboardingErrorMessage(
+      new Error(`Gemini error {"inlineData":{"data":"${rawJpeg}"}} failed`)
+    );
+    assert.equal(fromRawPayload, 'Gemini error {"inlineData":{"data":"[redacted-base64]"}} failed');
+    assert.equal(fromRawPayload.includes(rawJpeg), false);
+    assert.equal(sanitizeOnboardingErrorMessage(new Error('Gemini photo pre-analysis timed out')), 'Gemini photo pre-analysis timed out');
+    assert.equal(sanitizeOnboardingErrorMessage(rawPng), 'unknown error');
   });
 
   it('prefills height/weight from a photo estimate and keeps both fields editable without snapping back', () => {
@@ -129,6 +157,62 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.equal(declinedSaved.weightInput, '64');
   });
 
+  it('preserves saved/manual measurements on failed or subsequent estimates and reports accurate subtitles', () => {
+    const saved = createInitialBodyFieldsState(170, 64, { heightCm: 174, weightKg: 75 });
+    assert.deepEqual(applyPhotoBodyEstimate(null, saved), saved);
+    assert.deepEqual(
+      applyPhotoBodyEstimate({ heightCm: 168, weightKg: 58, confidence: 0.84 }, saved),
+      saved
+    );
+
+    const manual = editWeightInput(editHeightInput(saved, '172'), '66');
+    assert.deepEqual(applyPhotoBodyEstimate(null, manual), manual);
+    assert.deepEqual(
+      applyPhotoBodyEstimate({ heightCm: 168, weightKg: 58, confidence: 0.84 }, manual),
+      manual
+    );
+
+    // Only empty fields are prefilled when the user has entered one field manually.
+    const partialManual = editWeightInput(editHeightInput(saved, '172'), '');
+    assert.deepEqual(
+      applyPhotoBodyEstimate({ heightCm: 168, weightKg: 58, confidence: 0.84 }, partialManual),
+      { heightInput: '172', weightInput: '58', source: 'manual' }
+    );
+    assert.deepEqual(applyPhotoBodyEstimate(null, partialManual), partialManual);
+
+    // Values from an earlier photo estimate can be updated or cleared by a newer photo.
+    const fromPhoto = applyPhotoBodyEstimate({ heightCm: 168, weightKg: 58, confidence: 0.84 });
+    assert.deepEqual(
+      applyPhotoBodyEstimate({ heightCm: 171, weightKg: 61, confidence: 0.85 }, fromPhoto),
+      { heightInput: '171', weightInput: '61', source: 'photo_estimate' }
+    );
+    assert.deepEqual(applyPhotoBodyEstimate(null, fromPhoto), {
+      heightInput: '',
+      weightInput: '',
+      source: 'photo_unavailable',
+    });
+
+    // Withdrawn-in-race state keeps saved/manual values and uses distinct copy otherwise.
+    assert.deepEqual(applyWithdrawnConsentBodyState(saved), saved);
+    const withdrawn = applyWithdrawnConsentBodyState(
+      createInitialBodyFieldsState(null, null, { heightCm: 174, weightKg: 75 })
+    );
+    assert.equal(withdrawn.source, 'consent_withdrawn');
+
+    // Subtitles accurately identify the source and never label saved/manual as demographic averages.
+    const savedSub = getOnboardingBodyStepSubtitle('saved');
+    const manualSub = getOnboardingBodyStepSubtitle('manual');
+    const defaultSub = getOnboardingBodyStepSubtitle('default');
+    const withdrawnSub = getOnboardingBodyStepSubtitle('consent_withdrawn');
+    assert.doesNotMatch(savedSub.ko, /평균/);
+    assert.doesNotMatch(savedSub.en, /demographic average/i);
+    assert.doesNotMatch(manualSub.ko, /평균/);
+    assert.doesNotMatch(manualSub.en, /demographic average/i);
+    assert.match(defaultSub.ko, /평균/);
+    assert.match(defaultSub.en, /demographic average/i);
+    assert.doesNotMatch(withdrawnSub.en, /only checked skin tone on your device/i);
+  });
+
   it('keeps onboarding inputs editable and aligns privacy policy and in-app consent copy with photo processing', () => {
     const wizardSrc = fs.readFileSync(
       path.join(ROOT, 'src/components/onboarding/OnboardingWizardModal.tsx'),
@@ -137,6 +221,13 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(wizardSrc, /id="onboarding-height-input"/);
     assert.match(wizardSrc, /id="onboarding-weight-input"/);
     assert.match(wizardSrc, /ensureAiProcessingConsent\(\)/);
+    assert.match(wizardSrc, /refreshAiProcessingConsent\(/);
+
+    const settingRowSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/common/AiConsentSettingRow.tsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(settingRowSrc, /Nothing is sent/i);
 
     const privacyHtml = fs.readFileSync(path.join(ROOT, 'site/public/privacy/index.html'), 'utf8');
     assert.match(privacyHtml, /온보딩 체형·키·몸무게 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만/);

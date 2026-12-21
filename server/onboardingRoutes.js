@@ -54,13 +54,16 @@ function parseStrictBoundedInt(raw, min, max) {
 }
 
 /**
+ * Parses a raw confidence value into an unrounded [0, 1] score so threshold checks
+ * never promote sub-threshold values (e.g. 0.599 -> 0.60) via rounding.
+ *
  * @param {unknown} raw
  * @returns {number | null}
  */
-function normalizeBodyEstimateConfidence(raw) {
+function parseBodyEstimateConfidence(raw) {
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw < 0 || raw > 1) return null;
-    return Number(raw.toFixed(2));
+    return raw;
   }
   if (typeof raw === 'string') {
     const token = raw.trim().toLowerCase();
@@ -70,7 +73,7 @@ function normalizeBodyEstimateConfidence(raw) {
     if (token === 'low') return 0.25;
     const parsed = Number(token);
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
-      return Number(parsed.toFixed(2));
+      return parsed;
     }
   }
   return null;
@@ -100,15 +103,13 @@ export function sanitizeBodyMeasurementEstimate(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.bodyVisible === false) return null;
 
-  if (raw.photoScope !== undefined && raw.photoScope !== null && String(raw.photoScope).trim() !== '') {
-    const scope = String(raw.photoScope).trim().toLowerCase();
-    if (scope !== 'upper_body' && scope !== 'full_body') return null;
-  }
+  const scope = String(raw.photoScope ?? '').trim().toLowerCase();
+  if (scope !== 'upper_body' && scope !== 'full_body') return null;
 
-  const confidence = normalizeBodyEstimateConfidence(
+  const rawConfidence = parseBodyEstimateConfidence(
     raw.bodyConfidence ?? raw.heightWeightConfidence ?? raw.confidence
   );
-  if (confidence === null || confidence < BODY_ESTIMATE_MIN_CONFIDENCE) return null;
+  if (rawConfidence === null || rawConfidence < BODY_ESTIMATE_MIN_CONFIDENCE) return null;
 
   const heightCm = parseStrictBoundedInt(
     raw.heightCm ?? raw.estimatedHeightCm,
@@ -122,7 +123,7 @@ export function sanitizeBodyMeasurementEstimate(raw) {
   );
   if (heightCm === null || weightKg === null) return null;
 
-  return { heightCm, weightKg, confidence };
+  return { heightCm, weightKg, confidence: Number(rawConfidence.toFixed(2)) };
 }
 
 function starterBodyProfile(input, userRow) {
@@ -170,6 +171,23 @@ function extractJsonObject(rawText) {
   }
 }
 
+const DATA_URL_IMAGE_RE = /data:image\/[^\s"'`<>)}\]]+/gi;
+const STANDALONE_BASE64_RE = /[A-Za-z0-9+/=]{32,}/g;
+
+/**
+ * Redacts image data URLs and standalone Base64 payloads before logging analyzer errors.
+ *
+ * @param {unknown} err
+ * @returns {string}
+ */
+export function sanitizeOnboardingErrorMessage(err) {
+  if (!(err instanceof Error)) return 'unknown error';
+  return String(err.message || '')
+    .replace(DATA_URL_IMAGE_RE, '[redacted-image]')
+    .replace(STANDALONE_BASE64_RE, '[redacted-base64]')
+    .slice(0, 200);
+}
+
 /**
  * Runs the photo pre-analysis; any failure falls back to the hint/default estimate
  * (returns null) but leaves a trace of why the AI pass failed.
@@ -183,12 +201,9 @@ async function runOnboardingPhotoAnalyzer(analyzerFn, input) {
     }
     return raw;
   } catch (err) {
-    const safeMsg = err instanceof Error
-      ? err.message.replace(/data:image\/[^\s"']+/gi, '[redacted-image]').slice(0, 200)
-      : 'unknown error';
     console.warn(
       '[onboarding] photo pre-analysis failed:',
-      safeMsg
+      sanitizeOnboardingErrorMessage(err)
     );
     return null;
   }
@@ -465,17 +480,18 @@ export function mountOnboardingRoutes(
         explicitInBodyKey: explicitInbody,
       });
 
+      const normalizedPhotoScope = String(aiRaw?.photoScope ?? '').trim().toLowerCase();
       const photoScope = ['face_only', 'upper_body', 'full_body', 'no_person'].includes(
-        String(aiRaw?.photoScope)
+        normalizedPhotoScope
       )
-        ? String(aiRaw.photoScope)
+        ? normalizedPhotoScope
         : 'face_only';
       const rawConfidenceScore = analyzedByAi
-        ? normalizeBodyEstimateConfidence(
+        ? parseBodyEstimateConfidence(
             aiRaw?.bodyConfidence ?? aiRaw?.heightWeightConfidence ?? aiRaw?.confidence
           )
         : 0;
-      const confidence = bodyEstimate ? confidenceScoreToLabel(bodyEstimate.confidence) : 'low';
+      const confidence = bodyEstimate ? confidenceScoreToLabel(rawConfidenceScore) : 'low';
 
       return res.json({
         ok: true,

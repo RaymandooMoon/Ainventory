@@ -30,7 +30,9 @@ import { type AvatarArchetypePreset, patchAvatarSpec } from '../../services/avat
 import {
   clearAiConsentDeclineCooldown,
   ensureAiProcessingConsent,
+  syncAiConsentFromUser,
 } from '../../services/aiConsentGate.ts';
+import { refreshAiProcessingConsent } from '../../services/aiConsentService.ts';
 import { saveMemorizedFaceIdentity } from '../../services/faceMemoryStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone.ts';
 import {
@@ -73,9 +75,11 @@ import {
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
   applyPhotoBodyEstimate,
+  applyWithdrawnConsentBodyState,
   createInitialBodyFieldsState,
   editHeightInput,
   editWeightInput,
+  getOnboardingBodyStepSubtitle,
   nudgeHeightInput,
   nudgeWeightInput,
   parseOnboardingBodyFields,
@@ -199,8 +203,10 @@ export default function OnboardingWizardModal({
     user.onboarding?.steps?.photo_capture === 'photo' || user.onboarding?.steps?.skin_face === 'photo'
   );
   const [aiEstimate, setAiEstimate] = useState<OnboardingPhotoEstimate | null>(null);
-  // The user said "not now" to sending the photo to Gemini: on-device skin tone only.
-  const [aiAnalysisSkipped, setAiAnalysisSkipped] = useState(false);
+  // Tracks why AI body pre-analysis was skipped so the UI never overstates on-device-only handling.
+  const [aiSkipReason, setAiSkipReason] = useState<'none' | 'declined' | 'withdrawn' | 'unverified'>(
+    'none'
+  );
   const [analyzingPhoto, setAnalyzingPhoto] = useState<boolean>(false);
 
   const savedStarterStyle = user.onboarding?.steps?.starter_style;
@@ -348,15 +354,31 @@ export default function OnboardingWizardModal({
   const handlePhotoFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || analyzingPhoto) return;
+
+    // Always check the live consent state before uploading any photo so consent
+    // withdrawn on another tab or device stops the upload before bytes leave.
+    const liveConsent = await refreshAiProcessingConsent(user);
+    if (
+      liveConsent.user &&
+      (liveConsent.user.aiProcessingConsentAt ?? null) !== (user.aiProcessingConsentAt ?? null)
+    ) {
+      onUserUpdated(liveConsent.user);
+    }
 
     // A new photo is a fresh tap: ask again even right after an earlier "not now".
     clearAiConsentDeclineCooldown();
-    const aiAllowed = await ensureAiProcessingConsent();
-    setAiAnalysisSkipped(!aiAllowed);
-    if (!aiAllowed) {
+    const aiAllowed = liveConsent.verified ? await ensureAiProcessingConsent() : false;
+    if (!liveConsent.verified) {
+      setAiSkipReason('unverified');
+      setAiEstimate(null);
+      setBodyFields((prev) => applyPhotoBodyEstimate(null, prev));
+    } else if (!aiAllowed) {
+      setAiSkipReason('declined');
       setAiEstimate(null);
       setBodyFields((prev) => applyDeclinedConsentBodyState(prev));
+    } else {
+      setAiSkipReason('none');
     }
 
     setAnalyzingPhoto(true);
@@ -411,14 +433,18 @@ export default function OnboardingWizardModal({
         }).catch(() => {});
       }
 
-      let consentSkipped = !aiAllowed;
+      let moveToManualStep = !aiAllowed;
       if (aiAllowed) {
         if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.aiSkippedReason) {
-          // Server-side consent check disagreed with ours (e.g. withdrawn elsewhere).
-          consentSkipped = true;
-          setAiAnalysisSkipped(true);
+          // Server-side consent check disagreed with ours (e.g. withdrawn in a race).
+          // Sync local consent state and do not claim only on-device processing occurred.
+          const revokedUser: UserProfile = { ...(liveConsent.user ?? user), aiProcessingConsentAt: null };
+          syncAiConsentFromUser(revokedUser);
+          onUserUpdated(revokedUser);
+          moveToManualStep = true;
+          setAiSkipReason('withdrawn');
           setAiEstimate(null);
-          setBodyFields((prev) => applyDeclinedConsentBodyState(prev));
+          setBodyFields((prev) => applyWithdrawnConsentBodyState(prev));
         } else if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.estimate) {
           const est = aiOutcome.value.estimate;
           const bodyEst = aiOutcome.value.bodyEstimate ?? null;
@@ -427,13 +453,16 @@ export default function OnboardingWizardModal({
             setGender(est.gender);
           }
           if (est.ageGroup) setAgeGroup(est.ageGroup);
-          setBodyFields(applyPhotoBodyEstimate(bodyEst));
-          if (bodyEst && est.bodyFatPct >= 5) {
+          const preserveUserBody =
+            (bodyFields.source === 'saved' || bodyFields.source === 'manual') &&
+            Boolean(bodyFields.heightInput.trim() || bodyFields.weightInput.trim());
+          setBodyFields((prev) => applyPhotoBodyEstimate(bodyEst, prev));
+          if (bodyEst && est.bodyFatPct >= 5 && !preserveUserBody) {
             setBodyFatPct(Number(est.bodyFatPct.toFixed(1)));
           }
         } else {
           setAiEstimate(null);
-          setBodyFields(applyPhotoBodyEstimate(null));
+          setBodyFields((prev) => applyPhotoBodyEstimate(null, prev));
         }
       }
 
@@ -441,8 +470,8 @@ export default function OnboardingWizardModal({
       setPhotoAnalyzed(true);
       triggerHaptic('medium');
 
-      if (consentSkipped) {
-        // Declined consent: nothing was sent; keep on-device skin tone and move straight to manual entry.
+      if (moveToManualStep) {
+        // AI body estimation did not run: keep on-device skin tone locally and move to manual entry.
         const mst = findClosestMstFromHex(nextHex);
         const swatch = getMstSwatch(mst.level, mst.undertone);
         const nextSeasonMeta = SEASON_BEST_SWATCHES[nextSeason] || SEASON_BEST_SWATCHES.autumn_warm;
@@ -762,6 +791,7 @@ export default function OnboardingWizardModal({
 
   const bfMin = gender === 'female' ? 12 : 5;
   const bfMax = gender === 'female' ? 40 : 34;
+  const bodyStepSubtitle = getOnboardingBodyStepSubtitle(bodyFields.source);
   const metricNote =
     bodyFields.source === 'photo_estimate'
       ? {
@@ -782,7 +812,16 @@ export default function OnboardingWizardModal({
               kind: 'declined' as const,
               text: tx(lang, BODY_ESTIMATE_FIELD_COPY.declined.ko, BODY_ESTIMATE_FIELD_COPY.declined.en),
             }
-          : null;
+          : bodyFields.source === 'consent_withdrawn'
+            ? {
+                kind: 'withdrawn' as const,
+                text: tx(
+                  lang,
+                  BODY_ESTIMATE_FIELD_COPY.withdrawn.ko,
+                  BODY_ESTIMATE_FIELD_COPY.withdrawn.en
+                ),
+              }
+            : null;
 
   const sheetNode = (
     <div className="ob-sheet" data-onboarding-step={step}>
@@ -839,8 +878,8 @@ export default function OnboardingWizardModal({
               <p className="ob-subtitle">
                 {tx(
                   lang,
-                  '사진 1장을 올리면 피부톤을 분석하고, AI 처리에 동의하면 키·몸무게와 체형을 미리 채워 드려요. 다음 단계에서 바로 고칠 수 있어요.',
-                  'Upload one photo to analyze skin tone and, with AI consent, prefill your height, weight, and build. You can edit every value next.'
+                  '사진 1장을 올리면 피부톤을 분석하고, AI 처리에 동의하면 성별·연령대·키·몸무게·체지방률과 체형을 미리 채워 드려요. 다음 단계에서 바로 고칠 수 있어요.',
+                  'Upload one photo to analyze skin tone and, with AI consent, prefill your gender, age group, height, weight, body fat, and build. You can edit every value next.'
                 )}
               </p>
             </div>
@@ -899,8 +938,8 @@ export default function OnboardingWizardModal({
                 <Lock size={11} />
                 {tx(
                   lang,
-                  '사진은 기기에만 보관되며 서버에 저장하지 않아요. 동의한 경우에만 체형·키·몸무게 추정과 실사 피팅에 일시 전송돼요.',
-                  'Your photo stays on your device and is never stored on our servers. It is sent transiently only with your consent for body estimation and realistic try-on.'
+                  '사진은 기기에만 보관되며 서버에 저장하지 않아요. 동의한 경우에만 프로필·체형 추정과 실사 피팅에 일시 전송돼요.',
+                  'Your photo stays on your device and is never stored on our servers. It is sent transiently only with your consent for profile and body estimation and realistic try-on.'
                 )}
               </span>
             </button>
@@ -948,7 +987,7 @@ export default function OnboardingWizardModal({
                     {isEn ? aiEstimate.summaryEn : aiEstimate.summaryKo}
                   </p>
                 )}
-                {bodyFields.source === 'photo_unavailable' && (
+                {bodyFields.source === 'photo_unavailable' && aiSkipReason === 'none' && (
                   <p className="ob-inbody-caption" data-onboarding-estimate-note="unavailable">
                     {tx(
                       lang,
@@ -957,9 +996,19 @@ export default function OnboardingWizardModal({
                     )}
                   </p>
                 )}
-                {aiAnalysisSkipped && (
+                {aiSkipReason === 'declined' && (
                   <p className="ob-inbody-caption" data-onboarding-ai-skipped="true">
                     {tx(lang, BODY_ESTIMATE_FIELD_COPY.declined.ko, BODY_ESTIMATE_FIELD_COPY.declined.en)}
+                  </p>
+                )}
+                {aiSkipReason === 'withdrawn' && (
+                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="withdrawn">
+                    {tx(lang, BODY_ESTIMATE_FIELD_COPY.withdrawn.ko, BODY_ESTIMATE_FIELD_COPY.withdrawn.en)}
+                  </p>
+                )}
+                {aiSkipReason === 'unverified' && (
+                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="unverified">
+                    {tx(lang, BODY_ESTIMATE_FIELD_COPY.unverified.ko, BODY_ESTIMATE_FIELD_COPY.unverified.en)}
                   </p>
                 )}
               </div>
@@ -1017,30 +1066,8 @@ export default function OnboardingWizardModal({
               <h2 id="ob-step-title" className="ob-title">
                 {tx(lang, '파악된 프로필과 인바디 체형을 맞춰주세요', 'Fine-Tune Profile & InBody')}
               </h2>
-              <p className="ob-subtitle">
-                {bodyFields.source === 'photo_estimate'
-                  ? tx(
-                      lang,
-                      '사진으로 추정한 값을 미리 채워 두었어요. 인바디 차트를 탭하거나 숫자를 직접 고쳐 주세요.',
-                      'Prefilled from your photo. Tap any InBody cell or edit the numbers below.'
-                    )
-                  : bodyFields.source === 'photo_unavailable'
-                    ? tx(
-                        lang,
-                        '이 사진만으로는 키와 몸무게를 추정하기 어려워요. 아래에 직접 입력해 주세요.',
-                        "Couldn't estimate height and weight from this photo. Please type them in below."
-                      )
-                    : bodyFields.source === 'consent_declined'
-                      ? tx(
-                          lang,
-                          '사진은 기기에서 피부톤만 확인했어요. 키와 몸무게를 아래에 직접 입력해 주세요.',
-                          'We only checked skin tone on your device. Please type in your height and weight below.'
-                        )
-                      : tx(
-                          lang,
-                          '성별·연령대 평균 체형이 기본으로 채워져 있어요. 인바디 차트와 수치를 직접 수정할 수 있어요.',
-                          'Starts with demographic averages. Tap any InBody cell or edit the values below.'
-                        )}
+              <p className="ob-subtitle" data-onboarding-body-source={bodyFields.source}>
+                {tx(lang, bodyStepSubtitle.ko, bodyStepSubtitle.en)}
               </p>
             </div>
 
@@ -1084,7 +1111,7 @@ export default function OnboardingWizardModal({
                   </span>
                 ) : (
                   <span className="ob-micro-hint">
-                    {photoAnalyzed
+                    {aiEstimate
                       ? tx(lang, '사진에서 자동 감지 · 확정 후 변경 불가', 'Detected from photo · Permanent')
                       : tx(lang, '확정 후 변경 불가', 'Permanent once confirmed')}
                   </span>
