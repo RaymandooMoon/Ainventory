@@ -1327,6 +1327,56 @@
   display: block;
 }
 
+/* Preview tile still loading: hide the half-drawn image and sweep a shimmer. */
+.ob-style-dock-thumb.is-loading {
+  position: relative;
+}
+
+.ob-style-dock-thumb.is-loading img {
+  opacity: 0;
+}
+
+.ob-style-dock-thumb.is-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.12) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: higShimmerSweep 1.65s ease-in-out infinite;
+}
+
+.ob-style-dock-thumb.is-failed::after {
+  animation: none;
+  background: none;
+}
+
+.ob-style-dock-retry {
+  position: absolute;
+  inset: auto 4px 4px 4px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  border-radius: 8px;
+  border: 1px solid var(--ob-border);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ob-style-modal-backdrop[data-theme='light'] .ob-style-dock-retry {
+  background: rgba(255, 255, 255, 0.9);
+  color: #111113;
+}
+
+.ob-style-modal-backdrop[data-theme='light'] .ob-style-dock-thumb.is-loading::after {
+  background: linear-gradient(105deg, transparent 20%, rgba(17, 17, 19, 0.08) 50%, transparent 80%);
+}
+
 .ob-style-dock-slot {
   font-size: 0.62rem;
   font-weight: 600;
@@ -1670,7 +1720,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ob-style-modal-backdrop,
-  .ob-style-modal-sheet {
+  .ob-style-modal-sheet,
+  .ob-style-dock-thumb.is-loading::after {
     animation: none;
   }
 }

@@ -48,6 +48,7 @@ import StoreQuickCheckModal from './StoreQuickCheckModal.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import '../styles/sharedClosetWishlist.css';
+import { wardrobeCountLabel } from '../utils/wardrobeCountLabel.ts';
 
 const WARDROBE_INITIAL_VISIBLE = 16;
 const WARDROBE_VISIBLE_BATCH = 20;
@@ -310,6 +311,12 @@ export default function WardrobeView({
   }, [activeCategory, activeSubPart, rarityFilter, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode]);
 
   const hasMoreGarments = visibleCount < filteredGarments.length;
+  const itemCountLabel = wardrobeCountLabel(
+    filteredGarments.length,
+    displaySourceGarments.length,
+    { category: activeCategory, rarity: rarityFilter, owner: ownerFilter, search: searchQuery },
+    lang === 'en'
+  );
 
   useEffect(() => {
     if (!hasMoreGarments) return undefined;
@@ -664,8 +671,12 @@ export default function WardrobeView({
         <span
           id={CARBON_DOM_CONTRACT.wardrobeItemCountId}
           className="hig-item-count tabular-nums"
+          aria-label={itemCountLabel.spoken}
         >
-          {displaySourceGarments.length} ITEMS
+          {itemCountLabel.text}
+        </span>
+        <span className="sr-only" role="status" aria-live="polite">
+          {itemCountLabel.spoken}
         </span>
       </div>
 

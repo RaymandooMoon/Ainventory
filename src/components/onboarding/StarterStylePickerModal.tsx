@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { Check, Loader2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Loader2, RotateCcw, X } from 'lucide-react';
 import {
   STARTER_STYLE_PRESETS,
   getStarterStyleMeta,
@@ -7,8 +7,83 @@ import {
 } from '../../shared/onboardingStarterCapsule.js';
 import { type StarterStyleKey, formatStarterSlotLabel } from '../../services/onboardingService.ts';
 import { tx } from '../../utils/i18n.ts';
+import {
+  STARTER_TILE_SLOW_MS,
+  describeStarterPreview,
+  summarizeStarterPreview,
+  type StarterTileStatus,
+} from '../../utils/starterPreviewStatus.ts';
 import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../../utils/nativeBridge.ts';
+
+/** One preview tile: shimmer while loading, a notice with retry if the image fails or stalls. */
+function StarterPreviewThumb({
+  src,
+  alt,
+  lang,
+  onStatus,
+}: {
+  src: string;
+  alt: string;
+  lang: string;
+  onStatus: (status: StarterTileStatus) => void;
+}) {
+  const [status, setStatus] = useState<StarterTileStatus>('loading');
+  const statusRef = useRef<StarterTileStatus>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const report = useCallback(
+    (next: StarterTileStatus) => {
+      statusRef.current = next;
+      setStatus(next);
+      onStatus(next);
+    },
+    [onStatus]
+  );
+  useEffect(() => {
+    // A cached image can finish before React attaches onLoad.
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      report('loaded');
+      return undefined;
+    }
+    // A request that stalls must not hold the confirm button forever.
+    const timer = window.setTimeout(() => {
+      if (statusRef.current === 'loading') report('slow');
+    }, STARTER_TILE_SLOW_MS);
+    return () => window.clearTimeout(timer);
+  }, [attempt, report]);
+  const retry = () => {
+    setAttempt((n) => n + 1);
+    report('loading');
+  };
+  const shownSrc = attempt === 0 ? src : `${src}${src.includes('?') ? '&' : '?'}retry=${attempt}`;
+  const failed = status === 'error' || status === 'slow';
+  return (
+    <div className={`ob-style-dock-thumb${status === 'loaded' ? '' : ' is-loading'}${failed ? ' is-failed' : ''}`}>
+      <img
+        key={attempt}
+        ref={imgRef}
+        src={shownSrc}
+        alt={alt}
+        loading="eager"
+        decoding="async"
+        onLoad={() => report('loaded')}
+        onError={() => report('error')}
+      />
+      {failed && (
+        <button
+          type="button"
+          className="ob-style-dock-retry"
+          onClick={retry}
+          aria-label={tx(lang, `${alt} 이미지 다시 불러오기`, `Retry image: ${alt}`)}
+        >
+          <RotateCcw size={12} aria-hidden="true" />
+          <span>{tx(lang, '다시', 'Retry')}</span>
+        </button>
+      )}
+    </div>
+  );
+}
 
 interface StarterStylePickerModalProps {
   selectedStyle: StarterStyleKey;
@@ -64,10 +139,33 @@ export default function StarterStylePickerModal({
     [draftStyle, personalColor, gender, ageGroup, heightCm, weightKg, bodyShape]
   );
 
+  // Preview images per style can take a moment on a slow network: tiles shimmer until they load,
+  // and confirm waits until every tile has loaded, failed or stalled (failed and stalled tiles
+  // show a retry and are announced, so nobody adds a wardrobe they could not see without knowing).
+  const [tileStatuses, setTileStatuses] = useState<ReadonlyMap<string, StarterTileStatus>>(() => new Map());
+  const setTileStatus = useCallback((tileKey: string, status: StarterTileStatus) => {
+    setTileStatuses((prev) => {
+      if (prev.get(tileKey) === status) return prev;
+      const next = new Map(prev);
+      next.set(tileKey, status);
+      return next;
+    });
+  }, []);
+  const tileKeys = useMemo(() => previewItems.map((item) => `${draftStyle}-${item.key}`), [previewItems, draftStyle]);
+  const previewSummary = summarizeStarterPreview(tileKeys, tileStatuses);
+  const previewReady = previewSummary.ready;
+  const tileStatusHandlers = useMemo(() => {
+    const handlers = new Map<string, (status: StarterTileStatus) => void>();
+    for (const key of tileKeys) handlers.set(key, (status) => setTileStatus(key, status));
+    return handlers;
+  }, [tileKeys, setTileStatus]);
+
   const activeStyleName = isEn ? activePreset.en : activePreset.ko;
   const ctaLabel = submitting
     ? tx(lang, '기본 옷 담는 중...', 'Adding starter wardrobe...')
-    : confirmLabelMode === 'continue'
+    : !previewReady
+      ? tx(lang, '미리보기 불러오는 중...', 'Loading preview...')
+      : confirmLabelMode === 'continue'
       ? tx(lang, `${activePreset.ko} 6벌 담고 계속`, `Add ${activePreset.en} (6) & Continue`)
       : tx(lang, `${activePreset.ko} 6벌로 선택하기`, `Select ${activePreset.en} (6 Pieces)`);
 
@@ -166,7 +264,7 @@ export default function StarterStylePickerModal({
           </div>
 
           {/* Live 6-Piece High-Resolution Preview Dock */}
-          <div className="ob-style-dock" aria-live="polite">
+          <div className="ob-style-dock">
             <div className="ob-style-dock-head">
               <span className="ob-style-dock-title">
                 {tx(lang, `${activeStyleName} 6벌 미리보기`, `${activeStyleName} Preview`)}
@@ -181,20 +279,15 @@ export default function StarterStylePickerModal({
             <div className="ob-style-dock-grid">
               {previewItems.map((item) => {
                 const itemName = isEn ? item.name_en : item.name;
+                const tileKey = `${draftStyle}-${item.key}`;
                 return (
-                  <div
-                    key={`${draftStyle}-${item.key}`}
-                    className="ob-style-dock-tile"
-                    title={itemName}
-                  >
-                    <div className="ob-style-dock-thumb">
-                      <img
-                        src={withPublicBaseUrl(item.image_url)}
-                        alt={itemName}
-                        loading="eager"
-                        decoding="async"
-                      />
-                    </div>
+                  <div key={tileKey} className="ob-style-dock-tile" title={itemName}>
+                    <StarterPreviewThumb
+                      src={withPublicBaseUrl(item.image_url)}
+                      alt={itemName}
+                      lang={lang}
+                      onStatus={tileStatusHandlers.get(tileKey) ?? (() => undefined)}
+                    />
                     <span className="ob-style-dock-slot">
                       {formatStarterSlotLabel(item.category, lang)}
                     </span>
@@ -205,18 +298,22 @@ export default function StarterStylePickerModal({
           </div>
         </div>
 
+        <p className="sr-only" role="status" aria-live="polite" data-starter-preview-status="true">
+          {describeStarterPreview(previewSummary, isEn)}
+        </p>
+
         <div className="ob-style-modal-foot">
           <button
             id="onboarding-style-confirm-btn"
             type="button"
             className="ob-primary-cta"
-            disabled={submitting}
+            disabled={submitting || !previewReady}
             onClick={() => {
               triggerHaptic('medium');
               onConfirm(draftStyle);
             }}
           >
-            {submitting && <Loader2 size={16} className="hig-spin" aria-hidden="true" />}
+            {(submitting || !previewReady) && <Loader2 size={16} className="hig-spin" aria-hidden="true" />}
             <span>{ctaLabel}</span>
           </button>
         </div>
