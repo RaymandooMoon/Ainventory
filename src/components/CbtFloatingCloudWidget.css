@@ -13,6 +13,12 @@
   will-change: transform;
 }
 
+/* The closet AI chat docks along the bottom edge, where the button rests by default;
+   step aside while it is open so its controls stay reachable. */
+body:has([data-closet-ai-sheet='true']) .cbt-cloud-fab-anchor {
+  visibility: hidden;
+}
+
 .cbt-cloud-fab {
   position: relative;
   z-index: 10100;
