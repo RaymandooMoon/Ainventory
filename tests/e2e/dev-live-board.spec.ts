@@ -65,13 +65,12 @@ test('[UPM-OPS-06] without a sign-in the board shows only the sign-in line', asy
 });
 
 for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]] as const) {
-  test(`[UPM-OPS-06] signed in, the board shows the measured state and unread parts say why (${name})`, async ({ page }, info) => {
+  test(`[UPM-OPS-06] signed in, the board shows the measured state and unread parts say why (${name})`, async ({ page }) => {
     await page.route(BOARD_URL, (route) => route.fulfill({ json: board() }));
     await openDev(page, width, height);
     if (name === 'phone') await page.getByTestId('dev-board-strip').getByRole('button').click();
     await expect(page.getByTestId('dev-board-counts')).toHaveText('작업 중1내 확인2열린 PR2실패1');
     await expect(page.getByTestId('dev-board-partial')).toContainText('케미');
-    await page.screenshot({ path: `test-results/dev-board/${info.project.name}-${name}-strip.png` });
 
     await page.getByTestId('dev-board-open').click();
     const panel = page.getByTestId('dev-board-panel');
@@ -82,8 +81,5 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]
     await expect(panel.getByTestId('dev-board-engines')).toContainText('읽지 못함');
     const drawer = page.getByTestId('slice-project-monitor-drawer');
     expect(await drawer.evaluate((el) => el.scrollWidth - el.clientWidth), 'no sideways scroll').toBeLessThanOrEqual(1);
-    await page.screenshot({ path: `test-results/dev-board/${info.project.name}-${name}-panel.png` });
-    await panel.getByTestId('dev-board-engines').scrollIntoViewIfNeeded();
-    await page.screenshot({ path: `test-results/dev-board/${info.project.name}-${name}-panel-end.png` });
   });
 }
