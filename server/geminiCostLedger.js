@@ -17,6 +17,7 @@
  */
 
 import { estimateGeminiCostUsd, GEMINI_PRICE_TABLE } from './geminiCostPriceTable.js';
+import { resolveOpsAlertRecipient } from './opsAlertRecipient.js';
 
 export const DEFAULT_GEMINI_MONTHLY_CAP_USD = 200;
 export const GEMINI_CAP_WARN_RATIO = 0.8;
@@ -408,7 +409,7 @@ export async function defaultGeminiCapNotifier(alert) {
   });
   return deliverResendEmail({
     ...rendered,
-    toEmail: env.CBT_FOUNDER_EMAIL || env.NEWSLETTER_NOTIFY_EMAIL || env.NOTIFY_TO_EMAIL || '',
+    toEmail: resolveOpsAlertRecipient(env),
     fromEmail: env.OPS_BRIEFING_FROM_EMAIL || env.RESEND_FROM_EMAIL || '',
     resendApiKey,
   });

@@ -44,3 +44,17 @@ fakes for `WebSocketPair` and DO SQL), `tests/api/hqRealtime.test.ts` (ticket ro
 Not done yet: a Cloudflare rate-limiting rule on `/ws` and `/internal/*` (set at deploy time),
 and revocation when a member is removed or a role changes (those routes do not exist yet).
 The cost spike (10k concurrent sockets with k6 + `wrangler tail`) needs a deployed preview and is not done.
+
+## 운영 서명 키 넣기 (의장님 단계, 12/22 결정)
+키 값은 만들거나 넣는 일을 의장님만 합니다. 값은 채팅·메일·커밋에 붙여넣지 않습니다.
+
+언제: 운영 워커 `ainvtry-hq-realtime`이 배포된 뒤입니다. 지금은 미리보기만 있고, 운영 배포는
+제품명·도메인이 정해진 뒤(D7, 제품명·랜딩은 CBT 뒤로 미룸)에 합니다.
+
+1. Google Cloud 콘솔 → Secret Manager → `AINVENTORY_HQ_DO_INTERNAL_SIGNING_KEY`를 엽니다.
+   - 사용 설정된 버전이 있으면: 최신 버전의 ⋮ → "보안 비밀 값 보기"로 값을 복사합니다.
+     Cloud Run에는 다음 배포 때 같은 값이 자동으로 들어갑니다.
+   - 없으면: Cloud Shell에서 `openssl rand -hex 32`로 새 값을 만들어 "새 버전"으로 넣고, 그 값을 복사합니다.
+2. Cloudflare 대시보드 → Workers & Pages → `ainvtry-hq-realtime` → Settings → Variables and Secrets →
+   Add → Type `Secret`, Name `HQ_DO_INTERNAL_SIGNING_KEY` → 1번 값 붙여넣기 → Deploy.
+3. 넣었다고만 알려 주시면, 워커 `/health`가 `configured: true`인지, `/dev`가 실시간 방으로 붙는지 확인합니다.
