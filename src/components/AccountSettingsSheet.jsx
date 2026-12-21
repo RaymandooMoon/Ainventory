@@ -43,7 +43,10 @@ import {
   applyThemePreference,
   emitStatusCapsule,
   getStoredThemePreference,
+  isNativeCapacitorApp,
+  isNativeCapacitorShellSync,
   openExternalOAuthUrl,
+  shouldShowNotificationSettings,
   triggerHaptic,
 } from '../utils/nativeBridge.ts';
 import { getOfflineQueueCount, purgeAllLocalUserData } from '../utils/offlineSync.ts';
@@ -70,6 +73,7 @@ import {
 } from '../utils/weatherSurfaceTheme.ts';
 import BrandLogo from './auth/BrandLogo.tsx';
 import AiConnectorSettingsPanel from './ai/AiConnectorSettingsPanel.tsx';
+import AiConsentSettingRow from './common/AiConsentSettingRow.tsx';
 import { LegalDisclosureModal, ResponsiveSheetModal } from './common/AppUI.jsx';
 
 /**
@@ -97,6 +101,7 @@ function AccountSettingsContent({
   onLogout,
   onAccountDeleted,
   onOpenLegalDoc,
+  onUserUpdated,
 }) {
   const [themePref, setThemePref] = useState(() => getStoredThemePreference());
   const [navOpacity, setNavOpacity] = useState(() => getStoredNavOpacity());
@@ -177,6 +182,21 @@ function AccountSettingsContent({
   const [passwordError, setPasswordError] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
   const canManageLinkedAccounts = Boolean(user) && !user?.isSampleDemo && !isSiteDemo;
+  // Native push is not wired yet: hide notification toggles inside the iOS/Android app.
+  const [isNativeShell, setIsNativeShell] = useState(() => isNativeCapacitorShellSync());
+  useEffect(() => {
+    let active = true;
+    void isNativeCapacitorApp().then((native) => {
+      if (active && native) setIsNativeShell(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const showNotificationSettings = shouldShowNotificationSettings({
+    canManageAccount: canManageLinkedAccounts,
+    isNativeShell,
+  });
   const [providersState, setProvidersState] = useState(() => ({
     loaded: false,
     hasPassword: (user?.authProvider || 'email') === 'email',
@@ -212,7 +232,7 @@ function AccountSettingsContent({
   }, []);
 
   useEffect(() => {
-    if (!canManageLinkedAccounts) return undefined;
+    if (!showNotificationSettings) return undefined;
     let active = true;
     apiFetch('/notifications/prefs', { timeoutMs: 3500 })
       .then((res) => {
@@ -235,7 +255,7 @@ function AccountSettingsContent({
     return () => {
       active = false;
     };
-  }, [canManageLinkedAccounts]);
+  }, [showNotificationSettings]);
 
   const registerWebPushIfAvailable = async (vapidPublicKey) => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -1117,6 +1137,15 @@ function AccountSettingsContent({
             <span>{tx(lang, '체형 설정', 'Body Profile')}</span>
           </button>
         </div>
+
+        {canManageLinkedAccounts && (
+          <AiConsentSettingRow
+            user={user}
+            lang={lang}
+            theme={theme}
+            onUserUpdated={onUserUpdated}
+          />
+        )}
       </div>
 
       {/* Explicit 2-Pill Language Switcher (한국어 / English) */}
@@ -1328,7 +1357,7 @@ function AccountSettingsContent({
       </div>
 
       {/* Wave 4: Push & Daily Weather / Weekly Sleeper Reminder Preferences */}
-      {canManageLinkedAccounts && (
+      {showNotificationSettings && (
         <div className="hig-sheet-card" data-account-notifications-card="true">
           <div className="hig-caption" style={{ marginBottom: 8 }}>
             <Bell size={13} style={{ verticalAlign: 'text-bottom', marginRight: 5 }} />
@@ -1893,6 +1922,7 @@ export default function AccountSettingsSheet({
   onOpenClosetAi,
   onLogout,
   onAccountDeleted,
+  onUserUpdated,
   focusSection = null,
 }) {
   const [legalDoc, setLegalDoc] = useState(null);
@@ -1938,6 +1968,7 @@ export default function AccountSettingsSheet({
             onLogout={onLogout}
             onAccountDeleted={onAccountDeleted}
             onOpenLegalDoc={setLegalDoc}
+            onUserUpdated={onUserUpdated}
           />
         )}
       </ResponsiveSheetModal>

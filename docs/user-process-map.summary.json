@@ -1,10 +1,10 @@
 {
-  "total": 46,
-  "e2eCovered": 46,
-  "apiOrUnitCovered": 46,
+  "total": 47,
+  "e2eCovered": 47,
+  "apiOrUnitCovered": 47,
   "e2ePct": 100,
-  "p0Total": 14,
-  "p0E2eCovered": 14,
+  "p0Total": 15,
+  "p0E2eCovered": 15,
   "uncoveredE2eIds": [],
   "byDomain": [
     {
@@ -59,9 +59,9 @@
       "domain": "account",
       "code": "G",
       "labelKo": "구독 · 계정 · 알림 · PIPA 삭제",
-      "total": 11,
-      "e2eCovered": 11,
-      "apiOrUnitCovered": 11
+      "total": 12,
+      "e2eCovered": 12,
+      "apiOrUnitCovered": 12
     },
     {
       "domain": "ops",

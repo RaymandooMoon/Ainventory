@@ -104,7 +104,14 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
       'Could not load 360° angles. Please try again'
     );
   }
-  if (code === 'daily_vton_quota_exceeded') {
+  if (code === 'ai_consent_declined') {
+    return pick(
+      lang,
+      'Google AI 처리에 동의하면 피팅 이미지를 만들 수 있어요',
+      'Allow Google AI processing to create try-on images'
+    );
+  }
+    if (code === 'daily_vton_quota_exceeded') {
     return pick(lang, 'AI 피팅 이용 한도에 도달했어요', 'You reached your AI fitting limit');
   }
   if (code === 'premium_required_360') {
