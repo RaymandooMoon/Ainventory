@@ -26,7 +26,7 @@ import { fetchServerProfileConfig } from './services/profileConfigService.ts';
 import {
   getStoredSkinProfile,
   saveStoredSkinProfile,
-} from './services/skinToneAnalyzer.ts';
+} from './services/skinProfileStore.ts';
 import {
   FACE_MEMORY_EVENT,
   hasMemorizedFaceMetaSync,
@@ -111,8 +111,6 @@ import {
 import LoginPortalParticleWave from './components/auth/LoginPortalParticleWave.tsx';
 import OnboardingResumeBanner from './components/onboarding/OnboardingResumeBanner.tsx';
 import DeviceFacePrivacyBanner from './components/common/DeviceFacePrivacyBanner.tsx';
-import PremiumCbtUpgradeModal from './components/common/PremiumCbtUpgradeModal.tsx';
-import ProSubscriptionModal from './components/ProSubscriptionModal.tsx';
 import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.js';
 import {
   clearOnboardingStarterCapsule,
@@ -129,7 +127,6 @@ import { canAccessAdminMegascansLab } from './three/megascans/megascansAccess.ts
 import './styles/inventoryRarity.css';
 import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
-import { exchangeOpenRouterPkce, fetchMcpOAuthConsentRequest } from './services/alwaysOnAiService.ts';
 import { clearCachedClosetAiHistory } from './services/closetAiHistoryStore.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
@@ -162,6 +159,10 @@ const WeatherGlassScissorOverlay = lazy(
   () => import('./components/weather/WeatherGlassScissorOverlay.tsx')
 );
 const CbtFloatingCloudWidget = lazy(() => import('./components/CbtFloatingCloudWidget.tsx'));
+const PremiumCbtUpgradeModal = lazyWithChunkRetry(
+  () => import('./components/common/PremiumCbtUpgradeModal.tsx')
+);
+const ProSubscriptionModal = lazyWithChunkRetry(() => import('./components/ProSubscriptionModal.tsx'));
 const WardrobeCareArchiveSheet = lazyWithChunkRetry(
   () => import('./components/WardrobeCareArchiveSheet.tsx')
 );
@@ -378,6 +379,8 @@ export default function App() {
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
+  const [premiumCbtUpgradeModalMounted, setPremiumCbtUpgradeModalMounted] = useState(false);
+  const [proSubscriptionModalMounted, setProSubscriptionModalMounted] = useState(false);
   const [proSubscriptionModalOpen, setProSubscriptionModalOpen] = useState(false);
   const [careArchiveModal, setCareArchiveModal] = useState({ open: false, tab: 'care' });
   const [careArchiveMapOpen, setCareArchiveMapOpen] = useState(false);
@@ -486,6 +489,7 @@ export default function App() {
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       void (async () => {
         try {
+          const { exchangeOpenRouterPkce } = await import('./services/alwaysOnAiService.ts');
           await exchangeOpenRouterPkce(openRouterCode, openRouterState);
           showToast(
             tx(langRef.current, 'OpenRouter 계정이 연결되었습니다.', 'OpenRouter account connected.')
@@ -509,6 +513,7 @@ export default function App() {
     if (mcpConsentReqId) {
       void (async () => {
         try {
+          const { fetchMcpOAuthConsentRequest } = await import('./services/alwaysOnAiService.ts');
           const res = await fetchMcpOAuthConsentRequest(mcpConsentReqId);
           if (res?.ok && res.consent) {
             setMcpOAuthRequest({
@@ -2220,6 +2225,7 @@ export default function App() {
         return true;
       }
       setPremiumUpgradeError(null);
+      setPremiumCbtUpgradeModalMounted(true);
       setPremiumPrompt({
         featureKey: normalizedKey,
         onUnlocked: typeof onUnlocked === 'function' ? onUnlocked : null,
@@ -2724,7 +2730,10 @@ export default function App() {
             onOpenAdminPage={handleOpenAdminPage}
             onOpenMegascansLab={canOpenMegascansLab ? handleOpenMegascansLab : undefined}
             onRequestPremiumFeature={handleRequestPremiumFeature}
-            onOpenProSubscription={() => setProSubscriptionModalOpen(true)}
+            onOpenProSubscription={() => {
+              setProSubscriptionModalMounted(true);
+              setProSubscriptionModalOpen(true);
+            }}
             onOpenCareArchive={(tab = 'care') =>
               setCareArchiveModal({ open: true, tab })
             }
@@ -2766,26 +2775,34 @@ export default function App() {
         onClose={() => setPermissionDeniedDetail(null)}
       />
 
-      <PremiumCbtUpgradeModal
-        open={Boolean(premiumPrompt)}
-        featureKey={premiumPrompt?.featureKey || 'general'}
-        lang={lang}
-        theme={resolvedTheme}
-        upgrading={upgradingPremium}
-        errorMessage={premiumUpgradeError}
-        onConfirmUpgrade={handleConfirmCbtPremiumUpgrade}
-        onClose={handleClosePremiumPrompt}
-      />
+      {(Boolean(premiumPrompt) || premiumCbtUpgradeModalMounted) && (
+        <Suspense fallback={null}>
+          <PremiumCbtUpgradeModal
+            open={Boolean(premiumPrompt)}
+            featureKey={premiumPrompt?.featureKey || 'general'}
+            lang={lang}
+            theme={resolvedTheme}
+            upgrading={upgradingPremium}
+            errorMessage={premiumUpgradeError}
+            onConfirmUpgrade={handleConfirmCbtPremiumUpgrade}
+            onClose={handleClosePremiumPrompt}
+          />
+        </Suspense>
+      )}
 
-      <ProSubscriptionModal
-        open={proSubscriptionModalOpen}
-        onClose={() => setProSubscriptionModalOpen(false)}
-        user={user}
-        lang={lang}
-        theme={resolvedTheme}
-        onUserUpdated={(updated) => setUser((prev) => ({ ...(prev || {}), ...updated }))}
-        showToast={showToast}
-      />
+      {(proSubscriptionModalOpen || proSubscriptionModalMounted) && (
+        <Suspense fallback={null}>
+          <ProSubscriptionModal
+            open={proSubscriptionModalOpen}
+            onClose={() => setProSubscriptionModalOpen(false)}
+            user={user}
+            lang={lang}
+            theme={resolvedTheme}
+            onUserUpdated={(updated) => setUser((prev) => ({ ...(prev || {}), ...updated }))}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {careArchiveModal.open && (
         <Suspense fallback={null}>

@@ -1,5 +1,5 @@
 import { hexToRgb, rgbToCieLab, rgbToHex } from '../shared/colorMath.js';
-import type { PersonalColorSeasonKey } from './skinToneAnalyzer.ts';
+import type { PersonalColorSeasonKey } from './skinProfileStore.ts';
 
 export type MstLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
