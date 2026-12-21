@@ -61,7 +61,7 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
     assert.match(page, /href="\/app\/account\/delete"/);
     assert.match(page, /계정 및 개인 데이터 영구 삭제/);
     assert.doesNotMatch(page, /(password|비밀번호)\s*[:=]/i);
-    assert.match(read('docs/STORE_SUBMISSION_CHECKLIST.md'), /대표님 결정 필요/);
+    assert.match(read('docs/STORE_SUBMISSION_CHECKLIST.md'), /## 8\. 대표님 결정과 진행 상태/);
   });
 
   it('ships iPhone only, declares exempt encryption and keeps no iPad-only plist keys (owner 12, 14)', () => {
@@ -168,5 +168,28 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
       assert.ok(!wrangler.includes(`"${route}`), `${route} must stay a plain static asset`);
     }
     assert.match(read('vite.site.config.ts'), /publicDir: path\.resolve\(rootDir, 'public'\)/);
+  });
+
+  it('records every owner store decision (7-19) and the store form values in the checklist', () => {
+    const checklist = read('docs/STORE_SUBMISSION_CHECKLIST.md');
+    const section8 = checklist.slice(checklist.indexOf('## 8. 대표님 결정과 진행 상태'));
+    for (let n = 7; n <= 19; n += 1) {
+      assert.match(section8, new RegExp(`^\\| ${n} \\(\\d+\\) \\|`, 'm'), `decision ${n} row`);
+    }
+    assert.match(checklist, /\| Privacy Policy URL \| `https:\/\/ainvtry\.com\/privacy\/` \|/);
+    assert.match(checklist, /\| Support URL \| `https:\/\/ainvtry\.com\/support\/` \|/);
+    assert.match(checklist, /TARGETED_DEVICE_FAMILY = 1` \(iPhone 전용/);
+    assert.match(checklist, /ITSAppUsesNonExemptEncryption = false/);
+    assert.match(checklist, /만 18세 이상/);
+    assert.match(checklist, /onboarding_demo/);
+    // Body measurements are Other User Content, never Health.
+    assert.match(checklist, /\| Other User Content \|[^\n]*신체 치수/);
+    assert.match(checklist, /\| Other user-generated content \|[^\n]*신체 치수/);
+    assert.doesNotMatch(checklist, /\| 신체 치수·체지방률 등 \| \*\*결정 필요\*\*/);
+    // English App Review notes explain the demo sign-in and shared-demo deletion.
+    const notes = checklist.slice(checklist.indexOf('### 3-5.'), checklist.indexOf('### 3-6.'));
+    assert.match(notes, /Try onboarding from the start/);
+    assert.match(notes, /erases all data in it and signs you out/);
+    assert.match(notes, /https:\/\/ainvtry\.com\/privacy\//);
   });
 });
