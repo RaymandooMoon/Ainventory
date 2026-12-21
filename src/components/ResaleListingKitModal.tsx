@@ -100,10 +100,13 @@ export default function ResaleListingKitModal({
     [targetGarment, platform, lang, includePurchaseProof, includeCareHistory, storedLastWashed]
   );
   const [editableCopy, setEditableCopy] = useState(generated.body);
+  const [draftEdited, setDraftEdited] = useState(false);
 
   useEffect(() => {
-    setEditableCopy(generated.body);
-  }, [generated.body]);
+    if (!draftEdited) {
+      setEditableCopy(generated.body);
+    }
+  }, [generated.body, draftEdited]);
 
   useEffect(() => {
     if (open) {
@@ -111,6 +114,7 @@ export default function ResaleListingKitModal({
       setCopied(false);
       setIncludePurchaseProof(true);
       setIncludeCareHistory(true);
+      setDraftEdited(false);
     }
   }, [open, initialTab, targetGarment?.id]);
 
@@ -197,6 +201,12 @@ export default function ResaleListingKitModal({
         }),
     [ootdItems, lang]
   );
+
+  const handleResetGeneratedCopy = () => {
+    triggerHaptic('selection');
+    setDraftEdited(false);
+    setEditableCopy(generated.body);
+  };
 
   const handleCopyListing = async () => {
     try {
@@ -474,11 +484,31 @@ export default function ResaleListingKitModal({
                 </div>
               ) : null}
 
+              {draftEdited ? (
+                <div className="resale-draft-notice" data-resale-draft-edited="true">
+                  <span className="resale-draft-notice-text">
+                    {tx(lang, '직접 수정한 문구를 유지 중이에요.', 'Keeping your edited draft.')}
+                  </span>
+                  <button
+                    type="button"
+                    className="resale-draft-reset-btn"
+                    data-resale-reset-copy-btn="true"
+                    onClick={handleResetGeneratedCopy}
+                  >
+                    {tx(lang, '자동 문구 다시 넣기', 'Restore auto copy')}
+                  </button>
+                </div>
+              ) : null}
+
               <textarea
                 className="resale-copy-textarea"
                 aria-label={tx(lang, '중고 판매글 초안', 'Resale listing draft')}
                 value={editableCopy}
-                onChange={(e) => setEditableCopy(e.target.value)}
+                onChange={(e) => {
+                  const nextValue = e.target.value;
+                  setEditableCopy(nextValue);
+                  setDraftEdited(nextValue !== generated.body);
+                }}
               />
             </>
           ) : (

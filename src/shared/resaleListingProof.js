@@ -22,15 +22,6 @@ const CHANNEL_LABELS = Object.freeze({
   in_store: { ko: '오프라인 매장', en: 'In-store' },
 });
 
-/** @type {Readonly<Record<string, { ko: string; en: string }>>} */
-const STORE_ALIASES = Object.freeze({
-  '공식 온라인': { ko: '공식 온라인', en: 'Official online' },
-  '공식 온라인몰': { ko: '공식 온라인', en: 'Official online' },
-  'official online': { ko: '공식 온라인', en: 'Official online' },
-  '오프라인 매장': { ko: '오프라인 매장', en: 'In-store' },
-  'in-store': { ko: '오프라인 매장', en: 'In-store' },
-});
-
 /** @type {Readonly<Record<string, string>>} */
 const CLEAN_MAP = Object.freeze({
   dry_clean: 'dry_clean', dry_clean_only: 'dry_clean', dryclean: 'dry_clean', 'dry-clean': 'dry_clean', 드라이클리닝: 'dry_clean', 드라이: 'dry_clean',
@@ -172,10 +163,9 @@ export function sanitizeStoreOrChannel(raw) {
 /** @param {unknown} rawReceipt */
 function pickReceiptFields(rawReceipt) {
   const r = asObj(rawReceipt);
-  if (!r) return { month: null, store: null, priceKrw: null, marked: false };
+  if (!r) return { month: null, priceKrw: null, marked: false };
   return {
     month: normalizeYearMonth(r.purchaseDate ?? r.purchase_date ?? r.date),
-    store: sanitizeStoreOrChannel(r.storeName ?? r.store_name ?? r.store ?? r.channel ?? r.merchant),
     priceKrw: parseSafePriceKrw(
       r.totalAmountKrw ?? r.total_amount_krw ?? r.pricePaid ?? r.price_paid ?? r.amountKrw ?? r.amount_krw ?? r.amount ?? r.price
     ),
@@ -195,14 +185,12 @@ export function whitelistPurchaseProof(garment, receiptOverride = null) {
   /** @type {Record<string, any>} */
   const g = asObj(garment) || {};
   let rMonth = null;
-  let rStore = null;
   let rPrice = null;
   let rMarked = false;
 
   for (const src of [receiptOverride, g.receipt, g.receipt_meta, g.receipt_meta_json]) {
     const p = pickReceiptFields(src);
     if (!rMonth && p.month) rMonth = p.month;
-    if (!rStore && p.store) rStore = p.store;
     if (rPrice === null && p.priceKrw !== null) rPrice = p.priceKrw;
     if (p.marked) rMarked = true;
   }
@@ -214,29 +202,17 @@ export function whitelistPurchaseProof(garment, receiptOverride = null) {
     String(g.receipt_verified_at || '').trim()
   );
   const acq = String(g.acquisition_type || '').trim().toLowerCase();
-  const channelKey = Object.prototype.hasOwnProperty.call(ACQ_CHANNEL, acq) ? ACQ_CHANNEL[acq] : null;
+  const storeChannelKey = Object.prototype.hasOwnProperty.call(ACQ_CHANNEL, acq) ? ACQ_CHANNEL[acq] : null;
   const purchaseMonth = normalizeYearMonth(g.purchase_date) || rMonth || null;
-  const storeName = sanitizeStoreOrChannel(g.purchase_store) || rStore || null;
-  const storeChannelKey = storeName ? null : channelKey;
-  const hasData = Boolean(hasReceipt || purchaseMonth || storeName || storeChannelKey);
+  const hasData = Boolean(hasReceipt || purchaseMonth || storeChannelKey);
   const priceKrw = hasData ? (rPrice ?? parseSafePriceKrw(g.price ?? g.purchase_price) ?? null) : null;
-  return Object.freeze({ hasData, hasReceipt, purchaseMonth, storeName, storeChannelKey, priceKrw });
+  return Object.freeze({ hasData, hasReceipt, purchaseMonth, storeName: null, storeChannelKey, priceKrw });
 }
 
-/** @param {string | null} storeName @param {string | null} channelKey @param {string} [lang='ko'] */
-function localizeStore(storeName, channelKey, lang = 'ko') {
-  const isEn = lang === 'en';
-  if (storeName) {
-    const low = storeName.toLowerCase();
-    const alias = Object.prototype.hasOwnProperty.call(STORE_ALIASES, low)
-      ? STORE_ALIASES[low]
-      : Object.prototype.hasOwnProperty.call(STORE_ALIASES, storeName)
-        ? STORE_ALIASES[storeName]
-        : null;
-    return alias ? (isEn ? alias.en : alias.ko) : storeName;
-  }
+/** @param {string | null} channelKey @param {string} [lang='ko'] */
+function localizeChannel(channelKey, lang = 'ko') {
   if (channelKey && Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, channelKey)) {
-    return isEn ? CHANNEL_LABELS[channelKey].en : CHANNEL_LABELS[channelKey].ko;
+    return lang === 'en' ? CHANNEL_LABELS[channelKey].en : CHANNEL_LABELS[channelKey].ko;
   }
   return null;
 }
@@ -245,7 +221,7 @@ function localizeStore(storeName, channelKey, lang = 'ko') {
 export function formatPurchaseProofLine(proof, lang = 'ko') {
   if (!proof || !proof.hasData) return null;
   const isEn = lang === 'en';
-  const store = localizeStore(proof.storeName, proof.storeChannelKey, lang);
+  const store = localizeChannel(proof.storeChannelKey, lang);
   const price = proof.priceKrw !== null ? formatResalePriceKrw(proof.priceKrw, lang) : '';
   const details = [proof.purchaseMonth, store, price].filter(Boolean);
   if (proof.hasReceipt) {
@@ -365,7 +341,6 @@ export function whitelistCareHistory(garment, options = {}) {
   const lastWornMonth = latestYm(g.last_worn_date, logs.lastMonth);
   const evs = readCareEvents(opts.careEvents ?? g.care_events ?? g.careEvents ?? g.care_history, opts.repairs ?? g.repairs);
   const directWash = latestYm(g.last_washed_date, opts.lastWashedDate);
-  const dryCount = safeCount(g.dry_clean_count);
   const washCount = safeCount(g.wash_count);
 
   let cleaningMethod = null;
@@ -378,11 +353,6 @@ export function whitelistCareHistory(garment, options = {}) {
     methodLastCleanedMonth =
       evs.primary.method === 'wash' ? latestYm(evs.primary.lastMonth, directWash) : evs.primary.lastMonth;
     lastCleanedMonth = latestYm(evs.latestMonth, directWash);
-  } else if (dryCount > 0) {
-    cleaningMethod = 'dry_clean';
-    cleaningCount = dryCount;
-    methodLastCleanedMonth = null;
-    lastCleanedMonth = directWash;
   } else if (washCount > 0 || directWash !== null) {
     cleaningMethod = 'wash';
     cleaningCount = washCount;
@@ -441,11 +411,11 @@ export function formatCareHistoryLines(care, lang = 'ko') {
     } else if (care.cleaningCount > 0) {
       cleanParts.push(isEn ? `${m.enPast} ${care.cleaningCount} ${w}` : `${m.ko} ${care.cleaningCount}회`);
     } else if (methodLast) {
-      cleanParts.push(isEn ? `${m.enLast} ${methodLast}` : `마지막 ${m.ko} ${methodLast}`);
+      cleanParts.push(isEn ? `${m.enLast}: ${methodLast}` : `최근 ${m.ko}: ${methodLast}`);
     }
     if (isSpecific && care.lastCleanedMonth && (!methodLast || care.lastCleanedMonth > methodLast)) {
       cleanParts.push(
-        isEn ? `${CLEAN_LABELS.wash.enLast} ${care.lastCleanedMonth}` : `마지막 ${CLEAN_LABELS.wash.ko} ${care.lastCleanedMonth}`
+        isEn ? `${CLEAN_LABELS.wash.enLast}: ${care.lastCleanedMonth}` : `최근 ${CLEAN_LABELS.wash.ko}: ${care.lastCleanedMonth}`
       );
     }
   }
@@ -478,11 +448,10 @@ export function formatCareHistoryLines(care, lang = 'ko') {
   } else if (care.repairStatus === 'recorded') {
     line2Parts.push(isEn ? 'Repair history: yes (details not recorded)' : '수선 이력 있음 (상세 미기록)');
   } else if (care.repairStatus === 'none') {
-    line2Parts.push(isEn ? 'No repair history' : '수선 이력 없음');
+    line2Parts.push(isEn ? 'No repairs recorded' : '기록된 수선 없음');
   }
   if (care.careLabelScanned) {
-    const lm = care.careLabelMethod && Object.prototype.hasOwnProperty.call(CLEAN_LABELS, care.careLabelMethod) ? CLEAN_LABELS[care.careLabelMethod] : null;
-    line2Parts.push(lm ? (isEn ? `Care label verified (${lm.enLbl})` : `세탁 라벨 확인 (${lm.koLbl})`) : (isEn ? 'Care label verified' : '세탁 라벨 확인'));
+    line2Parts.push(isEn ? 'Care label scanned' : '케어 라벨 스캔됨');
   }
   return [line1, line2Parts.join(' · ')].filter(Boolean).slice(0, 2);
 }
@@ -515,7 +484,7 @@ export function buildResaleListingProof(garment, options = {}) {
       hasData: purchase.hasData,
       hasReceipt: purchase.hasReceipt,
       purchaseMonth: purchase.purchaseMonth,
-      storeOrChannel: localizeStore(purchase.storeName, purchase.storeChannelKey, lang),
+      storeOrChannel: localizeChannel(purchase.storeChannelKey, lang),
       priceKrw: purchase.priceKrw,
       summary,
       bulletLine,

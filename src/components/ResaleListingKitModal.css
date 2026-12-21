@@ -301,6 +301,36 @@
   word-break: keep-all;
 }
 
+.resale-draft-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  background: var(--bg-surface, #f5f5f7);
+}
+
+.resale-draft-notice-text {
+  font-size: 0.72rem;
+  color: var(--ink-secondary, #515154);
+  word-break: keep-all;
+}
+
+.resale-draft-reset-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.14));
+  background: var(--card-bg, #ffffff);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.72rem;
+  font-weight: 680;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .resale-copy-textarea {
   width: 100%;
   min-height: 112px;
