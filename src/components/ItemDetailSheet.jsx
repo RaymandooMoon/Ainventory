@@ -2182,7 +2182,16 @@ function ItemDetailContent({
           name,
           brand,
           fabric,
-          price: Number(price) || garment.price || 0,
+          size: size.trim() || garment.size || '',
+          material_composition: materialComposition.trim() || garment.material_composition || '',
+          price: Number(String(price).replace(/[^0-9]/g, '')) || garment.price || 0,
+          purchase_date: purchaseDate.trim() || garment.purchase_date || '',
+          purchase_store: purchaseStore.trim() || garment.purchase_store || '',
+          care_tip: careTip.trim() || garment.care_tip || '',
+          garment_details: {
+            ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
+            care_profile: careProfile,
+          },
         }}
         lang={lang}
         showToast={showToast}

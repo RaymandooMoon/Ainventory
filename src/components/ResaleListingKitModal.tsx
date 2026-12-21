@@ -4,12 +4,25 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import {
+  LAUNDRY_BASKET_EVENT,
+  loadLaundryBasket,
+  syncLaundryBasketWithServer,
+} from '../services/laundryBasketStore.ts';
+import { buildResaleListingProof } from '../shared/resaleListingProof.js';
+import {
+  apiFetch,
+  getStoredToken,
+  isCookieSessionActive,
+  isSampleDemoMode,
+} from '../utils/api.ts';
+import {
   type OotdCardRatio,
   renderOotdShareCardPng,
   shareOrDownloadCardBlob,
 } from '../utils/ootdShareCard.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import {
+  type ResaleGarmentInput,
   type ResalePlatformKey,
   computeConditionGrade,
   extractResaleMeasurementRows,
@@ -24,7 +37,7 @@ export interface ResaleListingKitModalProps {
   open: boolean;
   onClose: () => void;
   initialTab?: 'resale' | 'ootd';
-  garment?: GarmentRecord | null;
+  garment?: ResaleGarmentInput | null;
   outfitGarments?: GarmentRecord[];
   outfitTitle?: string;
   weatherLabel?: string;
@@ -51,13 +64,40 @@ export default function ResaleListingKitModal({
   const [ratio, setRatio] = useState<OotdCardRatio>('9:16');
   const [showWeather, setShowWeather] = useState(true);
   const [showTags, setShowTags] = useState(true);
+  const [includePurchaseProof, setIncludePurchaseProof] = useState(true);
+  const [includeCareHistory, setIncludeCareHistory] = useState(true);
+  const [lastWashedByGarmentId, setLastWashedByGarmentId] = useState<Record<string, string>>(
+    () => loadLaundryBasket().lastWashedByGarmentId
+  );
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const targetGarment = garment || outfitGarments[0] || null;
+  const targetGarment: ResaleGarmentInput | null = garment || outfitGarments[0] || null;
+  const targetClosetKey = String(targetGarment?.closet_owner || '').trim();
+  const storedLastWashed =
+    targetGarment?.id != null ? lastWashedByGarmentId[String(targetGarment.id)] || null : null;
+
+  const proofBundle = useMemo(
+    () =>
+      targetGarment
+        ? buildResaleListingProof(targetGarment, {
+            lang,
+            lastWashedDate: storedLastWashed,
+          })
+        : null,
+    [targetGarment, lang, storedLastWashed]
+  );
+
   const generated = useMemo(
-    () => (targetGarment ? generateResaleListingCopy(targetGarment, platform, lang) : { title: '', body: '', recommendedPrice: 0 }),
-    [targetGarment, platform, lang]
+    () =>
+      targetGarment
+        ? generateResaleListingCopy(targetGarment, platform, lang, {
+            includePurchaseProof,
+            includeCareHistory,
+            lastWashedDate: storedLastWashed,
+          })
+        : { title: '', body: '', recommendedPrice: 0 },
+    [targetGarment, platform, lang, includePurchaseProof, includeCareHistory, storedLastWashed]
   );
   const [editableCopy, setEditableCopy] = useState(generated.body);
 
@@ -69,8 +109,58 @@ export default function ResaleListingKitModal({
     if (open) {
       setActiveTab(initialTab);
       setCopied(false);
+      setIncludePurchaseProof(true);
+      setIncludeCareHistory(true);
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, targetGarment?.id]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    setLastWashedByGarmentId(loadLaundryBasket().lastWashedByGarmentId);
+
+    const onLaundryChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ lastWashedByGarmentId?: Record<string, string> }>)
+        .detail;
+      if (detail?.lastWashedByGarmentId) {
+        setLastWashedByGarmentId(detail.lastWashedByGarmentId);
+      } else {
+        setLastWashedByGarmentId(loadLaundryBasket().lastWashedByGarmentId);
+      }
+    };
+    window.addEventListener(LAUNDRY_BASKET_EVENT, onLaundryChange);
+
+    const canSyncRemote =
+      Boolean(targetClosetKey) &&
+      targetClosetKey !== 'sample' &&
+      !isSampleDemoMode() &&
+      Boolean(getStoredToken() || isCookieSessionActive());
+
+    if (canSyncRemote) {
+      void syncLaundryBasketWithServer(targetClosetKey, (path, init) =>
+        apiFetch(
+          path,
+          init
+            ? {
+                method: init.method,
+                body: typeof init.body === 'string' ? init.body : undefined,
+              }
+            : undefined
+        )
+      )
+        .then((synced) => {
+          if (active && synced?.lastWashedByGarmentId) {
+            setLastWashedByGarmentId(synced.lastWashedByGarmentId);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener(LAUNDRY_BASKET_EVENT, onLaundryChange);
+    };
+  }, [open, targetClosetKey]);
 
   const sheetRef = useRef<HTMLDivElement>(null);
   useModalA11y({ open, containerRef: sheetRef, onClose });
@@ -323,6 +413,66 @@ export default function ResaleListingKitModal({
                   </span>
                 ) : null}
               </div>
+
+              {proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData) ? (
+                <div className="resale-proof-options" data-resale-proof-options="true">
+                  {proofBundle.purchase.hasData ? (
+                    <label
+                      className="resale-proof-option"
+                      data-resale-proof-option="purchase"
+                    >
+                      <input
+                        type="checkbox"
+                        className="resale-proof-checkbox"
+                        checked={includePurchaseProof}
+                        onChange={(e) => {
+                          triggerHaptic('selection');
+                          setIncludePurchaseProof(e.target.checked);
+                        }}
+                      />
+                      <span className="resale-proof-copy">
+                        <span className="resale-proof-label">
+                          {proofBundle.purchase.hasReceipt
+                            ? tx(lang, '구매 영수증 정보 포함', 'Include purchase receipt')
+                            : tx(lang, '구매 이력 포함', 'Include purchase details')}
+                        </span>
+                        {proofBundle.purchase.summary ? (
+                          <span className="resale-proof-preview tabular-nums">
+                            {proofBundle.purchase.summary}
+                          </span>
+                        ) : null}
+                      </span>
+                    </label>
+                  ) : null}
+
+                  {proofBundle.care.hasData ? (
+                    <label
+                      className="resale-proof-option"
+                      data-resale-proof-option="care"
+                    >
+                      <input
+                        type="checkbox"
+                        className="resale-proof-checkbox"
+                        checked={includeCareHistory}
+                        onChange={(e) => {
+                          triggerHaptic('selection');
+                          setIncludeCareHistory(e.target.checked);
+                        }}
+                      />
+                      <span className="resale-proof-copy">
+                        <span className="resale-proof-label">
+                          {tx(lang, '관리 · 세탁 이력 포함', 'Include care history')}
+                        </span>
+                        {proofBundle.care.lines.length > 0 ? (
+                          <span className="resale-proof-preview tabular-nums">
+                            {proofBundle.care.lines.join(' · ')}
+                          </span>
+                        ) : null}
+                      </span>
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
 
               <textarea
                 className="resale-copy-textarea"

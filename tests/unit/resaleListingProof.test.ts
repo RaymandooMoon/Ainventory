@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  buildResaleListingProof,
+  formatResalePriceKrw,
+  normalizeYearMonth,
+  sanitizeStoreOrChannel,
+  whitelistCareHistory,
+  whitelistPurchaseProof,
+} from '../../src/shared/resaleListingProof.js';
+import { type ResaleGarmentInput, generateResaleListingCopy } from '../../src/utils/resaleListingKit.ts';
+
+const ROOT = path.resolve(process.cwd());
+
+describe('Resale listing purchase proof & care history', () => {
+  it('whitelists receipt fields and strips card, order, contact, address, and barcode data', () => {
+    const sensitiveReceipt = {
+      proofType: 'receipt',
+      storeName: '공식 온라인 (카드번호: 4111-****-****-1234, Tel: 010-9876-5432)',
+      purchaseDate: '2025-03-18',
+      totalAmountKrw: 249999.6,
+      cardNumber: '4111-1111-1111-1234',
+      cardLast4: '1234',
+      cardIssuer: '현대카드',
+      approvalNumber: 'APPR-88990011',
+      orderNumber: 'ORD-20250318-998877',
+      receiptNumber: 'RCPT-445566',
+      buyerName: '홍길동',
+      phone: '010-9876-5432',
+      email: 'buyer@example.com',
+      address: '서울시 강남구 테헤란로 123 101호',
+      streetAddress: '123 Teheran-ro, Gangnam-gu',
+      postalCode: '06123',
+      barcode: '8801234567890',
+      barcodeText: '8801234567890',
+      imageSha256: 'deadbeefcafebabe00112233',
+    };
+
+    const garment: ResaleGarmentInput = {
+      id: 101,
+      name: '울 발마칸 코트',
+      brand: 'COS',
+      size: 'L',
+      price: 250000,
+      wear_count: 2,
+      barcode: '8801234567890',
+      ownership_proof_method: 'receipt',
+      receipt_image_url: '/uploads/private-receipt-999.jpg',
+      receipt_meta: sensitiveReceipt,
+      care_events: [
+        {
+          type: 'dry_clean',
+          date: '2026-11-09',
+          shopName: '강남명품세탁',
+          phone: '02-555-7777',
+          address: '서울시 강남구 압구정로 45',
+          receiptNumber: 'CLEAN-778899',
+          note: '고객 홍길동 요청',
+        },
+      ],
+      repairs: [],
+    };
+
+    const ko = generateResaleListingCopy(garment, 'danggeun', 'ko', { receipt: sensitiveReceipt });
+    const en = generateResaleListingCopy(garment, 'kream', 'en', { receipt: sensitiveReceipt });
+    const forbidden = [
+      '4111', '1234', '현대카드', 'APPR-88990011', 'ORD-20250318-998877', 'RCPT-445566',
+      '홍길동', '010-9876-5432', '02-555-7777', 'buyer@example.com', '테헤란로', '압구정로',
+      'Teheran-ro', '06123', '8801234567890', 'deadbeef', 'private-receipt-999',
+      '강남명품세탁', 'CLEAN-778899', '2025-03-18', '2026-11-09',
+    ];
+    for (const token of forbidden) {
+      assert.equal(ko.body.includes(token), false, `KO leaked: ${token}`);
+      assert.equal(en.body.includes(token), false, `EN leaked: ${token}`);
+    }
+    assert.ok(ko.body.includes('구매 영수증 보유 (2025-03, 공식 온라인, ₩250,000)'));
+    assert.ok(en.body.includes('Purchase receipt on file (2025-03, Official online, ₩250,000)'));
+  });
+
+  it('enforces month precision and scrubs embedded PII from store names', () => {
+    assert.equal(normalizeYearMonth('2025-03-28'), '2025-03');
+    assert.equal(normalizeYearMonth('2025.3.9'), '2025-03');
+    assert.equal(normalizeYearMonth('2025/03/18T12:34:56Z'), '2025-03');
+    assert.equal(normalizeYearMonth('2025년 3월 18일'), '2025-03');
+    assert.equal(normalizeYearMonth('20250318'), '2025-03');
+    assert.equal(normalizeYearMonth('2025-13-01'), null);
+    assert.equal(formatResalePriceKrw(249999.6, 'ko'), '₩250,000');
+    assert.equal(formatResalePriceKrw(189000, 'en'), '₩189,000');
+    assert.equal(sanitizeStoreOrChannel('COS 강남점 서울시 강남구 테헤란로 123 (06123)'), 'COS 강남점');
+    assert.equal(sanitizeStoreOrChannel('COS 강남점 테헤란로 123'), 'COS 강남점');
+    assert.equal(sanitizeStoreOrChannel('편집숍 성수이로7길 15-2 2층'), '편집숍');
+    assert.equal(sanitizeStoreOrChannel('29CM'), '29CM');
+    assert.equal(sanitizeStoreOrChannel('COS Atelier'), 'COS Atelier');
+    assert.equal(sanitizeStoreOrChannel('4111-****-****-1234'), null);
+    assert.equal(sanitizeStoreOrChannel('user@example.com'), null);
+  });
+
+  it('hides purchase proof and care history blocks when data is missing or toggled off', () => {
+    const bare: ResaleGarmentInput = {
+      id: 202,
+      name: '코튼 셔츠',
+      brand: 'Uniqlo',
+      price: 49900,
+      wear_count: 0,
+      acquisition_type: 'existing',
+      receipt_meta: {},
+      garment_details: { care_profile: { washMethod: 'machine_normal', source: 'inferred' } },
+      repairs: [],
+    };
+    const emptyBundle = buildResaleListingProof(bare, { lang: 'ko' });
+    assert.equal(emptyBundle.purchase.hasData, false);
+    assert.equal(emptyBundle.purchase.bulletLine, null);
+    assert.equal(emptyBundle.care.hasData, false);
+    assert.deepEqual([...emptyBundle.care.lines], []);
+
+    const piiOnly = whitelistPurchaseProof(
+      { name: '셔츠' },
+      { cardNumber: '4111-1111-1111-1234', buyerName: '홍길동', phone: '010-1111-2222', orderNumber: 'ORD-123456' }
+    );
+    assert.equal(piiOnly.hasData, false);
+
+    const bareKo = generateResaleListingCopy(bare, 'danggeun', 'ko');
+    assert.equal(bareKo.body.includes('구매 영수증'), false);
+    assert.equal(bareKo.body.includes('구매 이력'), false);
+    assert.equal(bareKo.body.includes('관리 이력'), false);
+    assert.equal(bareKo.body.includes('수선 이력'), false);
+
+    const rich: ResaleGarmentInput = {
+      id: 203,
+      name: '캐시미어 니트',
+      brand: 'COS',
+      price: 290000,
+      wear_count: 3,
+      purchase_date: '2025-03-04',
+      purchase_store: '공식 온라인',
+      ownership_proof_method: 'receipt',
+      last_washed_date: '2026-11-12',
+      wash_count: 2,
+    };
+    const toggledOff = generateResaleListingCopy(rich, 'bunjang', 'ko', {
+      includePurchaseProof: false,
+      includeCareHistory: false,
+    });
+    assert.equal(toggledOff.body.includes('구매 영수증'), false);
+    assert.equal(toggledOff.body.includes('관리 이력'), false);
+  });
+
+  it('formats Korean and English purchase proof and care history summaries', () => {
+    const garment: ResaleGarmentInput = {
+      id: 303,
+      name: '트렌치 코트',
+      brand: 'Burberry',
+      price: 1850000,
+      wear_count: 0,
+      purchase_date: '2025-03-21',
+      acquisition_type: 'new_online_url',
+      ownership_proof_method: 'receipt',
+      care_events: [
+        { type: 'dry_clean', date: '2025-11-04' },
+        { type: 'dry_clean', date: '2026-04-12' },
+        { type: 'dry_clean', date: '2026-11-19' },
+      ],
+      repairs: [],
+    };
+    const koBundle = buildResaleListingProof(garment, { lang: 'ko' });
+    assert.equal(koBundle.purchase.summary, '구매 영수증 보유 (2025-03, 공식 온라인, ₩1,850,000)');
+    assert.deepEqual([...koBundle.care.lines], ['드라이클리닝 3회, 마지막 2026-11', '수선 이력 없음']);
+
+    const enBundle = buildResaleListingProof(garment, { lang: 'en' });
+    assert.equal(enBundle.purchase.summary, 'Purchase receipt on file (2025-03, Official online, ₩1,850,000)');
+    assert.deepEqual([...enBundle.care.lines], ['Dry cleaned 3 times, last 2026-11', 'No repair history']);
+
+    const koCopy = generateResaleListingCopy(garment, 'danggeun', 'ko');
+    assert.ok(koCopy.body.includes('• 구매 영수증 보유 (2025-03, 공식 온라인, ₩1,850,000)'));
+    assert.ok(koCopy.body.includes('• 관리 이력: 드라이클리닝 3회, 마지막 2026-11'));
+    assert.ok(koCopy.body.includes('• 수선 이력 없음'));
+
+    const enCopy = generateResaleListingCopy(garment, 'kream', 'en');
+    assert.ok(enCopy.body.includes('- Purchase receipt on file (2025-03, Official online, ₩1,850,000)'));
+    assert.ok(enCopy.body.includes('- Care history: Dry cleaned 3 times, last 2026-11'));
+    assert.ok(enCopy.body.includes('- No repair history'));
+  });
+
+  it('derives care history from laundry lastWashedDate, care_label_scan, and wear_logs', () => {
+    const garment: ResaleGarmentInput = {
+      id: 404,
+      name: '캐시미어 머플러',
+      brand: 'Acne Studios',
+      wear_count: 0,
+      garment_details: { care_profile: { washMethod: 'dry_clean_only', source: 'care_label_scan' } },
+    };
+    const wearLogs = [
+      { status: 'worn', item_ids: [404, 505], worn_date: '2026-10-02', note: '홍길동 미팅' },
+      { status: 'worn', item_ids: '[404]', worn_date: '2026-10-20', note: '비밀 메모' },
+      { status: 'planned', item_ids: [404], worn_date: '2026-12-01' },
+    ];
+    const care = whitelistCareHistory(garment, { lastWashedDate: '2026-11-08', wearLogs });
+    assert.equal(care.hasData, true);
+    assert.equal(care.wearCount, 2);
+    assert.equal(care.lastWornMonth, '2026-10');
+    assert.equal(care.lastCleanedMonth, '2026-11');
+    assert.equal(care.careLabelScanned, true);
+
+    const koBundle = buildResaleListingProof(garment, { lang: 'ko', lastWashedDate: '2026-11-08', wearLogs });
+    assert.deepEqual([...koBundle.care.lines], ['마지막 드라이클리닝 2026-11 · 착용 2회', '세탁 라벨 확인 (드라이클리닝 전용)']);
+    assert.equal(koBundle.care.lines.join(' ').includes('홍길동'), false);
+  });
+
+  it('wires conditional proof and care checkboxes inside ResaleListingKitModal', () => {
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('buildResaleListingProof'));
+    assert.ok(modalSrc.includes('data-resale-proof-option="purchase"'));
+    assert.ok(modalSrc.includes('data-resale-proof-option="care"'));
+    assert.ok(modalSrc.includes('type="checkbox"'));
+    assert.ok(modalSrc.includes('lastWashedByGarmentId'));
+  });
+});
