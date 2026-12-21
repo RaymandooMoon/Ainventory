@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
+import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import {
   assertJourneyEntry,
   assertJourneyExit,
@@ -40,9 +41,11 @@ async function seedMemberViaApi(request: APIRequestContext): Promise<SeededMembe
     user?: Record<string, unknown>;
   };
 
+  const aiProcessingConsentAt = await grantAiConsentForE2e(request, regBody.token);
   const readyUser = {
     ...regBody.user,
     ...(onboardBody?.user || {}),
+    aiProcessingConsentAt,
     onboardingCompleted: true,
     profileCompleted: true,
   };
@@ -297,6 +300,16 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       'asks for Google Gemini consent from Account Settings, saves it, then withdraws it'
     ),
     async ({ page }) => {
+      // Seeded members start with consent so other journeys reach AI flows; start this one without it.
+      const withdrawFirst = await page.request.post('/api/auth/ai-consent', {
+        headers: { Authorization: `Bearer ${session.token}` },
+        data: { granted: false },
+      });
+      expect(withdrawFirst.ok()).toBeTruthy();
+      await page.addInitScript((user) => {
+        localStorage.setItem('ainventory_user', JSON.stringify({ ...user, aiProcessingConsentAt: null }));
+      }, session.user);
+
       await page.goto('/stats', { waitUntil: 'domcontentloaded' });
       await assertJourneyEntry(page, 'UPM-STATS-01');
       await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();

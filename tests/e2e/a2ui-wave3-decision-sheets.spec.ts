@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import {
   assertJourneyEntry,
   assertJourneyExit,
@@ -71,9 +72,11 @@ test.describe('Wave 3 Variant B — A2UI 1.0 Mobile Decision Sheets E2E', () => 
     };
 
     token = regBody.token;
+    const aiProcessingConsentAt = await grantAiConsentForE2e(request, regBody.token);
     user = {
       ...regBody.user,
       ...(onboardBody?.user || {}),
+      aiProcessingConsentAt,
       onboardingCompleted: true,
       profileCompleted: true,
     };

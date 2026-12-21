@@ -1,4 +1,19 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
+
+/**
+ * Records Google Gemini processing consent (UPM-ACCT-05) for an E2E member so specs that
+ * aren't about consent can reach AI flows without the one-time consent modal. Returns the
+ * stored consent time.
+ */
+export async function grantAiConsentForE2e(request: APIRequestContext, token: string): Promise<string> {
+  const res = await request.post('/api/auth/ai-consent', {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { granted: true },
+  });
+  expect(res.ok()).toBeTruthy();
+  const body = (await res.json()) as { user?: { aiProcessingConsentAt?: string | null } };
+  return String(body.user?.aiProcessingConsentAt || new Date().toISOString());
+}
 
 const LIVE_ACCOUNTS = {
   husband: {
@@ -39,6 +54,8 @@ export interface LiveAuthOptions {
   resetProfile?: boolean;
   ensurePremium?: boolean;
   forceSyncVton?: boolean;
+  /** Record Google Gemini processing consent (UPM-ACCT-05) so AI try-on flows run. Default true. */
+  grantAiConsent?: boolean;
 }
 
 /**
@@ -64,6 +81,7 @@ export async function loginAsLiveMember(
     resetProfile = true,
     ensurePremium = true,
     forceSyncVton = true,
+    grantAiConsent = true,
   } = options;
   const accountSpec = LIVE_ACCOUNTS[account];
   const defaultProfile = accountSpec.profile;
@@ -103,6 +121,10 @@ export async function loginAsLiveMember(
     await page.request.post('/api/auth/cbt-upgrade-premium', {
       headers: { Authorization: `Bearer ${token}` },
     });
+  }
+
+  if (grantAiConsent && !userPayload?.aiProcessingConsentAt) {
+    await grantAiConsentForE2e(page.request, token);
   }
 
   if (resetProfile) {
