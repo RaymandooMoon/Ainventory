@@ -265,7 +265,6 @@ export function startExecController(
       emitZoomSnapshotIfChanged(true);
     },
     triggerAppEvent(kind) {
-      const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
       const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
       const cto = agents.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? agents[0];
 

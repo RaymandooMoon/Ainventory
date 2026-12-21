@@ -40,7 +40,7 @@ export async function generateExecutiveQuickBrief({
   geminiClient = null,
   tenantId = 'invtry-hq',
   brandName = 'iNVTRY',
-  agentId = 'exec-cto',
+  agentId: _agentId = 'exec-cto',
   agentName = 'Marcus Han (Forge)',
   agentRole = 'CTO',
   directive = '',

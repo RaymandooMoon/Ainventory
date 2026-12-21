@@ -229,6 +229,12 @@ export function isPinchOut(startDistance: number, currentDistance: number): bool
   return startDistance > 0 && currentDistance / startDistance <= CHARM_PINCH_OUT_RATIO;
 }
 
+export type CharmSurfaceMode = 'phone' | 'watch';
+
+export function countPendingApprovals(approvals: readonly CharmApproval[], agentId: string): number {
+  return approvals.filter((a) => a.agentId === agentId && a.status === 'pending').length;
+}
+
 const OUTFIT_TONES = ['#D8C3A5', '#C9C9CE', '#A7A29A', '#E5DED3', '#8E8E93'];
 
 /** A stable neutral tone per outfit id, used until the real part art lands (decision D8). */

@@ -14,6 +14,7 @@
  */
 
 import { GoogleGenAI, Type } from '@google/genai';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 export const ALLOWED_AGENT_BRAIN_MODELS = [
   {
@@ -625,6 +626,7 @@ export function createAgentBrainRegistry() {
         new Promise((_, reject) => setTimeout(() => reject(new Error('BRAIN_THINK_TIMEOUT')), BRAIN_TIMEOUT_MS)),
       ]);
 
+      recordGeminiUsage({ feature: 'hq_agent_brain', model: cloudModelId, response });
       const rawText = String(response?.text || '').trim();
       const parsed = JSON.parse(rawText || '{}');
       const decision = normalizeBrainDecision(parsed, validPeerIds, { isReply });
@@ -800,6 +802,7 @@ export function createAgentBrainRegistry() {
         new Promise((_, reject) => setTimeout(() => reject(new Error('AIN_TALK_TIMEOUT')), 11_000)),
       ]);
 
+      recordGeminiUsage({ feature: 'hq_ain_talk', model: cloudModelId, response });
       const rawText = String(response?.text || '').trim();
       const parsed = JSON.parse(rawText || '{}');
       const replyKo = cleanText(parsed?.replyKo || '', 500);

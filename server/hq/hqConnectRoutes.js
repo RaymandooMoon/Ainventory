@@ -3,6 +3,7 @@
  * usage and usage-API connectors. All require a signed-in member; changes
  * require owner/admin.
  */
+import { createHash } from 'node:crypto';
 import { HQ_BRAND } from './hqConfig.js';
 import { appendHqAudit } from './hqAuditLog.js';
 import { issueHqAgentToken } from './hqAgentTokens.js';
@@ -19,7 +20,36 @@ async function findAgent(db, workspaceId, agentId) {
   return agent;
 }
 
+function buildAvatarPackManifest(workspaceId, agent) {
+  const manifest = {
+    version: 1,
+    ownerId: `${workspaceId}:${agent.id}`,
+    agentId: agent.id,
+    width: 32,
+    height: 48,
+    maxBytes: 65_536,
+    chunkBytes: 600,
+    capabilities: ['alpha', 'state_tint'],
+    appearance: agent.appearance ?? null,
+    character: agent.character ?? null,
+  };
+  const etag = `"pxm1-${createHash('sha256').update(JSON.stringify(manifest)).digest('hex').slice(0, 16)}"`;
+  return { manifest, etag };
+}
+
 function registerAgentRoutes(router, { db, publish }) {
+  router.get('/workspaces/:workspaceId/agents/:agentId/avatar-pack', asyncRoute(async (req, res) => {
+    const ws = await loadWorkspace(db, req);
+    const agent = await findAgent(db, ws.id, req.params.agentId);
+    const { manifest, etag } = buildAvatarPackManifest(ws.id, agent);
+    res.set('ETag', etag);
+    res.set('Cache-Control', 'private, max-age=60');
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.json({ ok: true, pack: manifest });
+  }));
   router.post('/workspaces/:workspaceId/agents/:agentId/token', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
     const agent = await findAgent(db, ws.id, req.params.agentId);

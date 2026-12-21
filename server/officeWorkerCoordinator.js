@@ -208,6 +208,16 @@ export function sanitizeWorkerHeartbeatPayload(raw = {}, nowMs = Date.now()) {
     }
   }
 
+  const rawCrash = raw.lastCrash && typeof raw.lastCrash === 'object' ? raw.lastCrash : null;
+  const lastCrash = rawCrash
+    ? {
+        reason: sanitizeShort(rawCrash.reason || 'unknown_exit', 64),
+        message: sanitizeShort(rawCrash.message || '', 160),
+        at: sanitizeShort(rawCrash.at || '', 40) || null,
+        activeJobId: rawCrash.activeJobId ? sanitizeShort(rawCrash.activeJobId, 48) : null,
+      }
+    : null;
+
   return {
     workerId: sanitizeShort(raw.workerId || 'worker-default', 48),
     hostLabel: sanitizeShort(raw.hostLabel || 'OAuth Worker', 64),
@@ -215,6 +225,7 @@ export function sanitizeWorkerHeartbeatPayload(raw = {}, nowMs = Date.now()) {
     activeJobId: raw.activeJobId ? sanitizeShort(raw.activeJobId, 48) : null,
     autoMergeEnabled: Boolean(raw.autoMergeEnabled),
     engines,
+    lastCrash,
     lastHeartbeatMs: nowMs,
     lastHeartbeatIso: new Date(nowMs).toISOString(),
   };
@@ -348,6 +359,11 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
     return buildPublicWorkerStatus(cleanHb, nowMs);
   }
 
+  /**
+   * @param {any} hb
+   * @param {number} [nowMs]
+   * @returns {{ online: boolean, workerId: string | null, hostLabel: string | null, mode: string, activeJobId: string | null, autoMergeEnabled: boolean, engines: Record<string, any>, lastCrash: { reason: string, message: string, at: string | null, activeJobId: string | null } | null, lastHeartbeatIso: string | null, staleMs: number | null }}
+   */
   function buildPublicWorkerStatus(hb, nowMs = Date.now()) {
     if (!hb) {
       return {
@@ -358,6 +374,7 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
         activeJobId: null,
         autoMergeEnabled: false,
         engines: {},
+        lastCrash: null,
         lastHeartbeatIso: null,
         staleMs: null,
       };
@@ -372,6 +389,7 @@ export function createOfficeWorkerCoordinator({ db = null, env = process.env } =
       activeJobId: online ? hb.activeJobId || null : null,
       autoMergeEnabled: Boolean(hb.autoMergeEnabled),
       engines: hb.engines || {},
+      lastCrash: hb.lastCrash || null,
       lastHeartbeatIso: hb.lastHeartbeatIso || null,
       staleMs,
     };

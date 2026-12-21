@@ -45,16 +45,16 @@ npm run hooks:install
 ```
 
 ### 0-3. Antigravity 전용 환경 규약
-1. **장기 실행 프로세스**: 개발 서버(`npm run dev`, `npm start`)는 턴이 끝나도 계속 떠 있어야 하므로 `run_command`의 `IsDaemon: true`로 실행합니다.
-2. **린터 설정 보호 (`Config Protection`)**: [.oxlintrc.json](.oxlintrc.json) 규칙을 임의로 완화·삭제하지 말고 실제 소스 코드를 수정합니다.
-3. **디자인 계약 준수**: [.agent/rules/web/design-quality.md](.agent/rules/web/design-quality.md), [src/contracts/carbonDesignContract.ts](src/contracts/carbonDesignContract.ts), [src/styles/atelierTokens.css](src/styles/atelierTokens.css)의 무채색 미니멀·8pt 그리드·`tabular-nums` 원칙을 준수합니다.
+1. **장기 실행 프로세스**: 개발 서버(`npm run dev`, `npm start`)는 턴이 끝나도 유지되어야 하므로 `run_command`의 `IsDaemon: true`로 실행합니다.
+2. **린터 설정 보호 (`Config Protection`)**: [.oxlintrc.json](.oxlintrc.json) 규칙을 임의로 완화·삭제하지 않고 실제 소스 코드를 수정합니다.
+3. **디자인 계약 준수**: [.agent/rules/web/design-quality.md](.agent/rules/web/design-quality.md), [src/contracts/carbonDesignContract.ts](src/contracts/carbonDesignContract.ts), [src/styles/atelierTokens.css](src/styles/atelierTokens.css)의 무채색 미니멀·8pt 그리드·`tabular-nums` 원칙을 따릅니다.
 4. **네이티브 플러그인 우선**: GitHub 작업은 내장 `gh` CLI(`github` 스킬)를 우선 사용합니다.
-5. **Stitch-First UI 디자인**: 새 UI 디자인은 시작 전에 사용자에게 시안 도구(Stitch / `apple-design` 빌드 모드 / 둘 다)를 물어 선택받고, Stitch를 고르면 Google Stitch로 시안(기본 2종, 비파괴, [.stitch/DESIGN.md](.stitch/DESIGN.md) 연동)을 먼저 만들고 사용자 선택 후 구현하며, API 키는 절대 노출·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
-6. **Humanizer UI 카피 사전 교정**: 모든 UI 수정은 업로드·공유 전에 `/humanizer`([.agent/skills/humanizer/SKILL.md](.agent/skills/humanizer/SKILL.md))로 교정하고 한영 쌍 동기화·대표님 카피 보호·`npm run verify:quick` 통과를 확인합니다. 상세: [.agent/rules/web/humanizer-ui-gate.md](.agent/rules/web/humanizer-ui-gate.md)
+5. **Stitch-First UI 디자인**: 새 UI 디자인은 시작 전에 사용자에게 시안 도구(Stitch / `apple-design` 빌드 모드 / 둘 다)를 확인하고, Stitch 선택 시 Google Stitch로 시안(기본 2종, 비파괴, [.stitch/DESIGN.md](.stitch/DESIGN.md) 연동)을 먼저 만든 뒤 선택받아 구현합니다. API 키는 노출·커밋하지 않습니다. 상세: [.agent/rules/web/stitch-first-ui.md](.agent/rules/web/stitch-first-ui.md)
+6. **Humanizer UI 카피 교정**: UI 문구 수정 후 업로드·공유 전 `/humanizer`([.agent/skills/humanizer/SKILL.md](.agent/skills/humanizer/SKILL.md))로 자연스러운 표현과 한영 쌍 동기화·대표님 카피 보호·`npm run verify:quick` 통과를 확인합니다. 상세: [.agent/rules/web/humanizer-ui-gate.md](.agent/rules/web/humanizer-ui-gate.md)
 7. **운영 시크릿 체크리스트 누적**: 신규 운영 시크릿·환경변수 추가 시 [docs/PRODUCTION_SECRETS_CHECKLIST.json](docs/PRODUCTION_SECRETS_CHECKLIST.json)에 `status: "pending"`으로 등록하고 `npm run secrets:sync`로 `.md`를 갱신합니다(실제 키 값 기록 금지).
 8. **유저 프로세스 맵 자동 갱신 & QC 교차 검증**: 신규 화면·라우트·API·권한·이벤트 감지(`npm run upm:drift`) 시 `process-map-curator`([.agent/agents/process-map-curator.md](.agent/agents/process-map-curator.md))가 [src/contracts/userProcessMap.ts](src/contracts/userProcessMap.ts) 갱신·`npm run upm:sync`·`UPM-ID` 임플란트를 수행하고 `pr-test-analyzer`([.agent/agents/pr-test-analyzer.md](.agent/agents/pr-test-analyzer.md))가 교차 감사(`UPM QC VERDICT: PASS`)합니다. 상세: [.agent/rules/common/user-process-map-gate.md](.agent/rules/common/user-process-map-gate.md)
-9. **인덱싱 데드락 및 컨텍스트 초과 방지**: 루트에 `.agents -> .agent` 심볼릭 링크 생성을 금지하며(`context deadline exceeded` 방지), 다중 Wave 작업 후에는 고정 대화를 무한 재사용하지 말고 `+ New Conversation`으로 분리합니다.
-10. **실시간 사옥 텔레메트리 (`MINUTES-2026-002`)**: 디자인·코드 수정·테스트·감사 같은 실무의 시작과 완료가 `ainvtry.com/dev`에서 담당 직원의 움직임으로 보이게 합니다. `node scripts/agent-pulse.mjs --status START|COMPLETE --actors <담당자> ...`로 발송하며, 토큰은 출력·커밋하지 않습니다. 토큰이 없으면 `NO_TOKEN_OR_SESSION`으로 건너뛰어도 됩니다.
+9. **인덱싱 데드락 및 컨텍스트 초과 방지**: 루트에 `.agents -> .agent` 심볼릭 링크를 만들지 않으며(`context deadline exceeded` 방지), 다중 Wave 작업 후에는 새 대화로 분리합니다.
+10. **실시간 사옥 텔레메트리 (`MINUTES-2026-002`)**: 작업 시작·완료 상태가 `ainvtry.com/dev`에 반영되도록 토큰이 있을 때 `node scripts/agent-pulse.mjs --status START|COMPLETE --actors <담당자> ...`로 보냅니다(토큰 출력·커밋 금지, 없으면 `NO_TOKEN_OR_SESSION`으로 생략).
 
 ### 0-4. 컨텍스트 초과(`HTTP 400`) 방지를 위한 하위 원문 온디맨드 참조 인덱스
 `<user_rules>` 절단 방지를 위해 상세 원문은 `.agent/` 하위에 분리되어 있으니 필요 시 온디맨드 열람하세요.
@@ -79,10 +79,10 @@ npm run hooks:install
 
 ## Core Principles & Standards Summary
 
-1. **Agent-First & Parallel Delegation** — Delegate complex planning (`planner`), architecture (`architect`), TDD (`tdd-guide`), UPM curation (`process-map-curator`), and reviews (`code-reviewer`, `react-reviewer`, `typescript-reviewer`, `security-reviewer`, `pr-test-analyzer`) proactively using `model: 'inherit'` and default `inherit` workspace mode.
-2. **Test-Driven (`80%+` Coverage)** — Follow `RED → GREEN → REFACTOR` across unit (`npm run test:unit`), API (`npm run test:api`), and Playwright E2E (`npm run test:e2e`). Detailed rules: [.agent/rules/common/testing.md](.agent/rules/common/testing.md).
-3. **Security-First** — Never hardcode secrets; validate all boundary inputs; parameterize SQL; sanitize HTML; verify auth/RBAC and rate limits. Detailed rules: [.agent/rules/common/security.md](.agent/rules/common/security.md).
-4. **Immutability & Cohesive Files** — Always return new copies rather than mutating objects in place; keep functions `<50` lines and files `<800` lines; handle all errors explicitly without silent swallowing. Detailed rules: [.agent/rules/common/coding-style.md](.agent/rules/common/coding-style.md).
+1. **Right-Sized Delegation** — Delegate independent, context-heavy work (`planner`, `architect`, `tdd-guide`, `process-map-curator`, reviewers) when it improves clarity or isolates context, using `model: 'inherit'` and default `inherit` workspace mode. Small edits stay inline.
+2. **Test-Driven (`80%+` Coverage)** — Verify behavior across unit (`npm run test:unit`), API (`npm run test:api`), and Playwright E2E (`npm run test:e2e`), using `RED → GREEN → REFACTOR` for new features and bug fixes. Detailed rules: [.agent/rules/common/testing.md](.agent/rules/common/testing.md).
+3. **Security-First** — Keep secrets out of source; validate boundary inputs; parameterize SQL; sanitize HTML; verify auth/RBAC and rate limits. Detailed rules: [.agent/rules/common/security.md](.agent/rules/common/security.md).
+4. **Immutability & Cohesive Files** — Prefer returning new copies over in-place mutation; keep functions focused (`<50` lines) and files cohesive (`<800` lines); handle errors explicitly without silent swallowing. Detailed rules: [.agent/rules/common/coding-style.md](.agent/rules/common/coding-style.md).
 5. **Skill Routing by File Scope**:
    - `*.tsx`, `*.jsx`, `src/components/**` → `react-patterns`, `react-performance`, `react-testing`, `react-components`, `humanizer`, `apple-design` *(리뷰 모드)*
    - `*.ts`, `src/services/**`, `src/utils/**`, `server/**` → `typescript-patterns`, `backend-patterns`, `vite-patterns`, `error-handling`

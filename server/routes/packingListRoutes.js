@@ -351,7 +351,7 @@ export function registerPackingListRoutes(router, deps) {
         if (toggleKey) {
           items = items.map((it) => {
             if (it.key !== toggleKey) return it;
-            const nextChecked = !Boolean(it.checked ?? it.packed);
+            const nextChecked = !(it.checked ?? it.packed);
             return { ...it, checked: nextChecked, packed: nextChecked };
           });
         }

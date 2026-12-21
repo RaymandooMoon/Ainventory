@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Claire — Mooncrew Charm</title>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "atelier-cyclorama": "#F4F0E8",
+            "error": "#ba1a1a",
+            "surface-container-highest": "#e5e2e1",
+            "primary-fixed": "#e4e2e4",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface-bright": "#fdf8f8",
+            "error-container": "#ffdad6",
+            "surface-container-high": "#ebe7e7",
+            "primary": "#030304",
+            "info-surface": "#EFF6FF",
+            "danger-surface": "#FEF2F2",
+            "tertiary-fixed": "#ebe0de",
+            "on-primary-container": "#868587",
+            "on-primary-fixed": "#1b1b1d",
+            "tertiary": "#040302",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "dark-ink": "#F5F5F7",
+            "secondary": "#5e5e61",
+            "outline": "#77767b",
+            "dark-elevated": "#1C1C1F",
+            "surface-container-lowest": "#ffffff",
+            "surface-tint": "#5f5e60",
+            "success-surface": "#ECFDF5",
+            "dark-muted": "#AEAEB2",
+            "canvas": "#FAFBFD",
+            "surface-container-low": "#f7f3f2",
+            "atelier-obsidian": "#141413",
+            "info": "#1D4ED8",
+            "dark-surface": "#161618",
+            "muted": "#6E6E73",
+            "inverse-primary": "#c8c6c8",
+            "on-secondary": "#ffffff",
+            "on-tertiary": "#ffffff",
+            "on-surface": "#1c1b1b",
+            "background": "#fdf8f8",
+            "primary-container": "#1d1d1f",
+            "atelier-packshot": "#F7F7F5",
+            "success": "#065F46",
+            "atelier-sand": "#D8C3A5",
+            "on-surface-variant": "#46464a",
+            "secondary-fixed-dim": "#c7c6c9",
+            "secondary-fixed": "#e4e2e5",
+            "surface": "#F5F5F7",
+            "on-secondary-fixed": "#1b1b1e",
+            "outline-variant": "#c7c6ca",
+            "surface-tertiary": "#E8E8ED",
+            "danger": "#B91C1C",
+            "inverse-on-surface": "#f4f0ef",
+            "on-error-container": "#93000a",
+            "secondary-container": "#e1dfe2",
+            "on-secondary-container": "#626265",
+            "inverse-surface": "#313030",
+            "on-primary": "#ffffff",
+            "on-error": "#ffffff",
+            "on-secondary-fixed-variant": "#464649",
+            "on-background": "#1c1b1b",
+            "tertiary-fixed-dim": "#cec4c2",
+            "primary-fixed-dim": "#c8c6c8",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-container": "#f1edec",
+            "tertiary-container": "#211c1b",
+            "surface-variant": "#e5e2e1",
+            "on-primary-fixed-variant": "#474649",
+            "dark-canvas": "#000000",
+            "on-tertiary-container": "#8c8382",
+            "surface-dim": "#ddd9d9"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "lg": "24px",
+            "space-lg": "24px",
+            "margin": "24px",
+            "space-2xl": "40px",
+            "space-xs": "4px",
+            "sm": "8px",
+            "xs": "4px",
+            "xl": "32px",
+            "gutter": "16px",
+            "md": "16px",
+            "2xl": "40px",
+            "space-xl": "32px",
+            "touch": "48px",
+            "space-sm": "8px",
+            "space-md": "16px"
+          },
+          "fontFamily": {
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes subtle-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .animate-live-dot {
+      animation: subtle-pulse 2.2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-surface antialiased selection:bg-primary-container selection:text-on-primary">
+<div class="max-w-md mx-auto min-h-screen flex flex-col pb-xl">
+<!-- 1. TopAppBar -->
+<header class="sticky top-0 z-30 docked full-width bg-surface/80 dark:bg-dark-surface/80 backdrop-blur-md shadow-sm dark:shadow-none">
+<div class="flex justify-between items-center w-full px-md py-sm">
+<div class="flex items-center gap-sm">
+<button aria-label="Back" class="min-w-[44px] min-h-[44px] -ml-sm flex items-center justify-center rounded-full text-primary dark:text-dark-ink hover:bg-surface-container dark:hover:bg-dark-elevated active:scale-95 transition-transform duration-150" type="button">
+<span class="material-symbols-outlined text-[22px]">arrow_back</span>
+</button>
+<div class="flex flex-col">
+<h1 class="text-headline font-headline text-on-surface dark:text-dark-ink font-bold tracking-tight">Claire</h1>
+<p class="text-caption font-caption text-muted tabular-nums">42 tasks · 7-day streak</p>
+</div>
+</div>
+<button class="min-h-[44px] px-md rounded-full bg-surface-container-lowest text-primary-container text-label-md font-label-md shadow-sm ring-1 ring-outline-variant/40 hover:bg-surface-container active:scale-95 transition-transform duration-150 flex items-center" type="button">
+          Whole Office
+        </button>
+</div>
+</header>
+<!-- Main Content -->
+<main class="flex-1 flex flex-col gap-md px-md pt-md">
+<!-- 2. Horizontal Scrollable Roster -->
+<section aria-label="AI Colleague Roster" class="-mx-md px-md overflow-x-auto no-scrollbar">
+<div class="flex items-center gap-md py-xs">
+<!-- Active: C (Claire) -->
+<button class="flex flex-col items-center gap-xs shrink-0 group active:scale-95 transition-transform duration-150" type="button">
+<div class="w-touch h-touch rounded-full bg-primary-container text-on-primary flex items-center justify-center text-headline font-headline ring-2 ring-primary-container ring-offset-2 ring-offset-canvas">
+              C
+            </div>
+<span class="text-caption font-caption text-primary-container font-semibold">Claire</span>
+</button>
+<!-- A -->
+<button class="flex flex-col items-center gap-xs shrink-0 group active:scale-95 transition-transform duration-150" type="button">
+<div class="w-touch h-touch rounded-full bg-surface-container-lowest text-on-surface-variant flex items-center justify-center text-headline font-headline ring-1 ring-outline-variant/50 group-hover:bg-surface">
+              A
+            </div>
+<span class="text-caption font-caption text-muted">Atlas</span>
+</button>
+<!-- F -->
+<button class="flex flex-col items-center gap-xs shrink-0 group active:scale-95 transition-transform duration-150" type="button">
+<div class="w-touch h-touch rounded-full bg-surface-container-lowest text-on-surface-variant flex items-center justify-center text-headline font-headline ring-1 ring-outline-variant/50 group-hover:bg-surface">
+              F
+            </div>
+<span class="text-caption font-caption text-muted">Finn</span>
+</button>
+<!-- M (Pending indicator ring) -->
+<button class="flex flex-col items-center gap-xs shrink-0 group active:scale-95 transition-transform duration-150 relative" type="button">
+<div class="w-touch h-touch rounded-full bg-surface-container-lowest text-on-surface flex items-center justify-center text-headline font-headline ring-2 ring-atelier-sand ring-offset-2 ring-offset-canvas">
+              M
+            </div>
+<span class="absolute top-0 right-0 w-2.5 h-2.5 rounded-full bg-primary-container ring-2 ring-canvas"></span>
+<span class="text-caption font-caption text-on-surface">Mina</span>
+</button>
+<!-- P -->
+<button class="flex flex-col items-center gap-xs shrink-0 group active:scale-95 transition-transform duration-150" type="button">
+<div class="w-touch h-touch rounded-full bg-surface-container-lowest text-on-surface-variant flex items-center justify-center text-headline font-headline ring-1 ring-outline-variant/50 group-hover:bg-surface">
+              P
+            </div>
+<span class="text-caption font-caption text-muted">Paul</span>
+</button>
+<!-- V -->
+<button class="flex flex-col items-center gap-xs shrink-0 group active:scale-95 transition-transform duration-150" type="button">
+<div class="w-touch h-touch rounded-full bg-surface-container-lowest text-on-surface-variant flex items-center justify-center text-headline font-headline ring-1 ring-outline-variant/50 group-hover:bg-surface">
+              V
+            </div>
+<span class="text-caption font-caption text-muted">Vera</span>
+</button>
+</div>
+</section>
+<!-- 3. Centered Stage Card -->
+<section aria-label="Claire Live Stage" class="relative rounded-xl bg-surface-container-lowest shadow-sm ring-1 ring-outline-variant/30 p-md flex flex-col justify-between min-h-[300px] overflow-hidden">
+<!-- Top Row: Live Status Pill & Speech Bubble -->
+<div class="flex items-start justify-between gap-sm z-10">
+<!-- Top-left live status pill -->
+<div class="inline-flex items-center gap-sm px-sm py-1.5 rounded-full bg-surface text-primary-container text-caption font-caption ring-1 ring-outline-variant/40">
+<span class="w-2 h-2 rounded-full bg-success animate-live-dot"></span>
+<span>Working</span>
+</div>
+<!-- Top-right concise speech bubble -->
+<div class="max-w-[200px] px-sm py-1.5 rounded-xl rounded-tr-sm bg-surface text-on-surface text-caption font-caption ring-1 ring-outline-variant/40 shadow-sm">
+            Reviewing PR #108 auth check
+          </div>
+</div>
+<!-- Center: Circular Status Progress Arc + Sprite -->
+<div class="relative flex items-center justify-center my-md">
+<div class="relative w-48 h-48 flex items-center justify-center">
+<!-- Thin circular status progress arc -->
+<svg aria-hidden="true" class="absolute inset-0 w-full h-full -rotate-90" viewbox="0 0 192 192">
+<circle class="text-surface-tertiary" cx="96" cy="96" fill="none" r="88" stroke="currentColor" stroke-width="2.5"></circle>
+<circle class="text-primary-container transition-all duration-500" cx="96" cy="96" fill="none" r="88" stroke="currentColor" stroke-dasharray="552.92" stroke-dashoffset="138.23" stroke-linecap="round" stroke-width="2.5"></circle>
+</svg>
+<!-- Inner soft backdrop -->
+<div class="w-40 h-40 rounded-full bg-surface flex items-center justify-center overflow-hidden">
+<img class="w-36 h-36 object-contain transition-transform duration-300" id="claire-sprite" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCw5IOqE5bd74sAFa_b-ifuTE6zWKOrWMWoIr4oWtDSIgV5yY8d3nQ_x-0Dm7nyLDJfIU-GQZaBKAlASxBeQm6DqYW_uosZTPhSGp_Sgk4557NGFd55J-_ukV4LaNqKNDX94NE-fuqieqp-G7QEOQlVJxK1bif2aYhPXp3CJQfl7FLigcBdmzDpevtv1f01ZdSANfXUZpfal_RKmZTrB1R1of_zc7bfab0TMHAf7_tz1Pa2pB_V2FzG-veWJx4LuvY"/>
+</div>
+</div>
+</div>
+<!-- Bottom Row: Pack Badge & Tilt Eyes Button -->
+<div class="flex items-center justify-between gap-sm z-10">
+<span class="inline-flex items-center px-sm py-1 rounded-lg bg-surface text-muted text-mono-metric font-mono-metric tabular-nums ring-1 ring-outline-variant/30">
+            Pack Ready · 32x48
+          </span>
+<button class="min-h-[44px] px-md rounded-full bg-surface text-primary-container text-label-md font-label-md ring-1 ring-outline-variant/40 hover:bg-surface-container active:scale-95 transition-transform duration-150 inline-flex items-center gap-xs" id="tilt-eyes-btn" type="button">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+<span>Tilt Eyes</span>
+</button>
+</div>
+</section>
+<!-- 4. Minimal Pager Dots -->
+<div aria-label="Stage pages" class="flex items-center justify-center gap-sm py-xs">
+<span class="w-5 h-1.5 rounded-full bg-primary-container"></span>
+<span class="w-1.5 h-1.5 rounded-full bg-outline-variant"></span>
+<span class="w-1.5 h-1.5 rounded-full bg-outline-variant"></span>
+</div>
+<!-- 5. Elevated Approval Card -->
+<section aria-label="Pending Approval" class="rounded-xl bg-surface-container-lowest shadow-sm ring-1 ring-outline-variant/30 p-md flex flex-col gap-md">
+<div class="flex flex-col gap-xs">
+<h2 class="text-headline font-headline text-primary-container">Needs your approval</h2>
+<p class="text-body-md font-body-md text-on-surface-variant">Merge auth session cleanup on main</p>
+</div>
+<!-- Action Row -->
+<div class="flex items-center gap-sm flex-wrap">
+<button class="min-h-[44px] px-lg rounded-full bg-primary-container text-on-primary text-label-md font-label-md hover:opacity-90 active:scale-95 transition-all duration-150" id="approve-btn" type="button">
+            Approve
+          </button>
+<button class="min-h-[44px] px-md rounded-full bg-surface text-primary-container text-label-md font-label-md hover:bg-surface-container active:scale-95 transition-all duration-150" type="button">
+            Not now
+          </button>
+<button class="min-h-[44px] px-sm text-muted text-label-md font-label-md hover:text-primary-container active:scale-95 transition-all duration-150 ml-auto" type="button">
+            Decline
+          </button>
+</div>
+<!-- Fidget Counter -->
+<div class="pt-sm border-t border-outline-variant/30 flex items-center justify-between">
+<span class="text-caption font-caption text-muted">Tap while waiting</span>
+<button class="min-w-[44px] min-h-[44px] rounded-full bg-surface text-primary-container text-mono-metric font-mono-metric tabular-nums ring-1 ring-outline-variant/40 hover:bg-surface-container active:scale-90 transition-transform duration-150 flex items-center justify-center" id="fidget-btn" type="button">
+            (3)
+          </button>
+</div>
+</section>
+<!-- 6. Compact Look & Progress Card -->
+<section aria-label="Current Look and Progress" class="rounded-xl bg-surface-container-lowest shadow-sm ring-1 ring-outline-variant/30 p-md flex flex-col gap-md">
+<div class="flex items-center gap-md">
+<!-- Outfit tone swatch -->
+<div aria-hidden="true" class="w-11 h-11 rounded-xl bg-primary-container ring-2 ring-surface-tertiary shrink-0 flex items-center justify-center">
+<div class="w-4 h-4 rounded-full bg-atelier-cyclorama"></div>
+</div>
+<div class="flex flex-col">
+<h2 class="text-label-md font-label-md text-primary-container">Current look</h2>
+<p class="text-caption font-caption text-muted">Picked the blazer for review days.</p>
+</div>
+</div>
+<div class="flex flex-col gap-xs">
+<div class="flex items-center justify-between text-caption font-caption">
+<span class="text-on-surface-variant">3 tasks to next look</span>
+<span class="text-muted font-mono-metric tabular-nums">75%</span>
+</div>
+<div class="w-full h-1.5 rounded-full bg-surface overflow-hidden">
+<div class="h-full w-3/4 rounded-full bg-primary-container"></div>
+</div>
+</div>
+</section>
+<!-- 7. Recent Activity Card -->
+<section aria-label="Recent Activity" class="rounded-xl bg-surface-container-lowest shadow-sm ring-1 ring-outline-variant/30 p-md flex flex-col gap-sm">
+<h2 class="text-label-md font-label-md text-primary-container pb-xs">Recent activity</h2>
+<ul class="flex flex-col divide-y divide-outline-variant/30">
+<li class="py-sm flex items-center gap-sm text-caption font-caption">
+<span class="font-mono-metric tabular-nums text-muted shrink-0">10:42 AM</span>
+<span class="text-outline-variant">·</span>
+<span class="text-on-surface truncate">Verified auth token rotation</span>
+</li>
+<li class="py-sm flex items-center gap-sm text-caption font-caption">
+<span class="font-mono-metric tabular-nums text-muted shrink-0">09:18 AM</span>
+<span class="text-outline-variant">·</span>
+<span class="text-on-surface truncate">Ran 142 unit tests</span>
+</li>
+<li class="pt-sm flex items-center gap-sm text-caption font-caption">
+<span class="font-mono-metric tabular-nums text-muted shrink-0">08:05 AM</span>
+<span class="text-outline-variant">·</span>
+<span class="text-on-surface truncate">Clocked in at Desk 02</span>
+</li>
+</ul>
+</section>
+</main>
+</div>
+<script>
+    (function () {
+      const tiltBtn = document.getElementById('tilt-eyes-btn');
+      const sprite = document.getElementById('claire-sprite');
+      let tilted = false;
+      if (tiltBtn && sprite) {
+        tiltBtn.addEventListener('click', () => {
+          tilted = !tilted;
+          sprite.style.transform = tilted ? 'rotate(-4deg) scale(1.03)' : 'rotate(0deg) scale(1)';
+        });
+      }
+
+      const fidgetBtn = document.getElementById('fidget-btn');
+      let count = 3;
+      if (fidgetBtn) {
+        fidgetBtn.addEventListener('click', () => {
+          count += 1;
+          fidgetBtn.textContent = `(${count})`;
+        });
+      }
+
+      const approveBtn = document.getElementById('approve-btn');
+      if (approveBtn) {
+        approveBtn.addEventListener('click', () => {
+          approveBtn.textContent = 'Approved';
+          approveBtn.classList.add('opacity-75');
+        });
+      }
+    })();
+  </script>
+</body></html>

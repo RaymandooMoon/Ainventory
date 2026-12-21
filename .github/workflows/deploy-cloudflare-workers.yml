@@ -123,6 +123,7 @@ jobs:
           # to Cloud Run. Never inject cross-origin VITE_API_BASE_URL here: /app enforces
           # connect-src 'self' CSP and relies on first-party HttpOnly session/OAuth cookies.
           VITE_API_BASE_URL: ''
+          VITE_HQ_CHARM: ${{ vars.VITE_HQ_CHARM }}
         run: |
           set -euo pipefail
           npm ci

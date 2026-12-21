@@ -218,3 +218,29 @@ test('[UPM-HQ-02] AI-written approval and reason text loses bidi and zero-width 
     await hq.close();
   }
 });
+
+test('[UPM-HQ-04] avatar-pack manifest supports ETag/304 revalidation and enforces tenant isolation', async () => {
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, agent } = await setupAgent(hq.base, 'pack-owner');
+    const path = `/workspaces/${wsId}/agents/${agent.id}/avatar-pack`;
+    const first = await call('GET', path);
+    assert.equal(first.status, 200);
+    assert.equal(first.json.pack.version, 1);
+    assert.equal(first.json.pack.ownerId, `${wsId}:${agent.id}`);
+    assert.equal(first.json.pack.width, 32);
+    assert.equal(first.json.pack.height, 48);
+    assert.equal(first.headers.get('cache-control'), 'private, max-age=60');
+    const etag = first.headers.get('etag');
+    assert.match(String(etag), /^"pxm1-[0-9a-f]{16}"$/);
+
+    const revalidated = await call('GET', path, undefined, { 'if-none-match': String(etag) });
+    assert.equal(revalidated.status, 304);
+
+    const intruder = hqClient(hq.base);
+    await intruder('POST', '/auth/mock', { subject: 'pack-intruder' });
+    assert.equal((await intruder('GET', path)).status, 404);
+  } finally {
+    await hq.close();
+  }
+});

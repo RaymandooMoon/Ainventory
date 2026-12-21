@@ -15,6 +15,7 @@ import {
   getServerGeminiClient,
   isNanoBanana3Model,
 } from './geminiClient.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from './pngAlphaUtils.js';
 import {
   FOOTWEAR_PAIR_SYMMETRY_LOCK,
@@ -3917,6 +3918,7 @@ async function generateWithGeminiModelChain(
           json = await res.json();
         }
 
+        recordGeminiUsage({ feature: 'vton_generate', model, response: json });
         const extracted = extractInlineImagePayloadFromGeminiResponse(json);
         if (extracted?.dataUrl) {
           let finalDataUrl = extracted.dataUrl;

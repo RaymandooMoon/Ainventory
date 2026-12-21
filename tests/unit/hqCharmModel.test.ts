@@ -6,6 +6,7 @@ import {
   CHARM_LONG_PRESS_MS,
   buildCharmActivity,
   classifyPointerGesture,
+  countPendingApprovals,
   isPinchOut,
   computeCharmProgress,
   deriveCharmMood,
@@ -15,7 +16,8 @@ import {
   wrapCharmIndex,
 } from '../../src/hq/charm/charmModel.ts';
 import { charmDecisionError } from '../../src/hq/charm/charmApi.ts';
-import { CHARM_COPY, charmActivityLabel, charmBubble, charmStateLabel, fillCharmCopy } from '../../src/hq/charm/charmCopy.ts';
+import { CHARM_COPY, charmActivityLabel, charmBubble, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from '../../src/hq/charm/charmCopy.ts';
+import { buildCharmPackSummary } from '../../src/hq/charm/charmPack.ts';
 import type { CharmApproval, CharmAuditEntry, CharmUsageRow } from '../../src/hq/charm/charmModel.ts';
 
 const NOW = new Date('2026-12-11T10:00:00.000Z');
@@ -196,6 +198,10 @@ describe('charm copy', () => {
     assert.equal(fillCharmCopy(CHARM_COPY.en.subtitle, { tasks: 12, streak: 4 }), '12 done · 4-day streak');
     assert.equal(fillCharmCopy('{missing} stays', {}), '{missing} stays');
     assert.equal(charmStateLabel('ko', 'WORKING'), '일하는 중');
+    assert.equal(charmWatchStateLabel('en', 'APPROVAL_REQUEST'), 'WAIT');
+    assert.equal(charmWatchStateLabel('ko', 'APPROVAL_REQUEST'), '대기');
+    assert.equal(charmWatchStateLabel('en', 'ALERT'), 'CHECK');
+    assert.equal(charmWatchStateLabel('ko', 'WORKING'), '작업');
     assert.equal(charmActivityLabel('en', 'approval.request'), 'Asked for approval');
     assert.equal(charmActivityLabel('ko', 'agent.token.issue'), CHARM_COPY.ko.actOther);
   });
@@ -236,6 +242,45 @@ describe('outfitTone', () => {
   it('is stable per outfit and falls back for no look', () => {
     assert.equal(outfitTone({ outfit: 'knit_sand' }), outfitTone({ outfit: 'knit_sand' }));
     assert.match(outfitTone(null), /^#[0-9A-F]{6}$/);
+  });
+});
+
+describe('countPendingApprovals', () => {
+  it('counts only pending approvals for the selected agent', () => {
+    const rows: CharmApproval[] = [
+      { ...approval('a1', 'pending'), id: 'p1' },
+      { ...approval('a1', 'pending'), id: 'p2' },
+      { ...approval('a1', 'approved'), id: 'p3' },
+      { ...approval('a2', 'pending'), id: 'p4' },
+    ];
+    assert.equal(countPendingApprovals(rows, 'a1'), 2);
+    assert.equal(countPendingApprovals(rows, 'a2'), 1);
+    assert.equal(countPendingApprovals(rows, 'a3'), 0);
+  });
+});
+
+describe('buildCharmPackSummary', () => {
+  it('returns validated size and dimensions for a valid owner and fails closed for blank ownerId', () => {
+    const valid = buildCharmPackSummary({
+      appearance: { body: 'skin-2', outfit: 'blazer', hair: 'bob', accessory: 'glasses' },
+      pose: 'laptop',
+      ownerId: 'ws_demo:claire',
+    });
+    assert.equal(valid.ok, true);
+    assert.equal(valid.version, 1);
+    assert.equal(valid.dimensionsLabel, '32×48');
+    assert.ok(valid.byteLength > 0 && valid.byteLength <= 65_536);
+    assert.match(valid.kbLabel, /^\d+\.\d$/);
+    assert.match(valid.contentKey ?? '', /^px1-[0-9a-f]{16}$/);
+
+    const invalid = buildCharmPackSummary({
+      appearance: null,
+      pose: 'idle',
+      ownerId: '   ',
+    });
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.byteLength, 0);
+    assert.equal(invalid.contentKey, null);
   });
 });
 

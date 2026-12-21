@@ -767,20 +767,6 @@ function advanceAlongPath(actor: SimActor, dtSec: number): { actor: SimActor; ar
   };
 }
 
-function pickPrimaryStatKind(actor: SimActor): { kind: SimPopupKind; delta: number } {
-  const s = actor.leader.character.stats;
-  if (s.audit >= s.tech && s.audit >= s.design && s.audit >= s.business) {
-    return { kind: 'AUDIT', delta: Math.max(8, Math.round(s.audit / 7)) };
-  }
-  if (s.design >= s.tech && s.design >= s.business) {
-    return { kind: 'DESIGN', delta: Math.max(9, Math.round(s.design / 6)) };
-  }
-  if (s.business >= s.tech) {
-    return { kind: 'BIZ', delta: Math.max(8, Math.round(s.business / 7)) };
-  }
-  return { kind: 'TECH', delta: Math.max(10, Math.round(s.tech / 6)) };
-}
-
 export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number): OfficeSimState {
   if (prevState.speedMultiplier === 0) return prevState;
   const dtSec = Math.min(0.1, Math.max(0.001, rawDtSec)) * prevState.speedMultiplier;

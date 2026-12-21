@@ -44,6 +44,17 @@ const EN = {
   legendBreak: 'Break',
   legendBlocked: 'Blocked',
   legendOffline: 'Offline',
+  openingBadge: 'Doors open',
+  replayOpening: 'Replay opening',
+  tapCrewHint: 'Tap a teammate to say hi',
+  crewLine1: 'Lights on!',
+  crewLine2: 'Clocked in.',
+  crewLine3: 'Coffee first?',
+  crewLine4: 'Ready to build.',
+  crewTap1: 'Hey! Ready when you are.',
+  crewTap2: 'Monitor is warm.',
+  crewTap3: 'Saved you a desk.',
+  crewTap4: 'Oh, hi there!',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -86,6 +97,17 @@ const KO: Record<HqCopyKey, string> = {
   legendBreak: '쉬는 중',
   legendBlocked: '막힘',
   legendOffline: '오프라인',
+  openingBadge: '출근 시간',
+  replayOpening: '오프닝 다시 보기',
+  tapCrewHint: '캐릭터를 눌러 인사해 보세요',
+  crewLine1: '불 켰어요!',
+  crewLine2: '출근 완료.',
+  crewLine3: '커피부터 한잔?',
+  crewLine4: '작업 시작!',
+  crewTap1: '안녕하세요! 준비됐어요.',
+  crewTap2: '모니터 예열 끝.',
+  crewTap3: '빈자리 하나 있어요.',
+  crewTap4: '어, 반가워요!',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

@@ -580,8 +580,8 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   compareActive = false,
   compareSplitPct = 50,
   onCompareSplitChange,
-  zoom = 1,
-  pan = { x: 0, y: 0 },
+  zoom: _zoom = 1,
+  pan: _pan = { x: 0, y: 0 },
   onZoomChange,
   onPanChange,
   onFloorPlacementChange,
@@ -1762,15 +1762,6 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     floorPlacement.effectiveBaseScale,
     floorPlacement.soleStageTopPct,
   ]);
-
-  const styleLabel =
-    resolvedStyleMode === 'stylized_isometric'
-      ? isEn
-        ? 'Character Simulation'
-        : '캐릭터 시뮬레이션'
-      : isEn
-        ? 'Photorealistic Model'
-        : '실사 모델';
 
   return (
     <div

@@ -41,13 +41,15 @@ export function CharmFigure({
       data-pose={pose}
     >
       <div className="hq-charm-figure-lean" style={{ transform: lean }}>
-        <PixelAvatar
-          appearance={appearance}
-          pose={pose}
-          scale={scale}
-          face={reactionFace(reaction)}
-          bubble={reaction === 'shake' || pose === 'charm_worried' ? 'alert' : null}
-        />
+        <div className="hq-charm-breath">
+          <PixelAvatar
+            appearance={appearance}
+            pose={pose}
+            scale={scale}
+            face={reactionFace(reaction)}
+            bubble={reaction === 'shake' || pose === 'charm_worried' ? 'alert' : null}
+          />
+        </div>
       </div>
       {costSpike ? (
         <svg className="hq-charm-wallet" data-testid="hq-charm-wallet" viewBox="0 0 10 8" aria-hidden="true">
