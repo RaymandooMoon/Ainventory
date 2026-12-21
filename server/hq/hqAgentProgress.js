@@ -16,8 +16,10 @@ const NEXT_STREAK = `CASE
   ELSE 1 END`;
 
 /**
+ * @param {any} db
  * @param {{ workspaceId: string, agentId: string, task: boolean }} activity
  *   task=true for finished work (approval requests, appearance proposals); false marks an active day only.
+ * @param {Date} [now]
  */
 export async function recordHqAgentActivity(db, { workspaceId, agentId, task }, now = new Date()) {
   await ensureHqSchema(db);

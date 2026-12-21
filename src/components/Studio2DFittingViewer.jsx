@@ -2837,7 +2837,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const handleRetryAiSynthesis = useCallback(
-    (e) => {
+    /** @param {{ stopPropagation?: () => void }} [e] */ (e) => {
       e?.stopPropagation?.();
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
@@ -5783,22 +5783,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               triggerHaptic('selection');
             }}
             onChange={handleAngleScrollChange}
-            onPointerUp={(e) => {
+            onPointerUp={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
-            onPointerCancel={(e) => {
+            onPointerCancel={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
-            onTouchEnd={(e) => {
+            onTouchEnd={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
             onKeyUp={handleAngleScrollRelease}
-            onBlur={(e) => {
+            onBlur={() => {
               setIsAngleInteracting(false);
-              handleAngleScrollRelease(e);
+              handleAngleScrollRelease();
             }}
           />
         </div>
