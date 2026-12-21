@@ -74,7 +74,7 @@ const DEFAULT_CREW: readonly CrewMemberSpec[] = [
   },
 ];
 
-// Coordinates measured as % of character-free public/assets/hq/connect/room.webp (480x456).
+// Coordinates measured as % of character-free public/assets/hq/connect/room-empty-v2.webp (480x456).
 const FLOOR_PATH_DOTS: ReadonlyArray<{ x: number; y: number; delayMs: number }> = [
   { x: 29.2, y: 56.1, delayMs: 0 },
   { x: 31.3, y: 57.9, delayMs: 120 },
@@ -256,7 +256,7 @@ export function ConnectOpeningStage({
         <div className="hq-stage-room">
           <div className="hq-stage-room-inner">
             <img
-              src="/assets/hq/connect/room.webp"
+              src="/assets/hq/connect/room-empty-v2.webp"
               alt=""
               width={480}
               height={456}
