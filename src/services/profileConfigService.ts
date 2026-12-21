@@ -1,9 +1,5 @@
 import { apiFetch } from '../utils/api.ts';
-import {
-  type DominantHand,
-  normalizeHandedness,
-  resolveBagCarryAnatomy,
-} from './vtonQualityControl.ts';
+import { type DominantHand, normalizeHandedness, resolveBagCarrySide } from './handednessProfile.ts';
 
 export const PROFILE_CONFIG_KEY_STORAGE = 'ainventory_profile_config_key_v1';
 export const PROFILE_HANDEDNESS_CACHE_STORAGE = 'ainventory_server_handedness_v1';
@@ -79,14 +75,13 @@ function normalizeServerProfileConfigPayload(
   fallbackHandedness: DominantHand = 'right'
 ): ServerProfileConfig {
   const handedness = normalizeHandedness(raw?.handedness, fallbackHandedness);
-  const anatomy = resolveBagCarryAnatomy(handedness);
   const profileKey = sanitizeClientProfileKey(raw?.profileKey) || getOrCreateClientProfileKey();
   return {
     profileKey,
     userId: typeof raw?.userId === 'number' ? raw.userId : null,
     handedness,
     handednessLabel: handedness === 'left' ? 'left-handed' : 'right-handed',
-    bagCarrySide: anatomy.carrySide,
+    bagCarrySide: resolveBagCarrySide(handedness),
     mirrorBagAsset: handedness === 'left',
     hasStoredRecord: Boolean(raw?.hasStoredRecord),
     updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : null,
