@@ -34,6 +34,9 @@ function createFakeAssets() {
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
         });
       }
+      if (url.pathname === '/robots.txt') {
+        return new Response('User-agent: *', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+      }
       if (url.pathname.endsWith('.js')) {
         return new Response('console.log("bundle");', {
           status: 200,
@@ -81,7 +84,7 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
 
     const blockedRoot = await worker.fetch(
       new Request('https://www.ainvtry.com/', {
-        headers: { 'User-Agent': 'ChatGPT-User/1.0' },
+        headers: { 'User-Agent': 'GPTBot/1.2' },
       }),
       { ASSETS: assets }
     );
@@ -110,6 +113,19 @@ describe('Cloudflare Worker Anti-Scraper Shield & Investor Data-Room Passcode Ga
     assert.equal(browserRoot.status, 200);
     assert.match(browserRoot.headers.get('X-Robots-Tag') || '', /noai/);
     assert.match(browserRoot.headers.get('Vary') || '', /User-Agent/);
+
+    // AI search bots read the public home page and robots.txt, and nothing else
+    for (const searchUa of ['OAI-SearchBot/1.0', 'ChatGPT-User/1.0', 'PerplexityBot/1.0']) {
+      const statuses: number[] = [];
+      for (const pathName of ['/', '/robots.txt', '/ir/', '/app', '/assets/index-abc.js', '/privacy/']) {
+        const res = await worker.fetch(
+          new Request(`https://ainvtry.com${pathName}`, { headers: { 'User-Agent': searchUa } }),
+          { ASSETS: assets, IR_ACCESS_PASSCODE: 'test-passcode-99' }
+        );
+        statuses.push(res.status);
+      }
+      assert.deepEqual(statuses, [200, 200, 403, 403, 403, 403], searchUa);
+    }
 
     // Program/startup verification clients (Google for Startups, NVIDIA Inception, standard HTTP clients)
     // can read public root / (200 OK) while staying strictly blocked (403) on /ir/*, /app, and /assets/*.js

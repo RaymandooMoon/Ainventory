@@ -44,6 +44,13 @@ export function isAllowedPublicLandingVerifier(userAgent) {
   return PUBLIC_LANDING_VERIFIER_UA_RE.test(String(userAgent || ''));
 }
 
+/** AI search bots that answer with a link back. They may read the public home page only. */
+const AI_SEARCH_UA_RE = /\b(?:OAI-SearchBot|ChatGPT-User|PerplexityBot|Perplexity-User)\b/i;
+
+export function isAllowedAiSearchBot(userAgent) {
+  return AI_SEARCH_UA_RE.test(String(userAgent || ''));
+}
+
 export function isJsBundleAssetPath(pathname) {
   return JS_BUNDLE_PATH_RE.test(String(pathname || ''));
 }
