@@ -151,7 +151,7 @@ export function subscribeVtonJobUpdates(jobId, listener) {
  */
 export async function enqueueVtonJob(
   db,
-  { userId = null, params = {}, quotaUnits = 0, executor }
+  { userId = null, params = {}, quotaUnits = 0, quotaUserId = null, executor }
 ) {
   await ensureLazy(db);
   if (typeof executor !== 'function') {
@@ -163,6 +163,8 @@ export async function enqueueVtonJob(
   const payloadHash = computePayloadHash(params);
   const uid = Number.isFinite(Number(userId)) && Number(userId) > 0 ? Number(userId) : null;
   const cleanQuotaUnits = Math.max(0, Math.floor(Number(quotaUnits) || 0));
+  // Key the quota was consumed under (onboarding demo accounts share one pool); defaults to the user.
+  const refundSubject = quotaUserId !== null && quotaUserId !== undefined && String(quotaUserId).trim() ? quotaUserId : uid;
 
   await db
     .prepare(
@@ -203,10 +205,10 @@ export async function enqueueVtonJob(
       });
     } catch (err) {
       let refunded = false;
-      if (uid && cleanQuotaUnits > 0) {
+      if (refundSubject && cleanQuotaUnits > 0) {
         try {
           const refundRes = await refundAiQuotaUnit(db, {
-            userId: uid,
+            userId: refundSubject,
             feature: 'vton_synthesize',
             units: cleanQuotaUnits,
             reason: 'vton_job_failed',

@@ -25,7 +25,11 @@ import {
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
-import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
+import {
+  isOnboardingDemoAccount,
+  resolveQuotaTierForUser,
+  resolveQuotaUserIdForUser,
+} from './onboardingDemoAccount.js';
 
 /**
  * Registers user billing, quota, notification prefs, and account backup routes
@@ -57,12 +61,12 @@ export function registerBillingAndAccountRoutes(
     res.setHeader('Cache-Control', 'private, no-store');
     const userRow = await db
       .prepare(
-        'SELECT id, username, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
+        'SELECT id, username, auth_provider, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
       )
       .get(req.user.id);
     const effectiveSub = await resolveEffectiveSubscription(db, userRow || req.user.id);
     const snapshot = await getUserAiQuotaSnapshot(db, {
-      userId: req.user.id,
+      userId: resolveQuotaUserIdForUser(userRow, req.user.id),
       role: userRow?.role || req.user.role || 'member',
       subscriptionTier: resolveQuotaTierForUser(userRow, effectiveSub.tier),
     });
@@ -87,6 +91,14 @@ export function registerBillingAndAccountRoutes(
         ok: false,
         code: 'PERMISSION_DENIED',
         error: '사이트 데모 계정에서는 결제를 진행할 수 없습니다.',
+      });
+    }
+    // Onboarding demo accounts are temporary (deleted after 24 hours): never take a payment there.
+    if (isOnboardingDemoAccount(req.user)) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: '체험용 데모 계정에서는 결제를 진행할 수 없습니다.',
       });
     }
     return next();

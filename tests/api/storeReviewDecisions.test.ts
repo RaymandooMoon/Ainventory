@@ -139,10 +139,16 @@ describe('API: store-review decisions (sessions, shared demo, payment retention)
   });
 
   it('resets the shared onboarding demo instead of deleting it, signing out only the caller', async () => {
+    // The demo button now hands out temporary per-visitor accounts; the shared account stays
+    // for sessions still open on it, so open two such sessions directly.
+    const demoMod = await import('../../server/onboardingDemoAccount.js');
+    const shared = (await demoMod.ensureFreshOnboardingDemoAccount()) as { id: number };
     const login = async () => {
-      const res = await fetch(`${baseUrl}/api/auth/onboarding-demo`, { method: 'POST' });
-      assert.equal(res.status, 200);
-      return ((await res.json()) as { token: string; user: { id: number } });
+      const token = crypto.randomBytes(24).toString('hex');
+      await db
+        .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+        .run(sessionStore.hashSessionToken(token), shared.id, new Date(Date.now() + 3_600_000).toISOString());
+      return { token, user: { id: Number(shared.id) } };
     };
     const first = await login();
     const second = await login();

@@ -169,7 +169,7 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     assert.equal(res.status, 200);
   });
 
-  it('clears consent on every onboarding demo login so each visitor sees the consent screen', async () => {
+  it('starts every onboarding demo visitor without consent so each one sees the consent screen', async () => {
     const first = await fetch(`${baseUrl}/api/auth/onboarding-demo`, { method: 'POST' });
     assert.equal(first.status, 200);
     const firstBody = await first.json();

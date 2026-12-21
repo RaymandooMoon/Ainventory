@@ -34,6 +34,8 @@ import {
   ONBOARDING_DEMO_CLOSET,
   ONBOARDING_DEMO_USERNAME,
   ensureFreshOnboardingDemoAccount,
+  isOnboardingDemoVisitor,
+  listExpiredOnboardingDemoVisitors,
 } from '../onboardingDemoAccount.js';
 import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
 import { ensureChildProfilesTable } from '../childProfileService.js';
@@ -432,23 +434,12 @@ async function cleanupAccountOutboxAndTokens(userRow, userId, rateBuckets, sanit
   rateBuckets.delete(`otpfail:${userId}`);
 }
 
-async function handleDeleteAccount(req, res, deps) {
-  if (req.body?.confirmPermanentDelete !== true) {
-    return res.status(400).json({
-      error: '계정 영구 삭제를 위해 확인 플래그(confirmPermanentDelete: true)가 필요합니다.',
-      code: 'CONFIRMATION_REQUIRED',
-    });
-  }
-  const userId = req.user.id;
-  const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  if (!userRow) return res.status(404).json({ error: '계정을 찾을 수 없습니다.' });
-  if (userRow.username === 'admin' || userRow.username === 'husband' || userRow.username === 'wife') {
-    return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
-  }
-  if (userRow.username === ONBOARDING_DEMO_USERNAME) {
-    return resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
-  }
-
+/**
+ * Erases one account and everything it owns (the same steps as the user's own "delete my
+ * account"). Shared by the delete endpoint and the onboarding demo visitor sweep.
+ */
+async function purgeUserAccountData(userRow, deps) {
+  const userId = Number(userRow.id);
   // Child profiles may never have been created (feature flag off); make the purge's delete safe.
   await ensureChildProfilesTable(db);
   // Revoke Sign in with Apple before the identity row (and its stored token) is gone.
@@ -471,6 +462,54 @@ async function handleDeleteAccount(req, res, deps) {
   await purgeVtonCacheKeys(vtonCacheKeysToCleanup);
   forgetVtonTelemetryUser(userId);
   await cleanupAccountOutboxAndTokens(userRow, userId, deps.rateBuckets, deps.sanitizeSafeSlug);
+  return { isDedicatedCloset, closetKey, appleRevocation };
+}
+
+/**
+ * Deletes per-visitor onboarding demo accounts older than 24 hours. Touches only rows that
+ * listExpiredOnboardingDemoVisitors returns and isOnboardingDemoVisitor accepts again here,
+ * so real members and the shared `onboarding_demo` account are never selected.
+ * Returns how many accounts were deleted. Never throws.
+ */
+export async function purgeExpiredOnboardingDemoVisitors(deps, nowMs = Date.now()) {
+  let deleted = 0;
+  let rows = [];
+  try {
+    rows = await listExpiredOnboardingDemoVisitors(nowMs);
+  } catch (err) {
+    console.warn('[OnboardingDemo] Could not list expired visitor accounts:', err?.message || err);
+    return 0;
+  }
+  for (const row of rows) {
+    if (!isOnboardingDemoVisitor(row) || row.username === ONBOARDING_DEMO_USERNAME) continue;
+    try {
+      await purgeUserAccountData(row, deps);
+      deleted += 1;
+    } catch (err) {
+      console.warn('[OnboardingDemo] Could not delete an expired visitor account:', err?.message || err);
+    }
+  }
+  return deleted;
+}
+
+async function handleDeleteAccount(req, res, deps) {
+  if (req.body?.confirmPermanentDelete !== true) {
+    return res.status(400).json({
+      error: '계정 영구 삭제를 위해 확인 플래그(confirmPermanentDelete: true)가 필요합니다.',
+      code: 'CONFIRMATION_REQUIRED',
+    });
+  }
+  const userId = req.user.id;
+  const userRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!userRow) return res.status(404).json({ error: '계정을 찾을 수 없습니다.' });
+  if (userRow.username === 'admin' || userRow.username === 'husband' || userRow.username === 'wife') {
+    return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
+  }
+  if (userRow.username === ONBOARDING_DEMO_USERNAME) {
+    return resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
+  }
+
+  const { isDedicatedCloset, closetKey, appleRevocation } = await purgeUserAccountData(userRow, deps);
   deps.clearSessionCookie(req, res);
 
   return res.json({

@@ -41,7 +41,7 @@ import {
   createVtonPreviewRouteHandlers,
 } from './vtonPreviewRoutes.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
-import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
+import { resolveQuotaTierForUser, resolveQuotaUserIdForUser } from './onboardingDemoAccount.js';
 import {
   AI_CONSENT_REQUIRED_STATUS,
   buildAiConsentRequiredBody,
@@ -152,6 +152,7 @@ function createRequireVtonSessionOrSample(targetDb = db) {
                s.expires_at,
                u.id,
                u.username,
+               u.auth_provider,
                u.role,
                u.default_closet,
                u.height_cm,
@@ -627,7 +628,7 @@ export function createVtonRouter(options = {}) {
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
       });
       const quota = await checkAndConsumeAiQuota(targetDb, {
-        userId: req.vtonAuth.userRow.id,
+        userId: resolveQuotaUserIdForUser(req.vtonAuth.userRow, req.vtonAuth.userRow.id),
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
         subscriptionTier: resolveQuotaTierForUser(req.vtonAuth.userRow, effectiveSub.tier),
         feature: 'vton_synthesize',
@@ -748,6 +749,9 @@ export function createVtonRouter(options = {}) {
           userId,
           params: synthParams,
           quotaUnits: Number(req.vtonQuotaUnitsConsumed || 0),
+          quotaUserId: req.vtonAuth?.userRow
+            ? resolveQuotaUserIdForUser(req.vtonAuth.userRow, req.vtonAuth.userRow.id)
+            : null,
           executor: async (reportProgress) => {
             const startedAt = Date.now();
             try {

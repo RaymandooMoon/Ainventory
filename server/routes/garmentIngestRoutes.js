@@ -12,6 +12,7 @@
  */
 
 import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
+import { resolveQuotaUserIdForUser } from '../onboardingDemoAccount.js';
 import { isWishlistClosetKey } from '../closetService.js';
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
@@ -135,8 +136,9 @@ export function registerGarmentIngestRoutes(router, deps) {
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 AI 의류 사진 분석을 사용할 수 없습니다.'),
     async (req, res) => {
+    // Onboarding demo visitors share one bucket, as the single shared demo account did.
     const rate = checkRateLimit(
-      `garmentvision:${req.user?.id || req.ip || 'local'}`,
+      `garmentvision:${resolveQuotaUserIdForUser(req.user, req.user?.id) || req.ip || 'local'}`,
       MAX_GARMENT_WRITES_PER_WINDOW
     );
     if (!rate.allowed) {

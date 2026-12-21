@@ -124,7 +124,10 @@ import {
   registerAuthSessionAndUploadsRoutes,
   registerUserStateAndTelemetryRoutes,
 } from './routes/authSessionAndUserStateRoutes.js';
-import { registerAuthAccountProfileRoutes } from './routes/authAccountProfileRoutes.js';
+import {
+  purgeExpiredOnboardingDemoVisitors,
+  registerAuthAccountProfileRoutes,
+} from './routes/authAccountProfileRoutes.js';
 import { registerChildProfileRoutes } from './routes/childProfileRoutes.js';
 import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
@@ -1146,6 +1149,11 @@ export function createApiRouter(options = {}) {
     mailerOptions,
     issueUserSession,
     formatUserPayload,
+    purgeExpiredOnboardingDemoVisitors: (nowMs) =>
+      purgeExpiredOnboardingDemoVisitors(
+        { unlinkUploadIfUnreferenced, sanitizeOwnerPrefix, rateBuckets, sanitizeSafeSlug },
+        nowMs
+      ),
     limits: {
       MAX_DISPATCH_PER_WINDOW,
       MAX_VERIFY_FAILS_PER_WINDOW,

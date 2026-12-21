@@ -7,6 +7,7 @@
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
 import crypto from 'node:crypto';
+import { isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
 import db, { DB_DIALECT, computeVerificationHash, hashPassword, storage } from '../db.js';
 import {
   buildGoogleAuthorizationUrl,
@@ -345,7 +346,7 @@ async function resolveGoogleLinkSession(req, getAuthToken) {
   }
   const session = await db
     .prepare(
-      `SELECT s.expires_at, u.id, u.role, u.username
+      `SELECT s.expires_at, u.id, u.role, u.username, u.auth_provider
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token IN (?, ?)`
     )
     .get(...sessionTokenLookupKeys(token));
@@ -363,7 +364,7 @@ async function resolveGoogleLinkSession(req, getAuthToken) {
       body: { ok: false, error: '관리자 계정은 소셜 로그인 연동이 허용되지 않습니다.', code: 'ADMIN_SOCIAL_FORBIDDEN' },
     };
   }
-  if (session.role === SITE_DEMO_ROLE_CODE || session.username === 'sample_guest') {
+  if (session.role === SITE_DEMO_ROLE_CODE || session.username === 'sample_guest' || isOnboardingDemoAccount(session)) {
     return {
       ok: false,
       status: 403,
@@ -379,9 +380,12 @@ async function validateGoogleLinkCallbackSession(req, oauthState, { getAuthToken
   if (!Number.isInteger(linkUserId) || linkUserId <= 0 || !SHA256_HEX_RE.test(expectedHash)) {
     return false;
   }
-  const targetUser = await db.prepare('SELECT id, role, username FROM users WHERE id = ?').get(linkUserId);
+  const targetUser = await db
+    .prepare('SELECT id, role, username, auth_provider FROM users WHERE id = ?')
+    .get(linkUserId);
   if (
     !targetUser ||
+    isOnboardingDemoAccount(targetUser) ||
     targetUser.role === 'admin' ||
     targetUser.role === SITE_DEMO_ROLE_CODE ||
     targetUser.username === 'sample_guest'
