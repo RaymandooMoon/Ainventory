@@ -310,6 +310,10 @@ export default function WardrobeView({
   }, [activeCategory, activeSubPart, rarityFilter, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode]);
 
   const hasMoreGarments = visibleCount < filteredGarments.length;
+  // With a category, rarity, owner or search filter on, show how many match out of the total
+  // (e.g. "12 / 270 ITEMS") so a filtered grid never reads as the whole wardrobe.
+  const isWardrobeFiltered =
+    activeCategory !== 'all' || rarityFilter !== 'all' || ownerFilter !== 'all' || searchQuery.trim() !== '';
 
   useEffect(() => {
     if (!hasMoreGarments) return undefined;
@@ -665,7 +669,9 @@ export default function WardrobeView({
           id={CARBON_DOM_CONTRACT.wardrobeItemCountId}
           className="hig-item-count tabular-nums"
         >
-          {displaySourceGarments.length} ITEMS
+          {isWardrobeFiltered
+            ? `${filteredGarments.length} / ${displaySourceGarments.length} ITEMS`
+            : `${displaySourceGarments.length} ITEMS`}
         </span>
       </div>
 

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import {
   STARTER_STYLE_PRESETS,
@@ -9,6 +9,33 @@ import { type StarterStyleKey, formatStarterSlotLabel } from '../../services/onb
 import { tx } from '../../utils/i18n.ts';
 import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../../utils/nativeBridge.ts';
+
+/** One preview tile: shows a shimmer until its image loads (or fails), then reports back. */
+function StarterPreviewThumb({
+  src,
+  alt,
+  onSettled,
+}: {
+  src: string;
+  alt: string;
+  onSettled: () => void;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const settle = useCallback(() => {
+    setLoaded(true);
+    onSettled();
+  }, [onSettled]);
+  useEffect(() => {
+    // A cached image can finish before React attaches onLoad.
+    if (imgRef.current?.complete) settle();
+  }, [settle]);
+  return (
+    <div className={`ob-style-dock-thumb${loaded ? '' : ' is-loading'}`}>
+      <img ref={imgRef} src={src} alt={alt} loading="eager" decoding="async" onLoad={settle} onError={settle} />
+    </div>
+  );
+}
 
 interface StarterStylePickerModalProps {
   selectedStyle: StarterStyleKey;
@@ -64,10 +91,21 @@ export default function StarterStylePickerModal({
     [draftStyle, personalColor, gender, ageGroup, heightCm, weightKg, bodyShape]
   );
 
+  // Preview images per style can take a moment on a slow network: show shimmer tiles and
+  // hold the confirm button until all six have loaded (or failed), so nobody adds a wardrobe
+  // they could not see.
+  const [settledTiles, setSettledTiles] = useState<ReadonlySet<string>>(() => new Set());
+  const markSettled = useCallback((tileKey: string) => {
+    setSettledTiles((prev) => (prev.has(tileKey) ? prev : new Set(prev).add(tileKey)));
+  }, []);
+  const previewReady = previewItems.every((item) => settledTiles.has(`${draftStyle}-${item.key}`));
+
   const activeStyleName = isEn ? activePreset.en : activePreset.ko;
   const ctaLabel = submitting
     ? tx(lang, '기본 옷 담는 중...', 'Adding starter wardrobe...')
-    : confirmLabelMode === 'continue'
+    : !previewReady
+      ? tx(lang, '미리보기 불러오는 중...', 'Loading preview...')
+      : confirmLabelMode === 'continue'
       ? tx(lang, `${activePreset.ko} 6벌 담고 계속`, `Add ${activePreset.en} (6) & Continue`)
       : tx(lang, `${activePreset.ko} 6벌로 선택하기`, `Select ${activePreset.en} (6 Pieces)`);
 
@@ -166,7 +204,7 @@ export default function StarterStylePickerModal({
           </div>
 
           {/* Live 6-Piece High-Resolution Preview Dock */}
-          <div className="ob-style-dock" aria-live="polite">
+          <div className="ob-style-dock" aria-live="polite" aria-busy={!previewReady}>
             <div className="ob-style-dock-head">
               <span className="ob-style-dock-title">
                 {tx(lang, `${activeStyleName} 6벌 미리보기`, `${activeStyleName} Preview`)}
@@ -181,20 +219,14 @@ export default function StarterStylePickerModal({
             <div className="ob-style-dock-grid">
               {previewItems.map((item) => {
                 const itemName = isEn ? item.name_en : item.name;
+                const tileKey = `${draftStyle}-${item.key}`;
                 return (
-                  <div
-                    key={`${draftStyle}-${item.key}`}
-                    className="ob-style-dock-tile"
-                    title={itemName}
-                  >
-                    <div className="ob-style-dock-thumb">
-                      <img
-                        src={withPublicBaseUrl(item.image_url)}
-                        alt={itemName}
-                        loading="eager"
-                        decoding="async"
-                      />
-                    </div>
+                  <div key={tileKey} className="ob-style-dock-tile" title={itemName}>
+                    <StarterPreviewThumb
+                      src={withPublicBaseUrl(item.image_url)}
+                      alt={itemName}
+                      onSettled={() => markSettled(tileKey)}
+                    />
                     <span className="ob-style-dock-slot">
                       {formatStarterSlotLabel(item.category, lang)}
                     </span>
@@ -210,13 +242,13 @@ export default function StarterStylePickerModal({
             id="onboarding-style-confirm-btn"
             type="button"
             className="ob-primary-cta"
-            disabled={submitting}
+            disabled={submitting || !previewReady}
             onClick={() => {
               triggerHaptic('medium');
               onConfirm(draftStyle);
             }}
           >
-            {submitting && <Loader2 size={16} className="hig-spin" aria-hidden="true" />}
+            {(submitting || !previewReady) && <Loader2 size={16} className="hig-spin" aria-hidden="true" />}
             <span>{ctaLabel}</span>
           </button>
         </div>
