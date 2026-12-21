@@ -451,11 +451,23 @@ test('[UPM-OPS-06] WorkerBridge H5: multi-instance concurrent writes preserve ap
     },
   };
 
+  let mergeCalls = 0;
+  const githubMock = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('/pulls/777/merge') && init?.method === 'PUT') {
+      mergeCalls += 1;
+      await new Promise((r) => setTimeout(r, 40));
+      return new Response(JSON.stringify({ sha: 'c'.repeat(40), merged: true }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
   const opts = {
     db: wrappedDb,
     apiKey: officeApiKey,
     workerToken,
     failClosedInProduction: true,
+    env: { GITHUB_TOKEN: ['test', 'only'].join('-') },
+    fetchImpl: githubMock,
     getGeminiClient: () => mockGemini,
     resolveOperatorSession: async (req: { headers?: Record<string, string> }) => ({
       ok: req.headers?.['x-test-chairman'] === '1',
@@ -552,16 +564,18 @@ test('[UPM-OPS-06] WorkerBridge H5: multi-instance concurrent writes preserve ap
       fetch(`${uA}/tenants/invtry-hq/approvals/${compA.approval.id}/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-test-chairman': '1' },
-        body: JSON.stringify({ confirm: true, actionType: 'standard', note: 'first click' }),
+        // The approval is a github_merge; executing it under another kind is refused (approval-execution boundary).
+        body: JSON.stringify({ confirm: true, actionType: 'github_merge', note: 'first click' }),
       }),
       fetch(`${uB}/tenants/invtry-hq/approvals/${compA.approval.id}/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-test-chairman': '1' },
-        body: JSON.stringify({ confirm: true, actionType: 'standard', note: 'second click' }),
+        body: JSON.stringify({ confirm: true, actionType: 'github_merge', note: 'second click' }),
       }),
     ]);
     const statuses = [execA.status, execB.status].sort((a, b) => a - b);
     assert.deepEqual(statuses, [200, 409], 'Concurrent cross-instance approval execute must allow exactly one 200 and reject duplicate with 409');
+    assert.equal(mergeCalls, 1, 'the merge reaches GitHub exactly once');
   } finally {
     sA.close();
     sB.close();

@@ -1976,7 +1976,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       triggerLabelKo: 'HQ_ENABLED=1, HQ_DO_INTERNAL_SIGNING_KEY·HQ_REALTIME_ORIGIN이 설정된 상태에서 HQ 앱이 사무실 화면을 열 때',
     },
     steps: [
-      'POST /api/hq/v1/workspaces/:workspaceId/ws-ticket → 멤버에게 60초 일회용 티켓 발급(no-store). 설정이 없으면 503 HQ_REALTIME_UNCONFIGURED',
+      'POST /api/hq/v1/workspaces/:workspaceId/ws-ticket → 멤버에게 60초 일회용 티켓 발급(no-store). 설정이 없으면 200 { realtime: false } 응답 후 폴링 유지(503 없음)',
       '브라우저가 hq-realtime 워커 /ws에 접속하며 티켓을 Sec-WebSocket-Protocol(ticket.<t>)로 전달 → 워커가 서명·만료·출처 확인 → WorkspaceRoom이 티켓 jti를 소모(재사용 401)',
       '방이 최근 이벤트 200건을 hello로 보내고, resume(after)로 이어 받기. 클라이언트 메시지 소켓당 분당 120건·1KB 제한',
       'Express가 에이전트 생성·외형 제안/확정·승인 요청/결정·사용량 보고 때 HMAC 서명 이벤트를 /internal/workspaces/:id/events로 발송 → 워크스페이스당 분당 120건 제한 후 같은 방 소켓에만 전달',

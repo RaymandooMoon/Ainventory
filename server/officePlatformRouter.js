@@ -28,7 +28,8 @@ import {
   mapGithubWebhookToOfficeEvent,
   runLiveInfrastructureProbe,
 } from './officePlatformAdapters.js';
-import { executeApprovedAction, generateExecutiveQuickBrief } from './officePlatformExecutor.js';
+import { createOfficeRealtimeBridge } from './officeRealtimeBridge.js';
+import { bindExecutionToApproval, executeApprovedAction, generateExecutiveQuickBrief } from './officePlatformExecutor.js';
 import {
   buildOnboardingKit,
   buildPublicStatusPayload,
@@ -624,6 +625,8 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   const projectTelemetry = createRealProjectTelemetryService({ workspaceRoot: process.cwd(), db });
+  const officeRealtime =
+    options.officeRealtime || createOfficeRealtimeBridge({ env, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
 
   function createEmptyStore(repoOverride = githubRepo, siteOverride = cloudflareProbeUrl) {
     return {
@@ -737,6 +740,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     const existingSubscribers = previousStore?.subscribers;
     const store = createEmptyStore(tenantRepo, tenantSite);
+    store.tenantId = tenantId;
     store._dbUpdatedAt = null;
     if (existingSubscribers instanceof Set) {
       store.subscribers = existingSubscribers;
@@ -952,6 +956,8 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   function broadcastSse(store, eventName, payload) {
+    // Same event to the Durable Object room (all instances, all tabs) when realtime is configured.
+    if (store.tenantId) void officeRealtime.publish(store.tenantId, eventName, payload);
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const res of store.subscribers) {
       try {
@@ -1076,7 +1082,6 @@ export function createOfficePlatformRouter(options = {}) {
     const provided = String(
       req.headers['x-office-read-token'] ||
         req.headers['x-office-api-key'] ||
-        req.query?.token ||
         ''
     ).trim();
 
@@ -1105,7 +1110,6 @@ export function createOfficePlatformRouter(options = {}) {
     const provided = String(
       req.headers['x-office-read-token'] ||
         req.headers['x-office-api-key'] ||
-        req.query?.token ||
         ''
     ).trim();
     if (!provided) return false;
@@ -1597,6 +1601,21 @@ export function createOfficePlatformRouter(options = {}) {
     });
   });
 
+  // 3b. Durable Object realtime ticket (same read check as /stream). When the realtime worker is not
+  // configured this answers 200 { realtime: false } so the page stays on SSE without error noise.
+  router.post('/tenants/:tenantId/ws-ticket', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (!(await authorizeRead(req, res, tenantId))) return;
+    res.set('Cache-Control', 'no-store');
+    const issued = await officeRealtime.issueTicket(tenantId).catch(() => null);
+    if (!issued) {
+      res.json({ ok: true, realtime: false, reason: 'REALTIME_DISABLED', fallback: 'sse' });
+      return;
+    }
+    res.status(201).json({ ok: true, realtime: true, ...issued });
+  });
+
   // 4. Universal Inbound Webhook Ingest API
   router.post('/tenants/:tenantId/events', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
@@ -1878,6 +1897,19 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
 
+    // Approval-execution boundary: the kind and target are the ones the human approved, not the request's.
+    const binding = bindExecutionToApproval({
+      approval: item,
+      requestedActionType: body.actionType,
+      payload: body.payload && typeof body.payload === 'object' ? body.payload : {},
+    });
+    if (!binding.ok) {
+      appendAudit(store, 'human-owner', 'EXECUTE_REFUSED', `${binding.code}: ${item.id}`);
+      await persistTenant(tenantId, store);
+      res.status(409).json({ ok: false, code: binding.code, error: binding.error, approval: item });
+      return;
+    }
+
     // Atomic cross-instance claim before async external execution to prevent concurrent double-execution
     const claimedExec = await acquireApprovalExecutionClaim(tenantId, approvalId);
     if (!claimedExec) {
@@ -1891,14 +1923,19 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     item.executionStatus = 'executing';
-    const actionType = String(body.actionType || item.actionType || 'standard').toLowerCase();
+    const actionType = binding.actionType;
     let execResult;
     try {
       execResult = await executeApprovedAction({
         tenantId,
         approval: item,
         actionType,
-        payload: body.payload && typeof body.payload === 'object' ? body.payload : body,
+        payload: {
+          ...binding.payload,
+          ...(body.note !== undefined ? { note: body.note } : {}),
+          ...(body.actor !== undefined ? { actor: body.actor } : {}),
+          ...(binding.payload.mergeMethod === undefined && body.mergeMethod !== undefined ? { mergeMethod: body.mergeMethod } : {}),
+        },
         db,
         env,
         fetchImpl: fetchImpl || fetch,

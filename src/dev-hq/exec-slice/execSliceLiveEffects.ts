@@ -1,4 +1,7 @@
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
+import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
+import type { OfficeEventStream } from './officeEventStream.ts';
+import { openOfficeLiveStream } from './officeLiveStream.ts';
 import { useCallback, useEffect } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
@@ -350,7 +353,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const handleRunLiveProbe = useCallback(async () => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const readTok =
-      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+      readOfficeReadToken();
     setProbing(true);
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/telemetry/live-probe`, {
@@ -387,7 +390,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       if (publicViewMode) return;
       const tenantId = pack.tenant.tenantId || 'invtry-hq';
       const readTok =
-        typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+        readOfficeReadToken();
       setProjectRefreshing(true);
       try {
         const res = await fetch(
@@ -428,7 +431,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     if (mooncrewMode) return undefined;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const readTok =
-      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('token')?.trim() || '' : '';
+      readOfficeReadToken();
     let closed = false;
 
     // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
@@ -443,55 +446,63 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       )
     );
 
-    void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
-      cache: 'no-store',
-      headers: readTok ? { 'x-office-read-token': readTok } : undefined,
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            ok?: boolean;
-            approvals?: PendingApprovalItem[];
-            commands?: QueuedCommandItem[];
-            integrations?: Record<string, LiveIntegrationStatus>;
-            activityLog?: ExecutiveActivityRecord[];
-            events?: PlatformBridgeVisualEvent[];
-          } | null
-        ) => {
-          if (closed || !data?.ok) return;
-          if (Array.isArray(data.approvals)) {
-            setAllApprovals(data.approvals);
+    // Re-read on reconnect or a content-free nudge from the realtime room; only the first read replays events.
+    const hydrateState = (initial: boolean) => {
+      void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
+        cache: 'no-store',
+        headers: readTok ? { 'x-office-read-token': readTok } : undefined,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (
+            data: {
+              ok?: boolean;
+              approvals?: PendingApprovalItem[];
+              commands?: QueuedCommandItem[];
+              integrations?: Record<string, LiveIntegrationStatus>;
+              activityLog?: ExecutiveActivityRecord[];
+              events?: PlatformBridgeVisualEvent[];
+            } | null
+          ) => {
+            if (closed || !data?.ok) return;
+            if (Array.isArray(data.approvals)) {
+              setAllApprovals(data.approvals);
+            }
+            if (Array.isArray(data.commands)) {
+              setCommands(data.commands);
+            }
+            if (data.integrations) {
+              setIntegrations((prev) => ({ ...prev, ...data.integrations }));
+            }
+            if (Array.isArray(data.activityLog)) {
+              setActivityLog(data.activityLog);
+            }
+            if (Array.isArray(data.events) && data.events.length > 0) {
+              setLatestHeadline(`[${data.events[0].sourceApp || 'live'}] ${data.events[0].title}`);
+              if (initial) ctrlRef.current?.hydrateExternalEvents(data.events);
+            }
           }
-          if (Array.isArray(data.commands)) {
-            setCommands(data.commands);
-          }
-          if (data.integrations) {
-            setIntegrations((prev) => ({ ...prev, ...data.integrations }));
-          }
-          if (Array.isArray(data.activityLog)) {
-            setActivityLog(data.activityLog);
-          }
-          if (Array.isArray(data.events) && data.events.length > 0) {
-            setLatestHeadline(`[${data.events[0].sourceApp || 'live'}] ${data.events[0].title}`);
-            ctrlRef.current?.hydrateExternalEvents(data.events);
-          }
-        }
-      )
-      .catch(() => {});
+        )
+        .catch(() => {});
+    };
+    hydrateState(true);
 
     // Run 1 non-blocking initial live 6/6 infrastructure probe on mount / tenant switch
     void handleRunLiveProbe();
 
-    let es: EventSource | null = null;
+    let es: OfficeEventStream | null = null;
     try {
-      const streamQs = readTok ? `?token=${encodeURIComponent(readTok)}` : '';
-      es = new EventSource(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream${streamQs}`);
+      // The read token goes in a header, never in the stream URL (it would land in access logs).
+      // Durable Object room first (all instances, all tabs); header-only SSE when realtime is off.
+      es = openOfficeLiveStream(tenantId, officeReadHeaders(readTok));
+      es.addEventListener('office_nudge', () => {
+        if (!closed) hydrateState(false);
+      });
       es.addEventListener('connected', (msg) => {
         if (closed) return;
         setBridgeConnected(true);
         try {
-          const payload = JSON.parse((msg as MessageEvent).data) as {
+          const payload = JSON.parse(msg.data) as {
             integrations?: Record<string, LiveIntegrationStatus>;
           };
           if (payload.integrations) {
@@ -503,7 +514,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       });
       es.addEventListener('office_event', (msg) => {
         try {
-          const ev = JSON.parse((msg as MessageEvent).data) as PlatformBridgeVisualEvent;
+          const ev = JSON.parse(msg.data) as PlatformBridgeVisualEvent;
           setLatestHeadline(`[${ev.sourceApp || 'live'}] ${ev.title}`);
           ctrlRef.current?.handlePlatformBridgeEvent(ev);
           if (ev.action === 'ALERT' || ev.action === 'APPROVAL_REQUEST') {
@@ -518,7 +529,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       });
       es.addEventListener('approval_update', (msg) => {
         try {
-          const item = JSON.parse((msg as MessageEvent).data) as PendingApprovalItem;
+          const item = JSON.parse(msg.data) as PendingApprovalItem;
           setAllApprovals((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
           if (item.status === 'pending') {
             notifyIfEnabled(`${pack.tenant.brandName} · 결재 요청`, item.title);
@@ -529,7 +540,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       });
       es.addEventListener('command_update', (msg) => {
         try {
-          const cmd = JSON.parse((msg as MessageEvent).data) as QueuedCommandItem;
+          const cmd = JSON.parse(msg.data) as QueuedCommandItem;
           setCommands((prev) => [cmd, ...prev.filter((c) => c.id !== cmd.id)].slice(0, 20));
         } catch {
           // ignore
@@ -537,7 +548,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       });
       es.addEventListener('integration_update', (msg) => {
         try {
-          const item = JSON.parse((msg as MessageEvent).data) as LiveIntegrationStatus;
+          const item = JSON.parse(msg.data) as LiveIntegrationStatus;
           if (item?.id) {
             setIntegrations((prev) => ({ ...prev, [item.id]: item }));
           }
@@ -547,7 +558,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       });
       es.addEventListener('activity_log', (msg) => {
         try {
-          const entry = JSON.parse((msg as MessageEvent).data) as ExecutiveActivityRecord;
+          const entry = JSON.parse(msg.data) as ExecutiveActivityRecord;
           if (entry?.id) {
             setActivityLog((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 80));
           }
@@ -557,7 +568,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       });
       es.addEventListener('worker_status', (msg) => {
         try {
-          const ws = JSON.parse((msg as MessageEvent).data) as WorkerStatusState;
+          const ws = JSON.parse(msg.data) as WorkerStatusState;
           if (ws && typeof ws === 'object') {
             setWorkerStatus(ws);
           }
@@ -569,7 +580,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         if (!closed) setBridgeConnected(false);
       };
     } catch {
-      // EventSource unavailable
+      // Streaming fetch unavailable
     }
 
     return () => {

@@ -4,7 +4,8 @@
  *
  * Off unless HQ_DO_INTERNAL_SIGNING_KEY (32+ chars) and HQ_REALTIME_ORIGIN
  * (https, or http on a non-production runtime) are both set. When off, the
- * ticket route answers 503 and publishing is a no-op, so nothing else changes.
+ * ticket route answers 200 { realtime: false, fallback: 'poll' } (not an
+ * error: the app polls instead) and publishing is a no-op.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -17,7 +18,6 @@ import {
 } from '../../src/shared/hqRealtimeTicket.js';
 import { isProductionRuntime } from '../authenticity/partnerRegistry.js';
 import { asyncRoute, loadWorkspace } from './hqHttp.js';
-import { HqError } from './hqWorkspaceService.js';
 
 const PUBLISH_TIMEOUT_MS = 3000;
 
@@ -43,12 +43,13 @@ export function resolveHqRealtimeConfig(env) {
 export function registerHqRealtimeRoutes(router, { db, env }) {
   router.post('/workspaces/:workspaceId/ws-ticket', asyncRoute(async (req, res) => {
     const config = resolveHqRealtimeConfig(env);
-    if (!config) throw new HqError('HQ_REALTIME_UNCONFIGURED', 503);
     const ws = await loadWorkspace(db, req);
-    const ticket = await signHqRealtimeTicket(config.key, { workspaceId: ws.id, userId: req.hqUser.id, role: ws.role });
     res.set('Cache-Control', 'no-store');
+    if (!config) return res.json({ ok: true, realtime: false, reason: 'HQ_REALTIME_DISABLED', fallback: 'poll' });
+    const ticket = await signHqRealtimeTicket(config.key, { workspaceId: ws.id, userId: req.hqUser.id, role: ws.role });
     res.status(201).json({
       ok: true,
+      realtime: true,
       ticket,
       url: config.socketUrl,
       protocols: [HQ_REALTIME_PROTOCOL, `${HQ_REALTIME_TICKET_PREFIX}${ticket}`],

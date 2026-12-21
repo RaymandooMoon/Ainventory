@@ -1,8 +1,8 @@
-// [UPM-HQ-03] Mooncrew realtime: browser requests single-use ws-ticket with CSRF header and degrades gracefully on 503
+// [UPM-HQ-03] Mooncrew realtime: browser requests single-use ws-ticket with CSRF header and stays on polling when realtime is off
 import { expect, test } from '@playwright/test';
 
 test.describe('[UPM-HQ-03] Mooncrew realtime WebSocket ticket', () => {
-  test('[UPM-HQ-03] requests POST /ws-ticket with x-hq-request header and handles 503 unconfigured cleanly', async ({ page }) => {
+  test('[UPM-HQ-03] requests POST /ws-ticket with x-hq-request header and stays on polling when realtime is off', async ({ page }) => {
     const ticketCalls: Array<{ method: string; csrf: string | undefined; path: string }> = [];
     await page.route('**/api/hq/v1/**', (route) => {
       const req = route.request();
@@ -22,7 +22,7 @@ test.describe('[UPM-HQ-03] Mooncrew realtime WebSocket ticket', () => {
           csrf: req.headers()['x-hq-request'],
           path: url.pathname,
         });
-        return json({ error: 'HQ_REALTIME_UNCONFIGURED' }, 503);
+        return json({ ok: true, realtime: false, reason: 'HQ_REALTIME_DISABLED', fallback: 'poll' });
       }
       return json({ error: 'not_found' }, 404);
     });
@@ -35,8 +35,10 @@ test.describe('[UPM-HQ-03] Mooncrew realtime WebSocket ticket', () => {
       csrf: '1',
       path: '/api/hq/v1/workspaces/ws_rt_1/ws-ticket',
     });
-    // Graceful fallback: office panel stays interactive even when realtime returns 503.
+    // Graceful fallback: office panel stays interactive and no retry loop asks for more tickets.
     await expect(page.getByTestId('mooncrew-character-picker')).toBeVisible();
+    await page.waitForTimeout(2_500);
+    expect(ticketCalls.length).toBe(1);
   });
 
   test('[UPM-HQ-03] opens WebSocket using Sec-WebSocket-Protocol ticket subprotocol and ignores malformed URLs', async ({ page }) => {

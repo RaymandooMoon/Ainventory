@@ -104,7 +104,8 @@ async function handleRevoke(request, env, workspaceId) {
 /** @param {Request} request @param {Record<string, any>} env */
 export async function handleRealtimeRequest(request, env) {
   const { pathname } = new URL(request.url);
-  if (pathname === '/health') return json({ ok: true });
+  // Health says whether the signing key is set, so a missing secret shows up before any socket is refused.
+  if (pathname === '/health') return json({ ok: true, configured: isHqRealtimeKeyUsable(env.HQ_DO_INTERNAL_SIGNING_KEY) });
   if (!isHqRealtimeKeyUsable(env.HQ_DO_INTERNAL_SIGNING_KEY)) return json({ error: 'HQ_REALTIME_UNCONFIGURED' }, 503);
   if (pathname === '/ws' && request.method === 'GET') return handleSocket(request, env);
   const match = INTERNAL_PATH.exec(pathname);

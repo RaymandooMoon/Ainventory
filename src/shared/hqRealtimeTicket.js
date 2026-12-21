@@ -26,6 +26,14 @@ export const HQ_REALTIME_EVENT_TYPES = Object.freeze([
   'approval.created',
   'approval.decided',
   'usage.updated',
+  // /dev office (office-platform tenants), room id `office_<tenantId>`; see server/officeRealtimeBridge.js
+  'office.event',
+  'office.approval',
+  'office.command',
+  'office.integration',
+  'office.activity',
+  'office.worker',
+  'office.nudge',
 ]);
 
 const MAX_TICKET_LENGTH = 2048;
