@@ -63,4 +63,47 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
     assert.doesNotMatch(page, /(password|비밀번호)\s*[:=]/i);
     assert.match(read('docs/STORE_SUBMISSION_CHECKLIST.md'), /대표님 결정 필요/);
   });
+
+  it('ships iPhone only, declares exempt encryption and keeps no iPad-only plist keys (owner 12, 14)', () => {
+    const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
+    assert.equal((pbx.match(/TARGETED_DEVICE_FAMILY = "?1"?;/g) ?? []).length, 2);
+    assert.doesNotMatch(pbx, /TARGETED_DEVICE_FAMILY = "1,2"/);
+    const plist = read('ios/App/App/Info.plist');
+    assert.match(plist, /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/);
+    assert.doesNotMatch(plist, /~ipad/);
+  });
+
+  it('localizes every iOS permission prompt in English and Korean (owner 13)', () => {
+    const plist = read('ios/App/App/Info.plist');
+    const keys = [...plist.matchAll(/<key>(NS\w+UsageDescription)<\/key>/g)].map((m) => m[1]);
+    assert.ok(keys.length >= 4);
+    for (const lang of ['en', 'ko']) {
+      const strings = read(`ios/App/App/${lang}.lproj/InfoPlist.strings`);
+      for (const key of keys) {
+        assert.match(strings, new RegExp(`^"${key}" = "[^"]+";$`, 'm'), `${lang} missing ${key}`);
+      }
+    }
+    assert.doesNotMatch(read('ios/App/App/en.lproj/InfoPlist.strings'), /[가-힣]/);
+    assert.match(read('ios/App/App/ko.lproj/InfoPlist.strings'), /세탁소/);
+
+    const pbx = read('ios/App/App.xcodeproj/project.pbxproj');
+    assert.match(pbx, /InfoPlist\.strings in Resources \*\/ = \{isa = PBXBuildFile/);
+    assert.match(pbx, /path = en\.lproj\/InfoPlist\.strings;/);
+    assert.match(pbx, /path = ko\.lproj\/InfoPlist\.strings;/);
+    assert.match(pbx, /\/\* InfoPlist\.strings \*\/ = \{\s*isa = PBXVariantGroup;/);
+    assert.match(pbx, /knownRegions = \(\s*en,\s*Base,\s*ko,\s*\);/);
+    assert.equal((pbx.match(/\{/g) ?? []).length, (pbx.match(/\}/g) ?? []).length);
+    const ids = [...pbx.matchAll(/^\t\t([0-9A-F]{24}) \/\*[^*]*\*\/ = \{/gm)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, 'object IDs must be unique');
+  });
+
+  it('declares body measurements as Other User Content, not Health (owner 10)', () => {
+    const manifest = read('ios/App/App/PrivacyInfo.xcprivacy');
+    assert.match(
+      manifest,
+      /<string>NSPrivacyCollectedDataTypeOtherUserContent<\/string>\s*<key>NSPrivacyCollectedDataTypeLinked<\/key>\s*<true\/>\s*<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<false\/>\s*<key>NSPrivacyCollectedDataTypePurposes<\/key>\s*<array>\s*<string>NSPrivacyCollectedDataTypePurposeAppFunctionality<\/string>/
+    );
+    assert.match(manifest, /body measurements/);
+    assert.doesNotMatch(manifest, /NSPrivacyCollectedDataTypeHealth|NSPrivacyCollectedDataTypeFitness/);
+  });
 });

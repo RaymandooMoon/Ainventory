@@ -1,0 +1,9 @@
+/* Permission prompts shown by iOS (English). Keep every *UsageDescription key in Info.plist here and in ko.lproj. */
+
+"NSCameraUsageDescription" = "iNVTRY uses the camera to photograph clothes, receipts and care labels, check for duplicates while shopping, record live proof that you own an item, and take a face photo for skin-tone analysis and virtual try-on.";
+
+"NSPhotoLibraryUsageDescription" = "iNVTRY uses photos you pick to add clothes and receipts to your closet, and to estimate your body shape and skin tone from a full-body or face photo you choose.";
+
+"NSPhotoLibraryAddUsageDescription" = "iNVTRY saves outfit share cards and virtual try-on images to your photo library.";
+
+"NSLocationWhenInUseUsageDescription" = "iNVTRY uses your location only to find nearby laundries and tailors. It is used for that search and is not saved to your account.";
