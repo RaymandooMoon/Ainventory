@@ -83,3 +83,22 @@ describe('Session token storage', () => {
     assert.equal(storedSessionTokenDigest(raw), digest);
   });
 });
+
+it('missingAppleRevocationSettings names only what is missing once sign-in is on', async () => {
+  const { missingAppleRevocationSettings } = await import('../../server/appleTokenRevocation.js');
+  assert.deepEqual(missingAppleRevocationSettings({}), []);
+  assert.deepEqual(missingAppleRevocationSettings({ APPLE_CLIENT_ID: 'com.example.web' }), [
+    'APPLE_TEAM_ID',
+    'APPLE_KEY_ID',
+    'APPLE_PRIVATE_KEY',
+  ]);
+  assert.deepEqual(
+    missingAppleRevocationSettings({
+      APPLE_CLIENT_ID: 'com.example.web',
+      APPLE_TEAM_ID: 'TEAM',
+      APPLE_KEY_ID: 'KEY',
+      APPLE_PRIVATE_KEY: 'pem',
+    }),
+    []
+  );
+});

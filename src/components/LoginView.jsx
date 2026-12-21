@@ -121,7 +121,6 @@ export default function LoginView({
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const isDev = Boolean(import.meta.env.DEV) || isLocalHost;
   const hasAppleClientId = Boolean(import.meta.env.VITE_APPLE_CLIENT_ID);
-  const showAppleSignIn = !(import.meta.env.PROD && !import.meta.env.VITE_APPLE_CLIENT_ID);
 
   const [authStage, setAuthStage] = useState(() =>
     initialAuthError || pendingInviteToken
@@ -198,6 +197,14 @@ export default function LoginView({
     () => String(initialAuthError || '').toLowerCase() === 'account_email_conflict'
   );
   const [serverAuthConfig, setServerAuthConfig] = useState(null);
+  // Production shows Apple sign-in when either the build carries VITE_APPLE_CLIENT_ID or the
+  // API reports APPLE_CLIENT_ID (Cloud Run secret), so the Services ID only has to live in one place.
+  const showAppleSignIn = !(
+    import.meta.env.PROD &&
+    !import.meta.env.VITE_APPLE_CLIENT_ID &&
+    !serverAuthConfig?.appleClientId
+  );
+  const appleClientIdAvailable = hasAppleClientId || Boolean(serverAuthConfig?.appleClientId);
   const [inAppBrowser] = useState(() => detectInAppBrowser());
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const copyResetTimerRef = useRef(null);
@@ -794,7 +801,8 @@ export default function LoginView({
     setError('');
     setFieldErrors({});
     const resolvedAppleClientId = String(
-      import.meta.env.VITE_APPLE_CLIENT_ID || serverAuthConfig?.appleClientId || ''
+      // The API verifies the token audience against its own APPLE_CLIENT_ID, so prefer it.
+      serverAuthConfig?.appleClientId || import.meta.env.VITE_APPLE_CLIENT_ID || ''
     ).trim();
     if (!isDev && !hasAppleClientId && !resolvedAppleClientId) {
       setError(
@@ -1476,10 +1484,10 @@ export default function LoginView({
                         ? 'Connecting with Apple...'
                         : 'Apple 계정 연결 중...'
                       : isEn
-                        ? hasAppleClientId
+                        ? appleClientIdAvailable
                           ? 'Continue with Apple'
                           : 'Continue with Apple (Sandbox)'
-                        : hasAppleClientId
+                        : appleClientIdAvailable
                           ? 'Apple로 계속하기'
                           : 'Apple로 계속하기 (개발 샌드박스)'}
                   </span>

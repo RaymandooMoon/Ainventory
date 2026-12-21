@@ -272,7 +272,7 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 - [ ] 심사 연락 전화번호 (`확인 필요`, S3: 나중에)
 - [ ] App Store Age Rating·Play IARC 설문 최종 응답
 - [x] 배포 뒤 §3-5 심사 메모 문장과 실제 동작(공용 데모 탈퇴, 동의 화면)이 맞는지 앱에서 확인 (2026-12-22 라이브 확인)
-- [ ] Apple 로그인 값 입력(`APPLE_CLIENT_ID`·`VITE_APPLE_CLIENT_ID`, `APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_PRIVATE_KEY`) — S1, 대표님이 직접 입력
+- [ ] Apple 로그인 값 입력 — S1, 대표님이 직접 입력. GCP Secret Manager에 `AINVENTORY_APPLE_CLIENT_ID`·`AINVENTORY_APPLE_TEAM_ID`·`AINVENTORY_APPLE_KEY_ID`·`AINVENTORY_APPLE_PRIVATE_KEY` 4개를 만들면 다음 배포에서 Cloud Run에 자동 연결되고, 웹 로그인 화면도 서버 값을 보고 Apple 버튼을 보여줌(`VITE_APPLE_CLIENT_ID`는 선택)
 - [x] 개인정보처리방침 문구 확정(S2). 법률 검토는 받지 않음
 
 ### 8-2. 후속 결정 (2026-12-22)

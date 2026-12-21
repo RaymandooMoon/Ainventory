@@ -11,6 +11,7 @@ import { createJsonGzipMiddleware } from './httpCompression.js';
 import { mountMcpAndOAuthRoutes, sweepExpiredMcpOAuthRows } from './mcpRemoteServer.js';
 import { createVtonRouter } from './vtonRouter.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
+import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
 import { resolveHqRealtimeConfig } from './hq/hqRealtime.js';
 
@@ -449,6 +450,12 @@ if (isDirectEntrypoint()) {
     process.stdout.write(
       `[A inventory 2.5D] Server listening on http://${HOST}:${PORT} (db=${DB_DIALECT}, storage=${storage.mode})\n`
     );
+    const missingApple = missingAppleRevocationSettings(process.env);
+    if (missingApple.length > 0) {
+      console.warn(
+        `[Server] Apple sign-in is on but token revocation is off; missing: ${missingApple.join(', ')}`
+      );
+    }
   });
   server.keepAliveTimeout = 65000;
 

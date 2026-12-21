@@ -33,6 +33,18 @@ export function resolveAppleRevocationConfig(env = process.env) {
   return { configured, teamId, keyId, privateKey, clientId };
 }
 
+/**
+ * Names (never values) of the Apple settings still missing once Apple sign-in is on.
+ * Sign-in only needs APPLE_CLIENT_ID, but account deletion must also revoke the Apple
+ * token, which needs all four; a half-set config would let review pass sign-in and fail deletion.
+ */
+export function missingAppleRevocationSettings(env = process.env) {
+  if (!String(env.APPLE_CLIENT_ID || '').trim()) return [];
+  return ['APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY'].filter(
+    (name) => !String(env[name] || '').trim()
+  );
+}
+
 /** ES256 client secret JWT that Apple's token endpoints expect. */
 export function buildAppleClientSecret({ teamId, keyId, privateKey, clientId }, nowSec = Math.floor(Date.now() / 1000)) {
   const header = { alg: 'ES256', kid: keyId, typ: 'JWT' };
