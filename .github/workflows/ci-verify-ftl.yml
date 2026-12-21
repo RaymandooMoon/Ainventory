@@ -166,6 +166,14 @@ jobs:
           fi
           npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}"
 
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dev-weather-states-${{ strategy.job-index }}
+          path: test-results/weather-states/
+          if-no-files-found: ignore
+          retention-days: 7
+
   firebase-test-lab:
     name: Android Unit Tests, Debug APK & Firebase Test Lab Robo
     needs: web-verify
