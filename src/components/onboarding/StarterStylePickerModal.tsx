@@ -15,6 +15,9 @@ interface StarterStylePickerModalProps {
   personalColor: string;
   gender: 'male' | 'female';
   ageGroup: string;
+  heightCm?: number;
+  weightKg?: number;
+  bodyShape?: string;
   theme?: 'light' | 'dark' | string;
   lang?: string;
   confirmLabelMode?: 'select' | 'continue';
@@ -28,6 +31,9 @@ export default function StarterStylePickerModal({
   personalColor,
   gender,
   ageGroup,
+  heightCm,
+  weightKg,
+  bodyShape,
   theme = 'dark',
   lang = 'ko',
   confirmLabelMode = 'select',
@@ -51,8 +57,11 @@ export default function StarterStylePickerModal({
         personalColor,
         gender,
         ageGroup,
+        heightCm,
+        weightKg,
+        bodyShape,
       }),
-    [draftStyle, personalColor, gender, ageGroup]
+    [draftStyle, personalColor, gender, ageGroup, heightCm, weightKg, bodyShape]
   );
 
   const activeStyleName = isEn ? activePreset.en : activePreset.ko;
