@@ -93,6 +93,7 @@ import {
 } from './pushNotificationService.js';
 import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
+import { registerHqRetentionPreviewRoute } from './devHqRetentionPreview.js';
 import { createOfficePlatformRouter } from './officePlatformRouter.js';
 import { createHqRouter } from './hq/hqRouter.js';
 import { getServerGeminiClient } from './geminiClient.js';
@@ -1468,6 +1469,7 @@ export function createApiRouter(options = {}) {
     db,
     resolveOptionalSessionUser,
   });
+  registerHqRetentionPreviewRoute(router, { db, resolveOptionalSessionUser });
 
   // Spatial AI HQ product API (/api/hq/v1/*) — 404 unless HQ_ENABLED=1 (masterplan workstream A)
   router.use('/hq/v1', createHqRouter({ db, env: process.env }));
