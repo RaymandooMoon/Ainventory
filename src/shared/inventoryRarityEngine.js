@@ -386,7 +386,8 @@ export function isSampleOrStarterGarment(garment) {
   if (SAMPLE_CLOSET_OWNERS.has(owner) || owner.startsWith('closet_onboarding_demo_v_')) return true;
   const brand = String(garment?.brand || '').trim();
   if (INVENTED_SAMPLE_BRANDS.includes(brand)) return true;
-  if (!SAMPLE_SEED_LABELS.has(brand)) return false;
+  // Older starter items kept a real label; they are recognised only with a built-in seed packshot.
+  if (!SAMPLE_SEED_LABELS.has(brand) || !String(garment?.image_url || '').startsWith('/seed/')) return false;
   const notes = String(garment?.notes || '').trim();
   if (notes.startsWith('[starter_capsule]') || SAMPLE_SEED_NOTES.has(notes)) return true;
   // Starter wardrobe generated from age/season benchmarks (server/wardrobeStatsAndGenerator.js).

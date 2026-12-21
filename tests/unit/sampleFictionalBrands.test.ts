@@ -102,7 +102,9 @@ describe('sample and starter clothes skip live verification', () => {
   });
 
   it('still recognises a pre-rename starter item by its note and old seed label', () => {
-    const garment = { ...pricey, brand: 'STONE ISLAND', closet_owner: 'closet_member_1', notes: '[starter_capsule] 스트릿 기본 옷' };
+    const garment = { ...pricey, brand: 'STONE ISLAND', closet_owner: 'closet_member_1', notes: '[starter_capsule] 스트릿 기본 옷', image_url: '/seed/st-15-cream-compass-sweatshirt.webp' };
     assert.equal(isSampleOrStarterGarment(garment), true);
+    const ownPhoto = { ...garment, image_url: 'https://cdn.example/u/123.webp' };
+    assert.equal(isSampleOrStarterGarment(ownPhoto), false);
   });
 });
