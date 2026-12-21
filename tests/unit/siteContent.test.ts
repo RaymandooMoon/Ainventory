@@ -272,10 +272,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         closet.hudMetrics.some((m) => m.value === '233 ITEMS'),
         `[${lang}] Closet screen must show 233 ITEMS`
       );
-      assert.ok(closet.brands?.includes('ARKET'), `[${lang}] Closet screen must include ARKET`);
+      assert.ok(closet.brands?.includes('HALVENNE'), `[${lang}] Closet screen must include the sample label HALVENNE`);
       assert.ok(
-        closet.hudMetrics.some((m) => m.value.includes('ARKET')),
-        `[${lang}] Closet HUD metrics must list ARKET`
+        closet.hudMetrics.some((m) => m.value.includes('HALVENNE')),
+        `[${lang}] Closet HUD metrics must list HALVENNE`
       );
       assert.ok(
         stats.hudMetrics.some((m) => m.value === '100% UTILIZATION'),

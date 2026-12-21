@@ -8,7 +8,12 @@ import {
   resolveManifestSlotAndGlb,
 } from '../src/shared/garmentTaxonomy.js';
 import { LAYERED_10_CATALOG } from '../src/shared/layered10Catalog.js';
-import { LUXURY_STREET_CATALOG } from '../src/shared/luxuryStreetCatalog.js';
+import {
+  LUXURY_STREET_CATALOG,
+  LUXURY_STREET_CATALOG_ALL,
+} from '../src/shared/luxuryStreetCatalog.js';
+import { BRANDED_ARTWORK_IMAGE_URLS } from '../src/shared/brandedArtworkImages.js';
+import { SAMPLE_BRAND_RENAMES, SAMPLE_CLOSET_WHERE } from './sampleBrandRenames.js';
 import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.js';
 import { createDatabaseAdapter } from './dbAdapter.js';
 import {
@@ -341,7 +346,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 38,
     water_resistant: false,
     formality: 1,
-    brand: 'CALVIN KLEIN',
+    brand: 'QUELLANE',
     price: 42000,
     image_url: '/seed/studio-hiphop-boxer-briefs.webp',
     fabric: 'cotton',
@@ -368,7 +373,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 38,
     water_resistant: false,
     formality: 1,
-    brand: 'POLO RALPH LAUREN',
+    brand: 'CORVASSE',
     price: 38000,
     image_url: '/seed/studio-check-boxers.webp',
     fabric: 'cotton',
@@ -395,7 +400,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 38,
     water_resistant: false,
     formality: 2,
-    brand: 'SKIMS',
+    brand: 'QUELLANE',
     price: 64000,
     image_url: '/seed/studio-seamless-nude-set.webp',
     fabric: 'microfiber',
@@ -421,7 +426,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 38,
     water_resistant: false,
     formality: 2,
-    brand: 'AGENT PROVOCATEUR',
+    brand: 'QUELLANE',
     price: 89000,
     image_url: '/seed/studio-black-lace-set.webp',
     fabric: 'lace',
@@ -447,7 +452,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 34,
     water_resistant: false,
     formality: 1,
-    brand: 'STUSSY',
+    brand: 'VANTEMOOR',
     price: 22000,
     image_url: '/seed/studio-street-crew-socks.webp',
     fabric: 'cotton',
@@ -472,7 +477,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 30,
     water_resistant: false,
     formality: 3,
-    brand: 'FALKE',
+    brand: 'QUELLANE',
     price: 28000,
     image_url: '/seed/studio-sheer-dress-socks.webp',
     fabric: 'nylon',
@@ -498,7 +503,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 36,
     water_resistant: false,
     formality: 3,
-    brand: 'JACQUEMUS',
+    brand: 'CORVASSE',
     price: 265000,
     image_url: '/seed/s4-summer-dress-linen.webp',
     fabric: 'linen',
@@ -524,7 +529,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 38,
     water_resistant: false,
     formality: 2,
-    brand: 'WACOAL',
+    brand: 'QUELLANE',
     price: 49000,
     image_url: '/seed/studio-nubra.webp',
     fabric: 'silicone',
@@ -552,7 +557,7 @@ const UNDERWEAR_SOCKS_SEED_CATALOG = Object.freeze([
     max_temp: 38,
     water_resistant: false,
     formality: 2,
-    brand: 'CALVIN KLEIN',
+    brand: 'QUELLANE',
     price: 34000,
     image_url: '/seed/studio-thong.webp',
     fabric: 'microfiber',
@@ -666,7 +671,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 20,
     water_resistant: true,
     formality: 2,
-    brand: 'ACNE STUDIOS',
+    brand: 'CORVASSE',
     price: 1680000,
     image_url: '/seed/cyber-black-moto-jacket.webp',
     fabric: 'leather',
@@ -691,7 +696,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 28,
     water_resistant: false,
     formality: 2,
-    brand: 'MIU MIU',
+    brand: 'AUMERRE',
     price: 920000,
     image_url: '/seed/cyber-black-pleated-skirt.webp',
     fabric: 'wool',
@@ -715,7 +720,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 28,
     water_resistant: false,
     formality: 2,
-    brand: 'PRADA',
+    brand: 'AUMERRE',
     price: 1180000,
     image_url: '/seed/cyber-black-belted-pleated-skirt.webp',
     fabric: 'wool',
@@ -739,7 +744,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 26,
     water_resistant: false,
     formality: 2,
-    brand: 'WOLFORD',
+    brand: 'QUELLANE',
     price: 68000,
     image_url: '/seed/cyber-black-sheer-stockings.webp',
     fabric: 'nylon',
@@ -765,7 +770,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 26,
     water_resistant: false,
     formality: 2,
-    brand: 'FALKE',
+    brand: 'QUELLANE',
     price: 54000,
     image_url: '/seed/cyber-black-overknee-stockings.webp',
     fabric: 'nylon',
@@ -791,7 +796,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 22,
     water_resistant: true,
     formality: 2,
-    brand: 'PRADA',
+    brand: 'AUMERRE',
     price: 1550000,
     image_url: '/seed/cyber-black-combat-boots.webp',
     fabric: 'leather',
@@ -815,7 +820,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 22,
     water_resistant: true,
     formality: 2,
-    brand: 'RICK OWENS',
+    brand: 'VANTEMOOR',
     price: 1720000,
     image_url: '/seed/cyber-black-platform-walker-boots.webp',
     fabric: 'leather',
@@ -839,7 +844,7 @@ const CYBER_DEMO_LOOK_SEEDS = [
     max_temp: 38,
     water_resistant: true,
     formality: 2,
-    brand: 'CHROME HEARTS',
+    brand: 'CORVASSE',
     price: 640000,
     image_url: '/seed/cyber-silver-chain-choker.webp',
     fabric: 'metal',
@@ -1460,7 +1465,7 @@ export async function initDb() {
         35,
         1,
         'formal',
-        'Valextra 무드',
+        'AUMERRE',
         490000,
         15,
         todayStr,
@@ -1479,7 +1484,7 @@ export async function initDb() {
         35,
         1,
         'smart',
-        'Polène 무드',
+        'AUMERRE',
         420000,
         18,
         todayStr,
@@ -1498,7 +1503,7 @@ export async function initDb() {
         11,
         0,
         'smart',
-        'Johnstons of Elgin 무드',
+        'HALVENNE',
         240000,
         9,
         todayStr,
@@ -1705,6 +1710,40 @@ export async function ensureSiteDemoAccount() {
   return db.prepare('SELECT * FROM users WHERE username = ?').get(SITE_DEMO_USERNAME);
 }
 
+/**
+ * Sample, demo and starter clothes use invented brand names and no real-brand artwork. Rows
+ * already seeded into sample and demo closets (never members' closets) are renamed in place,
+ * and rows whose packshot shows a real brand's artwork are removed from those closets only.
+ * Idempotent: every statement matches nothing once it has run.
+ */
+async function refreshSampleClosetBrandsAndArtwork() {
+  const brands = (
+    await db.prepare(`SELECT DISTINCT brand FROM garments WHERE ${SAMPLE_CLOSET_WHERE}`).all()
+  ).map((r) => r.brand);
+  for (const oldBrand of brands) {
+    const nextBrand = SAMPLE_BRAND_RENAMES[String(oldBrand || '')];
+    if (!nextBrand) continue;
+    await db
+      .prepare(`UPDATE garments SET brand = ? WHERE brand = ? AND ${SAMPLE_CLOSET_WHERE}`)
+      .run(nextBrand, oldBrand);
+  }
+  for (const item of LUXURY_STREET_CATALOG_ALL) {
+    for (const legacyName of item.legacy_names || []) {
+      await db
+        .prepare(`UPDATE garments SET name = ? WHERE name = ? AND image_url = ? AND ${SAMPLE_CLOSET_WHERE}`)
+        .run(item.name, legacyName, item.image_url);
+    }
+  }
+  const urls = [...BRANDED_ARTWORK_IMAGE_URLS];
+  if (urls.length > 0) {
+    await db
+      .prepare(
+        `DELETE FROM garments WHERE image_url IN (${urls.map(() => '?').join(', ')}) AND ${SAMPLE_CLOSET_WHERE}`
+      )
+      .run(...urls);
+  }
+}
+
 export async function seedIfEmpty(forceReset = false) {
   await db.transaction(async () => {
     if (forceReset) {
@@ -1758,6 +1797,8 @@ export async function seedIfEmpty(forceReset = false) {
           )
       `)
       .run();
+
+    await refreshSampleClosetBrandsAndArtwork();
 
     // Always ensure RBAC tables/mappings and the dedicated 'site_demo' user exist.
     // Its password is stored exclusively in process.env.SITE_DEMO_PASSWORD (server secret).
@@ -2014,61 +2055,61 @@ export async function seedIfEmpty(forceReset = false) {
       [
         'husband', '발수 코튼 싱글 맥 트렌치코트', 'outer', 'trench', '베이지', '#C4B193',
         JSON.stringify(['봄', '가을']), 7, 18, 1, 'smart',
-        'ARKET', 290000, 14, fmtDate(4), 'active', 1, '/seed/beige-trench.jpg',
+        'HALVENNE', 290000, 14, fmtDate(4), 'active', 1, '/seed/beige-trench.jpg',
         '간절기 출근 및 비 오는 날 주력 아우터 (생활 발수 코팅)', 'gabardine',
       ],
       [
         'husband', '테일러드 싱글 울 블레이저', 'outer', 'blazer', '블랙', '#1E1F22',
         JSON.stringify(['봄', '가을', '겨울']), 5, 19, 0, 'formal',
-        'COS', 350000, 9, fmtDate(9), 'active', 1, '/seed/black-blazer.jpg',
+        'HALVENNE', 350000, 9, fmtDate(9), 'active', 1, '/seed/black-blazer.jpg',
         '미팅 및 주말 레스토랑 외출용 미니멀 블레이저', 'wool',
       ],
       [
         'husband', '파인 메리노 울 크루넥 니트', 'top', 'knit', '네이비', '#1C2538',
         JSON.stringify(['봄', '가을', '겨울']), 4, 18, 0, 'smart',
-        'COS', 135000, 16, fmtDate(2), 'active', 1, '/seed/navy-knit.jpg',
+        'HALVENNE', 135000, 16, fmtDate(2), 'active', 1, '/seed/navy-knit.jpg',
         '단품으로도 셔츠 레이어드용으로도 가장 손이 자주 가는 기본 니트', 'knit',
       ],
       [
         'husband', '캐시미어 블렌드 라운드 스웨터', 'top', 'knit', '네이비', '#222E46',
         JSON.stringify(['가을', '겨울']), 0, 15, 0, 'casual',
-        '무신사 스탠다드', 59900, 1, fmtDate(180), 'active', 0, '/seed/navy-knit.jpg',
+        'HALVENNE', 59900, 1, fmtDate(180), 'active', 0, '/seed/navy-knit.jpg',
         '작년 세일 때 중복 구매해서 옷장 서랍에 잠자고 있는 니트', 'knit',
       ],
       [
         'husband', '크리스프 코튼 옥스포드 셔츠', 'top', 'shirt', '화이트', '#F2F1EC',
         JSON.stringify(['봄', '여름', '가을', '겨울']), 8, 26, 0, 'smart',
-        '폴로 랄프로렌', 189000, 24, fmtDate(5), 'active', 1, '/seed/white-shirt.jpg',
+        'CORVASSE', 189000, 24, fmtDate(5), 'active', 1, '/seed/white-shirt.jpg',
         '사계절 내내 입는 에센셜 옥스포드 셔츠', 'cotton',
       ],
       [
         'husband', '오트밀 캐시미어 터틀넥 니트', 'top', 'knit', '크림', '#DDD3C2',
         JSON.stringify(['가을', '겨울']), -5, 13, 0, 'smart',
-        '유니클로 U', 129000, 6, fmtDate(14), 'active', 0, '/seed/cream-knit.jpg',
+        'HALVENNE', 129000, 6, fmtDate(14), 'active', 0, '/seed/cream-knit.jpg',
         '추운 날 블레이저나 코트 이너로 착용', 'knit',
       ],
       [
         'husband', '울 블렌드 원턱 와이드 슬랙스', 'bottom', 'slacks', '차콜', '#35383E',
         JSON.stringify(['봄', '가을', '겨울']), 2, 22, 0, 'smart',
-        'COS', 175000, 19, fmtDate(2), 'active', 1, '/seed/charcoal-slacks.jpg',
+        'HALVENNE', 175000, 19, fmtDate(2), 'active', 1, '/seed/charcoal-slacks.jpg',
         '구김이 적고 실루엣이 깔끔한 주력 슬랙스', 'wool',
       ],
       [
         'husband', '셀비지 스트레이트 인디고 데님', 'bottom', 'denim', '인디고', '#284064',
         JSON.stringify(['봄', '여름', '가을', '겨울']), 3, 26, 1, 'casual',
-        '리바이스 프리미엄', 159000, 27, fmtDate(1), 'active', 1, '/seed/indigo-denim.jpg',
+        'CORVASSE', 159000, 27, fmtDate(1), 'active', 1, '/seed/indigo-denim.jpg',
         '주말 데일리 착용률 1위 청바지', 'denim',
       ],
       [
         'husband', '미니멀 화이트 스웨이드 코트 스니커즈', 'shoes', 'sneakers', '화이트', '#EAE7E1',
         JSON.stringify(['봄', '여름', '가을', '겨울']), 0, 32, 0, 'casual',
-        '커먼프로젝트 무드', 248000, 31, fmtDate(1), 'active', 1, '/seed/white-sneakers.jpg',
+        'BRISAULT', 248000, 31, fmtDate(1), 'active', 1, '/seed/white-sneakers.jpg',
         '앞코 스웨이드 소재라 비 오는 날은 피하는 편', 'leather',
       ],
       [
         'husband', '클래식 스무스 레더 페니 로퍼', 'shoes', 'loafers', '블랙', '#1A1A1C',
         JSON.stringify(['봄', '여름', '가을', '겨울']), 0, 28, 1, 'formal',
-        '버윅', 318000, 12, fmtDate(5), 'active', 1, '/seed/black-loafers.jpg',
+        'BRISAULT', 318000, 12, fmtDate(5), 'active', 1, '/seed/black-loafers.jpg',
         '비 오는 날이나 포멀 출근룩에 든든한 가죽 로퍼', 'leather',
       ],
 
@@ -2076,37 +2117,37 @@ export async function seedIfEmpty(forceReset = false) {
       [
         'wife', '경량 올리브 퀼팅 라이너 자켓', 'outer', 'jacket', '카키/올리브', '#7D836D',
         JSON.stringify(['봄', '가을']), 6, 18, 1, 'casual',
-        'ARKET', 195000, 11, fmtDate(3), 'active', 1, '/seed/olive-jacket.jpg',
+        'HALVENNE', 195000, 11, fmtDate(3), 'active', 1, '/seed/olive-jacket.jpg',
         '가볍고 따뜻해서 산책 및 주말 마실용으로 최고', 'nylon',
       ],
       [
         'wife', '클래식 벨티드 맥 코트', 'outer', 'trench', '베이지', '#C4B193',
         JSON.stringify(['봄', '가을']), 8, 19, 1, 'smart',
-        'COS', 320000, 8, fmtDate(7), 'active', 1, '/seed/beige-trench.jpg',
+        'HALVENNE', 320000, 8, fmtDate(7), 'active', 1, '/seed/beige-trench.jpg',
         '남편 맥코트와 시밀러룩으로 입기 좋은 베이지 코트', 'gabardine',
       ],
       [
         'wife', '소프트 캐시미어 터틀넥 풀오버', 'top', 'knit', '크림', '#DDD3C2',
         JSON.stringify(['가을', '겨울']), -3, 15, 0, 'smart',
-        'TOTEME 무드', 260000, 10, fmtDate(4), 'active', 1, '/seed/cream-knit.jpg',
+        'HALVENNE', 260000, 10, fmtDate(4), 'active', 1, '/seed/cream-knit.jpg',
         '목 따가움 없는 포근한 오트밀 크림 니트', 'knit',
       ],
       [
         'wife', '릴랙스핏 포플린 화이트 셔츠', 'top', 'shirt', '화이트', '#F2F1EC',
         JSON.stringify(['봄', '여름', '가을']), 12, 27, 0, 'smart',
-        'COS', 135000, 15, fmtDate(6), 'active', 1, '/seed/white-shirt.jpg',
+        'HALVENNE', 135000, 15, fmtDate(6), 'active', 1, '/seed/white-shirt.jpg',
         '단독 및 니트 레이어드 활용도 높은 셔츠', 'cotton',
       ],
       [
         'wife', '하이웨이스트 울 와이드 팬츠', 'bottom', 'slacks', '차콜', '#35383E',
         JSON.stringify(['봄', '가을', '겨울']), 2, 21, 0, 'smart',
-        'ARKET', 190000, 14, fmtDate(3), 'active', 1, '/seed/charcoal-slacks.jpg',
+        'HALVENNE', 190000, 14, fmtDate(3), 'active', 1, '/seed/charcoal-slacks.jpg',
         '다리가 길어 보이는 차콜 와이드 슬랙스', 'wool',
       ],
       [
         'wife', '클린 화이트 레더 스니커즈', 'shoes', 'sneakers', '화이트', '#EAE7E1',
         JSON.stringify(['봄', '여름', '가을', '겨울']), 0, 32, 0, 'casual',
-        'VEJA', 210000, 22, fmtDate(3), 'active', 1, '/seed/white-sneakers.jpg',
+        'BRISAULT', 210000, 22, fmtDate(3), 'active', 1, '/seed/white-sneakers.jpg',
         '어디에나 잘 어울리는 데일리 스니커즈', 'leather',
       ],
     ];

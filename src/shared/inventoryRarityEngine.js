@@ -366,6 +366,25 @@ function computeSetSynergyCount(garment, allClosetGarments, { extendedSeasonSet 
  *   nowMs?: number;
  * }} [options]
  */
+const SAMPLE_CLOSET_OWNERS = new Set(['sample', 'husband', 'wife', 'closet_onboarding_demo']);
+const SAMPLE_SEED_NOTES = new Set([
+  '샘플 체험용 캡슐 아틀리에 아이템',
+  '럭셔리 스트릿 · 힙합 캐주얼 캡슐 아이템',
+  '샘플 캡슐에서 가져온 아이템',
+]);
+
+/**
+ * Starter and sample clothes (onboarding starter capsule, built-in sample closets, demo
+ * visitors, items copied from the sample capsule) carry invented brand names and are not a
+ * member's own purchase, so they never ask for live ownership verification.
+ */
+export function isSampleOrStarterGarment(garment) {
+  const owner = String(garment?.closet_owner || '');
+  if (SAMPLE_CLOSET_OWNERS.has(owner) || owner.startsWith('closet_onboarding_demo_v_')) return true;
+  const notes = String(garment?.notes || '').trim();
+  return notes.startsWith('[starter_capsule]') || SAMPLE_SEED_NOTES.has(notes);
+}
+
 export function computeGarmentInventoryGrade(
   garment,
   allClosetGarments = [],
@@ -405,7 +424,8 @@ export function computeGarmentInventoryGrade(
         ? 'rare'
         : 'normal';
 
-  const isUnidentified = !isAuthenticated && potentialTier !== 'normal';
+  const isSampleItem = isSampleOrStarterGarment(garment);
+  const isUnidentified = !isAuthenticated && potentialTier !== 'normal' && !isSampleItem;
 
   let tier = 'normal';
   if (isAuthenticated) {
@@ -430,6 +450,7 @@ export function computeGarmentInventoryGrade(
     tier,
     potentialTier,
     isUnidentified,
+    isSampleItem,
     isAuthenticated,
     isPossessionVerified,
     brandTier,

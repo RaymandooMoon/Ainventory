@@ -20,7 +20,7 @@ export function preloadCatalogTranslations(): Promise<void> {
           CATALOG_GARMENT_KO_TO_EN[item.name] = item.name_en;
         }
       }
-      for (const item of accessoryMod.ACCESSORY_JEWELRY_CATALOG || []) {
+      for (const item of accessoryMod.ACCESSORY_JEWELRY_CATALOG_ALL || []) {
         if (item.name && item.name_en) {
           CATALOG_GARMENT_KO_TO_EN[item.name] = item.name_en;
         }
@@ -30,10 +30,15 @@ export function preloadCatalogTranslations(): Promise<void> {
           CATALOG_GARMENT_KO_TO_EN[item.name] = item.name_en;
         }
       }
-      for (const item of streetMod.LUXURY_STREET_CATALOG || []) {
+      for (const item of streetMod.LUXURY_STREET_CATALOG_ALL || []) {
         if (item.name && item.name_en) {
           CATALOG_GARMENT_KO_TO_EN[item.name] = item.name_en;
         }
+        // Items renamed away from real product names keep translating under their old names.
+        (item.legacy_names || []).forEach((legacy, idx) => {
+          const legacyEn = item.legacy_names_en?.[idx];
+          if (legacy && legacyEn) CATALOG_GARMENT_KO_TO_EN[legacy] = legacyEn;
+        });
       }
     })
     .catch(() => {

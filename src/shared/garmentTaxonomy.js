@@ -445,7 +445,7 @@ export const STUDIO_SEED_BY_SUBCATEGORY = {
   sunglasses: '/seed/s4-summer-30-black-uv-sunglasses.webp',
   eyewear: '/seed/s5-16-gold-round-glasses.webp',
   umbrella: '/seed/s5-01-maple-fabric-umbrella.webp',
-  watch: '/seed/s5-06-espresso-leather-watch.webp',
+  watch: '/seed/s5-08-brushed-silver-watch.webp',
   belt: '/seed/s5-31-black-leather-belt.webp',
   glasses: '/seed/s5-16-gold-round-glasses.webp',
   headwear: '/seed/s5-21-cream-cashmere-beanie.webp',

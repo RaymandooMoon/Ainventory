@@ -25,6 +25,7 @@ export interface ComputedGarmentInventoryGrade {
   readonly tier: InventoryGradeKey;
   readonly potentialTier: 'normal' | 'rare' | 'unique';
   readonly isUnidentified: boolean;
+  readonly isSampleItem: boolean;
   readonly isAuthenticated: boolean;
   readonly isPossessionVerified: boolean;
   readonly brandTier: BrandHeritageTier;
@@ -57,3 +58,5 @@ export function computeGarmentInventoryGrade(
     nowMs?: number;
   }
 ): ComputedGarmentInventoryGrade;
+
+export function isSampleOrStarterGarment(garment: unknown): boolean;
