@@ -242,6 +242,15 @@ describe('onboarding demo: one temporary account per visitor (POST /api/auth/onb
     assert.equal((await me(b.token)).status, 200, 'the other visitor stays signed in');
   });
 
+  it('the server sweep removes expired visitors without any new demo login', async () => {
+    const apiMod = await import('../../server/api.js');
+    const idle = await enterDemo();
+    await backdate(String(idle.user.username), 30);
+    const removed = await apiMod.sweepExpiredOnboardingDemoVisitors();
+    assert.ok(removed >= 1);
+    assert.equal(await userByName(String(idle.user.username)), undefined);
+  });
+
   it('never sweeps a visitor account that has a linked sign-in', async () => {
     const linked = await enterDemo();
     const row = await userByName(String(linked.user.username));

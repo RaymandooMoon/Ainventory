@@ -34,6 +34,7 @@ import {
   ONBOARDING_DEMO_CLOSET,
   ONBOARDING_DEMO_USERNAME,
   ensureFreshOnboardingDemoAccount,
+  ONBOARDING_DEMO_VISITOR_TTL_MS,
   isOnboardingDemoVisitor,
   listExpiredOnboardingDemoVisitors,
 } from '../onboardingDemoAccount.js';
@@ -480,9 +481,16 @@ export async function purgeExpiredOnboardingDemoVisitors(deps, nowMs = Date.now(
     console.warn('[OnboardingDemo] Could not list expired visitor accounts:', err?.message || err);
     return 0;
   }
-  for (const row of rows) {
-    if (!isOnboardingDemoVisitor(row) || row.username === ONBOARDING_DEMO_USERNAME) continue;
+  const cutoffIso = new Date(nowMs - ONBOARDING_DEMO_VISITOR_TTL_MS).toISOString();
+  for (const listed of rows) {
     try {
+      // Read the row again right before deleting: it must still be an expired visitor with no
+      // linked sign-in (something may have changed since the list was read).
+      const row = await db.prepare('SELECT * FROM users WHERE id = ?').get(listed.id);
+      if (!row || !isOnboardingDemoVisitor(row) || row.username === ONBOARDING_DEMO_USERNAME) continue;
+      if (!(String(row.created_at || '') < cutoffIso)) continue;
+      const linked = await db.prepare('SELECT 1 AS x FROM user_identities WHERE user_id = ?').get(row.id);
+      if (linked) continue;
       await purgeUserAccountData(row, deps);
       deleted += 1;
     } catch (err) {

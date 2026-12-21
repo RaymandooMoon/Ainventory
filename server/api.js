@@ -290,6 +290,14 @@ function checkRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
   return { allowed: true, remaining: maxCount - entry.count, retryAfterSec: 0 };
 }
 
+/** Deletes temporary onboarding demo accounts older than 24 hours (server sweep timer and demo login). */
+export function sweepExpiredOnboardingDemoVisitors(nowMs = Date.now()) {
+  return purgeExpiredOnboardingDemoVisitors(
+    { unlinkUploadIfUnreferenced, sanitizeOwnerPrefix, rateBuckets, sanitizeSafeSlug },
+    nowMs
+  );
+}
+
 export async function checkDistributedRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
   const useDistributed =
     DB_DIALECT === 'postgres' || process.env.USE_DISTRIBUTED_RATE_LIMIT === '1';
@@ -1149,11 +1157,7 @@ export function createApiRouter(options = {}) {
     mailerOptions,
     issueUserSession,
     formatUserPayload,
-    purgeExpiredOnboardingDemoVisitors: (nowMs) =>
-      purgeExpiredOnboardingDemoVisitors(
-        { unlinkUploadIfUnreferenced, sanitizeOwnerPrefix, rateBuckets, sanitizeSafeSlug },
-        nowMs
-      ),
+    purgeExpiredOnboardingDemoVisitors: sweepExpiredOnboardingDemoVisitors,
     limits: {
       MAX_DISPATCH_PER_WINDOW,
       MAX_VERIFY_FAILS_PER_WINDOW,

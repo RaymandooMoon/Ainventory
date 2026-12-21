@@ -142,6 +142,11 @@ describe('Wave 5 Production Wiring: Distributed VTON Locks, Real Web Push Dispat
     assert.equal(firstRes.status, 202);
     const firstBody = (await firstRes.json()) as { ok: boolean; job: { id: string } };
     assert.equal(firstBody.ok, true);
+    const usedNow = async () => {
+      const q = await fetch(`${baseUrl}/api/auth/quota`, { headers: { Authorization: `Bearer ${member?.token}` } });
+      return Number(((await q.json()) as { vton?: { used?: number } }).vton?.used ?? -1);
+    };
+    const usedAfterFirst = await usedNow();
 
     // Immediate duplicate double-tap while first job is still holding the distributed lock -> 409 Conflict!
     const dupRes = await fetch(`${baseUrl}/api/vton/jobs`, {
@@ -155,6 +160,7 @@ describe('Wave 5 Production Wiring: Distributed VTON Locks, Real Web Push Dispat
     assert.equal(dupRes.status, 409);
     const dupBody = (await dupRes.json()) as { code: string };
     assert.equal(dupBody.code, 'VTON_JOB_ALREADY_RUNNING');
+    assert.equal(await usedNow(), usedAfterFirst, 'a rejected duplicate gives its fitting back');
 
     // Release first job and wait briefly for completion + lock release
     if (holdVtonResolve) holdVtonResolve();

@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkDistributedRateLimit, createApiRouter } from './api.js';
+import { checkDistributedRateLimit, createApiRouter, sweepExpiredOnboardingDemoVisitors } from './api.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { createCorsMiddleware } from './cors.js';
 import db, { DB_DIALECT, ROOT_DIR, UPLOADS_DIR, closeAndFlushDatabase, storage } from './db.js';
@@ -430,6 +430,8 @@ if (isDirectEntrypoint()) {
         .run(directorCutoffDate);
       await sweepExpiredMcpOAuthRows(db);
       await sweepExpiredRetainedPaymentOrders(db);
+      // Temporary onboarding demo accounts go 24 hours after they were made, even with no new visitor.
+      await sweepExpiredOnboardingDemoVisitors();
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
     }
