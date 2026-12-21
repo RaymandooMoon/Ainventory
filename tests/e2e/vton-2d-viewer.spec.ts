@@ -528,6 +528,50 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
   test('4. [UPM-STUDIO-03] Zero upper menu above stage, centered Seoul+weather capsule popup (all 9 scenarios + Look 1/2 presets & 1/2/3 variants), bottom-right Look 1/2 dock above angle scrollbar, per-scenario outfit & AI character persistence, non-clipping safe zone, and 2-detent swipeable mobile wardrobe sheet', async ({
     page,
   }) => {
+    // The live-weather caption below expects the Open-Meteo source. Serve Open-Meteo from a fixture so the
+    // test never depends on the CI runner reaching the public API (it fell back to the offline estimate once).
+    await page.route('https://api.open-meteo.com/v1/forecast*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          latitude: 37.5665,
+          longitude: 126.978,
+          timezone: 'Asia/Seoul',
+          current: {
+            temperature_2m: 12,
+            relative_humidity_2m: 55,
+            weather_code: 1,
+            wind_speed_10m: 8,
+            cloud_cover: 20,
+            visibility: 20000,
+            is_day: 1,
+            precipitation: 0,
+            direct_radiation: 320,
+            diffuse_radiation: 60,
+          },
+          daily: {
+            time: ['2026-12-05', '2026-12-06', '2026-12-07'],
+            weather_code: [1, 1, 0],
+            temperature_2m_max: [15, 14, 15],
+            temperature_2m_min: [6, 6, 5],
+            precipitation_probability_max: [5, 10, 0],
+            wind_speed_10m_max: [10, 10, 8],
+            sunrise: ['2026-12-05T07:30', '2026-12-06T07:31', '2026-12-07T07:32'],
+            sunset: ['2026-12-05T17:15', '2026-12-06T17:15', '2026-12-07T17:15'],
+            shortwave_radiation_sum: [10, 12, 14],
+          },
+        }),
+      });
+    });
+    await page.route('https://air-quality-api.open-meteo.com/v1/air-quality*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ current: { pm10: 20, pm2_5: 8, dust: 2 } }),
+      });
+    });
+
     let synthCount = 0;
     await page.route('**/api/vton/synthesize', async (route) => {
       synthCount += 1;

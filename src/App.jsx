@@ -841,7 +841,7 @@ export default function App() {
       method: 'POST',
       body: JSON.stringify({ orderId, paymentKey, provider: 'toss_portone' }),
     })
-      .then((res) => {
+      .then(/** @param {{ user?: typeof user }} res */ (res) => {
         if (cancelled) return;
         if (res?.user) {
           setUser((prev) => ({ ...(prev || {}), ...res.user }));
@@ -1143,6 +1143,7 @@ export default function App() {
           }
         } else {
           try {
+            /** @type {{ user?: typeof user }} */
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
@@ -1225,6 +1226,7 @@ export default function App() {
           }
         } else {
           try {
+            /** @type {{ user?: typeof user }} */
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
@@ -2247,6 +2249,7 @@ export default function App() {
     setPremiumUpgradeError(null);
     const pendingCallback = premiumPrompt?.onUnlocked || null;
     try {
+      /** @type {{ user?: typeof user }} */
       const res = await apiFetch('/auth/cbt-upgrade-premium', {
         method: 'POST',
         body: JSON.stringify({}),

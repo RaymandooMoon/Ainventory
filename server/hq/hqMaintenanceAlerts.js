@@ -10,6 +10,7 @@
  */
 import { deliverResendEmail, renderCriticalAlertEmail } from '../../scripts/send-founder-briefing-email.mjs';
 import { ensureHqSchema } from './hqSchema.js';
+import { resolveOpsAlertRecipient } from '../opsAlertRecipient.js';
 
 export const HQ_MAINTENANCE_REMINDER_MS = 6 * 60 * 60 * 1000;
 
@@ -94,7 +95,7 @@ export async function recordMaintenanceOutcome(db, results, { env = process.env,
         const mail = renderMail(kind, task, result, state, now, env);
         const outcome = await deliver({
           ...mail,
-          toEmail: env.HQ_OPS_ALERT_EMAIL || env.CBT_FOUNDER_EMAIL || env.NEWSLETTER_NOTIFY_EMAIL || env.NOTIFY_TO_EMAIL || '',
+          toEmail: resolveOpsAlertRecipient(env),
           fromEmail: env.OPS_BRIEFING_FROM_EMAIL || env.RESEND_FROM_EMAIL || '',
           resendApiKey: env.RESEND_API_KEY || '',
           fetchImpl,

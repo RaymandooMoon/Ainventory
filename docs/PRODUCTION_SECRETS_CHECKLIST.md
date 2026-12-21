@@ -98,7 +98,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `HQ_FCM_SERVICE_ACCOUNT` | GCP Secret Manager (Cloud Run), Cloud Run Env | 승인 요청·비용 상한 알림 푸시를 보내는 Firebase 서비스 계정 JSON입니다. | Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키 |
 | ⬜ 미등록 | `HQ_PLAY_UPLOAD_KEY` | GitHub Secret | `com.ainvtry.hq` 앱 서명용 업로드 키스토어입니다. 옷장 앱과 분리합니다. | keytool로 새 키스토어를 만들고 base64로 등록합니다. |
 | ⬜ 미등록 | `HQ_SIGNUPS_PAUSED` | Cloud Run Env | 1이면 새 가입만 막고 기존 사용자는 계속 로그인합니다. 운영비가 월 상한의 80%에 닿을 때 켭니다(위험 R5). 비밀 값은 아닙니다. | 평소에는 비워 둡니다 |
-| ⬜ 미등록 | `HQ_OPS_ALERT_EMAIL` | Cloud Run Env | 15분 정리 작업(보관 기간 정리·사용량 수집)이 실패하거나 복구될 때 알림 메일을 받을 주소입니다. 비워 두면 CBT_FOUNDER_EMAIL 등 기존 운영 알림 주소로 갑니다. 메일 발송에는 기존 RESEND_API_KEY를 씁니다. 비밀 값은 아닙니다. | 알림을 받을 운영 메일 주소 |
+| ⬜ 미등록 | `HQ_OPS_ALERT_EMAIL` | GitHub Actions Secret, Cloud Run Env | 15분 정리 작업(보관 기간 정리·사용량 수집) 실패·복구 알림과 Gemini 월 비용 알림을 받을 주소입니다. 의장님 결정(12/22): 의장님 개인 Gmail로 받습니다. 저장소가 공개라 주소는 코드에 넣지 않고 GitHub Actions 시크릿 `HQ_OPS_ALERT_EMAIL`에 두면 Cloud Run 배포 때 환경변수로 들어갑니다. 비워 두면 기존 운영 알림 주소(NEWSLETTER_NOTIFY_EMAIL)로 갑니다. 메일 발송에는 기존 RESEND_API_KEY를 씁니다. | GitHub 저장소 Settings → Secrets and variables → Actions → New repository secret |
 | ⬜ 미등록 | `HQ_SIGNUP_RISK_BLOCK` | Cloud Run Env | 1이면 위험 점수 50 미만 신규 가입(일회용 메일, 인증 메일 없음+새 계정 등)을 막습니다. 비우면 점수를 감사 로그에만 남깁니다. 비밀 값은 아닙니다. | 의장님 결정 D10에 따라 설정 |
 | ✅ 완료 | `VITE_HQ_CHARM` | Build Env | 1로 빌드하면 /hq/?view=charm에서 참 뷰가 열립니다. 비우면 /connect만 열립니다. 비밀 값은 아닙니다. GitHub Variables에 `VITE_HQ_CHARM=1` 등록 및 Workers 배포 연결 완료(2026-12-20). | 공개 시점에 빌드 환경에 설정 |
 | ✅ 완료 | `HQ_CLIENT_IP_HOPS` | Cloud Run Env | HQ IP 한도(분당 300회)가 방문자 IP를 읽을 X-Forwarded-For 위치입니다. Cloud Run에 `HQ_CLIENT_IP_HOPS=2` 적용 완료(2026-12-12). | HQ_ENABLED=1과 함께 설정 |
