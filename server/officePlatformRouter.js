@@ -3333,8 +3333,8 @@ export function createOfficePlatformRouter(options = {}) {
     });
   });
 
-  // 20b. Live development board (iNVTRY's own office only). It holds unreleased work, so it follows the
-  // private-room rule: the chairman session opens it, the view-only share link does not. The edge worker adds
+  // 20b. Live development board (iNVTRY's own office only). It holds unreleased work, so only
+  // the chairman session opens it in production: no read token and no share link does. The edge worker adds
   // the Claude task list to a 200 answer only (worker/devBoardTasks.js), so the list is behind the same check.
   router.get('/tenants/:tenantId/dev-board', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -3344,7 +3344,7 @@ export function createOfficePlatformRouter(options = {}) {
       res.status(404).json({ ok: false, error: 'DEV_BOARD_NOT_AVAILABLE' });
       return;
     }
-    if (failClosedInProduction && !(await isVerifiedPrivateReader(req, tenantId))) {
+    if (failClosedInProduction && !(await isVerifiedOperator(req))) {
       res.status(401).json({ ok: false, error: 'CHAIRMAN_SESSION_REQUIRED' });
       return;
     }

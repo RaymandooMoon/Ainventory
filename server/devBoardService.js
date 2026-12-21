@@ -156,8 +156,6 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
   ];
   /** Changed files of a commit never change, so they are kept. @type {Map<string, string[]>} */
   const filesBySha = new Map();
-  /** Deployments GitHub has confirmed as successful. @type {Set<number>} */
-  const confirmedDeploys = new Set();
   /** @type {{ atMs: number, ttlMs: number, value: any } | null} */
   let cache = null;
   /** @type {Promise<any> | null} */
@@ -223,15 +221,9 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
     const list = await get(`${base}/deployments?environment=${environment}&per_page=3`, trace);
     if (!list.ok) return list;
     for (const row of Array.isArray(list.data) ? list.data : []) {
-      const id = Number(row?.id);
-      if (!confirmedDeploys.has(id)) {
-        const status = await get(`${base}/deployments/${id}/statuses?per_page=1`, trace);
-        if (!status.ok) return status;
-        if (status.data?.[0]?.state !== 'success') continue;
-        if (confirmedDeploys.size >= FILE_CACHE_LIMIT) confirmedDeploys.clear();
-        confirmedDeploys.add(id);
-      }
-      return { ok: true, data: row, reason: null };
+      const status = await get(`${base}/deployments/${Number(row?.id)}/statuses?per_page=1`, trace);
+      if (!status.ok) return status;
+      if (status.data?.[0]?.state === 'success') return { ok: true, data: row, reason: null };
     }
     return { ok: true, data: null, reason: null };
   }

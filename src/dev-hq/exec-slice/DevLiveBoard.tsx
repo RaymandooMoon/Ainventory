@@ -46,7 +46,7 @@ function Counts({ board }: { board: DevBoardDto }) {
       </dl>
       {c.missingRepos.length > 0 && (
         <p className="dev-board-note" data-testid="dev-board-partial">
-          {c.missingRepos.join(', ')} 저장소는 읽지 못해서 PR과 실패 수에 빠져 있어요.
+          {c.missingRepos.join(', ')} 저장소에 읽지 못한 값이 있어 PR이나 실패 수에 다 들어가지 않았어요.
         </p>
       )}
     </div>

@@ -55,6 +55,18 @@ for (const lock of ['on', 'off']) {
   });
 }
 
+test('[UPM-OPS-06] an explicitly set read token does not open the board either', async () => {
+  const token = ['explicit', 'read', 'link'].join('-');
+  const office = await start({ NODE_ENV: 'production', OFFICE_PLATFORM_READ_TOKEN: token });
+  try {
+    assert.equal((await fetch(`${office.url}/invtry-hq/state`, { headers: { 'x-office-read-token': token } })).status, 200);
+    assert.equal((await fetch(`${office.url}/invtry-hq/dev-board`, { headers: { 'x-office-read-token': token } })).status, 401);
+    assert.equal(office.calls(), 0);
+  } finally {
+    await office.close();
+  }
+});
+
 const snapshot = { writtenAtIso: '2026-12-21T21:00:00Z', tasks: [{ title: 'Private task', state: 'working', step: 's', secretField: 'x' }], engines: [] };
 
 function edge(upstream: Response, kv: unknown) {

@@ -159,7 +159,7 @@ export interface BoardCounts {
   readonly needsYou: number | null;
   readonly openPrs: number | null;
   readonly failing: number | null;
-  /** Repositories left out of the PR and failure counts because they could not be read. */
+  /** Repositories with something unread, so the PR or failure counts do not cover them fully. */
   readonly missingRepos: readonly string[];
 }
 
