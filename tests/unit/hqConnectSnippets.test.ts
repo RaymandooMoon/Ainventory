@@ -19,7 +19,8 @@ test('[UPM-HQ-02] Claude Code command, desktop and Antigravity JSON carry the be
   const byTool = Object.fromEntries(buildConnectSnippets(input).map((s) => [s.tool, s]));
   assert.equal(byTool['claude-code'].value, `claude mcp add --transport http mooncrew https://hq.ainvtry.com/api/hq/v1/mcp --header "Authorization: Bearer ${TOKEN}"`);
   const desktop = JSON.parse(byTool['claude-desktop'].value);
-  assert.deepEqual(desktop.mcpServers['mooncrew'].args.slice(-2), ['--header', `Authorization: Bearer ${TOKEN}`]);
+  assert.deepEqual(desktop.mcpServers['mooncrew'].args.slice(-2), ['--header', 'Authorization:${AUTH_HEADER}']);
+  assert.equal(desktop.mcpServers['mooncrew'].env.AUTH_HEADER, `Bearer ${TOKEN}`);
   const ag = JSON.parse(byTool.antigravity.value);
   assert.equal(ag.mcpServers['mooncrew'].serverUrl, 'https://hq.ainvtry.com/api/hq/v1/mcp');
   assert.equal(byTool.chatgpt.action, 'unavailable');

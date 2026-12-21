@@ -17,6 +17,14 @@ import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
 import { HqError } from './hqWorkspaceService.js';
 
 export const HQ_MCP_PROTOCOL_VERSION = '2025-06-18';
+/** Versions this JSON-only tools subset can answer (newest first); 2025-03-26 clients ignore structuredContent. */
+export const HQ_MCP_SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([HQ_MCP_PROTOCOL_VERSION, '2025-03-26']);
+
+/** MCP version negotiation: echo the client's version when supported, else offer our latest. */
+export function negotiateHqMcpProtocolVersion(requested) {
+  const clean = String(requested || '');
+  return HQ_MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(clean) ? clean : HQ_MCP_PROTOCOL_VERSION;
+}
 const EVENTS_PER_MINUTE = 120;
 const AGENT_EVENTS_PER_MINUTE = 60;
 const AUTH_ATTEMPTS_PER_MINUTE = 60;
@@ -135,7 +143,7 @@ const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error
 async function dispatch(db, agent, msg, publish) {
   const { id, method, params } = msg || {};
   if (method === 'initialize') {
-    return { jsonrpc: '2.0', id, result: { protocolVersion: HQ_MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: HQ_BRAND.mcpServerName, version: '0.1.0' } } };
+    return { jsonrpc: '2.0', id, result: { protocolVersion: negotiateHqMcpProtocolVersion(params?.protocolVersion), capabilities: { tools: {} }, serverInfo: { name: HQ_BRAND.mcpServerName, version: '0.1.0' } } };
   }
   if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
   if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: listHqMcpTools() } };
@@ -150,6 +158,31 @@ async function dispatch(db, agent, msg, publish) {
     if (err instanceof HqError) return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: err.code }] } };
     throw err;
   }
+}
+
+const MAX_BATCH = 8;
+const isRpcMessage = (m) => Boolean(m) && typeof m === 'object' && !Array.isArray(m) && m.jsonrpc === '2.0';
+
+/**
+ * JSON-RPC batch (required by MCP 2025-03-26, dropped in 2025-06-18). Every message after the
+ * first also spends the agent's per-minute budget, so a batch cannot multiply the rate limit.
+ */
+async function handleBatch(db, agent, batch, publish, res) {
+  if (batch.length === 0 || batch.length > MAX_BATCH) return res.status(400).json(rpcError(null, -32600, 'Invalid Request'));
+  const replies = [];
+  for (const [i, m] of batch.entries()) {
+    if (!isRpcMessage(m)) {
+      replies.push(rpcError(null, -32600, 'Invalid Request'));
+      continue;
+    }
+    if (i > 0 && !(await allow(db, `hq:mcp-agent:${agent.agentId}`, AGENT_EVENTS_PER_MINUTE))) {
+      if (m.id !== undefined) replies.push(rpcError(m.id, -32029, 'Rate limited'));
+      continue;
+    }
+    if (m.id === undefined) continue;
+    replies.push(await dispatch(db, agent, m, publish));
+  }
+  return replies.length > 0 ? res.json(replies) : res.status(202).end();
 }
 
 /** Express handler for POST /mcp. */
@@ -170,9 +203,8 @@ export function createHqMcpHandler(db, { publish = async () => false, env = proc
       const withinWorkspace = withinAgent && (await allow(db, `hq:mcp:${agent.workspaceId}`, EVENTS_PER_MINUTE));
       if (!withinWorkspace) return res.status(429).json(rpcError(req.body?.id, -32029, 'Rate limited'));
       const msg = req.body;
-      if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0') {
-        return res.status(400).json(rpcError(null, -32600, 'Invalid Request'));
-      }
+      if (Array.isArray(msg)) return await handleBatch(db, agent, msg, publish, res);
+      if (!isRpcMessage(msg)) return res.status(400).json(rpcError(null, -32600, 'Invalid Request'));
       if (msg.id === undefined) return res.status(202).end();
       return res.json(await dispatch(db, agent, msg, publish));
     } catch (err) {

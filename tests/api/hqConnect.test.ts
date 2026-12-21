@@ -244,3 +244,52 @@ test('[UPM-HQ-04] avatar-pack manifest supports ETag/304 revalidation and enforc
     await hq.close();
   }
 });
+
+test('[UPM-HQ-02] /connect snippets reach the served MCP endpoint the way real clients call it (init, notify, list, GET 405)', async () => {
+  const { buildConnectSnippets } = await import('../../src/hq/connect/connectSnippets.ts');
+  const hq = await startHqServer();
+  try {
+    const { tokenRes } = await setupAgent(hq.base);
+    const origin = new URL(hq.base).origin;
+    const snippets = buildConnectSnippets({ origin, mcpPath: tokenRes.json.mcpPath, serverName: tokenRes.json.serverName, token: tokenRes.json.token });
+    const cursor = snippets.find((s) => s.tool === 'cursor');
+    const config = JSON.parse(Buffer.from(String(new URL(String(cursor?.value)).searchParams.get('config')), 'base64').toString('utf8'));
+    const headers = { ...config.headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+    const post = (body: Json, extra: Record<string, string> = {}) =>
+      fetch(config.url, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(body) });
+
+    const init = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
+    assert.equal(init.status, 200);
+    assert.match(String(init.headers.get('content-type')), /application\/json/);
+    const initBody = (await init.json()) as Json;
+    assert.equal(initBody.result.protocolVersion, '2025-03-26');
+    assert.equal(initBody.result.serverInfo.name, tokenRes.json.serverName);
+
+    const notified = await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { 'mcp-protocol-version': '2025-03-26' });
+    assert.equal(notified.status, 202);
+    const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-protocol-version': '2025-03-26' });
+    assert.equal(((await list.json()) as Json).result.tools.length, 5);
+
+    // 2025-03-26 clients may batch; notifications get no reply, an all-notification batch gets 202.
+    const batch = await post([
+      { jsonrpc: '2.0', id: 3, method: 'ping' },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 4, method: 'tools/list' },
+      { nope: true },
+    ] as unknown as Json);
+    const replies = (await batch.json()) as Json[];
+    assert.deepEqual(replies.map((r) => r.id), [3, 4, null]);
+    assert.equal(replies[2].error.code, -32600);
+    assert.equal((await post([{ jsonrpc: '2.0', method: 'notifications/initialized' }] as unknown as Json)).status, 202);
+    assert.equal((await post([] as unknown as Json)).status, 400);
+
+    // Clients probe GET for a server stream and may DELETE a session; both must be 405, never 401 (which starts OAuth).
+    for (const method of ['GET', 'DELETE']) {
+      const res = await fetch(config.url, { method, headers: { authorization: config.headers.Authorization, accept: 'text/event-stream' } });
+      assert.equal(res.status, 405, method);
+      assert.equal(res.headers.get('allow'), 'POST');
+    }
+  } finally {
+    await hq.close();
+  }
+});
