@@ -230,8 +230,8 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.doesNotMatch(settingRowSrc, /Nothing is sent/i);
 
     const privacyHtml = fs.readFileSync(path.join(ROOT, 'site/public/privacy/index.html'), 'utf8');
-    assert.match(privacyHtml, /온보딩 체형·키·몸무게 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만/);
-    assert.match(privacyHtml, /onboarding body-shape, height and weight estimation or a realistic try-on/);
+    assert.match(privacyHtml, /온보딩 성별·연령대·키·몸무게·체지방률·체형 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만/);
+    assert.match(privacyHtml, /onboarding gender, age group, height, weight, body fat and body-shape estimation or a realistic try-on/);
 
     const appUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/common/AppUI.jsx'), 'utf8');
     assert.doesNotMatch(appUiSrc, /Raw face photos are never uploaded|원본 얼굴 사진은 외부 서버로 업로드되지 않습니다|서버로 전송·저장되지 않고/);

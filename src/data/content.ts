@@ -2142,7 +2142,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       privacySections: [
         {
           heading: '1. Face Photos & Skin-Tone Analysis',
-          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Onboarding body-shape, height and weight estimation and realistic try-on send face and full-body photos, body measurements, and garment photos through our server to Google Gemini only after you agree in the app. Onboarding estimation photos are not stored on our servers. Try-on result images are kept in temporary storage for up to 24 hours.',
+          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Onboarding gender, age group, height, weight, body fat and body-shape estimation and realistic try-on send face and full-body photos, body measurements, and garment photos through our server to Google Gemini only after you agree in the app. Onboarding estimation photos are not stored on our servers. Try-on result images are kept in temporary storage for up to 24 hours.',
         },
         {
           heading: '2. OAuth Token Governance & Tenant Storage Isolation',
