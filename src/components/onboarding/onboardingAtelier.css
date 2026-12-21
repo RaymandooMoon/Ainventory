@@ -1397,6 +1397,31 @@
   overflow: hidden;
 }
 
+/* Step 4 live look preview: a padded card, unlike the edge-to-edge summary rows. */
+.ob-summary-card[data-onboarding-live-preview='true'] {
+  padding: 16px;
+}
+
+.ob-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ob-preview-title {
+  min-width: 0;
+  font-size: 0.78rem;
+  font-weight: 720;
+  letter-spacing: 0.04em;
+}
+
+.ob-preview-head .ob-badge-mono {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .ob-summary-row {
   display: flex;
   align-items: center;

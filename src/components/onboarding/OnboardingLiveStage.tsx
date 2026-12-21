@@ -2,6 +2,7 @@ import { tx } from '../../utils/i18n.ts';
 import { withPublicBaseUrl } from '../../utils/nativeBridge.ts';
 import { formatStarterSlotLabel } from '../../services/onboardingService.ts';
 import BrandLogo from '../auth/BrandLogo.tsx';
+import { buildSilhouetteShape, type SilhouetteGender } from './onboardingSilhouette.ts';
 import './onboardingSplit.css';
 
 export interface LiveStagePiece {
@@ -20,6 +21,8 @@ interface OnboardingLiveStageProps {
   skinToneHex: string;
   seasonLabel: string;
   bodyLabel: string;
+  gender: SilhouetteGender;
+  bmi: number;
 }
 
 // One piece per body zone: the outer layer stands in for the top when both exist.
@@ -42,10 +45,13 @@ export default function OnboardingLiveStage({
   skinToneHex,
   seasonLabel,
   bodyLabel,
+  gender,
+  bmi,
 }: OnboardingLiveStageProps) {
   const isEn = lang === 'en';
   const look = showCapsule ? pickLook(pieces) : [];
   const shelf = showCapsule ? pieces.slice(0, 6) : [];
+  const silhouette = buildSilhouetteShape(gender, bmi);
 
   return (
     <aside className="ob-stage" aria-label={tx(lang, '내 아틀리에 미리보기', 'Atelier preview')}>
@@ -65,10 +71,15 @@ export default function OnboardingLiveStage({
             ))}
           </div>
         ) : (
-          <svg className="ob-stage-silhouette" viewBox="0 0 120 300" aria-hidden="true">
+          <svg
+            className="ob-stage-silhouette"
+            viewBox="0 0 120 300"
+            aria-hidden="true"
+            data-silhouette-gender={gender}
+          >
             <circle cx="60" cy="30" r="18" fill={skinToneHex} />
-            <path d="M34 62 Q60 52 86 62 L92 150 Q60 160 28 150 Z" />
-            <path d="M40 152 L50 280 M80 152 L70 280" />
+            <path d={silhouette.torso} />
+            <path d={silhouette.legs} />
           </svg>
         )}
         <span className="ob-stage-floor" aria-hidden="true" />

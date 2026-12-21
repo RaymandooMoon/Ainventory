@@ -1859,6 +1859,11 @@ export default function App() {
     ({ user: nextUser, nextAction }) => {
       if (nextUser) {
         setUser(nextUser);
+        // A member who just finished onboarding on this device is not a returning
+        // account, so the "already synced" face notice must stay hidden this session.
+        if (nextUser.id !== undefined && nextUser.id !== null) {
+          setDeviceFaceNoticeDismissedUserId(nextUser.id);
+        }
         try {
           syncAccountToAvatar(nextUser);
         } catch {
