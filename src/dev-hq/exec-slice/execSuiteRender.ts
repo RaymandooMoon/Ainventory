@@ -238,7 +238,7 @@ export function createExecRender(
     }
 
     // Layer 0.3: Window-clipped Live `/app` Weather FX (uses dynamic pack windowGlassPoly)
-    renderWindowWeather(rect, now, activeMeta.windowGlassPoly);
+    renderWindowWeather(rect, now, activeMeta.windowGlassPoly, solar);
 
     // Layer 0.4: Progressive Sliding Architectural Curtains
     if (st.curtainAlpha > 0.01) {

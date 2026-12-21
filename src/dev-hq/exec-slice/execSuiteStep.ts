@@ -193,9 +193,10 @@ export function createExecStep(s: ExecScene) {
 
     // Window weather particles
     for (const p of particles) {
-      const speedMult = st.weather === 'snow' ? 0.25 : st.weather === 'yellow_dust' || st.weather === 'fog' ? 0.14 : 1.0;
+      const speedMult =
+        st.weather === 'snow' ? 0.25 : st.weather === 'yellow_dust' || st.weather === 'haze' || st.weather === 'fog' ? 0.14 : 1.0;
       p.v += p.speed * speedMult * dt;
-      p.u += (st.weather === 'yellow_dust' ? 0.055 : p.drift) * dt;
+      p.u += (st.weather === 'yellow_dust' || st.weather === 'haze' ? 0.055 : p.drift) * dt;
       if (p.v > 0.58) {
         p.v = 0.12;
         p.u = 0.23 + Math.random() * 0.25;

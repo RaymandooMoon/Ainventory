@@ -21,6 +21,13 @@ import {
 } from './dynamicLightingShadows.ts';
 import { getAgentBoardroomSeat, type SimExecutiveAgent } from './execAutonomousLife.ts';
 import {
+  WINDOW_ATMOSPHERE_TONES,
+  drawWindowAtmosphere,
+  polygonBounds,
+  weatherSunTransmission,
+  weatherSunlightRgb,
+} from './windowAtmosphere.ts';
+import {
   DESK_PROP_IDS,
   EXEC_DESK_COFFEE_STEAM_UV,
   EXEC_DESK_PROP_RECTS,
@@ -58,76 +65,46 @@ export function createExecDraw(s: ExecScene) {
     particles,
     drawPatch,
   } = s;
-  function renderWindowWeather(rect: StageRect, now: number, windowPoly: readonly UVPoint[]) {
+  function renderWindowWeather(
+    rect: StageRect,
+    now: number,
+    windowPoly: readonly UVPoint[],
+    solar: { day: number; golden: number; noir: number }
+  ) {
     if (st.curtainAlpha > 0.97) return;
-    // Counter-parallax on distant outdoor weather creates natural 2.5D window depth!
+    if (!WINDOW_ATMOSPHERE_TONES[st.weather]) return;
+    // Counter-parallax on distant outdoor weather creates natural 2.5D window depth.
     const skyOffsetX = prefersReducedMotion ? 0 : -parallax.x * 11 * rect.scale;
     const skyOffsetY = prefersReducedMotion ? 0 : -parallax.y * 6 * rect.scale;
+    const screenPoly = windowPoly.map((p) => ({ x: rect.ox + p.u * rect.drawW, y: rect.oy + p.v * rect.drawH }));
     ctx.save();
     ctx.beginPath();
-    windowPoly.forEach((p, idx) => {
-      const sx = rect.ox + p.u * rect.drawW;
-      const sy = rect.oy + p.v * rect.drawH;
-      if (idx === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
+    screenPoly.forEach((p, idx) => {
+      if (idx === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
     });
     ctx.closePath();
     ctx.clip();
+    const b = polygonBounds(screenPoly);
+    // Haze layers extend past the glass so parallax never reveals an edge.
+    const pad = 16 * rect.scale;
     ctx.translate(skyOffsetX, skyOffsetY);
-
-    if (st.weather === 'rain' || st.weather === 'thunderstorm') {
-      ctx.fillStyle = st.weather === 'thunderstorm' ? 'rgba(15, 23, 42, 0.38)' : 'rgba(30, 41, 59, 0.22)';
-      ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
-      ctx.strokeStyle = 'rgba(203, 224, 245, 0.52)';
-      ctx.lineWidth = Math.max(1, 1.15 * rect.scale);
-      for (const p of particles) {
-        const sx = rect.ox + p.u * rect.drawW;
-        const sy = rect.oy + p.v * rect.drawH;
-        const len = (11 + p.size * 5) * rect.scale;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx - len * 0.24, sy + len);
-        ctx.stroke();
-      }
-      if (st.lightningFlash > 0.05) {
-        ctx.fillStyle = `rgba(224, 242, 254, ${st.lightningFlash * 0.65})`;
-        ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
-      }
-    } else if (st.weather === 'snow') {
-      ctx.fillStyle = 'rgba(219, 234, 254, 0.14)';
-      ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-      for (const p of particles) {
-        const sx = rect.ox + (p.u + Math.sin(now * 0.002 + p.size * 5) * 0.005) * rect.drawW;
-        const sy = rect.oy + p.v * rect.drawH;
-        ctx.beginPath();
-        ctx.arc(sx, sy, p.size * 1.45 * rect.scale, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (st.weather === 'yellow_dust') {
-      ctx.fillStyle = 'rgba(202, 138, 4, 0.34)';
-      ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
-      ctx.fillStyle = 'rgba(234, 179, 8, 0.42)';
-      for (const p of particles) {
-        const sx = rect.ox + p.u * rect.drawW;
-        const sy = rect.oy + p.v * rect.drawH;
-        ctx.beginPath();
-        ctx.arc(sx, sy, p.size * 2.2 * rect.scale, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (st.weather === 'fog') {
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.44)';
-      ctx.fillRect(rect.ox, rect.oy, rect.drawW, rect.drawH);
-    }
-
+    drawWindowAtmosphere(ctx, {
+      weather: st.weather,
+      solar,
+      bounds: { x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 },
+      stage: rect,
+      particles,
+      nowMs: now,
+      reducedMotion: prefersReducedMotion,
+      lightningFlash: st.lightningFlash,
+    });
     ctx.restore();
   }
 
   function renderSolarShafts(rect: StageRect, solar: { day: number; golden: number; noir: number }) {
     const sunStrength =
-      (solar.day * 0.75 + solar.golden * 1.0) *
-      (1 - st.curtainAlpha) *
-      (st.weather === 'rain' || st.weather === 'thunderstorm' ? 0.15 : 1);
+      (solar.day * 0.75 + solar.golden * 1.0) * (1 - st.curtainAlpha) * weatherSunTransmission(st.weather);
     if (sunStrength <= 0.04) return;
 
     const hourNorm = clamp01((st.solarHour - 7) / 11);
@@ -136,8 +113,7 @@ export function createExecDraw(s: ExecScene) {
 
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    const isWarm = solar.golden > 0.25 || st.weather === 'yellow_dust';
-    const colRgb = st.weather === 'yellow_dust' ? '234, 179, 8' : isWarm ? '253, 186, 116' : '255, 250, 235';
+    const colRgb = weatherSunlightRgb(st.weather, solar.golden > 0.25);
     const grad = ctx.createLinearGradient(
       rect.ox + 0.3 * rect.drawW,
       rect.oy + 0.34 * rect.drawH,

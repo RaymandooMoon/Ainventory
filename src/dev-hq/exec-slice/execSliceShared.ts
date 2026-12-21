@@ -84,6 +84,8 @@ export const WEATHER_OPTIONS: readonly { key: SliceWeatherKind; label: string }[
   { key: 'rain', label: '비' },
   { key: 'snow', label: '눈' },
   { key: 'yellow_dust', label: '황사' },
+  { key: 'haze', label: '미세먼지' },
+  { key: 'fog', label: '안개' },
   { key: 'thunderstorm', label: '뇌우' },
 ];
 
@@ -165,11 +167,4 @@ export function createTenantDefaultIntegrations(
   };
 }
 
-export function mapOpenMeteoToSliceWeather(code: number, dustGrade?: string): SliceWeatherKind {
-  if (dustGrade === 'bad' || dustGrade === 'very_bad') return 'yellow_dust';
-  if (code >= 95) return 'thunderstorm';
-  if (code >= 71 && code <= 86) return 'snow';
-  if (code >= 51 && code <= 67) return 'rain';
-  if (code >= 45 && code <= 48) return 'fog';
-  return 'clear';
-}
+export { mapOpenMeteoToSliceWeather } from './sliceWeatherMapping.ts';

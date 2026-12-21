@@ -43,7 +43,8 @@ import {
   type WalkmaskNavGrid,
 } from './execSuiteSceneData.ts';
 
-export type SliceWeatherKind = 'clear' | 'rain' | 'snow' | 'yellow_dust' | 'thunderstorm' | 'fog';
+/** `haze` = 미세먼지 (fine-particle pollution); `yellow_dust` = 황사 (mineral dust). */
+export type SliceWeatherKind = 'clear' | 'rain' | 'snow' | 'yellow_dust' | 'haze' | 'thunderstorm' | 'fog';
 
 export type MultiRoomNavGrids = Record<RoomId, WalkmaskNavGrid>;
 
