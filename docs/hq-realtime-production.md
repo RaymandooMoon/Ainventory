@@ -14,7 +14,7 @@ Cloud Run의 Express가 일회용 티켓을 발급하고 서명한 이벤트를 
 | `HQ_DO_INTERNAL_SIGNING_KEY` | Cloudflare Worker Secret | 운영 워커의 서명 키 |
 | `AINVENTORY_HQ_DO_INTERNAL_SIGNING_KEY` | GCP Secret Manager | Cloud Run에 `HQ_DO_INTERNAL_SIGNING_KEY`로 마운트 |
 | `HQ_DO_INTERNAL_SIGNING_KEY` | GitHub Actions Secret | 수동 워크플로가 워커에 전달 |
-| `HQ_REALTIME_ORIGIN` | Cloud Run 환경변수 | `https://hq-realtime.ainvtry.com` (후보) |
+| `HQ_REALTIME_ORIGIN` | Cloud Run 환경변수 | `https://hq-realtime.ainvtry.com` (2026-12-22 확정) |
 | `HQ_REALTIME_ORIGIN` | Cloudflare `ainventory` 에지 워커 (루트 `wrangler.jsonc`의 `vars`) | Cloud Run과 같은 주소 (CSP `connect-src`) |
 | `HQ_REALTIME_ALLOWED_ORIGINS` | Worker 변수 | `https://hq.ainvtry.com,https://ainvtry.com` |
 
@@ -56,7 +56,7 @@ gcloud run services update <service> --region <region> --remove-env-vars HQ_REAL
 
 아래 명령의 `<service>`와 `<region>`은 실제 서비스명과 리전으로 바꾸세요. 키 작업은 명령 추적을 끈 로컬 셸에서 진행하세요.
 
-1. 첫 배포 전에 후보 호스트 `hq-realtime.ainvtry.com`을 확정하세요. 변경하면 Wrangler 경로와 워크플로의 `HQ_REALTIME_PRODUCTION_HOST`, 아래 주소를 함께 수정하세요.
+1. 호스트는 `hq-realtime.ainvtry.com`으로 확정했어요(2026-12-22 의장 결정). 나중에 바꾸면 Wrangler 경로와 워크플로의 `HQ_REALTIME_PRODUCTION_HOST`, 아래 주소를 함께 수정하세요.
 2. GCP에 키가 이미 있으면 기존 값을 사용하세요. 없을 때만 본인 컴퓨터에서 한 번 생성하세요. 저장소에 파일로 남기지 마세요.
 
    ```sh
