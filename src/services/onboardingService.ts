@@ -19,12 +19,18 @@ export type StarterStyleKey =
 
 export type StarterCapsulePreviewItem = ReturnType<typeof selectStarterCapsule6>[number];
 
+export interface OnboardingBodyMeasurementEstimate {
+  heightCm: number;
+  weightKg: number;
+  confidence: number;
+}
+
 export interface OnboardingPhotoEstimate {
   gender: 'male' | 'female';
   genderLocked: boolean;
   ageGroup: '10s' | '20s' | '30s' | '40s' | '50s' | '60s';
-  heightCm: number;
-  weightKg: number;
+  heightCm: number | null;
+  weightKg: number | null;
   bodyFatPct: number;
   bmi: number;
   inbodyType: string;
@@ -32,8 +38,9 @@ export interface OnboardingPhotoEstimate {
   inbodyLabelKo: string;
   inbodyLabelEn: string;
   bodyShape: string;
-  photoScope: 'face_only' | 'upper_body' | 'full_body';
+  photoScope: 'face_only' | 'upper_body' | 'full_body' | 'no_person';
   confidence: 'high' | 'medium' | 'low';
+  confidenceScore?: number;
   summaryKo: string;
   summaryEn: string;
 }
@@ -44,6 +51,8 @@ export interface OnboardingPhotoAnalysisResponse {
   storedOnServer: boolean;
   /** Set when the server skipped Gemini (e.g. `AI_CONSENT_REQUIRED`); the estimate is non-AI. */
   aiSkippedReason?: string;
+  /** Non-null only when the photo supported a height/weight estimate within bounds & confidence. */
+  bodyEstimate: OnboardingBodyMeasurementEstimate | null;
   estimate: OnboardingPhotoEstimate;
 }
 

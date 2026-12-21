@@ -610,7 +610,9 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(noConsentBody.analyzedByAi, false);
     assert.equal(noConsentBody.aiSkippedReason, 'AI_CONSENT_REQUIRED');
     assert.equal(noConsentBody.storedOnServer, false);
-    assert.ok(noConsentBody.estimate.heightCm > 0);
+    assert.equal(noConsentBody.bodyEstimate, null);
+    assert.equal(noConsentBody.estimate.heightCm, null);
+    assert.equal(noConsentBody.estimate.weightKg, null);
     assert.equal(onboardingAnalyzerCalls, callsBefore);
 
     const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
@@ -633,6 +635,9 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(photoAnalyzeBody.aiSkippedReason, undefined);
     assert.equal(onboardingAnalyzerCalls, callsBefore + 1);
     assert.equal(photoAnalyzeBody.storedOnServer, false);
+    assert.deepEqual(photoAnalyzeBody.bodyEstimate, { heightCm: 164, weightKg: 54, confidence: 0.85 });
+    assert.equal(photoAnalyzeBody.estimate.heightCm, 164);
+    assert.equal(photoAnalyzeBody.estimate.weightKg, 54);
     assert.equal(photoAnalyzeBody.estimate.gender, 'female');
     assert.equal(photoAnalyzeBody.estimate.inbodyType, 'slim');
     assert.equal(photoAnalyzeBody.estimate.inbodyLabelKo, '날씬');

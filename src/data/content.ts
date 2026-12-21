@@ -1402,7 +1402,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           shortLabel: 'Local Skin Tone',
           title: 'Local Skin-Tone Analysis',
           statusTag: 'Live',
-          devStatus: 'Local MediaPipe WASM. Try-on photos go out only with consent.',
+          devStatus: 'Local MediaPipe WASM. Body-estimate and try-on photos go out only with consent.',
           prodTarget: 'Skin tone stays local on every platform.',
           retention: 'Analysis frames not kept · Local wipe on delete.',
         },
@@ -2137,12 +2137,12 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     legal: {
       closeLabel: 'Close legal notice',
-      updatedAt: 'Effective November 23, 2026 · ainvtry.com',
+      updatedAt: 'Effective December 22, 2026 · ainvtry.com',
       privacyTitle: 'Privacy Policy',
       privacySections: [
         {
           heading: '1. Face Photos & Skin-Tone Analysis',
-          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Body estimates and realistic try-on send face and full-body photos, body measurements, and garment photos through our server to Google Gemini only after you agree in the app. Onboarding body-estimate photos are not stored on our servers. Try-on result images are kept in temporary storage for up to 24 hours.',
+          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Onboarding body-shape, height and weight estimation and realistic try-on send face and full-body photos, body measurements, and garment photos through our server to Google Gemini only after you agree in the app. Onboarding estimation photos are not stored on our servers. Try-on result images are kept in temporary storage for up to 24 hours.',
         },
         {
           heading: '2. OAuth Token Governance & Tenant Storage Isolation',
@@ -2871,7 +2871,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           shortLabel: '기기 내 피부톤',
           title: '기기 내 피부톤 분석',
           statusTag: '출시',
-          devStatus: '피부톤은 기기 내 MediaPipe WASM으로 분석 · 피팅 사진은 동의 시에만 전송.',
+          devStatus: '피부톤은 기기 내 MediaPipe WASM으로 분석 · 체형 추정과 피팅 사진은 동의 시에만 전송.',
           prodTarget: '모든 플랫폼에서 피부톤은 기기 내 분석 유지.',
           retention: '분석 화면 미저장 · 탈퇴 시 로컬 삭제.',
         },
@@ -3606,12 +3606,12 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     legal: {
       closeLabel: '안내 닫기',
-      updatedAt: '시행일 2026년 11월 23일 · ainvtry.com',
+      updatedAt: '시행일 2026년 12월 22일 · ainvtry.com',
       privacyTitle: '개인정보처리방침',
       privacySections: [
         {
           heading: '1. 얼굴 사진과 피부톤 분석',
-          body: '피부톤은 기기 안에서만 분석하고, 얼굴 사진은 기기에 저장합니다. 체형 추정과 실사 가상 피팅은 앱에서 동의한 경우에만 얼굴 · 전신 사진, 신체 치수, 옷 사진을 서버를 거쳐 Google Gemini로 보냅니다. 온보딩 체형 추정에 쓴 사진은 서버에 저장하지 않습니다. 피팅 결과 이미지는 최대 24시간만 임시 저장합니다.',
+          body: '피부톤은 기기 안에서만 분석하고, 얼굴 사진은 기기에 저장합니다. 온보딩 체형 · 키 · 몸무게 추정과 실사 가상 피팅은 앱에서 동의한 경우에만 얼굴 · 전신 사진, 신체 치수, 옷 사진을 서버를 거쳐 Google Gemini로 보냅니다. 온보딩 추정에 쓴 사진은 서버에 저장하지 않습니다. 피팅 결과 이미지는 최대 24시간만 임시 저장합니다.',
         },
         {
           heading: '2. OAuth 토큰 관리 및 스토리지 접근 권한 분리',

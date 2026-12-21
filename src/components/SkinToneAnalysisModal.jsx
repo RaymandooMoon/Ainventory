@@ -1987,8 +1987,8 @@ function ProfileModalContent({
                   <p>
                     {tx(
                       lang,
-                      '피부톤 분석은 기기 안에서만 처리돼 외부로 나가지 않아요. 가상 피팅에 얼굴을 적용할 때만 일시적으로 쓰이고 서버 DB에는 남지 않으며, 언제든 바로 지울 수 있어요.',
-                      'Skin-tone analysis stays 100% on your device. Your photo is only used transiently when you opt into virtual try-on, never stored in our server database, and can be cleared anytime.'
+                      '피부톤 분석은 기기 안에서만 처리돼요. 온보딩 체형·키·몸무게 추정이나 실사 가상 피팅에 동의한 경우에만 일시적으로 전송되고 서버에는 저장되지 않으며, 언제든 바로 지울 수 있어요.',
+                      'Skin-tone analysis stays on your device. Your photo is sent transiently only when you agree to onboarding height, weight and body estimation or realistic try-on, is never stored on our servers, and can be cleared anytime.'
                     )}
                   </p>
                 </div>

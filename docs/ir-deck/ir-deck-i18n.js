@@ -1761,7 +1761,7 @@
       'Buyers hesitate over quality (63%) and hygiene (58%) doubts, while misreading care labels ruins garments early. (Hur ’20 · Laitala ’12)',
     'EU 미판매 의류 폐기 금지(ESPR)가 ’26.07 발효됐지만, 실제 중고 순환을 막는 가장 큰 걸림돌은 정품·상태·관리 이력 부재입니다. (BCG×Vestiaire ’25)':
       'EU’s unsold apparel destruction ban (ESPR) took effect in Jul ’26, yet missing authenticity, condition, and care records still block resale. (BCG×Vestiaire ’25)',
-    '피팅 사진은 동의 시에만 전송': 'Try-on photos sent only with consent',
+    '체형 추정·피팅 사진은 동의 시에만 전송': 'Body-estimate & try-on photos sent only with consent',
     '미개척 영역 (WHITE SPACE)': 'WHITE SPACE',
     '경쟁 비교 — 비교 대상 국내·해외 10개 앱 중 5가지 핵심 기능을 모두 묶은 옷장':
       'Comparison — The only app among 10 KR & global apps unifying all 5 core features',
@@ -2312,7 +2312,7 @@
     '차별점 03 · 프라이버시': 'EDGE 03 · PRIVACY FIRST',
     '피부톤은 기기 안에서 분석 · 집 사진도 폰 안에서 정리': 'Skin tone analyzed on-device · Home backgrounds stripped on-device',
     '✕ 사진 속 집 배경과 위치정보가 그대로 남음': '✕ Home backgrounds and GPS metadata left in photos',
-    '✓ 피부톤은 폰 안에서만 분석 · 피팅 사진은 동의 시에만 전송': '✓ Skin tone analyzed only on the phone · Try-on photos sent only with consent',
+    '✓ 피부톤은 폰 안에서만 분석 · 체형 추정과 피팅 사진은 동의 시에만 전송': '✓ Skin tone analyzed only on the phone · Body-estimate and try-on photos sent only with consent',
     '2030 글로벌 중고 의류 시장': '2030 Global Secondhand Apparel',
     'ThredUp 2026 리포트': 'ThredUp 2026 Report',
     '2031 AI 가상 피팅 시장': '2031 AI Virtual Fitting Market',

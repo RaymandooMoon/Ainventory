@@ -897,13 +897,13 @@ export function BiometricConsentModal({ open, lang, onConfirm, onClose }) {
           <div className="hig-body" style={{ fontSize: '0.86rem' }}>
             <strong>
               {isEn
-                ? '100% On-Device Memory Processing (Zero Server Upload)'
-                : '100% 기기 내부 메모리 처리 (서버 미전송)'}
+                ? 'On-Device Skin Tone Analysis (Photo Sent Only With AI Consent)'
+                : '피부톤은 기기 안에서 분석 (체형 추정·실사 피팅은 동의 시에만 전송)'}
             </strong>
             <p className="hig-caption" style={{ marginTop: 6 }}>
               {isEn
-                ? 'Facial landmarks (forehead, cheeks, chin) and Lab undertone sampling run strictly inside local browser memory and are discarded immediately. Raw face photos are never uploaded.'
-                : '얼굴 랜드마크(이마·양볼·턱) 및 피부 명도·언더톤 추출은 브라우저 내부 온디바이스 WASM 엔진에서만 수행된 뒤 즉시 메모리에서 파기됩니다. 원본 얼굴 사진은 외부 서버로 업로드되지 않습니다.'}
+                ? 'Skin-tone sampling runs locally on your device. Your photo is sent through our server to Google Gemini only when you separately agree to onboarding height, weight and body estimation or realistic virtual try-on, and is not stored on our servers.'
+                : '피부톤과 퍼스널컬러 분석은 기기 안에서만 처리됩니다. 온보딩 키·몸무게·체형 추정이나 실사 가상 피팅을 요청하고 별도로 AI 처리에 동의한 경우에만 사진이 서버를 거쳐 Google Gemini로 전송되며, 서버에는 저장되지 않습니다.'}
             </p>
           </div>
         </div>
@@ -1012,13 +1012,13 @@ function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko
             </p>
             <strong className="hig-body">
               {isEn
-                ? '2. On-Device Face Analysis (Zero Server Upload)'
-                : '2. 온디바이스 얼굴 피부톤 진단 (외부 서버 미전송)'}
+                ? '2. Face & Body Photos (On-Device Skin Tone · Consented AI Processing)'
+                : '2. 얼굴·전신 사진 처리 (피부톤 기기 내 분석 · 동의 시 AI 전송)'}
             </strong>
             <p className="hig-caption">
               {isEn
-                ? 'Personal color face landmark & Lab undertone analysis runs 100% locally inside on-device WASM memory after explicit consent and is discarded immediately without server upload.'
-                : '퍼스널컬러 진단을 위한 얼굴 랜드마크 및 Lab 언더톤 분석은 명시적 동의 후 100% 기기 내 브라우저 WASM 메모리에서만 수행되며, 원본 얼굴 사진은 서버로 전송·저장되지 않고 즉시 파기됩니다.'}
+                ? 'Skin-tone analysis runs only on your device and your face photo stays on your device. Only after you agree in the app are face/body photos sent through our server to Google Gemini for onboarding height, weight and body estimation or realistic virtual try-on. Onboarding estimation photos are not stored on our servers.'
+                : '피부톤 분석은 기기 안에서만 처리되며 얼굴 사진은 기기에 저장됩니다. 온보딩 키·몸무게·체형 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만 사진이 서버를 거쳐 Google Gemini로 전송되며, 온보딩 추정 사진은 서버에 저장하지 않습니다.'}
             </p>
             <strong className="hig-body">
               {isEn

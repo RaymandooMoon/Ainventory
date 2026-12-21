@@ -27,6 +27,11 @@ const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0
 const ONBOARDING_PHOTO_RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const ONBOARDING_PHOTO_RATE_MAX = 10;
 const MAX_ONBOARDING_RATE_BUCKETS = 2048;
+export const BODY_ESTIMATE_HEIGHT_MIN_CM = 120;
+export const BODY_ESTIMATE_HEIGHT_MAX_CM = 220;
+export const BODY_ESTIMATE_WEIGHT_MIN_KG = 30;
+export const BODY_ESTIMATE_WEIGHT_MAX_KG = 200;
+export const BODY_ESTIMATE_MIN_CONFIDENCE = 0.6;
 
 function parseBoundedNumber(raw, min, max) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -35,14 +40,99 @@ function parseBoundedNumber(raw, min, max) {
   return Number(Math.max(min, Math.min(max, n)).toFixed(1));
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number} min
+ * @param {number} max
+ * @returns {number | null}
+ */
+function parseStrictBoundedInt(raw, min, max) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return Math.round(n);
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {number | null}
+ */
+function normalizeBodyEstimateConfidence(raw) {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0 || raw > 1) return null;
+    return Number(raw.toFixed(2));
+  }
+  if (typeof raw === 'string') {
+    const token = raw.trim().toLowerCase();
+    if (!token) return null;
+    if (token === 'high') return 0.85;
+    if (token === 'medium') return 0.65;
+    if (token === 'low') return 0.25;
+    const parsed = Number(token);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+      return Number(parsed.toFixed(2));
+    }
+  }
+  return null;
+}
+
+/**
+ * @param {number | null} score
+ * @returns {'high' | 'medium' | 'low'}
+ */
+function confidenceScoreToLabel(score) {
+  if (typeof score === 'number' && Number.isFinite(score)) {
+    if (score >= 0.78) return 'high';
+    if (score >= BODY_ESTIMATE_MIN_CONFIDENCE) return 'medium';
+  }
+  return 'low';
+}
+
+/**
+ * Validates a Gemini height/weight estimate from an onboarding photo.
+ * Returns `{ heightCm, weightKg, confidence }` only when the photo supports a body estimate,
+ * confidence meets the threshold, and values fall within sane bounds (120-220 cm, 30-200 kg).
+ *
+ * @param {any} raw
+ * @returns {{ heightCm: number; weightKg: number; confidence: number } | null}
+ */
+export function sanitizeBodyMeasurementEstimate(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.bodyVisible === false) return null;
+
+  if (raw.photoScope !== undefined && raw.photoScope !== null && String(raw.photoScope).trim() !== '') {
+    const scope = String(raw.photoScope).trim().toLowerCase();
+    if (scope !== 'upper_body' && scope !== 'full_body') return null;
+  }
+
+  const confidence = normalizeBodyEstimateConfidence(
+    raw.bodyConfidence ?? raw.heightWeightConfidence ?? raw.confidence
+  );
+  if (confidence === null || confidence < BODY_ESTIMATE_MIN_CONFIDENCE) return null;
+
+  const heightCm = parseStrictBoundedInt(
+    raw.heightCm ?? raw.estimatedHeightCm,
+    BODY_ESTIMATE_HEIGHT_MIN_CM,
+    BODY_ESTIMATE_HEIGHT_MAX_CM
+  );
+  const weightKg = parseStrictBoundedInt(
+    raw.weightKg ?? raw.estimatedWeightKg,
+    BODY_ESTIMATE_WEIGHT_MIN_KG,
+    BODY_ESTIMATE_WEIGHT_MAX_KG
+  );
+  if (heightCm === null || weightKg === null) return null;
+
+  return { heightCm, weightKg, confidence };
+}
+
 function starterBodyProfile(input, userRow) {
   return {
     heightCm:
       starterMeasurement(input.heightCm ?? input.height_cm, 100, 230) ??
       starterMeasurement(userRow.height_cm, 100, 230),
     weightKg:
-      starterMeasurement(input.weightKg ?? input.weight_kg, 30, 180) ??
-      starterMeasurement(userRow.weight_kg, 30, 180),
+      starterMeasurement(input.weightKg ?? input.weight_kg, 30, 200) ??
+      starterMeasurement(userRow.weight_kg, 30, 200),
     bodyShape:
       normalizeBodyShapeKey(input.bodyShape ?? input.body_shape) ?? normalizeBodyShapeKey(userRow.body_shape),
   };
@@ -93,9 +183,12 @@ async function runOnboardingPhotoAnalyzer(analyzerFn, input) {
     }
     return raw;
   } catch (err) {
+    const safeMsg = err instanceof Error
+      ? err.message.replace(/data:image\/[^\s"']+/gi, '[redacted-image]').slice(0, 200)
+      : 'unknown error';
     console.warn(
       '[onboarding] photo pre-analysis failed:',
-      err instanceof Error ? err.message.slice(0, 200) : 'unknown error'
+      safeMsg
     );
     return null;
   }
@@ -116,17 +209,19 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
     '{',
     '  "gender": "male" | "female" | null,',
     '  "ageGroup": "10s" | "20s" | "30s" | "40s" | "50s" | "60s" | null,',
-    '  "estimatedHeightCm": number,',
-    '  "estimatedWeightKg": number,',
-    '  "estimatedBodyFatPct": number,',
-    '  "inbodyType": "athlete" | "muscular" | "muscular_slim" | "slim" | "lean" | "slightly_lean" | "balanced" | "chubby" | "skinny_fat" | "obese",',
-    '  "photoScope": "face_only" | "upper_body" | "full_body",',
-    '  "confidence": "high" | "medium" | "low",',
+    '  "heightCm": number | null,',
+    '  "weightKg": number | null,',
+    '  "estimatedBodyFatPct": number | null,',
+    '  "inbodyType": "athlete" | "muscular" | "muscular_slim" | "slim" | "lean" | "slightly_lean" | "balanced" | "chubby" | "skinny_fat" | "obese" | null,',
+    '  "photoScope": "face_only" | "upper_body" | "full_body" | "no_person",',
+    '  "confidence": number,',
     '  "summaryKo": "1 short neutral Korean tailoring sentence (under 36 chars, respectful)",',
     '  "summaryEn": "1 short neutral English tailoring sentence (under 70 chars, respectful)"',
     '}',
     'Guidelines:',
-    '- If only face/shoulders are visible, set photoScope="face_only" or "upper_body", infer gender/ageGroup carefully, and estimate realistic adult Korean demographic baseline height/weight/bodyFatPct aligned with facial/collar structure.',
+    '- Estimate heightCm (120-220) and weightKg (30-200) ONLY when enough of the body (torso/frame or full body) is visible to support a reasonable tailoring estimate.',
+    '- If the photo is a passport/ID-style head shot, face-only close-up, heavily occluded, blurry, or no body is visible, set photoScope="face_only" (or "no_person"), heightCm=null, weightKg=null, and confidence<=0.3. Never invent demographic averages.',
+    '- Set confidence as a decimal from 0.0 to 1.0 reflecting how reliably heightCm and weightKg can be estimated from visible body proportions (>=0.75 clear full-body, 0.6-0.75 clear upper-body with frame/torso, <0.5 ambiguous/cropped/face-only).',
     '- Male InBody bodyFatPct bands: <10% very low, 10-15% low/athletic, 15-20% balanced, >=20% higher.',
     '- Female InBody bodyFatPct bands: <18% very low, 18-23% low/athletic, 23-28% balanced, >=28% higher.',
     hintGender ? `- Account hint gender (only fallback if visually ambiguous): ${hintGender}` : '',
@@ -356,47 +451,44 @@ export function mountOnboardingRoutes(
       const demoDefaults = getDefaultBodyStatsForDemographic(resolvedGender, resolvedAgeGroup);
       const defaultBf = getDefaultBodyFatPctForDemographic(resolvedGender, resolvedAgeGroup);
 
-      const estimatedHeightCm =
-        Math.round(
-          parseBoundedNumber(aiRaw?.estimatedHeightCm, 138, 208) ?? demoDefaults.heightCm
-        );
-      const estimatedWeightKg =
-        Math.round(
-          parseBoundedNumber(aiRaw?.estimatedWeightKg, 36, 145) ?? demoDefaults.weightKg
-        );
+      const bodyEstimate = analyzedByAi ? sanitizeBodyMeasurementEstimate(aiRaw) : null;
       const estimatedBodyFatPct =
         parseBoundedNumber(aiRaw?.estimatedBodyFatPct, 6, 44) ?? defaultBf;
       const explicitInbody = normalizeInBodyTypeKey(aiRaw?.inbodyType);
 
       const inbody = classifyInBodyType({
         gender: resolvedGender,
-        heightCm: estimatedHeightCm,
-        weightKg: estimatedWeightKg,
+        heightCm: bodyEstimate?.heightCm ?? demoDefaults.heightCm,
+        weightKg: bodyEstimate?.weightKg ?? demoDefaults.weightKg,
         bodyFatPct: estimatedBodyFatPct,
         ageGroup: resolvedAgeGroup,
         explicitInBodyKey: explicitInbody,
       });
 
-      const photoScope = ['face_only', 'upper_body', 'full_body'].includes(String(aiRaw?.photoScope))
+      const photoScope = ['face_only', 'upper_body', 'full_body', 'no_person'].includes(
+        String(aiRaw?.photoScope)
+      )
         ? String(aiRaw.photoScope)
         : 'face_only';
-      const confidence = ['high', 'medium', 'low'].includes(String(aiRaw?.confidence))
-        ? String(aiRaw.confidence)
-        : analyzedByAi
-          ? 'medium'
-          : 'low';
+      const rawConfidenceScore = analyzedByAi
+        ? normalizeBodyEstimateConfidence(
+            aiRaw?.bodyConfidence ?? aiRaw?.heightWeightConfidence ?? aiRaw?.confidence
+          )
+        : 0;
+      const confidence = bodyEstimate ? confidenceScoreToLabel(bodyEstimate.confidence) : 'low';
 
       return res.json({
         ok: true,
         analyzedByAi,
         storedOnServer: false,
         ...(consentGiven ? {} : { aiSkippedReason: AI_CONSENT_REQUIRED_CODE }),
+        bodyEstimate,
         estimate: {
           gender: resolvedGender,
           genderLocked: Boolean(lockedGender),
           ageGroup: resolvedAgeGroup,
-          heightCm: estimatedHeightCm,
-          weightKg: estimatedWeightKg,
+          heightCm: bodyEstimate ? bodyEstimate.heightCm : null,
+          weightKg: bodyEstimate ? bodyEstimate.weightKg : null,
           bodyFatPct: inbody.bodyFatPct,
           bmi: inbody.bmi,
           inbodyType: inbody.key,
@@ -406,14 +498,19 @@ export function mountOnboardingRoutes(
           bodyShape: inbody.canonicalBodyShape,
           photoScope,
           confidence,
+          confidenceScore: bodyEstimate ? bodyEstimate.confidence : (rawConfidenceScore ?? 0),
           summaryKo:
-            typeof aiRaw?.summaryKo === 'string' && aiRaw.summaryKo.trim()
+            bodyEstimate && typeof aiRaw?.summaryKo === 'string' && aiRaw.summaryKo.trim()
               ? aiRaw.summaryKo.trim().slice(0, 80)
-              : inbody.summaryKo,
+              : bodyEstimate
+                ? inbody.summaryKo
+                : '이 사진만으로는 키와 몸무게를 추정하기 어려워요. 직접 입력해 주세요.',
           summaryEn:
-            typeof aiRaw?.summaryEn === 'string' && aiRaw.summaryEn.trim()
+            bodyEstimate && typeof aiRaw?.summaryEn === 'string' && aiRaw.summaryEn.trim()
               ? aiRaw.summaryEn.trim().slice(0, 120)
-              : inbody.summaryEn,
+              : bodyEstimate
+                ? inbody.summaryEn
+                : "Couldn't estimate height and weight from this photo. Please type them in.",
         },
       });
     }
@@ -434,7 +531,7 @@ export function mountOnboardingRoutes(
       );
       const incomingAge = parseBoundedNumber(body.age, 8, 105);
       const incomingHeight = parseBoundedNumber(body.heightCm ?? body.height_cm, 100, 230);
-      const incomingWeight = parseBoundedNumber(body.weightKg ?? body.weight_kg, 30, 180);
+      const incomingWeight = parseBoundedNumber(body.weightKg ?? body.weight_kg, 30, 200);
       const incomingBodyFatPct = parseBoundedNumber(body.bodyFatPct ?? body.body_fat_pct, 4, 55);
       const incomingInbodyKey = normalizeInBodyTypeKey(body.inbodyType ?? body.inbody_type);
       const rawBodyShape = body.bodyShape ?? body.body_shape;

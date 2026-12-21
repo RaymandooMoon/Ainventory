@@ -10,8 +10,8 @@ export const AI_CONSENT_COPY = {
   pill: { ko: 'AI 처리 동의', en: 'AI processing' },
   title: { ko: 'Google AI에 사진을 보내도 될까요?', en: 'Send your photo to Google AI?' },
   desc: {
-    ko: '체형을 추정하고 AI 피팅 이미지를 만들 때 Google의 Gemini AI를 써요. 동의하면 아래 정보가 Google로 전송돼요.',
-    en: "We use Google's Gemini AI to estimate your build and make AI try-on images. If you agree, the items below are sent to Google.",
+    ko: '사진으로 키·몸무게·체형을 추정하고 AI 실사 피팅 이미지를 만들 때 Google의 Gemini AI를 써요. 동의하면 아래 정보가 Google로 전송돼요.',
+    en: "We use Google's Gemini AI to estimate your height, weight and build from your photo and make realistic AI try-on images. If you agree, the items below are sent to Google.",
   },
   sentItems: [
     { ko: '내 사진 (얼굴 포함)', en: 'Your photo, including your face' },
@@ -24,10 +24,13 @@ export const AI_CONSENT_COPY = {
     en: 'Google Gemini API (Google Cloud Vertex AI in some setups)',
   },
   purposeLabel: { ko: '목적', en: 'Why' },
-  purpose: { ko: '체형 추정, AI 피팅 이미지 생성', en: 'Body estimate and AI try-on images' },
+  purpose: {
+    ko: '키·몸무게·체형 추정, AI 실사 피팅 이미지 생성',
+    en: 'Height, weight and body estimate, and realistic AI try-on images',
+  },
   declineNote: {
-    ko: '동의하지 않아도 앱은 그대로 쓸 수 있어요. 체형은 직접 입력하고, AI 피팅 이미지 대신 플랫레이 룩북으로 보여드려요. 계정 설정에서 언제든 철회할 수 있어요.',
-    en: "You can say no and keep using the app. You'll enter your build yourself, and we'll show a flat-lay lookbook instead of AI try-on images. You can withdraw anytime in Account Settings.",
+    ko: '동의하지 않아도 앱은 그대로 쓸 수 있어요. 사진은 보내지 않고 키·몸무게는 직접 입력하며, AI 피팅 이미지 대신 플랫레이 룩북으로 보여드려요. 계정 설정에서 언제든 철회할 수 있어요.',
+    en: "You can say no and keep using the app. Nothing is sent: you'll enter your height and weight yourself, and we'll show a flat-lay lookbook instead of AI try-on images. You can withdraw anytime in Account Settings.",
   },
   agree: { ko: '동의하고 계속', en: 'Agree and continue' },
   saving: { ko: '저장하는 중…', en: 'Saving…' },

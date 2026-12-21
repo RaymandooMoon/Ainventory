@@ -81,13 +81,13 @@ export default function AiConsentSettingRow({
           {isOn
             ? tx(
                 lang,
-                '사진과 체형 정보를 Google Gemini로 보내 체형 추정과 AI 피팅에 써요.',
-                'Your photo and body details go to Google Gemini for body estimates and AI try-on.'
+                '사진과 체형 정보를 Google Gemini로 보내 키·몸무게·체형 추정과 실사 AI 피팅에 써요.',
+                'Your photo and body details go to Google Gemini for height, weight and body estimates and realistic AI try-on.'
               )
             : tx(
                 lang,
-                '꺼져 있어요. 체형은 직접 입력하고 AI 피팅은 쓰지 않아요.',
-                'Off. You enter your build yourself and AI try-on stays off.'
+                '꺼져 있어요. 사진을 보내지 않으며 키·몸무게는 직접 입력하고 실사 AI 피팅은 쓰지 않아요.',
+                'Off. Nothing is sent; you enter your height and weight yourself and realistic AI try-on stays off.'
               )}
         </div>
       </div>

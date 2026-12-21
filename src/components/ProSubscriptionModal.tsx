@@ -602,8 +602,8 @@ export default function ProSubscriptionModal({
               <div className="pro-benefit-sub">
                 {tx(
                   lang,
-                  '얼굴 사진 원본을 외부로 저장하지 않고 기기 안에서 안전하게 처리해요.',
-                  'Your portrait stays on your device instead of being stored for training.'
+                  '피부톤은 기기 안에서 분석하고, 체형 추정과 실사 피팅 사진은 동의한 경우에만 일시 전송되며 서버에 저장하지 않아요.',
+                  'Skin tone runs on your device; body-estimate and try-on photos are sent only with your consent and are not stored on our servers.'
                 )}
               </div>
             </div>

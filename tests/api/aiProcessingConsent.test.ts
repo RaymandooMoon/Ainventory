@@ -29,6 +29,8 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
   let baseUrl = '';
   let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
   let synthCalls = 0;
+  let onboardingAnalyzerCalls = 0;
+  let nextOnboardingAnalyzerResult: Record<string, unknown> | null = null;
 
   async function registerUser(email: string): Promise<{ id: number; token: string }> {
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
@@ -94,7 +96,15 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
         },
       })
     );
-    app.use('/api', createApiRouter());
+    app.use(
+      '/api',
+      createApiRouter({
+        onboardingPhotoAnalyzer: async () => {
+          onboardingAnalyzerCalls += 1;
+          return nextOnboardingAnalyzerResult;
+        },
+      })
+    );
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
         baseUrl = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
@@ -181,5 +191,118 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     assert.equal(second.status, 200);
     const secondBody = await second.json();
     assert.equal(secondBody.user.aiProcessingConsentAt, null);
+  });
+
+  it('gates onboarding photo height/weight estimation by consent, returns null on headshot/low-confidence/out-of-bounds, and persists edited values', async () => {
+    const user = await registerUser('consent-onboarding-body@example.com');
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${user.token}`,
+    };
+    const analyzePhoto = () =>
+      fetch(`${baseUrl}/api/auth/onboarding/analyze-photo`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ imageDataUrl: TINY_PNG }),
+      });
+
+    // 1. No consent -> analyzer is never called and bodyEstimate is null.
+    const callsBefore = onboardingAnalyzerCalls;
+    nextOnboardingAnalyzerResult = {
+      gender: 'female',
+      ageGroup: '20s',
+      heightCm: 166,
+      weightKg: 55,
+      photoScope: 'full_body',
+      confidence: 0.88,
+    };
+    const noConsentRes = await analyzePhoto();
+    assert.equal(noConsentRes.status, 200);
+    const noConsentBody = await noConsentRes.json();
+    assert.equal(onboardingAnalyzerCalls, callsBefore, 'no consent must never invoke vision analyzer');
+    assert.equal(noConsentBody.analyzedByAi, false);
+    assert.equal(noConsentBody.aiSkippedReason, 'AI_CONSENT_REQUIRED');
+    assert.equal(noConsentBody.storedOnServer, false);
+    assert.equal(noConsentBody.bodyEstimate, null);
+    assert.equal(noConsentBody.estimate.heightCm, null);
+    assert.equal(noConsentBody.estimate.weightKg, null);
+
+    // 2. Grant consent -> valid full-body estimate returns bounded { heightCm, weightKg, confidence }.
+    assert.equal((await postConsent(user.token, { granted: true })).status, 200);
+    const validRes = await analyzePhoto();
+    assert.equal(validRes.status, 200);
+    const validBody = await validRes.json();
+    assert.equal(onboardingAnalyzerCalls, callsBefore + 1);
+    assert.equal(validBody.analyzedByAi, true);
+    assert.equal(validBody.storedOnServer, false);
+    assert.deepEqual(validBody.bodyEstimate, { heightCm: 166, weightKg: 55, confidence: 0.88 });
+    assert.equal(validBody.estimate.heightCm, 166);
+    assert.equal(validBody.estimate.weightKg, 55);
+
+    // Verify the earlier unconsented call did not consume onboarding_vision quota.
+    const usageRow = (await dbMod.default
+      .prepare("SELECT COUNT(*) AS n FROM ai_usage_logs WHERE user_id = ? AND feature = 'onboarding_vision'")
+      .get(String(user.id))) as { n: number };
+    assert.equal(Number(usageRow.n), 1);
+
+    // 3. Passport/ID headshot (face_only) -> null even if model guesses numbers.
+    nextOnboardingAnalyzerResult = {
+      gender: 'female',
+      ageGroup: '20s',
+      heightCm: 165,
+      weightKg: 54,
+      photoScope: 'face_only',
+      confidence: 0.8,
+    };
+    const headshotBody = await (await analyzePhoto()).json();
+    assert.equal(headshotBody.bodyEstimate, null);
+    assert.equal(headshotBody.estimate.heightCm, null);
+    assert.equal(headshotBody.estimate.weightKg, null);
+
+    // 4. Low confidence -> null.
+    nextOnboardingAnalyzerResult = {
+      heightCm: 165,
+      weightKg: 54,
+      photoScope: 'full_body',
+      confidence: 0.35,
+    };
+    const lowConfBody = await (await analyzePhoto()).json();
+    assert.equal(lowConfBody.bodyEstimate, null);
+    assert.equal(lowConfBody.estimate.heightCm, null);
+
+    // 5. Out-of-bounds height (>220) or weight (<30) -> null.
+    nextOnboardingAnalyzerResult = {
+      heightCm: 260,
+      weightKg: 54,
+      photoScope: 'full_body',
+      confidence: 0.9,
+    };
+    assert.equal((await (await analyzePhoto()).json()).bodyEstimate, null);
+
+    nextOnboardingAnalyzerResult = {
+      heightCm: 170,
+      weightKg: 18,
+      photoScope: 'full_body',
+      confidence: 0.9,
+    };
+    assert.equal((await (await analyzePhoto()).json()).bodyEstimate, null);
+
+    // 6. Member edits prefilled height/weight and saves via PATCH /api/auth/onboarding (up to 200 kg).
+    const editRes = await fetch(`${baseUrl}/api/auth/onboarding`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        currentStep: 'closet_seed',
+        gender: 'female',
+        ageGroup: '20s',
+        heightCm: 169,
+        weightKg: 59,
+        stepsPatch: { photo_capture: 'photo', identity_body: true },
+      }),
+    });
+    assert.equal(editRes.status, 200);
+    const editBody = await editRes.json();
+    assert.equal(editBody.user.heightCm, 169);
+    assert.equal(editBody.user.weightKg, 59);
   });
 });
