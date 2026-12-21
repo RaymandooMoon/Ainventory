@@ -323,7 +323,16 @@ describe('Garment Metadata & Weather Recommendation Engine Rules', () => {
   });
 
   it('retains VTON prompt construction directives for fit, texture_feel, belt_compatible: false, and fit_note', () => {
-    const vtonSource = fs.readFileSync(path.join(ROOT, 'server', 'vtonService.js'), 'utf8');
+    // server/vtonService.js is a re-export barrel; the prompt builders live in server/vton/*.js.
+    const vtonDir = path.join(ROOT, 'server', 'vton');
+    const vtonSource = [
+      fs.readFileSync(path.join(ROOT, 'server', 'vtonService.js'), 'utf8'),
+      ...fs
+        .readdirSync(vtonDir)
+        .filter((name) => name.endsWith('.js'))
+        .sort()
+        .map((name) => fs.readFileSync(path.join(vtonDir, name), 'utf8')),
+    ].join('\n');
     assert.match(vtonSource, /det\.belt_compatible === false/);
     assert.match(vtonSource, /NO belt loops, do NOT render a belt/);
     assert.match(vtonSource, /personal wearing fit note:/);

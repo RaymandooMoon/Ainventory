@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { cutoutStudioBackdropToRgba } from '../services/cutoutService.ts';
 import { hexToRgb } from '../shared/colorMath.js';
 import {
   getNativeSeedHex,
@@ -9,7 +8,7 @@ import {
 import { localizeGarmentName } from '../utils/i18n.ts';
 import { supportsCanvasWebpEncode } from '../utils/iosSafariCompat.ts';
 import { withPublicBaseUrl } from '../utils/nativeBridge.ts';
-import { resolveImageLoadingProps } from '../utils/resourcePriority.ts';
+import { resolveImageLoadingProps, scheduleIdleTask } from '../utils/resourcePriority.ts';
 
 function rgbDist(a, b) {
   return Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
@@ -231,6 +230,27 @@ function pruneForegroundSpeckles(bgMask, w, h, minIslandPx = 64) {
   return removed;
 }
 
+// cutoutService (~32 kB minified) is only needed once a packshot actually needs backdrop removal,
+// so it is loaded on demand instead of being part of the app's first-load entry chunk.
+let cutoutServicePromise = null;
+function loadCutoutService() {
+  if (!cutoutServicePromise) {
+    cutoutServicePromise = import('../services/cutoutService.ts').catch((err) => {
+      cutoutServicePromise = null;
+      throw err;
+    });
+  }
+  return cutoutServicePromise;
+}
+
+// Warm the chunk once the first paint is done, so packshot processing rarely has to wait
+// for (or fail on) the network; a failed warm-up just leaves the on-demand load to retry.
+if (typeof window !== 'undefined') {
+  scheduleIdleTask(() => {
+    loadCutoutService().catch(() => {});
+  }, 4000);
+}
+
 const CUTOUT_PROFILES = [
   { distLimit: 24, stepLimit: 11.5, shadowLumDrop: 62, chromaLimit: 0.056 },
   { distLimit: 14, stepLimit: 6.2, shadowLumDrop: 20, chromaLimit: 0.026 },
@@ -373,6 +393,7 @@ function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcateg
               }
             }
           } else {
+            const { cutoutStudioBackdropToRgba } = await loadCutoutService();
             cutoutStudioBackdropToRgba(d, w, h);
           }
 

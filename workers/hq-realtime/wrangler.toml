@@ -16,7 +16,7 @@ new_sqlite_classes = ["WorkspaceRoom"]
 
 [vars]
 # Comma-separated browser origins allowed to open sockets. Empty refuses every socket (fails closed).
-HQ_REALTIME_ALLOWED_ORIGINS = "https://hq.ainvtry.com"
+HQ_REALTIME_ALLOWED_ORIGINS = "https://hq.ainvtry.com,https://ainvtry.com"
 
 # Preview for cost measurement (chairman decision D7). Deployed only by the manual
 # workflow .github/workflows/deploy-hq-realtime-preview.yml to a workers.dev URL.
