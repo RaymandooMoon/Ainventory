@@ -60,3 +60,14 @@
   font-size: 12.5px;
   word-break: keep-all;
 }
+
+/* The consent text must stay readable whatever sits behind it (Account Settings, the
+   studio). The shared sheet is translucent and follows the nav-opacity slider, so the
+   consent sheet is solid. */
+.premium-cbt-backdrop.ai-consent-backdrop .premium-cbt-sheet {
+  background: #ffffff;
+}
+
+.premium-cbt-backdrop.ai-consent-backdrop[data-theme='dark'] .premium-cbt-sheet {
+  background: #1c1c1e;
+}
