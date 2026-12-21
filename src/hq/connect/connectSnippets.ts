@@ -53,8 +53,22 @@ export function buildConnectSnippets(input: ConnectSnippetInput): readonly Conne
   const url = buildMcpUrl(input.origin, input.mcpPath);
   const name = input.serverName;
   const masked = maskToken(input.token);
+  // mcp-remote bridges Claude Desktop (stdio) to the HTTP endpoint. The header value goes through
+  // env because Claude Desktop on Windows does not escape spaces inside args (mcp-remote README).
   const desktopJson = (token: string) =>
-    JSON.stringify({ mcpServers: { [name]: { command: 'npx', args: ['-y', 'mcp-remote', url, '--header', `Authorization: Bearer ${token}`] } } }, null, 2);
+    JSON.stringify(
+      {
+        mcpServers: {
+          [name]: {
+            command: 'npx',
+            args: ['-y', 'mcp-remote', url, '--header', 'Authorization:${AUTH_HEADER}'],
+            env: { AUTH_HEADER: `Bearer ${token}` },
+          },
+        },
+      },
+      null,
+      2
+    );
   const cursorConfig = JSON.stringify({ url, headers: headerEntry(input.token) });
   const antigravityJson = (token: string) => JSON.stringify({ mcpServers: { [name]: { serverUrl: url, headers: headerEntry(token) } } }, null, 2);
   const cliCommand = (token: string) => `claude mcp add --transport http ${name} ${url} --header "Authorization: Bearer ${token}"`;

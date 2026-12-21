@@ -94,6 +94,20 @@ export interface DevHqUnifiedLeader {
   character: EmployeeCharacterSpec;
 }
 
+export interface DevHqGeminiSpendDto {
+  month: string;
+  estimated: true;
+  priceTableVersion: string;
+  capUsd: number;
+  costUsd: number;
+  pctOfCap: number;
+  status: 'ok' | 'warn' | 'over';
+  calls: number;
+  byFeature: Array<{ feature: string; calls: number; costUsd: number }>;
+  byModel: Array<{ model: string; calls: number; costUsd: number }>;
+  unpricedModels: string[];
+}
+
 export interface DevHqChairmanLedgerDto {
   uscpaMarginGuardTargetPct: number;
   proMonthlyPlanNetEstimateKrw: number;
@@ -109,6 +123,8 @@ export interface DevHqChairmanLedgerDto {
     pendingP0: number;
     registeredTotal: number;
   };
+  /** Month-to-date Gemini spend (price-table estimate, not billing data). Null when unavailable. */
+  geminiSpend?: DevHqGeminiSpendDto | null;
   recentChairmanCommands: Array<{
     id: number;
     command_type: string;

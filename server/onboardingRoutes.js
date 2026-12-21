@@ -17,6 +17,7 @@ import { checkAndConsumeAiQuota } from './aiQuotaService.js';
 import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const MAX_ONBOARDING_PHOTO_DATA_URL_LEN = 3_800_000;
 const PHOTO_DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
@@ -124,6 +125,7 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
   });
 
   const response = await Promise.race([apiPromise, timeoutPromise]);
+  recordGeminiUsage({ feature: 'onboarding_photo_analyze', model: ONBOARDING_PHOTO_GEMINI_MODEL, response });
   const text =
     typeof response?.text === 'string'
       ? response.text

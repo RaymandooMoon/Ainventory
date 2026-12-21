@@ -33,6 +33,8 @@ import {
   validateDualChannelReportPayload,
 } from './devHqReportMailer.js';
 import { getServerGeminiClient } from './geminiClient.js';
+import { getGeminiMonthToDate } from './geminiCostLedger.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import { consumeDistributedRateLimit } from './rateLimitStore.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
@@ -746,6 +748,13 @@ export function registerDevHqRoutes(
 
     const secretsSummary = loadPendingSecretsCountsSafe();
 
+    let geminiSpend = null;
+    try {
+      geminiSpend = await getGeminiMonthToDate({ db, env });
+    } catch {
+      geminiSpend = null;
+    }
+
     return res.json({
       ...basePublic,
       liveOperations,
@@ -768,6 +777,7 @@ export function registerDevHqRoutes(
             }
           : { totalOpen: 0, p0Open: 0 },
         secretsReadiness: secretsSummary,
+        geminiSpend,
         recentChairmanCommands: recentCommands,
       },
     });
@@ -1396,6 +1406,7 @@ export function registerDevHqRoutes(
               }),
               new Promise((_, reject) => setTimeout(() => reject(new Error('AI_TIMEOUT')), 9000)),
             ]);
+            recordGeminiUsage({ feature: 'dev_hq_ain_talk_reply', model: modelName, response: aiResult });
             const generated = String(aiResult?.text || '').trim().slice(0, 1400);
             if (generated) {
               const split = splitBilingualExecutiveReply(generated, { fallbackKo, fallbackEn });

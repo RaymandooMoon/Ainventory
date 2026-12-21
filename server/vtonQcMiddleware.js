@@ -19,6 +19,7 @@ import {
   resolveTurnaroundSheetGridDecisionInBuffer,
   scrubCutoutArtifactsInBuffer,
 } from '../src/services/vton2DService.ts';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 export const VISION_QC_MODEL = 'gemini-3.1-flash-lite';
 const VISION_QC_TIMEOUT_MS = 25000;
@@ -1314,6 +1315,7 @@ export async function runGeminiVisionAngleQc({
     const { anchor, callTimeoutMs } = attempts[i];
     try {
       const response = await invokeVisionQc(anchor, callTimeoutMs);
+      recordGeminiUsage({ feature: 'vton_vision_qc', model: VISION_QC_MODEL, response });
       const rawText = String(response?.text || '').trim();
       if (!rawText) {
         if (canonicalAngle !== 0) {
