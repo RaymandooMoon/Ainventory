@@ -2005,6 +2005,56 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   text-decoration: underline;
 }
 
+.hud-founder-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hud-founder-bio {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.hud-founder-hiring {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.hud-founder-hiring-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-tertiary, var(--ink-secondary));
+}
+
+.hud-founder-hiring ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hud-founder-hiring li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+.hud-founder-hiring li strong {
+  font-weight: 620;
+  color: var(--ink-primary);
+}
+
 .hud-inception-card {
   display: flex;
   flex-direction: column;

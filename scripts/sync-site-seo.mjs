@@ -209,6 +209,13 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
       statusTag: shield.statusTag,
       summary: formatPrivacyShieldSummary(shield),
     })),
+    team: {
+      title: en.vision.teamTitle,
+      founderRole: en.vision.founderRole,
+      founderBio: en.vision.founderBio,
+      hiringTitle: en.vision.hiringTitle,
+      hiringRoles: en.vision.hiringRoles.map((role) => ({ title: role.title, focus: role.focus })),
+    },
     revenuePillars: en.vision.revenuePillars.map((pillar) => ({
       title: pillar.title,
       mechanism: pillar.mechanism,
@@ -289,6 +296,8 @@ export function buildSiteSeoJsonLd(snapshot) {
     founder: {
       '@type': 'Person',
       name: snapshot.meta.founderName,
+      jobTitle: snapshot.team.founderRole,
+      description: snapshot.team.founderBio,
     },
     address: {
       '@type': 'PostalAddress',
@@ -432,6 +441,18 @@ export function renderSitePrerenderSummaryBlock(snapshot) {
     '          </ul>',
     '          <ul>',
     roadmapItems,
+    '          </ul>',
+    '        </section>',
+    '',
+    '        <section aria-labelledby="prerender-team">',
+    `          <h2 id="prerender-team">${escapeHtml(snapshot.team.title)}</h2>`,
+    `          <h3>${escapeHtml(snapshot.meta.founderName)} — ${escapeHtml(snapshot.team.founderRole)}</h3>`,
+    `          <p>${escapeHtml(snapshot.team.founderBio)}</p>`,
+    `          <p><strong>${escapeHtml(snapshot.team.hiringTitle)}:</strong></p>`,
+    '          <ul>',
+    snapshot.team.hiringRoles
+      .map((role) => `            <li><strong>${escapeHtml(role.title)}:</strong> ${escapeHtml(role.focus)}</li>`)
+      .join('\n'),
     '          </ul>',
     '        </section>',
     '',

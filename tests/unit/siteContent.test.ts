@@ -348,10 +348,12 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       );
       assert.ok(copy.vision.faqs.length >= 4, `[${lang}] Vision must include at least 4 FAQ entries`);
 
-      // 4. About — User Journey+Mission | Pain Points | Business Model | Connect
+      // 4. About — User Journey+Mission | Pain Points | Business Model | Team
       assert.equal(copy.subtabs.aboutMission, isKo ? '페인포인트' : 'Pain Points');
       assert.equal(copy.subtabs.aboutFounder, isKo ? '비즈니스 모델' : 'Business Model');
-      assert.equal(copy.subtabs.aboutConnect, isKo ? '소통' : 'Connect');
+      assert.equal(copy.subtabs.aboutConnect, isKo ? '팀 · 연락' : 'Team');
+      assert.ok(copy.vision.founderBio.length > 40, `[${lang}] About must include a founder bio`);
+      assert.equal(copy.vision.hiringRoles.length, 3);
       assert.equal(copy.journey.badge, isKo ? '6컷 AI 여정' : '6-Cut AI Cycle');
       assert.equal(copy.mission.centerKicker, 'iNVTRY LOOP');
       assert.deepEqual(
