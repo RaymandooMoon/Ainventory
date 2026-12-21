@@ -43,6 +43,14 @@ export const PRO_TIER_MONTHLY_LIMITS = Object.freeze({
   onboarding_vision: 30,
 });
 
+// Shared demo accounts (e.g. onboarding_demo): a fixed daily allowance so visitors can
+// try AI fitting a few times without exhausting it for everyone at the free-tier cap.
+export const DEMO_TIER_DAILY_LIMITS = Object.freeze({
+  vton_synthesize: 20,
+  garment_vision: 15,
+  onboarding_vision: 10,
+});
+
 const FEATURE_ENV_KEYS = Object.freeze({
   vton_synthesize: 'CBT_DAILY_VTON_LIMIT',
   garment_vision: 'CBT_DAILY_VISION_LIMIT',
@@ -79,6 +87,7 @@ export function normalizeQuotaTier(rawTier) {
   const clean = String(rawTier || '').trim().toLowerCase();
   if (clean === 'pro' || clean === 'premium') return 'pro';
   if (clean === 'free') return 'free';
+  if (clean === 'demo') return 'demo';
   return 'legacy';
 }
 
@@ -106,6 +115,15 @@ export function resolveTierQuotaPolicy(feature, subscriptionTier) {
   const key = String(feature || '').trim();
   const cbtOverride = readPositiveIntEnv(FEATURE_ENV_KEYS[key]);
   const normalizedTier = normalizeQuotaTier(subscriptionTier);
+
+  if (normalizedTier === 'demo') {
+    return {
+      limit: DEMO_TIER_DAILY_LIMITS[key] ?? FREE_TIER_DAILY_LIMITS[key] ?? 3,
+      windowMs: QUOTA_WINDOW_MS,
+      period: 'daily',
+      tier: 'free',
+    };
+  }
 
   if (cbtOverride !== null) {
     return {
@@ -612,7 +630,12 @@ export async function getUserAiQuotaSnapshot(
   await ensureAiQuotaTableLazy(db);
   const normalizedUserId = String(userId ?? '').trim();
   const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
-  const effectiveTier = isAdmin ? 'pro' : normalizeQuotaTier(subscriptionTier) === 'pro' ? 'pro' : 'free';
+  const requestedTier = normalizeQuotaTier(subscriptionTier);
+  const effectiveTier = isAdmin
+    ? 'pro'
+    : requestedTier === 'pro' || requestedTier === 'demo'
+      ? requestedTier
+      : 'free';
   const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
 
   const readFeature = async (feature) => {
@@ -654,7 +677,8 @@ export async function getUserAiQuotaSnapshot(
   ]);
 
   return {
-    tier: effectiveTier,
+    // Demo accounts present as free-tier users; only their allowance differs.
+    tier: effectiveTier === 'demo' ? 'free' : effectiveTier,
     isAdmin,
     vton,
     vision,

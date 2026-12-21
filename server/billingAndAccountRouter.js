@@ -24,6 +24,7 @@ import {
   upsertPushSubscription,
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
+import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
 
 /**
  * Registers user billing, quota, notification prefs, and account backup routes
@@ -55,14 +56,14 @@ export function registerBillingAndAccountRoutes(
     res.setHeader('Cache-Control', 'private, no-store');
     const userRow = await db
       .prepare(
-        'SELECT id, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
+        'SELECT id, username, role, subscription_tier, subscription_source, premium_upgraded_at, subscription_expires_at FROM users WHERE id = ?'
       )
       .get(req.user.id);
     const effectiveSub = await resolveEffectiveSubscription(db, userRow || req.user.id);
     const snapshot = await getUserAiQuotaSnapshot(db, {
       userId: req.user.id,
       role: userRow?.role || req.user.role || 'member',
-      subscriptionTier: effectiveSub.tier,
+      subscriptionTier: resolveQuotaTierForUser(userRow, effectiveSub.tier),
     });
     res.json({ ok: true, ...snapshot });
   });

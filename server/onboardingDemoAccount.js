@@ -81,3 +81,15 @@ export async function ensureFreshOnboardingDemoAccount() {
   });
   return updated || null;
 }
+
+/**
+ * Quota tier to charge AI usage against: the shared onboarding demo account gets the
+ * fixed demo allowance instead of its (free) subscription tier.
+ * @param {{ username?: string | null } | null | undefined} userRow
+ * @param {string | null | undefined} subscriptionTier
+ * @returns {string | null | undefined}
+ */
+export function resolveQuotaTierForUser(userRow, subscriptionTier) {
+  if (String(userRow?.username || '').trim() === ONBOARDING_DEMO_USERNAME) return 'demo';
+  return subscriptionTier;
+}
