@@ -231,9 +231,14 @@ export default function OnboardingWizardModal({
 
   const starterStyleMeta = useMemo(() => getStarterStyleMeta(starterStyle), [starterStyle]);
 
+  const starterProfile = useMemo(
+    () => ({ personalColor, gender, ageGroup, heightCm, weightKg, bodyShape: inbody.canonicalBodyShape }),
+    [personalColor, gender, ageGroup, heightCm, weightKg, inbody.canonicalBodyShape]
+  );
+
   const starterCapsulePreview = useMemo(
-    () => selectStarterCapsule6({ style: starterStyle, personalColor, gender, ageGroup }),
-    [starterStyle, personalColor, gender, ageGroup]
+    () => selectStarterCapsule6({ style: starterStyle, ...starterProfile }),
+    [starterStyle, starterProfile]
   );
 
   const stepIndex = getOnboardingStepIndex(step);
@@ -531,9 +536,7 @@ export default function OnboardingWizardModal({
             return;
           }
           const res = await importOnboardingStarterCapsule({
-            personalColor,
-            gender,
-            ageGroup,
+            ...starterProfile,
             style: starterStyle,
           });
           if (res?.user) onUserUpdated(res.user);
@@ -596,9 +599,7 @@ export default function OnboardingWizardModal({
     setSaving(true);
     try {
       const res = await importOnboardingStarterCapsule({
-        personalColor,
-        gender,
-        ageGroup,
+        ...starterProfile,
         style: pickedStyle,
       });
       if (res?.user) onUserUpdated(res.user);
@@ -1414,6 +1415,9 @@ export default function OnboardingWizardModal({
         personalColor={personalColor}
         gender={gender}
         ageGroup={ageGroup}
+        heightCm={heightCm}
+        weightKg={weightKg}
+        bodyShape={inbody.canonicalBodyShape}
         theme={effectiveTheme}
         lang={lang}
         confirmLabelMode={stylePickerMode === 'continue' ? 'continue' : 'select'}

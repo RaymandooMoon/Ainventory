@@ -20,7 +20,7 @@ import {
   type StoredSkinProfile,
   getStoredSkinProfile,
   normalizeSeasonKey,
-} from './skinToneAnalyzer.ts';
+} from './skinProfileStore.ts';
 
 export const AVATAR_SPEC_STORAGE_KEY = 'ainventory_avatar_spec_v2';
 

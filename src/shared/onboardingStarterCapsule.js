@@ -207,17 +207,8 @@ export function computeOnboardingSummary(userRow) {
  * Curates a balanced 6-piece editorial starter capsule
  * (1 outer, 2 tops, 2 bottoms, 1 shoes) matched to style preset, gender,
  * and personal color using crisp 640x800 studio `.webp` packshots.
+ * @param {import('./starterStyleCatalog.js').StarterCapsuleOptions} [options]
  */
-export function selectStarterCapsule6({
-  style = 'business_casual',
-  personalColor = 'autumn_warm',
-  gender = 'male',
-  ageGroup = '30s',
-} = {}) {
-  return selectStarterCapsuleByStyle({
-    style,
-    personalColor,
-    gender,
-    ageGroup,
-  });
+export function selectStarterCapsule6(options = {}) {
+  return selectStarterCapsuleByStyle(options);
 }

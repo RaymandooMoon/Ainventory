@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy } from 'react'
 import { isDevHqPathname, isDevOfficePathname } from './dev-hq/devHqRoutes.ts'
-import { isMinigamePathname } from './minigame/fruitBoxEngine.ts'
+import { isMinigamePathname } from './minigame/minigameRoutes.ts'
 import { applyIosSafariDocumentFlag } from './utils/iosSafariCompat.ts'
 import { mountReactRoot } from './utils/mountReactRoot.ts'
 import { registerOfflineMinigameServiceWorker } from './utils/offlineGameBridge.ts'

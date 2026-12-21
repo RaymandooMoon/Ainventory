@@ -1,3 +1,4 @@
+import { starterMeasurement } from '../src/shared/starterStyleCatalog.js';
 import {
   classifyInBodyType,
   getDefaultBodyFatPctForDemographic,
@@ -31,6 +32,19 @@ function parseBoundedNumber(raw, min, max) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Number(Math.max(min, Math.min(max, n)).toFixed(1));
+}
+
+function starterBodyProfile(input, userRow) {
+  return {
+    heightCm:
+      starterMeasurement(input.heightCm ?? input.height_cm, 100, 230) ??
+      starterMeasurement(userRow.height_cm, 100, 230),
+    weightKg:
+      starterMeasurement(input.weightKg ?? input.weight_kg, 30, 180) ??
+      starterMeasurement(userRow.weight_kg, 30, 180),
+    bodyShape:
+      normalizeBodyShapeKey(input.bodyShape ?? input.body_shape) ?? normalizeBodyShapeKey(userRow.body_shape),
+  };
 }
 
 function normalizeBinaryGender(raw) {
@@ -597,7 +611,10 @@ export function mountOnboardingRoutes(
     );
     const styleMeta = getStarterStyleMeta(style);
 
-    const items = selectStarterCapsule6({ style, personalColor, gender, ageGroup });
+    const items = selectStarterCapsule6({
+      style, personalColor, gender, ageGroup,
+      ...starterBodyProfile(req.query, userRow),
+    });
     return res.json({
       ok: true,
       style,
@@ -640,7 +657,10 @@ export function mountOnboardingRoutes(
         );
         const styleMeta = getStarterStyleMeta(style);
 
-        const curated = selectStarterCapsule6({ style, personalColor, gender, ageGroup });
+        const curated = selectStarterCapsule6({
+          style, personalColor, gender, ageGroup,
+          ...starterBodyProfile(body, userRow),
+        });
         const curatedUrlSet = new Set(curated.map((item) => item.image_url));
         const existingRows = await db
           .prepare('SELECT id, image_url, notes FROM garments WHERE closet_owner = ?')

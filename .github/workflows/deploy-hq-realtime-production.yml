@@ -1,0 +1,90 @@
+name: Deploy Mooncrew realtime production (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type deploy-production to deploy the production worker'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-hq-realtime-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HQ_REALTIME_PRODUCTION_HOST: hq-realtime.ainvtry.com
+    defaults:
+      run:
+        shell: bash
+        working-directory: workers/hq-realtime
+    steps:
+      - name: Require exact production confirmation
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$CONFIRM" != "deploy-production" ]]; then
+            echo "::error::Confirmation must be exactly deploy-production."
+            exit 1
+          fi
+
+      - name: Validate deployment secrets
+        working-directory: .
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HQ_DO_INTERNAL_SIGNING_KEY: ${{ secrets.HQ_DO_INTERNAL_SIGNING_KEY }}
+        run: |
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID HQ_DO_INTERNAL_SIGNING_KEY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub secret $name."
+              exit 1
+            fi
+          done
+          if (( ${#HQ_DO_INTERNAL_SIGNING_KEY} < 32 )); then
+            echo "::error::HQ_DO_INTERNAL_SIGNING_KEY must have at least 32 characters."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install wrangler
+        run: npm install --prefix /tmp/wrangler-cli --no-save wrangler@4
+
+      - name: Deploy production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: /tmp/wrangler-cli/node_modules/.bin/wrangler deploy --config wrangler.toml --env production
+
+      - name: Set production signing key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HQ_DO_INTERNAL_SIGNING_KEY: ${{ secrets.HQ_DO_INTERNAL_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$HQ_DO_INTERNAL_SIGNING_KEY" | /tmp/wrangler-cli/node_modules/.bin/wrangler secret put HQ_DO_INTERNAL_SIGNING_KEY --config wrangler.toml --env production > /dev/null
+
+      - name: Smoke test /health
+        run: |
+          set -euo pipefail
+          for attempt in 0 1 2 3 4 5; do
+            if curl -fsS --max-time 10 "https://${HQ_REALTIME_PRODUCTION_HOST}/health" | jq -e '.ok == true and .configured == true' > /dev/null; then
+              exit 0
+            fi
+            if (( attempt < 5 )); then sleep 5; fi
+          done
+          echo "::error::Production /health did not report a configured worker after five retries."
+          exit 1

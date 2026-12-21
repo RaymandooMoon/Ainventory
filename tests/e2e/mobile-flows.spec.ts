@@ -2,6 +2,7 @@ import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { grantAiConsentForE2e, loginAsLiveMember, seedMemberEconomyForE2e } from './helpers/liveAuth.ts';
+import { mockOpenMeteo } from './helpers/openMeteoMock.ts';
 
 /**
  * Generates a valid 64x64 PNG buffer (navy garment core on #F5F5F7 studio border)
@@ -62,6 +63,10 @@ function createTestGarmentPngBuffer(): Buffer {
 }
 
 test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockOpenMeteo(page);
+  });
+
   test('1. [UPM-AUTH-03] Default Outfits home, top-left brand non-overlap, Closet squircle 2.5D grid without MY WARDROBE, and zero 3D/MediaPipe loads', async ({
     page,
   }) => {

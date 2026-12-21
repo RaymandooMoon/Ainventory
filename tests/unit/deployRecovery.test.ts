@@ -87,3 +87,16 @@ describe('Deploy recovery: workflow wiring', () => {
     assert.match(alert, /Deploy Ainventory Web & \/app to Cloudflare Workers/);
   });
 });
+
+describe('Ops mail volume', () => {
+  it('emails CI failures only after the automatic retry, and the secrets checklist once a day', () => {
+    const alert = fs.readFileSync('.github/workflows/critical-incident-alert.yml', 'utf8');
+    const watched = alert.split('types:')[0];
+    assert.doesNotMatch(watched, /- 'CI Verify & Firebase Test Lab Robo'/);
+    const recovery = fs.readFileSync('.github/workflows/deploy-recovery.yml', 'utf8');
+    assert.match(recovery, /CI 실행 실패 \(자동 재시도 후\)/);
+    const secrets = fs.readFileSync('.github/workflows/pending-secrets-notify.yml', 'utf8');
+    assert.doesNotMatch(secrets, /^\s+push:/m);
+    assert.match(secrets, /cron: '5 23 \* \* \*'/);
+  });
+});

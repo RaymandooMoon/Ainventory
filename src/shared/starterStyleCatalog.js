@@ -415,133 +415,303 @@ export function getStarterStyleMeta(rawStyle) {
 }
 
 function isWarmTone(personalColor) {
-  const pc = String(personalColor || '').toLowerCase();
+  const pc = normalizedLabel(personalColor);
   return pc.startsWith('spring') || pc.startsWith('autumn');
 }
 
 /**
- * Curated 6-piece capsule recipes per style (always 1 outer, 2 top, 2 bottom, 1 shoes)
- * adapted for gender (`male` | `female`) and warm vs cool personal-color undertone.
+ * @typedef {object} StarterCapsuleOptions
+ * @property {string} [style]
+ * @property {string} [personalColor]
+ * @property {string} [gender]
+ * @property {unknown} [ageGroup]
+ * @property {unknown} [heightCm] Height in centimeters (100–230).
+ * @property {unknown} [weightKg] Weight in kilograms (30–180).
+ * @property {unknown} [bodyShape] Canonical InBody shape, taking precedence over BMI.
  */
-function resolveStyleRecipeKeys(styleKey, gender, warm) {
-  const isFemale = gender === 'female';
 
-  switch (styleKey) {
-    case 'formal_office':
-      if (isFemale) {
-        return [
-          warm ? 'starter_grey_wool_blazer' : 'starter_navy_tailored_blazer',
-          'starter_ivory_silk_blouse',
-          'starter_white_poplin_shirt',
-          'starter_charcoal_pleated_skirt',
-          'starter_navy_dress_slacks',
-          'starter_black_penny_loafers',
-        ];
-      }
-      return [
-        warm ? 'starter_grey_wool_blazer' : 'starter_navy_tailored_blazer',
-        'starter_white_poplin_shirt',
-        'layer_03_charcoal_mock',
-        'starter_charcoal_slacks',
-        'starter_navy_dress_slacks',
-        'starter_black_penny_loafers',
-      ];
+const FRAME_BY_SHAPE = new Map([
+  ['ectomorph_thin', 'slim'],
+  ['standard_balanced', 'balanced'],
+  ['muscular_athletic', 'athletic'],
+  ['plus_curvy', 'soft'],
+  ['skinny_fat', 'balanced'],
+  ['upper_developed', 'athletic'],
+  ['lower_developed', 'balanced'],
+]);
 
-    case 'minimal_daily':
-      if (isFemale) {
-        return [
-          warm ? 'starter_beige_trench_coat' : 'layer_07_slate_blazer',
-          'starter_oatmeal_cashmere_knit',
-          'starter_ivory_silk_blouse',
-          'starter_stone_wide_trousers',
-          'starter_charcoal_slacks',
-          'starter_white_court_sneakers',
-        ];
-      }
-      return [
-        warm ? 'layer_09_camel_overcoat' : 'layer_10_navy_chesterfield',
-        'starter_oatmeal_cashmere_knit',
-        'layer_01_white_tee',
-        'starter_charcoal_slacks',
-        'starter_stone_wide_trousers',
-        'starter_white_court_sneakers',
-      ];
-
-    case 'relaxed_casual':
-      return [
-        warm ? 'st_09_cognac_suede_trucker' : 'st_06_black_denim_jacket',
-        'st_15_cream_sweatshirt',
-        warm ? 'starter_oatmeal_cashmere_knit' : 'starter_navy_pique_polo',
-        'starter_selvedge_denim',
-        warm ? 'st_30_sand_loose_denim' : 'st_28_olive_nylon_jogger',
-        warm ? 'st_38_cream_court_sneakers' : 'starter_white_court_sneakers',
-      ];
-
-    case 'urban_street':
-      return [
-        warm ? 'st_05_navy_windbreaker' : 'st_01_black_bomber',
-        'st_14_charcoal_sweatshirt',
-        warm ? 'st_18_sand_oversized_tee' : 'st_16_black_boxy_tee',
-        warm ? 'st_23_stone_parachute_cargo' : 'st_22_charcoal_ripstop_cargo',
-        'st_29_grey_baggy_denim',
-        warm ? 'st_40_ivory_web_sneakers' : 'st_31_black_chunky_runner',
-      ];
-
-    case 'hiphop':
-      return [
-        warm ? 'st_02_burgundy_varsity' : 'st_03_olive_puffer',
-        warm ? 'st_13_burgundy_wide_hoodie' : 'st_11_black_heavy_hoodie',
-        warm ? 'st_18_sand_oversized_tee' : 'st_16_black_boxy_tee',
-        warm ? 'st_23_stone_parachute_cargo' : 'st_21_black_bauhaus_cargo',
-        'st_29_grey_baggy_denim',
-        warm ? 'st_36_wheat_nubuck_boots' : 'st_33_black_geobasket',
-      ];
-
-    case 'business_casual':
-    default:
-      if (isFemale) {
-        return [
-          warm ? 'starter_beige_trench_coat' : 'starter_grey_wool_blazer',
-          'starter_ivory_silk_blouse',
-          'starter_oatmeal_cashmere_knit',
-          'starter_charcoal_slacks',
-          'starter_charcoal_pleated_skirt',
-          'starter_black_penny_loafers',
-        ];
-      }
-      return [
-        warm ? 'starter_grey_wool_blazer' : 'starter_navy_tailored_blazer',
-        'starter_white_poplin_shirt',
-        warm ? 'starter_oatmeal_cashmere_knit' : 'layer_02_sky_oxford',
-        'starter_charcoal_slacks',
-        warm ? 'starter_stone_wide_trousers' : 'starter_selvedge_denim',
-        warm ? 'starter_white_court_sneakers' : 'starter_black_penny_loafers',
-      ];
-  }
+function normalizedLabel(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
-/**
- * Curates a balanced 6-piece editorial starter capsule (1 outer, 2 top, 2 bottom, 1 shoes)
- * matched to chosen style preset, gender, and personal color tone.
- */
-export function selectStarterCapsuleByStyle({
-  style = 'business_casual',
-  personalColor = 'autumn_warm',
-  gender = 'male',
-  ageGroup = '30s',
-} = {}) {
-  void ageGroup;
-  const resolvedStyle = normalizeStarterStyleKey(style);
-  const warm = isWarmTone(personalColor);
-  const keys = resolveStyleRecipeKeys(resolvedStyle, gender, warm);
+export function starterMeasurement(value, min, max) {
+  const number = typeof value === 'string' ? Number(value) : value;
+  return Number.isFinite(number) && number >= min && number <= max ? Number(number.toFixed(1)) : null;
+}
 
-  const items = [];
-  const seen = new Set();
-  for (const key of keys) {
-    const item = HD_POOL_BY_KEY.get(key);
-    if (!item || seen.has(item.key)) continue;
-    seen.add(item.key);
-    items.push({ ...item, starter_style: resolvedStyle });
+/** @param {StarterCapsuleOptions} [options] */
+export function resolveStarterProfileBuckets({
+  gender,
+  ageGroup,
+  heightCm,
+  weightKg,
+  bodyShape,
+} = {}) {
+  const female = normalizedLabel(gender) === 'female';
+  const height = starterMeasurement(heightCm, 100, 230);
+  const weight = starterMeasurement(weightKg, 30, 180);
+  let frame = FRAME_BY_SHAPE.get(normalizedLabel(bodyShape));
+  if (!frame && height && weight) {
+    const bmi = (weight * 10000) / (height * height);
+    if (bmi < 19) frame = 'slim';
+    else if (bmi >= 27) frame = 'soft';
+    else if (!female && bmi >= 23.5) frame = 'athletic';
   }
-  return items;
+
+  let heightBucket = 'regular';
+  if (height && height < (female ? 157 : 167)) heightBucket = 'petite';
+  if (height && height >= (female ? 168 : 180)) heightBucket = 'tall';
+  // Mirror normalizeOnboardingAgeGroup without importing the capsule wrapper.
+  const age = normalizedLabel(ageGroup);
+  let ageBucket = 'mid';
+  if (['under_10', '10s', '20s'].includes(age)) ageBucket = 'young';
+  if (['50s', '60s', '70s', '80s', '90s_plus'].includes(age)) ageBucket = 'mature';
+  return { frame: frame || 'balanced', heightBucket, ageBucket };
+}
+
+function hashProfile(seed) {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
+  }
+  return (hash ^ (hash >>> 16)) >>> 0;
+}
+
+// The first key is the original slot default. Only matching alternatives compete.
+function slot(fallback, ...alternatives) {
+  return { fallback, alternatives: alternatives.filter(Boolean) };
+}
+
+function refinedRecipe(style, { female, warm, short, long, athletic, soft, young, mature }) {
+  const formal = style === 'formal_office';
+  const minimal = style === 'minimal_daily';
+  const blazer = warm ? 'starter_grey_wool_blazer' : 'starter_navy_tailored_blazer';
+  const coat = warm ? 'layer_09_camel_overcoat' : 'layer_10_navy_chesterfield';
+  const trench = 'starter_beige_trench_coat';
+  const slate = 'layer_07_slate_blazer';
+  const shirt = 'starter_white_poplin_shirt';
+  const blouse = 'starter_ivory_silk_blouse';
+  const knit = 'starter_oatmeal_cashmere_knit';
+  const mock = 'layer_03_charcoal_mock';
+  const cardigan = warm ? 'layer_04_oatmeal_cardigan' : mock;
+  const oxford = 'layer_02_sky_oxford';
+  const wide = 'starter_stone_wide_trousers';
+  const charcoal = 'starter_charcoal_slacks';
+  const navy = 'starter_navy_dress_slacks';
+  const skirt = 'starter_charcoal_pleated_skirt';
+  const denim = 'starter_selvedge_denim';
+  const loafers = 'starter_black_penny_loafers';
+  const sneakers = 'starter_white_court_sneakers';
+
+  let outer = blazer;
+  if (minimal) outer = female ? (warm ? trench : slate) : coat;
+  else if (!formal && female) outer = warm ? trench : 'starter_grey_wool_blazer';
+  const outerSlot = slot(
+    outer,
+    long && coat,
+    long && warm && trench,
+    !long && (short || athletic) && blazer,
+    !long && (short || athletic) && !warm && slate,
+    short && !formal && !athletic && warm && 'layer_08_espresso_blouson'
+  );
+
+  if (formal) {
+    return {
+      outer: outerSlot,
+      top1: slot(female ? blouse : shirt),
+      top2: slot(female ? shirt : mock, mature && (warm ? knit : mock), young && oxford),
+      bottom1: slot(female ? skirt : charcoal, soft && (warm ? wide : charcoal), athletic && charcoal),
+      bottom2: slot(navy),
+      shoes: slot(loafers),
+    };
+  }
+
+  const secondBottom = female ? skirt : warm ? wide : denim;
+  const keepWidePair = minimal && soft && warm;
+  return {
+    outer: outerSlot,
+    top1: minimal
+      ? slot(knit, !warm && mock, soft && warm && 'layer_04_oatmeal_cardigan')
+      : slot(
+          female ? blouse : shirt,
+          female && !warm && oxford,
+          young && 'starter_navy_pique_polo'
+        ),
+    top2: minimal
+      ? slot(female ? blouse : 'layer_01_white_tee', mature && shirt, young && 'layer_01_white_tee')
+      : slot(
+          female || warm ? knit : oxford,
+          mature && cardigan,
+          soft && (warm ? 'layer_04_oatmeal_cardigan' : 'starter_navy_pique_polo'),
+          !warm && !soft && mock
+        ),
+    bottom1: slot(
+      minimal && female && (!soft || warm) ? wide : charcoal,
+      soft && warm && !minimal && wide,
+      athletic && charcoal
+    ),
+    bottom2: soft && !warm ? slot(navy) : slot(
+      minimal ? (female ? charcoal : wide) : secondBottom,
+      young && !keepWidePair && denim,
+      !young && !keepWidePair && (mature || soft || short || athletic) && navy,
+      female && mature && skirt
+    ),
+    shoes: slot(
+      minimal || (!female && warm) ? sneakers : loafers,
+      young && sneakers,
+      mature && loafers
+    ),
+  };
+}
+
+function relaxedRecipe({ warm, short, long, athletic, soft, young, mature }) {
+  const trucker = warm ? 'st_09_cognac_suede_trucker' : 'st_06_black_denim_jacket';
+  return {
+    outer: slot(
+      trucker,
+      long && (warm ? 'starter_beige_trench_coat' : 'st_04_charcoal_parka'),
+      !long && athletic && (warm ? 'st_02_burgundy_varsity' : 'st_01_black_bomber'),
+      short && warm && 'layer_08_espresso_blouson',
+      short && trucker
+    ),
+    top1: slot(
+      'st_15_cream_sweatshirt',
+      young && 'layer_01_white_tee',
+      !warm && 'st_14_charcoal_sweatshirt',
+      soft && warm && 'st_18_sand_oversized_tee'
+    ),
+    top2: slot(
+      warm ? 'starter_oatmeal_cashmere_knit' : 'starter_navy_pique_polo',
+      mature && (warm ? 'layer_04_oatmeal_cardigan' : 'st_20_navy_mohair_cardigan')
+    ),
+    bottom1: slot('starter_selvedge_denim'),
+    bottom2: slot(
+      warm ? 'st_30_sand_loose_denim' : 'st_27_navy_fleece_jogger',
+      (soft || long) && (warm ? 'st_30_sand_loose_denim' : 'st_29_grey_baggy_denim'),
+      short && (warm ? 'st_28_olive_nylon_jogger' : 'st_27_navy_fleece_jogger'),
+      young && !soft && (warm ? 'st_23_stone_parachute_cargo' : 'st_22_charcoal_ripstop_cargo')
+    ),
+    shoes: slot(
+      warm ? 'st_38_cream_court_sneakers' : 'starter_white_court_sneakers',
+      young && (warm ? 'st_40_ivory_web_sneakers' : 'st_32_grey_oblique_hightop'),
+      mature && 'starter_black_penny_loafers'
+    ),
+  };
+}
+
+function streetRecipe(hiphop, { warm, short, long, athletic, soft, young, mature }) {
+  const varsity = 'st_02_burgundy_varsity';
+  const bomber = 'st_01_black_bomber';
+  const hoodie = warm ? 'st_13_burgundy_wide_hoodie' : 'st_11_black_heavy_hoodie';
+  const sweat = warm ? 'st_15_cream_sweatshirt' : 'st_14_charcoal_sweatshirt';
+  const cargo = warm ? 'st_23_stone_parachute_cargo' : 'st_21_black_bauhaus_cargo';
+  const denim = warm ? 'st_30_sand_loose_denim' : 'st_29_grey_baggy_denim';
+  return {
+    outer: slot(
+      hiphop ? (warm ? varsity : 'st_03_olive_puffer') : warm ? 'st_05_navy_windbreaker' : bomber,
+      long && 'st_04_charcoal_parka',
+      long && warm && 'st_08_forest_overshirt',
+      !long && (athletic || short) && (warm ? varsity : bomber),
+      short && !athletic && (warm ? 'st_09_cognac_suede_trucker' : 'st_06_black_denim_jacket')
+    ),
+    top1: slot(
+      hiphop ? hoodie : 'st_14_charcoal_sweatshirt',
+      young && hoodie,
+      young && warm && 'st_12_sage_boxy_hoodie',
+      (soft || mature) && sweat,
+      mature && !warm && 'st_20_navy_mohair_cardigan'
+    ),
+    top2: slot(
+      warm ? 'st_18_sand_oversized_tee' : 'st_16_black_boxy_tee',
+      !hiphop && young && 'layer_01_white_tee'
+    ),
+    bottom1: slot(
+      hiphop || warm ? cargo : 'st_22_charcoal_ripstop_cargo',
+      soft && cargo,
+      !warm && (soft || young) && 'st_24_navy_renylon_cargo',
+      short && (warm ? 'st_28_olive_nylon_jogger' : 'st_27_navy_fleece_jogger')
+    ),
+    bottom2: slot(
+      'st_29_grey_baggy_denim',
+      (soft || long || warm) && denim,
+      (athletic || mature) && 'starter_selvedge_denim'
+    ),
+    shoes: slot(
+      hiphop
+        ? warm
+          ? 'st_36_wheat_nubuck_boots'
+          : 'st_33_black_geobasket'
+        : warm
+          ? 'st_40_ivory_web_sneakers'
+          : 'st_31_black_chunky_runner',
+      young && (warm ? 'st_35_burgundy_lv_trainer' : 'st_32_grey_oblique_hightop'),
+      young && (warm ? 'st_34_olive_melting_sneakers' : 'st_31_black_chunky_runner'),
+      mature && (warm ? 'st_36_wheat_nubuck_boots' : 'st_37_black_chunky_chelsea')
+    ),
+  };
+}
+
+/** Curate one outer, two tops, two bottoms and shoes.
+ * @param {StarterCapsuleOptions} [options]
+ */
+export function selectStarterCapsuleByStyle(options = {}) {
+  const gender = normalizedLabel(options.gender) === 'female' ? 'female' : 'male';
+  const { personalColor = 'autumn_warm' } = options;
+  const style = normalizeStarterStyleKey(options.style);
+  const warm = isWarmTone(personalColor);
+  const { frame, heightBucket, ageBucket } = resolveStarterProfileBuckets(options);
+  const long =
+    frame === 'soft' ||
+    heightBucket === 'tall' ||
+    (ageBucket === 'mature' && heightBucket !== 'petite' && frame === 'balanced');
+  const profile = {
+    female: gender === 'female',
+    warm,
+    long,
+    short: !long && (frame === 'slim' || heightBucket === 'petite'),
+    athletic: frame === 'athletic',
+    soft: frame === 'soft',
+    young: ageBucket === 'young',
+    mature: ageBucket === 'mature',
+  };
+  const recipe =
+    style === 'relaxed_casual'
+      ? relaxedRecipe(profile)
+      : style === 'urban_street' || style === 'hiphop'
+        ? streetRecipe(style === 'hiphop', profile)
+        : refinedRecipe(style, profile);
+  const seed = [style, gender, warm, frame, heightBucket, ageBucket].join('|');
+  const useDefaults = frame === 'balanced' && heightBucket === 'regular' && ageBucket === 'mid';
+  const seen = new Set();
+  const casual = ['relaxed_casual', 'urban_street', 'hiphop'].includes(style);
+  return Object.entries(recipe).flatMap(([name, { fallback, alternatives }]) => {
+    const category = name.replace(/[12]$/, '');
+    const available = (key) => {
+      const item = HD_POOL_BY_KEY.get(key);
+      return item?.category === category && !seen.has(key) &&
+        (profile.female || !item.subcategory.includes('skirt'));
+    };
+    const choices = useDefaults ? [] : alternatives.filter(available);
+    const index = hashProfile(seed + '|' + name) % (choices.length || 1);
+    const key = choices[index] ?? (available(fallback) ? fallback : alternatives.find(available));
+    const item = HD_POOL_BY_KEY.get(key) ?? [...HD_POOL_BY_KEY.values()].find((candidate) => {
+      if (!available(candidate.key)) return false;
+      if (casual) return candidate.formality === 'casual';
+      if (style === 'minimal_daily') return candidate.formality !== 'formal';
+      return candidate.formality !== 'casual';
+    });
+    if (!item) return [];
+    seen.add(item.key);
+    return { ...item, starter_style: style };
+  });
 }
