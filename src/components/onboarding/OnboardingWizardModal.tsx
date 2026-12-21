@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Plus,
   Loader2,
   Lock,
   Moon,
@@ -61,6 +62,7 @@ import BrandLogo from '../auth/BrandLogo.tsx';
 import type { LoginThreeVariantId } from '../auth/loginThreeVariants.ts';
 import '../auth/loginAtelier.css';
 import InBodyMatrixChart from './InBodyMatrixChart.tsx';
+import OnboardingLiveStage from './OnboardingLiveStage.tsx';
 import StarterStylePickerModal from './StarterStylePickerModal.tsx';
 import './onboardingAtelier.css';
 
@@ -1139,7 +1141,8 @@ export default function OnboardingWizardModal({
                   setClosetChoice('upload');
                 }}
               >
-                <div>
+                <Camera size={20} strokeWidth={1.6} className="ob-list-row-icon" aria-hidden="true" />
+                <div className="ob-list-row-text">
                   <div style={{ fontSize: '0.84rem', fontWeight: 620 }}>
                     {tx(lang, '내 옷 사진 1장 바로 올리기', 'Upload 1 Photo of My Own Garment')}
                   </div>
@@ -1161,7 +1164,8 @@ export default function OnboardingWizardModal({
                   setClosetChoice('empty');
                 }}
               >
-                <div>
+                <Plus size={20} strokeWidth={1.6} className="ob-list-row-icon" aria-hidden="true" />
+                <div className="ob-list-row-text">
                   <div style={{ fontSize: '0.84rem', fontWeight: 620 }}>
                     {tx(lang, '빈 옷장으로 직접 시작하기', 'Start with an Empty Closet')}
                   </div>
@@ -1356,6 +1360,21 @@ export default function OnboardingWizardModal({
     </div>
   );
 
+  const splitNode = (
+    <div className="ob-split" data-onboarding-layout="split">
+      <OnboardingLiveStage
+        lang={lang}
+        effectiveTheme={effectiveTheme}
+        pieces={starterCapsulePreview}
+        showCapsule={stepIndex >= 2 && closetChoice === 'capsule'}
+        skinToneHex={skinToneHex}
+        seasonLabel={isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
+        bodyLabel={`${heightCm}cm · ${weightKg}kg`}
+      />
+      {sheetNode}
+    </div>
+  );
+
   const stylePickerModalNode =
     stylePickerMode !== 'closed' ? (
       <StarterStylePickerModal
@@ -1458,7 +1477,7 @@ export default function OnboardingWizardModal({
             </div>
           </header>
 
-          <div className="ob-gate-stage-wrap">{sheetNode}</div>
+          <div className="ob-gate-stage-wrap">{splitNode}</div>
         </div>
         {stylePickerModalNode}
       </>
@@ -1474,7 +1493,7 @@ export default function OnboardingWizardModal({
         aria-modal="true"
         aria-labelledby="ob-step-title"
       >
-        {sheetNode}
+        {splitNode}
       </div>
       {stylePickerModalNode}
     </>
