@@ -6,7 +6,8 @@ on:
       - 'Deploy Ainventory API to GCP Cloud Run (Seoul)'
       - 'Deploy Ainventory Web & /app to Cloudflare Workers'
       - 'Deploy Ainventory to GitHub Pages'
-      - 'CI Verify & Firebase Test Lab Robo'
+      # CI failures are not emailed here: Deploy Recovery re-runs a failed main CI run first
+      # and emails only when the automatic retry fails too (deploy-recovery.yml).
       - 'Pending Production Secrets Checklist Emailer'
     branches:
       - main

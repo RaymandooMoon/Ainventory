@@ -87,7 +87,7 @@ jobs:
           node scripts/send-founder-briefing-email.mjs \
             --mode critical-alert \
             --alert-kind outage \
-            --title "운영 배포 누락: CI 재시도 소진" \
+            --title "CI 실행 실패 (자동 재시도 후)" \
             --summary "main ${HEAD_SHA:0:7} 커밋의 CI가 자동 재시도 후에도 통과하지 못해 운영에 배포되지 않았습니다." \
             --action-url "${ISSUE_URL}"
 
