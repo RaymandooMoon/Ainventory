@@ -6,10 +6,16 @@
  *    Room events are turned back into the SSE event names the page already
  *    handles, so the page code does not care which path is live.
  * 3. 200 `{ realtime: false }`, an error, or a socket the room refuses →
- *    the header-only SSE stream (openOfficeEventStream).
+ *    the SSE stream on a single-use ticket (openOfficeEventStream).
  * A reconnect after a dropped socket emits `office_nudge` so the page re-reads /state.
  */
-import { openOfficeEventStream, OFFICE_STREAM_RETRY_MS, type OfficeEventStream, type OfficeStreamMessage } from './officeEventStream.ts';
+import {
+  openOfficeEventStream,
+  OFFICE_STREAM_RETRY_MS,
+  type EventSourceCtor,
+  type OfficeEventStream,
+  type OfficeStreamMessage,
+} from './officeEventStream.ts';
 
 export const OFFICE_REALTIME_TO_SSE: Readonly<Record<string, string>> = Object.freeze({
   'office.event': 'office_event',
@@ -53,8 +59,9 @@ export function openOfficeLiveStream(
   {
     fetchImpl = fetch,
     WebSocketImpl = (typeof WebSocket === 'undefined' ? undefined : (WebSocket as unknown as SocketCtor)),
+    EventSourceImpl,
     retryMs = OFFICE_STREAM_RETRY_MS,
-  }: { fetchImpl?: typeof fetch; WebSocketImpl?: SocketCtor; retryMs?: readonly number[] } = {}
+  }: { fetchImpl?: typeof fetch; WebSocketImpl?: SocketCtor; EventSourceImpl?: EventSourceCtor; retryMs?: readonly number[] } = {}
 ): OfficeEventStream {
   const base = `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}`;
   const listeners = new Map<string, Set<(msg: OfficeStreamMessage) => void>>();
@@ -87,7 +94,7 @@ export function openOfficeLiveStream(
 
   const fallBackToSse = () => {
     if (closed || sse) return;
-    sse = openOfficeEventStream(`${base}/stream`, headers, { fetchImpl, retryMs });
+    sse = openOfficeEventStream(`${base}/stream`, headers, { fetchImpl, retryMs, ...(EventSourceImpl ? { EventSourceImpl } : {}) });
     sse.onerror = () => stream.onerror?.();
     for (const [name, set] of listeners) for (const listener of set) sse.addEventListener(name, listener);
   };

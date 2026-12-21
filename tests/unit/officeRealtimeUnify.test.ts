@@ -1,5 +1,5 @@
 // [UPM-HQ-03] /dev office on the Durable Object layer: SSE broadcasts map to room events, the room accepts them,
-// and the page falls back to header-only SSE when realtime is off
+// and the page falls back to ticketed SSE when realtime is off
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { signHqRealtimeEvent, signHqRealtimeTicket, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
@@ -129,10 +129,21 @@ test('[UPM-HQ-03] the page uses the room when a ticket is issued (token only in 
   const offFetch = (async (url: string) => {
     seen.push(String(url));
     if (String(url).endsWith('/ws-ticket')) return new Response(JSON.stringify({ ok: true, realtime: false }), { status: 200 });
-    return new Response('event: connected\ndata: {}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    return new Response(JSON.stringify({ ok: true, ticket: 'st1' }), { status: 200 });
   }) as unknown as typeof fetch;
-  const fallback = openOfficeLiveStream('invtry-hq', {}, { fetchImpl: offFetch, WebSocketImpl: FakeWs as never, retryMs: [60_000] });
-  await new Promise<void>((resolve) => fallback.addEventListener('connected', () => resolve()));
+  const sources: string[] = [];
+  class Src {
+    onopen = null;
+    onerror = null;
+    constructor(url: string) {
+      sources.push(url);
+    }
+    addEventListener() {}
+    close() {}
+  }
+  const fallback = openOfficeLiveStream('invtry-hq', { 'x-office-read-token': 'r' }, { fetchImpl: offFetch, WebSocketImpl: FakeWs as never, EventSourceImpl: Src as never, retryMs: [60_000] });
+  await new Promise((r) => setTimeout(r, 10));
   fallback.close();
-  assert.deepEqual(seen, ['/api/office-platform/v1/tenants/invtry-hq/ws-ticket', '/api/office-platform/v1/tenants/invtry-hq/stream']);
+  assert.deepEqual(seen, ['/api/office-platform/v1/tenants/invtry-hq/ws-ticket', '/api/office-platform/v1/tenants/invtry-hq/stream-ticket']);
+  assert.deepEqual(sources, ['/api/office-platform/v1/tenants/invtry-hq/stream?ticket=st1']);
 });

@@ -29,6 +29,7 @@ import {
   runLiveInfrastructureProbe,
 } from './officePlatformAdapters.js';
 import { createOfficeRealtimeBridge } from './officeRealtimeBridge.js';
+import { createOfficeStreamTickets, deriveOfficeStreamTicketKey } from './officeStreamTicket.js';
 import { bindExecutionToApproval, executeApprovedAction, generateExecutiveQuickBrief } from './officePlatformExecutor.js';
 import {
   buildOnboardingKit,
@@ -625,6 +626,10 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   const projectTelemetry = createRealProjectTelemetryService({ workspaceRoot: process.cwd(), db });
+  // Shared secrets → same ticket key on every instance; a random key only when no secret exists (single instance).
+  const streamTickets = createOfficeStreamTickets(
+    deriveOfficeStreamTicketKey([env.OFFICE_PLATFORM_STREAM_TICKET_SECRET, hmacSecret, apiKey, readToken]) || crypto.randomBytes(32)
+  );
   const officeRealtime =
     options.officeRealtime || createOfficeRealtimeBridge({ env, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
 
@@ -1564,10 +1569,27 @@ export function createOfficePlatformRouter(options = {}) {
   });
 
   // 3. Real-Time SSE Push Stream (<100ms browser sync, Tenant-Isolated)
-  router.get('/tenants/:tenantId/stream', async (req, res) => {
+  // The read token never goes in this URL: EventSource cannot send headers, so the page trades the token
+  // (sent as a header) for a 60-second single-use ticket at /stream-ticket and opens /stream?ticket=….
+  router.post('/tenants/:tenantId/stream-ticket', async (req, res) => {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeRead(req, res, tenantId))) return;
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, ticket: streamTickets.issue(tenantId), expiresInSeconds: 60 });
+  });
+
+  router.get('/tenants/:tenantId/stream', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    const ticket = typeof req.query?.ticket === 'string' ? req.query.ticket : '';
+    if (ticket) {
+      const verdict = streamTickets.redeem(ticket, tenantId);
+      if (verdict !== 'OK') {
+        res.status(401).json({ ok: false, error: verdict });
+        return;
+      }
+    } else if (!(await authorizeRead(req, res, tenantId))) return;
     const store = await getTenantStore(tenantId);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

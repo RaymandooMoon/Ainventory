@@ -1,8 +1,12 @@
 /**
- * Server-sent events over fetch, so the office read token travels in a header.
- * EventSource cannot send headers, which is why the token used to sit in the
- * stream URL. This keeps EventSource's shape (addEventListener, onerror, close)
- * and its automatic reconnect, with backoff.
+ * /dev office SSE without the read token in the URL.
+ *
+ * EventSource cannot send headers. So with a read token the page first sends it
+ * as a header to POST …/stream-ticket and opens `…/stream?ticket=…` with the
+ * 60-second single-use ticket it gets back. A ticket is spent on first use, so
+ * every reconnect asks for a new one (EventSource's own retry would reuse the
+ * spent ticket). Without a token (open reads) the stream URL has no query at all.
+ * The object keeps EventSource's shape: addEventListener, onerror, close.
  */
 export type OfficeStreamMessage = { readonly data: string };
 type Listener = (msg: OfficeStreamMessage) => void;
@@ -15,92 +19,95 @@ export type OfficeEventStream = {
 
 export const OFFICE_STREAM_RETRY_MS = Object.freeze([1000, 3000, 10_000, 30_000]);
 
-/**
- * Feeds raw SSE text into `emit`. Returns the unfinished tail to carry over.
- * Handles `event:`, multi-line `data:`, comments and CRLF.
- */
-export function parseSseChunk(buffer: string, emit: (event: string, data: string) => void): string {
-  const blocks = buffer.replace(/\r\n?/g, '\n').split('\n\n');
-  const tail = blocks.pop() ?? '';
-  for (const block of blocks) {
-    let event = 'message';
-    const data: string[] = [];
-    for (const line of block.split('\n')) {
-      if (!line || line.startsWith(':')) continue;
-      const colon = line.indexOf(':');
-      const field = colon === -1 ? line : line.slice(0, colon);
-      const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
-      if (field === 'event') event = value || 'message';
-      else if (field === 'data') data.push(value);
-    }
-    if (data.length > 0) emit(event, data.join('\n'));
-  }
-  return tail;
-}
+type SourceLike = {
+  addEventListener(event: string, listener: (e: { data?: unknown }) => void): void;
+  onopen: (() => void) | null;
+  onerror: (() => void) | null;
+  close(): void;
+};
+export type EventSourceCtor = new (url: string) => SourceLike;
+
+/** `…/stream` → `…/stream-ticket`. */
+export const streamTicketUrl = (streamUrl: string) => `${streamUrl.replace(/\/stream$/, '')}/stream-ticket`;
 
 export function openOfficeEventStream(
-  url: string,
+  streamUrl: string,
   headers: Record<string, string>,
-  { fetchImpl = fetch, retryMs = OFFICE_STREAM_RETRY_MS }: { fetchImpl?: typeof fetch; retryMs?: readonly number[] } = {}
+  {
+    fetchImpl = fetch,
+    EventSourceImpl = (typeof EventSource === 'undefined' ? undefined : (EventSource as unknown as EventSourceCtor)),
+    retryMs = OFFICE_STREAM_RETRY_MS,
+  }: { fetchImpl?: typeof fetch; EventSourceImpl?: EventSourceCtor; retryMs?: readonly number[] } = {}
 ): OfficeEventStream {
   const listeners = new Map<string, Set<Listener>>();
+  const wired = new Set<string>();
+  const needsTicket = Object.keys(headers).length > 0;
   let closed = false;
   let attempt = 0;
-  let controller: AbortController | null = null;
-  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let source: SourceLike | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+
+  const wire = (event: string) => {
+    if (!source || wired.has(event)) return;
+    wired.add(event);
+    source.addEventListener(event, (e) => {
+      for (const listener of listeners.get(event) ?? []) listener({ data: String(e.data ?? '') });
+    });
+  };
 
   const stream: OfficeEventStream = {
     addEventListener(event, listener) {
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event)?.add(listener);
+      wire(event);
     },
     onerror: null,
     close() {
       closed = true;
-      clearTimeout(retryTimer);
-      controller?.abort();
+      clearTimeout(retry);
+      source?.close();
     },
-  };
-
-  const emit = (event: string, data: string) => {
-    for (const listener of listeners.get(event) ?? []) listener({ data });
   };
 
   const scheduleRetry = () => {
     if (closed) return;
     stream.onerror?.();
-    retryTimer = setTimeout(() => void connect(), retryMs[Math.min(attempt++, retryMs.length - 1)]);
+    retry = setTimeout(() => void connect(), retryMs[Math.min(attempt++, retryMs.length - 1)]);
   };
 
   async function connect() {
-    if (closed) return;
-    controller = new AbortController();
-    try {
-      const res = await fetchImpl(url, {
-        headers: { Accept: 'text/event-stream', ...headers },
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-      if (res.status === 401 || res.status === 403) {
-        // A wrong token will not start working on retry; report once and stop.
-        stream.onerror?.();
-        closed = true;
-        return;
+    if (closed || !EventSourceImpl) return;
+    let url = streamUrl;
+    if (needsTicket) {
+      try {
+        const res = await fetchImpl(streamTicketUrl(streamUrl), { method: 'POST', headers: { ...headers }, cache: 'no-store' });
+        if (res.status === 401 || res.status === 403) {
+          // A wrong token will not start working on retry; report once and stop.
+          stream.onerror?.();
+          closed = true;
+          return;
+        }
+        if (!res.ok) return scheduleRetry();
+        const body = (await res.json()) as { ticket?: unknown };
+        if (typeof body.ticket === 'string' && body.ticket) url = `${streamUrl}?ticket=${encodeURIComponent(body.ticket)}`;
+      } catch {
+        return scheduleRetry();
       }
-      if (!res.ok || !res.body) return scheduleRetry();
-      attempt = 0;
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer = parseSseChunk(buffer + decoder.decode(value, { stream: true }), emit);
-      }
-      scheduleRetry();
-    } catch {
-      scheduleRetry();
     }
+    if (closed) return;
+    const es = new EventSourceImpl(url);
+    source = es;
+    wired.clear();
+    for (const event of listeners.keys()) wire(event);
+    es.onopen = () => {
+      attempt = 0;
+    };
+    es.onerror = () => {
+      // Never let EventSource retry by itself: its ticket is already spent.
+      es.close();
+      if (source === es) source = null;
+      scheduleRetry();
+    };
   }
 
   void connect();
