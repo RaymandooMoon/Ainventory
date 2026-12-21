@@ -183,3 +183,8 @@ describe('window atmosphere drawing', () => {
     assert.ok(weatherSunTransmission('haze') < 1);
   });
 });
+
+it('a low modelled dust value is not overridden by a coarse PM ratio', () => {
+  assert.equal(classifyAirParticles({ dust: 12, pm10: 180, pm25: 40 }), 'fine_dust');
+  assert.equal(classifyAirParticles({ pm10: 180, pm25: 40 }), 'yellow_dust');
+});

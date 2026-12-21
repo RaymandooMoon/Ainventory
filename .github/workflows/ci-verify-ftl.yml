@@ -168,6 +168,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: dev-weather-states-${{ strategy.job-index }}
           path: test-results/weather-states/

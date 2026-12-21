@@ -22,7 +22,7 @@ const num = (v: unknown): number | undefined => {
 
 /** Mineral dust in the air (μg/m³) from which the reading counts as 황사. */
 export const YELLOW_DUST_MINERAL_UG_M3 = 80;
-/** PM10 from which a coarse (low PM2.5 share) reading counts as 황사 even without a dust value. */
+/** Only when no dust value is available: PM10 from which a coarse (low PM2.5 share) reading counts as 황사. */
 export const YELLOW_DUST_COARSE_PM10 = 151;
 /** PM2.5 / PM10 at or below which the particles are mostly coarse (mineral) rather than fine. */
 export const YELLOW_DUST_COARSE_RATIO = 0.35;
@@ -30,7 +30,8 @@ export const YELLOW_DUST_COARSE_RATIO = 0.35;
 export function isMineralDustReading(aq: AirParticleReading | null | undefined): boolean {
   if (!aq) return false;
   const dust = num(aq.dust);
-  if (dust !== undefined && dust >= YELLOW_DUST_MINERAL_UG_M3) return true;
+  // A modelled dust value decides on its own; a low one is never overridden by the PM ratio.
+  if (dust !== undefined) return dust >= YELLOW_DUST_MINERAL_UG_M3;
   const pm10 = num(aq.pm10);
   const pm25 = num(aq.pm25);
   if (pm10 !== undefined && pm10 >= YELLOW_DUST_COARSE_PM10 && pm25 !== undefined && pm10 > 0) {
