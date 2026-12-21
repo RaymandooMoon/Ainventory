@@ -184,7 +184,7 @@ export function StudioStageHud({
           <span className="hud-metric-chip-label">{copy.interactive.cpwLabel}</span>
           <div className="hud-kpi-val-row">
             <strong className="hud-kpi-big">{copy.interactive.cpwValue}</strong>
-            <span className="hud-gold-badge">{copy.interactive.cpwDelta}</span>
+            <span className="hud-gold-badge">{copy.interactive.sampleBadge}</span>
           </div>
         </div>
 
@@ -192,6 +192,7 @@ export function StudioStageHud({
           <span className="hud-metric-chip-label">{copy.interactive.balanceLabel}</span>
           <div className="hud-kpi-val-row">
             <strong className="hud-kpi-big">{copy.interactive.balanceValue}</strong>
+            <span className="hud-gold-badge">{copy.interactive.sampleBadge}</span>
           </div>
         </div>
       </div>

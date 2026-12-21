@@ -223,10 +223,10 @@ export function SpecsStageHud({ copy, lang, visualStyle, interaction }: SpecsSta
             <div className="hud-cf-head-row">
               <span className="hud-cf-eyebrow">{cf.fitCareEyebrow}</span>
               <div className="hud-cf-kpi-pills">
+                <span className="hud-cf-kpi-sample">{copy.interactive.sampleBadge}</span>
                 <span className="hud-cf-kpi-pill">
                   <SiteIcon name="coins" size={12} />
                   <strong>{copy.interactive.cpwValue}</strong>
-                  <span className="hud-cf-kpi-delta">{copy.interactive.cpwDelta}</span>
                 </span>
                 <span className="hud-cf-kpi-pill">
                   <SiteIcon name="gauge" size={12} />

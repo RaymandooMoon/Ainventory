@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
+  FACE_PHOTO_NOTICE,
   BOTTOM_STAGE_PILLS,
   BRAND_LOGO_ASSETS,
   resolveAppPreviewSrc,
@@ -148,7 +149,20 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.deepEqual(copy.stack.pillarLabels, [...SPECS_3D_PILLAR_LABELS]);
       assert.equal(copy.stack.cards.length, 6);
       assert.equal(copy.journey.cuts.length, 6);
-      assert.ok(copy.journey.cuts.some((cut) => cut.status === 'todo'), 'Journey must explicitly mark TO-DO cuts');
+      // One status vocabulary everywhere, and the same step never shows two different statuses
+      const statusWords = lang === 'ko' ? ['출시', '베타', '예정'] : ['Live', 'Beta', 'Planned'];
+      const statusByState = { live: statusWords[0], hybrid: statusWords[1], todo: statusWords[2] };
+      for (const cut of copy.journey.cuts) {
+        const step = copy.coreFeatures.steps.find((s) => s.id === cut.id);
+        assert.equal(step?.status, cut.status, `[${lang}] ${cut.id}: features and journey must agree`);
+        assert.equal(cut.statusLabel, statusByState[cut.status]);
+        assert.equal(cut.shortStatusLabel, statusByState[cut.status]);
+        assert.equal(step?.statusLabel, statusByState[cut.status]);
+      }
+      assert.ok(
+        !/LIVE\+|TO-DO|\(LIVE\)/.test(JSON.stringify(copy)),
+        `[${lang}] Status words must be ${statusWords.join(' / ')}`
+      );
       assert.equal(copy.mission.commitments.length, 3);
       assert.equal(copy.mission.loopNodes.length, 5);
       assert.equal(copy.mission.exits.length, 2);
@@ -295,9 +309,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.interactive.poseTelemetry.rain.drape, '1.310 N/m²');
       assert.equal(copy.interactive.pccsNote, isKo ? 'PCCS 12톤 · MST-04' : 'PCCS 12-Tone · MST-04');
       assert.equal(copy.interactive.cpwValue, '₩14,200');
-      assert.equal(copy.interactive.cpwDelta, isKo ? '전월 대비 -18%' : '-18% MoM');
+      assert.equal(copy.interactive.sampleBadge, isKo ? '예시 화면' : 'Sample screen');
       assert.equal(copy.interactive.balanceValue, '98.4%');
-      assert.equal(copy.interactive.balanceMeta, isKo ? '이염 충돌 0건' : '0 bleed conflicts');
+      // Demo numbers never read as real results
+      assert.ok(!/-18%|이염 충돌|bleed conflicts/.test(JSON.stringify(copy)), `[${lang}] Demo results must stay out`);
 
       // 2. Architecture — Privacy & Security + Google API × Three.js 3D
       assert.equal(copy.interactive.ingestionMeta, '582 KB → 24 KB WebP (-96%)');
@@ -326,7 +341,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
 
       const calendarNode = copy.architecture.mapsNodes.find((n) => n.id === 'calendar');
       assert.equal(calendarNode?.status, 'todo');
-      assert.equal(calendarNode?.statusLabel, 'TO-DO');
+      assert.equal(calendarNode?.statusLabel, isKo ? '예정' : 'Planned');
 
       // 3. Specs — Key Metrics + Tech Stack (deduplicated pure engineering specs)
       assert.deepEqual(
@@ -358,7 +373,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.mission.centerKicker, 'iNVTRY LOOP');
       assert.deepEqual(
         copy.vision.milestones.map((m) => m.phase),
-        ['LIVE 01', 'LIVE 02', 'TO-DO']
+        isKo ? ['출시 01', '출시 02', '예정'] : ['Live 01', 'Live 02', 'Planned']
       );
       assert.equal(copy.vision.irDeckCta, isKo ? '사업기획서' : 'Business Plan');
     }
@@ -571,7 +586,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
     // Stage 4: Zero confidential pricing, take rates, profit margins, partner stores, or Gemini leakage in public copy
     for (const lang of ['en', 'ko'] as const) {
       const copy = SITE_COPY[lang];
-      const serialized = JSON.stringify(copy);
+      // The owner approved naming the AI processor in the face-photo notice and the privacy summary only.
+      const { privacySections, ...legalRest } = copy.legal;
+      assert.ok(JSON.stringify(privacySections).includes('Google Gemini'), `[${lang}] Privacy summary must name the processor`);
+      const serialized = JSON.stringify({ ...copy, legal: legalRest }).replaceAll(FACE_PHOTO_NOTICE[lang], '');
       for (const secret of [
         '6,900',
         '6.9–9.9K',
@@ -596,6 +614,29 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         '70%+',
         `[${lang}] Public businessModel.marginValue must defer target margin to authenticated Investor Brief`
       );
+    }
+  });
+
+  it('tells the truth about face photos: skin tone on device, body estimate and try-on only with consent', () => {
+    const banned =
+      /\b0B\b|\b0 Bytes|0-byte|Zero (face|raw)|never (stored or )?uploaded|zero face image|strictly on your device|얼굴 ?(원본 ?)?(사진 ?)?(외부 ?)?전송 0|서버로 보내지 않고|일절 전송되지|미전송/i;
+    for (const lang of ['en', 'ko'] as const) {
+      const copy = SITE_COPY[lang];
+      const profile = copy.appPreview.screens.find((s) => s.id === 'profile');
+      assert.equal(profile?.caption, FACE_PHOTO_NOTICE[lang]);
+      const faq = copy.vision.faqs.find((f) => f.id === 'faq-privacy');
+      assert.ok(faq?.answer.includes(FACE_PHOTO_NOTICE[lang]), `[${lang}] FAQ must carry the approved notice`);
+      assert.doesNotMatch(JSON.stringify(copy), banned, `[${lang}] No zero-upload face claims`);
+    }
+    const root = path.resolve(import.meta.dirname, '../..');
+    for (const rel of [
+      'site/index.html',
+      'site/public/ir/index.html',
+      'site/public/ir/ir-deck-i18n.js',
+      'src/site/hud/architectureTechCatalog.ts',
+    ]) {
+      const text = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert.doesNotMatch(text, banned, `${rel}: no zero-upload face claims`);
     }
   });
 

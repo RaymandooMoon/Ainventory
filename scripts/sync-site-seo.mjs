@@ -77,7 +77,7 @@ function normalizeProseListTitle(title) {
 function formatPrivacyShieldSummary(shield) {
   switch (shield.id) {
     case 'biometric':
-      return 'Facial skin-tone analysis runs locally via MediaPipe WebAssembly with zero face image uploads.';
+      return 'Skin tone is analyzed only on your device via MediaPipe WebAssembly. Body estimates and realistic try-on send photos for AI processing only with your consent.';
     case 'oidc':
       return 'Stateless Apple and Google OIDC verification stores zero third-party identity tokens and expires sessions automatically.';
     case 'vault':
@@ -238,8 +238,8 @@ export function renderSiteSeoMetaBlock(snapshot) {
     ? `${snapshot.meta.brandName} (${snapshot.meta.logoMark}), an NVIDIA Inception program member, digitizes your real closet for weather-aware layered virtual try-on and private on-device skin-tone analysis.`
     : `${snapshot.meta.brandName} (${snapshot.meta.logoMark}) digitizes your real closet for weather-aware layered virtual try-on and private on-device skin-tone analysis.`;
   const socialDesc = hasNvidiaInception
-    ? `${snapshot.meta.brandName} is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and ${snapshot.versions.threeBadge} 3D, and keep facial photos strictly on your device.`
-    : `Organize your real closet, preview layered outfits from multiple angles with live weather and ${snapshot.versions.threeBadge} 3D, and keep facial photos strictly on your device.`;
+    ? `${snapshot.meta.brandName} is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and ${snapshot.versions.threeBadge} 3D, and get skin-tone analysis that stays on your device.`
+    : `Organize your real closet, preview layered outfits from multiple angles with live weather and ${snapshot.versions.threeBadge} 3D, and get skin-tone analysis that stays on your device.`;
 
   return [
     `    <title>${escapeHtml(title)}</title>`,

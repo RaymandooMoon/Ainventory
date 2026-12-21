@@ -2524,8 +2524,9 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   font-weight: 680;
 }
 
-.hud-cf-kpi-delta {
+.hud-cf-kpi-sample {
   color: var(--accent-gold-ink);
+  font-size: 0.71rem;
   font-weight: 700;
 }
 

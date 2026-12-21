@@ -36,14 +36,14 @@
     <meta property="og:title" content="Ainvtry — Digital Closet &amp; Multi-Angle Virtual Try-On" />
     <meta
       property="og:description"
-      content="Ainvtry is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and Three.js 0.187 3D, and keep facial photos strictly on your device."
+      content="Ainvtry is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and Three.js 0.187 3D, and get skin-tone analysis that stays on your device."
     />
     <meta property="og:image" content="https://ainvtry.com/assets/brand/invtry-logo-dark.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Ainvtry — Digital Closet &amp; Multi-Angle Virtual Try-On" />
     <meta
       name="twitter:description"
-      content="Ainvtry is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and Three.js 0.187 3D, and keep facial photos strictly on your device."
+      content="Ainvtry is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and Three.js 0.187 3D, and get skin-tone analysis that stays on your device."
     />
     <meta name="twitter:image" content="https://ainvtry.com/assets/brand/invtry-logo-dark.png" />
     <!-- AUTO-SYNC:SITE-SEO:META:END -->
@@ -154,9 +154,9 @@
             <li><strong>Live In-Store &amp; Online Dup Check (Live):</strong> Compare in-store and online finds against your closet in real time to avoid buying near-duplicates.</li>
             <li><strong>On-Device Cutout and Care Tag OCR (Beta):</strong> Strip room backgrounds and GPS EXIF on-device so only clean garment cutouts are stored.</li>
             <li><strong>Weather-Matched 4-Layer Fitting (Live):</strong> Preview up to 4 real layers against live weather and venue context to cut morning stress and returns.</li>
-            <li><strong>OOTD Calendar and Outfit Share (Live):</strong> Log daily looks and inspect front, side, and back silhouettes from multiple angles beyond flat front renders.</li>
-            <li><strong>Nearby Cleaners and Doorstep Pickup (Planned):</strong> Match fabric care guides with nearby dry cleaners to prevent wash damage and shrink losses.</li>
-            <li><strong>1-Tap Unworn Resale &amp; Donation (Planned):</strong> Carry over wear and care history directly into resale or donation listings without re-shooting.</li>
+            <li><strong>OOTD Calendar and Outfit Share (Live):</strong> Log daily looks and inspect front, side, and back silhouettes from multiple angles beyond flat front renders. Google Calendar sync is planned.</li>
+            <li><strong>Fabric Care and Nearby Cleaners (Live):</strong> Match fabric care guides with nearby dry cleaners to prevent wash damage. Doorstep pickup is planned.</li>
+            <li><strong>1-Tap Unworn Resale &amp; Donation (Planned):</strong> Idle alerts and listing copy work today. Selling or donating right in the app is planned.</li>
           </ul>
         </section>
 
@@ -166,10 +166,10 @@
             <li><strong>Google Cloud Backend:</strong> Runs on Google Cloud Run, Cloud SQL (PostgreSQL), and Google Cloud Storage with stateless OIDC authentication and per-user data isolation.</li>
             <li><strong>Client-Side WebP Compression:</strong> Garment cutouts are normalized on-device (582KB → 24KB WebP, -96%) with GPS and EXIF metadata stripped before upload.</li>
             <li><strong>Cross-Platform Client:</strong> Built with React 19, TypeScript 7, Vite 8, Three.js 0.187 3D rendering, offline-first IndexedDB sync, and Capacitor 8 wrappers for iOS and Android.</li>
-            <li><strong>Local Biometrics (LIVE):</strong> Facial skin-tone analysis runs locally via MediaPipe WebAssembly with zero face image uploads.</li>
-            <li><strong>Stateless OIDC (LIVE):</strong> Stateless Apple and Google OIDC verification stores zero third-party identity tokens and expires sessions automatically.</li>
-            <li><strong>Tenant Isolation (LIVE):</strong> Strict per-user closet isolation, upload validation, and short-lived virtual try-on scratch storage.</li>
-            <li><strong>EXIF &amp; 1-Tap Erase (LIVE):</strong> GPS and EXIF metadata are stripped on-device with no AI training on user photos and one-tap account deletion.</li>
+            <li><strong>Local Skin-Tone Analysis (Live):</strong> Skin tone is analyzed only on your device via MediaPipe WebAssembly. Body estimates and realistic try-on send photos for AI processing only with your consent.</li>
+            <li><strong>Stateless OIDC (Live):</strong> Stateless Apple and Google OIDC verification stores zero third-party identity tokens and expires sessions automatically.</li>
+            <li><strong>Tenant Isolation (Live):</strong> Strict per-user closet isolation, upload validation, and short-lived virtual try-on scratch storage.</li>
+            <li><strong>EXIF &amp; 1-Tap Erase (Live):</strong> GPS and EXIF metadata are stripped on-device with no AI training on user photos and one-tap account deletion.</li>
           </ul>
         </section>
 
@@ -178,13 +178,13 @@
           <ul>
             <li><strong>iNVTRY Pro Subscription:</strong> Multi-angle layered try-on, live street backdrops, cost-per-wear tracking, and upcoming garment care guides.</li>
             <li><strong>Gap Commerce:</strong> Finds missing wardrobe pieces, previews them with clothes you already own, and links to partner stores to cut returns.</li>
-            <li><strong>Authentic Resale &amp; Care O2O:</strong> Builds on LIVE idle-garment alerts to add receipt-backed authentic resale and doorstep laundry pickup partnerships.</li>
+            <li><strong>Authentic Resale &amp; Care O2O:</strong> Builds on today’s idle-garment alerts to add receipt-backed authentic resale and doorstep laundry pickup partnerships.</li>
             <li><strong>Brand VTON SDK:</strong> Lets designer brands and select shops embed virtual try-on previews for new arrivals to reduce online returns.</li>
           </ul>
           <ul>
-            <li><strong>LIVE 01 — Layered Fit &amp; Local Tone:</strong> Multi-angle layers, auto-sort, 0B skin tone.</li>
-            <li><strong>LIVE 02 — Calendar, Care, Backup, and Wipe:</strong> Outfit calendar, travel pack, fabric care &amp; doorstep pickup, data backup, 1-tap erase.</li>
-            <li><strong>TO-DO — Model Code, Authentic Resale, and Partner API:</strong> Care-tag model code scan, receipt-verified Authentic resale, brand partner API.</li>
+            <li><strong>Live 01 — Layered Fit &amp; Local Tone:</strong> Multi-angle layers, auto-sort, on-device skin tone.</li>
+            <li><strong>Live 02 — Calendar, Care, Backup, and Wipe:</strong> Outfit calendar, travel pack, fabric care &amp; nearby cleaners, data backup, 1-tap erase.</li>
+            <li><strong>Planned — Pickup, Authentic Resale, and Partner API:</strong> Google Calendar sync, doorstep pickup, receipt-verified Authentic resale, brand partner API.</li>
           </ul>
         </section>
 
