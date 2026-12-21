@@ -1,5 +1,6 @@
 import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
 import { fetchDirectOpenMeteoWeather, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
+import { type AirParticleKind, classifyAirParticles } from './airParticleKind.ts';
 
 /**
  * 20-State High-Precision Live Weather, Air-Quality & Disaster Glass Surface Engine.
@@ -141,6 +142,8 @@ export interface WeatherSurfaceState {
   readonly cityName: string | null;
   readonly pm10: number | null;
   readonly dustUgM3: number | null;
+  /** 황사 (mineral dust) vs 미세먼지 (fine-particle pollution); null when the air is fine. */
+  readonly airKind?: AirParticleKind;
   readonly disabled: boolean;
   readonly updatedAt: number;
 }
@@ -616,8 +619,15 @@ export function classifyWeatherSurface(
       surface === 'typhoon') &&
     dustOverlay !== 'none';
 
-  const labelKo = isMudRain ? `황사비 · ${meta.labelKo}` : meta.labelKo;
-  const labelEn = isMudRain ? `Dust ${meta.labelEn}` : meta.labelEn;
+  // Bad air is 황사 only when it is mineral dust; ordinary fine-particle pollution is 미세먼지.
+  const airKind =
+    classifyAirParticles(input.airQuality ?? null) ??
+    (dustOverlay !== 'none' ? (/황사/.test(cond) ? 'yellow_dust' : 'fine_dust') : null);
+  const isMineral = airKind === 'yellow_dust';
+  const baseLabelKo = surface === 'yellow_dust' && !isMineral ? '미세먼지' : meta.labelKo;
+  const baseLabelEn = surface === 'yellow_dust' && !isMineral ? 'Fine Dust' : meta.labelEn;
+  const labelKo = isMudRain && isMineral ? `황사비 · ${meta.labelKo}` : baseLabelKo;
+  const labelEn = isMudRain && isMineral ? `Dust ${meta.labelEn}` : baseLabelEn;
 
   return {
     surface,
@@ -634,6 +644,7 @@ export function classifyWeatherSurface(
     cityName: input.cityName ? String(input.cityName).trim() : null,
     pm10: toFiniteNumber(input.airQuality?.pm10) ?? null,
     dustUgM3: toFiniteNumber(input.airQuality?.dust) ?? null,
+    airKind,
     disabled: Boolean(options.disabled),
     updatedAt: nowMs,
   };
@@ -970,11 +981,16 @@ export function formatWeatherSurfaceBadge(
   const isEn = String(lang || '').toLowerCase().startsWith('en');
   const label = isEn ? state.labelEn : state.labelKo;
   const tempPart = state.tempC !== null ? `${state.tempC}°C` : null;
+  const isMineral = state.airKind === undefined ? true : state.airKind === 'yellow_dust';
   const dustPart =
     state.dustOverlay !== 'none' && state.surface !== 'yellow_dust'
       ? isEn
-        ? 'Dust alert'
-        : '황사 주의'
+        ? isMineral
+          ? 'Dust alert'
+          : 'Fine dust alert'
+        : isMineral
+          ? '황사 주의'
+          : '미세먼지 주의'
       : state.surface === 'yellow_dust' && state.pm10 !== null
         ? `PM10 ${state.pm10}`
         : null;

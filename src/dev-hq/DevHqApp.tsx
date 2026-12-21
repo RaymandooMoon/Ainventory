@@ -796,10 +796,16 @@ export const DevHqApp: React.FC = () => {
           >
             {isKo ? weatherState.labelKo : weatherState.labelEn}
             {typeof weatherState.tempC === 'number' ? ` ${Math.round(weatherState.tempC)}°` : ''}
-            {weatherState.dustOverlay !== 'none' || weatherState.surface === 'yellow_dust'
+            {(weatherState.dustOverlay !== 'none' || weatherState.surface === 'yellow_dust') &&
+            !weatherState.labelKo.includes('미세먼지') &&
+            !weatherState.labelKo.includes('황사')
               ? isKo
-                ? ' · 황사'
-                : ' · Dust'
+                ? weatherState.airKind === 'fine_dust'
+                  ? ' · 미세먼지'
+                  : ' · 황사'
+                : weatherState.airKind === 'fine_dust'
+                  ? ' · Fine dust'
+                  : ' · Dust'
               : ''}
           </button>
 

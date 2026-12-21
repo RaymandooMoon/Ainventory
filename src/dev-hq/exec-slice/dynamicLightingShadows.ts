@@ -75,8 +75,10 @@ export function computeSceneLighting(params: {
           : weather === 'snow'
             ? 0.56
             : weather === 'yellow_dust'
-              ? 0.68
-              : 1.0;
+              ? 0.58
+              : weather === 'haze'
+                ? 0.74
+                : 1.0;
 
   // Panoramic glass windows sit on the NW (upper-left) wall in both rooms.
   const dayProgress = clamp01((solarHour - 6.5) / 12.5);
@@ -117,13 +119,17 @@ export function computeSceneLighting(params: {
   const laptopShadowDy = 1.6 + castScaleY * 2.4;
   const laptopShadowOpacity = clamp01(0.26 + solar.noir * 0.14 + sunDirectStrength * 0.08);
 
-  const isWarmSun = solar.golden > 0.22 || weather === 'yellow_dust';
+  const isDiffuse = weather === 'yellow_dust' || weather === 'haze' || weather === 'fog';
+  const isWarmSun = solar.golden > 0.22 && !isDiffuse;
+  // Dust, haze and fog scatter the sun into a soft, muted rim instead of a saturated glow.
   const windowRimRgba =
     weather === 'yellow_dust'
-      ? '234, 179, 8'
-      : isWarmSun
-        ? '255, 174, 84'
-        : '245, 250, 255';
+      ? '214, 194, 158'
+      : weather === 'haze' || weather === 'fog'
+        ? '222, 224, 226'
+        : isWarmSun
+          ? '255, 174, 84'
+          : '245, 250, 255';
   const windowRimAlpha = clamp01(sunDirectStrength * (isWarmSun ? 0.26 : 0.11));
 
   const ambientDarkenRgba = solar.golden > 0.28 ? '28, 16, 30' : '8, 12, 22';

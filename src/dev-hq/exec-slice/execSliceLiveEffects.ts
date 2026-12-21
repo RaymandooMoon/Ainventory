@@ -1,5 +1,6 @@
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
+import { airParticleLabel, classifyAirParticles } from '../../utils/airParticleKind.ts';
 import { openOfficeEventStream, type OfficeEventStream } from './officeEventStream.ts';
 import { openOfficeLiveStream } from './officeLiveStream.ts';
 import { useCallback, useEffect } from 'react';
@@ -335,9 +336,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           dayTarget: 'today',
         });
         if (!active || !w) return;
-        const mapped = mapOpenMeteoToSliceWeather(w.currentWeatherCode ?? w.weatherCode, w.airQuality?.grade);
+        const mapped = mapOpenMeteoToSliceWeather(w.currentWeatherCode ?? w.weatherCode, w.airQuality ?? null);
         const temp = Math.round(w.currentTemp ?? w.tempC);
-        setLiveWeatherBadge(`${pack.tenant.cityNameKo} ${temp}° · ${w.condition}`);
+        // Same reading as the window effect: the sky condition plus 황사 / 미세먼지 when the air shows it.
+        const airLabel = airParticleLabel(classifyAirParticles(w.airQuality ?? null));
+        setLiveWeatherBadge(`${pack.tenant.cityNameKo} ${temp}° · ${w.condition}${airLabel ? ` · ${airLabel}` : ''}`);
         setWeather(mapped);
       } catch {
         // Offline safe fallback
