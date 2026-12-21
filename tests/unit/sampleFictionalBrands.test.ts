@@ -11,7 +11,7 @@ import {
   STARTER_STYLE_PRESETS,
   selectStarterCapsuleByStyle,
 } from '../../src/shared/starterStyleCatalog.js';
-import { INVENTED_SAMPLE_BRANDS, SAMPLE_BRAND_RENAMES } from '../../server/sampleBrandRenames.js';
+import { INVENTED_SAMPLE_BRANDS, SAMPLE_BRAND_RENAMES } from '../../src/shared/sampleBrands.js';
 
 const SEEDED = [
   ...STARTER_HD_GARMENTS,
@@ -66,7 +66,7 @@ describe('sample and starter clothes skip live verification', () => {
   const pricey = { category: 'outer', subcategory: 'coat', brand: 'AUMERRE', price: 9_900_000 };
 
   it('marks a member item at a high price as unidentified', () => {
-    const grade = computeGarmentInventoryGrade({ ...pricey, closet_owner: 'closet_member_1', notes: '' });
+    const grade = computeGarmentInventoryGrade({ ...pricey, brand: 'ATELIER OF MY OWN', closet_owner: 'closet_member_1', notes: '' });
     assert.equal(grade.isUnidentified, true);
     assert.equal(grade.isSampleItem, false);
   });
@@ -88,5 +88,21 @@ describe('sample and starter clothes skip live verification', () => {
       assert.equal(grade.isUnidentified, false, JSON.stringify(extra));
       assert.equal(grade.isSampleItem, true);
     }
+  });
+
+  it('does not trust an edited note on a member item with its own label', () => {
+    const garment = { ...pricey, brand: 'ATELIER OF MY OWN', closet_owner: 'closet_member_1', notes: '[starter_capsule] 기본 옷' };
+    assert.equal(isSampleOrStarterGarment(garment), false);
+    assert.equal(computeGarmentInventoryGrade(garment).isUnidentified, true);
+  });
+
+  it('keeps an invented-label starter item off live verification even after its note is edited', () => {
+    const garment = { ...pricey, closet_owner: 'closet_member_1', notes: '내가 쓴 메모' };
+    assert.equal(isSampleOrStarterGarment(garment), true);
+  });
+
+  it('still recognises a pre-rename starter item by its note and old seed label', () => {
+    const garment = { ...pricey, brand: 'STONE ISLAND', closet_owner: 'closet_member_1', notes: '[starter_capsule] 스트릿 기본 옷' };
+    assert.equal(isSampleOrStarterGarment(garment), true);
   });
 });

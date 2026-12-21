@@ -10,6 +10,8 @@
  *  3. Verification & Wear Mastery (Live Possession, Authenticity Guard, Set Synergy, Crafted Mastery)
  */
 
+import { INVENTED_SAMPLE_BRANDS, SAMPLE_SEED_LABELS } from './sampleBrands.js';
+
 export const INVENTORY_GRADE_ORDER = Object.freeze([
   'normal',
   'magic',
@@ -376,11 +378,15 @@ const SAMPLE_SEED_NOTES = new Set([
 /**
  * Starter and sample clothes (onboarding starter capsule, built-in sample closets, demo
  * visitors, items copied from the sample capsule) carry invented brand names and are not a
- * member's own purchase, so they never ask for live ownership verification.
+ * member's own purchase, so they never ask for live ownership verification. Notes can be edited,
+ * so a note marker counts only together with a label that only seed clothes carry.
  */
 export function isSampleOrStarterGarment(garment) {
   const owner = String(garment?.closet_owner || '');
   if (SAMPLE_CLOSET_OWNERS.has(owner) || owner.startsWith('closet_onboarding_demo_v_')) return true;
+  const brand = String(garment?.brand || '').trim();
+  if (INVENTED_SAMPLE_BRANDS.includes(brand)) return true;
+  if (!SAMPLE_SEED_LABELS.has(brand)) return false;
   const notes = String(garment?.notes || '').trim();
   if (notes.startsWith('[starter_capsule]') || SAMPLE_SEED_NOTES.has(notes)) return true;
   // Starter wardrobe generated from age/season benchmarks (server/wardrobeStatsAndGenerator.js).

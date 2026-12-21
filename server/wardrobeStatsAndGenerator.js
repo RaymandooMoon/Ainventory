@@ -256,10 +256,10 @@ const SLOT_ITEM_TEMPLATES = {
   ],
   accessory: [
     { subcategory: 'bag', fabric: 'leather', nameKo: '미니멀 레더 크로스 & 토트백', brand: 'HALVENNE', price: 420000, minTemp: -10, maxTemp: 35, formality: 'smart', water: 1 },
-    { subcategory: 'sunglasses', fabric: 'acetate', nameKo: '아세테이트 선글라스 아이웨어', brand: 'ORVELLE ATELIER', price: 290000, minTemp: -5, maxTemp: 38, formality: 'casual', water: 1 },
-    { subcategory: 'watch', fabric: 'leather', nameKo: '스틸 케이스 레더 스트랩 드레스 워치', brand: 'ORVELLE ATELIER', price: 380000, minTemp: -10, maxTemp: 35, formality: 'formal', water: 1 },
+    { subcategory: 'sunglasses', fabric: 'acetate', nameKo: '아세테이트 선글라스 아이웨어', brand: 'QUORVANE', price: 290000, minTemp: -5, maxTemp: 38, formality: 'casual', water: 1 },
+    { subcategory: 'watch', fabric: 'leather', nameKo: '스틸 케이스 레더 스트랩 드레스 워치', brand: 'QUORVANE', price: 380000, minTemp: -10, maxTemp: 35, formality: 'formal', water: 1 },
     { subcategory: 'belt', fabric: 'leather', nameKo: '이탈리안 카프스킨 실버 버클 벨트', brand: 'HALVENNE', price: 145000, minTemp: -10, maxTemp: 35, formality: 'smart', water: 1 },
-    { subcategory: 'glasses', fabric: 'acetate', nameKo: '아세테이트 아틀리에 아이웨어', brand: 'ORVELLE ATELIER', price: 260000, minTemp: -10, maxTemp: 35, formality: 'smart', water: 1 },
+    { subcategory: 'glasses', fabric: 'acetate', nameKo: '아세테이트 아틀리에 아이웨어', brand: 'QUORVANE', price: 260000, minTemp: -10, maxTemp: 35, formality: 'smart', water: 1 },
   ],
 };
 
