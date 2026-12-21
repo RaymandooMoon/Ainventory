@@ -68,6 +68,7 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'closet_laundry_meta',
   'api_idempotency_keys',
   'user_economy_transactions',
+  'child_profiles',
 ]);
 
 /**

@@ -1461,6 +1461,47 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
   {
+    id: 'UPM-ACCT-05',
+    domain: 'account',
+    priority: 'P2',
+    titleKo: '아이 프로필 관리 (보호자 계정 아래, 로그인 없음 · 기능 플래그)',
+    titleEn: 'Parent-managed child profiles (no child logins, feature-flagged)',
+    actor: 'member',
+    entry: {
+      route: '/api/child-profiles',
+      triggerLabelKo: 'CHILD_PROFILES_ENABLED=1일 때만 열림(기본 꺼짐). 화면은 아직 없음',
+    },
+    steps: [
+      '성인 계정으로 로그인한 보호자가 아이 프로필을 최대 5개 만듦(닉네임, 생년월 또는 연령대, 키·몸무게)',
+      '사진·실명 등 허용 목록 밖 항목은 400으로 거절. 다른 보호자의 아이 프로필은 404',
+      '아이별 AI 처리 동의는 PUT /ai-consent로 따로 기록(법정대리인 확인 + 국외 이전 안내 확인 둘 다 필요), DELETE로 철회',
+      '계정 내보내기에 childProfiles 포함(플래그 켜진 동안)',
+    ],
+    exit: {
+      outcomeKo: '보호자 본인의 아이 프로필만 조회·수정·삭제되고, 아이별 AI 동의 시각이 남음',
+      apiEndpoints: [
+        'GET /api/child-profiles',
+        'POST /api/child-profiles',
+        'GET /api/child-profiles/:id',
+        'PATCH /api/child-profiles/:id',
+        'DELETE /api/child-profiles/:id',
+        'PUT /api/child-profiles/:id/ai-consent',
+        'DELETE /api/child-profiles/:id/ai-consent',
+      ],
+    },
+    sourceFiles: [
+      'server/childProfileService.js',
+      'server/routes/childProfileRoutes.js',
+      'server/billingAndAccountRouter.js',
+      'docs/CHILD_PROFILE_DESIGN.md',
+    ],
+    coverage: {
+      e2e: [],
+      api: ['tests/api/childProfiles.test.ts'],
+      unit: [],
+    },
+  },
+  {
     id: 'UPM-AI-02',
     domain: 'account',
     priority: 'P1',

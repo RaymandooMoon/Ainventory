@@ -7,10 +7,10 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **46개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **46 / 46 (100%)** | P0 핵심 여정 14/14 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **46 / 46 (100%)** | 전 도메인 계약 검증 |
-| **E2E 추가 보강 후보** | **0개** | 없음 (100%) |
+| **전체 유저 여정** | **47개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **46 / 47 (98%)** | P0 핵심 여정 14/14 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **47 / 47 (100%)** | 전 도메인 계약 검증 |
+| **E2E 추가 보강 후보** | **1개** | `UPM-ACCT-05` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
 
@@ -59,11 +59,12 @@ flowchart TD
         UPM_CARE_01["UPM-CARE-01 [E2E] 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동"]
         UPM_CARE_02["UPM-CARE-02 [E2E] 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업"]
     end
-    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (11개)"]
+    subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (12개)"]
         UPM_ACCT_01["UPM-ACCT-01 [E2E] iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드"]
         UPM_ACCT_02["UPM-ACCT-02 [E2E] 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정"]
         UPM_ACCT_03["UPM-ACCT-03 [E2E] 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정"]
         UPM_ACCT_04["UPM-ACCT-04 [E2E] 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1)"]
+        UPM_ACCT_05["UPM-ACCT-05 [API] 아이 프로필 관리 (보호자 계정 아래, 로그인 없음 · 기능 플래그)"]
         UPM_AI_02["UPM-AI-02 [E2E] ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP)"]
         UPM_HQ_01["UPM-HQ-01 [E2E] Mooncrew 가입·워크스페이스·권한·감사 로그·계정 내보내기/삭제 (/api/hq/v1, HQ_ENABLED 플래그)"]
         UPM_HQ_02["UPM-HQ-02 [E2E] Mooncrew MCP 연결: AI 외형 자기 선택·사용량 보고·승인 요청/결과·자기 상태 알림, 사용량 API 커넥터 (/api/hq/v1/mcp)"]
@@ -153,7 +154,7 @@ flowchart TD
 | `UPM-CARE-01` | **P1** | 스마트 세탁 바구니 코스 분류 · 주변 세탁소 지도 · 소재 가이드 연동 | `/closet`<br/>옷장 상단 세탁 바구니 아이콘 버튼 탭<br/>`[data-laundry-basket-toggle="true"]` | 세탁 바구니 서버 동기화(PUT /api/laundry-basket) 및 케어 가이드 전환<br/>`[data-laundry-open-care-archive="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `smartLaundryAndTpoSuite.test.ts` |
 | `UPM-CARE-02` | **P0** | 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업 | `/stats`<br/>계정 설정 -> [의류 케어] 또는 [데이터 백업] 탭<br/>`[data-account-care-archive-card="true"]` | 체크리스트 진행률 갱신 및 민감정보 0건 포터블 백업 다운로드 준비 완료<br/>`[data-care-archive-sheet="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave6AccountExport.test.ts`, `wave6CareAffiliateAndBackup.test.ts` |
 
-### G. 구독 · 계정 · 알림 · PIPA 삭제 (11/11 E2E)
+### G. 구독 · 계정 · 알림 · PIPA 삭제 (11/12 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -161,6 +162,7 @@ flowchart TD
 | `UPM-ACCT-02` | **P1** | 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정 | `/stats`<br/>계정 설정 -> [알림 설정] 토글 스위치 탭<br/>`[data-account-notifications-card="true"]` | 알림 토글 상태(aria-checked) 서버 영속 저장(dailyWeatherEnabled) 및 재조회 일치<br/>`[data-notif-toggle="daily_weather"][aria-checked]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave4PushScaleAndAuth.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
 | `UPM-ACCT-03` | **P2** | 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정 | `/stats`<br/>계정 설정에서 테마·투명도 슬라이더 또는 비밀번호/계정 연결 조작 | 테마·투명도 전 화면 동기화 및 보안 설정 안전 업데이트 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `p0FrontendFixes.test.ts` |
 | `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `accountErasureStoreGaps.test.ts`, `cbtAuthAndFeedback.test.ts` |
+| `UPM-ACCT-05` | **P2** | 아이 프로필 관리 (보호자 계정 아래, 로그인 없음 · 기능 플래그) | `/api/child-profiles`<br/>CHILD_PROFILES_ENABLED=1일 때만 열림(기본 꺼짐). 화면은 아직 없음 | 보호자 본인의 아이 프로필만 조회·수정·삭제되고, 아이별 AI 동의 시각이 남음 | **E2E**: _미커버_<br/>API/Unit: `childProfiles.test.ts` |
 | `UPM-AI-02` | **P1** | ChatGPT · Claude 원격 MCP 커넥터 (OAuth 2.1 + PKCE S256 + Streamable HTTP) | `/stats, /oauth/authorize`<br/>계정 설정 AI 커넥터 패널의 MCP 카드에서 주소 복사 또는 외부 AI 앱 OAuth 승인 진입<br/>`[data-ai-mcp-card="true"]` | OAuth 2.1 + PKCE S256 승인 모달([data-mcp-oauth-consent="true"])을 통해 외부 AI 앱 연결 완료, A2UI 1.0 리소스·서명 썸네일 병행 응답 및 설정에서 즉시 해제 가능<br/>`[data-mcp-oauth-consent="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `a2uiWave4McpA2ui.test.ts` |
 | `UPM-HQ-01` | **P1** | Mooncrew 가입·워크스페이스·권한·감사 로그·계정 내보내기/삭제 (/api/hq/v1, HQ_ENABLED 플래그) | `/api/hq/v1/auth/:provider/start`<br/>HQ_ENABLED=1일 때 Google 또는 GitHub로 로그인 (옷장 앱과 별도 계정) | 플래그가 켜진 환경에서 가입·워크스페이스·AI 등록·감사 로그·내보내기·삭제가 테넌트 격리 상태로 동작 (플래그가 꺼지면 모든 경로 404) | **E2E**: `hq-accounts.spec.ts`<br/>API/Unit: `hqAccounts.test.ts`, `hqAbuseRetention.test.ts` |
 | `UPM-HQ-02` | **P1** | Mooncrew MCP 연결: AI 외형 자기 선택·사용량 보고·승인 요청/결과·자기 상태 알림, 사용량 API 커넥터 (/api/hq/v1/mcp) | `/api/hq/v1/workspaces/:workspaceId/agents/:agentId/token`<br/>HQ_ENABLED=1 워크스페이스 소유자가 AI별 MCP 토큰을 한 번 발급받아 Claude·Cursor 등에 붙여 넣음 | AI 한 명 = 토큰 하나 = 캐릭터 하나로 연결되고, 외형 제안·사용량·승인이 테넌트 격리 상태로 오감. 외부 워크스페이스는 서버 측 실행 없음 | **E2E**: `hq-connect-quest.spec.ts`<br/>API/Unit: `hqConnect.test.ts`, `hqAgentStatus.test.ts` |

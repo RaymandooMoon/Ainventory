@@ -123,6 +123,7 @@ import {
   registerUserStateAndTelemetryRoutes,
 } from './routes/authSessionAndUserStateRoutes.js';
 import { registerAuthAccountProfileRoutes } from './routes/authAccountProfileRoutes.js';
+import { registerChildProfileRoutes } from './routes/childProfileRoutes.js';
 import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
   registerAnalyticsRoutes,
@@ -1826,6 +1827,13 @@ export function createApiRouter(options = {}) {
       MAX_GARMENT_WRITES_PER_WINDOW,
       MAX_WARDROBE_REGEN_PER_WINDOW,
     },
+  });
+
+  // Parent-managed child profiles (docs/CHILD_PROFILE_DESIGN.md) — 404 unless CHILD_PROFILES_ENABLED=1
+  registerChildProfileRoutes(router, {
+    db,
+    requireStrictUserAuth,
+    checkRateLimit: checkDistributedRateLimit,
   });
 
   mountOnboardingRoutes(router, {
