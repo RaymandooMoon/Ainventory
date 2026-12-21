@@ -103,6 +103,11 @@ export function openOfficeEventStream(
       attempt = 0;
     };
     es.onerror = () => {
+      if (!needsTicket) {
+        // No ticket in the URL: EventSource's own reconnect is fine (same as a plain EventSource).
+        stream.onerror?.();
+        return;
+      }
       // Never let EventSource retry by itself: its ticket is already spent.
       es.close();
       if (source === es) source = null;

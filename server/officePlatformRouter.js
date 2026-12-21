@@ -1551,6 +1551,8 @@ export function createOfficePlatformRouter(options = {}) {
       activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
       audit: store.audit.slice(0, 30),
       connectedViewers: store.subscribers.size,
+      // true when the Durable Object room is set up; the page then moves from SSE to the room.
+      realtime: officeRealtime.isConfigured(),
     });
   });
 

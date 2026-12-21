@@ -1,6 +1,6 @@
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
-import type { OfficeEventStream } from './officeEventStream.ts';
+import { openOfficeEventStream, type OfficeEventStream } from './officeEventStream.ts';
 import { openOfficeLiveStream } from './officeLiveStream.ts';
 import { useCallback, useEffect } from 'react';
 import '../devHq.css';
@@ -462,9 +462,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
               integrations?: Record<string, LiveIntegrationStatus>;
               activityLog?: ExecutiveActivityRecord[];
               events?: PlatformBridgeVisualEvent[];
+              realtime?: boolean;
             } | null
           ) => {
             if (closed || !data?.ok) return;
+            if (initial && data.realtime === true) switchToRoom();
             if (Array.isArray(data.approvals)) {
               setAllApprovals(data.approvals);
             }
@@ -490,15 +492,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     // Run 1 non-blocking initial live 6/6 infrastructure probe on mount / tenant switch
     void handleRunLiveProbe();
 
-    let es: OfficeEventStream | null = null;
-    try {
-      // The read token goes in a header, never in the stream URL (it would land in access logs).
-      // Durable Object room first (all instances, all tabs); header-only SSE when realtime is off.
-      es = openOfficeLiveStream(tenantId, officeReadHeaders(readTok));
-      es.addEventListener('office_nudge', () => {
+    const attach = (stream: OfficeEventStream) => {
+      stream.addEventListener('office_nudge', () => {
         if (!closed) hydrateState(false);
       });
-      es.addEventListener('connected', (msg) => {
+      stream.addEventListener('connected', (msg) => {
         if (closed) return;
         setBridgeConnected(true);
         try {
@@ -512,7 +510,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore
         }
       });
-      es.addEventListener('office_event', (msg) => {
+      stream.addEventListener('office_event', (msg) => {
         try {
           const ev = JSON.parse(msg.data) as PlatformBridgeVisualEvent;
           setLatestHeadline(`[${ev.sourceApp || 'live'}] ${ev.title}`);
@@ -527,7 +525,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore malformed SSE payload
         }
       });
-      es.addEventListener('approval_update', (msg) => {
+      stream.addEventListener('approval_update', (msg) => {
         try {
           const item = JSON.parse(msg.data) as PendingApprovalItem;
           setAllApprovals((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
@@ -538,7 +536,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore
         }
       });
-      es.addEventListener('command_update', (msg) => {
+      stream.addEventListener('command_update', (msg) => {
         try {
           const cmd = JSON.parse(msg.data) as QueuedCommandItem;
           setCommands((prev) => [cmd, ...prev.filter((c) => c.id !== cmd.id)].slice(0, 20));
@@ -546,7 +544,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore
         }
       });
-      es.addEventListener('integration_update', (msg) => {
+      stream.addEventListener('integration_update', (msg) => {
         try {
           const item = JSON.parse(msg.data) as LiveIntegrationStatus;
           if (item?.id) {
@@ -556,7 +554,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore
         }
       });
-      es.addEventListener('activity_log', (msg) => {
+      stream.addEventListener('activity_log', (msg) => {
         try {
           const entry = JSON.parse(msg.data) as ExecutiveActivityRecord;
           if (entry?.id) {
@@ -566,7 +564,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore
         }
       });
-      es.addEventListener('worker_status', (msg) => {
+      stream.addEventListener('worker_status', (msg) => {
         try {
           const ws = JSON.parse(msg.data) as WorkerStatusState;
           if (ws && typeof ws === 'object') {
@@ -576,11 +574,26 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           // ignore
         }
       });
-      es.onerror = () => {
+      stream.onerror = () => {
         if (!closed) setBridgeConnected(false);
       };
+    };
+
+    // SSE first, exactly as before; the read token is traded (in a header) for a single-use stream ticket,
+    // so it never appears in a URL. When /state says the Durable Object room is set up, switch to it.
+    let es: OfficeEventStream | null = null;
+    const streamUrl = `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/stream`;
+    function switchToRoom() {
+      if (closed) return;
+      es?.close();
+      es = openOfficeLiveStream(tenantId, officeReadHeaders(readTok));
+      attach(es);
+    }
+    try {
+      es = openOfficeEventStream(streamUrl, officeReadHeaders(readTok));
+      attach(es);
     } catch {
-      // Streaming fetch unavailable
+      // EventSource unavailable
     }
 
     return () => {
