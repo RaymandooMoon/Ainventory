@@ -8,7 +8,7 @@ import {
 import { localizeGarmentName } from '../utils/i18n.ts';
 import { supportsCanvasWebpEncode } from '../utils/iosSafariCompat.ts';
 import { withPublicBaseUrl } from '../utils/nativeBridge.ts';
-import { resolveImageLoadingProps } from '../utils/resourcePriority.ts';
+import { resolveImageLoadingProps, scheduleIdleTask } from '../utils/resourcePriority.ts';
 
 function rgbDist(a, b) {
   return Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
@@ -230,7 +230,7 @@ function pruneForegroundSpeckles(bgMask, w, h, minIslandPx = 64) {
   return removed;
 }
 
-// cutoutService (~84 kB) is only needed once a packshot actually needs backdrop removal,
+// cutoutService (~32 kB minified) is only needed once a packshot actually needs backdrop removal,
 // so it is loaded on demand instead of being part of the app's first-load entry chunk.
 let cutoutServicePromise = null;
 function loadCutoutService() {
@@ -241,6 +241,14 @@ function loadCutoutService() {
     });
   }
   return cutoutServicePromise;
+}
+
+// Warm the chunk once the first paint is done, so packshot processing rarely has to wait
+// for (or fail on) the network; a failed warm-up just leaves the on-demand load to retry.
+if (typeof window !== 'undefined') {
+  scheduleIdleTask(() => {
+    loadCutoutService().catch(() => {});
+  }, 4000);
 }
 
 const CUTOUT_PROFILES = [
