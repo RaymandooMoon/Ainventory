@@ -269,8 +269,20 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 | 19 (13) | Android 11 이하 위치 | 지금처럼 기본 지역으로 검색 (`ACCESS_FINE_LOCATION` 미선언) | 결정됨, 변경 없음 |
 
 ### 8-1. 남은 확인
-- [ ] 심사 연락 전화번호 (`확인 필요`)
+- [ ] 심사 연락 전화번호 (`확인 필요`, S3: 나중에)
 - [ ] App Store Age Rating·Play IARC 설문 최종 응답
-- [ ] 배포 뒤 §3-5 심사 메모 문장과 실제 동작(공용 데모 탈퇴, 동의 화면)이 맞는지 앱에서 확인
-- [ ] Apple 서명 키(`APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_PRIVATE_KEY`) 입력
-- [ ] 개인정보처리방침 법률 검토 여부 (대표님 판단)
+- [x] 배포 뒤 §3-5 심사 메모 문장과 실제 동작(공용 데모 탈퇴, 동의 화면)이 맞는지 앱에서 확인 (2026-12-22 라이브 확인)
+- [ ] Apple 로그인 값 입력(`APPLE_CLIENT_ID`·`VITE_APPLE_CLIENT_ID`, `APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_PRIVATE_KEY`) — S1, 대표님이 직접 입력
+- [x] 개인정보처리방침 문구 확정(S2). 법률 검토는 받지 않음
+
+### 8-2. 후속 결정 (2026-12-22)
+
+| # | 항목 | 대표님 결정 | 상태 |
+| --- | --- | --- | --- |
+| S1 | Apple 로그인·토큰 철회 키 입력 | 실행 (대표님이 직접 입력) | 입력 대기. 키 값은 채팅으로 주고받지 않음 |
+| S2 | 개인정보처리방침 문구(보호책임자, 10일 답변, 7일·30일 전 공지) | 실행 | **확정** |
+| S3 | 심사 연락 전화번호 | 나중에 | **보류**: 제출 직전에 정함 |
+| S4 | 이메일 인증 링크 토큰·6자리 코드 해시 저장 | 실행 | **반영**: `users.verification_token`·`verification_code`를 `vh1:` 해시로 저장(`server/verificationSecrets.js`), 배포 전 발급분은 원본 그대로도 인증됨. OTP 기록의 링크 토큰 사본도 제거 |
+| S5 | 개인정보 필드 암호화 1단계 | 나중에 | **보류**: CBT 뒤([PII_FIELD_ENCRYPTION.md](./PII_FIELD_ENCRYPTION.md)) |
+| S6 | 아이 프로필 화면·보호자 동의 화면 | 나중에 | **보류**: Stitch 시안부터 |
+| S7 | App Privacy User ID 목적 | 실행 | **반영**: `PrivacyInfo.xcprivacy` User ID에 Analytics 추가(앱 기능 + 분석) |

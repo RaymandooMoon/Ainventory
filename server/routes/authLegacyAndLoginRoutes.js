@@ -27,6 +27,14 @@ import {
   validateCbtAccess,
   verifyEmailOtp,
 } from '../cbtGateService.js';
+import {
+  comparableVerificationCode,
+  comparableVerificationToken,
+  hashVerificationCode,
+  hashVerificationToken,
+  isHashedVerificationSecret,
+  verificationTokenLookupKeys,
+} from '../verificationSecrets.js';
 
 const DUMMY_PASSWORD_HASH = hashPassword('ainventory-constant-time-login-guard');
 
@@ -120,8 +128,8 @@ async function insertRegisteredUserWithCbtTx({
         input.cleanDisplayName,
         closetKey,
         input.cleanClosetName,
-        verifyToken,
-        verificationCode,
+        hashVerificationToken(verifyToken),
+        hashVerificationCode(input.cleanUsername, verificationCode),
         nowIso
       );
     const createdId = Number(inserted?.lastInsertRowid || 0);
@@ -177,7 +185,7 @@ async function dispatchRegisterVerificationMail(req, { input, closetKey, verifyT
     email: input.cleanEmail,
     code: verificationCode,
     purpose: 'verify_account',
-    payload: { username: input.cleanUsername, token: verifyToken },
+    payload: { username: input.cleanUsername },
     ttlMs: deps.limits.OTP_TTL_MS,
   });
   const verifyUrl = `/?verify_token=${verifyToken}`;
@@ -344,7 +352,7 @@ async function dispatchResendVerificationMail(req, res, { user, identifier, rate
           verify_send_count = COALESCE(verify_send_count, 0) + 1, verify_fail_count = 0
       WHERE id = ?
     `)
-    .run(verifyToken, verificationCode, nowIso, user.id);
+    .run(hashVerificationToken(verifyToken), hashVerificationCode(user.username, verificationCode), nowIso, user.id);
   deps.rateBuckets.delete(`otpfail:${user.id}`);
 
   if (user.email) {
@@ -352,7 +360,7 @@ async function dispatchResendVerificationMail(req, res, { user, identifier, rate
       email: user.email,
       code: verificationCode,
       purpose: 'verify_account',
-      payload: { username: user.username, token: verifyToken },
+      payload: { username: user.username },
       ttlMs: deps.limits.OTP_TTL_MS,
     });
   }
@@ -385,8 +393,13 @@ async function handleVerifyInfo(req, res, deps) {
   const token = String(req.query.token || '').trim();
   if (!token) return res.status(400).json({ error: '인증 토큰이 누락되었습니다.' });
 
-  const user = await db.prepare('SELECT * FROM users WHERE verification_token = ?').get(token);
-  if (!user || !deps.timingSafeStringEquals(user.verification_token || '', token)) {
+  const user = await db
+    .prepare('SELECT * FROM users WHERE verification_token IN (?, ?)')
+    .get(...verificationTokenLookupKeys(token));
+  if (
+    !user ||
+    !deps.timingSafeStringEquals(user.verification_token || '', comparableVerificationToken(user.verification_token, token))
+  ) {
     return res.status(404).json({ error: '유효하지 않거나 만료된 이메일 인증 링크입니다.' });
   }
   const alreadyVerified = Boolean(user.verified_at && user.verification_hash);
@@ -446,7 +459,8 @@ async function verifyLegacyUserCode(candidate, code, deps) {
       },
     };
   }
-  if (!deps.timingSafeStringEquals(candidate.verification_code || '', code)) {
+  const comparableCode = comparableVerificationCode(candidate.verification_code, candidate.username, code);
+  if (!candidate.verification_code || !deps.timingSafeStringEquals(candidate.verification_code, comparableCode)) {
     deps.checkRateLimit(`otpfail:${candidate.id}`, maxFails);
     const afterRow = await db.prepare('SELECT verify_fail_count FROM users WHERE id = ?').get(candidate.id);
     const remaining = Math.max(0, maxFails - Number(afterRow?.verify_fail_count || maxFails));
@@ -514,8 +528,16 @@ async function verifyEmailByCode(identifier, code, deps) {
 }
 
 async function verifyEmailByToken(token, deps) {
-  const candidate = await db.prepare('SELECT * FROM users WHERE verification_token = ?').get(token);
-  if (!candidate || !deps.timingSafeStringEquals(candidate.verification_token || '', token)) {
+  const candidate = await db
+    .prepare('SELECT * FROM users WHERE verification_token IN (?, ?)')
+    .get(...verificationTokenLookupKeys(token));
+  if (
+    !candidate ||
+    !deps.timingSafeStringEquals(
+      candidate.verification_token || '',
+      comparableVerificationToken(candidate.verification_token, token)
+    )
+  ) {
     return { ok: false, status: 404, body: { error: '유효하지 않은 이메일 인증 토큰입니다.' } };
   }
   if (
@@ -626,10 +648,11 @@ async function handleLogin(req, res, deps) {
       code: 'EMAIL_NOT_VERIFIED',
       username: user.username,
       email: user.email,
-      ...(allowPreview
+      // Dev preview only: stored tokens are hashed now, so only a legacy raw token can be shown.
+      ...(allowPreview && user.verification_token && !isHashedVerificationSecret(user.verification_token)
         ? {
             verificationToken: user.verification_token,
-            verifyUrl: user.verification_token ? `/?verify_token=${user.verification_token}` : null,
+            verifyUrl: `/?verify_token=${user.verification_token}`,
           }
         : {}),
     });
