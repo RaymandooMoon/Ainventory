@@ -23,6 +23,7 @@ import {
   computeOnboardingSummary,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { mountOnboardingRoutes } from './onboardingRoutes.js';
+import { mountAiConsentRoutes } from './aiProcessingConsent.js';
 import { mountClosetRoutes } from './closetRoutes.js';
 import {
   buildWishlistClosetKey,
@@ -414,6 +415,7 @@ export async function formatUserPayload(u) {
     cancelAtPeriodEnd: Boolean(effectiveSub.cancelAtPeriodEnd),
     activePlanKey: effectiveSub.activePlanKey,
     premiumUpgradedAt: u.premium_upgraded_at || null,
+    aiProcessingConsentAt: u.ai_processing_consent_at || null,
     cbtFreeUpgradeAvailable,
     authProvider: u.auth_provider || 'email',
     linkedProviders,
@@ -1838,6 +1840,13 @@ export function createApiRouter(options = {}) {
     resolveManifestSlotAndGlb,
     parseGarmentRow,
     onboardingPhotoAnalyzer: options.onboardingPhotoAnalyzer,
+  });
+
+  mountAiConsentRoutes(router, {
+    db,
+    requireStrictUserAuth,
+    requirePermission,
+    formatUserPayload,
   });
 
   mountClosetRoutes(router, {

@@ -368,19 +368,23 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
 
     const memberInsert = await db
       .prepare(
-        `INSERT INTO users (username, password_hash, display_name, role, default_closet, subscription_tier)
-         VALUES (?, 'hash', 'Quota Member', 'member', 'closet_quota_member', 'free')`
+        `INSERT INTO users (username, password_hash, display_name, role, default_closet, subscription_tier, ai_processing_consent_at)
+         VALUES (?, 'hash', 'Quota Member', 'member', 'closet_quota_member', 'free', '2026-12-21T00:00:00.000Z')`
       )
       .run(`quota_member_${Date.now()}`);
     const premiumInsert = await db
       .prepare(
-        `INSERT INTO users (username, password_hash, display_name, role, default_closet, subscription_tier)
-         VALUES (?, 'hash', 'Quota Premium', 'member', 'closet_quota_prem', 'premium')`
+        `INSERT INTO users (username, password_hash, display_name, role, default_closet, subscription_tier, ai_processing_consent_at)
+         VALUES (?, 'hash', 'Quota Premium', 'member', 'closet_quota_prem', 'premium', '2026-12-21T00:00:00.000Z')`
       )
       .run(`quota_prem_${Date.now()}`);
     const adminUser = (await db
       .prepare(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`)
       .get()) as { id: number };
+    // Admins go through the same AI-processing consent gate as members.
+    await db
+      .prepare('UPDATE users SET ai_processing_consent_at = ? WHERE id = ?')
+      .run('2026-12-21T00:00:00.000Z', adminUser.id);
 
     await db
       .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
@@ -591,12 +595,14 @@ describe('P0 #4 — server/onboardingRoutes.js Photo Vision Rate Limit & Daily Q
         gender TEXT,
         gender_locked INTEGER DEFAULT 0,
         age_group TEXT,
-        age INTEGER
+        age INTEGER,
+        ai_processing_consent_at TEXT
       );
     `);
+    // Consented member: the Gemini pre-analysis (and its quota) only runs with AI-processing consent.
     await db
-      .prepare('INSERT INTO users (id, username, role) VALUES (1, ?, ?)')
-      .run('onboard_user', 'member');
+      .prepare('INSERT INTO users (id, username, role, ai_processing_consent_at) VALUES (1, ?, ?, ?)')
+      .run('onboard_user', 'member', '2026-12-21T00:00:00.000Z');
 
     const prevLimit = process.env.CBT_DAILY_ONBOARDING_LIMIT;
     process.env.CBT_DAILY_ONBOARDING_LIMIT = '2';

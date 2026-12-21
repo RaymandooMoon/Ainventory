@@ -3,7 +3,8 @@
  *
  * The opposite of `site_demo`: a regular member account whose onboarding is reset to
  * step 1 on every demo login, so anyone can walk through the setup flow from the start.
- * Each reset also clears the starter garments the previous visitor imported.
+ * Each reset also clears the starter garments the previous visitor imported and the
+ * AI-processing consent, so every visitor (and app reviewer) sees the consent screen.
  * Password login stays locked (non-matchable hash); the only way in is
  * POST /api/auth/onboarding-demo, which issues a short-lived session.
  */
@@ -57,7 +58,8 @@ async function resetOnboardingDemoUser(userId) {
           skin_tone_hex = NULL,
           onboarding_status = 'in_progress',
           onboarding_step = 'photo_capture',
-          onboarding_steps_json = '{}'
+          onboarding_steps_json = '{}',
+          ai_processing_consent_at = NULL
       WHERE id = ?
     `)
     .run(ONBOARDING_DEMO_LOCKED_HASH, ONBOARDING_DEMO_CLOSET, userId);
