@@ -165,7 +165,9 @@ test('[UPM-HQ-03] origins must be listed (fails closed when empty), and a missin
   const off = setup({ HQ_DO_INTERNAL_SIGNING_KEY: 'short' });
   assert.equal((await connect(off.env, 'a.b')).status, 503);
   const health = await handleRealtimeRequest(new Request('https://rt.example/health'), env as any);
-  assert.deepEqual((await health.json()) as unknown, { ok: true });
+  assert.deepEqual((await health.json()) as unknown, { ok: true, configured: true });
+  const offHealth = await handleRealtimeRequest(new Request('https://rt.example/health'), off.env as any);
+  assert.deepEqual((await offHealth.json()) as unknown, { ok: true, configured: false }, 'a missing key is visible on /health');
   assert.equal((await handleRealtimeRequest(new Request('https://rt.example/else'), env as any)).status, 404);
 });
 

@@ -23,6 +23,7 @@ import { type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 import { getOfficeSkin, OFFICE_SKIN_STORAGE_KEY, type OfficeSkinId } from './officeSkins.ts';
 import { type ExecutiveActivityRecord, type RealProjectSnapshotDto } from './LiveProjectMonitorDrawer.tsx';
 import { shouldDisableAutoBrainPolling } from './execBrainGuard.ts';
+import { readOfficeReadToken } from './officeReadToken.ts';
 import {
   EXEC_CASTING_STORAGE_KEY,
   applyExecutiveCastingToPack,
@@ -229,7 +230,7 @@ export function useSliceCoreState() {
     if (mooncrewMode) return;
     const params = new URLSearchParams(window.location.search);
     const tenantParam = params.get('tenant')?.trim().toLowerCase();
-    const readTokenParam = params.get('token')?.trim() || '';
+    const readTokenParam = readOfficeReadToken();
     if (tenantParam && /^[a-z0-9][a-z0-9_-]{1,47}$/.test(tenantParam)) {
       const headers: Record<string, string> = {};
       if (readTokenParam) headers['x-office-read-token'] = readTokenParam;

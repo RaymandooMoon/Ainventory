@@ -44,15 +44,19 @@ test('[UPM-HQ-03] a member gets a 60s ticket for their own workspace, sent as a 
   }
 });
 
-test('[UPM-HQ-03] without a usable signing key or origin the ticket route answers 503', async () => {
+test('[UPM-HQ-03] without a usable signing key or origin the ticket route says realtime is off (200, no 503) and issues no ticket', async () => {
   for (const env of [HQ_TEST_ENV, { ...RT_ENV, HQ_DO_INTERNAL_SIGNING_KEY: 'short' }, { ...RT_ENV, HQ_REALTIME_ORIGIN: 'ftp://x' }]) {
     const hq = await startHqServer(env);
     try {
       const call = hqClient(hq.base);
       const wsId = (await call('POST', '/auth/mock', { subject: 'owner' })).json.workspace.id;
       const res = await call('POST', `/workspaces/${wsId}/ws-ticket`, {});
-      assert.equal(res.status, 503);
-      assert.equal(res.json.error, 'HQ_REALTIME_UNCONFIGURED');
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.json, { ok: true, realtime: false, reason: 'HQ_REALTIME_DISABLED', fallback: 'poll' });
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      const intruder = hqClient(hq.base);
+      await intruder('POST', '/auth/mock', { subject: 'intruder' });
+      assert.equal((await intruder('POST', `/workspaces/${wsId}/ws-ticket`, {})).status, 404, 'membership is still checked first');
     } finally {
       await hq.close();
     }

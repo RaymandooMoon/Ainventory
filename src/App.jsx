@@ -86,7 +86,7 @@ import {
   clearPendingLogoFlight,
   resolveInitialTabFromPath,
 } from './utils/logoTransition.ts';
-import { applyNavOpacityCss, getStoredNavOpacity } from './utils/stageBackgroundCatalog.ts';
+import { applyNavOpacityCss, getStoredNavOpacity } from './utils/navOpacity.ts';
 import {
   canOpenAccountDeletion,
   consumePendingAccountDeletion,
@@ -125,7 +125,7 @@ import {
   createAntiGravityState,
   syncAntiGravityExternalPause,
 } from './services/antiGravityMotion.ts';
-import { canAccessAdminMegascansLab } from './three/megascans/megascansCatalog.ts';
+import { canAccessAdminMegascansLab } from './three/megascans/megascansAccess.ts';
 import './styles/inventoryRarity.css';
 import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';

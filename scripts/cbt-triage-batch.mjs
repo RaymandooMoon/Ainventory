@@ -239,6 +239,7 @@ export function inferSuspectedFiles(report) {
     if (/생성|자켓|아우터|빼입|넣입|vton|합성|피팅\s*결과|캐릭터|안만들어/.test(combined)) {
       pushUnique('src/services/vton2d/geminiSynthesis.ts');
       pushUnique('server/vtonService.js');
+      pushUnique('server/vton/compositeLook.js');
     }
   }
   if (/바지|인치|사이즈|슬라이더|치수|허리|기장/.test(combined)) {
@@ -439,10 +440,10 @@ export function buildHeuristicImprovementPlan(report, bucket, reason, suspectedF
       proposedFixKo: '피팅 실행 전 빼입/넣입 선택 컨트롤을 명시 노출하고, VTON 프롬프트에 선택되지 않은 아우터·자켓 임의 생성 금지 제약을 강화합니다.',
       implementationSteps: [
         'OutfitStudioView에서 상의+하의 조합 시 빼입/넣입 옵션을 생성 전 단계에 명확히 노출합니다.',
-        'server/vtonService.js 프롬프트 빌더에 선택된 착장 아이템만 착용하고 미선택 아우터를 추가하지 않는 가드를 보강합니다.',
+        'server/vton/compositeLook.js 프롬프트 빌더(server/vtonService.js가 재수출)에 선택된 착장 아이템만 착용하고 미선택 아우터를 추가하지 않는 가드를 보강합니다.',
         '프론트/백엔드 단위 테스트 및 빌드 검증 후 반영합니다.',
       ],
-      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'server/vtonService.js'],
+      targetFiles: files.length > 0 ? files : ['src/components/OutfitStudioView.jsx', 'server/vton/compositeLook.js'],
       deployImpactKo: '프론트엔드(Cloudflare Workers) 및 백엔드 VTON 프롬프트(Cloud Run 서울) 동시 반영',
       riskLevel: 'medium',
     };
