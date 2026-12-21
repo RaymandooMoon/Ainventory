@@ -204,6 +204,7 @@ export default function LoginView({
     !import.meta.env.VITE_APPLE_CLIENT_ID &&
     !serverAuthConfig?.appleClientId
   );
+  const appleClientIdAvailable = hasAppleClientId || Boolean(serverAuthConfig?.appleClientId);
   const [inAppBrowser] = useState(() => detectInAppBrowser());
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const copyResetTimerRef = useRef(null);
@@ -800,7 +801,8 @@ export default function LoginView({
     setError('');
     setFieldErrors({});
     const resolvedAppleClientId = String(
-      import.meta.env.VITE_APPLE_CLIENT_ID || serverAuthConfig?.appleClientId || ''
+      // The API verifies the token audience against its own APPLE_CLIENT_ID, so prefer it.
+      serverAuthConfig?.appleClientId || import.meta.env.VITE_APPLE_CLIENT_ID || ''
     ).trim();
     if (!isDev && !hasAppleClientId && !resolvedAppleClientId) {
       setError(
@@ -1482,10 +1484,10 @@ export default function LoginView({
                         ? 'Connecting with Apple...'
                         : 'Apple 계정 연결 중...'
                       : isEn
-                        ? hasAppleClientId
+                        ? appleClientIdAvailable
                           ? 'Continue with Apple'
                           : 'Continue with Apple (Sandbox)'
-                        : hasAppleClientId
+                        : appleClientIdAvailable
                           ? 'Apple로 계속하기'
                           : 'Apple로 계속하기 (개발 샌드박스)'}
                   </span>
