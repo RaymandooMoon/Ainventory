@@ -32,14 +32,16 @@
 | :--- | :---: | :--- | :--- |
 | **Account Email & Display Name** | Yes | App Functionality (Auth, Closet Sync, Receipts) | Encrypted DB; permanently deleted immediately on `DELETE /api/auth/account` |
 | **User Garment Photos** | Yes | App Functionality (Digital Closet & Try-On) | EXIF GPS/camera metadata stripped client-side before upload; compressed WebP; deleted on item/account delete |
-| **Face / Portrait Photos (Skin Tone)** | **No (0B Server Upload)** | On-Device Skin Tone Analysis (`@mediapipe/tasks-vision` WASM) | Processed strictly in local device memory; raw portrait is never uploaded for AI training |
-| **Location (Optional)** | Optional (Approximate) | Local Weather Outfit Recommendations & Nearby Dry Cleaners Map | Not stored persistently; user can deny permission and use default city weather |
+| **Face / Portrait Photos** | **Yes (for AI features)** | Skin-tone analysis runs on-device (`@mediapipe/tasks-vision` WASM). The saved face portrait is sent to the server and Google Gemini / Vertex AI for photorealistic try-on, and the onboarding body photo is sent to Gemini for body estimation | Onboarding photo is not stored on the server; try-on renders sit in the VTON cache (24h lifecycle) and `vton_jobs`; none of it is used for model training by iNVTRY |
+| **Location (Optional)** | Optional (Approximate) | Nearby laundry & tailor map only (weather uses the city the user picks, not device location) | Sent through our server to Google Places for that search; not stored; user can deny and search a default area |
 | **Purchase / Billing Records** | Web Only | Subscription Entitlements | Tokenized order IDs only; card numbers never touch iNVTRY servers |
 | **Tracking / Third-Party Ad SDKs** | **None** | N/A | Zero IDFA, zero third-party ad networks, zero cross-app tracking |
 
 ### PIPA & App Store 5.1.1(v) Immediate Data Portability & Erasure
 - **Instant Portable Backup**: `Account Settings → Wardrobe Care & Backup → Data Backup` calls `GET /api/account/export` (JSON) and generates local UTF-8 CSV / Seasonal Lookbook PNG backups with zero credential fields.
 - **Instant Permanent Account Deletion**: `Account Settings → 계정 영구 삭제 (Delete Account)` calls `DELETE /api/auth/account` with `confirmPermanentDelete: true`, atomically wiping database rows, uploaded garment photos, VTON scratch caches, and local IndexedDB data.
+- **Web deletion (Google Play)**: `https://ainvtry.com/account-deletion/` explains the steps; `https://ainvtry.com/app/account/delete` signs the user in and opens the deletion card.
+- Full store checklist with draft answers: [STORE_SUBMISSION_CHECKLIST.md](STORE_SUBMISSION_CHECKLIST.md).
 
 ---
 
@@ -48,8 +50,9 @@
 - **Camera (`NSCameraUsageDescription` / `CAMERA`)**: Capture clothing items, care labels, and optional in-store quick duplicate checks.
 - **Photo Library (iOS `NSPhotoLibraryUsageDescription`)**: Lets users import existing wardrobe photos from their gallery.
 - **Photo Library (Android, no permission)**: The app does not declare `READ_MEDIA_IMAGES` or `READ_EXTERNAL_STORAGE`. Users pick images one at a time through the Android system Photo Picker, as the Google Play Photo and Video Permissions policy requires.
-- **Location (iOS `NSLocationWhenInUseUsageDescription` / Android `ACCESS_COARSE_LOCATION`)**: Optional approximate location for local weather outfit suggestions and nearby dry cleaners. Users can deny it and fall back to a default city.
-- **Notifications (`POST_NOTIFICATIONS`)**: Optional user-enabled 07:30 KST morning weather outfit reminders and weekly unworn garment nudges (off by default).
+- **Location (iOS `NSLocationWhenInUseUsageDescription` / Android `ACCESS_COARSE_LOCATION`)**: Optional approximate location for the nearby laundry & tailor map only. Users can deny it and search a default area. Android does not declare `ACCESS_FINE_LOCATION`.
+- **Save to Photos (iOS `NSPhotoLibraryAddUsageDescription`)**: Saving an OOTD share card or a try-on image from the share sheet.
+- **Notifications (`POST_NOTIFICATIONS`)**: Optional user-enabled 07:30 KST morning weather outfit reminders and weekly unworn garment nudges (off by default). Today these are delivered as web push only; native push is not wired yet (see `docs/STORE_SUBMISSION_CHECKLIST.md`). `SCHEDULE_EXACT_ALARM` and `RECEIVE_BOOT_COMPLETED` from the unused local-notifications plugin are removed in the manifest.
 
 ### iOS Privacy Manifest & Entitlements
 - **`ios/App/App/PrivacyInfo.xcprivacy`**: `NSPrivacyTracking = false`, no tracking domains, Required Reason API `NSPrivacyAccessedAPICategoryUserDefaults` (`CA92.1`), plus collected data types (email, user ID, photos, coarse location, purchase history, product interaction), none of them used for tracking. Keep it in sync with the App Store Connect App Privacy answers.

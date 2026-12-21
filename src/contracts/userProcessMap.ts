@@ -1428,6 +1428,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     steps: [
       'confirmPermanentDelete: true 확인 후 DELETE /api/auth/account 호출',
       'DB 레코드·업로드 이미지(Zone B)·VTON 캐시(Zone C)·로컬 IndexedDB 원자적 삭제',
+      '웹 삭제 경로: ainvtry.com/account-deletion 안내 → /app/account/delete 로그인 후 계정 설정 삭제 카드 자동 오픈',
     ],
     exit: {
       outcomeKo: '계정 영구 삭제 완료 및 로그아웃/초기 화면 전환',
@@ -1437,18 +1438,23 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'src/components/AccountSettingsSheet.jsx',
       'server/api.js',
       'server/routes/authAccountProfileRoutes.js',
+      'server/accountErasureHelpers.js',
       'server/garmentMediaHelpers.js',
       'server/storageAdapter.js',
       'src/utils/offlineSync.ts',
+      'src/utils/accountDeletionLink.ts',
+      'site/public/account-deletion/index.html',
     ],
     coverage: {
       e2e: ['tests/e2e/mobile-flows.spec.ts'],
       api: [
+        'tests/api/accountErasureStoreGaps.test.ts',
         'tests/api/cbtAuthAndFeedback.test.ts',
         'tests/api/wave2AuthOAuthAndProfileHardening.test.ts',
         'tests/api/wave3AuthBillingErasureHardening.test.ts',
       ],
       unit: [
+        'tests/unit/accountDeletionLink.test.ts',
         'tests/unit/p0FrontendFixes.test.ts',
         'tests/unit/wave3SecurityAndBillingHardening.test.ts',
       ],
