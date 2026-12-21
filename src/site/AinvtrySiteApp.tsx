@@ -3,7 +3,6 @@ import {
   ArrowRight,
   BarChart3,
   Camera,
-  ChevronsUpDown,
   Compass,
   Gamepad2,
   Globe,
@@ -12,6 +11,7 @@ import {
   Moon,
   MousePointerClick,
   Palette,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   X,
@@ -34,11 +34,7 @@ import {
   type StageId,
   type StageInteractionState,
 } from '../three/stageTypes.ts';
-import {
-  isIosSafariRuntime,
-  safeReleasePointerCapture,
-  safeSetPointerCapture,
-} from '../utils/iosSafariCompat.ts';
+import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import {
   registerOfflineMinigameServiceWorker,
@@ -58,6 +54,7 @@ import {
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
 import SiteStageHud from './SiteStageHud.tsx';
+import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
 
 const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
 import {
@@ -91,6 +88,7 @@ const MAX_UI_ALPHA = 0.96;
 const DEFAULT_UI_ALPHA = 0.5;
 const SITE_MOTION_OVERRIDE_KEY = 'ainvtry_site_3d_motion_override';
 const SITE_VISUAL_STYLE_KEY = 'ainvtry_site_visual';
+const SITE_LANG_KEY = 'ainvtry_site_lang';
 
 function readStoredVisualStyle(): SiteVisualStyle {
   if (typeof window === 'undefined') return 'real';
@@ -106,6 +104,25 @@ function writeStoredVisualStyle(visual: SiteVisualStyle): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(SITE_VISUAL_STYLE_KEY, visual);
+  } catch {
+    // Ignore storage quota/private-mode errors
+  }
+}
+
+function readStoredSiteLang(): SiteLang | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.localStorage.getItem(SITE_LANG_KEY);
+    return saved === 'ko' || saved === 'en' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSiteLang(lang: SiteLang): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SITE_LANG_KEY, lang);
   } catch {
     // Ignore storage quota/private-mode errors
   }
@@ -221,7 +238,7 @@ function readInitialCoverEmbedConfig(): {
         ? rawLang
         : isIrCoverEmbed
           ? 'ko'
-          : detectedLang,
+          : (readStoredSiteLang() ?? detectedLang),
     mood: rawMood ? normalizeLoginThreeVariant(rawMood) : DEFAULT_LOGIN_THREE_VARIANT,
     visual:
       rawVisual === 'real' || rawVisual === 'clay'
@@ -287,7 +304,9 @@ export default function AinvtrySiteApp() {
   } | null>(null);
 
   const [uiAlpha, setUiAlpha] = useState<number>(DEFAULT_UI_ALPHA);
-  const [isDraggingOpacity, setIsDraggingOpacity] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsPanelRef = useRef<HTMLDivElement | null>(null);
+  const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocKind | null>(null);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [newsletterOpen, setNewsletterOpen] = useState(false);
@@ -337,12 +356,6 @@ export default function AinvtrySiteApp() {
     stageTracker.getSnapshot()
   );
   const uiAlphaRef = useRef<number>(DEFAULT_UI_ALPHA);
-  const opacityDragRef = useRef<{
-    pointerId: number;
-    startY: number;
-    lastY: number;
-    moved: number;
-  } | null>(null);
   const rippleTimerRef = useRef<number>(0);
   const [homeCalloutOpen, setHomeCalloutOpen] = useState(false);
   const homeCalloutTimerRef = useRef<number>(0);
@@ -656,11 +669,6 @@ export default function AinvtrySiteApp() {
       const el = e.target as HTMLElement | null;
 
       if (el && typeof el.closest === 'function') {
-        if (el.closest('.site-opacity-drag-btn')) {
-          const step = (e.deltaY / 420) * 0.45;
-          applyUiAlpha(uiAlphaRef.current + step);
-          return;
-        }
         if (
           el.closest(
             '.site-hud-scroll, [data-hud-surface="true"], input, textarea, select, [data-no-marble="true"], [role="dialog"], [aria-modal="true"]'
@@ -858,7 +866,11 @@ export default function AinvtrySiteApp() {
 
   const handleToggleLang = useCallback(() => {
     triggerHaptic('selection');
-    setLang((prev) => (prev === 'en' ? 'ko' : 'en'));
+    setLang((prev) => {
+      const next: SiteLang = prev === 'en' ? 'ko' : 'en';
+      writeStoredSiteLang(next);
+      return next;
+    });
   }, []);
 
   const handleToggleVisualStyle = useCallback(() => {
@@ -998,71 +1010,31 @@ export default function AinvtrySiteApp() {
     });
   }, [lang]);
 
-  const handleOpacityPointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    safeSetPointerCapture(e.currentTarget, e.pointerId);
-    opacityDragRef.current = {
-      pointerId: e.pointerId,
-      startY: e.clientY,
-      lastY: e.clientY,
-      moved: 0,
+  // Display settings popover: close on outside press or Escape, and return focus to its trigger
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target instanceof Node ? e.target : null;
+      if (!target) return;
+      if (settingsPanelRef.current?.contains(target)) return;
+      if (settingsTriggerRef.current?.contains(target)) return;
+      setSettingsOpen(false);
     };
-    setIsDraggingOpacity(true);
-  }, []);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setSettingsOpen(false);
+      settingsTriggerRef.current?.focus();
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [settingsOpen]);
 
-  const handleOpacityPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
-      const drag = opacityDragRef.current;
-      if (!drag || drag.pointerId !== e.pointerId) return;
-      e.stopPropagation();
-      const dy = e.clientY - drag.lastY;
-      drag.lastY = e.clientY;
-      drag.moved += Math.abs(dy);
-      if (Math.abs(dy) < 0.25) return;
-      applyUiAlpha(uiAlphaRef.current + (dy / 180) * 0.86);
-    },
-    [applyUiAlpha]
-  );
-
-  const handleOpacityPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLButtonElement>) => {
-      const drag = opacityDragRef.current;
-      if (!drag || drag.pointerId !== e.pointerId) return;
-      e.stopPropagation();
-      safeReleasePointerCapture(e.currentTarget, e.pointerId);
-      const wasTap = drag.moved < 6;
-      opacityDragRef.current = null;
-      setIsDraggingOpacity(false);
-      if (wasTap) {
-        triggerHaptic('selection');
-        const curr = uiAlphaRef.current;
-        if (curr > 0.3 && curr < 0.68) {
-          applyUiAlpha(0.08);
-        } else if (curr <= 0.3) {
-          applyUiAlpha(0.84);
-        } else {
-          applyUiAlpha(DEFAULT_UI_ALPHA);
-        }
-      }
-    },
-    [applyUiAlpha]
-  );
-
-  const handleOpacityKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLButtonElement>) => {
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        applyUiAlpha(uiAlphaRef.current - 0.08);
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        applyUiAlpha(uiAlphaRef.current + 0.08);
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        applyUiAlpha(DEFAULT_UI_ALPHA);
-      }
-    },
-    [applyUiAlpha]
-  );
+  const isHomeCalloutOverDock =
+    activeStage !== 'hero' && getTopControlsDockKind(activeStage, stageInteraction, copy) !== 'none';
 
   const betaMailto = `mailto:${SITE_META.contactEmail}?subject=${encodeURIComponent(
     'Ainvtry Private Beta & Partnership Inquiry'
@@ -1151,27 +1123,6 @@ export default function AinvtrySiteApp() {
                 )}
                 <span>{theme === 'dark' ? copy.nav.switchToLight : copy.nav.switchToDark}</span>
               </button>
-              <span className="site-utility-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="site-utility-pill"
-                data-marble-target="true"
-                data-marble-action="click"
-                onClick={(e) => {
-                  const btnEl = e.currentTarget;
-                  runWithMarbleStrike(e, () => toggleSilkFromElement(btnEl));
-                }}
-                aria-label={
-                  lang === 'en'
-                    ? `Switch Three.js 3D silk backdrop (${activeVariantMeta.labelEn})`
-                    : `Three.js 3D 실크 배경 전환 (${activeVariantMeta.labelKo})`
-                }
-              >
-                <Sparkles size={13} aria-hidden="true" />
-                <span>
-                  {lang === 'en' ? activeVariantMeta.shortEn : activeVariantMeta.shortKo}
-                </span>
-              </button>
             </div>
 
             <div className="site-topbar-center">
@@ -1202,7 +1153,9 @@ export default function AinvtrySiteApp() {
 
               {activeStage !== 'hero' && (
                 <div
-                  className={`site-home-callout ${homeCalloutOpen ? 'is-visible' : ''}`}
+                  className={`site-home-callout ${homeCalloutOpen ? 'is-visible' : ''} ${
+                    isHomeCalloutOverDock ? 'site-home-callout--over-dock' : ''
+                  }`}
                   role="status"
                   aria-live="polite"
                   data-home-callout="true"
@@ -1237,73 +1190,23 @@ export default function AinvtrySiteApp() {
             <div className="site-topbar-right site-utility-rail">
               <WeatherGlassDecorator compact hideParticles />
               <button
+                ref={settingsTriggerRef}
                 type="button"
                 className={`site-utility-pill site-utility-pill--icon ${
-                  marbleMode === 'free' ? 'is-mode-active' : ''
+                  settingsOpen ? 'is-mode-active' : ''
                 }`}
-                data-marble-target="true"
-                data-marble-action="click"
-                data-testid="site-marble-mode-toggle"
-                aria-pressed={marbleMode === 'free'}
-                onClick={handleToggleMarbleMode}
-                title={
-                  lang === 'en'
-                    ? marbleMode === 'click'
-                      ? 'Marble: Click-to-move (Switch to Gyro & physics)'
-                      : 'Marble: Gyro & physics (Switch to Click-to-move)'
-                    : marbleMode === 'click'
-                      ? '구슬: 클릭 이동 (자이로·물리 모드로 전환)'
-                      : '구슬: 자이로·물리 (클릭 이동 모드로 전환)'
-                }
-                aria-label={
-                  lang === 'en'
-                    ? marbleMode === 'click'
-                      ? 'Marble mode: Click-to-move. Switch to Gyro physics.'
-                      : 'Marble mode: Gyro physics. Switch to Click-to-move.'
-                    : marbleMode === 'click'
-                      ? '구슬 모드: 클릭 이동. 자이로·물리 모드로 전환'
-                      : '구슬 모드: 자이로·물리. 클릭 이동 모드로 전환'
-                }
+                data-no-marble="true"
+                data-testid="site-settings-toggle"
+                aria-expanded={settingsOpen}
+                aria-controls="site-settings-panel"
+                aria-label={lang === 'ko' ? '화면 설정' : 'Display settings'}
+                title={lang === 'ko' ? '화면 설정' : 'Display settings'}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setSettingsOpen((prev) => !prev);
+                }}
               >
-                {marbleMode === 'click' ? (
-                  <MousePointerClick size={14} aria-hidden="true" />
-                ) : (
-                  <Compass size={14} aria-hidden="true" />
-                )}
-              </button>
-              <span className="site-utility-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="site-utility-pill site-utility-pill--icon"
-                data-marble-target="true"
-                data-marble-action="click"
-                data-testid="site-visual-style-toggle"
-                aria-pressed={visualStyle === 'clay'}
-                onClick={(e) => runWithMarbleStrike(e, handleToggleVisualStyle)}
-                title={
-                  lang === 'en'
-                    ? visualStyle === 'real'
-                      ? 'Switch visuals to Clay illustration'
-                      : 'Switch visuals to Photorealistic'
-                    : visualStyle === 'real'
-                      ? '클레이 일러스트 스타일로 전환'
-                      : '실사 스타일로 전환'
-                }
-                aria-label={
-                  lang === 'en'
-                    ? visualStyle === 'real'
-                      ? 'Visual style: Photo. Switch to Clay.'
-                      : 'Visual style: Clay. Switch to Photo.'
-                    : visualStyle === 'real'
-                      ? '이미지 스타일: 실사. 클레이로 전환'
-                      : '이미지 스타일: 클레이. 실사로 전환'
-                }
-              >
-                {visualStyle === 'real' ? (
-                  <Camera size={14} aria-hidden="true" />
-                ) : (
-                  <Palette size={14} aria-hidden="true" />
-                )}
+                <SlidersHorizontal size={14} aria-hidden="true" />
               </button>
               <span className="site-utility-sep" aria-hidden="true" />
               <button
@@ -1319,6 +1222,160 @@ export default function AinvtrySiteApp() {
               </button>
             </div>
           </div>
+          {settingsOpen && (
+            <div
+              ref={settingsPanelRef}
+              id="site-settings-panel"
+              className="site-settings-panel"
+              role="group"
+              aria-label={lang === 'ko' ? '화면 설정' : 'Display settings'}
+              data-no-marble="true"
+              data-hud-surface="true"
+            >
+              <div className="site-settings-row">
+                <span className="site-settings-label">
+                  {lang === 'ko' ? '배경 분위기' : 'Backdrop'}
+                </span>
+                <button
+                  type="button"
+                  className="site-settings-btn site-settings-btn--text"
+                  onClick={(e) => toggleSilkFromElement(e.currentTarget)}
+                  aria-label={
+                    lang === 'en'
+                      ? `Change backdrop, now ${activeVariantMeta.labelEn}`
+                      : `배경 분위기 바꾸기, 지금은 ${activeVariantMeta.labelKo}`
+                  }
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>
+                    {lang === 'en' ? activeVariantMeta.shortEn : activeVariantMeta.shortKo}
+                  </span>
+                </button>
+              </div>
+              <div className="site-settings-row">
+                <span className="site-settings-label">
+                  {lang === 'ko' ? '구슬 움직임' : 'Marble'}{' '}
+                  <strong>
+                    {marbleMode === 'click'
+                      ? lang === 'ko'
+                        ? '클릭'
+                        : 'Click'
+                      : lang === 'ko'
+                        ? '기울기'
+                        : 'Tilt'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  className={`site-settings-btn ${
+                    marbleMode === 'free' ? 'is-mode-active' : ''
+                  }`}
+                  data-testid="site-marble-mode-toggle"
+                  aria-pressed={marbleMode === 'free'}
+                  onClick={handleToggleMarbleMode}
+                  title={
+                    lang === 'en'
+                      ? marbleMode === 'click'
+                        ? 'Marble: Click-to-move (Switch to Gyro & physics)'
+                        : 'Marble: Gyro & physics (Switch to Click-to-move)'
+                      : marbleMode === 'click'
+                        ? '구슬: 클릭 이동 (자이로·물리 모드로 전환)'
+                        : '구슬: 자이로·물리 (클릭 이동 모드로 전환)'
+                  }
+                  aria-label={
+                    lang === 'en'
+                      ? marbleMode === 'click'
+                        ? 'Marble mode: Click-to-move. Switch to Gyro physics.'
+                        : 'Marble mode: Gyro physics. Switch to Click-to-move.'
+                      : marbleMode === 'click'
+                        ? '구슬 모드: 클릭 이동. 자이로·물리 모드로 전환'
+                        : '구슬 모드: 자이로·물리. 클릭 이동 모드로 전환'
+                  }
+                >
+                  {marbleMode === 'click' ? (
+                    <MousePointerClick size={14} aria-hidden="true" />
+                  ) : (
+                    <Compass size={14} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <div className="site-settings-row">
+                <span className="site-settings-label">
+                  {lang === 'ko' ? '이미지 스타일' : 'Image style'}{' '}
+                  <strong>
+                    {visualStyle === 'real'
+                      ? lang === 'ko'
+                        ? '실사'
+                        : 'Photo'
+                      : lang === 'ko'
+                        ? '클레이'
+                        : 'Clay'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  className={`site-settings-btn ${visualStyle === 'clay' ? 'is-mode-active' : ''}`}
+                  data-testid="site-visual-style-toggle"
+                  aria-pressed={visualStyle === 'clay'}
+                  onClick={handleToggleVisualStyle}
+                  title={
+                    lang === 'en'
+                      ? visualStyle === 'real'
+                        ? 'Switch visuals to Clay illustration'
+                        : 'Switch visuals to Photorealistic'
+                      : visualStyle === 'real'
+                        ? '클레이 일러스트 스타일로 전환'
+                        : '실사 스타일로 전환'
+                  }
+                  aria-label={
+                    lang === 'en'
+                      ? visualStyle === 'real'
+                        ? 'Visual style: Photo. Switch to Clay.'
+                        : 'Visual style: Clay. Switch to Photo.'
+                      : visualStyle === 'real'
+                        ? '이미지 스타일: 실사. 클레이로 전환'
+                        : '이미지 스타일: 클레이. 실사로 전환'
+                  }
+                >
+                  {visualStyle === 'real' ? (
+                    <Camera size={14} aria-hidden="true" />
+                  ) : (
+                    <Palette size={14} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <label className="site-settings-row">
+                <span className="site-settings-label">
+                  {copy.nav.opacityLabel} <strong>{transparencyPct}%</strong>
+                </span>
+                <input
+                  type="range"
+                  className="site-settings-range"
+                  min={4}
+                  max={90}
+                  step={1}
+                  value={transparencyPct}
+                  aria-label={copy.nav.opacityLabel}
+                  aria-valuetext={`${transparencyPct}%`}
+                  onChange={(e) => applyUiAlpha(1 - Number(e.target.value) / 100)}
+                />
+              </label>
+              <button
+                type="button"
+                className="site-settings-link"
+                aria-haspopup="dialog"
+                aria-expanded={analyticsOpen}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  setSettingsOpen(false);
+                  setAnalyticsOpen(true);
+                }}
+              >
+                <BarChart3 size={14} aria-hidden="true" />
+                <span>{lang === 'ko' ? '화면 이동 기록 보기' : 'View stage activity'}</span>
+              </button>
+            </div>
+          )}
         </header>
         )}
 
@@ -1681,6 +1738,14 @@ export default function AinvtrySiteApp() {
                   </span>
                 </button>
                 <a
+                  href="/support/"
+                  data-no-marble="true"
+                  className="site-bottombar-link"
+                  data-testid="site-support-link"
+                >
+                  {lang === 'ko' ? '지원' : 'Support'}
+                </a>
+                <a
                   href={resolveMinigamePath()}
                   data-no-marble="true"
                   className="site-bottombar-link site-bottombar-minigame"
@@ -1703,66 +1768,6 @@ export default function AinvtrySiteApp() {
                     {lang === 'ko' ? '게임' : 'Game'}
                   </span>
                 </a>
-              </div>
-
-              <div className="site-bottombar-right">
-                <button
-                  type="button"
-                  data-no-marble="true"
-                  className={`site-analytics-trigger-btn ${analyticsOpen ? 'is-active' : ''}`}
-                  aria-haspopup="dialog"
-                  aria-expanded={analyticsOpen}
-                  aria-label={
-                    lang === 'ko'
-                      ? `3D 스테이지 분석 차트 열기 (총 ${analyticsSnapshot.totalSwitches}회 전환)`
-                      : `Open 3D stage analytics charts (${analyticsSnapshot.totalSwitches} switches)`
-                  }
-                  onClick={(e) =>
-                    runWithMarbleStrike(e, () => {
-                      triggerHaptic('selection');
-                      setAnalyticsOpen(true);
-                    })
-                  }
-                >
-                  <BarChart3 size={14} aria-hidden="true" />
-                  <span className="site-analytics-trigger-label">
-                    {lang === 'ko' ? '분석' : 'Analytics'}
-                  </span>
-                  {analyticsSnapshot.totalSwitches > 0 && (
-                    <span className="site-analytics-trigger-count">
-                      {analyticsSnapshot.totalSwitches}
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  role="slider"
-                  aria-label={copy.nav.opacityHint}
-                  aria-valuemin={4}
-                  aria-valuemax={90}
-                  aria-valuenow={transparencyPct}
-                  aria-valuetext={`${copy.nav.opacityLabel} ${transparencyPct}%`}
-                  title={copy.nav.opacityHint}
-                  data-no-marble="true"
-                  className={`site-opacity-drag-btn ${isDraggingOpacity ? 'is-dragging' : ''}`}
-                  onPointerDown={handleOpacityPointerDown}
-                  onPointerMove={handleOpacityPointerMove}
-                  onPointerUp={handleOpacityPointerUp}
-                  onPointerCancel={handleOpacityPointerUp}
-                  onKeyDown={handleOpacityKeyDown}
-                >
-                  <span className="site-opacity-meter" aria-hidden="true">
-                    <span
-                      className="site-opacity-meter-fill"
-                      style={{ height: `${Math.max(10, Math.min(100, transparencyPct))}%` }}
-                    />
-                  </span>
-                  <ChevronsUpDown size={14} aria-hidden="true" />
-                  <span className="site-opacity-label">
-                    {copy.nav.opacityLabel} <strong>{transparencyPct}%</strong>
-                  </span>
-                </button>
               </div>
             </footer>
           </div>
@@ -1794,7 +1799,12 @@ export default function AinvtrySiteApp() {
             }}
           />
 
-          <SiteLegalModal doc={legalDoc} copy={copy.legal} onClose={handleCloseLegal} />
+          <SiteLegalModal
+            doc={legalDoc}
+            copy={copy.legal}
+            lang={lang}
+            onClose={handleCloseLegal}
+          />
 
           <SiteOfflineGameModal
             isOpen={offlineModalOpen}

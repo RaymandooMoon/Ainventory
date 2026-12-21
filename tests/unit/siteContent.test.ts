@@ -649,6 +649,12 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       'Homepage must initialize default language from device locale'
     );
 
+    assert.ok(
+      siteAppSrc.includes('readStoredSiteLang() ?? detectedLang') &&
+        siteAppSrc.includes('writeStoredSiteLang(next)'),
+      'A language the visitor picked must win over the device locale on the next visit'
+    );
+
     const marbleToggleIdx = siteAppSrc.indexOf('data-testid="site-marble-mode-toggle"');
     const visualToggleIdx = siteAppSrc.indexOf('data-testid="site-visual-style-toggle"');
     assert.ok(marbleToggleIdx > 0 && visualToggleIdx > 0, 'Both top-right icon buttons must exist');

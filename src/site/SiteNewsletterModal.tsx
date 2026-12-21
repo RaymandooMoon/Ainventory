@@ -75,7 +75,7 @@ export function SiteNewsletterForm({
   );
   const [email, setEmail] = useState<string>('');
   const [otpCode, setOtpCode] = useState<string>('');
-  const [consent, setConsent] = useState<boolean>(true);
+  const [consent, setConsent] = useState<boolean>(false);
   const [honeypot, setHoneypot] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [verifying, setVerifying] = useState<boolean>(false);
@@ -859,7 +859,7 @@ export default function SiteNewsletterModal({
         className="site-modal-card site-newsletter-modal-card"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="site-modal-header">
+        <div className="site-modal-head">
           <div>
             <span className="hud-eyebrow">{copy.kicker}</span>
             <h2 id="site-newsletter-modal-title" className="site-modal-title">

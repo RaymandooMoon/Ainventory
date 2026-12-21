@@ -162,7 +162,8 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
 
   const siteUrl = `https://${SITE_META.domain}/`;
   const appUrl = `https://${SITE_META.domain}/app`;
-  const logoUrl = `https://${SITE_META.domain}${BRAND_LOGO_ASSETS.dark}`;
+  // Link previews and structured data keep the PNG: some preview bots do not read WebP.
+  const logoUrl = `https://${SITE_META.domain}/assets/brand/invtry-logo-dark.png`;
 
   const memberships = [];
   if (en.inception?.cardTitle && badgeExists) {
@@ -259,7 +260,7 @@ export function renderSiteSeoMetaBlock(snapshot) {
     '      rel="preload"',
     '      as="image"',
     '      fetchpriority="high"',
-    '      href="/assets/brand/invtry-logo-dark.png"',
+    '      href="/assets/brand/invtry-logo-dark-v2.webp"',
     '    />',
     '    <meta property="og:type" content="website" />',
     `    <meta property="og:url" content="${escapeHtml(snapshot.meta.siteUrl)}" />`,

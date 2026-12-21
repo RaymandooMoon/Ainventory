@@ -48,13 +48,6 @@
     gap: 6px;
   }
 
-  .site-analytics-trigger-btn {
-    padding: 0 8px;
-  }
-
-  .site-opacity-drag-btn {
-    padding: 0 10px;
-  }
 }
 
 /* ==========================================================================
@@ -87,6 +80,11 @@
   .site-home-callout {
     top: calc(100% + 7px);
     padding: 2px 4px 2px 9px;
+  }
+
+  /* The architecture switcher sits right under the logo here, so the hint would cover it */
+  .site-home-callout--over-dock {
+    display: none;
   }
 
   .site-home-callout-action {
@@ -425,23 +423,20 @@
     letter-spacing: -0.03em;
   }
 
+  /* Five tabs wrap instead of scrolling, so none is cut off at the right edge */
   .site-hud-footer-dock[data-tab-count='5'] .site-hud-subtabs {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-    touch-action: pan-x;
-    scroll-snap-type: x proximity;
+    overflow: visible;
   }
 
   .site-hud-footer-dock[data-tab-count='5'] .site-hud-subtab-btn {
-    flex: 0 0 auto;
+    flex: 1 0 auto;
     width: auto;
     min-width: max-content;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 8px;
     font-size: 0.7rem;
     letter-spacing: -0.02em;
@@ -757,24 +752,6 @@
     padding: 0 7px;
   }
 
-  .site-analytics-trigger-btn {
-    min-width: 44px;
-    min-height: 44px;
-    justify-content: center;
-    padding: 0 8px;
-    gap: 4px;
-    font-size: 0.69rem;
-    flex-shrink: 0;
-  }
-
-  .site-opacity-drag-btn {
-    min-height: 44px;
-    padding: 0 9px;
-    gap: 4px;
-    font-size: 0.69rem;
-    flex-shrink: 0;
-  }
-
   /* Analytics Modal Responsive */
   .site-analytics-backdrop,
   .site-modal-backdrop {
@@ -1017,16 +994,6 @@
     height: 11px;
   }
 
-  .site-analytics-trigger-label {
-    display: none;
-  }
-
-  .site-analytics-trigger-btn {
-    min-width: 44px;
-    padding: 0 8px;
-    gap: 3px;
-  }
-
   .site-bottombar-newsletter svg {
     width: 11px;
     height: 11px;
@@ -1096,11 +1063,6 @@
     display: none;
   }
 
-  .site-opacity-drag-btn {
-    padding: 0 8px;
-    gap: 4px;
-    font-size: 0.67rem;
-  }
 }
 
 /* ==========================================================================
@@ -1175,22 +1137,6 @@
     min-width: 44px;
     min-height: 44px;
     padding: 0 4px;
-    font-size: 0.62rem;
-  }
-
-  .site-analytics-trigger-label {
-    display: none;
-  }
-
-  .site-analytics-trigger-btn {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 4px;
-  }
-
-  .site-opacity-drag-btn {
-    padding: 0 6px;
-    gap: 3px;
     font-size: 0.62rem;
   }
 
