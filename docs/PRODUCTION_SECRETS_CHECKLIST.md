@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-12`
-- **미등록(대기) 항목**: **45건** (P0: 7건 · P1: 20건 · P2: 18건)
+- **미등록(대기) 항목**: **46건** (P0: 7건 · P1: 20건 · P2: 19건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -83,6 +83,7 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 
 | 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
 | :---: | :--- | :--- | :--- | :--- |
+| ⬜ 미등록 | `GITHUB_DEV_BOARD_TOKEN` | GCP Secret Manager (Cloud Run) | /dev 개발 현황판이 비공개 저장소(케미, 그리고 비공개로 바꾼 뒤의 iNVTRY)의 PR·검사·배포를 읽을 때 사용하는 읽기 전용 토큰입니다. 없으면 기존 GITHUB_ACTIONS_DISPATCH_TOKEN으로 읽고, 읽지 못한 저장소는 화면에 이유를 표시합니다. | GitHub Settings -> Developer settings -> Fine-grained personal access tokens에서 RaymandooMoon/Ainventory와 RaymandooMoon/chemai 두 저장소에 Actions·Contents·Deployments·Pull requests를 모두 Read-only로 발급한 뒤, GCP Secret Manager에 AINVENTORY_GITHUB_DEV_BOARD_TOKEN 이름으로 직접 등록하세요. 다음 배포 때 자동으로 연결됩니다. |
 | ⬜ 미등록 | `APPLE_CERTIFICATE_BASE64 / APPLE_PROVISIONING_PROFILE_BASE64 / APP_STORE_CONNECT_API_KEY` | GitHub Actions Secret | GitHub Actions(`ios-testflight.yml`)에서 서명된 iOS IPA를 빌드해 Apple TestFlight로 자동 업로드합니다. | Apple Developer Program 가입 후 Distribution 인증서(.p12), Provisioning Profile(.mobileprovision), App Store Connect API Key(.p8)를 Base64 인코딩해 등록하세요. |
 | ⬜ 미등록 | `STRIPE_PUBLISHABLE_KEY / STRIPE_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | 해외 사용자 대상 달러 결제(Stripe)를 열 때 사용합니다. 국내 CBT·초기 런칭 단계에서는 토스/포트원만으로 충분합니다. | Stripe Dashboard -> Developers -> API keys에서 발급하세요. |
 | ⬜ 미등록 | `FREE_DAILY_VTON_LIMIT / PRO_MONTHLY_VTON_LIMIT / PRO_MONTHLY_VISION_LIMIT` | Cloud Run Env, Render Env | 기본 한도(Free VTON 일 3회·비전 일 15회 / Pro VTON 월 60회·비전 월 300회)를 운영 상황에 맞게 조정할 때만 설정합니다. | 숫자 값으로 직접 지정 (예: FREE_DAILY_VTON_LIMIT=3, PRO_MONTHLY_VTON_LIMIT=60) |

@@ -32,6 +32,7 @@ import {
   isJsBundleAssetPath,
   resetInvestorShieldForTests,
 } from './investorShield.js';
+import { addDevBoardTasks } from './devBoardTasks.js';
 
 export {
   isAllowedAiSearchBot,
@@ -1975,7 +1976,7 @@ export function createWorkerHandler(fetchImpl = fetch) {
           return handleNewsletterUnsubscribe(request, env, ctx, fetchImpl);
         }
 
-        return proxyApiRequest(request, env, fetchImpl);
+        return addDevBoardTasks(request, env, await proxyApiRequest(request, env, fetchImpl));
       }
 
       if (url.pathname.startsWith('/uploads/')) {

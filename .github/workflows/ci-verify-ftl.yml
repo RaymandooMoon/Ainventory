@@ -166,6 +166,16 @@ jobs:
           fi
           npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}"
 
+      # TEMPORARY for the /dev board review; removed before merge.
+      - name: Upload dev board screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-board-${{ matrix.project }}-${{ strategy.job-index }}
+          path: test-results/dev-board/
+          if-no-files-found: ignore
+          retention-days: 1
+
   firebase-test-lab:
     name: Android Unit Tests, Debug APK & Firebase Test Lab Robo
     needs: web-verify
