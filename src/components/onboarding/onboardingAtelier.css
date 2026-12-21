@@ -651,6 +651,14 @@
   z-index: 1;
 }
 
+.ob-inbody-cell.is-label-top {
+  align-items: flex-start;
+}
+
+.ob-inbody-cell.is-label-bottom {
+  align-items: flex-end;
+}
+
 .ob-inbody-cell-label {
   font-size: 0.67rem;
   font-weight: 640;

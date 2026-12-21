@@ -76,11 +76,12 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.deepEqual(tiny, { x: 8, y: 56 });
     });
 
-    it('places default ratio (0, 0.5) on the left edge at mid-height and round-trips across viewport resize', () => {
-      assert.deepEqual(DEFAULT_CLOUD_POS_RATIO, { xRatio: 0, yRatio: 0.5 });
+    it('places default ratio (0, 1) in the bottom-left corner above the dock and round-trips across viewport resize', () => {
+      assert.deepEqual(DEFAULT_CLOUD_POS_RATIO, { xRatio: 0, yRatio: 1 });
       const mobilePos = resolveCloudPositionFromRatio(DEFAULT_CLOUD_POS_RATIO, mobileBounds);
       assert.equal(mobilePos.x, 8);
-      assert.ok(mobilePos.y >= 280 && mobilePos.y <= 450);
+      // Bottom edge sits on the dock margin (86px), clear of the dock itself.
+      assert.equal(mobilePos.y + mobileBounds.buttonHeight, mobileBounds.viewportHeight - 86);
 
       // 1280px desktop: the studio card starts at x=104, so the default stays in the gutter.
       const gutterPos = resolveCloudPositionFromRatio(DEFAULT_CLOUD_POS_RATIO, {
@@ -100,7 +101,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       };
       const desktopPos = resolveCloudPositionFromRatio(savedRatio, desktopBounds);
       assert.ok(desktopPos.x >= 8 && desktopPos.x <= 120);
-      assert.ok(desktopPos.y >= 300 && desktopPos.y <= 450);
+      assert.equal(desktopPos.y, 900 - 44 - 86);
     });
   });
 
