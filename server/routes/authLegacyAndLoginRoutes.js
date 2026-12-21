@@ -13,6 +13,7 @@ import db, {
   hashPassword,
   verifyPassword,
 } from '../db.js';
+import { ensureFreshOnboardingDemoAccount } from '../onboardingDemoAccount.js';
 import { resolvePublicOrigin } from '../googleOAuthService.js';
 import { isClosetKeyTaken } from '../closetService.js';
 import { assignUserRole } from '../rbac.js';
@@ -661,6 +662,27 @@ async function handleSiteDemo(req, res, deps) {
   return res.json({ token, user: await deps.formatUserPayload(demoUser) });
 }
 
+async function handleOnboardingDemo(req, res, deps) {
+  const rate = deps.checkRateLimit(`onboarding-demo:${req.ip || 'local'}`, 30);
+  if (!rate.allowed) {
+    return res.status(429).json({
+      error: `온보딩 데모 요청이 너무 많습니다. ${rate.retryAfterSec}초 후에 다시 시도해 주세요.`,
+      code: 'RATE_LIMITED',
+      retryAfterSec: rate.retryAfterSec,
+    });
+  }
+  const demoUser = await ensureFreshOnboardingDemoAccount();
+  if (!demoUser) {
+    return res.status(503).json({ error: '온보딩 데모 계정을 준비할 수 없습니다.' });
+  }
+  const token = await deps.issueUserSession(req, res, demoUser, {
+    ttlMs: 2 * 60 * 60 * 1000,
+    setCookie: true,
+  });
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.json({ token, user: await deps.formatUserPayload(demoUser) });
+}
+
 export function registerAuthLegacyAndLoginRoutes(router, deps) {
   router.post('/auth/register', (req, res) => handleRegister(req, res, deps));
   router.post('/auth/resend-verification', (req, res) => handleResendVerification(req, res, deps));
@@ -668,4 +690,5 @@ export function registerAuthLegacyAndLoginRoutes(router, deps) {
   router.post('/auth/verify-email', (req, res) => handleVerifyEmail(req, res, deps));
   router.post('/auth/login', (req, res) => handleLogin(req, res, deps));
   router.post('/auth/site-demo', (req, res) => handleSiteDemo(req, res, deps));
+  router.post('/auth/onboarding-demo', (req, res) => handleOnboardingDemo(req, res, deps));
 }
