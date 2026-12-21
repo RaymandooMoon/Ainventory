@@ -24,6 +24,7 @@ import {
   buildRemovedSitemapResponse,
   handleInvestorApiRoute,
   handleProtectedIrRoute,
+  isAllowedAiSearchBot,
   isAllowedPublicLandingVerifier,
   isAuthorizedBrowserBundleFetch,
   isBlockedAiScraper,
@@ -33,6 +34,7 @@ import {
 } from './investorShield.js';
 
 export {
+  isAllowedAiSearchBot,
   isAllowedPublicLandingVerifier,
   isAuthorizedBrowserBundleFetch,
   isBlockedAiScraper,
@@ -2076,7 +2078,11 @@ export function createWorkerHandler(fetchImpl = fetch) {
       const requestUserAgent = request.headers.get('user-agent');
       if (
         isBlockedAiScraper(requestUserAgent) &&
-        !(isPublicLandingHtml && isAllowedPublicLandingVerifier(requestUserAgent))
+        url.pathname !== '/robots.txt' &&
+        !(
+          isPublicLandingHtml &&
+          (isAllowedPublicLandingVerifier(requestUserAgent) || isAllowedAiSearchBot(requestUserAgent))
+        )
       ) {
         return buildForbiddenScraperResponse();
       }

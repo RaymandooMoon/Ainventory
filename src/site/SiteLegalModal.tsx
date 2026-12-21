@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
-import type { LegalDocKind, SiteCopy } from './siteContent.ts';
+import type { LegalDocKind, SiteCopy, SiteLang } from './siteContent.ts';
 
 export interface SiteLegalModalProps {
   readonly doc: LegalDocKind | null;
   readonly copy: SiteCopy['legal'];
+  readonly lang: SiteLang;
   readonly onClose: () => void;
 }
 
@@ -19,7 +20,7 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   });
 }
 
-export default function SiteLegalModal({ doc, copy, onClose }: SiteLegalModalProps) {
+export default function SiteLegalModal({ doc, copy, lang, onClose }: SiteLegalModalProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -115,6 +116,15 @@ export default function SiteLegalModal({ doc, copy, onClose }: SiteLegalModalPro
             <X size={18} aria-hidden="true" />
           </button>
         </div>
+
+        <nav
+          className="site-modal-links"
+          aria-label={lang === 'ko' ? '관련 안내 페이지' : 'Related pages'}
+        >
+          <a href="/privacy/">{lang === 'ko' ? '앱 개인정보처리방침' : 'App privacy policy'}</a>
+          <a href="/support/">{lang === 'ko' ? '지원' : 'Support'}</a>
+          <a href="/account-deletion/">{lang === 'ko' ? '계정 삭제' : 'Delete account'}</a>
+        </nav>
 
         <div className="site-modal-body">
           {sections.map((section) => (
