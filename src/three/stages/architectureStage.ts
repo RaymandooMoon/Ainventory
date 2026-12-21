@@ -89,7 +89,7 @@ const TIER_SPECS: readonly TierSpecEntry[] = [
     label: '01 Client Apps',
     subtext: 'Web · Mobile · Ops',
     mvpTechIcons: [
-      { icon: 'react', label: 'Web PWA', tag: 'REACT · 0B' },
+      { icon: 'react', label: 'Web PWA', tag: 'REACT · WASM' },
       { icon: 'mobile', label: 'Capacitor 8', tag: 'iOS · AOS' },
       { icon: 'sparkle', label: 'Seed QC', tag: 'SANDBOX' },
     ],
@@ -190,7 +190,7 @@ const MAPS_API_SPECS = [
   { id: 'streetview', label: '04 CORE · Street View', tierIndex: 3 },
   { id: 'places', label: '04 CORE · Places API (New)', tierIndex: 3 },
   { id: 'vertex', label: '06 DATA · Vertex AI GPU', tierIndex: 5 },
-  { id: 'mediapipe', label: '01 CLIENT · MediaPipe 0B', tierIndex: 0 },
+  { id: 'mediapipe', label: '01 CLIENT · MediaPipe WASM', tierIndex: 0 },
   { id: 'calendar', label: '04 CORE · Calendar Sync', tierIndex: 3 },
 ] as const;
 
@@ -201,7 +201,7 @@ const PRIVACY_SHIELD_ORDER: readonly PrivacyShieldKey[] = ['biometric', 'oidc', 
 const PRIVACY_SHIELD_SPECS: Readonly<
   Record<PrivacyShieldKey, { readonly index: number; readonly label: string; readonly tierIndex: number }>
 > = {
-  biometric: { index: 0, label: '01 CLIENT · 0B Local WASM', tierIndex: 0 },
+  biometric: { index: 0, label: '01 CLIENT · Local Skin Tone', tierIndex: 0 },
   oidc: { index: 1, label: '03 GATEWAY · Stateless OIDC', tierIndex: 2 },
   vault: { index: 2, label: '05 SHARED · 3-Zone Vault', tierIndex: 4 },
   exif: { index: 3, label: '07 GOV · EXIF & Erase', tierIndex: 6 },

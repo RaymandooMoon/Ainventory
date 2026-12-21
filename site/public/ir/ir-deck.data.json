@@ -59,10 +59,10 @@
     "unitSuites": 185,
     "apiSuites": 62,
     "e2eSuites": 19,
-    "caseCount": 1670,
+    "caseCount": 1673,
     "roundedPlus": "1670+",
-    "summaryShort": "266개 묶음 · 1670개 검증 통과",
-    "summaryLine": "자동 품질 검증 266개 묶음(1670개 항목) · 웹·앱"
+    "summaryShort": "266개 묶음 · 1673개 검증 통과",
+    "summaryLine": "자동 품질 검증 266개 묶음(1673개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,
@@ -109,10 +109,10 @@
     },
     "care": {
       "num": "05",
-      "shortTitle": "세탁 · 수거",
-      "status": "todo",
-      "label": "개발 예정",
-      "badgeClass": "badge badge--todo"
+      "shortTitle": "세탁 · 세탁소",
+      "status": "live",
+      "label": "출시",
+      "badgeClass": "badge badge--live"
     },
     "resale": {
       "num": "06",
@@ -124,25 +124,25 @@
   },
   "roadmap": {
     "stage-1": {
-      "phase": "LIVE 01",
+      "phase": "출시 01",
       "status": "done",
       "badgeText": "1단계 · 구현 완료",
       "badgeClass": "badge badge--live",
       "title": "레이어드 피팅 · 온디바이스 피부톤"
     },
     "stage-2": {
-      "phase": "LIVE 02",
+      "phase": "출시 02",
       "status": "done",
       "badgeText": "2단계 · 구현 완료",
       "badgeClass": "badge badge--live",
       "title": "캘린더 · 의류 케어 · 데이터 백업"
     },
     "stage-3": {
-      "phase": "TO-DO",
+      "phase": "예정",
       "status": "active",
       "badgeText": "3단계 · 개발 예정",
       "badgeClass": "badge badge--gold",
-      "title": "모델명 스캔 · 정품 인증 리셀 · 파트너 API"
+      "title": "방문수거 · 정품 인증 리셀 · 파트너 API"
     }
   },
   "roadmapPillText": "1·2단계 개발 완료",

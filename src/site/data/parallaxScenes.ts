@@ -620,14 +620,14 @@ export const PARALLAX_SCENES: Readonly<Record<string, ParallaxScenePreset>> = {
     masterSrc: '/assets/parallax/step-05-care-master.webp?v=3',
     fallbackSrc: '/assets/journey/real-cut-05-v1.webp',
     clayFallbackSrc: '/assets/journey/clay-cut-05-v1.webp',
-    titleKo: '05 주변 세탁소 찾기 · 방문 수거',
-    titleEn: '05 Nearby Cleaners & Doorstep Pickup',
+    titleKo: '05 세탁법 안내 · 주변 세탁소 찾기',
+    titleEn: '05 Fabric Care & Nearby Cleaners',
     zTypography: {
       kickerKo: 'STEP 05 · FABRIC CARE',
       kickerEn: 'STEP 05 · FABRIC CARE',
       display: '05',
-      subKo: '소재 맞춤 세탁 · 문 앞 픽업',
-      subEn: 'Fabric care and pickup',
+      subKo: '소재별 세탁법 · 가까운 세탁소',
+      subEn: 'Fabric care and cleaners',
       align: 'top',
     },
     layers: [
