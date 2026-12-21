@@ -2555,7 +2555,7 @@
     '보기 모드': 'View mode',
     '블랙 로퍼 배경 제거 의류': 'Black loafers cutout WebP garment',
     '비식별 WebP 배경 제거 의류': 'De-identified cutout WebP garment',
-    '세탁소 지도 · O2O 수거': 'Cleaners map and doorstep pickup',
+    '세탁소 지도': 'Nearby cleaners map',
     '슬라이드 바로가기': 'Jump to slide',
     '실구동 iNVTRY 360° 레이어드 피팅 라이브 캡처': 'Live iNVTRY 360° layered fitting capture',
     '실시간 날씨 연동 Three.js 3D 무대 캡처': 'Live weather-linked Three.js 3D stage capture',
