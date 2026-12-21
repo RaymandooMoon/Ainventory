@@ -150,6 +150,43 @@ export function isPrivilegedExecutionAllowed(tenantId, actionType, env = process
   return resolveExecutorTenantAllowlist(env).has(String(tenantId || ''));
 }
 
+/** Fields that pick what an action touches. They come from the approval, never from the execute request. */
+export const EXECUTION_TARGET_FIELDS = Object.freeze(['repo', 'pullNumber', 'headSha', 'workflowFile', 'ref', 'inputs', 'feedbackId']);
+
+const sameTarget = (a, b) => JSON.stringify(a) === JSON.stringify(b) || String(a) === String(b);
+
+/**
+ * Binds an execute request to what the human approved (approval-execution boundary).
+ * - The action kind is the approval's own; a request asking for another kind is refused.
+ * - Target fields come from `approval.meta`. A request may repeat them but not change them,
+ *   and for privileged kinds it may not add a target the approval never named.
+ * Returns the kind and payload to execute, or a refusal code. Pure; no I/O.
+ * @param {{ approval?: any, requestedActionType?: unknown, payload?: any }} [input]
+ */
+export function bindExecutionToApproval({ approval, requestedActionType, payload } = {}) {
+  const approvedKind = String(approval?.actionType || 'standard').toLowerCase();
+  const asked = requestedActionType === undefined || requestedActionType === null || requestedActionType === '' ? approvedKind : String(requestedActionType).toLowerCase();
+  if (asked !== approvedKind) {
+    return { ok: false, code: 'ACTION_TYPE_MISMATCH', error: '승인된 작업 종류와 실행 요청이 다릅니다.' };
+  }
+  const meta = approval?.meta && typeof approval.meta === 'object' ? approval.meta : {};
+  const requested = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  const bound = { ...requested };
+  for (const field of EXECUTION_TARGET_FIELDS) {
+    const approvedValue = meta[field];
+    const askedValue = requested[field];
+    if (approvedValue !== undefined && approvedValue !== null) {
+      if (askedValue !== undefined && askedValue !== null && !sameTarget(askedValue, approvedValue)) {
+        return { ok: false, code: 'EXECUTION_TARGET_MISMATCH', error: `승인된 대상(${field})과 실행 요청이 다릅니다.` };
+      }
+      bound[field] = approvedValue;
+    } else if (askedValue !== undefined && PRIVILEGED_ACTION_KINDS.has(approvedKind)) {
+      return { ok: false, code: 'EXECUTION_TARGET_NOT_APPROVED', error: `승인에 없는 대상(${field})은 실행할 수 없습니다.` };
+    }
+  }
+  return { ok: true, actionType: approvedKind, payload: bound };
+}
+
 /**
  * Executes a real production action after 2-step confirmation (`confirm === true`).
  * When `tenantId` is given, privileged kinds run only for allowlisted (own) tenants.

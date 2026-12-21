@@ -60,16 +60,23 @@ export async function loadMooncrewOffice(fetchImpl: typeof fetch = fetch): Promi
   }
 }
 
-/** One-time ticket → WebSocket. Null when realtime is not configured (503) or anything fails. */
-async function openMooncrewSocket(workspaceId: string): Promise<WebSocket | null> {
+/**
+ * One-time ticket → WebSocket. `'off'` when the server says realtime is not set up
+ * (200 `{ realtime: false }`, or 503 from an older server): the office polls instead
+ * and stops asking for tickets. `null` for a failure worth retrying.
+ */
+export async function openMooncrewSocket(workspaceId: string, fetchImpl: typeof fetch = fetch): Promise<WebSocket | 'off' | null> {
   try {
-    const res = await fetch(hqUrl(`/workspaces/${encodeURIComponent(workspaceId)}/ws-ticket`), {
+    const res = await fetchImpl(hqUrl(`/workspaces/${encodeURIComponent(workspaceId)}/ws-ticket`), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'x-hq-request': '1' },
     });
+    if (res.status === 503) return 'off';
+    if (res.status !== 201 && res.status !== 200) return null;
+    const body = (await res.json()) as { realtime?: unknown; url?: unknown; protocols?: unknown };
+    if (body.realtime === false) return 'off';
     if (res.status !== 201) return null;
-    const body = (await res.json()) as { url?: unknown; protocols?: unknown };
     if (typeof body.url !== 'string' || !/^wss?:\/\//.test(body.url) || !Array.isArray(body.protocols)) return null;
     return new WebSocket(body.url, body.protocols.map(String));
   } catch {
@@ -88,8 +95,14 @@ function useMooncrewSocket(workspaceId: string | null, onNudge: () => void): boo
     let retry: number | undefined;
     let ping: number | undefined;
     const connect = async () => {
-      socket = await openMooncrewSocket(workspaceId);
-      if (stopped || !socket) return socket?.close();
+      const opened = await openMooncrewSocket(workspaceId);
+      if (opened === 'off') return undefined; // Realtime is not set up: stay on polling, no retry loop.
+      socket = opened;
+      if (stopped || !socket) {
+        socket?.close();
+        if (!stopped && !socket) retry = window.setTimeout(() => void connect(), RECONNECT_MS[Math.min(attempt++, RECONNECT_MS.length - 1)]);
+        return undefined;
+      }
       socket.onopen = () => {
         attempt = 0;
         setLive(true);

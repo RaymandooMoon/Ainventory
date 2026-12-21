@@ -5,11 +5,17 @@
  * Only the ops scheduler may call it: OPS_CRON_TOKEN or a Cloud Scheduler
  * OIDC token, checked the same way as the ops briefing routes. The CBT batch
  * token those routes also accept is deliberately not enough to delete data.
- * Nothing schedules it yet;
- * wiring a Cloud Scheduler job is an ops step (docs/handoff/PROGRESS.md).
+ * Cloud Scheduler job `ainventory-hq-maintenance` calls it every 15 minutes
+ * (scripts/setup-gcp-scheduler.sh, only while HQ_ENABLED=1).
+ *
+ * `{"dryRun": true}` counts what the retention pass would delete, deletes
+ * nothing, skips the usage pass and records no alert state.
+ * A failed task answers 500 (so Cloud Scheduler marks the run failed and
+ * retries) and goes through recordMaintenanceOutcome for the alert mail.
  */
 import { authenticateOpsSchedulerRequest } from '../opsBriefingRouter.js';
 import { asyncRoute } from './hqHttp.js';
+import { recordMaintenanceOutcome } from './hqMaintenanceAlerts.js';
 import { purgeExpiredHqData } from './hqRetention.js';
 import { runHqUsageCollection } from './usageCollectors/runUsageCollection.js';
 
@@ -35,17 +41,26 @@ function requestedTasks(body) {
   return HQ_MAINTENANCE_TASKS.filter((task) => asked.includes(task));
 }
 
-export function registerHqMaintenanceRoutes(router, { db, env, fetchImpl, authenticate = authenticateMaintenance }) {
+const isDryRun = (body) => body?.dryRun === true || body?.dry_run === true;
+
+/**
+ * @param {import('express').Router} router
+ * @param {{ db: any, env: Record<string, string | undefined>, fetchImpl?: typeof fetch, authenticate?: (req: any, options: any) => Promise<{ ok: boolean }>, recordOutcome?: (db: any, results: any, options: any) => Promise<unknown[]> }} deps
+ */
+export function registerHqMaintenanceRoutes(router, { db, env, fetchImpl, authenticate = authenticateMaintenance, recordOutcome = recordMaintenanceOutcome }) {
   router.post('/internal/maintenance', asyncRoute(async (req, res) => {
     const auth = await authenticate(req, { env, ...(fetchImpl ? { fetchImpl } : {}) });
     if (!auth?.ok) return res.status(401).json({ ok: false, error: 'HQ_MAINTENANCE_UNAUTHORIZED' });
-    const tasks = requestedTasks(req.body);
+    const dryRun = isDryRun(req.body);
+    const tasks = requestedTasks(req.body).filter((task) => !dryRun || task === 'retention');
     const now = new Date();
     const result = {};
-    if (tasks.includes('retention')) result.retention = await runTask('retention', () => purgeExpiredHqData(db, now));
+    if (tasks.includes('retention')) result.retention = await runTask('retention', () => purgeExpiredHqData(db, now, { dryRun }));
     if (tasks.includes('usage')) {
       result.usage = await runTask('usage', () => runHqUsageCollection(db, { env, now, ...(fetchImpl ? { fetchImpl } : {}) }));
     }
-    return res.json({ ok: true, tasks, ...result });
+    const alerts = dryRun ? [] : await recordOutcome(db, result, { env, now, ...(fetchImpl ? { fetchImpl } : {}) });
+    const ok = Object.values(result).every((r) => r.ok);
+    return res.status(ok ? 200 : 500).json({ ok, dryRun, tasks, ...result, alerts });
   }));
 }
