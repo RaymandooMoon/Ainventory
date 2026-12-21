@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
@@ -71,23 +72,15 @@ export default function ResaleListingKitModal({
     }
   }, [open, initialTab]);
 
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: sheetRef, onClose });
+
   useEffect(() => {
     if (!open) return undefined;
-    const popBack = pushBackHandler(() => {
+    return pushBackHandler(() => {
       onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      popBack();
-      window.removeEventListener('keydown', onKeyDown);
-    };
   }, [open, onClose]);
 
   const metrics = useMemo(
@@ -204,6 +197,7 @@ export default function ResaleListingKitModal({
   const modalNode = (
     <div className="resale-kit-backdrop" data-resale-ootd-modal="true" onClick={onClose}>
       <div
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

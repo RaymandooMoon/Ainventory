@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import {
   STARTER_STYLE_PRESETS,
@@ -7,6 +7,7 @@ import {
 } from '../../shared/onboardingStarterCapsule.js';
 import { type StarterStyleKey, formatStarterSlotLabel } from '../../services/onboardingService.ts';
 import { tx } from '../../utils/i18n.ts';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import { triggerHaptic, withPublicBaseUrl } from '../../utils/nativeBridge.ts';
 
 interface StarterStylePickerModalProps {
@@ -38,17 +39,8 @@ export default function StarterStylePickerModal({
   const isEn = lang === 'en';
   const effectiveTheme = theme === 'light' ? 'light' : 'dark';
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, submitting]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: true, containerRef: dialogRef, onClose, closeDisabled: submitting });
 
   const activePreset = useMemo(() => getStarterStyleMeta(draftStyle), [draftStyle]);
 
@@ -72,6 +64,7 @@ export default function StarterStylePickerModal({
 
   return (
     <div
+      ref={dialogRef}
       className="ob-style-modal-backdrop"
       data-theme={effectiveTheme}
       data-starter-style-picker="true"

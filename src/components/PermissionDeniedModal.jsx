@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Mail, ShieldAlert, X } from 'lucide-react';
 import {
   buildAdminInquiryMailto,
@@ -6,6 +6,7 @@ import {
   resolveSafeAdminEmail,
 } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 
 /**
  * Global Permission Denied Popup:
@@ -15,18 +16,12 @@ import { tx } from '../utils/i18n.ts';
  */
 export default function PermissionDeniedModal({ open, detail, user, lang = 'ko', onClose }) {
   const [copied, setCopied] = useState(false);
+  const cardRef = useRef(null);
+  useModalA11y({ open: Boolean(open), containerRef: cardRef, onClose });
 
   useEffect(() => {
-    if (!open) {
-      setCopied(false);
-      return undefined;
-    }
-    const handleKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+    if (!open) setCopied(false);
+  }, [open]);
 
   if (!open) return null;
 
@@ -66,7 +61,7 @@ export default function PermissionDeniedModal({ open, detail, user, lang = 'ko',
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="perm-denied-card">
+      <div className="perm-denied-card" ref={cardRef}>
         <div className="perm-denied-header">
           <div className="perm-denied-title-group">
             <span className="perm-denied-icon-box">

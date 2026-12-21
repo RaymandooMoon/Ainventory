@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BarChart3,
@@ -15,6 +15,7 @@ import {
   getPremiumFeatureCopy,
 } from '../../shared/premiumFeatures.js';
 import '../../styles/premiumCbtModal.css';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 
 export interface PremiumCbtUpgradeModalProps {
   open: boolean;
@@ -57,16 +58,8 @@ export default function PremiumCbtUpgradeModal({
   const isEn = lang === 'en';
   const copy = getPremiumFeatureCopy(featureKey);
 
-  useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !upgrading) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, upgrading, onClose]);
+  const sheetRef = useRef<HTMLElement>(null);
+  useModalA11y({ open, containerRef: sheetRef, onClose, closeDisabled: upgrading });
 
   if (!open) return null;
 
@@ -84,6 +77,7 @@ export default function PremiumCbtUpgradeModal({
       }}
     >
       <section
+        ref={sheetRef}
         className="premium-cbt-sheet"
         role="dialog"
         aria-modal="true"

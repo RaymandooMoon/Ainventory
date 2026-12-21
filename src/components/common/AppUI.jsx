@@ -6,6 +6,13 @@ import { HeaderUtilityNav, PageHeaderNav } from '../ui/HeaderNav.tsx';
 import { apiFetch, formatKRW } from '../../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import {
+  getFocusableElements,
+  isTopOpenModal,
+  pushOpenModal,
+  removeOpenModal,
+  resolveTrapFocusTarget,
+} from '../../utils/modalA11y.ts';
+import {
   acknowledgeCameraNotice,
   emitStatusCapsule,
   pushBackHandler,
@@ -158,6 +165,12 @@ export function ResponsiveSheetModal({
     scrollEl: null,
   });
   const headingId = useId();
+  const modalStackKey = useId();
+  const peekThroughRef = useRef(Boolean(peekThrough));
+
+  useEffect(() => {
+    peekThroughRef.current = Boolean(peekThrough);
+  }, [peekThrough]);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -199,6 +212,19 @@ export function ResponsiveSheetModal({
     if (typeof document !== 'undefined') {
       previousFocusRef.current = document.activeElement;
     }
+    const modalStackId = `sheet-${modalStackKey}`;
+    pushOpenModal(modalStackId);
+    // Move focus into the sheet so screen readers announce it; a peek-through drawer
+    // leaves focus on the page underneath, which stays usable.
+    const focusFrame =
+      typeof requestAnimationFrame === 'function' && !peekThroughRef.current
+        ? requestAnimationFrame(() => {
+            const panel = dialogRef.current;
+            if (!panel || panel.contains(document.activeElement)) return;
+            if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+            panel.focus({ preventScroll: true });
+          })
+        : null;
     const popBack = pushBackHandler(() => {
       onCloseRef.current?.();
       return true;
@@ -234,6 +260,8 @@ export function ResponsiveSheetModal({
     };
 
     const handleKeyDown = (e) => {
+      // Only the topmost open dialog handles keys, so Escape closes one layer at a time.
+      if (!isTopOpenModal(modalStackId)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -241,24 +269,19 @@ export function ResponsiveSheetModal({
         onCloseRef.current?.();
         return;
       }
-      if (e.key === 'Tab' && dialogRef.current) {
-        const focusables = dialogRef.current.querySelectorAll(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        if (!focusables.length) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey) {
-          if (
-            document.activeElement === first ||
-            !dialogRef.current.contains(document.activeElement)
-          ) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else if (document.activeElement === last) {
+      if (e.key === 'Tab' && dialogRef.current && !peekThroughRef.current) {
+        const panel = dialogRef.current;
+        const active = document.activeElement;
+        const target = resolveTrapFocusTarget({
+          focusables: getFocusableElements(panel),
+          activeElement: active,
+          shiftKey: e.shiftKey,
+          activeInside: Boolean(active && panel.contains(active)),
+          fallback: panel,
+        });
+        if (target) {
           e.preventDefault();
-          first.focus();
+          target.focus();
         }
       }
     };
@@ -426,12 +449,14 @@ export function ResponsiveSheetModal({
       setDragY(0);
       setIsDragging(false);
       setIsDismissing(false);
+      if (focusFrame !== null) cancelAnimationFrame(focusFrame);
+      removeOpenModal(modalStackId);
       const prevEl = previousFocusRef.current;
       if (prevEl && typeof prevEl.focus === 'function' && document.contains(prevEl)) {
         prevEl.focus();
       }
     };
-  }, [open, defaultExpanded]);
+  }, [open, defaultExpanded, modalStackKey]);
 
   if (!open) return null;
 
@@ -483,14 +508,17 @@ export function ResponsiveSheetModal({
     };
   };
 
-  const handleDragZoneClick = (e) => {
-    e.stopPropagation();
-    if (!isSheetExpandable || suppressChildClickRef.current || isDismissingRef.current) return;
-    const next = !isExpandedRef.current;
+  const applyExpandedState = (next) => {
     isExpandedRef.current = next;
     setIsExpanded(next);
     onExpandedChangeRef.current?.(next);
     triggerHaptic('selection');
+  };
+
+  const handleDragZoneClick = (e) => {
+    e.stopPropagation();
+    if (!isSheetExpandable || suppressChildClickRef.current || isDismissingRef.current) return;
+    applyExpandedState(!isExpandedRef.current);
   };
 
   const upwardExpandPx =

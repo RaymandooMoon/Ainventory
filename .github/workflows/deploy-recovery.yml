@@ -1,0 +1,138 @@
+# Keeps production deploys from being skipped without anyone noticing.
+# - ci-retry: re-runs a cancelled / failed CI run on the newest main commit, alerts when retries run out.
+# - watchdog: every 30 minutes, compares main's newest CI-verified commit with the last successful
+#   Workers / Cloud Run deployment; undeployed changes past the grace window open a `deploy-drift`
+#   issue and send one alert email. A clean check closes the issue.
+name: Deploy Recovery (CI Retry & Undeployed Watchdog)
+
+on:
+  workflow_run:
+    workflows:
+      - 'CI Verify & Firebase Test Lab Robo'
+    types:
+      - completed
+    branches:
+      - main
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      grace_minutes:
+        description: 'Minutes a verified commit may stay undeployed before alerting'
+        required: false
+        default: '60'
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+  deployments: read
+
+concurrency:
+  group: deploy-recovery-${{ github.event_name }}-${{ github.event.workflow_run.id || 'watchdog' }}
+  cancel-in-progress: false
+
+jobs:
+  ci-retry:
+    name: Retry Cancelled / Failed Main CI
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Decide retry or alert
+        id: retry
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          node scripts/deploy-recovery.mjs \
+            --mode ci-retry \
+            --repo "${GITHUB_REPOSITORY}" \
+            --run-id "${RUN_ID}" \
+            --run-attempt "${RUN_ATTEMPT}" \
+            --conclusion "${CONCLUSION}" \
+            --head-sha "${HEAD_SHA}" \
+            --head-branch "${HEAD_BRANCH}" \
+            --event "${RUN_EVENT}"
+
+      - name: Email alert when retries are exhausted
+        if: steps.retry.outputs.notify == 'true'
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_URL: ${{ steps.retry.outputs.issue_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          node scripts/send-founder-briefing-email.mjs \
+            --mode critical-alert \
+            --alert-kind outage \
+            --title "운영 배포 누락: CI 재시도 소진" \
+            --summary "main ${HEAD_SHA:0:7} 커밋의 CI가 자동 재시도 후에도 통과하지 못해 운영에 배포되지 않았습니다." \
+            --action-url "${ISSUE_URL}"
+
+  watchdog:
+    name: Undeployed Main Commit Watchdog
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 200
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Compare main with production deployments
+        id: watch
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GRACE_MINUTES: ${{ inputs.grace_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          node scripts/deploy-recovery.mjs \
+            --mode watchdog \
+            --repo "${GITHUB_REPOSITORY}" \
+            --grace-minutes "${GRACE_MINUTES}"
+
+      - name: Email alert for a new deploy drift
+        if: steps.watch.outputs.notify == 'true'
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_URL: ${{ steps.watch.outputs.issue_url }}
+          TIP_SHA: ${{ steps.watch.outputs.tip_sha }}
+        run: |
+          node scripts/send-founder-briefing-email.mjs \
+            --mode critical-alert \
+            --alert-kind outage \
+            --title "운영 배포 누락 감지" \
+            --summary "main ${TIP_SHA:0:7} 커밋의 변경이 1시간 넘게 운영에 배포되지 않았습니다." \
+            --action-url "${ISSUE_URL}"

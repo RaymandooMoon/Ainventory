@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import {
   Award,
   Camera,
@@ -75,6 +76,8 @@ export default function AtelierMasterySheet({
   const [busy, setBusy] = useState(false);
   const [confirmRespec, setConfirmRespec] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: Boolean(open), containerRef: dialogRef, onClose, closeDisabled: busy });
 
   const nodesByBranch = useMemo(() => {
     const map: Record<string, ProgressionSkillNodeView[]> = {
@@ -166,6 +169,7 @@ export default function AtelierMasterySheet({
 
   return (
     <div
+      ref={dialogRef}
       className="atelier-mastery-backdrop"
       role="dialog"
       aria-modal="true"

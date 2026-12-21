@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import { Camera, Check, CreditCard, Lock, ShieldCheck, X } from 'lucide-react';
 import {
   createAuthenticityCheckout,
@@ -115,14 +116,9 @@ export default function AuthenticityGuardModal({
     };
   }, [open, loadCatalog]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !activeCameraAngle) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, activeCameraAngle, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // While the camera is open it owns the screen, so the guard sheet neither closes nor traps focus.
+  useModalA11y({ open, containerRef: dialogRef, onClose, paused: Boolean(activeCameraAngle) });
 
   const angleGroup = useMemo(
     () => resolveAngleGroupKey(garment?.category, garment?.subcategory),
@@ -273,6 +269,7 @@ export default function AuthenticityGuardModal({
   return (
     <>
       <div
+        ref={dialogRef}
         className="ag-backdrop"
         role="dialog"
         aria-modal="true"
