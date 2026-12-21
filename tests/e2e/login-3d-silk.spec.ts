@@ -1,7 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
+import { mockOpenMeteo } from './helpers/openMeteoMock.ts';
 
 test.describe('Login 3D PBR Silk Backdrop, Responsive Glass UX & Portal Transition', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockOpenMeteo(page);
+  });
+
   test('1. 3D PBR silk WebGL canvas renders across Light/Dark x Luxury/Aurora with radial toggle & tactile drag ripple', async ({
     page,
   }) => {
