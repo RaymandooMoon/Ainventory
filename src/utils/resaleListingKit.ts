@@ -1,4 +1,5 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import { buildResaleListingProof } from '../shared/resaleListingProof.js';
 
 export type ResalePlatformKey = 'danggeun' | 'bunjang' | 'kream';
 
@@ -31,11 +32,44 @@ export interface ResaleGarmentInput
   care_tip?: string | null;
   last_washed_date?: string | null;
   wash_count?: number | null;
+  dry_clean_count?: number | null;
+  purchase_date?: string | null;
+  purchase_store?: string | null;
+  purchase_price?: number | null;
+  acquisition_type?: string | null;
+  ownership_proof_method?: string | null;
+  receipt_image_url?: string | null;
+  receipt_verified_at?: string | null;
+  receipt_meta?: object | string | null;
+  receipt_meta_json?: string | null;
+  receipt?: object | string | null;
+  care_profile?: object | null;
+  garment_details?: object | string | null;
+  garment_details_json?: string | null;
+  care_events?: ReadonlyArray<object> | null;
+  careEvents?: ReadonlyArray<object> | null;
+  care_history?: ReadonlyArray<object> | null;
+  repairs?: ReadonlyArray<object> | null;
+  repair_count?: number | null;
+  has_repairs?: boolean | null;
+  wear_logs?: ReadonlyArray<object> | null;
+  barcode?: string | null;
+  product_code?: string | null;
   image_url?: string | null;
   official_measurements?: {
     selected_size?: string;
     metrics?: Record<string, number>;
   } | null;
+}
+
+export interface ResaleListingCopyOptions {
+  includePurchaseProof?: boolean;
+  includeCareHistory?: boolean;
+  receipt?: object | string | null;
+  lastWashedDate?: string | null;
+  careEvents?: ReadonlyArray<object> | null;
+  repairs?: ReadonlyArray<object> | null;
+  wearLogs?: ReadonlyArray<object> | null;
 }
 
 const MEASUREMENT_LABELS: Record<string, { ko: string; en: string }> = {
@@ -94,7 +128,8 @@ export function computeConditionGrade(wearCount: number): { code: string; ko: st
 export function generateResaleListingCopy(
   garment: ResaleGarmentInput,
   platform: ResalePlatformKey = 'danggeun',
-  lang: 'ko' | 'en' | string = 'ko'
+  lang: 'ko' | 'en' | string = 'ko',
+  options: ResaleListingCopyOptions = {}
 ): { title: string; body: string; recommendedPrice: number } {
   const isEn = lang === 'en';
   const brand = String(garment?.brand || '').trim();
@@ -106,6 +141,19 @@ export function generateResaleListingCopy(
   const metrics = extractResaleMeasurementRows(garment, lang);
   const material = String(garment?.material_composition || garment?.fabric || '').trim();
   const color = String(garment?.color_name || '').trim();
+  const includePurchaseProof = options.includePurchaseProof !== false;
+  const includeCareHistory = options.includeCareHistory !== false;
+  const proof = buildResaleListingProof(garment, {
+    lang: isEn ? 'en' : 'ko',
+    receipt: options.receipt ?? null,
+    lastWashedDate: options.lastWashedDate ?? null,
+    careEvents: options.careEvents ?? null,
+    repairs: options.repairs ?? null,
+    wearLogs: options.wearLogs ?? null,
+  });
+  const purchaseLines =
+    includePurchaseProof && proof.purchase.bulletLine ? [proof.purchase.bulletLine] : [];
+  const careLines = includeCareHistory ? [...proof.care.bulletLines] : [];
 
   const title = [brand, name, size ? `(${size})` : ''].filter(Boolean).join(' ');
 
@@ -120,6 +168,8 @@ export function generateResaleListingCopy(
       ...(metrics.length > 0
         ? [`- Measurements: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
         : []),
+      ...purchaseLines,
+      ...careLines,
       ...(recommendedPrice > 0
         ? [`- Suggested Price: ₩${recommendedPrice.toLocaleString('en-US')}`]
         : []),
@@ -148,7 +198,8 @@ export function generateResaleListingCopy(
     ...(metrics.length > 0
       ? [`• 실측: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
       : []),
-    ...(garment?.care_tip ? [`• 관리: ${garment.care_tip}`] : []),
+    ...purchaseLines,
+    ...careLines,
     ...(recommendedPrice > 0
       ? [`• 희망 판매가: ${recommendedPrice.toLocaleString('ko-KR')}원`]
       : []),

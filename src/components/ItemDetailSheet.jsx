@@ -68,6 +68,7 @@ import {
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,
 } from '../shared/garmentAcquisition.js';
+import { parseSafePriceKrw } from '../shared/resaleListingProof.js';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
@@ -2187,7 +2188,16 @@ function ItemDetailContent({
           name,
           brand,
           fabric,
-          price: Number(price) || garment.price || 0,
+          size: size.trim(),
+          material_composition: materialComposition.trim(),
+          price: parseSafePriceKrw(price) ?? 0,
+          purchase_date: purchaseDate.trim(),
+          purchase_store: purchaseStore.trim(),
+          care_tip: careTip.trim(),
+          garment_details: {
+            ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
+            care_profile: careProfile,
+          },
         }}
         lang={lang}
         showToast={showToast}
