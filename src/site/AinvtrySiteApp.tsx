@@ -612,6 +612,7 @@ export default function AinvtrySiteApp() {
         !newsletterOpen &&
         !offlineModalOpen &&
         !offlineGameInlineOpen &&
+        !settingsOpen &&
         activeStageRef.current !== 'hero'
       ) {
         e.preventDefault();
@@ -636,6 +637,7 @@ export default function AinvtrySiteApp() {
     newsletterOpen,
     offlineGameInlineOpen,
     offlineModalOpen,
+    settingsOpen,
     stageTracker,
   ]);
 
@@ -1010,9 +1012,10 @@ export default function AinvtrySiteApp() {
     });
   }, [lang]);
 
-  // Display settings popover: close on outside press or Escape, and return focus to its trigger
+  // Display settings popover: focus moves in on open; outside press or Escape closes it
   useEffect(() => {
     if (!settingsOpen) return undefined;
+    settingsPanelRef.current?.querySelector<HTMLElement>('button, input')?.focus();
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target instanceof Node ? e.target : null;
       if (!target) return;
@@ -1367,6 +1370,8 @@ export default function AinvtrySiteApp() {
                 aria-expanded={analyticsOpen}
                 onClick={() => {
                   triggerHaptic('selection');
+                  // The sheet returns focus to whatever had it, so hand it to the trigger that stays
+                  settingsTriggerRef.current?.focus();
                   setSettingsOpen(false);
                   setAnalyticsOpen(true);
                 }}

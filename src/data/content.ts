@@ -460,7 +460,6 @@ export interface SiteCopy {
     readonly switchToDark: string;
     readonly switchLang: string;
     readonly opacityLabel: string;
-    readonly opacityHint: string;
   };
   readonly subtabs: {
     readonly studioPreview: string;
@@ -737,7 +736,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       switchToDark: 'Dark',
       switchLang: 'KO',
       opacityLabel: 'Glass',
-      opacityHint: 'Drag up for more transparency, drag down for less',
     },
     subtabs: {
       studioPreview: 'App',
@@ -2207,7 +2205,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       switchToDark: '다크',
       switchLang: 'EN',
       opacityLabel: '투명도',
-      opacityHint: '위로 드래그하면 투명도가 높아지고, 아래로 내리면 낮아집니다',
     },
     subtabs: {
       studioPreview: '앱',

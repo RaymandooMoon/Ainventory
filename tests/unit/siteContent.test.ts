@@ -696,6 +696,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       'A language the visitor picked must win over the device locale on the next visit'
     );
 
+    // Escape closes the settings popover only, not the stage behind it, and focus follows it
+    assert.match(siteAppSrc, /!offlineGameInlineOpen &&\s+!settingsOpen &&\s+activeStageRef\.current !== 'hero'/);
+    assert.match(siteAppSrc, /settingsPanelRef\.current\?\.querySelector<HTMLElement>\('button, input'\)\?\.focus\(\)/);
+
     const marbleToggleIdx = siteAppSrc.indexOf('data-testid="site-marble-mode-toggle"');
     const visualToggleIdx = siteAppSrc.indexOf('data-testid="site-visual-style-toggle"');
     assert.ok(marbleToggleIdx > 0 && visualToggleIdx > 0, 'Both top-right icon buttons must exist');
