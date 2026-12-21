@@ -31,19 +31,22 @@ import {
 } from '../utils/resaleListingKit.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
+import ResaleDonateTab from './ResaleDonateTab.tsx';
 import './ResaleListingKitModal.css';
 
 export interface ResaleListingKitModalProps {
   open: boolean;
   onClose: () => void;
-  initialTab?: 'resale' | 'ootd';
+  initialTab?: 'resale' | 'ootd' | 'donate';
   garment?: ResaleGarmentInput | null;
   outfitGarments?: GarmentRecord[];
+  closetGarments?: GarmentRecord[];
   outfitTitle?: string;
   weatherLabel?: string;
   snapshotUrl?: string;
   lang?: 'ko' | 'en' | string;
   showToast?: (message: string) => void;
+  onGarmentsUpdated?: (garments: GarmentRecord[]) => void;
 }
 
 export default function ResaleListingKitModal({
@@ -52,14 +55,16 @@ export default function ResaleListingKitModal({
   initialTab = 'resale',
   garment = null,
   outfitGarments = [],
+  closetGarments = [],
   outfitTitle = '',
   weatherLabel = '',
   snapshotUrl = '',
   lang = 'ko',
   showToast,
+  onGarmentsUpdated,
 }: ResaleListingKitModalProps) {
   const titleId = useId();
-  const [activeTab, setActiveTab] = useState<'resale' | 'ootd'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'resale' | 'ootd' | 'donate'>(initialTab);
   const [platform, setPlatform] = useState<ResalePlatformKey>('danggeun');
   const [ratio, setRatio] = useState<OotdCardRatio>('9:16');
   const [showWeather, setShowWeather] = useState(true);
@@ -335,6 +340,19 @@ export default function ResaleListingKitModal({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'donate'}
+            data-resale-tab="donate"
+            className={`resale-kit-tab-btn ${activeTab === 'donate' ? 'is-active' : ''}`}
+            onClick={() => {
+              triggerHaptic('selection');
+              setActiveTab('donate');
+            }}
+          >
+            {tx(lang, '기부', 'Donate')}
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'ootd'}
             data-resale-tab="ootd"
             className={`resale-kit-tab-btn ${activeTab === 'ootd' ? 'is-active' : ''}`}
@@ -347,6 +365,18 @@ export default function ResaleListingKitModal({
           </button>
         </div>
 
+        {activeTab === 'donate' && (
+          <ResaleDonateTab
+            garment={targetGarment as unknown as GarmentRecord | null}
+            closetGarments={closetGarments}
+            outfitGarments={outfitGarments}
+            lang={lang}
+            showToast={showToast}
+            onGarmentsUpdated={onGarmentsUpdated}
+          />
+        )}
+
+        {activeTab !== 'donate' && (
         <div className="resale-kit-body">
           {activeTab === 'resale' && targetGarment ? (
             <>
@@ -597,7 +627,9 @@ export default function ResaleListingKitModal({
             </>
           )}
         </div>
+        )}
 
+        {activeTab !== 'donate' && (
         <footer className="resale-kit-footer">
           {activeTab === 'resale' ? (
             <>
@@ -651,6 +683,7 @@ export default function ResaleListingKitModal({
             </>
           )}
         </footer>
+        )}
       </div>
     </div>
   );

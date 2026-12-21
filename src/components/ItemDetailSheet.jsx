@@ -165,6 +165,7 @@ const CARE_TUMBLE_OPTIONS = [
 function ItemDetailContent({
   user,
   garment,
+  closetGarments = [],
   realClosets = [],
   activeRealClosetKey = '',
   lang = 'ko',
@@ -2199,6 +2200,10 @@ function ItemDetailContent({
             care_profile: careProfile,
           },
         }}
+        closetGarments={closetGarments}
+        onGarmentsUpdated={(updatedList) => {
+          updatedList.forEach((item) => onUpdated?.(item));
+        }}
         lang={lang}
         showToast={showToast}
       />
@@ -2209,6 +2214,7 @@ function ItemDetailContent({
 export default function ItemDetailSheet({
   user,
   garment,
+  closetGarments = [],
   realClosets = [],
   activeRealClosetKey = '',
   open,
@@ -2242,6 +2248,7 @@ export default function ItemDetailSheet({
         key={`${garment.id}-${lang}`}
         user={user}
         garment={garment}
+        closetGarments={closetGarments}
         realClosets={realClosets}
         activeRealClosetKey={activeRealClosetKey}
         lang={lang}

@@ -27,6 +27,7 @@ import {
 } from '../services/laundryBasketStore.ts';
 import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
+import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
@@ -156,7 +157,10 @@ export default function WardrobeView({
     [realClosets, activeCloset]
   );
   const isSharedCloset = Boolean(activeRealClosetMeta?.closetType === 'shared');
-  const displaySourceGarments = garments;
+  const displaySourceGarments = useMemo(
+    () => filterActiveClosetGarments(garments),
+    [garments]
+  );
   const targetAddClosetKey = activeCloset;
 
   const ownerFilterOptions = useMemo(() => {

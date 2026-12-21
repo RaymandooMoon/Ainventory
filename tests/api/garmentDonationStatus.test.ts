@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-garment-donate-api-'));
+const isolatedDbPath = path.join(tmpDir, 'donate-status.db');
+const isolatedOutboxDir = path.join(tmpDir, 'outbox');
+process.env.AINVENTORY_DB_PATH = isolatedDbPath;
+process.env.FORCE_SQLJS = '1';
+process.env.NODE_ENV = 'test';
+process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+delete process.env.CBT_INVITE_GATE_ENABLED;
+delete process.env.RESEND_API_KEY;
+
+const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+]);
+
+interface MemberSession {
+  token: string;
+  defaultCloset: string;
+}
+
+describe('API: Garment donated status persistence, active closet filter & history retention', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+
+  async function registerMember(email: string, displayName: string): Promise<MemberSession> {
+    const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, lang: 'ko' }),
+    });
+    assert.equal(otpRes.status, 200);
+    const otpBody = (await otpRes.json()) as { devOtpCode?: string; devPreviewCode?: string };
+    const code = String(otpBody.devOtpCode || otpBody.devPreviewCode || '');
+
+    const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        code,
+        password: 'Password123!',
+        displayName,
+        gender: 'female',
+        heightCm: 166,
+        weightKg: 54,
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const body = (await regRes.json()) as {
+      token: string;
+      user: { defaultCloset: string };
+    };
+    return { token: body.token, defaultCloset: body.user.defaultCloset };
+  }
+
+  before(async () => {
+    await dbMod.initDb();
+    const app = express();
+    app.disable('x-powered-by');
+    app.use('/api', createApiRouter({ outboxDir: isolatedOutboxDir }));
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server?.address() as AddressInfo;
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    if (server) {
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+    }
+    if (typeof dbMod.closeAndFlushDatabase === 'function') {
+      dbMod.closeAndFlushDatabase();
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('marks garments donated via PATCH /api/garments/:id, removes them from active closet/analytics, and keeps history intact', async () => {
+    const member = await registerMember('donate-member@example.com', 'DonateTester');
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${member.token}`,
+    };
+
+    const createA = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        name: '베이지 울 코트',
+        category: 'outer',
+        subcategory: 'coat',
+        color_name: '베이지',
+        color_hex: '#D4C4AE',
+        price: 290000,
+      }),
+    });
+    assert.equal(createA.status, 201);
+    const { garment: garmentA } = (await createA.json()) as { garment: { id: number; status: string } };
+    assert.equal(garmentA.status, 'active');
+
+    const createB = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        name: '네이비 메리노 니트',
+        category: 'top',
+        subcategory: 'knit',
+        color_name: '네이비',
+        color_hex: '#1E2C47',
+        price: 120000,
+      }),
+    });
+    assert.equal(createB.status, 201);
+    const { garment: garmentB } = (await createB.json()) as { garment: { id: number; status: string } };
+
+    const logRes = await fetch(`${baseUrl}/api/calendar`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        worn_date: '2026-12-01',
+        item_ids: [garmentA.id],
+        status: 'worn',
+        note: '기부 전 마지막 착용',
+      }),
+    });
+    assert.equal(logRes.status, 201);
+
+    // Mark garment A as donated
+    const patchRes = await fetch(`${baseUrl}/api/garments/${garmentA.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'donated' }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = (await patchRes.json()) as { garment: { id: number; status: string } };
+    assert.equal(patched.garment.status, 'donated');
+
+    // Default active closet excludes donated item
+    const activeRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(activeRes.status, 200);
+    const activeBody = (await activeRes.json()) as { garments: Array<{ id: number; status: string }> };
+    assert.deepEqual(activeBody.garments.map((g) => g.id), [garmentB.id]);
+
+    // Explicit status=donated & status=all queries still return donated history
+    const donatedRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=donated`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(donatedRes.status, 200);
+    const donatedBody = (await donatedRes.json()) as { garments: Array<{ id: number; status: string }> };
+    assert.deepEqual(donatedBody.garments.map((g) => g.id), [garmentA.id]);
+
+    const allRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=all`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(allRes.status, 200);
+    const allBody = (await allRes.json()) as { garments: Array<{ id: number }> };
+    assert.equal(allBody.garments.length, 2);
+
+    // Calendar wear history and account export preserve the donated garment
+    const calRes = await fetch(
+      `${baseUrl}/api/calendar?closet=${encodeURIComponent(member.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(calRes.status, 200);
+    const calBody = (await calRes.json()) as {
+      logs: Array<{ items: Array<{ id: number; status: string }> }>;
+    };
+    assert.equal(calBody.logs[0]?.items[0]?.id, garmentA.id);
+    assert.equal(calBody.logs[0]?.items[0]?.status, 'donated');
+
+    const exportRes = await fetch(`${baseUrl}/api/account/export`, {
+      headers: { Authorization: `Bearer ${member.token}` },
+    });
+    assert.equal(exportRes.status, 200);
+    const exportBody = (await exportRes.json()) as {
+      backup: { garments: Array<{ id: number; status: string }> };
+    };
+    assert.equal(
+      exportBody.backup.garments.find((g) => g.id === garmentA.id)?.status,
+      'donated'
+    );
+
+    // Active analytics excludes donated garment
+    const analyticsRes = await fetch(
+      `${baseUrl}/api/analytics?closet=${encodeURIComponent(member.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(analyticsRes.status, 200);
+    const analyticsBody = (await analyticsRes.json()) as { totalItems: number };
+    assert.equal(analyticsBody.totalItems, 1);
+
+    // Invalid status values are rejected with 400
+    const badPatch = await fetch(`${baseUrl}/api/garments/${garmentB.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'not_a_real_status' }),
+    });
+    assert.equal(badPatch.status, 400);
+    const badPatchBody = (await badPatch.json()) as { code?: string };
+    assert.equal(badPatchBody.code, 'INVALID_GARMENT_STATUS');
+
+    const badQuery = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=not_a_real_status`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(badQuery.status, 400);
+  });
+});

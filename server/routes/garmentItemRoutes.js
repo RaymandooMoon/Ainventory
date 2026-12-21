@@ -12,6 +12,7 @@
  */
 
 import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcquisition.js';
+import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
   isWishlistClosetKey,
@@ -90,7 +91,17 @@ export function registerGarmentItemRoutes(router, deps) {
       nextCategory !== existing.category || body.subcategory !== undefined
         ? nextSpec.slotKey
         : existing.slot_key;
-    const nextStatus = body.status !== undefined ? String(body.status).trim() : existing.status;
+    let nextStatus = existing.status;
+    if (body.status !== undefined) {
+      const normalizedStatus = normalizeGarmentStatus(body.status);
+      if (!normalizedStatus) {
+        return res.status(400).json({
+          error: '유효하지 않은 의류 상태입니다.',
+          code: 'INVALID_GARMENT_STATUS',
+        });
+      }
+      nextStatus = normalizedStatus;
+    }
     const nextFav =
       body.is_favorite !== undefined ? (body.is_favorite ? 1 : 0) : existing.is_favorite;
     const nextName =

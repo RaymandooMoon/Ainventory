@@ -119,6 +119,7 @@ export interface StudioAuxiliaryDialogsProps {
   readonly onCloseExplanationPopup: () => void;
   readonly onRestoreActiveVariant: () => void;
   readonly onSwapSlotGarment: (slotKey: string, replacement: GarmentRecord) => void;
+  readonly onGarmentsUpdated?: (garments: GarmentRecord[]) => void;
 }
 
 interface StreetSaggingPromptSheetProps {
@@ -414,6 +415,8 @@ function StudioFeatureModals(props: StudioAuxiliaryDialogsProps) {
         onClose={props.onCloseOotdShare}
         initialTab="ootd"
         outfitGarments={props.equippedItems as GarmentRecord[]}
+        closetGarments={props.garments as GarmentRecord[]}
+        onGarmentsUpdated={props.onGarmentsUpdated}
         outfitTitle={props.resolvedOotdTitle}
         weatherLabel={props.resolvedOotdWeatherLabel}
         lang={lang}

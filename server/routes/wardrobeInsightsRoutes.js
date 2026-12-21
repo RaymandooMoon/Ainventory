@@ -27,6 +27,7 @@ import {
   fetchTomorrowWeather,
   prepareWeatherRecommendationPlan,
 } from '../engine.js';
+import { filterActiveClosetGarments } from '../../src/shared/garmentStatus.js';
 import { shiftIsoDate } from '../../src/shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../../src/shared/premiumFeatures.js';
 
@@ -324,9 +325,11 @@ async function handleAnalytics(req, res, deps) {
   }
 
   const inSpec = deps.buildClosetInClause(realOnlyClosets, 'closet_owner');
-  const garments = (
-    await db.prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`).all(...inSpec.params)
-  ).map(deps.parseGarmentRow);
+  const garments = filterActiveClosetGarments(
+    (
+      await db.prepare(`SELECT * FROM garments WHERE ${inSpec.clause}`).all(...inSpec.params)
+    ).map(deps.parseGarmentRow)
+  );
   const passedChecks = await db
     .prepare(
       `SELECT * FROM shopping_checks WHERE ${inSpec.clause} AND LOWER(TRIM(COALESCE(decision, ''))) IN ('passed', 'skip')`

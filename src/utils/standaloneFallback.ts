@@ -6,6 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { colorSimilarityScore } from '../shared/colorMath.js';
+import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
 import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
   ACCESSORY_JEWELRY_CATALOG,
@@ -1516,7 +1517,20 @@ export async function handleStandaloneApiFallback(
   if (pathname === '/garments' && method === 'GET') {
     const reqCat = params.get('category') || 'all';
     const reqQuery = (params.get('q') || '').trim().toLowerCase();
+    const rawStatus = (params.get('status') || '').trim().toLowerCase();
+    const includeInactive =
+      rawStatus === 'all' || (params.get('include_inactive') || '').trim() === '1';
     let filtered = seededGarments;
+    if (rawStatus && rawStatus !== 'all') {
+      const normalized = normalizeGarmentStatus(rawStatus);
+      filtered = normalized
+        ? filtered.filter(
+            (g) => String(g.status || 'active').trim().toLowerCase() === normalized
+          )
+        : [];
+    } else if (!includeInactive) {
+      filtered = filterActiveClosetGarments(filtered);
+    }
     if (reqCat && reqCat !== 'all') {
       filtered = filtered.filter((g) => g.category === reqCat);
     }
@@ -1588,6 +1602,38 @@ export async function handleStandaloneApiFallback(
     allCustom.unshift(created);
     saveCustomStandaloneGarments(allCustom);
     return { ok: true, garment: created };
+  }
+
+  if (/^\/garments\/-?\d+$/.test(pathname) && method === 'PATCH') {
+    const targetId = Number(pathname.split('/')[2]);
+    const nextStatus =
+      body.status !== undefined ? normalizeGarmentStatus(body.status) : undefined;
+    if (body.status !== undefined && !nextStatus) {
+      throw createHttpError('유효하지 않은 의류 상태입니다.', 400);
+    }
+    const allCustom = loadCustomStandaloneGarments();
+    let updated: GarmentRecord | null = null;
+    const nextCustom = allCustom.map((g) => {
+      if (Number(g.id) !== targetId) return g;
+      updated = {
+        ...g,
+        ...(nextStatus ? { status: nextStatus } : {}),
+      };
+      return updated;
+    });
+    if (updated) {
+      saveCustomStandaloneGarments(nextCustom);
+      return { ok: true, garment: updated };
+    }
+    const matchedSample = seededGarments.find((g) => Number(g.id) === targetId);
+    if (matchedSample) {
+      const patchedSample: GarmentRecord = {
+        ...matchedSample,
+        ...(nextStatus ? { status: nextStatus } : {}),
+      };
+      return { ok: true, garment: patchedSample };
+    }
+    throw createHttpError('아이템을 찾을 수 없습니다.', 404);
   }
 
   if (pathname.startsWith('/garments/') && method === 'DELETE') {

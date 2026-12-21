@@ -8,6 +8,7 @@ import {
   inferBagCarrySpec,
   resolveManifestSlotAndGlb,
 } from '../../src/shared/garmentTaxonomy.js';
+import { INACTIVE_CLOSET_STATUSES, normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
 import {
   isWishlistClosetKey,
@@ -69,7 +70,20 @@ export function registerGarmentCrudRoutes(router, deps) {
       }
     }
 
-    const { category = 'all', q = '', include_wishlist = '0' } = req.query;
+    const { category = 'all', q = '', include_wishlist = '0', status = '' } = req.query;
+    const rawStatus = String(status || '').trim().toLowerCase();
+    const includeInactive =
+      rawStatus === 'all' || String(req.query.include_inactive || '').trim() === '1';
+    let requestedStatus = null;
+    if (rawStatus && rawStatus !== 'all') {
+      requestedStatus = normalizeGarmentStatus(rawStatus);
+      if (!requestedStatus) {
+        return res.status(400).json({
+          error: '유효하지 않은 의류 상태입니다.',
+          code: 'INVALID_GARMENT_STATUS',
+        });
+      }
+    }
     const inSpec = buildClosetInClause(authz.closets, 'g.closet_owner');
     let sql = `SELECT g.*, u.display_name AS owner_display_name
                FROM garments g
@@ -77,6 +91,14 @@ export function registerGarmentCrudRoutes(router, deps) {
                WHERE ${inSpec.clause}`;
     const params = [...inSpec.params];
 
+    if (requestedStatus) {
+      sql += " AND COALESCE(g.status, 'active') = ?";
+      params.push(requestedStatus);
+    } else if (!includeInactive) {
+      const inactivePlaceholders = INACTIVE_CLOSET_STATUSES.map(() => '?').join(', ');
+      sql += ` AND COALESCE(g.status, 'active') NOT IN (${inactivePlaceholders})`;
+      params.push(...INACTIVE_CLOSET_STATUSES);
+    }
     if (category && category !== 'all') {
       sql += ' AND g.category = ?';
       params.push(String(category));
@@ -163,11 +185,14 @@ export function registerGarmentCrudRoutes(router, deps) {
       targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife';
     const explicitSeed = Boolean(req.body?.explicitSeed);
 
+    const inactivePlaceholders = INACTIVE_CLOSET_STATUSES.map(() => '?').join(', ');
     if (!isBuiltInSeedCloset && !explicitSeed) {
       const rows = (
         await db
-          .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC')
-          .all(targetCloset)
+          .prepare(
+            `SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(status, 'active') NOT IN (${inactivePlaceholders}) ORDER BY is_favorite DESC, id DESC`
+          )
+          .all(targetCloset, ...INACTIVE_CLOSET_STATUSES)
       ).map(parseGarmentRow);
       return res.json({
         ok: true,
@@ -185,8 +210,10 @@ export function registerGarmentCrudRoutes(router, deps) {
       (isBuiltInSeedCloset ? await ensureCyberDemoLookSeeds(targetCloset) : 0);
     const rows = (
       await db
-        .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC')
-        .all(targetCloset)
+        .prepare(
+          `SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(status, 'active') NOT IN (${inactivePlaceholders}) ORDER BY is_favorite DESC, id DESC`
+        )
+        .all(targetCloset, ...INACTIVE_CLOSET_STATUSES)
     ).map(parseGarmentRow);
     res.json({ ok: true, inserted: insertedCount, insertedCount, garments: rows });
   });
@@ -432,7 +459,19 @@ export function registerGarmentCrudRoutes(router, deps) {
       wishlist_url || (officialAuthData ? officialAuthData.official_source_url : '')
     );
     const resolvedWishlistPriority = normalizeWishlistPriority(wishlist_priority, 'medium');
-    const resolvedStatus = targetIsWishlist ? 'wishlist' : String(status || 'active').trim();
+    let resolvedStatus = 'active';
+    if (targetIsWishlist) {
+      resolvedStatus = 'wishlist';
+    } else if (status !== undefined && status !== null && String(status).trim() !== '') {
+      const normalizedStatus = normalizeGarmentStatus(status);
+      if (!normalizedStatus) {
+        return res.status(400).json({
+          error: '유효하지 않은 의류 상태입니다.',
+          code: 'INVALID_GARMENT_STATUS',
+        });
+      }
+      resolvedStatus = normalizedStatus;
+    }
 
     if (!finalName || !String(finalName).trim()) {
       return res.status(400).json({ error: '옷 이름을 입력해 주세요.' });

@@ -148,6 +148,14 @@ export function resolveWeatherVisual(entry, lang = 'ko') {
 export function resolveEntryItems(entry, outfits, garmentMap) {
   if (!entry) return [];
   const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
+  const entryItemsById = new Map(
+    [
+      ...(Array.isArray(entry.items) ? entry.items : []),
+      ...(Array.isArray(matchedOutfit?.items) ? matchedOutfit.items : []),
+    ]
+      .filter(Boolean)
+      .map((item) => [Number(item.id), item])
+  );
   const rawIds =
     Array.isArray(entry.item_ids) && entry.item_ids.length > 0
       ? entry.item_ids
@@ -155,7 +163,9 @@ export function resolveEntryItems(entry, outfits, garmentMap) {
         ? matchedOutfit.item_ids
         : [];
 
-  const fromMap = rawIds.map((id) => garmentMap.get(Number(id))).filter(Boolean);
+  const fromMap = rawIds
+    .map((id) => garmentMap.get(Number(id)) || entryItemsById.get(Number(id)))
+    .filter(Boolean);
   if (fromMap.length > 0) return fromMap;
 
   if (Array.isArray(entry.items) && entry.items.length > 0) {
