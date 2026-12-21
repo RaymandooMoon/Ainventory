@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkDistributedRateLimit, createApiRouter } from './api.js';
+import { checkDistributedRateLimit, createApiRouter, sweepExpiredOnboardingDemoVisitors } from './api.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import { createCorsMiddleware } from './cors.js';
 import db, { DB_DIALECT, ROOT_DIR, UPLOADS_DIR, closeAndFlushDatabase, storage } from './db.js';
@@ -436,6 +436,15 @@ if (isDirectEntrypoint()) {
   }, SESSION_SWEEP_INTERVAL_MS);
   sessionSweepTimer.unref();
 
+  // Temporary onboarding demo accounts go 24 hours after they were made, even with no new
+  // visitor (each demo login also sweeps). Hourly, so none outlives 25 hours while running.
+  const demoVisitorSweepTimer = setInterval(() => {
+    sweepExpiredOnboardingDemoVisitors().catch((err) => {
+      console.warn('[Server] Onboarding demo sweep warning:', err?.message || err);
+    });
+  }, 60 * 60 * 1000);
+  demoVisitorSweepTimer.unref();
+
   const server = app.listen(PORT, HOST, () => {
     process.stdout.write(
       `[A inventory 2.5D] Server listening on http://${HOST}:${PORT} (db=${DB_DIALECT}, storage=${storage.mode})\n`
@@ -448,6 +457,7 @@ if (isDirectEntrypoint()) {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(sessionSweepTimer);
+    clearInterval(demoVisitorSweepTimer);
     process.stdout.write(`[A inventory 2.5D] Received ${signal}, flushing database and closing server...\n`);
     const finalize = async () => {
       try {

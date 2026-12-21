@@ -124,7 +124,10 @@ import {
   registerAuthSessionAndUploadsRoutes,
   registerUserStateAndTelemetryRoutes,
 } from './routes/authSessionAndUserStateRoutes.js';
-import { registerAuthAccountProfileRoutes } from './routes/authAccountProfileRoutes.js';
+import {
+  purgeExpiredOnboardingDemoVisitors,
+  registerAuthAccountProfileRoutes,
+} from './routes/authAccountProfileRoutes.js';
 import { registerChildProfileRoutes } from './routes/childProfileRoutes.js';
 import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
@@ -285,6 +288,14 @@ function checkRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
   entry.count += 1;
   entry.lastAt = now;
   return { allowed: true, remaining: maxCount - entry.count, retryAfterSec: 0 };
+}
+
+/** Deletes temporary onboarding demo accounts older than 24 hours (server sweep timer and demo login). */
+export function sweepExpiredOnboardingDemoVisitors(nowMs = Date.now()) {
+  return purgeExpiredOnboardingDemoVisitors(
+    { unlinkUploadIfUnreferenced, sanitizeOwnerPrefix, rateBuckets, sanitizeSafeSlug },
+    nowMs
+  );
 }
 
 export async function checkDistributedRateLimit(bucketKey, maxCount, windowMs = WINDOW_MS) {
@@ -1146,6 +1157,7 @@ export function createApiRouter(options = {}) {
     mailerOptions,
     issueUserSession,
     formatUserPayload,
+    purgeExpiredOnboardingDemoVisitors: sweepExpiredOnboardingDemoVisitors,
     limits: {
       MAX_DISPATCH_PER_WINDOW,
       MAX_VERIFY_FAILS_PER_WINDOW,

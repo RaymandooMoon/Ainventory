@@ -13,7 +13,7 @@ import db, {
   hashPassword,
   verifyPassword,
 } from '../db.js';
-import { ensureFreshOnboardingDemoAccount } from '../onboardingDemoAccount.js';
+import { createOnboardingDemoVisitorAccount } from '../onboardingDemoAccount.js';
 import { resolvePublicOrigin } from '../googleOAuthService.js';
 import { isClosetKeyTaken } from '../closetService.js';
 import { assignUserRole } from '../rbac.js';
@@ -662,8 +662,15 @@ async function handleSiteDemo(req, res, deps) {
   return res.json({ token, user: await deps.formatUserPayload(demoUser) });
 }
 
+/**
+ * "Try onboarding from the start": every press gets its own temporary demo account, so two
+ * visitors at the same time no longer reset each other. Accounts older than 24 hours are
+ * swept here first (best effort); AI usage of all demo accounts shares one pool.
+ */
 async function handleOnboardingDemo(req, res, deps) {
-  const rate = deps.checkRateLimit(`onboarding-demo:${req.ip || 'local'}`, 30);
+  // Each press now creates a row: allow fewer presses per address than the shared reset did,
+  // counted across server instances (shared table on Postgres).
+  const rate = await deps.checkDistributedRateLimit(`onboarding-demo:${req.ip || 'local'}`, 20);
   if (!rate.allowed) {
     return res.status(429).json({
       error: `온보딩 데모 요청이 너무 많습니다. ${rate.retryAfterSec}초 후에 다시 시도해 주세요.`,
@@ -671,7 +678,14 @@ async function handleOnboardingDemo(req, res, deps) {
       retryAfterSec: rate.retryAfterSec,
     });
   }
-  const demoUser = await ensureFreshOnboardingDemoAccount();
+  if (typeof deps.purgeExpiredOnboardingDemoVisitors === 'function') {
+    try {
+      await deps.purgeExpiredOnboardingDemoVisitors();
+    } catch (err) {
+      console.warn('[OnboardingDemo] Expired visitor sweep failed:', err?.message || err);
+    }
+  }
+  const demoUser = await createOnboardingDemoVisitorAccount();
   if (!demoUser) {
     return res.status(503).json({ error: '온보딩 데모 계정을 준비할 수 없습니다.' });
   }

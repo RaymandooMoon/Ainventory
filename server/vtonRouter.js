@@ -19,7 +19,7 @@ import {
   hasPermission,
 } from './rbac.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
-import { checkAndConsumeAiQuota } from './aiQuotaService.js';
+import { checkAndConsumeAiQuota, refundAiQuotaUnit } from './aiQuotaService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
 import {
   enqueueVtonJob,
@@ -41,7 +41,7 @@ import {
   createVtonPreviewRouteHandlers,
 } from './vtonPreviewRoutes.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
-import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
+import { resolveQuotaTierForUser, resolveQuotaUserIdForUser } from './onboardingDemoAccount.js';
 import {
   AI_CONSENT_REQUIRED_STATUS,
   buildAiConsentRequiredBody,
@@ -152,6 +152,7 @@ function createRequireVtonSessionOrSample(targetDb = db) {
                s.expires_at,
                u.id,
                u.username,
+               u.auth_provider,
                u.role,
                u.default_closet,
                u.height_cm,
@@ -627,7 +628,7 @@ export function createVtonRouter(options = {}) {
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
       });
       const quota = await checkAndConsumeAiQuota(targetDb, {
-        userId: req.vtonAuth.userRow.id,
+        userId: resolveQuotaUserIdForUser(req.vtonAuth.userRow, req.vtonAuth.userRow.id),
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
         subscriptionTier: resolveQuotaTierForUser(req.vtonAuth.userRow, effectiveSub.tier),
         feature: 'vton_synthesize',
@@ -728,14 +729,31 @@ export function createVtonRouter(options = {}) {
         .digest('hex')
         .slice(0, 20);
       const lockKey = `vton:joblock:${userId ?? 'guest'}:${lockHash}`;
+      const quotaUserId = req.vtonAuth?.userRow
+        ? resolveQuotaUserIdForUser(req.vtonAuth.userRow, req.vtonAuth.userRow.id)
+        : null;
+      const consumedUnits = Number(req.vtonQuotaUnitsConsumed || 0);
+      // The fitting was charged before the job was accepted: give it back when no job starts
+      // (duplicate rejected, or queueing failed). Matters more now that demo visitors share one pool.
+      const refundUnqueued = async (reason) => {
+        if (!quotaUserId || !(consumedUnits > 0)) return;
+        await refundAiQuotaUnit(targetDb, {
+          userId: quotaUserId,
+          feature: 'vton_synthesize',
+          units: consumedUnits,
+          reason,
+        }).catch(() => {});
+      };
 
       let lockAcquired = false;
+      let jobQueued = false;
       try {
         const lockResult = await acquireDistributedLock(targetDb, lockKey, {
           ownerId: lockOwner,
           ttlMs: 90_000,
         });
         if (!lockResult?.acquired) {
+          await refundUnqueued('vton_job_duplicate');
           return res.status(409).json({
             ok: false,
             code: 'VTON_JOB_ALREADY_RUNNING',
@@ -747,7 +765,8 @@ export function createVtonRouter(options = {}) {
         const job = await enqueueVtonJob(targetDb, {
           userId,
           params: synthParams,
-          quotaUnits: Number(req.vtonQuotaUnitsConsumed || 0),
+          quotaUnits: consumedUnits,
+          quotaUserId,
           executor: async (reportProgress) => {
             const startedAt = Date.now();
             try {
@@ -769,6 +788,7 @@ export function createVtonRouter(options = {}) {
             }
           },
         });
+        jobQueued = true;
         res.setHeader('Cache-Control', 'private, no-store');
         return res.status(202).json({
           ok: true,
@@ -776,6 +796,7 @@ export function createVtonRouter(options = {}) {
           quota: req.vtonQuota || null,
         });
       } catch (err) {
+        if (!jobQueued) await refundUnqueued('vton_job_not_queued');
         if (lockAcquired) {
           await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});
         }

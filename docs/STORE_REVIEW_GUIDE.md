@@ -11,7 +11,7 @@
 ## 1. Reviewer Demo Access & Walkthrough
 
 1. **Zero-Friction CBT Demo**:
-   - Launch the app, tap **"시작하기" / "Get started"**, then **"온보딩 처음부터 체험하기" / "Try onboarding from the start"**. This signs in to the shared demo member account (`onboarding_demo`) with no invite code or password; it resets on every demo sign-in. Deleting the account there erases its data and signs you out instead of removing the shared account (owner decision 18, still being implemented — confirm before submission; see `docs/STORE_SUBMISSION_CHECKLIST.md` §3-5).
+   - Launch the app, tap **"시작하기" / "Get started"**, then **"온보딩 처음부터 체험하기" / "Try onboarding from the start"**. This creates a temporary demo member account just for that visitor (`onboarding_demo_v_…`) with no invite code or password, starting onboarding at step 1; it is deleted automatically after 24 hours, and all demo accounts share one AI allowance. Deleting the account there removes that temporary account and its data and signs you out (see `docs/STORE_SUBMISSION_CHECKLIST.md` §3-5).
    - **"샘플 옷장으로 체험하기" / "Explore with Sample Closet"** opens a read-only sample closet.
    - Reviewers can inspect the **Outfit Studio (3D & AI Try-On)**, **My Wardrobe (Closet + Wishlist + Smart Laundry Basket)**, **Calendar (Wear Logs & Travel Packing Lists)**, and **Wardrobe Report (Mindful Savings, Gap Recommendations, Resale Listing Kit)**.
 2. **Pro Tier Review Unlock (No Credit Card Required)**:

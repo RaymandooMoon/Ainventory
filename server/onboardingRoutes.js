@@ -15,6 +15,7 @@ import {
   selectStarterCapsule6,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { checkAndConsumeAiQuota } from './aiQuotaService.js';
+import { resolveQuotaUserIdForUser } from './onboardingDemoAccount.js';
 import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { AI_CONSENT_REQUIRED_CODE, hasAiProcessingConsent } from './aiProcessingConsent.js';
@@ -299,7 +300,7 @@ export function mountOnboardingRoutes(
       const consentGiven = hasAiProcessingConsent(userRow);
       if (consentGiven) {
         const quota = await checkAndConsumeAiQuota(db, {
-          userId: req.user.id,
+          userId: resolveQuotaUserIdForUser(userRow, req.user.id),
           role: req.user.role || userRow.role || 'member',
           feature: 'onboarding_vision',
           units: 1,

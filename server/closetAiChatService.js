@@ -24,6 +24,7 @@
  */
 
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { resolveCreditUserIdForUser } from './onboardingDemoAccount.js';
 import {
   consumeManagedAiCredit,
   decryptUserOpenRouterKey,
@@ -492,8 +493,8 @@ function buildManagedGeminiCandidateModels(env) {
 }
 
 async function runManagedGeminiRoute(db, ctx, debit) {
-  const { env, uid } = ctx;
-  const { state, refundOnce } = createManagedCreditRefunder(db, { userId: uid, debit });
+  const { env, creditUid } = ctx;
+  const { state, refundOnce } = createManagedCreditRefunder(db, { userId: creditUid, debit });
   const geminiKey = String(env.GEMINI_API_KEY || '').trim();
   let fallbackReason = 'managed_model_not_configured';
   if (geminiKey && env.NODE_ENV !== 'test') {
@@ -641,7 +642,9 @@ export async function runAlwaysOnClosetChat(
     )
     .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 800) }));
 
-  const ctx = { uid, env, lang, fetchImpl, systemPrompt, safeHistory, cleanMessage, digest, validIds };
+  // Onboarding demo visitors share one monthly credit allowance (the shared demo account's).
+  const creditUid = await resolveCreditUserIdForUser(user);
+  const ctx = { uid, creditUid, env, lang, fetchImpl, systemPrompt, safeHistory, cleanMessage, digest, validIds };
 
   let outcome;
   // Route 1: Track A — User's OpenRouter OAuth PKCE key (0 managed credits)
@@ -651,7 +654,7 @@ export async function runAlwaysOnClosetChat(
   } else {
     // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
     const debit = await consumeManagedAiCredit(db, {
-      userId: uid,
+      userId: creditUid,
       units: 1,
       reason: 'closet_chat',
       subscriptionTier: user?.subscriptionTier || user?.subscription_tier || 'free',

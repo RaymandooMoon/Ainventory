@@ -35,14 +35,14 @@
 | Support URL | `https://ainvtry.com/support/` | 연락처·계정 삭제 링크·FAQ |
 | Account Deletion URL | `https://ainvtry.com/account-deletion/` (안내)<br>`https://ainvtry.com/app/account/delete` (실행) | 로그인할 수 없는 사용자는 가입 메일로 `raymond@ainvtry.com`에 요청 |
 | 심사 연락처 (이메일·전화) | 이메일 `raymond@ainvtry.com` / 전화 `확인 필요` | 대표 메일 하나로 통일(결정 7) |
-| Demo Access | 로그인 화면 `온보딩 처음부터 체험하기`(공용 `onboarding_demo` 계정, 초대 코드 없이 진입) — **심사자 계정으로 사용**(결정 15). `샘플 옷장으로 체험하기`/`사이트 데모 체험하기`는 샘플·사이트 데모(계정 삭제 불가) | 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃(결정 18, 반영됨: 누른 사람만 로그아웃) |
+| Demo Access | 로그인 화면 `온보딩 처음부터 체험하기`(누를 때마다 방문자 전용 임시 데모 계정 `onboarding_demo_v_…` 생성, 24시간 뒤 자동 삭제, 초대 코드 없이 진입) — **심사자 계정으로 사용**(결정 15). `샘플 옷장으로 체험하기`/`사이트 데모 체험하기`는 샘플·사이트 데모(계정 삭제 불가) | 임시 데모 계정에서 탈퇴하면 그 계정과 데이터가 삭제되고 로그아웃(2026-12-22 결정: 방문자끼리 서로 초기화하지 않도록 임시 계정으로 변경). 예전 공용 `onboarding_demo` 계정은 열린 세션용으로만 남고, 탈퇴 시 초기화(결정 18) |
 | 영문 심사 가이드 | [STORE_REVIEW_GUIDE.md](./STORE_REVIEW_GUIDE.md) | 심사 제출 전 최신 계정 정보·정책 문구 동기화 필요 |
 
 - [x] 공개 Privacy Policy URL 개설 (`/privacy/`, main 머지 후 Workers 배포로 공개)
 - [ ] 양 스토어 콘솔에 Privacy Policy URL 입력 및 앱 내 모달 문구와 일치 확인
 - [x] Support URL 및 공용 지원 연락처 확정 (`/support/`, 웹 삭제 페이지에도 반영)
 - [x] 심사자 진입 경로: 공용 데모 버튼(초대 코드 불필요)으로 확정
-- [ ] 공용 데모 탈퇴 시 초기화·로그아웃 동작 배포 확인 (결정 18)
+- [ ] 데모 버튼의 임시 계정 동작(방문자별 계정, 탈퇴 시 삭제·로그아웃, 24시간 뒤 자동 삭제) 배포 확인
 
 ---
 
@@ -93,7 +93,7 @@ iNVTRY (com.ainventory.app) is a Capacitor wrapper of our web app (https://ainvt
 How to sign in (no invite code or password needed):
 1. Launch the app and tap "Get started" (Korean UI: "시작하기") on the intro screen.
 2. On the sign-in screen, tap "Try onboarding from the start" (Korean UI: "온보딩 처음부터 체험하기").
-3. You are signed in to our shared demo member account and see onboarding from the first step. The demo account is reset on every demo sign-in.
+3. You are signed in to a new temporary demo member account made just for you, and see onboarding from the first step. Each demo sign-in gets its own account, so other reviewers or visitors never reset yours; it is deleted automatically after 24 hours.
 "Explore with Sample Closet" opens a read-only sample closet instead; account deletion is not available there.
 
 AI features and consent:
@@ -101,7 +101,7 @@ Body estimates and realistic virtual try-on send the user's photos and body meas
 
 Account deletion:
 Tap the "Account Settings" (person) icon at the top -> scroll to "Permanent Account & Data Deletion" -> delete -> confirm.
-On the shared demo account, deletion does not remove the shared account itself: it erases all data in it and signs you out, so the next reviewer still has a working demo. On a personal account, the account and its data are deleted immediately (payment records are kept for 5 years without identifiers, as Korean e-commerce law requires).
+On the temporary demo account, deletion removes that temporary account and all its data and signs you out; the next demo sign-in simply creates a new one. On a personal account, the account and its data are deleted immediately (payment records are kept for 5 years without identifiers, as Korean e-commerce law requires).
 Web: https://ainvtry.com/account-deletion/ (steps) and https://ainvtry.com/app/account/delete.
 
 Subscriptions & In-App Purchases (Guideline 3.1.1):
@@ -265,7 +265,7 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 | 15 (9) | 심사자 계정 | 새로 만들지 않고 현재 공용 데모 계정(`onboarding_demo`, 로그인 화면 데모 버튼, 초대 코드 없이 진입) 활용 | 결정됨. §3-5 심사 메모에 반영 |
 | 16 (10) | 진품감정 결제 주문 | 법정 보관 기간 5년, 식별정보 제거 | **반영**: 탈퇴 시 미결제 주문은 삭제, 결제된 주문은 사용자·옷 연결을 끊고 5년 보관 후 자동 삭제(`server/authenticity/paymentOrderRetention.js`) |
 | 17 (11) | 대상 연령 | 만 18세 이상. 부모가 아이 옷을 입혀 보는 경우는 보호자가 관리하는 아이 프로필로 설계([CHILD_PROFILE_DESIGN.md](./CHILD_PROFILE_DESIGN.md)) | 결정됨. 서버 시작분(`/api/child-profiles`)은 `CHILD_PROFILES_ENABLED`로 꺼 둠, 화면 없음 |
-| 18 (12) | 공용 데모 삭제 | 막음: 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃 | **반영**: 누른 사람만 로그아웃, 다른 데모 방문자는 그대로 |
+| 18 (12) | 공용 데모 삭제 | 막음: 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃 | **반영**: 누른 사람만 로그아웃, 다른 데모 방문자는 그대로. 2026-12-22부터 데모 버튼은 방문자별 임시 계정(24시간 뒤 삭제, AI 한도 공유)을 주므로 임시 계정 탈퇴는 실제 삭제 |
 | 19 (13) | Android 11 이하 위치 | 지금처럼 기본 지역으로 검색 (`ACCESS_FINE_LOCATION` 미선언) | 결정됨, 변경 없음 |
 
 ### 8-1. 남은 확인

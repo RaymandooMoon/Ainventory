@@ -189,7 +189,7 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
     // English App Review notes explain the demo sign-in and shared-demo deletion.
     const notes = checklist.slice(checklist.indexOf('### 3-5.'), checklist.indexOf('### 3-6.'));
     assert.match(notes, /Try onboarding from the start/);
-    assert.match(notes, /erases all data in it and signs you out/);
+    assert.match(notes, /removes that temporary account and all its data and signs you out/);
     assert.match(notes, /https:\/\/ainvtry\.com\/privacy\//);
   });
 });
