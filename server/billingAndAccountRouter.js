@@ -24,6 +24,7 @@ import {
   upsertPushSubscription,
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
+import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
 import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
 
 /**
@@ -214,9 +215,10 @@ export function registerBillingAndAccountRoutes(
         items: safeParseJsonArray(p.items_json, []),
       }));
     }
-    const [notificationPrefs, effectiveSub] = await Promise.all([
+    const [notificationPrefs, effectiveSub, childProfiles] = await Promise.all([
       getNotificationPrefs(db, userId),
       resolveEffectiveSubscription(db, userRow),
+      isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
     ]);
     const safeUser = {
       id: userRow.id,
@@ -249,6 +251,7 @@ export function registerBillingAndAccountRoutes(
         wearLogs,
         packingLists,
         notificationPrefs,
+        ...(childProfiles ? { childProfiles } : {}),
       },
     });
   });
