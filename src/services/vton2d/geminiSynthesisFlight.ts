@@ -2,6 +2,7 @@
  * vton2d/geminiSynthesisFlight.ts — Single Gemini synthesis flight (server sheet request, slicing, pixel QC, persistence).
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
+import { AI_CONSENT_DECLINED_REASON, isAiConsentRequiredError } from '../aiConsentGate.ts';
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
@@ -243,7 +244,9 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
             ok: false,
             fallbackReason: isServerAbort
               ? 'aborted'
-              : isServerTimeout
+              : isAiConsentRequiredError(serverErr)
+                ? AI_CONSENT_DECLINED_REASON
+                : isServerTimeout
                 ? 'vton_timeout'
                 : serverStatus === 413
                   ? 'payload_too_large'

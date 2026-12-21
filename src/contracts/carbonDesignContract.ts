@@ -237,6 +237,8 @@ export interface UserProfile {
   isPremium?: boolean;
   subscriptionSource?: string | null;
   premiumUpgradedAt?: string | null;
+  /** When the user agreed to send photos/body profile to Google Gemini (null = not given). */
+  aiProcessingConsentAt?: string | null;
   cbtFreeUpgradeAvailable?: boolean;
   ageGroup?: string | null;
   age?: number | null;

@@ -262,7 +262,12 @@ function createMetricsGetHandler(deps) {
 }
 
 export function createVtonPreviewRouteHandlers(deps) {
-  const { options, requireVtonSessionOrSample, requireVtonSynthesizePermission } = deps;
+  const {
+    options,
+    requireVtonSessionOrSample,
+    requireVtonSynthesizePermission,
+    requireAiProcessingConsent,
+  } = deps;
   const previewJsonParser = express.json({ limit: '512kb' });
   const checkDailyCap = createDailyPreviewLimiter(options.maxDailyPreviewsPerUser);
   const enforcePreviewAuth = createPreviewAuthGuard(options, requireVtonSynthesizePermission);
@@ -274,6 +279,8 @@ export function createVtonPreviewRouteHandlers(deps) {
     previewMiddleware: [
       requireVtonSessionOrSample,
       enforcePreviewAuth,
+      // Fast preview sends body measurements/profile to MeanFlow or Gemini: same consent.
+      ...(typeof requireAiProcessingConsent === 'function' ? [requireAiProcessingConsent] : []),
       enforcePreviewRateLimit,
       previewJsonParser,
       handlePreviewPost,

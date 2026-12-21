@@ -2,6 +2,7 @@
  * vton2d/progressiveSynthesisServer.ts — Progressive VTON server calls: per-angle synthesizer and single-shot 4x2 sheet path.
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
+import { AI_CONSENT_DECLINED_REASON, AI_CONSENT_REQUIRED_CODE } from '../aiConsentGate.ts';
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
@@ -45,6 +46,7 @@ export function mapVtonRequestErrorReason(
     data?: { code?: string; error?: string };
   } | null;
   const errorCode = String(errObj?.data?.code || errObj?.data?.error || '').trim();
+  if (errorCode === AI_CONSENT_REQUIRED_CODE) return AI_CONSENT_DECLINED_REASON;
   if (errObj?.status === 403 && errorCode === 'PREMIUM_REQUIRED_360') {
     return 'premium_required_360';
   }

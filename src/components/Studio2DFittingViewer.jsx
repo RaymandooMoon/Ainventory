@@ -74,6 +74,10 @@ import {
   trackFlatLayComboVisit,
 } from '../services/vton2DService.ts';
 import {
+  AI_CONSENT_DECLINED_REASON,
+  clearAiConsentDeclineCooldown,
+} from '../services/aiConsentGate.ts';
+import {
   ANGLE_SCROLL_TICKS,
   FIRST_LOOK_DELAY_MS,
   computeScrollbarLightingState,
@@ -2654,7 +2658,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         clearFirstLookCountdown();
         setAiLoading(false);
         if (outcome.reason !== 'aborted') {
-          if (isKeyActionableReason(outcome.reason)) {
+          // "Not now" on the AI consent modal also stops automatic re-runs until the user taps again.
+          if (
+            isKeyActionableReason(outcome.reason) ||
+            outcome.reason === AI_CONSENT_DECLINED_REASON
+          ) {
             configBlockedRef.current = true;
           }
           showToast(outcome.reason || 'gemini_unavailable');
@@ -2738,6 +2746,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         showToast('empty_outfit');
         return;
       }
+      clearAiConsentDeclineCooldown();
       if (forceBypass) {
         delete scenarioVtonSnapshotsRef.current[scenarioVtonKey];
         completedProgressiveKeysRef.current.delete(scenarioVtonKey);
@@ -2837,6 +2846,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         showToast('empty_outfit');
         return;
       }
+      clearAiConsentDeclineCooldown();
       delete scenarioVtonSnapshotsRef.current[scenarioVtonKey];
       completedProgressiveKeysRef.current.delete(scenarioVtonKey);
       configBlockedRef.current = false;

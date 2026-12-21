@@ -4,6 +4,7 @@
  */
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { isStaticStandaloneWithoutApi } from '../../utils/api.ts';
+import { AI_CONSENT_DECLINED_REASON, ensureAiProcessingConsent } from '../aiConsentGate.ts';
 import { fetchServerProfileConfig, getCachedServerHandedness } from '../profileConfigService.ts';
 import { isBagGarmentItem, normalizeHandedness } from '../vtonQualityControl.ts';
 import { resolveEffectiveWeatherFromRaw } from '../weatherPromptBuilder.ts';
@@ -181,6 +182,13 @@ export async function synthesizeProgressiveMultiAngleVton(
       }
     }
   }
+
+  // One-time AI-processing consent before the face photo, body profile and garment photos
+  // leave the device for Google Gemini (cache hits above stay on the device).
+  if (!isStaticStandaloneWithoutApi() && !(await ensureAiProcessingConsent())) {
+    return buildEmptyOutcome(AI_CONSENT_DECLINED_REASON);
+  }
+  if (request.signal?.aborted) return buildEmptyOutcome('aborted');
 
   const [serializedSlots, encodedPortrait] = await Promise.all([
     buildMultimodalSlotsPayload(equippedGarments, profile.dominantHand),

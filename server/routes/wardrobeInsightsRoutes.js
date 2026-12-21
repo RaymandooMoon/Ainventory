@@ -123,7 +123,12 @@ async function curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, 
     locationLabel: ctx.query.location_label ? String(ctx.query.location_label) : weather.cityName,
     personalColorKey: plan.personalColorKey,
     personalColorLabel: plan.pcDisplayLabel,
-    bodyShapeShort: plan.bodyMetrics?.shapeShortKo || '',
+    // The body-shape label is body data: send it to the LLM only with AI-processing consent
+    // (sample/demo sessions use the fixed sample body and are not gated).
+    bodyShapeShort:
+      ctx.isUnauthOrDemoSession || req.user?.aiProcessingConsentAt
+        ? plan.bodyMetrics?.shapeShortKo || ''
+        : '',
     garments,
     previousDayIds: Array.from(plan.cooldownCtx.hardPreviousDayIds),
     isSampleDemo: ctx.isUnauthOrDemoSession,

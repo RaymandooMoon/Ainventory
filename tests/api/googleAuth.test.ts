@@ -93,18 +93,22 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
   };
 
   const fakeGooglePeopleFetcher = async () => mockPeopleProfile;
-  const fakeOnboardingPhotoAnalyzer = async () => ({
-    gender: 'female',
-    ageGroup: '20s',
-    estimatedHeightCm: 164,
-    estimatedWeightKg: 54,
-    estimatedBodyFatPct: 21.0,
-    inbodyType: 'slim',
-    photoScope: 'upper_body',
-    confidence: 'high',
-    summaryKo: '균형 잡힌 슬림 실루엣과 낮은 체지방 비율',
-    summaryEn: 'Slender balanced silhouette with lean body composition',
-  });
+  let onboardingAnalyzerCalls = 0;
+  const fakeOnboardingPhotoAnalyzer = async () => {
+    onboardingAnalyzerCalls += 1;
+    return {
+      gender: 'female',
+      ageGroup: '20s',
+      estimatedHeightCm: 164,
+      estimatedWeightKg: 54,
+      estimatedBodyFatPct: 21.0,
+      inbodyType: 'slim',
+      photoScope: 'upper_body',
+      confidence: 'high',
+      summaryKo: '균형 잡힌 슬림 실루엣과 낮은 체지방 비율',
+      summaryEn: 'Slender balanced silhouette with lean body composition',
+    };
+  };
 
   before(async () => {
     const app = express();
@@ -592,6 +596,32 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(badPhotoRes.status, 400);
 
     const tinyJpegDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+    // 2a. No AI-processing consent yet: the photo never reaches the (fake) Gemini analyzer,
+    //     the server answers with the non-AI estimate and says why.
+    assert.equal(me1.user.aiProcessingConsentAt, null);
+    const callsBefore = onboardingAnalyzerCalls;
+    const noConsentRes = await fetch(`${baseUrl}/api/auth/onboarding/analyze-photo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ imageDataUrl: tinyJpegDataUrl }),
+    });
+    assert.equal(noConsentRes.status, 200);
+    const noConsentBody = await noConsentRes.json();
+    assert.equal(noConsentBody.analyzedByAi, false);
+    assert.equal(noConsentBody.aiSkippedReason, 'AI_CONSENT_REQUIRED');
+    assert.equal(noConsentBody.storedOnServer, false);
+    assert.ok(noConsentBody.estimate.heightCm > 0);
+    assert.equal(onboardingAnalyzerCalls, callsBefore);
+
+    const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+      body: JSON.stringify({ granted: true }),
+    });
+    assert.equal(consentRes.status, 200);
+    const consentBody = await consentRes.json();
+    assert.ok(consentBody.user.aiProcessingConsentAt);
+
     const photoAnalyzeRes = await fetch(`${baseUrl}/api/auth/onboarding/analyze-photo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
@@ -600,6 +630,8 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
     assert.equal(photoAnalyzeRes.status, 200);
     const photoAnalyzeBody = await photoAnalyzeRes.json();
     assert.equal(photoAnalyzeBody.analyzedByAi, true);
+    assert.equal(photoAnalyzeBody.aiSkippedReason, undefined);
+    assert.equal(onboardingAnalyzerCalls, callsBefore + 1);
     assert.equal(photoAnalyzeBody.storedOnServer, false);
     assert.equal(photoAnalyzeBody.estimate.gender, 'female');
     assert.equal(photoAnalyzeBody.estimate.inbodyType, 'slim');

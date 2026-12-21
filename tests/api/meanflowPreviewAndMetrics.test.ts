@@ -47,7 +47,15 @@ async function registerTestUser(baseUrl: string, email: string, displayName: str
       gender: 'male',
     }),
   });
-  return (await regRes.json()) as { token: string; user?: { id: number } };
+  const reg = (await regRes.json()) as { token: string; user?: { id: number } };
+  // Try-on/preview send body data to Gemini: these members have agreed (POST /api/auth/ai-consent).
+  const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.token}` },
+    body: JSON.stringify({ granted: true }),
+  });
+  assert.equal(consentRes.status, 200);
+  return reg;
 }
 
 describe('[UPM-STUDIO-02] MeanFlow Phase 0/2 API Integration & Security Hardening', () => {

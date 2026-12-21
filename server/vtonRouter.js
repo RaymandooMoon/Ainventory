@@ -42,6 +42,11 @@ import {
 } from './vtonPreviewRoutes.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
+import {
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  hasAiProcessingConsent,
+} from './aiProcessingConsent.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SYNTHESES_PER_WINDOW = 360;
@@ -158,7 +163,8 @@ function createRequireVtonSessionOrSample(targetDb = db) {
                u.handedness,
                u.subscription_tier,
                u.subscription_source,
-               u.subscription_expires_at
+               u.subscription_expires_at,
+               u.ai_processing_consent_at
              FROM sessions s
              JOIN users u ON u.id = s.user_id
              WHERE s.token = ?`
@@ -592,6 +598,21 @@ export function createVtonRouter(options = {}) {
     return next();
   }
 
+  /**
+   * Realistic try-on sends the user's face photo, body measurements/profile and garment
+   * photos to Google Gemini. Signed-in accounts must have given AI-processing consent
+   * (POST /api/auth/ai-consent) first. Runs before quota so a refusal costs nothing.
+   * Sample guests have no account and no photo of their own here; in production they are
+   * already refused by requireVtonSynthesizePermission (AUTH_REQUIRED_FOR_VTON), so they
+   * pass through (keeps the local/mock sample demo working).
+   */
+  function requireAiProcessingConsent(req, res, next) {
+    if (!req.vtonAuth?.isAuthenticated) return next();
+    if (hasAiProcessingConsent(req.vtonAuth.userRow)) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+  }
+
   async function enforceVtonDailyQuota(req, res, next) {
     if (!req.vtonAuth?.isAuthenticated || !req.vtonAuth.userRow?.id) {
       return next();
@@ -646,6 +667,7 @@ export function createVtonRouter(options = {}) {
     '/synthesize',
     requireVtonSessionOrSample,
     requireVtonSynthesizePermission,
+    requireAiProcessingConsent,
     vtonJsonParser,
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,
@@ -671,6 +693,7 @@ export function createVtonRouter(options = {}) {
     options,
     requireVtonSessionOrSample,
     requireVtonSynthesizePermission,
+    requireAiProcessingConsent,
     checkVtonRateLimit,
     checkIpRateLimit,
     resolveClientIp,
@@ -686,6 +709,7 @@ export function createVtonRouter(options = {}) {
     '/jobs',
     requireVtonSessionOrSample,
     requireVtonSynthesizePermission,
+    requireAiProcessingConsent,
     vtonJsonParser,
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,

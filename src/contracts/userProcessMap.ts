@@ -1370,6 +1370,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     steps: [
       'GET /api/notifications/prefs 현재 알림 설정 로드',
       '토글 변경 -> PUT /api/notifications/prefs 저장 및 지원 브라우저 Web Push 구독 등록',
+      '네이티브 앱(iOS/Android)에서는 네이티브 푸시 미연동이라 알림 카드를 숨김 (웹에서만 노출)',
     ],
     exit: {
       outcomeKo: '알림 토글 상태(aria-checked) 서버 영속 저장(dailyWeatherEnabled) 및 재조회 일치',
@@ -1380,7 +1381,10 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/wave4PushScaleAndAuth.test.ts', 'tests/api/wave5LiveWiringAndLocks.test.ts'],
-      unit: ['tests/unit/wave4NativeAndSw.test.ts'],
+      unit: [
+        'tests/unit/wave4NativeAndSw.test.ts',
+        'tests/unit/aiConsentGateAndNativeNotifications.test.ts',
+      ],
     },
   },
   {
@@ -1458,6 +1462,46 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'tests/unit/p0FrontendFixes.test.ts',
         'tests/unit/wave3SecurityAndBillingHardening.test.ts',
       ],
+    },
+  },
+  {
+    id: 'UPM-ACCT-05',
+    domain: 'account',
+    priority: 'P0',
+    titleKo: 'Google Gemini 전송 1회 동의 · 계정 설정에서 철회 (스토어 5.1.2(i))',
+    titleEn: 'One-time Google Gemini Processing Consent & Withdrawal',
+    actor: 'member',
+    entry: {
+      route: '/onboarding, /outfits',
+      triggerLabelKo: '온보딩 사진 선택 또는 첫 AI 피팅 직전에 동의 화면 표시 (서버 428 AI_CONSENT_REQUIRED 응답 시에도 표시)',
+      selector: '[data-ai-consent-modal="true"]',
+    },
+    steps: [
+      '보내는 정보(얼굴 포함 사진·체형/프로필·옷 사진), 받는 곳(Google Gemini API, 설정에 따라 Vertex AI), 목적 안내',
+      '[동의하고 계속] -> POST /api/auth/ai-consent { granted: true } 저장 후 원래 동작 계속',
+      '[나중에] -> 전송하지 않음: 온보딩은 기기 피부톤 분석 + 직접 입력, AI 피팅은 플랫레이 룩북으로 대체',
+      '계정 설정 [Google AI 처리 동의] 토글로 철회 (POST /api/auth/ai-consent { granted: false })',
+    ],
+    exit: {
+      outcomeKo: 'users.ai_processing_consent_at 저장/해제, 동의 전에는 서버가 Gemini 호출을 차단',
+      selector: '[data-ai-consent-toggle="true"][aria-checked]',
+      apiEndpoints: ['POST /api/auth/ai-consent'],
+    },
+    sourceFiles: [
+      'src/components/common/AiConsentModal.tsx',
+      'src/components/common/AiConsentSettingRow.tsx',
+      'src/components/common/aiConsentCopy.ts',
+      'src/services/aiConsentGate.ts',
+      'src/services/aiConsentService.ts',
+      'server/aiProcessingConsent.js',
+      'server/onboardingRoutes.js',
+      'server/vtonRouter.js',
+      'server/onboardingDemoAccount.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
+      api: ['tests/api/aiProcessingConsent.test.ts', 'tests/api/googleAuth.test.ts'],
+      unit: ['tests/unit/aiConsentGateAndNativeNotifications.test.ts'],
     },
   },
   {
