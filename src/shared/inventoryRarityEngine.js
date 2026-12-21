@@ -10,6 +10,8 @@
  *  3. Verification & Wear Mastery (Live Possession, Authenticity Guard, Set Synergy, Crafted Mastery)
  */
 
+import { INVENTED_SAMPLE_BRANDS, SAMPLE_SEED_LABELS } from './sampleBrands.js';
+
 export const INVENTORY_GRADE_ORDER = Object.freeze([
   'normal',
   'magic',
@@ -366,6 +368,32 @@ function computeSetSynergyCount(garment, allClosetGarments, { extendedSeasonSet 
  *   nowMs?: number;
  * }} [options]
  */
+const SAMPLE_CLOSET_OWNERS = new Set(['sample', 'husband', 'wife', 'closet_onboarding_demo']);
+const SAMPLE_SEED_NOTES = new Set([
+  '샘플 체험용 캡슐 아틀리에 아이템',
+  '럭셔리 스트릿 · 힙합 캐주얼 캡슐 아이템',
+  '샘플 캡슐에서 가져온 아이템',
+]);
+
+/**
+ * Starter and sample clothes (onboarding starter capsule, built-in sample closets, demo
+ * visitors, items copied from the sample capsule) carry invented brand names and are not a
+ * member's own purchase, so they never ask for live ownership verification. Notes can be edited,
+ * so a note marker counts only together with a label that only seed clothes carry.
+ */
+export function isSampleOrStarterGarment(garment) {
+  const owner = String(garment?.closet_owner || '');
+  if (SAMPLE_CLOSET_OWNERS.has(owner) || owner.startsWith('closet_onboarding_demo_v_')) return true;
+  const brand = String(garment?.brand || '').trim();
+  if (INVENTED_SAMPLE_BRANDS.includes(brand)) return true;
+  // Older starter items kept a real label; they are recognised only with a built-in seed packshot.
+  if (!SAMPLE_SEED_LABELS.has(brand) || !String(garment?.image_url || '').startsWith('/seed/')) return false;
+  const notes = String(garment?.notes || '').trim();
+  if (notes.startsWith('[starter_capsule]') || SAMPLE_SEED_NOTES.has(notes)) return true;
+  // Starter wardrobe generated from age/season benchmarks (server/wardrobeStatsAndGenerator.js).
+  return notes.includes('통계 벤치마크') && notes.endsWith('퍼스널컬러 맞춤 큐레이션');
+}
+
 export function computeGarmentInventoryGrade(
   garment,
   allClosetGarments = [],
@@ -405,7 +433,8 @@ export function computeGarmentInventoryGrade(
         ? 'rare'
         : 'normal';
 
-  const isUnidentified = !isAuthenticated && potentialTier !== 'normal';
+  const isSampleItem = isSampleOrStarterGarment(garment);
+  const isUnidentified = !isAuthenticated && potentialTier !== 'normal' && !isSampleItem;
 
   let tier = 'normal';
   if (isAuthenticated) {
@@ -430,6 +459,7 @@ export function computeGarmentInventoryGrade(
     tier,
     potentialTier,
     isUnidentified,
+    isSampleItem,
     isAuthenticated,
     isPossessionVerified,
     brandTier,

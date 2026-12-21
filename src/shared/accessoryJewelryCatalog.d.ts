@@ -24,6 +24,7 @@ export interface AccessoryJewelryCatalogItem {
   layerOrder: number;
 }
 
+export const ACCESSORY_JEWELRY_CATALOG_ALL: ReadonlyArray<AccessoryJewelryCatalogItem>;
 export const ACCESSORY_JEWELRY_CATALOG: ReadonlyArray<AccessoryJewelryCatalogItem>;
 export const ACCESSORY_JEWELRY_NATIVE_HEX_MAP: Readonly<Record<string, string>>;
 export const ACCESSORY_JEWELRY_BY_SUBCATEGORY: Readonly<Record<string, ReadonlyArray<AccessoryJewelryCatalogItem>>>;

@@ -32,7 +32,7 @@ import {
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
-import { computeGarmentInventoryGrade } from '../shared/inventoryRarityEngine.js';
+import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
@@ -184,13 +184,18 @@ function ItemDetailContent({
     garment.rarity && garment.rarity.tokens
       ? garment.rarity
       : computeGarmentInventoryGrade(garment, [garment]);
+  const isSampleItem = Boolean(rarity.isSampleItem) || isSampleOrStarterGarment(garment);
   const [liveVerifyOpen, setLiveVerifyOpen] = useState(false);
   const [verifyingPossession, setVerifyingPossession] = useState(false);
   const [authGuardOpen, setAuthGuardOpen] = useState(false);
   const [authCertOpen, setAuthCertOpen] = useState(false);
   const authenticityStatus = String(garment.authenticity_status || 'unverified').toLowerCase();
   const canUseAuthenticityGuard =
-    Boolean(user) && Number(user?.id) > 0 && !user?.isSampleDemo && !isSiteDemoUser(user);
+    Boolean(user) &&
+    Number(user?.id) > 0 &&
+    !user?.isSampleDemo &&
+    !isSiteDemoUser(user) &&
+    !isSampleItem;
   const officialMeasurementEntries = formatMeasurementEntries(garment.official_measurements, lang);
   const acquisitionBadgeText = getAcquisitionBadgeLabel(garment.acquisition_type, lang);
   const activeRealClosetMeta =
@@ -793,7 +798,7 @@ function ItemDetailContent({
               <span style={{ fontSize: '0.75rem', opacity: 0.72 }}>
                 {tx(lang, '실물 소유 확인 완료', 'Physical ownership verified')}
               </span>
-            ) : (
+            ) : isSampleItem ? null : (
               <button
                 type="button"
                 disabled={verifyingPossession}
@@ -826,7 +831,7 @@ function ItemDetailContent({
               </button>
             )}
           </div>
-          {!isPossessionVerified && (
+          {!isPossessionVerified && !isSampleItem && (
             <p style={{ margin: 0, fontSize: '0.75rem', lineHeight: 1.45, opacity: 0.72 }} data-ownership-proof-note="true">
               {garment.ownership_proof_method === 'receipt'
                 ? tx(

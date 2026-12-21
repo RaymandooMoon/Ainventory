@@ -88,7 +88,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 20,
     water_resistant: false,
     formality: 'smart',
-    brand: 'THEORY',
+    brand: 'HALVENNE',
     price: 420000,
     image_url: '/seed/starter-grey-wool-blazer.webp',
   },
@@ -109,7 +109,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 20,
     water_resistant: false,
     formality: 'formal',
-    brand: 'SUITSUPPLY',
+    brand: 'HALVENNE',
     price: 460000,
     image_url: '/seed/starter-navy-tailored-blazer.webp',
   },
@@ -130,7 +130,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 19,
     water_resistant: true,
     formality: 'smart',
-    brand: 'LEMAIRE',
+    brand: 'HALVENNE',
     price: 540000,
     image_url: '/seed/starter-beige-trench-coat.webp',
   },
@@ -151,7 +151,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 27,
     water_resistant: false,
     formality: 'formal',
-    brand: 'COS',
+    brand: 'HALVENNE',
     price: 135000,
     image_url: '/seed/starter-white-poplin-shirt.webp',
   },
@@ -172,7 +172,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 33,
     water_resistant: false,
     formality: 'smart',
-    brand: 'SUNSPEL',
+    brand: 'HALVENNE',
     price: 165000,
     image_url: '/seed/starter-navy-pique-polo.webp',
   },
@@ -193,7 +193,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 19,
     water_resistant: false,
     formality: 'smart',
-    brand: 'AURALEE',
+    brand: 'HALVENNE',
     price: 340000,
     image_url: '/seed/starter-oatmeal-cashmere-knit.webp',
   },
@@ -214,7 +214,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 27,
     water_resistant: false,
     formality: 'formal',
-    brand: 'TOTEME',
+    brand: 'HALVENNE',
     price: 295000,
     image_url: '/seed/starter-ivory-silk-blouse.webp',
   },
@@ -235,7 +235,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 23,
     water_resistant: false,
     formality: 'formal',
-    brand: 'THEORY',
+    brand: 'HALVENNE',
     price: 235000,
     image_url: '/seed/starter-charcoal-slacks.webp',
   },
@@ -256,7 +256,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 26,
     water_resistant: false,
     formality: 'casual',
-    brand: 'A.P.C.',
+    brand: 'HALVENNE',
     price: 260000,
     image_url: '/seed/starter-selvedge-denim.webp',
   },
@@ -277,7 +277,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 22,
     water_resistant: false,
     formality: 'formal',
-    brand: 'COS',
+    brand: 'HALVENNE',
     price: 195000,
     image_url: '/seed/starter-charcoal-pleated-skirt.webp',
   },
@@ -298,7 +298,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 23,
     water_resistant: false,
     formality: 'formal',
-    brand: 'SUITSUPPLY',
+    brand: 'HALVENNE',
     price: 245000,
     image_url: '/seed/starter-navy-dress-slacks.webp',
   },
@@ -319,7 +319,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 24,
     water_resistant: false,
     formality: 'smart',
-    brand: 'LEMAIRE',
+    brand: 'HALVENNE',
     price: 310000,
     image_url: '/seed/starter-stone-wide-trousers.webp',
   },
@@ -340,7 +340,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 30,
     water_resistant: true,
     formality: 'casual',
-    brand: 'COMMON PROJECTS',
+    brand: 'HALVENNE',
     price: 390000,
     image_url: '/seed/starter-white-court-sneakers.webp',
   },
@@ -361,7 +361,7 @@ export const STARTER_HD_GARMENTS = Object.freeze([
     max_temp: 26,
     water_resistant: true,
     formality: 'formal',
-    brand: 'ALDEN',
+    brand: 'BRISAULT',
     price: 490000,
     image_url: '/seed/starter-black-penny-loafers.webp',
   },
@@ -603,7 +603,7 @@ function relaxedRecipe({ warm, short, long, athletic, soft, young, mature }) {
     ),
     shoes: slot(
       warm ? 'st_38_cream_court_sneakers' : 'starter_white_court_sneakers',
-      young && (warm ? 'st_40_ivory_web_sneakers' : 'st_32_grey_oblique_hightop'),
+      young && (warm ? 'st_38_cream_court_sneakers' : 'st_31_black_chunky_runner'),
       mature && 'starter_black_penny_loafers'
     ),
   };
@@ -649,14 +649,14 @@ function streetRecipe(hiphop, { warm, short, long, athletic, soft, young, mature
     shoes: slot(
       hiphop
         ? warm
-          ? 'st_36_wheat_nubuck_boots'
-          : 'st_33_black_geobasket'
+          ? 'st_39_charcoal_combat_boots'
+          : 'st_37_black_chunky_chelsea'
         : warm
-          ? 'st_40_ivory_web_sneakers'
+          ? 'st_38_cream_court_sneakers'
           : 'st_31_black_chunky_runner',
-      young && (warm ? 'st_35_burgundy_lv_trainer' : 'st_32_grey_oblique_hightop'),
-      young && (warm ? 'st_34_olive_melting_sneakers' : 'st_31_black_chunky_runner'),
-      mature && (warm ? 'st_36_wheat_nubuck_boots' : 'st_37_black_chunky_chelsea')
+      young && (warm ? 'st_38_cream_court_sneakers' : 'st_31_black_chunky_runner'),
+      young && (warm ? 'st_39_charcoal_combat_boots' : 'st_31_black_chunky_runner'),
+      mature && (warm ? 'st_39_charcoal_combat_boots' : 'st_37_black_chunky_chelsea')
     ),
   };
 }

@@ -1577,8 +1577,9 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     });
     expect(seedRes.ok()).toBeTruthy();
     const seedJson = await seedRes.json();
-    // 70 subcategory material seeds + 45 luxury/street seeds + 9 underwear/socks seeds = 124
-    expect(seedJson.inserted).toBe(124);
+    // 67 subcategory material seeds + 36 luxury/street seeds + 9 underwear/socks seeds = 112
+    // (packshots with real-brand artwork, see src/shared/brandedArtworkImages.js, are not seeded)
+    expect(seedJson.inserted).toBe(112);
 
     const listRes = await request.get(`/api/garments?closet=${encodeURIComponent(freshCloset)}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -1586,7 +1587,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     expect(listRes.ok()).toBeTruthy();
     const listJson = await listRes.json();
     const seededItems: Array<{ subcategory: string; fabric: string }> = listJson.garments || [];
-    expect(seededItems.length).toBe(124);
+    expect(seededItems.length).toBe(112);
 
     const expectedSubtypes = [
       'umbrella',
@@ -1618,9 +1619,11 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
         sub === 'bag'
           ? seededItems.filter((g) => bagSubcategories.has(g.subcategory))
           : seededItems.filter((g) => g.subcategory === sub);
-      expect(subItems.length).toBeGreaterThanOrEqual(5);
+      // Umbrellas and watches lost packshots that showed a real brand's pattern or watch face.
+      const minItems = sub === 'watch' ? 3 : sub === 'umbrella' ? 4 : 5;
+      expect(subItems.length).toBeGreaterThanOrEqual(minItems);
       const distinctMaterials = new Set(subItems.map((g) => g.fabric));
-      expect(distinctMaterials.size).toBeGreaterThanOrEqual(4);
+      expect(distinctMaterials.size).toBeGreaterThanOrEqual(Math.min(4, minItems));
     }
 
     await page.goto('/outfits');
