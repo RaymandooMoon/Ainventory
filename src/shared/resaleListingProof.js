@@ -7,7 +7,7 @@ const MIN_YEAR = 1990;
 const MAX_YEAR = 2100;
 const MAX_PRICE_KRW = 1_000_000_000;
 const MAX_COUNT = 999;
-const MAX_STORE_LEN = 40;
+const MAX_STORE_LEN = 24;
 
 /** @type {Readonly<Record<string, string>>} */
 const ACQ_CHANNEL = Object.freeze({
@@ -141,8 +141,8 @@ export function sanitizeStoreOrChannel(raw) {
     ' '
   );
   // Road-name addresses without a city prefix ("테헤란로 123", "성수이로7길 15").
-  s = s.replace(/\s[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?.*$/, ' ');
-  s = s.replace(/\s[가-힣0-9]+(?:동|읍|면)\s+\d+(?:-\d+)?.*$/, ' ');
+  s = s.replace(/(?:^|\s)[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?.*$/, ' ');
+  s = s.replace(/(?:^|\s)[가-힣0-9]+(?:동|읍|면)\s+\d+(?:-\d+)?.*$/, ' ');
   s = s.replace(
     /\b\d{1,5}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,4}\s+(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Drive|Dr\.?|Lane|Ln\.?|Way|Court|Ct\.?|Suite|Ste\.?|Apt\.?)\b.*$/i,
     ' '
@@ -151,7 +151,22 @@ export function sanitizeStoreOrChannel(raw) {
   s = s.replace(/\(\s*[,;/|\-:·\s]*\)|\[\s*[,;/|\-:·\s]*\]/g, ' ');
   s = s.replace(/\s+/g, ' ').trim().replace(/^[,;/|\-:·()\s]+|[,;/|\-:·()\s]+$/g, '').trim();
   if (!s || !/[A-Za-z가-힣]/.test(s)) return null;
-  return s.slice(0, MAX_STORE_LEN).trim() || null;
+  if (s.length > MAX_STORE_LEN || s.split(/\s+/).length > 4) return null;
+  if (/\d{3,}/.test(s) || s.includes('@')) return null;
+  if (/(?:https?:\/\/|\bwww\.|\b[a-z0-9-]+\.[a-z]{2,}(?:\/|\s|$))/i.test(s)) return null;
+  if (
+    /(?:^|\s)(?:(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청?[북남]|전라?[북남]|전북|경상?[북남]|제주)(?:특별시|광역시|특별자치시|특별자치도|시|도)|[가-힣]{2,}(?:구|읍|면)|[가-힣0-9]+(?:로|길)\s*\d+|[가-힣0-9]+\d+(?:로|길)|[가-힣0-9]+동\s*\d+|\d+층|\d+호|지하\s*\d|번지|우편번호|배송지|주소|아파트|오피스텔)(?:\s|$)/.test(s) ||
+    /\b(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|drive|dr\.?|lane|ln\.?|way|court|ct\.?|suite|ste\.?|apt\.?|apartment|floor|fl\.?|unit|bldg|building|zip|postal|address)\b/i.test(s)
+  ) {
+    return null;
+  }
+  if (
+    /\b(?:order|ord|card|visa|master(?:card)?|amex|ending|last4|receipt|rcpt|approval|appr|auth|invoice|txn|transaction|payment|paid|billing|shipping|tracking|barcode|phone|mobile|tel|email|buyer|customer|recipient|account)\b/i.test(s) ||
+    /(?:주문|카드|승인|영수증|결제|송장|운송장|배송|수령인|구매자|고객|전화|연락처|휴대폰|바코드|계좌|할부|일시불)/.test(s)
+  ) {
+    return null;
+  }
+  return s;
 }
 
 /** @param {unknown} rawReceipt */
@@ -165,7 +180,12 @@ function pickReceiptFields(rawReceipt) {
       r.totalAmountKrw ?? r.total_amount_krw ?? r.pricePaid ?? r.price_paid ?? r.amountKrw ?? r.amount_krw ?? r.amount ?? r.price
     ),
     marked: Boolean(
-      r.proofType === 'receipt' || r.proof_type === 'receipt' || r.hasReceipt === true || r.has_receipt === true || r.verified === true
+      r.proofType === 'receipt' ||
+      r.proof_type === 'receipt' ||
+      r.hasReceipt === true ||
+      r.has_receipt === true ||
+      r.verified === true ||
+      String(r.receiptImageUrl || r.receipt_image_url || r.verifiedAt || r.verified_at || '').trim()
     ),
   };
 }
@@ -188,7 +208,7 @@ export function whitelistPurchaseProof(garment, receiptOverride = null) {
   }
 
   const hasReceipt = Boolean(
-    rMarked || rMonth || rStore || rPrice !== null ||
+    rMarked ||
     String(g.ownership_proof_method || '').trim().toLowerCase() === 'receipt' ||
     String(g.receipt_image_url || '').trim() ||
     String(g.receipt_verified_at || '').trim()
@@ -246,24 +266,25 @@ function normCleanMethod(raw) {
 function readCareProfile(g) {
   const det = asObj(g.garment_details) || asObj(g.garment_details_json);
   const p = asObj(det?.care_profile) || asObj(det?.careProfile) || asObj(g.care_profile);
-  let washMethod = normCleanMethod(p?.washMethod ?? p?.wash_method);
-  if (!washMethod && typeof g.care_tip === 'string') {
-    if (/드라이\s*클리닝|dry[\s-]*clean/i.test(g.care_tip)) washMethod = 'dry_clean';
-    else if (/손세탁|hand[\s-]*wash/i.test(g.care_tip)) washMethod = 'hand_wash';
-  }
+  const labelWashMethod = normCleanMethod(p?.washMethod ?? p?.wash_method);
   const careLabelScanned = Boolean(
     p && (p.source === 'care_label_scan' || String(p.careLabelImageUrl || p.care_label_image_url || '').trim())
   );
-  return { washMethod, careLabelScanned };
+  return { careLabelMethod: careLabelScanned ? labelWashMethod : null, careLabelScanned };
 }
 
-/** @param {unknown} rawIds @returns {number[]} */
+/** @param {unknown} rawIds @returns {string[]} */
 function parseIds(rawIds) {
-  if (Array.isArray(rawIds)) return rawIds.map(Number).filter(Number.isFinite);
+  /** @param {unknown[]} arr */
+  const norm = (arr) =>
+    arr
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map((v) => String(v).trim());
+  if (Array.isArray(rawIds)) return norm(rawIds);
   if (typeof rawIds === 'string' && rawIds.trim()) {
     try {
       const p = JSON.parse(rawIds);
-      if (Array.isArray(p)) return p.map(Number).filter(Number.isFinite);
+      if (Array.isArray(p)) return norm(p);
     } catch { return []; }
   }
   return [];
@@ -272,8 +293,8 @@ function parseIds(rawIds) {
 /** @param {unknown} gid @param {unknown} rawLogs */
 function readWearLogs(gid, rawLogs) {
   if (!Array.isArray(rawLogs) || rawLogs.length === 0) return { count: 0, lastMonth: null };
-  const targetId = gid !== null && gid !== undefined ? Number(gid) : NaN;
-  const filterId = Number.isFinite(targetId) && targetId > 0;
+  const targetId = gid !== null && gid !== undefined ? String(gid).trim() : '';
+  if (!targetId) return { count: 0, lastMonth: null };
   let count = 0;
   let lastMonth = null;
   for (const item of rawLogs) {
@@ -281,7 +302,7 @@ function readWearLogs(gid, rawLogs) {
     if (!log) continue;
     const st = String(log.status || 'worn').trim().toLowerCase();
     if (st && st !== 'worn') continue;
-    if (filterId && log.item_ids !== undefined && !parseIds(log.item_ids).includes(targetId)) continue;
+    if (!parseIds(log.item_ids).includes(targetId)) continue;
     count += 1;
     lastMonth = latestYm(lastMonth, log.worn_date ?? log.wornDate ?? log.date);
   }
@@ -328,7 +349,8 @@ function readCareEvents(rawEvents, rawRepairs) {
       (b.lastMonth || '').localeCompare(a.lastMonth || '') ||
       CLEAN_PRIORITY.indexOf(a.method) - CLEAN_PRIORITY.indexOf(b.method)
     )[0] || null;
-  return { primary, repairCount, lastRepairMonth, hasRepairsArr };
+  const latestMonth = latestYm(...Object.values(buckets).map((b) => b.lastMonth));
+  return { primary, latestMonth, repairCount, lastRepairMonth, hasRepairsArr };
 }
 
 /** @param {unknown} garment @param {Record<string, any>} [options={}] */
@@ -348,21 +370,24 @@ export function whitelistCareHistory(garment, options = {}) {
 
   let cleaningMethod = null;
   let cleaningCount = 0;
+  let methodLastCleanedMonth = null;
   let lastCleanedMonth = null;
   if (evs.primary) {
     cleaningMethod = evs.primary.method;
     cleaningCount = evs.primary.count;
-    lastCleanedMonth = latestYm(evs.primary.lastMonth, directWash);
+    methodLastCleanedMonth =
+      evs.primary.method === 'wash' ? latestYm(evs.primary.lastMonth, directWash) : evs.primary.lastMonth;
+    lastCleanedMonth = latestYm(evs.latestMonth, directWash);
   } else if (dryCount > 0) {
     cleaningMethod = 'dry_clean';
     cleaningCount = dryCount;
+    methodLastCleanedMonth = null;
     lastCleanedMonth = directWash;
   } else if (washCount > 0 || directWash !== null) {
-    cleaningMethod = prof.washMethod || 'wash';
+    cleaningMethod = 'wash';
     cleaningCount = washCount;
+    methodLastCleanedMonth = directWash;
     lastCleanedMonth = directWash;
-  } else if (prof.careLabelScanned) {
-    cleaningMethod = prof.washMethod;
   }
 
   const hasNumRepair =
@@ -370,12 +395,28 @@ export function whitelistCareHistory(garment, options = {}) {
     Number.isFinite(Number(g.repair_count)) && Number(g.repair_count) >= 0;
   const expRepair = hasNumRepair ? Math.min(MAX_COUNT, Math.round(Number(g.repair_count))) : null;
   const repairCount = Math.max(evs.repairCount, expRepair || 0);
-  const repairStatus = repairCount > 0 ? 'recorded' : evs.hasRepairsArr || expRepair === 0 || g.has_repairs === false ? 'none' : 'unknown';
-  const hasData = Boolean(wearCount > 0 || lastWornMonth || cleaningCount > 0 || lastCleanedMonth || prof.careLabelScanned || repairCount > 0);
+  const repairStatus =
+    repairCount > 0
+      ? 'recorded'
+      : g.has_repairs === true
+        ? 'recorded'
+        : evs.hasRepairsArr || expRepair === 0 || g.has_repairs === false
+          ? 'none'
+          : 'unknown';
+  const hasData = Boolean(
+    wearCount > 0 ||
+    lastWornMonth ||
+    cleaningCount > 0 ||
+    lastCleanedMonth ||
+    prof.careLabelScanned ||
+    repairCount > 0 ||
+    g.has_repairs === true
+  );
 
   return Object.freeze({
-    hasData, wearCount, lastWornMonth, cleaningMethod, cleaningCount, lastCleanedMonth,
-    careLabelScanned: prof.careLabelScanned, repairCount, repairStatus, lastRepairMonth: evs.lastRepairMonth,
+    hasData, wearCount, lastWornMonth, cleaningMethod, cleaningCount, methodLastCleanedMonth, lastCleanedMonth,
+    careLabelScanned: prof.careLabelScanned, careLabelMethod: prof.careLabelMethod,
+    repairCount, repairStatus, lastRepairMonth: evs.lastRepairMonth,
   });
 }
 
@@ -383,18 +424,32 @@ export function whitelistCareHistory(garment, options = {}) {
 export function formatCareHistoryLines(care, lang = 'ko') {
   if (!care || !care.hasData) return [];
   const isEn = lang === 'en';
-  let cleanText = '';
+  /** @type {string[]} */
+  const cleanParts = [];
   if (care.cleaningCount > 0 || care.lastCleanedMonth) {
-    const m = (care.cleaningMethod && Object.prototype.hasOwnProperty.call(CLEAN_LABELS, care.cleaningMethod) && CLEAN_LABELS[care.cleaningMethod]) || CLEAN_LABELS.wash;
+    const isSpecific =
+      Boolean(care.cleaningMethod) &&
+      care.cleaningMethod !== 'wash' &&
+      Object.prototype.hasOwnProperty.call(CLEAN_LABELS, care.cleaningMethod);
+    const m = isSpecific ? CLEAN_LABELS[care.cleaningMethod] : CLEAN_LABELS.wash;
+    const methodLast = isSpecific ? (care.methodLastCleanedMonth ?? null) : care.lastCleanedMonth;
     const w = care.cleaningCount === 1 ? 'time' : 'times';
-    if (care.cleaningCount > 0 && care.lastCleanedMonth) {
-      cleanText = isEn ? `${m.enPast} ${care.cleaningCount} ${w}, last ${care.lastCleanedMonth}` : `${m.ko} ${care.cleaningCount}회, 마지막 ${care.lastCleanedMonth}`;
+    if (care.cleaningCount > 0 && methodLast) {
+      cleanParts.push(
+        isEn ? `${m.enPast} ${care.cleaningCount} ${w}, last ${methodLast}` : `${m.ko} ${care.cleaningCount}회, 마지막 ${methodLast}`
+      );
     } else if (care.cleaningCount > 0) {
-      cleanText = isEn ? `${m.enPast} ${care.cleaningCount} ${w}` : `${m.ko} ${care.cleaningCount}회`;
-    } else {
-      cleanText = isEn ? `${m.enLast} ${care.lastCleanedMonth}` : `마지막 ${m.ko} ${care.lastCleanedMonth}`;
+      cleanParts.push(isEn ? `${m.enPast} ${care.cleaningCount} ${w}` : `${m.ko} ${care.cleaningCount}회`);
+    } else if (methodLast) {
+      cleanParts.push(isEn ? `${m.enLast} ${methodLast}` : `마지막 ${m.ko} ${methodLast}`);
+    }
+    if (isSpecific && care.lastCleanedMonth && (!methodLast || care.lastCleanedMonth > methodLast)) {
+      cleanParts.push(
+        isEn ? `${CLEAN_LABELS.wash.enLast} ${care.lastCleanedMonth}` : `마지막 ${CLEAN_LABELS.wash.ko} ${care.lastCleanedMonth}`
+      );
     }
   }
+  const cleanText = cleanParts.join(' · ');
 
   let wearText = '';
   if (care.wearCount > 0 || care.lastWornMonth) {
@@ -420,11 +475,13 @@ export function formatCareHistoryLines(care, lang = 'ko') {
         ? isEn ? `${care.repairCount} ${rw} (last ${care.lastRepairMonth})` : `수선 ${care.repairCount}회 (마지막 ${care.lastRepairMonth})`
         : isEn ? `${care.repairCount} ${rw}` : `수선 ${care.repairCount}회`
     );
+  } else if (care.repairStatus === 'recorded') {
+    line2Parts.push(isEn ? 'Repair history: yes (details not recorded)' : '수선 이력 있음 (상세 미기록)');
   } else if (care.repairStatus === 'none') {
     line2Parts.push(isEn ? 'No repair history' : '수선 이력 없음');
   }
   if (care.careLabelScanned) {
-    const lm = care.cleaningMethod && Object.prototype.hasOwnProperty.call(CLEAN_LABELS, care.cleaningMethod) ? CLEAN_LABELS[care.cleaningMethod] : null;
+    const lm = care.careLabelMethod && Object.prototype.hasOwnProperty.call(CLEAN_LABELS, care.careLabelMethod) ? CLEAN_LABELS[care.careLabelMethod] : null;
     line2Parts.push(lm ? (isEn ? `Care label verified (${lm.enLbl})` : `세탁 라벨 확인 (${lm.koLbl})`) : (isEn ? 'Care label verified' : '세탁 라벨 확인'));
   }
   return [line1, line2Parts.join(' · ')].filter(Boolean).slice(0, 2);
@@ -469,8 +526,10 @@ export function buildResaleListingProof(garment, options = {}) {
       lastWornMonth: care.lastWornMonth,
       cleaningMethod: care.cleaningMethod,
       cleaningCount: care.cleaningCount,
+      methodLastCleanedMonth: care.methodLastCleanedMonth,
       lastCleanedMonth: care.lastCleanedMonth,
       careLabelScanned: care.careLabelScanned,
+      careLabelMethod: care.careLabelMethod,
       repairCount: care.repairCount,
       repairStatus: care.repairStatus,
       lastRepairMonth: care.lastRepairMonth,

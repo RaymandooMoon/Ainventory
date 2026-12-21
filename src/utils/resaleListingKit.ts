@@ -198,7 +198,6 @@ export function generateResaleListingCopy(
     ...(metrics.length > 0
       ? [`• 실측: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
       : []),
-    ...(garment?.care_tip ? [`• 관리: ${garment.care_tip}`] : []),
     ...purchaseLines,
     ...careLines,
     ...(recommendedPrice > 0
