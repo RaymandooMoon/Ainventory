@@ -237,6 +237,14 @@ export default function OnboardingWizardModal({
     return found ? tx(lang, found.ko, found.en) : ageGroup;
   }, [ageGroup, lang]);
 
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // Each step opens at its own heading, not at the previous step's scroll offset.
+    for (let el: HTMLElement | null = bodyRef.current; el; el = el.parentElement) {
+      if (el.scrollTop > 0) el.scrollTop = 0;
+    }
+  }, [step]);
+
   if (!open) return null;
 
   const isEn = lang === 'en';
@@ -677,7 +685,7 @@ export default function OnboardingWizardModal({
       </div>
 
       {/* Scrollable Step Body */}
-      <div className="ob-body">
+      <div className="ob-body" ref={bodyRef}>
         {/* STEP 1: PHOTO FIRST (AI PRE-ANALYSIS FOR GENDER, AGE, INBODY & SKIN TONE) */}
         {step === 'photo_capture' && (
           <>
@@ -1233,18 +1241,11 @@ export default function OnboardingWizardModal({
               data-onboarding-live-preview="true"
               style={{ gap: 12 }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <span style={{ fontSize: '0.78rem', fontWeight: 720, letterSpacing: '0.04em' }}>
+              <div className="ob-preview-head">
+                <span className="ob-preview-title">
                   {tx(lang, '첫 스타터 코디 미리보기', 'LIVE STARTER LOOK PREVIEW')}
                 </span>
-                <span className="ob-badge-mono" style={{ fontSize: '0.68rem' }}>
+                <span className="ob-badge-mono">
                   {isEn ? starterStyleMeta.en : starterStyleMeta.ko}
                 </span>
               </div>
@@ -1309,7 +1310,7 @@ export default function OnboardingWizardModal({
               <div className="ob-micro-hint" style={{ textAlign: 'center' }}>
                 {tx(
                   lang,
-                  `체형(${heightCm}cm · ${weightKg}kg)과 ${isEn ? seasonMeta.labelEn : seasonMeta.labelKo} 톤을 반영해 스튜디오에서 바로 피팅됩니다.`,
+                  `체형(${heightCm}cm · ${weightKg}kg)과 ${seasonMeta.labelKo}을 반영해 스튜디오에서 바로 피팅됩니다.`,
                   `Synced to your ${heightCm}cm · ${weightKg}kg build and ${seasonMeta.labelEn} palette in Studio.`
                 )}
               </div>
@@ -1370,6 +1371,8 @@ export default function OnboardingWizardModal({
         skinToneHex={skinToneHex}
         seasonLabel={isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
         bodyLabel={`${heightCm}cm · ${weightKg}kg`}
+        gender={gender}
+        bmi={inbody.bmi}
       />
       {sheetNode}
     </div>

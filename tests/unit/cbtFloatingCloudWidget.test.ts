@@ -76,11 +76,20 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.deepEqual(tiny, { x: 8, y: 56 });
     });
 
-    it('places default ratio (0.04, 0.42) in the clear middle-left stage column and round-trips across viewport resize', () => {
-      assert.deepEqual(DEFAULT_CLOUD_POS_RATIO, { xRatio: 0.04, yRatio: 0.42 });
+    it('places default ratio (0, 0.5) on the left edge at mid-height and round-trips across viewport resize', () => {
+      assert.deepEqual(DEFAULT_CLOUD_POS_RATIO, { xRatio: 0, yRatio: 0.5 });
       const mobilePos = resolveCloudPositionFromRatio(DEFAULT_CLOUD_POS_RATIO, mobileBounds);
-      assert.ok(mobilePos.x >= 8 && mobilePos.x <= 40);
-      assert.ok(mobilePos.y >= 280 && mobilePos.y <= 400);
+      assert.equal(mobilePos.x, 8);
+      assert.ok(mobilePos.y >= 280 && mobilePos.y <= 450);
+
+      // 1280px desktop: the studio card starts at x=104, so the default stays in the gutter.
+      const gutterPos = resolveCloudPositionFromRatio(DEFAULT_CLOUD_POS_RATIO, {
+        viewportWidth: 1280,
+        viewportHeight: 800,
+        buttonWidth: 86,
+        buttonHeight: 44,
+      });
+      assert.ok(gutterPos.x + 86 <= 104);
 
       const savedRatio = toCloudPositionRatio(mobilePos, mobileBounds);
       const desktopBounds = {
