@@ -1,7 +1,7 @@
 # hq-realtime (workstream B)
 
 Cloudflare Worker + `WorkspaceRoom` Durable Object for Spatial AI HQ live updates.
-**Not deployed.** Code and tests only.
+**Production is prepared but not deployed.** See the [production runbook](../../docs/hq-realtime-production.md).
 
 ## Flow
 1. The app calls `POST /api/hq/v1/workspaces/:workspaceId/ws-ticket` (signed-in member).

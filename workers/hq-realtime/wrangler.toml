@@ -1,6 +1,5 @@
-# Mooncrew realtime worker. Production is NOT DEPLOYED: no route or custom domain is set,
-# and only the manual preview workflow deploys [env.preview]. Production needs the chairman's go-ahead
-# (see docs/handoff/MORNING_DECISIONS.md) and `wrangler secret put HQ_DO_INTERNAL_SIGNING_KEY`.
+# Mooncrew production is prepared but still NOT DEPLOYED. Deploy only by hand.
+# See docs/hq-realtime-production.md.
 name = "ainvtry-hq-realtime"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -30,3 +29,17 @@ class_name = "WorkspaceRoom"
 
 [env.preview.vars]
 HQ_REALTIME_ALLOWED_ORIGINS = "https://ainvtry.com"
+
+[env.production]
+name = "ainvtry-hq-realtime"
+workers_dev = false
+# PROPOSAL: the owner must confirm this hostname before the first deploy.
+routes = [ { pattern = "hq-realtime.ainvtry.com", custom_domain = true } ]
+
+[[env.production.durable_objects.bindings]]
+name = "WORKSPACE_ROOM"
+class_name = "WorkspaceRoom"
+
+[env.production.vars]
+HQ_REALTIME_ALLOWED_ORIGINS = "https://hq.ainvtry.com,https://ainvtry.com"
+# Secret must match Cloud Run: wrangler secret put HQ_DO_INTERNAL_SIGNING_KEY --env production
