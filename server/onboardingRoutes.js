@@ -63,6 +63,9 @@ function extractJsonObject(rawText) {
   }
 }
 
+// Same vision model the VTON quality check uses.
+const ONBOARDING_PHOTO_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+
 async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGender, hintAgeGroup }) {
   const client = getServerGeminiClient();
   if (!client) {
@@ -99,7 +102,7 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
   });
 
   const apiPromise = client.models.generateContent({
-    model: 'gemini-2.5-flash',
+    model: ONBOARDING_PHOTO_GEMINI_MODEL,
     contents: [
       {
         role: 'user',
@@ -296,7 +299,15 @@ export function mountOnboardingRoutes(
           hintAgeGroup,
         });
         analyzedByAi = Boolean(aiRaw && typeof aiRaw === 'object');
-      } catch {
+        if (!analyzedByAi) {
+          console.warn('[onboarding] photo pre-analysis returned no estimate (no Gemini client or unparseable reply)');
+        }
+      } catch (err) {
+        // Fall back to the hint/default estimate, but leave a trace of why the AI pass failed.
+        console.warn(
+          '[onboarding] photo pre-analysis failed:',
+          err instanceof Error ? err.message.slice(0, 200) : 'unknown error'
+        );
         aiRaw = null;
         analyzedByAi = false;
       }
