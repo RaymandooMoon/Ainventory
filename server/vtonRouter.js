@@ -41,6 +41,7 @@ import {
   createVtonPreviewRouteHandlers,
 } from './vtonPreviewRoutes.js';
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
+import { resolveQuotaTierForUser } from './onboardingDemoAccount.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SYNTHESES_PER_WINDOW = 360;
@@ -606,7 +607,7 @@ export function createVtonRouter(options = {}) {
       const quota = await checkAndConsumeAiQuota(targetDb, {
         userId: req.vtonAuth.userRow.id,
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
-        subscriptionTier: effectiveSub.tier,
+        subscriptionTier: resolveQuotaTierForUser(req.vtonAuth.userRow, effectiveSub.tier),
         feature: 'vton_synthesize',
         units,
         meta: {

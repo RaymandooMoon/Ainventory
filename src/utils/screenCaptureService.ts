@@ -23,11 +23,12 @@ const SKIPPABLE_OFFSCREEN_CARD_CLASSES = [
   'atelier-unfolded-spec-card',
 ] as const;
 
-// Hug the left edge at mid-height: on desktop the button then sits in the page gutter
-// instead of over the studio card's left tool rail.
+// Bottom-left corner, just above the dock: on desktop that is the page gutter, and on
+// narrow screens it is the strip between the studio card and the dock, so the button
+// covers neither the studio tool rail nor the flat-lay garment cards.
 export const DEFAULT_CLOUD_POS_RATIO = {
   xRatio: 0,
-  yRatio: 0.5,
+  yRatio: 1,
 } as const;
 
 export const DEFAULT_CLOUD_MARGINS = {

@@ -86,13 +86,17 @@ export default function InBodyMatrixChart({
             {INBODY_MATRIX_CELLS.map((cell) => {
               const isActive = cell.id === result.cellId;
               const rawLabel = isEn ? cell.labelEn : cell.labelKo;
+              // Keep the active cell's name clear of the crosshair dot: push it to the
+              // half of the cell the dot is not in.
+              const dotInUpperHalf = isActive && result.coordY < cell.y + cell.h / 2;
+              const labelPlacement = isActive ? (dotInUpperHalf ? 'is-label-bottom' : 'is-label-top') : '';
               return (
                 <button
                   key={cell.id}
                   type="button"
                   data-inbody-cell={cell.id}
                   aria-pressed={isActive}
-                  className={`ob-inbody-cell ${isActive ? 'is-active' : ''}`}
+                  className={`ob-inbody-cell ${isActive ? 'is-active' : ''} ${labelPlacement}`}
                   style={{
                     left: `${cell.x}%`,
                     top: `${cell.y}%`,

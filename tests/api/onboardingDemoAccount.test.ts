@@ -92,6 +92,18 @@ describe('onboarding_demo account (POST /api/auth/onboarding-demo)', () => {
     assert.equal(Number(left.n), 0);
   });
 
+  it('gives the shared demo account 20 AI fittings a day instead of the free-tier cap', async () => {
+    const { token } = await enterDemo();
+    const res = await fetch(`${baseUrl}/api/auth/quota`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { tier?: string; vton?: { limit?: number; period?: string } };
+    assert.equal(body.vton?.limit, 20);
+    assert.equal(body.vton?.period, 'daily');
+    assert.equal(body.tier, 'free');
+  });
+
   it('keeps password login locked for onboarding_demo', async () => {
     const res = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

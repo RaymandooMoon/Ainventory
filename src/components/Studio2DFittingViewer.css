@@ -12048,3 +12048,17 @@ html[data-ios-safari='true'] .studio-2d-vton-viewer :is(
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+/* Flat-lay view: the board header (outfit name input) sits where the utility stack
+   normally floats, so the tuck-style button moves up beside the background picker. */
+.studio-2d-vton-viewer[data-stage-view='flatlay'] .studio-top-left-vton-utility-stack {
+  top: 11px;
+  left: 52px;
+}
+
+@media (max-width: 1060px) {
+  .studio-2d-vton-viewer[data-stage-view='flatlay'] .studio-top-left-vton-utility-stack {
+    top: 12px;
+    left: 44px;
+  }
+}
