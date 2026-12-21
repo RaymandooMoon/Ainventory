@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
 import type { RoomId } from './boardroomSceneData.ts';
@@ -8,6 +8,16 @@ import type { SimDialogueEntry } from '../devHqTypes.ts';
 import { PACK_PRESETS, BOARDROOM_PRESETS } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
+
+/** HH:MM for the HQ badge: Seoul time for the Seoul office, the viewer's own time elsewhere. */
+export function formatHqClock(nowMs: number, cityKey?: string | null): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    ...(cityKey === 'seoul' ? { timeZone: 'Asia/Seoul' } : {}),
+  }).format(nowMs);
+}
 
 /** Derived view values and small UI handlers. */
 export function useSliceViewModel(
@@ -183,7 +193,13 @@ export function useSliceViewModel(
     void loadPackByKeyOrUrl(nextTarget.key, nextTarget.url);
   };
 
-  const hourDisplay = `${String(Math.floor(solarHour)).padStart(2, '0')}:${String(Math.round((solarHour % 1) * 60)).padStart(2, '0')}`;
+  // The LIVE badge shows the real clock. `solarHour` only drives the scene lighting.
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const hourDisplay = formatHqClock(nowMs, pack.tenant.cityKey);
   const selectedLive = selected ? snapshot?.actors.find((a) => a.id === selected.id) ?? selected : null;
   const healthyIntegrations = Object.values(integrations).filter(
     (i) => i.status === 'ok' || i.status === 'active'

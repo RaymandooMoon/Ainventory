@@ -112,8 +112,8 @@ export const SITE_META: SiteMeta = {
 export const SITE_IR_DECK_HREF = '/ir/';
 
 export const BRAND_LOGO_ASSETS = {
-  light: '/assets/brand/invtry-logo-light.png',
-  dark: '/assets/brand/invtry-logo-dark.png',
+  light: '/assets/brand/invtry-logo-light-v2.webp',
+  dark: '/assets/brand/invtry-logo-dark-v2.webp',
   nvidiaInceptionBadge: '/assets/brand/nvidia-inception-program-badge.svg',
 } as const;
 
