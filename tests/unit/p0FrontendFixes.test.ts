@@ -155,7 +155,7 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     // 1) Production Apple button guard
     assert.match(
       loginSrc,
-      /const showAppleSignIn = !\(import\.meta\.env\.PROD && !import\.meta\.env\.VITE_APPLE_CLIENT_ID\);/
+      /const showAppleSignIn = !\(\s*import\.meta\.env\.PROD &&\s*!import\.meta\.env\.VITE_APPLE_CLIENT_ID &&\s*!serverAuthConfig\?\.appleClientId\s*\);/
     );
     assert.match(loginSrc, /\{showAppleSignIn && \(\s*<button\s+id=\{CARBON_DOM_CONTRACT\.appleSignInBtnId\}/);
 
