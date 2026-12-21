@@ -1591,7 +1591,7 @@ export function buildTripPackingList({
 }) {
   const s = startDate ? new Date(startDate) : new Date();
   const e = endDate ? new Date(endDate) : new Date(Date.now() + 2 * 86400000);
-  const days = Math.max(1, Math.min(21, Math.round((e - s) / 86400000) + 1));
+  const days = Math.max(1, Math.min(21, Math.round((e.getTime() - s.getTime()) / 86400000) + 1));
 
   const targetTemp =
     climate === 'cold'
