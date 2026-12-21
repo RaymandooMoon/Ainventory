@@ -430,13 +430,20 @@ if (isDirectEntrypoint()) {
         .run(directorCutoffDate);
       await sweepExpiredMcpOAuthRows(db);
       await sweepExpiredRetainedPaymentOrders(db);
-      // Temporary onboarding demo accounts go 24 hours after they were made, even with no new visitor.
-      await sweepExpiredOnboardingDemoVisitors();
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
     }
   }, SESSION_SWEEP_INTERVAL_MS);
   sessionSweepTimer.unref();
+
+  // Temporary onboarding demo accounts go 24 hours after they were made, even with no new
+  // visitor (each demo login also sweeps). Hourly, so none outlives 25 hours while running.
+  const demoVisitorSweepTimer = setInterval(() => {
+    sweepExpiredOnboardingDemoVisitors().catch((err) => {
+      console.warn('[Server] Onboarding demo sweep warning:', err?.message || err);
+    });
+  }, 60 * 60 * 1000);
+  demoVisitorSweepTimer.unref();
 
   const server = app.listen(PORT, HOST, () => {
     process.stdout.write(
@@ -450,6 +457,7 @@ if (isDirectEntrypoint()) {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(sessionSweepTimer);
+    clearInterval(demoVisitorSweepTimer);
     process.stdout.write(`[A inventory 2.5D] Received ${signal}, flushing database and closing server...\n`);
     const finalize = async () => {
       try {
