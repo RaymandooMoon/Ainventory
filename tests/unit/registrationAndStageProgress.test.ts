@@ -225,3 +225,31 @@ test('computeVtonStageProgress renders single-shot 360° stages for Premium subs
   assert.match(enFinal.label, /360°/);
   assert.ok(enFinal.progressPct <= 94);
 });
+
+test('first-look progress keeps moving through a realistic 45s wait and reassures when slow', () => {
+  const base = {
+    aiLoading: true,
+    singleShot360: true,
+    readyAnglesCount: 0,
+    totalAnglesCount: 8,
+    equippedCount: 3,
+    lang: 'ko' as const,
+  };
+  const at20 = computeVtonStageProgress({ ...base, elapsedMs: 20000 });
+  const at40 = computeVtonStageProgress({ ...base, elapsedMs: 40000 });
+  const at60 = computeVtonStageProgress({ ...base, elapsedMs: 60000 });
+  const at90 = computeVtonStageProgress({ ...base, elapsedMs: 90000 });
+  // No longer parks at the cap ~30s in: still climbing between 20s, 40s and 60s.
+  assert.ok(at20.progressPct < at40.progressPct);
+  assert.ok(at40.progressPct < at60.progressPct);
+  assert.ok(at40.progressPct < 90);
+  assert.ok(at90.progressPct <= 97);
+  assert.match(at20.hint || '', /20초 · 보통 45초 안팎/);
+  assert.equal(at20.isSlow, false);
+  assert.equal(at90.isSlow, true);
+  assert.match(at90.label, /평소보다 오래/);
+  assert.match(at90.hint || '', /90초/);
+
+  const en = computeVtonStageProgress({ ...base, lang: 'en', singleShot360: false, elapsedMs: 5000 });
+  assert.match(en.hint || '', /5s · usually about 30s/);
+});

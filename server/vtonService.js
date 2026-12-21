@@ -42,6 +42,10 @@ import {
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
 } from '../src/shared/topTuckMode.js';
+import {
+  buildBodyTypePriorityDirective,
+  buildGarmentFitDirective,
+} from './vtonBodyFitDirective.js';
 
 export const VTON_MODE = '2d-vton';
 export const VTON_STYLE_PRESET = 'photorealistic';
@@ -2449,7 +2453,7 @@ function buildEditorialStyleAndBodyPrompt(
           nativeAlpha
             ? '- Photograph one seamless, borderless 4:3 studio turnaround contact sheet containing 8 full-body views of the same solitary subject arranged in 4 equal columns by 2 equal rows on a 100% TRUE TRANSPARENT ALPHA BACKGROUND (RGBA alpha=0; ZERO solid backdrop color fill, ZERO checkerboard pattern, ZERO floor shadow, and completely transparent alpha inside every enclosed gap between arms, legs, and straps).'
             : `- Photograph one seamless, borderless 4:3 studio turnaround contact sheet containing 8 full-body views of the same solitary subject arranged in 4 equal columns by 2 equal rows on a completely flat, solid, shadow-free ${backdropHex} studio backdrop (with flat ${backdropHex} filling every enclosed gap between arms, legs, and straps).`,
-          '- Reference Role Mapping [IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Use Image 1 (the 4x2 neutral grey retail fashion mannequin blueprint) exclusively for the 4x2 grid spacing, identical 1:1 head-to-shoe scale (~42% of total canvas height in both rows), camera angles, straight arms-down lookbook posture, and head/torso/foot facing directions. CRITICAL POSTURE LOCK (ZERO A-POSE): Both shoulders are relaxed and BOTH ARMS HANG STRAIGHT DOWN VERTICALLY FLUSH AGAINST THE SIDES OF THE TORSO AND HIPS (0° outward angle, elbows brushing the waist, palms turned INWARD facing the outer thighs, relaxed gently closed fingers resting lightly beside trouser side seams — NEVER flared outward in an A-pose, NEVER wide arm-body gap, NEVER open splayed fingers). Replace the grey mannequin entirely with the target character identity, skin tone, hair, and equipped garments from the garment reference photos.',
+          '- Reference Role Mapping [IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Use Image 1 (the 4x2 neutral grey retail fashion mannequin blueprint) exclusively for the 4x2 grid spacing, identical 1:1 head-to-shoe scale (~42% of total canvas height in both rows), camera angles, straight arms-down lookbook posture, and head/torso/foot facing directions. CRITICAL POSTURE LOCK (ZERO A-POSE): Both shoulders are relaxed and BOTH ARMS HANG STRAIGHT DOWN VERTICALLY FLUSH AGAINST THE SIDES OF THE TORSO AND HIPS (0° outward angle, elbows brushing the waist, palms turned INWARD facing the outer thighs, relaxed gently closed fingers resting lightly beside trouser side seams — NEVER flared outward in an A-pose, NEVER wide arm-body gap, NEVER open splayed fingers). Replace the grey mannequin entirely with the target character identity, skin tone, hair, and equipped garments from the garment reference photos. The mannequin defines pose and scale framing only — never its body build; render this person\'s own height, weight and proportions.',
           '- Framing & EQUAL-SCALE FULL-BODY BOTH-ROWS alignment: Use one uniform eye-to-waist straight-on horizontal studio camera across all 8 figures. Top Row (0°, 45°, 90°, 135°): head crowns align at y=4% and both shoe soles rest cleanly at y=46%. Bottom Row (180°, 225°, 270°, 315°): head crowns align at y=54% and both shoe soles rest cleanly at y=96%, leaving an open horizontal gutter between rows and clear vertical gutters between all 4 columns.',
           `- ${SOLO_SINGLE_PERSON_PER_CELL_LOCK}`,
           `- ${FOOTWEAR_PAIR_SYMMETRY_LOCK}`,
@@ -2500,6 +2504,8 @@ function buildEditorialStyleAndBodyPrompt(
     ...styleHeader,
     '',
     canonicalCharacterBlock,
+    '',
+    buildBodyTypePriorityDirective(profile),
     '',
     ...cameraBlock,
     '',
@@ -2608,7 +2614,7 @@ function buildBaseModelParts(profile, options = {}) {
   const poseBlueprintPart = buildServerPoseBlueprintPart(profile);
   if (poseBlueprintPart) {
     parts.push({
-      text: '[IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Copy the exact 4-column × 2-row layout, equal full-body scale, standing posture, and head/torso/foot facing direction from Image 1 across all 8 cells. Discard the neutral grey mannequin appearance and render the specified character identity and studio base attire.',
+      text: '[IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Copy the exact 4-column × 2-row layout, equal full-body scale, standing posture, and head/torso/foot facing direction from Image 1 across all 8 cells. Discard the neutral grey mannequin appearance and render the specified character identity and studio base attire. Never copy the mannequin\'s body width, height, waist or limb thickness — the body build comes only from the BODY-TYPE PRIORITY block.',
     });
     parts.push({
       inlineData: poseBlueprintPart,
@@ -2683,6 +2689,7 @@ export function buildCompositeLookParts(profile, resolvedSlots, options = {}) {
         { nativeAlpha }
       ),
     },
+    { text: buildGarmentFitDirective(profile, resolvedSlots, equippedKeys) },
   ];
   const canonicalBagAngle =
     profile.viewAngleDeg === -135
@@ -2765,7 +2772,7 @@ THIS ATTACHED IMAGE IS THE ALREADY-VERIFIED ${secLabel} VIEW OF THIS EXACT SAME 
   const poseBlueprintPart = is4x2TurnaroundSheet ? buildServerPoseBlueprintPart(profile) : null;
   if (poseBlueprintPart) {
     parts.push({
-      text: '[IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Copy the exact 4-column × 2-row grid spacing, equal full-body head-to-shoe scale, natural straight-arms-down fashion lookbook standing posture (both arms hanging vertically straight down flush against the sides of the torso and outer thighs, palms turned inward, relaxed closed fingers — ZERO A-pose outward arm flare, ZERO splayed open hands), and exact head/nose/foot facing direction of every cell from Image 1. Discard the neutral grey mannequin appearance completely and render the target character wearing the attached garment references.',
+      text: '[IMAGE 1 — 8-ANGLE 4x2 POSE, FACING & SCALE BLUEPRINT ONLY]: Copy the exact 4-column × 2-row grid spacing, equal full-body head-to-shoe scale, natural straight-arms-down fashion lookbook standing posture (both arms hanging vertically straight down flush against the sides of the torso and outer thighs, palms turned inward, relaxed closed fingers — ZERO A-pose outward arm flare, ZERO splayed open hands), and exact head/nose/foot facing direction of every cell from Image 1. Discard the neutral grey mannequin appearance completely and render the target character wearing the attached garment references. Never copy the mannequin\'s body width, height, waist or limb thickness — the body build comes only from the BODY-TYPE PRIORITY block.',
     });
     parts.push({
       inlineData: poseBlueprintPart,

@@ -25,7 +25,14 @@ export interface VtonStageProgressState {
   progressPct: number;
   readyAnglesCount: number;
   totalAnglesCount: number;
+  /** Elapsed / typical wait readout shown under the label while the first look renders (e.g. "32초 · 보통 45초 안팎"). */
+  hint?: string;
+  /** True once the render has run past ~1.5x its typical duration, so the HUD can reassure instead of looking stuck. */
+  isSlow?: boolean;
 }
+
+/** Typical end-to-end wait (server render + QC) for a single-shot 360° sheet vs a single front render. */
+export const VTON_TYPICAL_WAIT_MS = Object.freeze({ direct360: 45000, single: 30000 });
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -34,7 +41,7 @@ function clamp(val: number, min: number, max: number): number {
 /**
  * Computes a smooth, stage-aware progress readout and percentage for the Studio fitting HUD pill.
  * - During initial synthesis (`aiLoading`): advances smoothly along a realistic
- *   asymptotic time curve (10% -> 94%) across four clear fitting sub-stages (front-only or single-shot 360°).
+ *   asymptotic time curve (10% -> 97%) calibrated to the typical wait across four clear fitting sub-stages (front-only or single-shot 360°).
  * - During 360° background angle streaming (`progressiveBgAnglesLoading`): reflects the real
  *   `readyAnglesCount / totalAnglesCount` fraction plus gentle intra-wave movement (capped at 97%).
  * - During single-angle repair (`isRepairingAngle`): shows exact angle badge and repair progress.
@@ -67,13 +74,21 @@ export function computeVtonStageProgress(
 
   if (input.aiLoading) {
     const isDirect360 = input.singleShot360 !== false;
-    const tauMs = isDirect360 ? 12000 : 9000;
-    // Smooth asymptotic progress capped at 94% until the render resolves
-    const pct = Math.round(clamp(10 + (1 - Math.exp(-elapsed / tauMs)) * 84, 10, 94));
+    const typicalMs = isDirect360 ? VTON_TYPICAL_WAIT_MS.direct360 : VTON_TYPICAL_WAIT_MS.single;
+    // Calibrated to real render times (Gemini sheet + vision QC): ~80% at the typical wait,
+    // ~94% at twice that, and never above 97% until the render actually resolves, so the bar
+    // keeps moving instead of parking at a fixed value for most of the wait.
+    const tauMs = typicalMs * 0.6;
+    const pct = Math.round(clamp(10 + (1 - Math.exp(-elapsed / tauMs)) * 87, 10, 97));
     const itemCount = Math.max(0, Math.round(Number(input.equippedCount) || 0));
+    const isSlow = elapsed >= typicalMs * 1.5;
 
     let label: string;
-    if (elapsed < 2400) {
+    if (isSlow) {
+      label = isEn
+        ? 'Taking longer than usual — still rendering'
+        : '평소보다 오래 걸리고 있어요 · 계속 만들고 있어요';
+    } else if (elapsed < 2400) {
       label = isEn
         ? itemCount > 0
           ? `Analyzing ${itemCount} items & body fit`
@@ -90,6 +105,10 @@ export function computeVtonStageProgress(
         label = isEn
           ? 'Aligning fit across all 8 angles'
           : '앞·옆·뒤 8개 각도의 핏을 맞추고 있어요';
+      } else if (elapsed < 30000) {
+        label = isEn
+          ? 'Fitting your 360° look to your body shape'
+          : '체형에 맞춰 360° 핏을 다듬고 있어요';
       } else {
         label = isEn
           ? 'Finalizing your 360° look'
@@ -109,6 +128,16 @@ export function computeVtonStageProgress(
         : '가상 피팅 결과를 마무리하고 있어요';
     }
 
+    const elapsedSec = Math.floor(elapsed / 1000);
+    const typicalSec = Math.round(typicalMs / 1000);
+    const hint = isSlow
+      ? isEn
+        ? `${elapsedSec}s · almost there, hang tight`
+        : `${elapsedSec}초 · 조금만 더 기다려 주세요`
+      : isEn
+        ? `${elapsedSec}s · usually about ${typicalSec}s`
+        : `${elapsedSec}초 · 보통 ${typicalSec}초 안팎`;
+
     return {
       visible: true,
       phase: 'front_anchor',
@@ -117,6 +146,8 @@ export function computeVtonStageProgress(
       progressPct: pct,
       readyAnglesCount: ready,
       totalAnglesCount: total,
+      hint,
+      isSlow,
     };
   }
 

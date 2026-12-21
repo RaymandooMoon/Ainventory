@@ -3625,6 +3625,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return () => clearInterval(intervalId);
   }, [postLoginRevealActive]);
 
+  // After the short post-login lookbook intro (2.6s) the render is usually still running.
+  // Hand the wait over to the live stage progress pill instead of leaving a full intro bar on screen.
+  const postLoginIntroDone = postLoginRevealActive && postLoginProgress >= 100;
+  const showStageVtonProgress = !postLoginRevealActive || postLoginIntroDone;
+
   useEffect(() => {
     if (!postLoginRevealActive || postLoginProgress < 100 || aiLoading) return;
     setStageMode('ai-vton');
@@ -4128,9 +4133,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         </>
       ) : (() => {
         const vtonProgress = computeVtonStageProgress({
-          aiLoading: Boolean(aiLoading && !postLoginRevealActive),
-          progressiveBgAnglesLoading: Boolean(progressiveBgAnglesLoading && !postLoginRevealActive),
-          isRepairingAngle: Boolean(isRepairingAngle && !postLoginRevealActive),
+          aiLoading: Boolean(aiLoading && showStageVtonProgress),
+          progressiveBgAnglesLoading: Boolean(progressiveBgAnglesLoading && showStageVtonProgress),
+          isRepairingAngle: Boolean(isRepairingAngle && showStageVtonProgress),
           singleShot360: initialVtonStrategy.singleShot360,
           readyAnglesCount: readyTurnaroundCount,
           totalAnglesCount: TURNAROUND_ANGLES.length,
@@ -4155,6 +4160,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               data-vton-loading-steps="true"
               data-vton-progress-phase={vtonProgress.phase}
               data-vton-progress-pct={vtonProgress.progressPct}
+              data-vton-progress-slow={vtonProgress.isSlow ? 'true' : undefined}
               role="status"
               aria-live="polite"
             >
@@ -4178,6 +4184,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   style={{ width: `${vtonProgress.progressPct}%` }}
                 />
               </div>
+              {vtonProgress.hint ? (
+                <span className="studio-vton-step-hint tabular-nums" data-vton-progress-hint="true">
+                  {vtonProgress.hint}
+                </span>
+              ) : null}
             </div>
           </>
         );
