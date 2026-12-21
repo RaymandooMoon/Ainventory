@@ -100,6 +100,7 @@ export function registerShoppingRoutes(router, deps) {
     }
     const savedUrl = uploadRes.url;
 
+    /** @type {any[]} */
     const closetItems = filterActiveClosetGarments(
       (
         await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
