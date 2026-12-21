@@ -121,7 +121,6 @@ export default function LoginView({
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const isDev = Boolean(import.meta.env.DEV) || isLocalHost;
   const hasAppleClientId = Boolean(import.meta.env.VITE_APPLE_CLIENT_ID);
-  const showAppleSignIn = !(import.meta.env.PROD && !import.meta.env.VITE_APPLE_CLIENT_ID);
 
   const [authStage, setAuthStage] = useState(() =>
     initialAuthError || pendingInviteToken
@@ -198,6 +197,13 @@ export default function LoginView({
     () => String(initialAuthError || '').toLowerCase() === 'account_email_conflict'
   );
   const [serverAuthConfig, setServerAuthConfig] = useState(null);
+  // Production shows Apple sign-in when either the build carries VITE_APPLE_CLIENT_ID or the
+  // API reports APPLE_CLIENT_ID (Cloud Run secret), so the Services ID only has to live in one place.
+  const showAppleSignIn = !(
+    import.meta.env.PROD &&
+    !import.meta.env.VITE_APPLE_CLIENT_ID &&
+    !serverAuthConfig?.appleClientId
+  );
   const [inAppBrowser] = useState(() => detectInAppBrowser());
   const [copiedInAppUrl, setCopiedInAppUrl] = useState(false);
   const copyResetTimerRef = useRef(null);
