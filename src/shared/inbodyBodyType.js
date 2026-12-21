@@ -397,7 +397,7 @@ function piecewiseMap(val, minVal, b1, b2, b3, maxVal, stops) {
  *   gender?: string | null;
  *   heightCm?: number | null;
  *   weightKg?: number | null;
- *   bodyFatPct?: number | null;
+ *   bodyFatPct?: number | string | null;
  *   ageGroup?: string | null;
  *   explicitInBodyKey?: string | null;
  * }} [params]

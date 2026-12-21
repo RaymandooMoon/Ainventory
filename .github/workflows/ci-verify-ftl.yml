@@ -27,9 +27,12 @@ on:
       - 'docs/user-process-map.summary.json'
   workflow_dispatch: {}
 
+# Pull requests cancel their own superseded runs. Pushes to main never cancel each other:
+# a cancelled main run used to leave that commit undeployed (PR #116), so each main commit
+# gets its own group and finishes. scripts/verify-deploy-gate.mjs skips out-of-order deploys.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -61,8 +64,9 @@ jobs:
           echo "=== [2/5] npx oxlint src server tests ===" | tee -a /tmp/web-verify.log
           npx oxlint src server tests 2>&1 | tee -a /tmp/web-verify.log
 
-          echo "=== [3/5] npx tsc --noEmit ===" | tee -a /tmp/web-verify.log
+          echo "=== [3/5] npx tsc --noEmit + JS type ratchet ===" | tee -a /tmp/web-verify.log
           npx tsc --noEmit 2>&1 | tee -a /tmp/web-verify.log
+          npm run typecheck:js 2>&1 | tee -a /tmp/web-verify.log
 
           echo "=== [4/5] npm run build + build:site ===" | tee -a /tmp/web-verify.log
           npm run build 2>&1 | tee -a /tmp/web-verify.log

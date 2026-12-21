@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Check, Plug, ShieldCheck, X } from 'lucide-react';
 import { approveMcpOAuthConsent } from '../../services/alwaysOnAiService.ts';
 import { tx } from '../../utils/i18n.ts';
 import '../../styles/alwaysOnAi.css';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 
 export interface McpOAuthRequestParams {
   consentRequestId?: string;
@@ -47,6 +48,8 @@ export default function McpOAuthConsentModal({
 }: McpOAuthConsentModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: Boolean(request), containerRef: cardRef, onClose: onDismiss, closeDisabled: submitting });
 
   if (!request) return null;
 
@@ -94,7 +97,7 @@ export default function McpOAuthConsentModal({
       aria-label={tx(lang, '외부 AI 앱 옷장 연결 승인', 'Authorize External AI Connector')}
       data-mcp-oauth-consent="true"
     >
-      <div className="mcp-consent-card">
+      <div className="mcp-consent-card" ref={cardRef}>
         <div className="ai-hub-row-between">
           <span className="ai-hub-title">
             <Plug size={15} aria-hidden="true" />

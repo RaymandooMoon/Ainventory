@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import {
   AlertCircle,
   ExternalLink,
@@ -132,11 +133,14 @@ export default function InviteLandingOverlay({
     onDismiss();
   };
 
+  const cardRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: true, containerRef: cardRef, onClose: handleClose, closeDisabled: accepting });
+
   const isMerge = preview?.mode === 'merge';
 
   return (
     <div className="sc-invite-backdrop" role="dialog" aria-modal="true" aria-label={tx(lang, '공유 옷장 초대', 'Shared closet invitation')}>
-      <div className="sc-invite-card">
+      <div className="sc-invite-card" ref={cardRef}>
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold tracking-widest uppercase opacity-60">
             A inventory

@@ -100,7 +100,7 @@ export default function WardrobeView({
   realClosets = [],
   wishlistClosetKey: _wishlistClosetKey = null,
   wardrobeMode = 'real',
-  onChangeWardrobeMode: _onChangeWardrobeMode,
+  onChangeWardrobeMode,
   onSelectRealCloset,
   onOpenShareModal,
   onTryInOutfits: _onTryInOutfits,

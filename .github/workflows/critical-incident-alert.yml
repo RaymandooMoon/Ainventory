@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows:
       - 'Deploy Ainventory API to GCP Cloud Run (Seoul)'
+      - 'Deploy Ainventory Web & /app to Cloudflare Workers'
       - 'Deploy Ainventory to GitHub Pages'
       - 'CI Verify & Firebase Test Lab Robo'
       - 'Pending Production Secrets Checklist Emailer'

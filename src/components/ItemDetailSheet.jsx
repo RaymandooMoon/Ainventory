@@ -275,8 +275,8 @@ function ItemDetailContent({
 
   const handleReRefineStudioCutout = async () => {
     if (refiningStudio || isOfficialLocked) return;
-    if (!guardUserPermission(user, 'vision:analyze', lang, showToast)) return;
-    if (!guardUserPermission(user, 'closet:write', lang, showToast)) return;
+    if (!guardUserPermission(user, 'vision:analyze')) return;
+    if (!guardUserPermission(user, 'closet:write')) return;
 
     const sourceUrl = garment.original_front_url || garment.image_url;
     if (!sourceUrl) {

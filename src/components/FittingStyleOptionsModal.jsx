@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Shirt, Sparkles, X } from 'lucide-react';
 import StudioGarmentImage from './StudioGarmentImage.jsx';
@@ -8,6 +8,7 @@ import {
   normalizeTopTuckMode,
 } from '../shared/topTuckMode.js';
 import '../styles/fittingStyleModal.css';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 
 export default function FittingStyleOptionsModal(props) {
   if (!props.open || typeof document === 'undefined') return null;
@@ -27,17 +28,8 @@ function FittingStyleOptionsModalDialog({
   const isEn = lang === 'en';
   const [selectedMode, setSelectedMode] = useState(() => normalizeTopTuckMode(initialMode));
 
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef(null);
+  useModalA11y({ open: true, containerRef: dialogRef, onClose });
 
   const activeMeta = getTopTuckOptionMeta(selectedMode);
   const topName = topGarment?.name || (isEn ? 'Top' : '상의');
@@ -55,6 +47,7 @@ function FittingStyleOptionsModalDialog({
 
   return createPortal(
     <div
+      ref={dialogRef}
       className="fitting-style-backdrop"
       data-fitting-style-modal="true"
       data-theme={theme === 'dark' ? 'dark' : 'light'}

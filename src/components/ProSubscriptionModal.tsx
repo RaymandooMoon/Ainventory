@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -128,23 +129,15 @@ export default function ProSubscriptionModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const sheetRef = useRef<HTMLElement>(null);
+  useModalA11y({ open, containerRef: sheetRef, onClose, closeDisabled: Boolean(busyAction) });
+
   useEffect(() => {
     if (!open) return undefined;
-    const popBack = pushBackHandler(() => {
+    return pushBackHandler(() => {
       if (!busyAction) onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyAction) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      popBack();
-      window.removeEventListener('keydown', onKeyDown);
-    };
   }, [open, busyAction, onClose]);
 
   const loadExternalScriptOnce = (src: string, attr: string) =>
@@ -413,6 +406,7 @@ export default function ProSubscriptionModal({
       }}
     >
       <section
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
