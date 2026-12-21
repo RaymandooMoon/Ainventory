@@ -88,6 +88,12 @@ import {
 } from './utils/logoTransition.ts';
 import { applyNavOpacityCss, getStoredNavOpacity } from './utils/navOpacity.ts';
 import {
+  canOpenAccountDeletion,
+  consumePendingAccountDeletion,
+  isAccountDeletionPath,
+  markPendingAccountDeletion,
+} from './utils/accountDeletionLink.ts';
+import {
   bootstrapLiveWeatherSurface,
   canDisableWeatherGlass,
   enforceWeatherGlassEntitlement,
@@ -239,6 +245,19 @@ function parseAppLocation() {
       itemId: null,
       inviteToken: null,
       showAuth: true,
+      authResult,
+      authError,
+    };
+  }
+
+  if (isAccountDeletionPath(subPath)) {
+    markPendingAccountDeletion();
+    return {
+      basePath,
+      tab: 'stats',
+      itemId: null,
+      inviteToken: null,
+      showAuth: false,
       authResult,
       authError,
     };
@@ -422,9 +441,25 @@ export default function App() {
     [user]
   );
 
+  const [accountSheetFocus, setAccountSheetFocus] = useState(null);
   const handleOpenAccountSheet = useCallback(() => {
+    setAccountSheetFocus(null);
     setAccountSheetOpen(true);
   }, []);
+
+  // Web deletion entry: ainvtry.com/app/account/delete opens the deletion card after sign-in
+  useEffect(() => {
+    if (typeof window === 'undefined' || !authReady || !canOpenAccountDeletion(user)) return undefined;
+    const timer = window.setTimeout(() => {
+      if (!consumePendingAccountDeletion()) return;
+      setAccountSheetFocus('delete');
+      setAccountSheetOpen(true);
+      if (isAccountDeletionPath(stripAppBasePath(window.location.pathname, appBasePath))) {
+        window.history.replaceState(window.history.state, '', `${appBasePath}/stats${window.location.search}`);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [authReady, user, appBasePath]);
 
   const [closetAiSheetOpen, setClosetAiSheetOpen] = useState(false);
   const [closetAiDockMode, setClosetAiDockMode] = useState('compact');
@@ -2674,6 +2709,7 @@ export default function App() {
         <Suspense fallback={null}>
           <AccountSettingsSheet
             open={accountSheetOpen}
+            focusSection={accountSheetFocus}
             onClose={handleCloseAccountSheet}
             user={user}
             skinProfile={skinProfile}

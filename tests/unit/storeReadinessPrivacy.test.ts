@@ -40,4 +40,27 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
     assert.doesNotMatch(guide, /`NSPhotoLibraryUsageDescription` \/ `READ_MEDIA_IMAGES`/);
     assert.match(guide, /system Photo Picker/);
   });
+  it('maps every native permission to a used feature (W4 permissions audit)', () => {
+    const manifest = read('android/app/src/main/AndroidManifest.xml');
+    assert.match(manifest, /xmlns:tools="http:\/\/schemas\.android\.com\/tools"/);
+    assert.match(manifest, /android\.permission\.SCHEDULE_EXACT_ALARM" tools:node="remove"/);
+    assert.match(manifest, /android\.permission\.RECEIVE_BOOT_COMPLETED" tools:node="remove"/);
+    assert.doesNotMatch(manifest, /<uses-permission android:name="android\.permission\.ACCESS_FINE_LOCATION"/);
+    assert.doesNotMatch(manifest, /RECORD_AUDIO/);
+
+    const plist = read('ios/App/App/Info.plist');
+    assert.match(plist, /<key>NSPhotoLibraryAddUsageDescription<\/key>/);
+    assert.doesNotMatch(plist, /NSMicrophoneUsageDescription|NSUserTrackingUsageDescription/);
+    const location = plist.match(/<key>NSLocationWhenInUseUsageDescription<\/key>\s*<string>([^<]+)<\/string>/)?.[1] ?? '';
+    assert.match(location, /세탁소/);
+    assert.doesNotMatch(location, /날씨/, 'weather uses the picked city, not device location');
+  });
+
+  it('publishes a web account-deletion page that links into the in-app deletion card', () => {
+    const page = read('site/public/account-deletion/index.html');
+    assert.match(page, /href="\/app\/account\/delete"/);
+    assert.match(page, /계정 및 개인 데이터 영구 삭제/);
+    assert.doesNotMatch(page, /(password|비밀번호)\s*[:=]/i);
+    assert.match(read('docs/STORE_SUBMISSION_CHECKLIST.md'), /대표님 결정 필요/);
+  });
 });

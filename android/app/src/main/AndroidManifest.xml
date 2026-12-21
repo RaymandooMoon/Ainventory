@@ -1,15 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Least-privilege permissions & optional hardware features for tablets/foldables -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
 
+    <!-- API + WebView -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- @capacitor/haptics micro-haptics (src/utils/nativeBridge.ts) -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Garment / receipt / care-label capture (capture="environment" file inputs) and the live
+         possession-proof camera (getUserMedia in src/components/camera/LivePossessionCamera.tsx) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Nearby laundry & tailor map only (src/components/NearbyCareMapModal.jsx), approximate only.
+         FINE is deliberately not declared: on Android 11 and older the WebView geolocation request is
+         then denied and the map falls back to the default area (owner decision in
+         docs/STORE_SUBMISSION_CHECKLIST.md). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Reserved for opt-in weather / unworn-item reminders (Account Settings > Notifications) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- @capacitor/local-notifications is installed but never scheduled from src/, so drop the
+         alarm and boot permissions its library manifest would merge in (Play exact-alarm policy). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
     <application
         android:allowBackup="false"

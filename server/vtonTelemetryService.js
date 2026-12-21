@@ -149,6 +149,19 @@ function pushMemoryEvent(record) {
   }
 }
 
+/**
+ * Drops a deleted account's events from the in-memory telemetry buffer
+ * (the DB copy lives in ai_usage_logs and is erased by the account purge).
+ */
+export function forgetVtonTelemetryUser(userId) {
+  const target = String(userId ?? '');
+  if (!target || target === '0') return 0;
+  const kept = memoryTelemetryEvents.filter((row) => String(row?.user_id ?? '') !== target);
+  const removed = memoryTelemetryEvents.length - kept.length;
+  if (removed > 0) memoryTelemetryEvents.splice(0, memoryTelemetryEvents.length, ...kept);
+  return removed;
+}
+
 export async function recordVtonTelemetryEvent(targetDb, event) {
   const feature =
     event?.feature === VTON_TELEMETRY_FEATURES.preview

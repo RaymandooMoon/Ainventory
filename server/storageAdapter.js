@@ -241,6 +241,28 @@ export function createStorageAdapter({
       return cleanPrefix ? `${cleanPrefix}/${safeKey}` : safeKey;
     },
 
+    /**
+     * Deletes one content-addressed VTON cache object (e.g. `combo-<sha256>.json`)
+     * from the scratch bucket or the local cache dir. Returns true when something was removed.
+     */
+    async deleteVtonCacheKey(key) {
+      const safeKey = normalizeCacheKey(key);
+      if (!safeKey) return false;
+
+      if (cleanScratchBucket) {
+        const client = await getStorageClient();
+        await client.bucket(cleanScratchBucket).file(`vton-cache/${safeKey}`).delete({ ignoreNotFound: true });
+        return true;
+      }
+
+      if (!vtonCacheDir) return false;
+      const root = path.resolve(vtonCacheDir);
+      const target = path.resolve(root, safeKey);
+      if (!target.startsWith(`${root}${path.sep}`) || !fs.existsSync(target)) return false;
+      fs.rmSync(target, { force: true });
+      return true;
+    },
+
     async deleteVtonCacheByOwnerPrefix(ownerPrefix) {
       const cleanPrefix = String(ownerPrefix || '').replace(/[^a-zA-Z0-9_-]/g, '');
       if (!cleanPrefix) return 0;

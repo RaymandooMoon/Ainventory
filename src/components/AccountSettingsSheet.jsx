@@ -37,6 +37,7 @@ import {
   toAppPath,
 } from '../utils/appRouter.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
+import { ACCOUNT_DELETE_CARD_SELECTOR } from '../utils/accountDeletionLink.ts';
 import { localizeApiMessage, localizeUserName, tx } from '../utils/i18n.ts';
 import {
   applyThemePreference,
@@ -1808,7 +1809,7 @@ function AccountSettingsContent({
 
       {/* Mandatory Store Compliance: Immediate Permanent Account & Data Deletion */}
       {canDeleteAccount && (
-        <div className="hig-sheet-card">
+        <div className="hig-sheet-card" data-account-delete-card="true">
           <div className="hig-caption" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
             {tx(lang, '계정 및 개인 데이터 영구 삭제', 'Permanent Account & Data Deletion')}
           </div>
@@ -1892,8 +1893,18 @@ export default function AccountSettingsSheet({
   onOpenClosetAi,
   onLogout,
   onAccountDeleted,
+  focusSection = null,
 }) {
   const [legalDoc, setLegalDoc] = useState(null);
+
+  // Opened from ainvtry.com/app/account/delete: bring the deletion card into view
+  useEffect(() => {
+    if (!open || focusSection !== 'delete' || typeof window === 'undefined') return undefined;
+    const timer = window.setTimeout(() => {
+      document.querySelector(ACCOUNT_DELETE_CARD_SELECTOR)?.scrollIntoView({ block: 'center' });
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [open, focusSection]);
 
   return (
     <>

@@ -27,6 +27,12 @@ import {
   normalizeBodyShapeKey,
 } from '../wardrobeStatsAndGenerator.js';
 import { parseOnboardingStepsJson } from '../../src/shared/onboardingStarterCapsule.js';
+import { forgetVtonTelemetryUser } from '../vtonTelemetryService.js';
+import {
+  collectUserVtonCacheKeys,
+  purgeInvitationsAddressedToUser,
+  purgeVtonCacheKeys,
+} from '../accountErasureHelpers.js';
 
 const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
 
@@ -254,9 +260,11 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       }
       await deleteOptionalUserTableRow(db, 'DELETE FROM laundry_basket_items WHERE closet_owner = ?', purgeKey);
       await deleteOptionalUserTableRow(db, 'DELETE FROM closet_laundry_meta WHERE closet_owner = ?', purgeKey);
+      await deleteOptionalUserTableRow(db, 'DELETE FROM daily_outfit_director_cache WHERE closet_owner = ?', purgeKey);
     }
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
     await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
+    await purgeInvitationsAddressedToUser(userId, userEmail);
     await db.prepare('DELETE FROM closet_members WHERE user_id = ?').run(userId);
     if (wishlistKey) await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
     if (dedicated) {
@@ -265,6 +273,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     for (const table of PIPA_OPTIONAL_USER_TABLES) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }
+    const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
     const feedbackFileKeysToCleanup = await purgeExtendedComplianceTables(userId, userEmail);
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
@@ -272,7 +281,12 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await db.prepare('DELETE FROM profile_configs WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
-    return { isDedicatedCloset: dedicated, uploadUrlsToCleanup, feedbackFileKeysToCleanup };
+    return {
+      isDedicatedCloset: dedicated,
+      uploadUrlsToCleanup,
+      feedbackFileKeysToCleanup,
+      vtonCacheKeysToCleanup,
+    };
   });
 }
 
@@ -418,7 +432,7 @@ async function handleDeleteAccount(req, res, deps) {
   }
 
   const closetKey = userRow.default_closet;
-  const { isDedicatedCloset, uploadUrlsToCleanup, feedbackFileKeysToCleanup } =
+  const { isDedicatedCloset, uploadUrlsToCleanup, feedbackFileKeysToCleanup, vtonCacheKeysToCleanup } =
     await purgeAccountTransactional(userId, closetKey, buildWishlistClosetKey(userId), userRow.email);
   for (const url of uploadUrlsToCleanup) await deps.unlinkUploadIfUnreferenced(url);
   for (const fbKey of feedbackFileKeysToCleanup || []) {
@@ -431,6 +445,8 @@ async function handleDeleteAccount(req, res, deps) {
     }
   }
   if (isDedicatedCloset) await sweepAccountVtonCache(closetKey, deps.sanitizeOwnerPrefix);
+  await purgeVtonCacheKeys(vtonCacheKeysToCleanup);
+  forgetVtonTelemetryUser(userId);
   await cleanupAccountOutboxAndTokens(userRow, userId, deps.rateBuckets, deps.sanitizeSafeSlug);
   deps.clearSessionCookie(req, res);
 

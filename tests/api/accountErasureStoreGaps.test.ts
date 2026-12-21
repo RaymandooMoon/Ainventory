@@ -1,0 +1,181 @@
+// UPM-ACCT-04 — Store-readiness erasure gaps: daily director cache, invitations addressed to the user,
+// content-addressed VTON render cache named by the user's jobs, and in-memory VTON telemetry.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-erasure-gaps-api-'));
+process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'erasure-gaps.db');
+process.env.FORCE_SQLJS = '1';
+process.env.NODE_ENV = 'test';
+process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
+delete process.env.CBT_INVITE_GATE_ENABLED;
+delete process.env.GCS_SCRATCH_BUCKET;
+delete process.env.RESEND_API_KEY;
+
+const [{ default: express }, { createApiRouter }, dbMod, telemetryMod] = await Promise.all([
+  import('express'),
+  import('../../server/api.js'),
+  import('../../server/db.js'),
+  import('../../server/vtonTelemetryService.js'),
+]);
+
+interface MemberCtx {
+  id: number;
+  token: string;
+  email: string;
+  defaultCloset: string;
+}
+
+const db = dbMod.default;
+
+describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)', () => {
+  let baseUrl = '';
+  let server: ReturnType<ReturnType<typeof express>['listen']> | null = null;
+  const cacheFilesToCleanup: string[] = [];
+
+  async function registerMember(email: string, displayName: string): Promise<MemberCtx> {
+    const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, lang: 'ko' }),
+    });
+    const code = String(((await otpRes.json()) as { devOtpCode?: string }).devOtpCode || '');
+    const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, code, password: 'Password123!', displayName, gender: 'female' }),
+    });
+    assert.equal(regRes.status, 201);
+    const body = (await regRes.json()) as {
+      token: string;
+      user: { id: number; email: string; defaultCloset: string };
+    };
+    return { id: body.user.id, token: body.token, email: body.user.email, defaultCloset: body.user.defaultCloset };
+  }
+
+  async function ensureClosetId(closetKey: string, ownerId: number): Promise<number> {
+    const existing = (await db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(closetKey)) as
+      | { id?: number }
+      | undefined;
+    if (existing?.id) return Number(existing.id);
+    await db
+      .prepare("INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, 'shared', 'Shared', ?)")
+      .run(closetKey, ownerId);
+    const row = (await db.prepare('SELECT id FROM closets WHERE closet_key = ?').get(closetKey)) as { id: number };
+    return Number(row.id);
+  }
+
+  async function deleteAccount(token: string) {
+    return fetch(`${baseUrl}/api/auth/account`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ confirmPermanentDelete: true }),
+    });
+  }
+
+  before(async () => {
+    await dbMod.initDb();
+    const app = express();
+    app.use('/api', createApiRouter({ outboxDir: path.join(tmpDir, 'outbox') }));
+    await new Promise<void>((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => {
+        baseUrl = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+        resolve();
+      });
+      server = listener;
+    });
+  });
+
+  after(async () => {
+    for (const file of cacheFilesToCleanup) fs.rmSync(file, { force: true });
+    if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
+    if (typeof dbMod.closeAndFlushDatabase === 'function') dbMod.closeAndFlushDatabase();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('erases director cache, invitations addressed to the user, and the user-named VTON render cache', async () => {
+    const inviter = await registerMember('erasure_gap_inviter@example.com', 'Inviter');
+    const member = await registerMember('erasure_gap_member@example.com', 'Member');
+    const nowIso = new Date().toISOString();
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+
+    await db
+      .prepare(
+        `INSERT INTO daily_outfit_director_cache (cache_key, closet_owner, target_date, payload_json)
+         VALUES (?, ?, '2026-12-21', '{"pick":"private"}')`
+      )
+      .run(`director-${member.id}`, member.defaultCloset);
+
+    const sharedClosetId = await ensureClosetId(`shared_gap_${inviter.id}`, inviter.id);
+    await db
+      .prepare(
+        `INSERT INTO closet_invitations (token_hash, closet_id, inviter_user_id, channel, invitee_email, status, expires_at)
+         VALUES ('tok_gap_pending', ?, ?, 'email', ?, 'pending', ?)`
+      )
+      .run(sharedClosetId, inviter.id, member.email.toUpperCase(), future);
+    await db
+      .prepare(
+        `INSERT INTO closet_invitations (token_hash, closet_id, inviter_user_id, channel, invitee_email, status, accepted_by_user_id, expires_at, accepted_at)
+         VALUES ('tok_gap_accepted', ?, ?, 'email', ?, 'accepted', ?, ?, ?)`
+      )
+      .run(sharedClosetId, inviter.id, member.email, member.id, future, nowIso);
+    await db
+      .prepare(
+        `INSERT INTO closet_invitations (token_hash, closet_id, inviter_user_id, channel, invitee_email, status, expires_at)
+         VALUES ('tok_gap_other', ?, ?, 'email', 'someone_else@example.com', 'pending', ?)`
+      )
+      .run(sharedClosetId, inviter.id, future);
+
+    const userCacheKey = `combo-${crypto.randomBytes(32).toString('hex')}`;
+    const userBaseHash = crypto.randomBytes(32).toString('hex');
+    const userBaseFile = path.join(dbMod.DATA_DIR, 'vton-cache', `base-${userBaseHash}.json`);
+    const otherCacheKey = `base-${crypto.randomBytes(32).toString('hex')}`;
+    const cacheDir = path.join(dbMod.DATA_DIR, 'vton-cache');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const userCacheFile = path.join(cacheDir, `${userCacheKey}.json`);
+    const otherCacheFile = path.join(cacheDir, `${otherCacheKey}.json`);
+    cacheFilesToCleanup.push(userCacheFile, otherCacheFile);
+    fs.writeFileSync(userCacheFile, '{"dataUrl":"data:image/png;base64,AAAA"}');
+    fs.writeFileSync(otherCacheFile, '{"dataUrl":"data:image/png;base64,BBBB"}');
+    cacheFilesToCleanup.push(userBaseFile);
+    fs.writeFileSync(userBaseFile, '{"dataUrl":"data:image/png;base64,CCCC"}');
+    await db
+      .prepare(
+        `INSERT INTO vton_jobs (id, user_id, status, payload_hash, result_json, created_at, updated_at)
+         VALUES ('vton_job_gap', ?, 'completed', 'hash_gap', ?, ?, ?)`
+      )
+      .run(member.id, JSON.stringify({ ok: true, cacheKey: userCacheKey, baseHash: userBaseHash, cacheKeyLabel: 'not-a-key' }), nowIso, nowIso);
+
+    await telemetryMod.recordVtonTelemetryEvent(db, { feature: 'vton_preview', userId: member.id, durationMs: 10 });
+    await telemetryMod.recordVtonTelemetryEvent(db, { feature: 'vton_preview', userId: inviter.id, durationMs: 10 });
+
+    const delRes = await deleteAccount(member.token);
+    assert.equal(delRes.status, 200);
+
+    const director = await db
+      .prepare('SELECT id FROM daily_outfit_director_cache WHERE closet_owner = ?')
+      .get(member.defaultCloset);
+    assert.equal(director, undefined, 'daily outfit director cache for the deleted closet must be erased');
+
+    const invites = (await db
+      .prepare('SELECT token_hash, invitee_email, accepted_by_user_id FROM closet_invitations ORDER BY token_hash')
+      .all()) as Array<{ token_hash: string; invitee_email: string | null; accepted_by_user_id: number | null }>;
+    const byToken = new Map(invites.map((row) => [row.token_hash, row]));
+    assert.equal(byToken.has('tok_gap_pending'), false, 'pending invite to the deleted email must be removed');
+    assert.equal(byToken.get('tok_gap_accepted')?.invitee_email, null);
+    assert.equal(byToken.get('tok_gap_accepted')?.accepted_by_user_id, null);
+    assert.equal(byToken.get('tok_gap_other')?.invitee_email, 'someone_else@example.com');
+
+    assert.equal(fs.existsSync(userCacheFile), false, 'VTON render named by the user job must be deleted');
+    assert.equal(fs.existsSync(userBaseFile), false, 'the user base-model render must be deleted');
+    assert.equal(fs.existsSync(otherCacheFile), true, 'unrelated VTON cache entries must stay');
+
+    assert.equal(telemetryMod.forgetVtonTelemetryUser(member.id), 0, 'in-memory telemetry for the user is gone');
+    assert.equal(telemetryMod.forgetVtonTelemetryUser(inviter.id), 1, 'other users keep their telemetry');
+  });
+});
