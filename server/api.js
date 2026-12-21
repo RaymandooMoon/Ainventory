@@ -97,6 +97,7 @@ import { createOfficePlatformRouter } from './officePlatformRouter.js';
 import { createHqRouter } from './hq/hqRouter.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
+import { configureGeminiCostLedger } from './geminiCostLedger.js';
 import { registerPhase1Routes } from './phase1Router.js';
 import { registerPhase2Routes } from './phase2Router.js';
 import { registerPhase3PublicWebhooks, registerPhase3Routes } from './phase3Router.js';
@@ -1458,6 +1459,9 @@ export function createApiRouter(options = {}) {
 
   // GCP Cloud Scheduler Exact-Time Ops Endpoints (08:00/18:00 KST Briefing & 15-min Health Watchdog)
   registerOpsBriefingRoutes(router, { db });
+
+  // Month-to-date Gemini cost ledger + GEMINI_MONTHLY_CAP_USD watch (fed by recordGeminiUsage)
+  configureGeminiCostLedger({ db });
 
   // Autonomous AI Headquarters Simulation & Dual-Tier CISA Governance Endpoints (/api/dev-hq/*)
   registerDevHqRoutes(router, {

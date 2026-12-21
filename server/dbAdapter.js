@@ -27,6 +27,8 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'schema_migrations',
   'ops_briefing_dispatches',
   'ops_watchdog_state',
+  'gemini_cost_monthly',
+  'gemini_cost_alerts',
   'capture_proof_challenges',
   'category_price_benchmarks',
   'user_progression',

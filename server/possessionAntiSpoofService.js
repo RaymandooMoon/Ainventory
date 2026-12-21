@@ -14,6 +14,7 @@
  */
 
 import { computeBufferSha256, decodeImageDataUrl } from './possessionProofService.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const ANTI_SPOOF_TIMEOUT_MS = 8_000;
 const RECEIPT_INSPECT_TIMEOUT_MS = 10_000;
@@ -214,6 +215,7 @@ export function createGeminiAntiSpoofChecker({
       }
 
       const data = await resp.json();
+      recordGeminiUsage({ feature: 'possession_anti_spoof', model: modelName, response: data });
       const rawText = (data?.candidates?.[0]?.content?.parts || [])
         .map((p) => (typeof p?.text === 'string' ? p.text : ''))
         .join('');
@@ -340,6 +342,7 @@ export async function validateAndInspectReceipt({
 
       if (resp.ok) {
         const data = await resp.json();
+        recordGeminiUsage({ feature: 'possession_receipt_inspect', model: modelName, response: data });
         const rawText = (data?.candidates?.[0]?.content?.parts || [])
           .map((p) => (typeof p?.text === 'string' ? p.text : ''))
           .join('');

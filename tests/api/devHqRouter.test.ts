@@ -141,6 +141,11 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
       assert.equal(tokenState.chairmanAuthenticated, true);
       assert.ok(tokenState.chairmanLedger);
       assert.equal(tokenState.chairmanLedger.uscpaMarginGuardTargetPct, 65);
+      // Month-to-date Gemini spend (estimate) is chairman-only and always labeled as an estimate.
+      assert.equal(tokenState.chairmanLedger.geminiSpend.estimated, true);
+      assert.match(tokenState.chairmanLedger.geminiSpend.month, /^\d{4}-\d{2}$/);
+      assert.equal(typeof tokenState.chairmanLedger.geminiSpend.costUsd, 'number');
+      assert.ok(tokenState.chairmanLedger.geminiSpend.capUsd > 0);
     }
 
     // 2. Unlock via verified Chairman Google OAuth session & issue directive + Resend report

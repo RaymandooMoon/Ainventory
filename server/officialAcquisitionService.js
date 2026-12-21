@@ -21,6 +21,7 @@ import {
 } from '../src/shared/garmentAcquisition.js';
 import { inferGarmentCareProfile, sanitizeGarmentCareProfile } from '../src/utils/garmentCareEngine.ts';
 import { ensureColorInSearchSeed } from '../src/shared/garmentColorSearch.js';
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const MAX_TAG_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
@@ -538,6 +539,7 @@ async function resolveFrontAndBackOfficialImages(ai, candidateUrls = [], expecte
       contents: { parts },
       config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
     });
+    recordGeminiUsage({ feature: 'official_image_pick', model: 'gemini-4-hydrogen', response: resp });
     const parsed = parseJsonLoose(resp.text);
     const frontIdx =
       Number.isInteger(parsed?.front_index) && parsed.front_index >= 0 && parsed.front_index < fetched.length
@@ -695,6 +697,7 @@ export async function inspectGarmentTagAndLookup({
       contents: { parts: ocrParts },
       config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
     });
+    recordGeminiUsage({ feature: 'official_tag_ocr', model: 'gemini-4-hydrogen', response: ocrResp });
     const parsedTag = parseJsonLoose(ocrResp.text) || {};
     tagInfo = {
       brand: String(parsedTag.brand || '').trim().slice(0, 80),
@@ -764,6 +767,7 @@ export async function inspectGarmentTagAndLookup({
       tools: [{ googleSearch: {} }],
     },
   });
+  recordGeminiUsage({ feature: 'official_tag_search', model: 'gemini-4-hydrogen', response: searchResp });
 
   const groundingChunks = searchResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
   const sources = [];
@@ -955,6 +959,7 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
       tools: [{ googleSearch: {} }],
     },
   });
+  recordGeminiUsage({ feature: 'official_url_extract', model: 'gemini-4-hydrogen', response: resp });
 
   const parsed = parseJsonLoose(resp.text);
   if (!parsed || !parsed.found || !parsed.official_name) {
@@ -1059,6 +1064,7 @@ export async function ingestOnlineScreenshots({
     contents: { parts: promptParts },
     config: { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
   });
+  recordGeminiUsage({ feature: 'official_screenshot_extract', model: 'gemini-4-hydrogen', response: resp });
 
   const parsed = parseJsonLoose(resp.text);
   if (!parsed || (!parsed.official_name && !parsed.brand && !parsed.category)) {

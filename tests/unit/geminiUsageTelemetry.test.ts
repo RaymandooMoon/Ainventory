@@ -2,6 +2,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { resetGeminiCostLedger } from '../../server/geminiCostLedger.js';
 import {
   extractGeminiUsage,
   getGeminiUsageSnapshot,
@@ -12,6 +13,7 @@ import {
 describe('geminiUsageTelemetry', () => {
   beforeEach(() => {
     resetGeminiUsageSnapshot();
+    resetGeminiCostLedger();
   });
 
   it('extracts token counts and cacheHitRatio from usageMetadata and returns null when absent', () => {
@@ -32,6 +34,7 @@ describe('geminiUsageTelemetry', () => {
       cachedTokens: 750,
       outputTokens: 200,
       thoughtTokens: 50,
+      imageOutputTokens: 0,
       totalTokens: 1250,
       cacheHitRatio: 0.75,
     });
@@ -89,6 +92,7 @@ describe('geminiUsageTelemetry', () => {
       cachedTokens: 0,
       outputTokens: 12,
       thoughtTokens: 0,
+      imageOutputTokens: 0,
       totalTokens: 12,
       cacheHitRatio: 0,
     });

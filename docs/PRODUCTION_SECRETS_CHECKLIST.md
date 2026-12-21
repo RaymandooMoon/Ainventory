@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-12`
-- **미등록(대기) 항목**: **42건** (P0: 7건 · P1: 18건 · P2: 17건)
+- **미등록(대기) 항목**: **43건** (P0: 7건 · P1: 19건 · P2: 17건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -72,6 +72,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `HQ_GITHUB_OAUTH_CLIENT_SECRET` | Secret Manager, Cloud Run Env | HQ GitHub OAuth 앱의 Client Secret입니다. 코드 교환에만 쓰고 기록하지 않습니다. | 위 OAuth 앱의 Generate a new client secret |
 | ⬜ 미등록 | `HQ_GOOGLE_OAUTH_CLIENT_ID` | Cloud Run Env | HQ Google 로그인용 OAuth Client ID입니다. 비우면 옷장 앱의 GOOGLE_CLIENT_ID를 대신 씁니다(계정 분리 원칙상 HQ 전용을 권장). 비밀 값은 아닙니다. | Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹) |
 | ⬜ 미등록 | `HQ_GOOGLE_OAUTH_CLIENT_SECRET` | Secret Manager, Cloud Run Env | HQ Google OAuth 클라이언트 보안 비밀입니다. | 위 OAuth 클라이언트 상세 화면 |
+| ⬜ 미등록 | `GEMINI_MONTHLY_CAP_USD` | Cloud Run Env, Render Env | 서버가 부르는 Gemini 호출의 이번 달 추정 비용(가격표 추정치)을 감시하는 월 상한(USD)입니다. 80%에서 경고, 100%에서 알림 메일을 한 번씩 보냅니다(RESEND_API_KEY 필요). 비워 두면 기본값 200이 적용됩니다. 호출을 막지는 않고 알림만 합니다. | 발급할 값이 아니라 숫자 설정입니다. 예: 200. 실제 청구액은 Google Cloud Billing에서 확인하고, 추정 가격은 server/geminiCostPriceTable.js에서 고칩니다. |
 
 ---
 

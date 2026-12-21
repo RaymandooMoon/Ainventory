@@ -8,6 +8,8 @@
  * NEVER logs prompts, replies, user identifiers, or API keys.
  */
 
+import { trackGeminiCost } from './geminiCostLedger.js';
+
 const MAX_BUCKETS = 128;
 
 /** @type {Map<string, { feature: string, model: string, calls: number, promptTokens: number, cachedTokens: number, outputTokens: number, thoughtTokens: number, totalTokens: number, lastAt: string }>} */
@@ -16,6 +18,14 @@ const buckets = new Map();
 function nonNegInt(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** Image-modality output tokens (billed separately from text) from `candidatesTokensDetails`. */
+function imageOutputTokensOf(meta) {
+  const details = Array.isArray(meta?.candidatesTokensDetails) ? meta.candidatesTokensDetails : [];
+  return details
+    .filter((d) => typeof d?.modality === 'string' && d.modality.toUpperCase() === 'IMAGE')
+    .reduce((sum, d) => sum + nonNegInt(d?.tokenCount), 0);
 }
 
 function sanitizeLabel(value, fallback) {
@@ -39,6 +49,7 @@ export function extractGeminiUsage(response) {
   const cachedTokens = nonNegInt(meta.cachedContentTokenCount);
   const outputTokens = nonNegInt(meta.candidatesTokenCount);
   const thoughtTokens = nonNegInt(meta.thoughtsTokenCount);
+  const imageOutputTokens = Math.min(outputTokens, imageOutputTokensOf(meta));
   const rawTotal = nonNegInt(meta.totalTokenCount);
   const totalTokens = rawTotal > 0 ? rawTotal : promptTokens + outputTokens + thoughtTokens;
   const cacheHitRatio =
@@ -48,6 +59,7 @@ export function extractGeminiUsage(response) {
     cachedTokens,
     outputTokens,
     thoughtTokens,
+    imageOutputTokens,
     totalTokens,
     cacheHitRatio,
   };
@@ -102,6 +114,8 @@ export function recordGeminiUsage({ feature, model, response, logger = null }) {
     ...usage,
     at: now,
   };
+  // Month-to-date cost ledger + cap watch: queued, never throws into the caller.
+  trackGeminiCost(event);
   if (typeof logger === 'function') {
     logger(JSON.stringify(event));
   } else if (process.env.NODE_ENV !== 'test') {

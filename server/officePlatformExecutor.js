@@ -17,6 +17,8 @@
  *      - `standard`:        Standard approval ledger record (with optional outbound webhook)
  */
 
+import { recordGeminiUsage } from './geminiUsageTelemetry.js';
+
 const DEFAULT_BRIEF_MODEL = 'gemini-2.5-flash';
 const BRIEF_TIMEOUT_MS = 6000;
 const RATE_WINDOW_MS = 60_000;
@@ -107,6 +109,7 @@ export async function generateExecutiveQuickBrief({
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('GEMINI_BRIEF_TIMEOUT')), BRIEF_TIMEOUT_MS)),
     ]);
+    recordGeminiUsage({ feature: 'office_platform_brief', model: DEFAULT_BRIEF_MODEL, response });
 
     const rawText =
       typeof response?.text === 'string'

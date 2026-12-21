@@ -206,6 +206,28 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
                       : `${chairmanLedger.secretsReadiness.registeredTotal} Reg / ${chairmanLedger.secretsReadiness.pendingTotal} Pend`}
                   </strong>
                 </div>
+                {chairmanLedger.geminiSpend && (
+                  <div className="devhq-kpi-box devhq-kpi-box--wide" data-devhq-gemini-spend={chairmanLedger.geminiSpend.status}>
+                    <span className="devhq-kpi-label">
+                      {isKo
+                        ? `Gemini 이번 달 비용 (추정, ${chairmanLedger.geminiSpend.month})`
+                        : `Gemini spend this month (est., ${chairmanLedger.geminiSpend.month})`}
+                    </span>
+                    <strong className="devhq-kpi-val">
+                      ${chairmanLedger.geminiSpend.costUsd.toFixed(2)} / ${chairmanLedger.geminiSpend.capUsd.toFixed(0)} ·{' '}
+                      {chairmanLedger.geminiSpend.pctOfCap}%
+                      {chairmanLedger.geminiSpend.status === 'over'
+                        ? isKo
+                          ? ' · 상한 도달'
+                          : ' · cap reached'
+                        : chairmanLedger.geminiSpend.status === 'warn'
+                          ? isKo
+                            ? ' · 80% 경고'
+                            : ' · 80% warning'
+                          : ''}
+                    </strong>
+                  </div>
+                )}
               </div>
             )}
 
