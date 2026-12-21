@@ -16,8 +16,7 @@
 /** Korean adult average stature (cm) used to phrase "tall" / "petite" relative to the wearer's gender. */
 const AVERAGE_HEIGHT_CM = Object.freeze({ male: 173, female: 160, unisex: 167 });
 
-const UPPER_BODY_SLOTS = new Set(['outer', 'outer_mid', 'top', 'top_mid', 'onepiece', 'dress']);
-const LOWER_BODY_SLOTS = new Set(['bottom', 'onepiece', 'dress']);
+const UPPER_BODY_SLOTS = new Set(['outer', 'outer_mid', 'top', 'top_mid']);
 
 function toFiniteNumber(value, fallback) {
   const num = Number(value);
@@ -47,7 +46,7 @@ export function describeStature(heightCm, gender = 'unisex') {
   const avg = AVERAGE_HEIGHT_CM[key];
   const h = toFiniteNumber(heightCm, avg);
   const diff = h - avg;
-  if (diff >= 12) return 'very tall, long-legged';
+  if (diff >= 12) return 'very tall';
   if (diff >= 6) return 'tall';
   if (diff <= -12) return 'very petite, short';
   if (diff <= -6) return 'petite';
@@ -102,6 +101,9 @@ export function buildBodyTypePriorityDirective(profile = {}) {
   const traitLine = traits.length
     ? `Compared with an average ${gender === 'person' ? 'adult' : gender}: ${traits.join(', ')}.`
     : 'Proportions are close to average in every region; keep them natural rather than model-idealized.';
+  const scaleNote = traits.length
+    ? ' Where these regional proportions differ from what the BMI alone suggests, follow the regional proportions.'
+    : '';
   const inbodyLine = profile.inbodyProfile?.labelEn
     ? ` Body composition: ${profile.inbodyProfile.labelEn}.`
     : '';
@@ -109,8 +111,8 @@ export function buildBodyTypePriorityDirective(profile = {}) {
   return [
     'BODY-TYPE PRIORITY (apply before any styling choice — this is what makes each person look like themselves):',
     `- This ${gender} is ${heightCm} cm and ${weightKg} kg (BMI ${Math.round(bmi * 10) / 10}): ${describeStature(heightCm, gender)}, ${describeBmiBuild(bmi)}.${inbodyLine}`,
-    `- ${traitLine}`,
-    '- Two people with different height, weight or proportions must come out with clearly different silhouettes, even in the same outfit. Never normalize the body toward a generic slim fashion-model figure, and never make every figure the same height.',
+    `- ${traitLine}${scaleNote}`,
+    '- Two people with different height, weight or proportions must come out with clearly different silhouettes, even in the same outfit. Never normalize the body toward a generic slim fashion-model figure. Within one image or turnaround sheet, keep this one person at the same height and scale in every view.',
     '- Any pose blueprint or mannequin reference image is for pose, camera angle and framing ONLY: ignore its body width, height, waist and limb thickness completely.',
   ].join('\n');
 }
@@ -152,13 +154,15 @@ export function buildGarmentFitDirective(profile = {}, resolvedSlots = {}, slotO
 
   const lines = [
     'GARMENT FIT ON THIS BODY (same garments, different body = different fit):',
-    `- Dress the person ONLY in these equipped items: ${keys
+    `- Equipped items, each of which must appear as itself: ${keys
       .map((slot) => `${garmentLabel(resolvedSlots[slot])} [${slot}]`)
       .join('; ')}. Never swap any of them for a different or default house outfit, and copy each item's real color, length and cut from its reference photo.`,
+    '- These fit notes describe how a regular cut sits on this body. If a reference garment is clearly cut oversized, cropped or slim, keep that intended cut and apply the notes on top of it.',
   ];
 
   const hasUpper = keys.some((slot) => UPPER_BODY_SLOTS.has(slot));
-  const hasLower = keys.some((slot) => LOWER_BODY_SLOTS.has(slot));
+  const hasSeparateBottom = keys.includes('bottom');
+  const hasDress = keys.includes('dress') || keys.includes('onepiece');
 
   if (hasUpper) {
     if (band === 'full') {
@@ -179,7 +183,19 @@ export function buildGarmentFitDirective(profile = {}, resolvedSlots = {}, slotO
     }
   }
 
-  if (hasLower) {
+  if (hasDress && !hasSeparateBottom) {
+    if (band === 'full' || hipWide) {
+      lines.push(
+        '- Dress or one-piece: the skirt drapes over fuller hips and thighs, sitting closer at the hip and swinging out below it; the bodice shows gentle tension at the bust and waist.'
+      );
+    } else if (band === 'lean') {
+      lines.push('- Dress or one-piece: fabric falls straight from the shoulders with visible ease at the waist and hip.');
+    } else {
+      lines.push('- Dress or one-piece: natural drape following this body’s own waist and hip line.');
+    }
+  }
+
+  if (hasSeparateBottom) {
     if (band === 'full' || hipWide) {
       lines.push(
         '- Bottoms: trousers or skirts fill out through the hips and thighs with soft horizontal creases at the hip and lap; wide or straight legs drape from the widest point of the thigh.'

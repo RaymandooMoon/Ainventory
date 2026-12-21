@@ -86,8 +86,8 @@ export function computeVtonStageProgress(
     let label: string;
     if (isSlow) {
       label = isEn
-        ? 'Taking a bit longer — re-checking fit quality'
-        : '평소보다 오래 걸려요 · 핏 품질을 다시 확인하고 있어요';
+        ? 'Taking longer than usual — still rendering'
+        : '평소보다 오래 걸리고 있어요 · 계속 만들고 있어요';
     } else if (elapsed < 2400) {
       label = isEn
         ? itemCount > 0

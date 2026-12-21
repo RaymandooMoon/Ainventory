@@ -130,3 +130,12 @@ test('different bodies in the same outfit never share a cache entry', () => {
   assert.notEqual(a.baseHash, b.baseHash);
   assert.notEqual(a.comboHash, b.comboHash);
 });
+
+test('a dress on its own gets dress drape notes, not trouser or coat notes, and slow renders read neutrally', () => {
+  const dress = { id: 504, name: 'Navy Wrap Dress', category: 'dress', colorName: 'navy', colorHex: '#1D273B' };
+  const text = buildGarmentFitDirective({ heightCm: 160, weightKg: 75, bmi: 29.3 }, { dress }, ['dress']);
+  assert.match(text, /Dress or one-piece: the skirt drapes over fuller hips/);
+  assert.doesNotMatch(text, /trousers|leg openings|coat or jacket hems/);
+  assert.match(text, /clearly cut oversized, cropped or slim/);
+  assert.doesNotMatch(describeStature(180, 'female'), /long-legged/);
+});
