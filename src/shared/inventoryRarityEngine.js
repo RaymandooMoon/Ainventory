@@ -382,7 +382,9 @@ export function isSampleOrStarterGarment(garment) {
   const owner = String(garment?.closet_owner || '');
   if (SAMPLE_CLOSET_OWNERS.has(owner) || owner.startsWith('closet_onboarding_demo_v_')) return true;
   const notes = String(garment?.notes || '').trim();
-  return notes.startsWith('[starter_capsule]') || SAMPLE_SEED_NOTES.has(notes);
+  if (notes.startsWith('[starter_capsule]') || SAMPLE_SEED_NOTES.has(notes)) return true;
+  // Starter wardrobe generated from age/season benchmarks (server/wardrobeStatsAndGenerator.js).
+  return notes.includes('통계 벤치마크') && notes.endsWith('퍼스널컬러 맞춤 큐레이션');
 }
 
 export function computeGarmentInventoryGrade(

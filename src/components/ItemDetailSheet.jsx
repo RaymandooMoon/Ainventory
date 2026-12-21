@@ -191,7 +191,11 @@ function ItemDetailContent({
   const [authCertOpen, setAuthCertOpen] = useState(false);
   const authenticityStatus = String(garment.authenticity_status || 'unverified').toLowerCase();
   const canUseAuthenticityGuard =
-    Boolean(user) && Number(user?.id) > 0 && !user?.isSampleDemo && !isSiteDemoUser(user);
+    Boolean(user) &&
+    Number(user?.id) > 0 &&
+    !user?.isSampleDemo &&
+    !isSiteDemoUser(user) &&
+    !isSampleItem;
   const officialMeasurementEntries = formatMeasurementEntries(garment.official_measurements, lang);
   const acquisitionBadgeText = getAcquisitionBadgeLabel(garment.acquisition_type, lang);
   const activeRealClosetMeta =

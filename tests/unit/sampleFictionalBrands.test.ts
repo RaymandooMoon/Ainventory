@@ -79,6 +79,7 @@ describe('sample and starter clothes skip live verification', () => {
       { closet_owner: 'closet_onboarding_demo', notes: '' },
       { closet_owner: 'closet_onboarding_demo_v_3af7b3d45cfac1d2', notes: '' },
       { closet_owner: 'closet_member_1', notes: '샘플 캡슐에서 가져온 아이템' },
+      { closet_owner: 'closet_member_1', notes: '30대 연령대 통계 벤치마크(겨울) & 가을 웜 퍼스널컬러 맞춤 큐레이션' },
     ];
     for (const extra of cases) {
       const garment = { ...pricey, ...extra };
