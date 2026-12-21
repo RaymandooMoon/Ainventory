@@ -1,7 +1,7 @@
 import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
-import { loginAsLiveMember, seedMemberEconomyForE2e } from './helpers/liveAuth.ts';
+import { grantAiConsentForE2e, loginAsLiveMember, seedMemberEconomyForE2e } from './helpers/liveAuth.ts';
 
 /**
  * Generates a valid 64x64 PNG buffer (navy garment core on #F5F5F7 studio border)
@@ -1087,6 +1087,12 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     }
 
     // Also sign into seeded SQLite account (`admin` / `admin`) in English mode and verify all Korean DB garments, brands & saved outfits render 100% in English!
+    // Record Gemini consent first so the studio's first try-on doesn't open the consent modal (UPM-ACCT-05).
+    const adminLoginRes = await page.request.post('/api/auth/login', {
+      data: { username: 'admin', password: 'admin' },
+    });
+    expect(adminLoginRes.ok()).toBeTruthy();
+    await grantAiConsentForE2e(page.request, String(((await adminLoginRes.json()) as { token?: string }).token || ''));
     await page.goto('/?auth=1');
     await page.locator(`#${CARBON_DOM_CONTRACT.introGetStartedBtnId}`).click();
     await expect(page.locator('#login-username')).toBeVisible();
