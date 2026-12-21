@@ -15,6 +15,8 @@ const labels: Record<SliceWeatherKind, string> = {
 test('[UPM-OPS-06] capture /dev window weather states', async ({ page }, testInfo) => {
   // Only one matrix job can publish the shared artifact name.
   test.skip(!!process.env.CI && testInfo.project.name !== 'ios-notch', 'Shared weather gallery');
+  // 21 weather x time captures plus two reduced-motion runs take longer than the default 75 s.
+  test.setTimeout(300_000);
   await page.route(/open-meteo/i, (route) => route.abort());
 
   async function openSandbox() {
