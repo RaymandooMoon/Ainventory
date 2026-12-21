@@ -25,6 +25,7 @@ export function createExecStep(s: ExecScene) {
     st,
     navGrids,
     soundscape,
+    prefersReducedMotion,
     parallax,
     roomMeta,
     pushLog,
@@ -192,19 +193,21 @@ export function createExecStep(s: ExecScene) {
     }
 
     // Window weather particles
-    for (const p of particles) {
-      const speedMult =
-        st.weather === 'snow' ? 0.25 : st.weather === 'yellow_dust' || st.weather === 'haze' || st.weather === 'fog' ? 0.14 : 1.0;
-      p.v += p.speed * speedMult * dt;
-      p.u += (st.weather === 'yellow_dust' || st.weather === 'haze' ? 0.055 : p.drift) * dt;
-      if (p.v > 0.58) {
-        p.v = 0.12;
-        p.u = 0.23 + Math.random() * 0.25;
+    if (!prefersReducedMotion) {
+      for (const p of particles) {
+        const speedMult =
+          st.weather === 'snow' ? 0.25 : st.weather === 'yellow_dust' || st.weather === 'haze' || st.weather === 'fog' ? 0.14 : 1.0;
+        p.v += p.speed * speedMult * dt;
+        p.u += (st.weather === 'yellow_dust' || st.weather === 'haze' ? 0.055 : p.drift) * dt;
+        if (p.v > 0.58) {
+          p.v = 0.12;
+          p.u = 0.23 + Math.random() * 0.25;
+        }
+        if (p.u > 0.48) p.u = 0.23;
+        if (p.u < 0.22) p.u = 0.47;
       }
-      if (p.u > 0.48) p.u = 0.23;
-      if (p.u < 0.22) p.u = 0.47;
     }
-    if (st.weather === 'thunderstorm') {
+    if (!prefersReducedMotion && st.weather === 'thunderstorm') {
       if (st.lightningFlash > 0) st.lightningFlash = Math.max(0, st.lightningFlash - dt * 4.5);
       else if (Math.random() < dt * 0.35) st.lightningFlash = 0.92;
     } else {

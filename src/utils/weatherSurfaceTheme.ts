@@ -620,7 +620,9 @@ export function classifyWeatherSurface(
     dustOverlay !== 'none';
 
   // Bad air is 황사 only when it is mineral dust; ordinary fine-particle pollution is 미세먼지.
-  const airKind = classifyAirParticles(input.airQuality ?? null) ?? (dustOverlay !== 'none' ? 'fine_dust' : null);
+  const airKind =
+    classifyAirParticles(input.airQuality ?? null) ??
+    (dustOverlay !== 'none' ? (/황사/.test(cond) ? 'yellow_dust' : 'fine_dust') : null);
   const isMineral = airKind === 'yellow_dust';
   const baseLabelKo = surface === 'yellow_dust' && !isMineral ? '미세먼지' : meta.labelKo;
   const baseLabelEn = surface === 'yellow_dust' && !isMineral ? 'Fine Dust' : meta.labelEn;

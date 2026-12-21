@@ -315,7 +315,7 @@ export function drawWindowAtmosphere(ctx: CanvasRenderingContext2D, input: Windo
   drawSkylineScatter(ctx, b, input.solar, input.weather);
   if (input.weather === 'rain' || input.weather === 'thunderstorm') {
     drawRainStreaks(ctx, input, input.weather === 'thunderstorm');
-    if (input.weather === 'thunderstorm') drawLightning(ctx, b, input.lightningFlash, input.nowMs);
+    if (input.weather === 'thunderstorm' && !input.reducedMotion) drawLightning(ctx, b, input.lightningFlash, input.nowMs);
   } else if (input.weather === 'snow') {
     drawSnowflakes(ctx, input);
   }

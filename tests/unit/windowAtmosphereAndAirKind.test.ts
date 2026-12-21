@@ -61,6 +61,35 @@ describe('황사 vs 미세먼지 from one air-quality reading', () => {
     assert.equal(mineral.labelKo, '황사');
     assert.equal(mineral.airKind, 'yellow_dust');
   });
+
+  it('infers yellow_dust from explicit 황사 condition strings when airQuality is absent, and falls back to fine_dust otherwise', () => {
+    const advisory = classifyWeatherSurface({
+      currentWeatherCode: 0,
+      currentTemp: 12,
+      condition: '황사',
+      nowMs: Date.parse('2026-12-22T03:00:00Z'),
+    } as never);
+    assert.equal(advisory.airKind, 'yellow_dust');
+    assert.equal(advisory.labelKo, '황사');
+
+    const severe = classifyWeatherSurface({
+      currentWeatherCode: 0,
+      currentTemp: 12,
+      condition: '황사경보',
+      nowMs: Date.parse('2026-12-22T03:00:00Z'),
+    } as never);
+    assert.equal(severe.airKind, 'yellow_dust');
+    assert.equal(severe.labelKo, '황사');
+
+    const fineFallback = classifyWeatherSurface({
+      currentWeatherCode: 0,
+      currentTemp: 12,
+      condition: '미세먼지',
+      nowMs: Date.parse('2026-12-22T03:00:00Z'),
+    } as never);
+    assert.equal(fineFallback.airKind, 'fine_dust');
+    assert.equal(fineFallback.labelKo, '미세먼지');
+  });
 });
 
 type Call = { name: string; args: unknown[] };
@@ -125,6 +154,17 @@ describe('window atmosphere drawing', () => {
     drawWindowAtmosphere(b.ctx, { ...baseInput, weather: 'haze', reducedMotion: true, nowMs: 90_000 });
     const radial = (calls: Call[]) => JSON.stringify(calls.filter((c) => c.name === 'createRadialGradient'));
     assert.equal(radial(a.calls), radial(b.calls));
+  });
+
+  it('skips lightning flashes during thunderstorms when reduced motion is preferred', () => {
+    const normal = recordingCtx();
+    const reduced = recordingCtx();
+    drawWindowAtmosphere(normal.ctx, { ...baseInput, weather: 'thunderstorm', lightningFlash: 0.9, reducedMotion: false });
+    drawWindowAtmosphere(reduced.ctx, { ...baseInput, weather: 'thunderstorm', lightningFlash: 0.9, reducedMotion: true });
+    const screenPasses = (calls: Call[]) =>
+      calls.filter((c) => c.name === 'set:globalCompositeOperation' && c.args[0] === 'screen').length;
+    assert.equal(screenPasses(normal.calls), 1);
+    assert.equal(screenPasses(reduced.calls), 0);
   });
 
   it('uses restrained, near-achromatic tones and darkens at night', () => {
