@@ -105,4 +105,42 @@ describe('API: email-verification secrets are stored hashed', () => {
     assert.equal((await fetch(`${baseUrl}/api/auth/verify-info?token=legacy-raw-token-1234567890`)).status, 200);
     assert.equal((await post('/auth/verify-email', { identifier: 'legacyrow', code: '246810' })).status, 200);
   });
+
+  it('verifies a link token issued before the deploy through verify-email', async () => {
+    await register('legacylink');
+    await db
+      .prepare('UPDATE users SET verification_token = ?, verify_last_sent_at = ? WHERE username = ?')
+      .run('legacy-raw-link-token-0987654321', new Date().toISOString(), 'legacylink');
+    assert.equal((await post('/auth/verify-email', { token: 'legacy-raw-link-token-0987654321' })).status, 200);
+    assert.ok((await userRow('legacylink')).verified_at);
+  });
+
+  it('after a resend, the old link stops working and the new one verifies', async () => {
+    const first = await register('resendlink');
+    await db
+      .prepare('UPDATE users SET verify_last_sent_at = ? WHERE username = ?')
+      .run(new Date(Date.now() - 5 * 60_000).toISOString(), 'resendlink');
+    const resendRes = await post('/auth/resend-verification', { identifier: 'resendlink' });
+    assert.equal(resendRes.status, 200);
+    const resent = (await resendRes.json()) as { verification: { token: string } };
+    assert.notEqual(resent.verification.token, first.verificationToken);
+    assert.equal((await userRow('resendlink')).verification_token, secrets.hashVerificationToken(resent.verification.token));
+    assert.equal((await post('/auth/verify-email', { token: first.verificationToken })).status, 404);
+    assert.equal((await post('/auth/verify-email', { token: resent.verification.token })).status, 200);
+  });
+
+  it("rejects one account's code for another account, and empty input", async () => {
+    const a = await register('crossa');
+    await register('crossb');
+    for (const email of ['crossa@example.com', 'crossb@example.com']) {
+      await db.prepare('DELETE FROM email_otp_codes WHERE email = ?').run(email);
+    }
+    assert.equal((await post('/auth/verify-email', { identifier: 'crossb', code: a.verificationCode })).status, 400);
+    assert.equal((await userRow('crossb')).verified_at, null);
+    assert.equal((await post('/auth/verify-email', {})).status, 400);
+    assert.equal((await post('/auth/verify-email', { token: '   ' })).status, 400);
+    assert.equal((await post('/auth/verify-email', { identifier: 'crossa', code: '' })).status, 400);
+    assert.equal((await fetch(`${baseUrl}/api/auth/verify-info`)).status, 400);
+    assert.equal((await userRow('crossa')).verified_at, null);
+  });
 });
