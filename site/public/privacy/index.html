@@ -121,7 +121,9 @@
     <h2>8. 안전성 확보 조치</h2>
     <ul>
       <li>비밀번호는 복호화할 수 없는 일방향 암호화(scrypt, 사용자별 salt)로 저장합니다.</li>
-      <li>모든 통신은 TLS(HTTPS)로 암호화합니다. 로그인 세션은 HttpOnly 쿠키로만 주고받습니다.</li>
+      <li>로그인 세션 토큰은 원본이 아닌 해시값으로만 저장합니다.</li>
+      <li>Apple로 로그인한 경우, 회원 탈퇴 때 Apple 로그인 연결 토큰도 철회합니다.</li>
+      <li>모든 통신은 TLS(HTTPS)로 암호화합니다. 로그인 세션 쿠키는 HttpOnly로 설정해 웹 페이지 스크립트가 읽을 수 없게 합니다.</li>
       <li>직접 연결한 외부 AI 키는 AES-256-GCM으로 암호화해 저장합니다.</li>
       <li>사진은 공개되지 않는 저장소에 두고, 접근 권한을 운영에 필요한 계정으로 제한합니다.</li>
     </ul>
@@ -205,7 +207,9 @@
       <h2>8. Security</h2>
       <ul>
         <li>Passwords are stored with one-way hashing (scrypt with a per-user salt).</li>
-        <li>All traffic is encrypted with TLS (HTTPS). Sessions are exchanged only through HttpOnly cookies.</li>
+        <li>Sign-in session tokens are stored only as hashes, never in their original form.</li>
+        <li>If you signed in with Apple, deleting your account also revokes the Apple sign-in token.</li>
+        <li>All traffic is encrypted with TLS (HTTPS). The session cookie is HttpOnly, so page scripts can't read it.</li>
         <li>AI keys you connect are encrypted with AES-256-GCM.</li>
         <li>Photos are kept in private storage with access limited to accounts that need it.</li>
       </ul>

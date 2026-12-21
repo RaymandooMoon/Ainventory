@@ -152,6 +152,7 @@ import {
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
 import { ensureIdempotencyTable } from './idempotencyStore.js';
+import { hashSessionToken, sessionTokenLookupKeys } from './sessionTokenStore.js';
 
 export { safeParseJsonArray };
 
@@ -754,9 +755,9 @@ async function requireAuth(req, res, next) {
         SELECT s.token, s.expires_at, u.*
         FROM sessions s
         JOIN users u ON u.id = s.user_id
-        WHERE s.token = ?
+        WHERE s.token IN (?, ?)
       `)
-      .get(token);
+      .get(...sessionTokenLookupKeys(token));
 
     if (session && new Date(session.expires_at) >= new Date()) {
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
@@ -863,9 +864,9 @@ function blockIfSessionLacksPermission(permissionCode, customMessage) {
           SELECT s.expires_at, u.*
           FROM sessions s
           JOIN users u ON u.id = s.user_id
-          WHERE s.token = ?
+          WHERE s.token IN (?, ?)
         `)
-        .get(token);
+        .get(...sessionTokenLookupKeys(token));
       if (session && new Date(session.expires_at) >= new Date()) {
         const rbac = await getUserRbacContext(db, session);
         if (!hasPermission(rbac.permissions, permissionCode)) {
@@ -918,7 +919,7 @@ async function issueUserSession(req, res, userRow, options = {}) {
   const expires = new Date(Date.now() + ttlMs).toISOString();
   await db
     .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(token, userRow.id, expires);
+    .run(hashSessionToken(token), userRow.id, expires);
   if (setCookie) {
     const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
     const maxAgeSec = Math.max(60, Math.floor(ttlMs / 1000));
@@ -1211,9 +1212,9 @@ export function createApiRouter(options = {}) {
           SELECT s.expires_at, u.id, u.username, u.email, u.display_name, u.role, u.auth_provider
           FROM sessions s
           JOIN users u ON u.id = s.user_id
-          WHERE s.token = ?
+          WHERE s.token IN (?, ?)
         `)
-        .get(token);
+        .get(...sessionTokenLookupKeys(token));
       if (session && new Date(session.expires_at) >= new Date()) {
         return session;
       }

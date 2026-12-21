@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-12`
-- **미등록(대기) 항목**: **44건** (P0: 7건 · P1: 19건 · P2: 18건)
+- **미등록(대기) 항목**: **45건** (P0: 7건 · P1: 20건 · P2: 18건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -54,6 +54,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `TOSS_CLIENT_KEY / TOSS_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | Pro 멤버십(월 ₩5,900 / 연 ₩59,000) 토스페이먼츠 실결제 승인 및 정기결제를 활성화합니다. | 토스페이먼츠 개발자센터 -> 내 개발정보에서 클라이언트 키와 시크릿 키를 확인하세요. |
 | ⬜ 미등록 | `PORTONE_STORE_ID / PORTONE_API_SECRET / PORTONE_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 포트원 v2 통합 결제 검증 및 멱등 웹훅(`POST /api/billing/webhook/portone`) 서명 검증을 활성화합니다. | 포트원 관리자 콘솔 -> 결제 연동 -> 식별코드/API Keys에서 Store ID, V2 API Secret, Webhook Secret을 발급하세요. |
 | ⬜ 미등록 | `APPLE_CLIENT_ID / VITE_APPLE_CLIENT_ID` | GCP Secret Manager (Cloud Run), Cloudflare Build Env | 웹과 iOS 앱에서 Sign in with Apple 버튼을 정식 활성화하고 Apple JWKS 서명을 검증합니다. | Apple Developer Portal -> Certificates, Identifiers & Profiles -> Identifiers에서 Services ID(예: com.ainventory.web)를 생성하세요. |
+| ⬜ 미등록 | `APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY` | GCP Secret Manager (Cloud Run) | 회원 탈퇴 시 Sign in with Apple 토큰을 자동 철회합니다(App Store 5.1.1(v)). 로그인 때 받은 Apple 인증 코드를 갱신 토큰으로 바꿔 암호화해 두고, 탈퇴할 때 Apple에 철회 요청을 보냅니다. 값이 없으면 이 단계만 건너뜁니다. | Apple Developer -> Certificates, Identifiers & Profiles -> Keys에서 Sign in with Apple을 켠 키를 만들고 .p8 파일 내용(APPLE_PRIVATE_KEY)과 Key ID(APPLE_KEY_ID)를 받으세요. Team ID(APPLE_TEAM_ID)는 Membership 화면에 있습니다. APPLE_CLIENT_ID와 같은 앱 그룹의 키여야 합니다. |
 | ⬜ 미등록 | `VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY` | GCP Secret Manager (Cloud Run), GitHub Actions Secret | 매일 07:30 KST 날씨 코디 추천 및 주간 잠자는 옷 리마인더 브라우저 푸시 알림을 실발송합니다. | 터미널에서 `npx web-push generate-vapid-keys` 실행 후 공개키/비밀키 쌍을 Cloud Run과 GitHub Secrets에 등록하세요. |
 | ⬜ 미등록 | `VITE_GOOGLE_MAPS_MAP_ID` | Cloudflare Build Env, GitHub Actions Variable | 세탁·수선 매장 지도와 스트리트뷰 배경에 커스텀 무채색 Apple HIG 지도 스타일을 적용합니다. | Google Cloud Console -> Google Maps Platform -> Map Management에서 Vector Map ID를 생성하세요. |
 | ⬜ 미등록 | `CBT_INVITE_GATE_ENABLED` | Cloud Run Env | 초대코드가 있는 CBT 테스터만 가입할 수 있도록 게이트를 켤 때 `1`로 설정합니다. (미설정 시 오픈 가입) | 별도 발급 없이 `1`(초대제 켜기) 또는 `0`(오픈 가입)으로 설정하세요. |

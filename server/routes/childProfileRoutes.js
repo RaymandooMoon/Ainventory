@@ -139,17 +139,16 @@ export function registerChildProfileRoutes(router, deps) {
         code: 'CHILD_AI_CONSENT_INCOMPLETE',
       });
     }
-    // The adult's own AI consent comes first. The column ships separately, so only
-    // enforce it once it exists on the session row.
+    const current = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
+    if (!current) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
+    // The adult's own AI consent (users.ai_processing_consent_at) comes first.
     const userRow = req.userRow || {};
-    if ('ai_processing_consent_at' in userRow && !userRow.ai_processing_consent_at) {
+    if (!userRow.ai_processing_consent_at) {
       return res.status(409).json({
         error: '먼저 본인의 AI 처리 동의가 필요합니다.',
         code: 'ADULT_AI_CONSENT_REQUIRED',
       });
     }
-    const current = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
-    if (!current) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     await setChildAiConsent(db, req.user.id, req.params.id, true);
     const row = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
     return res.json({ ok: true, profile: toChildProfilePayload(row) });

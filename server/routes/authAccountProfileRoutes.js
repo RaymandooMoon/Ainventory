@@ -28,6 +28,15 @@ import {
 } from '../wardrobeStatsAndGenerator.js';
 import { parseOnboardingStepsJson } from '../../src/shared/onboardingStarterCapsule.js';
 import { forgetVtonTelemetryUser } from '../vtonTelemetryService.js';
+import { revokeStoredAppleTokenForUser } from '../appleTokenRevocation.js';
+import { retainPaymentOrdersOnAccountErasure } from '../authenticity/paymentOrderRetention.js';
+import {
+  ONBOARDING_DEMO_CLOSET,
+  ONBOARDING_DEMO_USERNAME,
+  ensureFreshOnboardingDemoAccount,
+} from '../onboardingDemoAccount.js';
+import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
+import { ensureChildProfilesTable } from '../childProfileService.js';
 import {
   collectUserVtonCacheKeys,
   purgeInvitationsAddressedToUser,
@@ -50,7 +59,6 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'mcp_oauth_tokens',
   'authenticity_credit_ledger',
   'authenticity_submissions',
-  'authenticity_payment_orders',
   'user_economy_transactions',
   'user_economy_state',
   'api_idempotency_keys',
@@ -273,6 +281,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     for (const table of PIPA_OPTIONAL_USER_TABLES) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }
+    await deleteOptionalUserTableRow(db, 'DELETE FROM child_profiles WHERE parent_user_id = ?', userId);
     const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
     const feedbackFileKeysToCleanup = await purgeExtendedComplianceTables(userId, userEmail);
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
@@ -326,6 +335,12 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
   const nowIso = new Date().toISOString();
   const cleanEmail = String(userEmail || '').trim().toLowerCase();
   const strUserId = String(userId);
+  // Paid authenticity orders stay 5 years (전자상거래법) without the person attached.
+  await retainPaymentOrdersOnAccountErasure(
+    (sql, ...params) => deleteOptionalUserTableRow(db, sql, ...params),
+    userId,
+    nowIso
+  );
   await deleteOptionalUserTableRow(
     db,
     `UPDATE payment_events SET payload_json = NULL
@@ -430,6 +445,14 @@ async function handleDeleteAccount(req, res, deps) {
   if (userRow.username === 'admin' || userRow.username === 'husband' || userRow.username === 'wife') {
     return res.status(400).json({ error: '기본 시스템 데모 계정은 삭제할 수 없습니다.' });
   }
+  if (userRow.username === ONBOARDING_DEMO_USERNAME) {
+    return resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
+  }
+
+  // Child profiles may never have been created (feature flag off); make the purge's delete safe.
+  await ensureChildProfilesTable(db);
+  // Revoke Sign in with Apple before the identity row (and its stored token) is gone.
+  const appleRevocation = await revokeStoredAppleTokenForUser(db, userId);
 
   const closetKey = userRow.default_closet;
   const { isDedicatedCloset, uploadUrlsToCleanup, feedbackFileKeysToCleanup, vtonCacheKeysToCleanup } =
@@ -454,6 +477,48 @@ async function handleDeleteAccount(req, res, deps) {
     ok: true,
     purged: true,
     deletedCloset: isDedicatedCloset ? closetKey : null,
+    appleTokenRevoked: appleRevocation === 'revoked',
+    timestamp: new Date().toISOString(),
+  });
+}
+
+/**
+ * The shared onboarding demo (owner decision 2026-12-21: block deleting it). Deleting it
+ * would sign out every other visitor using it at the same moment. Instead the delete
+ * button erases what this visitor added, resets the demo to step 1 and signs out only
+ * this session — so an App Reviewer still sees the deletion flow complete.
+ */
+async function resetSharedOnboardingDemoOnDelete(req, res, deps, userRow) {
+  const userId = Number(userRow.id);
+  const closetKey = userRow.default_closet || ONBOARDING_DEMO_CLOSET;
+  const uploadUrlsToCleanup = await collectClosetUploadUrls([closetKey]);
+  const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
+  await ensureChildProfilesTable(db);
+  await db.transaction(async () => {
+    for (const table of CLOSET_PURGE_TABLES) {
+      await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(closetKey);
+    }
+    await deleteOptionalUserTableRow(db, 'DELETE FROM laundry_basket_items WHERE closet_owner = ?', closetKey);
+    await deleteOptionalUserTableRow(db, 'DELETE FROM closet_laundry_meta WHERE closet_owner = ?', closetKey);
+    await deleteOptionalUserTableRow(db, 'DELETE FROM daily_outfit_director_cache WHERE closet_owner = ?', closetKey);
+    for (const table of PIPA_OPTIONAL_USER_TABLES) {
+      await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
+    }
+    await deleteOptionalUserTableRow(db, 'DELETE FROM child_profiles WHERE parent_user_id = ?', userId);
+  });
+  await ensureFreshOnboardingDemoAccount();
+  if (req.token) {
+    await db.prepare('DELETE FROM sessions WHERE token IN (?, ?)').run(...sessionTokenLookupKeys(req.token));
+  }
+  for (const url of uploadUrlsToCleanup) await deps.unlinkUploadIfUnreferenced(url);
+  await purgeVtonCacheKeys(vtonCacheKeysToCleanup);
+  forgetVtonTelemetryUser(userId);
+  deps.clearSessionCookie(req, res);
+  return res.json({
+    ok: true,
+    purged: true,
+    demoReset: true,
+    deletedCloset: null,
     timestamp: new Date().toISOString(),
   });
 }

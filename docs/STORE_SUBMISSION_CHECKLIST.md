@@ -35,7 +35,7 @@
 | Support URL | `https://ainvtry.com/support/` | 연락처·계정 삭제 링크·FAQ |
 | Account Deletion URL | `https://ainvtry.com/account-deletion/` (안내)<br>`https://ainvtry.com/app/account/delete` (실행) | 로그인할 수 없는 사용자는 가입 메일로 `raymond@ainvtry.com`에 요청 |
 | 심사 연락처 (이메일·전화) | 이메일 `raymond@ainvtry.com` / 전화 `확인 필요` | 대표 메일 하나로 통일(결정 7) |
-| Demo Access | 로그인 화면 `온보딩 처음부터 체험하기`(공용 `onboarding_demo` 계정, 초대 코드 없이 진입) — **심사자 계정으로 사용**(결정 15). `샘플 옷장으로 체험하기`/`사이트 데모 체험하기`는 샘플·사이트 데모(계정 삭제 불가) | 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃(결정 18, 구현은 계정 삭제 작업에서 진행 중) |
+| Demo Access | 로그인 화면 `온보딩 처음부터 체험하기`(공용 `onboarding_demo` 계정, 초대 코드 없이 진입) — **심사자 계정으로 사용**(결정 15). `샘플 옷장으로 체험하기`/`사이트 데모 체험하기`는 샘플·사이트 데모(계정 삭제 불가) | 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃(결정 18, 반영됨: 누른 사람만 로그아웃) |
 | 영문 심사 가이드 | [STORE_REVIEW_GUIDE.md](./STORE_REVIEW_GUIDE.md) | 심사 제출 전 최신 계정 정보·정책 문구 동기화 필요 |
 
 - [x] 공개 Privacy Policy URL 개설 (`/privacy/`, main 머지 후 Workers 배포로 공개)
@@ -78,11 +78,11 @@
 | Customer Support | Yes | Yes | No | App Functionality | CBT 피드백(메시지·스크린샷·기기/진단 정보, Resend 알림) |
 | Health / Fitness | No | — | — | — | 신체 치수는 건강 정보로 보지 않고 Other User Content로 신고(결정 10) |
 
-- [ ] **Guideline 5.1.2(i)**: 얼굴/전신 사진·신체 치수를 Google Gemini로 보내기 전 1회 동의 화면(결정 9) — AI 동의 모달·서버 동의 컬럼 작업에서 진행 중. 개인정보처리방침은 "앱에서 동의한 경우에만"으로 이미 기재
+- [x] **Guideline 5.1.2(i)**: 얼굴/전신 사진·신체 치수를 Google Gemini로 보내기 전 1회 동의 화면(결정 9) — 반영. 서버도 동의 없으면 차단
 
 ### 3-4. Export Compliance · Sign in with Apple · IAP (3.1.1)
 - [x] **Export Compliance**: 표준 HTTPS만 사용 → `Info.plist`에 `ITSAppUsesNonExemptEncryption = false` (결정 14). 비밀번호는 복호화할 수 없는 일방향 해시(scrypt) 유지
-- [ ] **Sign in with Apple**: 탈퇴 시 Apple 토큰 자동 철회(결정 8) — 세션 토큰·Apple 토큰 철회·계정 삭제 작업에서 진행 중. 서명 키(`APPLE_TEAM_ID`/`KEY_ID`/개인키) 입력은 대표님
+- [ ] **Sign in with Apple**: 탈퇴 시 Apple 토큰 자동 철회(결정 8) — 코드 반영. 서명 키(`APPLE_TEAM_ID`/`KEY_ID`/개인키) 입력은 대표님
 - [ ] **IAP (Guideline 3.1.1)**: 유료 결제는 웹(Toss Payments/PortOne) 전용. 네이티브 앱에서는 웹 결제를 숨기고 무료 CBT Pro 잠금 해제만 노출. 네이티브 내 외부 결제 유도 문구·링크 부재 재확인
 
 ### 3-5. App Review Notes 영문 초안 (복사해 사용)
@@ -216,14 +216,14 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 - [x] 인메모리 VTON 텔레메트리에서 해당 사용자 정보 제거
 
 ### 6-5. 아직 남아 있는 미해결 항목 (Open Gaps)
-- [ ] **Sign in with Apple 토큰 철회**: 탈퇴 시 자동 철회로 결정(결정 8), 구현 진행 중
-- [ ] **`authenticity_payment_orders`**: 5년 보관·식별정보 제거로 결정(결정 16), 구현 진행 중
+- [ ] **Sign in with Apple 토큰 철회**: 코드 반영(결정 8), 서명 키 입력 대기. 이 변경 전에 Apple로 가입한 계정은 저장된 토큰이 없어 철회되지 않음(다음 로그인 때부터 저장)
+- [x] **`authenticity_payment_orders`**: 5년 보관·식별정보 제거(결정 16) 반영
 - [ ] **동기식(비-job) VTON 렌더 캐시**: 사용자 ID와 미연결, GCS 24시간 수명주기에 의존
 - [ ] **삭제 순간 진행 중인 피팅 작업**: 삭제 직후 작업이 끝나면 렌더 캐시가 다시 쓰일 수 있음 (24시간 수명주기로 정리됨, 필요하면 삭제 전 작업 취소 로직 추가)
 - [x] **공개 Privacy Policy URL**: `https://ainvtry.com/privacy/` (main 머지·배포 후 공개)
 - [x] **웹 삭제 페이지의 비로그인 지원 연락처**: 가입 메일로 `raymond@ainvtry.com`에 요청
-- [ ] **Apple Guideline 5.1.2(i)**: Gemini 전송 전 1회 동의 화면(결정 9), 구현 진행 중
-- [ ] **공용 데모 탈퇴**: 계정 행 유지·데이터 초기화·로그아웃(결정 18), 구현 진행 중
+- [x] **Apple Guideline 5.1.2(i)**: Gemini 전송 전 1회 동의 화면(결정 9) 반영
+- [x] **공용 데모 탈퇴**: 계정 행 유지·데이터 초기화·로그아웃(결정 18) 반영
 
 ---
 
@@ -250,26 +250,27 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 
 ## 8. 대표님 결정과 진행 상태
 
-2026-12-22 대표님 결정(번호는 대표님 메시지 기준, 괄호는 이전 §8 번호)입니다. "반영"은 `claude/store-config` 브랜치에 커밋됨, "진행 중"은 다른 작업 브랜치에서 구현 중, "확인 필요"는 아직 아무도 맡지 않은 일입니다.
+2026-12-22 대표님 결정(번호는 대표님 메시지 기준, 괄호는 이전 §8 번호)입니다. "반영"은 이번 심사 준비 PR에 들어간 것, "결정됨"은 코드 변경이 필요 없는 것입니다.
 
 | # | 항목 | 대표님 결정 | 상태 |
 | --- | --- | --- | --- |
 | 7 (1) | 개인정보처리방침·지원 URL·연락처 | `ainvtry.com`에 공개 페이지, 연락처는 대표 메일 하나(`raymond@ainvtry.com`) | **반영**: `/privacy/`, `/support/`, 계정 삭제 페이지 연결. 법률 검토 안 받음 |
-| 8 (2) | Sign in with Apple 토큰 철회 | 탈퇴 시 자동 철회 (심사 필수) | 진행 중 (세션 토큰·Apple 토큰 철회·계정 삭제 작업). 서명 키 입력은 대표님 |
-| 9 (3) | Gemini 전송 동의 | 첫 실사 피팅 전에 한 번 동의 화면 | 진행 중 (AI 동의 모달 + 서버 동의 컬럼 작업). 방침에는 "앱에서 동의한 경우에만" 기재 |
+| 8 (2) | Sign in with Apple 토큰 철회 | 탈퇴 시 자동 철회 (심사 필수) | **반영**: 로그인 때 Apple 인증 코드를 갱신 토큰으로 바꿔 암호화 보관(`user_identities.refresh_token_enc`), 탈퇴 때 `/auth/revoke` 호출(`server/appleTokenRevocation.js`). `APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_PRIVATE_KEY` 입력 전에는 이 단계만 건너뜀(입력은 대표님) |
+| 9 (3) | Gemini 전송 동의 | 첫 실사 피팅 전에 한 번 동의 화면 | **반영**: 사진이 Gemini로 처음 가는 순간(온보딩 체형 추정 또는 첫 AI 피팅) 1회 동의 모달, 서버도 동의 없으면 Gemini 호출 차단(`AI_CONSENT_REQUIRED`), 계정 설정에서 철회 |
 | 10 (4) | 신체 치수 분류 | 건강 정보가 아닌 "기타 사용자 콘텐츠" | **반영**: `PrivacyInfo.xcprivacy` `OtherUserContent`, §3-3·§4-2 표 |
-| 11 (5) | 알림 | 웹 알림만 두고 네이티브 알림 토글 숨김 | 결정됨, 구현 확인 필요 (이 브랜치는 코드 변경 없음) |
+| 11 (5) | 알림 | 웹 알림만 두고 네이티브 알림 토글 숨김 | **반영**: iOS·Android 앱 안에서는 알림 카드 숨김, 웹은 그대로 |
 | 12 (6) | iPad | 이번엔 미지원 | **반영**: `TARGETED_DEVICE_FAMILY = 1`, `~ipad` 방향 키 제거 |
 | 13 (7) | 영어 번역 | 권한 안내 문구에 영어 추가 | **반영**: `en.lproj`/`ko.lproj` `InfoPlist.strings` |
-| 14 (8) | 암호화 신고 | 표준 HTTPS만 사용 → "해당 없음" | **반영**: `ITSAppUsesNonExemptEncryption = false`. 비밀번호는 일방향 해시 유지 |
+| 14 (8) | 암호화 신고 | 표준 HTTPS만 사용 → "해당 없음" | **반영**: `ITSAppUsesNonExemptEncryption = false`. 비밀번호는 일방향 해시(scrypt) 유지, 로그인 세션 토큰도 해시로만 저장하도록 변경. 개인정보 필드 암호화 안은 [PII_FIELD_ENCRYPTION.md](./PII_FIELD_ENCRYPTION.md) |
 | 15 (9) | 심사자 계정 | 새로 만들지 않고 현재 공용 데모 계정(`onboarding_demo`, 로그인 화면 데모 버튼, 초대 코드 없이 진입) 활용 | 결정됨. §3-5 심사 메모에 반영 |
-| 16 (10) | 진품감정 결제 주문 | 법정 보관 기간 5년, 식별정보 제거 | 진행 중 (결제 기록 보관 작업). 방침·삭제 안내에 5년 기재 |
-| 17 (11) | 대상 연령 | 만 18세 이상. 부모가 아이 옷을 입혀 보는 경우는 보호자가 관리하는 아이 프로필로 설계 중([CHILD_PROFILE_DESIGN.md](./CHILD_PROFILE_DESIGN.md)) | 결정됨. 방침 5절에 기재 |
-| 18 (12) | 공용 데모 삭제 | 막음: 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃 | 진행 중 (계정 삭제 작업). §3-5 심사 메모에 동작 기재 |
+| 16 (10) | 진품감정 결제 주문 | 법정 보관 기간 5년, 식별정보 제거 | **반영**: 탈퇴 시 미결제 주문은 삭제, 결제된 주문은 사용자·옷 연결을 끊고 5년 보관 후 자동 삭제(`server/authenticity/paymentOrderRetention.js`) |
+| 17 (11) | 대상 연령 | 만 18세 이상. 부모가 아이 옷을 입혀 보는 경우는 보호자가 관리하는 아이 프로필로 설계([CHILD_PROFILE_DESIGN.md](./CHILD_PROFILE_DESIGN.md)) | 결정됨. 서버 시작분(`/api/child-profiles`)은 `CHILD_PROFILES_ENABLED`로 꺼 둠, 화면 없음 |
+| 18 (12) | 공용 데모 삭제 | 막음: 공용 데모에서 탈퇴하면 계정 행은 지우지 않고 데이터를 초기화한 뒤 로그아웃 | **반영**: 누른 사람만 로그아웃, 다른 데모 방문자는 그대로 |
 | 19 (13) | Android 11 이하 위치 | 지금처럼 기본 지역으로 검색 (`ACCESS_FINE_LOCATION` 미선언) | 결정됨, 변경 없음 |
 
 ### 8-1. 남은 확인
 - [ ] 심사 연락 전화번호 (`확인 필요`)
 - [ ] App Store Age Rating·Play IARC 설문 최종 응답
-- [ ] 결정 8·9·16·18 구현 브랜치가 main에 들어간 뒤 §3-5 심사 메모 문장과 실제 동작이 맞는지 확인
+- [ ] 배포 뒤 §3-5 심사 메모 문장과 실제 동작(공용 데모 탈퇴, 동의 화면)이 맞는지 앱에서 확인
+- [ ] Apple 서명 키(`APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_PRIVATE_KEY`) 입력
 - [ ] 개인정보처리방침 법률 검토 여부 (대표님 판단)

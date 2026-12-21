@@ -47,6 +47,7 @@ import {
   buildAiConsentRequiredBody,
   hasAiProcessingConsent,
 } from './aiProcessingConsent.js';
+import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 
 const RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_SYNTHESES_PER_WINDOW = 360;
@@ -167,9 +168,9 @@ function createRequireVtonSessionOrSample(targetDb = db) {
                u.ai_processing_consent_at
              FROM sessions s
              JOIN users u ON u.id = s.user_id
-             WHERE s.token = ?`
+             WHERE s.token IN (?, ?)`
           )
-          .get(token);
+          .get(...sessionTokenLookupKeys(token));
 
         if (session && session.expires_at && new Date(session.expires_at) >= new Date()) {
           const rbac = await getUserRbacContext(targetDb, session);

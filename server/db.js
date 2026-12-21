@@ -1133,6 +1133,7 @@ export async function initDb() {
       provider_sub TEXT NOT NULL,
       provider_email TEXT DEFAULT NULL,
       email_verified INTEGER NOT NULL DEFAULT 0,
+      refresh_token_enc TEXT DEFAULT NULL,
       linked_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(provider, provider_sub),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -1328,6 +1329,7 @@ export async function initDb() {
     'ALTER TABLE users ADD COLUMN subscription_source TEXT DEFAULT NULL',
     'ALTER TABLE users ADD COLUMN premium_upgraded_at TEXT DEFAULT NULL',
     'ALTER TABLE users ADD COLUMN ai_processing_consent_at TEXT DEFAULT NULL',
+    'ALTER TABLE user_identities ADD COLUMN refresh_token_enc TEXT DEFAULT NULL',
     "ALTER TABLE garments ADD COLUMN size TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE garments ADD COLUMN fabric TEXT NOT NULL DEFAULT 'cotton'",
     'ALTER TABLE garments ADD COLUMN slot_key TEXT DEFAULT NULL',

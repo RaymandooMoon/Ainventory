@@ -223,6 +223,15 @@ describe('[UPM-ACCT-06] Child profiles API (parent-managed, feature-flagged)', (
     });
     assert.equal(truthyNotTrue.status, 400);
 
+    const beforeAdultConsent = await api('PUT', `/child-profiles/${id}/ai-consent`, tokens.parentB, {
+      guardianConfirmed: true,
+      overseasTransferAcknowledged: true,
+    });
+    assert.equal(beforeAdultConsent.status, 409, 'the parent’s own AI consent comes first');
+    assert.equal(beforeAdultConsent.json.code, 'ADULT_AI_CONSENT_REQUIRED');
+    const adultConsent = await api('POST', '/auth/ai-consent', tokens.parentB, { granted: true });
+    assert.equal(adultConsent.status, 200);
+
     const granted = await api('PUT', `/child-profiles/${id}/ai-consent`, tokens.parentB, {
       guardianConfirmed: true,
       overseasTransferAcknowledged: true,

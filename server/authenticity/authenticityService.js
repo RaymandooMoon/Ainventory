@@ -23,6 +23,7 @@ import {
   getBillingProviderConfig,
 } from '../billingService.js';
 import { isWishlistClosetKey } from '../closetService.js';
+import { ensurePaymentOrderRetentionColumns } from './paymentOrderRetention.js';
 import {
   computeBufferSha256,
   decodeImageDataUrl,
@@ -153,6 +154,8 @@ export async function ensureAuthenticityTables(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
+
+  await ensurePaymentOrderRetentionColumns(db);
 
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_auth_payment_orders_user
