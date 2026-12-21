@@ -148,7 +148,20 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.deepEqual(copy.stack.pillarLabels, [...SPECS_3D_PILLAR_LABELS]);
       assert.equal(copy.stack.cards.length, 6);
       assert.equal(copy.journey.cuts.length, 6);
-      assert.ok(copy.journey.cuts.some((cut) => cut.status === 'todo'), 'Journey must explicitly mark TO-DO cuts');
+      // One status vocabulary everywhere, and the same step never shows two different statuses
+      const statusWords = lang === 'ko' ? ['출시', '베타', '예정'] : ['Live', 'Beta', 'Planned'];
+      const statusByState = { live: statusWords[0], hybrid: statusWords[1], todo: statusWords[2] };
+      for (const cut of copy.journey.cuts) {
+        const step = copy.coreFeatures.steps.find((s) => s.id === cut.id);
+        assert.equal(step?.status, cut.status, `[${lang}] ${cut.id}: features and journey must agree`);
+        assert.equal(cut.statusLabel, statusByState[cut.status]);
+        assert.equal(cut.shortStatusLabel, statusByState[cut.status]);
+        assert.equal(step?.statusLabel, statusByState[cut.status]);
+      }
+      assert.ok(
+        !/LIVE\+|TO-DO|\(LIVE\)/.test(JSON.stringify(copy)),
+        `[${lang}] Status words must be ${statusWords.join(' / ')}`
+      );
       assert.equal(copy.mission.commitments.length, 3);
       assert.equal(copy.mission.loopNodes.length, 5);
       assert.equal(copy.mission.exits.length, 2);
@@ -297,6 +310,9 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.interactive.cpwValue, '₩14,200');
       assert.equal(copy.interactive.cpwDelta, isKo ? '전월 대비 -18%' : '-18% MoM');
       assert.equal(copy.interactive.balanceValue, '98.4%');
+      for (const label of [copy.interactive.cpwLabel, copy.interactive.balanceLabel]) {
+        assert.ok(label.includes(isKo ? '예시' : 'sample'), `[${lang}] Demo numbers must be marked as samples`);
+      }
       assert.equal(copy.interactive.balanceMeta, isKo ? '이염 충돌 0건' : '0 bleed conflicts');
 
       // 2. Architecture — Privacy & Security + Google API × Three.js 3D
@@ -326,7 +342,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
 
       const calendarNode = copy.architecture.mapsNodes.find((n) => n.id === 'calendar');
       assert.equal(calendarNode?.status, 'todo');
-      assert.equal(calendarNode?.statusLabel, 'TO-DO');
+      assert.equal(calendarNode?.statusLabel, isKo ? '예정' : 'Planned');
 
       // 3. Specs — Key Metrics + Tech Stack (deduplicated pure engineering specs)
       assert.deepEqual(
@@ -358,7 +374,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.mission.centerKicker, 'iNVTRY LOOP');
       assert.deepEqual(
         copy.vision.milestones.map((m) => m.phase),
-        ['LIVE 01', 'LIVE 02', 'TO-DO']
+        isKo ? ['출시 01', '출시 02', '예정'] : ['Live 01', 'Live 02', 'Planned']
       );
       assert.equal(copy.vision.irDeckCta, isKo ? '사업기획서' : 'Business Plan');
     }
