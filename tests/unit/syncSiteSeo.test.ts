@@ -109,6 +109,11 @@ describe('Official site SEO, JSON-LD & bot prerender auto-sync', () => {
     for (const aiBot of ['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended']) {
       assert.ok(robots.includes(`User-agent: ${aiBot}`), `robots.txt must keep blocking ${aiBot}`);
     }
+    assert.match(
+      robots,
+      /User-agent: OAI-SearchBot\nUser-agent: ChatGPT-User\nUser-agent: PerplexityBot\nUser-agent: Perplexity-User\nAllow: \/\$\nDisallow: \/\n/,
+      'AI search bots may read the home page only'
+    );
     assert.ok(robots.includes('User-agent: *') && robots.includes('Allow: /'), 'General search & verification crawlers must remain allowed on /');
   });
 });
