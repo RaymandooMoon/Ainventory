@@ -357,7 +357,7 @@ export default function WardrobeView({
       method: 'POST',
       body: JSON.stringify({ closet_owner: closetKey }),
     })
-      .then((res) => {
+      .then(/** @param {{ inserted?: number }} res */ (res) => {
         if (!cancelled && res?.inserted > 0) {
           onGarmentRegistered?.(null);
         }

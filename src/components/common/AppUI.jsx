@@ -113,6 +113,23 @@ export function KpiMetricStrip({ items = [] }) {
 
 /**
  * Spring Physics Bottom Sheet / Modal with Drag-to-Dismiss, Escape & Hardware Back Stack (Reqs 9.a, 13.a)
+ * @param {{
+ *   id?: string,
+ *   open: boolean,
+ *   onClose: () => void,
+ *   title: import('react').ReactNode,
+ *   eyebrow?: import('react').ReactNode,
+ *   actions?: import('react').ReactNode,
+ *   maxWidth?: number,
+ *   lang?: string,
+ *   expandable?: boolean,
+ *   defaultExpanded?: boolean,
+ *   onExpandedChange?: (expanded: boolean) => void,
+ *   peekThrough?: boolean,
+ *   dragDismissFromHandleOnly?: boolean,
+ *   children?: import('react').ReactNode,
+ *   footer?: import('react').ReactNode
+ * }} props
  */
 export function ResponsiveSheetModal({
   id,
