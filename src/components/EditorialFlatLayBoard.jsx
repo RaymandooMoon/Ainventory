@@ -337,7 +337,8 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
         )}
       </div>
 
-      {postLoginRevealActive && (
+      {/* Once the intro finishes, the studio's live fitting progress pill takes over the wait. */}
+      {postLoginRevealActive && postLoginProgress < 100 && (
         <div
           className="editorial-flatlay-countdown-bar"
           data-post-login-countdown="true"

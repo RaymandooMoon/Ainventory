@@ -3708,6 +3708,17 @@
   overflow: hidden;
 }
 
+.studio-vton-step-hint {
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: var(--ink-secondary, var(--ink-primary));
+  opacity: 0.78;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .studio-vton-pill-bar-fill {
   height: 100%;
   border-radius: 999px;
