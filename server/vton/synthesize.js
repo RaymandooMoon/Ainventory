@@ -1,0 +1,564 @@
+// VTON synthesis entry point and service status.
+// Split out of server/vtonService.js (W3); server/vtonService.js re-exports the public API.
+
+import crypto from 'node:crypto';
+import { getServerProfileConfig } from '../db.js';
+import { selectOptimalStudioKeyHex } from '../../src/services/weatherPromptBuilder.ts';
+import { normalizeHandedness } from '../../src/services/vtonQualityControl.ts';
+import { normalizeTopTuckMode } from '../../src/shared/topTuckMode.js';
+import {
+  resolveGeminiApiKey,
+  resolveGeminiModelChain,
+  resolveTurnaroundSheetImageSize,
+  resolveVertexAiConfig,
+  resolveVtonNativeAlphaEnabled,
+} from './config.js';
+import {
+  DEFAULT_GEMINI_VTON_MODEL,
+  DEFAULT_ISO_VIEW_ANGLE,
+  TURNAROUND_ANGLES,
+  VALID_VTON_STYLE_MODES,
+  VTON_MODE,
+  VTON_STYLE_PRESET,
+} from './constants.js';
+import {
+  computeVtonHashes,
+  countTotalCacheEntries,
+  getCacheEntryAsync,
+  setCacheEntry,
+} from './cache.js';
+import { normalizeVtonProfile } from './profile.js';
+import { resolveEquippedVtonSlots } from './slots.js';
+import { generateWithGeminiModelChain, isFatalCredentialReason } from './gemini.js';
+import { buildBaseModelParts } from './promptParts.js';
+import { buildCompositeLookParts } from './compositeLook.js';
+
+/** @type {Map<string, Promise<object>>} */
+const inFlightSyntheses = new Map();
+
+export function getVtonServiceStatus() {
+  const apiKey = resolveGeminiApiKey();
+  const vertexCfg = resolveVertexAiConfig();
+  const modelChain = resolveGeminiModelChain();
+  return {
+    ok: true,
+    mode: VTON_MODE,
+    stylePreset: VTON_STYLE_PRESET,
+    supportedStyleModes: [...VALID_VTON_STYLE_MODES],
+    turnaroundAngles: [...TURNAROUND_ANGLES],
+    geminiConfigured: Boolean(apiKey || vertexCfg.enabled),
+    vertexConfigured: Boolean(vertexCfg.enabled),
+    model: modelChain[0] || DEFAULT_GEMINI_VTON_MODEL,
+    nativeAlphaEnabled: resolveVtonNativeAlphaEnabled(),
+    sheetImageSize: resolveTurnaroundSheetImageSize(),
+    cacheEntries: countTotalCacheEntries(),
+  };
+}
+
+/**
+ * Main Multimodal Gemini Virtual Try-On synthesis & server cache entry point.
+ * Zero procedural fallback: returns `compositeImageUrl: null` with explicit `fallbackReason`
+ * if Gemini/Vertex credentials are unconfigured or synthesis fails, allowing the client
+ * to preserve the Editorial Flat-Lay Board cleanly.
+ */
+export async function synthesizeVtonLook(params = {}) {
+  const rawProfile =
+    params.profile ?? params.bodyProfile ?? params.userProfile ?? params;
+
+  // Step 0: Explicitly check server-side profile configuration (`handedness`, default: `'right'`) before rendering!
+  const serverProfileConfig = await getServerProfileConfig({
+    userId: params.userId ?? null,
+    profileKey: params.profileKey ?? rawProfile?.profileKey ?? null,
+  });
+  const explicitHandednessOverride =
+    params.handedness !== undefined && params.handedness !== null && params.handedness !== ''
+      ? normalizeHandedness(params.handedness, serverProfileConfig.handedness)
+      : null;
+  const resolvedHandedness =
+    explicitHandednessOverride ??
+    (serverProfileConfig.hasStoredRecord
+      ? serverProfileConfig.handedness
+      : normalizeHandedness(
+          rawProfile?.handedness ??
+            rawProfile?.dominantHand ??
+            params.avatarSpec?.dominantHand ??
+            rawProfile?.avatarSpec?.dominantHand,
+          serverProfileConfig.handedness
+        ));
+
+  const normalizedProfile = normalizeVtonProfile(
+    rawProfile,
+    params.portraitDataUrl ?? params.faceDataUrl ?? null,
+    {
+      avatarSpec: params.avatarSpec ?? rawProfile?.avatarSpec ?? null,
+      avatarConfigHash: params.avatarConfigHash ?? rawProfile?.avatarConfigHash ?? null,
+      dominantHand: resolvedHandedness,
+      viewAngleDeg: params.viewAngleDeg ?? rawProfile?.viewAngleDeg ?? DEFAULT_ISO_VIEW_ANGLE,
+      styleMode: params.styleMode ?? params.vtonStyle ?? rawProfile?.styleMode ?? null,
+      weather: params.weather ?? params.weatherMood ?? rawProfile?.weather ?? null,
+      turnaroundSheet: Boolean(
+        params.turnaroundSheet ?? rawProfile?.turnaroundSheet ?? false
+      ),
+      turnaroundLayout:
+        params.turnaroundLayout ?? rawProfile?.turnaroundLayout ?? null,
+      masterAnchorDataUrl:
+        params.masterAnchorDataUrl ?? rawProfile?.masterAnchorDataUrl ?? null,
+      secondaryAnchorDataUrl:
+        params.secondaryAnchorDataUrl ?? rawProfile?.secondaryAnchorDataUrl ?? null,
+      secondaryAnchorAngleDeg:
+        params.secondaryAnchorAngleDeg ?? rawProfile?.secondaryAnchorAngleDeg ?? null,
+      saggingFit: Boolean(params.saggingFit ?? rawProfile?.saggingFit ?? false),
+      topTuckMode: normalizeTopTuckMode(params.topTuckMode ?? rawProfile?.topTuckMode ?? 'auto'),
+      qcCorrectionHint: params.qcCorrectionHint ?? null,
+    }
+  );
+
+  const authContext = {
+    authorizedClosets: Array.isArray(params.authorizedClosets)
+      ? params.authorizedClosets
+      : [],
+    isSampleGuest: Boolean(params.isSampleGuest),
+    isAuthenticated: params.isAuthenticated,
+    handedness: normalizedProfile.dominantHand,
+  };
+
+  const resolvedSlots = await resolveEquippedVtonSlots(params, authContext);
+  const equippedBagSlot =
+    Object.values(resolvedSlots).find((item) => Boolean(item?.isBag)) || null;
+  const hasEquippedBag = Boolean(equippedBagSlot);
+  const hasEquippedOuter = Boolean(resolvedSlots.outer || resolvedSlots.outer_mid);
+  const hasEquippedTopMid = Boolean(resolvedSlots.top_mid);
+  const bagHasStrap = equippedBagSlot ? equippedBagSlot.hasStrap : null;
+  const bagCarryStyle = equippedBagSlot ? equippedBagSlot.bagCarryStyle : null;
+  const bagAssetMirrored = Boolean(
+    hasEquippedBag && normalizedProfile.dominantHand === 'left' && bagCarryStyle !== 'backpack'
+  );
+  const { baseHash, comboHash } = computeVtonHashes(normalizedProfile, resolvedSlots);
+
+  const includeBaseModel = Boolean(params.includeBaseModel);
+  const forceRefresh = Boolean(params.forceRefresh);
+  const skipCacheWrite = Boolean(params.skipCacheWrite);
+  const equippedSlots = Object.keys(resolvedSlots);
+  const isBaseOnlyLook = equippedSlots.length === 0;
+  const layout = normalizedProfile.turnaroundSheet
+    ? normalizedProfile.turnaroundLayout
+    : 'single';
+
+  const studioBackdropHex = selectOptimalStudioKeyHex(
+    equippedSlots.map((slot) => {
+      const item = resolvedSlots[slot];
+      return {
+        slot,
+        category: item?.category ?? null,
+        colorHex: item?.colorHex ?? null,
+        colorName: item?.colorName ?? null,
+        name: item?.name ?? null,
+      };
+    })
+  );
+
+  const comboCacheKey = isBaseOnlyLook ? `base-${baseHash}` : `combo-${comboHash}`;
+  const baseCacheKey = `base-${baseHash}`;
+
+  const buildFallbackResult = (fallbackReason, actualLayout = layout) => ({
+    ok: true,
+    mode: VTON_MODE,
+    stylePreset: normalizedProfile.styleMode,
+    styleMode: normalizedProfile.styleMode,
+    weatherMood: normalizedProfile.weatherMood.key,
+    layout: actualLayout,
+    provider: 'flatlay-fallback',
+    model: null,
+    geminiUsed: false,
+    nativeAlpha: false,
+    cached: false,
+    comboHash,
+    baseHash,
+    cacheKey: comboCacheKey,
+    studioBackdropHex,
+    viewAngleDeg: normalizedProfile.viewAngleDeg,
+    avatarConfigHash: normalizedProfile.avatarConfigHash,
+    handedness: normalizedProfile.dominantHand,
+    bagAssetMirrored,
+    compositeImageUrl: null,
+    baseModelImageUrl: null,
+    fallbackReason,
+    equippedSlots,
+    hasEquippedBag,
+    hasEquippedOuter,
+    hasEquippedTopMid,
+  });
+
+  if (isBaseOnlyLook && !includeBaseModel) {
+    return buildFallbackResult('empty_outfit');
+  }
+
+  // 1. Server Cache Lookup (L1 RAM -> L2 Local Disk -> L3 GCS Scratch Bucket)
+  if (!forceRefresh) {
+    const cachedCombo = await getCacheEntryAsync(comboCacheKey);
+    const cachedBase = includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
+
+    if (cachedCombo && (!includeBaseModel || cachedBase)) {
+      const cachedNativeAlpha = Boolean(cachedCombo.nativeAlpha);
+      return {
+        ok: true,
+        mode: VTON_MODE,
+        stylePreset: normalizedProfile.styleMode,
+        styleMode: normalizedProfile.styleMode,
+        weatherMood: normalizedProfile.weatherMood.key,
+        layout,
+        provider: 'gemini-vton',
+        model: cachedCombo.model,
+        geminiUsed: true,
+        nativeAlpha: cachedNativeAlpha,
+        cached: true,
+        comboHash,
+        baseHash,
+        cacheKey: comboCacheKey,
+        studioBackdropHex: cachedNativeAlpha ? null : studioBackdropHex,
+        viewAngleDeg: normalizedProfile.viewAngleDeg,
+        avatarConfigHash: normalizedProfile.avatarConfigHash,
+        handedness: normalizedProfile.dominantHand,
+        bagAssetMirrored,
+        compositeImageUrl: cachedCombo.dataUrl,
+        baseModelImageUrl: includeBaseModel
+          ? cachedBase?.dataUrl || null
+          : isBaseOnlyLook
+            ? cachedCombo.dataUrl
+            : null,
+        fallbackReason: null,
+        equippedSlots,
+        hasEquippedBag,
+        hasEquippedOuter,
+        hasEquippedTopMid,
+        bagHasStrap,
+        bagCarryStyle,
+      };
+    }
+  }
+
+  // 2. Defense-in-depth: never invoke paid Gemini / Vertex AI synthesis for unauthenticated sample guests
+  if (
+    authContext.isSampleGuest &&
+    !authContext.isAuthenticated &&
+    !(process.env.VTON_ALLOW_MOCK_SAMPLE === 'true' && process.env.NODE_ENV !== 'production')
+  ) {
+    return buildFallbackResult('auth_required_for_vton');
+  }
+
+  // 3. Check Gemini / Vertex AI configuration
+  const apiKey = resolveGeminiApiKey();
+  const vertexCfg = resolveVertexAiConfig();
+  if (!apiKey && !vertexCfg.enabled) {
+    return buildFallbackResult('gemini_api_key_not_configured');
+  }
+
+  const modelChain = resolveGeminiModelChain({
+    preferFallbackModel: Boolean(params.preferFallbackModel),
+  });
+  if (modelChain.length === 0) {
+    return buildFallbackResult('gemini_model_not_configured');
+  }
+
+  // 3. Coalesce concurrent identical synthesis requests (scoped by key fingerprint so invalid/guest keys never poison valid concurrent requests)
+  const keyFingerprint = apiKey
+    ? crypto.createHash('sha256').update(String(apiKey)).digest('hex').slice(0, 8)
+    : 'srv';
+  const flightKey = `${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${forceRefresh ? 1 : 0}:${keyFingerprint}`;
+  if (!forceRefresh && inFlightSyntheses.has(flightKey)) {
+    return inFlightSyntheses.get(flightKey);
+  }
+
+  const runTask = (async () => {
+    try {
+      const existingCombo = !forceRefresh ? await getCacheEntryAsync(comboCacheKey) : null;
+      const existingBase =
+        !forceRefresh && includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
+
+      if (isBaseOnlyLook) {
+        let baseGen = existingCombo
+          ? {
+              ok: true,
+              model: existingCombo.model,
+              dataUrl: existingCombo.dataUrl,
+              nativeAlpha: Boolean(existingCombo.nativeAlpha),
+              cached: true,
+            }
+          : await generateWithGeminiModelChain(
+              ({ nativeAlpha, lowResBlueprint }) =>
+                buildBaseModelParts(normalizedProfile, { nativeAlpha, lowResBlueprint }),
+              apiKey,
+              modelChain,
+              vertexCfg,
+              {
+                turnaroundSheet: normalizedProfile.turnaroundSheet,
+                turnaroundLayout: normalizedProfile.turnaroundLayout,
+              }
+            );
+        let finalLayout = layout;
+        let finalBaseCacheKey = baseCacheKey;
+
+        if (
+          (!baseGen.ok || !baseGen.dataUrl) &&
+          normalizedProfile.turnaroundSheet &&
+          !isFatalCredentialReason(baseGen.reason)
+        ) {
+          const singleProfile = { ...normalizedProfile, turnaroundSheet: false };
+          const singleHashes = computeVtonHashes(singleProfile, resolvedSlots);
+          finalBaseCacheKey = `base-${singleHashes.baseHash}`;
+          const cachedSingle = !forceRefresh ? await getCacheEntryAsync(finalBaseCacheKey) : null;
+          baseGen = cachedSingle
+            ? {
+                ok: true,
+                model: cachedSingle.model,
+                dataUrl: cachedSingle.dataUrl,
+                nativeAlpha: Boolean(cachedSingle.nativeAlpha),
+                cached: true,
+              }
+            : await generateWithGeminiModelChain(
+                ({ nativeAlpha, lowResBlueprint }) =>
+                  buildBaseModelParts(singleProfile, { nativeAlpha, lowResBlueprint }),
+                apiKey,
+                modelChain,
+                vertexCfg,
+                { turnaroundSheet: false }
+              );
+          if (baseGen.ok && baseGen.dataUrl) {
+            finalLayout = 'single';
+          }
+        }
+
+        if (!baseGen.ok || !baseGen.dataUrl) {
+          return buildFallbackResult(baseGen.reason || 'gemini_synthesis_failed');
+        }
+
+        const baseNativeAlpha = Boolean(baseGen.nativeAlpha);
+        if (!baseGen.cached && !skipCacheWrite) {
+          setCacheEntry(finalBaseCacheKey, {
+            kind: 'base',
+            model: baseGen.model,
+            dataUrl: baseGen.dataUrl,
+            nativeAlpha: baseNativeAlpha,
+          });
+        }
+
+        return {
+          ok: true,
+          mode: VTON_MODE,
+          stylePreset: normalizedProfile.styleMode,
+          styleMode: normalizedProfile.styleMode,
+          weatherMood: normalizedProfile.weatherMood.key,
+          layout: finalLayout,
+          provider: 'gemini-vton',
+          model: baseGen.model,
+          geminiUsed: true,
+          nativeAlpha: baseNativeAlpha,
+          cached: Boolean(baseGen.cached),
+          comboHash,
+          baseHash,
+          cacheKey: finalBaseCacheKey,
+          studioBackdropHex: baseNativeAlpha ? null : studioBackdropHex,
+          viewAngleDeg: normalizedProfile.viewAngleDeg,
+          avatarConfigHash: normalizedProfile.avatarConfigHash,
+          handedness: normalizedProfile.dominantHand,
+          bagAssetMirrored,
+          compositeImageUrl: baseGen.dataUrl,
+          baseModelImageUrl: baseGen.dataUrl,
+          fallbackReason: null,
+          equippedSlots,
+        };
+      }
+
+      const comboPromise = existingCombo
+        ? Promise.resolve({
+            ok: true,
+            model: existingCombo.model,
+            dataUrl: existingCombo.dataUrl,
+            nativeAlpha: Boolean(existingCombo.nativeAlpha),
+            fromCache: true,
+          })
+        : generateWithGeminiModelChain(
+            ({ nativeAlpha, lowResBlueprint }) =>
+              buildCompositeLookParts(normalizedProfile, resolvedSlots, {
+                nativeAlpha,
+                lowResBlueprint,
+              }),
+            apiKey,
+            modelChain,
+            vertexCfg,
+            {
+              turnaroundSheet: normalizedProfile.turnaroundSheet,
+              turnaroundLayout: normalizedProfile.turnaroundLayout,
+            }
+          );
+
+      const basePromise = !includeBaseModel
+        ? Promise.resolve(null)
+        : existingBase
+          ? Promise.resolve({
+              ok: true,
+              model: existingBase.model,
+              dataUrl: existingBase.dataUrl,
+              nativeAlpha: Boolean(existingBase.nativeAlpha),
+              fromCache: true,
+            })
+          : generateWithGeminiModelChain(
+              ({ nativeAlpha, lowResBlueprint }) =>
+                buildBaseModelParts(normalizedProfile, { nativeAlpha, lowResBlueprint }),
+              apiKey,
+              modelChain,
+              vertexCfg,
+              {
+                turnaroundSheet: normalizedProfile.turnaroundSheet,
+                turnaroundLayout: normalizedProfile.turnaroundLayout,
+              }
+            );
+
+      const [initialComboRes, baseRes] = await Promise.all([comboPromise, basePromise]);
+      let comboRes = initialComboRes;
+      let finalLayout = layout;
+      let finalComboCacheKey = comboCacheKey;
+
+      // Auto-recover from complex 2x2 turnaround grid to clean single-angle portrait if non-auth failure occurred
+      if (
+        (!comboRes || !comboRes.ok || !comboRes.dataUrl) &&
+        normalizedProfile.turnaroundSheet &&
+        !isFatalCredentialReason(comboRes?.reason)
+      ) {
+        const isSafetyBlock = /safety|prohibited|empty_image/i.test(String(comboRes?.reason || ''));
+        const singleProfile = {
+          ...normalizedProfile,
+          turnaroundSheet: false,
+          safeCatalogRetry: isSafetyBlock,
+        };
+        const singleHashes = computeVtonHashes(singleProfile, resolvedSlots);
+        const singleKey = `combo-${singleHashes.comboHash}`;
+        const cachedSingle = !forceRefresh ? await getCacheEntryAsync(singleKey) : null;
+        if (cachedSingle) {
+          comboRes = {
+            ok: true,
+            model: cachedSingle.model,
+            dataUrl: cachedSingle.dataUrl,
+            nativeAlpha: Boolean(cachedSingle.nativeAlpha),
+            fromCache: true,
+          };
+          finalLayout = 'single';
+          finalComboCacheKey = singleKey;
+        } else {
+          const retrySingle = await generateWithGeminiModelChain(
+            ({ nativeAlpha }) =>
+              buildCompositeLookParts(singleProfile, resolvedSlots, { nativeAlpha }),
+            apiKey,
+            modelChain,
+            vertexCfg,
+            { turnaroundSheet: false }
+          );
+          if (retrySingle?.ok && retrySingle.dataUrl) {
+            comboRes = retrySingle;
+            finalLayout = 'single';
+            finalComboCacheKey = singleKey;
+          }
+        }
+      }
+
+      // Auto-recover single-angle intimates/lingerie lookbook if Gemini image safety tripped on first pass
+      const isUnderwearOnlyResolved =
+        Boolean(resolvedSlots.underwear || resolvedSlots.underwear_top) &&
+        !resolvedSlots.outer &&
+        !resolvedSlots.outer_mid &&
+        !resolvedSlots.top &&
+        !resolvedSlots.top_mid &&
+        !resolvedSlots.bottom &&
+        !resolvedSlots.onepiece &&
+        !resolvedSlots.dress;
+      if (
+        (!comboRes || !comboRes.ok || !comboRes.dataUrl) &&
+        isUnderwearOnlyResolved &&
+        !normalizedProfile.turnaroundSheet &&
+        !isFatalCredentialReason(comboRes?.reason) &&
+        /safety|prohibited|empty_image/i.test(String(comboRes?.reason || ''))
+      ) {
+        const safeRetryProfile = { ...normalizedProfile, safeCatalogRetry: true };
+        const safeRetryRes = await generateWithGeminiModelChain(
+          ({ nativeAlpha }) =>
+            buildCompositeLookParts(safeRetryProfile, resolvedSlots, { nativeAlpha }),
+          apiKey,
+          modelChain,
+          vertexCfg,
+          { turnaroundSheet: false }
+        );
+        if (safeRetryRes?.ok && safeRetryRes.dataUrl) {
+          comboRes = safeRetryRes;
+        }
+      }
+
+      if (!comboRes || !comboRes.ok || !comboRes.dataUrl) {
+        return buildFallbackResult(comboRes?.reason || 'gemini_synthesis_failed');
+      }
+
+      const comboNativeAlpha = Boolean(comboRes.nativeAlpha);
+      if (!comboRes.fromCache && !skipCacheWrite) {
+        setCacheEntry(finalComboCacheKey, {
+          kind: 'combo',
+          model: comboRes.model,
+          dataUrl: comboRes.dataUrl,
+          nativeAlpha: comboNativeAlpha,
+        });
+      }
+
+      let resolvedBaseUrl = null;
+      if (includeBaseModel && baseRes?.ok && baseRes.dataUrl) {
+        resolvedBaseUrl = baseRes.dataUrl;
+        if (!baseRes.fromCache && !skipCacheWrite) {
+          setCacheEntry(baseCacheKey, {
+            kind: 'base',
+            model: baseRes.model,
+            dataUrl: baseRes.dataUrl,
+            nativeAlpha: Boolean(baseRes.nativeAlpha),
+          });
+        }
+      }
+
+      return {
+        ok: true,
+        mode: VTON_MODE,
+        stylePreset: normalizedProfile.styleMode,
+        styleMode: normalizedProfile.styleMode,
+        weatherMood: normalizedProfile.weatherMood.key,
+        layout: finalLayout,
+        provider: 'gemini-vton',
+        model: comboRes.model,
+        geminiUsed: true,
+        nativeAlpha: comboNativeAlpha,
+        cached: Boolean(comboRes.fromCache && (!includeBaseModel || baseRes?.fromCache)),
+        comboHash,
+        baseHash,
+        cacheKey: finalComboCacheKey,
+        studioBackdropHex: comboNativeAlpha ? null : studioBackdropHex,
+        viewAngleDeg: normalizedProfile.viewAngleDeg,
+        avatarConfigHash: normalizedProfile.avatarConfigHash,
+        handedness: normalizedProfile.dominantHand,
+        bagAssetMirrored,
+        compositeImageUrl: comboRes.dataUrl,
+        baseModelImageUrl: resolvedBaseUrl,
+        fallbackReason: null,
+        equippedSlots,
+        hasEquippedBag,
+        hasEquippedOuter,
+        hasEquippedTopMid,
+        bagHasStrap,
+        bagCarryStyle,
+        latencyMs: Number(comboRes.latencyMs) || 0,
+      };
+    } catch {
+      return buildFallbackResult('gemini_unexpected_error');
+    } finally {
+      inFlightSyntheses.delete(flightKey);
+    }
+  })();
+
+  if (!forceRefresh) {
+    inFlightSyntheses.set(flightKey, runTask);
+  }
+  return runTask;
+}
