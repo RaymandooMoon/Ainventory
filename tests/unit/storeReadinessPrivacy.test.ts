@@ -106,4 +106,67 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
     assert.match(manifest, /body measurements/);
     assert.doesNotMatch(manifest, /NSPrivacyCollectedDataTypeHealth|NSPrivacyCollectedDataTypeFitness/);
   });
+
+  it('publishes /privacy/ and /support/ with the single public contact (owner 7)', () => {
+    const contactEmail = 'raymond@ainvtry.com';
+    assert.match(read('src/data/content.ts'), /contactEmail: 'raymond@ainvtry\.com'/);
+
+    const privacy = read('site/public/privacy/index.html');
+    const support = read('site/public/support/index.html');
+    const deletion = read('site/public/account-deletion/index.html');
+    assert.match(privacy, /<link rel="canonical" href="https:\/\/ainvtry\.com\/privacy\/" \/>/);
+    assert.match(support, /<link rel="canonical" href="https:\/\/ainvtry\.com\/support\/" \/>/);
+
+    for (const page of [privacy, support, deletion]) {
+      const emails = new Set(page.match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? []);
+      assert.deepEqual([...emails], [contactEmail], 'one public contact address only');
+    }
+
+    // Korean first, then English.
+    assert.ok(privacy.indexOf('개인정보처리방침') < privacy.indexOf('Privacy Policy</h1>'));
+    assert.match(privacy, /시행일 2026년 12월 22일/);
+    assert.match(privacy, /Effective December 22, 2026/);
+
+    // AI processing, consent and overseas transfer items required by PIPA.
+    assert.match(privacy, /Google LLC — Gemini API \(미국\)/);
+    assert.match(privacy, /앱에서 동의한 경우에만/);
+    assert.match(privacy, /only after you agree in the app/);
+    for (const term of ['받는 자', '이전 항목', '목적', '보유 기간', '거부 방법', 'HTTPS']) {
+      assert.ok(privacy.includes(term), `privacy policy must state ${term}`);
+    }
+    for (const processor of ['Resend, Inc.', 'Cloudflare, Inc.', 'Google Maps Platform', '서울 리전', '토스페이먼츠']) {
+      assert.ok(privacy.includes(processor), `privacy policy must name ${processor}`);
+    }
+
+    // Retention, children, security.
+    assert.match(privacy, /5년/);
+    assert.match(privacy, /전자상거래 등에서의 소비자보호에 관한 법률/);
+    assert.match(privacy, /만 18세 이상/);
+    assert.match(privacy, /보호자가 따로 동의한 경우에만/);
+    assert.match(privacy, /scrypt/);
+    assert.match(privacy, /TLS/);
+
+    // Claims we cannot verify in code stay out.
+    assert.doesNotMatch(privacy, /학습에 (사용|쓰)지 않|not used (for|to) train|never used for (AI )?training/i);
+    assert.doesNotMatch(privacy, /법률 검토 완료|legal(ly)? review(ed)?/i);
+    assert.doesNotMatch(privacy, /LegitGrails|Render/);
+
+    // Cross-links between the three public pages.
+    assert.match(privacy, /href="\/support\/"/);
+    assert.match(privacy, /href="\/account-deletion\/"/);
+    assert.match(support, /href="\/privacy\/"/);
+    assert.match(support, /href="\/account-deletion\/"/);
+    assert.match(deletion, /href="\/privacy\/"/);
+    assert.match(deletion, /href="\/support\/"/);
+    assert.match(deletion, /href="mailto:raymond@ainvtry\.com"/);
+  });
+
+  it('serves the public legal pages as static assets, not through the Worker', () => {
+    const wrangler = read('wrangler.jsonc');
+    assert.match(wrangler, /"directory": "\.\/dist-site"/);
+    for (const route of ['/privacy', '/support', '/account-deletion']) {
+      assert.ok(!wrangler.includes(`"${route}`), `${route} must stay a plain static asset`);
+    }
+    assert.match(read('vite.site.config.ts'), /publicDir: path\.resolve\(rootDir, 'public'\)/);
+  });
 });
