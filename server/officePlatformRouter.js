@@ -30,6 +30,7 @@ import {
 } from './officePlatformAdapters.js';
 import { createOfficeRealtimeBridge } from './officeRealtimeBridge.js';
 import { createOfficeStreamTickets, deriveOfficeStreamTicketKey } from './officeStreamTicket.js';
+import { resolveOfficeReadToken } from './officeReadLock.js';
 import { bindExecutionToApproval, executeApprovedAction, generateExecutiveQuickBrief } from './officePlatformExecutor.js';
 import {
   buildOnboardingKit,
@@ -394,7 +395,9 @@ export function createOfficePlatformRouter(options = {}) {
   const env = options.env || process.env;
   const apiKey = options.apiKey ?? env.OFFICE_PLATFORM_API_KEY ?? '';
   const hmacSecret = options.hmacSecret ?? env.OFFICE_PLATFORM_HMAC_SECRET ?? '';
-  const readToken = options.readToken ?? env.OFFICE_PLATFORM_READ_TOKEN ?? '';
+  // Production locks office reads by default (server/officeReadLock.js); tests and local dev stay open.
+  const readToken = options.readToken ?? resolveOfficeReadToken(env);
+  const privateReadToken = options.readToken ?? String(env.OFFICE_PLATFORM_READ_TOKEN || '').trim();
   const workerToken = String(options.workerToken ?? env.DEV_HQ_WORKER_TOKEN ?? '').trim();
   const workerChatWaitMs = Math.max(
     400,
@@ -1125,7 +1128,8 @@ export function createOfficePlatformRouter(options = {}) {
     if (tenantKey && constantTimeEquals(provided, tenantKey)) return true;
     if (storedReadHash && constantTimeMatchesHash(provided, storedReadHash)) return true;
     if (storedApiKeyHash && constantTimeMatchesHash(provided, storedApiKeyHash)) return true;
-    if (readToken && constantTimeEquals(provided, readToken)) return true;
+    // The derived production lock token is a view-only share link: it never opens private rooms.
+    if (privateReadToken && constantTimeEquals(provided, privateReadToken)) return true;
     if (apiKey && constantTimeEquals(provided, apiKey)) return true;
     return false;
   }
@@ -1571,6 +1575,25 @@ export function createOfficePlatformRouter(options = {}) {
   });
 
   // 3. Real-Time SSE Push Stream (<100ms browser sync, Tenant-Isolated)
+  // Share link for the locked office. Only a signed-in chairman/admin gets it; the page shows a copy button.
+  router.get('/tenants/:tenantId/read-link', async (req, res) => {
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    res.set('Cache-Control', 'no-store');
+    if (!(await isVerifiedOperator(req))) {
+      res.status(403).json({ ok: false, error: 'CHAIRMAN_SESSION_REQUIRED' });
+      return;
+    }
+    const origin = String(env.APP_PUBLIC_ORIGIN || 'https://ainvtry.com').replace(/\/+$/, '');
+    const page = tenantId === 'invtry-hq' ? '/dev' : `/dev-slice/?tenant=${encodeURIComponent(tenantId)}`;
+    if (!readToken) {
+      res.json({ ok: true, locked: false, url: `${origin}${page}` });
+      return;
+    }
+    const joiner = page.includes('?') ? '&' : '?';
+    res.json({ ok: true, locked: true, url: `${origin}${page}${joiner}token=${encodeURIComponent(readToken)}` });
+  });
+
   // The read token never goes in this URL: EventSource cannot send headers, so the page trades the token
   // (sent as a header) for a 60-second single-use ticket at /stream-ticket and opens /stream?ticket=….
   router.post('/tenants/:tenantId/stream-ticket', async (req, res) => {
