@@ -20,7 +20,10 @@
 .hq-charm[lang='ko'] { word-break: keep-all; overflow-wrap: break-word; }
 .hq-charm button { font: inherit; cursor: pointer; }
 .hq-charm h2 { font-size: 17px; margin: 0 0 4px; }
-.hq-charm-message { margin: 48px 8px; color: var(--ink2); }
+.hq-charm-message { margin: 48px 8px 16px; color: var(--ink2); text-align: center; }
+.hq-charm-auth-actions { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 8px; }
+.hq-charm-btn-link { display: inline-flex; align-items: center; justify-content: center; width: 100%; max-width: 280px; padding: 0 20px; text-decoration: none; box-sizing: border-box; }
+.hq-charm-auth-actions .hq-charm-link { display: inline-flex; align-items: center; justify-content: center; }
 .hq-charm-muted { margin: 0; color: var(--ink3); font-size: 14px; }
 
 .hq-charm-header { display: flex; align-items: center; gap: 12px; padding-top: env(safe-area-inset-top); }

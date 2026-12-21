@@ -10,6 +10,7 @@ import { signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet, ConnectToolId } from './connectSnippets.ts';
 import { agentHasCheckedIn, buildConnectQuest } from './connectQuest.ts';
 import { QuestCard, StatusLegend } from './ConnectQuest.tsx';
+import { ConnectOpeningStage } from './ConnectOpeningStage.tsx';
 import { issueAgentToken, loadConnectState } from './hqConnectApi.ts';
 import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
 import './connect.css';
@@ -115,10 +116,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         <span className="hq-connect-brand"><span className="hq-connect-mark" aria-hidden="true">☾</span>{HQ_CLIENT_BRAND.productName}</span>
         <span className="hq-connect-beta">{t.beta}</span>
       </header>
-      <figure className="hq-connect-hero">
-        <img src="/assets/hq/connect/room.webp" alt="" width={480} height={456} />
-        <figcaption>{t.onTheWay}</figcaption>
-      </figure>
+      <ConnectOpeningStage lang={lang} agents={agents} />
       <h1 className="hq-connect-visually-hidden">{t.title}</h1>
       {message ? <p className="hq-connect-message" role="status">{message}</p> : null}
       {state?.kind === 'signed-out' ? (
