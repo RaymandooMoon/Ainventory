@@ -7,6 +7,23 @@ import type { useSliceViewModel } from './execSliceViewModel.ts';
 import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 
 /** Public spectator top bar (Stitch HUD B: clean minimal showcase header). */
+/** Copies the view-only share link for the locked office (chairman session only). */
+async function copyOfficeReadLink(tenantId: string, button: HTMLButtonElement): Promise<void> {
+  const label = button.textContent;
+  try {
+    const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/read-link`, { cache: 'no-store' });
+    const body = (await res.json().catch(() => ({}))) as { url?: unknown };
+    if (!res.ok || typeof body.url !== 'string') throw new Error('READ_LINK_UNAVAILABLE');
+    await navigator.clipboard.writeText(body.url);
+    button.textContent = '복사됨';
+  } catch {
+    button.textContent = '복사 실패';
+  }
+  window.setTimeout(() => {
+    button.textContent = label;
+  }, 2000);
+}
+
 export function renderPublicTopBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
@@ -393,6 +410,26 @@ export function renderControlBar(
               </button>
 
               {chairmanAuthenticated ? (
+                <>
+                <button
+                  type="button"
+                  data-testid="slice-read-link-btn"
+                  title="토큰이 들어간 보기 전용 링크를 복사합니다 (비공개 대화방은 열리지 않음)"
+                  onClick={(e) => void copyOfficeReadLink(pack.tenant.tenantId || 'invtry-hq', e.currentTarget)}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 999,
+                    background: 'transparent',
+                    border: `1px solid ${isNoir ? 'rgba(245,245,247,0.35)' : 'rgba(24,24,27,0.25)'}`,
+                    color: 'inherit',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                  }}
+                >
+                  보기 링크 복사
+                </button>
                 <span
                   data-testid="slice-chairman-auth-btn"
                   style={{
@@ -408,6 +445,7 @@ export function renderControlBar(
                 >
                   ● 의장 관제
                 </span>
+                </>
               ) : (
                 <a
                   data-testid="slice-chairman-auth-btn"
