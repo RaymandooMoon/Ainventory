@@ -19,9 +19,15 @@ test.describe('[UPM-HQ-01] Mooncrew accounts and signup gates', () => {
     await page.goto('/hq/?lang=en&signup=paused');
     await expect(page.getByRole('status')).toContainText('paused');
     await expect(page.getByTestId('hq-connect-signin-google')).toHaveAttribute('href', '/api/hq/v1/auth/google/start');
+    await expect(page.getByTestId('hq-opening-stage')).toBeVisible();
+    await page.getByTestId('hq-opening-crew-0').click();
+    await expect(page).toHaveTitle('Mooncrew — Connect your AI');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
     await page.goto('/hq/?lang=ko&signup=review');
     await expect(page.getByRole('status')).toContainText('인증된 이메일');
+    await expect(page).toHaveTitle('Mooncrew — AI 연결하기');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   });
 
   test('[UPM-HQ-01] switches tenant workspace agent tabs without calling office-platform API', async ({ page }) => {

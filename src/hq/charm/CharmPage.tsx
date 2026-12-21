@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
+import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 import { charmDecisionError, decideCharmApproval, loadCharmData } from './charmApi.ts';
 import type { CharmData, CharmDecisionError, CharmLoadState } from './charmApi.ts';
 import { CHARM_COPY, charmBubble, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from './charmCopy.ts';
@@ -197,6 +198,24 @@ export function CharmPage({ initialLang, now }: { initialLang?: HqLang; now?: Da
   return (
     <main className="hq-charm" data-testid="hq-charm-page" lang={lang}>
       {message ? <p className="hq-charm-message" role="status">{message}</p> : null}
+      {state?.kind === 'signed-out' ? (
+        <div className="hq-charm-auth-actions">
+          <a
+            className="hq-charm-btn hq-charm-btn-link"
+            href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start`}
+            data-testid="hq-charm-signin-google"
+          >
+            {t.signInGoogle}
+          </a>
+          <a
+            className="hq-charm-link"
+            href={`/hq/?lang=${lang}`}
+            data-testid="hq-charm-back-connect"
+          >
+            {t.backToConnect}
+          </a>
+        </div>
+      ) : null}
       {loaded && state?.kind === 'ready' && state.agents.length > 0 ? <CharmStage data={state} lang={lang} now={loaded.at} onChanged={reload} /> : null}
     </main>
   );
