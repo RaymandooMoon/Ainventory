@@ -192,6 +192,9 @@ export async function importOnboardingStarterCapsule(params?: {
   gender?: string;
   ageGroup?: string;
   style?: StarterStyleKey;
+  heightCm?: number;
+  weightKg?: number;
+  bodyShape?: string;
 }): Promise<StarterCapsuleImportResponse> {
   return apiFetch<StarterCapsuleImportResponse>('/auth/onboarding/starter-capsule', {
     method: 'POST',
