@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY — Private Atelier Onboarding</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "surface-container-low": "#f7f3f2",
+            "on-primary-fixed": "#1b1b1d",
+            "canvas": "#FAFBFD",
+            "surface-container-high": "#ebe7e7",
+            "on-error-container": "#93000a",
+            "on-tertiary": "#ffffff",
+            "surface-tint": "#5f5e60",
+            "secondary": "#5e5e61",
+            "primary": "#030304",
+            "primary-container": "#1d1d1f",
+            "outline-variant": "#c7c6ca",
+            "surface-bright": "#fdf8f8",
+            "on-secondary-fixed": "#1b1b1e",
+            "on-secondary": "#ffffff",
+            "info": "#1D4ED8",
+            "danger-surface": "#FEF2F2",
+            "inverse-surface": "#313030",
+            "on-background": "#1c1b1b",
+            "tertiary-container": "#211c1b",
+            "muted": "#6E6E73",
+            "info-surface": "#EFF6FF",
+            "tertiary-fixed-dim": "#cec4c2",
+            "on-surface": "#1c1b1b",
+            "inverse-on-surface": "#f4f0ef",
+            "dark-surface": "#161618",
+            "inverse-primary": "#c8c6c8",
+            "secondary-fixed-dim": "#c7c6c9",
+            "surface": "#F5F5F7",
+            "primary-fixed": "#e4e2e4",
+            "on-secondary-fixed-variant": "#464649",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "on-primary-container": "#868587",
+            "on-error": "#ffffff",
+            "on-primary": "#ffffff",
+            "tertiary-fixed": "#ebe0de",
+            "atelier-sand": "#D8C3A5",
+            "surface-tertiary": "#E8E8ED",
+            "on-surface-variant": "#46464a",
+            "dark-ink": "#F5F5F7",
+            "error-container": "#ffdad6",
+            "surface-container": "#f1edec",
+            "on-tertiary-fixed": "#1f1a19",
+            "surface-variant": "#e5e2e1",
+            "dark-muted": "#AEAEB2",
+            "secondary-fixed": "#e4e2e5",
+            "success": "#065F46",
+            "primary-fixed-dim": "#c8c6c8",
+            "secondary-container": "#e1dfe2",
+            "success-surface": "#ECFDF5",
+            "error": "#ba1a1a",
+            "on-secondary-container": "#626265",
+            "atelier-cyclorama": "#F4F0E8",
+            "atelier-ink-light": "#1D1C1A",
+            "surface-container-highest": "#e5e2e1",
+            "tertiary": "#040302",
+            "on-primary-fixed-variant": "#474649",
+            "atelier-packshot": "#F7F7F5",
+            "surface-container-lowest": "#ffffff",
+            "dark-canvas": "#000000",
+            "surface-dim": "#ddd9d9",
+            "atelier-obsidian": "#141413",
+            "background": "#fdf8f8",
+            "danger": "#B91C1C",
+            "dark-elevated": "#1C1C1F",
+            "on-tertiary-container": "#8c8382",
+            "outline": "#77767b"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "sm": "8px",
+            "space-xs": "4px",
+            "space-sm": "8px",
+            "2xl": "40px",
+            "gutter": "16px",
+            "xs": "4px",
+            "margin": "24px",
+            "space-lg": "24px",
+            "space-2xl": "40px",
+            "touch": "48px",
+            "md": "16px",
+            "xl": "32px",
+            "space-xl": "32px",
+            "space-md": "16px",
+            "lg": "24px"
+          },
+          "fontFamily": {
+            "kicker-caps": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "caption": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "mono-metric": [
+              "\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""
+            ],
+            "label-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "screen-title": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "body-md": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "headline": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ],
+            "hero": [
+              "\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""
+            ]
+          },
+          "fontSize": {
+            "kicker-caps": [
+              "0.6875rem",
+              {
+                "lineHeight": "1.2",
+                "letterSpacing": "0.085em",
+                "fontWeight": "700"
+              }
+            ],
+            "caption": [
+              "0.78rem",
+              {
+                "lineHeight": "1.42",
+                "letterSpacing": "-0.008em",
+                "fontWeight": "540"
+              }
+            ],
+            "mono-metric": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.3",
+                "letterSpacing": "0em",
+                "fontWeight": "600"
+              }
+            ],
+            "label-md": [
+              "0.8125rem",
+              {
+                "lineHeight": "1.4",
+                "letterSpacing": "-0.01em",
+                "fontWeight": "640"
+              }
+            ],
+            "screen-title": [
+              "1.75rem",
+              {
+                "lineHeight": "1.12",
+                "letterSpacing": "-0.032em",
+                "fontWeight": "740"
+              }
+            ],
+            "body-md": [
+              "0.9375rem",
+              {
+                "lineHeight": "1.48",
+                "letterSpacing": "-0.014em",
+                "fontWeight": "500"
+              }
+            ],
+            "headline": [
+              "1.125rem",
+              {
+                "lineHeight": "1.24",
+                "letterSpacing": "-0.022em",
+                "fontWeight": "680"
+              }
+            ],
+            "hero": [
+              "2.25rem",
+              {
+                "lineHeight": "1.08",
+                "letterSpacing": "-0.034em",
+                "fontWeight": "750"
+              }
+            ]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes pulse-live {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .animate-live-dot {
+      animation: pulse-live 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-surface text-on-surface antialiased flex items-center justify-center p-xs sm:p-lg">
+<!-- Centered 860px Split-Sheet Configurator Modal -->
+<main class="w-full max-w-[860px] bg-surface-container-lowest rounded-[26px] border border-outline-variant/60 shadow-[0_24px_64px_-16px_rgba(29,29,31,0.12)] overflow-hidden flex flex-col md:flex-row">
+<!-- 1. Left Live Atelier Stage (Desktop 42% / Mobile compact top preview strip) -->
+<section class="w-full md:w-[42%] bg-atelier-cyclorama relative flex flex-col justify-between p-md md:p-lg border-b md:border-b-0 md:border-r border-atelier-sand/40 min-h-[200px] md:min-h-[580px]">
+<!-- Top-left: iNVTRY continuous one-line hanger-garments logo mark + LIVE ATELIER kicker -->
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-sm">
+<!-- Continuous One-Line Hanger-Garments Logo Mark -->
+<svg aria-hidden="true" class="text-primary-container shrink-0" fill="none" height="22" viewbox="0 0 28 22" width="28" xmlns="http://www.w3.org/2000/svg">
+<path d="M14 4.5C14 3.11929 15.1193 2 16.5 2C17.8807 2 19 3.11929 19 4.5C19 5.54 18.36 6.43 17.45 6.81L14 8.25L3.5 14.5C2.8 14.92 3.1 16 3.92 16H24.08C24.9 16 25.2 14.92 24.5 14.5L14 8.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"></path>
+<path d="M8.5 16V19.5M19.5 16V19.5" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"></path>
+</svg>
+<span class="font-headline text-headline text-primary-container tracking-tight">iNVTRY</span>
+</div>
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-lowest/70 border border-atelier-sand/50">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-live-dot"></span>
+<span class="font-kicker-caps text-kicker-caps text-primary-container">LIVE ATELIER</span>
+</div>
+</div>
+<!-- Center: 2.5D Minimalist Mannequin Silhouette + Elliptical Floor Shadow + Skin Tone Swatch -->
+<div class="my-md md:my-0 flex flex-col items-center justify-center relative py-sm md:py-lg">
+<!-- Mobile compact horizontal layout vs Desktop centered vertical stage -->
+<div class="flex md:flex-col items-center gap-lg md:gap-md">
+<div class="relative flex flex-col items-center">
+<!-- 2.5D Minimalist Mannequin Silhouette -->
+<svg aria-label="2.5D Atelier Mannequin" class="h-[112px] md:h-[208px] w-auto transition-transform duration-300" fill="none" height="210" id="mannequin-svg" viewbox="0 0 116 210" width="116" xmlns="http://www.w3.org/2000/svg">
+<!-- Head / Neck -->
+<ellipse cx="58" cy="22" fill="#EDE6DA" rx="11" ry="13.5" stroke="#1D1D1F" stroke-width="1.25"></ellipse>
+<path d="M53 35V43H63V35" fill="#EDE6DA" stroke="#1D1D1F" stroke-linejoin="round" stroke-width="1.25"></path>
+<!-- Torso / Tailored Form -->
+<path d="M32 52C32 46.5 41 43 58 43C75 43 84 46.5 84 52L80 108C79.5 113 75 117 69 117H47C41 117 36.5 113 36 108L32 52Z" fill="#FFFFFF" stroke="#1D1D1F" stroke-linejoin="round" stroke-width="1.25"></path>
+<!-- Subtle Atelier Seam Lines -->
+<path d="M58 43V117" stroke="#D8C3A5" stroke-dasharray="2 2" stroke-width="1"></path>
+<path d="M34 68C44 71 72 71 82 68" stroke="#D8C3A5" stroke-width="1"></path>
+<!-- Lower Stand / Articulated Legs -->
+<path d="M47 117L44 188M69 117L72 188" stroke="#1D1D1F" stroke-linecap="round" stroke-width="1.35"></path>
+<path d="M58 117V162" stroke="#D8C3A5" stroke-linecap="round" stroke-width="1"></path>
+</svg>
+<!-- Elliptical Floor Shadow -->
+<div class="w-24 md:w-28 h-2.5 rounded-full bg-primary-container/10 blur-[2px] -mt-1.5"></div>
+</div>
+<!-- Skin Tone Swatch Indicator -->
+<div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-lowest/90 border border-atelier-sand/60 shadow-sm">
+<span class="w-3.5 h-3.5 rounded-full bg-atelier-sand border border-primary-container/20 shrink-0"></span>
+<span class="font-mono-metric text-mono-metric text-primary-container tabular-nums">MST-04</span>
+<span class="font-caption text-caption text-muted">Warm Ivory</span>
+</div>
+</div>
+</div>
+<!-- Bottom: Compact 6-item starter capsule readiness chips -->
+<div class="pt-sm border-t border-atelier-sand/30">
+<div class="flex items-center justify-between mb-2">
+<span class="font-kicker-caps text-kicker-caps text-muted">STARTER CAPSULE</span>
+<span class="font-mono-metric text-mono-metric text-primary-container tabular-nums">06 / 06 READY</span>
+</div>
+<div class="flex flex-wrap gap-1.5">
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-lowest/85 border border-atelier-sand/40 font-caption text-caption text-primary-container">
+<span class="material-symbols-outlined text-[13px] text-primary-container">check</span>
+            Outer
+          </span>
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-lowest/85 border border-atelier-sand/40 font-caption text-caption text-primary-container">
+<span class="material-symbols-outlined text-[13px] text-primary-container">check</span>
+            Top
+          </span>
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-lowest/85 border border-atelier-sand/40 font-caption text-caption text-primary-container">
+<span class="material-symbols-outlined text-[13px] text-primary-container">check</span>
+            Knit
+          </span>
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-lowest/85 border border-atelier-sand/40 font-caption text-caption text-primary-container">
+<span class="material-symbols-outlined text-[13px] text-primary-container">check</span>
+            Trousers
+          </span>
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-lowest/85 border border-atelier-sand/40 font-caption text-caption text-primary-container">
+<span class="material-symbols-outlined text-[13px] text-primary-container">check</span>
+            Shoes
+          </span>
+<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-lowest/85 border border-atelier-sand/40 font-caption text-caption text-primary-container">
+<span class="material-symbols-outlined text-[13px] text-primary-container">check</span>
+            Bag
+          </span>
+</div>
+</div>
+</section>
+<!-- 2. Right 1-Decision Panel (Desktop 58% / Pure White #FFFFFF) -->
+<section class="w-full md:w-[58%] bg-surface-container-lowest flex flex-col justify-between p-lg md:p-xl">
+<div>
+<!-- Quiet Top Bar (48dp hit target back button + Later text button) -->
+<header class="flex items-center justify-between -mx-2 mb-md">
+<button aria-label="Go back" class="h-touch w-touch inline-flex items-center justify-center rounded-full text-primary-container hover:bg-surface-tertiary active:scale-95 transition-all duration-200" type="button">
+<span class="material-symbols-outlined text-[20px]">arrow_back</span>
+</button>
+<button class="h-touch px-3 inline-flex items-center justify-center rounded-full font-label-md text-label-md text-muted hover:text-primary-container hover:bg-surface-tertiary active:scale-95 transition-all duration-200" type="button">
+            Later
+          </button>
+</header>
+<!-- 4-Segment Hairline Progress Bar -->
+<div aria-valuemax="4" aria-valuemin="1" aria-valuenow="1" class="grid grid-cols-4 gap-1.5 mb-xl" role="progressbar">
+<div class="h-[2px] rounded-full bg-primary-container"></div>
+<div class="h-[2px] rounded-full bg-outline-variant/40"></div>
+<div class="h-[2px] rounded-full bg-outline-variant/40"></div>
+<div class="h-[2px] rounded-full bg-outline-variant/40"></div>
+</div>
+<!-- Editorial Step Header -->
+<div class="mb-lg">
+<p class="font-kicker-caps text-kicker-caps text-muted tabular-nums mb-xs">STEP 01 / 04</p>
+<h1 class="font-screen-title text-screen-title text-primary-container">Set up your private atelier</h1>
+<p class="font-body-md text-body-md text-muted mt-sm">Choose how you would like to calibrate your silhouette and wardrobe foundation.</p>
+</div>
+<!-- Ultra-Minimal 1-Decision Controls -->
+<div aria-label="Onboarding setup method" class="space-y-3" role="radiogroup">
+<!-- Path A (Primary Hero Card) -->
+<button aria-checked="true" class="option-card w-full text-left p-md rounded-xl border-[1.5px] border-primary-container bg-surface-container-lowest hover:bg-surface transition-all duration-200 flex items-start gap-md active:scale-[0.99]" data-option="calibrate" role="radio" type="button">
+<div class="w-10 h-10 rounded-lg bg-primary-container text-on-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]">photo_camera</span>
+</div>
+<div class="flex-1 min-w-0">
+<div class="flex items-center justify-between gap-2 mb-1">
+<span class="font-label-md text-label-md text-primary-container">1-Photo Skin &amp; Frame Calibration</span>
+<span class="px-2 py-0.5 rounded-full bg-atelier-cyclorama border border-atelier-sand/70 font-kicker-caps text-kicker-caps text-primary-container shrink-0">RECOMMENDED</span>
+</div>
+<p class="font-caption text-caption text-muted">100% on-device WASM processing. 0B cloud upload for complete privacy.</p>
+</div>
+</button>
+<!-- Option B (Secondary Hero Card) -->
+<button aria-checked="false" class="option-card w-full text-left p-md rounded-xl border border-outline-variant/60 bg-surface-container-lowest hover:bg-surface transition-all duration-200 flex items-start gap-md active:scale-[0.99]" data-option="capsule" role="radio" type="button">
+<div class="w-10 h-10 rounded-lg bg-surface text-primary-container border border-outline-variant/40 flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[20px]">checkroom</span>
+</div>
+<div class="flex-1 min-w-0">
+<div class="flex items-center justify-between gap-2 mb-1">
+<span class="font-label-md text-label-md text-primary-container">Start with 6-Item Starter Capsule</span>
+</div>
+<p class="font-caption text-caption text-muted">Instant curated monochrome wardrobe preview. Calibrate your frame later.</p>
+</div>
+</button>
+</div>
+</div>
+<!-- Bottom: Full-width 48px Primary Pill CTA -->
+<div class="pt-xl mt-lg">
+<button class="w-full h-touch rounded-full bg-primary-container text-on-primary font-label-md text-label-md hover:bg-primary active:scale-[0.98] transition-all duration-200 flex items-center justify-center gap-2" id="continue-cta" type="button">
+<span>Continue</span>
+</button>
+</div>
+</section>
+</main>
+<script>
+    const optionCards = document.querySelectorAll('.option-card');
+    const mannequinSvg = document.getElementById('mannequin-svg');
+    const continueCta = document.getElementById('continue-cta');
+    let selectedOption = 'calibrate';
+
+    optionCards.forEach(card => {
+      card.addEventListener('click', () => {
+        selectedOption = card.dataset.option;
+        optionCards.forEach(c => {
+          const isSelected = c === card;
+          c.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+          if (isSelected) {
+            c.classList.remove('border', 'border-outline-variant/60');
+            c.classList.add('border-[1.5px]', 'border-primary-container');
+          } else {
+            c.classList.remove('border-[1.5px]', 'border-primary-container');
+            c.classList.add('border', 'border-outline-variant/60');
+          }
+        });
+
+        if (mannequinSvg) {
+          mannequinSvg.style.transform = selectedOption === 'calibrate' ? 'scale(1)' : 'scale(0.96)';
+        }
+      });
+    });
+
+    if (continueCta) {
+      continueCta.addEventListener('click', () => {
+        const label = continueCta.querySelector('span');
+        if (label) {
+          label.textContent = selectedOption === 'calibrate' ? 'Opening Camera...' : 'Loading Capsule...';
+          setTimeout(() => {
+            label.textContent = 'Continue';
+          }, 1200);
+        }
+      });
+    }
+  </script>
+</body></html>

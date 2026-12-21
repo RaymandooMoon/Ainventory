@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+
+<html lang="ko"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>iNVTRY — Onboarding Atelier</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=-apple-system,+BlinkMacSystemFont,+'SF+Pro+Display',+'Pretendard+Variable',+'Pretendard',+system-ui,+sans-serif:wght@100..900&display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary": "#ffffff",
+            "on-surface": "#1c1b1b",
+            "secondary-fixed": "#e4e2e5",
+            "info-surface": "#EFF6FF",
+            "dark-elevated": "#1C1C1F",
+            "tertiary-container": "#211c1b",
+            "surface-dim": "#ddd9d9",
+            "muted": "#6E6E73",
+            "tertiary-fixed-dim": "#cec4c2",
+            "on-error": "#ffffff",
+            "on-secondary-container": "#626265",
+            "on-secondary-fixed": "#1b1b1e",
+            "inverse-surface": "#313030",
+            "info": "#1D4ED8",
+            "primary-fixed": "#e4e2e4",
+            "success": "#065F46",
+            "dark-ink": "#F5F5F7",
+            "on-tertiary-fixed-variant": "#4c4544",
+            "secondary-container": "#e1dfe2",
+            "surface-variant": "#e5e2e1",
+            "error": "#ba1a1a",
+            "atelier-ink-light": "#1D1C1A",
+            "atelier-obsidian": "#141413",
+            "tertiary": "#040302",
+            "outline": "#77767b",
+            "on-tertiary": "#ffffff",
+            "surface-bright": "#fdf8f8",
+            "surface": "#F5F5F7",
+            "primary": "#030304",
+            "inverse-on-surface": "#f4f0ef",
+            "surface-container-low": "#f7f3f2",
+            "on-tertiary-fixed": "#1f1a19",
+            "on-primary-container": "#868587",
+            "atelier-packshot": "#F7F7F5",
+            "surface-container": "#f1edec",
+            "surface-tertiary": "#E8E8ED",
+            "on-secondary-fixed-variant": "#464649",
+            "secondary-fixed-dim": "#c7c6c9",
+            "inverse-primary": "#c8c6c8",
+            "dark-canvas": "#000000",
+            "atelier-sand": "#D8C3A5",
+            "danger-surface": "#FEF2F2",
+            "error-container": "#ffdad6",
+            "canvas": "#FAFBFD",
+            "primary-fixed-dim": "#c8c6c8",
+            "atelier-cyclorama": "#F4F0E8",
+            "surface-container-highest": "#e5e2e1",
+            "on-primary": "#ffffff",
+            "primary-container": "#1d1d1f",
+            "secondary": "#5e5e61",
+            "surface-container-high": "#ebe7e7",
+            "surface-tint": "#5f5e60",
+            "background": "#fdf8f8",
+            "on-surface-variant": "#46464a",
+            "danger": "#B91C1C",
+            "on-error-container": "#93000a",
+            "on-background": "#1c1b1b",
+            "tertiary-fixed": "#ebe0de",
+            "on-primary-fixed-variant": "#474649",
+            "dark-muted": "#AEAEB2",
+            "on-tertiary-container": "#8c8382",
+            "success-surface": "#ECFDF5",
+            "dark-surface": "#161618",
+            "surface-container-lowest": "#ffffff",
+            "outline-variant": "#c7c6ca",
+            "on-primary-fixed": "#1b1b1d"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "xs": "4px",
+            "margin": "24px",
+            "space-sm": "8px",
+            "2xl": "40px",
+            "space-lg": "24px",
+            "space-xs": "4px",
+            "sm": "8px",
+            "space-xl": "32px",
+            "space-2xl": "40px",
+            "space-md": "16px",
+            "lg": "24px",
+            "xl": "32px",
+            "gutter": "16px",
+            "md": "16px",
+            "touch": "48px"
+          },
+          "fontFamily": {
+            "caption": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "kicker-caps": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "mono-metric": ["\"'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, ui-monospace, monospace\""],
+            "screen-title": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "hero": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "body-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "headline": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""],
+            "label-md": ["\"-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Pretendard Variable', 'Pretendard', system-ui, sans-serif\""]
+          },
+          "fontSize": {
+            "caption": ["0.78rem", { "lineHeight": "1.42", "letterSpacing": "-0.008em", "fontWeight": "540" }],
+            "kicker-caps": ["0.6875rem", { "lineHeight": "1.2", "letterSpacing": "0.085em", "fontWeight": "700" }],
+            "mono-metric": ["0.8125rem", { "lineHeight": "1.3", "letterSpacing": "0em", "fontWeight": "600" }],
+            "screen-title": ["1.75rem", { "lineHeight": "1.12", "letterSpacing": "-0.032em", "fontWeight": "740" }],
+            "hero": ["2.25rem", { "lineHeight": "1.08", "letterSpacing": "-0.034em", "fontWeight": "750" }],
+            "body-md": ["0.9375rem", { "lineHeight": "1.48", "letterSpacing": "-0.014em", "fontWeight": "500" }],
+            "headline": ["1.125rem", { "lineHeight": "1.24", "letterSpacing": "-0.022em", "fontWeight": "680" }],
+            "label-md": ["0.8125rem", { "lineHeight": "1.4", "letterSpacing": "-0.01em", "fontWeight": "640" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface font-body-md antialiased min-h-screen flex flex-col">
+<!-- Outfits Studio Background Canvas (Visible behind backdrop & active when modal is deferred) -->
+<div class="min-h-screen flex flex-col w-full max-w-[460px] mx-auto bg-surface relative" id="studio-canvas">
+<!-- TopAppBar -->
+<header class="flex justify-between items-center w-full px-6 py-3 bg-surface-container-low">
+<div class="flex items-center gap-2 text-primary">
+<span class="material-symbols-outlined text-[22px]">checkroom</span>
+<span class="font-headline text-headline tracking-tight font-bold">iNVTRY</span>
+</div>
+<button class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container transition-colors">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</button>
+</header>
+<!-- Deferred State: Slim 1-Row Inline Resume Banner (Hidden while modal is open) -->
+<div class="hidden mx-4 mt-3 px-4 py-2.5 bg-surface-container-lowest rounded-xl border border-outline-variant/40 shadow-sm flex items-center justify-between gap-3" id="deferred-banner">
+<div class="flex items-center gap-3 min-w-0">
+<div class="relative w-8 h-8 rounded-full bg-surface flex items-center justify-center shrink-0 border border-outline-variant/60">
+<span class="font-mono-metric text-mono-metric text-primary tabular-nums" id="deferred-progress-text">1/4</span>
+</div>
+<div class="truncate">
+<p class="font-label-md text-label-md text-on-surface truncate">아틀리에 설정 계속하기</p>
+<p class="font-caption text-caption text-muted truncate">체형 · 퍼스널 컬러 · 기본 옷장</p>
+</div>
+</div>
+<button class="shrink-0 px-3.5 py-1.5 rounded-full bg-primary-container text-on-primary font-label-md text-label-md active:scale-95 transition-transform" onclick="resumeOnboarding()">
+        이어하기 (Resume)
+      </button>
+</div>
+<!-- Outfits Studio Empty / Preview Content -->
+<main class="flex-1 px-6 py-6 flex flex-col gap-5">
+<div class="flex items-end justify-between">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted uppercase">OUTFITS STUDIO</p>
+<h1 class="font-screen-title text-screen-title text-primary mt-1">Today's Look</h1>
+</div>
+<span class="font-mono-metric text-mono-metric text-muted tabular-nums">0 ITEMS</span>
+</div>
+<!-- Minimalist 2.5D Atelier Cyclorama Placeholder -->
+<div class="flex-1 rounded-[24px] bg-atelier-cyclorama/60 border border-outline-variant/30 flex flex-col items-center justify-center p-8 text-center min-h-[380px]">
+<div class="w-16 h-16 rounded-full bg-surface-container-lowest flex items-center justify-center shadow-sm mb-4">
+<span class="material-symbols-outlined text-[28px] text-primary">styler</span>
+</div>
+<p class="font-headline text-headline text-primary">옷장이 비어 있습니다</p>
+<p class="font-caption text-caption text-muted mt-1.5 max-w-[240px]">
+          온보딩을 완료하면 체형과 피부톤에 맞춘 6벌의 캡슐 옷장이 준비됩니다.
+        </p>
+</div>
+</main>
+</div>
+<!-- Onboarding Modal Backdrop -->
+<div class="fixed inset-0 z-50 backdrop-blur-md bg-black/35 flex items-center justify-center p-4 transition-opacity duration-200" id="onboarding-modal">
+<!-- Centered Floating Card (390px mobile-first, 460px max-width) -->
+<div class="w-full max-w-[460px] bg-surface-container-lowest rounded-[26px] border border-outline-variant/50 shadow-2xl overflow-hidden flex flex-col max-h-[813px]">
+<!-- Top Sheet Navigation -->
+<div class="px-6 pt-5 pb-3 flex flex-col gap-4 shrink-0">
+<div class="flex items-center justify-between min-h-[32px]">
+<!-- Left: iNVTRY Logo on Step 1, Back Arrow on Steps 2-4 -->
+<div class="flex items-center">
+<div class="flex items-center gap-1.5 text-primary" id="nav-logo">
+<span class="material-symbols-outlined text-[20px]">checkroom</span>
+<span class="font-headline text-headline tracking-tight font-bold">iNVTRY</span>
+</div>
+<button aria-label="Back" class="hidden -ml-2 w-10 h-10 rounded-full flex items-center justify-center text-primary hover:bg-surface transition-colors active:scale-95" id="nav-back" onclick="prevStep()">
+<span class="material-symbols-outlined text-[22px]">arrow_back_ios_new</span>
+</button>
+</div>
+<!-- Right: Quiet "나중에 하기 (Later)" Ghost Action -->
+<button class="px-3 py-1.5 -mr-2 rounded-full font-label-md text-label-md text-muted hover:text-primary hover:bg-surface transition-colors" onclick="deferOnboarding()">
+            나중에 하기 (Later)
+          </button>
+</div>
+<!-- Hairline 4-Segment Progress Bar (Clickable for previewing all 4 steps) -->
+<div aria-label="Onboarding Steps" class="grid grid-cols-4 gap-1.5" role="tablist">
+<button aria-label="Step 1" class="h-[3px] rounded-full bg-primary-container transition-all duration-300" id="prog-1" onclick="goToStep(1)"></button>
+<button aria-label="Step 2" class="h-[3px] rounded-full bg-surface-tertiary transition-all duration-300" id="prog-2" onclick="goToStep(2)"></button>
+<button aria-label="Step 3" class="h-[3px] rounded-full bg-surface-tertiary transition-all duration-300" id="prog-3" onclick="goToStep(3)"></button>
+<button aria-label="Step 4" class="h-[3px] rounded-full bg-surface-tertiary transition-all duration-300" id="prog-4" onclick="goToStep(4)"></button>
+</div>
+</div>
+<!-- Interactive 4-Step Content Area -->
+<div class="px-6 py-2 overflow-y-auto flex-1">
+<!-- STEP 1: Body / 체형 -->
+<section class="flex flex-col gap-5 pb-2" id="step-1">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted">STEP 01 · BODY PROFILE</p>
+<h2 class="font-screen-title text-screen-title text-primary mt-1">체형 정보 입력</h2>
+<p class="font-caption text-caption text-muted mt-1">정확한 핏 시뮬레이션을 위해 기본 치수를 알려주세요.</p>
+</div>
+<!-- Compact Silhouette Preview Card -->
+<div class="rounded-2xl bg-surface p-4 flex items-center justify-between border border-outline-variant/30">
+<div class="flex items-center gap-3.5">
+<div class="w-12 h-14 rounded-xl bg-surface-container-lowest border border-outline-variant/40 flex items-center justify-center">
+<span class="material-symbols-outlined text-[28px] text-primary">accessibility_new</span>
+</div>
+<div>
+<p class="font-label-md text-label-md text-primary" id="preview-body-label">남성 · Standard</p>
+<p class="font-mono-metric text-mono-metric text-muted tabular-nums mt-0.5" id="preview-body-metrics">176 cm · 68 kg</p>
+</div>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-surface-container-lowest font-caption text-caption text-on-surface-variant border border-outline-variant/30">2.5D Fit</span>
+</div>
+<!-- 2-Option Segmented Gender Frame Selector -->
+<div class="p-1 rounded-xl bg-surface grid grid-cols-2 gap-1">
+<button class="py-2.5 rounded-lg bg-surface-container-lowest text-primary font-label-md text-label-md shadow-sm transition-all" id="gender-m" onclick="selectGender('남성')" type="button">
+              남성 (Menswear)
+            </button>
+<button class="py-2.5 rounded-lg text-muted font-label-md text-label-md hover:text-primary transition-all" id="gender-f" onclick="selectGender('여성')" type="button">
+              여성 (Womenswear)
+            </button>
+</div>
+<!-- Twin Numeric Height / Weight Steppers -->
+<div class="grid grid-cols-2 gap-3">
+<!-- Height -->
+<div class="rounded-2xl bg-surface p-3.5 flex flex-col gap-2">
+<span class="font-caption text-caption text-muted">키 (Height)</span>
+<div class="flex items-center justify-between">
+<button class="w-9 h-9 rounded-full bg-surface-container-lowest border border-outline-variant/40 flex items-center justify-center text-primary active:scale-95" onclick="adjustMetric('height', -1)" type="button">
+<span class="material-symbols-outlined text-[18px]">remove</span>
+</button>
+<span class="font-headline text-headline text-primary tabular-nums" id="val-height">176 cm</span>
+<button class="w-9 h-9 rounded-full bg-surface-container-lowest border border-outline-variant/40 flex items-center justify-center text-primary active:scale-95" onclick="adjustMetric('height', 1)" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+</button>
+</div>
+</div>
+<!-- Weight -->
+<div class="rounded-2xl bg-surface p-3.5 flex flex-col gap-2">
+<span class="font-caption text-caption text-muted">몸무게 (Weight)</span>
+<div class="flex items-center justify-between">
+<button class="w-9 h-9 rounded-full bg-surface-container-lowest border border-outline-variant/40 flex items-center justify-center text-primary active:scale-95" onclick="adjustMetric('weight', -1)" type="button">
+<span class="material-symbols-outlined text-[18px]">remove</span>
+</button>
+<span class="font-headline text-headline text-primary tabular-nums" id="val-weight">68 kg</span>
+<button class="w-9 h-9 rounded-full bg-surface-container-lowest border border-outline-variant/40 flex items-center justify-center text-primary active:scale-95" onclick="adjustMetric('weight', 1)" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+</button>
+</div>
+</div>
+</div>
+<!-- 4-Card Silhouette Row -->
+<div>
+<p class="font-label-md text-label-md text-on-surface mb-2">실루엣 (Silhouette)</p>
+<div class="grid grid-cols-4 gap-2">
+<button class="sil-card py-3 px-1 rounded-xl bg-surface border border-transparent flex flex-col items-center gap-1 text-muted hover:text-primary transition-all" data-sil="Slim" onclick="selectSilhouette('Slim')" type="button">
+<span class="material-symbols-outlined text-[20px]">straighten</span>
+<span class="font-caption text-caption">Slim</span>
+</button>
+<button class="sil-card py-3 px-1 rounded-xl bg-surface-container-lowest border border-primary-container flex flex-col items-center gap-1 text-primary shadow-sm transition-all" data-sil="Standard" onclick="selectSilhouette('Standard')" type="button">
+<span class="material-symbols-outlined text-[20px]">person</span>
+<span class="font-caption text-caption">Standard</span>
+</button>
+<button class="sil-card py-3 px-1 rounded-xl bg-surface border border-transparent flex flex-col items-center gap-1 text-muted hover:text-primary transition-all" data-sil="Athletic" onclick="selectSilhouette('Athletic')" type="button">
+<span class="material-symbols-outlined text-[20px]">fitness_center</span>
+<span class="font-caption text-caption">Athletic</span>
+</button>
+<button class="sil-card py-3 px-1 rounded-xl bg-surface border border-transparent flex flex-col items-center gap-1 text-muted hover:text-primary transition-all" data-sil="Soft" onclick="selectSilhouette('Soft')" type="button">
+<span class="material-symbols-outlined text-[20px]">waves</span>
+<span class="font-caption text-caption">Soft</span>
+</button>
+</div>
+</div>
+</section>
+<!-- STEP 2: Face & Skin Tone — Path A Hero -->
+<section class="hidden flex flex-col gap-5 pb-2" id="step-2">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted">STEP 02 · SKIN TONE</p>
+<h2 class="font-screen-title text-screen-title text-primary mt-1">퍼스널 컬러 분석</h2>
+<p class="font-caption text-caption text-muted mt-1">사진 한 장으로 가장 잘 어울리는 컬러 팔레트를 찾습니다.</p>
+</div>
+<!-- Prominent Hero Card for On-Device Face Skin-Tone Analysis -->
+<div class="cursor-pointer rounded-[22px] bg-surface p-5 border border-outline-variant/40 flex flex-col items-center text-center gap-3 hover:bg-surface-container transition-colors" onclick="simulateFaceAnalysis()">
+<div class="w-14 h-14 rounded-full bg-primary-container text-on-primary flex items-center justify-center shadow-sm">
+<span class="material-symbols-outlined text-[26px]">face_retouching_natural</span>
+</div>
+<div>
+<p class="font-headline text-headline text-primary">얼굴 사진으로 자동 분석하기</p>
+<p class="font-caption text-caption text-muted mt-1" id="face-analysis-status">탭하여 카메라 또는 앨범에서 선택</p>
+</div>
+<div class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-lowest border border-outline-variant/40">
+<span class="material-symbols-outlined text-[14px] text-success">lock</span>
+<span class="font-caption text-caption text-on-surface-variant">얼굴 사진은 기기 내부에서만 처리되며 서버로 전송되지 않습니다</span>
+</div>
+</div>
+<!-- Live 5-Swatch Best Palette Bar -->
+<div class="rounded-2xl bg-surface p-4 flex flex-col gap-2.5">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md text-primary">추천 베스트 팔레트</span>
+<span class="font-caption text-caption text-muted" id="selected-season-label">Autumn Warm</span>
+</div>
+<div class="grid grid-cols-5 gap-2 h-10" id="palette-bar">
+<div class="rounded-lg bg-atelier-obsidian border border-outline-variant/20"></div>
+<div class="rounded-lg bg-atelier-sand border border-outline-variant/20"></div>
+<div class="rounded-lg bg-atelier-cyclorama border border-outline-variant/30"></div>
+<div class="rounded-lg bg-on-tertiary-fixed-variant border border-outline-variant/20"></div>
+<div class="rounded-lg bg-secondary border border-outline-variant/20"></div>
+</div>
+</div>
+<!-- Quiet 4-Season Quick-Select Fallback Strip -->
+<div>
+<p class="font-caption text-caption text-muted mb-2">직접 선택 (Quick Select)</p>
+<div class="grid grid-cols-4 gap-2">
+<button class="season-btn py-2 px-1 rounded-xl bg-surface text-muted font-caption text-caption hover:text-primary transition-all" data-season="Spring Warm" onclick="selectSeason('Spring Warm')" type="button">봄 웜</button>
+<button class="season-btn py-2 px-1 rounded-xl bg-surface text-muted font-caption text-caption hover:text-primary transition-all" data-season="Summer Cool" onclick="selectSeason('Summer Cool')" type="button">여름 쿨</button>
+<button class="season-btn py-2 px-1 rounded-xl bg-primary-container text-on-primary font-caption text-caption transition-all" data-season="Autumn Warm" onclick="selectSeason('Autumn Warm')" type="button">가을 웜</button>
+<button class="season-btn py-2 px-1 rounded-xl bg-surface text-muted font-caption text-caption hover:text-primary transition-all" data-season="Winter Cool" onclick="selectSeason('Winter Cool')" type="button">겨울 쿨</button>
+</div>
+</div>
+</section>
+<!-- STEP 3: First Wardrobe — Option B Hero -->
+<section class="hidden flex flex-col gap-5 pb-2" id="step-3">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted">STEP 03 · FIRST WARDROBE</p>
+<h2 class="font-screen-title text-screen-title text-primary mt-1">기본 옷장 구성</h2>
+<p class="font-caption text-caption text-muted mt-1">바로 코디를 시작할 수 있는 에센셜 캡슐을 추천합니다.</p>
+</div>
+<!-- Recommended Starter Capsule Card (6-Item Monochrome Grid) -->
+<div class="cursor-pointer rounded-[22px] bg-surface p-4 border-2 border-primary-container flex flex-col gap-3 transition-all" id="capsule-card" onclick="selectWardrobeOption('capsule')">
+<div class="flex items-center justify-between">
+<div>
+<p class="font-headline text-headline text-primary">추천 스타터 캡슐 (6벌)</p>
+<p class="font-caption text-caption text-muted">아우터 1 · 상의 2 · 하의 2 · 슈즈 1</p>
+</div>
+<span class="material-symbols-outlined text-[22px] text-primary">check_circle</span>
+</div>
+<!-- 6-Item Monochrome Thumbnail Grid -->
+<div class="grid grid-cols-3 gap-2">
+<div class="aspect-square rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[22px] text-primary">dry_cleaning</span>
+<span class="font-caption text-caption text-muted">Outer</span>
+</div>
+<div class="aspect-square rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[22px] text-primary">checkroom</span>
+<span class="font-caption text-caption text-muted">Top 1</span>
+</div>
+<div class="aspect-square rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[22px] text-primary">apparel</span>
+<span class="font-caption text-caption text-muted">Top 2</span>
+</div>
+<div class="aspect-square rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[22px] text-primary">straighten</span>
+<span class="font-caption text-caption text-muted">Bottom 1</span>
+</div>
+<div class="aspect-square rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[22px] text-primary">layers</span>
+<span class="font-caption text-caption text-muted">Bottom 2</span>
+</div>
+<div class="aspect-square rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex flex-col items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[22px] text-primary">footprint</span>
+<span class="font-caption text-caption text-muted">Shoes</span>
+</div>
+</div>
+<p class="font-caption text-caption text-on-surface-variant bg-surface-container-lowest px-3 py-1.5 rounded-lg border border-outline-variant/30">
+              원탭으로 언제든 일괄 정리하거나 내 옷으로 교체할 수 있습니다.
+            </p>
+</div>
+<!-- Apple Settings Grouped List for Secondary Options -->
+<div class="rounded-2xl bg-surface overflow-hidden divide-y divide-outline-variant/40 border border-outline-variant/30">
+<button class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-surface-container transition-colors" onclick="selectWardrobeOption('upload')" type="button">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-[20px] text-primary">add_a_photo</span>
+<span class="font-body-md text-body-md text-primary">옷 사진 1장 올리기 / Upload 1 Garment Photo</span>
+</div>
+<span class="material-symbols-outlined text-[18px] text-muted">chevron_right</span>
+</button>
+<button class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-surface-container transition-colors" onclick="selectWardrobeOption('empty')" type="button">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-[20px] text-muted">inventory_2</span>
+<span class="font-body-md text-body-md text-on-surface-variant">빈 옷장으로 시작하기 / Start with Empty Closet</span>
+</div>
+<span class="material-symbols-outlined text-[18px] text-muted">chevron_right</span>
+</button>
+</div>
+</section>
+<!-- STEP 4: Ready / 완료 -->
+<section class="hidden flex flex-col gap-5 pb-2" id="step-4">
+<div>
+<p class="font-kicker-caps text-kicker-caps text-muted">STEP 04 · READY</p>
+<h2 class="font-screen-title text-screen-title text-primary mt-1">아틀리에 준비 완료</h2>
+<p class="font-caption text-caption text-muted mt-1">개인화된 디지털 옷장이 생성되었습니다.</p>
+</div>
+<!-- Editorial Summary Card -->
+<div class="rounded-[22px] bg-surface p-5 border border-outline-variant/40 flex flex-col gap-4">
+<div class="flex items-center justify-between pb-3 border-b border-outline-variant/40">
+<span class="font-caption text-caption text-muted">체형 프로필</span>
+<span class="font-label-md text-label-md text-primary tabular-nums" id="summary-body">남성 · Standard · 176 cm / 68 kg</span>
+</div>
+<div class="flex items-center justify-between pb-3 border-b border-outline-variant/40">
+<span class="font-caption text-caption text-muted">퍼스널 컬러</span>
+<div class="flex items-center gap-2">
+<span class="w-3.5 h-3.5 rounded-full bg-atelier-sand border border-outline-variant/40"></span>
+<span class="font-label-md text-label-md text-primary" id="summary-season">Autumn Warm</span>
+</div>
+</div>
+<div class="flex items-center justify-between">
+<span class="font-caption text-caption text-muted">초기 옷장</span>
+<span class="font-label-md text-label-md text-primary" id="summary-wardrobe">스타터 캡슐 6벌 준비됨</span>
+</div>
+</div>
+<div class="rounded-2xl bg-atelier-cyclorama/70 p-4 flex items-center gap-3 border border-outline-variant/30">
+<span class="material-symbols-outlined text-[22px] text-primary">auto_awesome</span>
+<p class="font-caption text-caption text-on-surface-variant">
+              모든 데이터는 기기 내에 안전하게 보관되며, 설정에서 언제든 수정할 수 있습니다.
+            </p>
+</div>
+</section>
+</div>
+<!-- Footer: Full-Width 48px Primary Pill Button -->
+<div class="px-6 pt-3 pb-6 shrink-0 bg-surface-container-lowest">
+<button class="w-full h-12 min-h-[48px] rounded-full bg-primary-container text-on-primary font-label-md text-label-md flex items-center justify-center active:scale-[0.98] transition-all" id="primary-cta" onclick="nextStep()">
+          계속하기 / Continue
+        </button>
+</div>
+</div>
+</div>
+<script>
+    let currentStep = 1;
+    const state = {
+      gender: '남성',
+      height: 176,
+      weight: 68,
+      silhouette: 'Standard',
+      season: 'Autumn Warm',
+      wardrobe: '스타터 캡슐 6벌 준비됨'
+    };
+
+    function updateUI() {
+      // Toggle sections
+      for (let i = 1; i <= 4; i++) {
+        const sec = document.getElementById(`step-${i}`);
+        const prog = document.getElementById(`prog-${i}`);
+        if (i === currentStep) {
+          sec.classList.remove('hidden');
+          prog.classList.remove('bg-surface-tertiary');
+          prog.classList.add('bg-primary-container');
+        } else {
+          sec.classList.add('hidden');
+          prog.classList.remove('bg-primary-container');
+          prog.classList.add(i < currentStep ? 'bg-primary-container' : 'bg-surface-tertiary');
+        }
+      }
+
+      // Top nav: Logo on step 1, Back arrow on steps 2-4
+      const logo = document.getElementById('nav-logo');
+      const back = document.getElementById('nav-back');
+      if (currentStep === 1) {
+        logo.classList.remove('hidden');
+        back.classList.add('hidden');
+      } else {
+        logo.classList.add('hidden');
+        back.classList.remove('hidden');
+      }
+
+      // Footer CTA label
+      const cta = document.getElementById('primary-cta');
+      cta.textContent = currentStep === 4 ? '아틀리에 시작하기 / Start My Atelier' : '계속하기 / Continue';
+
+      // Sync summaries
+      document.getElementById('preview-body-label').textContent = `${state.gender} · ${state.silhouette}`;
+      document.getElementById('preview-body-metrics').textContent = `${state.height} cm · ${state.weight} kg`;
+      document.getElementById('summary-body').textContent = `${state.gender} · ${state.silhouette} · ${state.height} cm / ${state.weight} kg`;
+      document.getElementById('summary-season').textContent = state.season;
+      document.getElementById('summary-wardrobe').textContent = state.wardrobe;
+    }
+
+    function goToStep(step) {
+      currentStep = step;
+      updateUI();
+    }
+
+    function nextStep() {
+      if (currentStep < 4) {
+        currentStep++;
+        updateUI();
+      } else {
+        deferOnboarding();
+      }
+    }
+
+    function prevStep() {
+      if (currentStep > 1) {
+        currentStep--;
+        updateUI();
+      }
+    }
+
+    function selectGender(g) {
+      state.gender = g;
+      const mBtn = document.getElementById('gender-m');
+      const fBtn = document.getElementById('gender-f');
+      if (g === '남성') {
+        mBtn.className = 'py-2.5 rounded-lg bg-surface-container-lowest text-primary font-label-md text-label-md shadow-sm transition-all';
+        fBtn.className = 'py-2.5 rounded-lg text-muted font-label-md text-label-md hover:text-primary transition-all';
+      } else {
+        fBtn.className = 'py-2.5 rounded-lg bg-surface-container-lowest text-primary font-label-md text-label-md shadow-sm transition-all';
+        mBtn.className = 'py-2.5 rounded-lg text-muted font-label-md text-label-md hover:text-primary transition-all';
+      }
+      updateUI();
+    }
+
+    function adjustMetric(type, delta) {
+      if (type === 'height') {
+        state.height = Math.min(210, Math.max(140, state.height + delta));
+        document.getElementById('val-height').textContent = `${state.height} cm`;
+      } else {
+        state.weight = Math.min(140, Math.max(40, state.weight + delta));
+        document.getElementById('val-weight').textContent = `${state.weight} kg`;
+      }
+      updateUI();
+    }
+
+    function selectSilhouette(sil) {
+      state.silhouette = sil;
+      document.querySelectorAll('.sil-card').forEach(btn => {
+        if (btn.dataset.sil === sil) {
+          btn.className = 'sil-card py-3 px-1 rounded-xl bg-surface-container-lowest border border-primary-container flex flex-col items-center gap-1 text-primary shadow-sm transition-all';
+        } else {
+          btn.className = 'sil-card py-3 px-1 rounded-xl bg-surface border border-transparent flex flex-col items-center gap-1 text-muted hover:text-primary transition-all';
+        }
+      });
+      updateUI();
+    }
+
+    function simulateFaceAnalysis() {
+      const status = document.getElementById('face-analysis-status');
+      status.textContent = '온디바이스 분석 완료 · Autumn Warm';
+      selectSeason('Autumn Warm');
+    }
+
+    function selectSeason(season) {
+      state.season = season;
+      document.getElementById('selected-season-label').textContent = season;
+      document.querySelectorAll('.season-btn').forEach(btn => {
+        if (btn.dataset.season === season) {
+          btn.className = 'season-btn py-2 px-1 rounded-xl bg-primary-container text-on-primary font-caption text-caption transition-all';
+        } else {
+          btn.className = 'season-btn py-2 px-1 rounded-xl bg-surface text-muted font-caption text-caption hover:text-primary transition-all';
+        }
+      });
+      updateUI();
+    }
+
+    function selectWardrobeOption(opt) {
+      if (opt === 'capsule') state.wardrobe = '스타터 캡슐 6벌 준비됨';
+      if (opt === 'upload') state.wardrobe = '내 옷 1벌 업로드';
+      if (opt === 'empty') state.wardrobe = '빈 옷장으로 시작';
+      updateUI();
+      if (opt !== 'capsule') nextStep();
+    }
+
+    function deferOnboarding() {
+      document.getElementById('onboarding-modal').classList.add('hidden');
+      const banner = document.getElementById('deferred-banner');
+      banner.classList.remove('hidden');
+      document.getElementById('deferred-progress-text').textContent = `${currentStep}/4`;
+    }
+
+    function resumeOnboarding() {
+      document.getElementById('deferred-banner').classList.add('hidden');
+      document.getElementById('onboarding-modal').classList.remove('hidden');
+    }
+
+    updateUI();
+  </script>
+</body></html>

@@ -1,0 +1,252 @@
+/* ============================================================================
+ * iNVTRY Onboarding — Split Live Atelier layout (desktop ≥ 960px)
+ * Stitch: projects/11505180160165595336 · screen b6b07a1b0cf043fb8cbebff241223ad1
+ * Below 960px the stage is hidden and the single setup sheet is unchanged.
+ * ========================================================================== */
+
+.ob-split {
+  display: contents;
+}
+
+.ob-stage {
+  display: none;
+}
+
+.ob-list-row-icon {
+  flex-shrink: 0;
+  color: var(--ob-ink-muted);
+}
+
+.ob-list-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 960px) and (min-height: 640px) {
+  .ob-overlay,
+  .ob-gate-root {
+    --ob-stage-bg: #1c1c1e;
+    --ob-stage-plate: #161618;
+    --ob-stage-tile: #232326;
+    --ob-split-panel: #121214;
+  }
+
+  .ob-overlay[data-theme='light'],
+  .ob-gate-root[data-theme='light'] {
+    --ob-stage-bg: #f4f0e8;
+    --ob-stage-plate: transparent;
+    --ob-stage-tile: #f7f7f5;
+    --ob-split-panel: #ffffff;
+  }
+
+  .ob-split {
+    position: relative;
+    display: flex;
+    width: min(1120px, 100%);
+    height: min(86dvh, 760px);
+    border: 1px solid var(--ob-border);
+    border-radius: 28px;
+    box-shadow: var(--ob-shadow);
+    overflow: hidden;
+    animation: obSheetRise 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .ob-split > .ob-sheet {
+    flex: 0 0 44%;
+    width: auto;
+    max-height: none;
+    height: 100%;
+    border: none;
+    border-left: 1px solid var(--ob-border);
+    border-radius: 0;
+    box-shadow: none;
+    animation: none;
+    /* Opaque panel: the glass sheet let the login backdrop cards show through. */
+    background: var(--ob-split-panel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* The stage already carries the wordmark; avoid a second logo in the panel header. */
+  .ob-split .ob-header .ob-brand-logo {
+    visibility: hidden;
+  }
+
+  .ob-stage {
+    flex: 1 1 56%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 32px 40px;
+    background: var(--ob-stage-bg);
+    color: var(--ob-ink);
+  }
+
+  .ob-stage-logo {
+    height: 24px;
+    width: auto;
+    align-self: flex-start;
+  }
+
+  .ob-stage-figure {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px 0 24px;
+    border-radius: 24px;
+    background: var(--ob-stage-plate);
+  }
+
+  .ob-stage-look {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+    max-height: 440px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .ob-stage-look-piece {
+    display: block;
+    min-height: 0;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+
+  .ob-stage-figure .ob-stage-look-piece {
+    filter: drop-shadow(0 8px 16px rgba(29, 29, 31, 0.08));
+  }
+
+  .ob-stage-look-piece.is-outer,
+  .ob-stage-look-piece.is-top {
+    flex: 0 1 46%;
+    max-width: 240px;
+  }
+
+  .ob-stage-look-piece.is-bottom {
+    flex: 0 1 40%;
+    max-width: 180px;
+    margin-top: -8px;
+  }
+
+  .ob-stage-look-piece.is-shoes {
+    flex: 0 1 18%;
+    max-width: 160px;
+    margin-top: -8px;
+  }
+
+  .ob-overlay:not([data-theme='light']) .ob-stage-look-piece,
+  .ob-gate-root:not([data-theme='light']) .ob-stage-look-piece {
+    mix-blend-mode: normal;
+    border-radius: 16px;
+  }
+
+  .ob-stage-silhouette {
+    height: 72%;
+    max-height: 360px;
+    fill: none;
+    stroke: var(--ob-ink-muted);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+  }
+
+  .ob-stage-floor {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    width: 40%;
+    height: 16px;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(29, 29, 31, 0.16), transparent);
+  }
+
+  .ob-stage-chips {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .ob-stage-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 16px;
+    border: 1px solid var(--ob-border);
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: var(--ob-surface-elevated);
+  }
+
+  .ob-stage-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px var(--ob-border-strong);
+  }
+
+  .ob-stage-shelf {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 16px;
+    border-top: 1px solid var(--ob-border);
+  }
+
+  .ob-stage-shelf-label {
+    font-size: 0.8125rem;
+    font-weight: 650;
+    color: var(--ob-ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ob-stage-shelf-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .ob-stage-tile {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .ob-stage-tile img,
+  .ob-stage-tile.is-empty {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    padding: 8px;
+    border-radius: 14px;
+    border: 1px solid var(--ob-border);
+    background: var(--ob-stage-tile);
+    object-fit: contain;
+    mix-blend-mode: normal;
+  }
+
+  .ob-stage-tile.is-empty {
+    background: transparent;
+    border-style: dashed;
+  }
+
+  .ob-stage-tile figcaption {
+    font-size: 0.75rem;
+    color: var(--ob-ink-muted);
+  }
+}
+
+@media (min-width: 960px) and (min-height: 640px) and (prefers-reduced-motion: reduce) {
+  .ob-split {
+    animation: none;
+  }
+}

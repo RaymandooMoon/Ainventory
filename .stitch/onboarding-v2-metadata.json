@@ -1,0 +1,65 @@
+{
+  "name": "projects/11505180160165595336",
+  "projectId": "11505180160165595336",
+  "title": "A inventory UI rev",
+  "feature": "Onboarding 2.0 (4-step setup)",
+  "url": "https://stitch.withgoogle.com/projects/11505180160165595336",
+  "status": "AWAITING_USER_SELECTION",
+  "designSystem": "assets/98bc4c44edea4f0898f4a037ca720090",
+  "promptSource": ".stitch/next-prompt.md",
+  "syncedAt": "2026-12-19T19:30:00Z",
+  "variants": {
+    "a": {
+      "screenId": "46546d86c28a410fa30747f7ced9633c",
+      "title": "iNVTRY — Apple HIG 온보딩 위자드 모달 (4단계 & 보류 배너)",
+      "deviceType": "MOBILE",
+      "size": "780x1768",
+      "html": ".stitch/designs/onboarding-v2-stitch-a.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-a.png"
+    },
+    "b": {
+      "screenId": "cd9f837ffb854182909ca0e9f2c65b48",
+      "title": "iNVTRY — Apple Store Configurator Split Onboarding Modal",
+      "deviceType": "DESKTOP",
+      "size": "2560x2048",
+      "html": ".stitch/designs/onboarding-v2-stitch-b.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-b.png"
+    },
+    "r2-a": {
+      "screenId": "2a4942e7a6f44cf88564bdc15518ddb9",
+      "title": "iNVTRY — 온보딩 2단계: 피부톤 찾기 (모바일)",
+      "deviceType": "MOBILE",
+      "modelId": "GEMINI_3_8_FLASH",
+      "size": "780x1768",
+      "html": ".stitch/designs/onboarding-v2-stitch-r2-a.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-r2-a.png"
+    },
+    "r2-b": {
+      "screenId": "f88cff044640482292fdc13e4c4312c7",
+      "title": "iNVTRY — 온보딩 Step 3: 첫 옷장 만들기 (Apple Store Configurator Split Modal)",
+      "deviceType": "DESKTOP",
+      "modelId": "GEMINI_3_8_FLASH",
+      "size": "2560x2048",
+      "html": ".stitch/designs/onboarding-v2-stitch-r2-b.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-r2-b.png"
+    },
+    "r3-b1": {
+      "screenId": "b6b07a1b0cf043fb8cbebff241223ad1",
+      "parent": "f88cff044640482292fdc13e4c4312c7",
+      "title": "iNVTRY — 온보딩 Step 3: 첫 옷장 만들기 (Variant 2: 밸런스드 아틀리에 그리드)",
+      "deviceType": "DESKTOP",
+      "size": "2560x2048",
+      "html": ".stitch/designs/onboarding-v2-stitch-r3-b1.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-r3-b1.png"
+    },
+    "r3-b2": {
+      "screenId": "0aed60385371431b87b49f558c93df3f",
+      "parent": "f88cff044640482292fdc13e4c4312c7",
+      "title": "iNVTRY — 온보딩 Step 3: 첫 옷장 만들기 (Variant 1: 에어리 컷아웃 스튜디오)",
+      "deviceType": "DESKTOP",
+      "size": "2560x2048",
+      "html": ".stitch/designs/onboarding-v2-stitch-r3-b2.html",
+      "screenshot": ".stitch/designs/onboarding-v2-stitch-r3-b2.png"
+    }
+  }
+}
