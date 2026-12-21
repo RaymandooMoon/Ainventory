@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import type { ExecLiveActorState } from './execSuiteRenderer.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+import { DevLiveBoardPanel } from './DevLiveBoard.tsx';
+import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 
 export interface RealProjectRecentFile {
   readonly path: string;
@@ -98,6 +100,8 @@ interface LiveProjectMonitorDrawerProps {
   readonly isNoir: boolean;
   readonly tenantId: string;
   readonly brandName: string;
+  /** Null for client packs, which have no development board. */
+  readonly devBoard: DevLiveBoardState | null;
   readonly actors: readonly ExecLiveActorState[];
   readonly projectSnapshot: RealProjectSnapshotDto | null;
   readonly activityLog: readonly ExecutiveActivityRecord[];
@@ -169,6 +173,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   isNoir,
   tenantId,
   brandName,
+  devBoard,
   actors,
   projectSnapshot,
   activityLog,
@@ -180,7 +185,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   onTriggerThink,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'movements' | 'project'>('movements');
+  const [activeTab, setActiveTab] = useState<'board' | 'movements' | 'project'>(devBoard ? 'board' : 'movements');
   const [actorFilter, setActorFilter] = useState<string>('ALL');
   const [vmOnly, setVmOnly] = useState<boolean>(false);
   const [filePreview, setFilePreview] = useState<FilePreviewState | null>(null);
@@ -247,7 +252,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
         position: 'absolute',
         top: 14,
         right: 14,
-        width: 396,
+        width: activeTab === 'board' ? 592 : 396,
         maxWidth: 'calc(100vw - 28px)',
         maxHeight: 'calc(100% - 88px)',
         overflowY: 'auto',
@@ -280,7 +285,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               }}
             />
             <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: '-0.01em' }}>
-              {brandName} · 실 프로젝트 동작 모니터
+              {brandName} · {devBoard ? '개발 현황판' : '실 프로젝트 동작 모니터'}
             </span>
           </div>
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
@@ -332,7 +337,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
+          gridTemplateColumns: devBoard ? '1fr 1fr 1fr' : '1fr 1fr',
           gap: 4,
           padding: 3,
           borderRadius: 10,
@@ -340,6 +345,25 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           border: borderSubtle,
         }}
       >
+        {devBoard && (
+          <button
+            type="button"
+            data-testid="monitor-tab-board"
+            onClick={() => setActiveTab('board')}
+            style={{
+              padding: '6px 8px',
+              borderRadius: 7,
+              border: 'none',
+              background: activeTab === 'board' ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+              color: activeTab === 'board' ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            개발 현황
+          </button>
+        )}
         <button
           type="button"
           data-testid="monitor-tab-movements"
@@ -355,7 +379,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             cursor: 'pointer',
           }}
         >
-          실시간 동작 · 의미 ({actors.length})
+          {devBoard ? '사무실 동작' : '실시간 동작 · 의미'} ({actors.length})
         </button>
         <button
           type="button"
@@ -372,7 +396,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             cursor: 'pointer',
           }}
         >
-          실 프로젝트 현황
+          {devBoard ? '코드·시크릿' : '실 프로젝트 현황'}
         </button>
       </div>
 
@@ -441,6 +465,8 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           )}
         </div>
       )}
+
+      {devBoard && activeTab === 'board' && <DevLiveBoardPanel state={devBoard} isNoir={isNoir} />}
 
       {/* TAB 1: Live Executive Movements & Meanings */}
       {activeTab === 'movements' && (

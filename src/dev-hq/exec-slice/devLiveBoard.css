@@ -1,0 +1,219 @@
+/* Live development board in /dev: achromatic, 8pt grid, tabular figures. Colour only marks what failed or waits on the user. */
+.dev-board {
+  --board-text: #f4f4f5;
+  --board-muted: #a1a1aa;
+  --board-line: rgba(255, 255, 255, 0.12);
+  --board-bg: rgba(14, 16, 21, 0.9);
+  --board-ask: #fde68a;
+  --board-bad: #fca5a5;
+  color: var(--board-text);
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-board.is-day {
+  --board-text: #18181b;
+  --board-muted: #52525b;
+  --board-line: rgba(24, 24, 27, 0.14);
+  --board-bg: rgba(255, 255, 255, 0.94);
+  --board-ask: #92400e;
+  --board-bad: #b91c1c;
+}
+
+.dev-board-strip {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 16;
+  box-sizing: border-box;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px 16px;
+  border: 1px solid var(--board-line);
+  border-radius: 12px;
+  background: var(--board-bg);
+  backdrop-filter: blur(14px);
+}
+
+.dev-board-strip[data-collapsed='true'] {
+  width: auto;
+  padding: 0 16px;
+}
+
+.dev-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dev-board button {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dev-board .dev-board-title {
+  font-weight: 700;
+}
+
+.dev-board .dev-board-link,
+.dev-board a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--board-muted);
+  text-underline-offset: 3px;
+}
+
+.dev-board button:focus-visible,
+.dev-board a:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 2px;
+}
+
+.dev-board-counts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0;
+  border-block: 1px solid var(--board-line);
+}
+
+.dev-board-count {
+  padding: 8px 0;
+}
+
+.dev-board-count dt {
+  color: var(--board-muted);
+  font-size: 11px;
+}
+
+.dev-board-count dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 24px;
+}
+
+.dev-board [data-tone='ask'],
+.dev-board-count[data-tone='ask'] dd {
+  color: var(--board-ask);
+}
+
+.dev-board [data-tone='bad'],
+.dev-board-count[data-tone='bad'] dd {
+  color: var(--board-bad);
+}
+
+.dev-board-tasks {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dev-board-tasks li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.dev-board-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-board-state {
+  flex: none;
+  color: var(--board-muted);
+}
+
+.dev-board-note,
+.dev-board-foot {
+  margin: 8px 0 0;
+  color: var(--board-muted);
+}
+
+.dev-board-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  font-size: 11px;
+}
+
+.dev-board-panel {
+  display: grid;
+  gap: 24px;
+  padding: 0 4px 8px;
+}
+
+.dev-board-panel > .dev-board-note {
+  margin: 0;
+}
+
+.dev-board-section {
+  min-width: 0;
+}
+
+.dev-board-section h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dev-board small {
+  color: var(--board-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.dev-board td small {
+  display: block;
+}
+
+.dev-board table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+}
+
+.dev-board th,
+.dev-board td {
+  padding: 8px 16px 8px 0;
+  border-top: 1px solid var(--board-line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.dev-board th {
+  padding-block: 4px;
+  color: var(--board-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.dev-board th:last-child,
+.dev-board td:last-child {
+  padding-right: 0;
+}
+
+.dev-board td.is-fit,
+.dev-board th {
+  white-space: nowrap;
+}
+
+.dev-board-num {
+  color: var(--board-muted);
+}

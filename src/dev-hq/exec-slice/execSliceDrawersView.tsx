@@ -5,6 +5,7 @@ import { OfficeIntegrationsDrawer } from './OfficeIntegrationsDrawer.tsx';
 import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
 import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
+import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 import { WEATHER_OPTIONS, TIME_PRESETS, APP_EVENTS } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -14,6 +15,7 @@ import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 /** Right-side drawers. */
 export function renderDrawers(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
+  devBoard: DevLiveBoardState | null,
 ) {
   const { ctrlRef, pack, rightDrawer, setRightDrawer, inboxInitialTab, hudHidden, projectSnapshot, projectRefreshing, activityLog, publicViewMode, setPublicViewMode, officeSkinId, setSelected, snapshot, allApprovals, commands, integrations, probing, syncingApprovals, syncNotice, brainThinkingAgentId, handleSelectOfficeSkin, triggerAgentBrainThink, handleRunLiveProbe, loadRealProjectSnapshot, handleQuickWorkspaceApply, handleSendOnboardingTestSignal, handleSyncLiveApprovals, handleExecuteApproval, handleTriggerAdapterSample, handleApprovalDecision, isNoir, handleFocusActorFromAinTalk } = v;
   return (
@@ -44,6 +46,7 @@ export function renderDrawers(
             isNoir={isNoir}
             tenantId={pack.tenant.tenantId || 'invtry-hq'}
             brandName={pack.tenant.brandName}
+            devBoard={devBoard}
             actors={snapshot.actors}
             projectSnapshot={projectSnapshot}
             activityLog={activityLog}
@@ -51,6 +54,7 @@ export function renderDrawers(
             refreshing={projectRefreshing}
             thinkingAgentId={brainThinkingAgentId}
             onRefreshProject={() => {
+              devBoard?.refresh();
               void loadRealProjectSnapshot(true);
               void handleRunLiveProbe();
             }}

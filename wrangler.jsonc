@@ -41,6 +41,10 @@
       "!/assets/parallax/*"
     ]
   },
+  // Claude's task list for the /dev board. Read only after the API has passed the office read lock (worker/devBoardTasks.js).
+  "kv_namespaces": [
+    { "binding": "DEV_BOARD_KV", "id": "77e222c0e9d1482e93b7fd23d4171f2f" }
+  ],
   "vars": {
     "API_UPSTREAM_ORIGIN": "https://ainventory-api-2xrmog66nq-du.a.run.app",
     "NEWSLETTER_NOTIFY_EMAIL": "raymond@ainvtry.com"

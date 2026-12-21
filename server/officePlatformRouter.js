@@ -54,6 +54,7 @@ import {
   describeDispatchForBrief,
   planCommandDispatch,
 } from './officeCommandDispatch.js';
+import { createDevBoardService } from './devBoardService.js';
 import { createRealProjectTelemetryService } from './realProjectTelemetryService.js';
 
 const ALLOWED_ACTIONS = new Set([
@@ -629,6 +630,7 @@ export function createOfficePlatformRouter(options = {}) {
   }
 
   const projectTelemetry = createRealProjectTelemetryService({ workspaceRoot: process.cwd(), db });
+  const devBoard = createDevBoardService({ env, fetchImpl });
   // Shared secrets → same ticket key on every instance; a random key only when no secret exists (single instance).
   const streamTickets = createOfficeStreamTickets(
     deriveOfficeStreamTicketKey([env.OFFICE_PLATFORM_STREAM_TICKET_SECRET, hmacSecret, apiKey, readToken]) || crypto.randomBytes(32)
@@ -3328,6 +3330,39 @@ export function createOfficePlatformRouter(options = {}) {
       snapshot,
       integrations: store.integrations,
       activityLog: Array.isArray(store.activityLog) ? store.activityLog.slice(0, 60) : [],
+    });
+  });
+
+  // 20b. Live development board (iNVTRY's own office only). It holds unreleased work, so only
+  // the chairman session opens it in production: no read token and no share link does. The edge worker adds
+  // the Claude task list to a 200 answer only (worker/devBoardTasks.js), so the list is behind the same check.
+  router.get('/tenants/:tenantId/dev-board', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tenantId = validateTenantParam(req, res);
+    if (!tenantId) return;
+    if (tenantId !== 'invtry-hq') {
+      res.status(404).json({ ok: false, error: 'DEV_BOARD_NOT_AVAILABLE' });
+      return;
+    }
+    if (failClosedInProduction && !(await isVerifiedOperator(req))) {
+      res.status(401).json({ ok: false, error: 'CHAIRMAN_SESSION_REQUIRED' });
+      return;
+    }
+    const [github, store] = await Promise.all([
+      devBoard.getGithubBoard({ force: String(req.query?.refresh || '') === '1' }),
+      getTenantStore(tenantId, { fresh: true }),
+    ]);
+    // Open PRs are already on the board from GitHub itself; the inbox keeps its own copies after a merge.
+    const pending = store.approvals.filter((a) => a.status === 'pending' && !String(a.externalKey || '').startsWith('gh-pr:'));
+    res.json({
+      ok: true,
+      generatedAtIso: new Date().toISOString(),
+      github,
+      approvals: {
+        measuredAtIso: new Date().toISOString(),
+        count: pending.length,
+        items: pending.slice(0, 5).map((a) => ({ id: a.id, title: sanitizeText(a.title || '', 120), createdAtIso: a.createdAtIso || null })),
+      },
     });
   });
 

@@ -21,6 +21,8 @@ import {
 } from './execSliceStageOverlaysView.tsx';
 import { renderActorInspector } from './execSliceActorInspectorView.tsx';
 import { renderDrawers, renderBottomDock } from './execSliceDrawersView.tsx';
+import { DevLiveBoardStrip } from './DevLiveBoard.tsx';
+import { useDevLiveBoard } from './useDevLiveBoard.ts';
 
 export const ExecSuiteSlicePage: React.FC = () => {
   const core = useSliceCoreState();
@@ -49,7 +51,14 @@ export const ExecSuiteSlicePage: React.FC = () => {
     ainTalkSimDialogues,
     handleFocusActorFromAinTalk,
     handleAinTalkMessageSent,
+    selected,
+    missionStripCollapsed,
+    setMissionStripCollapsed,
+    toggleRightDrawer,
   } = view;
+  // The board is iNVTRY's own; client packs and Mooncrew offices keep the plain movement strip.
+  const showsDevBoard = !mooncrewMode && !publicViewMode && (pack.tenant.tenantId || 'invtry-hq') === 'invtry-hq';
+  const devBoard = useDevLiveBoard({ enabled: showsDevBoard, signedIn: chairmanAuthenticated });
   return (
     <div
       className="exec-slice-root"
@@ -85,7 +94,17 @@ export const ExecSuiteSlicePage: React.FC = () => {
         />
 
         {/* Compact Always-Visible Executive Movement & Meaning Strip (Top-Left, Collapsible) */}
-        {renderMissionStrip(view)}
+        {showsDevBoard
+          ? !hudHidden && !selected && (
+              <DevLiveBoardStrip
+                state={devBoard}
+                isNoir={isNoir}
+                collapsed={missionStripCollapsed}
+                onToggle={() => setMissionStripCollapsed((prev) => !prev)}
+                onOpen={() => toggleRightDrawer('monitor')}
+              />
+            )
+          : renderMissionStrip(view)}
 
         {/* Apple HIG Floating Zoom Controls (Pinch + One-Tap Zoom In/Out/Reset) */}
         {renderZoomControls(view)}
@@ -103,7 +122,7 @@ export const ExecSuiteSlicePage: React.FC = () => {
         {/* Selected Executive Command & Artifact Inspector */}
         {renderActorInspector(view)}
 
-        {renderDrawers(view)}
+        {renderDrawers(view, showsDevBoard ? devBoard : null)}
       </main>
 
       {/* Bottom Dock: Global /goal Command Bar + Clean Operations Strip + Expandable Sandbox */}

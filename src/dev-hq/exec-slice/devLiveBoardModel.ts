@@ -1,0 +1,183 @@
+/** Types and plain-text rules for the live development board in /dev. No React here, so tests can read it. */
+
+export type CheckState = 'passed' | 'running' | 'failed' | 'cancelled' | 'unknown' | 'none' | 'unreadable';
+export type DeployState = 'live' | 'waiting' | 'not_needed' | 'unknown';
+export type TaskState = 'working' | 'needs_you' | 'waiting' | 'blocked' | 'done';
+
+export interface BoardChecks {
+  readonly state: CheckState;
+  readonly failed: readonly string[];
+  readonly atIso: string | null;
+}
+
+export interface BoardRepo {
+  readonly id: string;
+  readonly labelKo: string;
+  readonly status: 'ok' | 'error';
+  readonly reason: string | null;
+  readonly stale?: boolean;
+  readonly measuredAtIso: string;
+  readonly openPrs?: readonly {
+    readonly number: number;
+    readonly title: string;
+    readonly url: string | null;
+    readonly draft: boolean;
+    readonly updatedAtIso: string | null;
+    readonly checks: BoardChecks;
+  }[];
+  readonly merged?: readonly {
+    readonly number: number;
+    readonly title: string;
+    readonly url: string | null;
+    readonly mergedAtIso: string | null;
+    readonly deploy: readonly { readonly target: string; readonly labelKo: string; readonly state: DeployState }[];
+  }[];
+  readonly mergedReason?: string | null;
+  readonly production?: readonly {
+    readonly target: string;
+    readonly labelKo: string;
+    readonly ok: boolean;
+    readonly reason: string | null;
+    readonly sha: string | null;
+    readonly title: string | null;
+    readonly deployedAtIso: string | null;
+  }[];
+  readonly mainChecks?: BoardChecks;
+  readonly failures?: readonly {
+    readonly name: string;
+    readonly where: string;
+    readonly url: string | null;
+    readonly failedAtIso: string | null;
+    readonly retrying: boolean;
+  }[];
+  readonly failuresReason?: string | null;
+  readonly failuresSinceIso?: string | null;
+}
+
+export interface BoardClaude {
+  readonly status: 'ok' | 'not_connected' | 'empty' | 'unreadable' | 'invalid';
+  readonly writtenAtIso: string | null;
+  readonly tasks: readonly {
+    readonly title: string;
+    readonly project: string;
+    readonly state: TaskState;
+    readonly step: string;
+    readonly needs: string;
+    readonly updatedAtIso: string | null;
+  }[];
+  readonly engines: readonly {
+    readonly name: string;
+    readonly fiveHourLeftPct: number | null;
+    readonly weeklyLeftPct: number | null;
+    readonly measuredAtIso: string | null;
+  }[];
+}
+
+export interface DevBoardDto {
+  readonly ok: true;
+  readonly generatedAtIso: string;
+  readonly github: { readonly auth: string; readonly refreshSeconds: number; readonly repos: readonly BoardRepo[] };
+  readonly approvals: {
+    readonly measuredAtIso: string;
+    readonly count: number;
+    readonly items: readonly { readonly id: string; readonly title: string; readonly createdAtIso: string | null }[];
+  };
+  /** Added by the edge worker. Missing when the page talks to the API directly. */
+  readonly claude?: BoardClaude;
+}
+
+export const NO_CLAUDE: BoardClaude = { status: 'not_connected', writtenAtIso: null, tasks: [], engines: [] };
+export const TASKS_OLD_AFTER_MS = 6 * 60 * 60_000;
+
+const READ_REASONS: Record<string, string> = {
+  NO_ACCESS: '이 저장소를 읽을 권한이 없어요',
+  TOKEN_NEEDED: '비공개 저장소라 GitHub 읽기 토큰이 필요해요',
+  TOKEN_REJECTED: 'GitHub가 토큰을 거절했어요',
+  RATE_LIMITED: 'GitHub 조회 한도를 다 썼어요',
+  UNREACHABLE: 'GitHub에 연결하지 못했어요',
+  GITHUB_ERROR: 'GitHub가 오류를 돌려줬어요',
+};
+
+const CLAUDE_REASONS: Record<string, string> = {
+  not_connected: '작업 목록이 아직 연결되지 않았어요',
+  empty: '작업 목록이 아직 기록되지 않았어요',
+  unreadable: '작업 목록을 읽지 못했어요',
+  invalid: '작업 목록 형식이 맞지 않아 표시하지 않았어요',
+};
+
+export const TASK_STATE_KO: Record<TaskState, string> = {
+  working: '작업 중',
+  needs_you: '내 확인 필요',
+  waiting: '대기',
+  blocked: '막힘',
+  done: '완료',
+};
+
+export const CHECK_STATE_KO: Record<CheckState, string> = {
+  passed: '통과',
+  running: '진행 중',
+  failed: '실패',
+  cancelled: '취소됨',
+  unknown: '결과 불명',
+  none: '최근 기록 없음',
+  unreadable: '읽지 못함',
+};
+
+export function readReasonKo(reason: string | null | undefined): string {
+  return READ_REASONS[reason || ''] || '읽지 못했어요';
+}
+
+export function claudeReasonKo(status: string): string {
+  return CLAUDE_REASONS[status] || '작업 목록을 읽지 못했어요';
+}
+
+const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
+const CLOCK = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
+
+/** Seoul time: `06:41` today, `12/21 06:41` on another day. */
+export function seoulTime(iso: string | null | undefined, now: number = Date.now()): string {
+  const ms = Date.parse(iso || '');
+  if (!Number.isFinite(ms)) return '시각 없음';
+  const day = DAY.format(ms);
+  const clock = CLOCK.format(ms);
+  return day === DAY.format(now) ? clock : `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${clock}`;
+}
+
+/** What a merge's deploy column says. */
+export function deployTextKo(deploy: readonly { labelKo: string; state: DeployState }[]): { text: string; waiting: boolean } {
+  if (deploy.length === 0) return { text: '배포 기록 없음', waiting: false };
+  const waiting = deploy.filter((d) => d.state === 'waiting').map((d) => d.labelKo);
+  if (waiting.length > 0) return { text: `${waiting.join('·')} 배포 대기`, waiting: true };
+  if (deploy.some((d) => d.state === 'unknown')) return { text: '확인하지 못함', waiting: false };
+  if (deploy.every((d) => d.state === 'not_needed')) return { text: '배포할 것 없음', waiting: false };
+  return { text: '라이브', waiting: false };
+}
+
+export interface BoardCounts {
+  /** null = could not be read, never shown as 0. */
+  readonly working: number | null;
+  readonly needsYou: number | null;
+  readonly openPrs: number | null;
+  readonly failing: number | null;
+  /** Repositories with something unread, so the PR or failure counts do not cover them fully. */
+  readonly missingRepos: readonly string[];
+}
+
+export function boardCounts(board: DevBoardDto): BoardCounts {
+  const claude = board.claude ?? NO_CLAUDE;
+  const readable = board.github.repos.filter((r) => r.status === 'ok');
+  const withChecks = readable.filter((r) => !r.failuresReason);
+  return {
+    working: claude.status === 'ok' ? claude.tasks.filter((t) => t.state === 'working').length : null,
+    needsYou:
+      claude.status === 'ok' ? claude.tasks.filter((t) => t.state === 'needs_you').length + board.approvals.count : null,
+    openPrs: readable.length > 0 ? readable.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0) : null,
+    failing: withChecks.length > 0 ? withChecks.reduce((n, r) => n + (r.failures?.length ?? 0), 0) : null,
+    missingRepos: board.github.repos.filter((r) => !withChecks.includes(r)).map((r) => r.labelKo),
+  };
+}
+
+export function isDevBoardDto(value: unknown): value is DevBoardDto {
+  const v = value as DevBoardDto | null;
+  return Boolean(v && v.ok === true && Array.isArray(v.github?.repos) && v.approvals && Array.isArray(v.approvals.items));
+}
