@@ -23,6 +23,7 @@ import {
   computeOnboardingSummary,
 } from '../src/shared/onboardingStarterCapsule.js';
 import { mountOnboardingRoutes } from './onboardingRoutes.js';
+import { mountAiConsentRoutes } from './aiProcessingConsent.js';
 import { mountClosetRoutes } from './closetRoutes.js';
 import {
   buildWishlistClosetKey,
@@ -124,6 +125,7 @@ import {
   registerUserStateAndTelemetryRoutes,
 } from './routes/authSessionAndUserStateRoutes.js';
 import { registerAuthAccountProfileRoutes } from './routes/authAccountProfileRoutes.js';
+import { registerChildProfileRoutes } from './routes/childProfileRoutes.js';
 import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
   registerAnalyticsRoutes,
@@ -151,6 +153,7 @@ import {
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
 import { ensureIdempotencyTable } from './idempotencyStore.js';
+import { hashSessionToken, sessionTokenLookupKeys } from './sessionTokenStore.js';
 
 export { safeParseJsonArray };
 
@@ -415,6 +418,7 @@ export async function formatUserPayload(u) {
     cancelAtPeriodEnd: Boolean(effectiveSub.cancelAtPeriodEnd),
     activePlanKey: effectiveSub.activePlanKey,
     premiumUpgradedAt: u.premium_upgraded_at || null,
+    aiProcessingConsentAt: u.ai_processing_consent_at || null,
     cbtFreeUpgradeAvailable,
     authProvider: u.auth_provider || 'email',
     linkedProviders,
@@ -752,9 +756,9 @@ async function requireAuth(req, res, next) {
         SELECT s.token, s.expires_at, u.*
         FROM sessions s
         JOIN users u ON u.id = s.user_id
-        WHERE s.token = ?
+        WHERE s.token IN (?, ?)
       `)
-      .get(token);
+      .get(...sessionTokenLookupKeys(token));
 
     if (session && new Date(session.expires_at) >= new Date()) {
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
@@ -861,9 +865,9 @@ function blockIfSessionLacksPermission(permissionCode, customMessage) {
           SELECT s.expires_at, u.*
           FROM sessions s
           JOIN users u ON u.id = s.user_id
-          WHERE s.token = ?
+          WHERE s.token IN (?, ?)
         `)
-        .get(token);
+        .get(...sessionTokenLookupKeys(token));
       if (session && new Date(session.expires_at) >= new Date()) {
         const rbac = await getUserRbacContext(db, session);
         if (!hasPermission(rbac.permissions, permissionCode)) {
@@ -916,7 +920,7 @@ async function issueUserSession(req, res, userRow, options = {}) {
   const expires = new Date(Date.now() + ttlMs).toISOString();
   await db
     .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(token, userRow.id, expires);
+    .run(hashSessionToken(token), userRow.id, expires);
   if (setCookie) {
     const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
     const maxAgeSec = Math.max(60, Math.floor(ttlMs / 1000));
@@ -1209,9 +1213,9 @@ export function createApiRouter(options = {}) {
           SELECT s.expires_at, u.id, u.username, u.email, u.display_name, u.role, u.auth_provider
           FROM sessions s
           JOIN users u ON u.id = s.user_id
-          WHERE s.token = ?
+          WHERE s.token IN (?, ?)
         `)
-        .get(token);
+        .get(...sessionTokenLookupKeys(token));
       if (session && new Date(session.expires_at) >= new Date()) {
         return session;
       }
@@ -1830,6 +1834,13 @@ export function createApiRouter(options = {}) {
     },
   });
 
+  // Parent-managed child profiles (docs/CHILD_PROFILE_DESIGN.md) — 404 unless CHILD_PROFILES_ENABLED=1
+  registerChildProfileRoutes(router, {
+    db,
+    requireStrictUserAuth,
+    checkRateLimit: checkDistributedRateLimit,
+  });
+
   mountOnboardingRoutes(router, {
     db,
     saveServerProfileConfig,
@@ -1840,6 +1851,13 @@ export function createApiRouter(options = {}) {
     resolveManifestSlotAndGlb,
     parseGarmentRow,
     onboardingPhotoAnalyzer: options.onboardingPhotoAnalyzer,
+  });
+
+  mountAiConsentRoutes(router, {
+    db,
+    requireStrictUserAuth,
+    requirePermission,
+    formatUserPayload,
   });
 
   mountClosetRoutes(router, {

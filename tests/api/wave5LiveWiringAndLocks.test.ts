@@ -62,6 +62,13 @@ describe('Wave 5 Production Wiring: Distributed VTON Locks, Real Web Push Dispat
       token: string;
       user: { id: number; email: string; defaultCloset: string };
     };
+    // Realistic try-on sends photos/body data to Gemini: test members have agreed.
+    const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regBody.token}` },
+      body: JSON.stringify({ granted: true }),
+    });
+    assert.equal(consentRes.status, 200);
     return {
       id: regBody.user.id,
       token: regBody.token,

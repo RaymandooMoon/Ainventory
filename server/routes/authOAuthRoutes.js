@@ -25,6 +25,8 @@ import { isClosetKeyTaken } from '../closetService.js';
 import { SITE_DEMO_ROLE_CODE, assignUserRole } from '../rbac.js';
 import { isCbtGateEnabled, redeemCbtInviteCode, validateCbtAccess } from '../cbtGateService.js';
 import { getVapidConfig } from '../pushNotificationService.js';
+import { sessionTokenLookupKeys, storedSessionTokenDigest } from '../sessionTokenStore.js';
+import { storeAppleRefreshTokenFromCode } from '../appleTokenRevocation.js';
 
 const OAUTH_STATE_COOKIE_NAME = 'ainv_google_oauth';
 const MAX_GOOGLE_OAUTH_FLOW_PER_WINDOW = 30;
@@ -308,6 +310,10 @@ async function handleAppleSignIn(req, res, deps) {
     user = created.user;
   }
 
+  // Keep Apple's refresh token (encrypted) so account deletion can revoke it (5.1.1(v)).
+  const appleAuthCode = req.body?.code || req.body?.authorizationCode || '';
+  if (appleAuthCode) await storeAppleRefreshTokenFromCode(db, user.id, appleAuthCode);
+
   const token = await deps.issueUserSession(req, res, user);
   return res.json({ ok: true, token, user: await deps.formatUserPayload(user) });
 }
@@ -340,9 +346,9 @@ async function resolveGoogleLinkSession(req, getAuthToken) {
   const session = await db
     .prepare(
       `SELECT s.expires_at, u.id, u.role, u.username
-       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
+       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token IN (?, ?)`
     )
-    .get(token);
+    .get(...sessionTokenLookupKeys(token));
   if (!session || new Date(session.expires_at) < new Date()) {
     return {
       ok: false,
@@ -386,13 +392,15 @@ async function validateGoogleLinkCallbackSession(req, oauthState, { getAuthToken
   const now = new Date();
   const userSessions = await db.prepare('SELECT token, expires_at FROM sessions WHERE user_id = ?').all(linkUserId);
   const hasOriginatingSession = userSessions.some(
-    (row) => row?.token && new Date(row.expires_at) >= now && timingSafeStringEquals(expectedHash, sha256Hex(row.token))
+    (row) => row?.token && new Date(row.expires_at) >= now && timingSafeStringEquals(expectedHash, storedSessionTokenDigest(row.token))
   );
   if (!hasOriginatingSession) return false;
 
   const reqToken = getAuthToken(req);
   if (reqToken) {
-    const reqSession = await db.prepare('SELECT user_id, expires_at FROM sessions WHERE token = ?').get(reqToken);
+    const reqSession = await db
+      .prepare('SELECT user_id, expires_at FROM sessions WHERE token IN (?, ?)')
+      .get(...sessionTokenLookupKeys(reqToken));
     if (reqSession && new Date(reqSession.expires_at) >= now && Number(reqSession.user_id) !== linkUserId) {
       return false;
     }
@@ -709,7 +717,9 @@ async function handleGoogleOneTap(req, res, deps, googleVerifier) {
 
 async function handleLogout(req, res, deps) {
   const token = deps.getAuthToken(req);
-  if (token) await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  if (token) {
+    await db.prepare('DELETE FROM sessions WHERE token IN (?, ?)').run(...sessionTokenLookupKeys(token));
+  }
   deps.clearSessionCookie(req, res);
   return res.json({ ok: true });
 }

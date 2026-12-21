@@ -831,8 +831,12 @@ export default function LoginView({
         const firstName = String(appleRes?.user?.name?.firstName || '').trim();
         const lastName = String(appleRes?.user?.name?.lastName || '').trim();
         const combinedName = [lastName, firstName].filter(Boolean).join(' ').trim();
+        // One-time code: the server swaps it for a refresh token so account deletion can
+        // revoke Sign in with Apple (App Store 5.1.1(v)).
+        const authorizationCode = String(appleRes?.authorization?.code || '').trim();
         bodyPayload = {
           id_token: idToken,
+          ...(authorizationCode ? { code: authorizationCode } : {}),
           ...(combinedName ? { fullName: combinedName } : {}),
           ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
         };

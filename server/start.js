@@ -10,6 +10,8 @@ import { resolvePublicOrigin } from './googleOAuthService.js';
 import { createJsonGzipMiddleware } from './httpCompression.js';
 import { mountMcpAndOAuthRoutes, sweepExpiredMcpOAuthRows } from './mcpRemoteServer.js';
 import { createVtonRouter } from './vtonRouter.js';
+import { sessionTokenLookupKeys } from './sessionTokenStore.js';
+import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
 import { resolveHqRealtimeConfig } from './hq/hqRealtime.js';
 
 const app = express();
@@ -177,9 +179,9 @@ export function createGcsUploadHandler({
           SELECT s.expires_at, u.id, u.role, u.default_closet
           FROM sessions s
           JOIN users u ON u.id = s.user_id
-          WHERE s.token = ?
+          WHERE s.token IN (?, ?)
         `)
-        .get(token);
+        .get(...sessionTokenLookupKeys(token));
       if (!session || new Date(session.expires_at) < new Date()) {
         res.status(401).type('text/plain').send('Session expired');
         return;
@@ -427,6 +429,7 @@ if (isDirectEntrypoint()) {
         .prepare('DELETE FROM daily_outfit_director_cache WHERE target_date < ?')
         .run(directorCutoffDate);
       await sweepExpiredMcpOAuthRows(db);
+      await sweepExpiredRetainedPaymentOrders(db);
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
     }

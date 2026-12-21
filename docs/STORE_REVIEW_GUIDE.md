@@ -2,14 +2,17 @@
 
 > **App Identifier**: `com.ainventory.app`  
 > **Official Domain**: `https://ainvtry.com`  
-> **Support & Privacy Contact**: `raymond@ainvtry.com`
+> **Support & Privacy Contact**: `raymond@ainvtry.com`  
+> **Privacy Policy**: `https://ainvtry.com/privacy/` · **Support**: `https://ainvtry.com/support/`  
+> **Devices**: iPhone only on iOS (`TARGETED_DEVICE_FAMILY = 1`); Android phones
 
 ---
 
 ## 1. Reviewer Demo Access & Walkthrough
 
 1. **Zero-Friction CBT Demo**:
-   - Launch the app and tap **"데모 옷장 체험" / "Try Demo Closet"** or sign in with an invited CBT email account.
+   - Launch the app, tap **"시작하기" / "Get started"**, then **"온보딩 처음부터 체험하기" / "Try onboarding from the start"**. This signs in to the shared demo member account (`onboarding_demo`) with no invite code or password; it resets on every demo sign-in. Deleting the account there erases its data and signs you out instead of removing the shared account (owner decision 18, still being implemented — confirm before submission; see `docs/STORE_SUBMISSION_CHECKLIST.md` §3-5).
+   - **"샘플 옷장으로 체험하기" / "Explore with Sample Closet"** opens a read-only sample closet.
    - Reviewers can inspect the **Outfit Studio (3D & AI Try-On)**, **My Wardrobe (Closet + Wishlist + Smart Laundry Basket)**, **Calendar (Wear Logs & Travel Packing Lists)**, and **Wardrobe Report (Mindful Savings, Gap Recommendations, Resale Listing Kit)**.
 2. **Pro Tier Review Unlock (No Credit Card Required)**:
    - Open **Account Settings → iNVTRY Pro** and tap **"CBT 테스터 무료 체험으로 먼저 열기" / "Unlock Free CBT Trial First"** to immediately unlock Pro limits without entering payment details.
@@ -55,7 +58,8 @@
 - **Notifications (`POST_NOTIFICATIONS`)**: Optional user-enabled 07:30 KST morning weather outfit reminders and weekly unworn garment nudges (off by default). Today these are delivered as web push only; native push is not wired yet (see `docs/STORE_SUBMISSION_CHECKLIST.md`). `SCHEDULE_EXACT_ALARM` and `RECEIVE_BOOT_COMPLETED` from the unused local-notifications plugin are removed in the manifest.
 
 ### iOS Privacy Manifest & Entitlements
-- **`ios/App/App/PrivacyInfo.xcprivacy`**: `NSPrivacyTracking = false`, no tracking domains, Required Reason API `NSPrivacyAccessedAPICategoryUserDefaults` (`CA92.1`), plus collected data types (email, user ID, photos, coarse location, purchase history, product interaction), none of them used for tracking. Keep it in sync with the App Store Connect App Privacy answers.
+- **`ios/App/App/PrivacyInfo.xcprivacy`**: `NSPrivacyTracking = false`, no tracking domains, Required Reason API `NSPrivacyAccessedAPICategoryUserDefaults` (`CA92.1`), plus collected data types (email, name, user ID, photos, coarse location, purchase history, product interaction, other user content including body measurements, customer support), none of them used for tracking.
+- **Permission prompts**: `Info.plist` keeps the Korean strings as the fallback; `en.lproj` and `ko.lproj` `InfoPlist.strings` localize every `*UsageDescription`. `ITSAppUsesNonExemptEncryption = false` (standard HTTPS only). Keep it in sync with the App Store Connect App Privacy answers.
 - **`ios/App/App/App.entitlements`**: `com.apple.developer.associated-domains` (`applinks:ainvtry.com`) and `aps-environment` for push notifications. Turn on the Associated Domains and Push Notifications capabilities for `com.ainventory.app` in the Apple Developer portal before archiving.
 - **Display name**: `iNVTRY` on both platforms (iOS `CFBundleDisplayName`, Android `app_name`).
 

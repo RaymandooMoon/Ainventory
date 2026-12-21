@@ -19,6 +19,10 @@ import {
   writeCachedResponse,
 } from './offlineSync.ts';
 import { resolveApiRuntimeConfig } from './apiRuntimeConfig.ts';
+import {
+  isAiConsentRequiredError,
+  requestAiProcessingConsent,
+} from '../services/aiConsentGate.ts';
 
 async function runStandaloneFallback(
   path: string,
@@ -411,7 +415,26 @@ function markSampleDemoMutated(): void {
 
 const STATIC_STANDALONE_BUILD = API_RUNTIME_CONFIG.isStaticStandaloneWithoutApi;
 
+/**
+ * A Gemini route answered 428 AI_CONSENT_REQUIRED: show the one-time consent modal and,
+ * if the user agrees, send the same request once more. On "not now" the error propagates
+ * and nothing reaches Gemini.
+ */
 async function rawNetworkFetch(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<Record<string, unknown>> {
+  try {
+    return await rawNetworkFetchOnce(path, options);
+  } catch (err) {
+    if (!isAiConsentRequiredError(err) || options.signal?.aborted) throw err;
+    const granted = await requestAiProcessingConsent();
+    if (!granted || options.signal?.aborted) throw err;
+    return rawNetworkFetchOnce(path, options);
+  }
+}
+
+async function rawNetworkFetchOnce(
   path: string,
   options: ApiRequestOptions = {}
 ): Promise<Record<string, unknown>> {

@@ -3,6 +3,8 @@ import { BarChart3, Calendar, Layers, LayoutGrid, ShieldCheck } from 'lucide-rea
 import { CARBON_DOM_CONTRACT } from './contracts/carbonDesignContract.ts';
 import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx';
 import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
+import AiConsentPromptHost from './components/common/AiConsentModal.tsx';
+import { syncAiConsentFromUser } from './services/aiConsentGate.ts';
 import AppErrorBoundary from './components/AppErrorBoundary.tsx';
 import { BottomTabBar } from './components/ui/BottomTabBar.tsx';
 import {
@@ -1857,6 +1859,16 @@ export default function App() {
     [syncAccountToAvatar]
   );
 
+  // Keep the AI-processing consent gate in step with the signed-in user.
+  useEffect(() => {
+    syncAiConsentFromUser(user);
+  }, [user]);
+
+  const handleAiConsentUserUpdated = useCallback((nextUser) => {
+    if (!nextUser) return;
+    setUser((prev) => ({ ...(prev || {}), ...nextUser }));
+  }, []);
+
   const handleOpenOnboardingGuide = useCallback(
     async ({ resetIfCompleted = false } = {}) => {
       if (!user || user.isSampleDemo || isSiteDemoUser(user)) return;
@@ -2392,6 +2404,12 @@ export default function App() {
         </Suspense>
       )}
 
+      <AiConsentPromptHost
+        lang={lang}
+        theme={resolvedTheme}
+        onUserUpdated={handleAiConsentUserUpdated}
+      />
+
       {loginPortal?.phase === 'revealing' && (
         <LoginPortalParticleWave
           ref={particleWaveRef}
@@ -2746,6 +2764,7 @@ export default function App() {
             }}
             onLogout={handleLogout}
             onAccountDeleted={handleAccountDeleted}
+            onUserUpdated={handleAiConsentUserUpdated}
           />
         </Suspense>
       )}

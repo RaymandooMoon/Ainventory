@@ -17,6 +17,7 @@ import {
 import { checkAndConsumeAiQuota } from './aiQuotaService.js';
 import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
+import { AI_CONSENT_REQUIRED_CODE, hasAiProcessingConsent } from './aiProcessingConsent.js';
 import { normalizeBodyShapeKey } from './wardrobeStatsAndGenerator.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
@@ -74,6 +75,27 @@ function extractJsonObject(rawText) {
   try {
     return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
   } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs the photo pre-analysis; any failure falls back to the hint/default estimate
+ * (returns null) but leaves a trace of why the AI pass failed.
+ */
+async function runOnboardingPhotoAnalyzer(analyzerFn, input) {
+  try {
+    const raw = await analyzerFn(input);
+    if (!raw || typeof raw !== 'object') {
+      console.warn('[onboarding] photo pre-analysis returned no estimate (no Gemini client or unparseable reply)');
+      return null;
+    }
+    return raw;
+  } catch (err) {
+    console.warn(
+      '[onboarding] photo pre-analysis failed:',
+      err instanceof Error ? err.message.slice(0, 200) : 'unknown error'
+    );
     return null;
   }
 }
@@ -271,23 +293,29 @@ export function mountOnboardingRoutes(
       const [, mimeType, base64Data] = match;
 
       const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
-      const quota = await checkAndConsumeAiQuota(db, {
-        userId: req.user.id,
-        role: req.user.role || userRow.role || 'member',
-        feature: 'onboarding_vision',
-        units: 1,
-      });
-      if (!quota.allowed) {
-        return res.status(429).json({
-          ok: false,
-          error: 'DAILY_ONBOARDING_QUOTA_EXCEEDED',
-          code: 'DAILY_ONBOARDING_QUOTA_EXCEEDED',
-          used: quota.used,
-          limit: quota.limit,
-          remaining: quota.remaining,
-          resetAtIso: quota.resetAtIso,
-          message: '오늘 사진 분석 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
+      // No AI-processing consent: never send the photo to Gemini. Answer with the same
+      // non-AI estimate (hints + demographic defaults) and say why, so the client can
+      // keep going with manual entry instead of failing.
+      const consentGiven = hasAiProcessingConsent(userRow);
+      if (consentGiven) {
+        const quota = await checkAndConsumeAiQuota(db, {
+          userId: req.user.id,
+          role: req.user.role || userRow.role || 'member',
+          feature: 'onboarding_vision',
+          units: 1,
         });
+        if (!quota.allowed) {
+          return res.status(429).json({
+            ok: false,
+            error: 'DAILY_ONBOARDING_QUOTA_EXCEEDED',
+            code: 'DAILY_ONBOARDING_QUOTA_EXCEEDED',
+            used: quota.used,
+            limit: quota.limit,
+            remaining: quota.remaining,
+            resetAtIso: quota.resetAtIso,
+            message: '오늘 사진 분석 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
+          });
+        }
       }
 
       const enforceLock = isGenderLockEnforcedUser(userRow);
@@ -301,32 +329,19 @@ export function mountOnboardingRoutes(
         normalizeOnboardingAgeGroup(body.hintAgeGroup) ||
         normalizeOnboardingAgeGroup(userRow.age_group, userRow.age);
 
-      let aiRaw = null;
-      let analyzedByAi = false;
-      try {
-        const analyzerFn =
-          typeof onboardingPhotoAnalyzer === 'function'
-            ? onboardingPhotoAnalyzer
-            : analyzeOnboardingPhotoWithGemini;
-        aiRaw = await analyzerFn({
-          mimeType,
-          base64Data,
-          hintGender,
-          hintAgeGroup,
-        });
-        analyzedByAi = Boolean(aiRaw && typeof aiRaw === 'object');
-        if (!analyzedByAi) {
-          console.warn('[onboarding] photo pre-analysis returned no estimate (no Gemini client or unparseable reply)');
-        }
-      } catch (err) {
-        // Fall back to the hint/default estimate, but leave a trace of why the AI pass failed.
-        console.warn(
-          '[onboarding] photo pre-analysis failed:',
-          err instanceof Error ? err.message.slice(0, 200) : 'unknown error'
-        );
-        aiRaw = null;
-        analyzedByAi = false;
-      }
+      const analyzerFn =
+        typeof onboardingPhotoAnalyzer === 'function'
+          ? onboardingPhotoAnalyzer
+          : analyzeOnboardingPhotoWithGemini;
+      const aiRaw = consentGiven
+        ? await runOnboardingPhotoAnalyzer(analyzerFn, {
+            mimeType,
+            base64Data,
+            hintGender,
+            hintAgeGroup,
+          })
+        : null;
+      const analyzedByAi = Boolean(aiRaw && typeof aiRaw === 'object');
 
       const resolvedGender =
         lockedGender ||
@@ -374,6 +389,7 @@ export function mountOnboardingRoutes(
         ok: true,
         analyzedByAi,
         storedOnServer: false,
+        ...(consentGiven ? {} : { aiSkippedReason: AI_CONSENT_REQUIRED_CODE }),
         estimate: {
           gender: resolvedGender,
           genderLocked: Boolean(lockedGender),

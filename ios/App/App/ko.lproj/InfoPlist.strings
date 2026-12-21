@@ -1,0 +1,9 @@
+/* iOS 권한 안내 문구(한국어). Info.plist의 모든 *UsageDescription 키를 en.lproj와 함께 유지합니다. */
+
+"NSCameraUsageDescription" = "옷·영수증·케어 라벨 촬영, 매장에서 중복 구매 확인, 실물 소유 인증 촬영, 피부톤 분석과 가상 피팅용 얼굴 사진 촬영에 카메라를 사용합니다.";
+
+"NSPhotoLibraryUsageDescription" = "앨범에서 고른 옷·영수증 사진을 옷장에 등록하고, 고른 전신·얼굴 사진으로 체형과 피부톤을 분석할 때 사용합니다.";
+
+"NSPhotoLibraryAddUsageDescription" = "코디 공유 카드와 가상 피팅 이미지를 사진 앨범에 저장할 때 사용합니다.";
+
+"NSLocationWhenInUseUsageDescription" = "주변 세탁소·수선소를 찾을 때만 현재 위치를 사용합니다. 위치는 검색에만 쓰고 계정에 저장하지 않습니다.";

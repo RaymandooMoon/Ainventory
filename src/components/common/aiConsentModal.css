@@ -1,0 +1,62 @@
+/* AI processing consent modal — extends the premium-cbt sheet (achromatic, 8pt grid). */
+.premium-cbt-backdrop.ai-consent-backdrop {
+  /* Above the onboarding wizard (1200–1280) and the premium sheet (10050). */
+  z-index: 10060;
+}
+
+.ai-consent-card {
+  gap: 8px;
+}
+
+.ai-consent-list {
+  margin: 0;
+  padding: 0 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.ai-consent-facts {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(29, 29, 31, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.premium-cbt-backdrop[data-theme='dark'] .ai-consent-facts {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+
+.ai-consent-facts > div {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-consent-facts dt {
+  flex-shrink: 0;
+  min-width: 48px;
+  color: #6e6e73;
+  font-weight: 500;
+}
+
+.premium-cbt-backdrop[data-theme='dark'] .ai-consent-facts dt {
+  color: #a1a1a6;
+}
+
+.ai-consent-facts dd {
+  margin: 0;
+  word-break: keep-all;
+}
+
+.ai-consent-note {
+  font-size: 12.5px;
+  word-break: keep-all;
+}

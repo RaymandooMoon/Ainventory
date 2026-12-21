@@ -103,6 +103,9 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<!-- Other User Content: closet items, outfits and wear logs, Closet AI chat, and body measurements
+		     (height, weight, body fat %, chest/waist/hip). Owner decision 2026-12-22: body measurements are
+		     declared here, not as Health/Fitness data. See docs/STORE_SUBMISSION_CHECKLIST.md §3-3. -->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>

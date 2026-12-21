@@ -42,6 +42,8 @@ export interface OnboardingPhotoAnalysisResponse {
   ok: boolean;
   analyzedByAi: boolean;
   storedOnServer: boolean;
+  /** Set when the server skipped Gemini (e.g. `AI_CONSENT_REQUIRED`); the estimate is non-AI. */
+  aiSkippedReason?: string;
   estimate: OnboardingPhotoEstimate;
 }
 

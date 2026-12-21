@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import { pureDomLaunchOptions } from './helpers/processMap.ts';
 
 /**
@@ -94,6 +95,7 @@ test.describe('Weather-Reactive Glass Surface & Pro Clean Glass E2E', () => {
     });
     expect(onboardRes.ok()).toBeTruthy();
     seededToken = regBody.token;
+    await grantAiConsentForE2e(request, regBody.token);
   });
 
   test('[UPM-ACCT-01] renders live sunshower + dust glass on BottomTabBar and gates Clean Glass Mode behind Pro upgrade', async ({

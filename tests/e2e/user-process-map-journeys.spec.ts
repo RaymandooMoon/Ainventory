@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
+import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
 import {
   assertJourneyEntry,
   assertJourneyExit,
@@ -40,9 +41,11 @@ async function seedMemberViaApi(request: APIRequestContext): Promise<SeededMembe
     user?: Record<string, unknown>;
   };
 
+  const aiProcessingConsentAt = await grantAiConsentForE2e(request, regBody.token);
   const readyUser = {
     ...regBody.user,
     ...(onboardBody?.user || {}),
+    aiProcessingConsentAt,
     onboardingCompleted: true,
     profileCompleted: true,
   };
@@ -288,6 +291,65 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await expect(page.locator('[data-care-archive-sheet="true"]')).toBeVisible({
         timeout: 10000,
       });
+    }
+  );
+
+  test(
+    journeyTitle(
+      'UPM-ACCT-05',
+      'asks for Google Gemini consent from Account Settings, saves it, then withdraws it'
+    ),
+    async ({ page }) => {
+      // Seeded members start with consent so other journeys reach AI flows; start this one without it.
+      const withdrawFirst = await page.request.post('/api/auth/ai-consent', {
+        headers: { Authorization: `Bearer ${session.token}` },
+        data: { granted: false },
+      });
+      expect(withdrawFirst.ok()).toBeTruthy();
+      await page.addInitScript((user) => {
+        localStorage.setItem('ainventory_user', JSON.stringify({ ...user, aiProcessingConsentAt: null }));
+      }, session.user);
+
+      await page.goto('/stats', { waitUntil: 'domcontentloaded' });
+      await assertJourneyEntry(page, 'UPM-STATS-01');
+      await page.locator('button[aria-label*="계정"], button[aria-label*="Account"]').first().click();
+
+      const toggle = page.locator('[data-ai-consent-toggle="true"]');
+      await expect(toggle).toBeVisible({ timeout: 10000 });
+      await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+      // Turning it on shows the full one-time disclosure (what, to whom, why, how to say no).
+      await toggle.click();
+      await assertJourneyEntry(page, 'UPM-ACCT-05', { timeout: 10000 });
+      const modal = page.locator('[data-ai-consent-modal="true"]');
+      await expect(modal).toContainText('얼굴');
+      await expect(modal).toContainText('Google Gemini API');
+
+      const grantPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/auth/ai-consent') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await page.locator('[data-ai-consent-agree="true"]').click();
+      expect((await grantPromise).ok()).toBeTruthy();
+      await expect(modal).toHaveCount(0, { timeout: 10000 });
+      await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 10000 });
+      await assertJourneyExit(page, 'UPM-ACCT-05', { timeout: 10000 });
+
+      const meRes = await page.request.get('/api/auth/me', {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      expect(meRes.ok()).toBeTruthy();
+      const meBody = (await meRes.json()) as { user?: { aiProcessingConsentAt?: string | null } };
+      expect(meBody.user?.aiProcessingConsentAt).toBeTruthy();
+
+      // Withdrawing is one tap.
+      const withdrawPromise = page.waitForResponse(
+        (res) => res.url().includes('/api/auth/ai-consent') && res.request().method() === 'POST',
+        { timeout: 15000 }
+      );
+      await toggle.click();
+      expect((await withdrawPromise).ok()).toBeTruthy();
+      await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 10000 });
     }
   );
 

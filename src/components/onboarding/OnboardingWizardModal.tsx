@@ -27,6 +27,10 @@ import {
   selectStarterCapsule6,
 } from '../../shared/onboardingStarterCapsule.js';
 import { type AvatarArchetypePreset, patchAvatarSpec } from '../../services/avatarSpecStore.ts';
+import {
+  clearAiConsentDeclineCooldown,
+  ensureAiProcessingConsent,
+} from '../../services/aiConsentGate.ts';
 import { saveMemorizedFaceIdentity } from '../../services/faceMemoryStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone.ts';
 import {
@@ -178,6 +182,8 @@ export default function OnboardingWizardModal({
     user.onboarding?.steps?.photo_capture === 'photo' || user.onboarding?.steps?.skin_face === 'photo'
   );
   const [aiEstimate, setAiEstimate] = useState<OnboardingPhotoEstimate | null>(null);
+  // The user said "not now" to sending the photo to Gemini: on-device skin tone only.
+  const [aiAnalysisSkipped, setAiAnalysisSkipped] = useState(false);
   const [analyzingPhoto, setAnalyzingPhoto] = useState<boolean>(false);
 
   const savedStarterStyle = user.onboarding?.steps?.starter_style;
@@ -307,19 +313,28 @@ export default function OnboardingWizardModal({
     event.target.value = '';
     if (!file) return;
 
+    // A new photo is a fresh tap: ask again even right after an earlier "not now".
+    clearAiConsentDeclineCooldown();
+    const aiAllowed = await ensureAiProcessingConsent();
+    setAiAnalysisSkipped(!aiAllowed);
+    if (!aiAllowed) setAiEstimate(null);
+
     setAnalyzingPhoto(true);
     setErrorMsg('');
     try {
       const resizedUrl = await readImageFileResized(file, 920);
 
-      // Run on-device MediaPipe skin-tone analysis & ephemeral server AI body pre-analysis in parallel
+      // Run on-device MediaPipe skin-tone analysis & ephemeral server AI body pre-analysis in parallel.
+      // Without AI-processing consent the photo never leaves the device.
       const [skinOutcome, aiOutcome] = await Promise.allSettled([
         analyzePortraitSkinTone(resizedUrl, { lightingMode: 'auto_d65' }),
-        analyzeOnboardingPhoto({
-          imageDataUrl: resizedUrl,
-          hintGender: user.gender || gender,
-          hintAgeGroup: user.ageGroup || ageGroup,
-        }),
+        aiAllowed
+          ? analyzeOnboardingPhoto({
+              imageDataUrl: resizedUrl,
+              hintGender: user.gender || gender,
+              hintAgeGroup: user.ageGroup || ageGroup,
+            })
+          : Promise.resolve(null),
       ]);
 
       let nextSeason = personalColor;
@@ -356,6 +371,10 @@ export default function OnboardingWizardModal({
         }).catch(() => {});
       }
 
+      if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.aiSkippedReason) {
+        // Server-side consent check disagreed with ours (e.g. withdrawn elsewhere).
+        setAiAnalysisSkipped(true);
+      }
       if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.estimate) {
         const est = aiOutcome.value.estimate;
         setAiEstimate(est);
@@ -791,6 +810,15 @@ export default function OnboardingWizardModal({
                 {aiEstimate && (
                   <p className="ob-inbody-caption">
                     {isEn ? aiEstimate.summaryEn : aiEstimate.summaryKo}
+                  </p>
+                )}
+                {aiAnalysisSkipped && (
+                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="true">
+                    {tx(
+                      lang,
+                      '사진은 기기에서 피부톤만 봤어요. 체형은 다음 단계에서 직접 맞춰 주세요.',
+                      'We only checked skin tone on your device. Set your build in the next step.'
+                    )}
                   </p>
                 )}
               </div>

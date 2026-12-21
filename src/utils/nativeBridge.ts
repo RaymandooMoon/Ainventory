@@ -133,6 +133,34 @@ let capDeepLinkListenerBound = false;
 let capDeepLinkBindingInFlight: Promise<void> | null = null;
 
 /**
+ * Synchronous check for the Capacitor native shell: the native runtime injects
+ * `window.Capacitor` before the web bundle runs, so first render can already hide
+ * native-only-unsupported UI without a flash. Pass `win` in tests.
+ */
+export function isNativeCapacitorShellSync(
+  win: unknown = typeof window === 'undefined' ? undefined : window
+): boolean {
+  const cap = (win as { Capacitor?: { isNativePlatform?: () => boolean } } | undefined)?.Capacitor;
+  try {
+    return Boolean(cap?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Notification preferences are delivered as web push only; native push (FCM/APNs) is not
+ * wired yet, so the toggles stay hidden inside the iOS/Android app (store review 2.1) and
+ * keep working on the web. docs/STORE_SUBMISSION_CHECKLIST.md §8-5.
+ */
+export function shouldShowNotificationSettings(params: {
+  canManageAccount: boolean;
+  isNativeShell: boolean;
+}): boolean {
+  return Boolean(params.canManageAccount) && !params.isNativeShell;
+}
+
+/**
  * Returns true when running inside a Capacitor iOS or Android native shell.
  */
 export async function isNativeCapacitorApp(): Promise<boolean> {

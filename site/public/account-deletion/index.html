@@ -19,6 +19,8 @@
     ol, ul { padding-left: 24px; margin: 8px 0; }
     li + li { margin-top: 8px; }
     .cta { display: inline-block; margin-top: 16px; padding: 12px 24px; border-radius: 999px; background: var(--ink); color: var(--bg); text-decoration: none; font-weight: 600; }
+    a { color: inherit; }
+    nav.links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; margin-top: 24px; }
     hr { border: 0; border-top: 1px solid var(--line); margin: 48px 0; }
   </style>
 </head>
@@ -35,6 +37,7 @@
     </ol>
     <a class="cta" href="/app/account/delete">웹에서 계정 삭제하기</a>
     <p class="muted">비밀번호가 기억나지 않으면 로그인 화면의 비밀번호 재설정으로 먼저 로그인해 주세요.</p>
+    <p class="muted">로그인할 수 없다면 가입한 이메일 주소에서 <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a>으로 삭제를 요청해 주세요. 본인 확인 후 삭제해 드립니다.</p>
 
     <h2>앱에서 삭제하기</h2>
     <ol>
@@ -54,12 +57,17 @@
 
     <h2>남거나 따로 처리되는 데이터</h2>
     <ul>
-      <li>결제·구독 기록은 전자상거래법 등 관련 법령이 정한 기간 동안 보관하며, 결제사 고객 번호 같은 식별 정보는 지웁니다.</li>
+      <li>결제·구독·진품감정 결제 주문 기록은 전자상거래법에 따라 5년 동안 보관하며, 결제사 고객 번호 같은 식별 정보는 지웁니다.</li>
       <li>다른 사람과 함께 쓰는 공유 옷장에 올린 옷은 그 옷장의 다른 구성원을 위해 남습니다.</li>
       <li>보내 주신 오류 제보는 이름·이메일·첨부 파일을 지운 익명 기록으로만 남습니다.</li>
       <li>가상 피팅 임시 캐시는 늦어도 24시간 안에 자동 삭제됩니다.</li>
       <li>뉴스레터 구독은 계정과 별개이며, 받은 메일의 구독 해지 링크로 해지할 수 있습니다.</li>
     </ul>
+
+    <nav class="links" aria-label="관련 페이지">
+      <a href="/privacy/">개인정보처리방침</a>
+      <a href="/support/">지원</a>
+    </nav>
 
     <hr />
 
@@ -74,6 +82,7 @@
       </ol>
       <a class="cta" href="/app/account/delete">Delete my account on the web</a>
       <p class="muted">Forgot your password? Use password reset on the sign-in screen first.</p>
+      <p class="muted">Can't sign in at all? Email <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a> from your account email and we will delete the account after verifying it is yours.</p>
       <h2>In the app</h2>
       <ol>
         <li>Tap the <strong>Account Settings</strong> button (person icon) at the top of the app.</li>
@@ -81,12 +90,16 @@
       </ol>
       <h2>What is kept</h2>
       <ul>
-        <li>Payment and subscription records are kept for the period Korean e-commerce law requires, with payment-provider customer IDs removed.</li>
+        <li>Payment, subscription and authenticity-check payment records are kept for 5 years as Korean e-commerce law requires, with payment-provider customer IDs removed.</li>
         <li>Items you added to a closet you share with other people stay in that shared closet.</li>
         <li>Bug reports you sent are kept only as anonymous records without your name, email or attachments.</li>
         <li>Temporary try-on render caches expire automatically within 24 hours.</li>
         <li>The newsletter is separate from your account; unsubscribe with the link in any newsletter email.</li>
       </ul>
+      <nav class="links" aria-label="Related pages">
+        <a href="/privacy/">Privacy Policy</a>
+        <a href="/support/">Support</a>
+      </nav>
     </div>
   </main>
 </body>
