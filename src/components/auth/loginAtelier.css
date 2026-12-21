@@ -1198,6 +1198,42 @@
   outline-offset: 2px;
 }
 
+/* Quiet secondary entry under the demo CTA: onboarding demo (resets to step 1 on each entry). */
+.atelier-onboarding-demo-btn {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--atelier-ink-secondary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.atelier-onboarding-demo-btn:hover:not(:disabled) {
+  color: var(--atelier-ink-primary);
+}
+
+.atelier-onboarding-demo-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.atelier-onboarding-demo-btn:focus-visible {
+  outline: 2px solid var(--atelier-ink-primary);
+  outline-offset: 2px;
+}
+
 .atelier-divider {
   display: flex;
   align-items: center;

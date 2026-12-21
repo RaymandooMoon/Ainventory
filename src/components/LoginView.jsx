@@ -185,7 +185,7 @@ export default function LoginView({
   const [cooldownSec, setCooldownSec] = useState(0);
 
   // Exception UX States: Loading Action, Inline Validation Errors, Server Alert & Micro-Shake
-  const [loadingAction, setLoadingAction] = useState(null); // 'login' | 'google' | 'apple' | 'otp-send' | 'otp-verify' | 'register' | 'reset-request' | 'reset-confirm' | 'sample' | null
+  const [loadingAction, setLoadingAction] = useState(null); // 'login' | 'google' | 'apple' | 'otp-send' | 'otp-verify' | 'register' | 'reset-request' | 'reset-confirm' | 'sample' | 'onboarding' | null
   const [error, setError] = useState(() =>
     initialAuthError ? formatOAuthErrorMessage(initialAuthError, lang) : ''
   );
@@ -615,6 +615,34 @@ export default function LoginView({
       }
       capturePendingLogoFlight(brandLogoRef.current);
       onEnterSampleDemo?.();
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  // One-tap onboarding demo: a shared account reset to onboarding step 1 on every entry.
+  const handleEnterOnboardingDemo = async () => {
+    if (loading) return;
+    setError('');
+    setFieldErrors({});
+    setLoadingAction('onboarding');
+    triggerHaptic('light');
+    try {
+      const data = await apiFetch('/auth/onboarding-demo', {
+        method: 'POST',
+        body: JSON.stringify({}),
+        timeoutMs: DEMO_LOGIN_HARD_TIMEOUT_MS,
+      });
+      if (!data?.token || !data?.user) throw new Error('missing onboarding demo session');
+      setStoredToken(String(data.token));
+      capturePendingLogoFlight(brandLogoRef.current);
+      onLoginSuccess(data.user);
+    } catch {
+      setError(
+        isEn
+          ? "We couldn't open the onboarding demo. Please try again in a moment."
+          : '온보딩 데모를 열지 못했어요. 잠시 후 다시 시도해 주세요.'
+      );
     } finally {
       setLoadingAction(null);
     }
@@ -2178,6 +2206,25 @@ export default function LoginView({
                   </span>
                 )}
               </button>
+              {!isEmbedMode && (
+                <button
+                  id="login-onboarding-demo-btn"
+                  type="button"
+                  className="atelier-onboarding-demo-btn"
+                  disabled={loading}
+                  aria-busy={loadingAction === 'onboarding'}
+                  onClick={handleEnterOnboardingDemo}
+                >
+                  {loadingAction === 'onboarding' ? (
+                    <>
+                      <Loader2 size={14} className="atelier-spin" />
+                      <span>{isEn ? 'Preparing onboarding...' : '온보딩 준비 중...'}</span>
+                    </>
+                  ) : (
+                    <span>{isEn ? 'Try onboarding from the start' : '온보딩 처음부터 체험하기'}</span>
+                  )}
+                </button>
+              )}
             </div>
           </section>
 
