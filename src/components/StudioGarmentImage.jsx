@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { cutoutStudioBackdropToRgba } from '../services/cutoutService.ts';
 import { hexToRgb } from '../shared/colorMath.js';
 import {
   getNativeSeedHex,
@@ -231,6 +230,19 @@ function pruneForegroundSpeckles(bgMask, w, h, minIslandPx = 64) {
   return removed;
 }
 
+// cutoutService (~84 kB) is only needed once a packshot actually needs backdrop removal,
+// so it is loaded on demand instead of being part of the app's first-load entry chunk.
+let cutoutServicePromise = null;
+function loadCutoutService() {
+  if (!cutoutServicePromise) {
+    cutoutServicePromise = import('../services/cutoutService.ts').catch((err) => {
+      cutoutServicePromise = null;
+      throw err;
+    });
+  }
+  return cutoutServicePromise;
+}
+
 const CUTOUT_PROFILES = [
   { distLimit: 24, stepLimit: 11.5, shadowLumDrop: 62, chromaLimit: 0.056 },
   { distLimit: 14, stepLimit: 6.2, shadowLumDrop: 20, chromaLimit: 0.026 },
@@ -373,6 +385,7 @@ function getGarmentTintedPackshot(srcUrl, targetHex, shouldTint = true, subcateg
               }
             }
           } else {
+            const { cutoutStudioBackdropToRgba } = await loadCutoutService();
             cutoutStudioBackdropToRgba(d, w, h);
           }
 
