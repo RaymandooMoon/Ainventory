@@ -635,6 +635,13 @@ export interface SiteCopy {
     }[];
     readonly backToMissionLabel: string;
     readonly founderRole: string;
+    readonly teamTitle: string;
+    readonly founderBio: string;
+    readonly hiringTitle: string;
+    readonly hiringRoles: readonly {
+      readonly title: string;
+      readonly focus: string;
+    }[];
     readonly hqLabel: string;
     readonly hqValue: string;
     readonly domainLabel: string;
@@ -744,7 +751,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       aboutJourney: 'Journey',
       aboutMission: 'Pain Points',
       aboutFounder: 'Business Model',
-      aboutConnect: 'Connect',
+      aboutConnect: 'Team',
     },
     tapHint: 'Tap an item to inspect',
     appPreview: {
@@ -2058,7 +2065,16 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
       ],
       backToMissionLabel: 'Journey',
-      founderRole: 'Founder',
+      founderRole: 'Founder & CEO',
+      teamTitle: 'Founding Team',
+      founderBio:
+        'Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
+      hiringTitle: "We're hiring next",
+      hiringRoles: [
+        { title: 'AI Vision Lead', focus: 'Multi-angle virtual try-on quality' },
+        { title: 'Cloud & Security Engineer', focus: 'Cloud encryption and security infrastructure' },
+        { title: 'Fashion Partnerships & Growth', focus: 'Brand and laundry partnerships' },
+      ],
       hqLabel: 'Location',
       hqValue: 'Seoul',
       domainLabel: 'Web',
@@ -2206,7 +2222,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       aboutJourney: '여정',
       aboutMission: '페인포인트',
       aboutFounder: '비즈니스 모델',
-      aboutConnect: '소통',
+      aboutConnect: '팀 · 연락',
     },
     tapHint: '카드를 눌러 자세히 보기',
     appPreview: {
@@ -3520,7 +3536,16 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
         },
       ],
       backToMissionLabel: '여정',
-      founderRole: '창업자',
+      founderRole: '창업자 · 대표',
+      teamTitle: '창업팀',
+      founderBio:
+        '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.',
+      hiringTitle: '채용 예정',
+      hiringRoles: [
+        { title: 'AI 비전 리드', focus: '다각도 가상 피팅 품질 개선' },
+        { title: '클라우드 · 보안 엔지니어', focus: '클라우드 암호화 · 보안 인프라' },
+        { title: '패션 제휴 · 성장 리드', focus: '브랜드 · 세탁 제휴' },
+      ],
       hqLabel: '거점',
       hqValue: '서울',
       domainLabel: '웹',

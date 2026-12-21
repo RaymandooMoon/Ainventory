@@ -758,7 +758,7 @@ export function AboutStageHud({
 
   const vision = copy.vision;
 
-  // About Subtab 4: Connect (FAQ at Very Top -> Newsletter -> Founder Contact -> CTAs)
+  // About Subtab 4: Team (Founding Team at Very Top -> FAQ -> Newsletter -> NVIDIA Inception -> CTAs)
   if (interaction.aboutSubtab === 'connect') {
     const faqItems: HudSpotlightItem[] = vision.faqs.map((faq, idx) => ({
       id: faq.id,
@@ -770,6 +770,42 @@ export function AboutStageHud({
 
     return (
       <div className="hud-stack hud-about-editorial">
+        <section
+          className="hud-founder-card"
+          aria-labelledby="hud-founding-team-title"
+          data-testid="site-about-founding-team"
+        >
+          <span className="hud-eyebrow" id="hud-founding-team-title">
+            {vision.teamTitle}
+          </span>
+          <div className="hud-founder-head">
+            <div className="hud-founder-avatar" aria-hidden="true">
+              RM
+            </div>
+            <div className="hud-founder-id">
+              <h3>{SITE_META.founderName}</h3>
+              <p>
+                {vision.founderRole} · {vision.hqValue}
+              </p>
+              <a href={`mailto:${SITE_META.contactEmail}`} className="hud-founder-email">
+                {SITE_META.contactEmail}
+              </a>
+            </div>
+          </div>
+          <p className="hud-founder-bio">{vision.founderBio}</p>
+          <div className="hud-founder-hiring">
+            <span className="hud-founder-hiring-title">{vision.hiringTitle}</span>
+            <ul>
+              {vision.hiringRoles.map((role) => (
+                <li key={role.title}>
+                  <strong>{role.title}</strong>
+                  <span>{role.focus}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
         <section className="hud-connect-faq-section" aria-label={vision.faqTitle}>
           <span className="hud-eyebrow">{vision.faqTitle}</span>
           <HudSpotlightDeck
@@ -797,23 +833,6 @@ export function AboutStageHud({
             variant="inline"
           />
         </section>
-
-        <aside className="hud-founder-card" aria-label="Founder contact">
-          <div className="hud-founder-head">
-            <div className="hud-founder-avatar" aria-hidden="true">
-              RM
-            </div>
-            <div className="hud-founder-id">
-              <h3>{SITE_META.founderName}</h3>
-              <p>
-                {vision.founderRole} · {vision.hqValue}
-              </p>
-              <a href={`mailto:${SITE_META.contactEmail}`} className="hud-founder-email">
-                {SITE_META.contactEmail}
-              </a>
-            </div>
-          </div>
-        </aside>
 
         <aside
           className="hud-inception-card"
