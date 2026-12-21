@@ -161,6 +161,7 @@ const sameTarget = (a, b) => JSON.stringify(a) === JSON.stringify(b) || String(a
  * - Target fields come from `approval.meta`. A request may repeat them but not change them,
  *   and for privileged kinds it may not add a target the approval never named.
  * Returns the kind and payload to execute, or a refusal code. Pure; no I/O.
+ * @param {{ approval?: any, requestedActionType?: unknown, payload?: any }} [input]
  */
 export function bindExecutionToApproval({ approval, requestedActionType, payload } = {}) {
   const approvedKind = String(approval?.actionType || 'standard').toLowerCase();
