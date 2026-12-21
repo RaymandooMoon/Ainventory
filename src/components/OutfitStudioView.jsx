@@ -569,7 +569,7 @@ export default function OutfitStudioView({
     }
 
     apiFetch(`/weather/recommendations?${params.toString()}`)
-      .then(async (rawData) => {
+      .then(/** @param {{ weather?: Record<string, any>, recommendations?: any[] }} rawData */ async (rawData) => {
         if (cancelled) return;
         let data = rawData;
         if (scenarioKey === 'live' && rawData?.weather?.fallbackUsed) {
@@ -825,7 +825,7 @@ export default function OutfitStudioView({
       method: 'POST',
       body: JSON.stringify({ closet_owner: closetKey }),
     })
-      .then((res) => {
+      .then(/** @param {{ inserted?: number }} res */ (res) => {
         if (!cancelled && res?.inserted > 0) {
           onClosetUpdated?.();
         }
@@ -846,6 +846,7 @@ export default function OutfitStudioView({
         ? buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
         : rawSlots;
 
+    /** @type {import('./studio/outfitStudioSlots.ts').StudioSlotsMap} */
     const next = { ...EMPTY_STUDIO_SLOTS };
     if (garments.length === 0) {
       for (const key of ALL_EQUIPPABLE_SLOT_KEYS) {

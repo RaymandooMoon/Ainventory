@@ -1228,7 +1228,7 @@ export function registerDevHqRoutes(
         });
         const isChairmanAddressed = String(r.recipient_id || '').trim().toLowerCase() === 'chairman';
         const validatedAttachment = access.authenticated
-          ? sanitizeAinTalkAttachment(r.attachment_url, r.attachment_name, r.attachment_mime)
+          ? sanitizeAinTalkAttachment(r.attachment_url, r.attachment_name)
           : { url: null, name: null, mime: null };
         const bodyKo = access.authenticated
           ? r.body_ko
@@ -1583,8 +1583,7 @@ export function registerDevHqRoutes(
     const roomId = String(req.body?.roomId || 'all-hands').trim();
     const attachment = sanitizeAinTalkAttachment(
       req.body?.attachmentUrl,
-      req.body?.attachmentName,
-      req.body?.attachmentMime
+      req.body?.attachmentName
     );
     const rawBody =
       scrubTelemetryText(req.body?.body, 1000) ||
@@ -1639,8 +1638,7 @@ export function registerDevHqRoutes(
     const roomId = String(req.body?.roomId || 'all-hands').trim();
     const attachment = sanitizeAinTalkAttachment(
       req.body?.attachmentUrl,
-      req.body?.attachmentName,
-      req.body?.attachmentMime
+      req.body?.attachmentName
     );
     const rawBody =
       scrubTelemetryText(req.body?.body, 1000) ||
