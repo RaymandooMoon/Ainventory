@@ -37,12 +37,19 @@ function Count({ label, value, tone }: { label: string; value: number | null; to
 function Counts({ board }: { board: DevBoardDto }) {
   const c = boardCounts(board);
   return (
-    <dl className="dev-board-counts" data-testid="dev-board-counts">
-      <Count label="작업 중" value={c.working} />
-      <Count label="내 확인" value={c.needsYou} tone="ask" />
-      <Count label="열린 PR" value={c.openPrs} />
-      <Count label="실패" value={c.failing} tone="bad" />
-    </dl>
+    <div>
+      <dl className="dev-board-counts" data-testid="dev-board-counts">
+        <Count label="작업 중" value={c.working} />
+        <Count label="내 확인" value={c.needsYou} tone="ask" />
+        <Count label="열린 PR" value={c.openPrs} />
+        <Count label="실패" value={c.failing} tone="bad" />
+      </dl>
+      {c.missingRepos.length > 0 && (
+        <p className="dev-board-note" data-testid="dev-board-partial">
+          {c.missingRepos.join(', ')} 저장소는 읽지 못해서 PR과 실패 수에 빠져 있어요.
+        </p>
+      )}
+    </div>
   );
 }
 

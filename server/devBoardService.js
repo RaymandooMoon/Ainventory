@@ -45,7 +45,8 @@ export const BOARD_DEPLOY_TARGETS = Object.freeze([
   },
 ]);
 
-const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
+const PASSED = new Set(['success', 'neutral']);
 const RUNNING = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 
 /** @param {unknown} value @param {number} [max] */
@@ -84,7 +85,8 @@ export function summarizeChecks(runs) {
   const running = latest.some((r) => RUNNING.has(String(r?.status)));
   const cancelled = latest.some((r) => r?.conclusion === 'cancelled');
   const atIso = latest.map((r) => iso(r?.updated_at)).filter(Boolean).sort().pop() || null;
-  const state = failed.length > 0 ? 'failed' : running ? 'running' : cancelled ? 'cancelled' : 'passed';
+  const passed = latest.every((r) => PASSED.has(String(r?.conclusion)));
+  const state = failed.length > 0 ? 'failed' : running ? 'running' : cancelled ? 'cancelled' : passed ? 'passed' : 'unknown';
   return { state, failed, atIso };
 }
 
@@ -121,8 +123,8 @@ export function deployStateFor({ order, sha, liveSha, files, paths }) {
   const liveAt = order.get(liveSha);
   if (liveAt === undefined) return 'unknown';
   const at = order.get(sha);
-  // `order` holds the newest commits only, so a merge that is not in it is older than everything listed.
-  if (at === undefined || at >= liveAt) return at === undefined && order.size < 100 ? 'unknown' : 'live';
+  if (at === undefined) return 'unknown';
+  if (at >= liveAt) return 'live';
   if (!files) return 'unknown';
   const hit = files.some((f) => paths.some((rule) => (rule.endsWith('/') ? f.startsWith(rule) : f === rule)));
   return hit ? 'waiting' : 'not_needed';
@@ -154,6 +156,8 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
   ];
   /** Changed files of a commit never change, so they are kept. @type {Map<string, string[]>} */
   const filesBySha = new Map();
+  /** Deployments GitHub has confirmed as successful. @type {Set<number>} */
+  const confirmedDeploys = new Set();
   /** @type {{ atMs: number, ttlMs: number, value: any } | null} */
   let cache = null;
   /** @type {Promise<any> | null} */
@@ -211,6 +215,27 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
     return files;
   }
 
+  /**
+   * Newest deployment of an environment whose status is success.
+   * @param {string} base @param {string} environment @param {{ anonymous: boolean }} trace
+   */
+  async function liveDeployment(base, environment, trace) {
+    const list = await get(`${base}/deployments?environment=${environment}&per_page=3`, trace);
+    if (!list.ok) return list;
+    for (const row of Array.isArray(list.data) ? list.data : []) {
+      const id = Number(row?.id);
+      if (!confirmedDeploys.has(id)) {
+        const status = await get(`${base}/deployments/${id}/statuses?per_page=1`, trace);
+        if (!status.ok) return status;
+        if (status.data?.[0]?.state !== 'success') continue;
+        if (confirmedDeploys.size >= FILE_CACHE_LIMIT) confirmedDeploys.clear();
+        confirmedDeploys.add(id);
+      }
+      return { ok: true, data: row, reason: null };
+    }
+    return { ok: true, data: null, reason: null };
+  }
+
   /** @param {{ id: string, repo: string, labelKo: string }} entry @param {{ anonymous: boolean }} trace */
   async function readRepo(entry, trace) {
     const base = `/repos/${entry.repo}`;
@@ -224,7 +249,7 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
       get(`${base}/actions/runs?branch=main&per_page=60`, trace),
       get(`${base}/actions/runs?event=pull_request&per_page=60`, trace),
       get(`${base}/commits?sha=main&per_page=100`, trace),
-      ...BOARD_DEPLOY_TARGETS.map((t) => get(`${base}/deployments?environment=${t.environment}&per_page=1`, trace)),
+      ...BOARD_DEPLOY_TARGETS.map((t) => liveDeployment(base, t.environment, trace)),
     ]);
 
     const commitList = Array.isArray(commits.data) ? commits.data : [];
@@ -234,10 +259,10 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
       commitList.map((/** @type {any} */ c) => [String(c?.sha), text(String(c?.commit?.message || '').split('\n')[0], 120)])
     );
 
-    // The deploy workflow records a GitHub Deployment only after the release is live and checked.
+    // The deploy workflow records a successful GitHub Deployment only after the release has been checked live.
     const production = BOARD_DEPLOY_TARGETS.map((target, i) => {
       const res = deploys[i];
-      const row = Array.isArray(res?.data) ? res.data[0] : null;
+      const row = res?.data || null;
       return {
         target: target.id,
         labelKo: target.labelKo,
@@ -266,7 +291,7 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
         url: githubUrl(pr.html_url),
         mergedAtIso: iso(pr.merged_at),
         deploy: production
-          .filter((p) => p.sha)
+          .filter((p) => p.sha || !p.ok)
           .map((p) => ({
             target: p.target,
             labelKo: p.labelKo,

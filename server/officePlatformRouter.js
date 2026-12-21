@@ -3333,19 +3333,18 @@ export function createOfficePlatformRouter(options = {}) {
     });
   });
 
-  // 20b. Live development board (iNVTRY's own office only). Same read lock as the office state. The edge
-  // worker adds the Claude task list to a 200 answer (worker/devBoardTasks.js), so it passes this lock too.
+  // 20b. Live development board (iNVTRY's own office only). It holds unreleased work, so it follows the
+  // private-room rule: the chairman session opens it, the view-only share link does not. The edge worker adds
+  // the Claude task list to a 200 answer only (worker/devBoardTasks.js), so the list is behind the same check.
   router.get('/tenants/:tenantId/dev-board', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
-    if (!(await authorizeRead(req, res, tenantId))) return;
     if (tenantId !== 'invtry-hq') {
       res.status(404).json({ ok: false, error: 'DEV_BOARD_NOT_AVAILABLE' });
       return;
     }
-    // The board holds unreleased work, so it stays closed in production even when the office lock is switched off.
-    if (failClosedInProduction && !readToken && !(await isVerifiedOperator(req))) {
+    if (failClosedInProduction && !(await isVerifiedPrivateReader(req, tenantId))) {
       res.status(401).json({ ok: false, error: 'CHAIRMAN_SESSION_REQUIRED' });
       return;
     }

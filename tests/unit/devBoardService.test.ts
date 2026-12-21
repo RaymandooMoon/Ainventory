@@ -24,6 +24,7 @@ test('[UPM-OPS-06] checks: the newest run of each workflow decides, skipped runs
   assert.equal(summarizeChecks([]).state, 'none');
   assert.equal(summarizeChecks([run(2, 'CI', 'completed', 'success'), run(1, 'CI', 'completed', 'failure')]).state, 'passed');
   assert.equal(summarizeChecks([run(2, 'CI', 'in_progress', null), run(3, 'Mail', 'completed', 'success')]).state, 'running');
+  assert.equal(summarizeChecks([run(2, 'CI', 'completed', 'action_required')]).state, 'unknown', 'only a real success counts as passed');
   assert.deepEqual(summarizeChecks([run(2, 'CI', 'completed', 'failure'), run(3, 'Mail', 'completed', 'skipped')]).failed, ['CI']);
 });
 
@@ -41,6 +42,7 @@ test('[UPM-OPS-06] a merge is live, waiting, not deployable or unknown, never gu
   assert.equal(deployStateFor({ ...base, sha: 'new', files: ['server/api.js'] }), 'waiting');
   assert.equal(deployStateFor({ ...base, sha: 'new', files: ['docs/a.md'] }), 'not_needed');
   assert.equal(deployStateFor({ ...base, sha: 'new', files: null }), 'unknown');
+  assert.equal(deployStateFor({ ...base, sha: 'not on main', files: null }), 'unknown');
   assert.equal(deployStateFor({ ...base, sha: 'new', liveSha: 'gone', files: ['server/api.js'] }), 'unknown');
 });
 
@@ -65,7 +67,9 @@ function goodAnswer(path: string): Reply {
   if (path.includes('branch=main')) return { status: 200, body: { workflow_runs: [run(8, 'CI', 'completed', 'success', { head_sha: 'c0' })] } };
   if (path.includes('/commits?')) return { status: 200, body: [{ sha: 'c0', commit: { message: 'newest\n\nbody' } }, { sha: 'c1', commit: { message: 'live one' } }] };
   if (path.includes('/commits/c0')) return { status: 200, body: { files: [{ filename: 'server/api.js' }] } };
-  if (path.includes('/deployments')) return { status: 200, body: [{ sha: 'c1', created_at: '2026-12-21T18:00:00Z' }] };
+  if (path.includes('/deployments/11/statuses')) return { status: 200, body: [{ state: 'failure' }] };
+  if (path.includes('/deployments/10/statuses')) return { status: 200, body: [{ state: 'success' }] };
+  if (path.includes('/deployments?')) return { status: 200, body: [{ id: 11, sha: 'c0', created_at: '2026-12-21T18:30:00Z' }, { id: 10, sha: 'c1', created_at: '2026-12-21T18:00:00Z' }] };
   return { status: 404 };
 }
 
@@ -81,7 +85,7 @@ test('[UPM-OPS-06] a readable repository gives PRs, failing checks, merges and w
   assert.deepEqual(repo.merged.map((m: { number: number }) => m.number), [6]);
   assert.equal(repo.merged[0].url, null, 'only github.com links pass');
   assert.deepEqual(repo.merged[0].deploy.map((d: { state: string }) => d.state), ['not_needed', 'waiting']);
-  assert.equal(repo.production[0].title, 'live one');
+  assert.equal(repo.production[0].title, 'live one', 'a deployment that did not succeed is not called live');
   const before = gh.calls.length;
   await service.getGithubBoard({ force: true });
   assert.equal(gh.calls.length, before, 'refresh within ten seconds is served from the cache');
@@ -101,6 +105,13 @@ test('[UPM-OPS-06] a private repository the token cannot read says so; a token g
   const two = await createDevBoardService({ env: { GITHUB_TOKEN: 't' }, fetchImpl: open.fetchImpl, now: () => T0, repos: REPOS }).getGithubBoard();
   assert.equal(two.repos[0].status, 'ok');
   assert.equal(two.refreshSeconds, 600, 'open reads are limited per hour, so they are cached longer');
+});
+
+test('[UPM-OPS-06] a deploy record that cannot be read shows as unknown on every merge, not as nothing to deploy', async () => {
+  const gh = fakeGithub((path) => (path.includes('/deployments') ? { status: 500 } : goodAnswer(path)));
+  const { repos } = await createDevBoardService({ env: { GITHUB_TOKEN: 't' }, fetchImpl: gh.fetchImpl, now: () => T0, repos: REPOS }).getGithubBoard();
+  assert.equal(repos[0].production[0].reason, 'GITHUB_ERROR');
+  assert.deepEqual(repos[0].merged[0].deploy.map((d: { state: string }) => d.state), ['unknown', 'unknown']);
 });
 
 test('[UPM-OPS-06] when GitHub stops answering, the last numbers stay with their own measured time', async () => {
@@ -126,7 +137,7 @@ test('[UPM-OPS-06] unread values are null, not zero, and times are Seoul time', 
   } as unknown as DevBoardDto;
   assert.equal(isDevBoardDto(board), true);
   assert.equal(isDevBoardDto({ ok: true }), false);
-  assert.deepEqual(boardCounts(board), { working: null, needsYou: null, openPrs: null, failing: null });
+  assert.deepEqual(boardCounts(board), { working: null, needsYou: null, openPrs: null, failing: null, missingRepos: ['케미'] });
   assert.equal(seoulTime('2026-12-21T21:41:00Z', T0), '06:41');
   assert.equal(seoulTime('2026-12-21T14:59:00Z', T0), '12/21 23:59');
   assert.equal(seoulTime(null), '시각 없음');

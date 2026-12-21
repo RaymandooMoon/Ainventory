@@ -17,19 +17,22 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   const [status, setStatus] = useState<DevLiveBoardState['status']>('loading');
   const [board, setBoard] = useState<DevBoardDto | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const runRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (force: boolean) => {
-    const run = ++runRef.current;
+    abortRef.current?.abort();
+    const abort = new AbortController();
+    abortRef.current = abort;
     setRefreshing(true);
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/invtry-hq/dev-board${force ? '?refresh=1' : ''}`, {
         credentials: 'include',
         cache: 'no-store',
         headers: officeReadHeaders(),
+        signal: abort.signal,
       });
       const data: unknown = res.ok ? await res.json() : null;
-      if (run !== runRef.current) return;
+      if (abort.signal.aborted) return;
       if (res.status === 401 || res.status === 403) {
         setBoard(null);
         setStatus('locked');
@@ -41,9 +44,9 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
         setStatus('error');
       }
     } catch {
-      if (run === runRef.current) setStatus('error');
+      if (!abort.signal.aborted) setStatus('error');
     } finally {
-      if (run === runRef.current) setRefreshing(false);
+      if (!abort.signal.aborted) setRefreshing(false);
     }
   }, []);
 
@@ -56,7 +59,10 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
     const timer = window.setInterval(tick, POLL_MS);
     document.addEventListener('visibilitychange', tick);
     return () => {
-      runRef.current += 1;
+      abortRef.current?.abort();
+      // Signing out (or in) must not leave the other reader's board on screen.
+      setBoard(null);
+      setStatus('loading');
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', tick);
     };

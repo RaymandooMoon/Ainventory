@@ -70,6 +70,7 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]
     await openDev(page, width, height);
     if (name === 'phone') await page.getByTestId('dev-board-strip').getByRole('button').click();
     await expect(page.getByTestId('dev-board-counts')).toHaveText('작업 중1내 확인2열린 PR2실패1');
+    await expect(page.getByTestId('dev-board-partial')).toContainText('케미');
     await page.screenshot({ path: `test-results/dev-board/${info.project.name}-${name}-strip.png` });
 
     await page.getByTestId('dev-board-open').click();

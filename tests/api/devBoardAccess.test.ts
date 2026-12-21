@@ -1,6 +1,7 @@
 // [UPM-OPS-06] the /dev development board stays behind the office read lock, at the API and at the edge
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -38,6 +39,9 @@ for (const lock of ['on', 'off']) {
       const anon = await fetch(`${office.url}/invtry-hq/dev-board`);
       assert.equal(anon.status, 401);
       assert.equal('github' in ((await anon.json()) as object), false);
+      const viewLink = crypto.createHmac('sha256', 'b'.repeat(40)).update('office-read-token.v1').digest('hex');
+      const guest = await fetch(`${office.url}/invtry-hq/dev-board`, { headers: { 'x-office-read-token': viewLink } });
+      assert.equal(guest.status, 401, 'the view-only share link does not open the board');
       assert.equal(office.calls(), 0, 'a refused visitor does not trigger GitHub reads');
       const chairman = await fetch(`${office.url}/invtry-hq/dev-board`, { headers: { 'x-test-chairman': '1' } });
       assert.equal(chairman.status, 200);

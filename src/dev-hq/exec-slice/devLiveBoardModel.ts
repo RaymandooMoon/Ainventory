@@ -1,6 +1,6 @@
 /** Types and plain-text rules for the live development board in /dev. No React here, so tests can read it. */
 
-export type CheckState = 'passed' | 'running' | 'failed' | 'cancelled' | 'none' | 'unreadable';
+export type CheckState = 'passed' | 'running' | 'failed' | 'cancelled' | 'unknown' | 'none' | 'unreadable';
 export type DeployState = 'live' | 'waiting' | 'not_needed' | 'unknown';
 export type TaskState = 'working' | 'needs_you' | 'waiting' | 'blocked' | 'done';
 
@@ -118,6 +118,7 @@ export const CHECK_STATE_KO: Record<CheckState, string> = {
   running: '진행 중',
   failed: '실패',
   cancelled: '취소됨',
+  unknown: '결과 불명',
   none: '최근 기록 없음',
   unreadable: '읽지 못함',
 };
@@ -158,6 +159,8 @@ export interface BoardCounts {
   readonly needsYou: number | null;
   readonly openPrs: number | null;
   readonly failing: number | null;
+  /** Repositories left out of the PR and failure counts because they could not be read. */
+  readonly missingRepos: readonly string[];
 }
 
 export function boardCounts(board: DevBoardDto): BoardCounts {
@@ -170,6 +173,7 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
       claude.status === 'ok' ? claude.tasks.filter((t) => t.state === 'needs_you').length + board.approvals.count : null,
     openPrs: readable.length > 0 ? readable.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0) : null,
     failing: withChecks.length > 0 ? withChecks.reduce((n, r) => n + (r.failures?.length ?? 0), 0) : null,
+    missingRepos: board.github.repos.filter((r) => !withChecks.includes(r)).map((r) => r.labelKo),
   };
 }
 
