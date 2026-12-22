@@ -56,7 +56,7 @@
     '[data-i18n-rich="s12-h2"]':
       'Subscriptions, Affiliate, Resale &amp; B2B — <span class="serif-accent">4 Revenue Streams</span> from Daily Use',
     '[data-i18n-rich="s13-h2"]':
-      'Daily Return Habit × Cut garment image storage and transfer size to <span class="serif-accent">about 1/24 (-96%)</span>',
+      'Daily Return Habit × Cut garment image storage and transfer size to <span class="serif-accent">about 1/24</span>',
     '[data-i18n-rich="s14-h2"]':
       '7-Layer Web &amp; Android Build Complete — <span class="serif-accent">Live and Ready to Use</span>',
     '[data-i18n-rich="s15-h2"]':

@@ -52,7 +52,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 
 | 상태 | 키 이름 | 등록 위치 | 용도 및 활성화 기능 | 발급 / 설정 방법 |
 | :---: | :--- | :--- | :--- | :--- |
-| ⬜ 미등록 | `TOSS_CLIENT_KEY / TOSS_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | Pro 멤버십(월 ₩5,900 / 연 ₩59,000) 토스페이먼츠 실결제 승인 및 정기결제를 활성화합니다. | 토스페이먼츠 개발자센터 -> 내 개발정보에서 클라이언트 키와 시크릿 키를 확인하세요. |
+| ⬜ 미등록 | `TOSS_CLIENT_KEY / TOSS_SECRET_KEY` | GCP Secret Manager (Cloud Run), Render Env | Pro 멤버십(월 ₩6,900 / 연 ₩59,000) 토스페이먼츠 실결제 승인 및 정기결제를 활성화합니다. | 토스페이먼츠 개발자센터 -> 내 개발정보에서 클라이언트 키와 시크릿 키를 확인하세요. |
 | ⬜ 미등록 | `PORTONE_STORE_ID / PORTONE_API_SECRET / PORTONE_WEBHOOK_SECRET` | GCP Secret Manager (Cloud Run), Render Env | 포트원 v2 통합 결제 검증 및 멱등 웹훅(`POST /api/billing/webhook/portone`) 서명 검증을 활성화합니다. | 포트원 관리자 콘솔 -> 결제 연동 -> 식별코드/API Keys에서 Store ID, V2 API Secret, Webhook Secret을 발급하세요. |
 | ⬜ 미등록 | `APPLE_CLIENT_ID / VITE_APPLE_CLIENT_ID` | GCP Secret Manager (Cloud Run), Cloudflare Build Env | 웹과 iOS 앱에서 Sign in with Apple 버튼을 정식 활성화하고 Apple JWKS 서명을 검증합니다. | Apple Developer Portal -> Certificates, Identifiers & Profiles -> Identifiers에서 Services ID(예: com.ainventory.web)를 생성하세요. |
 | ⬜ 미등록 | `APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY` | GCP Secret Manager (Cloud Run) | 회원 탈퇴 시 Sign in with Apple 토큰을 자동 철회합니다(App Store 5.1.1(v)). 로그인 때 받은 Apple 인증 코드를 갱신 토큰으로 바꿔 암호화해 두고, 탈퇴할 때 Apple에 철회 요청을 보냅니다. 값이 없으면 이 단계만 건너뜁니다. | Apple Developer -> Certificates, Identifiers & Profiles -> Keys에서 Sign in with Apple을 켠 키를 만들고 .p8 파일 내용(APPLE_PRIVATE_KEY)과 Key ID(APPLE_KEY_ID)를 받으세요. Team ID(APPLE_TEAM_ID)는 Membership 화면에 있습니다. APPLE_CLIENT_ID와 같은 앱 그룹의 키여야 합니다. |
