@@ -8,10 +8,14 @@ import {
 export type { SliceWeatherLevel };
 
 /**
- * Published 3-level intensity standards for /dev window weather:
+ * 3-level screen-effect intensity for /dev window weather. Rain and snow follow published rate bands;
+ * fog, thunderstorm, 미세먼지 and 황사 are visual levels anchored on the references below, not official
+ * warnings (a 황사경보 also needs the high level expected to last 2 hours; 미세먼지 grades are daily-mean
+ * forecast grades applied to the current value as a guide).
  * - Rain: KMA 강수강도 표현 (< 3, 3-15, >= 15 mm/h) + WMO 4677 / Open-Meteo codes.
  * - Snow: WMO 4677 / Open-Meteo codes (71/85, 73, 75/86) + snowfall rate (< 1, 1-3, >= 3 cm/h).
- * - Thunderstorm: WMO 4677 codes (95, 96, 99), or KMA rain bands when precipitation mm/h is known.
+ * - Thunderstorm: WMO 4677 codes (95 = storm, 96/99 = storm with slight/heavy hail), or KMA rain bands
+ *   when precipitation mm/h is known.
  * - Fog: WMO / KMA 짙은 안개 visibility bands (500-1000 m, 200-500 m, < 200 m) + codes 45/48 -> 2.
  * - 미세먼지 (haze): AirKorea PM10 / PM2.5 grades (보통 / 나쁨 / 매우나쁨), worse of the two.
  * - 황사 (yellow_dust): KMA 황사경보 기준 (PM10 >= 800 μg/m³) & PM10 bands (81-150, 151-799, >= 800),
