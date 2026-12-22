@@ -23,6 +23,11 @@
   touch-action: manipulation;
 }
 
+.site-snow-man-btn:disabled {
+  pointer-events: none;
+  cursor: default;
+}
+
 .site-snow-man-btn[hidden] {
   display: none;
 }
