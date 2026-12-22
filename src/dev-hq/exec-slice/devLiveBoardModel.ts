@@ -183,7 +183,8 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
 
 export function isDevBoardDto(value: unknown): value is DevBoardDto {
   const v = value as DevBoardDto | null;
-  return Boolean(v && v.ok === true && Array.isArray(v.github?.repos) && v.approvals && Array.isArray(v.approvals.items));
+  return Boolean(v && v.ok === true && isIso(v.generatedAtIso) && Array.isArray(v.github?.repos) &&
+    Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)));
 }
 
 export type DevBoardLock =
@@ -227,6 +228,33 @@ export interface BoardActivity {
   readonly writtenAtIso: string;
   readonly actors: Readonly<Partial<Record<Engine, BoardActor>>>;
   readonly needsYou: readonly string[];
+  readonly needsYouAtIso: string | null;
+}
+
+function isIso(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false;
+  const day = value.slice(0, 10);
+  return Number.isFinite(Date.parse(value)) && new Date(day).toISOString().startsWith(day);
+}
+
+function validDetails(details: TaskDetails): boolean {
+  return typeof details?.task === 'string' && typeof details.label === 'string' &&
+    (details.pr === null || (Number.isSafeInteger(details.pr) && details.pr > 0));
+}
+
+function validActivity(activity: BoardActivity): boolean {
+  const { actors, needsYou, needsYouAtIso, writtenAtIso } = activity;
+  if (!isIso(writtenAtIso) || (needsYouAtIso !== null && !isIso(needsYouAtIso)) ||
+      !Array.isArray(needsYou) || !needsYou.every(item => typeof item === 'string') ||
+      !actors || typeof actors !== 'object' || Array.isArray(actors)) return false;
+  return Object.entries(actors).every(([engine, actor]) => {
+    if (!ENGINES.some(name => name === engine) || !validDetails(actor)) return false;
+    const { role, action, phase, sinceIso, lastSeenIso, lastDone } = actor;
+    return typeof role === 'string' && Object.hasOwn(ROLE_NAMES, role) &&
+      typeof action === 'string' && Object.hasOwn(BOARD_ACTIVITY_COPY.ko.actions, action) &&
+      ['start', 'heartbeat', 'end'].includes(phase) && isIso(sinceIso) && isIso(lastSeenIso) &&
+      (lastDone === null || (validDetails(lastDone) && typeof lastDone.ok === 'boolean' && isIso(lastDone.atIso)));
+  });
 }
 
 interface BoardAssignment {
@@ -246,12 +274,12 @@ export interface BoardActivityView {
 
 function activityLine(actor: BoardActor, fresh: boolean, now: number, locale: DevHqLocale) {
   const copy = BOARD_ACTIVITY_COPY[locale];
-  if (!fresh) return `${copy.seen} ${CLOCK.format(Date.parse(actor.lastSeenIso))}`;
+  if (!fresh) return `${copy.seen} ${seoulTime(actor.lastSeenIso, now)}`;
   if (actor.action === 'idle' || actor.phase === 'end') {
     const done = actor.lastDone;
     if (!done) return copy.actions.idle;
     const result = done.ok ? done.label : `${done.label} · ${copy.failed}`;
-    return `${copy.actions.idle} · ${copy.last} ${result} (${CLOCK.format(Date.parse(done.atIso))})`;
+    return `${copy.actions.idle} · ${copy.last} ${result} (${seoulTime(done.atIso, now)})`;
   }
   const pr = actor.pr === null ? '' : `PR #${actor.pr} `;
   const minutes = Math.max(0, Math.floor((now - Date.parse(actor.sinceIso)) / 60_000));
@@ -264,12 +292,12 @@ export function boardActivityView(
   if (!unlocked) return { office: null, rows: [], needsYou: [] };
   const cutoff = now - ACTIVITY_TTL_MS;
   const current = activity && Date.parse(activity.writtenAtIso) >= cutoff;
-  const needsYou = current ? activity.needsYou : [];
+  const needsYou = current && activity.needsYouAtIso && Date.parse(activity.needsYouAtIso) >= cutoff ? activity.needsYou : [];
   const rows: string[] = [];
   const inactive: string[] = [];
   const active: Record<Role, Engine[]> = { anchor: [], mirror: [], forge: [] };
   for (const engine of ENGINES) {
-    const actor = activity?.actors[engine];
+    const actor = activity?.actors?.[engine];
     if (!actor) continue;
     const fresh = Boolean(current && Date.parse(actor.lastSeenIso) >= cutoff);
     const working = fresh && actor.phase !== 'end' && actor.action !== 'idle';
@@ -282,7 +310,7 @@ export function boardActivityView(
     const badge = count > 1 ? ` ×${count}` : '';
     const label = ROLE_NAMES[role] + badge + (count ? ` · ${engines.join(', ')}` : '');
     const mode = needsYou.length ? 'meeting' : count ? 'work' : 'idle';
-    const action = activity?.actors[engines[0]]?.action ?? 'idle';
+    const action = activity?.actors?.[engines[0]]?.action ?? 'idle';
     const statusKo = mode === 'meeting' ? BOARD_ACTIVITY_COPY.ko.actions.waiting : BOARD_ACTIVITY_COPY.ko.actions[action];
     return { mode, count, label, statusKo };
   }

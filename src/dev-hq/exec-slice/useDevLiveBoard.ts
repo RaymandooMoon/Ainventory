@@ -26,6 +26,8 @@ function returnedFromSignIn(): boolean {
 /** Polls the board every 30 seconds while the tab is visible, and again right after signing in. */
 export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signedIn: boolean }): DevLiveBoardState {
   const [now, setNow] = useState(Date.now);
+  // Advance server time with a monotonic clock, independent of the device's wall clock.
+  const serverOrigin = useRef(0);
   const [status, setStatus] = useState<DevLiveBoardState['status']>('loading');
   const [board, setBoard] = useState<DevBoardDto | null>(null);
   const [lock, setLock] = useState<DevBoardLock | null>(null);
@@ -58,7 +60,9 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
         setStatus('locked');
       } else if (isDevBoardDto(data)) {
         awaitingSession.current = false;
-        setNow(Date.now());
+        const generated = Date.parse(data.generatedAtIso);
+        serverOrigin.current = generated - performance.now();
+        setNow(generated);
         setBoard(data);
         setStatus('ready');
       } else {
@@ -109,10 +113,12 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
     if (!snapshot || !unlocked) return;
     // Expire even during a slow or failed refresh, independently of the network poll.
     const stamps = [snapshot.writtenAtIso, ...Object.values(snapshot.actors).map(actor => actor.lastSeenIso)];
+    if (snapshot.needsYouAtIso) stamps.push(snapshot.needsYouAtIso);
     const deadlines = stamps.map(iso => Date.parse(iso) + ACTIVITY_TTL_MS + 1).filter(ms => ms > now);
     if (!deadlines.length) return;
-    const delay = Math.min(now + POLL_MS, ...deadlines) - Date.now();
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, delay));
+    const serverNow = () => serverOrigin.current + performance.now();
+    const delay = Math.min(now + POLL_MS, ...deadlines) - serverNow();
+    const timer = window.setTimeout(() => setNow(serverNow()), Math.max(0, delay));
     return () => window.clearTimeout(timer);
   }, [snapshot, unlocked, now]);
   return { status, board, lock, refreshing, refresh, activity, now, copy: BOARD_ACTIVITY_COPY[locale] };

@@ -1,5 +1,5 @@
 // [UPM-OPS-06] Server-to-server writes. The only reader is the unlocked board GET.
-const KEY = 'activity';
+const ACTIVITY_TTL_MS = 10 * 60_000;
 const LIMIT = 8192;
 const ENGINES = ['Claude', 'OpenCode', 'Gemini', 'Astra', 'Dot'];
 const ROLES = ['forge', 'mirror', 'anchor'];
@@ -35,7 +35,7 @@ function details(raw) {
   const label = title(raw?.label, 48);
   const task = title(raw?.task, 60);
   const pr = raw?.pr;
-  return label && task && (pr === null || Number.isSafeInteger(pr)) ? { label, task, pr } : null;
+  return label && task && (pr === null || (Number.isSafeInteger(pr) && pr > 0)) ? { label, task, pr } : null;
 }
 
 const FINISHED = { label: '', task: '', pr: null };
@@ -53,7 +53,7 @@ function eventFrom(raw) {
     const needsYou = titles(raw.needsYou);
     if (!keys.every((k) => ['engine', 'action', 'needsYou', 'atIso', 'phase'].includes(k))) return null;
     if (('atIso' in raw && !iso(raw.atIso)) || ('phase' in raw && !PHASES.includes(raw.phase))) return null;
-    return needsYou && raw.action === 'waiting' ? { needsYou } : null;
+    return needsYou && raw.action === 'waiting' ? { engine: 'board', needsYou } : null;
   }
   const end = raw.phase === 'end';
   if (!ENGINES.includes(raw.engine) || !keys.every((k) => FIELDS.includes(k) || (end && k === 'ok'))) return null;
@@ -63,49 +63,53 @@ function eventFrom(raw) {
   return fields && atIso ? { engine: raw.engine, fields, atIso, ok: raw.ok } : null;
 }
 
-function normalized(raw) {
-  const writtenAtIso = iso(raw?.writtenAtIso);
-  if (!writtenAtIso) return null;
-  const actors = {};
-  for (const engine of ENGINES) {
-    const entry = raw.actors?.[engine];
-    const fields = actorFields(entry, true);
-    const sinceIso = iso(entry?.sinceIso);
-    const lastSeenIso = iso(entry?.lastSeenIso);
-    if (!fields || !sinceIso || !lastSeenIso) continue;
-    const done = entry.lastDone;
-    const info = details(done);
-    const atIso = iso(done?.atIso);
-    const lastDone = info && atIso && typeof done.ok === 'boolean' ? { ...info, ok: done.ok, atIso } : null;
-    if (fields.phase === 'end' && !lastDone) continue;
-    actors[engine] = { ...fields, sinceIso, lastSeenIso, lastDone };
-  }
-  return { writtenAtIso, actors, needsYou: titles(raw.needsYou) ?? [] };
+function normalizedActor(entry) {
+  const fields = actorFields(entry, true);
+  const sinceIso = iso(entry?.sinceIso);
+  const lastSeenIso = iso(entry?.lastSeenIso);
+  if (!fields || !sinceIso || !lastSeenIso) return null;
+  const done = entry.lastDone;
+  const info = details(done);
+  const atIso = iso(done?.atIso);
+  const lastDone = info && atIso && typeof done.ok === 'boolean' ? { ...info, ok: done.ok, atIso } : null;
+  if (fields.phase === 'end' && !lastDone) return null;
+  return { ...fields, sinceIso, lastSeenIso, lastDone };
 }
 
 export async function readActivity(env) {
-  try {
-    return normalized(await env.DEV_BOARD_KV?.get(KEY, 'json'));
-  } catch {
-    return null;
+  const [board, ...entries] = await Promise.all(['board', ...ENGINES].map(async engine => {
+    try {
+      return await env.DEV_BOARD_KV?.get(`activity:${engine}`, 'json');
+    } catch {
+      return null;
+    }
+  }));
+  const needsYouAtIso = iso(board?.needsYouAtIso);
+  const needsYou = needsYouAtIso && Date.parse(needsYouAtIso) >= Date.now() - ACTIVITY_TTL_MS
+    ? titles(board.needsYou) ?? [] : [];
+  const actors = {};
+  let writtenAtIso = needsYouAtIso;
+  for (const [index, engine] of ENGINES.entries()) {
+    const actor = normalizedActor(entries[index]);
+    if (!actor) continue;
+    actors[engine] = actor;
+    if (!writtenAtIso || actor.lastSeenIso > writtenAtIso) writtenAtIso = actor.lastSeenIso;
   }
+  return writtenAtIso ? { writtenAtIso, actors, needsYou, needsYouAtIso } : null;
 }
 
-function merge(previous, event) {
+function mergeActor(old, event) {
   const now = Date.now();
   const writtenAtIso = new Date(now).toISOString();
-  const actors = previous?.actors ?? {};
-  if (event.needsYou) return { writtenAtIso, actors, needsYou: event.needsYou };
-  const { engine, fields, atIso, ok } = event;
+  const { fields, atIso, ok } = event;
   const { label, task, pr, phase } = fields;
-  const old = actors[engine];
-  const continuing = phase === 'heartbeat' && old && old.phase !== 'end' &&
+  const continuing = phase === 'heartbeat' && old && old.phase !== 'end' && old.action !== 'idle' &&
+    Date.parse(old.lastSeenIso) >= now - ACTIVITY_TTL_MS &&
     old.role === fields.role && old.task === task && old.pr === pr;
   const since = Date.parse(atIso);
   const sinceIso = continuing ? old.sinceIso : new Date(Math.max(now - 86_400_000, Math.min(now, since))).toISOString();
   const lastDone = phase === 'end' ? { label, task, pr, ok, atIso: writtenAtIso } : old?.lastDone ?? null;
-  const actor = { ...fields, ...(phase === 'end' ? FINISHED : {}), sinceIso, lastSeenIso: writtenAtIso, lastDone };
-  return { writtenAtIso, actors: { ...actors, [engine]: actor }, needsYou: previous?.needsYou ?? [] };
+  return { ...fields, ...(phase === 'end' ? FINISHED : {}), sinceIso, lastSeenIso: writtenAtIso, lastDone };
 }
 
 async function authorized(header, expected) {
@@ -162,9 +166,12 @@ export async function ingestActivity(request, env) {
   if (!event) return reply(400);
   try {
     const kv = env.DEV_BOARD_KV;
-    // Don't overwrite the snapshot if the previous read failed.
-    const previous = normalized(await kv.get(KEY, 'json'));
-    await kv.put(KEY, JSON.stringify(merge(previous, event)));
+    // Only the engine's own history is needed. A board event replaces its entire list.
+    const key = `activity:${event.engine}`;
+    const next = event.engine === 'board'
+      ? { needsYou: event.needsYou, needsYouAtIso: new Date(Date.now()).toISOString() }
+      : mergeActor(normalizedActor(await kv.get(key, 'json')), event);
+    await kv.put(key, JSON.stringify(next));
     return reply(200);
   } catch {
     return reply(503);

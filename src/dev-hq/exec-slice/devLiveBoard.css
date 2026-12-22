@@ -224,7 +224,9 @@
 }
 
 .dev-board-strip {
-  max-height: 70dvh;
+  /* Reserve the top inset and room for the zoom dock within the stage. */
+  --strip-limit: calc(100% - 72px);
+  max-height: min(var(--strip-limit), 70dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -242,10 +244,10 @@
   padding-top: 0;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-height: 500px) {
   .dev-board-strip {
-    max-height: 35vh;
-    max-height: 35dvh;
+    max-height: min(var(--strip-limit), 35vh);
+    max-height: min(var(--strip-limit), 35dvh);
   }
 
   .dev-board-strip button {

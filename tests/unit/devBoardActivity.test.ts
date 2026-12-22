@@ -1,7 +1,7 @@
 // [UPM-OPS-06] A private activity snapshot is the only source of live work.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardActivityView, type BoardActivity, type BoardActor } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
+import { boardActivityView, isDevBoardDto, type BoardActivity, type BoardActor } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
 import { createInitialExecutiveAgents, stepExecutiveAutonomousLife } from '../../src/dev-hq/exec-slice/execAutonomousLife.ts';
 import { buildSuiteWalkmaskGrid } from '../../src/dev-hq/exec-slice/execSuiteSceneData.ts';
 
@@ -12,7 +12,7 @@ const forge: BoardActor = {
   sinceIso: ago(720000), lastSeenIso: ago(0), lastDone: null,
 };
 const snapshot: BoardActivity = {
-  writtenAtIso: ago(0), needsYou: [],
+  writtenAtIso: ago(0), needsYouAtIso: ago(0), needsYou: [],
   actors: {
     OpenCode: forge, Gemini: forge,
     Claude: { ...forge, role: 'anchor', action: 'deploying' },
@@ -82,4 +82,37 @@ test('[UPM-OPS-06] reduced motion changes seats without walking or typing', () =
     assert.ok(agents.every(a => a.seatedInBoardroom === Boolean(needsYou.length)));
     assert.ok(agents.every(a => a.activity !== 'WALKING' && a.typingClock === 0));
   }
+});
+
+test('[UPM-OPS-06] a fresh actor cannot keep decisions alive beyond their own ten minutes', () => {
+  const pending = { ...snapshot, needsYou: ['검토'], needsYouAtIso: ago(600000) };
+  assert.equal(boardActivityView(pending, true, now).office?.['exec-cto']?.mode, 'meeting');
+  const expired = boardActivityView(pending, true, now + 1);
+  assert.deepEqual(expired.needsYou, []);
+  assert.equal(expired.office?.['exec-cto']?.mode, 'work');
+  assert.deepEqual(boardActivityView({ ...pending, needsYouAtIso: null }, true, now).needsYou, []);
+});
+
+test('[UPM-OPS-06] previous Seoul dates appear on stale actors and completions', () => {
+  const yesterday = '2026-12-21T14:59:00Z';
+  const lastDone = { label: '작성 끝', task: '날씨', pr: null, ok: true, atIso: yesterday };
+  const actors = {
+    Dot: { ...forge, lastSeenIso: yesterday },
+    Gemini: { ...forge, action: 'idle' as const, lastDone },
+  };
+  const view = boardActivityView({ ...snapshot, actors }, true, now);
+  assert.equal(view.rows.length, 2);
+  assert.ok(view.rows.every(row => row.includes('12/21 23:59')));
+});
+
+test('[UPM-OPS-06] malformed activity is rejected before rendering or scheduling expiry', () => {
+  const board = { ok: true, generatedAtIso: ago(0), github: { repos: [] }, approvals: { items: [] }, activity: snapshot };
+  assert.equal(isDevBoardDto(board), true);
+  assert.equal(isDevBoardDto({ ...board, generatedAtIso: 'bad' }), false);
+  for (const patch of [
+    { actors: undefined }, { actors: [] }, { writtenAtIso: 'invalid' }, { needsYouAtIso: 'invalid' },
+    { needsYou: [null] }, { actors: { Dot: null } },
+    ...[{ sinceIso: 'no' }, { lastSeenIso: '12/21/2026' }, { lastDone: { ...forge, ok: true, atIso: 'bad' } },
+      { role: 'other' }].map(fields => ({ actors: { Dot: { ...forge, ...fields } } })),
+  ]) assert.equal(isDevBoardDto({ ...board, activity: { ...snapshot, ...patch } }), false);
 });
