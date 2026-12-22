@@ -222,3 +222,42 @@
 .dev-board-num {
   color: var(--board-muted);
 }
+
+.dev-board-strip {
+  /* Reserve the top inset and room for the zoom dock within the stage. */
+  --strip-limit: calc(100% - 72px);
+  max-height: min(var(--strip-limit), 70dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dev-board-activity {
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+.dev-board-activity .dev-board-tasks {
+  margin: 0;
+}
+
+.dev-board-strip[data-collapsed='true'] .dev-board-activity {
+  padding-top: 0;
+}
+
+@media (max-width: 600px), (max-height: 500px) {
+  .dev-board-strip {
+    max-height: min(var(--strip-limit), 35vh);
+    max-height: min(var(--strip-limit), 35dvh);
+  }
+
+  .dev-board-strip button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-board-strip {
+    scroll-behavior: auto;
+    transition: none;
+  }
+}

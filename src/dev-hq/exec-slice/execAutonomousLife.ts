@@ -13,6 +13,7 @@
  *   on the table, power ON the ultra-wide OLED presentation wall, and later walk back to their desk.
  */
 
+import type { BoardOffice } from './devLiveBoardModel.ts';
 import { advanceWalk } from './execWalk.ts';
 import {
   BOARDROOM_OUTSIDE_LANDING_UV,
@@ -179,6 +180,8 @@ export function describeAgentActionLocationKo(ag: SimExecutiveAgent): string {
 }
 
 export interface AutonomousEnvContext {
+  readonly boardOffice?: BoardOffice | null;
+  readonly reducedMotion?: boolean;
   readonly weather: SliceWeatherKind;
   readonly solarHour: number; // 0..24
   readonly curtainsClosed: boolean;
@@ -796,6 +799,44 @@ function applyAgentSeparation(agents: SimExecutiveAgent[], grids: MultiRoomNavGr
   }
 }
 
+/** Keep the existing walking path until the board changes its destination. */
+function followBoard(
+  ag: SimExecutiveAgent, grids: MultiRoomNavGrids, env: AutonomousEnvContext,
+  assignment: NonNullable<BoardOffice[string]>, dt: number, evening: boolean,
+): boolean {
+  const meeting = assignment.mode === 'meeting';
+  const working = assignment.mode === 'work';
+  const room = meeting ? 'boardroom-suite' : 'exec-suite';
+  const arrived = meeting ? ag.seatedInBoardroom : ag.activity === 'SEATED' && ag.roomId === room;
+  if (!arrived && env.reducedMotion) {
+    const seat = meeting ? getAgentBoardroomSeat(ag).seatUV : ag.bp.seatUV;
+    plans.delete(ag);
+    Object.assign(ag, seat, {
+      roomId: room, targetRoomId: room, seatedInBoardroom: meeting, path: [], pathIdx: 0,
+      activity: meeting ? 'ACTIVITY' : 'SEATED', phase: meeting ? 'AT_TARGET' : 'IDLE',
+      intent: meeting ? 'BOARDROOM_COUNCIL' : 'NONE', carryingCoffee: false, carryingLaptop: false,
+    });
+  } else if (!arrived) {
+    const enRoute = ag.activity === 'WALKING' && ag.targetRoomId === room &&
+      (meeting ? ag.intent === 'BOARDROOM_COUNCIL' : ag.phase === 'RETURNING');
+    if (!enRoute && meeting) {
+      dispatchExecutiveAction(ag, grids, getAgentBoardroomSeat(ag).standUV, 'BOARDROOM_COUNCIL', '', assignment.statusKo);
+    } else if (!enRoute) {
+      returnExecutiveToDesk(ag, grids, null, { carryingLaptop: ag.carryingLaptop });
+    }
+    return ag.activity !== 'WALKING';
+  }
+  ag.speech = null;
+  ag.statusKo = assignment.statusKo;
+  ag.actionMeaningKo = assignment.statusKo;
+  ag.drives.workIntensity = working ? 90 : 0;
+  ag.deskState = meeting ? 'nolaptop' : working ? 'busy' : 'clean';
+  ag.deskLampActive = !meeting && evening;
+  if (working && !env.reducedMotion) ag.typingClock += dt * 5.2;
+  else ag.typingClock = 0;
+  return true;
+}
+
 export function stepExecutiveAutonomousLife(
   agents: SimExecutiveAgent[],
   navInput: WalkmaskNavGrid | MultiRoomNavGrids,
@@ -807,6 +848,8 @@ export function stepExecutiveAutonomousLife(
   const isEvening = env.solarHour >= 17.5 || env.solarHour < 6.5;
 
   for (const ag of agents) {
+    const assignment = env.boardOffice?.[ag.bp.id];
+    if (assignment && followBoard(ag, grids, env, assignment, dt, isEvening)) continue;
     if (ag.activity === 'SEATED' && ag.roomId === 'exec-suite') {
       ag.typingClock += dt * (ag.drives.workIntensity > 68 ? 5.2 : 2.3);
       ag.drives.caffeineNeed = Math.min(100, ag.drives.caffeineNeed + dt * 1.4);

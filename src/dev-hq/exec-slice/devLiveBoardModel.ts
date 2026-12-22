@@ -1,3 +1,6 @@
+import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
+import type { DevHqLocale } from '../devHqTypes.ts';
+
 /** Types and plain-text rules for the live development board in /dev. No React here, so tests can read it. */
 
 export type CheckState = 'passed' | 'running' | 'failed' | 'cancelled' | 'unknown' | 'none' | 'unreadable';
@@ -84,6 +87,7 @@ export interface DevBoardDto {
   };
   /** Added by the edge worker. Missing when the page talks to the API directly. */
   readonly claude?: BoardClaude;
+  readonly activity?: BoardActivity | null;
 }
 
 export const NO_CLAUDE: BoardClaude = { status: 'not_connected', writtenAtIso: null, tasks: [], engines: [] };
@@ -179,7 +183,8 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
 
 export function isDevBoardDto(value: unknown): value is DevBoardDto {
   const v = value as DevBoardDto | null;
-  return Boolean(v && v.ok === true && Array.isArray(v.github?.repos) && v.approvals && Array.isArray(v.approvals.items));
+  return Boolean(v && v.ok === true && isIso(v.generatedAtIso) && Array.isArray(v.github?.repos) &&
+    Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)));
 }
 
 export type DevBoardLock =
@@ -195,4 +200,122 @@ export function readBoardLock(body: unknown, cameBackFromSignIn: boolean): DevBo
     return { kind: 'other_account', account: typeof refusal.account === 'string' ? refusal.account : null };
   }
   return { kind: cameBackFromSignIn ? 'session_missing' : 'signed_out' };
+}
+
+const ENGINES = ['Claude', 'OpenCode', 'Gemini', 'Astra', 'Dot'] as const;
+type Engine = typeof ENGINES[number];
+const ROLE_NAMES = { anchor: 'Anchor', mirror: 'Mirror', forge: 'Forge' };
+type Role = keyof typeof ROLE_NAMES;
+type Action = keyof typeof BOARD_ACTIVITY_COPY.ko.actions;
+export const ACTIVITY_TTL_MS = 10 * 60_000;
+
+interface TaskDetails {
+  readonly label: string;
+  readonly task: string;
+  readonly pr: number | null;
+}
+
+export interface BoardActor extends TaskDetails {
+  readonly role: Role;
+  readonly action: Action;
+  readonly phase: 'start' | 'heartbeat' | 'end';
+  readonly sinceIso: string;
+  readonly lastSeenIso: string;
+  readonly lastDone: (TaskDetails & { readonly ok: boolean; readonly atIso: string }) | null;
+}
+
+export interface BoardActivity {
+  readonly writtenAtIso: string;
+  readonly actors: Readonly<Partial<Record<Engine, BoardActor>>>;
+  readonly needsYou: readonly string[];
+  readonly needsYouAtIso: string | null;
+}
+
+function isIso(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false;
+  const day = value.slice(0, 10);
+  return Number.isFinite(Date.parse(value)) && new Date(day).toISOString().startsWith(day);
+}
+
+function validDetails(details: TaskDetails): boolean {
+  return typeof details?.task === 'string' && typeof details.label === 'string' &&
+    (details.pr === null || (Number.isSafeInteger(details.pr) && details.pr > 0));
+}
+
+function validActivity(activity: BoardActivity): boolean {
+  const { actors, needsYou, needsYouAtIso, writtenAtIso } = activity;
+  if (!isIso(writtenAtIso) || (needsYouAtIso !== null && !isIso(needsYouAtIso)) ||
+      !Array.isArray(needsYou) || !needsYou.every(item => typeof item === 'string') ||
+      !actors || typeof actors !== 'object' || Array.isArray(actors)) return false;
+  return Object.entries(actors).every(([engine, actor]) => {
+    if (!ENGINES.some(name => name === engine) || !validDetails(actor)) return false;
+    const { role, action, phase, sinceIso, lastSeenIso, lastDone } = actor;
+    return typeof role === 'string' && Object.hasOwn(ROLE_NAMES, role) &&
+      typeof action === 'string' && Object.hasOwn(BOARD_ACTIVITY_COPY.ko.actions, action) &&
+      ['start', 'heartbeat', 'end'].includes(phase) && isIso(sinceIso) && isIso(lastSeenIso) &&
+      (lastDone === null || (validDetails(lastDone) && typeof lastDone.ok === 'boolean' && isIso(lastDone.atIso)));
+  });
+}
+
+interface BoardAssignment {
+  readonly mode: 'work' | 'idle' | 'meeting';
+  readonly count: number;
+  readonly label: string;
+  readonly statusKo: string;
+}
+
+export type BoardOffice = Readonly<Record<string, BoardAssignment | undefined>>;
+export interface BoardActivityView {
+  readonly rows: readonly string[];
+  readonly needsYou: readonly string[];
+  /** Null leaves the demo in control. A private board with no events has three idle desks. */
+  readonly office: BoardOffice | null;
+}
+
+function activityLine(actor: BoardActor, fresh: boolean, now: number, locale: DevHqLocale) {
+  const copy = BOARD_ACTIVITY_COPY[locale];
+  if (!fresh) return `${copy.seen} ${seoulTime(actor.lastSeenIso, now)}`;
+  if (actor.action === 'idle' || actor.phase === 'end') {
+    const done = actor.lastDone;
+    if (!done) return copy.actions.idle;
+    const result = done.ok ? done.label : `${done.label} · ${copy.failed}`;
+    return `${copy.actions.idle} · ${copy.last} ${result} (${seoulTime(done.atIso, now)})`;
+  }
+  const pr = actor.pr === null ? '' : `PR #${actor.pr} `;
+  const minutes = Math.max(0, Math.floor((now - Date.parse(actor.sinceIso)) / 60_000));
+  return `${copy.actions[actor.action]} · ${pr}${actor.task} · ${copy.minutes(minutes)}`;
+}
+
+export function boardActivityView(
+  activity: BoardActivity | null | undefined, unlocked: boolean, now: number, locale: DevHqLocale = 'ko',
+): BoardActivityView {
+  if (!unlocked) return { office: null, rows: [], needsYou: [] };
+  const cutoff = now - ACTIVITY_TTL_MS;
+  const current = activity && Date.parse(activity.writtenAtIso) >= cutoff;
+  const needsYou = current && activity.needsYouAtIso && Date.parse(activity.needsYouAtIso) >= cutoff ? activity.needsYou : [];
+  const rows: string[] = [];
+  const inactive: string[] = [];
+  const active: Record<Role, Engine[]> = { anchor: [], mirror: [], forge: [] };
+  for (const engine of ENGINES) {
+    const actor = activity?.actors?.[engine];
+    if (!actor) continue;
+    const fresh = Boolean(current && Date.parse(actor.lastSeenIso) >= cutoff);
+    const working = fresh && actor.phase !== 'end' && actor.action !== 'idle';
+    if (working) active[actor.role].push(engine);
+    (working ? rows : inactive).push(`${ROLE_NAMES[actor.role]} · ${engine} ${activityLine(actor, fresh, now, locale)}`);
+  }
+  function assignment(role: Role): BoardAssignment {
+    const engines = active[role];
+    const count = engines.length;
+    const badge = count > 1 ? ` ×${count}` : '';
+    const label = ROLE_NAMES[role] + badge + (count ? ` · ${engines.join(', ')}` : '');
+    const mode = needsYou.length ? 'meeting' : count ? 'work' : 'idle';
+    const action = activity?.actors?.[engines[0]]?.action ?? 'idle';
+    const statusKo = mode === 'meeting' ? BOARD_ACTIVITY_COPY.ko.actions.waiting : BOARD_ACTIVITY_COPY.ko.actions[action];
+    return { mode, count, label, statusKo };
+  }
+  return {
+    rows: [...rows, ...inactive], needsYou,
+    office: { 'exec-cto': assignment('forge'), 'exec-aro': assignment('mirror'), 'exec-ceo': assignment('anchor') },
+  };
 }

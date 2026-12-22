@@ -3,8 +3,8 @@
 > 이 문서는 [`docs/PRODUCTION_SECRETS_CHECKLIST.json`](PRODUCTION_SECRETS_CHECKLIST.json)에서 자동 생성됩니다(`npm run secrets:sync`).
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
-- **최종 갱신일**: `2026-12-12`
-- **미등록(대기) 항목**: **46건** (P0: 7건 · P1: 20건 · P2: 19건)
+- **최종 갱신일**: `2026-12-22`
+- **미등록(대기) 항목**: **47건** (P0: 8건 · P1: 20건 · P2: 19건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -41,6 +41,7 @@ gh workflow run pending-secrets-notify.yml --repo RaymandooMoon/Ainventory
 | ⬜ 미등록 | `AI_CREDENTIAL_ENCRYPTION_KEY` | GCP Secret Manager (Cloud Run) | OpenRouter OAuth PKCE로 연결한 사용자의 API 키를 DB에 AES-256-GCM으로 암호화 저장하는 32바이트 마스터 키입니다. | 터미널에서 32바이트 hex 키(`openssl rand -hex 32`)를 생성해 GCP Secret Manager(AINVENTORY_AI_CREDENTIAL_ENCRYPTION_KEY)에 등록하세요. |
 | ⬜ 미등록 | `MCP_OAUTH_SIGNING_SECRET` | GCP Secret Manager (Cloud Run) | ChatGPT·Claude 연동용 Ainventory Remote MCP Server의 OAuth 2.1 인가 코드·리프레시 토큰 서명 및 해시에 사용합니다. | 터미널에서 무작위 64자 시크릿을 생성해 GCP Secret Manager(AINVENTORY_MCP_OAUTH_SIGNING_SECRET)에 등록하세요. |
 | ✅ 완료 | `CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID` | GitHub Actions Secret | main 브랜치 푸시 시 GitHub Actions(`deploy-cloudflare-workers.yml`) 단일 파이프라인이 `dist-site`를 빌드해 `https://ainvtry.com` 및 `/app`을 Cloudflare Workers로 자동 배포합니다(중복 방지를 위해 Cloudflare 대시보드 Workers Builds Git 연동은 해제 유지). | Cloudflare Dashboard -> My Profile -> API Tokens -> 'Edit Cloudflare Workers' 템플릿으로 토큰 발급, Account ID는 Workers & Pages 우측 사이드바에서 복사해 GitHub Repository Secrets에 등록하세요. |
+| ⬜ 미등록 | `DEV_BOARD_INGEST_TOKEN_SHA256` | Cloudflare Worker Secret | 개발 현황판에 활동을 보낼 때 발신자를 확인합니다. Worker에는 SHA-256 해시만 등록합니다. | 원본 토큰은 라우팅 머신에만 보관하고 그곳에서 SHA-256 해시를 64자리 16진수로 계산하세요. |
 | ⬜ 미등록 | `DEV_HQ_WORKER_TOKEN` | GCP Secret Manager (Cloud Run), Local/GCP Worker Env | /dev AIN Talk 채팅 응답과 실개발·ARO 감사·Push를 구독 OAuth 워커(OpenCode Ultra / Codex Business / Claude Pro)로 연결할 때 사용하는 워커 전용 인증 토큰입니다. SoD 준수를 위해 OFFICE_PLATFORM_API_KEY와 분리 운영합니다. | `bash scripts/setup-dev-hq-oauth-worker-local.sh` 또는 `bash scripts/setup-dev-hq-oauth-worker-gcp.sh` 실행 시 64자 무작위 토큰이 자동 생성됩니다. 동일 값을 GCP Secret Manager(`AINVENTORY_DEV_HQ_WORKER_TOKEN`)에 등록하세요. |
 
 ---

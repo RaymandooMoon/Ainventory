@@ -32,7 +32,8 @@ import {
   isJsBundleAssetPath,
   resetInvestorShieldForTests,
 } from './investorShield.js';
-import { addDevBoardTasks } from './devBoardTasks.js';
+import { ingestActivity } from './devBoardActivity.js';
+import { addDevBoardTasks, DEV_BOARD_PATH } from './devBoardTasks.js';
 
 export {
   isAllowedAiSearchBot,
@@ -1919,6 +1920,7 @@ export function createWorkerHandler(fetchImpl = fetch) {
       }
 
       if (url.pathname.startsWith('/api/')) {
+        if (url.pathname === DEV_BOARD_PATH + '/activity') return ingestActivity(request, env);
         if (request.method === 'OPTIONS') {
           return buildJsonResponse({}, 204, request, env);
         }

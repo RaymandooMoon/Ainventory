@@ -1,3 +1,4 @@
+import { useDevLiveBoard } from './useDevLiveBoard.ts';
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
 import { openOfficeEventStream, type OfficeEventStream } from './officeEventStream.ts';
@@ -136,6 +137,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [triggerAgentBrainThink]);
 
+  // Client packs and public viewers keep their existing movement and telemetry.
+  const showsDevBoard = !mooncrewMode && !publicViewMode && (pack.tenant.tenantId || 'invtry-hq') === 'invtry-hq';
+  const devBoard = useDevLiveBoard({ enabled: showsDevBoard, signedIn: s.chairmanAuthenticated });
+  const boardOffice = devBoard.activity.office;
+  useEffect(() => {
+    ctrlRef.current?.setBoardOffice(boardOffice);
+  }, [ctrlRef, boardOffice, triggerAgentBrainThink]);
+
   // Fetch per-agent LLM Brain profiles + subscription OAuth worker status when tenant changes
   useEffect(() => {
     if (mooncrewMode) {
@@ -244,7 +253,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
   // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
   useEffect(() => {
-    if (publicViewMode || snapshot?.autonomousRoamEnabled === false) return undefined;
+    if (boardOffice || publicViewMode || snapshot?.autonomousRoamEnabled === false) return undefined;
     const nowInit = Date.now();
     const snapInit = ctrlRef.current?.getSnapshot();
     if (snapInit) {
@@ -285,7 +294,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     return () => {
       window.clearInterval(interval);
     };
-  }, [publicViewMode, snapshot?.autonomousRoamEnabled, triggerAgentBrainThink]);
+  }, [boardOffice, publicViewMode, snapshot?.autonomousRoamEnabled, triggerAgentBrainThink]);
 
   // Shift desktop camera slightly rightward when left Actor Inspector is open so name tags stay unobstructed
   useEffect(() => {
@@ -622,5 +631,5 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode]);
 
-  return { handleRunLiveProbe, loadRealProjectSnapshot, mooncrew };
+  return { handleRunLiveProbe, loadRealProjectSnapshot, mooncrew, showsDevBoard, devBoard };
 }

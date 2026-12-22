@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { officeReadHeaders } from './officeReadToken.ts';
-import { isDevBoardDto, readBoardLock, type DevBoardDto, type DevBoardLock } from './devLiveBoardModel.ts';
+import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
+import { ACTIVITY_TTL_MS, boardActivityView, type BoardActivityView, isDevBoardDto, readBoardLock, type DevBoardDto, type DevBoardLock } from './devLiveBoardModel.ts';
 
 const POLL_MS = 30_000;
 
@@ -10,6 +11,9 @@ export interface DevLiveBoardState {
   readonly board: DevBoardDto | null;
   /** Why the board is locked; only set while `status` is `locked`. */
   readonly lock: DevBoardLock | null;
+  readonly now: number;
+  readonly activity: BoardActivityView;
+  readonly copy: typeof BOARD_ACTIVITY_COPY.ko;
   readonly refreshing: boolean;
   readonly refresh: () => void;
 }
@@ -21,6 +25,9 @@ function returnedFromSignIn(): boolean {
 
 /** Polls the board every 30 seconds while the tab is visible, and again right after signing in. */
 export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signedIn: boolean }): DevLiveBoardState {
+  const [now, setNow] = useState(Date.now);
+  // Advance server time with a monotonic clock, independent of the device's wall clock.
+  const serverOrigin = useRef(0);
   const [status, setStatus] = useState<DevLiveBoardState['status']>('loading');
   const [board, setBoard] = useState<DevBoardDto | null>(null);
   const [lock, setLock] = useState<DevBoardLock | null>(null);
@@ -53,6 +60,9 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
         setStatus('locked');
       } else if (isDevBoardDto(data)) {
         awaitingSession.current = false;
+        const generated = Date.parse(data.generatedAtIso);
+        serverOrigin.current = generated - performance.now();
+        setNow(generated);
         setBoard(data);
         setStatus('ready');
       } else {
@@ -93,5 +103,23 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   }, [enabled, signedIn, load]);
 
   const refresh = useCallback(() => void load(true), [load]);
-  return { status, board, lock, refreshing, refresh };
+  // A successful board response is the authority, including Google sessions independent
+  // of the legacy HQ session flag. A refused response always clears the private view.
+  const unlocked = enabled && board !== null;
+  const locale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
+  const snapshot = board?.activity;
+  const activity = useMemo(() => boardActivityView(snapshot, unlocked, now, locale), [snapshot, unlocked, locale, now]);
+  useEffect(() => {
+    if (!snapshot || !unlocked) return;
+    // Expire even during a slow or failed refresh, independently of the network poll.
+    const stamps = [snapshot.writtenAtIso, ...Object.values(snapshot.actors).map(actor => actor.lastSeenIso)];
+    if (snapshot.needsYouAtIso) stamps.push(snapshot.needsYouAtIso);
+    const deadlines = stamps.map(iso => Date.parse(iso) + ACTIVITY_TTL_MS + 1).filter(ms => ms > now);
+    if (!deadlines.length) return;
+    const serverNow = () => serverOrigin.current + performance.now();
+    const delay = Math.min(now + POLL_MS, ...deadlines) - serverNow();
+    const timer = window.setTimeout(() => setNow(serverNow()), Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [snapshot, unlocked, now]);
+  return { status, board, lock, refreshing, refresh, activity, now, copy: BOARD_ACTIVITY_COPY[locale] };
 }

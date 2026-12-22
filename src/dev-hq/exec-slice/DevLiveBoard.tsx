@@ -83,6 +83,25 @@ interface StripProps {
   readonly onOpen: () => void;
 }
 
+function Activity({ state, folded = false }: { state: DevLiveBoardState; folded?: boolean }) {
+  const { activity: { rows, needsYou }, copy } = state;
+  const decisions = folded ? needsYou.slice(0, 1) : needsYou;
+  const lines = [...decisions.map(title => `${copy.decision} · ${title}`), ...rows];
+  if (!lines.length) return null;
+  return (
+    <section className="dev-board-section dev-board-activity" data-testid="dev-board-activity" aria-label={copy.title}>
+      {!folded && <h3>{copy.title}</h3>}
+      <ul className="dev-board-tasks">
+        {(folded ? lines.slice(0, 2) : lines).map((line, i) => (
+          <li key={i} data-tone={i < decisions.length ? 'ask' : undefined}>
+            <span className={folded ? 'dev-board-ellipsis' : undefined}>{line}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Small board in the top-left corner of the office. */
 export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collapsed, onToggle, onOpen }) => {
   const { status, board, lock } = state;
@@ -95,18 +114,19 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
       className={`dev-board dev-board-strip exec-slice-mission-strip ${isNoir ? 'is-noir' : 'is-day'}`}
       data-collapsed={collapsed}
       data-testid="dev-board-strip"
-      aria-label="개발 현황판"
+      aria-label={state.copy.board}
     >
       <header className="dev-board-head">
         <button type="button" className="dev-board-title" aria-expanded={!collapsed} onClick={onToggle}>
-          개발 현황판 <span aria-hidden="true">{collapsed ? '▾' : '▴'}</span>
+          {state.copy.board} <span aria-hidden="true">{collapsed ? '▾' : '▴'}</span>
         </button>
         {!collapsed && board && (
           <button type="button" className="dev-board-link" data-testid="dev-board-open" onClick={onOpen}>
-            전체 보기
+            {state.copy.open}
           </button>
         )}
       </header>
+      {collapsed && board && <Activity state={state} folded />}
       {/* A sign-in that did not open the board says so even on the folded phone strip. */}
       {status === 'locked' && (!collapsed || (lock !== null && lock.kind !== 'signed_out')) && <Locked lock={lock} />}
       {!collapsed && (
@@ -119,6 +139,7 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
           )}
           {board && (
             <>
+              <Activity state={state} />
               <Counts board={board} />
               {claude.status !== 'ok' ? (
                 <p className="dev-board-note">{claudeReasonKo(claude.status)}</p>
@@ -298,7 +319,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
   const { status, board, lock } = state;
   const claude = board?.claude ?? NO_CLAUDE;
   const writtenMs = Date.parse(claude.writtenAtIso ?? '');
-  const old = Number.isFinite(writtenMs) && Date.now() - writtenMs > TASKS_OLD_AFTER_MS;
+  const old = Number.isFinite(writtenMs) && state.now - writtenMs > TASKS_OLD_AFTER_MS;
   const asks = claude.tasks.filter((t) => t.state === 'needs_you');
   const others = claude.tasks.filter((t) => t.state !== 'needs_you');
   const written = `${seoulTime(claude.writtenAtIso)} 기록${old ? ' · 6시간 넘게 갱신 안 됨' : ''}`;
@@ -313,6 +334,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
       )}
       {board && (
         <>
+          <Activity state={state} />
           <Counts board={board} />
           <Section title="내 확인이 필요한 것" when={claude.status === 'ok' ? written : undefined}>
             {claude.status !== 'ok' && <p className="dev-board-note">{claudeReasonKo(claude.status)}</p>}

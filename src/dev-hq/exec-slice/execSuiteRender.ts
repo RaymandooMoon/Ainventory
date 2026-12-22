@@ -495,11 +495,12 @@ export function createExecRender(
       const sy = rect.oy + ag.v * rect.drawH;
       const targetH = getEffectiveAgentHeight(ag, rect);
       const badgeY = sy - targetH - 12 * uiScale;
-      const isThinking = st.thinkingAgentId === ag.bp.id;
+      const assignment = st.boardOffice?.[ag.bp.id];
+      const isThinking = !assignment && st.thinkingAgentId === ag.bp.id;
 
       ctx.save();
       const roleShort = resolveRoleBadge(ag.bp);
-      const label = `${ag.bp.nickname} · ${roleShort}`;
+      const label = assignment?.label ?? `${ag.bp.nickname} · ${roleShort}`;
       ctx.font = `600 ${Math.round(10.5 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
       const tw = ctx.measureText(label).width + 16 * uiScale;
       const bh = 18 * uiScale;
@@ -531,13 +532,22 @@ export function createExecRender(
       ctx.arc(sx - tw * 0.5 + 7.5 * uiScale, badgeY, (isThinking ? 2.8 : 2.4) * uiScale, 0, Math.PI * 2);
       ctx.fill();
 
+      const textX = sx - tw * 0.5 + 13 * uiScale;
+      if (assignment && assignment.count > 1) {
+        const start = textX + ctx.measureText(label.slice(0, label.indexOf('×'))).width;
+        const width = ctx.measureText(`×${assignment.count}`).width;
+        ctx.fillStyle = isNoirDom ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.12)';
+        ctx.beginPath();
+        ctx.roundRect(start - 2 * uiScale, badgeY - 7 * uiScale, width + 4 * uiScale, 14 * uiScale, 4 * uiScale);
+        ctx.fill();
+      }
       ctx.fillStyle = isNoirDom ? '#F4F4F5' : '#18181B';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, sx - tw * 0.5 + 13 * uiScale, badgeY + 0.5);
+      ctx.fillText(label, textX, badgeY + 0.5);
       ctx.restore();
 
-      const chip = st.statusChips[ag.bp.id];
+      const chip = assignment ? null : st.statusChips[ag.bp.id];
       if (chip) drawActorStatusChip(ctx, { chip, x: sx, y: badgeY - bh - 4 * uiScale, uiScale, isNoir: isNoirDom, now });
     }
 

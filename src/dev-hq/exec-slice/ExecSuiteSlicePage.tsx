@@ -22,7 +22,6 @@ import {
 import { renderActorInspector } from './execSliceActorInspectorView.tsx';
 import { renderDrawers, renderBottomDock } from './execSliceDrawersView.tsx';
 import { DevLiveBoardStrip } from './DevLiveBoard.tsx';
-import { useDevLiveBoard } from './useDevLiveBoard.ts';
 
 export const ExecSuiteSlicePage: React.FC = () => {
   const core = useSliceCoreState();
@@ -52,13 +51,12 @@ export const ExecSuiteSlicePage: React.FC = () => {
     handleFocusActorFromAinTalk,
     handleAinTalkMessageSent,
     selected,
+    showsDevBoard,
+    devBoard,
     missionStripCollapsed,
     setMissionStripCollapsed,
     toggleRightDrawer,
   } = view;
-  // The board is iNVTRY's own; client packs and Mooncrew offices keep the plain movement strip.
-  const showsDevBoard = !mooncrewMode && !publicViewMode && (pack.tenant.tenantId || 'invtry-hq') === 'invtry-hq';
-  const devBoard = useDevLiveBoard({ enabled: showsDevBoard, signedIn: chairmanAuthenticated });
   return (
     <div
       className="exec-slice-root"
