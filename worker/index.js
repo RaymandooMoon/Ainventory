@@ -8,10 +8,10 @@
  *   across all 3 deployment tiers:
  *     1) Cloudflare D1 (`env.NEWSLETTER_DB`) when bound (stateful edge SQL)
  *     2) Cloudflare KV (`env.NEWSLETTER_KV`) when bound (stateful edge KV)
- *     3) Zero-config Default:
+ *     3) Upstream storage:
  *        - If `env.RESEND_API_KEY` is configured on Cloudflare: HMAC-SHA256 signed stateless
  *          verification challenge (`challengeToken` + one-click `nlv1.*` link) + Resend delivery
- *          + optional HMAC-signed mirror to Render SQLite (`env.NEWSLETTER_SYNC_SECRET`).
+ *          + required HMAC-signed sync to Render SQLite (`env.NEWSLETTER_SYNC_SECRET`).
  *        - If `env.RESEND_API_KEY` is configured on Render instead: transparent cold-start-tolerant
  *          proxy of `/api/newsletter/{subscribe,verify,resend,unsubscribe}` to Render Express.
  * - Never leaks verification codes or allows unverified addresses into `subscribed` status.
@@ -635,7 +635,7 @@ async function startD1Verification(db, { email, lang, source }) {
 
 async function saveD1PendingChallenge(db, existing, { email, lang, source, codeHash, tokenHash, nowIso, expiresIso }) {
   if (existing) {
-    await db
+    return db
       .prepare(
         `UPDATE newsletter_subscribers
          SET status = 'pending', lang = ?, source = ?, consent_at = datetime('now'),
@@ -647,7 +647,7 @@ async function saveD1PendingChallenge(db, existing, { email, lang, source, codeH
       .bind(lang, source, codeHash, tokenHash, expiresIso, nowIso, existing.id)
       .run();
   } else {
-    await db
+    return db
       .prepare(
         `INSERT INTO newsletter_subscribers (
            email, lang, source, status,
@@ -678,11 +678,13 @@ async function verifyInD1(db, { email, code, token }) {
     return { ok: false, status: 400, code: 'NO_PENDING_VERIFICATION' };
   }
 
+  const challenge = "id = ? AND status = 'pending' AND verification_code_hash IS ? AND verification_token_hash IS ?";
+  const challengeArgs = [row.id, row.verification_code_hash, row.verification_token_hash];
   const expiresMs = parseIsoMs(row.verification_expires_at);
   if (!expiresMs || Date.now() > expiresMs) {
     await db
-      .prepare("UPDATE newsletter_subscribers SET verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now') WHERE id = ?")
-      .bind(row.id)
+      .prepare(`UPDATE newsletter_subscribers SET verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now') WHERE ${challenge}`)
+      .bind(...challengeArgs)
       .run();
     return { ok: false, status: 400, code: 'OTP_EXPIRED' };
   }
@@ -705,28 +707,32 @@ async function verifyInD1(db, { email, code, token }) {
     const nextFails = fails + 1;
     if (nextFails >= MAX_VERIFY_FAILS) {
       await db
-        .prepare("UPDATE newsletter_subscribers SET verification_fail_count = ?, verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now') WHERE id = ?")
-        .bind(nextFails, row.id)
+        .prepare(`UPDATE newsletter_subscribers SET verification_fail_count = ?, verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now') WHERE ${challenge}`)
+        .bind(nextFails, ...challengeArgs)
         .run();
       return { ok: false, status: 429, code: 'OTP_ATTEMPTS_EXCEEDED', remainingAttempts: 0 };
     }
     await db
-      .prepare("UPDATE newsletter_subscribers SET verification_fail_count = ?, updated_at = datetime('now') WHERE id = ?")
-      .bind(nextFails, row.id)
+      .prepare(`UPDATE newsletter_subscribers SET verification_fail_count = ?, updated_at = datetime('now') WHERE ${challenge}`)
+      .bind(nextFails, ...challengeArgs)
       .run();
     return { ok: false, status: 400, code: 'INVALID_CODE', remainingAttempts: MAX_VERIFY_FAILS - nextFails };
   }
 
-  await db
+  const updated = await db
     .prepare(
       `UPDATE newsletter_subscribers
        SET status = 'subscribed', verified_at = datetime('now'), consent_at = datetime('now'),
            unsubscribed_at = NULL, verification_code_hash = NULL, verification_token_hash = NULL,
            verification_expires_at = NULL, verification_fail_count = 0, updated_at = datetime('now')
-       WHERE id = ?`
+       WHERE ${challenge}`
     )
-    .bind(row.id)
+    .bind(...challengeArgs)
     .run();
+
+  if (updated.meta?.changes !== 1) {
+    return { ok: false, status: 400, code: 'NO_PENDING_VERIFICATION' };
+  }
 
   return {
     ok: true,
@@ -935,7 +941,7 @@ async function mirrorVerifiedToUpstream({ email, lang, source }, env, fetchImpl)
   if (syncSecret.length < 16) return;
   const ts = String(Date.now());
   const sig = await hmacHex(syncSecret, `${ts}:${email}:subscribed`);
-  await forwardNewsletterToUpstream(
+  return forwardNewsletterToUpstream(
     'sync-verified',
     { email, lang, source },
     env,
@@ -1075,8 +1081,28 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
 
       const rawToken = generateRandomHex(24);
       const verifyUrl = `${siteOrigin}/?nl_verify=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}`;
+      const [codeHash, tokenHash] = await Promise.all([
+        hashNewsletterSecret(email, code),
+        hashNewsletterSecret(email, rawToken),
+      ]);
+      const db = env.NEWSLETTER_DB;
+      try {
+        const saved = await saveD1PendingChallenge(db, check.existing, {
+          email, lang, source, codeHash, tokenHash, nowIso, expiresIso,
+        });
+        if (saved.meta?.changes !== 1) throw new Error('Challenge not saved');
+      } catch {
+        return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
+      }
+
       const mail = await sendEdgeVerificationEmail({ email, lang, code, verifyUrl }, env, fetchImpl);
       if (!mail.sent) {
+        await db.prepare(
+          `UPDATE newsletter_subscribers
+           SET verification_code_hash = NULL, verification_token_hash = NULL,
+               verification_expires_at = NULL, verification_sent_at = NULL
+           WHERE email = ? AND status = 'pending' AND verification_token_hash = ?`
+        ).bind(email, tokenHash).run();
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1084,20 +1110,6 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
           env
         );
       }
-
-      const [codeHash, tokenHash] = await Promise.all([
-        hashNewsletterSecret(email, code),
-        hashNewsletterSecret(email, rawToken),
-      ]);
-      await saveD1PendingChallenge(env.NEWSLETTER_DB, check.existing, {
-        email,
-        lang,
-        source,
-        codeHash,
-        tokenHash,
-        nowIso,
-        expiresIso,
-      });
 
       return buildJsonResponse(
         {
@@ -1510,14 +1522,18 @@ async function handleNewsletterVerify(request, env, ctx, fetchImpl) {
 
     const nonce = String(verifiedPayload.n || '');
     const alreadyConsumed = nonce && consumedEdgeNonces.has(nonce);
-    if (nonce) {
-      consumedEdgeNonces.set(nonce, Date.now());
-      edgeVerifyFails.delete(nonce);
-    }
     const lang = verifiedPayload.l === 'en' ? 'en' : 'ko';
     const source = ALLOWED_SOURCES.has(verifiedPayload.s) ? verifiedPayload.s : 'site_modal';
 
     if (!alreadyConsumed) {
+      const sync = await mirrorVerifiedToUpstream({ email, lang, source }, env, fetchImpl);
+      if (!sync?.ok || sync.data?.ok !== true || sync.data.status !== 'subscribed') {
+        return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
+      }
+      if (nonce) {
+        consumedEdgeNonces.set(nonce, Date.now());
+        edgeVerifyFails.delete(nonce);
+      }
       schedule(
         dispatchEdgeNotifications(
           { type: 'subscribed', email, lang, source, resubscribed: false, storage: 'edge_hmac' },
@@ -1525,7 +1541,6 @@ async function handleNewsletterVerify(request, env, ctx, fetchImpl) {
           fetchImpl
         )
       );
-      schedule(mirrorVerifiedToUpstream({ email, lang, source }, env, fetchImpl));
     }
 
     return buildJsonResponse(
@@ -1630,7 +1645,15 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
     return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
   }
 
-  await forwardNewsletterToUpstream('unsubscribe', { email }, env, fetchImpl, { 'X-Newsletter-Notify-Handled': '1' });
+  const upstream = await forwardNewsletterToUpstream('unsubscribe', { email }, env, fetchImpl, {
+    'X-Newsletter-Notify-Handled': '1',
+  });
+  if (!upstream.ok || upstream.data?.ok !== true || upstream.data.status !== 'unsubscribed') {
+    return buildJsonResponse(
+      { ok: false, code: 'NEWSLETTER_UNSUBSCRIBE_FAILED' },
+      upstream.status >= 400 ? upstream.status : 502, request, env
+    );
+  }
   schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'upstream' }, env, fetchImpl));
   return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
 }
@@ -1710,6 +1733,21 @@ const MCP_AND_OAUTH_EXACT_PATHS = new Set([
   '/.well-known/oauth-authorization-server',
 ]);
 
+function proxyBodyLimit(pathname) {
+  const mb = 1024 * 1024;
+  // Match the JSON envelopes in vtonRouter and createApiRouter (including base64 overhead).
+  if (/^\/api\/vton\/(synthesize|jobs)\/?$/i.test(pathname)) return 15 * mb;
+  if (/^\/api\/partner\/v1(\/|$)/i.test(pathname)) return 7 * mb;
+  if (
+    /^\/api\/garments(\/[^/]+(\/promote-to-closet)?)?\/?$/i.test(pathname) ||
+    /^\/api\/authenticity\/submissions(\/[^/]+\/additional-photos)?\/?$/i.test(pathname) ||
+    /^\/api\/(capture-proof\/verify|auth\/onboarding\/analyze-photo|shopping\/analyze|ai\/closet-chat(\/stream)?)\/?$/i.test(pathname)
+  ) {
+    return 24 * mb;
+  }
+  return 10 * mb;
+}
+
 async function proxyApiRequest(request, env, fetchImpl) {
   const incomingUrl = new URL(request.url);
   const upstreamOrigin = resolveUpstreamOrigin(env);
@@ -1749,8 +1787,31 @@ async function proxyApiRequest(request, env, fetchImpl) {
     headers: forwardHeaders,
     redirect: 'manual',
   };
+  const tooLarge = () => buildJsonResponse(
+    { ok: false, code: 'PAYLOAD_TOO_LARGE', error: '요청 본문이 너무 큽니다.' }, 413, request, env
+  );
+  let exceeded = false;
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    init.body = await request.arrayBuffer();
+    let remaining = proxyBodyLimit(incomingUrl.pathname);
+    if (Number(request.headers.get('content-length')) > remaining) return tooLarge();
+    if (request.body) {
+      const reader = request.body.getReader();
+      init.duplex = 'half';
+      init.body = new ReadableStream({
+        async pull(controller) {
+          const { done, value } = await reader.read();
+          if (done) return controller.close();
+          remaining -= value.byteLength;
+          if (remaining < 0) {
+            exceeded = true;
+            controller.error(new RangeError('Payload too large'));
+            return reader.cancel();
+          }
+          controller.enqueue(value);
+        },
+        cancel: (reason) => reader.cancel(reason),
+      });
+    }
   }
 
   const isLongOfficeCliRoute =
@@ -1772,6 +1833,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
 
   try {
     const upstreamRes = await fetchWithTimeout(fetchImpl, targetUrl, init, proxyTimeoutMs);
+    if (exceeded) return tooLarge();
     const respHeaders = new Headers(upstreamRes.headers);
     if (!isMcpOrOAuthRoute) {
       copyMultiSetCookieHeaders(upstreamRes.headers, respHeaders);
@@ -1793,6 +1855,7 @@ async function proxyApiRequest(request, env, fetchImpl) {
       headers: respHeaders,
     });
   } catch (err) {
+    if (exceeded) return tooLarge();
     const isAbort = err && typeof err === 'object' && err.name === 'AbortError';
     return buildJsonResponse(
       {

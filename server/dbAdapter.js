@@ -178,27 +178,37 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
   let txQueue = Promise.resolve();
   const sqliteTxStorage = new AsyncLocalStorage();
 
+  let owner;
+  const ownsTransaction = () => owner && sqliteTxStorage.getStore()?.owner === owner;
+
+  function serialized(operation) {
+    if (ownsTransaction()) return operation();
+    const result = txQueue.then(operation);
+    // A rejected operation must not block subsequent callers.
+    txQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
   const adapter = {
     dialect: 'sqlite',
     driver: driverName,
     async exec(sql) {
-      rawDb.exec(sql);
+      return serialized(() => { rawDb.exec(sql); });
     },
     async get(sql, ...args) {
-      const params = normalizeRunParams(args);
-      return rawDb.prepare(sql).get(...params);
+      return serialized(() => rawDb.prepare(sql).get(...normalizeRunParams(args)));
     },
     async all(sql, ...args) {
-      const params = normalizeRunParams(args);
-      return rawDb.prepare(sql).all(...params);
+      return serialized(() => rawDb.prepare(sql).all(...normalizeRunParams(args)));
     },
     async run(sql, ...args) {
-      const params = normalizeRunParams(args);
-      const res = rawDb.prepare(sql).run(...params);
-      return {
-        changes: Number(res?.changes ?? 0),
-        lastInsertRowid: Number(res?.lastInsertRowid ?? 0),
-      };
+      return serialized(() => {
+        const res = rawDb.prepare(sql).run(...normalizeRunParams(args));
+        return {
+          changes: Number(res?.changes ?? 0),
+          lastInsertRowid: Number(res?.lastInsertRowid ?? 0),
+        };
+      });
     },
     prepare(sql) {
       return {
@@ -211,12 +221,12 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
       if (typeof fn !== 'function') {
         throw new TypeError('db.transaction requires a callback function');
       }
-      const activeDepth = sqliteTxStorage.getStore() || 0;
-      if (activeDepth > 0) {
+      if (ownsTransaction()) {
+        const activeDepth = sqliteTxStorage.getStore().depth;
         const spName = `sp_${activeDepth}`;
         rawDb.exec(`SAVEPOINT ${spName};`);
         try {
-          const result = await sqliteTxStorage.run(activeDepth + 1, () => fn(adapter));
+          const result = await sqliteTxStorage.run({ owner, depth: activeDepth + 1 }, () => fn(adapter));
           rawDb.exec(`RELEASE SAVEPOINT ${spName};`);
           return result;
         } catch (err) {
@@ -230,16 +240,11 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
         }
       }
 
-      let releaseMutex;
-      const acquired = txQueue;
-      txQueue = new Promise((resolve) => {
-        releaseMutex = resolve;
-      });
-      await acquired;
-      try {
+      return serialized(async () => {
         rawDb.exec('BEGIN IMMEDIATE;');
+        owner = Symbol();
         try {
-          const result = await sqliteTxStorage.run(1, () => fn(adapter));
+          const result = await sqliteTxStorage.run({ owner, depth: 1 }, () => fn(adapter));
           rawDb.exec('COMMIT;');
           return result;
         } catch (err) {
@@ -249,13 +254,13 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
             // ignore rollback error
           }
           throw err;
+        } finally {
+          owner = undefined;
         }
-      } finally {
-        releaseMutex();
-      }
+      });
     },
     async close() {
-      closeSync();
+      return serialized(closeSync);
     },
   };
 
