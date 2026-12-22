@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-22`
-- **미등록(대기) 항목**: **47건** (P0: 8건 · P1: 20건 · P2: 19건)
+- **미등록(대기) 항목**: **50건** (P0: 8건 · P1: 20건 · P2: 22건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -108,6 +108,9 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `MEANFLOW_PREVIEW_ENABLED / MEANFLOW_PREVIEW_URL / MEANFLOW_PREVIEW_API_KEY / MEANFLOW_PREVIEW_CANARY_PCT` | GCP Secret Manager (Cloud Run), Render Env | 2-Tier VTON 탐색 프리뷰(2-4 NFE Serverless GPU) 카나리 라우팅을 켭니다. 미설정 시 기존 Gemini Fast Preview / Flat-Lay 경로로 100% 무중단 폴백합니다. | Phase 0 월간 호출 3만 건 이상 및 Phase 1 FastGen PoC 게이트 통과 후 Modal/RunPod Serverless GPU HTTPS 엔드포인트와 베어러 키를 발급해 등록하세요. |
 | ⬜ 미등록 | `MEANFLOW_TURNAROUND_ENABLED / MEANFLOW_TURNAROUND_URL / MEANFLOW_TURNAROUND_API_KEY` | GCP Secret Manager (Cloud Run), Render Env | 0도/180도 마스터 앵커로 나머지 6각도를 RETA-MeanFlow 4-NFE 보간할 때 사용합니다. 미설정 시 현행 4x2 Gemini 시트 경로로 자동 동작합니다. | Phase 3 Track B RETA-MeanFlow 추론 컨테이너 배포 후 공개 HTTPS 엔드포인트와 베어러 키를 발급해 등록하세요. |
 | ⬜ 미등록 | `ALLOW_BILLING_SANDBOX` | Cloud Run Env, Render Env | 운영(NODE_ENV=production) 환경에서는 실결제 PG 시크릿 미설정 시 결제 검증이 자동 차단(fail-closed)됩니다. [주의] 운영에서 `ALLOW_BILLING_SANDBOX=true`를 켜면 실결제 검증 없이 Pro 승인이 가능해지므로(C-02 완화), 제한된 CBT 테스트 기간에만 임시 사용하고 상용 결제 오픈 전 반드시 제거하세요. (PortOne 웹훅 서명은 운영 환경에서 항상 시크릿 필수) | 별도 발급 없이 CBT 샌드박스 결제가 필요한 운영 환경에만 `true`로 설정하고, 정식 결제 개시 시 제거하세요. |
+| ⬜ 미등록 | `PARTNER_API_ENABLED` | Cloud Run Env, Render Env | 브랜드 VTON 파트너 샌드박스 API(`/api/partner/v1`)를 켜는 일반 설정값입니다. 기본값은 꺼짐이며 `true`가 아니면 모든 경로가 404를 반환합니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 일반 환경변수 설정입니다. 샌드박스 개방 시에만 `true`로 설정하세요(기본 꺼짐). |
+| ⬜ 미등록 | `PARTNER_SANDBOX_LIVE_AI` | Cloud Run Env, Render Env | 파트너 샌드박스 `POST /api/partner/v1/sandbox/tryon`에서 샘플 마네킹 대상 실제 VTON AI 파이프라인 실행을 켜는 일반 설정값입니다. 기본값은 꺼짐이며 꺼져 있으면 고정 쇼케이스 시뮬레이션 결과를 반환합니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 일반 환경변수 설정입니다. 실제 AI 합성을 시험할 때만 `true`로 설정하세요(기본 꺼짐). |
+| ⬜ 미등록 | `SANDBOX_COST_KRW` | Cloud Run Env, Render Env | 파트너 샌드박스 try-on 호출 1건당 작업 전 선예약하는 추정 AI 비용(원, KRW) 설정값입니다. 비워 두면 기본값 150이 적용됩니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 정수 설정값입니다(예: 150). |
 
 ---
 

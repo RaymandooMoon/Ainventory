@@ -98,6 +98,7 @@ import { registerHqRetentionPreviewRoute } from './devHqRetentionPreview.js';
 import { createOfficePlatformRouter } from './officePlatformRouter.js';
 import { resolveDevBoardReader } from './devBoardAccess.js';
 import { createHqRouter } from './hq/hqRouter.js';
+import { createPartnerApiRouter } from './partnerApi/routes.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
 import { configureGeminiCostLedger } from './geminiCostLedger.js';
@@ -1067,6 +1068,8 @@ export function createApiRouter(options = {}) {
   const MAX_AUTH_WEBHOOK_BYTES = 128 * 1024;
   const HQ_PATH_RE = /^\/(?:api\/)?hq\/v1(?:\/|$)/i;
   const MAX_HQ_BODY_BYTES = 32 * 1024;
+  const PARTNER_API_PATH_RE = /^\/(?:api\/)?partner\/v1(?:\/|$)/i;
+  const MAX_PARTNER_API_BODY_BYTES = 7 * 1024 * 1024;
   router.use(
     express.json({
       limit: '24mb',
@@ -1076,6 +1079,9 @@ export function createApiRouter(options = {}) {
           const err = new Error('HQ payload too large');
           err.status = 413;
           throw err;
+        }
+        if (PARTNER_API_PATH_RE.test(reqPath) && buf.length > MAX_PARTNER_API_BODY_BYTES) {
+          throw Object.assign(new Error('Partner API payload too large'), { status: 413 });
         }
         if (AUTH_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {
@@ -1493,6 +1499,9 @@ export function createApiRouter(options = {}) {
 
   // Spatial AI HQ product API (/api/hq/v1/*) — 404 unless HQ_ENABLED=1 (masterplan workstream A)
   router.use('/hq/v1', createHqRouter({ db, env: process.env }));
+
+  // Brand VTON Partner API (/api/partner/v1/*) — sandbox only, 404 unless PARTNER_API_ENABLED=true
+  router.use('/partner/v1', createPartnerApiRouter({ db, env: process.env }));
 
   // White-Label Spatial AI HQ Platform — Universal Webhook, SSE Stream, Pull Command Bus & Native MCP Bridge (/api/office-platform/v1/*)
   router.use(
