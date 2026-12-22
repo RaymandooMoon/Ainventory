@@ -202,6 +202,13 @@ export function hasUserPermission(
   }
   if (user.role === 'admin') return true;
   if (user.role === 'site_demo' || user.role === 'guest' || user.isSampleDemo) {
+    // The signed-out sample guest may log wear and export it; entries stay in its own browser.
+    if (
+      (user.role === 'guest' || user.isSampleDemo) &&
+      (permissionCode === 'btn:calendar:log_wear' || permissionCode === 'btn:calendar:export_ics')
+    ) {
+      return true;
+    }
     return (
       permissionCode === 'closet:read_sample' ||
       permissionCode === 'outfit:read' ||
