@@ -92,7 +92,7 @@ export function renderActorInspector(
                 ✕
               </button>
             </div>
-            {speech && (
+            {speech && speech.history.length > 0 && (
               <section className={`dev-board dev-board-section dev-board-history ${isNoir ? 'is-noir' : 'is-day'}`}>
                 <h3>{v.devBoard.copy.history}</h3>
                 <table data-testid="dev-board-history" aria-label={v.devBoard.copy.history}>

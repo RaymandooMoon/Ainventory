@@ -151,9 +151,9 @@ function hasBatchim(word) {
 function activityText({ engine, fields: { task, action }, phase, ok }) {
   const subject = engine + (hasBatchim(engine) ? '이' : '가');
   const verb = VERBS[action];
-  if (phase === 'start') return `${subject} ${task}${hasBatchim(task) ? '을' : '를'} ${verb} 시작했어요`;
-  const ending = ok ? `${hasBatchim(verb) ? '을' : '를'} 마쳤어요` : ' 중 멈췄어요';
-  return `${subject} ${task} ${verb}${ending}`;
+  const object = verb + (hasBatchim(verb) ? '을' : '를');
+  if (phase === 'start') return `${subject} '${task}' ${object} 시작했어요`;
+  return ok ? `${subject} '${task}' ${object} 마쳤어요` : `${subject} '${task}' ${verb} 중 멈췄어요`;
 }
 
 function lineText(value, max) {
@@ -173,7 +173,9 @@ function storedLines(raw, speaker) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const atIso = iso(item.atIso);
     if (!atIso || ('speaker' in item && item.speaker !== speaker)) continue;
-    const text = lineText(item.text, 140);
+    const text = speaker === 'Anchor'
+      ? (typeof item.text === 'string' && item.text.trim() ? item.text : '')
+      : lineText(item.text, 140);
     if (!text) continue;
     const task = lineText(item.task, 60);
     lines.push({ text, atIso, ...(task && { task }) });
@@ -181,24 +183,31 @@ function storedLines(raw, speaker) {
   return lines.sort(newestFirst).slice(0, 20);
 }
 
+const LINE_SPEAKERS = ['Anchor', ...Object.values(AUTO_SPEAKERS)];
+const LINE_KEYS = [
+  ['Anchor', 'lines:Anchor'],
+  ...Object.values(AUTO_SPEAKERS).flatMap(speaker => ENGINES.map(engine => [speaker, `lines:${speaker}:${engine}`])),
+];
+
 export async function readBoardLines(env) {
-  const speakers = ['Anchor', ...Object.values(AUTO_SPEAKERS)];
-  const groups = await Promise.all(speakers.map(async speaker => {
+  const groups = await Promise.all(LINE_KEYS.map(async ([speaker, key]) => {
     try {
-      const raw = await env?.DEV_BOARD_KV?.get(`lines:${speaker}`, 'json');
+      const raw = await env?.DEV_BOARD_KV?.get(key, 'json');
       return storedLines(raw, speaker).map(line => ({ speaker, ...line }));
     } catch {
       return [];
     }
   }));
-  return groups.flat().sort(newestFirst).slice(0, 40);
+  const all = groups.flat();
+  const speakersWithLines = LINE_SPEAKERS.filter(speaker => all.some(line => line.speaker === speaker));
+  return { lines: all.sort(newestFirst).slice(0, 40), speakersWithLines };
 }
 
 async function appendBoardLine(kv, event, atIso) {
   const speaker = AUTO_SPEAKERS[event.fields.role];
   const verb = VERBS[event.fields.action];
   if (!speaker || !verb || event.phase === 'heartbeat') return;
-  const key = `lines:${speaker}`;
+  const key = `lines:${speaker}:${event.engine}`;
   const previous = storedLines(await kv.get(key, 'json'), speaker);
   const text = lineText(activityText(event), 140);
   const task = lineText(event.fields.task, 60);
@@ -268,8 +277,14 @@ export async function ingestActivity(request, env) {
     const next = event.engine === 'board'
       ? { needsYou: event.needsYou, needsYouAtIso: new Date(Date.now()).toISOString() }
       : mergeActor(normalizedActor(previous), event);
-    if (event.engine !== 'board') await appendBoardLine(kv, event, next.lastSeenIso);
     await kv.put(key, JSON.stringify({ ...next, ...run }));
+    if (event.engine !== 'board') {
+      try {
+        await appendBoardLine(kv, event, next.lastSeenIso);
+      } catch {
+        // Line writes are best-effort and must never fail the activity update.
+      }
+    }
     return reply(200);
   } catch {
     return reply(503);

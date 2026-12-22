@@ -89,6 +89,7 @@ export interface DevBoardDto {
   readonly claude?: BoardClaude;
   readonly activity?: BoardActivity | null;
   readonly lines?: readonly BoardLine[];
+  readonly speakersWithLines?: readonly Speaker[];
 }
 
 export const NO_CLAUDE: BoardClaude = { status: 'not_connected', writtenAtIso: null, tasks: [], engines: [] };
@@ -186,7 +187,9 @@ export function isDevBoardDto(value: unknown): value is DevBoardDto {
   const v = value as DevBoardDto | null;
   return Boolean(v && v.ok === true && isIso(v.generatedAtIso) && Array.isArray(v.github?.repos) &&
     Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)) &&
-    (v.lines === undefined || (Array.isArray(v.lines) && v.lines.length <= 40 && v.lines.every(validLine))));
+    (v.lines === undefined || (Array.isArray(v.lines) && v.lines.length <= 40 && v.lines.every(validLine))) &&
+    (v.speakersWithLines === undefined || (Array.isArray(v.speakersWithLines) &&
+      v.speakersWithLines.length <= Object.keys(ACTOR_IDS).length && v.speakersWithLines.every(validSpeaker))));
 }
 
 export type DevBoardLock =
@@ -335,9 +338,14 @@ export interface BoardLine {
   readonly task?: string;
 }
 
+function validSpeaker(value: unknown): value is Speaker {
+  return typeof value === 'string' && Object.hasOwn(ACTOR_IDS, value);
+}
+
 function validLine(line: BoardLine) {
-  return typeof line?.speaker === 'string' && Object.hasOwn(ACTOR_IDS, line.speaker) && isIso(line.atIso) &&
-    typeof line.text === 'string' && line.text.trim().length > 0 && Array.from(line.text).length <= 140 &&
+  const textOk = typeof line?.text === 'string' && line.text.trim().length > 0 &&
+    (line.speaker === 'Anchor' || Array.from(line.text).length <= 140);
+  return validSpeaker(line?.speaker) && isIso(line.atIso) && textOk &&
     (line.task === undefined || (typeof line.task === 'string' && Array.from(line.task).length <= 60));
 }
 
@@ -349,15 +357,23 @@ export interface ActorSpeech {
 /** Missing actor = leave demo talk alone. A null bubble still has private history. */
 export type BoardSpeech = Readonly<Record<string, ActorSpeech | undefined>>;
 
-export function boardSpeechView(lines: readonly BoardLine[] | undefined, unlocked: boolean, now: number): BoardSpeech {
-  if (!unlocked || !lines?.length) return {};
+export function boardSpeechView(
+  lines: readonly BoardLine[] | undefined,
+  unlocked: boolean,
+  now: number,
+  speakersWithLines?: readonly Speaker[],
+): BoardSpeech {
+  if (!unlocked) return {};
+  const list = lines ?? [];
+  const hasLines = new Set<string>(speakersWithLines ?? list.map(line => line.speaker));
+  if (!hasLines.size) return {};
   const view: Record<string, ActorSpeech> = {};
   for (const [speaker, id] of Object.entries(ACTOR_IDS)) {
-    const history = lines.filter(line => line.speaker === speaker).sort((a, b) => Date.parse(b.atIso) - Date.parse(a.atIso));
-    if (!history.length) continue;
+    if (!hasLines.has(speaker)) continue;
+    const history = list.filter(line => line.speaker === speaker).sort((a, b) => Date.parse(b.atIso) - Date.parse(a.atIso));
     const newest = history[0];
-    const age = now - Date.parse(newest.atIso);
-    view[id] = { history, bubble: age < BUBBLE_TTL_MS ? newest.text : null };
+    const age = newest ? now - Date.parse(newest.atIso) : Infinity;
+    view[id] = { history, bubble: newest && age < BUBBLE_TTL_MS ? newest.text : null };
   }
   return view;
 }
@@ -365,7 +381,14 @@ export function boardSpeechView(lines: readonly BoardLine[] | undefined, unlocke
 export function wrapSpeech(text: string, width: number, measure: (row: string) => number) {
   const rows: string[] = [];
   let row = '';
-  for (const char of text.trim()) {
+  for (const char of text.replace(/\r\n?/g, '\n').trim()) {
+    if (char === '\n') {
+      if (rows.length === 2) return { rows, more: true };
+      rows.push(row.trimEnd());
+      row = '';
+      continue;
+    }
+    if (rows.length === 2) return { rows, more: true };
     if (row && measure(row + char) > width) {
       rows.push(row.trimEnd());
       if (rows.length === 2) return { rows, more: true };

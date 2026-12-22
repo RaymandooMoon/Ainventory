@@ -555,8 +555,10 @@ export function createExecRender(
 
       if (speech?.bubble && sx >= 0 && sx <= vpW && sy >= 0 && sy - targetH < vpH) {
         const box = drawSpeechChip(ctx, speech, st.moreLabel || '더 보기', sx, badgeY - bh, vpW, isNoirDom, faces);
-        faces.push(box);
-        st.speechHits.push({ id: ag.bp.id, ...box });
+        if (box) {
+          faces.push(box);
+          st.speechHits.push({ id: ag.bp.id, ...box });
+        }
       }
       const chip = assignment || speech ? null : st.statusChips[ag.bp.id];
       if (chip) drawActorStatusChip(ctx, { chip, x: sx, y: badgeY - bh - 4 * uiScale, uiScale, isNoir: isNoirDom, now });

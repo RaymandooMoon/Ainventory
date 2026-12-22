@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boardActivityView, boardSpeechView, seoulTime, wrapSpeech, isDevBoardDto, type BoardActivity, type BoardActor } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
 import { createInitialExecutiveAgents, stepExecutiveAutonomousLife } from '../../src/dev-hq/exec-slice/execAutonomousLife.ts';
-import { speechPosition } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
+import { singleLineSpeech, speechPosition } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
 import { buildSuiteWalkmaskGrid } from '../../src/dev-hq/exec-slice/execSuiteSceneData.ts';
 
 const now = Date.parse('2026-12-22T01:42:00Z');
@@ -144,6 +144,16 @@ test('[UPM-OPS-06] only real speakers lose demo talk, even after their 30 minute
   assert.equal(view['exec-aro'], undefined);
   assert.equal(view['exec-cto'], undefined);
   assert.equal(boardSpeechView(lines, true, now + 1)['exec-ceo']?.bubble, null);
+
+  const pushedOut = boardSpeechView(
+    [{ speaker: 'Forge', text: '최근 작업', atIso: ago(1000) }],
+    true,
+    now,
+    ['Anchor', 'Forge'],
+  );
+  assert.deepEqual(pushedOut['exec-ceo'], { history: [], bubble: null });
+  assert.equal(pushedOut['exec-cto']?.bubble, '최근 작업');
+  assert.equal(pushedOut['exec-aro'], undefined);
 });
 
 test('[UPM-OPS-06] two measured rows fit exactly and only overflow calls for More', () => {
@@ -153,12 +163,14 @@ test('[UPM-OPS-06] two measured rows fit exactly and only overflow calls for Mor
   assert.deepEqual(wrapSpeech('A😀', 2, measure), { rows: ['A😀'], more: false });
   assert.deepEqual(wrapSpeech('한글두줄  ', 2, measure), { rows: ['한글', '두줄'], more: false });
   assert.deepEqual(wrapSpeech('한글 두줄', 2, measure), { rows: ['한글', '두줄'], more: false });
+  assert.deepEqual(wrapSpeech('첫째\n둘째\n셋째', 4, measure), { rows: ['첫째', '둘째'], more: true });
 });
 
-test('[UPM-OPS-06] malformed lines are rejected and phone bubbles clamp without covering faces', () => {
-  const line = { speaker: 'Anchor', text: '소식', atIso: ago(0) };
+test('[UPM-OPS-06] malformed lines are rejected and phone bubbles clamp, shrink, or hide without covering faces', () => {
+  const line = { speaker: 'Forge' as const, text: '소식', atIso: ago(0) };
+  const anchorLine = { speaker: 'Anchor' as const, text: '첫 줄\n' + '가'.repeat(160), atIso: ago(0) };
   const board = { ok: true, generatedAtIso: ago(0), github: { repos: [] }, approvals: { items: [] } };
-  assert.equal(isDevBoardDto({ ...board, lines: [line] }), true);
+  assert.equal(isDevBoardDto({ ...board, lines: [line, anchorLine], speakersWithLines: ['Anchor', 'Forge'] }), true);
   for (const lines of [
     null,
     Array.from({ length: 41 }, () => line),
@@ -168,13 +180,20 @@ test('[UPM-OPS-06] malformed lines are rejected and phone bubbles clamp without 
     [{ ...line, atIso: '2026-02-30T00:00:00Z' }],
     [{ ...line, task: '나'.repeat(61) }],
   ]) assert.equal(isDevBoardDto({ ...board, lines }), false);
+  assert.equal(isDevBoardDto({ ...board, speakersWithLines: ['Unknown'] }), false);
   assert.equal(seoulTime(ago(0), now), '10:42');
   assert.equal(seoulTime('2026-12-21T14:59:00Z', now), '12/21 23:59');
   const left = speechPosition(12, 200, 180, 48, 390, []);
-  assert.equal(left.x, 4);
+  assert.equal(left?.x, 4);
   const right = speechPosition(385, 200, 180, 48, 390, []);
-  assert.equal(right.x + right.w, 386);
+  assert.equal(right && right.x + right.w, 386);
   const face = { x: 180, y: 160, w: 30, h: 30 };
   const lifted = speechPosition(195, 200, 180, 48, 390, [face]);
-  assert.ok(lifted.y + lifted.h <= face.y - 4);
+  assert.ok(lifted && lifted.y + lifted.h <= face.y - 4);
+  const highFace = { x: 180, y: 42, w: 30, h: 30 };
+  assert.equal(speechPosition(195, 80, 180, 48, 390, [highFace]), null);
+  const compact = speechPosition(195, 80, 180, 32, 390, [highFace]);
+  assert.ok(compact && compact.y + compact.h <= highFace.y - 4);
+  assert.equal(speechPosition(195, 80, 180, 32, 390, [{ x: 180, y: 20, w: 30, h: 30 }]), null);
+  assert.equal(singleLineSpeech('첫째 줄\n둘째 줄', 5, text => Array.from(text).length), '첫째 줄…');
 });

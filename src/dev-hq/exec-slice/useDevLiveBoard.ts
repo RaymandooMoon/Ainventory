@@ -110,7 +110,11 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   const locale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   const snapshot = board?.activity;
   const lines = board?.lines;
-  const speech = useMemo(() => boardSpeechView(lines, unlocked, now), [lines, unlocked, now]);
+  const speakersWithLines = board?.speakersWithLines;
+  const speech = useMemo(
+    () => boardSpeechView(lines, unlocked, now, speakersWithLines),
+    [lines, speakersWithLines, unlocked, now],
+  );
   const activity = useMemo(() => boardActivityView(snapshot, unlocked, now, locale), [snapshot, unlocked, locale, now]);
   useEffect(() => {
     if (!unlocked) return;
