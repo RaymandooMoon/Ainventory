@@ -58,6 +58,7 @@ import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
 
 class MarbleErrorBoundary extends Component<{
   children: React.ReactNode;
+  fallback: React.ReactNode;
   onFailure: () => void;
 }> {
   state = { failed: false };
@@ -71,7 +72,7 @@ class MarbleErrorBoundary extends Component<{
   }
 
   render() {
-    return this.state.failed ? null : this.props.children;
+    return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
 
@@ -1057,11 +1058,23 @@ export default function AinvtrySiteApp() {
   }, [settingsOpen]);
 
   const isHomeCalloutOverDock =
-    activeStage !== 'hero' && getTopControlsDockKind(activeStage, stageInteraction, copy) !== 'none';
+    activeStage !== 'hero' && getTopControlsDockKind(activeStage, stageInteraction, copy, marbleUnavailable) !== 'none';
 
   const betaMailto = `mailto:${SITE_META.contactEmail}?subject=${encodeURIComponent(
     'Ainvtry Private Beta & Partnership Inquiry'
   )}`;
+
+  const marbleFallback = (
+    <div
+      className="site-marble-stage is-webgl-fallback"
+      data-motion-theme={theme}
+      data-motion-variant={motionVariant}
+      data-active-stage={activeStage}
+      aria-hidden="true"
+    >
+      <div className="site-marble-veil" />
+    </div>
+  );
 
   return (
     <div
@@ -1081,20 +1094,8 @@ export default function AinvtrySiteApp() {
           Deferred until after first paint so Hero & Studio paint immediately
          ================================================================ */}
       {heroThreeReady ? (
-        <Suspense
-          fallback={
-            <div
-              className="site-marble-stage is-webgl-fallback"
-              data-motion-theme={theme}
-              data-motion-variant={motionVariant}
-              data-active-stage={activeStage}
-              aria-hidden="true"
-            >
-              <div className="site-marble-veil" />
-            </div>
-          }
-        >
-          <MarbleErrorBoundary onFailure={() => setMarbleUnavailable(true)}>
+        <Suspense fallback={marbleFallback}>
+          <MarbleErrorBoundary fallback={marbleFallback} onFailure={() => setMarbleUnavailable(true)}>
             <SiteMarbleHero
               onFallbackChange={setMarbleUnavailable}
               theme={theme}
@@ -1115,15 +1116,7 @@ export default function AinvtrySiteApp() {
           </MarbleErrorBoundary>
         </Suspense>
       ) : (
-        <div
-          className="site-marble-stage is-webgl-fallback"
-          data-motion-theme={theme}
-          data-motion-variant={motionVariant}
-          data-active-stage={activeStage}
-          aria-hidden="true"
-        >
-          <div className="site-marble-veil" />
-        </div>
+        marbleFallback
       )}
 
       <div className="site-shell">
@@ -1430,6 +1423,7 @@ export default function AinvtrySiteApp() {
           {isIrCoverEmbed || activeStage === 'hero' ? (
             <section
               key="hero"
+              tabIndex={isIrCoverEmbed ? undefined : 0}
               className={isIrCoverEmbed ? 'site-view site-view--home' : 'site-view site-view--home site-landing'}
             >
               <div className="site-hero-grid">
@@ -1480,13 +1474,12 @@ export default function AinvtrySiteApp() {
 
                   {!isIrCoverEmbed && (
                     <div className="site-hero-actions" data-no-marble="true">
-                      <button
-                        type="button"
+                      <a
+                        href="/app?try=sample"
                         className="site-hero-cta site-hero-cta--primary"
-                        onClick={handleOpenLiveStudio}
                       >
                         {copy.hero.tryCta}
-                      </button>
+                      </a>
                       <a
                         id="site-hero-ir-deck-btn"
                         href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
@@ -1615,10 +1608,10 @@ export default function AinvtrySiteApp() {
                 {!isIrCoverEmbed && (
                   <div className="site-landing-phone">
                     <img
-                      src="/assets/previews/app-outfits-ko-dark.webp"
+                      src={`/assets/previews/app-fitting-live-${lang}-${theme}.webp`}
                       alt={copy.hero.previewAlt}
-                      width={484}
-                      height={900}
+                      width={860}
+                      height={1712}
                     />
                   </div>
                 )}

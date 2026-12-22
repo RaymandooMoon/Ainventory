@@ -1,15 +1,15 @@
 import { RotateCcw, RotateCw } from 'lucide-react';
 import WeatherGlassDecorator from '../../components/ui/WeatherGlassDecorator.tsx';
-import type { ActiveStageId, StageInteractionState } from '../../three/ainvtryStageDirector.ts';
+import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import type { SiteCopy, SiteLang, StudioPoseId, WeatherMoodId } from '../siteContent.ts';
 import {
-  getTopControlsDockKind,
+  type TopControlsDockKind,
   normalizeTurntableDegrees,
 } from './topControlsDockState.ts';
 
 export interface StageTopControlsDockProps {
-  readonly activeStage: ActiveStageId;
+  readonly dockKind: TopControlsDockKind;
   readonly copy: SiteCopy;
   readonly lang: SiteLang;
   readonly interaction: StageInteractionState;
@@ -23,13 +23,12 @@ export interface StageTopControlsDockProps {
  * and desktop without obstructing the 3D subject or hiding behind a collapsed sheet.
  */
 export function StageTopControlsDock({
-  activeStage,
+  dockKind,
   copy,
   lang,
   interaction,
   onUpdateInteraction,
 }: StageTopControlsDockProps) {
-  const dockKind = getTopControlsDockKind(activeStage, interaction, copy);
   if (dockKind === 'none') return null;
 
   if (dockKind === 'studio-3d') {

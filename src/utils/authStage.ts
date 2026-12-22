@@ -18,3 +18,7 @@ export function resolveInitialAuthStage(search = ''): AuthStageMode {
   }
   return 'intro';
 }
+
+export function isSampleDemoRequest(search: string): boolean {
+  return new URLSearchParams(search).get('try') === 'sample';
+}

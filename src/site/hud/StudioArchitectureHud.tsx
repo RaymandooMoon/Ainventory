@@ -243,7 +243,6 @@ export interface ArchitectureStageHudProps {
   readonly lang: SiteLang;
   readonly visualStyle: SiteVisualStyle;
   readonly interaction: StageInteractionState;
-  readonly marbleUnavailable: boolean;
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
@@ -255,7 +254,6 @@ export function ArchitectureStageHud({
   lang,
   visualStyle,
   interaction,
-  marbleUnavailable,
   selectedPrivacyShield,
   onSelectPrivacyShield,
   onUpdateInteraction,
@@ -544,11 +542,10 @@ export function ArchitectureStageHud({
                   );
                 })}
               </div>
-              {!marbleUnavailable && technology}
             </div>
           </div>
         </section>
-        {marbleUnavailable && technology}
+        {technology}
       </div>
     );
   }

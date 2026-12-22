@@ -266,7 +266,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         : 'Put your wardrobe in your phone and try it on before you wear it');
       assert.equal(copy.hero.tryCta, isKo ? '로그인 없이 체험하기' : 'Try without signing in');
       assert.equal(copy.hero.irCta, isKo ? 'IR 자료' : 'IR Deck');
-      assert.ok(copy.hero.previewAlt.length > 0);
+      assert.equal(
+        copy.hero.previewAlt,
+        isKo ? 'iNVTRY 앱의 코디 미리보기' : 'Outfit preview in the iNVTRY app'
+      );
       assert.equal(copy.hero.kicker, 'The CyberTrunk');
       assert.equal(copy.hero.titleLead, isKo ? '어서 오세요, 당신의 인벤토리에' : 'Welcome to your');
       assert.equal(copy.hero.secondaryCta, isKo ? '창업자 문의' : 'Contact Founder');

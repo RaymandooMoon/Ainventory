@@ -189,7 +189,7 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
       siteUrl,
       appUrl,
       logoUrl,
-      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-ko.png`,
+      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-en.png`,
       contactEmail: SITE_META.contactEmail,
       founderName: SITE_META.founderName,
       location: SITE_META.location,
@@ -239,6 +239,7 @@ export function renderSiteSeoMetaBlock(snapshot) {
   const metaDesc = hasNvidiaInception
     ? `${snapshot.meta.brandName} (${snapshot.meta.logoMark}), an NVIDIA Inception program member, digitizes your real closet for weather-aware layered virtual try-on and private on-device skin-tone analysis.`
     : `${snapshot.meta.brandName} (${snapshot.meta.logoMark}) digitizes your real closet for weather-aware layered virtual try-on and private on-device skin-tone analysis.`;
+  const imageAlt = 'iNVTRY logo above the words “A digital wardrobe to try on your own clothes”';
   const socialDesc = hasNvidiaInception
     ? `${snapshot.meta.brandName} is a member of the NVIDIA Inception program. Organize your real closet, preview layered outfits from multiple angles with live weather and ${snapshot.versions.threeBadge} 3D, and get skin-tone analysis that stays on your device.`
     : `Organize your real closet, preview layered outfits from multiple angles with live weather and ${snapshot.versions.threeBadge} 3D, and get skin-tone analysis that stays on your device.`;
@@ -264,6 +265,8 @@ export function renderSiteSeoMetaBlock(snapshot) {
     '      href="/assets/brand/invtry-logo-dark-v2.webp"',
     '    />',
     '    <meta property="og:type" content="website" />',
+    '    <meta property="og:locale" content="ko_KR" />',
+    '    <meta property="og:locale:alternate" content="en_US" />',
     `    <meta property="og:url" content="${escapeHtml(snapshot.meta.siteUrl)}" />`,
     `    <meta property="og:site_name" content="${escapeHtml(snapshot.meta.brandName)}" />`,
     `    <meta property="og:title" content="${escapeHtml(title)}" />`,
@@ -272,6 +275,7 @@ export function renderSiteSeoMetaBlock(snapshot) {
     `      content="${escapeHtml(socialDesc)}"`,
     '    />',
     `    <meta property="og:image" content="${escapeHtml(snapshot.meta.shareImageUrl)}" />`,
+    `    <meta property="og:image:alt" content="${escapeHtml(imageAlt)}" />`,
     '    <meta property="og:image:width" content="1200" />',
     '    <meta property="og:image:height" content="630" />',
     '    <meta name="twitter:card" content="summary_large_image" />',
@@ -281,6 +285,7 @@ export function renderSiteSeoMetaBlock(snapshot) {
     `      content="${escapeHtml(socialDesc)}"`,
     '    />',
     `    <meta name="twitter:image" content="${escapeHtml(snapshot.meta.shareImageUrl)}" />`,
+    `    <meta name="twitter:image:alt" content="${escapeHtml(imageAlt)}" />`,
   ].join('\n');
 }
 

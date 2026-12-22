@@ -82,6 +82,16 @@ describe('getTopControlsDockKind', () => {
     assert.equal(
       getTopControlsDockKind(
         'architecture',
+        makeInteraction({ architectureSubtab: 'maps', googleApiIndex: weatherIdx }),
+        SITE_COPY.en,
+        true
+      ),
+      'none'
+    );
+
+    assert.equal(
+      getTopControlsDockKind(
+        'architecture',
         makeInteraction({ architectureSubtab: 'maps', googleApiIndex: nonWeatherIdx }),
         SITE_COPY.en
       ),

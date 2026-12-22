@@ -4,6 +4,7 @@
   max-width: 1120px;
   max-height: 100%;
   overflow-y: auto;
+  pointer-events: auto;
   touch-action: pan-y;
   font-variant-numeric: tabular-nums;
 }
@@ -93,12 +94,6 @@
   border-radius: 32px;
 }
 
-@media (width < 1024px), (height < 800px) {
-  .site-landing {
-    pointer-events: auto;
-  }
-}
-
 @media (width < 1024px) {
   .site-landing .site-hero-grid {
     grid-template-columns: minmax(0, 560px);
@@ -159,7 +154,57 @@
     display: none;
   }
 
-  & :is(button, a) {
+  & :is(button, a):not(.hud-journey-ctrl-btn, .hud-ir-unlock-btn, .nbp-mode-btn, .nbp-inspector-btn) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  & :is(.hud-founder-email, .hud-ir-unlock-link) {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  & .hud-journey-toolbar {
+    flex-wrap: wrap;
+  }
+
+  & .hud-journey-controls {
+    gap: 0;
+  }
+
+  & .hud-journey-ctrl-btn {
+    margin: 9px;
+  }
+
+  & :is(.hud-ir-unlock-btn, .nbp-mode-btn, .nbp-inspector-btn) {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  /* Keep adjacent inspector targets from overlapping on narrow viewports. */
+  & .nbp-inspector-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-block: 12px;
+    margin-block: -12px;
+  }
+
+  & .nbp-inspector-btn {
+    flex: none;
+  }
+
+  /* Expand the hit area without enlarging the visible pill. */
+  & :is(.hud-journey-ctrl-btn, .hud-ir-unlock-btn, .nbp-mode-btn, .nbp-inspector-btn) {
+    position: relative;
+  }
+
+  & :is(.hud-journey-ctrl-btn, .hud-ir-unlock-btn, .nbp-mode-btn, .nbp-inspector-btn)::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    width: 100%;
+    min-width: 44px;
     min-height: 44px;
   }
 
@@ -167,6 +212,16 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
+  }
+
+  @media (width >= 860px) {
+    & .hud-stack:has(> :is(.hud-arch-stack-strip, .hud-pain-grid)) {
+      align-items: start;
+    }
+
+    & .hud-stack:has(> .hud-pain-grid) {
+      grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+    }
   }
 
   & .hud-stack > :is(.hud-tier-index-rail, .hud-metrics-mode-rail, .hud-about-section-head, :only-child) {
@@ -223,6 +278,10 @@
     top: max(64px, calc(56px + env(safe-area-inset-top)));
     height: auto;
     max-height: none;
+
+    & .site-a2ui-header {
+      align-self: stretch;
+    }
 
     & .hud-stack,
     & .hud-stack > .hud-spot-deck:only-child,
