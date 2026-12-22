@@ -234,6 +234,18 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     });
   }, [cancelScheduledMeasure]);
 
+  const syncRunning = useCallback(() => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    const running = !obscuredRef.current && activeStageRef.current !== 'studio';
+    if (running !== runningRef.current) {
+      if (running) ctrl.start();
+      else ctrl.stop();
+      runningRef.current = running;
+    }
+    if (running) scheduleMeasure();
+  }, [scheduleMeasure]);
+
   const tryPlayDailyIntro = useCallback((ctrl: LiveSnowSceneController): boolean => {
     if (
       activeStageRef.current !== 'hero' ||
@@ -564,11 +576,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
             .catch(() => {});
         }
 
-        if (activeStageRef.current !== 'studio') {
-          ctrl.start();
-          runningRef.current = true;
-          scheduleMeasure();
-        }
+        syncRunning();
       } catch {
         cleanupController(ctrl);
         failOrRetry2d();
@@ -617,6 +625,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     getDockButtons,
     rootRef,
     scheduleMeasure,
+    syncRunning,
     tryPlayDailyIntro,
   ]);
 
@@ -641,22 +650,10 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   }, [lang, scheduleMeasure]);
 
   useEffect(() => {
-    const ctrl = controllerRef.current;
-    if (!ctrl) return;
-    ctrl.setShowFlakes(activeStage === 'hero');
-    if (activeStage === 'studio') {
-      if (runningRef.current) {
-        ctrl.stop();
-        runningRef.current = false;
-      }
-    } else {
-      if (!runningRef.current) {
-        ctrl.start();
-        runningRef.current = true;
-      }
-      scheduleMeasure();
-    }
-  }, [activeStage, scheduleMeasure]);
+    controllerRef.current?.setShowFlakes(activeStage === 'hero');
+  }, [activeStage]);
+
+  useEffect(syncRunning, [activeStage, obscured, syncRunning]);
 
   // Play the daily intro on the first unobstructed visit to the hero stage.
   useEffect(() => {
@@ -677,7 +674,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   if (failed) return null;
 
   const hiddenForStage = activeStage === 'studio';
-  const manBtnDisabled = obscured || hiddenForStage;
+  const manBtnDisabled = reducedMotion || obscured || hiddenForStage;
   const stateClasses = `${obscured ? ' is-obscured' : ''}${hiddenForStage ? ' is-hidden' : ''}`;
 
   return (

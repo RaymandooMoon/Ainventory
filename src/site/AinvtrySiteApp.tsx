@@ -483,7 +483,7 @@ export default function AinvtrySiteApp() {
   }, [connectionHealth, heroThreeReady, isIrCoverEmbed]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const snowLevel = useSnowLevel();
+  const snowLevel = useSnowLevel(bootstrapSiteLiveWeatherSurface);
   const snowLayerRef = useRef<SiteSnowHandle | null>(null);
   const activeStageRef = useRef<StageId>(activeStage);
   const stageInteractionRef = useRef<StageInteractionState>(stageInteraction);

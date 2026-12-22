@@ -208,7 +208,7 @@ export function parseOpenMeteoForecastPayload(
       ? Math.round(Number(cur.temperature_2m)) || 0
       : undefined;
   const currentWeatherCode =
-    cur && Number.isFinite(Number(cur.weather_code))
+    cur && Number.isFinite(cur.weather_code)
       ? Number(cur.weather_code)
       : undefined;
   const currentWindSpeed =

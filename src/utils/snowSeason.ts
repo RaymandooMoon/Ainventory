@@ -50,15 +50,7 @@ function isCurrentObservationRecord(record: Record<string, unknown>): boolean {
   if (typeof record.dayTarget === 'string' && record.dayTarget.trim().toLowerCase() !== 'today') {
     return false;
   }
-  // Only records carrying live current-conditions fields represent current observations.
-  return (
-    toFiniteWeatherCode(record.currentWeatherCode) !== null ||
-    toFiniteWeatherCode(record.currentTemp) !== null ||
-    toFiniteWeatherCode(record.currentWindSpeed) !== null ||
-    toFiniteWeatherCode(record.currentPrecipitation) !== null ||
-    toFiniteWeatherCode(record.currentSnowfall) !== null ||
-    toFiniteWeatherCode(record.currentIntervalSec) !== null
-  );
+  return true;
 }
 
 /**
@@ -91,8 +83,7 @@ export function selectFreshCurrentWeatherObservation(
     const record = raw as Record<string, unknown>;
     if (!isCurrentObservationRecord(record)) continue;
 
-    const weatherCode =
-      toFiniteWeatherCode(record.currentWeatherCode) ?? toFiniteWeatherCode(record.weatherCode);
+    const weatherCode = toFiniteWeatherCode(record.currentWeatherCode);
     if (weatherCode === null) continue;
 
     if (!best || entry.fetchedAt > best.fetchedAt) {

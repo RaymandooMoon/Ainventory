@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  LIVE_WEATHER_OBSERVATION_TTL_MS,
   SNOW_SEASON_ALWAYS_UNTIL_MS,
   resolveSnowLevel,
   selectFreshCurrentWeatherObservation,
@@ -56,7 +57,10 @@ function evaluateSnowState(nowMs: number = Date.now()): {
   };
 }
 
-export function useSnowLevel(): SnowLevel {
+// Share the retry deadline across subscribers and remounts in this tab.
+let nextAttemptAt = 0;
+
+export function useSnowLevel(refreshWeather?: () => Promise<void>): SnowLevel {
   const [level, setLevel] = useState<SnowLevel>(() => evaluateSnowState().level);
 
   useEffect(() => {
@@ -81,9 +85,23 @@ export function useSnowLevel(): SnowLevel {
     };
 
     const refresh = () => {
-      const next = evaluateSnowState();
+      const now = Date.now();
+      const next = evaluateSnowState(now);
       setLevel(next.level);
-      scheduleRecheckAt(next.nextCheckAtMs);
+      if (next.nextCheckAtMs !== null || !refreshWeather || document.hidden) {
+        scheduleRecheckAt(next.nextCheckAtMs);
+        return;
+      }
+      if (now < nextAttemptAt) {
+        scheduleRecheckAt(nextAttemptAt);
+        return;
+      }
+      // Arm the retry before bootstrap can synchronously publish a cache update.
+      nextAttemptAt = now + LIVE_WEATHER_OBSERVATION_TTL_MS;
+      scheduleRecheckAt(nextAttemptAt);
+      void refreshWeather().catch(() => {
+        // Snow stays off until a fresh observation arrives.
+      });
     };
 
     refresh();
@@ -120,7 +138,7 @@ export function useSnowLevel(): SnowLevel {
         window.removeEventListener('storage', onStorage);
       }
     };
-  }, []);
+  }, [refreshWeather]);
 
   return level;
 }

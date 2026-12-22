@@ -76,6 +76,7 @@ export function createSnowScene({
   let contextLost = false;
   let rafId = 0;
   let last = 0;
+  let idleSince = 0;
   let firstFrameFired = false;
   let snowmanShown = false;
   let expectTimer = 0;
@@ -289,6 +290,7 @@ export function createSnowScene({
   // --- External Marble / Button Triggers ---
   function expectHit(idx) {
     if (disposed || isReducedMotion) return;
+    resumeLoop();
     if (idx === 3) {
       if (man.growth >= 2.5) expectTimer = 1.4;
       return;
@@ -312,6 +314,7 @@ export function createSnowScene({
 
   function hitDock(idx, impactX, speed = 600) {
     if (disposed || isReducedMotion) return;
+    resumeLoop();
     expectTimer = 0;
     const btns = getDockButtons ? getDockButtons() : [];
     const btn = btns[idx];
@@ -329,6 +332,7 @@ export function createSnowScene({
 
   function shake(el) {
     if (disposed || isReducedMotion || !el) return;
+    resumeLoop();
     const cap = caps.find(c => c.el === el);
     if (!cap) return;
     shakeCap(cap);
@@ -337,6 +341,7 @@ export function createSnowScene({
   // --- Controls ---
   function setLevel(lv) {
     if (disposed) return;
+    resumeLoop();
     state.level = parseLevel(lv);
     state.intro.active = false;
     capsMoving = true;
@@ -359,6 +364,7 @@ export function createSnowScene({
 
   function setTheme(th) {
     if (disposed) return;
+    resumeLoop();
     state.theme = th === 'light' ? 'light' : 'dark';
     rendererApi?.applyTheme?.();
     if (isReducedMotion) { shadowDirty = true; drawFrame(); }
@@ -366,6 +372,7 @@ export function createSnowScene({
 
   function setShowFlakes(show) {
     if (disposed) return;
+    resumeLoop();
     state.showFlakes = Boolean(show);
     if (isReducedMotion) drawFrame();
   }
@@ -408,6 +415,7 @@ export function createSnowScene({
 
   function showAdult() {
     if (disposed) return;
+    resumeLoop();
     snowmanShown = true;
     state.intro.active = false;
     man.growth = man.targetGrowth = state.level;
@@ -424,6 +432,7 @@ export function createSnowScene({
 
   function playIntro() {
     if (disposed) return;
+    resumeLoop();
     snowmanShown = true;
     if (isReducedMotion) { showAdult(); return; }
     if (state.level === 0) {
@@ -446,6 +455,7 @@ export function createSnowScene({
   // --- Layout Measurement (Dynamic React Caps) ---
   function measureLayout() {
     if (disposed) return;
+    resumeLoop();
     const sr = stage.getBoundingClientRect();
     state.W = sr.width; state.H = sr.height;
     if (dock) {
@@ -1585,7 +1595,7 @@ export function createSnowScene({
   // BOOTSTRAP, LOOP & LIFECYCLE
   // =========================================================================
   function drawFrame() {
-    if (!rendererApi || disposed || contextLost) return;
+    if (!started || !rendererApi || disposed || contextLost) return;
     rendererApi.render();
     if (!firstFrameFired) {
       firstFrameFired = true;
@@ -1603,6 +1613,12 @@ export function createSnowScene({
     last = now;
     step(dt);
     drawFrame();
+    if (!state.showFlakes && isIdle()) {
+      if (!idleSince) idleSince = now;
+      if (now - idleSince >= 4000) pauseLoop();
+    } else {
+      idleSince = 0;
+    }
   }
 
   function pauseLoop() {
@@ -1611,6 +1627,7 @@ export function createSnowScene({
   }
 
   function resumeLoop() {
+    idleSince = 0;
     if (disposed || running || contextLost || isReducedMotion || !started) return;
     running = true;
     last = 0;
@@ -1684,6 +1701,7 @@ export function createSnowScene({
   }
   updateManButton();
 
+  stage.addEventListener('pointerdown', resumeLoop, true);
   addEventListener('resize', measureLayout);
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureLayout) : null;
   if (ro) {
@@ -1695,6 +1713,7 @@ export function createSnowScene({
     if (disposed) return;
     disposed = true;
     stop();
+    stage.removeEventListener('pointerdown', resumeLoop, true);
     removeEventListener('resize', measureLayout);
     ro?.disconnect();
     if (rendererApi?.isWebGL) {

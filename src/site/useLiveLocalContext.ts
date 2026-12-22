@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LIVE_WEATHER_OBSERVATION_TTL_MS } from '../utils/snowSeason.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
 import {
   SITE_WEATHER_SESSION_KEY,
@@ -28,7 +29,6 @@ interface GeoJsResponse {
   readonly country?: string;
 }
 
-const SITE_WEATHER_TTL_MS = 15 * 60 * 1000;
 const SEOUL_DEFAULT = {
   cityKey: 'seoul',
   cityName: '서울 · 명동',
@@ -133,7 +133,7 @@ export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
         typeof cached.fetchedAt === 'number' &&
         Number.isFinite(cached.fetchedAt) &&
         cached.fetchedAt > 0 &&
-        Date.now() - cached.fetchedAt < SITE_WEATHER_TTL_MS
+        Date.now() - cached.fetchedAt < LIVE_WEATHER_OBSERVATION_TTL_MS
       ) {
         syncLiveWeatherSurface(cached.weather, { force: true, fetchedAt: cached.fetchedAt });
         return Promise.resolve();
@@ -150,7 +150,6 @@ export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
     .then((result) => {
       if (!result?.weather) return;
       const fetchedAt = result.weather.fetchedAt ?? Date.now();
-      syncLiveWeatherSurface(result.weather, { force: true, fetchedAt });
       try {
         window.sessionStorage?.setItem(
           SITE_WEATHER_SESSION_KEY,
@@ -159,6 +158,7 @@ export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
       } catch {
         // Ignore storage write errors
       }
+      syncLiveWeatherSurface(result.weather, { force: true, fetchedAt });
     })
     .catch(() => {})
     .finally(() => {

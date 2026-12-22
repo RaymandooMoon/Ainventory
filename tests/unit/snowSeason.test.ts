@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { normalizeGoogleWeatherResponses } from '../../server/googleWeatherService.js';
+import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
 import {
   LIVE_WEATHER_OBSERVATION_TTL_MS,
   SNOW_INTRO_DAY_STORAGE_KEY,
@@ -123,6 +125,47 @@ describe('snowSeason', () => {
     assert.doesNotThrow(() => markSnowIntroPlayed(null, nowMs));
   });
 
+  it('requires a current code even when current measurements accompany a snowy forecast', () => {
+    const fetchedAt = SNOW_SEASON_ALWAYS_UNTIL_MS;
+    for (const weather_code of [undefined, null, 73]) {
+      const weather = parseOpenMeteoForecastPayload(
+        {
+          daily: {
+            time: ['2027-01-02'],
+            temperature_2m_min: [-5],
+            temperature_2m_max: [1],
+            weather_code: [75],
+          },
+          current: { temperature_2m: -2, weather_code },
+        },
+        { cityKey: 'seoul', cityName: 'Seoul', lat: 37.5, lon: 127, dayTarget: 'today' }
+      );
+      assert.ok(weather);
+      const observation = selectFreshCurrentWeatherObservation([{ fetchedAt, data: weather }], fetchedAt);
+      assert.equal(observation?.weatherCode ?? null, weather_code ?? null);
+    }
+  });
+
+  it('requires an explicit current code from Google Weather too', () => {
+    const fetchedAt = SNOW_SEASON_ALWAYS_UNTIL_MS;
+    const data = { weatherProvider: 'google_weather', weatherCode: 73, currentTemp: -2 };
+    assert.equal(selectFreshCurrentWeatherObservation([{ fetchedAt, data }], fetchedAt), null);
+    const current = normalizeGoogleWeatherResponses({
+      currentPayload: { weatherCondition: { type: 'SNOW' }, temperature: { degrees: -2 } },
+      dailyPayload: null,
+      alertsPayload: null,
+      cityKey: 'seoul',
+      cityName: 'Seoul',
+      lat: 37.5,
+      lon: 127,
+      targetDateStr: '2027-01-02',
+    });
+    assert.equal(
+      selectFreshCurrentWeatherObservation([{ fetchedAt, data: current }], fetchedAt)?.weatherCode,
+      73
+    );
+  });
+
   it('accepts fresh current weather observations and prefers currentWeatherCode over weatherCode', () => {
     const nowMs = SNOW_SEASON_ALWAYS_UNTIL_MS + 60 * 60 * 1000;
     const fetchedAt = nowMs - 5 * 60 * 1000;
@@ -149,29 +192,6 @@ describe('snowSeason', () => {
       expiresAt: fetchedAt + LIVE_WEATHER_OBSERVATION_TTL_MS,
     });
     assert.equal(resolveSnowLevel({ nowMs, weatherCode: explicit?.weatherCode }), 0);
-
-    // Uses weatherCode when currentWeatherCode is absent but the record is a current observation.
-    const currentWithFallbackField = selectFreshCurrentWeatherObservation(
-      [
-        {
-          fetchedAt,
-          data: {
-            dayTarget: 'today',
-            scenarioKey: 'live',
-            weatherProvider: 'google_weather',
-            weatherCode: 73,
-            currentTemp: -2,
-          },
-        },
-      ],
-      nowMs
-    );
-    assert.deepEqual(currentWithFallbackField, {
-      weatherCode: 73,
-      fetchedAt,
-      expiresAt: fetchedAt + LIVE_WEATHER_OBSERVATION_TTL_MS,
-    });
-    assert.equal(resolveSnowLevel({ nowMs, weatherCode: currentWithFallbackField?.weatherCode }), 2);
 
     // Picks the freshest valid observation across multiple cached sources.
     const olderFetchedAt = nowMs - 10 * 60 * 1000;
