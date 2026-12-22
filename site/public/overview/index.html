@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0c0c0e" media="(prefers-color-scheme: dark)" />
+  <meta name="robots" content="noai, noimageai" />
+  <title>iNVTRY — One-page overview</title>
+  <meta name="description" content="iNVTRY on one page: a digital closet with multi-angle AI virtual try-on. What is live today, what is built, what is planned, and how to reach us." />
+  <link rel="canonical" href="https://ainvtry.com/overview/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:locale:alternate" content="ko_KR" />
+  <meta property="og:url" content="https://ainvtry.com/overview/" />
+  <meta property="og:site_name" content="Ainvtry" />
+  <meta property="og:title" content="iNVTRY — One-page overview" />
+  <meta property="og:description" content="iNVTRY on one page: a digital closet with multi-angle AI virtual try-on. What is live today, what is built, what is planned, and how to reach us." />
+  <meta property="og:image" content="https://ainvtry.com/assets/og/og-en.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="iNVTRY logo above the words “A digital wardrobe to try on your own clothes”" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="iNVTRY — One-page overview" />
+  <meta name="twitter:description" content="iNVTRY on one page: a digital closet with multi-angle AI virtual try-on. What is live today, what is built, what is planned, and how to reach us." />
+  <meta name="twitter:image" content="https://ainvtry.com/assets/og/og-en.png" />
+  <meta name="twitter:image:alt" content="iNVTRY logo above the words “A digital wardrobe to try on your own clothes”" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <style>
+    /* TOKENS */
+    :root,
+    :root[data-theme="light"] {
+      --bg: #f6f6f4;
+      --surface: #ffffff;
+      --surface-subtle: #efefe9;
+      --ink: #121214;
+      --ink-muted: #525258;
+      --border: #dcdcd6;
+      --border-strong: #bdbdb5;
+      --accent: #c9a35a;
+      --accent-soft: rgba(201, 163, 90, 0.14);
+      --pill-live-bg: #121214;
+      --pill-live-ink: #ffffff;
+      --pill-built-bg: #efefe9;
+      --pill-built-ink: #121214;
+      --pill-planned-bg: transparent;
+      --pill-planned-ink: #525258;
+      --focus-ring: #121214;
+      --shadow: 0 1px 2px rgba(18, 18, 20, 0.04);
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0c0c0e;
+      --surface: #151518;
+      --surface-subtle: #1d1d21;
+      --ink: #f2f2ef;
+      --ink-muted: #a6a6ae;
+      --border: #2a2a30;
+      --border-strong: #3e3e46;
+      --accent: #c9a35a;
+      --accent-soft: rgba(201, 163, 90, 0.16);
+      --pill-live-bg: #f2f2ef;
+      --pill-live-ink: #0c0c0e;
+      --pill-built-bg: #1d1d21;
+      --pill-built-ink: #f2f2ef;
+      --pill-planned-bg: transparent;
+      --pill-planned-ink: #a6a6ae;
+      --focus-ring: #c9a35a;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      font-size: 16px;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      font-variant-numeric: tabular-nums;
+      transition: background-color 160ms ease, color 160ms ease;
+    }
+
+    a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--accent);
+      text-underline-offset: 3px;
+      text-decoration-thickness: 1.5px;
+    }
+
+    a:hover {
+      text-decoration-thickness: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.875em;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
+
+    /* LAYOUT */
+    .page {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 32px 24px 64px;
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+    }
+
+    .card-span-full {
+      grid-column: 1 / -1;
+    }
+
+    @media (max-width: 719px) {
+      .page {
+        padding: 24px 16px 48px;
+      }
+
+      .card-grid {
+        grid-template-columns: 1fr;
+        gap: 16px;
+      }
+    }
+    /* /LAYOUT */
+
+    /* HEADER & CONTROLS */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 24px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-block {
+      min-width: 0;
+      flex: 1 1 320px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin: 0 0 8px;
+    }
+
+    .eyebrow-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      flex: none;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(1.625rem, 3vw, 2.125rem);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+
+    .subtitle {
+      margin: 0 0 16px;
+      font-size: 1rem;
+      color: var(--ink-muted);
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 16px;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+    }
+
+    .meta-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      background: var(--accent-soft);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 0.8125rem;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: none;
+    }
+
+    .segmented {
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      padding: 2px;
+    }
+
+    .ctrl-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ink-muted);
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      line-height: 1;
+      padding: 8px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .ctrl-btn:hover {
+      color: var(--ink);
+    }
+
+    .ctrl-btn[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--bg);
+    }
+
+    .theme-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      line-height: 1;
+      padding: 10px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--accent);
+    }
+
+    .theme-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      border: 1px solid var(--border-strong);
+      flex: none;
+    }
+
+    /* CARDS */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 2px solid var(--accent);
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 0 0 16px;
+    }
+
+    .card h2 {
+      margin: 0;
+      font-size: 1.0625rem;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+      font-weight: 700;
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--ink);
+      font-size: 0.9375rem;
+    }
+
+    .card p + p {
+      margin-top: 16px;
+    }
+
+    /* STATUS PILLS & LISTS */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .pill-live {
+      background: var(--pill-live-bg);
+      color: var(--pill-live-ink);
+    }
+
+    .pill-built {
+      background: var(--pill-built-bg);
+      color: var(--pill-built-ink);
+      border: 1px solid var(--accent);
+    }
+
+    .pill-planned {
+      background: var(--pill-planned-bg);
+      color: var(--pill-planned-ink);
+      border: 1px solid var(--border-strong);
+    }
+
+    .item-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    @media (min-width: 720px) {
+      .item-list-columns {
+        display: block;
+        column-count: 2;
+        column-gap: 24px;
+      }
+
+      .item-list-columns li {
+        break-inside: avoid;
+      }
+
+      .item-list-columns li:not(:last-child) {
+        margin-bottom: 12px;
+      }
+    }
+
+    .item-list li {
+      position: relative;
+      padding-left: 16px;
+      font-size: 0.9375rem;
+      color: var(--ink);
+    }
+
+    .item-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0.62em;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    .muted {
+      color: var(--ink-muted);
+    }
+
+    /* KEY-VALUE TABLE */
+    .kv-list {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .kv-row {
+      display: grid;
+      grid-template-columns: 128px minmax(0, 1fr);
+      gap: 8px 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .kv-row:last-child {
+      padding-bottom: 0;
+      border-bottom: 0;
+    }
+
+    .kv-row dt {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+      letter-spacing: 0.02em;
+    }
+
+    .kv-row dd {
+      margin: 0;
+      font-size: 0.9375rem;
+      color: var(--ink);
+    }
+
+    @media (max-width: 479px) {
+      .kv-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+      }
+    }
+
+    /* FOOTER */
+    .footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px 16px;
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html[data-lang-pending] body {
+      visibility: hidden;
+    }
+  </style>
+  <script>
+    (function () {
+      var LANG_KEY = 'ainvtry_site_lang';
+      function getParam(name) {
+        try {
+          return new URLSearchParams(window.location.search).get(name);
+        } catch (e) {
+          return null;
+        }
+      }
+      function detectLang() {
+        var qLang = getParam('lang');
+        if (qLang === 'ko' || qLang === 'en') return qLang;
+        var savedLang = null;
+        try {
+          savedLang = localStorage.getItem(LANG_KEY);
+        } catch (e) {}
+        if (savedLang === 'ko' || savedLang === 'en') return savedLang;
+        var navLangs = [];
+        if (navigator.languages && navigator.languages.length) {
+          for (var i = 0; i < navigator.languages.length; i++) {
+            navLangs.push(navigator.languages[i]);
+          }
+        }
+        if (navigator.language) {
+          navLangs.push(navigator.language);
+        }
+        for (var j = 0; j < navLangs.length; j++) {
+          var tag = String(navLangs[j] || '').toLowerCase();
+          if (tag.indexOf('ko') === 0) return 'ko';
+          if (tag.indexOf('en') === 0) return 'en';
+        }
+        return 'en';
+      }
+      var qTheme = getParam('theme');
+      var saved = null;
+      try {
+        saved = localStorage.getItem('invtry-onepager-theme');
+      } catch (e) {}
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var theme = (qTheme === 'dark' || qTheme === 'light')
+        ? qTheme
+        : (saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light'));
+      document.documentElement.setAttribute('data-theme', theme);
+      var lang = detectLang();
+      window.__overviewLang = lang;
+      if (lang === 'ko') {
+        document.documentElement.setAttribute('data-lang-pending', '');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand-block">
+        <p class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span data-lang="en">Company overview</span>
+          <span data-lang="ko" hidden>회사 소개</span>
+        </p>
+        <h1>iNVTRY <span class="muted">(ainvtry.com)</span></h1>
+        <p class="subtitle" data-lang="en">Digital Closet &amp; Multi-Angle AI Virtual Try-On</p>
+        <p class="subtitle" data-lang="ko" hidden>디지털 옷장 &amp; 멀티앵글 AI 가상 피팅</p>
+        <div class="meta-strip">
+          <span data-lang="en">
+            Live Web App (try without signing in):
+            <a href="https://www.ainvtry.com" rel="noopener noreferrer">https://www.ainvtry.com</a>
+          </span>
+          <span data-lang="ko" hidden>
+            라이브 웹 앱 (로그인 없이 체험 가능):
+            <a href="https://www.ainvtry.com" rel="noopener noreferrer">https://www.ainvtry.com</a>
+          </span>
+          <span class="meta-badge" data-lang="en">NVIDIA Inception Member</span>
+          <span class="meta-badge" data-lang="ko" hidden>NVIDIA Inception 멤버</span>
+        </div>
+      </div>
+
+      <div class="controls" role="group" aria-label="Display controls">
+        <div class="segmented" role="group" aria-label="Language toggle">
+          <button type="button" class="ctrl-btn" id="btn-lang-en" aria-pressed="true" aria-label="Switch language to English">EN</button>
+          <button type="button" class="ctrl-btn" id="btn-lang-ko" aria-pressed="false" aria-label="한국어로 언어 전환">KO</button>
+        </div>
+        <button type="button" class="theme-btn" id="btn-theme" aria-label="Toggle color theme">
+          <span class="theme-swatch" aria-hidden="true"></span>
+          <span id="theme-label">Dark</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ENGLISH CONTENT -->
+    <main id="content-en" data-lang="en" class="card-grid" aria-label="iNVTRY company overview in English">
+      <section class="card card-span-full" aria-labelledby="en-what">
+        <div class="card-header">
+          <h2 id="en-what">What iNVTRY Does</h2>
+        </div>
+        <p>
+          iNVTRY digitizes your real wardrobe so you can <strong>compare before buying</strong>,
+          <strong>preview weather-matched layered outfits</strong>, and
+          <strong>surface unworn clothes through idle-item alerts, a resale listing copy kit with purchase proof and care history (personal details stripped), and a donate tab</strong>.
+        </p>
+        <p class="muted">
+          On-device background removal re-encodes garment cutouts via Canvas to WebP/PNG before upload (stripping EXIF metadata), while MediaPipe WebAssembly runs facial skin-tone analysis locally on the device.
+        </p>
+      </section>
+
+      <section class="card card-span-full" aria-labelledby="en-live">
+        <div class="card-header">
+          <h2 id="en-live">Live Today</h2>
+          <span class="pill pill-live">Live</span>
+        </div>
+        <ul class="item-list item-list-columns">
+          <li>In-store and online duplicate purchase check against your closet.</li>
+          <li>Weather-matched 4-layer, 8-angle AI virtual try-on and Three.js 3D studio preview.</li>
+          <li>On-device background removal with EXIF stripping and local MediaPipe WebAssembly facial skin-tone analysis.</li>
+          <li>OOTD calendar with one-tap "Add to Google Calendar" template links and <code>.ics</code> export (not two-way sync).</li>
+          <li>Wardrobe analytics and idle-item (unworn) alerts.</li>
+          <li>Resale listing kit with purchase proof and care history (personal details stripped).</li>
+          <li>Donate tab to mark items as donated, with two external donation organizations listed (Beautiful Store, Goodwill Store Korea).</li>
+          <li>Fabric care guides, smart laundry basket, and nearby laundry, dry-cleaning, alteration, and leather care map.</li>
+        </ul>
+      </section>
+
+      <section class="card" aria-labelledby="en-built">
+        <div class="card-header">
+          <h2 id="en-built">Built, Not Open Yet</h2>
+          <span class="pill pill-built">Built</span>
+        </div>
+        <ul class="item-list">
+          <li>In-app doorstep pickup request (off for members; demo preview only, test partner adapter only).</li>
+          <li>Brand VTON partner API (sandbox only; off by default).</li>
+        </ul>
+      </section>
+
+      <section class="card" aria-labelledby="en-planned">
+        <div class="card-header">
+          <h2 id="en-planned">Planned</h2>
+          <span class="pill pill-planned">Planned</span>
+        </div>
+        <ul class="item-list">
+          <li>Selling with payment inside the app.</li>
+          <li>Two-way Google Calendar sync.</li>
+          <li>Opening doorstep pickup and the brand partner VTON API to everyone.</li>
+        </ul>
+      </section>
+
+      <section class="card card-span-full" aria-labelledby="en-arch">
+        <div class="card-header">
+          <h2 id="en-arch">Google Cloud &amp; Gemini Architecture</h2>
+        </div>
+        <ul class="item-list">
+          <li><strong>Google Cloud Backend:</strong> Express API on <strong>Cloud Run</strong> (<code>asia-northeast3</code> Seoul) deployed via keyless WIF OIDC and Artifact Registry, backed by <strong>Cloud SQL (PostgreSQL)</strong>, <strong>Cloud Storage</strong> (private &amp; scratch buckets), <strong>Secret Manager</strong>, and <strong>Cloud Scheduler</strong>.</li>
+          <li><strong>Gemini API &amp; Vertex AI Readiness:</strong> Server-side <strong>Gemini API</strong> calls (<code>@google/genai</code>, <code>generativelanguage.googleapis.com</code>) power 8-angle virtual try-on synthesis and QC, garment vision tagging and studio cutouts, weather-aware daily outfit curation, closet AI chat, and onboarding photo analysis. A <strong>Vertex AI</strong> (<code>aiplatform.googleapis.com</code>) request path is pre-wired in the VTON pipeline for enterprise migration.</li>
+          <li><strong>Google Platform APIs:</strong> <strong>Google Weather API</strong>, <strong>Google Places API (New) &amp; Street View Static API</strong> (venue backdrops and nearby care shops), and stateless <strong>Google OIDC Sign-In</strong> (PKCE, HMAC-signed state, local JWKS verification).</li>
+        </ul>
+      </section>
+
+      <section class="card card-span-full" aria-labelledby="en-biz">
+        <div class="card-header">
+          <h2 id="en-biz">Business Model, Status &amp; Contact</h2>
+        </div>
+        <dl class="kv-list">
+          <div class="kv-row">
+            <dt>Business Model</dt>
+            <dd>Freemium + <strong>iNVTRY Pro</strong> — <strong>KRW 6,900/month</strong> or <strong>KRW 59,000/year</strong> (payments in test mode).</dd>
+          </div>
+          <div class="kv-row">
+            <dt>Company Status</dt>
+            <dd>Company being set up (not registered). <strong>NVIDIA Inception</strong> member.</dd>
+          </div>
+          <div class="kv-row">
+            <dt>Fundraising</dt>
+            <dd>Raising in <strong>H1 2027</strong>.</dd>
+          </div>
+          <div class="kv-row">
+            <dt>Founder &amp; Contact</dt>
+            <dd>Raymond Moon · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></dd>
+          </div>
+        </dl>
+      </section>
+    </main>
+
+    <!-- KOREAN CONTENT -->
+    <main id="content-ko" data-lang="ko" class="card-grid" aria-label="iNVTRY 회사 소개 한국어" hidden>
+      <section class="card card-span-full" aria-labelledby="ko-what">
+        <div class="card-header">
+          <h2 id="ko-what">제품 소개</h2>
+        </div>
+        <p>
+          iNVTRY는 실제 옷장을 디지털화해 <strong>쇼핑 전 내 옷과 비교</strong>하고,
+          <strong>오늘 날씨에 맞춘 레이어드 코디를 미리 입혀보며</strong>,
+          <strong>안 입는 옷을 미착용 알림으로 찾아 구매 이력·관리 내역(개인정보 제거)이 포함된 리셀 판매 문구 키트와 기부 탭으로 정리</strong>할 수 있는 플랫폼입니다.
+        </p>
+        <p class="muted">
+          기기 내 배경 제거 시 Canvas로 WebP/PNG 재인코딩하여 업로드 전 EXIF 메타데이터를 제거하고, MediaPipe WebAssembly로 얼굴 피부톤 분석을 로컬에서 처리합니다.
+        </p>
+      </section>
+
+      <section class="card card-span-full" aria-labelledby="ko-live">
+        <div class="card-header">
+          <h2 id="ko-live">라이브 제공</h2>
+          <span class="pill pill-live">라이브</span>
+        </div>
+        <ul class="item-list item-list-columns">
+          <li>온·오프라인 쇼핑 전 내 옷장 기반 중복 구매 확인.</li>
+          <li>실시간 날씨 기반 4레이어·8각도 AI 가상 피팅 및 Three.js 3D 스튜디오 프리뷰.</li>
+          <li>온디바이스 배경 제거·EXIF 제거 및 로컬 MediaPipe WebAssembly 얼굴 피부톤 분석.</li>
+          <li>OOTD 캘린더: 원탭 "Google 캘린더에 추가" 링크 및 <code>.ics</code> 내보내기 (양방향 동기화 미지원).</li>
+          <li>옷장 리포트 및 미착용(안 입는 옷) 알림.</li>
+          <li>구매 이력과 관리 내역이 포함된 리셀 판매 문구 키트 (개인정보 자동 제거).</li>
+          <li>기부 탭: 기부 완료 상태 기록 및 외부 기부처 2곳 안내 (아름다운가게, 굿윌스토어).</li>
+          <li>의류 관리 가이드, 스마트 세탁 바구니, 주변 세탁·드라이클리닝·수선·가죽 케어 지도.</li>
+        </ul>
+      </section>
+
+      <section class="card" aria-labelledby="ko-built">
+        <div class="card-header">
+          <h2 id="ko-built">구현 완료 · 미오픈</h2>
+          <span class="pill pill-built">구현 완료</span>
+        </div>
+        <ul class="item-list">
+          <li>앱 내 방문수거(문앞 수거) 요청 (일반 회원 비활성화, 데모 프리뷰 전용 · 테스트 어댑터만 연동).</li>
+          <li>브랜드 VTON 파트너 API (샌드박스 전용 · 기본 비활성화).</li>
+        </ul>
+      </section>
+
+      <section class="card" aria-labelledby="ko-planned">
+        <div class="card-header">
+          <h2 id="ko-planned">예정</h2>
+          <span class="pill pill-planned">예정</span>
+        </div>
+        <ul class="item-list">
+          <li>앱 내 결제가 포함된 직접 판매.</li>
+          <li>Google 캘린더 양방향 동기화.</li>
+          <li>방문수거와 브랜드 파트너 VTON API의 정식 오픈.</li>
+        </ul>
+      </section>
+
+      <section class="card card-span-full" aria-labelledby="ko-arch">
+        <div class="card-header">
+          <h2 id="ko-arch">Google Cloud 및 Gemini 아키텍처</h2>
+        </div>
+        <ul class="item-list">
+          <li><strong>Google Cloud 백엔드:</strong> <strong>Cloud Run</strong>(<code>asia-northeast3</code> 서울) 기반 Express API를 키리스 WIF OIDC와 Artifact Registry로 배포하며, <strong>Cloud SQL(PostgreSQL)</strong>, <strong>Cloud Storage</strong>(프라이빗·스크래치 버킷), <strong>Secret Manager</strong>, <strong>Cloud Scheduler</strong>를 연동합니다.</li>
+          <li><strong>Gemini API &amp; Vertex AI 준비:</strong> 서버 측 <strong>Gemini API</strong>(<code>@google/genai</code>, <code>generativelanguage.googleapis.com</code>)로 8각도 가상 피팅 합성·QC, 의류 비전 태깅·스튜디오 컷아웃, 날씨 기반 데일리 코디 추천, 옷장 AI 채팅, 온보딩 사진 분석을 수행합니다. 엔터프라이즈 전환을 위한 <strong>Vertex AI</strong>(<code>aiplatform.googleapis.com</code>) 호출 경로가 VTON 파이프라인에 사전 구현되어 있습니다.</li>
+          <li><strong>Google 플랫폼 API:</strong> <strong>Google Weather API</strong>, <strong>Google Places API (New) &amp; Street View Static API</strong>(장소 배경·주변 세탁/수선소), 무상태 <strong>Google OIDC 로그인</strong>(PKCE·HMAC 서명 상태·로컬 JWKS 검증)을 사용합니다.</li>
+        </ul>
+      </section>
+
+      <section class="card card-span-full" aria-labelledby="ko-biz">
+        <div class="card-header">
+          <h2 id="ko-biz">비즈니스 모델, 현황 및 연락처</h2>
+        </div>
+        <dl class="kv-list">
+          <div class="kv-row">
+            <dt>비즈니스 모델</dt>
+            <dd>프리미엄(Freemium) + <strong>iNVTRY Pro</strong> — <strong>월 6,900원</strong> 또는 <strong>연 59,000원</strong> (결제는 테스트 모드).</dd>
+          </div>
+          <div class="kv-row">
+            <dt>법인 현황</dt>
+            <dd>법인 설립 준비 중 (미등록). <strong>NVIDIA Inception</strong> 멤버.</dd>
+          </div>
+          <div class="kv-row">
+            <dt>투자 유치</dt>
+            <dd><strong>2027년 상반기(H1 2027)</strong> 투자 유치 예정.</dd>
+          </div>
+          <div class="kv-row">
+            <dt>창업자 및 문의</dt>
+            <dd>Raymond Moon · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></dd>
+          </div>
+        </dl>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>iNVTRY · <a href="https://www.ainvtry.com" rel="noopener noreferrer">ainvtry.com</a></span>
+      <span>Raymond Moon · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var THEME_KEY = 'invtry-onepager-theme';
+      var LANG_KEY = 'ainvtry_site_lang';
+      var root = document.documentElement;
+      var btnTheme = document.getElementById('btn-theme');
+      var themeLabel = document.getElementById('theme-label');
+      var btnEn = document.getElementById('btn-lang-en');
+      var btnKo = document.getElementById('btn-lang-ko');
+      var langNodes = document.querySelectorAll('[data-lang]');
+      var currentLang = 'en';
+
+      var qTheme = null;
+      try {
+        qTheme = new URLSearchParams(window.location.search).get('theme');
+      } catch (e) {}
+      var hasQueryTheme = qTheme === 'dark' || qTheme === 'light';
+
+      function getTheme() {
+        return root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      }
+
+      function updateThemeButton() {
+        var isDark = getTheme() === 'dark';
+        if (currentLang === 'ko') {
+          themeLabel.textContent = isDark ? '라이트' : '다크';
+          btnTheme.setAttribute('aria-label', isDark ? '라이트 테마로 전환' : '다크 테마로 전환');
+        } else {
+          themeLabel.textContent = isDark ? 'Light' : 'Dark';
+          btnTheme.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+        }
+        btnTheme.setAttribute('aria-pressed', String(isDark));
+      }
+
+      function dropParam(name) {
+        try {
+          if (!window.history || !window.history.replaceState) return;
+          var params = new URLSearchParams(window.location.search);
+          if (!params.has(name)) return;
+          params.delete(name);
+          var search = params.toString();
+          var nextUrl = window.location.pathname + (search ? '?' + search : '') + window.location.hash;
+          window.history.replaceState(null, '', nextUrl);
+        } catch (e) {}
+      }
+
+      function applyTheme(theme, persist) {
+        root.setAttribute('data-theme', theme);
+        if (persist) {
+          try {
+            localStorage.setItem(THEME_KEY, theme);
+          } catch (e) {}
+          dropParam('theme');
+        }
+        updateThemeButton();
+      }
+
+      function applyLang(lang, persist) {
+        currentLang = lang === 'ko' ? 'ko' : 'en';
+        root.setAttribute('lang', currentLang);
+        document.title = currentLang === 'ko'
+          ? 'iNVTRY — 한 장 소개'
+          : 'iNVTRY — One-page overview';
+        if (persist) {
+          try {
+            localStorage.setItem(LANG_KEY, currentLang);
+          } catch (e) {}
+          dropParam('lang');
+        }
+        btnEn.setAttribute('aria-pressed', String(currentLang === 'en'));
+        btnKo.setAttribute('aria-pressed', String(currentLang === 'ko'));
+        for (var i = 0; i < langNodes.length; i++) {
+          var node = langNodes[i];
+          node.hidden = node.getAttribute('data-lang') !== currentLang;
+        }
+        updateThemeButton();
+        root.removeAttribute('data-lang-pending');
+      }
+
+      btnTheme.addEventListener('click', function () {
+        applyTheme(getTheme() === 'dark' ? 'light' : 'dark', true);
+      });
+
+      btnEn.addEventListener('click', function () {
+        applyLang('en', true);
+      });
+
+      btnKo.addEventListener('click', function () {
+        applyLang('ko', true);
+      });
+
+      if (window.matchMedia) {
+        var mq = window.matchMedia('(prefers-color-scheme: dark)');
+        var onSystemChange = function (e) {
+          if (hasQueryTheme) return;
+          var saved = null;
+          try {
+            saved = localStorage.getItem(THEME_KEY);
+          } catch (err) {}
+          if (saved !== 'dark' && saved !== 'light') {
+            applyTheme(e.matches ? 'dark' : 'light', false);
+          }
+        };
+        if (mq.addEventListener) {
+          mq.addEventListener('change', onSystemChange);
+        }
+      }
+
+      applyLang(window.__overviewLang, false);
+    })();
+  </script>
+</body>
+</html>
