@@ -667,19 +667,6 @@ export function computeEffectivePermissions(roleCode, rolePermissions, overrides
   return Array.from(effectiveSet).sort();
 }
 
-/**
- * Short test window for the label/model-name scan on the shared site demo account.
- * Photo analysis costs AI money per visitor, so it stays closed for demo visitors; this opens it
- * only until the moment below, then closes by itself even if nobody redeploys.
- */
-export const DEMO_VISION_SCAN_OPEN_UNTIL = '2026-12-22T11:30:00.000Z';
-
-export function isDemoVisionScanOpen(now = Date.now(), env = process.env) {
-  // Live server only: tests and local runs keep the demo's paid-AI block.
-  if (env.NODE_ENV !== 'production') return false;
-  return now < Date.parse(DEMO_VISION_SCAN_OPEN_UNTIL);
-}
-
 export async function getUserRbacContext(db, userRow) {
   const roleCode = await resolveUserRoleCode(db, userRow);
   const [roleMeta, rolePermissions, overrides] = await Promise.all([
@@ -687,15 +674,7 @@ export async function getUserRbacContext(db, userRow) {
     getPermissionsForRole(db, roleCode),
     getUserPermissionOverrides(db, userRow?.id),
   ]);
-  const effective = computeEffectivePermissions(roleCode, rolePermissions, overrides);
-  const permissions =
-    roleCode === SITE_DEMO_ROLE_CODE &&
-    isDemoVisionScanOpen() &&
-    !effective.includes('vision:analyze')
-      ? // The add sheet opens so the label slot can be reached; saving still needs
-        // closet:write, which the demo account does not have.
-        [...effective, 'vision:analyze', 'btn:closet:add']
-      : effective;
+  const permissions = computeEffectivePermissions(roleCode, rolePermissions, overrides);
   return {
     roleCode,
     roleMeta,
