@@ -40,9 +40,20 @@ export function resolveConfiguredPickupPartnerId(env = process.env) {
   return raw || DEFAULT_PICKUP_PARTNER_ID;
 }
 
+/**
+ * The test adapter accepts requests without any real pickup behind them, so in production it is
+ * refused unless PICKUP_ALLOW_TEST_PARTNER=true is set on purpose (staging only). Members then never
+ * see a "received" request that no partner will collect.
+ * @param {Record<string, string | undefined>} [env]
+ */
+function testPartnerAllowed(env) {
+  return String(env.NODE_ENV || '').toLowerCase() !== 'production'
+    || String(env.PICKUP_ALLOW_TEST_PARTNER || '').toLowerCase() === 'true';
+}
+
 /** @param {Record<string, string | undefined>} [env] */
 export function isPickupPartnerSupported(env = process.env) {
-  return resolveConfiguredPickupPartnerId(env) === TEST_PICKUP_PARTNER_ID;
+  return resolveConfiguredPickupPartnerId(env) === TEST_PICKUP_PARTNER_ID && testPartnerAllowed(env);
 }
 
 /**
@@ -51,7 +62,7 @@ export function isPickupPartnerSupported(env = process.env) {
  */
 export function getPickupPartnerAdapter(db, options = {}) {
   const env = options.env || process.env;
-  if (resolveConfiguredPickupPartnerId(env) !== TEST_PICKUP_PARTNER_ID) {
+  if (!isPickupPartnerSupported(env)) {
     throw new PickupPartnerUnavailableError();
   }
   return createTestPickupPartnerAdapter(db, { nowFn: options.nowFn });

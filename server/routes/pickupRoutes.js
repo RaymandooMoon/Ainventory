@@ -15,7 +15,7 @@
  */
 import { SITE_DEMO_ROLE_CODE, SITE_DEMO_USERNAME } from '../rbac.js';
 import { ONBOARDING_DEMO_AUTH_PROVIDER, isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
-import { getPickupPartnerAdapter } from '../pickupPartners/index.js';
+import { getPickupPartnerAdapter, isPickupPartnerSupported } from '../pickupPartners/index.js';
 import {
   PICKUP_CONSENT_REQUIRED_CODE,
   PICKUP_CONSENT_REQUIRED_STATUS,
@@ -159,7 +159,7 @@ export function registerPickupRoutes(router, deps) {
       !isDemo && !req.isSampleGuest && !req.isSampleDemo && Number(req.user.id || 0) > 0;
     return res.json({
       ok: true,
-      enabled: isPickupRequestsEnabled(env) && isRegularMember,
+      enabled: isPickupRequestsEnabled(env) && isRegularMember && isPickupPartnerSupported(env),
       preview: isDemo && isPickupDemoPreviewEnabled(env),
     });
   });

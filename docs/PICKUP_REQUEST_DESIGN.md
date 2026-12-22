@@ -106,3 +106,6 @@
    - **Apple App Store (App Privacy)**: `물리적 주소(Physical Address)`, `전화번호(Phone Number)`, `기타 사용자 콘텐츠(출입 안내)`를 `앱 기능`·`사용자와 연결됨: 예`·`추적: 아니오`로 추가.
    - **Google Play (Data safety)**: 주소·전화번호 수집 및 파트너 공유 여부, 암호화 전송·저장 및 삭제 요청 가능 여부 갱신.
 5. **운영 키 · 파트너 어댑터 · 프로세스 맵**: 운영 전용 `PII_FIELD_ENCRYPTION_KEY`(또는 Cloud KMS 봉투 암호화)를 Secret Manager와 `docs/PRODUCTION_SECRETS_CHECKLIST.json`에 등록하고, 계약된 실 파트너 어댑터 구현·`PICKUP_PARTNER` 설정 및 `src/contracts/userProcessMap.ts` 연결을 완료.
+
+## 운영에서 테스트 연결부 차단
+운영(NODE_ENV=production)에서는 테스트 연결부를 쓰지 않는다. 실제 파트너 연결부가 생기기 전에는 회원용 플래그를 켜도 신청이 503으로 막힌다. 스테이징처럼 일부러 시험할 때만 PICKUP_ALLOW_TEST_PARTNER=true를 둔다. 데모 미리보기는 브라우저 안에서만 돌아서 이 설정과 상관없다.

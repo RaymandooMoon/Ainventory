@@ -369,3 +369,12 @@ describe('src/services/pickupRequestModel — step validation and preview adapte
     assert.deepEqual(previewList.map((g) => g.id), [1, 2, 4]);
   });
 });
+
+describe('pickup partner in production', () => {
+  it('refuses the test adapter in production unless it is allowed on purpose', () => {
+    assert.equal(isPickupPartnerSupported({ NODE_ENV: 'production' }), false);
+    assert.throws(() => getPickupPartnerAdapter(null, { env: { NODE_ENV: 'production' } }), PickupPartnerUnavailableError);
+    assert.equal(isPickupPartnerSupported({ NODE_ENV: 'production', PICKUP_ALLOW_TEST_PARTNER: 'true' }), true);
+    assert.equal(isPickupPartnerSupported({ NODE_ENV: 'test' }), true);
+  });
+});
