@@ -778,12 +778,25 @@
         btnTheme.setAttribute('aria-pressed', String(isDark));
       }
 
+      function dropParam(name) {
+        try {
+          if (!window.history || !window.history.replaceState) return;
+          var params = new URLSearchParams(window.location.search);
+          if (!params.has(name)) return;
+          params.delete(name);
+          var search = params.toString();
+          var nextUrl = window.location.pathname + (search ? '?' + search : '') + window.location.hash;
+          window.history.replaceState(null, '', nextUrl);
+        } catch (e) {}
+      }
+
       function applyTheme(theme, persist) {
         root.setAttribute('data-theme', theme);
         if (persist) {
           try {
             localStorage.setItem(THEME_KEY, theme);
           } catch (e) {}
+          dropParam('theme');
         }
         updateThemeButton();
       }
@@ -798,6 +811,7 @@
           try {
             localStorage.setItem(LANG_KEY, currentLang);
           } catch (e) {}
+          dropParam('lang');
         }
         btnEn.setAttribute('aria-pressed', String(currentLang === 'en'));
         btnKo.setAttribute('aria-pressed', String(currentLang === 'ko'));
