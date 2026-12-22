@@ -317,7 +317,7 @@ export function getInBodyThresholds(gender = 'male') {
  */
 export function computeBmi(heightCm, weightKg) {
   const h = Math.max(100, Math.min(230, Number(heightCm) || 172));
-  const w = Math.max(30, Math.min(180, Number(weightKg) || 66));
+  const w = Math.max(30, Math.min(200, Number(weightKg) || 66));
   return Number((w / (h / 100) ** 2).toFixed(1));
 }
 
@@ -561,7 +561,7 @@ export function getRepresentativeMetricsForInBodyCell(cellId, gender = 'male', h
   };
 
   const target = targets[cellId] || targets.balanced;
-  const weightKg = Math.max(35, Math.min(160, Math.round(target.targetBmi * hM * hM)));
+  const weightKg = Math.max(35, Math.min(200, Math.round(target.targetBmi * hM * hM)));
   const bodyFatPct = Number(Math.max(5, Math.min(48, target.targetBf)).toFixed(1));
   return { weightKg, bodyFatPct, key: target.key };
 }

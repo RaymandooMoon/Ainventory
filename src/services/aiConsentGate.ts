@@ -61,6 +61,34 @@ export function hasAiProcessingConsent(): boolean {
   return !state.gated || Boolean(state.consentAt);
 }
 
+/**
+ * Refreshes the gate from a live source (e.g. GET /auth/me) before uploading a photo so
+ * consent withdrawn on another tab or device stops the upload before bytes leave the device.
+ * Ungated accounts (sample/site demo) pass without a server check. For gated accounts,
+ * any failed or empty live read clears cached consent (fail closed).
+ */
+export async function verifyAndSyncAiConsent<T extends AiConsentUserLike>(
+  readCurrentUser: () => Promise<T | null>,
+  fallbackUser?: AiConsentUserLike | null
+): Promise<{ verified: boolean; user: T | null }> {
+  const gated = fallbackUser !== undefined ? isAiConsentGatedUser(fallbackUser) : state.gated;
+  if (!gated) {
+    return { verified: true, user: null };
+  }
+  try {
+    const freshUser = await readCurrentUser();
+    if (!freshUser) {
+      state = { gated: true, consentAt: null };
+      return { verified: false, user: null };
+    }
+    syncAiConsentFromUser(freshUser);
+    return { verified: true, user: freshUser };
+  } catch {
+    state = { gated: true, consentAt: null };
+    return { verified: false, user: null };
+  }
+}
+
 export function registerAiConsentPrompt(handler: AiConsentPromptHandler): () => void {
   promptHandler = handler;
   return () => {

@@ -13,6 +13,7 @@ import {
   registerAiConsentPrompt,
   requestAiProcessingConsent,
   syncAiConsentFromUser,
+  verifyAndSyncAiConsent,
 } from '../../src/services/aiConsentGate.ts';
 import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 import { resolveStudioStatusCapsule } from '../../src/services/studioStatusCapsule.ts';
@@ -99,6 +100,34 @@ describe('AI processing consent gate', () => {
     assert.equal(hasAiProcessingConsent(), false);
   });
 
+  it('verifyAndSyncAiConsent catches withdrawal elsewhere and fails closed on live check errors', async () => {
+    syncAiConsentFromUser({ id: 3, aiProcessingConsentAt: '2026-12-21T00:00:00.000Z' });
+    assert.equal(hasAiProcessingConsent(), true);
+
+    const withdrawn = await verifyAndSyncAiConsent(async () => ({
+      id: 3,
+      aiProcessingConsentAt: null,
+    }));
+    assert.equal(withdrawn.verified, true);
+    assert.equal(hasAiProcessingConsent(), false);
+    assert.equal(await ensureAiProcessingConsent(), false);
+
+    syncAiConsentFromUser({ id: 3, aiProcessingConsentAt: '2026-12-21T00:00:00.000Z' });
+    const errored = await verifyAndSyncAiConsent(async () => {
+      throw new Error('network error');
+    });
+    assert.equal(errored.verified, false);
+    assert.equal(hasAiProcessingConsent(), false);
+
+    let called = 0;
+    const ungated = await verifyAndSyncAiConsent(async () => {
+      called += 1;
+      return null;
+    }, { id: 0, isSampleDemo: true });
+    assert.equal(ungated.verified, true);
+    assert.equal(called, 0);
+  });
+
   it('recognises the server 428 body and maps it to a calm studio message', () => {
     const err = { status: 428, data: { code: 'AI_CONSENT_REQUIRED' } };
     assert.equal(isAiConsentRequiredError(err), true);
@@ -125,6 +154,19 @@ describe('AI processing consent gate', () => {
     assert.match(AI_CONSENT_COPY.sentItems[0].en, /face/);
     assert.match(AI_CONSENT_COPY.recipient.en, /Google Gemini API/);
     assert.match(AI_CONSENT_COPY.declineNote.en, /say no/);
+    assert.doesNotMatch(AI_CONSENT_COPY.declineNote.en, /Nothing is sent/i);
+    // Every inference requested in the onboarding prompt must be disclosed in both KO and EN.
+    for (const token of ['성별', '연령대', '키', '몸무게', '체지방률', '체형']) {
+      assert.ok(AI_CONSENT_COPY.desc.ko.includes(token), `desc.ko missing ${token}`);
+      assert.ok(AI_CONSENT_COPY.purpose.ko.includes(token), `purpose.ko missing ${token}`);
+    }
+    for (const token of ['gender', 'age group', 'height', 'weight', 'body fat', 'build']) {
+      assert.ok(AI_CONSENT_COPY.desc.en.toLowerCase().includes(token), `desc.en missing ${token}`);
+      assert.ok(
+        AI_CONSENT_COPY.purpose.en.toLowerCase().includes(token),
+        `purpose.en missing ${token}`
+      );
+    }
     // No unverifiable promises about Google's data handling.
     for (const pair of pairs) {
       assert.doesNotMatch(pair.en, /train/i);

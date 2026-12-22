@@ -30,7 +30,9 @@ import { type AvatarArchetypePreset, patchAvatarSpec } from '../../services/avat
 import {
   clearAiConsentDeclineCooldown,
   ensureAiProcessingConsent,
+  syncAiConsentFromUser,
 } from '../../services/aiConsentGate.ts';
+import { refreshAiProcessingConsent } from '../../services/aiConsentService.ts';
 import { saveMemorizedFaceIdentity } from '../../services/faceMemoryStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone.ts';
 import {
@@ -67,6 +69,22 @@ import type { LoginThreeVariantId } from '../auth/loginThreeVariants.ts';
 import '../auth/loginAtelier.css';
 import InBodyMatrixChart from './InBodyMatrixChart.tsx';
 import OnboardingLiveStage from './OnboardingLiveStage.tsx';
+import {
+  BODY_ESTIMATE_FIELD_COPY,
+  type OnboardingBodyFieldsState,
+  applyDeclinedConsentBodyState,
+  applyDemographicDefaultBodyFields,
+  applyOnboardingPhotoEstimate,
+  applyPhotoBodyEstimate,
+  applyWithdrawnConsentBodyState,
+  createInitialBodyFieldsState,
+  editHeightInput,
+  editWeightInput,
+  getOnboardingBodyStepSubtitle,
+  nudgeHeightInput,
+  nudgeWeightInput,
+  parseOnboardingBodyFields,
+} from './onboardingBodyEstimate.ts';
 import StarterStylePickerModal from './StarterStylePickerModal.tsx';
 import './onboardingAtelier.css';
 
@@ -157,20 +175,24 @@ export default function OnboardingWizardModal({
   const [step, setStep] = useState<OnboardingStepKey>(initialStep);
   const [gender, setGender] = useState<'male' | 'female'>(prefilledGender);
   const [ageGroup, setAgeGroup] = useState<string>(initialAgeGroup);
-  const [heightCm, setHeightCm] = useState<number>(
-    Number(user.heightCm) >= 100 ? Math.round(Number(user.heightCm)) : demographicDefaults.heightCm
-  );
-  const [weightKg, setWeightKg] = useState<number>(
-    Number(user.weightKg) >= 30 ? Math.round(Number(user.weightKg)) : demographicDefaults.weightKg
+  const [bodyFields, setBodyFields] = useState<OnboardingBodyFieldsState>(() =>
+    createInitialBodyFieldsState(user.heightCm, user.weightKg, demographicDefaults)
   );
   const [bodyFatPct, setBodyFatPct] = useState<number>(
     Number(user.bodyFatPct) >= 4 && Number(user.bodyFatPct) <= 55
       ? Number(Number(user.bodyFatPct).toFixed(1))
       : defaultBodyFat
   );
-  const [bodyManuallyEdited, setBodyManuallyEdited] = useState<boolean>(
-    Number(user.heightCm) >= 100 && Number(user.weightKg) >= 30
+  const { heightCm: parsedHeightCm, weightKg: parsedWeightKg } = useMemo(
+    () => parseOnboardingBodyFields(bodyFields),
+    [bodyFields]
   );
+  const currentDemographicDefaults = useMemo(
+    () => getDefaultBodyStatsForDemographic(gender, ageGroup),
+    [gender, ageGroup]
+  );
+  const effectiveHeightCm = parsedHeightCm ?? currentDemographicDefaults.heightCm;
+  const effectiveWeightKg = parsedWeightKg ?? currentDemographicDefaults.weightKg;
 
   const initialSeason = normalizeSeasonKey(user.personalColor || 'autumn_warm');
   const [personalColor, setPersonalColor] = useState<PersonalColorSeasonKey>(initialSeason);
@@ -182,8 +204,10 @@ export default function OnboardingWizardModal({
     user.onboarding?.steps?.photo_capture === 'photo' || user.onboarding?.steps?.skin_face === 'photo'
   );
   const [aiEstimate, setAiEstimate] = useState<OnboardingPhotoEstimate | null>(null);
-  // The user said "not now" to sending the photo to Gemini: on-device skin tone only.
-  const [aiAnalysisSkipped, setAiAnalysisSkipped] = useState(false);
+  // Tracks why AI body pre-analysis was skipped so the UI never overstates on-device-only handling.
+  const [aiSkipReason, setAiSkipReason] = useState<'none' | 'declined' | 'withdrawn' | 'unverified'>(
+    'none'
+  );
   const [analyzingPhoto, setAnalyzingPhoto] = useState<boolean>(false);
 
   const savedStarterStyle = user.onboarding?.steps?.starter_style;
@@ -201,6 +225,8 @@ export default function OnboardingWizardModal({
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>('luxury');
   const [navOpacity, setNavOpacity] = useState<number>(() => getStoredNavOpacity());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const heightInputRef = useRef<HTMLInputElement | null>(null);
+  const weightInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync live transparency slider changes triggered from anywhere (Settings or Onboarding topbar)
   useEffect(() => {
@@ -221,19 +247,26 @@ export default function OnboardingWizardModal({
     () =>
       classifyInBodyType({
         gender,
-        heightCm,
-        weightKg,
+        heightCm: effectiveHeightCm,
+        weightKg: effectiveWeightKg,
         bodyFatPct,
         ageGroup,
       }),
-    [gender, heightCm, weightKg, bodyFatPct, ageGroup]
+    [gender, effectiveHeightCm, effectiveWeightKg, bodyFatPct, ageGroup]
   );
 
   const starterStyleMeta = useMemo(() => getStarterStyleMeta(starterStyle), [starterStyle]);
 
   const starterProfile = useMemo(
-    () => ({ personalColor, gender, ageGroup, heightCm, weightKg, bodyShape: inbody.canonicalBodyShape }),
-    [personalColor, gender, ageGroup, heightCm, weightKg, inbody.canonicalBodyShape]
+    () => ({
+      personalColor,
+      gender,
+      ageGroup,
+      heightCm: effectiveHeightCm,
+      weightKg: effectiveWeightKg,
+      bodyShape: inbody.canonicalBodyShape,
+    }),
+    [personalColor, gender, ageGroup, effectiveHeightCm, effectiveWeightKg, inbody.canonicalBodyShape]
   );
 
   const starterCapsulePreview = useMemo(
@@ -265,10 +298,9 @@ export default function OnboardingWizardModal({
     if (genderLocked || nextGender === gender) return;
     triggerHaptic('selection');
     setGender(nextGender);
-    if (!bodyManuallyEdited) {
-      const defaults = getDefaultBodyStatsForDemographic(nextGender, ageGroup);
-      setHeightCm(defaults.heightCm);
-      setWeightKg(defaults.weightKg);
+    const defaults = getDefaultBodyStatsForDemographic(nextGender, ageGroup);
+    setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
+    if (bodyFields.source === 'default') {
       setBodyFatPct(getDefaultBodyFatPctForDemographic(nextGender, ageGroup));
     }
   };
@@ -276,48 +308,79 @@ export default function OnboardingWizardModal({
   const handleSelectAgeGroup = (nextAgeGroup: string) => {
     triggerHaptic('selection');
     setAgeGroup(nextAgeGroup);
-    if (!bodyManuallyEdited) {
-      const defaults = getDefaultBodyStatsForDemographic(gender, nextAgeGroup);
-      setHeightCm(defaults.heightCm);
-      setWeightKg(defaults.weightKg);
+    const defaults = getDefaultBodyStatsForDemographic(gender, nextAgeGroup);
+    setBodyFields((prev) => applyDemographicDefaultBodyFields(prev, defaults));
+    if (bodyFields.source === 'default') {
       setBodyFatPct(getDefaultBodyFatPctForDemographic(gender, nextAgeGroup));
     }
   };
 
   const handleNudgeHeight = (delta: number) => {
     triggerHaptic('selection');
-    setBodyManuallyEdited(true);
-    setHeightCm((prev) => Math.max(130, Math.min(220, prev + delta)));
+    setErrorMsg('');
+    setBodyFields((prev) => nudgeHeightInput(prev, delta, currentDemographicDefaults.heightCm));
   };
 
   const handleNudgeWeight = (delta: number) => {
     triggerHaptic('selection');
-    setBodyManuallyEdited(true);
-    setWeightKg((prev) => Math.max(35, Math.min(160, prev + delta)));
+    setErrorMsg('');
+    setBodyFields((prev) => nudgeWeightInput(prev, delta, currentDemographicDefaults.weightKg));
+  };
+
+  const handleHeightTextChange = (rawValue: string) => {
+    setErrorMsg('');
+    setBodyFields((prev) => editHeightInput(prev, rawValue));
+  };
+
+  const handleWeightTextChange = (rawValue: string) => {
+    setErrorMsg('');
+    setBodyFields((prev) => editWeightInput(prev, rawValue));
   };
 
   const handleChangeBodyFat = (nextValue: number) => {
-    setBodyManuallyEdited(true);
     setBodyFatPct(Number(Math.max(5, Math.min(48, nextValue)).toFixed(1)));
   };
 
   const handleSelectInBodyCell = (cellId: string) => {
-    const target = getRepresentativeMetricsForInBodyCell(cellId, gender, heightCm);
-    setBodyManuallyEdited(true);
-    setWeightKg(target.weightKg);
+    const target = getRepresentativeMetricsForInBodyCell(cellId, gender, effectiveHeightCm);
+    setErrorMsg('');
+    setBodyFields((prev) => ({
+      ...prev,
+      weightInput: String(target.weightKg),
+      source: 'manual',
+    }));
     setBodyFatPct(target.bodyFatPct);
   };
 
   const handlePhotoFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file || analyzingPhoto) return;
+
+    // Always check the live consent state before uploading any photo so consent
+    // withdrawn on another tab or device stops the upload before bytes leave.
+    const liveConsent = await refreshAiProcessingConsent(user);
+    if (
+      liveConsent.user &&
+      (liveConsent.user.aiProcessingConsentAt ?? null) !== (user.aiProcessingConsentAt ?? null)
+    ) {
+      onUserUpdated(liveConsent.user);
+    }
 
     // A new photo is a fresh tap: ask again even right after an earlier "not now".
     clearAiConsentDeclineCooldown();
-    const aiAllowed = await ensureAiProcessingConsent();
-    setAiAnalysisSkipped(!aiAllowed);
-    if (!aiAllowed) setAiEstimate(null);
+    const aiAllowed = liveConsent.verified ? await ensureAiProcessingConsent() : false;
+    if (!liveConsent.verified) {
+      setAiSkipReason('unverified');
+      setAiEstimate(null);
+      setBodyFields((prev) => applyPhotoBodyEstimate(null, prev));
+    } else if (!aiAllowed) {
+      setAiSkipReason('declined');
+      setAiEstimate(null);
+      setBodyFields((prev) => applyDeclinedConsentBodyState(prev));
+    } else {
+      setAiSkipReason('none');
+    }
 
     setAnalyzingPhoto(true);
     setErrorMsg('');
@@ -331,8 +394,8 @@ export default function OnboardingWizardModal({
         aiAllowed
           ? analyzeOnboardingPhoto({
               imageDataUrl: resizedUrl,
-              hintGender: user.gender || gender,
-              hintAgeGroup: user.ageGroup || ageGroup,
+              hintGender: gender,
+              hintAgeGroup: ageGroup,
             })
           : Promise.resolve(null),
       ]);
@@ -371,26 +434,75 @@ export default function OnboardingWizardModal({
         }).catch(() => {});
       }
 
-      if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.aiSkippedReason) {
-        // Server-side consent check disagreed with ours (e.g. withdrawn elsewhere).
-        setAiAnalysisSkipped(true);
-      }
-      if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.estimate) {
-        const est = aiOutcome.value.estimate;
-        setAiEstimate(est);
-        if (!genderLocked && (est.gender === 'male' || est.gender === 'female')) {
-          setGender(est.gender);
+      let moveToManualStep = !aiAllowed;
+      if (aiAllowed) {
+        if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.aiSkippedReason) {
+          // Server-side consent check disagreed with ours (e.g. withdrawn in a race).
+          // Sync local consent state and do not claim only on-device processing occurred.
+          const revokedUser: UserProfile = { ...(liveConsent.user ?? user), aiProcessingConsentAt: null };
+          syncAiConsentFromUser(revokedUser);
+          onUserUpdated(revokedUser);
+          moveToManualStep = true;
+          setAiSkipReason('withdrawn');
+          setAiEstimate(null);
+          setBodyFields((prev) => applyWithdrawnConsentBodyState(prev));
+        } else if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.estimate) {
+          const applied = applyOnboardingPhotoEstimate({
+            estimate: aiOutcome.value.estimate,
+            bodyEstimate: aiOutcome.value.bodyEstimate ?? null,
+            prevGender: gender,
+            prevAgeGroup: ageGroup,
+            prevBodyFields: bodyFields,
+            prevBodyFatPct: bodyFatPct,
+            genderLocked,
+          });
+          setAiEstimate(applied.aiEstimate);
+          if (applied.gender !== gender) {
+            setGender(applied.gender);
+          }
+          if (applied.ageGroup !== ageGroup) {
+            setAgeGroup(applied.ageGroup);
+          }
+          setBodyFields(applied.bodyFields);
+          if (applied.bodyFatPct !== bodyFatPct) {
+            setBodyFatPct(applied.bodyFatPct);
+          }
+        } else {
+          setAiEstimate(null);
+          setBodyFields((prev) => applyPhotoBodyEstimate(null, prev));
         }
-        if (est.ageGroup) setAgeGroup(est.ageGroup);
-        if (est.heightCm >= 130) setHeightCm(Math.round(est.heightCm));
-        if (est.weightKg >= 35) setWeightKg(Math.round(est.weightKg));
-        if (est.bodyFatPct >= 5) setBodyFatPct(Number(est.bodyFatPct.toFixed(1)));
-        setBodyManuallyEdited(true);
       }
 
       setFacePhotoUrl(portraitUrl);
       setPhotoAnalyzed(true);
       triggerHaptic('medium');
+
+      if (moveToManualStep) {
+        // AI body estimation did not run: keep on-device skin tone locally and move to manual entry.
+        const mst = findClosestMstFromHex(nextHex);
+        const swatch = getMstSwatch(mst.level, mst.undertone);
+        const nextSeasonMeta = SEASON_BEST_SWATCHES[nextSeason] || SEASON_BEST_SWATCHES.autumn_warm;
+        saveStoredSkinProfile({
+          skinToneHex: nextHex,
+          personalColor: nextSeason,
+          personalColorLabelKo: nextSeasonMeta.labelKo,
+          gender,
+          mstLevel: mst.level,
+          mstUndertone: mst.undertone,
+          mstCode: swatch.code,
+          ...(portraitUrl ? { portraitDataUrl: portraitUrl } : {}),
+        });
+        patchAvatarSpec({
+          appearance: {
+            skinToneHex: nextHex,
+            personalColor: nextSeason,
+            mstLevel: mst.level,
+            mstUndertone: mst.undertone,
+            ...(portraitUrl ? { facePhotoUrl: portraitUrl } : {}),
+          },
+        });
+        setStep('identity_body');
+      }
     } catch (err) {
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
@@ -480,45 +592,70 @@ export default function OnboardingWizardModal({
       }
 
       if (step === 'identity_body') {
+        const parsed = parseOnboardingBodyFields(bodyFields);
+        if (parsed.heightCm === null || parsed.weightKg === null) {
+          setErrorMsg(
+            tx(
+              lang,
+              '키(100~230cm)와 몸무게(30~200kg)를 입력해 주세요.',
+              'Please enter your height (100–230 cm) and weight (30–200 kg).'
+            )
+          );
+          if (parsed.heightCm === null) {
+            heightInputRef.current?.focus();
+          } else {
+            weightInputRef.current?.focus();
+          }
+          return;
+        }
+        const confirmedHeightCm = parsed.heightCm;
+        const confirmedWeightKg = parsed.weightKg;
+        const confirmedInbody = classifyInBodyType({
+          gender,
+          heightCm: confirmedHeightCm,
+          weightKg: confirmedWeightKg,
+          bodyFatPct,
+          ageGroup,
+        });
         const res = await saveOnboardingProgress({
           status: 'in_progress',
           currentStep: 'closet_seed',
           gender,
           lockGender: true,
           ageGroup,
-          heightCm,
-          weightKg,
+          heightCm: confirmedHeightCm,
+          weightKg: confirmedWeightKg,
           bodyFatPct,
-          inbodyType: inbody.key,
-          bodyShape: inbody.canonicalBodyShape,
+          inbodyType: confirmedInbody.key,
+          bodyShape: confirmedInbody.canonicalBodyShape,
           personalColor,
           skinToneHex,
-          stepsPatch: { identity_body: true },
+          stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual', identity_body: true },
         });
         saveStoredBodySpec({
           gender,
-          heightCm,
-          weightKg,
+          heightCm: confirmedHeightCm,
+          weightKg: confirmedWeightKg,
           bodyFatPct,
-          inbodyType: inbody.key,
-          bodyShape: inbody.parametricBodyShape as BodyShapeKey,
-          shoulderScale: inbody.morphScales.shoulderScale,
-          waistScale: inbody.morphScales.waistScale,
-          hipScale: inbody.morphScales.hipScale,
+          inbodyType: confirmedInbody.key,
+          bodyShape: confirmedInbody.parametricBodyShape as BodyShapeKey,
+          shoulderScale: confirmedInbody.morphScales.shoulderScale,
+          waistScale: confirmedInbody.morphScales.waistScale,
+          hipScale: confirmedInbody.morphScales.hipScale,
         });
         patchAvatarSpec({
           framePreset: gender === 'female' ? 'feminine' : 'masculine',
-          archetypePreset: inbody.archetypePreset as AvatarArchetypePreset,
+          archetypePreset: confirmedInbody.archetypePreset as AvatarArchetypePreset,
           anthropometrics: {
-            heightCm,
-            weightKg,
-            shoulderScale: inbody.morphScales.shoulderScale,
-            chestScale: inbody.morphScales.chestScale,
-            waistScale: inbody.morphScales.waistScale,
-            abdomenScale: inbody.morphScales.abdomenScale,
-            hipScale: inbody.morphScales.hipScale,
-            armMassScale: inbody.morphScales.armMassScale,
-            legMassScale: inbody.morphScales.legMassScale,
+            heightCm: confirmedHeightCm,
+            weightKg: confirmedWeightKg,
+            shoulderScale: confirmedInbody.morphScales.shoulderScale,
+            chestScale: confirmedInbody.morphScales.chestScale,
+            waistScale: confirmedInbody.morphScales.waistScale,
+            abdomenScale: confirmedInbody.morphScales.abdomenScale,
+            hipScale: confirmedInbody.morphScales.hipScale,
+            armMassScale: confirmedInbody.morphScales.armMassScale,
+            legMassScale: confirmedInbody.morphScales.legMassScale,
           },
         });
         if (res?.user) onUserUpdated(res.user);
@@ -661,6 +798,37 @@ export default function OnboardingWizardModal({
 
   const bfMin = gender === 'female' ? 12 : 5;
   const bfMax = gender === 'female' ? 40 : 34;
+  const bodyStepSubtitle = getOnboardingBodyStepSubtitle(bodyFields.source);
+  const metricNote =
+    bodyFields.source === 'photo_estimate'
+      ? {
+          kind: 'prefilled' as const,
+          text: tx(lang, BODY_ESTIMATE_FIELD_COPY.prefilled.ko, BODY_ESTIMATE_FIELD_COPY.prefilled.en),
+        }
+      : bodyFields.source === 'photo_unavailable'
+        ? {
+            kind: 'unavailable' as const,
+            text: tx(
+              lang,
+              BODY_ESTIMATE_FIELD_COPY.unavailable.ko,
+              BODY_ESTIMATE_FIELD_COPY.unavailable.en
+            ),
+          }
+        : bodyFields.source === 'consent_declined'
+          ? {
+              kind: 'declined' as const,
+              text: tx(lang, BODY_ESTIMATE_FIELD_COPY.declined.ko, BODY_ESTIMATE_FIELD_COPY.declined.en),
+            }
+          : bodyFields.source === 'consent_withdrawn'
+            ? {
+                kind: 'withdrawn' as const,
+                text: tx(
+                  lang,
+                  BODY_ESTIMATE_FIELD_COPY.withdrawn.ko,
+                  BODY_ESTIMATE_FIELD_COPY.withdrawn.en
+                ),
+              }
+            : null;
 
   const sheetNode = (
     <div className="ob-sheet" data-onboarding-step={step}>
@@ -717,8 +885,8 @@ export default function OnboardingWizardModal({
               <p className="ob-subtitle">
                 {tx(
                   lang,
-                  '사진 1장만 올리면 성별·연령대·인바디 체형과 피부톤을 AI가 먼저 채워드립니다. 다음 단계에서 바로 미세조정할 수 있어요.',
-                  'Upload one photo and AI will prefill your gender, age group, InBody build, and skin tone — ready to fine-tune next.'
+                  '사진 1장을 올리면 피부톤을 분석하고, AI 처리에 동의하면 사진에서 추정할 수 있을 때 성별·연령대·키·몸무게·체지방률과 체형을 미리 채워 드려요. 다음 단계에서 직접 입력하거나 바로 고칠 수 있어요.',
+                  'Upload one photo to analyze skin tone and, with AI consent, prefill your gender, age group, height, weight, body fat, and build when the photo allows it. You can enter or edit every value next.'
                 )}
               </p>
             </div>
@@ -766,8 +934,8 @@ export default function OnboardingWizardModal({
                     <p className="ob-subtitle" style={{ marginTop: 4, fontSize: '0.76rem' }}>
                       {tx(
                         lang,
-                        '얼굴 · 상반신 · 전신 모두 가능 (자연광 정면 권장)',
-                        'Portrait, upper-body, or full-body photo in natural light'
+                        '자연광 전신 사진 권장 (전신이 보여야 키·몸무게 추정)',
+                        'Full-body photo in natural light recommended (full body needed to estimate height & weight)'
                       )}
                     </p>
                   </div>
@@ -777,8 +945,8 @@ export default function OnboardingWizardModal({
                 <Lock size={11} />
                 {tx(
                   lang,
-                  '원본 사진은 기기 로컬에만 보관되며 서버에 저장되지 않습니다',
-                  'Original photo stays on your device and is never stored on servers'
+                  '사진은 기기에만 보관되며 서버에 저장하지 않아요. 동의한 경우에만 프로필·체형 추정과 실사 피팅에 일시 전송돼요.',
+                  'Your photo stays on your device and is never stored on our servers. It is sent transiently only with your consent for profile and body estimation and realistic try-on.'
                 )}
               </span>
             </button>
@@ -799,26 +967,55 @@ export default function OnboardingWizardModal({
                     {gender === 'female' ? tx(lang, '여성', 'Female') : tx(lang, '남성', 'Male')}
                   </span>
                   <span className="ob-meta-chip">{ageGroupLabel}</span>
-                  <span className="ob-meta-chip">
-                    {isEn ? inbody.labelEn : inbody.labelKo} · BMI {inbody.bmi.toFixed(1)}
-                  </span>
+                  {bodyFields.source === 'photo_estimate' &&
+                    parsedHeightCm !== null &&
+                    parsedWeightKg !== null && (
+                      <>
+                        <span className="ob-meta-chip">
+                          {parsedHeightCm}cm · {parsedWeightKg}kg
+                        </span>
+                        <span className="ob-meta-chip">
+                          {isEn ? inbody.labelEn : inbody.labelKo} · BMI {inbody.bmi.toFixed(1)}
+                        </span>
+                      </>
+                    )}
                   <span className="ob-meta-chip">
                     <span className="ob-swatch-dot" style={{ width: 11, height: 11, background: skinToneHex }} />
                     {isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
                   </span>
                 </div>
-                {aiEstimate && (
+                {bodyFields.source === 'photo_estimate' && (
+                  <p className="ob-inbody-caption" data-onboarding-estimate-note="prefilled">
+                    {tx(lang, BODY_ESTIMATE_FIELD_COPY.prefilled.ko, BODY_ESTIMATE_FIELD_COPY.prefilled.en)}
+                  </p>
+                )}
+                {aiEstimate && bodyFields.source === 'photo_estimate' && (
                   <p className="ob-inbody-caption">
                     {isEn ? aiEstimate.summaryEn : aiEstimate.summaryKo}
                   </p>
                 )}
-                {aiAnalysisSkipped && (
-                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="true">
+                {bodyFields.source === 'photo_unavailable' && aiSkipReason === 'none' && (
+                  <p className="ob-inbody-caption" data-onboarding-estimate-note="unavailable">
                     {tx(
                       lang,
-                      '사진은 기기에서 피부톤만 봤어요. 체형은 다음 단계에서 직접 맞춰 주세요.',
-                      'We only checked skin tone on your device. Set your build in the next step.'
+                      BODY_ESTIMATE_FIELD_COPY.unavailableNextStep.ko,
+                      BODY_ESTIMATE_FIELD_COPY.unavailableNextStep.en
                     )}
+                  </p>
+                )}
+                {aiSkipReason === 'declined' && (
+                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="true">
+                    {tx(lang, BODY_ESTIMATE_FIELD_COPY.declined.ko, BODY_ESTIMATE_FIELD_COPY.declined.en)}
+                  </p>
+                )}
+                {aiSkipReason === 'withdrawn' && (
+                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="withdrawn">
+                    {tx(lang, BODY_ESTIMATE_FIELD_COPY.withdrawn.ko, BODY_ESTIMATE_FIELD_COPY.withdrawn.en)}
+                  </p>
+                )}
+                {aiSkipReason === 'unverified' && (
+                  <p className="ob-inbody-caption" data-onboarding-ai-skipped="unverified">
+                    {tx(lang, BODY_ESTIMATE_FIELD_COPY.unverified.ko, BODY_ESTIMATE_FIELD_COPY.unverified.en)}
                   </p>
                 )}
               </div>
@@ -876,18 +1073,8 @@ export default function OnboardingWizardModal({
               <h2 id="ob-step-title" className="ob-title">
                 {tx(lang, '파악된 프로필과 인바디 체형을 맞춰주세요', 'Fine-Tune Profile & InBody')}
               </h2>
-              <p className="ob-subtitle">
-                {photoAnalyzed
-                  ? tx(
-                      lang,
-                      '사진 분석 결과를 미리 채워두었습니다. 인바디 차트 칸을 탭하거나 수치로 미세조정하세요.',
-                      'Prefilled from your photo. Tap any InBody cell or fine-tune metrics below.'
-                    )
-                  : tx(
-                      lang,
-                      '성별·연령대 평균 체형이 자동 세팅되었습니다. 인바디 차트와 수치로 미세조정하세요.',
-                      'Prefilled with demographic averages. Tap any InBody cell or fine-tune below.'
-                    )}
+              <p className="ob-subtitle" data-onboarding-body-source={bodyFields.source}>
+                {tx(lang, bodyStepSubtitle.ko, bodyStepSubtitle.en)}
               </p>
             </div>
 
@@ -931,7 +1118,7 @@ export default function OnboardingWizardModal({
                   </span>
                 ) : (
                   <span className="ob-micro-hint">
-                    {photoAnalyzed
+                    {aiEstimate
                       ? tx(lang, '사진에서 자동 감지 · 확정 후 변경 불가', 'Detected from photo · Permanent')
                       : tx(lang, '확정 후 변경 불가', 'Permanent once confirmed')}
                   </span>
@@ -990,8 +1177,8 @@ export default function OnboardingWizardModal({
             {/* Interactive InBody 2D Matrix Chart */}
             <InBodyMatrixChart
               gender={gender}
-              heightCm={heightCm}
-              weightKg={weightKg}
+              heightCm={effectiveHeightCm}
+              weightKg={effectiveWeightKg}
               bodyFatPct={bodyFatPct}
               ageGroup={ageGroup}
               lang={lang}
@@ -1000,8 +1187,19 @@ export default function OnboardingWizardModal({
 
             {/* Height, Weight & Body Fat % Fine-Tune Steppers */}
             <div className="ob-metric-grid">
+              {metricNote && (
+                <p
+                  id="onboarding-body-estimate-note"
+                  className="ob-metric-note"
+                  data-onboarding-estimate-note={metricNote.kind}
+                >
+                  {metricNote.text}
+                </p>
+              )}
               <div className="ob-metric-card">
-                <span className="ob-label">{tx(lang, '신장', 'Height')}</span>
+                <label className="ob-label" htmlFor="onboarding-height-input">
+                  {tx(lang, '신장', 'Height')}
+                </label>
                 <div className="ob-metric-control">
                   <button
                     type="button"
@@ -1011,10 +1209,26 @@ export default function OnboardingWizardModal({
                   >
                     −
                   </button>
-                  <span className="ob-metric-value">
-                    {heightCm}
-                    <span className="ob-metric-unit">cm</span>
-                  </span>
+                  <div className="ob-metric-input-wrap">
+                    <input
+                      ref={heightInputRef}
+                      id="onboarding-height-input"
+                      data-onboarding-height-input="true"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={3}
+                      placeholder="--"
+                      className={`ob-metric-input ${bodyFields.heightInput ? '' : 'is-empty'}`}
+                      value={bodyFields.heightInput}
+                      aria-label={tx(lang, '신장 (cm)', 'Height (cm)')}
+                      aria-describedby={metricNote ? 'onboarding-body-estimate-note' : undefined}
+                      onChange={(e) => handleHeightTextChange(e.target.value)}
+                    />
+                    <span className="ob-metric-unit" aria-hidden="true">
+                      cm
+                    </span>
+                  </div>
                   <button
                     type="button"
                     className="ob-stepper-btn"
@@ -1027,7 +1241,9 @@ export default function OnboardingWizardModal({
               </div>
 
               <div className="ob-metric-card">
-                <span className="ob-label">{tx(lang, '체중', 'Weight')}</span>
+                <label className="ob-label" htmlFor="onboarding-weight-input">
+                  {tx(lang, '체중', 'Weight')}
+                </label>
                 <div className="ob-metric-control">
                   <button
                     type="button"
@@ -1037,10 +1253,26 @@ export default function OnboardingWizardModal({
                   >
                     −
                   </button>
-                  <span className="ob-metric-value">
-                    {weightKg}
-                    <span className="ob-metric-unit">kg</span>
-                  </span>
+                  <div className="ob-metric-input-wrap">
+                    <input
+                      ref={weightInputRef}
+                      id="onboarding-weight-input"
+                      data-onboarding-weight-input="true"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      maxLength={3}
+                      placeholder="--"
+                      className={`ob-metric-input ${bodyFields.weightInput ? '' : 'is-empty'}`}
+                      value={bodyFields.weightInput}
+                      aria-label={tx(lang, '체중 (kg)', 'Weight (kg)')}
+                      aria-describedby={metricNote ? 'onboarding-body-estimate-note' : undefined}
+                      onChange={(e) => handleWeightTextChange(e.target.value)}
+                    />
+                    <span className="ob-metric-unit" aria-hidden="true">
+                      kg
+                    </span>
+                  </div>
                   <button
                     type="button"
                     className="ob-stepper-btn"
@@ -1339,8 +1571,8 @@ export default function OnboardingWizardModal({
               <div className="ob-micro-hint" style={{ textAlign: 'center' }}>
                 {tx(
                   lang,
-                  `체형(${heightCm}cm · ${weightKg}kg)과 ${seasonMeta.labelKo}을 반영해 스튜디오에서 바로 피팅됩니다.`,
-                  `Synced to your ${heightCm}cm · ${weightKg}kg build and ${seasonMeta.labelEn} palette in Studio.`
+                  `체형(${effectiveHeightCm}cm · ${effectiveWeightKg}kg)과 ${seasonMeta.labelKo}을 반영해 스튜디오에서 바로 피팅됩니다.`,
+                  `Synced to your ${effectiveHeightCm}cm · ${effectiveWeightKg}kg build and ${seasonMeta.labelEn} palette in Studio.`
                 )}
               </div>
             </div>
@@ -1349,7 +1581,7 @@ export default function OnboardingWizardModal({
               <div className="ob-summary-row">
                 <span className="ob-micro-hint">{tx(lang, '인바디 체형', 'InBody Type')}</span>
                 <span style={{ fontWeight: 620, fontVariantNumeric: 'tabular-nums' }}>
-                  {isEn ? inbody.labelEn : inbody.labelKo} ({heightCm}cm · {weightKg}kg · {bodyFatPct.toFixed(1)}%)
+                  {isEn ? inbody.labelEn : inbody.labelKo} ({effectiveHeightCm}cm · {effectiveWeightKg}kg · {bodyFatPct.toFixed(1)}%)
                 </span>
               </div>
               <div className="ob-summary-row">
@@ -1399,7 +1631,11 @@ export default function OnboardingWizardModal({
         showCapsule={stepIndex >= 2 && closetChoice === 'capsule'}
         skinToneHex={skinToneHex}
         seasonLabel={isEn ? seasonMeta.labelEn : seasonMeta.labelKo}
-        bodyLabel={`${heightCm}cm · ${weightKg}kg`}
+        bodyLabel={
+          parsedHeightCm !== null && parsedWeightKg !== null
+            ? `${parsedHeightCm}cm · ${parsedWeightKg}kg`
+            : tx(lang, '키 · 몸무게 입력 대기', 'Enter height & weight')
+        }
         gender={gender}
         bmi={inbody.bmi}
       />
@@ -1415,8 +1651,8 @@ export default function OnboardingWizardModal({
         personalColor={personalColor}
         gender={gender}
         ageGroup={ageGroup}
-        heightCm={heightCm}
-        weightKg={weightKg}
+        heightCm={effectiveHeightCm}
+        weightKg={effectiveWeightKg}
         bodyShape={inbody.canonicalBodyShape}
         theme={effectiveTheme}
         lang={lang}

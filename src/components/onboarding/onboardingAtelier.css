@@ -479,6 +479,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background-color 140ms ease, transform 120ms ease;
 }
@@ -504,6 +505,66 @@
   font-weight: 500;
   color: var(--ob-ink-muted);
   margin-left: 2px;
+}
+
+.ob-metric-input-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ob-metric-input {
+  width: 3.4ch;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ob-ink);
+  font: inherit;
+  font-size: 1.08rem;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.ob-metric-input::-webkit-outer-spin-button,
+.ob-metric-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.ob-metric-input::placeholder {
+  color: var(--ob-ink-dim);
+  font-weight: 500;
+}
+
+.ob-metric-input:focus {
+  outline: none;
+  border-color: var(--ob-border-strong);
+  background: var(--ob-pill-bg);
+}
+
+.ob-metric-input.is-empty {
+  border-color: var(--ob-border);
+  background: var(--ob-pill-bg);
+}
+
+.ob-metric-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 2px 2px 0;
+  font-size: 0.74rem;
+  line-height: 1.42;
+  color: var(--ob-ink-muted);
 }
 
 .ob-bf-slider {
