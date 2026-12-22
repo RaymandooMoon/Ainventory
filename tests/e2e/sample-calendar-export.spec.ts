@@ -32,9 +32,9 @@ test.describe('[UPM-CAL-02] sample closet calendar export', () => {
     // No "Access Denied" sheet for the sample visitor.
     await expect(page.getByText('권한이 없습니다.')).toHaveCount(0);
 
-    await todayCell.click();
-    await expect(drawer).toBeVisible({ timeout: 10000 });
-    const googleLink = drawer.locator('[data-calendar-google-link="true"]');
+    // Saving closes the sheet; the export buttons live in the top bar for the selected date.
+    await expect(drawer).toBeHidden({ timeout: 10000 });
+    const googleLink = page.locator('[data-calendar-google-link="true"]').first();
     await expect(googleLink).toBeVisible({ timeout: 10000 });
 
     const popupPromise = page.waitForEvent('popup');
@@ -48,7 +48,7 @@ test.describe('[UPM-CAL-02] sample closet calendar export', () => {
     await popup.close();
 
     const downloadPromise = page.waitForEvent('download');
-    await drawer.locator('[aria-label="캘린더 내보내기"], [aria-label="Export Calendar (.ics)"]').first().click();
+    await page.locator('[aria-label="캘린더 내보내기"], [aria-label="Export Calendar (.ics)"]').first().click();
     const download = await downloadPromise;
     const stream = await download.createReadStream();
     let ics = '';
