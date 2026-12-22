@@ -672,7 +672,7 @@ export function computeEffectivePermissions(roleCode, rolePermissions, overrides
  * Photo analysis costs AI money per visitor, so it stays closed for demo visitors; this opens it
  * only until the moment below, then closes by itself even if nobody redeploys.
  */
-export const DEMO_VISION_SCAN_OPEN_UNTIL = '2026-12-22T10:30:00.000Z';
+export const DEMO_VISION_SCAN_OPEN_UNTIL = '2026-12-22T11:30:00.000Z';
 
 export function isDemoVisionScanOpen(now = Date.now(), env = process.env) {
   // Live server only: tests and local runs keep the demo's paid-AI block.
