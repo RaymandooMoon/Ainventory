@@ -24,6 +24,8 @@ const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
 interface MemberSession {
   token: string;
   defaultCloset: string;
+  userId: number;
+  wishlistCloset: string;
 }
 
 describe('API: Garment donated status persistence, active closet filter & history retention', () => {
@@ -56,9 +58,14 @@ describe('API: Garment donated status persistence, active closet filter & histor
     assert.equal(regRes.status, 201);
     const body = (await regRes.json()) as {
       token: string;
-      user: { defaultCloset: string };
+      user: { id: number; defaultCloset: string };
     };
-    return { token: body.token, defaultCloset: body.user.defaultCloset };
+    return {
+      token: body.token,
+      defaultCloset: body.user.defaultCloset,
+      userId: body.user.id,
+      wishlistCloset: `wishlist_u${body.user.id}`,
+    };
   }
 
   before(async () => {
@@ -314,5 +321,157 @@ describe('API: Garment donated status persistence, active closet filter & histor
     assert.equal(ensureSeedsRes.status, 200);
     const ensureSeedsBody = (await ensureSeedsRes.json()) as { garments: Array<{ id: number }> };
     assert.deepEqual(ensureSeedsBody.garments.map((g) => g.id), [garmentB.id]);
+  });
+
+  it('validates POST status identically to PATCH (accepting sold/archived, rejecting empty/invalid) and filters inactive wishlistGarments', async () => {
+    const member = await registerMember('status-create-member@example.com', 'StatusCreateTester');
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${member.token}`,
+    };
+
+    const createActive = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        name: '기본 활성 셔츠',
+        category: 'top',
+        subcategory: 'shirt',
+        price: 80000,
+      }),
+    });
+    assert.equal(createActive.status, 201);
+    const { garment: activeGarment } = (await createActive.json()) as {
+      garment: { id: number; status: string };
+    };
+    assert.equal(activeGarment.status, 'active');
+
+    const createSold = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        name: '판매 완료 블레이저',
+        category: 'outer',
+        subcategory: 'blazer',
+        price: 210000,
+        status: 'sold',
+      }),
+    });
+    assert.equal(createSold.status, 201);
+    const { garment: soldGarment } = (await createSold.json()) as {
+      garment: { id: number; status: string };
+    };
+    assert.equal(soldGarment.status, 'sold');
+
+    const createArchived = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        name: '보관 처리 코트',
+        category: 'outer',
+        subcategory: 'coat',
+        price: 340000,
+        status: ' ARCHIVED ',
+      }),
+    });
+    assert.equal(createArchived.status, 201);
+    const { garment: archivedGarment } = (await createArchived.json()) as {
+      garment: { id: number; status: string };
+    };
+    assert.equal(archivedGarment.status, 'archived');
+
+    for (const invalidStatus of ['', '   ', 'not_a_real_status']) {
+      const badPost = await fetch(`${baseUrl}/api/garments`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          closet_owner: member.defaultCloset,
+          name: '잘못된 상태 생성',
+          category: 'top',
+          subcategory: 'knit',
+          status: invalidStatus,
+        }),
+      });
+      assert.equal(badPost.status, 400);
+      const badBody = (await badPost.json()) as { code?: string };
+      assert.equal(badBody.code, 'INVALID_GARMENT_STATUS');
+    }
+
+    const soldRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=sold`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(soldRes.status, 200);
+    const soldBody = (await soldRes.json()) as { garments: Array<{ id: number; status: string }> };
+    assert.deepEqual(soldBody.garments.map((g) => g.id), [soldGarment.id]);
+
+    const archivedRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=archived`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(archivedRes.status, 200);
+    const archivedBody = (await archivedRes.json()) as { garments: Array<{ id: number; status: string }> };
+    assert.deepEqual(archivedBody.garments.map((g) => g.id), [archivedGarment.id]);
+
+    // Wishlist garments obey the same inactive-status rule on include_wishlist=1
+    const wishActiveRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.wishlistCloset,
+        name: '위시 트렌치',
+        category: 'outer',
+        subcategory: 'coat',
+      }),
+    });
+    assert.equal(wishActiveRes.status, 201);
+    const { garment: wishActive } = (await wishActiveRes.json()) as { garment: { id: number } };
+
+    const wishArchivedRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.wishlistCloset,
+        name: '보관 위시 니트',
+        category: 'top',
+        subcategory: 'knit',
+      }),
+    });
+    assert.equal(wishArchivedRes.status, 201);
+    const { garment: wishArchived } = (await wishArchivedRes.json()) as { garment: { id: number } };
+
+    const patchWish = await fetch(`${baseUrl}/api/garments/${wishArchived.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({ status: 'archived' }),
+    });
+    assert.equal(patchWish.status, 200);
+
+    const defaultWithWishlist = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&include_wishlist=1`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(defaultWithWishlist.status, 200);
+    const defaultBody = (await defaultWithWishlist.json()) as {
+      garments: Array<{ id: number }>;
+      wishlistGarments: Array<{ id: number }>;
+    };
+    assert.deepEqual(defaultBody.garments.map((g) => g.id), [activeGarment.id]);
+    assert.deepEqual(defaultBody.wishlistGarments.map((g) => g.id), [wishActive.id]);
+
+    const allWithWishlist = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&include_wishlist=1&status=all`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(allWithWishlist.status, 200);
+    const allBody = (await allWithWishlist.json()) as {
+      garments: Array<{ id: number }>;
+      wishlistGarments: Array<{ id: number }>;
+    };
+    assert.equal(allBody.garments.length, 3);
+    assert.equal(allBody.wishlistGarments.length, 2);
   });
 });

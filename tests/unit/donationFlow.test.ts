@@ -63,7 +63,7 @@ describe('Donation partners catalog shape & safety contracts', () => {
       id: 'beautiful_store',
       name_ko: '아름다운가게',
       name_en: 'Beautiful Store',
-      url: 'https://www.beautifulstore.org',
+      url: 'https://giveus.beautifulstore.org/',
       description_ko: '의류·잡화 기증, 판매 수익으로 나눔',
       description_en: 'Clothing donations, proceeds fund charity',
     });
@@ -71,7 +71,7 @@ describe('Donation partners catalog shape & safety contracts', () => {
       id: 'goodwill_store_korea',
       name_ko: '굿윌스토어',
       name_en: 'Goodwill Store Korea',
-      url: 'https://www.goodwillstore.org',
+      url: 'https://www.goodwillstore.org/donation/donate_items.php',
       description_ko: '기증품 판매로 장애인 일자리',
       description_en: 'Donations create jobs for people with disabilities',
     });
@@ -296,6 +296,33 @@ describe('Standalone fallback garment PATCH persistence, status validation & act
           const httpErr = err as { status?: number; code?: string };
           return httpErr?.status === 400 && httpErr?.code === 'INVALID_GARMENT_STATUS';
         }
+      );
+
+      for (const invalidStatus of ['', '   ', 'not_a_real_status', ['sold'], null]) {
+        await assert.rejects(
+          () =>
+            handleStandaloneApiFallback('/garments', {
+              method: 'POST',
+              body: JSON.stringify({
+                closet_owner: 'closet_patch_test',
+                name: '잘못된 생성 상태',
+                status: invalidStatus,
+              }),
+            }),
+          (err: unknown) => {
+            const httpErr = err as { status?: number; code?: string };
+            return httpErr?.status === 400 && httpErr?.code === 'INVALID_GARMENT_STATUS';
+          }
+        );
+      }
+
+      await assert.rejects(
+        () =>
+          handleStandaloneApiFallback('/garments/999999999', {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'donated' }),
+          }),
+        (err: unknown) => (err as { status?: number })?.status === 404
       );
     });
   });

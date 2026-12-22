@@ -1808,16 +1808,11 @@ export async function handleStandaloneApiFallback(
   if (pathname === '/garments' && method === 'POST') {
     let resolvedStatus = 'active';
     if (body.status !== undefined) {
-      if (typeof body.status !== 'string') {
+      const normalized = normalizeGarmentStatus(body.status);
+      if (!normalized) {
         throw createHttpError('유효하지 않은 의류 상태입니다.', 400, 'INVALID_GARMENT_STATUS');
       }
-      if (body.status.trim() !== '') {
-        const normalized = normalizeGarmentStatus(body.status);
-        if (!normalized) {
-          throw createHttpError('유효하지 않은 의류 상태입니다.', 400, 'INVALID_GARMENT_STATUS');
-        }
-        resolvedStatus = normalized;
-      }
+      resolvedStatus = normalized;
     }
     const targetCloset = String(body.closet_owner || activeUser?.defaultCloset || closet);
     const category = String(body.category || 'top');
