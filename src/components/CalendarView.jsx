@@ -4,8 +4,14 @@ import {
   apiFetch,
   getConfiguredApiBaseUrl,
   getStoredToken,
+  isSiteDemoUser,
   isStaticStandaloneWithoutApi,
 } from '../utils/api.ts';
+import {
+  deleteDemoCalendarLog,
+  listDemoCalendarLogs,
+  saveDemoCalendarLog,
+} from '../services/demoCalendarStore.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   localizeApiMessage,
@@ -299,10 +305,15 @@ export default function CalendarView({
     }
   }, [economyState, todayStr, lang, showToast, user, isMemberAccount, showAttendanceToast]);
 
+  // The shared site demo account keeps its wear calendar in this browser only.
+  const browserOnlyCalendar = isSiteDemoUser(user);
+
   const fetchCalendarData = useCallback(async () => {
     const q = encodeURIComponent(activeCloset || 'sample');
     const [calRes, outRes, weatherRes] = await Promise.all([
-      apiFetch(`/calendar?closet=${q}`),
+      browserOnlyCalendar
+        ? Promise.resolve({ logs: listDemoCalendarLogs(activeCloset || 'sample') })
+        : apiFetch(`/calendar?closet=${q}`),
       apiFetch(`/outfits?closet=${q}`),
       apiFetch(`/weather/recommendations?closet=${q}&day_target=today&weather_only=1`).catch(() => null),
     ]);
@@ -311,7 +322,7 @@ export default function CalendarView({
       nextOutfits: outRes.outfits || [],
       nextWeather: weatherRes?.weather || null,
     };
-  }, [activeCloset]);
+  }, [activeCloset, browserOnlyCalendar]);
 
   const reloadCalendar = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
@@ -468,7 +479,19 @@ export default function CalendarView({
     }
     setSaving(true);
     try {
-      if (existingEntry) {
+      if (browserOnlyCalendar) {
+        saveDemoCalendarLog({
+          id: existingEntry ? existingEntry.id : null,
+          closet_owner: activeCloset || 'sample',
+          worn_date,
+          outfit_id: hasOutfit ? Number(outfit_id) : null,
+          item_ids: selectedItemIds,
+          status,
+          weather_summary,
+          temp_c,
+          note,
+        });
+      } else if (existingEntry) {
         await apiFetch(`/calendar/${existingEntry.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
@@ -516,7 +539,11 @@ export default function CalendarView({
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     setSaving(true);
     try {
-      await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
+      if (browserOnlyCalendar) {
+        deleteDemoCalendarLog(logId);
+      } else {
+        await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
+      }
       triggerHaptic('selection');
       const nextLogs = await reloadCalendar();
       onClosetUpdated?.();
@@ -542,7 +569,7 @@ export default function CalendarView({
     if (!guardUserPermission(user, 'btn:calendar:export_ics')) return;
     let ics = '';
     const token = getStoredToken();
-    if (token && lang !== 'en' && !isStaticStandaloneWithoutApi()) {
+    if (token && !browserOnlyCalendar && lang !== 'en' && !isStaticStandaloneWithoutApi()) {
       try {
         const res = await fetch(
           `${getConfiguredApiBaseUrl()}/calendar/ics?closet=${encodeURIComponent(activeCloset)}`,
