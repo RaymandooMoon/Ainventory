@@ -5,6 +5,9 @@
  * chairman's own Google account. The board accepts that account by the identity Google verified,
  * never by a typed address: the session e-mail and the linked Google identity must both be the
  * chairman address the rest of /dev already uses.
+ *
+ * Existing administrators and the chairman token keep the access they already had: the router asks
+ * its operator check first and comes here only when that says no.
  */
 import { resolveChairmanRecipient } from './devHqReportMailer.js';
 

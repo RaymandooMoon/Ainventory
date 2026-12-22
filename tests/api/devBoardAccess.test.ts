@@ -115,7 +115,10 @@ test('[UPM-OPS-06] only the chairman account Google verified opens the board; ot
   }
   const broken = await start({ NODE_ENV: 'production', OAUTH_STATE_SECRET: 'b'.repeat(40) }, async () => { throw new Error('db down'); });
   try {
-    assert.equal((await fetch(`${broken.url}/invtry-hq/dev-board`)).status, 401, 'a failed lookup stays closed');
+    const res = await fetch(`${broken.url}/invtry-hq/dev-board`);
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { ok: false, error: 'BOARD_READER_CHECK_FAILED' }, 'a failed lookup stays closed');
+    assert.equal(broken.calls(), 0);
   } finally {
     await broken.close();
   }

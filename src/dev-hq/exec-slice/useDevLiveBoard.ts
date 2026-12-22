@@ -25,6 +25,8 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   const [board, setBoard] = useState<DevBoardDto | null>(null);
   const [lock, setLock] = useState<DevBoardLock | null>(null);
   const [cameBack] = useState<boolean>(returnedFromSignIn);
+  /** Until one answer proves the session arrived; after that a refusal is an ordinary expiry. */
+  const awaitingSession = useRef<boolean>(cameBack);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -45,9 +47,12 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
       if (abort.signal.aborted) return;
       if (refused) {
         setBoard(null);
-        setLock(readBoardLock(data, cameBack));
+        const next = readBoardLock(data, awaitingSession.current);
+        if (next.kind === 'other_account') awaitingSession.current = false;
+        setLock(next);
         setStatus('locked');
       } else if (isDevBoardDto(data)) {
+        awaitingSession.current = false;
         setBoard(data);
         setStatus('ready');
       } else {
@@ -59,7 +64,7 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
     } finally {
       if (!abort.signal.aborted) setRefreshing(false);
     }
-  }, [cameBack]);
+  }, []);
 
   useEffect(() => {
     if (!cameBack) return;

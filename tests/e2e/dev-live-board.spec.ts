@@ -79,7 +79,7 @@ test('[UPM-OPS-06] a refused sign-in says why, on a phone', async ({ page }) => 
 
   refusal = { reason: 'NOT_SIGNED_IN', account: null };
   await page.goto('/dev?auth_result=google_ok', { waitUntil: 'domcontentloaded' });
-  await expect(locked).toContainText('이 브라우저에 로그인이 남지 않았어요');
+  await expect(locked).toContainText('로그인 상태를 확인하지 못했어요');
 });
 
 for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]] as const) {

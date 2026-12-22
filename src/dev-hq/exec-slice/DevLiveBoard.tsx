@@ -30,8 +30,8 @@ function Locked({ lock }: { lock: DevBoardLock | null }) {
   if (lock?.kind === 'session_missing') {
     return (
       <p className="dev-board-note" data-testid="dev-board-locked" role="status">
-        Google 로그인은 됐는데 이 브라우저에 로그인이 남지 않았어요. 쿠키 차단을 풀고{' '}
-        <a href={LOGIN_HREF}>다시 로그인</a>해 주세요.
+        Google 로그인은 됐는데 로그인 상태를 확인하지 못했어요. <a href={LOGIN_HREF}>다시 로그인</a>해 보고,
+        또 이러면 브라우저의 쿠키 차단을 확인해 주세요.
       </p>
     );
   }

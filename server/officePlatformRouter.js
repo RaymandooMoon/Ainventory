@@ -3350,7 +3350,9 @@ export function createOfficePlatformRouter(options = {}) {
       try {
         reader = resolveBoardReader ? await resolveBoardReader(req) : null;
       } catch {
-        // A failed lookup stays a refusal.
+        // Stays closed, but a failed lookup is not the visitor's sign-in problem.
+        res.status(503).json({ ok: false, error: 'BOARD_READER_CHECK_FAILED' });
+        return;
       }
       if (reader?.ok !== true) {
         const reason = reader?.reason || 'NOT_SIGNED_IN';
