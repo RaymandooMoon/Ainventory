@@ -1573,7 +1573,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }),
     [vtonSlots, activeHandedness, saggingFit, effectiveTopTuckMode]
   );
-  const scenarioVtonKey = `${normalizedScenarioKey}|${isStageOutdoor ? 'outdoor' : 'indoor'}|${outfitComboId}|${styleMode}|${resolvedAvatarHash}`;
+  const scenarioVtonKey = `${normalizedScenarioKey}|${isStageOutdoor ? 'outdoor' : 'indoor'}|${outfitComboId}|${styleMode}|${resolvedAvatarHash}|${vtonEffectiveWeather}`;
 
   const activeProgressPhaseKey = isRepairingAngle
     ? `repair:${canonicalSliceAngle}`

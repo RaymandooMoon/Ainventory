@@ -28,6 +28,7 @@ export interface AuthenticityCertificateSheetProps {
   garment: GarmentSummary;
   lang?: 'ko' | 'en';
   onClose: () => void;
+  onResubmit: () => void;
   onVerdictApplied?: (payload: {
     submission: AuthenticitySubmissionRecord;
     promotedRarity?: { tier: string } | null;
@@ -41,6 +42,7 @@ export default function AuthenticityCertificateSheet({
   garment,
   lang = 'ko',
   onClose,
+  onResubmit,
   onVerdictApplied,
   onInscriptionSaved,
 }: AuthenticityCertificateSheetProps) {
@@ -427,6 +429,9 @@ export default function AuthenticityCertificateSheet({
                     <span className="ag-cert-val">{partnerLabel}</span>
                   </div>
                 </div>
+                <button type="button" className="ag-ghost-btn" onClick={onResubmit}>
+                  {tx(lang, '다시 신청', 'Submit again')}
+                </button>
               </div>
             ) : (
               <div className="ag-cert-card" data-auth-cert-verified="true">

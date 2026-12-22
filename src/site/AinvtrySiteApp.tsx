@@ -437,7 +437,7 @@ export default function AinvtrySiteApp() {
   }, [isIrCoverEmbed]);
 
   useEffect(() => {
-    if (isIrCoverEmbed || connectionHealth !== 'online' || minigamePrefetched) return;
+    if (!heroThreeReady || isIrCoverEmbed || connectionHealth !== 'online' || minigamePrefetched) return;
     let cancel = scheduleAfterFirstPaint(() => {
       const timer = window.setTimeout(() => {
         cancel = scheduleIdleTask(() => {
@@ -447,7 +447,7 @@ export default function AinvtrySiteApp() {
       cancel = () => window.clearTimeout(timer);
     });
     return () => cancel();
-  }, [connectionHealth, isIrCoverEmbed]);
+  }, [connectionHealth, heroThreeReady, isIrCoverEmbed]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const activeStageRef = useRef<StageId>(activeStage);

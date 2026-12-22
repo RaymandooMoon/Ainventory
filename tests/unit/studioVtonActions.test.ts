@@ -14,6 +14,22 @@ function viewerAction(name: string, context: Record<string, unknown>) {
   return runInNewContext('(' + viewer.slice(start, end + 6) + ')', context);
 }
 
+test('consecutive weather changes isolate front anchors for the same outfit', () => {
+  const expression = viewer.match(/const scenarioVtonKey = (.*);/)?.[1];
+  assert.ok(expression);
+  const snapshots = new Map<string, string>();
+  for (const [vtonEffectiveWeather, expected] of [
+    ['clear', undefined], ['rain', undefined], ['snow', undefined], ['rain', 'rain-front'],
+  ] as const) {
+    const key = runInNewContext(expression, {
+      normalizedScenarioKey: 'live', isStageOutdoor: true, outfitComboId: 'combo',
+      styleMode: 'mode', resolvedAvatarHash: 'avatar', vtonEffectiveWeather,
+    });
+    assert.equal(snapshots.get(key), expected);
+    snapshots.set(key, vtonEffectiveWeather + '-front');
+  }
+});
+
 for (const cached of [true, false]) {
   test('repair uses ' + (cached ? 'scenario anchor' : 'memory fallback') + ' and indoor key', async () => {
     const params = { avatarConfigHash: 'avatar', outfitComboId: 'combo', styleMode: 'mode', effectiveWeather: 'clear' };

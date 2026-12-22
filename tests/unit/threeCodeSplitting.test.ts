@@ -113,3 +113,18 @@ it('keeps the site hero poster until interaction except in the IR cover', () => 
     cleanup();
   }
 });
+
+it('schedules the timed minigame prefetch only after hero interaction', () => {
+  const src = readRepoFile('src/site/AinvtrySiteApp.tsx');
+  const timer = src.indexOf('}, 15_000)');
+  const effect = src.slice(src.lastIndexOf('useEffect(', timer), src.indexOf(']);', timer) + 3);
+  for (const heroThreeReady of [false, true]) {
+    let scheduled = false;
+    runInNewContext(effect, {
+      useEffect: (run: () => void) => run(),
+      heroThreeReady, connectionHealth: 'online', minigamePrefetched: false, isIrCoverEmbed: false,
+      scheduleAfterFirstPaint: () => { scheduled = true; },
+    });
+    assert.equal(scheduled, heroThreeReady);
+  }
+});

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
 import { getAuthenticityAction } from '../../src/components/authenticity/authenticityAction.ts';
@@ -143,4 +144,12 @@ describe('Item detail authenticity action', () => {
     }
     assert.equal(getAuthenticityAction('unverified', 'en'), null);
   });
+});
+
+it('reopens the guard from non-authentic terminal results', () => {
+  const sheet = readFileSync('src/components/authenticity/AuthenticityCertificateSheet.tsx', 'utf8');
+  const result = sheet.slice(sheet.indexOf("submission.status !== 'authentic'"), sheet.indexOf('data-auth-cert-verified'));
+  assert.match(result, /onClick=\{onResubmit\}>\s*\{tx\(lang, '다시 신청', 'Submit again'\)/);
+  const detail = readFileSync('src/components/ItemDetailSheet.jsx', 'utf8');
+  assert.match(detail, /onResubmit=\{\(\) => \{\s*setAuthCertOpen\(false\);\s*setAuthGuardOpen\(true\);/);
 });

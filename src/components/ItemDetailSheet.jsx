@@ -975,6 +975,10 @@ function ItemDetailContent({
           garment={garment}
           lang={lang}
           onClose={() => setAuthCertOpen(false)}
+          onResubmit={() => {
+            setAuthCertOpen(false);
+            setAuthGuardOpen(true);
+          }}
           onVerdictApplied={({ submission, promotedRarity, xpAward }) => {
             onUpdated?.({
               ...garment,

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -145,4 +147,35 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
       }
     }
   });
+});
+
+it('skips removed photos during preparation and aborts only the removed request', async () => {
+  const src = readRepoFile('src/components/BatchGarmentUploadSheet.tsx');
+  const handlers = src.slice(src.indexOf('const processBatchEntries'), src.indexOf('const handleCycleCategory'));
+  const controllers = new Map<string, AbortController>();
+  const requests: AbortSignal[] = [];
+  const { handleSelectFiles, handleRemoveItem } = runInNewContext(
+    stripTypeScriptTypes(handlers) + '\n;({ handleSelectFiles, handleRemoveItem })',
+    {
+      AbortController, analysisControllers: { current: controllers }, mountedRef: { current: true },
+      queueEpochRef: { current: 0 }, useCallback: (fn: unknown) => fn, lang: 'en', items: [],
+      submitting: false, PROCESSING_CONCURRENCY: 2, MAX_BATCH_UPLOAD_ITEMS: 10,
+      triggerHaptic() {}, setItems() {}, tx() {}, prepareUploadPreview: () => 'preview',
+      runCutoutWithTimeout: () => 'cutout',
+      apiFetch: (_path: string, { signal }: RequestInit) => {
+        requests.push(signal!);
+        return new Promise((resolve) => signal!.addEventListener('abort', resolve));
+      },
+    }
+  );
+  handleSelectFiles({ target: { files: Array(3).fill({ type: 'image/jpeg' }) } });
+  const [first, second, third] = controllers.keys();
+  await Promise.resolve();
+  handleRemoveItem(first);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 2);
+  handleRemoveItem(second);
+  assert.deepEqual(requests.map((signal) => signal.aborted), [true, false]);
+  handleRemoveItem(third);
+  assert.equal(requests[1].aborted, true);
 });

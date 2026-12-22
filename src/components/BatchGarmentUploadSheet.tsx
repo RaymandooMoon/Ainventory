@@ -111,6 +111,7 @@ export default function BatchGarmentUploadSheet({
   const titleId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+  const analysisControllers = useRef(new Map<string, AbortController>());
   const queueEpochRef = useRef(0);
 
   const [saveTarget, setSaveTarget] = useState<'closet' | 'wishlist'>(
@@ -120,9 +121,12 @@ export default function BatchGarmentUploadSheet({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const controllers = analysisControllers.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
     };
   }, []);
 
@@ -149,8 +153,12 @@ export default function BatchGarmentUploadSheet({
           const entry = entries[cursor++];
           if (!entry || !mountedRef.current || queueEpochRef.current !== epoch) return;
 
+          const controller = analysisControllers.current.get(entry.id);
+          if (!controller) continue;
+          const { signal } = controller;
           try {
             const previewUrl = await prepareUploadPreview(entry.file, 1200, 0.86);
+            if (signal.aborted) continue;
             if (!previewUrl) throw new Error('empty_preview');
 
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
@@ -181,6 +189,7 @@ export default function BatchGarmentUploadSheet({
               )
             );
 
+            if (!analysisControllers.current.has(entry.id)) continue;
             let analysis: VisionGarmentAnalysis | null = null;
             try {
               const visionRes = await apiFetch<{
@@ -188,6 +197,7 @@ export default function BatchGarmentUploadSheet({
               }>('/garments/vision-analyze', {
                 method: 'POST',
                 headers: { 'X-Silent-Permission-Check': '1' },
+                signal,
                 body: JSON.stringify({
                   front_image: cutoutUrl,
                   back_image: null,
@@ -201,6 +211,7 @@ export default function BatchGarmentUploadSheet({
             }
 
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
+            if (signal.aborted) continue;
             const resolvedCat = normalizeWardrobeCategoryKey(analysis?.category || 'top');
             const catMeta = getCategoryMeta(resolvedCat);
             const resolvedColorName = String(analysis?.color_name || '').trim() || tx(lang, '차콜', 'Charcoal');
@@ -247,6 +258,8 @@ export default function BatchGarmentUploadSheet({
                   : it
               )
             );
+          } finally {
+            analysisControllers.current.delete(entry.id);
           }
         }
       };
@@ -290,6 +303,7 @@ export default function BatchGarmentUploadSheet({
     const newEntries: Array<{ id: string; file: File }> = [];
     const placeholders: BatchUploadQueueItem[] = accepted.map((file, idx) => {
       const id = `batch-${Date.now()}-${idx}-${Math.random().toString(16).slice(2, 7)}`;
+      analysisControllers.current.set(id, new AbortController());
       newEntries.push({ id, file });
       return {
         id,
@@ -316,6 +330,8 @@ export default function BatchGarmentUploadSheet({
   const handleRemoveItem = (id: string) => {
     if (submitting) return;
     triggerHaptic('selection');
+    analysisControllers.current.get(id)?.abort();
+    analysisControllers.current.delete(id);
     setItems((prev) => prev.filter((it) => it.id !== id));
   };
 
