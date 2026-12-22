@@ -124,6 +124,7 @@ export interface LiveWeatherSurfaceInput {
   readonly cityName?: string | null;
   readonly latitude?: number | null;
   readonly longitude?: number | null;
+  readonly fetchedAt?: number | null;
   readonly nowMs?: number;
 }
 
@@ -157,6 +158,7 @@ export interface WeatherSurfaceEntitlementUser {
 }
 
 export const WEATHER_SURFACE_EVENT = 'ainventory:weather-surface-updated';
+export const SITE_WEATHER_SESSION_KEY = 'ainvtry_site_live_weather_v1';
 export const WEATHER_SURFACE_CACHE_KEY = 'ainventory_live_weather_surface_v1';
 export const WEATHER_GLASS_DISABLED_KEY = 'ainventory_weather_glass_disabled_v1';
 export const WEATHER_LAST_LOCATION_KEY = 'ainventory_weather_last_location_v1';
@@ -801,11 +803,14 @@ function readStoredWeatherCache(): StoredWeatherCache | null {
   }
 }
 
-function saveStoredWeatherCache(input: LiveWeatherSurfaceInput): void {
+function saveStoredWeatherCache(
+  input: LiveWeatherSurfaceInput,
+  fetchedAt: number
+): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     const payload: StoredWeatherCache = {
-      fetchedAt: Date.now(),
+      fetchedAt,
       input,
     };
     window.localStorage.setItem(WEATHER_SURFACE_CACHE_KEY, JSON.stringify(payload));
@@ -859,7 +864,7 @@ let lastDirectLiveSyncAt = 0;
  */
 export function syncLiveWeatherSurface(
   rawWeather?: LiveWeatherSurfaceInput | null,
-  options: { force?: boolean } = {}
+  options: { force?: boolean; fetchedAt?: number } = {}
 ): WeatherSurfaceState {
   if (!rawWeather || typeof rawWeather !== 'object') {
     return currentState;
@@ -883,6 +888,13 @@ export function syncLiveWeatherSurface(
     return currentState;
   }
 
+  const candidateFetchedAt =
+    toFiniteNumber(options.fetchedAt) ?? toFiniteNumber(rawWeather.fetchedAt);
+  const resolvedFetchedAt =
+    candidateFetchedAt !== undefined && candidateFetchedAt > 0
+      ? candidateFetchedAt
+      : Date.now();
+
   const mergedWeather: LiveWeatherSurfaceInput =
     sameCity && lastLiveWeatherInput
       ? {
@@ -894,7 +906,7 @@ export function syncLiveWeatherSurface(
 
   lastLiveWeatherInput = mergedWeather;
   if (options.force) {
-    lastDirectLiveSyncAt = Date.now();
+    lastDirectLiveSyncAt = resolvedFetchedAt;
   }
 
   const lat = toFiniteNumber(mergedWeather.latitude);
@@ -908,7 +920,7 @@ export function syncLiveWeatherSurface(
     });
   }
 
-  saveStoredWeatherCache(mergedWeather);
+  saveStoredWeatherCache(mergedWeather, resolvedFetchedAt);
   const next = classifyWeatherSurface(mergedWeather, {
     disabled: isWeatherGlassDisabled(),
   });

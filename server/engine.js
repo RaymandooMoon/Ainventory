@@ -1030,7 +1030,7 @@ export async function fetchTomorrowWeather(
           ? Math.round(Number(cur.temperature_2m)) || 0
           : undefined;
       const currentWeatherCode =
-        cur && Number.isFinite(Number(cur.weather_code)) ? Number(cur.weather_code) : undefined;
+        cur && Number.isFinite(cur.weather_code) ? Number(cur.weather_code) : undefined;
       const currentWindSpeed =
         cur && Number.isFinite(Number(cur.wind_speed_10m))
           ? Math.round(Number(cur.wind_speed_10m))

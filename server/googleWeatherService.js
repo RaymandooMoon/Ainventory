@@ -354,6 +354,7 @@ export function normalizeGoogleWeatherResponses({
     weatherProvider: 'google_weather',
     condition: localizedCondText || mappedCond.ko,
     weatherCode: mappedCond.code,
+    ...(useCurrent && conditionSource?.type ? { currentWeatherCode: mappedCond.code } : {}),
     tempMin,
     tempMax,
     ...(currentTemp !== undefined ? { currentTemp } : {}),
