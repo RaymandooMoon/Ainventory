@@ -354,7 +354,7 @@ export default function AinvtrySiteApp() {
     const load = () => setHeroThreeReady(true);
     // 측정용: 주소에 ?hero3d=auto 가 있으면 첫 조작 없이 첫 화면이 그려진 직후 3D를 켜요 (기본 동작은 그대로).
     const autoForMeasurement =
-      typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('hero3d') === 'auto';
+      typeof window !== 'undefined' && /(?:^|[?&])hero3d=auto(?:&|$)/.test(window.location?.search ?? '');
     const onInteraction = () => {
       interacted = true;
       if (painted) load();
