@@ -375,6 +375,19 @@ export const SITE_DEMO_DEFAULT_PERMISSIONS = Object.freeze([
   'btn:stats:detail',
 ]);
 
+/**
+ * The signed-out sample closet guest. On top of the site demo set, it may open the calendar's
+ * "log wear" sheet and export (.ics / Google Calendar link). Those are screen buttons only:
+ * the guest still has no `calendar:write`, so the server refuses every calendar write, and the
+ * sample app keeps the entries in the visitor's own browser (IndexedDB) instead. Nothing a
+ * visitor logs reaches the server or any other visitor. Photo analysis stays closed.
+ */
+export const SAMPLE_GUEST_PERMISSIONS = Object.freeze([
+  ...SITE_DEMO_DEFAULT_PERMISSIONS,
+  'btn:calendar:log_wear',
+  'btn:calendar:export_ics',
+]);
+
 export const DEFAULT_ROLE_PERMISSIONS = Object.freeze({
   admin: ALL_PERMISSION_CODES,
   member: Object.freeze(
@@ -596,7 +609,7 @@ export async function getPermissionsForRole(db, roleCode) {
   const code = String(roleCode || '').trim();
   if (!code) return [];
   if (code === 'guest') {
-    return [...SITE_DEMO_DEFAULT_PERMISSIONS];
+    return [...SAMPLE_GUEST_PERMISSIONS];
   }
   const rows = await db
     .prepare(
