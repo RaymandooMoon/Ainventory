@@ -15,21 +15,24 @@ import {
   BODY_ESTIMATE_FIELD_COPY,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
+  applyOnboardingPhotoEstimate,
   applyPhotoBodyEstimate,
   applyWithdrawnConsentBodyState,
   createInitialBodyFieldsState,
   editHeightInput,
   editWeightInput,
   getOnboardingBodyStepSubtitle,
+  isAcceptedPhotoBodyEstimate,
   nudgeHeightInput,
   nudgeWeightInput,
   parseOnboardingBodyFields,
 } from '../../src/components/onboarding/onboardingBodyEstimate.ts';
+import { AI_CONSENT_COPY } from '../../src/components/common/aiConsentCopy.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 describe('Onboarding photo height/weight estimation bounds, confidence & editable prefill', () => {
-  it('accepts valid full-body and upper-body estimates within 120-220 cm and 30-200 kg above threshold', () => {
+  it('accepts valid full-body estimates within 120-220 cm and 30-200 kg above threshold', () => {
     assert.deepEqual(
       sanitizeBodyMeasurementEstimate({
         heightCm: 174.4,
@@ -44,7 +47,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
         estimatedHeightCm: BODY_ESTIMATE_HEIGHT_MIN_CM,
         estimatedWeightKg: BODY_ESTIMATE_WEIGHT_MIN_KG,
         confidence: BODY_ESTIMATE_MIN_CONFIDENCE,
-        photoScope: 'upper_body',
+        photoScope: 'full_body',
       }),
       { heightCm: 120, weightKg: 30, confidence: 0.6 }
     );
@@ -59,7 +62,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     );
   });
 
-  it('returns null for out-of-bounds height/weight, low confidence, or headshot/no-body photos', () => {
+  it('returns null for out-of-bounds height/weight, low confidence, or upper-body/headshot/missing-scope photos', () => {
     const cases = [
       null,
       {},
@@ -73,6 +76,7 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
       { heightCm: 172, weightKg: 65, confidence: 'low', photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: 1.4, photoScope: 'full_body' },
       { heightCm: 172, weightKg: 65, confidence: -0.1, photoScope: 'full_body' },
+      { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: 'upper_body' },
       { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: 'face_only' },
       { heightCm: 172, weightKg: 65, confidence: 0.9, photoScope: 'no_person' },
       { heightCm: 172, weightKg: 65, confidence: 0.9, bodyVisible: false },
@@ -213,6 +217,113 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.doesNotMatch(withdrawnSub.en, /only checked skin tone on your device/i);
   });
 
+  it('requires full_body on the client and keeps member gender and age group unchanged when an estimate is rejected', () => {
+    const validBody = { heightCm: 176, weightKg: 70, confidence: 0.86 };
+    assert.equal(isAcceptedPhotoBodyEstimate(validBody, 'full_body'), true);
+    assert.equal(isAcceptedPhotoBodyEstimate(validBody, 'upper_body'), false);
+    assert.equal(isAcceptedPhotoBodyEstimate(validBody, 'face_only'), false);
+    assert.equal(isAcceptedPhotoBodyEstimate(validBody, null), false);
+    assert.equal(isAcceptedPhotoBodyEstimate({ heightCm: 176, weightKg: 70, confidence: 0.59 }, 'full_body'), false);
+    assert.equal(isAcceptedPhotoBodyEstimate({ heightCm: 230, weightKg: 70, confidence: 0.9 }, 'full_body'), false);
+
+    const defaultFields = createInitialBodyFieldsState(null, null, { heightCm: 162, weightKg: 56 });
+    assert.deepEqual(applyPhotoBodyEstimate(validBody, defaultFields, 'upper_body'), {
+      heightInput: '',
+      weightInput: '',
+      source: 'photo_unavailable',
+    });
+    assert.deepEqual(applyPhotoBodyEstimate(validBody, defaultFields, 'face_only'), {
+      heightInput: '',
+      weightInput: '',
+      source: 'photo_unavailable',
+    });
+    assert.deepEqual(applyPhotoBodyEstimate(validBody, defaultFields, null), {
+      heightInput: '',
+      weightInput: '',
+      source: 'photo_unavailable',
+    });
+
+    const rejectedCases = [
+      {
+        estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16, photoScope: 'upper_body' },
+        bodyEstimate: validBody,
+      },
+      {
+        estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16, photoScope: 'face_only' },
+        bodyEstimate: validBody,
+      },
+      {
+        estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16 },
+        bodyEstimate: validBody,
+      },
+      {
+        estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16, photoScope: 'full_body' },
+        bodyEstimate: { heightCm: 176, weightKg: 70, confidence: 0.5 },
+      },
+      {
+        estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16, photoScope: 'full_body' },
+        bodyEstimate: { heightCm: 240, weightKg: 70, confidence: 0.9 },
+      },
+      {
+        estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16, photoScope: 'full_body' },
+        bodyEstimate: null,
+      },
+    ];
+    for (const sample of rejectedCases) {
+      const res = applyOnboardingPhotoEstimate({
+        estimate: sample.estimate,
+        bodyEstimate: sample.bodyEstimate,
+        prevGender: 'female',
+        prevAgeGroup: '40s',
+        prevBodyFields: defaultFields,
+        prevBodyFatPct: 26.5,
+        genderLocked: false,
+      });
+      assert.equal(res.accepted, false);
+      assert.equal(res.aiEstimate, null);
+      assert.equal(res.gender, 'female');
+      assert.equal(res.ageGroup, '40s');
+      assert.equal(res.bodyFatPct, 26.5);
+      assert.deepEqual(res.bodyFields, {
+        heightInput: '',
+        weightInput: '',
+        source: 'photo_unavailable',
+      });
+    }
+
+    const acceptedUnlocked = applyOnboardingPhotoEstimate({
+      estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16.4, photoScope: 'full_body' },
+      bodyEstimate: validBody,
+      prevGender: 'female',
+      prevAgeGroup: '40s',
+      prevBodyFields: defaultFields,
+      prevBodyFatPct: 26.5,
+      genderLocked: false,
+    });
+    assert.equal(acceptedUnlocked.accepted, true);
+    assert.equal(acceptedUnlocked.gender, 'male');
+    assert.equal(acceptedUnlocked.ageGroup, '20s');
+    assert.equal(acceptedUnlocked.bodyFatPct, 16.4);
+    assert.deepEqual(acceptedUnlocked.bodyFields, {
+      heightInput: '176',
+      weightInput: '70',
+      source: 'photo_estimate',
+    });
+
+    const acceptedLocked = applyOnboardingPhotoEstimate({
+      estimate: { gender: 'male', ageGroup: '20s', bodyFatPct: 16.4, photoScope: 'full_body' },
+      bodyEstimate: validBody,
+      prevGender: 'female',
+      prevAgeGroup: '40s',
+      prevBodyFields: defaultFields,
+      prevBodyFatPct: 26.5,
+      genderLocked: true,
+    });
+    assert.equal(acceptedLocked.accepted, true);
+    assert.equal(acceptedLocked.gender, 'female');
+    assert.equal(acceptedLocked.ageGroup, '20s');
+  });
+
   it('keeps onboarding inputs editable and aligns privacy policy and in-app consent copy with photo processing', () => {
     const wizardSrc = fs.readFileSync(
       path.join(ROOT, 'src/components/onboarding/OnboardingWizardModal.tsx'),
@@ -222,6 +333,16 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(wizardSrc, /id="onboarding-weight-input"/);
     assert.match(wizardSrc, /ensureAiProcessingConsent\(\)/);
     assert.match(wizardSrc, /refreshAiProcessingConsent\(/);
+    assert.match(wizardSrc, /applyOnboardingPhotoEstimate\(/);
+    assert.match(wizardSrc, /사진에서 추정할 수 있을 때/);
+    assert.match(wizardSrc, /when the photo allows it/);
+
+    assert.match(AI_CONSENT_COPY.desc.ko, /사진에서 추정할 수 있을 때/);
+    assert.match(AI_CONSENT_COPY.desc.en, /when the photo allows it/i);
+    assert.match(AI_CONSENT_COPY.sentItems[0].ko, /온보딩.*힌트/);
+    assert.match(AI_CONSENT_COPY.sentItems[0].en, /Onboarding.*hints/i);
+    assert.match(AI_CONSENT_COPY.sentItems[1].ko, /피팅.*옷 사진/);
+    assert.match(AI_CONSENT_COPY.sentItems[1].en, /try-on.*clothes/i);
 
     const settingRowSrc = fs.readFileSync(
       path.join(ROOT, 'src/components/common/AiConsentSettingRow.tsx'),
@@ -232,6 +353,16 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     const privacyHtml = fs.readFileSync(path.join(ROOT, 'site/public/privacy/index.html'), 'utf8');
     assert.match(privacyHtml, /온보딩 성별·연령대·키·몸무게·체지방률·체형 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만/);
     assert.match(privacyHtml, /onboarding gender, age group, height, weight, body fat and body-shape estimation or a realistic try-on/);
+    assert.match(
+      privacyHtml,
+      /온보딩 성별·연령대·키·몸무게·체지방률·체형 추정<\/strong>:[^<]*성별·연령대 힌트/
+    );
+    assert.match(privacyHtml, /실사 가상 피팅<\/strong>:[^<]*신체 치수[^<]*옷 사진/);
+    assert.match(
+      privacyHtml,
+      /Onboarding gender, age group, height, weight, body fat and body-shape estimate<\/strong>:[^<]*gender and age-group hints/i
+    );
+    assert.match(privacyHtml, /Realistic virtual try-on<\/strong>:[^<]*body measurements[^<]*garment photos/i);
 
     const appUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/common/AppUI.jsx'), 'utf8');
     assert.doesNotMatch(appUiSrc, /Raw face photos are never uploaded|원본 얼굴 사진은 외부 서버로 업로드되지 않습니다|서버로 전송·저장되지 않고/);

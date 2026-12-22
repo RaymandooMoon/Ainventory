@@ -103,7 +103,7 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
       estimatedWeightKg: 54,
       estimatedBodyFatPct: 21.0,
       inbodyType: 'slim',
-      photoScope: 'upper_body',
+      photoScope: 'full_body',
       confidence: 'high',
       summaryKo: '균형 잡힌 슬림 실루엣과 낮은 체지방 비율',
       summaryEn: 'Slender balanced silhouette with lean body composition',

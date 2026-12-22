@@ -14,7 +14,7 @@ import {
   parseOnboardingStepsJson,
   selectStarterCapsule6,
 } from '../src/shared/onboardingStarterCapsule.js';
-import { checkAndConsumeAiQuota } from './aiQuotaService.js';
+import { checkAndConsumeAiQuota, refundAiQuotaUnit } from './aiQuotaService.js';
 import { resolveQuotaUserIdForUser } from './onboardingDemoAccount.js';
 import { normalizeHandednessConfig } from './db.js';
 import { getServerGeminiClient } from './geminiClient.js';
@@ -93,7 +93,7 @@ function confidenceScoreToLabel(score) {
 
 /**
  * Validates a Gemini height/weight estimate from an onboarding photo.
- * Returns `{ heightCm, weightKg, confidence }` only when the photo supports a body estimate,
+ * Returns `{ heightCm, weightKg, confidence }` only when the photo shows the full body,
  * confidence meets the threshold, and values fall within sane bounds (120-220 cm, 30-200 kg).
  *
  * @param {any} raw
@@ -104,7 +104,7 @@ export function sanitizeBodyMeasurementEstimate(raw) {
   if (raw.bodyVisible === false) return null;
 
   const scope = String(raw.photoScope ?? '').trim().toLowerCase();
-  if (scope !== 'upper_body' && scope !== 'full_body') return null;
+  if (scope !== 'full_body') return null;
 
   const rawConfidence = parseBodyEstimateConfidence(
     raw.bodyConfidence ?? raw.heightWeightConfidence ?? raw.confidence
@@ -234,9 +234,9 @@ async function analyzeOnboardingPhotoWithGemini({ mimeType, base64Data, hintGend
     '  "summaryEn": "1 short neutral English tailoring sentence (under 70 chars, respectful)"',
     '}',
     'Guidelines:',
-    '- Estimate heightCm (120-220) and weightKg (30-200) ONLY when enough of the body (torso/frame or full body) is visible to support a reasonable tailoring estimate.',
-    '- If the photo is a passport/ID-style head shot, face-only close-up, heavily occluded, blurry, or no body is visible, set photoScope="face_only" (or "no_person"), heightCm=null, weightKg=null, and confidence<=0.3. Never invent demographic averages.',
-    '- Set confidence as a decimal from 0.0 to 1.0 reflecting how reliably heightCm and weightKg can be estimated from visible body proportions (>=0.75 clear full-body, 0.6-0.75 clear upper-body with frame/torso, <0.5 ambiguous/cropped/face-only).',
+    '- Estimate heightCm (120-220) and weightKg (30-200) ONLY when the full body is visible (photoScope="full_body").',
+    '- If the photo is upper-body only, a passport/ID-style head shot, face-only close-up, heavily occluded, blurry, or no body is visible, set photoScope="upper_body" / "face_only" / "no_person" accordingly, heightCm=null, weightKg=null, and confidence<=0.3. Never invent demographic averages.',
+    '- Set confidence as a decimal from 0.0 to 1.0 reflecting how reliably heightCm and weightKg can be estimated from visible full-body proportions (>=0.75 clear full-body, 0.6-0.75 mostly clear full-body, <0.5 upper-body/cropped/face-only/ambiguous).',
     '- Male InBody bodyFatPct bands: <10% very low, 10-15% low/athletic, 15-20% balanced, >=20% higher.',
     '- Female InBody bodyFatPct bands: <18% very low, 18-23% low/athletic, 23-28% balanced, >=28% higher.',
     hintGender ? `- Account hint gender (only fallback if visually ambiguous): ${hintGender}` : '',
@@ -407,10 +407,12 @@ export function mountOnboardingRoutes(
       // No AI-processing consent: never send the photo to Gemini. Answer with the same
       // non-AI estimate (hints + demographic defaults) and say why, so the client can
       // keep going with manual entry instead of failing.
-      const consentGiven = hasAiProcessingConsent(userRow);
+      let consentGiven = hasAiProcessingConsent(userRow);
+      const quotaUserId = resolveQuotaUserIdForUser(userRow, req.user.id);
+      let quotaConsumed = false;
       if (consentGiven) {
         const quota = await checkAndConsumeAiQuota(db, {
-          userId: resolveQuotaUserIdForUser(userRow, req.user.id),
+          userId: quotaUserId,
           role: req.user.role || userRow.role || 'member',
           feature: 'onboarding_vision',
           units: 1,
@@ -427,6 +429,7 @@ export function mountOnboardingRoutes(
             message: '오늘 사진 분석 이용 한도에 도달했습니다. 내일 다시 이용해 주세요.',
           });
         }
+        quotaConsumed = true;
       }
 
       const enforceLock = isGenderLockEnforcedUser(userRow);
@@ -439,6 +442,25 @@ export function mountOnboardingRoutes(
       const hintAgeGroup =
         normalizeOnboardingAgeGroup(body.hintAgeGroup) ||
         normalizeOnboardingAgeGroup(userRow.age_group, userRow.age);
+
+      // Re-check live AI consent in the database right before the Gemini call so a
+      // withdrawal after the initial read or quota reservation still stops the call.
+      if (consentGiven) {
+        const latestConsentRow = await db
+          .prepare('SELECT ai_processing_consent_at FROM users WHERE id = ?')
+          .get(req.user.id);
+        if (!hasAiProcessingConsent(latestConsentRow)) {
+          consentGiven = false;
+          if (quotaConsumed) {
+            await refundAiQuotaUnit(db, {
+              userId: quotaUserId,
+              feature: 'onboarding_vision',
+              units: 1,
+              reason: 'ai_consent_withdrawn',
+            }).catch(() => {});
+          }
+        }
+      }
 
       const analyzerFn =
         typeof onboardingPhotoAnalyzer === 'function'
@@ -453,23 +475,23 @@ export function mountOnboardingRoutes(
           })
         : null;
       const analyzedByAi = Boolean(aiRaw && typeof aiRaw === 'object');
+      const bodyEstimate = analyzedByAi ? sanitizeBodyMeasurementEstimate(aiRaw) : null;
 
       const resolvedGender =
         lockedGender ||
-        normalizeBinaryGender(aiRaw?.gender) ||
+        (bodyEstimate ? normalizeBinaryGender(aiRaw?.gender) : null) ||
         hintGender ||
         'male';
       const resolvedAgeGroup =
-        normalizeOnboardingAgeGroup(aiRaw?.ageGroup) ||
+        (bodyEstimate ? normalizeOnboardingAgeGroup(aiRaw?.ageGroup) : null) ||
         hintAgeGroup ||
         '30s';
       const demoDefaults = getDefaultBodyStatsForDemographic(resolvedGender, resolvedAgeGroup);
       const defaultBf = getDefaultBodyFatPctForDemographic(resolvedGender, resolvedAgeGroup);
 
-      const bodyEstimate = analyzedByAi ? sanitizeBodyMeasurementEstimate(aiRaw) : null;
       const estimatedBodyFatPct =
-        parseBoundedNumber(aiRaw?.estimatedBodyFatPct, 6, 44) ?? defaultBf;
-      const explicitInbody = normalizeInBodyTypeKey(aiRaw?.inbodyType);
+        (bodyEstimate ? parseBoundedNumber(aiRaw?.estimatedBodyFatPct, 6, 44) : null) ?? defaultBf;
+      const explicitInbody = bodyEstimate ? normalizeInBodyTypeKey(aiRaw?.inbodyType) : null;
 
       const inbody = classifyInBodyType({
         gender: resolvedGender,

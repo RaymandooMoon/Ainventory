@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
+import type { NextFunction, Request, Response } from 'express';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-ai-consent-test-'));
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'ai-consent.db');
@@ -11,10 +12,17 @@ process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 
-const [{ default: express }, { createApiRouter }, { createVtonRouter }, dbMod] = await Promise.all([
+const [
+  { default: express },
+  { createApiRouter },
+  { createVtonRouter },
+  { mountOnboardingRoutes },
+  dbMod,
+] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/vtonRouter.js'),
+  import('../../server/onboardingRoutes.js'),
   import('../../server/db.js'),
 ]);
 
@@ -206,20 +214,20 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     assert.equal(secondBody.user.aiProcessingConsentAt, null);
   });
 
-  it('gates onboarding photo height/weight estimation by consent, returns null on headshot/low-confidence/out-of-bounds, and persists edited values', async () => {
+  it('gates onboarding photo height/weight estimation by consent, requires full_body, preserves gender/age on rejection, and persists edited values', async () => {
     const user = await registerUser('consent-onboarding-body@example.com');
     const authHeaders = {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${user.token}`,
     };
-    const analyzePhoto = () =>
+    const analyzePhoto = (extraBody: Record<string, unknown> = {}) =>
       fetch(`${baseUrl}/api/auth/onboarding/analyze-photo`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ imageDataUrl: TINY_PNG }),
+        body: JSON.stringify({ imageDataUrl: TINY_PNG, ...extraBody }),
       });
 
-    // 1. No consent -> analyzer is never called and bodyEstimate is null.
+    // 1. No DB consent (even with forged request flags) -> analyzer is never called and bodyEstimate is null.
     const callsBefore = onboardingAnalyzerCalls;
     nextOnboardingAnalyzerResult = {
       gender: 'female',
@@ -229,7 +237,13 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
       photoScope: 'full_body',
       confidence: 0.88,
     };
-    const noConsentRes = await analyzePhoto();
+    const noConsentRes = await analyzePhoto({
+      consent: true,
+      aiConsent: true,
+      aiProcessingConsent: true,
+      hintGender: 'female',
+      hintAgeGroup: '40s',
+    });
     assert.equal(noConsentRes.status, 200);
     const noConsentBody = await noConsentRes.json();
     assert.equal(onboardingAnalyzerCalls, callsBefore, 'no consent must never invoke vision analyzer');
@@ -239,6 +253,8 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     assert.equal(noConsentBody.bodyEstimate, null);
     assert.equal(noConsentBody.estimate.heightCm, null);
     assert.equal(noConsentBody.estimate.weightKg, null);
+    assert.equal(noConsentBody.estimate.gender, 'female');
+    assert.equal(noConsentBody.estimate.ageGroup, '40s');
 
     // 2. Grant consent -> valid full-body estimate returns bounded { heightCm, weightKg, confidence }.
     assert.equal((await postConsent(user.token, { granted: true })).status, 200);
@@ -258,30 +274,53 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
       .get(String(user.id))) as { n: number };
     assert.equal(Number(usageRow.n), 1);
 
-    // 3. Passport/ID headshot (face_only) -> null even if model guesses numbers.
+    // 3. Passport/ID headshot (face_only) -> null and keeps member's gender/ageGroup.
     nextOnboardingAnalyzerResult = {
-      gender: 'female',
-      ageGroup: '20s',
+      gender: 'male',
+      ageGroup: '50s',
       heightCm: 165,
       weightKg: 54,
       photoScope: 'face_only',
       confidence: 0.8,
     };
-    const headshotBody = await (await analyzePhoto()).json();
+    const headshotBody = await (await analyzePhoto({ hintGender: 'female', hintAgeGroup: '40s' })).json();
     assert.equal(headshotBody.bodyEstimate, null);
     assert.equal(headshotBody.estimate.heightCm, null);
     assert.equal(headshotBody.estimate.weightKg, null);
+    assert.equal(headshotBody.estimate.gender, 'female');
+    assert.equal(headshotBody.estimate.ageGroup, '40s');
 
-    // 4. Low confidence -> null.
+    // 3b. Upper-body photo -> null (full_body required) and keeps member's gender/ageGroup.
     nextOnboardingAnalyzerResult = {
+      gender: 'male',
+      ageGroup: '50s',
+      heightCm: 171,
+      weightKg: 62,
+      photoScope: 'upper_body',
+      confidence: 0.88,
+    };
+    const upperBody = await (await analyzePhoto({ hintGender: 'female', hintAgeGroup: '40s' })).json();
+    assert.equal(upperBody.bodyEstimate, null);
+    assert.equal(upperBody.estimate.photoScope, 'upper_body');
+    assert.equal(upperBody.estimate.heightCm, null);
+    assert.equal(upperBody.estimate.weightKg, null);
+    assert.equal(upperBody.estimate.gender, 'female');
+    assert.equal(upperBody.estimate.ageGroup, '40s');
+
+    // 4. Low confidence -> null and keeps member's gender/ageGroup.
+    nextOnboardingAnalyzerResult = {
+      gender: 'male',
+      ageGroup: '50s',
       heightCm: 165,
       weightKg: 54,
       photoScope: 'full_body',
       confidence: 0.35,
     };
-    const lowConfBody = await (await analyzePhoto()).json();
+    const lowConfBody = await (await analyzePhoto({ hintGender: 'female', hintAgeGroup: '40s' })).json();
     assert.equal(lowConfBody.bodyEstimate, null);
     assert.equal(lowConfBody.estimate.heightCm, null);
+    assert.equal(lowConfBody.estimate.gender, 'female');
+    assert.equal(lowConfBody.estimate.ageGroup, '40s');
 
     // 4b. Sub-threshold confidence (0.599) must be compared before rounding so it does not pass.
     nextOnboardingAnalyzerResult = {
@@ -295,24 +334,33 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     assert.equal(edgeConfBody.estimate.confidence, 'low');
     assert.equal(edgeConfBody.estimate.confidenceScore, 0.599);
 
-    // 4c. Missing photoScope must not bypass the visibility check.
+    // 4c. Missing photoScope must not bypass the visibility check and keeps member's gender/ageGroup.
     nextOnboardingAnalyzerResult = {
+      gender: 'male',
+      ageGroup: '50s',
       heightCm: 165,
       weightKg: 54,
       confidence: 0.9,
     };
-    const missingScopeBody = await (await analyzePhoto()).json();
+    const missingScopeBody = await (await analyzePhoto({ hintGender: 'female', hintAgeGroup: '40s' })).json();
     assert.equal(missingScopeBody.bodyEstimate, null);
     assert.equal(missingScopeBody.estimate.photoScope, 'face_only');
+    assert.equal(missingScopeBody.estimate.gender, 'female');
+    assert.equal(missingScopeBody.estimate.ageGroup, '40s');
 
-    // 5. Out-of-bounds height (>220) or weight (<30) -> null.
+    // 5. Out-of-bounds height (>220) or weight (<30) -> null and keeps member's gender/ageGroup.
     nextOnboardingAnalyzerResult = {
+      gender: 'male',
+      ageGroup: '50s',
       heightCm: 260,
       weightKg: 54,
       photoScope: 'full_body',
       confidence: 0.9,
     };
-    assert.equal((await (await analyzePhoto()).json()).bodyEstimate, null);
+    const highHeightBody = await (await analyzePhoto({ hintGender: 'female', hintAgeGroup: '40s' })).json();
+    assert.equal(highHeightBody.bodyEstimate, null);
+    assert.equal(highHeightBody.estimate.gender, 'female');
+    assert.equal(highHeightBody.estimate.ageGroup, '40s');
 
     nextOnboardingAnalyzerResult = {
       heightCm: 170,
@@ -363,5 +411,103 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     const editBody = await editRes.json();
     assert.equal(editBody.user.heightCm, 169);
     assert.equal(editBody.user.weightKg, 59);
+  });
+
+  it('re-checks AI consent from the database right before calling Gemini and skips + refunds quota if withdrawn mid-request', async () => {
+    const raceUser = await registerUser('consent-race-withdraw@example.com');
+    assert.equal((await postConsent(raceUser.token, { granted: true })).status, 200);
+
+    let withdrawnDuringQuota = false;
+    let raceAnalyzerCalls = 0;
+    const baseDb = dbMod.default;
+    const racingDb = {
+      dialect: baseDb.dialect,
+      exec: (sql: string) => baseDb.exec(sql),
+      prepare: (sql: string) => baseDb.prepare(sql),
+      transaction: async <T>(work: (txDb: typeof baseDb) => Promise<T>): Promise<T> => {
+        const result = (await baseDb.transaction(work)) as T;
+        if (!withdrawnDuringQuota) {
+          withdrawnDuringQuota = true;
+          await baseDb
+            .prepare('UPDATE users SET ai_processing_consent_at = NULL WHERE id = ?')
+            .run(raceUser.id);
+        }
+        return result;
+      },
+    };
+
+    const raceApp = express();
+    raceApp.use(express.json({ limit: '5mb' }));
+    const raceRouter = express.Router();
+    mountOnboardingRoutes(raceRouter, {
+      db: racingDb,
+      saveServerProfileConfig: async () => {},
+      formatUserPayload: async (u: unknown) => u,
+      requireStrictUserAuth: (
+        req: Request & { user?: { id: number; role: string } },
+        _res: Response,
+        next: NextFunction
+      ) => {
+        req.user = { id: raceUser.id, role: 'member' };
+        next();
+      },
+      requirePermission: () => (_req: Request, _res: Response, next: NextFunction) => next(),
+      resolveAuthorizedClosets: () => ({ ok: true, primaryCloset: `closet_${raceUser.id}` }),
+      resolveManifestSlotAndGlb: () => ({ slotKey: 'top', baseGlb: 'top.glb', physicsPreset: 'cotton' }),
+      parseGarmentRow: (r: unknown) => r,
+      onboardingPhotoAnalyzer: async () => {
+        raceAnalyzerCalls += 1;
+        return {
+          gender: 'male',
+          ageGroup: '20s',
+          heightCm: 175,
+          weightKg: 70,
+          photoScope: 'full_body',
+          confidence: 0.9,
+        };
+      },
+    });
+    raceApp.use('/api', raceRouter);
+
+    const raceServer = raceApp.listen(0, '127.0.0.1');
+    if (!raceServer.listening) {
+      await new Promise<void>((resolve) => raceServer.once('listening', () => resolve()));
+    }
+    const raceBaseUrl = `http://127.0.0.1:${(raceServer.address() as AddressInfo).port}`;
+    try {
+      const res = await fetch(`${raceBaseUrl}/api/auth/onboarding/analyze-photo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl: TINY_PNG,
+          consent: true,
+          aiConsent: true,
+          hintGender: 'female',
+          hintAgeGroup: '40s',
+        }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(withdrawnDuringQuota, true);
+      assert.equal(raceAnalyzerCalls, 0, 'withdrawn DB consent before Gemini call must block analyzer');
+      assert.equal(body.analyzedByAi, false);
+      assert.equal(body.aiSkippedReason, 'AI_CONSENT_REQUIRED');
+      assert.equal(body.bodyEstimate, null);
+      assert.equal(body.estimate.heightCm, null);
+      assert.equal(body.estimate.weightKg, null);
+      assert.equal(body.estimate.gender, 'female');
+      assert.equal(body.estimate.ageGroup, '40s');
+
+      const netUsageRow = (await baseDb
+        .prepare(
+          `SELECT COALESCE(SUM(CASE WHEN status = 'ok' THEN units WHEN status = 'refunded' THEN -ABS(units) ELSE 0 END), 0) AS net_units
+           FROM ai_usage_logs
+           WHERE user_id = ? AND feature = 'onboarding_vision'`
+        )
+        .get(String(raceUser.id))) as { net_units: number };
+      assert.equal(Number(netUsageRow.net_units), 0, 'quota consumed before withdrawal must be refunded');
+    } finally {
+      await new Promise<void>((resolve) => raceServer.close(() => resolve()));
+    }
   });
 });

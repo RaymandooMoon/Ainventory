@@ -58,7 +58,8 @@
     <h2>2. Google Gemini를 통한 AI 처리</h2>
     <p>iNVTRY는 AI 기능에 Google LLC의 Gemini API를 사용합니다.</p>
     <ul>
-      <li><strong>성별·연령대·키·몸무게·체지방률·체형 추정과 실사 가상 피팅</strong>: 얼굴·전신 사진, 신체 치수, 성별·연령대·피부톤, 입혀 볼 옷 사진을 Gemini로 보냅니다. 이 전송은 <strong>앱에서 동의한 경우에만</strong> 합니다. 동의하지 않아도 옷장 관리, 직접 입력, 평면 코디 등 다른 기능은 쓸 수 있습니다.</li>
+      <li><strong>온보딩 성별·연령대·키·몸무게·체지방률·체형 추정</strong>: 올린 사진(얼굴·전신)과 설정된 성별·연령대 힌트를 Gemini로 보내 사진에서 추정할 수 있을 때(전신이 보일 때) 값을 미리 채웁니다. 이 전송은 <strong>앱에서 동의한 경우에만</strong> 하며, 온보딩 추정 사진은 서버에 저장하지 않습니다. 동의하지 않아도 직접 입력할 수 있습니다.</li>
+      <li><strong>실사 가상 피팅</strong>: 얼굴 사진, 신체 치수(키·몸무게·체지방률·체형), 성별·연령대·피부톤, 입혀 볼 옷 사진을 Gemini로 보냅니다. 이 전송은 <strong>앱에서 동의한 경우에만</strong> 하며, 동의하지 않아도 옷장 관리와 평면 코디 등 다른 기능은 쓸 수 있습니다.</li>
       <li><strong>옷 등록</strong>: 옷·영수증·케어 라벨 사진을 Gemini로 분석해 종류, 색, 소재, 관리 방법을 채웁니다.</li>
       <li><strong>옷장 AI와 오늘의 코디</strong>: 질문 내용과 옷장 정보, 고른 도시의 날씨를 Gemini로 보내 답과 추천을 만듭니다.</li>
       <li><strong>실물 소유 인증</strong>: 위변조 검사가 필요한 경우 인증 사진을 Gemini로 확인할 수 있습니다.</li>
@@ -83,7 +84,7 @@
       <table>
         <thead><tr><th>받는 자 (국가, 연락처)</th><th>이전 항목</th><th>목적</th><th>보유 기간</th></tr></thead>
         <tbody>
-          <tr><td>Google LLC — Gemini API (미국)</td><td>2절의 사진, 신체 치수·성별·연령대·피부톤, 옷장 정보, 옷장 AI 대화 내용</td><td>성별·연령대·키·몸무게·체지방률·체형 추정, 가상 피팅 이미지 생성, 옷 분석, AI 코디 상담</td><td>Google Gemini API 약관과 정책이 정한 기간</td></tr>
+          <tr><td>Google LLC — Gemini API (미국)</td><td>2절의 항목(온보딩 추정 시 올린 사진과 성별·연령대 힌트, 실사 가상 피팅 시 얼굴 사진·신체 치수·성별·연령대·피부톤·옷 사진, 옷 등록 시 옷·영수증·케어 라벨 사진, 옷장 AI 대화 내용과 옷장·날씨 정보)</td><td>성별·연령대·키·몸무게·체지방률·체형 추정, 가상 피팅 이미지 생성, 옷 분석, AI 코디 상담</td><td>Google Gemini API 약관과 정책이 정한 기간</td></tr>
           <tr><td>Google LLC — Google Maps Platform (미국)</td><td>주변 매장 검색 시 대략적인 위치</td><td>주변 세탁소·수선소 검색</td><td>iNVTRY는 저장하지 않으며, Google은 Google Maps Platform 약관에 따름</td></tr>
           <tr><td>Resend, Inc. (미국)</td><td>이메일 주소, 메일 내용(인증 코드, 비밀번호 재설정, 공유 옷장 초대, 뉴스레터, 오류 제보 알림)</td><td>메일 발송</td><td>Resend의 발송 기록 보관 정책에 따름</td></tr>
           <tr><td>Cloudflare, Inc. (미국, 전 세계 네트워크)</td><td>ainvtry.com을 오가는 모든 요청(IP 주소, 기기·브라우저 정보 포함)</td><td>웹사이트·앱 전송, 보안</td><td>Cloudflare의 로그 보관 정책에 따름</td></tr>
@@ -165,7 +166,8 @@
       <h2>2. AI processing with Google Gemini</h2>
       <p>We use the Gemini API from Google LLC.</p>
       <ul>
-        <li><strong>Gender, age group, height, weight, body fat and body-shape estimate and realistic try-on</strong>: face and full-body photos, body measurements, gender, age group, skin tone and garment photos are sent to Gemini <strong>only after you agree in the app</strong>. Without that consent you can still enter measurements manually and use the closet, flat-lay outfits and other features.</li>
+        <li><strong>Onboarding gender, age group, height, weight, body fat and body-shape estimate</strong>: the photo you upload (face or full-body) and your gender and age-group hints are sent to Gemini <strong>only after you agree in the app</strong> to prefill those fields when the photo allows it (full body visible). Onboarding estimation photos are not stored on our servers. Without consent, you can enter measurements manually.</li>
+        <li><strong>Realistic virtual try-on</strong>: your face photo, body measurements (height, weight, body fat and build), gender, age group, skin tone and garment photos are sent to Gemini <strong>only after you agree in the app</strong>. Without consent, you can still use the closet, flat-lay outfits and other features.</li>
         <li><strong>Adding garments</strong>: garment, receipt and care-label photos are analyzed by Gemini to fill in type, color, material and care.</li>
         <li><strong>Closet AI and daily outfit</strong>: your question, closet data and the weather for your chosen city are sent to Gemini.</li>
         <li><strong>Possession proof</strong>: proof photos may be checked by Gemini for tampering.</li>
@@ -177,7 +179,7 @@
       <ul>
         <li><strong>Google LLC (Google Cloud)</strong> — API servers, database and photo storage, in the Seoul, South Korea region. Try-on results are kept in temporary storage for up to 24 hours.</li>
         <li><strong>Toss Payments Co., Ltd. and Korea PortOne Co., Ltd.</strong> (South Korea) — web payments. Card details go directly to the payment provider, never to our servers. There is no payment screen inside the mobile app.</li>
-        <li><strong>Google LLC — Gemini API</strong> (United States): the data in section 2, sent over HTTPS each time you use those features, for gender, age group, height, weight, body fat and body-shape estimates, try-on images, garment analysis and AI styling. Retained under Google's Gemini API terms and policies.</li>
+        <li><strong>Google LLC — Gemini API</strong> (United States): the data in section 2 (for onboarding estimation: your uploaded photo and gender/age-group hints; for realistic try-on: your face photo, body measurements, profile and garment photos; plus garment-registration and Closet AI data), sent over HTTPS each time you use those features, for gender, age group, height, weight, body fat and body-shape estimates, try-on images, garment analysis and AI styling. Retained under Google's Gemini API terms and policies.</li>
         <li><strong>Google LLC — Google Maps Platform</strong> (United States): approximate location for nearby-shop search. Not stored by us.</li>
         <li><strong>Resend, Inc.</strong> (United States): email address and message content for sign-in codes, password resets, shared-closet invitations, newsletters and bug-report alerts.</li>
         <li><strong>Cloudflare, Inc.</strong> (United States, global network): all requests to ainvtry.com, including IP address and device/browser information, for delivery and security.</li>

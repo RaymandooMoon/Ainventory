@@ -74,6 +74,7 @@ import {
   type OnboardingBodyFieldsState,
   applyDeclinedConsentBodyState,
   applyDemographicDefaultBodyFields,
+  applyOnboardingPhotoEstimate,
   applyPhotoBodyEstimate,
   applyWithdrawnConsentBodyState,
   createInitialBodyFieldsState,
@@ -393,8 +394,8 @@ export default function OnboardingWizardModal({
         aiAllowed
           ? analyzeOnboardingPhoto({
               imageDataUrl: resizedUrl,
-              hintGender: user.gender || gender,
-              hintAgeGroup: user.ageGroup || ageGroup,
+              hintGender: gender,
+              hintAgeGroup: ageGroup,
             })
           : Promise.resolve(null),
       ]);
@@ -446,19 +447,25 @@ export default function OnboardingWizardModal({
           setAiEstimate(null);
           setBodyFields((prev) => applyWithdrawnConsentBodyState(prev));
         } else if (aiOutcome.status === 'fulfilled' && aiOutcome.value?.estimate) {
-          const est = aiOutcome.value.estimate;
-          const bodyEst = aiOutcome.value.bodyEstimate ?? null;
-          setAiEstimate(est);
-          if (!genderLocked && (est.gender === 'male' || est.gender === 'female')) {
-            setGender(est.gender);
+          const applied = applyOnboardingPhotoEstimate({
+            estimate: aiOutcome.value.estimate,
+            bodyEstimate: aiOutcome.value.bodyEstimate ?? null,
+            prevGender: gender,
+            prevAgeGroup: ageGroup,
+            prevBodyFields: bodyFields,
+            prevBodyFatPct: bodyFatPct,
+            genderLocked,
+          });
+          setAiEstimate(applied.aiEstimate);
+          if (applied.gender !== gender) {
+            setGender(applied.gender);
           }
-          if (est.ageGroup) setAgeGroup(est.ageGroup);
-          const preserveUserBody =
-            (bodyFields.source === 'saved' || bodyFields.source === 'manual') &&
-            Boolean(bodyFields.heightInput.trim() || bodyFields.weightInput.trim());
-          setBodyFields((prev) => applyPhotoBodyEstimate(bodyEst, prev));
-          if (bodyEst && est.bodyFatPct >= 5 && !preserveUserBody) {
-            setBodyFatPct(Number(est.bodyFatPct.toFixed(1)));
+          if (applied.ageGroup !== ageGroup) {
+            setAgeGroup(applied.ageGroup);
+          }
+          setBodyFields(applied.bodyFields);
+          if (applied.bodyFatPct !== bodyFatPct) {
+            setBodyFatPct(applied.bodyFatPct);
           }
         } else {
           setAiEstimate(null);
@@ -878,8 +885,8 @@ export default function OnboardingWizardModal({
               <p className="ob-subtitle">
                 {tx(
                   lang,
-                  '사진 1장을 올리면 피부톤을 분석하고, AI 처리에 동의하면 성별·연령대·키·몸무게·체지방률과 체형을 미리 채워 드려요. 다음 단계에서 바로 고칠 수 있어요.',
-                  'Upload one photo to analyze skin tone and, with AI consent, prefill your gender, age group, height, weight, body fat, and build. You can edit every value next.'
+                  '사진 1장을 올리면 피부톤을 분석하고, AI 처리에 동의하면 사진에서 추정할 수 있을 때 성별·연령대·키·몸무게·체지방률과 체형을 미리 채워 드려요. 다음 단계에서 직접 입력하거나 바로 고칠 수 있어요.',
+                  'Upload one photo to analyze skin tone and, with AI consent, prefill your gender, age group, height, weight, body fat, and build when the photo allows it. You can enter or edit every value next.'
                 )}
               </p>
             </div>
@@ -927,8 +934,8 @@ export default function OnboardingWizardModal({
                     <p className="ob-subtitle" style={{ marginTop: 4, fontSize: '0.76rem' }}>
                       {tx(
                         lang,
-                        '얼굴 · 상반신 · 전신 모두 가능 (자연광 정면 권장)',
-                        'Portrait, upper-body, or full-body photo in natural light'
+                        '자연광 전신 사진 권장 (전신이 보여야 키·몸무게 추정)',
+                        'Full-body photo in natural light recommended (full body needed to estimate height & weight)'
                       )}
                     </p>
                   </div>

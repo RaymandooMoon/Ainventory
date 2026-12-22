@@ -2142,7 +2142,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       privacySections: [
         {
           heading: '1. Face Photos & Skin-Tone Analysis',
-          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Onboarding gender, age group, height, weight, body fat and body-shape estimation and realistic try-on send face and full-body photos, body measurements, and garment photos through our server to Google Gemini only after you agree in the app. Onboarding estimation photos are not stored on our servers. Try-on result images are kept in temporary storage for up to 24 hours.',
+          body: 'Skin-tone analysis runs only on your device, and your face photo is stored on your device. Only after you agree in the app, onboarding estimation sends your uploaded photo and gender/age-group hints through our server to Google Gemini to prefill gender, age group, height, weight, body fat, and build when the photo allows it, while realistic try-on sends your face photo, body measurements, and garment photos. Onboarding estimation photos are not stored on our servers. Try-on result images are kept in temporary storage for up to 24 hours.',
         },
         {
           heading: '2. OAuth Token Governance & Tenant Storage Isolation',
@@ -3611,7 +3611,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       privacySections: [
         {
           heading: '1. 얼굴 사진과 피부톤 분석',
-          body: '피부톤은 기기 안에서만 분석하고, 얼굴 사진은 기기에 저장합니다. 온보딩 체형 · 키 · 몸무게 추정과 실사 가상 피팅은 앱에서 동의한 경우에만 얼굴 · 전신 사진, 신체 치수, 옷 사진을 서버를 거쳐 Google Gemini로 보냅니다. 온보딩 추정에 쓴 사진은 서버에 저장하지 않습니다. 피팅 결과 이미지는 최대 24시간만 임시 저장합니다.',
+          body: '피부톤은 기기 안에서만 분석하고, 얼굴 사진은 기기에 저장합니다. 앱에서 동의한 경우에만 온보딩 추정 시 올린 사진과 성별 · 연령대 힌트를 서버를 거쳐 Google Gemini로 보내 사진에서 추정할 수 있을 때 성별 · 연령대 · 키 · 몸무게 · 체지방률 · 체형을 미리 채우고, 실사 가상 피팅 시 얼굴 사진과 신체 치수, 옷 사진을 보냅니다. 온보딩 추정에 쓴 사진은 서버에 저장하지 않습니다. 피팅 결과 이미지는 최대 24시간만 임시 저장합니다.',
         },
         {
           heading: '2. OAuth 토큰 관리 및 스토리지 접근 권한 분리',

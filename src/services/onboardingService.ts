@@ -51,7 +51,7 @@ export interface OnboardingPhotoAnalysisResponse {
   storedOnServer: boolean;
   /** Set when the server skipped Gemini (e.g. `AI_CONSENT_REQUIRED`); the estimate is non-AI. */
   aiSkippedReason?: string;
-  /** Non-null only when the photo supported a height/weight estimate within bounds & confidence. */
+  /** Non-null only when a full-body photo supported a height/weight estimate within bounds & confidence. */
   bodyEstimate: OnboardingBodyMeasurementEstimate | null;
   estimate: OnboardingPhotoEstimate;
 }
