@@ -102,8 +102,8 @@ describe('Official site SEO, JSON-LD & bot prerender auto-sync', () => {
   test('shares the English preview with alt text and ships both landscape PNGs', () => {
     const html = fs.readFileSync(SITE_INDEX_PATH, 'utf8');
     const url = 'https://ainvtry.com/assets/og/og-en.png';
-    assert.ok(html.includes('<meta property="og:locale" content="ko_KR" />'));
-    assert.ok(html.includes('<meta property="og:locale:alternate" content="en_US" />'));
+    assert.ok(html.includes('<meta property="og:locale" content="en_US" />'));
+    assert.ok(html.includes('<meta property="og:locale:alternate" content="ko_KR" />'));
     assert.ok(html.includes(`<meta property="og:image" content="${url}" />`));
     assert.ok(html.includes(`<meta name="twitter:image" content="${url}" />`));
     const alt = 'iNVTRY logo above the words “A digital wardrobe to try on your own clothes”';
