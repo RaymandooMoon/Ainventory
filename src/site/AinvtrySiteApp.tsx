@@ -856,6 +856,12 @@ export default function AinvtrySiteApp() {
       if (nextStage === 'studio') {
         setHasVisitedStudio(true);
       }
+      // 소개(04)를 누르면 창업팀 탭이 바로 보이게 해요 (심사자가 다른 탭을 거치지 않도록).
+      if (nextStage === 'about' && activeStageRef.current !== 'about') {
+        const nextInteraction = { ...stageInteractionRef.current, aboutSubtab: 'founder' as const };
+        stageInteractionRef.current = nextInteraction;
+        setStageInteraction(nextInteraction);
+      }
       setActiveStage(nextStage);
 
       if (nextStage !== 'hero') {
@@ -1565,15 +1571,28 @@ export default function AinvtrySiteApp() {
                     </h1>
                   ) : (
                     <h1 className="site-landing-title">
-                      {copy.hero.titleLead.split(/(인벤토리)/).map((part, idx) =>
-                        part === '인벤토리' ? (
-                          <span key={idx} className="site-hero-title-highlight">
-                            {part}
-                          </span>
-                        ) : (
-                          part
-                        ),
-                      )}
+                      {(() => {
+                        const lead = copy.hero.titleLead;
+                        const cut = lead.lastIndexOf(', ');
+                        const head = cut >= 0 ? lead.slice(0, cut + 2) : '';
+                        const tail = cut >= 0 ? lead.slice(cut + 2) : lead;
+                        return (
+                          <>
+                            {head}
+                            <span className="site-landing-title-keep">
+                              {tail.split(/(인벤토리)/).map((part, idx) =>
+                                part === '인벤토리' ? (
+                                  <span key={idx} className="site-hero-title-highlight">
+                                    {part}
+                                  </span>
+                                ) : (
+                                  part
+                                ),
+                              )}
+                            </span>
+                          </>
+                        );
+                      })()}
                       {lang === 'en' && (
                         <>
                           {' '}

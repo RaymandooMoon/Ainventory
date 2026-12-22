@@ -39,6 +39,10 @@
   text-wrap: balance;
 }
 
+.site-landing-title-keep {
+  white-space: nowrap;
+}
+
 .site-landing .site-landing-title + .site-hero-subtitle {
   margin-top: 20px;
 }
