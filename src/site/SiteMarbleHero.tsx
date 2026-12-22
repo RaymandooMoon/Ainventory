@@ -80,6 +80,7 @@ function isNoMarbleQueryEnabled(): boolean {
 }
 
 export interface SiteMarbleHeroProps {
+  readonly onFallbackChange: (unavailable: boolean) => void;
   readonly theme: SiteTheme;
   readonly motionVariant: LoginThreeVariantId;
   readonly variantChangeOrigin: { readonly x: number; readonly y: number; readonly seq: number } | null;
@@ -254,6 +255,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   onStrikeControllerReady,
   onGyroStatusChange,
   onGyroRequesterReady,
+  onFallbackChange,
 }: SiteMarbleHeroProps) {
   const isDark = theme === 'dark';
   const mood: MoodMode = motionVariant;
@@ -272,6 +274,8 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     drags: 0,
   });
   const rigRef = useRef<StageDirectorRig | null>(null);
+  const [failedStage, setFailedStage] = useState<StageId | null>(null);
+  const failedStageRef = useRef<StageId | null>(null);
   const loadingStagesRef = useRef<Set<ActiveStageId>>(new Set());
   const rawActiveStageRef = useRef<StageId>(activeStage);
   const activeStageRef = useRef<StageId>(effectiveThreeStage);
@@ -372,6 +376,8 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
           });
           rig.director.registerStage(stageMod);
         } else {
+          // Retry on navigation, never on every animation frame.
+          if (fromRenderPass && failedStageRef.current === nextStage) return;
           if (!loadingStagesRef.current.has(nextStage)) {
             loadingStagesRef.current.add(nextStage);
             void preloadStageModule(nextStage)
@@ -394,6 +400,9 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
               })
               .catch((err) => {
                 loadingStagesRef.current.delete(nextStage);
+                if (rigRef.current !== rig || activeStageRef.current !== nextStage) return;
+                failedStageRef.current = nextStage;
+                setFailedStage(nextStage);
                 console.warn(`[SiteMarbleHero] Failed to load 3D stage "${nextStage}":`, err);
               });
           }
@@ -761,6 +770,11 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     onGyroRequesterReady,
   });
 
+  const unavailable = webglFallback || Boolean(webglBootReason) || failedStage === effectiveThreeStage;
+  useEffect(() => {
+    onFallbackChange(unavailable);
+  }, [onFallbackChange, unavailable]);
+
   // Sync HUD interaction changes into active 3D stage BEFORE stage transitions run
   useEffect(() => {
     const rig = rigRef.current;
@@ -773,6 +787,8 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
 
   // Sync stage transitions (including Specs -> 3D Fitting/Care live Three.js background)
   useEffect(() => {
+    failedStageRef.current = null;
+    setFailedStage(null);
     const rig = rigRef.current;
     if (!rig) {
       if (effectiveThreeStage === 'hero') {
@@ -799,7 +815,9 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
           }
         })
         .catch((err) => {
-          if (!cancelled) {
+          if (!cancelled && activeStageRef.current === effectiveThreeStage) {
+            failedStageRef.current = effectiveThreeStage;
+            setFailedStage(effectiveThreeStage);
             console.warn(
               `[SiteMarbleHero] Failed to preload 3D stage "${effectiveThreeStage}":`,
               err
@@ -1090,7 +1108,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   return (
     <div
       ref={stageRef}
-      className={`site-marble-stage ${webglFallback ? 'is-webgl-fallback' : ''}`}
+      className={`site-marble-stage ${unavailable ? 'is-webgl-fallback' : ''}`}
       data-motion-theme={isDark ? 'dark' : 'light'}
       data-motion-variant={motionVariant}
       data-active-stage={activeStage}

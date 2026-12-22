@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -46,7 +46,7 @@ import {
   isGoogleSignInConfigured,
   requestGoogleIdToken,
 } from '../services/googleIdentity.ts';
-import { resolveInitialAuthStage } from '../utils/authStage.ts';
+import { isSampleDemoRequest, resolveInitialAuthStage } from '../utils/authStage.ts';
 import { capturePendingLogoFlight } from '../utils/logoTransition.ts';
 import './auth/loginAtelier.css';
 
@@ -626,6 +626,18 @@ export default function LoginView({
       setLoadingAction(null);
     }
   };
+
+  const enterInitialSampleDemo = useEffectEvent(handleEnterSampleDemo);
+  useEffect(() => {
+    if (!isSampleDemoRequest(window.location.search)) return undefined;
+    const timer = window.setTimeout(() => {
+      void enterInitialSampleDemo();
+      const url = new URL(window.location.href);
+      url.searchParams.delete('try');
+      window.history.replaceState(window.history.state, '', url);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // One-tap onboarding demo: a shared account reset to onboarding step 1 on every entry.
   const handleEnterOnboardingDemo = async () => {

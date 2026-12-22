@@ -529,195 +529,198 @@ export function AboutStageHud({
 
     return (
       <div className="hud-stack hud-about-editorial">
-        <div className="hud-mission-head">
-          <div className="hud-control-row">
-            <h2 className="hud-mission-slogan">
-              <span>{mission.headingLead}</span>
-              <em>{mission.headingAccent}</em>
-            </h2>
-            <span className="hud-gold-badge">{journey.badge}</span>
-          </div>
-        </div>
-
-        <div className="hud-journey-card" data-cut-status={activeCut.status}>
-          <div
-            className={`hud-journey-stage ${journeyPhotoExpanded ? 'is-expanded' : ''}`}
-          >
-            <NanoBananaParallaxViewport
-              scene={getParallaxScene(activeCut.id)}
-              lang={lang}
-              visualStyle={visualStyle}
-              variant="journey"
-              viewMode={journeyParallaxMode}
-              onViewModeChange={(nextMode) => {
-                setJourneyParallaxMode(nextMode);
-                if (nextMode === 'exploded') {
-                  setJourneyAutoPlay(false);
-                }
-              }}
-              customZDisplay={activeCut.num}
-              customZSub={activeCut.title}
-              onStageClick={() => {
-                triggerHaptic('selection');
-                setJourneyPhotoExpanded((prev) => !prev);
-              }}
-            />
-          </div>
-
-          <div className="hud-journey-bar">
-            <p className="hud-journey-caption">{activeCut.speechBubble}</p>
-            <div className="hud-journey-toolbar">
-              <div className="hud-journey-badges">
-                <span className="hud-gold-badge">{activeCut.num}</span>
-                <span className={`hud-status-pill is-${activeCut.status}`}>
-                  {activeCut.shortStatusLabel}
-                </span>
-              </div>
-              <div className="hud-journey-controls">
-                <button
-                  type="button"
-                  className="hud-journey-ctrl-btn"
-                  aria-label={journey.prevLabel}
-                  onClick={() =>
-                    selectCut((activeIdx - 1 + journey.cuts.length) % journey.cuts.length)
-                  }
-                >
-                  <ChevronLeft size={13} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="hud-journey-ctrl-btn"
-                  aria-label={journey.nextCutLabel}
-                  onClick={() => selectCut((activeIdx + 1) % journey.cuts.length)}
-                >
-                  <ChevronRight size={13} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="hud-journey-ctrl-btn is-labeled"
-                  aria-pressed={journeyAutoPlay}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setJourneyAutoPlay((prev) => !prev);
-                  }}
-                >
-                  {journeyAutoPlay ? (
-                    <Pause size={10} aria-hidden="true" />
-                  ) : (
-                    <Play size={10} aria-hidden="true" />
-                  )}
-                  <span>{journeyAutoPlay ? journey.pausePlayLabel : journey.autoPlayLabel}</span>
-                </button>
-                <button
-                  type="button"
-                  className="hud-journey-ctrl-btn"
-                  aria-pressed={journeyPhotoExpanded}
-                  aria-label={
-                    journeyPhotoExpanded
-                      ? lang === 'ko'
-                        ? '사진 기본 크기로 축소'
-                        : 'Shrink illustration'
-                      : lang === 'ko'
-                        ? '사진 크게 보기'
-                        : 'Expand illustration'
-                  }
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    setJourneyPhotoExpanded((prev) => !prev);
-                  }}
-                >
-                  {journeyPhotoExpanded ? (
-                    <Minimize2 size={12} aria-hidden="true" />
-                  ) : (
-                    <Maximize2 size={12} aria-hidden="true" />
-                  )}
-                </button>
-              </div>
+        <div className="hud-card-group">
+          <div className="hud-mission-head">
+            <div className="hud-control-row">
+              <h2 className="hud-mission-slogan">
+                <span>{mission.headingLead}</span>
+                <em>{mission.headingAccent}</em>
+              </h2>
+              <span className="hud-gold-badge">{journey.badge}</span>
             </div>
           </div>
-        </div>
 
-        <HudSpotlightDeck
-          items={cutItems}
-          activeId={activeCut.id}
-          onSelect={(id) => {
-            const nextIdx = journey.cuts.findIndex((c) => c.id === id);
-            if (nextIdx >= 0) selectCut(nextIdx);
-          }}
-          ariaLabel={journey.badge}
-          scrollToTopOnSelect={false}
-        />
-
-        {/* Merged Mission: 5-Stage Circular iNVTRY Loop synced with 3D Möbius Ribbon */}
-        <section className="hud-subblock" aria-label={mission.centerTitle}>
-          <div className="hud-control-row">
-            <span className="hud-eyebrow">
-              {mission.centerKicker} · {mission.centerTitle}
-            </span>
-            <button
-              type="button"
-              className="hud-auto-btn hud-auto-btn--compact"
-              aria-pressed={!interaction.aboutLoopPaused}
-              onClick={() => {
-                triggerHaptic('selection');
-                onUpdateInteraction({ aboutLoopPaused: !interaction.aboutLoopPaused });
-              }}
+          <div className="hud-journey-card" data-cut-status={activeCut.status}>
+            <div
+              className={`hud-journey-stage ${journeyPhotoExpanded ? 'is-expanded' : ''}`}
             >
-              {interaction.aboutLoopPaused ? (
-                <Play size={11} aria-hidden="true" />
-              ) : (
-                <Pause size={11} aria-hidden="true" />
-              )}
-              <span>
-                {interaction.aboutLoopPaused ? mission.autoPlayLabel : mission.pausePlayLabel}
-              </span>
-            </button>
-          </div>
-
-          <div className="hud-explain-stage hud-loop-active-card" aria-live="polite">
-            <div className="hud-explain-meta">
-              <span className="hud-explain-num">{activeLoopNode.num}</span>
-              <strong className="hud-explain-title">{activeLoopNode.title}</strong>
-              <span className="hud-explain-sep" aria-hidden="true">·</span>
-              <span className="hud-explain-accent">{activeLoopNode.subtitle}</span>
+              <NanoBananaParallaxViewport
+                scene={getParallaxScene(activeCut.id)}
+                lang={lang}
+                visualStyle={visualStyle}
+                variant="journey"
+                viewMode={journeyParallaxMode}
+                onViewModeChange={(nextMode) => {
+                  setJourneyParallaxMode(nextMode);
+                  if (nextMode === 'exploded') {
+                    setJourneyAutoPlay(false);
+                  }
+                }}
+                customZDisplay={activeCut.num}
+                customZSub={activeCut.title}
+                onStageClick={() => {
+                  triggerHaptic('selection');
+                  setJourneyPhotoExpanded((prev) => !prev);
+                }}
+              />
             </div>
-            <p className="hud-explain-copy">{activeLoopNode.detail}</p>
+
+            <div className="hud-journey-bar">
+              <p className="hud-journey-caption">{activeCut.speechBubble}</p>
+              <div className="hud-journey-toolbar">
+                <div className="hud-journey-badges">
+                  <span className="hud-gold-badge">{activeCut.num}</span>
+                  <span className={`hud-status-pill is-${activeCut.status}`}>
+                    {activeCut.shortStatusLabel}
+                  </span>
+                </div>
+                <div className="hud-journey-controls">
+                  <button
+                    type="button"
+                    className="hud-journey-ctrl-btn"
+                    aria-label={journey.prevLabel}
+                    onClick={() =>
+                      selectCut((activeIdx - 1 + journey.cuts.length) % journey.cuts.length)
+                    }
+                  >
+                    <ChevronLeft size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="hud-journey-ctrl-btn"
+                    aria-label={journey.nextCutLabel}
+                    onClick={() => selectCut((activeIdx + 1) % journey.cuts.length)}
+                  >
+                    <ChevronRight size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="hud-journey-ctrl-btn is-labeled"
+                    aria-pressed={journeyAutoPlay}
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setJourneyAutoPlay((prev) => !prev);
+                    }}
+                  >
+                    {journeyAutoPlay ? (
+                      <Pause size={10} aria-hidden="true" />
+                    ) : (
+                      <Play size={10} aria-hidden="true" />
+                    )}
+                    <span>{journeyAutoPlay ? journey.pausePlayLabel : journey.autoPlayLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="hud-journey-ctrl-btn"
+                    aria-pressed={journeyPhotoExpanded}
+                    aria-label={
+                      journeyPhotoExpanded
+                        ? lang === 'ko'
+                          ? '사진 기본 크기로 축소'
+                          : 'Shrink illustration'
+                        : lang === 'ko'
+                          ? '사진 크게 보기'
+                          : 'Expand illustration'
+                    }
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setJourneyPhotoExpanded((prev) => !prev);
+                    }}
+                  >
+                    {journeyPhotoExpanded ? (
+                      <Minimize2 size={12} aria-hidden="true" />
+                    ) : (
+                      <Maximize2 size={12} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="hud-loop-pills" role="tablist" aria-label={mission.centerTitle}>
-            {mission.loopNodes.map((node, idx) => {
-              const isSelected = idx === interaction.aboutLoopIndex;
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  className={`hud-loop-pill ${isSelected ? 'is-active' : ''}`}
-                  onClick={() => {
-                    triggerHaptic('selection');
-                    onUpdateInteraction({ aboutLoopIndex: idx, aboutLoopPaused: true });
-                  }}
-                >
-                  <span className="hud-loop-pill-num">{node.num}</span>
-                  <span>{node.title}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Merged Mission: 3-Phase Roadmap */}
-        <section className="hud-subblock" aria-label={vision.roadmapTitle}>
-          <span className="hud-eyebrow">{vision.roadmapTitle}</span>
           <HudSpotlightDeck
-            items={roadmapItems}
-            activeId={selectedMilestoneId}
-            onSelect={setSelectedMilestoneId}
-            ariaLabel={vision.roadmapTitle}
+            items={cutItems}
+            activeId={activeCut.id}
+            onSelect={(id) => {
+              const nextIdx = journey.cuts.findIndex((c) => c.id === id);
+              if (nextIdx >= 0) selectCut(nextIdx);
+            }}
+            ariaLabel={journey.badge}
             scrollToTopOnSelect={false}
           />
-        </section>
+        </div>
+        <div className="hud-card-group">
+          {/* Merged Mission: 5-Stage Circular iNVTRY Loop synced with 3D Möbius Ribbon */}
+          <section className="hud-subblock" aria-label={mission.centerTitle}>
+            <div className="hud-control-row">
+              <span className="hud-eyebrow">
+                {mission.centerKicker} · {mission.centerTitle}
+              </span>
+              <button
+                type="button"
+                className="hud-auto-btn hud-auto-btn--compact"
+                aria-pressed={!interaction.aboutLoopPaused}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onUpdateInteraction({ aboutLoopPaused: !interaction.aboutLoopPaused });
+                }}
+              >
+                {interaction.aboutLoopPaused ? (
+                  <Play size={11} aria-hidden="true" />
+                ) : (
+                  <Pause size={11} aria-hidden="true" />
+                )}
+                <span>
+                  {interaction.aboutLoopPaused ? mission.autoPlayLabel : mission.pausePlayLabel}
+                </span>
+              </button>
+            </div>
+
+            <div className="hud-explain-stage hud-loop-active-card" aria-live="polite">
+              <div className="hud-explain-meta">
+                <span className="hud-explain-num">{activeLoopNode.num}</span>
+                <strong className="hud-explain-title">{activeLoopNode.title}</strong>
+                <span className="hud-explain-sep" aria-hidden="true">·</span>
+                <span className="hud-explain-accent">{activeLoopNode.subtitle}</span>
+              </div>
+              <p className="hud-explain-copy">{activeLoopNode.detail}</p>
+            </div>
+
+            <div className="hud-loop-pills" role="tablist" aria-label={mission.centerTitle}>
+              {mission.loopNodes.map((node, idx) => {
+                const isSelected = idx === interaction.aboutLoopIndex;
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`hud-loop-pill ${isSelected ? 'is-active' : ''}`}
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onUpdateInteraction({ aboutLoopIndex: idx, aboutLoopPaused: true });
+                    }}
+                  >
+                    <span className="hud-loop-pill-num">{node.num}</span>
+                    <span>{node.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Merged Mission: 3-Phase Roadmap */}
+          <section className="hud-subblock" aria-label={vision.roadmapTitle}>
+            <span className="hud-eyebrow">{vision.roadmapTitle}</span>
+            <HudSpotlightDeck
+              items={roadmapItems}
+              activeId={selectedMilestoneId}
+              onSelect={setSelectedMilestoneId}
+              ariaLabel={vision.roadmapTitle}
+              scrollToTopOnSelect={false}
+            />
+          </section>
+        </div>
       </div>
     );
   }
@@ -770,98 +773,101 @@ export function AboutStageHud({
 
     return (
       <div className="hud-stack hud-about-editorial">
-        <section
-          className="hud-founder-card"
-          aria-labelledby="hud-founding-team-title"
-          data-testid="site-about-founding-team"
-        >
-          <span className="hud-eyebrow" id="hud-founding-team-title">
-            {vision.teamTitle}
-          </span>
-          <div className="hud-founder-head">
-            <div className="hud-founder-avatar" aria-hidden="true">
-              RM
+        <div className="hud-card-group">
+          <section
+            className="hud-founder-card"
+            aria-labelledby="hud-founding-team-title"
+            data-testid="site-about-founding-team"
+          >
+            <span className="hud-eyebrow" id="hud-founding-team-title">
+              {vision.teamTitle}
+            </span>
+            <div className="hud-founder-head">
+              <div className="hud-founder-avatar" aria-hidden="true">
+                RM
+              </div>
+              <div className="hud-founder-id">
+                <h3>{SITE_META.founderName}</h3>
+                <p>
+                  {vision.founderRole} · {vision.hqValue}
+                </p>
+                <a href={`mailto:${SITE_META.contactEmail}`} className="hud-founder-email">
+                  {SITE_META.contactEmail}
+                </a>
+              </div>
             </div>
-            <div className="hud-founder-id">
-              <h3>{SITE_META.founderName}</h3>
-              <p>
-                {vision.founderRole} · {vision.hqValue}
-              </p>
-              <a href={`mailto:${SITE_META.contactEmail}`} className="hud-founder-email">
-                {SITE_META.contactEmail}
-              </a>
+            <p className="hud-founder-bio">{vision.founderBio}</p>
+            <div className="hud-founder-hiring">
+              <span className="hud-founder-hiring-title">{vision.hiringTitle}</span>
+              <ul>
+                {vision.hiringRoles.map((role) => (
+                  <li key={role.title}>
+                    <strong>{role.title}</strong>
+                    <span>{role.focus}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </div>
-          <p className="hud-founder-bio">{vision.founderBio}</p>
-          <div className="hud-founder-hiring">
-            <span className="hud-founder-hiring-title">{vision.hiringTitle}</span>
-            <ul>
-              {vision.hiringRoles.map((role) => (
-                <li key={role.title}>
-                  <strong>{role.title}</strong>
-                  <span>{role.focus}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
+          </section>
 
-        <section className="hud-connect-faq-section" aria-label={vision.faqTitle}>
-          <span className="hud-eyebrow">{vision.faqTitle}</span>
-          <HudSpotlightDeck
-            items={faqItems}
-            activeId={selectedFaqId}
-            onSelect={setSelectedFaqId}
-            ariaLabel={vision.faqTitle}
-            scrollToTopOnSelect={false}
-          />
-        </section>
-
-        <section
-          className="hud-card site-newsletter-inline-card"
-          aria-label={copy.newsletter.inlineTitle}
-        >
-          <div className="site-newsletter-inline-head">
-            <span className="hud-eyebrow">{copy.newsletter.kicker}</span>
-            <h3 className="site-newsletter-inline-title">{copy.newsletter.inlineTitle}</h3>
-            <p className="site-newsletter-inline-sub">{copy.newsletter.inlineSubtitle}</p>
-          </div>
-          <SiteNewsletterForm
-            copy={copy.newsletter}
-            lang={lang}
-            source="site_about"
-            variant="inline"
-          />
-        </section>
-
-        <aside
-          className="hud-inception-card"
-          aria-label={copy.inception.cardTitle}
-          data-testid="site-about-nvidia-inception"
-        >
-          <span className="hud-eyebrow">{copy.inception.cardEyebrow}</span>
-          <div className="hud-inception-row">
-            <img
-              src={BRAND_LOGO_ASSETS.nvidiaInceptionBadge}
-              alt={copy.inception.badgeAlt}
-              className="hud-inception-badge"
-              width={111}
-              height={48}
-              decoding="async"
+          <section className="hud-connect-faq-section" aria-label={vision.faqTitle}>
+            <span className="hud-eyebrow">{vision.faqTitle}</span>
+            <HudSpotlightDeck
+              items={faqItems}
+              activeId={selectedFaqId}
+              onSelect={setSelectedFaqId}
+              ariaLabel={vision.faqTitle}
+              scrollToTopOnSelect={false}
             />
-            <div className="hud-inception-copy">
-              <h4>{copy.inception.cardTitle}</h4>
-              <p>{copy.inception.cardBody}</p>
+          </section>
+        </div>
+        <div className="hud-card-group">
+          <section
+            className="hud-card site-newsletter-inline-card"
+            aria-label={copy.newsletter.inlineTitle}
+          >
+            <div className="site-newsletter-inline-head">
+              <span className="hud-eyebrow">{copy.newsletter.kicker}</span>
+              <h3 className="site-newsletter-inline-title">{copy.newsletter.inlineTitle}</h3>
+              <p className="site-newsletter-inline-sub">{copy.newsletter.inlineSubtitle}</p>
             </div>
-          </div>
-          <p className="hud-inception-legal">{copy.inception.legalAttribution}</p>
-        </aside>
+            <SiteNewsletterForm
+              copy={copy.newsletter}
+              lang={lang}
+              source="site_about"
+              variant="inline"
+            />
+          </section>
 
-        <div className="hud-founder-actions">
-          <a href={betaMailto} className="hud-founder-cta">
-            <span>{vision.directCta}</span>
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </a>
+          <aside
+            className="hud-inception-card"
+            aria-label={copy.inception.cardTitle}
+            data-testid="site-about-nvidia-inception"
+          >
+            <span className="hud-eyebrow">{copy.inception.cardEyebrow}</span>
+            <div className="hud-inception-row">
+              <img
+                src={BRAND_LOGO_ASSETS.nvidiaInceptionBadge}
+                alt={copy.inception.badgeAlt}
+                className="hud-inception-badge"
+                width={111}
+                height={48}
+                decoding="async"
+              />
+              <div className="hud-inception-copy">
+                <h4>{copy.inception.cardTitle}</h4>
+                <p>{copy.inception.cardBody}</p>
+              </div>
+            </div>
+            <p className="hud-inception-legal">{copy.inception.legalAttribution}</p>
+          </aside>
+
+          <div className="hud-founder-actions">
+            <a href={betaMailto} className="hud-founder-cta">
+              <span>{vision.directCta}</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          </div>
         </div>
       </div>
     );
@@ -888,193 +894,196 @@ export function AboutStageHud({
 
   return (
     <div className="hud-stack hud-about-editorial">
-      <header className="hud-about-section-head">
-        <span className="hud-eyebrow">{bm.eyebrow}</span>
-        <h2 className="hud-about-section-title">{bm.headline}</h2>
-        <p className="hud-sub-meta">{activeRevenueNote}</p>
-      </header>
+      <div className="hud-card-group">
+        <header className="hud-about-section-head">
+          <span className="hud-eyebrow">{bm.eyebrow}</span>
+          <h2 className="hud-about-section-title">{bm.headline}</h2>
+          <p className="hud-sub-meta">{activeRevenueNote}</p>
+        </header>
 
-      <HudSpotlightDeck
-        items={revenueItems}
-        activeId={founderSelectedId}
-        onSelect={setFounderSelectedId}
-        ariaLabel={vision.revenueTitle}
-        scrollToTopOnSelect={false}
-      />
+        <HudSpotlightDeck
+          items={revenueItems}
+          activeId={founderSelectedId}
+          onSelect={setFounderSelectedId}
+          ariaLabel={vision.revenueTitle}
+          scrollToTopOnSelect={false}
+        />
 
-      <section className="hud-subblock" aria-label={bm.funnelTitle}>
-        <span className="hud-eyebrow">{bm.funnelTitle}</span>
-        <div className="hud-bm-funnel-grid">
-          {bm.funnelSteps.map((fs) => (
-            <div key={fs.step} className="hud-card hud-bm-funnel-step">
-              <span className="hud-pain-code">{fs.step}</span>
-              <strong className="hud-bm-funnel-label">{fs.label}</strong>
-              <span className="hud-bm-funnel-val">{fs.value}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="hud-subblock" aria-label={bm.costTitle}>
-        <div className="hud-control-row">
-          <span className="hud-eyebrow">{bm.costTitle}</span>
-          <span className="hud-gold-badge">
-            {bm.marginLabel} {bm.marginValue}
-          </span>
-        </div>
-
-        <div className="hud-bm-cost-list">
-          {bm.costDefenses.map((item) => (
-            <article key={item.title} className="hud-card hud-bm-cost-card">
-              <div className="hud-bm-cost-head">
-                <strong>{item.title}</strong>
-                <span className="hud-bm-cost-metric">{item.metric}</span>
+        <section className="hud-subblock" aria-label={bm.funnelTitle}>
+          <span className="hud-eyebrow">{bm.funnelTitle}</span>
+          <div className="hud-bm-funnel-grid">
+            {bm.funnelSteps.map((fs) => (
+              <div key={fs.step} className="hud-card hud-bm-funnel-step">
+                <span className="hud-pain-code">{fs.step}</span>
+                <strong className="hud-bm-funnel-label">{fs.label}</strong>
+                <span className="hud-bm-funnel-val">{fs.value}</span>
               </div>
-              <p className="hud-pain-detail">{item.detail}</p>
-            </article>
-          ))}
-        </div>
+            ))}
+          </div>
+        </section>
+      </div>
+      <div className="hud-card-group">
+        <section className="hud-subblock" aria-label={bm.costTitle}>
+          <div className="hud-control-row">
+            <span className="hud-eyebrow">{bm.costTitle}</span>
+            <span className="hud-gold-badge">
+              {bm.marginLabel} {bm.marginValue}
+            </span>
+          </div>
 
-        <p className="hud-bm-footnote">{bm.footnote}</p>
-      </section>
+          <div className="hud-bm-cost-list">
+            {bm.costDefenses.map((item) => (
+              <article key={item.title} className="hud-card hud-bm-cost-card">
+                <div className="hud-bm-cost-head">
+                  <strong>{item.title}</strong>
+                  <span className="hud-bm-cost-metric">{item.metric}</span>
+                </div>
+                <p className="hud-pain-detail">{item.detail}</p>
+              </article>
+            ))}
+          </div>
 
-      <aside
-        className="hud-ir-unlock-card"
-        aria-label={isKo ? '투자자 전용 데이터룸 인증' : 'Investor Data Room Verification'}
-      >
-        <div className="hud-ir-unlock-head">
-          <span className="hud-ir-unlock-title">
-            {investorBrief ? (
-              <Unlock size={13} aria-hidden="true" />
-            ) : (
-              <Lock size={13} aria-hidden="true" />
-            )}
-            <span>INVESTOR DATA ROOM</span>
-          </span>
-          <span className="hud-gold-badge">
-            {investorBrief
-              ? isKo
-                ? '인증 완료'
-                : 'Unlocked'
-              : isKo
-                ? '투자자 전용'
-                : 'Private Brief'}
-          </span>
-        </div>
+          <p className="hud-bm-footnote">{bm.footnote}</p>
+        </section>
 
-        {investorBrief ? (
-          <>
-            <p className="hud-pain-detail">
-              {isKo
-                ? '상세 요금 · 수수료율 · 단위 경제성이 열렸습니다. 24장 사업계획서(/ir/)도 12시간 동안 바로 열람하실 수 있습니다.'
-                : 'Detailed pricing, take rates, and unit economics are unlocked. Your 12-hour session also unlocks the 24-slide Business Plan (/ir/).'}
-            </p>
-            <div className="hud-ir-unlock-actions">
-              <a
-                href={irDeckUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hud-founder-cta hud-founder-cta--secondary"
-              >
-                <FileText size={14} aria-hidden="true" />
-                <span>{vision.irDeckCta}</span>
-              </a>
-              <button
-                type="button"
-                className="hud-ir-unlock-btn hud-ir-unlock-btn--ghost"
-                onClick={() => {
-                  void handleInvestorLock();
-                }}
-              >
-                {isKo ? '잠그기' : 'Lock'}
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="hud-pain-detail">
-              {investorGateConfigured
+        <aside
+          className="hud-ir-unlock-card"
+          aria-label={isKo ? '투자자 전용 데이터룸 인증' : 'Investor Data Room Verification'}
+        >
+          <div className="hud-ir-unlock-head">
+            <span className="hud-ir-unlock-title">
+              {investorBrief ? (
+                <Unlock size={13} aria-hidden="true" />
+              ) : (
+                <Lock size={13} aria-hidden="true" />
+              )}
+              <span>INVESTOR DATA ROOM</span>
+            </span>
+            <span className="hud-gold-badge">
+              {investorBrief
                 ? isKo
-                  ? '전달받으신 투자자 접근 코드를 입력하면 상세 요금 · 수수료율 · 단위 경제성과 24장 사업계획서가 함께 열립니다. Google에서 오셨다면 비밀번호에 "Google"을 입력해 주세요.'
-                  : 'Enter your investor passcode to unlock detailed pricing, take rates, unit economics, and the 24-slide Business Plan. Visiting from Google? Enter "Google" as the passcode.'
+                  ? '인증 완료'
+                  : 'Unlocked'
                 : isKo
-                  ? '상세 단위 경제성과 24장 사업계획서는 창업자 직접 초대를 통해서만 제공됩니다.'
-                  : 'Detailed unit economics and the 24-slide Business Plan are shared privately by founder invitation.'}
-            </p>
+                  ? '투자자 전용'
+                  : 'Private Brief'}
+            </span>
+          </div>
 
-            {investorGateConfigured && (
-              <form
-                className="hud-ir-unlock-form"
-                onSubmit={(e) => {
-                  void handleInvestorUnlockSubmit(e);
-                }}
-                noValidate
-              >
-                <input
-                  type="text"
-                  className="hud-ir-unlock-input"
-                  value={investorLabel}
-                  onChange={(e) => setInvestorLabel(e.target.value)}
-                  maxLength={64}
-                  placeholder={
-                    isKo
-                      ? '성함 / 소속 (Google 직원이면 "Google" 입력)'
-                      : 'Name / Org (If Google, enter "Google")'
-                  }
-                  aria-label={
-                    isKo
-                      ? '성함 또는 소속 (Google 직원이면 Google 입력)'
-                      : 'Name or Organization (Enter Google if Google employee)'
-                  }
-                  autoComplete="organization"
-                  disabled={investorUnlockBusy}
-                />
-                <div className="hud-ir-unlock-row">
+          {investorBrief ? (
+            <>
+              <p className="hud-pain-detail">
+                {isKo
+                  ? '상세 요금 · 수수료율 · 단위 경제성이 열렸습니다. 24장 사업계획서(/ir/)도 12시간 동안 바로 열람하실 수 있습니다.'
+                  : 'Detailed pricing, take rates, and unit economics are unlocked. Your 12-hour session also unlocks the 24-slide Business Plan (/ir/).'}
+              </p>
+              <div className="hud-ir-unlock-actions">
+                <a
+                  href={irDeckUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hud-founder-cta hud-founder-cta--secondary"
+                >
+                  <FileText size={14} aria-hidden="true" />
+                  <span>{vision.irDeckCta}</span>
+                </a>
+                <button
+                  type="button"
+                  className="hud-ir-unlock-btn hud-ir-unlock-btn--ghost"
+                  onClick={() => {
+                    void handleInvestorLock();
+                  }}
+                >
+                  {isKo ? '잠그기' : 'Lock'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="hud-pain-detail">
+                {investorGateConfigured
+                  ? isKo
+                    ? '전달받으신 투자자 접근 코드를 입력하면 상세 요금 · 수수료율 · 단위 경제성과 24장 사업계획서가 함께 열립니다. Google에서 오셨다면 비밀번호에 "Google"을 입력해 주세요.'
+                    : 'Enter your investor passcode to unlock detailed pricing, take rates, unit economics, and the 24-slide Business Plan. Visiting from Google? Enter "Google" as the passcode.'
+                  : isKo
+                    ? '상세 단위 경제성과 24장 사업계획서는 창업자 직접 초대를 통해서만 제공됩니다.'
+                    : 'Detailed unit economics and the 24-slide Business Plan are shared privately by founder invitation.'}
+              </p>
+
+              {investorGateConfigured && (
+                <form
+                  className="hud-ir-unlock-form"
+                  onSubmit={(e) => {
+                    void handleInvestorUnlockSubmit(e);
+                  }}
+                  noValidate
+                >
                   <input
-                    type="password"
+                    type="text"
                     className="hud-ir-unlock-input"
-                    value={investorPasscode}
-                    onChange={(e) => setInvestorPasscode(e.target.value)}
+                    value={investorLabel}
+                    onChange={(e) => setInvestorLabel(e.target.value)}
+                    maxLength={64}
                     placeholder={
                       isKo
-                        ? '접근 코드 입력 (Google 방문 시 Google)'
-                        : 'Enter passcode (Google visitors: Google)'
+                        ? '성함 / 소속 (Google 직원이면 "Google" 입력)'
+                        : 'Name / Org (If Google, enter "Google")'
                     }
-                    aria-label={isKo ? '투자자 접근 코드' : 'Investor access passcode'}
-                    autoComplete="one-time-code"
+                    aria-label={
+                      isKo
+                        ? '성함 또는 소속 (Google 직원이면 Google 입력)'
+                        : 'Name or Organization (Enter Google if Google employee)'
+                    }
+                    autoComplete="organization"
                     disabled={investorUnlockBusy}
                   />
-                  <button
-                    type="submit"
-                    className="hud-ir-unlock-btn"
-                    disabled={investorUnlockBusy}
-                  >
-                    {investorUnlockBusy
-                      ? isKo
-                        ? '확인 중…'
-                        : 'Checking…'
-                      : isKo
-                        ? '열람'
-                        : 'Unlock'}
-                  </button>
-                </div>
-              </form>
-            )}
+                  <div className="hud-ir-unlock-row">
+                    <input
+                      type="password"
+                      className="hud-ir-unlock-input"
+                      value={investorPasscode}
+                      onChange={(e) => setInvestorPasscode(e.target.value)}
+                      placeholder={
+                        isKo
+                          ? '접근 코드 입력 (Google 방문 시 Google)'
+                          : 'Enter passcode (Google visitors: Google)'
+                      }
+                      aria-label={isKo ? '투자자 접근 코드' : 'Investor access passcode'}
+                      autoComplete="one-time-code"
+                      disabled={investorUnlockBusy}
+                    />
+                    <button
+                      type="submit"
+                      className="hud-ir-unlock-btn"
+                      disabled={investorUnlockBusy}
+                    >
+                      {investorUnlockBusy
+                        ? isKo
+                          ? '확인 중…'
+                          : 'Checking…'
+                        : isKo
+                          ? '열람'
+                          : 'Unlock'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
-            {investorUnlockError && (
-              <p className="hud-ir-unlock-error" role="alert" aria-live="polite">
-                {investorUnlockError}
-              </p>
-            )}
+              {investorUnlockError && (
+                <p className="hud-ir-unlock-error" role="alert" aria-live="polite">
+                  {investorUnlockError}
+                </p>
+              )}
 
-            <div className="hud-ir-unlock-foot">
-              <a href={passcodeMailto} className="hud-ir-unlock-link">
-                {isKo ? '열람 코드 요청 (raymond@ainvtry.com)' : 'Request passcode (raymond@ainvtry.com)'}
-              </a>
-            </div>
-          </>
-        )}
-      </aside>
+              <div className="hud-ir-unlock-foot">
+                <a href={passcodeMailto} className="hud-ir-unlock-link">
+                  {isKo ? '열람 코드 요청 (raymond@ainvtry.com)' : 'Request passcode (raymond@ainvtry.com)'}
+                </a>
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

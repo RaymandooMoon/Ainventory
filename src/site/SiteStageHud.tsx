@@ -24,6 +24,7 @@ export interface SiteStageHudProps {
   readonly visualStyle: SiteVisualStyle;
   readonly betaMailto: string;
   readonly interaction: StageInteractionState;
+  readonly marbleUnavailable: boolean;
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
@@ -112,6 +113,7 @@ function SiteStageHudPanel({
   visualStyle,
   betaMailto,
   interaction,
+  marbleUnavailable,
   selectedPrivacyShield,
   onSelectPrivacyShield,
   onUpdateInteraction,
@@ -436,7 +438,7 @@ function SiteStageHudPanel({
     };
   })();
 
-  const topDockKind = getTopControlsDockKind(activeStage, interaction, copy);
+  const topDockKind = getTopControlsDockKind(activeStage, interaction, copy, marbleUnavailable);
   const grabAriaLabel = isSheetExpanded
     ? lang === 'ko'
       ? '패널 접기 (3D 무대 크게 보기)'
@@ -464,7 +466,7 @@ function SiteStageHudPanel({
   return (
     <>
       <StageTopControlsDock
-        activeStage={activeStage}
+        dockKind={topDockKind}
         copy={copy}
         lang={lang}
         interaction={interaction}

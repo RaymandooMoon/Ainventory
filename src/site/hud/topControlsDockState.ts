@@ -13,7 +13,8 @@ export function normalizeTurntableDegrees(angleRad: number): number {
 export function getTopControlsDockKind(
   activeStage: ActiveStageId,
   interaction: StageInteractionState,
-  copy: SiteCopy
+  copy: SiteCopy,
+  marbleUnavailable = false
 ): TopControlsDockKind {
   if (activeStage === 'architecture' && interaction.architectureSubtab === 'blueprint') {
     return 'arch-mode';
@@ -21,7 +22,7 @@ export function getTopControlsDockKind(
   if (activeStage === 'architecture' && interaction.architectureSubtab === 'maps') {
     const activeApi =
       copy.architecture.mapsNodes[interaction.googleApiIndex] ?? copy.architecture.mapsNodes[0];
-    if (activeApi?.id === 'weather') {
+    if (!marbleUnavailable && activeApi?.id === 'weather') {
       return 'arch-weather';
     }
   }

@@ -48,6 +48,7 @@ import {
   setSampleDemoMode,
   setStoredToken,
 } from './utils/api.ts';
+import { isSampleDemoRequest } from './utils/authStage.ts';
 import {
   buildAppLoginPath,
   detectAppBasePath,
@@ -727,7 +728,7 @@ export default function App() {
             setSampleDemoMode(false);
             setUser(null);
             setShowAuthScreen(true);
-            if (typeof window !== 'undefined') {
+            if (typeof window !== 'undefined' && !isSampleDemoRequest(window.location.search)) {
               window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
             }
           } else {
@@ -749,7 +750,7 @@ export default function App() {
           setSampleDemoMode(false);
           setUser(null);
           setShowAuthScreen(true);
-          if (typeof window !== 'undefined') {
+          if (typeof window !== 'undefined' && !isSampleDemoRequest(window.location.search)) {
             window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
           }
         } else {

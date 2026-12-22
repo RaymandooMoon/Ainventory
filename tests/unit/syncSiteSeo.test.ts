@@ -99,6 +99,27 @@ describe('Official site SEO, JSON-LD & bot prerender auto-sync', () => {
     }
   });
 
+  test('shares the English preview with alt text and ships both landscape PNGs', () => {
+    const html = fs.readFileSync(SITE_INDEX_PATH, 'utf8');
+    const url = 'https://ainvtry.com/assets/og/og-en.png';
+    assert.ok(html.includes('<meta property="og:locale" content="en_US" />'));
+    assert.ok(html.includes('<meta property="og:locale:alternate" content="ko_KR" />'));
+    assert.ok(html.includes(`<meta property="og:image" content="${url}" />`));
+    assert.ok(html.includes(`<meta name="twitter:image" content="${url}" />`));
+    const alt = 'iNVTRY logo above the words “A digital wardrobe to try on your own clothes”';
+    assert.ok(html.includes(`<meta property="og:image:alt" content="${alt}" />`));
+    assert.ok(html.includes(`<meta name="twitter:image:alt" content="${alt}" />`));
+    assert.ok(html.includes('<meta property="og:image:width" content="1200" />'));
+    assert.ok(html.includes('<meta property="og:image:height" content="630" />'));
+    for (const lang of ['ko', 'en']) {
+      const png = fs.readFileSync(path.join(REPO_ROOT, 'site/public/assets/og', `og-${lang}.png`));
+      assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
+      assert.equal(png.readUInt32BE(16), 1200);
+      assert.equal(png.readUInt32BE(20), 630);
+      assert.ok(png.length < 500000);
+    }
+  });
+
   test('preserves strict AI training & scraper blocking across robots.txt, _headers, and site/index.html', () => {
     const html = fs.readFileSync(SITE_INDEX_PATH, 'utf8');
     const robots = fs.readFileSync(ROBOTS_TXT_PATH, 'utf8');

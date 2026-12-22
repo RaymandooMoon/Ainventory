@@ -476,6 +476,7 @@ export function ArchitectureStageHud({
       },
     ];
 
+    const technology = renderUnifiedTierTechExpansion(currentNode, activeNodes, activeNum);
     return (
       <div className="hud-stack">
         <div
@@ -541,10 +542,10 @@ export function ArchitectureStageHud({
                   );
                 })}
               </div>
-              {renderUnifiedTierTechExpansion(currentNode, activeNodes, activeNum)}
             </div>
           </div>
         </section>
+        {technology}
       </div>
     );
   }

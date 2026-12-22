@@ -261,6 +261,17 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.nav.switchToLight, isKo ? '라이트' : 'Light');
       assert.equal(copy.nav.switchToDark, isKo ? '다크' : 'Dark');
       assert.equal(copy.nav.switchLang, isKo ? 'EN' : 'KO');
+      assert.equal(copy.hero.headline, isKo
+        ? '내 옷장을 폰에 담고, 입기 전에 입어보세요'
+        : 'Put your wardrobe in your phone and try it on before you wear it');
+      assert.equal(copy.hero.tryCta, isKo ? '로그인 없이 체험하기' : 'Try without signing in');
+      assert.equal(copy.hero.irCta, isKo ? 'IR 자료' : 'IR Deck');
+      assert.equal(
+        copy.hero.previewAlt,
+        isKo ? 'iNVTRY 앱의 코디 미리보기' : 'Outfit preview in the iNVTRY app'
+      );
+      assert.equal(copy.hero.kicker, 'The CyberTrunk');
+      assert.equal(copy.hero.titleLead, isKo ? '어서 오세요, 당신의 인벤토리에' : 'Welcome to your');
       assert.equal(copy.hero.secondaryCta, isKo ? '창업자 문의' : 'Contact Founder');
       assert.ok(
         copy.legal.updatedAt.includes(isKo ? '2026년 12월 22일' : 'December 22, 2026'),

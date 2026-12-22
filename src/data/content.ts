@@ -488,6 +488,10 @@ export interface SiteCopy {
     readonly screens: readonly SiteAppPreviewScreen[];
   };
   readonly hero: {
+    readonly headline: string;
+    readonly tryCta: string;
+    readonly irCta: string;
+    readonly previewAlt: string;
     readonly kicker: string;
     readonly titleLead: string;
     readonly titleAccent: string;
@@ -823,6 +827,10 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
     },
     hero: {
+      headline: 'Put your wardrobe in your phone and try it on before you wear it',
+      tryCta: 'Try without signing in',
+      irCta: 'IR Deck',
+      previewAlt: 'Outfit preview in the iNVTRY app',
       kicker: 'The CyberTrunk',
       titleLead: 'Welcome to your',
       titleAccent: 'iNVTRY',
@@ -2292,6 +2300,10 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
     },
     hero: {
+      headline: '내 옷장을 폰에 담고, 입기 전에 입어보세요',
+      tryCta: '로그인 없이 체험하기',
+      irCta: 'IR 자료',
+      previewAlt: 'iNVTRY 앱의 코디 미리보기',
       kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
       titleAccent: 'iNVTRY',

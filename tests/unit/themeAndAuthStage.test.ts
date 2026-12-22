@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { resolveInitialAuthStage } from '../../src/utils/authStage.ts';
+import { isSampleDemoRequest, resolveInitialAuthStage } from '../../src/utils/authStage.ts';
 import { getThemePreference, resolveEffectiveTheme } from '../../src/utils/nativeBridge.ts';
 import {
   computeCircleRevealRadius,
@@ -68,6 +68,13 @@ describe('Default system theme preference, circular ripple origin & Boro intro a
       configurable: true,
     });
     assert.equal(resolveEffectiveTheme('system'), 'light');
+  });
+
+  it('recognizes only the sample wardrobe demo query', () => {
+    assert.equal(isSampleDemoRequest('?try=sample'), true);
+    assert.equal(isSampleDemoRequest('?lang=en&try=sample'), true);
+    assert.equal(isSampleDemoRequest('?try=onboarding'), false);
+    assert.equal(isSampleDemoRequest(''), false);
   });
 
   it('opens LoginView in intro stage by default and respects stage=auth or autostart=1', () => {
