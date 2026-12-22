@@ -990,7 +990,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           statusLabel: 'Live',
           painTag: 'PP 06',
           techTag: 'Places API',
-          detail: 'Match fabric care guides with nearby dry cleaners to prevent wash damage. Doorstep pickup is planned.',
+          detail: 'Nearby laundry map and links to outside laundry services, plus fabric care guides. In-app doorstep pickup: partnership talks and development planned.',
           pose: 'rain',
           turntableDeg: 20,
         },
@@ -1847,7 +1847,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           imageAlt: 'Checking care symbols before laundry',
           speechBubble: '“Check care, find a cleaner nearby.”',
           apiChips: ['Care'],
-          detail: 'See fabric care and nearby cleaners. Doorstep pickup is planned.',
+          detail: 'Nearby laundry map and links to outside laundry services, plus fabric care guides. In-app doorstep pickup: partnership talks and development planned.',
         },
         {
           id: 'resale',
@@ -1960,8 +1960,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       roadmapTitle: 'Roadmap',
       milestones: [
         { id: 'stage-1', icon: 'checkCircle', phase: 'Live 01', status: 'done', title: 'Layered Fit & Local Tone', tag: 'Live', detail: 'Multi-angle layers, auto-sort, on-device skin tone.' },
-        { id: 'stage-2', icon: 'shieldCheck', phase: 'Live 02', status: 'done', title: 'Calendar · Care · Backup · Wipe', tag: 'Live', detail: 'Outfit calendar, travel pack, fabric care & nearby cleaners, data backup, 1-tap erase.' },
-        { id: 'stage-3', icon: 'rocket', phase: 'Planned', status: 'active', title: 'Pickup · Authentic Resale · Partner API', tag: 'Planned', detail: 'Google Calendar sync, doorstep pickup, receipt-verified Authentic resale, brand partner API.' },
+        { id: 'stage-2', icon: 'shieldCheck', phase: 'Live 02', status: 'done', title: 'Calendar · Care · Backup · Wipe', tag: 'Live', detail: 'Outfit calendar, travel pack, fabric care, nearby laundry map and links to outside laundry services, data backup, 1-tap erase.' },
+        { id: 'stage-3', icon: 'rocket', phase: 'Planned', status: 'active', title: 'Pickup · Authentic Resale · Partner API', tag: 'Planned', detail: 'Google Calendar sync, in-app doorstep pickup (partnership talks and development planned), receipt-verified Authentic resale, brand partner API.' },
       ],
       moatsTitle: 'Strengths',
       moats: [
@@ -1997,9 +1997,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'badgeCheck',
           num: '03',
           title: 'Authentic Resale & Care O2O',
-          mechanism: 'Resale · Care O2O',
+          mechanism: 'Planned · Talks & Dev',
           detail:
-            'Builds on today’s idle-garment alerts to add receipt-backed authentic resale and doorstep laundry pickup partnerships.',
+            'Today: idle-garment alerts, nearby laundry map and links to outside laundry services. Receipt-backed authentic resale and in-app doorstep pickup: partnership talks and development planned.',
         },
         {
           id: 'b2b-sdk',
@@ -2459,7 +2459,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           statusLabel: '출시',
           painTag: 'PP 06',
           techTag: 'Places API',
-          detail: '소재별 세탁법과 가까운 세탁소를 알려줘 세탁 손상을 막습니다. 방문수거는 예정입니다.',
+          detail: '소재별 세탁법과 함께 주변 세탁소 지도와 외부 세탁 서비스 링크 안내를 제공합니다. 앱 내 방문수거는 제휴 협의 · 개발 예정입니다.',
           pose: 'rain',
           turntableDeg: 20,
         },
@@ -3316,7 +3316,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           imageAlt: '세탁 기호를 확인하고 세탁물을 챙기는 클레이 캐릭터',
           speechBubble: '“세탁법 확인하고 가까운 세탁소까지.”',
           apiChips: ['세탁'],
-          detail: '소재별 세탁법과 가까운 세탁소를 보여줍니다. 방문수거는 예정입니다.',
+          detail: '소재별 세탁법과 함께 주변 세탁소 지도와 외부 세탁 서비스 링크 안내를 제공합니다. 앱 내 방문수거는 제휴 협의 · 개발 예정입니다.',
         },
         {
           id: 'resale',
@@ -3429,8 +3429,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       roadmapTitle: '로드맵',
       milestones: [
         { id: 'stage-1', icon: 'checkCircle', phase: '출시 01', status: 'done', title: '레이어드 피팅 · 온디바이스 피부톤', tag: '출시', detail: '여러 겹 가상 피팅, 자동 분류, 기기 내 피부톤 분석.' },
-        { id: 'stage-2', icon: 'shieldCheck', phase: '출시 02', status: 'done', title: '캘린더 · 의류 케어 · 데이터 백업', tag: '출시', detail: '코디 캘린더, 여행 패킹, 소재 케어 · 주변 세탁소, 데이터 백업, 탈퇴 시 즉시 삭제.' },
-        { id: 'stage-3', icon: 'rocket', phase: '예정', status: 'active', title: '방문수거 · 정품 인증 리셀 · 파트너 API', tag: '예정', detail: 'Google Calendar 연동, 방문수거, 구매 이력 기반 정품 인증 리셀, 브랜드 제휴 API.' },
+        { id: 'stage-2', icon: 'shieldCheck', phase: '출시 02', status: 'done', title: '캘린더 · 의류 케어 · 데이터 백업', tag: '출시', detail: '코디 캘린더, 여행 패킹, 소재 케어, 주변 세탁소 지도와 외부 세탁 서비스 링크 안내, 데이터 백업, 탈퇴 시 즉시 삭제.' },
+        { id: 'stage-3', icon: 'rocket', phase: '예정', status: 'active', title: '방문수거 · 정품 인증 리셀 · 파트너 API', tag: '예정', detail: 'Google Calendar 연동, 앱 내 방문수거(제휴 협의 · 개발 예정), 구매 이력 기반 정품 인증 리셀, 브랜드 제휴 API.' },
       ],
       moatsTitle: '강점',
       moats: [
@@ -3466,9 +3466,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
           icon: 'badgeCheck',
           num: '03',
           title: '인증 리셀 · 세탁 O2O',
-          mechanism: '리셀 · 세탁 제휴',
+          mechanism: '제휴 협의 · 개발 예정',
           detail:
-            '이미 쓸 수 있는 안 입는 옷 알림을 출발점으로, 구매 이력 기반 정품 인증 리셀과 비대면 세탁 방문수거 제휴로 넓혀 갑니다.',
+            '현재는 안 입는 옷 알림, 주변 세탁소 지도와 외부 세탁 서비스 링크 안내를 제공합니다. 구매 이력 기반 정품 인증 리셀과 앱 내 세탁 방문수거는 제휴 협의 · 개발 예정입니다.',
         },
         {
           id: 'b2b-sdk',

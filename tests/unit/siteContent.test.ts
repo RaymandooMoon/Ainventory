@@ -187,8 +187,16 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.ok(serialized.includes('Google Calendar'), 'Must include Google Calendar TO-DO integration');
       assert.ok(serialized.includes('SNS'), 'Must include Instagram/SNS OOTD tagging TO-DO');
       assert.ok(
-        lang === 'ko' ? serialized.includes('방문수거') : serialized.includes('pickup'),
-        'Must include laundry service app pickup TO-DO'
+        lang === 'ko'
+          ? serialized.includes('주변 세탁소 지도와 외부 세탁 서비스 링크 안내')
+          : /nearby laundry map and links to outside laundry services/i.test(serialized),
+        'Must state live nearby laundry map and outside laundry service links'
+      );
+      assert.ok(
+        lang === 'ko'
+          ? serialized.includes('방문수거') && serialized.includes('제휴 협의 · 개발 예정')
+          : serialized.includes('pickup') && /partnership talks and development planned/i.test(serialized),
+        'Must mark in-app doorstep pickup as partnership talks and development planned'
       );
       assert.ok(
         lang === 'ko' ? serialized.includes('모델명') : serialized.includes('model code'),
