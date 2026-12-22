@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { officeReadHeaders } from './officeReadToken.ts';
-import { isDevBoardDto, type DevBoardDto } from './devLiveBoardModel.ts';
+import { isDevBoardDto, readBoardLock, type DevBoardDto, type DevBoardLock } from './devLiveBoardModel.ts';
 
 const POLL_MS = 30_000;
 
@@ -8,14 +8,23 @@ export interface DevLiveBoardState {
   /** `loading` until the first answer; `locked` without a chairman session or view link. */
   readonly status: 'loading' | 'locked' | 'ready' | 'error';
   readonly board: DevBoardDto | null;
+  /** Why the board is locked; only set while `status` is `locked`. */
+  readonly lock: DevBoardLock | null;
   readonly refreshing: boolean;
   readonly refresh: () => void;
+}
+
+/** True when Google just sent this visitor back signed in (`?auth_result=google_…`). */
+function returnedFromSignIn(): boolean {
+  return new URLSearchParams(window.location.search).get('auth_result')?.startsWith('google_') ?? false;
 }
 
 /** Polls the board every 30 seconds while the tab is visible, and again right after signing in. */
 export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signedIn: boolean }): DevLiveBoardState {
   const [status, setStatus] = useState<DevLiveBoardState['status']>('loading');
   const [board, setBoard] = useState<DevBoardDto | null>(null);
+  const [lock, setLock] = useState<DevBoardLock | null>(null);
+  const [cameBack] = useState<boolean>(returnedFromSignIn);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -31,10 +40,12 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
         headers: officeReadHeaders(),
         signal: abort.signal,
       });
-      const data: unknown = res.ok ? await res.json() : null;
+      const refused = res.status === 401 || res.status === 403;
+      const data: unknown = res.ok || refused ? await res.json().catch(() => null) : null;
       if (abort.signal.aborted) return;
-      if (res.status === 401 || res.status === 403) {
+      if (refused) {
         setBoard(null);
+        setLock(readBoardLock(data, cameBack));
         setStatus('locked');
       } else if (isDevBoardDto(data)) {
         setBoard(data);
@@ -48,7 +59,15 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
     } finally {
       if (!abort.signal.aborted) setRefreshing(false);
     }
-  }, []);
+  }, [cameBack]);
+
+  useEffect(() => {
+    if (!cameBack) return;
+    // The result is read once; a shared or reloaded address should not repeat it.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('auth_result');
+    window.history.replaceState(window.history.state, '', url);
+  }, [cameBack]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -69,5 +88,5 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   }, [enabled, signedIn, load]);
 
   const refresh = useCallback(() => void load(true), [load]);
-  return { status, board, refreshing, refresh };
+  return { status, board, lock, refreshing, refresh };
 }

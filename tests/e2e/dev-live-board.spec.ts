@@ -64,6 +64,24 @@ test('[UPM-OPS-06] without a sign-in the board shows only the sign-in line', asy
   await expect(page.getByTestId('dev-board-panel').locator('table')).toHaveCount(0);
 });
 
+test('[UPM-OPS-06] a refused sign-in says why, on a phone', async ({ page }) => {
+  let refusal: object = { reason: 'NOT_CHAIRMAN_ACCOUNT', account: 'so***@mail.test' };
+  await page.route(BOARD_URL, (route) => route.fulfill({ status: 403, json: { ok: false, ...refusal } }));
+  await page.setViewportSize({ width: 393, height: 852 });
+  const locked = page.getByTestId('dev-board-locked');
+
+  await page.goto('/dev?auth_result=google_ok', { waitUntil: 'domcontentloaded' });
+  await expect(locked).toContainText('so***@mail.test 계정으로 로그인했어요');
+  await expect(locked.getByRole('link', { name: '다른 계정으로 로그인' })).toHaveAttribute('href', /google\/start\?returnTo=%2Fdev/);
+  await expect(page).not.toHaveURL(/auth_result/);
+  const box = await page.getByTestId('dev-board-strip').boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(393);
+
+  refusal = { reason: 'NOT_SIGNED_IN', account: null };
+  await page.goto('/dev?auth_result=google_ok', { waitUntil: 'domcontentloaded' });
+  await expect(locked).toContainText('이 브라우저에 로그인이 남지 않았어요');
+});
+
 for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]] as const) {
   test(`[UPM-OPS-06] signed in, the board shows the measured state and unread parts say why (${name})`, async ({ page }) => {
     await page.route(BOARD_URL, (route) => route.fulfill({ json: board() }));

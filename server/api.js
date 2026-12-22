@@ -96,6 +96,7 @@ import { registerBillingAndAccountRoutes } from './billingAndAccountRouter.js';
 import { ensureDevHqTables, registerDevHqRoutes } from './devHqRouter.js';
 import { registerHqRetentionPreviewRoute } from './devHqRetentionPreview.js';
 import { createOfficePlatformRouter } from './officePlatformRouter.js';
+import { resolveDevBoardReader } from './devBoardAccess.js';
 import { createHqRouter } from './hq/hqRouter.js';
 import { getServerGeminiClient } from './geminiClient.js';
 import { registerOpsBriefingRoutes } from './opsBriefingRouter.js';
@@ -1499,6 +1500,7 @@ export function createApiRouter(options = {}) {
       dataDir: path.join(DATA_DIR, 'office-platform'),
       getGeminiClient: () => getServerGeminiClient(),
       cbtTriageUpdater: updateFeedbackTriage,
+      resolveBoardReader: (req) => resolveDevBoardReader(req, { db, resolveOptionalSessionUser }),
       resolveOperatorSession: async (req) => {
         const chairmanToken = String(process.env.DEV_HQ_CHAIRMAN_TOKEN || '').trim();
         const providedChairman = String(
