@@ -1409,3 +1409,40 @@
     width: 100%;
   }
 }
+
+/* ---------- Google Calendar Quick-Add Link ---------- */
+.cal-ed-gcal-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-ed-gcal-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cal-ed-gcal-details-toggle input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent-mono);
+  cursor: pointer;
+}
+
+.cal-ed-gcal-link {
+  text-decoration: none;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.cal-ed-gcal-link:visited {
+  color: var(--ink-primary);
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Coins, Download, Flame, Luggage, Plus } from 'lucide-react';
+import { CalendarPlus, Check, Coins, Download, Flame, Luggage, Plus } from 'lucide-react';
 import {
   apiFetch,
   getConfiguredApiBaseUrl,
@@ -10,6 +10,7 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   localizeApiMessage,
   localizeCalendarNote,
+  localizeGarmentName,
   localizeOutfitTitle,
   tx,
 } from '../utils/i18n.ts';
@@ -32,10 +33,16 @@ import {
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
 import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
+import {
+  buildGoogleCalendarUrl,
+  selectPrimaryCalendarEntry,
+} from '../shared/googleCalendarLink.js';
+import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.jsx';
 import {
   buildCalendarGarmentMap,
   formatIsoDateLocal,
+  resolveEntryItems,
   shiftIsoDate,
   shiftIsoMonth,
 } from './calendar/calendarHelpers.js';
@@ -108,6 +115,7 @@ export default function CalendarView({
   const [drawerEntryId, setDrawerEntryId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [packingOpen, setPackingOpen] = useState(false);
+  const [includeGoogleCalendarDetails, setIncludeGoogleCalendarDetails] = useState(false);
   const [liveWeather, setLiveWeather] = useState(null);
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
 
@@ -371,6 +379,41 @@ export default function CalendarView({
     [garments, logs, outfits]
   );
 
+  const primaryCalendarEntry = useMemo(
+    () =>
+      selectPrimaryCalendarEntry(logs, {
+        selectedDate,
+        preferredEntryId: drawerEntryId,
+        todayStr,
+      }),
+    [logs, selectedDate, drawerEntryId, todayStr]
+  );
+
+  const buildPrimaryGoogleCalendarUrl = () => {
+    if (!primaryCalendarEntry) return '';
+    const date = String(primaryCalendarEntry.worn_date || '').slice(0, 10);
+    const defaultTitle = tx(lang, 'iNVTRY 코디', 'iNVTRY outfit');
+    if (!includeGoogleCalendarDetails) {
+      return buildGoogleCalendarUrl({
+        title: defaultTitle,
+        date,
+      });
+    }
+    const matchedOutfit = outfits.find(
+      (o) => Number(o.id) === Number(primaryCalendarEntry.outfit_id)
+    );
+    const outfitTitle = localizeOutfitTitle(matchedOutfit?.title, lang);
+    const title = outfitTitle || defaultTitle;
+    const itemNames = resolveEntryItems(primaryCalendarEntry, outfits, garmentMap)
+      .map((item) => localizeGarmentName(item?.name, lang))
+      .filter(Boolean);
+    return buildGoogleCalendarUrl({
+      title,
+      date,
+      itemNames,
+    });
+  };
+
   const handleNavigatePeriod = useCallback(
     (direction) => {
       setCursorDate((prev) =>
@@ -532,6 +575,24 @@ export default function CalendarView({
     }, 800);
   };
 
+  const googleCalendarLabel = tx(lang, 'Google 캘린더에 추가', 'Add to Google Calendar');
+  const googleCalendarDetailsLabel = tx(lang, '코디 정보 포함', 'Include outfit details');
+
+  const handleGoogleCalendarClick = () => {
+    if (!primaryCalendarEntry) return;
+    if (!guardUserPermission(user, 'btn:calendar:export_ics')) return;
+    if (!hasPremiumFeatureAccess(user)) {
+      if (typeof onRequestPremiumFeature === 'function') {
+        onRequestPremiumFeature('calendar_export');
+      }
+      return;
+    }
+    const url = buildPrimaryGoogleCalendarUrl();
+    if (!url) return;
+    triggerHaptic('selection');
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <section className="hig-screen-container" aria-label="Calendar">
       <header className="hig-top-bar">
@@ -550,20 +611,46 @@ export default function CalendarView({
             <Luggage size={18} />
           </button>
           {logs.length > 0 && (
-            <button
-              type="button"
-              className="hig-circle-icon-btn is-subtle"
-              onClick={() => {
-                if (onRequestPremiumFeature) {
-                  onRequestPremiumFeature('calendar_export', handleExportIcs);
-                  return;
-                }
-                handleExportIcs();
-              }}
-              aria-label={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
-            >
-              <Download size={18} />
-            </button>
+            <>
+              <button
+                type="button"
+                className="hig-circle-icon-btn is-subtle"
+                onClick={() => {
+                  if (onRequestPremiumFeature) {
+                    onRequestPremiumFeature('calendar_export', handleExportIcs);
+                    return;
+                  }
+                  handleExportIcs();
+                }}
+                aria-label={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
+                title={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
+              >
+                <Download size={18} />
+              </button>
+              {primaryCalendarEntry && (
+                <span className="cal-ed-gcal-group">
+                  <button
+                    type="button"
+                    className="hig-circle-icon-btn is-subtle cal-ed-gcal-link"
+                    data-calendar-google-link="true"
+                    onClick={handleGoogleCalendarClick}
+                    aria-label={googleCalendarLabel}
+                    title={googleCalendarLabel}
+                  >
+                    <CalendarPlus size={18} aria-hidden="true" />
+                  </button>
+                  <label className="cal-ed-gcal-details-toggle">
+                    <input
+                      type="checkbox"
+                      data-calendar-google-details-toggle="true"
+                      checked={includeGoogleCalendarDetails}
+                      onChange={(e) => setIncludeGoogleCalendarDetails(e.target.checked)}
+                    />
+                    <span>{googleCalendarDetailsLabel}</span>
+                  </label>
+                </span>
+              )}
+            </>
           )}
         </div>
         <div className="hig-top-bar-titles">
