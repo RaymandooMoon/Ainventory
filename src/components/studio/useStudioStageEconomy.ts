@@ -353,12 +353,14 @@ function useEconomyCloudSync(
                   guaranteedPrisms: saved.guaranteedPrisms,
                 }),
               })) as EconomyCloudResponse | null;
+              if (queueEpochRef.current !== enqueuedEpoch) return;
               adoptAuthoritativeServerEconomy(
                 res?.state || res?.economy,
                 latestVersionRef,
                 setEconomyState
               );
             } catch (err) {
+              if (queueEpochRef.current !== enqueuedEpoch) return;
               queueEpochRef.current += 1;
               const conflict = err as { status?: number; data?: EconomyCloudResponse };
               const authoritative = conflict?.data?.state || conflict?.data?.economy;

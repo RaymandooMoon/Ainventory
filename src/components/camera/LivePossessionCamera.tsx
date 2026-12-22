@@ -276,6 +276,7 @@ export default function LivePossessionCamera({
   }, [open, startSessionAndCamera, stopCamera]);
 
   const handleCapture = async () => {
+    const gen = sessionGenRef.current;
     const video = videoRef.current;
     const stream = streamRef.current;
     if (!video || !stream || !challengeId || cameraStatus !== 'ready') return;
@@ -306,6 +307,7 @@ export default function LivePossessionCamera({
       const snapA = captureVideoFrameSnapshot(video);
       // 450ms live motion interval between Frame A and Frame B
       await new Promise((resolve) => window.setTimeout(resolve, 450));
+      if (sessionGenRef.current !== gen) return;
       const snapB = captureVideoFrameSnapshot(video);
       const durationMs = Math.max(100, Math.round(performance.now() - startedAt));
 
@@ -339,6 +341,7 @@ export default function LivePossessionCamera({
         motionTelemetry: telemetry,
       });
 
+      if (sessionGenRef.current !== gen) return;
       if (!verified?.ok || !verified.captureProofToken) {
         setCameraStatus('error');
         setErrorMsg(
@@ -359,6 +362,7 @@ export default function LivePossessionCamera({
         livenessScore: verified.livenessScore,
       });
     } catch (err) {
+      if (sessionGenRef.current !== gen) return;
       setCameraStatus('error');
       setErrorMsg(
         err instanceof Error && err.message
@@ -408,6 +412,7 @@ export default function LivePossessionCamera({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             type="button"
+            disabled={cameraStatus === 'capturing' || cameraStatus === 'verifying'}
             onClick={() => setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))}
             aria-label={isEn ? 'Switch camera' : '카메라 전환'}
             style={{

@@ -11,7 +11,7 @@ import db, {
   computeVerificationHash,
   ensureSiteDemoAccount,
   hashPassword,
-  verifyPassword,
+  verifyPasswordAsync,
 } from '../db.js';
 import { createOnboardingDemoVisitorAccount } from '../onboardingDemoAccount.js';
 import { resolvePublicOrigin } from '../googleOAuthService.js';
@@ -629,16 +629,21 @@ async function handleLogin(req, res, deps) {
     });
   }
 
-  const user = idClean
+  const snapshot = idClean
     ? await db
         .prepare('SELECT * FROM users WHERE username = ? OR lower(email) = lower(?)')
         .get(idClean, idClean)
     : null;
-  const passwordValid = user
-    ? verifyPassword(pwStr, user.password_hash)
-    : (verifyPassword(pwStr, DUMMY_PASSWORD_HASH), false);
+  const passwordValid = await verifyPasswordAsync(pwStr, snapshot ? snapshot.password_hash : DUMMY_PASSWORD_HASH);
+  const user = snapshot && passwordValid
+    ? await db.prepare('SELECT * FROM users WHERE id = ?').get(snapshot.id)
+    : null;
 
-  if (!user || !passwordValid) {
+  const authFields = [
+    'password_hash', 'password_version', 'verified_at', 'verification_hash',
+    'status', 'account_status', 'deleted_at', 'is_deleted', 'deleted',
+  ];
+  if (!user || authFields.some((field) => user[field] !== snapshot[field])) {
     return res.status(401).json({ error: '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.' });
   }
   if (!user.verified_at || !user.verification_hash) {
