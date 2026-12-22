@@ -16,7 +16,7 @@ npx wrangler secret put IR_ACCESS_PASSCODE
 ## 2. 이미 적용된 게이트 보안 패치 ([`worker/investorShield.js`](../../worker/investorShield.js))
 - `"Google 직원이면 'Google'이라고 입력해 주세요"` 문구 및 `'Google'` 플레이스홀더(KO/EN) 전면 삭제
 - 열람자 성함·소속 입력값의 수집 목적(초대 확인 및 열람 기록 한정, 외부 미제공) 명시 고지 추가
-- 안내 장수를 실제 22장 데크와 일치시킴 (`tests/api/investorGateWorker.test.ts` 회귀 테스트 검증 완료)
+- 안내 장수를 실제 24장 데크와 일치시킴 (`tests/api/investorGateWorker.test.ts` 회귀 테스트 검증 완료)
 
 ## 3. 차기 데이터룸 보안 고도화 제안 (설계안 — 미구현)
 1. **투자자별 개별 접근 코드**: 단일 공용 코드 대신 투자사별 코드 발급(KV 해시 저장) 및 개별 폐기 지원
