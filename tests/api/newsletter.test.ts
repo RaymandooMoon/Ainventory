@@ -1,3 +1,4 @@
+import { createWorkerHandler } from '../../worker/index.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,6 +54,31 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
       (dbMod as { closeAndFlushDatabase: () => void }).closeAndFlushDatabase();
     }
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('checks sync credentials before edge delivery without subscribing the address', async (t) => {
+    const secret = 'test-only-sync-secret';
+    const previous = process.env.NEWSLETTER_SYNC_SECRET;
+    process.env.NEWSLETTER_SYNC_SECRET = secret;
+    t.after(() => {
+      if (previous === undefined) delete process.env.NEWSLETTER_SYNC_SECRET;
+      else process.env.NEWSLETTER_SYNC_SECRET = previous;
+    });
+    let sent = 0;
+    const worker = createWorkerHandler(async (url, init) => {
+      if (String(url).endsWith('/sync-verified')) return fetch(baseUrl + '/api/newsletter/sync-verified', init);
+      sent++;
+      return Response.json({ id: 'ok' });
+    });
+    const email = 'probe@example.com';
+    const subscribe = (syncSecret: string) => worker.fetch(new Request('https://ainvtry.com/api/newsletter/subscribe', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, consent: true }),
+    }), { RESEND_API_KEY: 'stub', NEWSLETTER_SYNC_SECRET: syncSecret });
+    assert.equal((await subscribe(secret + '-wrong')).status, 503);
+    assert.equal(sent, 0);
+    assert.equal((await subscribe(secret)).status, 202);
+    assert.equal(sent, 1);
+    assert.ok(!await dbMod.default.prepare('SELECT id FROM newsletter_subscribers WHERE email = ?').get(email));
   });
 
   it('requires 6-digit OTP or magic-link verification before activating subscription, enforces cooldown, and supports unsubscribe + verified resubscribe', async () => {

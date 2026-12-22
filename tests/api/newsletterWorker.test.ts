@@ -1,3 +1,4 @@
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import {
@@ -28,118 +29,28 @@ function createWaitUntilCollector() {
 }
 
 function createFakeD1() {
-  let nextId = 1;
-  const rows = new Map<
-    string,
-    {
-      id: number;
-      email: string;
-      lang: string;
-      source: string;
-      status: string;
-      unsubscribed_at: string | null;
-      verification_code_hash: string | null;
-      verification_token_hash: string | null;
-      verification_expires_at: string | null;
-      verification_sent_at: string | null;
-      verification_fail_count: number;
-    }
-  >();
-
+  const db = new DatabaseSync(':memory:');
   return {
-    rows,
+    db,
     prepare(sql: string) {
-      let args: unknown[] = [];
-      const stmt = {
-        bind(...params: unknown[]) {
+      const query = db.prepare(sql);
+      let args: SQLInputValue[] = [];
+      return {
+        bind(...params: SQLInputValue[]) {
           args = params;
-          return stmt;
+          return this;
         },
-        async first() {
-          if (sql.includes('FROM newsletter_subscribers WHERE email = ?')) {
-            const email = String(args[0] || '');
-            return rows.get(email) || null;
-          }
-          return null;
-        },
-        async run() {
-          if (sql.includes('INSERT INTO newsletter_subscribers')) {
-            const [email, lang, source, codeHash, tokenHash, expiresIso, nowIso] = args.map(String);
-            rows.set(email, {
-              id: nextId++,
-              email,
-              lang,
-              source,
-              status: 'pending',
-              unsubscribed_at: null,
-              verification_code_hash: codeHash,
-              verification_token_hash: tokenHash,
-              verification_expires_at: expiresIso,
-              verification_sent_at: nowIso,
-              verification_fail_count: 0,
-            });
-            return { success: true };
-          }
-          if (sql.includes("SET status = 'pending'")) {
-            const [lang, source, codeHash, tokenHash, expiresIso, nowIso, id] = args;
-            for (const row of rows.values()) {
-              if (row.id === Number(id)) {
-                row.status = 'pending';
-                row.lang = String(lang);
-                row.source = String(source);
-                row.verification_code_hash = String(codeHash);
-                row.verification_token_hash = String(tokenHash);
-                row.verification_expires_at = String(expiresIso);
-                row.verification_sent_at = String(nowIso);
-                row.verification_fail_count = 0;
-              }
-            }
-            return { success: true };
-          }
-          if (sql.includes("SET status = 'subscribed'")) {
-            const id = Number(args[0]);
-            for (const row of rows.values()) {
-              if (row.id === id) {
-                row.status = 'subscribed';
-                row.unsubscribed_at = null;
-                row.verification_code_hash = null;
-                row.verification_token_hash = null;
-                row.verification_expires_at = null;
-                row.verification_fail_count = 0;
-              }
-            }
-            return { success: true };
-          }
-          if (sql.includes('SET verification_fail_count = ?')) {
-            const [fails, id] = args;
-            for (const row of rows.values()) {
-              if (row.id === Number(id)) {
-                row.verification_fail_count = Number(fails);
-                if (sql.includes('verification_code_hash = NULL')) {
-                  row.verification_code_hash = null;
-                  row.verification_token_hash = null;
-                }
-              }
-            }
-            return { success: true };
-          }
-          if (sql.includes("SET status = 'unsubscribed'")) {
-            const email = String(args[0] || '');
-            const row = rows.get(email);
-            if (row) {
-              row.status = 'unsubscribed';
-              row.unsubscribed_at = new Date().toISOString();
-              row.verification_code_hash = null;
-              row.verification_token_hash = null;
-            }
-            return { success: true };
-          }
-          return { success: true };
-        },
+        async first() { return query.get(...args); },
+        async run() { return { success: true, meta: query.run(...args) }; },
       };
-      return stmt;
     },
   };
+}
+
+function newsletterPost(action: string, body: object) {
+  return new Request('https://ainvtry.com/api/newsletter/' + action, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
 }
 
 function createFakeKv() {
@@ -262,20 +173,43 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(calls.length, 0);
   });
 
-  it('completes zero-config Edge HMAC Double Opt-In via 6-digit OTP AND one-click magic link without D1/KV', async () => {
+  it('blocks edge mail without a usable sync secret', async () => {
+    let calls = 0;
+    const worker = createWorkerHandler(async () => {
+      calls++;
+      return makeJsonResponse({});
+    });
+    for (const secret of ['', '   too-short       ']) {
+      const response = await worker.fetch(newsletterPost('subscribe', { email: 'edge@example.com', consent: true }),
+        { RESEND_API_KEY: 'stub', NEWSLETTER_SYNC_SECRET: secret });
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).code, 'NEWSLETTER_STORAGE_FAILED');
+    }
+    assert.equal(calls, 0);
+  });
+
+  it('requires successful persistence for Edge HMAC Double Opt-In via 6-digit OTP AND one-click magic link without D1/KV', async () => {
+    let syncOk = false;
     const calls: RecordedFetch[] = [];
     const worker = createWorkerHandler(async (url, init) => {
+      if (String(url).endsWith('/sync-verified') && JSON.parse(String(init?.body)).checkOnly) {
+        return makeJsonResponse({ ok: true, status: 'ready' });
+      }
       calls.push({
         url: String(url),
         method: String(init?.method || 'GET'),
         headers: Object.fromEntries(new Headers(init?.headers).entries()),
         body: String(init?.body || ''),
       });
+      if (String(url).endsWith('/sync-verified')) {
+        return makeJsonResponse({ ok: syncOk, status: syncOk ? 'subscribed' : 'failed' });
+      }
       return makeJsonResponse({ id: 'resend_ok' }, 200);
     });
 
     const env = {
       RESEND_API_KEY: ['stub', 'edge', 'resend'].join('-'),
+      NEWSLETTER_SYNC_SECRET: 'test-only-sync-secret',
       NEWSLETTER_NOTIFY_EMAIL: 'raymond@ainvtry.com',
       NEWSLETTER_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B2/C3',
       NEWSLETTER_WEBHOOK_SECRET: ['stub', 'hook', '999'].join('-'),
@@ -337,6 +271,14 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     );
     assert.equal(tampered.status, 400);
 
+    const verify = () => newsletterPost('verify', {
+      email: 'mbo88@naver.com', code, challengeToken: subBody.challengeToken,
+    });
+    assert.equal((await worker.fetch(verify(), { ...env, NEWSLETTER_SYNC_SECRET: '' })).status, 503);
+    assert.equal((await worker.fetch(verify(), env)).status, 503);
+    assert.equal(calls.length, 2);
+    syncOk = true;
+
     // Correct code succeeds & triggers Welcome + Founder Alert + Webhook
     const wait = createWaitUntilCollector();
     const okVerify = await worker.fetch(
@@ -379,8 +321,9 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(calls.filter((c) => c.url === 'https://api.resend.com/emails').length, 3);
   });
 
-  it('completes D1 Double Opt-In lifecycle and blocks unverified setup when RESEND_API_KEY is missing', async () => {
+  it('completes D1 Double Opt-In lifecycle and blocks unverified setup when RESEND_API_KEY is missing', async (t) => {
     const d1 = createFakeD1();
+    t.after(() => d1.db.close());
     const calls: RecordedFetch[] = [];
     const worker = createWorkerHandler(async (url, init) => {
       calls.push({
@@ -417,7 +360,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
       env
     );
     assert.equal(subRes.status, 202);
-    assert.equal(d1.rows.get('d1user@ainvtry.com')?.status, 'pending');
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers').get()?.status, 'pending');
 
     const { code } = extractCodeAndLinkFromResendBody(calls[0]!.body);
     const wait = createWaitUntilCollector();
@@ -432,7 +375,164 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     );
     await wait.flush();
     assert.equal(verRes.status, 200);
-    assert.equal(d1.rows.get('d1user@ainvtry.com')?.status, 'subscribed');
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers').get()?.status, 'subscribed');
+  });
+
+  it('does not notify on upstream unsubscribe failure', async () => {
+    const calls: string[] = [];
+    const worker = createWorkerHandler(async (url) => {
+      calls.push(String(url));
+      return makeJsonResponse({ ok: false }, 429);
+    });
+    const wait = createWaitUntilCollector();
+    const response = await worker.fetch(newsletterPost('unsubscribe', { email: 'user@example.com' }),
+      { NEWSLETTER_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B2/C3' }, wait.ctx);
+    await wait.flush();
+    assert.equal(calls.length, 1);
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).ok, false);
+  });
+
+  it('rejects stale D1 verification when a new challenge replaces the original', async (t) => {
+    const d1 = createFakeD1();
+    t.after(() => d1.db.close());
+    const email = 'race@example.com';
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    let code = '';
+    const worker = createWorkerHandler(async (_, init) => {
+      code = extractCodeAndLinkFromResendBody(String(init?.body)).code;
+      return makeJsonResponse({});
+    });
+    assert.equal((await worker.fetch(newsletterPost('subscribe', { email, consent: true }), env)).status, 202);
+    const prepare = d1.prepare;
+    d1.prepare = (sql) => {
+      if (sql.includes("SET status = 'subscribed'")) {
+        d1.db.exec("UPDATE newsletter_subscribers SET verification_token_hash = 'replacement'");
+      }
+      return prepare(sql);
+    };
+    assert.equal((await worker.fetch(newsletterPost('verify', { email, code }), env)).status, 400);
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers').get()?.status, 'pending');
+  });
+
+  it('stores D1 challenges before delivery and clears failed deliveries for retry', async (t) => {
+    const d1 = createFakeD1();
+    t.after(() => d1.db.close());
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    const subscribe = () => newsletterPost('subscribe', { email: 'mail@example.com', consent: true });
+    let sent = 0;
+    const worker = createWorkerHandler(async () => {
+      if (d1.db.prepare('SELECT verification_code_hash FROM newsletter_subscribers').get()?.verification_code_hash) sent++;
+      return makeJsonResponse({}, 500);
+    });
+    assert.equal((await worker.fetch(subscribe(), env)).status, 502);
+    assert.equal(sent, 1);
+    const row = d1.db.prepare('SELECT * FROM newsletter_subscribers').get();
+    assert.equal(row?.verification_code_hash, null);
+    assert.equal(row?.verification_token_hash, null);
+    d1.db.exec("CREATE TRIGGER fail BEFORE UPDATE ON newsletter_subscribers BEGIN SELECT RAISE(ABORT, 'failed'); END");
+    assert.equal((await worker.fetch(subscribe(), env)).status, 503);
+    assert.equal(sent, 1);
+  });
+
+  it('restores unsubscribe status after failed delivery and preserves 502 if cleanup fails', async (t) => {
+    const d1 = createFakeD1();
+    t.after(() => d1.db.close());
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    const worker = createWorkerHandler(async () => makeJsonResponse({}, 500));
+    const subscribe = () => worker.fetch(newsletterPost('subscribe', { email: 'retry@example.com', consent: true }), env);
+    assert.equal((await subscribe()).status, 502);
+    d1.db.exec("UPDATE newsletter_subscribers SET status = 'unsubscribed'");
+    assert.equal((await subscribe()).status, 502);
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers').get()?.status, 'unsubscribed');
+    d1.db.exec(`CREATE TRIGGER fail_cleanup BEFORE UPDATE ON newsletter_subscribers
+      WHEN NEW.verification_token_hash IS NULL BEGIN SELECT RAISE(ABORT, 'failed'); END`);
+    const response = await subscribe();
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'EMAIL_SEND_FAILED');
+  });
+
+  it('cancels a resolved upstream response after streamed overflow', async () => {
+    let canceled = false;
+    const worker = createWorkerHandler(async (_, init) => {
+      assert.ok(init?.body instanceof ReadableStream);
+      await assert.rejects(init.body.pipeTo(new WritableStream()));
+      return new Response(new ReadableStream({ cancel() { canceled = true; } }));
+    });
+    const response = await worker.fetch(new Request('https://ainvtry.com/api/other', {
+      method: 'POST', body: new Uint8Array(10 * 1024 * 1024 + 1),
+    }), {});
+    assert.equal(response.status, 413);
+    assert.equal(canceled, true);
+  });
+
+  it('streams API bodies with declared and actual byte limits', async () => {
+    let calls = 0;
+    const worker = createWorkerHandler(async (_, init) => {
+      calls++;
+      assert.ok(init?.body instanceof ReadableStream);
+      await init.body.pipeTo(new WritableStream());
+      return makeJsonResponse({});
+    });
+    const post = (route: string, bytes: number, length?: string) => worker.fetch(
+      new Request('https://ainvtry.com/api/' + route, {
+        method: 'POST', body: new Uint8Array(bytes),
+        headers: length ? { 'content-length': length } : {},
+      }), {});
+    const mb = 1024 * 1024;
+    assert.equal((await post('other', 1, String(11 * mb))).status, 413);
+    assert.equal(calls, 0);
+    const chunks = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(10 * mb));
+        controller.enqueue(new Uint8Array(1));
+        controller.close();
+      },
+    });
+    const init = { method: 'POST', body: chunks, duplex: 'half' };
+    const streamed = await worker.fetch(new Request('https://ainvtry.com/api/other', init), {});
+    assert.equal(streamed.status, 413);
+    assert.equal((await post('other', 10 * mb)).status, 200);
+    assert.equal((await post('capture-proof/verify', 11 * mb)).status, 200);
+    assert.equal((await post('garments', 11 * mb)).status, 200);
+    assert.equal((await post('authenticity/submissions', 11 * mb)).status, 200);
+    assert.equal((await post('vton/jobs', 15 * mb + 1)).status, 413);
+  });
+
+  it('returns 503 without sending mail when KV cannot save the challenge', async () => {
+    let sent = false;
+    const worker = createWorkerHandler(async () => {
+      sent = true;
+      return makeJsonResponse({});
+    });
+    const kv = { ...createFakeKv(), async put() { throw new Error('write failed'); } };
+    const res = await worker.fetch(newsletterPost('subscribe', { email: 'write@example.com', consent: true }),
+      { NEWSLETTER_KV: kv, RESEND_API_KEY: 'stub' });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, 'NEWSLETTER_STORAGE_FAILED');
+    assert.equal(sent, false);
+  });
+
+  it('saves KV before delivery and invalidates failed mail for immediate retry', async () => {
+    const kv = createFakeKv();
+    const email = 'retry@example.com';
+    const key = 'newsletter:sub:' + email;
+    const env = { NEWSLETTER_KV: kv, RESEND_API_KEY: 'stub' };
+    let pending = false;
+    let token = '';
+    const worker = createWorkerHandler(async (_, init) => {
+      if (token) return makeJsonResponse({ id: 'ok' });
+      pending = Boolean((await kv.get(key, 'json'))?.verification_token_hash);
+      token = extractCodeAndLinkFromResendBody(String(init?.body)).token;
+      return makeJsonResponse({}, 400);
+    });
+    const subscribe = () => worker.fetch(newsletterPost('subscribe', { email, consent: true }), env);
+    const res = await subscribe();
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).code, 'EMAIL_SEND_FAILED');
+    assert.ok(pending);
+    assert.equal((await worker.fetch(newsletterPost('verify', { email, token }), env)).status, 400);
+    assert.equal((await subscribe()).status, 202);
   });
 
   it('completes KV Double Opt-In via one-click verification link token', async () => {

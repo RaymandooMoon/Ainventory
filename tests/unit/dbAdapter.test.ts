@@ -164,6 +164,38 @@ describe('server/dbAdapter.js — SQLite & PostgreSQL Dual Adapter', () => {
     }
   });
 
+  it('queues standalone reads and writes outside a rolling-back SQLite transaction', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainv-queue-'));
+    const { db, closeAndFlush } = await createDatabaseAdapter({
+      databaseUrl: '', dbPath: path.join(dir, 'test.db'),
+    });
+    try {
+      await db.exec('CREATE TABLE items (id INTEGER)');
+      let start!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>((resolve) => { start = resolve; });
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      const transaction = db.transaction(async () => {
+        await db.transaction(() => db.run('INSERT INTO items VALUES (1)'));
+        start();
+        await released;
+        throw new Error('rollback');
+      });
+      await started;
+      const count = db.get('SELECT count(*) AS n FROM items');
+      const insert = db.prepare('INSERT INTO items VALUES (?)').run(2);
+      const exec = db.exec('INSERT INTO items VALUES (3)');
+      release();
+      await assert.rejects(transaction, /rollback/);
+      await Promise.all([insert, exec]);
+      assert.equal((await count).n, 0);
+      assert.equal((await db.all('SELECT * FROM items')).length, 2);
+    } finally {
+      closeAndFlush();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('retries top-level PostgreSQL transaction on transient 40P01 deadlock and succeeds', async () => {
     let attempts = 0;
     let releases = 0;
