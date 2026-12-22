@@ -688,6 +688,7 @@
 
   .site-dock {
     width: 100%;
+    min-height: 50px;
     padding: 2px;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 1.16fr) minmax(0, 0.86fr) minmax(0, 0.86fr);
   }

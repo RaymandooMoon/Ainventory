@@ -42,8 +42,7 @@ import {
   subscribeConnectionHealth,
   type ConnectionHealth,
 } from '../utils/offlineGameBridge.ts';
-import { scheduleAfterFirstPaint } from '../utils/resourcePriority.ts';
-import LiveAppStageOverlay from './LiveAppStageOverlay.tsx';
+import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
 import SiteLegalModal from './SiteLegalModal.tsx';
 import SiteNewsletterModal from './SiteNewsletterModal.tsx';
 import SiteOfflineGameModal from './SiteOfflineGameModal.tsx';
@@ -53,8 +52,18 @@ import {
   verifyNewsletterEmail,
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
-import SiteStageHud from './SiteStageHud.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
+
+let minigamePrefetched = false;
+
+function prefetchMinigame() {
+  if (minigamePrefetched) return;
+  minigamePrefetched = true;
+  void import('../minigame/FruitBoxGamePage.tsx').catch(() => {});
+  void import('../minigame/assets/minigameAssetManifest.ts')
+    .then((mod) => mod.preloadMinigameAssets())
+    .catch(() => {});
+}
 
 class MarbleErrorBoundary extends Component<{
   children: React.ReactNode;
@@ -73,6 +82,44 @@ class MarbleErrorBoundary extends Component<{
 
   render() {
     return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+const loadStudio = () => import('./LiveAppStageOverlay.tsx');
+const loadStageHud = () => import('./SiteStageHud.tsx');
+const createStudio = () => lazy(loadStudio);
+const createStageHud = () => lazy(loadStageHud);
+
+class StageErrorBoundary<T> extends Component<{
+  lang: SiteLang;
+  createScreen: () => T;
+  placeholder: (error?: React.ReactNode) => React.ReactNode;
+  children: (Screen: T) => React.ReactNode;
+}> {
+  state = { failed: false, Screen: this.props.createScreen() };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  retry = () => {
+    this.setState({ failed: false, Screen: this.props.createScreen() });
+  };
+
+  render() {
+    const { lang, placeholder, children } = this.props;
+    if (this.state.failed) {
+      return placeholder(
+        <div className="site-stage-error">
+          <span role="alert">{lang === 'en' ? "Couldn't load this screen" : '화면을 불러오지 못했어요'}</span>
+          <button type="button" className="site-utility-pill" onClick={this.retry}>
+            {lang === 'en' ? 'Try again' : '다시 시도'}
+          </button>
+        </div>
+      );
+    }
+
+    return <Suspense fallback={placeholder()}>{children(this.state.Screen)}</Suspense>;
   }
 }
 
@@ -277,6 +324,9 @@ export default function AinvtrySiteApp() {
   const [visualStyle, setVisualStyle] = useState<SiteVisualStyle>(initialCoverConfig.visual);
   const [marbleMode, setMarbleMode] = useState<MarbleControlMode>('click');
   const [marbleUnavailable, setMarbleUnavailable] = useState(false);
+  const [motionOverrideEnabled, setMotionOverrideEnabled] = useState<boolean>(() =>
+    readStoredMotionOverride()
+  );
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
@@ -291,10 +341,52 @@ export default function AinvtrySiteApp() {
   });
 
   useEffect(() => {
-    return scheduleAfterFirstPaint(() => {
-      setHeroThreeReady(true);
+    if (heroThreeReady) return;
+    const desktop = window.matchMedia(
+      motionOverrideEnabled
+        ? '(min-width: 768px)'
+        : '(min-width: 768px) and (prefers-reduced-motion: no-preference)'
+    );
+    const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'click'];
+    let painted = false;
+    let interacted = false;
+    let cancelIdle: (() => void) | undefined;
+
+    const load = () => setHeroThreeReady(true);
+    const onInteraction = () => {
+      interacted = true;
+      if (painted) load();
+    };
+    const schedule = () => {
+      cancelIdle?.();
+      if (!painted) return;
+      if (isIrCoverEmbed || interacted) return load();
+      if (!desktop.matches) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        const id = window.requestIdleCallback(load, { timeout: 2500 });
+        cancelIdle = () => window.cancelIdleCallback(id);
+      } else {
+        const id = window.setTimeout(load, 2500);
+        cancelIdle = () => window.clearTimeout(id);
+      }
+    };
+
+    const options = { capture: true, passive: true };
+    for (const event of events) window.addEventListener(event, onInteraction, options);
+    desktop.addEventListener('change', schedule);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        painted = true;
+        schedule();
+      });
     });
-  }, []);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelIdle?.();
+      desktop.removeEventListener('change', schedule);
+      for (const event of events) window.removeEventListener(event, onInteraction, options);
+    };
+  }, [heroThreeReady, isIrCoverEmbed, motionOverrideEnabled]);
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>(initialCoverConfig.mood);
   const [variantOrigin, setVariantOrigin] = useState<{
     readonly x: number;
@@ -307,9 +399,6 @@ export default function AinvtrySiteApp() {
   const [isIosWebKit] = useState<boolean>(() => isIosSafariRuntime());
   const [systemReducedMotion, setSystemReducedMotion] = useState<boolean>(() =>
     readSystemReducedMotion()
-  );
-  const [motionOverrideEnabled, setMotionOverrideEnabled] = useState<boolean>(() =>
-    readStoredMotionOverride()
   );
   const [gyroStatus, setGyroStatus] = useState<MarbleGyroStatus>('unsupported');
   const [gyroRequiresPermission, setGyroRequiresPermission] = useState<boolean>(false);
@@ -347,12 +436,6 @@ export default function AinvtrySiteApp() {
     if (isIrCoverEmbed) return undefined;
     const cancelSw = scheduleAfterFirstPaint(() => {
       void registerOfflineMinigameServiceWorker();
-      // Pre-warm the lightweight minigame module & WebP assets in memory/SW while online
-      // so tapping the minigame CTA in the offline auto-popup works instantaneously!
-      void import('../minigame/FruitBoxGamePage.tsx').catch(() => {});
-      void import('../minigame/assets/minigameAssetManifest.ts')
-        .then((mod) => mod.preloadMinigameAssets())
-        .catch(() => {});
     });
     const unsubHealth = subscribeConnectionHealth((nextHealth) => {
       setConnectionHealth(nextHealth);
@@ -360,6 +443,8 @@ export default function AinvtrySiteApp() {
         offlineDismissedRef.current = false;
         setOfflineModalOpen(false);
       } else if (!offlineDismissedRef.current && !offlineInlineOpenRef.current) {
+        // subscribeConnectionHealth also forwards window's offline event.
+        prefetchMinigame();
         setOfflineModalOpen(true);
       }
     });
@@ -368,6 +453,19 @@ export default function AinvtrySiteApp() {
       unsubHealth();
     };
   }, [isIrCoverEmbed]);
+
+  useEffect(() => {
+    if (isIrCoverEmbed || connectionHealth !== 'online' || minigamePrefetched) return;
+    let cancel = scheduleAfterFirstPaint(() => {
+      const timer = window.setTimeout(() => {
+        cancel = scheduleIdleTask(() => {
+          if (navigator.onLine) prefetchMinigame();
+        });
+      }, 15_000);
+      cancel = () => window.clearTimeout(timer);
+    });
+    return () => cancel();
+  }, [connectionHealth, isIrCoverEmbed]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const activeStageRef = useRef<StageId>(activeStage);
@@ -1057,8 +1155,9 @@ export default function AinvtrySiteApp() {
     };
   }, [settingsOpen]);
 
-  const isHomeCalloutOverDock =
-    activeStage !== 'hero' && getTopControlsDockKind(activeStage, stageInteraction, copy, marbleUnavailable) !== 'none';
+  const topDockKind = activeStage === 'hero'
+    ? 'none'
+    : getTopControlsDockKind(activeStage, stageInteraction, copy, marbleUnavailable);
 
   const betaMailto = `mailto:${SITE_META.contactEmail}?subject=${encodeURIComponent(
     'Ainvtry Private Beta & Partnership Inquiry'
@@ -1174,7 +1273,7 @@ export default function AinvtrySiteApp() {
               {activeStage !== 'hero' && (
                 <div
                   className={`site-home-callout ${homeCalloutOpen ? 'is-visible' : ''} ${
-                    isHomeCalloutOverDock ? 'site-home-callout--over-dock' : ''
+                    topDockKind !== 'none' ? 'site-home-callout--over-dock' : ''
                   }`}
                   role="status"
                   aria-live="polite"
@@ -1406,18 +1505,35 @@ export default function AinvtrySiteApp() {
            ================================================================ */}
         <main className="site-stage">
           {!isIrCoverEmbed && (isIosWebKit ? activeStage === 'studio' : hasVisitedStudio) && (
-            <LiveAppStageOverlay
-              screen={stageInteraction.studioPreviewScreen}
+            <StageErrorBoundary
               lang={lang}
-              theme={theme}
-              mood={motionVariant}
-              isSheetExpanded={false}
-              isVisible={activeStage === 'studio'}
-              fullStudio
-              onSelectScreen={(nextScreen) =>
-                handleUpdateInteraction({ studioPreviewScreen: nextScreen })
-              }
-            />
+              createScreen={createStudio}
+              placeholder={(error) => (
+                <div
+                  className="site-live-app-stage"
+                  data-full-studio="true"
+                  data-hidden={activeStage !== 'studio'}
+                  aria-hidden={!error}
+                >
+                  {error}
+                </div>
+              )}
+            >
+              {(LiveAppStageOverlay) => (
+                <LiveAppStageOverlay
+                  screen={stageInteraction.studioPreviewScreen}
+                  lang={lang}
+                  theme={theme}
+                  mood={motionVariant}
+                  isSheetExpanded={false}
+                  isVisible={activeStage === 'studio'}
+                  fullStudio
+                  onSelectScreen={(nextScreen) =>
+                    handleUpdateInteraction({ studioPreviewScreen: nextScreen })
+                  }
+                />
+              )}
+            </StageErrorBoundary>
           )}
 
           {isIrCoverEmbed || activeStage === 'hero' ? (
@@ -1619,21 +1735,42 @@ export default function AinvtrySiteApp() {
             </section>
           ) : (
             <>
-              <SiteStageHud
-                marbleUnavailable={marbleUnavailable}
-                activeStage={activeStage}
-                copy={copy}
-                lang={lang}
-                theme={theme}
-                mood={motionVariant}
-                visualStyle={visualStyle}
-                betaMailto={betaMailto}
-                interaction={stageInteraction}
-                selectedPrivacyShield={selectedPrivacyShield}
-                onSelectPrivacyShield={handleSelectPrivacyShield}
-                onUpdateInteraction={handleUpdateInteraction}
-                onOpenLiveStudio={handleOpenLiveStudio}
-              />
+              {activeStage !== 'studio' && (
+                <StageErrorBoundary
+                  lang={lang}
+                  createScreen={createStageHud}
+                  placeholder={(error) => (
+                    <div
+                      className={error ? 'site-hud-panel' : 'site-hud-panel site-view-loading'}
+                      data-stage={activeStage}
+                      data-top-dock={topDockKind}
+                      data-layout-mode={activeStage === 'about' ? 'sheet' : 'split'}
+                      data-sheet-expanded="false"
+                      aria-hidden={!error}
+                    >
+                      {error}
+                    </div>
+                  )}
+                >
+                  {(SiteStageHud) => (
+                    <SiteStageHud
+                      marbleUnavailable={marbleUnavailable}
+                      activeStage={activeStage}
+                      copy={copy}
+                      lang={lang}
+                      theme={theme}
+                      mood={motionVariant}
+                      visualStyle={visualStyle}
+                      betaMailto={betaMailto}
+                      interaction={stageInteraction}
+                      selectedPrivacyShield={selectedPrivacyShield}
+                      onSelectPrivacyShield={handleSelectPrivacyShield}
+                      onUpdateInteraction={handleUpdateInteraction}
+                      onOpenLiveStudio={handleOpenLiveStudio}
+                    />
+                  )}
+                </StageErrorBoundary>
+              )}
               {activeStage !== 'studio' && systemReducedMotion && !motionOverrideEnabled && (
                 <div className="site-stage-motion-banner" data-no-marble="true">
                   <button
@@ -1671,8 +1808,9 @@ export default function AinvtrySiteApp() {
               const isStudioLaunch = pill.stageId === 'studio';
               const stageIndex = String(idx + 1).padStart(2, '0');
               const handleWarmPill = () => {
-                if (pill.stageId === 'specs') return;
-                warmStageModule(pill.stageId);
+                const loadScreen = isStudioLaunch ? loadStudio : loadStageHud;
+                void loadScreen().catch(() => {});
+                if (!isStudioLaunch && pill.stageId !== 'specs') warmStageModule(pill.stageId);
               };
               return (
                 <button
@@ -1687,11 +1825,14 @@ export default function AinvtrySiteApp() {
                   aria-label={isStudioLaunch ? copy.hero.primaryCta : undefined}
                   aria-pressed={isSelected}
                   aria-current={isSelected ? 'page' : undefined}
-                  onPointerEnter={!isStudioLaunch ? handleWarmPill : undefined}
-                  onFocus={!isStudioLaunch ? handleWarmPill : undefined}
+                  onPointerEnter={handleWarmPill}
+                  onFocus={handleWarmPill}
                   onClick={(e) =>
                     runWithMarbleStrike(e, () => handleSelectStage(pill.stageId, 'dock'), {
-                      preWarm: handleWarmPill,
+                      preWarm: () => {
+                        handleWarmPill();
+                        if (isStudioLaunch) warmStageModule('studio');
+                      },
                     })
                   }
                 >
@@ -1801,6 +1942,9 @@ export default function AinvtrySiteApp() {
                   href={resolveMinigamePath()}
                   data-no-marble="true"
                   className="site-bottombar-link site-bottombar-minigame"
+                  onPointerEnter={prefetchMinigame}
+                  onFocus={prefetchMinigame}
+                  onTouchStart={prefetchMinigame}
                   onClick={(e) =>
                     runLinkWithMarbleStrike(e, (href) => {
                       window.location.assign(href);

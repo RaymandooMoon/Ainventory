@@ -686,6 +686,17 @@ html[data-ios-safari='true'] .site-live-app-stage {
   pointer-events: none;
 }
 
+.site-stage-error {
+  padding: 16px;
+  text-align: center;
+  pointer-events: auto;
+}
+
+.site-hud-panel.site-view-loading {
+  height: auto;
+  visibility: hidden;
+}
+
 .site-view--home {
   display: flex;
   align-items: center;
@@ -1445,6 +1456,9 @@ html[data-ios-safari='true'] .site-live-app-stage {
 }
 
 .site-dock {
+  /* Weather initialization adds relative positioning late, moving the absolute veil if the dock isn't anchored. */
+  position: relative;
+  min-height: 52px;
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
   gap: 0;
