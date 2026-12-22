@@ -1255,6 +1255,49 @@ export default function LoginView({
     setAuthStage('auth');
   };
 
+  const embedDemoLabel = isEn ? 'Try without signing in' : '로그인 없이 체험하기';
+  const sampleDemoRow = (
+    <div className="atelier-sample-demo-row">
+      <button
+        id={CARBON_DOM_CONTRACT.sampleDemoButtonId}
+        type="button"
+        aria-label={isEmbedMode ? embedDemoLabel : isEn ? 'Experience with Sample Closet' : CARBON_DOM_CONTRACT.sampleDemoAriaLabel}
+        className={isEmbedMode ? 'atelier-demo-gold-btn is-primary' : 'atelier-demo-gold-btn'}
+        disabled={loading}
+        aria-busy={loadingAction === 'sample'}
+        onClick={handleEnterSampleDemo}
+      >
+        {loadingAction === 'sample' ? (
+          <>
+            <Loader2 size={16} className="atelier-spin" />
+            <span>{isEn ? 'Entering demo...' : '데모 진입 중...'}</span>
+          </>
+        ) : (
+          <span>{isEmbedMode ? embedDemoLabel : isEn ? 'Explore with Sample Closet' : '샘플 옷장으로 체험하기'}</span>
+        )}
+      </button>
+      {!isEmbedMode && (
+        <button
+          id="login-onboarding-demo-btn"
+          type="button"
+          className="atelier-onboarding-demo-btn"
+          disabled={loading}
+          aria-busy={loadingAction === 'onboarding'}
+          onClick={handleEnterOnboardingDemo}
+        >
+          {loadingAction === 'onboarding' ? (
+            <>
+              <Loader2 size={14} className="atelier-spin" />
+              <span>{isEn ? 'Preparing onboarding...' : '온보딩 준비 중...'}</span>
+            </>
+          ) : (
+            <span>{isEn ? 'Try onboarding from the start' : '온보딩 처음부터 체험하기'}</span>
+          )}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={authRootRef}
@@ -1396,6 +1439,12 @@ export default function LoginView({
               className={`atelier-monolith ${isShaking ? 'is-shaking' : ''}`}
               aria-label={isEn ? 'Authentication panel' : '로그인 및 회원가입 패널'}
             >
+            {isEmbedMode && (
+              <>
+                {sampleDemoRow}
+                <div className="atelier-demo-or-divider">{isEn ? 'or sign in' : '또는 로그인'}</div>
+              </>
+            )}
             {/* In-App Browser (KakaoTalk / Instagram / Naver) External Browser Guard */}
             {!isEmbedMode && inAppBrowser.isInApp && (
               <div
@@ -2194,62 +2243,7 @@ export default function LoginView({
               </form>
             )}
 
-            {/* Secondary Text Button (or Highlighted Site Demo CTA in Embed Mode) */}
-            <div className="atelier-sample-demo-row">
-              <button
-                id={CARBON_DOM_CONTRACT.sampleDemoButtonId}
-                type="button"
-                aria-label={
-                  isEn
-                    ? isEmbedMode
-                      ? 'Enter Live Site Demo'
-                      : 'Experience with Sample Closet'
-                    : isEmbedMode
-                      ? '사이트 데모로 체험하기'
-                      : CARBON_DOM_CONTRACT.sampleDemoAriaLabel
-                }
-                className="atelier-demo-gold-btn"
-                disabled={loading}
-                aria-busy={loadingAction === 'sample'}
-                onClick={handleEnterSampleDemo}
-              >
-                {loadingAction === 'sample' ? (
-                  <>
-                    <Loader2 size={16} className="atelier-spin" />
-                    <span>{isEn ? 'Entering demo...' : '데모 진입 중...'}</span>
-                  </>
-                ) : (
-                  <span>
-                    {isEmbedMode
-                      ? isEn
-                        ? 'Try Site Demo Account'
-                        : '사이트 데모 체험하기'
-                      : isEn
-                        ? 'Explore with Sample Closet'
-                        : '샘플 옷장으로 체험하기'}
-                  </span>
-                )}
-              </button>
-              {!isEmbedMode && (
-                <button
-                  id="login-onboarding-demo-btn"
-                  type="button"
-                  className="atelier-onboarding-demo-btn"
-                  disabled={loading}
-                  aria-busy={loadingAction === 'onboarding'}
-                  onClick={handleEnterOnboardingDemo}
-                >
-                  {loadingAction === 'onboarding' ? (
-                    <>
-                      <Loader2 size={14} className="atelier-spin" />
-                      <span>{isEn ? 'Preparing onboarding...' : '온보딩 준비 중...'}</span>
-                    </>
-                  ) : (
-                    <span>{isEn ? 'Try onboarding from the start' : '온보딩 처음부터 체험하기'}</span>
-                  )}
-                </button>
-              )}
-            </div>
+            {!isEmbedMode && sampleDemoRow}
           </section>
 
           {/* Store Compliance Legal Footer (>= 48px Touch Targets) */}
