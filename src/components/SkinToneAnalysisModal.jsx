@@ -1059,7 +1059,10 @@ function ProfileModalContent({
   };
 
   const commitAvatarStudioChanges = async (primarySource) => {
-    if (isSignedAccount && !isSiteDemoUser(user) && !guardUserPermission(user, 'btn:profile:edit')) return;
+    if (
+      isSignedAccount && !isSiteDemoUser(user) &&
+      (!guardUserPermission(user, 'btn:profile:edit') || !guardUserPermission(user, 'profile:write'))
+    ) return;
     if (savingProfile) return;
 
     const heightCheck = validateHeightCmInput(heightInputText, lang);

@@ -393,9 +393,24 @@ it('allows map gestures and ignores late care shop results and errors', async ()
   assert.deepEqual(writes, [shops, 'latest', false]);
 });
 
+it('requests silent permission checks for batch vision analysis', () => {
+  const batch = readText('src/components/BatchGarmentUploadSheet.tsx');
+  assert.match(batch, /'\/garments\/vision-analyze', \{\s*method: 'POST',\s*headers: \{ 'X-Silent-Permission-Check': '1' \}/);
+});
+
 it('checks profile and outfit permissions before committing changes', () => {
   const avatar = readText('src/components/SkinToneAnalysisModal.jsx');
-  assert.match(avatar, /const commitAvatarStudioChanges = async .*?=> \{\s*if \(isSignedAccount && !isSiteDemoUser\(user\) && !guardUserPermission\(user, 'btn:profile:edit'\)\) return;/);
+  const commit = avatar.slice(avatar.indexOf('const commitAvatarStudioChanges'));
+  for (const missing of ['btn:profile:edit', 'profile:write', null]) {
+    const canProceed = vm.runInNewContext(
+      '(function () {' + commit.slice(commit.indexOf('{') + 1, commit.indexOf('if (savingProfile)')) + 'return true; })()',
+      {
+        isSignedAccount: true, user: {}, isSiteDemoUser: () => false,
+        guardUserPermission: (_: unknown, key: string) => key !== missing,
+      },
+    );
+    assert.equal(canProceed, missing ? undefined : true);
+  }
   const studio = readText('src/components/OutfitStudioView.jsx');
   assert.match(studio, /const handleDeleteSavedOutfit = async .*?=> \{\s*if \(!guardUserPermission\(user, 'btn:outfits:save'\)\) return;/);
 });

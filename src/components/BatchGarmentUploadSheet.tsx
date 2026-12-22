@@ -187,6 +187,7 @@ export default function BatchGarmentUploadSheet({
                 analysis?: VisionGarmentAnalysis;
               }>('/garments/vision-analyze', {
                 method: 'POST',
+                headers: { 'X-Silent-Permission-Check': '1' },
                 body: JSON.stringify({
                   front_image: cutoutUrl,
                   back_image: null,
