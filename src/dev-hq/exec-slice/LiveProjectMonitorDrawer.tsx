@@ -291,7 +291,9 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
             {projectSnapshot
               ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · 추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`
-              : '실제 워크스페이스 데이터 동기화 중...'}
+              : devBoard
+                ? '의장 전용 · 30초마다 새로 읽어요'
+                : '실제 워크스페이스 데이터 동기화 중...'}
           </div>
         </div>
 

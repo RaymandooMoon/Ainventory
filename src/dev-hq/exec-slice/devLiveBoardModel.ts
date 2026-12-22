@@ -167,6 +167,21 @@ export interface BoardCounts {
   readonly failing: number | null;
   /** Repositories with something unread, so the PR or failure counts do not cover them fully. */
   readonly missingRepos: readonly string[];
+  /** Korean reason per repo whose checks could not be read, e.g. '케미: 검사 기록을 읽을 권한이 없어요'. */
+  readonly missingReasons: readonly string[];
+}
+
+const MISSING_REASON_KO: Record<string, string> = {
+  TOKEN_NEEDED: '현황판 전용 GitHub 읽기 토큰이 아직 등록되지 않았어요',
+  NO_ACCESS: '등록된 토큰에 이 저장소의 검사 기록을 읽을 권한이 없어요',
+  TOKEN_REJECTED: 'GitHub가 토큰을 받지 않았어요(만료 또는 폐기)',
+  RATE_LIMITED: 'GitHub 호출 한도에 걸려 잠시 뒤 다시 읽어요',
+  UNREACHABLE: 'GitHub에 연결하지 못했어요',
+  GITHUB_ERROR: 'GitHub가 오류로 답했어요',
+};
+
+export function missingReasonKo(code: string | null): string {
+  return (code && MISSING_REASON_KO[code]) || '읽지 못한 이유를 받지 못했어요';
 }
 
 export function boardCounts(board: DevBoardDto): BoardCounts {
@@ -180,6 +195,9 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
     openPrs: readable.length > 0 ? readable.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0) : null,
     failing: withChecks.length > 0 ? withChecks.reduce((n, r) => n + (r.failures?.length ?? 0), 0) : null,
     missingRepos: board.github.repos.filter((r) => !withChecks.includes(r)).map((r) => r.labelKo),
+    missingReasons: board.github.repos
+      .filter((r) => !withChecks.includes(r))
+      .map((r) => `${r.labelKo}: ${missingReasonKo((r as { failuresReason?: string | null; reason?: string | null }).failuresReason ?? (r as { reason?: string | null }).reason ?? null)}`),
   };
 }
 

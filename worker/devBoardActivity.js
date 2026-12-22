@@ -200,7 +200,17 @@ export async function readBoardLines(env) {
   }));
   const all = groups.flat();
   const speakersWithLines = LINE_SPEAKERS.filter(speaker => all.some(line => line.speaker === speaker));
-  return { lines: all.sort(newestFirst).slice(0, 40), speakersWithLines };
+  const sorted = all.sort(newestFirst);
+  const lines = sorted.slice(0, 40);
+  // Each speaker's newest line always comes along, so a busy speaker cannot push another
+  // speaker's fresh bubble out of the newest-40 list.
+  for (const speaker of speakersWithLines) {
+    if (!lines.some(line => line.speaker === speaker)) {
+      const newest = sorted.find(line => line.speaker === speaker);
+      if (newest) lines.push(newest);
+    }
+  }
+  return { lines, speakersWithLines };
 }
 
 async function appendBoardLine(kv, event, atIso) {
