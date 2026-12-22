@@ -793,27 +793,24 @@ export default function LoginView({
         return;
       }
       const existing = document.querySelector('script[data-appleid-auth-sdk="true"]');
-      if (existing) {
-        existing.addEventListener('load', () => resolve(window.AppleID?.auth), { once: true });
-        existing.addEventListener('error', () => reject(new Error('Failed to load Apple Auth SDK')), {
-          once: true,
-        });
-        return;
-      }
-      const script = document.createElement('script');
+      const script = existing || document.createElement('script');
+      script.addEventListener('load', () => {
+        if (window.AppleID?.auth) resolve(window.AppleID.auth);
+        else {
+          script.remove();
+          reject(new Error('Apple Auth SDK did not initialize'));
+        }
+      }, { once: true });
+      script.addEventListener('error', () => {
+        script.remove();
+        reject(new Error('Failed to load Apple Auth SDK'));
+      }, { once: true });
+      if (existing) return;
       script.src =
         'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js';
       script.async = true;
       script.defer = true;
       script.dataset.appleidAuthSdk = 'true';
-      script.onload = () => {
-        if (window.AppleID?.auth) resolve(window.AppleID.auth);
-        else reject(new Error('Apple Auth SDK did not initialize'));
-      };
-      script.onerror = () => {
-        script.remove();
-        reject(new Error('Failed to load Apple Auth SDK'));
-      };
       document.head.appendChild(script);
     });
 

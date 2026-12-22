@@ -49,6 +49,38 @@ describe('API: Password Reset Atomic Consumption & Session Revocation (H-09)', (
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('rejects a login when the password changes after the initial lookup', async (t) => {
+    const db = dbMod.default;
+    const username = 'stale_login';
+    const password = 'InitialPassword123!';
+    await db.prepare(
+      'INSERT INTO users (username, password_hash, display_name, verified_at, verification_hash) VALUES (?, ?, ?, ?, ?)'
+    ).run(username, dbMod.hashPassword(password), username, new Date().toISOString(), 'verified');
+
+    const prepare = db.prepare.bind(db);
+    t.mock.method(db, 'prepare', (sql: string) => {
+      const statement = prepare(sql);
+      if (sql.includes('FROM users WHERE username = ? OR lower(email)')) {
+        const get = statement.get.bind(statement);
+        statement.get = async (...args: string[]) => {
+          const snapshot = await get(...args);
+          await prepare('UPDATE users SET password_hash = ? WHERE username = ?')
+            .run(dbMod.hashPassword('ChangedPassword123!'), username);
+          return snapshot;
+        };
+      }
+      return statement;
+    });
+
+    const response = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.' });
+  });
+
   it('allows only one concurrent password-reset/confirm to succeed and revokes all active sessions', async () => {
     const email = 'reset_race_member@example.com';
 
