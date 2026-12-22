@@ -189,6 +189,7 @@ export async function collectSiteSeoSnapshot(repoRoot = REPO_ROOT) {
       siteUrl,
       appUrl,
       logoUrl,
+      shareImageUrl: `https://${SITE_META.domain}/assets/og/og-ko.png`,
       contactEmail: SITE_META.contactEmail,
       founderName: SITE_META.founderName,
       location: SITE_META.location,
@@ -270,14 +271,16 @@ export function renderSiteSeoMetaBlock(snapshot) {
     '      property="og:description"',
     `      content="${escapeHtml(socialDesc)}"`,
     '    />',
-    `    <meta property="og:image" content="${escapeHtml(snapshot.meta.logoUrl)}" />`,
+    `    <meta property="og:image" content="${escapeHtml(snapshot.meta.shareImageUrl)}" />`,
+    '    <meta property="og:image:width" content="1200" />',
+    '    <meta property="og:image:height" content="630" />',
     '    <meta name="twitter:card" content="summary_large_image" />',
     `    <meta name="twitter:title" content="${escapeHtml(title)}" />`,
     '    <meta',
     '      name="twitter:description"',
     `      content="${escapeHtml(socialDesc)}"`,
     '    />',
-    `    <meta name="twitter:image" content="${escapeHtml(snapshot.meta.logoUrl)}" />`,
+    `    <meta name="twitter:image" content="${escapeHtml(snapshot.meta.shareImageUrl)}" />`,
   ].join('\n');
 }
 

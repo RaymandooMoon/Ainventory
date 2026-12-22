@@ -24,6 +24,7 @@ export interface SiteStageHudProps {
   readonly visualStyle: SiteVisualStyle;
   readonly betaMailto: string;
   readonly interaction: StageInteractionState;
+  readonly marbleUnavailable: boolean;
   readonly selectedPrivacyShield: SitePrivacyShield['id'];
   readonly onSelectPrivacyShield: (id: SitePrivacyShield['id']) => void;
   readonly onUpdateInteraction: (patch: Partial<StageInteractionState>) => void;
@@ -112,6 +113,7 @@ function SiteStageHudPanel({
   visualStyle,
   betaMailto,
   interaction,
+  marbleUnavailable,
   selectedPrivacyShield,
   onSelectPrivacyShield,
   onUpdateInteraction,
@@ -517,6 +519,7 @@ function SiteStageHudPanel({
       >
         {activeStage === 'architecture' && (
           <ArchitectureStageHud
+            marbleUnavailable={marbleUnavailable}
             copy={copy}
             lang={lang}
             visualStyle={visualStyle}

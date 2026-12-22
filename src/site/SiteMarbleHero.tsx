@@ -80,6 +80,7 @@ function isNoMarbleQueryEnabled(): boolean {
 }
 
 export interface SiteMarbleHeroProps {
+  readonly onFallbackChange: (unavailable: boolean) => void;
   readonly theme: SiteTheme;
   readonly motionVariant: LoginThreeVariantId;
   readonly variantChangeOrigin: { readonly x: number; readonly y: number; readonly seq: number } | null;
@@ -254,6 +255,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   onStrikeControllerReady,
   onGyroStatusChange,
   onGyroRequesterReady,
+  onFallbackChange,
 }: SiteMarbleHeroProps) {
   const isDark = theme === 'dark';
   const mood: MoodMode = motionVariant;
@@ -760,6 +762,10 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     onGyroStatusChange,
     onGyroRequesterReady,
   });
+
+  useEffect(() => {
+    onFallbackChange(webglFallback || Boolean(webglBootReason));
+  }, [onFallbackChange, webglFallback, webglBootReason]);
 
   // Sync HUD interaction changes into active 3D stage BEFORE stage transitions run
   useEffect(() => {

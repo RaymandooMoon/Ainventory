@@ -1,0 +1,249 @@
+/* Keep the IR cover independent of the marketing layout. */
+.site-landing {
+  align-items: flex-start;
+  max-width: 1120px;
+  max-height: 100%;
+  overflow-y: auto;
+  touch-action: pan-y;
+  font-variant-numeric: tabular-nums;
+}
+
+.site-landing .site-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 600px) minmax(0, 336px);
+  gap: 56px;
+  margin-block: auto;
+  padding-block: 16px;
+}
+
+.site-landing .site-hero-editorial {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.site-landing .site-hero-eyebrow {
+  margin: 0 0 16px;
+  gap: 8px;
+  color: var(--ink-secondary);
+}
+
+.site-landing-title {
+  margin: 0;
+  color: var(--ink-primary);
+  font-size: clamp(40px, 4vw, 56px);
+  font-weight: 720;
+  line-height: 1.16;
+  letter-spacing: -0.045em;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+
+.site-landing-welcome {
+  margin: 24px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.site-landing .site-hero-subtitle {
+  margin-top: 8px;
+  max-width: 480px;
+}
+
+.site-landing .site-hero-actions {
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.site-landing .site-hero-cta {
+  min-height: 48px;
+  padding-inline: 24px;
+  gap: 8px;
+}
+
+.site-landing .site-hero-inception {
+  margin-top: 24px;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.site-landing .site-hero-inception-badge {
+  width: 112px;
+  height: auto;
+  border-radius: 0;
+}
+
+.site-landing-phone {
+  justify-self: center;
+  width: min(100%, 33dvh, 320px);
+  padding: 8px;
+  background: #101010;
+  border: 1px solid #686868;
+  border-radius: 40px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 24%);
+}
+
+.site-landing-phone img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 32px;
+}
+
+@media (width < 1024px), (height < 800px) {
+  .site-landing {
+    pointer-events: auto;
+  }
+}
+
+@media (width < 1024px) {
+  .site-landing .site-hero-grid {
+    grid-template-columns: minmax(0, 560px);
+    gap: 24px;
+  }
+
+  .site-landing .site-hero-editorial {
+    align-items: center;
+    text-align: center;
+  }
+
+  .site-landing-title {
+    font-size: clamp(26px, 7.4vw, 40px);
+  }
+
+  .site-landing-welcome {
+    margin-top: 16px;
+    font-size: 15px;
+  }
+
+  .site-landing .site-hero-actions,
+  .site-landing .site-hero-inception {
+    margin-top: 16px;
+    justify-content: center;
+  }
+
+  .site-landing .site-hero-cta {
+    padding-inline: 16px;
+  }
+
+  .site-landing-phone {
+    width: min(72vw, 280px);
+  }
+}
+
+/* The same controls and content stay mounted across WebGL context recovery. */
+.hud-card-group {
+  display: contents;
+}
+
+.site-root[data-marble-unavailable][data-active-stage='architecture'] .site-top-3d-dock {
+  inset-inline: 8px;
+  width: auto;
+}
+
+.site-root[data-marble-unavailable] .site-hud-panel:is([data-stage='architecture'], [data-stage='about']) {
+  inset-inline: 8px;
+  width: min(1040px, 100% - 16px);
+  margin-inline: auto;
+  font-variant-numeric: tabular-nums;
+
+  &:not([data-top-dock='none']) {
+    top: calc(var(--hud-top-dock-top) + 64px);
+    max-height: calc(100dvh - var(--hud-top-dock-top) - 192px - env(safe-area-inset-bottom));
+  }
+
+  & .site-hud-grab-btn {
+    display: none;
+  }
+
+  & :is(button, a) {
+    min-height: 44px;
+  }
+
+  & .hud-stack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  & .hud-stack > :is(.hud-tier-index-rail, .hud-metrics-mode-rail, .hud-about-section-head, :only-child) {
+    grid-column: 1 / -1;
+  }
+
+  & .hud-card-group,
+  & .hud-stack > :is(.hud-spot-deck, .hud-arch-stack-strip, .hud-pain-grid, .hud-compare-card, .hud-pain-bottleneck),
+  & .hud-focused-tier-card,
+  & .hud-tech-expand-wrap {
+    min-width: 0;
+    padding: 16px;
+    border-radius: 16px;
+    border: 1px solid var(--hairline);
+    background: var(--bg-glass);
+  }
+
+  & .hud-card-group {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  & .hud-metrics-mode-rail + .hud-spot-deck:last-child,
+  & .hud-focused-tier-card:last-child {
+    grid-column: 1 / -1;
+  }
+
+  & .hud-stack > .hud-spot-deck:only-child,
+  & .hud-metrics-mode-rail + .hud-spot-deck:last-child,
+  & .site-a2ui-demo {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-content: start;
+  }
+
+  & .hud-stack > .hud-spot-deck:only-child > .hud-spot-card.is-active,
+  & .hud-metrics-mode-rail + .hud-spot-deck:last-child > .hud-spot-card.is-active {
+    grid-column: 1;
+    grid-row: 1 / span 12;
+  }
+
+  & .site-a2ui-showcase-card {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+
+  & .site-a2ui-header {
+    align-self: end;
+  }
+
+  @media (width < 860px) {
+    top: max(64px, calc(56px + env(safe-area-inset-top)));
+    height: auto;
+    max-height: none;
+
+    & .hud-stack,
+    & .hud-stack > .hud-spot-deck:only-child,
+    & .hud-metrics-mode-rail + .hud-spot-deck:last-child,
+    & .site-a2ui-demo {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-landing,
+  .site-landing .site-hero-cta,
+  [data-marble-unavailable] .site-hud-panel {
+    animation: none;
+    transition: none;
+  }
+
+  .site-landing .site-hero-cta:is(:hover, :active) {
+    transform: none;
+  }
+}

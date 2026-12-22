@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -55,6 +55,25 @@ import {
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
 import SiteStageHud from './SiteStageHud.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
+
+class MarbleErrorBoundary extends Component<{
+  children: React.ReactNode;
+  onFailure: () => void;
+}> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onFailure();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
 import {
@@ -256,6 +275,7 @@ export default function AinvtrySiteApp() {
   const [lang, setLang] = useState<SiteLang>(initialCoverConfig.lang);
   const [visualStyle, setVisualStyle] = useState<SiteVisualStyle>(initialCoverConfig.visual);
   const [marbleMode, setMarbleMode] = useState<MarbleControlMode>('click');
+  const [marbleUnavailable, setMarbleUnavailable] = useState(false);
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
@@ -1051,6 +1071,7 @@ export default function AinvtrySiteApp() {
       data-site-theme={theme}
       data-site-visual={visualStyle}
       data-site-marble-mode={marbleMode}
+      data-marble-unavailable={marbleUnavailable || undefined}
       data-active-view={activeView}
       data-active-stage={activeStage}
       data-embed-mode={isIrCoverEmbed ? 'ir-cover' : undefined}
@@ -1073,22 +1094,25 @@ export default function AinvtrySiteApp() {
             </div>
           }
         >
-          <SiteMarbleHero
-            theme={theme}
-            motionVariant={motionVariant}
-            variantChangeOrigin={variantOrigin}
-            activeStage={activeStage}
-            glassPercent={transparencyPct}
-            interaction={stageInteraction}
-            onStageUiSync={handleUpdateInteraction}
-            viewportRootRef={rootRef}
-            reducedMotionOverride={motionOverrideEnabled}
-            hideMarble={isIrCoverEmbed || activeStage === 'specs'}
-            marbleControlMode={marbleMode}
-            onStrikeControllerReady={handleMarbleStrikeReady}
-            onGyroStatusChange={handleGyroStatusChange}
-            onGyroRequesterReady={handleGyroRequesterReady}
-          />
+          <MarbleErrorBoundary onFailure={() => setMarbleUnavailable(true)}>
+            <SiteMarbleHero
+              onFallbackChange={setMarbleUnavailable}
+              theme={theme}
+              motionVariant={motionVariant}
+              variantChangeOrigin={variantOrigin}
+              activeStage={activeStage}
+              glassPercent={transparencyPct}
+              interaction={stageInteraction}
+              onStageUiSync={handleUpdateInteraction}
+              viewportRootRef={rootRef}
+              reducedMotionOverride={motionOverrideEnabled}
+              hideMarble={isIrCoverEmbed || activeStage === 'specs'}
+              marbleControlMode={marbleMode}
+              onStrikeControllerReady={handleMarbleStrikeReady}
+              onGyroStatusChange={handleGyroStatusChange}
+              onGyroRequesterReady={handleGyroRequesterReady}
+            />
+          </MarbleErrorBoundary>
         </Suspense>
       ) : (
         <div
@@ -1404,7 +1428,10 @@ export default function AinvtrySiteApp() {
           )}
 
           {isIrCoverEmbed || activeStage === 'hero' ? (
-            <section key="hero" className="site-view site-view--home">
+            <section
+              key="hero"
+              className={isIrCoverEmbed ? 'site-view site-view--home' : 'site-view site-view--home site-landing'}
+            >
               <div className="site-hero-grid">
                 <div className="site-hero-editorial">
                   <p className="site-hero-eyebrow">
@@ -1414,42 +1441,58 @@ export default function AinvtrySiteApp() {
                     <span>{copy.hero.kicker}</span>
                   </p>
 
-                  <h1 className="site-hero-title site-hero-title--brand">
-                    <span className="site-hero-title-line">
-                      {copy.hero.titleLead.split(/(인벤토리|inventory)/i).map((part, idx) =>
-                        /^(인벤토리|inventory)$/i.test(part) ? (
-                          <span key={idx} className="site-hero-title-highlight">
-                            {part}
-                          </span>
-                        ) : part ? (
-                          <span key={idx} className="site-hero-title-sheen">
-                            {part}
-                          </span>
-                        ) : null,
-                      )}
-                    </span>
-                    <span className="site-hero-brand-line" aria-label={copy.hero.titleAccent}>
-                      <SiteBrandMark theme={theme} size="hero" />
-                    </span>
-                    {isIrCoverEmbed && (
-                      <span className="site-hero-ir-wordmark">
-                        {lang === 'ko'
-                          ? '손 안에 들고 다니는 나의 옷장'
-                          : 'Your real closet, always in your hand'}
+                  {isIrCoverEmbed ? (
+                    <h1 className="site-hero-title site-hero-title--brand">
+                      <span className="site-hero-title-line">
+                        {copy.hero.titleLead.split(/(인벤토리|inventory)/i).map((part, idx) =>
+                          /^(인벤토리|inventory)$/i.test(part) ? (
+                            <span key={idx} className="site-hero-title-highlight">
+                              {part}
+                            </span>
+                          ) : part ? (
+                            <span key={idx} className="site-hero-title-sheen">
+                              {part}
+                            </span>
+                          ) : null,
+                        )}
                       </span>
-                    )}
-                  </h1>
+                      <span className="site-hero-brand-line" aria-label={copy.hero.titleAccent}>
+                        <SiteBrandMark theme={theme} size="hero" />
+                      </span>
+                      {isIrCoverEmbed && (
+                        <span className="site-hero-ir-wordmark">
+                          {lang === 'ko'
+                            ? '손 안에 들고 다니는 나의 옷장'
+                            : 'Your real closet, always in your hand'}
+                        </span>
+                      )}
+                    </h1>
+                  ) : (
+                    <>
+                      <h1 className="site-landing-title">{copy.hero.headline}</h1>
+                      <p className="site-landing-welcome">
+                        {copy.hero.titleLead}{lang === 'en' && ' ' + copy.hero.titleAccent}
+                      </p>
+                    </>
+                  )}
 
                   {!isIrCoverEmbed && <p className="site-hero-subtitle">{copy.hero.subtitle}</p>}
 
                   {!isIrCoverEmbed && (
                     <div className="site-hero-actions" data-no-marble="true">
+                      <button
+                        type="button"
+                        className="site-hero-cta site-hero-cta--primary"
+                        onClick={handleOpenLiveStudio}
+                      >
+                        {copy.hero.tryCta}
+                      </button>
                       <a
                         id="site-hero-ir-deck-btn"
                         href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="site-hero-cta site-hero-cta--primary"
+                        className="site-hero-cta site-hero-cta--secondary"
                         data-testid="site-hero-ir-deck"
                         data-marble-target="true"
                         data-marble-action="click"
@@ -1465,7 +1508,7 @@ export default function AinvtrySiteApp() {
                           lang === 'ko' ? 'iNVTRY IR 자료 열기' : 'Open iNVTRY IR Deck'
                         }
                       >
-                        <span>{lang === 'ko' ? 'IR 자료' : 'IR Deck'}</span>
+                        <span>{copy.hero.irCta}</span>
                         <ArrowRight size={14} aria-hidden="true" />
                       </a>
                     </div>
@@ -1569,11 +1612,22 @@ export default function AinvtrySiteApp() {
                     </div>
                   )}
                 </div>
+                {!isIrCoverEmbed && (
+                  <div className="site-landing-phone">
+                    <img
+                      src="/assets/previews/app-outfits-ko-dark.webp"
+                      alt={copy.hero.previewAlt}
+                      width={484}
+                      height={900}
+                    />
+                  </div>
+                )}
               </div>
             </section>
           ) : (
             <>
               <SiteStageHud
+                marbleUnavailable={marbleUnavailable}
                 activeStage={activeStage}
                 copy={copy}
                 lang={lang}
