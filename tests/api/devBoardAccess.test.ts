@@ -38,9 +38,9 @@ async function start(env: Record<string, string>, resolveBoardReader?: unknown) 
   };
 }
 
-for (const lock of ['on', 'off']) {
-  test(`[UPM-OPS-06] production refuses the board without a chairman session (office lock ${lock})`, async () => {
-    const office = await start({ NODE_ENV: 'production', OAUTH_STATE_SECRET: 'b'.repeat(40), OFFICE_PLATFORM_READ_LOCK: lock });
+for (const [mode, lock] of [['production', 'on'], ['production', 'off'], ['development', 'off']]) {
+  test(`[UPM-OPS-06] ${mode} refuses the board without a chairman session (office lock ${lock})`, async () => {
+    const office = await start({ NODE_ENV: mode, OAUTH_STATE_SECRET: 'b'.repeat(40), OFFICE_PLATFORM_READ_LOCK: lock });
     try {
       const anon = await fetch(`${office.url}/invtry-hq/dev-board`);
       assert.equal(anon.status, 401);

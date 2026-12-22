@@ -3334,9 +3334,8 @@ export function createOfficePlatformRouter(options = {}) {
     });
   });
 
-  // 20b. Live development board (iNVTRY's own office only). It holds unreleased work, so only
-  // the chairman session opens it in production (devBoardAccess.js): no read token and no share link does. The edge worker adds
-  // the Claude task list to a 200 answer only (worker/devBoardTasks.js), so the list is behind the same check.
+  // 20b. The edge adds private activity and tasks to any 200 response, so every environment
+  // requires a verified operator or chairman session, even when the office read lock is off.
   router.get('/tenants/:tenantId/dev-board', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const tenantId = validateTenantParam(req, res);
@@ -3345,7 +3344,7 @@ export function createOfficePlatformRouter(options = {}) {
       res.status(404).json({ ok: false, error: 'DEV_BOARD_NOT_AVAILABLE' });
       return;
     }
-    if (failClosedInProduction && !(await isVerifiedOperator(req))) {
+    if (!(await isVerifiedOperator(req))) {
       let reader = null;
       try {
         reader = resolveBoardReader ? await resolveBoardReader(req) : null;

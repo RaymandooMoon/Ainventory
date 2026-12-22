@@ -5,7 +5,7 @@ const ENGINES = ['Claude', 'OpenCode', 'Gemini', 'Astra', 'Dot'];
 const ROLES = ['forge', 'mirror', 'anchor'];
 const ACTIONS = ['writing', 'reviewing', 'fixing', 'checking', 'deploying', 'waiting', 'idle'];
 const PHASES = ['start', 'heartbeat', 'end'];
-const FIELDS = ['engine', 'role', 'action', 'phase', 'label', 'task', 'pr', 'atIso'];
+const FIELDS = ['engine', 'role', 'action', 'phase', 'label', 'task', 'pr', 'atIso', 'runId', 'seq'];
 const encoder = new TextEncoder();
 
 function iso(value) {
@@ -49,18 +49,35 @@ function actorFields(raw, stored = false) {
 function eventFrom(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const keys = Object.keys(raw);
+  const { runId, seq, phase } = raw;
+  if ('runId' in raw || 'seq' in raw) {
+    if (typeof runId !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(runId)) return null;
+    if (!Number.isSafeInteger(seq) || seq < 0) return null;
+  }
   if (raw.engine === 'board') {
     const needsYou = titles(raw.needsYou);
-    if (!keys.every((k) => ['engine', 'action', 'needsYou', 'atIso', 'phase'].includes(k))) return null;
+    if (!keys.every((k) => ['engine', 'action', 'needsYou', 'atIso', 'phase', 'runId', 'seq'].includes(k))) return null;
     if (('atIso' in raw && !iso(raw.atIso)) || ('phase' in raw && !PHASES.includes(raw.phase))) return null;
-    return needsYou && raw.action === 'waiting' ? { engine: 'board', needsYou } : null;
+    return needsYou && raw.action === 'waiting' ? { engine: 'board', needsYou, runId, seq, phase } : null;
   }
   const end = raw.phase === 'end';
   if (!ENGINES.includes(raw.engine) || !keys.every((k) => FIELDS.includes(k) || (end && k === 'ok'))) return null;
   if (end && typeof raw.ok !== 'boolean') return null;
   const fields = actorFields(raw);
   const atIso = iso(raw.atIso);
-  return fields && atIso ? { engine: raw.engine, fields, atIso, ok: raw.ok } : null;
+  return fields && atIso ? { engine: raw.engine, fields, atIso, ok: raw.ok, runId, seq, phase } : null;
+}
+
+function nextRunState(previous, { runId, seq, phase }) {
+  const { lastRunId, lastSeq, endedRunIds = [] } = previous ?? {};
+  // Legacy writes still update activity, but must not erase replay protection.
+  if (!runId) return lastRunId ? { lastRunId, lastSeq, endedRunIds } : {};
+  if (endedRunIds.includes(runId) || (runId === lastRunId && seq <= lastSeq)) return null;
+  return {
+    lastRunId: runId,
+    lastSeq: seq,
+    endedRunIds: phase === 'end' ? [...endedRunIds, runId].slice(-20) : endedRunIds,
+  };
 }
 
 function normalizedActor(entry) {
@@ -144,8 +161,8 @@ async function readBody(request) {
   }
 }
 
-function reply(status) {
-  return Response.json({ ok: status === 200 }, { status, headers: { 'cache-control': 'no-store' } });
+function reply(status, extra = {}) {
+  return Response.json({ ok: status === 200, ...extra }, { status, headers: { 'cache-control': 'no-store' } });
 }
 
 /** @param {Request} request @param {Record<string, any>} env */
@@ -166,12 +183,14 @@ export async function ingestActivity(request, env) {
   if (!event) return reply(400);
   try {
     const kv = env.DEV_BOARD_KV;
-    // Only the engine's own history is needed. A board event replaces its entire list.
     const key = `activity:${event.engine}`;
+    const previous = await kv.get(key, 'json');
+    const run = nextRunState(previous, event);
+    if (!run) return reply(200, { ignored: true });
     const next = event.engine === 'board'
       ? { needsYou: event.needsYou, needsYouAtIso: new Date(Date.now()).toISOString() }
-      : mergeActor(normalizedActor(await kv.get(key, 'json')), event);
-    await kv.put(key, JSON.stringify(next));
+      : mergeActor(normalizedActor(previous), event);
+    await kv.put(key, JSON.stringify({ ...next, ...run }));
     return reply(200);
   } catch {
     return reply(503);

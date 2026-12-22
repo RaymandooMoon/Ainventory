@@ -58,10 +58,63 @@ test('[UPM-OPS-06] ingest limits bytes, fields, phases and Korean titles before 
   for (const patch of [
     { engine: 'other' }, { role: 'other' }, { action: 'other' }, { phase: 'other' },
     { ok: true }, { phase: 'end' }, { label: '가'.repeat(49) }, { task: '나'.repeat(61) },
+    { seq: 0 }, { runId: 'run_0001' },
+    ...[null, 12345678, 'short01', 'a'.repeat(41), 'run.0001'].map(runId => ({ runId, seq: 0 })),
+    ...[null, '1', -1, 1.5, Number.MAX_SAFE_INTEGER + 1].map(seq => ({ runId: 'run_0001', seq })),
     { pr: 0 }, { pr: -1 }, { pr: 1.5 }, { extra: true }, { label: '<>' }, { atIso: 'yesterday' }, { atIso: '2026-02-30T00:00:00Z' },
   ]) assert.equal((await f.post({ ...start, ...patch })).status, 400);
   assert.equal((await f.post({ engine: 'board', action: 'waiting', needsYou: Array(6).fill('검토') })).status, 400);
   assert.equal(f.reads(), 0);
+});
+
+test('[UPM-OPS-06] stale sequences and finished runs are acknowledged without rewriting activity', async () => {
+  const f = fixture();
+  const run = { ...start, runId: 'Run_01-a', seq: 0 };
+  const ignored = async (event: object) => {
+    const before = f.data.get('activity:OpenCode');
+    const response = await f.post(event);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, ignored: true });
+    assert.equal(f.data.get('activity:OpenCode'), before);
+  };
+  assert.equal((await f.post(run)).status, 200);
+  await ignored(run);
+  assert.equal((await f.post({ ...run, phase: 'heartbeat', seq: 2 })).status, 200);
+  await ignored({ ...run, phase: 'end', ok: true, seq: 1 });
+  assert.equal((await f.post({ ...run, phase: 'end', ok: true, seq: 3 })).status, 200);
+  await ignored({ ...run, phase: 'heartbeat', seq: 4 });
+  assert.equal((await f.activity()).actors.OpenCode?.action, 'idle');
+  const otherEngine = await f.post({ ...run, engine: 'Gemini' });
+  assert.deepEqual(await otherEngine.json(), { ok: true });
+  const nextRun = await f.post({ ...run, runId: 'b'.repeat(40) });
+  assert.deepEqual(await nextRun.json(), { ok: true });
+  assert.equal((await f.post(start)).status, 200);
+  await ignored(run);
+  const actor = (await f.activity()).actors.OpenCode!;
+  assert.equal(actor.action, 'writing');
+  assert.equal('endedRunIds' in actor, false);
+});
+
+test('[UPM-OPS-06] replaying a board event cannot restore cleared decisions', async () => {
+  const f = fixture();
+  const event = { engine: 'board', action: 'waiting', needsYou: ['검토'], runId: 'board-01', seq: 0 };
+  assert.equal((await f.post(event)).status, 200);
+  assert.equal((await f.post({ ...event, needsYou: [], seq: 1 })).status, 200);
+  const replay = await f.post(event);
+  assert.deepEqual(await replay.json(), { ok: true, ignored: true });
+  assert.deepEqual((await f.activity()).needsYou, []);
+});
+
+test('[UPM-OPS-06] each engine remembers only its 20 most recently finished runs', async () => {
+  const f = fixture();
+  const ids = Array.from({ length: 21 }, (_, i) => `finished-${i}`);
+  for (const runId of ids) {
+    assert.equal((await f.post({ ...start, runId, seq: 1, phase: 'end', ok: true })).status, 200);
+  }
+  const saved = f.data.get('activity:OpenCode') as { lastRunId: string; lastSeq: number; endedRunIds: string[] };
+  assert.equal(saved.lastRunId, ids.at(-1));
+  assert.equal(saved.lastSeq, 1);
+  assert.deepEqual(saved.endedRunIds, ids.slice(1));
 });
 
 test('[UPM-OPS-06] start, heartbeat, board replacement and end preserve other actors and use server time', async () => {
