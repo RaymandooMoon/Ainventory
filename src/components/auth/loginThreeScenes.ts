@@ -1548,6 +1548,8 @@ export function createLoginThreeController(
   let fboEnergyTimer = 3.2;
 
   let isDisposed = false;
+  // 셰이더 미리 컴파일이 끝나기 전에는 그리지 않아요(설정 변경은 상태만 바꾸고, 첫 프레임에서 반영돼요).
+  let bootReady = false;
   let isDocHidden = typeof document !== 'undefined' ? document.hidden : false;
   let isExternallyPaused = false;
   let isContextLost = false;
@@ -2319,6 +2321,7 @@ export function createLoginThreeController(
   };
 
   const syncLoopLifecycle = () => {
+    if (!bootReady) return;
     if (isLoopPaused()) {
       pacer.fpsTier = 'paused';
       stopLoop();
@@ -2374,6 +2377,7 @@ export function createLoginThreeController(
   let lastGlError = 0;
 
   const safeRenderFrame = (dt: number) => {
+    if (!bootReady) return;
     try {
       renderFrame(dt);
     } catch (err) {
@@ -2469,6 +2473,7 @@ export function createLoginThreeController(
   canvas.style.opacity = '0';
   const finishBoot = () => {
     if (isDisposed) return;
+    bootReady = true;
     safeRenderFrame(0.016);
     if (renderer.getContext()?.isContextLost() || lastRenderError) {
       isContextLost = Boolean(renderer.getContext()?.isContextLost());
