@@ -115,7 +115,11 @@ function PickupRequestSheetSession({
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const submission = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => submission.current?.abort(), []);
+  const cancellation = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    submission.current?.abort();
+    cancellation.current?.abort();
+  }, []);
 
   const refreshLiveHistory = useCallback(
     async (signal?: AbortSignal) => {
@@ -301,7 +305,10 @@ function PickupRequestSheetSession({
         showToast?.(tx(lang, '미리보기 신청을 취소했어요.', 'Cancelled the preview request.'));
         return;
       }
-      const updated = await cancelPickupRequestApi(item.id);
+      const controller = new AbortController();
+      cancellation.current = controller;
+      const updated = await cancelPickupRequestApi(item.id, controller.signal);
+      if (controller.signal.aborted) return;
       setRequests((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
       showToast?.(tx(lang, '방문수거 신청을 취소했어요.', 'Cancelled your doorstep pickup request.'));
     } catch (err) {

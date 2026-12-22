@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -175,23 +176,15 @@ export default function TravelPackingSheet({
     }
   }, [open, loadLists]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: dialogRef, onClose });
+
   useEffect(() => {
     if (!open) return undefined;
-    const popBack = pushBackHandler(() => {
+    return pushBackHandler(() => {
       onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      popBack();
-      window.removeEventListener('keydown', onKeyDown);
-    };
   }, [open, onClose]);
 
   const activeList = useMemo(
@@ -479,6 +472,7 @@ export default function TravelPackingSheet({
   const modalNode = (
     <div className="packing-sheet-backdrop" data-travel-packing-sheet="true" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

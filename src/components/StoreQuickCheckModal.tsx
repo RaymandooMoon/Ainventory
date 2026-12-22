@@ -1,3 +1,4 @@
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,7 +21,7 @@ import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.js';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { apiFetch, isSiteDemoUser } from '../utils/api.ts';
 import { localizeApiMessage, localizeGarmentName, tx } from '../utils/i18n.ts';
-import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
+import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import StoreQuickCheckA2uiAccordion from './shopping/StoreQuickCheckA2uiAccordion.tsx';
 import './StoreQuickCheckModal.css';
@@ -435,15 +436,15 @@ export default function StoreQuickCheckModal({
     };
   }, []);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: dialogRef, onClose });
+
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    if (!open) return undefined;
+    return pushBackHandler(() => {
+      onClose();
+      return true;
+    });
   }, [open, onClose]);
 
   const fetchHistory = useCallback(async () => {
@@ -823,6 +824,7 @@ export default function StoreQuickCheckModal({
     >
       <div
         className="store-check-sheet"
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

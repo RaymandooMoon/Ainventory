@@ -1,3 +1,4 @@
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -60,13 +61,14 @@ export interface BatchGarmentUploadSheetProps {
 }
 
 interface VisionGarmentAnalysis {
-  name?: string;
+  name_ko?: string;
+  name_en?: string;
   brand?: string;
   category?: string;
   subcategory?: string;
   color_name?: string;
   color_hex?: string;
-  fabric?: string;
+  material?: string;
   seasons?: string[];
 }
 
@@ -109,6 +111,7 @@ export default function BatchGarmentUploadSheet({
   const titleId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+  const analysisControllers = useRef(new Map<string, AbortController>());
   const queueEpochRef = useRef(0);
 
   const [saveTarget, setSaveTarget] = useState<'closet' | 'wishlist'>(
@@ -118,29 +121,24 @@ export default function BatchGarmentUploadSheet({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    const controllers = analysisControllers.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
     };
   }, []);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: dialogRef, onClose, closeDisabled: submitting });
+
   useEffect(() => {
     if (!open) return undefined;
-    const popBack = pushBackHandler(() => {
-      onClose();
+    return pushBackHandler(() => {
+      if (!submitting) onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      popBack();
-      window.removeEventListener('keydown', onKeyDown);
-    };
   }, [open, onClose, submitting]);
 
   const processBatchEntries = useCallback(
@@ -155,8 +153,12 @@ export default function BatchGarmentUploadSheet({
           const entry = entries[cursor++];
           if (!entry || !mountedRef.current || queueEpochRef.current !== epoch) return;
 
+          const controller = analysisControllers.current.get(entry.id);
+          if (!controller) continue;
+          const { signal } = controller;
           try {
             const previewUrl = await prepareUploadPreview(entry.file, 1200, 0.86);
+            if (signal.aborted) continue;
             if (!previewUrl) throw new Error('empty_preview');
 
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
@@ -187,28 +189,36 @@ export default function BatchGarmentUploadSheet({
               )
             );
 
+            if (!analysisControllers.current.has(entry.id)) continue;
             let analysis: VisionGarmentAnalysis | null = null;
             try {
               const visionRes = await apiFetch<{
                 analysis?: VisionGarmentAnalysis;
-                result?: VisionGarmentAnalysis;
-              }>('/vision/analyze-garment', {
+              }>('/garments/vision-analyze', {
                 method: 'POST',
+                headers: { 'X-Silent-Permission-Check': '1' },
+                signal,
                 body: JSON.stringify({
-                  image_data: cutoutUrl,
+                  front_image: cutoutUrl,
+                  back_image: null,
+                  tag_images: [],
                   lang,
                 }),
               });
-              analysis = visionRes?.analysis || visionRes?.result || null;
+              analysis = visionRes?.analysis || null;
             } catch {
               analysis = null;
             }
 
             if (!mountedRef.current || queueEpochRef.current !== epoch) return;
+            if (signal.aborted) continue;
             const resolvedCat = normalizeWardrobeCategoryKey(analysis?.category || 'top');
             const catMeta = getCategoryMeta(resolvedCat);
             const resolvedColorName = String(analysis?.color_name || '').trim() || tx(lang, '차콜', 'Charcoal');
-            const resolvedFabric = String(analysis?.fabric || '').trim() || 'Cotton';
+            const resolvedFabric = String(analysis?.material || '').trim() || 'Cotton';
+            const resolvedName = lang === 'en'
+              ? analysis?.name_en || analysis?.name_ko
+              : analysis?.name_ko || analysis?.name_en;
             const fallbackName = `${resolvedColorName} ${lang === 'en' ? catMeta.en : catMeta.ko}`;
 
             setItems((prev) =>
@@ -219,7 +229,7 @@ export default function BatchGarmentUploadSheet({
                       cutoutUrl,
                       status: 'ready',
                       stageText: tx(lang, '준비 완료', 'Ready'),
-                      name: String(analysis?.name || '').trim() || fallbackName,
+                      name: String(resolvedName || '').trim() || fallbackName,
                       brand: String(analysis?.brand || '').trim(),
                       category: resolvedCat,
                       subcategory: String(analysis?.subcategory || '').trim() || catMeta.defaultSubcategory,
@@ -248,6 +258,8 @@ export default function BatchGarmentUploadSheet({
                   : it
               )
             );
+          } finally {
+            analysisControllers.current.delete(entry.id);
           }
         }
       };
@@ -291,6 +303,7 @@ export default function BatchGarmentUploadSheet({
     const newEntries: Array<{ id: string; file: File }> = [];
     const placeholders: BatchUploadQueueItem[] = accepted.map((file, idx) => {
       const id = `batch-${Date.now()}-${idx}-${Math.random().toString(16).slice(2, 7)}`;
+      analysisControllers.current.set(id, new AbortController());
       newEntries.push({ id, file });
       return {
         id,
@@ -317,6 +330,8 @@ export default function BatchGarmentUploadSheet({
   const handleRemoveItem = (id: string) => {
     if (submitting) return;
     triggerHaptic('selection');
+    analysisControllers.current.get(id)?.abort();
+    analysisControllers.current.delete(id);
     setItems((prev) => prev.filter((it) => it.id !== id));
   };
 
@@ -455,6 +470,7 @@ export default function BatchGarmentUploadSheet({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

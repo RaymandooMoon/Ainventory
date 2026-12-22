@@ -17,6 +17,13 @@ describe('Modal accessibility: focus trap', () => {
   const last = el('last');
   const focusables = [first, middle, last];
 
+  it('traps the first Tab in either direction when the dialog itself has focus', () => {
+    const dialog = el('dialog');
+    const initial = { focusables, activeElement: dialog, activeInside: true, fallback: dialog };
+    assert.equal(resolveTrapFocusTarget({ ...initial, shiftKey: true }), last);
+    assert.equal(resolveTrapFocusTarget({ ...initial, shiftKey: false }), first);
+  });
+
   it('wraps Tab from the last element to the first and Shift+Tab back', () => {
     assert.equal(resolveTrapFocusTarget({ focusables, activeElement: last, shiftKey: false, activeInside: true }), first);
     assert.equal(resolveTrapFocusTarget({ focusables, activeElement: first, shiftKey: true, activeInside: true }), last);
@@ -53,6 +60,12 @@ describe('Modal accessibility: open dialog stack', () => {
 
 describe('Modal accessibility: wiring', () => {
   const MODALS = [
+    'src/components/camera/LivePossessionCamera.tsx',
+    'src/components/BatchGarmentUploadSheet.tsx',
+    'src/components/StoreQuickCheckModal.tsx',
+    'src/components/TravelPackingSheet.tsx',
+    'src/components/WardrobeCareArchiveSheet.tsx',
+    'src/components/GapAffiliateSheet.tsx',
     'src/components/PermissionDeniedModal.jsx',
     'src/components/common/PremiumCbtUpgradeModal.tsx',
     'src/components/ai/McpOAuthConsentModal.tsx',

@@ -579,6 +579,7 @@ export function createAppleArcadeStage(
   const prevSelectedMask = new Uint8Array(MAX_CELLS);
   let orderedSelectedIds: number[] = [];
   const hintMask = new Uint8Array(MAX_CELLS);
+  let cellsDirty = true;
   const cellHiddenFlags = new Uint8Array(MAX_CELLS);
   const rippleImpulse = new Float32Array(MAX_CELLS);
   let activeParticleCount = 0;
@@ -765,6 +766,8 @@ export function createAppleArcadeStage(
     cornerPods[2].position.set(-cx, -cy, -0.18);
     cornerPods[3].position.set(cx, -cy, -0.18);
 
+    cellsDirty = true;
+    cellHiddenFlags.fill(0);
     // Position all 170 cell sockets once per layout change
     const halfCols = boardCols * 0.5;
     const halfRows = boardRows * 0.5;
@@ -1165,7 +1168,12 @@ export function createAppleArcadeStage(
     entranceTime += clampedDt;
 
     smoothFever += (targetFever - smoothFever) * Math.min(1, clampedDt * 4.5);
-    smoothSoft += ((softColors ? 1 : 0) - smoothSoft) * Math.min(1, clampedDt * 6.0);
+    const softTarget = softColors ? 1 : 0;
+    if (smoothSoft !== softTarget) {
+      smoothSoft += (softTarget - smoothSoft) * Math.min(1, clampedDt * 6.0);
+      if (Math.abs(softTarget - smoothSoft) < 0.001) smoothSoft = softTarget;
+      cellsDirty = true;
+    }
     if (hasBackdropArt && backdropTexBlend < 1) {
       backdropTexBlend = Math.min(1, backdropTexBlend + clampedDt * 3.8);
       backdropMat.uniforms.uTexBlend.value = backdropTexBlend;
@@ -1229,10 +1237,15 @@ export function createAppleArcadeStage(
     const exactGoldLerp = 0.35 + 0.28 * Math.sin(elapsed * 18);
     const softBlend = smoothSoft * 0.72;
 
-    for (let i = 0; i < MAX_CELLS; i += 1) {
+    const updateCells = cellsDirty || !reducedMotion;
+    cellsDirty = false;
+    let buffersChanged = false;
+    for (let i = 0; updateCells && i < MAX_CELLS; i += 1) {
       const cell = i < count ? cells[i] : null;
       if (!cell || cell.cleared) {
         if (cellHiddenFlags[i] === 0) {
+          buffersChanged = true;
+          if (i < socketMesh.count) socketMesh.setColorAt(i, COL_SOCKET_EMPTY);
           cellHiddenFlags[i] = 1;
           dummyObj.scale.set(0, 0, 0);
           dummyObj.position.set(0, 0, -50);
@@ -1243,18 +1256,21 @@ export function createAppleArcadeStage(
           digitMesh.setMatrixAt(i, dummyObj.matrix);
           digitAlphaAttr.setX(i, 0);
         }
-        if (i < socketMesh.count) {
-          socketMesh.setColorAt(i, COL_SOCKET_EMPTY);
-        }
         continue;
       }
 
+      buffersChanged = true;
       cellHiddenFlags[i] = 0;
 
       const isSelected = cell.id >= 0 && cell.id < MAX_CELLS && selectedMask[cell.id] === 1;
       const isHint = cell.id >= 0 && cell.id < MAX_CELLS && hintMask[cell.id] === 1;
       const targetHover = isSelected ? 1 : isHint ? 0.55 : 0;
       hoverSpring[i] += (targetHover - hoverSpring[i]) * hoverLerp;
+
+      // Keep drawing until hover settles, or while a hint/exact pulse is visible.
+      if (Math.abs(targetHover - hoverSpring[i]) < 0.001) hoverSpring[i] = targetHover;
+      else cellsDirty = true;
+      if (isHint || (isSelected && selectionState === 'exact')) cellsDirty = true;
 
       let rip = rippleImpulse[i];
       if (rip > 0.002) {
@@ -1358,16 +1374,18 @@ export function createAppleArcadeStage(
       digitAlphaAttr.setX(i, Math.min(1, rawEnter * 1.4));
     }
 
-    appleMesh.instanceMatrix.needsUpdate = true;
-    if (appleMesh.instanceColor) appleMesh.instanceColor.needsUpdate = true;
-    stemMesh.instanceMatrix.needsUpdate = true;
-    if (stemMesh.instanceColor) stemMesh.instanceColor.needsUpdate = true;
-    leafMesh.instanceMatrix.needsUpdate = true;
-    if (leafMesh.instanceColor) leafMesh.instanceColor.needsUpdate = true;
-    if (socketMesh.instanceColor) socketMesh.instanceColor.needsUpdate = true;
-    digitMesh.instanceMatrix.needsUpdate = true;
-    digitStatesAttr.needsUpdate = true;
-    digitAlphaAttr.needsUpdate = true;
+    if (buffersChanged) {
+      appleMesh.instanceMatrix.needsUpdate = true;
+      if (appleMesh.instanceColor) appleMesh.instanceColor.needsUpdate = true;
+      stemMesh.instanceMatrix.needsUpdate = true;
+      if (stemMesh.instanceColor) stemMesh.instanceColor.needsUpdate = true;
+      leafMesh.instanceMatrix.needsUpdate = true;
+      if (leafMesh.instanceColor) leafMesh.instanceColor.needsUpdate = true;
+      if (socketMesh.instanceColor) socketMesh.instanceColor.needsUpdate = true;
+      digitMesh.instanceMatrix.needsUpdate = true;
+      digitStatesAttr.needsUpdate = true;
+      digitAlphaAttr.needsUpdate = true;
+    }
 
     // Update 3D Sliced Apple Halves & Creamy Cut Caps
     let leftCount = 0;
@@ -1527,6 +1545,7 @@ export function createAppleArcadeStage(
 
   return {
     syncBoard(nextCells, cols, rows, animateEntrance = false) {
+      cellsDirty = true;
       const dimsChanged = cols !== boardCols || rows !== boardRows;
       boardCols = cols;
       boardRows = rows;
@@ -1551,6 +1570,7 @@ export function createAppleArcadeStage(
       }
     },
     setSelection(rect, selectedIds, state) {
+      cellsDirty = true;
       selectionRect = rect;
       selectedMask.fill(0);
       orderedSelectedIds = [];
@@ -1572,6 +1592,7 @@ export function createAppleArcadeStage(
       selectionState = state;
     },
     setHintIds(ids) {
+      cellsDirty = true;
       hintMask.fill(0);
       for (let i = 0; i < ids.length; i += 1) {
         const id = ids[i];
@@ -1695,6 +1716,7 @@ export function createAppleArcadeStage(
       resize(viewportW, viewportH);
     },
     setReducedMotion(reduced) {
+      cellsDirty = true;
       reducedMotion = reduced;
     },
     clientToGrid(clientX, clientY) {

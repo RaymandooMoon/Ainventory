@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isSiteDemoUser } from '../utils/api.ts';
+import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   AlertCircle,
   AlertTriangle,
@@ -1057,6 +1059,10 @@ function ProfileModalContent({
   };
 
   const commitAvatarStudioChanges = async (primarySource) => {
+    if (
+      isSignedAccount && !isSiteDemoUser(user) &&
+      (!guardUserPermission(user, 'btn:profile:edit') || !guardUserPermission(user, 'profile:write'))
+    ) return;
     if (savingProfile) return;
 
     const heightCheck = validateHeightCmInput(heightInputText, lang);

@@ -966,19 +966,26 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
     async ({ page }) => {
       // Short-circuit ONNX/CDN download and vision AI so batch queue settles deterministically
       await page.route('**/*imgly*', (route) => route.abort());
-      await page.route('**/api/vision/analyze-garment', async (route) => {
+      await page.route('**/api/garments/vision-analyze', async (route) => {
+        expect(route.request().postDataJSON()).toEqual({
+          front_image: expect.any(String),
+          back_image: null,
+          tag_images: [],
+          lang: expect.stringMatching(/^(ko|en)$/),
+        });
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
             analysis: {
-              name: '배치 테스트 울 니트',
+              name_ko: '배치 테스트 울 니트',
+              name_en: 'Batch wool knit',
               brand: 'COS',
               category: 'top',
               subcategory: '니트',
               color_name: '차콜',
               color_hex: '#3A3A3C',
-              fabric: 'Wool 100%',
+              material: 'Wool 100%',
               seasons: ['가을', '겨울'],
             },
           }),
@@ -1015,6 +1022,10 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       await submitBtn.click();
       const saveRes = await savePromise;
       expect(saveRes.ok()).toBeTruthy();
+      expect(saveRes.request().postDataJSON()).toMatchObject({
+        name: expect.stringMatching(/^(배치 테스트 울 니트|Batch wool knit)$/),
+        fabric: 'Wool 100%',
+      });
 
       await expect(sheet).toHaveCount(0, { timeout: 15000 });
       await assertJourneyExit(page, 'UPM-CLOSET-02', { timeout: 15000 });

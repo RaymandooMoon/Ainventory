@@ -362,3 +362,78 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     assert.match(catalogSrc, /(?:Offline Mutation Queue|Idempotent Retry)/);
   });
 });
+
+it('allows map gestures and ignores late care shop results and errors', async () => {
+  const src = readText('src/components/NearbyCareMapModal.jsx');
+  assert.match(src, /defaultCenter=\{mapCenter\}/);
+  assert.match(src, /panTo\(/);
+  const pending: Array<{ resolve(value: unknown): void; reject(err: Error): void }> = [];
+  const writes: unknown[] = [];
+  const record = (value: unknown) => writes.push(value);
+  const load = vm.runInNewContext(
+    src.slice(src.indexOf('const loadShops ='), src.indexOf('useEffect(', src.indexOf('const loadShops ='))) + 'loadShops',
+    {
+      useCallback: (fn: unknown) => fn, requestSeqRef: { current: 0 }, lang: 'en',
+      fetchNearbyCareShops: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+      setLoadingShops: record, setErrorMsg: record, setShops: record, setSelectedShopId: record,
+    }
+  );
+  const first = load({}, 'dry_clean');
+  const second = load({}, 'laundry');
+  const latest = load({}, 'repair');
+  writes.length = 0;
+  pending[0].reject(new Error('late'));
+  await first;
+  assert.deepEqual(writes, []);
+  const shops = [{ placeId: 'latest' }];
+  pending[2].resolve({ shops });
+  await latest;
+  pending[1].resolve({ shops: [] });
+  await second;
+  assert.deepEqual(writes, [shops, 'latest', false]);
+});
+
+it('requests silent permission checks for batch vision analysis', () => {
+  const batch = readText('src/components/BatchGarmentUploadSheet.tsx');
+  assert.match(batch, /'\/garments\/vision-analyze', \{\s*method: 'POST',\s*headers: \{ 'X-Silent-Permission-Check': '1' \}/);
+});
+
+it('checks profile and outfit permissions before committing changes', () => {
+  const avatar = readText('src/components/SkinToneAnalysisModal.jsx');
+  const commit = avatar.slice(avatar.indexOf('const commitAvatarStudioChanges'));
+  for (const missing of ['btn:profile:edit', 'profile:write', null]) {
+    const canProceed = vm.runInNewContext(
+      '(function () {' + commit.slice(commit.indexOf('{') + 1, commit.indexOf('if (savingProfile)')) + 'return true; })()',
+      {
+        isSignedAccount: true, user: {}, isSiteDemoUser: () => false,
+        guardUserPermission: (_: unknown, key: string) => key !== missing,
+      },
+    );
+    assert.equal(canProceed, missing ? undefined : true);
+  }
+  const studio = readText('src/components/OutfitStudioView.jsx');
+  assert.match(studio, /const handleDeleteSavedOutfit = async .*?=> \{\s*if \(!guardUserPermission\(user, 'btn:outfits:save'\)\) return;/);
+});
+
+it('plans owned garments only, with permission and a local calendar date', async () => {
+  const studio = readText('src/components/OutfitStudioView.jsx');
+  const requests: { item_ids: number[]; worn_date: string }[] = [];
+  let allowed = false;
+  const log = vm.runInNewContext(
+    studio.slice(studio.indexOf('const handleLogTomorrowCalendar'), studio.indexOf('const handleToggleEquip =')) + 'handleLogTomorrowCalendar',
+    {
+      user: {}, guardUserPermission: (_: unknown, key: string) => allowed && key === 'btn:calendar:log_wear',
+      equippedItems: [{ id: 2 }, { id: 3, is_wishlist: true }, { id: -1 }, { id: 0 }],
+      weather: {}, dayTarget: 'tomorrow', activeRecommendation: {}, lang: 'en', activeCloset: 'me',
+      setLoggingTomorrow() {}, triggerHaptic() {}, onClosetUpdated: null, showToast: null,
+      localizeOutfitTitle: () => 'Look', getLocalDateKey: () => 'local-day',
+      apiFetch: (_: string, { body }: { body: string }) => requests.push(JSON.parse(body)),
+    }
+  );
+  await log();
+  assert.equal(requests.length, 0);
+  allowed = true;
+  await log();
+  assert.deepEqual(requests[0].item_ids, [2]);
+  assert.equal(requests[0].worn_date, 'local-day');
+});

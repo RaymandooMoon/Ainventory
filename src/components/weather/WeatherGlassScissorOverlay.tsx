@@ -272,6 +272,55 @@ function compileShader(
   return shader;
 }
 
+function initGlResources(gl: WebGLRenderingContext) {
+  const vert = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+  const frag = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+  if (!vert || !frag) {
+    if (vert) gl.deleteShader(vert);
+    if (frag) gl.deleteShader(frag);
+    return undefined;
+  }
+
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vert);
+    gl.deleteShader(frag);
+    return undefined;
+  }
+  gl.attachShader(program, vert);
+  gl.attachShader(program, frag);
+  gl.linkProgram(program);
+  gl.deleteShader(vert);
+  gl.deleteShader(frag);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return undefined;
+  }
+
+  const quadBuffer = gl.createBuffer();
+  if (!quadBuffer) {
+    gl.deleteProgram(program);
+    return undefined;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+  gl.bufferData(
+    gl.ARRAY_BUFFER,
+    new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+    gl.STATIC_DRAW
+  );
+
+  const aPos = gl.getAttribLocation(program, 'aPos');
+  const uTime = gl.getUniformLocation(program, 'uTime');
+  const uRectSize = gl.getUniformLocation(program, 'uRectSize');
+  const uRadius = gl.getUniformLocation(program, 'uRadius');
+  const uPreset = gl.getUniformLocation(program, 'uPreset');
+  const uDark = gl.getUniformLocation(program, 'uDark');
+  const uLightning = gl.getUniformLocation(program, 'uLightning');
+  const uTremor = gl.getUniformLocation(program, 'uTremor');
+  return { program, quadBuffer, aPos, uTime, uRectSize, uRadius, uPreset, uDark, uLightning, uTremor };
+}
+
 /**
  * v2.0 Interactive WebGL Scissor Glass Overlay.
  * Uses ONE single viewport-wide WebGL canvas with `gl.SCISSOR_TEST` to render
@@ -306,12 +355,15 @@ export default function WeatherGlassScissorOverlay() {
   }, []);
 
   const stateRef = useRef<ActiveWeatherGlassState>(glassState);
-  stateRef.current = glassState;
+  useEffect(() => {
+    stateRef.current = glassState;
+  }, [glassState]);
+  const clearWeather = glassState.glassPreset === 'clear';
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || typeof window === 'undefined') return undefined;
-    if (!glassState.enabled) return undefined;
+    if (!glassState.enabled || clearWeather) return undefined;
 
     const prefersReduced =
       typeof window.matchMedia === 'function' &&
@@ -333,53 +385,48 @@ export default function WeatherGlassScissorOverlay() {
     if (!gl) return undefined;
 
     const isSoftwareGl = detectSoftwareWebGlFromContext(gl);
-    const vert = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-    const frag = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-    if (!vert || !frag) {
-      if (vert) gl.deleteShader(vert);
-      if (frag) gl.deleteShader(frag);
-      return undefined;
-    }
-
-    const program = gl.createProgram();
-    if (!program) {
-      gl.deleteShader(vert);
-      gl.deleteShader(frag);
-      return undefined;
-    }
-    gl.attachShader(program, vert);
-    gl.attachShader(program, frag);
-    gl.linkProgram(program);
-    gl.deleteShader(vert);
-    gl.deleteShader(frag);
-
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      gl.deleteProgram(program);
-      return undefined;
-    }
-
-    const quadBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-
-    const aPos = gl.getAttribLocation(program, 'aPos');
-    const uTime = gl.getUniformLocation(program, 'uTime');
-    const uRectSize = gl.getUniformLocation(program, 'uRectSize');
-    const uRadius = gl.getUniformLocation(program, 'uRadius');
-    const uPreset = gl.getUniformLocation(program, 'uPreset');
-    const uDark = gl.getUniformLocation(program, 'uDark');
-    const uLightning = gl.getUniformLocation(program, 'uLightning');
-    const uTremor = gl.getUniformLocation(program, 'uTremor');
+    let resources = initGlResources(gl);
+    if (!resources) return undefined;
 
     const lightningCtrl = new IrregularLightningController();
     const seismicCtrl = new SeismicTremorController();
 
     let disposed = false;
-    let contextLost = false;
+    const targets = new Map<HTMLElement, { radius: number; style: CSSStyleDeclaration } | null>();
+    let targetsDirty = true;
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) targets.set(entry.target as HTMLElement, null);
+    });
+    const observer = new MutationObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.type === 'childList' || entry.attributeName === 'data-weather-glass') {
+          targetsDirty = true;
+        } else if (targets.has(entry.target as HTMLElement)) {
+          targets.set(entry.target as HTMLElement, null);
+        }
+      }
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['data-weather-glass', 'data-weather-glass-radius', 'class', 'style'],
+    });
+
+    const syncTargets = () => {
+      const nodes = document.querySelectorAll<HTMLElement>('[data-weather-glass="true"]');
+      for (const el of targets.keys()) {
+        if (!el.isConnected || el.dataset.weatherGlass !== 'true') {
+          resizeObserver.unobserve(el);
+          targets.delete(el);
+        }
+      }
+      for (const el of nodes) {
+        if (targets.has(el)) continue;
+        targets.set(el, null);
+        resizeObserver.observe(el);
+      }
+      targetsDirty = false;
+    };
     let rafId = 0;
     let lastTs = performance.now();
     let elapsedSec = 0;
@@ -403,25 +450,28 @@ export default function WeatherGlassScissorOverlay() {
 
     const onContextLost = (ev: Event) => {
       ev.preventDefault();
-      contextLost = true;
+      resources = undefined;
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
     };
+    const syncVisibility = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = !disposed && resources && !document.hidden ? window.requestAnimationFrame(render) : 0;
+    };
     const onContextRestored = () => {
-      contextLost = false;
+      resources = initGlResources(gl);
       syncSize();
-      if (!disposed && !rafId) {
-        rafId = window.requestAnimationFrame(render);
-      }
+      syncVisibility();
     };
 
     const render = (now: number) => {
-      if (disposed || contextLost) return;
+      rafId = 0;
+      if (disposed || !resources || document.hidden) return;
       rafId = window.requestAnimationFrame(render);
+      const { program, quadBuffer, aPos, uTime, uRectSize, uRadius, uPreset, uDark, uLightning, uTremor } = resources;
 
-      if (document.hidden || !stateRef.current.enabled) return;
       // Throttle software WebGL (~12fps) so SwiftShader E2E stays fast and smooth
       if (isSoftwareGl && now - lastDrawTs < 85) return;
       lastDrawTs = now;
@@ -444,8 +494,8 @@ export default function WeatherGlassScissorOverlay() {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
-      const targets = document.querySelectorAll<HTMLElement>('[data-weather-glass="true"]');
-      if (targets.length === 0) return;
+      if (targetsDirty) syncTargets();
+      if (!targets.size) return;
 
       gl.useProgram(program);
       gl.enable(gl.BLEND);
@@ -465,8 +515,8 @@ export default function WeatherGlassScissorOverlay() {
       const scaleX = canvas.width / Math.max(1, viewW);
       const scaleY = canvas.height / Math.max(1, viewH);
 
-      for (let i = 0; i < targets.length; i += 1) {
-        const el = targets[i];
+      for (const [el, cached] of targets) {
+        // Scroll and CSS transforms can move surfaces without a resize.
         const rect = el.getBoundingClientRect();
         if (
           rect.width < 12 ||
@@ -478,7 +528,19 @@ export default function WeatherGlassScissorOverlay() {
         ) {
           continue;
         }
-        const style = window.getComputedStyle(el);
+        // The computed style object stays live during opacity transitions.
+        const style = cached?.style ?? window.getComputedStyle(el);
+        let radiusPx = cached?.radius;
+        if (radiusPx === undefined) {
+          const attrRadius = Number(el.getAttribute('data-weather-glass-radius'));
+          const cssRadius = Number.parseFloat(style.borderTopLeftRadius || '20');
+          radiusPx = Number.isFinite(attrRadius) && attrRadius > 0
+            ? attrRadius
+            : Number.isFinite(cssRadius)
+              ? cssRadius
+              : 20;
+          targets.set(el, { radius: radiusPx, style });
+        }
         if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) {
           continue;
         }
@@ -489,14 +551,6 @@ export default function WeatherGlassScissorOverlay() {
         const sy = Math.round((viewH - (rect.bottom + jy)) * scaleY);
         const sw = Math.max(1, Math.round(rect.width * scaleX));
         const sh = Math.max(1, Math.round(rect.height * scaleY));
-
-        const attrRadius = Number(el.getAttribute('data-weather-glass-radius'));
-        const cssRadius = Number.parseFloat(style.borderTopLeftRadius || '20');
-        const radiusPx = Number.isFinite(attrRadius) && attrRadius > 0
-          ? attrRadius
-          : Number.isFinite(cssRadius)
-            ? cssRadius
-            : 20;
 
         gl.viewport(sx, sy, sw, sh);
         gl.scissor(sx, sy, sw, sh);
@@ -511,18 +565,24 @@ export default function WeatherGlassScissorOverlay() {
     window.addEventListener('resize', syncSize);
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
-    rafId = window.requestAnimationFrame(render);
+    document.addEventListener('visibilitychange', syncVisibility);
+    syncVisibility();
 
     return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      observer.disconnect();
+      resizeObserver.disconnect();
       disposed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncSize);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
-      gl.deleteBuffer(quadBuffer);
-      gl.deleteProgram(program);
+      if (resources) {
+        gl.deleteBuffer(resources.quadBuffer);
+        gl.deleteProgram(resources.program);
+      }
     };
-  }, [glassState.enabled]);
+  }, [glassState.enabled, clearWeather]);
 
   if (!glassState.enabled) return null;
 
@@ -539,7 +599,7 @@ export default function WeatherGlassScissorOverlay() {
         height: '100vh',
         zIndex: 10025,
         pointerEvents: 'none',
-        display: 'block',
+        display: clearWeather ? 'none' : 'block',
       }}
     />
   );

@@ -347,51 +347,28 @@ export default function AinvtrySiteApp() {
 
   useEffect(() => {
     if (heroThreeReady) return;
-    const desktop = window.matchMedia(
-      motionOverrideEnabled
-        ? '(min-width: 768px)'
-        : '(min-width: 768px) and (prefers-reduced-motion: no-preference)'
-    );
     const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'click'];
     let painted = false;
     let interacted = false;
-    let cancelIdle: (() => void) | undefined;
 
     const load = () => setHeroThreeReady(true);
     const onInteraction = () => {
       interacted = true;
       if (painted) load();
     };
-    const schedule = () => {
-      cancelIdle?.();
-      if (!painted) return;
-      if (isIrCoverEmbed || interacted) return load();
-      if (!desktop.matches) return;
-      if (typeof window.requestIdleCallback === 'function') {
-        const id = window.requestIdleCallback(load, { timeout: 2500 });
-        cancelIdle = () => window.cancelIdleCallback(id);
-      } else {
-        const id = window.setTimeout(load, 2500);
-        cancelIdle = () => window.clearTimeout(id);
-      }
-    };
-
     const options = { capture: true, passive: true };
     for (const event of events) window.addEventListener(event, onInteraction, options);
-    desktop.addEventListener('change', schedule);
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         painted = true;
-        schedule();
+        if (isIrCoverEmbed || interacted) load();
       });
     });
     return () => {
       cancelAnimationFrame(frame);
-      cancelIdle?.();
-      desktop.removeEventListener('change', schedule);
       for (const event of events) window.removeEventListener(event, onInteraction, options);
     };
-  }, [heroThreeReady, isIrCoverEmbed, motionOverrideEnabled]);
+  }, [heroThreeReady, isIrCoverEmbed]);
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>(initialCoverConfig.mood);
   const [variantOrigin, setVariantOrigin] = useState<{
     readonly x: number;
@@ -460,7 +437,7 @@ export default function AinvtrySiteApp() {
   }, [isIrCoverEmbed]);
 
   useEffect(() => {
-    if (isIrCoverEmbed || connectionHealth !== 'online' || minigamePrefetched) return;
+    if (!heroThreeReady || isIrCoverEmbed || connectionHealth !== 'online' || minigamePrefetched) return;
     let cancel = scheduleAfterFirstPaint(() => {
       const timer = window.setTimeout(() => {
         cancel = scheduleIdleTask(() => {
@@ -470,7 +447,7 @@ export default function AinvtrySiteApp() {
       cancel = () => window.clearTimeout(timer);
     });
     return () => cancel();
-  }, [connectionHealth, isIrCoverEmbed]);
+  }, [connectionHealth, heroThreeReady, isIrCoverEmbed]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const activeStageRef = useRef<StageId>(activeStage);

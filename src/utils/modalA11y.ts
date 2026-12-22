@@ -41,7 +41,7 @@ export function resolveTrapFocusTarget<T extends FocusableLike>({
   if (focusables.length === 0) return fallback ?? null;
   const first = focusables[0];
   const last = focusables[focusables.length - 1];
-  if (!activeInside) return shiftKey ? last : first;
+  if (!activeInside || !focusables.some((element) => element === activeElement)) return shiftKey ? last : first;
   if (shiftKey && activeElement === first) return last;
   if (!shiftKey && activeElement === last) return first;
   return null;

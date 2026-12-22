@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
+import { getAuthenticityAction } from '../../src/components/authenticity/authenticityAction.ts';
 
 import {
   computeAuthenticityPricing,
@@ -123,4 +125,31 @@ describe('Phase 3 Unit — Authenticity Guard Partner Registry, Pricing, SSRF & 
       false
     );
   });
+});
+
+describe('Item detail authenticity action', () => {
+  it('offers certificate, progress, photo or result actions for existing submissions', () => {
+    for (const [status, label] of Object.entries({
+      authentic: 'Certificate',
+      pending: 'Check Status',
+      submitted: 'Check Status',
+      in_review: 'Check Status',
+      action_required: 'Add photos',
+      additional_photos_needed: 'Add photos',
+      counterfeit: 'View result',
+      inconclusive: 'View result',
+    })) {
+      assert.equal(getAuthenticityAction(status, 'en')?.label, label);
+      assert.match(getAuthenticityAction(status, 'ko')?.label ?? '', /[가-힣]/);
+    }
+    assert.equal(getAuthenticityAction('unverified', 'en'), null);
+  });
+});
+
+it('reopens the guard from non-authentic terminal results', () => {
+  const sheet = readFileSync('src/components/authenticity/AuthenticityCertificateSheet.tsx', 'utf8');
+  const result = sheet.slice(sheet.indexOf("submission.status !== 'authentic'"), sheet.indexOf('data-auth-cert-verified'));
+  assert.match(result, /onClick=\{onResubmit\}>\s*\{tx\(lang, '다시 신청', 'Submit again'\)/);
+  const detail = readFileSync('src/components/ItemDetailSheet.jsx', 'utf8');
+  assert.match(detail, /onResubmit=\{\(\) => \{\s*setAuthCertOpen\(false\);\s*setAuthGuardOpen\(true\);/);
 });
