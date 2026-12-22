@@ -350,11 +350,26 @@ export default function AinvtrySiteApp() {
     const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'click'];
     let painted = false;
     let interacted = false;
+    let cancelIdle = () => {};
 
     const load = () => setHeroThreeReady(true);
-    // 측정용: 주소에 ?hero3d=auto 가 있으면 첫 조작 없이 첫 화면이 그려진 직후 3D를 켜요 (기본 동작은 그대로).
-    const autoForMeasurement =
-      typeof window !== 'undefined' && /(?:^|[?&])hero3d=auto(?:&|$)/.test(window.location?.search ?? '');
+    // 첫 화면이 그려진 뒤 한가할 때 3D를 저절로 켜요. 움직임 줄이기 설정이나 저사양 기기는 첫 조작까지 정지 화면을 유지해요.
+    const reduceMotion =
+      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const nav = typeof navigator === 'undefined' ? undefined : navigator;
+    const lowEnd = Boolean(
+      nav && ((nav.hardwareConcurrency || 8) <= 2 || (Number(Reflect.get(nav, 'deviceMemory')) || 8) <= 2)
+    );
+    const autoStart = !reduceMotion && !lowEnd;
+    const scheduleAuto = () => {
+      if (typeof window.requestIdleCallback === 'function') {
+        const id = window.requestIdleCallback(load, { timeout: 1500 });
+        cancelIdle = () => window.cancelIdleCallback(id);
+      } else if (typeof window.setTimeout === 'function') {
+        const id = window.setTimeout(load, 600);
+        cancelIdle = () => window.clearTimeout(id);
+      }
+    };
     const onInteraction = () => {
       interacted = true;
       if (painted) load();
@@ -364,11 +379,13 @@ export default function AinvtrySiteApp() {
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         painted = true;
-        if (isIrCoverEmbed || interacted || autoForMeasurement) load();
+        if (isIrCoverEmbed || interacted) load();
+        else if (autoStart) scheduleAuto();
       });
     });
     return () => {
       cancelAnimationFrame(frame);
+      cancelIdle();
       for (const event of events) window.removeEventListener(event, onInteraction, options);
     };
   }, [heroThreeReady, isIrCoverEmbed]);
