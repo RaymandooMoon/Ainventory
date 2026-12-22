@@ -1754,16 +1754,6 @@ export default function AinvtrySiteApp() {
                     </div>
                   )}
                 </div>
-                {!isIrCoverEmbed && (
-                  <div className="site-landing-phone">
-                    <img
-                      src={`/assets/previews/app-fitting-live-${lang}-${theme}.webp`}
-                      alt={copy.hero.previewAlt}
-                      width={860}
-                      height={1712}
-                    />
-                  </div>
-                )}
               </div>
             </section>
           ) : (
