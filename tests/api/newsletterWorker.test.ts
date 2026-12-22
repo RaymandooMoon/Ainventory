@@ -417,6 +417,37 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(sent, 1);
   });
 
+  it('restores unsubscribe status after failed delivery and preserves 502 if cleanup fails', async (t) => {
+    const d1 = createFakeD1();
+    t.after(() => d1.db.close());
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    const worker = createWorkerHandler(async () => makeJsonResponse({}, 500));
+    const subscribe = () => worker.fetch(newsletterPost('subscribe', { email: 'retry@example.com', consent: true }), env);
+    assert.equal((await subscribe()).status, 502);
+    d1.db.exec("UPDATE newsletter_subscribers SET status = 'unsubscribed'");
+    assert.equal((await subscribe()).status, 502);
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers').get()?.status, 'unsubscribed');
+    d1.db.exec(`CREATE TRIGGER fail_cleanup BEFORE UPDATE ON newsletter_subscribers
+      WHEN NEW.verification_token_hash IS NULL BEGIN SELECT RAISE(ABORT, 'failed'); END`);
+    const response = await subscribe();
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'EMAIL_SEND_FAILED');
+  });
+
+  it('cancels a resolved upstream response after streamed overflow', async () => {
+    let canceled = false;
+    const worker = createWorkerHandler(async (_, init) => {
+      assert.ok(init?.body instanceof ReadableStream);
+      await assert.rejects(init.body.pipeTo(new WritableStream()));
+      return new Response(new ReadableStream({ cancel() { canceled = true; } }));
+    });
+    const response = await worker.fetch(new Request('https://ainvtry.com/api/other', {
+      method: 'POST', body: new Uint8Array(10 * 1024 * 1024 + 1),
+    }), {});
+    assert.equal(response.status, 413);
+    assert.equal(canceled, true);
+  });
+
   it('streams API bodies with declared and actual byte limits', async () => {
     let calls = 0;
     const worker = createWorkerHandler(async (_, init) => {

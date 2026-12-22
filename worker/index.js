@@ -1097,12 +1097,17 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
 
       const mail = await sendEdgeVerificationEmail({ email, lang, code, verifyUrl }, env, fetchImpl);
       if (!mail.sent) {
-        await db.prepare(
-          `UPDATE newsletter_subscribers
-           SET verification_code_hash = NULL, verification_token_hash = NULL,
-               verification_expires_at = NULL, verification_sent_at = NULL
-           WHERE email = ? AND status = 'pending' AND verification_token_hash = ?`
-        ).bind(email, tokenHash).run();
+        try {
+          const status = check.existing?.status === 'unsubscribed' ? 'unsubscribed' : 'pending';
+          await db.prepare(
+            `UPDATE newsletter_subscribers
+             SET status = ?, verification_code_hash = NULL, verification_token_hash = NULL,
+                 verification_expires_at = NULL, verification_sent_at = NULL
+             WHERE email = ? AND status = 'pending' AND verification_token_hash = ?`
+          ).bind(status, email, tokenHash).run();
+        } catch {
+          // Cleanup is best effort. Preserve the delivery error.
+        }
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1833,7 +1838,10 @@ async function proxyApiRequest(request, env, fetchImpl) {
 
   try {
     const upstreamRes = await fetchWithTimeout(fetchImpl, targetUrl, init, proxyTimeoutMs);
-    if (exceeded) return tooLarge();
+    if (exceeded) {
+      await upstreamRes.body?.cancel().catch(() => {});
+      return tooLarge();
+    }
     const respHeaders = new Headers(upstreamRes.headers);
     if (!isMcpOrOAuthRoute) {
       copyMultiSetCookieHeaders(upstreamRes.headers, respHeaders);
