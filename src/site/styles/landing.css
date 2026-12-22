@@ -294,3 +294,45 @@
     transform: none;
   }
 }
+
+/* 01 라이브 스튜디오 위 체험 안내 말풍선 (첫 화면에서만). */
+.site-dock-pill-bubble {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  color: #0b0b0e;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
+  pointer-events: auto;
+  animation: site-dock-bubble-in 360ms ease both;
+}
+
+.site-dock-pill-bubble::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-top-color: var(--ink-primary);
+}
+
+@keyframes site-dock-bubble-in {
+  from { opacity: 0; transform: translate(-50%, 4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-dock-pill-bubble { animation: none; }
+}
+
+.site-root[data-site-theme='light'] .site-dock-pill-bubble {
+  color: #ffffff;
+}

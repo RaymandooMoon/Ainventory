@@ -1637,12 +1637,6 @@ export default function AinvtrySiteApp() {
                   {!isIrCoverEmbed && (
                     <div className="site-hero-actions" data-no-marble="true">
                       <a
-                        href="/app?try=sample"
-                        className="site-hero-cta site-hero-cta--primary"
-                      >
-                        {copy.hero.tryCta}
-                      </a>
-                      <a
                         id="site-hero-ir-deck-btn"
                         href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
                         target="_blank"
@@ -1873,6 +1867,12 @@ export default function AinvtrySiteApp() {
                       })
                     }
                   >
+                    {isStudioLaunch && activeStage === 'hero' && !isIrCoverEmbed && (
+                      // 첫 화면 체험 안내: 말풍선은 01 버튼의 일부라 누르면 01과 똑같이 샘플 계정으로 들어가요.
+                      <span className="site-dock-pill-bubble" data-testid="site-studio-try-bubble">
+                        {copy.hero.tryCta}
+                      </span>
+                    )}
                     <span className="site-dock-pill-num" aria-hidden="true">
                       {stageIndex}
                     </span>
