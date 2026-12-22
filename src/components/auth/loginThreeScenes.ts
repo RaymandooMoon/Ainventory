@@ -2464,18 +2464,45 @@ export function createLoginThreeController(
   };
 
   resize(initialW, initialH);
-  safeRenderFrame(0.016);
-  if (renderer.getContext()?.isContextLost() || lastRenderError) {
-    isContextLost = Boolean(renderer.getContext()?.isContextLost());
-    canvas.style.opacity = '0';
-    const reason = lastRenderError
-      ? `initial_render_error:${lastRenderError}`
-      : 'context_lost_after_first_frame';
-    onBootDiagnostics?.(reason);
-    onContextLostChange?.(true);
-    triggerEarlyRecoveryIfNeeded(reason);
-  }
-  syncLoopLifecycle();
+  // 첫 프레임에서 셰이더 4개를 한 번에 컴파일하면 메인 스레드가 약 1초 막혀요.
+  // 장면마다 나눠 미리 컴파일하고(KHR_parallel_shader_compile이 있으면 백그라운드), 끝나면 첫 프레임을 그려 부드럽게 보여줘요.
+  canvas.style.opacity = '0';
+  const finishBoot = () => {
+    if (isDisposed) return;
+    safeRenderFrame(0.016);
+    if (renderer.getContext()?.isContextLost() || lastRenderError) {
+      isContextLost = Boolean(renderer.getContext()?.isContextLost());
+      canvas.style.opacity = '0';
+      const reason = lastRenderError
+        ? `initial_render_error:${lastRenderError}`
+        : 'context_lost_after_first_frame';
+      onBootDiagnostics?.(reason);
+      onContextLostChange?.(true);
+      triggerEarlyRecoveryIfNeeded(reason);
+      return;
+    }
+    canvas.style.transition = canvas.style.transition || 'opacity 400ms ease';
+    canvas.style.opacity = '';
+    syncLoopLifecycle();
+  };
+  const warmupPasses: ReadonlyArray<readonly [THREE.Scene, THREE.Camera]> = [
+    [simScene, orthoCam],
+    [clothScene, clothCam],
+    [blitScene, orthoCam],
+    [marbleScene, marbleCam],
+  ];
+  void (async () => {
+    for (const [scene, camera] of warmupPasses) {
+      if (isDisposed) return;
+      try {
+        await renderer.compileAsync(scene, camera);
+      } catch {
+        // 미리 컴파일을 못 하면 첫 프레임에서 컴파일해요(이전 동작).
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    }
+    finishBoot();
+  })();
 
   return {
     setTheme(isDark: boolean, snapImmediately = false) {

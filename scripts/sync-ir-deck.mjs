@@ -361,7 +361,7 @@ export async function collectIrDeckSnapshot(repoRoot = REPO_ROOT) {
   };
 
   return {
-    schemaVersion: '5.3',
+    schemaVersion: '5.4',
     syncMonth: git.syncMonth,
     meta: {
       brandName: siteMeta.brandName,
