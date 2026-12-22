@@ -194,9 +194,9 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       );
       assert.ok(
         lang === 'ko'
-          ? serialized.includes('방문수거') && serialized.includes('제휴 협의 · 개발 예정')
-          : serialized.includes('pickup') && /partnership talks and development planned/i.test(serialized),
-        'Must mark in-app doorstep pickup as partnership talks and development planned'
+          ? serialized.includes('방문수거') && serialized.includes('준비 완료 · 공개 전')
+          : serialized.includes('pickup') && /built · not open yet/i.test(serialized),
+        'Must mark in-app doorstep pickup as built but not open yet (demo only, PR #156)'
       );
       assert.ok(
         lang === 'ko' ? serialized.includes('모델명') : serialized.includes('model code'),
@@ -359,8 +359,9 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       );
 
       const calendarNode = copy.architecture.mapsNodes.find((n) => n.id === 'calendar');
-      assert.equal(calendarNode?.status, 'todo');
-      assert.equal(calendarNode?.statusLabel, isKo ? '예정' : 'Planned');
+      // Google Calendar one-tap link + .ics export shipped in PR #152.
+      assert.equal(calendarNode?.status, 'live');
+      assert.equal(calendarNode?.statusLabel, isKo ? '출시' : 'Live');
 
       // 3. Specs — Key Metrics + Tech Stack (deduplicated pure engineering specs)
       assert.deepEqual(
@@ -392,7 +393,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.mission.centerKicker, 'iNVTRY LOOP');
       assert.deepEqual(
         copy.vision.milestones.map((m) => m.phase),
-        isKo ? ['출시 01', '출시 02', '예정'] : ['Live 01', 'Live 02', 'Planned']
+        isKo ? ['출시 01', '출시 02', '3단계'] : ['Live 01', 'Live 02', 'Phase 03']
       );
       assert.equal(copy.vision.irDeckCta, isKo ? '사업기획서' : 'Business Plan');
     }

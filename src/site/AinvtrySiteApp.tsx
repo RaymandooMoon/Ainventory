@@ -1251,6 +1251,19 @@ export default function AinvtrySiteApp() {
                 )}
                 <span>{theme === 'dark' ? copy.nav.switchToLight : copy.nav.switchToDark}</span>
               </button>
+              {!isIrCoverEmbed && (
+                <>
+                  <span className="site-utility-sep" aria-hidden="true" />
+                  {/* 회원 로그인: 라이브 스튜디오는 샘플 계정으로 바로 들어가서, 로그인 화면은 여기서 열어요. */}
+                  <a
+                    href="/app?auth=1&auth_stage=auth"
+                    className="site-utility-pill"
+                    data-testid="site-member-sign-in"
+                  >
+                    <span>{lang === 'en' ? 'Sign in' : '로그인'}</span>
+                  </a>
+                </>
+              )}
             </div>
 
             <div className="site-topbar-center">
@@ -1624,12 +1637,6 @@ export default function AinvtrySiteApp() {
                   {!isIrCoverEmbed && (
                     <div className="site-hero-actions" data-no-marble="true">
                       <a
-                        href="/app?try=sample"
-                        className="site-hero-cta site-hero-cta--primary"
-                      >
-                        {copy.hero.tryCta}
-                      </a>
-                      <a
                         id="site-hero-ir-deck-btn"
                         href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
                         target="_blank"
@@ -1860,6 +1867,12 @@ export default function AinvtrySiteApp() {
                       })
                     }
                   >
+                    {isStudioLaunch && activeStage === 'hero' && !isIrCoverEmbed && (
+                      // 첫 화면 체험 안내: 말풍선은 01 버튼의 일부라 누르면 01과 똑같이 샘플 계정으로 들어가요.
+                      <span className="site-dock-pill-bubble" data-testid="site-studio-try-bubble">
+                        {copy.hero.tryCta}
+                      </span>
+                    )}
                     <span className="site-dock-pill-num" aria-hidden="true">
                       {stageIndex}
                     </span>

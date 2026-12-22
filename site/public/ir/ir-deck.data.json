@@ -116,10 +116,10 @@
     },
     "resale": {
       "num": "06",
-      "shortTitle": "간편 판매",
-      "status": "todo",
-      "label": "개발 예정",
-      "badgeClass": "badge badge--todo"
+      "shortTitle": "판매 키트",
+      "status": "live",
+      "label": "출시",
+      "badgeClass": "badge badge--live"
     }
   },
   "roadmap": {
@@ -138,11 +138,11 @@
       "title": "캘린더 · 의류 케어 · 데이터 백업"
     },
     "stage-3": {
-      "phase": "예정",
+      "phase": "3단계",
       "status": "active",
-      "badgeText": "3단계 · 개발 예정",
+      "badgeText": "3단계 · 준비 완료 · 공개 전",
       "badgeClass": "badge badge--gold",
-      "title": "방문수거 · 정품 인증 리셀 · 파트너 API"
+      "title": "방문수거 · 브랜드 VTON API"
     }
   },
   "roadmapPillText": "1·2단계 개발 완료",
