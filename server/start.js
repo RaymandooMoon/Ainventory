@@ -13,6 +13,7 @@ import { createVtonRouter } from './vtonRouter.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
+import { sweepPickupRequestRetention } from './pickupService.js';
 import { resolveHqRealtimeConfig } from './hq/hqRealtime.js';
 
 const app = express();
@@ -431,6 +432,7 @@ if (isDirectEntrypoint()) {
         .run(directorCutoffDate);
       await sweepExpiredMcpOAuthRows(db);
       await sweepExpiredRetainedPaymentOrders(db);
+      await sweepPickupRequestRetention(db);
     } catch (err) {
       console.warn('[Server] Expired session sweep warning:', err?.message || err);
     }

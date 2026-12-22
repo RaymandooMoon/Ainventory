@@ -25,6 +25,7 @@ import {
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
+import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
   isOnboardingDemoAccount,
   resolveQuotaTierForUser,
@@ -227,11 +228,16 @@ export function registerBillingAndAccountRoutes(
         items: safeParseJsonArray(p.items_json, []),
       }));
     }
-    const [notificationPrefs, effectiveSub, childProfiles] = await Promise.all([
+    const [notificationPrefs, effectiveSub, childProfiles, pickupData] = await Promise.all([
       getNotificationPrefs(db, userId),
       resolveEffectiveSubscription(db, userRow),
       isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
+      getPickupDataForAccountExport(db, userId),
     ]);
+    const includePickup =
+      isPickupRequestsEnabled() ||
+      pickupData.pickupRequests.length > 0 ||
+      Boolean(pickupData.pickupConsent);
     const safeUser = {
       id: userRow.id,
       username: userRow.username || null,
@@ -264,6 +270,12 @@ export function registerBillingAndAccountRoutes(
         packingLists,
         notificationPrefs,
         ...(childProfiles ? { childProfiles } : {}),
+        ...(includePickup
+          ? {
+              pickupConsent: pickupData.pickupConsent,
+              pickupRequests: pickupData.pickupRequests,
+            }
+          : {}),
       },
     });
   });

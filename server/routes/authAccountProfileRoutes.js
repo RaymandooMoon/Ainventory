@@ -67,6 +67,8 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'api_idempotency_keys',
   'push_subscriptions',
   'notification_prefs',
+  'pickup_requests',
+  'pickup_consent',
 ];
 
 /**
@@ -281,6 +283,11 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     if (dedicated) {
       await db.prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'").run(closetKey);
     }
+    await deleteOptionalUserTableRow(
+      db,
+      'DELETE FROM pickup_partner_test_jobs WHERE request_id IN (SELECT id FROM pickup_requests WHERE user_id = ?)',
+      userId
+    );
     for (const table of PIPA_OPTIONAL_USER_TABLES) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }

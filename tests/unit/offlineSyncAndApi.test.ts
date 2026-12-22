@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { BodyShapeKey } from '../../src/contracts/carbonDesignContract.ts';
 import { normalizeBodyShape } from '../../src/services/parametricAvatar3D.ts';
+import { submitPickupRequestApi } from '../../src/services/pickupClient.ts';
 import { ApiError, apiFetch } from '../../src/utils/api.ts';
 import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
 import { pushBackHandler } from '../../src/utils/nativeBridge.ts';
@@ -23,6 +24,37 @@ afterEach(async () => {
 });
 
 describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Type Alignment', () => {
+  it('keeps decrypted account exports out of the offline cache', async () => {
+    const backup = { pickupRequests: [{ accessNote: 'private' }] };
+    globalThis.fetch = async () => Response.json({ backup });
+    for (const path of ['/account/export', '/account/export?format=json']) {
+      assert.deepEqual(await apiFetch(path), { backup });
+      assert.equal(await readCachedResponse(path), null);
+    }
+  });
+
+  it('stops a pickup submission if the account changes while consent is pending', async () => {
+    const controller = new AbortController();
+    const calls: string[] = [];
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      controller.abort();
+      return Response.json({ granted: true });
+    };
+    const submission = submitPickupRequestApi({
+      garmentIds: [1],
+      service: 'care',
+      preferredDate: '2026-12-23',
+      preferredTimeSlot: 'morning',
+      addressLine: 'Example address',
+      phone: '010-0000-0000',
+      accessNote: 'private',
+    }, controller.signal);
+    await assert.rejects(submission, { name: 'AbortError' });
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].endsWith('/pickup/consent'));
+  });
+
   it('does not fall back to standalone data on non-JSON 401/403/429 gateway responses', async () => {
     for (const status of [401, 403, 429]) {
       globalThis.fetch = (async () =>

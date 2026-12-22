@@ -143,8 +143,23 @@ async function insertOnboardingDemoUser(nowIso) {
   return Number(inserted?.lastInsertRowid || 0);
 }
 
+async function deleteOptionalDemoRows(sql, param) {
+  try {
+    const run = () => db.prepare(sql).run(param);
+    if (typeof db.transaction === 'function') await db.transaction(run);
+    else await run();
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code === '42P01' || /no such table/i.test(msg)) return;
+    throw err;
+  }
+}
+
 async function resetOnboardingDemoUser(userId) {
   await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(ONBOARDING_DEMO_CLOSET);
+  await deleteOptionalDemoRows('DELETE FROM pickup_requests WHERE user_id = ?', userId);
+  await deleteOptionalDemoRows('DELETE FROM pickup_consent WHERE user_id = ?', userId);
   await db
     .prepare(`
       UPDATE users

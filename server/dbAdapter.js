@@ -69,6 +69,9 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'api_idempotency_keys',
   'user_economy_transactions',
   'child_profiles',
+  'pickup_requests',
+  'pickup_consent',
+  'pickup_partner_test_jobs',
 ]);
 
 /**
