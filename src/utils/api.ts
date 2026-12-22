@@ -197,18 +197,21 @@ export function hasUserPermission(
   permissionCode: string
 ): boolean {
   if (!user || !permissionCode) return false;
+  // Demo visitors may log wear and export it; those entries stay in their own browser
+  // (see services/demoCalendarStore.ts and the sample closet's local mutations).
+  if (
+    (permissionCode === 'btn:calendar:log_wear' || permissionCode === 'btn:calendar:export_ics') &&
+    (isSiteDemoUser(user as Parameters<typeof isSiteDemoUser>[0]) ||
+      user.role === 'guest' ||
+      user.isSampleDemo)
+  ) {
+    return true;
+  }
   if (Array.isArray(user.permissions)) {
     return user.permissions.includes(permissionCode);
   }
   if (user.role === 'admin') return true;
   if (user.role === 'site_demo' || user.role === 'guest' || user.isSampleDemo) {
-    // The signed-out sample guest may log wear and export it; entries stay in its own browser.
-    if (
-      (user.role === 'guest' || user.isSampleDemo) &&
-      (permissionCode === 'btn:calendar:log_wear' || permissionCode === 'btn:calendar:export_ics')
-    ) {
-      return true;
-    }
     return (
       permissionCode === 'closet:read_sample' ||
       permissionCode === 'outfit:read' ||
