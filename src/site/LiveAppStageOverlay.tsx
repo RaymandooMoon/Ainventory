@@ -67,7 +67,7 @@ export default function LiveAppStageOverlay({
   const [geom, setGeom] = useState<FrameGeometry>(DEFAULT_GEOMETRY);
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
 
-  // Boot the real live app on LoginView auth stage; subsequent theme/lang/mood/tab sync uses postMessage
+  // Boot the real live app straight into the shared sample account (try=sample, no login panel); subsequent theme/lang/mood/tab sync uses postMessage
   const [initialSrc] = useState<string>(() => {
     const params = new URLSearchParams({
       embed: '1',
@@ -76,6 +76,7 @@ export default function LiveAppStageOverlay({
       lang,
       theme,
       login_motion: mood,
+      try: 'sample',
     });
     return `/app.html?${params.toString()}`;
   });
