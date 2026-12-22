@@ -1,3 +1,4 @@
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -60,13 +61,14 @@ export interface BatchGarmentUploadSheetProps {
 }
 
 interface VisionGarmentAnalysis {
-  name?: string;
+  name_ko?: string;
+  name_en?: string;
   brand?: string;
   category?: string;
   subcategory?: string;
   color_name?: string;
   color_hex?: string;
-  fabric?: string;
+  material?: string;
   seasons?: string[];
 }
 
@@ -124,23 +126,15 @@ export default function BatchGarmentUploadSheet({
     };
   }, []);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: dialogRef, onClose, closeDisabled: submitting });
+
   useEffect(() => {
     if (!open) return undefined;
-    const popBack = pushBackHandler(() => {
-      onClose();
+    return pushBackHandler(() => {
+      if (!submitting) onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      popBack();
-      window.removeEventListener('keydown', onKeyDown);
-    };
   }, [open, onClose, submitting]);
 
   const processBatchEntries = useCallback(
@@ -191,15 +185,16 @@ export default function BatchGarmentUploadSheet({
             try {
               const visionRes = await apiFetch<{
                 analysis?: VisionGarmentAnalysis;
-                result?: VisionGarmentAnalysis;
-              }>('/vision/analyze-garment', {
+              }>('/garments/vision-analyze', {
                 method: 'POST',
                 body: JSON.stringify({
-                  image_data: cutoutUrl,
+                  front_image: cutoutUrl,
+                  back_image: null,
+                  tag_images: [],
                   lang,
                 }),
               });
-              analysis = visionRes?.analysis || visionRes?.result || null;
+              analysis = visionRes?.analysis || null;
             } catch {
               analysis = null;
             }
@@ -208,7 +203,10 @@ export default function BatchGarmentUploadSheet({
             const resolvedCat = normalizeWardrobeCategoryKey(analysis?.category || 'top');
             const catMeta = getCategoryMeta(resolvedCat);
             const resolvedColorName = String(analysis?.color_name || '').trim() || tx(lang, '차콜', 'Charcoal');
-            const resolvedFabric = String(analysis?.fabric || '').trim() || 'Cotton';
+            const resolvedFabric = String(analysis?.material || '').trim() || 'Cotton';
+            const resolvedName = lang === 'en'
+              ? analysis?.name_en || analysis?.name_ko
+              : analysis?.name_ko || analysis?.name_en;
             const fallbackName = `${resolvedColorName} ${lang === 'en' ? catMeta.en : catMeta.ko}`;
 
             setItems((prev) =>
@@ -219,7 +217,7 @@ export default function BatchGarmentUploadSheet({
                       cutoutUrl,
                       status: 'ready',
                       stageText: tx(lang, '준비 완료', 'Ready'),
-                      name: String(analysis?.name || '').trim() || fallbackName,
+                      name: String(resolvedName || '').trim() || fallbackName,
                       brand: String(analysis?.brand || '').trim(),
                       category: resolvedCat,
                       subcategory: String(analysis?.subcategory || '').trim() || catMeta.defaultSubcategory,
@@ -455,6 +453,7 @@ export default function BatchGarmentUploadSheet({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

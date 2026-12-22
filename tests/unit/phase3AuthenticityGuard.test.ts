@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { describe, it } from 'node:test';
+import { getAuthenticityAction } from '../../src/components/authenticity/authenticityAction.ts';
 
 import {
   computeAuthenticityPricing,
@@ -122,5 +123,24 @@ describe('Phase 3 Unit — Authenticity Guard Partner Registry, Pricing, SSRF & 
       }),
       false
     );
+  });
+});
+
+describe('Item detail authenticity action', () => {
+  it('offers certificate, progress, photo or result actions for existing submissions', () => {
+    for (const [status, label] of Object.entries({
+      authentic: 'Certificate',
+      pending: 'Check Status',
+      submitted: 'Check Status',
+      in_review: 'Check Status',
+      action_required: 'Add photos',
+      additional_photos_needed: 'Add photos',
+      counterfeit: 'View result',
+      inconclusive: 'View result',
+    })) {
+      assert.equal(getAuthenticityAction(status, 'en')?.label, label);
+      assert.match(getAuthenticityAction(status, 'ko')?.label ?? '', /[가-힣]/);
+    }
+    assert.equal(getAuthenticityAction('unverified', 'en'), null);
   });
 });

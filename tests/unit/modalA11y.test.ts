@@ -53,6 +53,12 @@ describe('Modal accessibility: open dialog stack', () => {
 
 describe('Modal accessibility: wiring', () => {
   const MODALS = [
+    'src/components/camera/LivePossessionCamera.tsx',
+    'src/components/BatchGarmentUploadSheet.tsx',
+    'src/components/StoreQuickCheckModal.tsx',
+    'src/components/TravelPackingSheet.tsx',
+    'src/components/WardrobeCareArchiveSheet.tsx',
+    'src/components/GapAffiliateSheet.tsx',
     'src/components/PermissionDeniedModal.jsx',
     'src/components/common/PremiumCbtUpgradeModal.tsx',
     'src/components/ai/McpOAuthConsentModal.tsx',

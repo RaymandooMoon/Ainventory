@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -86,23 +87,15 @@ export default function WardrobeCareArchiveSheet({
     setActiveTab(initialTab);
   }, [open, initialTab]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: dialogRef, onClose });
+
   useEffect(() => {
     if (!open) return undefined;
-    const pop = pushBackHandler(() => {
+    return pushBackHandler(() => {
       onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      pop();
-      window.removeEventListener('keydown', onKeyDown);
-    };
   }, [open, onClose]);
 
   const completedChecklistCount = useMemo(
@@ -213,6 +206,7 @@ export default function WardrobeCareArchiveSheet({
   const sheet = (
     <div
       className="care-archive-backdrop"
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={tx(lang, '의류 케어 · 내 옷장 백업', 'Wardrobe Care & Backup')}

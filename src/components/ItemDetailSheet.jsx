@@ -37,6 +37,7 @@ import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
+import { getAuthenticityAction } from './authenticity/authenticityAction.ts';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
@@ -199,7 +200,7 @@ function ItemDetailContent({
   const [verifyingPossession, setVerifyingPossession] = useState(false);
   const [authGuardOpen, setAuthGuardOpen] = useState(false);
   const [authCertOpen, setAuthCertOpen] = useState(false);
-  const authenticityStatus = String(garment.authenticity_status || 'unverified').toLowerCase();
+  const authenticityAction = getAuthenticityAction(String(garment.authenticity_status || 'unverified').toLowerCase(), lang);
   const canUseAuthenticityGuard =
     Boolean(user) &&
     Number(user?.id) > 0 &&
@@ -889,13 +890,9 @@ function ItemDetailContent({
           {canUseAuthenticityGuard && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid var(--ag-border, rgba(255,255,255,0.1))' }}>
               <span style={{ fontSize: '0.75rem', opacity: 0.78 }}>
-                {authenticityStatus === 'authentic'
-                  ? tx(lang, '정품 인증 완료 · 디지털 인증서 발급됨', 'Authenticated · Certificate issued')
-                  : authenticityStatus === 'pending'
-                    ? tx(lang, '정가품 감정이 진행 중입니다', 'Authenticity check in progress')
-                    : tx(lang, '글로벌·국내 제휴 정가품 검사', 'Global & Domestic Authenticity Guard')}
+                {authenticityAction?.description ?? tx(lang, '글로벌·국내 제휴 정가품 검사', 'Global & Domestic Authenticity Guard')}
               </span>
-              {authenticityStatus === 'authentic' || authenticityStatus === 'pending' ? (
+              {authenticityAction ? (
                 <button
                   type="button"
                   data-open-auth-certificate-btn="true"
@@ -919,11 +916,7 @@ function ItemDetailContent({
                   }}
                 >
                   <ShieldCheck size={13} aria-hidden="true" />
-                  <span>
-                    {authenticityStatus === 'authentic'
-                      ? tx(lang, '정품 인증서', 'Certificate')
-                      : tx(lang, '진행 상태', 'Check Status')}
-                  </span>
+                  <span>{authenticityAction.label}</span>
                 </button>
               ) : (
                 <button

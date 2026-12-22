@@ -65,7 +65,18 @@ export function createAppleArcadeCanvas2D(options: {
   let lastTime = performance.now();
   let elapsed = 0;
 
+  let dirty = false;
+  let background: CanvasGradient | null = null;
+  const sprites = new Map<string, HTMLCanvasElement>();
+
+  const invalidate = () => {
+    dirty = true;
+    if (!disposed && !rafId && !document.hidden) rafId = window.requestAnimationFrame(loop);
+  };
+
   const computeLayout = (): void => {
+    sprites.clear();
+    invalidate();
     const padX = Math.max(16, viewportW * 0.045);
     const padY = Math.max(16, viewportH * 0.045);
     const availW = Math.max(100, viewportW - padX * 2);
@@ -78,6 +89,7 @@ export function createAppleArcadeCanvas2D(options: {
   };
 
   const resize = (width: number, height: number): void => {
+    background = null;
     viewportW = Math.max(2, Math.floor(width));
     viewportH = Math.max(2, Math.floor(height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -89,22 +101,22 @@ export function createAppleArcadeCanvas2D(options: {
   };
 
   const loop = (now: number): void => {
-    if (disposed) return;
-    rafId = window.requestAnimationFrame(loop);
-    if (document.hidden) {
-      lastTime = now;
-      return;
-    }
+    rafId = 0;
+    if (disposed || document.hidden || !dirty) return;
+    dirty = false;
+    let hintVisible = false;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
     lastTime = now;
     elapsed += dt;
 
     // Deep neon arcade gradient background
-    const bg = ctx.createLinearGradient(0, 0, viewportW, viewportH);
-    bg.addColorStop(0, '#09061a');
-    bg.addColorStop(0.5, feverLevel > 0.5 ? '#1e0b36' : '#110a2a');
-    bg.addColorStop(1, '#060312');
-    ctx.fillStyle = bg;
+    if (!background) {
+      background = ctx.createLinearGradient(0, 0, viewportW, viewportH);
+      background.addColorStop(0, '#09061a');
+      background.addColorStop(0.5, feverLevel > 0.5 ? '#1e0b36' : '#110a2a');
+      background.addColorStop(1, '#060312');
+    }
+    ctx.fillStyle = background;
     ctx.fillRect(0, 0, viewportW, viewportH);
 
     // Translucent neon tray behind apples
@@ -153,27 +165,41 @@ export function createAppleArcadeCanvas2D(options: {
             ? '#d9848b'
             : '#ff244c';
 
-      const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.32, r * 0.12, cx, cy, r);
-      grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.22, fill);
-      grad.addColorStop(1, c.isGolden ? '#b86800' : softColors ? '#8d4753' : '#8b062a');
+      const key = `${fill}:${c.isGolden}`;
+      const size = r * 2.4;
+      let sprite = sprites.get(key);
+      if (!sprite) {
+        sprite = document.createElement('canvas');
+        sprite.width = sprite.height = Math.ceil(size * 2);
+        const paint = sprite.getContext('2d');
+        if (!paint) continue;
+        paint.translate(sprite.width / 2, sprite.height / 2);
+        paint.scale(sprite.width / size, sprite.height / size);
+        const grad = paint.createRadialGradient(-r * 0.3, -r * 0.32, r * 0.12, 0, 0, r);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.22, fill);
+        grad.addColorStop(1, c.isGolden ? '#b86800' : softColors ? '#8d4753' : '#8b062a');
+        paint.beginPath();
+        paint.arc(0, 0, r, 0, Math.PI * 2);
+        paint.fillStyle = grad;
+        paint.fill();
 
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
+        paint.beginPath();
+        paint.ellipse(r * 0.24, -r * 0.88, r * 0.26, r * 0.13, -0.5, 0, Math.PI * 2);
+        paint.fillStyle = c.isGolden ? '#fff199' : softColors ? '#74b58b' : '#19ff8c';
+        paint.fill();
+        sprites.set(key, sprite);
+      }
+      ctx.drawImage(sprite, cx - size / 2, cy - size / 2, size, size);
 
       if (isHint) {
+        hintVisible = true;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.lineWidth = 2.5;
         ctx.strokeStyle = `rgba(76, 248, 255, ${0.55 + 0.45 * Math.sin(elapsed * 10)})`;
         ctx.stroke();
       }
-
-      // Leaf accent
-      ctx.beginPath();
-      ctx.ellipse(cx + r * 0.24, cy - r * 0.88, r * 0.26, r * 0.13, -0.5, 0, Math.PI * 2);
-      ctx.fillStyle = c.isGolden ? '#fff199' : softColors ? '#74b58b' : '#19ff8c';
-      ctx.fill();
 
       // Crisp digit
       ctx.lineWidth = Math.max(3, cellSize * 0.08);
@@ -254,13 +280,15 @@ export function createAppleArcadeCanvas2D(options: {
       ctx.fill();
       ctx.restore();
     }
+    if (hintVisible || particles.length || rings.length) invalidate();
   };
 
+  document.addEventListener('visibilitychange', invalidate);
   resize(viewportW, viewportH);
-  rafId = window.requestAnimationFrame(loop);
 
   return {
     syncBoard(nextCells, cols, rows) {
+      invalidate();
       cells = nextCells;
       if (cols !== boardCols || rows !== boardRows) {
         boardCols = cols;
@@ -269,6 +297,7 @@ export function createAppleArcadeCanvas2D(options: {
       }
     },
     setSelection(rect, ids, state) {
+      invalidate();
       selectionRect = rect;
       selectedMask.fill(0);
       for (let i = 0; i < ids.length; i += 1) {
@@ -278,6 +307,7 @@ export function createAppleArcadeCanvas2D(options: {
       selectionState = state;
     },
     setHintIds(ids) {
+      invalidate();
       hintMask.fill(0);
       for (let i = 0; i < ids.length; i += 1) {
         const id = ids[i];
@@ -285,6 +315,7 @@ export function createAppleArcadeCanvas2D(options: {
       }
     },
     triggerBurst(event: AppleStageBurstEvent) {
+      invalidate();
       const cx = boardX + event.centroidCol * cellSize;
       const cy = boardY + event.centroidRow * cellSize;
       const hasGolden = event.goldenCount > 0;
@@ -320,10 +351,16 @@ export function createAppleArcadeCanvas2D(options: {
       }
     },
     setFeverLevel(level) {
-      feverLevel = Math.max(0, Math.min(1, level));
+      if ((level > 0.5) === (feverLevel > 0.5)) return;
+      feverLevel = level;
+      background = null;
+      invalidate();
     },
     setSoftColors(soft) {
+      if (softColors === soft) return;
       softColors = soft;
+      sprites.clear();
+      invalidate();
     },
     setHighFx() {
       // No-op in 2D fallback
@@ -354,6 +391,8 @@ export function createAppleArcadeCanvas2D(options: {
     dispose() {
       if (disposed) return;
       disposed = true;
+      document.removeEventListener('visibilitychange', invalidate);
+      sprites.clear();
       window.cancelAnimationFrame(rafId);
     },
   };

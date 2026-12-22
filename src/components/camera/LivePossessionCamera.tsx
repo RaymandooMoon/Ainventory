@@ -1,3 +1,5 @@
+import { pushBackHandler } from '../../utils/nativeBridge.ts';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import {
@@ -194,6 +196,21 @@ export default function LivePossessionCamera({
       videoRef.current.srcObject = null;
     }
   }, []);
+
+  const closeCamera = useCallback(() => {
+    stopCamera();
+    onClose();
+  }, [stopCamera, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open, containerRef: dialogRef, onClose: closeCamera });
+
+  useEffect(() => {
+    if (!open) return undefined;
+    return pushBackHandler(() => {
+      closeCamera();
+      return true;
+    });
+  }, [open, closeCamera]);
 
   const startSessionAndCamera = useCallback(async () => {
     stopCamera();
@@ -397,6 +414,7 @@ export default function LivePossessionCamera({
   return (
     <div
       className="live-cam-backdrop"
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={title || (isEn ? 'Live Physical Camera' : '라이브 실물 촬영')}
@@ -432,10 +450,7 @@ export default function LivePossessionCamera({
           </button>
           <button
             type="button"
-            onClick={() => {
-              stopCamera();
-              onClose();
-            }}
+            onClick={closeCamera}
             aria-label={isEn ? 'Close camera' : '카메라 닫기'}
             style={{
               width: 36,

@@ -112,11 +112,12 @@ export async function submitPickupRequestApi(input: {
   return toPickupRequestRecord(res.request);
 }
 
-export async function cancelPickupRequestApi(id: string): Promise<PickupRequestRecord> {
+export async function cancelPickupRequestApi(id: string, signal?: AbortSignal): Promise<PickupRequestRecord> {
   const res = await apiFetch<{ request?: Record<string, unknown> }>(
     `/pickup/requests/${encodeURIComponent(id)}`,
     {
       method: 'PATCH',
+      signal,
       body: JSON.stringify({ status: 'cancelled' }),
     }
   );

@@ -1675,14 +1675,16 @@ export default function OutfitStudioView({
   };
 
   const handleLogTomorrowCalendar = async () => {
-    if (equippedItems.length === 0) return;
+    if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
+    const ownedEquipped = equippedItems.filter((g) => !g.is_wishlist && Number(g.id) > 0);
+    if (ownedEquipped.length === 0) return;
     setLoggingTomorrow(true);
     try {
       const targetDate =
         weather?.date ||
         (dayTarget === 'tomorrow'
-          ? new Date(Date.now() + 86400000).toISOString().slice(0, 10)
-          : new Date().toISOString().slice(0, 10));
+          ? getLocalDateKey(new Date(Date.now() + 86400000))
+          : getLocalDateKey());
       const labelTitle =
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         tx(
@@ -1698,7 +1700,7 @@ export default function OutfitStudioView({
           closet_owner: activeCloset || 'sample',
           worn_date: targetDate,
           outfit_id: null,
-          item_ids: equippedItems.map((g) => g.id),
+          item_ids: ownedEquipped.map((g) => g.id),
           status: 'planned',
           note: `${labelTitle} (${weather?.tempMin ?? 9}°/${weather?.tempMax ?? 17}°)`,
         }),
@@ -1919,6 +1921,7 @@ export default function OutfitStudioView({
   );
 
   const handleDeleteSavedOutfit = async (outfitId) => {
+    if (!guardUserPermission(user, 'btn:outfits:save')) return;
     try {
       await apiFetch(`/outfits/${outfitId}`, { method: 'DELETE' });
       await reloadOutfits();

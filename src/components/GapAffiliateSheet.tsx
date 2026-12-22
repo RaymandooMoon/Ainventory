@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bookmark,
@@ -92,24 +93,17 @@ export default function GapAffiliateSheet({
     setFilter({ budget: 'all', focus: 'all' });
   }, [open, initialKey, recommendations]);
 
+  const dialogOpen = open && recommendations.length > 0;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: dialogOpen, containerRef: dialogRef, onClose });
+
   useEffect(() => {
-    if (!open) return undefined;
-    const pop = pushBackHandler(() => {
+    if (!dialogOpen) return undefined;
+    return pushBackHandler(() => {
       onClose();
       return true;
     });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      pop();
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, onClose]);
+  }, [dialogOpen, onClose]);
 
   const skinToneLabel = useMemo(() => {
     if (!skinProfile) return null;
@@ -244,6 +238,7 @@ export default function GapAffiliateSheet({
   const sheet = (
     <div
       className="gap-sheet-backdrop"
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={tx(lang, '옷장 빈틈 채우기', 'Fill Wardrobe Gaps')}

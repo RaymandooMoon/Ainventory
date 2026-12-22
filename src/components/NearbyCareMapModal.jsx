@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { APIProvider, AdvancedMarker, Map as GoogleMap, Pin } from '@vis.gl/react-google-maps';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { APIProvider, AdvancedMarker, Map as GoogleMap, Pin, useMap } from '@vis.gl/react-google-maps';
 import {
   AlertCircle,
   ExternalLink,
@@ -22,6 +22,14 @@ import {
 import { tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
+
+function SyncMapCenter({ center: { lat, lng } }) {
+  const map = useMap();
+  useEffect(() => {
+    map?.panTo({ lat, lng });
+  }, [map, lat, lng]);
+  return null;
+}
 
 const DEFAULT_SEOUL_CENTER = { lat: 37.5665, lng: 126.978 };
 const GOOGLE_MAPS_MAP_ID =
@@ -94,8 +102,10 @@ export default function NearbyCareMapModal({
     };
   }, [open]);
 
+  const requestSeqRef = useRef(0);
   const loadShops = useCallback(
     async (coords, targetService) => {
+      const seq = ++requestSeqRef.current;
       setLoadingShops(true);
       setErrorMsg('');
       try {
@@ -106,9 +116,11 @@ export default function NearbyCareMapModal({
           lang,
           radiusMeters: 3000,
         });
+        if (seq !== requestSeqRef.current) return;
         setShops(res.shops || []);
         setSelectedShopId(res.shops?.[0]?.placeId || null);
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         setShops([]);
         setSelectedShopId(null);
         const msg = String(err?.message || '');
@@ -131,7 +143,7 @@ export default function NearbyCareMapModal({
           );
         }
       } finally {
-        setLoadingShops(false);
+        if (seq === requestSeqRef.current) setLoadingShops(false);
       }
     },
     [lang]
@@ -140,6 +152,9 @@ export default function NearbyCareMapModal({
   useEffect(() => {
     if (!open) return;
     void loadShops(center, serviceType);
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [open, center, serviceType, loadShops]);
 
   const handleUseCurrentLocation = useCallback(() => {
@@ -264,13 +279,14 @@ export default function NearbyCareMapModal({
                 style={{ width: '100%', height: '100%' }}
                 {...(GOOGLE_MAPS_MAP_ID ? { mapId: GOOGLE_MAPS_MAP_ID } : {})}
                 defaultZoom={14}
-                center={mapCenter}
+                defaultCenter={mapCenter}
                 gestureHandling="greedy"
                 disableDefaultUI={false}
                 streetViewControl={false}
                 mapTypeControl={false}
                 internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               >
+                <SyncMapCenter center={mapCenter} />
                 <AdvancedMarker
                   position={center}
                   title={centerLabel}

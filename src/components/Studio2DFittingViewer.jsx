@@ -2927,19 +2927,18 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const handleRepairCurrentAngle = useCallback(
     async (e) => {
       e?.stopPropagation?.();
+      if (!guardUserPermission(user, 'btn:outfits:ai_vton')) return;
       if (isRepairingAngle || equippedCount === 0) return;
       const targetAngle = canonicalSliceAngle;
+      const cacheParams = {
+        avatarConfigHash: resolvedAvatarHash,
+        outfitComboId,
+        styleMode,
+        effectiveWeather: vtonEffectiveWeather,
+      };
       const frontAnchorUrl =
-        scenarioVtonSnapshotsRef.current[scenarioVtonKey]?.slices?.[0] ||
-        peekMemoryAiVtonSlice(
-          buildAiVtonCacheKey({
-            avatarConfigHash: resolvedAvatarHash,
-            outfitComboId,
-            styleMode,
-            effectiveWeather,
-            angleDeg: 0,
-          })
-        )?.imageUrl ||
+        scenarioVtonSnapshotsRef.current[scenarioVtonKey]?.angleSlices?.[0] ||
+        peekMemoryAiVtonSlice({ ...cacheParams, angleDeg: 0 })?.imageUrl ||
         null;
 
       setIsRepairingAngle(true);
@@ -2958,7 +2957,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             avatarSpec: resolvedAvatarSpec,
             avatarConfigHash: resolvedAvatarHash,
             styleMode,
-            weather,
+            weather: vtonWeather,
             theme: resolvedTheme,
             saggingFit: Boolean(saggingFit),
             topTuckMode: effectiveTopTuckMode,
@@ -2975,13 +2974,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           });
           flashJustLitAngle(targetAngle);
           setAiState((prev) => ({
-            cacheKey: buildAiVtonCacheKey({
-              avatarConfigHash: resolvedAvatarHash,
-              outfitComboId,
-              styleMode,
-              effectiveWeather,
+            cacheKey: `${buildAiVtonCacheKey({
+              ...cacheParams,
               angleDeg: targetAngle,
-            }),
+            })}|sc:${normalizedScenarioKey}|${isStageOutdoor ? 'outdoor' : 'indoor'}`,
             imageUrl: res.imageUrl,
             fromCache: false,
             provider: prev?.provider || 'gemini-vton',
@@ -3013,14 +3009,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resolvedAvatarHash,
       outfitComboId,
       styleMode,
-      effectiveWeather,
+      vtonEffectiveWeather,
+      normalizedScenarioKey,
+      isStageOutdoor,
       isEn,
       vtonSlots,
       skinProfile,
       bodySpec,
       user,
       resolvedAvatarSpec,
-      weather,
+      vtonWeather,
       resolvedTheme,
       saggingFit,
       effectiveTopTuckMode,

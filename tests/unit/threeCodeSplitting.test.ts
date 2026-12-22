@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import path from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import {
@@ -85,4 +86,30 @@ describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () =
     assert.doesNotMatch(materialsSrc, /three\/examples\/jsm\/environments\/RoomEnvironment\.js/);
     assert.match(materialsSrc, /three\/addons\/environments\/RoomEnvironment\.js/);
   });
+});
+
+it('keeps the site hero poster until interaction except in the IR cover', () => {
+  const src = readRepoFile('src/site/AinvtrySiteApp.tsx');
+  const effect = src.slice(src.indexOf('if (heroThreeReady) return'), src.indexOf('}, [heroThreeReady'));
+  for (const mode of ['idle', 'early', 'embed']) {
+    const events = new EventTarget();
+    const frames: Array<() => void> = [];
+    let ready = false;
+    const cleanup = runInNewContext(`(() => { ${effect} })()`, {
+      window: events,
+      heroThreeReady: false,
+      isIrCoverEmbed: mode === 'embed',
+      setHeroThreeReady: () => { ready = true; },
+      requestAnimationFrame: (fn: () => void) => frames.push(fn),
+      cancelAnimationFrame() {},
+    });
+    if (mode === 'early') events.dispatchEvent(new Event('pointerdown'));
+    frames.shift()!();
+    assert.equal(ready, false);
+    frames.shift()!();
+    assert.equal(ready, mode !== 'idle');
+    events.dispatchEvent(new Event('keydown'));
+    assert.equal(ready, true);
+    cleanup();
+  }
 });
