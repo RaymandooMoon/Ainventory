@@ -41,6 +41,7 @@ export interface DirectOpenMeteoWeather {
   readonly visibilityM?: number;
   readonly directRadiation?: number;
   readonly diffuseRadiation?: number;
+  readonly currentIntervalSec?: number;
   readonly currentPrecipitation?: number;
   readonly currentSnowfall?: number;
   readonly isDay?: boolean;
@@ -163,6 +164,7 @@ interface RawOpenMeteoPayload {
     shortwave_radiation_sum?: number[];
   };
   current?: {
+    interval?: number;
     temperature_2m?: number;
     relative_humidity_2m?: number;
     weather_code?: number;
@@ -227,6 +229,12 @@ export function parseOpenMeteoForecastPayload(
   const windSpeed = Math.round(Number(daily.wind_speed_10m_max?.[idx] ?? currentWindSpeed ?? 10));
   const humidity = currentHumidity ?? (precipProb >= 50 ? 78 : 50);
 
+  const currentIntervalRaw =
+    cur && cur.interval !== null && cur.interval !== undefined && Number.isFinite(Number(cur.interval))
+      ? Number(cur.interval)
+      : undefined;
+  const currentIntervalSec =
+    currentIntervalRaw !== undefined && currentIntervalRaw > 0 ? currentIntervalRaw : undefined;
   const currentPrecipVal =
     cur && cur.precipitation !== null && cur.precipitation !== undefined && Number.isFinite(Number(cur.precipitation))
       ? Number(cur.precipitation)
@@ -300,6 +308,7 @@ export function parseOpenMeteoForecastPayload(
       cur && Number.isFinite(Number(cur.diffuse_radiation))
         ? Math.round(Number(cur.diffuse_radiation))
         : undefined,
+    ...(currentIntervalSec !== undefined ? { currentIntervalSec } : {}),
     currentPrecipitation: currentPrecipVal,
     ...(currentSnowfallVal !== undefined ? { currentSnowfall: currentSnowfallVal } : {}),
     isDay: cur && (cur.is_day === 0 || cur.is_day === 1) ? Boolean(cur.is_day) : undefined,

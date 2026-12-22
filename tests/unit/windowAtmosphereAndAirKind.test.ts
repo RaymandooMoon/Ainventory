@@ -6,13 +6,18 @@ import {
   formatLiveWeatherBadge,
   formatSliceWeatherLabel,
   mapOpenMeteoToSliceWeather,
+  normalizeToHourlyRate,
   resolveSliceWeather,
+  resolveSliceWeatherLevel,
   weatherHasLevels,
 } from '../../src/dev-hq/exec-slice/sliceWeatherMapping.ts';
 import {
   ATMOSPHERE_LEVEL_SCALES,
+  SMALL_SCREEN_MAX_RAIN_STROKES,
   WINDOW_ATMOSPHERE_TONES,
   drawWindowAtmosphere,
+  resetWindowAtmosphereCache,
+  resolveRainStrokeCount,
   resolveVeilColor,
   weatherSunTransmission,
   weatherSunlightRgb,
@@ -221,9 +226,9 @@ describe('3-level weather intensity standards and band edges', () => {
     assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 3 }), { weather: 'rain', level: 2 });
     assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 14.9 }), { weather: 'rain', level: 2 });
     assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 15 }), { weather: 'rain', level: 3 });
-    for (const c of [51, 53, 61, 80]) assert.deepEqual(resolveSliceWeather(c), { weather: 'rain', level: 1 });
+    for (const c of [51, 53, 56, 61, 66, 80]) assert.deepEqual(resolveSliceWeather(c), { weather: 'rain', level: 1 });
     for (const c of [55, 63, 81]) assert.deepEqual(resolveSliceWeather(c), { weather: 'rain', level: 2 });
-    for (const c of [65, 82]) assert.deepEqual(resolveSliceWeather(c), { weather: 'rain', level: 3 });
+    for (const c of [57, 65, 67, 82]) assert.deepEqual(resolveSliceWeather(c), { weather: 'rain', level: 3 });
   });
 
   it('resolves snow cm/h band edges and WMO 4677 code-only fallbacks', () => {
@@ -256,6 +261,10 @@ describe('3-level weather intensity standards and band edges', () => {
     assert.deepEqual(resolveSliceWeather(48, { visibilityM: 50 }), { weather: 'fog', level: 3 });
     assert.deepEqual(resolveSliceWeather(45), { weather: 'fog', level: 2 });
     assert.deepEqual(resolveSliceWeather(48), { weather: 'fog', level: 2 });
+    assert.equal(resolveSliceWeatherLevel('fog', 45, { visibilityM: 1001 }), null);
+    assert.equal(resolveSliceWeatherLevel('fog', 48, { visibilityM: 5000 }), null);
+    assert.deepEqual(resolveSliceWeather(45, { visibilityM: 1001 }), { weather: 'clear', level: null });
+    assert.deepEqual(resolveSliceWeather(48, { visibilityM: 2500, air: { pm10: 91, pm25: 48, dust: 6 } }), { weather: 'haze', level: 2 });
   });
 
   it('resolves AirKorea 미세먼지 edges using the worse of PM10 and PM2.5', () => {
@@ -317,15 +326,57 @@ describe('3-level weather intensity standards and band edges', () => {
     );
   });
 
-  it('parses current.snowfall from Open-Meteo payloads', () => {
+  it('parses current.snowfall and current.interval from Open-Meteo payloads', () => {
     const parsed = parseOpenMeteoForecastPayload(
       {
-        current: { temperature_2m: -1, weather_code: 73, precipitation: 1.5, snowfall: 2.2 },
+        current: { interval: 900, temperature_2m: -1, weather_code: 73, precipitation: 1.5, snowfall: 2.2 },
         daily: { time: ['2026-12-22'], temperature_2m_min: [-4], temperature_2m_max: [1], weather_code: [73] },
       },
       { cityKey: 'seoul', cityName: '서울', lat: 37.56, lon: 126.97, dayTarget: 'today' }
     );
     assert.equal(parsed?.currentSnowfall, 2.2);
+    assert.equal(parsed?.currentIntervalSec, 900);
+
+    const invalidInterval = parseOpenMeteoForecastPayload(
+      {
+        current: { interval: 0, temperature_2m: 4, weather_code: 61, precipitation: 1 },
+        daily: { time: ['2026-12-22'], temperature_2m_min: [1], temperature_2m_max: [6], weather_code: [61] },
+      },
+      { cityKey: 'seoul', cityName: '서울', lat: 37.56, lon: 126.97, dayTarget: 'today' }
+    );
+    assert.equal(invalidInterval?.currentIntervalSec, undefined);
+  });
+
+  it('normalizes Open-Meteo interval precipitation and snowfall accumulations to hourly rates', () => {
+    assert.equal(normalizeToHourlyRate(1.5, 900), 6);
+    assert.equal(normalizeToHourlyRate(1.5, 3600), 1.5);
+    assert.equal(normalizeToHourlyRate(1.5, undefined), 1.5);
+    assert.equal(normalizeToHourlyRate(1.5, 0), 1.5);
+    assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 0.74, intervalSec: 900 }), { weather: 'rain', level: 1 });
+    assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 0.75, intervalSec: 900 }), { weather: 'rain', level: 2 });
+    assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 3.74, intervalSec: 900 }), { weather: 'rain', level: 2 });
+    assert.deepEqual(resolveSliceWeather(61, { precipitationMm: 3.75, intervalSec: 900 }), { weather: 'rain', level: 3 });
+    assert.deepEqual(resolveSliceWeather(71, { snowfallCm: 0.24, intervalSec: 900 }), { weather: 'snow', level: 1 });
+    assert.deepEqual(resolveSliceWeather(71, { snowfallCm: 0.25, intervalSec: 900 }), { weather: 'snow', level: 2 });
+    assert.deepEqual(resolveSliceWeather(71, { snowfallCm: 0.74, intervalSec: 900 }), { weather: 'snow', level: 2 });
+    assert.deepEqual(resolveSliceWeather(71, { snowfallCm: 0.75, intervalSec: 900 }), { weather: 'snow', level: 3 });
+    assert.deepEqual(resolveSliceWeather(95, { precipitationMm: 3.75, intervalSec: 900 }), { weather: 'thunderstorm', level: 3 });
+
+    const parsed = parseOpenMeteoForecastPayload(
+      {
+        current: { interval: 900, temperature_2m: 9, weather_code: 61, precipitation: 1.0, snowfall: 0 },
+        daily: { time: ['2026-12-22'], temperature_2m_min: [5], temperature_2m_max: [12], weather_code: [61] },
+      },
+      { cityKey: 'seoul', cityName: '서울', lat: 37.56, lon: 126.97, dayTarget: 'today' }
+    );
+    assert.deepEqual(
+      resolveSliceWeather(parsed!.currentWeatherCode!, {
+        precipitationMm: parsed!.currentPrecipitation,
+        snowfallCm: parsed!.currentSnowfall,
+        intervalSec: parsed!.currentIntervalSec,
+      }),
+      { weather: 'rain', level: 2 }
+    );
   });
 });
 
@@ -389,5 +440,142 @@ describe('3-level window atmosphere drawing progression', () => {
     assert.equal(a.calls.filter((c) => c.name === 'set:globalCompositeOperation' && c.args[0] === 'screen').length, 0);
     const radial = (calls: Call[]) => JSON.stringify(calls.filter((c) => c.name === 'createRadialGradient'));
     assert.equal(radial(a.calls), radial(b.calls));
+  });
+
+  it('handles empty particle arrays safely for rain, thunderstorm and snow', () => {
+    const g = globalThis as unknown as { OffscreenCanvas?: unknown };
+    const prevOffscreen = g.OffscreenCanvas;
+    class FakeOffscreenCanvas {
+      width: number;
+      height: number;
+      readonly rec = recordingCtx();
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+      }
+      getContext(type: string) {
+        return type === '2d' ? this.rec.ctx : null;
+      }
+    }
+    g.OffscreenCanvas = FakeOffscreenCanvas;
+    resetWindowAtmosphereCache();
+    try {
+      assert.equal(resolveRainStrokeCount(0, 3, baseInput.bounds, baseInput.stage), 0);
+      for (const weather of ['rain', 'thunderstorm', 'snow'] as const) {
+        for (const reducedMotion of [false, true]) {
+          const { ctx, calls } = recordingCtx();
+          assert.equal(
+            drawWindowAtmosphere(ctx, { ...baseInput, weather, level: 3, particles: [], reducedMotion }),
+            true
+          );
+          assert.equal(calls.filter((c) => c.name === 'stroke').length, 0);
+          assert.equal(calls.filter((c) => c.name === 'drawImage').length, 0);
+        }
+      }
+    } finally {
+      if (prevOffscreen === undefined) delete g.OffscreenCanvas;
+      else g.OffscreenCanvas = prevOffscreen;
+      resetWindowAtmosphereCache();
+    }
+  });
+
+  it('caps heavy-rain strokes on small screens while preserving 3-level progression', () => {
+    const denseParticles = Array.from({ length: 180 }, (_, i) => ({
+      u: 0.25 + (i % 20) * 0.01,
+      v: 0.15 + (i % 15) * 0.02,
+      size: 1.2 + (i % 4) * 0.7,
+    }));
+    const smallBounds = { x: 0, y: 0, w: 150, h: 160 };
+    const smallStage = { ox: 0, oy: 0, drawW: 590, drawH: 332, scale: 0.44 };
+
+    assert.equal(resolveRainStrokeCount(denseParticles.length, 3, baseInput.bounds, baseInput.stage), 180);
+    assert.equal(resolveRainStrokeCount(denseParticles.length, 3, smallBounds, smallStage), SMALL_SCREEN_MAX_RAIN_STROKES);
+
+    const desktop = recordingCtx();
+    drawWindowAtmosphere(desktop.ctx, { ...baseInput, weather: 'rain', level: 3, particles: denseParticles });
+    const desktopStrokes = desktop.calls.filter((c) => c.name === 'stroke').length;
+
+    const smallCounts: number[] = [];
+    for (const level of [1, 2, 3] as const) {
+      const { ctx, calls } = recordingCtx();
+      drawWindowAtmosphere(ctx, {
+        ...baseInput,
+        weather: 'rain',
+        level,
+        bounds: smallBounds,
+        stage: smallStage,
+        particles: denseParticles,
+      });
+      smallCounts.push(calls.filter((c) => c.name === 'stroke').length);
+    }
+    assert.ok(smallCounts[0] < smallCounts[1] && smallCounts[1] < smallCounts[2], 'small-screen rain still steps up');
+    assert.ok(smallCounts[2] <= SMALL_SCREEN_MAX_RAIN_STROKES + 1, 'small-screen heavy rain is capped');
+    assert.ok(smallCounts[2] < desktopStrokes, 'small-screen heavy rain uses fewer strokes than desktop');
+  });
+
+  it('caches static precipitation to an offscreen canvas under reduced motion and reuses it across frames', () => {
+    const g = globalThis as unknown as { OffscreenCanvas?: unknown };
+    const prevOffscreen = g.OffscreenCanvas;
+    const createdOffscreens: FakeOffscreenCanvas[] = [];
+    class FakeOffscreenCanvas {
+      width: number;
+      height: number;
+      readonly rec = recordingCtx();
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+        createdOffscreens.push(this);
+      }
+      getContext(type: string) {
+        return type === '2d' ? this.rec.ctx : null;
+      }
+    }
+    g.OffscreenCanvas = FakeOffscreenCanvas;
+    resetWindowAtmosphereCache();
+    try {
+      const denseParticles = Array.from({ length: 180 }, (_, i) => ({
+        u: 0.25 + (i % 20) * 0.01,
+        v: 0.15 + (i % 15) * 0.02,
+        size: 1.2 + (i % 4) * 0.7,
+      }));
+      const frame1 = recordingCtx();
+      const frame2 = recordingCtx();
+      const frame3 = recordingCtx();
+      drawWindowAtmosphere(frame1.ctx, { ...baseInput, weather: 'rain', level: 3, particles: denseParticles, reducedMotion: true, nowMs: 1000 });
+      assert.equal(createdOffscreens.length, 1);
+      const precipCanvas = createdOffscreens[0];
+      const rainGradsFirst = precipCanvas.rec.calls.filter((c) => c.name === 'createLinearGradient').length;
+      assert.equal(rainGradsFirst, 180);
+      assert.equal(frame1.calls.filter((c) => c.name === 'stroke').length, 0);
+      assert.equal(frame1.calls.filter((c) => c.name === 'drawImage').length, 1);
+
+      drawWindowAtmosphere(frame2.ctx, { ...baseInput, weather: 'rain', level: 3, particles: denseParticles, reducedMotion: true, nowMs: 90_000 });
+      assert.equal(createdOffscreens.length, 1);
+      assert.equal(precipCanvas.rec.calls.filter((c) => c.name === 'createLinearGradient').length, rainGradsFirst);
+      assert.equal(frame2.calls.filter((c) => c.name === 'stroke').length, 0);
+      assert.equal(frame2.calls.filter((c) => c.name === 'drawImage').length, 1);
+
+      drawWindowAtmosphere(frame3.ctx, { ...baseInput, weather: 'rain', level: 2, particles: denseParticles, reducedMotion: true, nowMs: 90_000 });
+      assert.equal(createdOffscreens.length, 1);
+      assert.equal(precipCanvas.rec.calls.filter((c) => c.name === 'createLinearGradient').length, rainGradsFirst + 112);
+      assert.equal(frame3.calls.filter((c) => c.name === 'drawImage').length, 1);
+
+      const snow1 = recordingCtx();
+      const snow2 = recordingCtx();
+      drawWindowAtmosphere(snow1.ctx, { ...baseInput, weather: 'snow', level: 3, particles: denseParticles, reducedMotion: true, nowMs: 1000 });
+      assert.equal(createdOffscreens.length, 2);
+      const snowDrawsFirst = precipCanvas.rec.calls.filter((c) => c.name === 'drawImage').length;
+      assert.equal(snowDrawsFirst, 180);
+      assert.equal(snow1.calls.filter((c) => c.name === 'drawImage').length, 1);
+
+      drawWindowAtmosphere(snow2.ctx, { ...baseInput, weather: 'snow', level: 3, particles: denseParticles, reducedMotion: true, nowMs: 90_000 });
+      assert.equal(createdOffscreens.length, 2);
+      assert.equal(precipCanvas.rec.calls.filter((c) => c.name === 'drawImage').length, snowDrawsFirst);
+      assert.equal(snow2.calls.filter((c) => c.name === 'drawImage').length, 1);
+    } finally {
+      if (prevOffscreen === undefined) delete g.OffscreenCanvas;
+      else g.OffscreenCanvas = prevOffscreen;
+      resetWindowAtmosphereCache();
+    }
   });
 });

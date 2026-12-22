@@ -342,6 +342,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         const resolved = resolveSliceWeather(w.currentWeatherCode ?? w.weatherCode, {
           precipitationMm: w.currentPrecipitation,
           snowfallCm: w.currentSnowfall,
+          intervalSec: w.currentIntervalSec,
           visibilityM: w.visibilityM,
           air: w.airQuality ?? null,
         });

@@ -170,30 +170,68 @@ export function polygonBounds(points: readonly { x: number; y: number }[]): Wind
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
+type Draw2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+interface OffscreenSurface {
+  readonly canvas: HTMLCanvasElement | OffscreenCanvas;
+  readonly ctx: Draw2DContext;
+}
+
+interface StaticPrecipitationCache {
+  readonly surface: OffscreenSurface;
+  readonly key: string;
+  readonly particles: readonly WindowAtmosphereParticle[];
+  readonly particleCount: number;
+  readonly pxW: number;
+  readonly pxH: number;
+  readonly dpr: number;
+}
+
+/** Caps per-frame rain streak allocations on compact/mobile viewports while keeping L1 < L2 < L3. */
+export const SMALL_SCREEN_MAX_RAIN_STROKES = 90;
+const SMALL_SCREEN_BOUNDS_W = 220;
+const SMALL_SCREEN_STAGE_W = 768;
+const MAX_STATIC_PRECIP_DIM = 4096;
+
 let softSprite: HTMLCanvasElement | OffscreenCanvas | null = null;
+let staticPrecipCache: StaticPrecipitationCache | null = null;
+
+/** Clears module-level offscreen caches (useful for tests or context disposal). */
+export function resetWindowAtmosphereCache(): void {
+  softSprite = null;
+  staticPrecipCache = null;
+}
+
+function createOffscreenSurface(w: number, h: number): OffscreenSurface | null {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    return ctx ? { canvas, ctx } : null;
+  }
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    return ctx ? { canvas, ctx } : null;
+  }
+  return null;
+}
 
 function getSoftSprite(): HTMLCanvasElement | OffscreenCanvas | null {
   if (softSprite) return softSprite;
   const size = 32;
-  let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
-  if (typeof OffscreenCanvas !== 'undefined') canvas = new OffscreenCanvas(size, size);
-  else if (typeof document !== 'undefined') {
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    canvas = c;
-  }
-  if (!canvas) return null;
-  const sctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-  if (!sctx) return null;
+  const surface = createOffscreenSurface(size, size);
+  if (!surface) return null;
+  const sctx = surface.ctx;
   const g = sctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   g.addColorStop(0, 'rgba(255,255,255,1)');
   g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
   g.addColorStop(1, 'rgba(255,255,255,0)');
   sctx.fillStyle = g;
   sctx.fillRect(0, 0, size, size);
-  softSprite = canvas;
-  return canvas;
+  softSprite = surface.canvas;
+  return surface.canvas;
 }
 
 function drawVeil(ctx: CanvasRenderingContext2D, b: WindowAtmosphereBounds, rgb: Rgb, top: number, horizon: number) {
@@ -245,15 +283,32 @@ function drawDensityBanks(
   }
 }
 
+/** Computes the rain streak count, capping heavy-rain allocations on small screens. */
+export function resolveRainStrokeCount(
+  particleTotal: number,
+  level: SliceWeatherLevel,
+  bounds: Pick<WindowAtmosphereBounds, 'w'>,
+  stage: Pick<WindowAtmosphereInput['stage'], 'drawW'>
+): number {
+  if (particleTotal <= 0) return 0;
+  const isSmallScreen = bounds.w < SMALL_SCREEN_BOUNDS_W || stage.drawW < SMALL_SCREEN_STAGE_W;
+  const effectiveTotal = isSmallScreen
+    ? Math.min(particleTotal, SMALL_SCREEN_MAX_RAIN_STROKES)
+    : particleTotal;
+  const fraction = ATMOSPHERE_LEVEL_SCALES[level].particleFraction;
+  return Math.max(1, Math.min(effectiveTotal, Math.round(effectiveTotal * fraction)));
+}
+
 function drawRainStreaks(
-  ctx: CanvasRenderingContext2D,
+  ctx: Draw2DContext,
   input: WindowAtmosphereInput,
   level: SliceWeatherLevel,
   heavy: boolean
 ) {
-  const { stage, particles, solar } = input;
+  const { stage, particles, solar, bounds } = input;
+  const count = resolveRainStrokeCount(particles.length, level, bounds, stage);
+  if (count <= 0) return;
   const scale = ATMOSPHERE_LEVEL_SCALES[level];
-  const count = Math.max(1, Math.min(particles.length, Math.round(particles.length * scale.particleFraction)));
   const slant = level === 3 ? 0.25 : level === 2 ? 0.2 : 0.16;
   const lightMult = 0.82 + clamp01(solar.day * 0.18 + solar.golden * 0.23);
   const brightSky = clamp01(solar.day * 0.75 + solar.golden);
@@ -305,10 +360,11 @@ function drawRainStreaks(
   ctx.restore();
 }
 
-function drawSnowflakes(ctx: CanvasRenderingContext2D, input: WindowAtmosphereInput, level: SliceWeatherLevel) {
+function drawSnowflakes(ctx: Draw2DContext, input: WindowAtmosphereInput, level: SliceWeatherLevel) {
+  const { stage, particles, nowMs, reducedMotion, solar } = input;
+  if (particles.length === 0) return;
   const sprite = getSoftSprite();
   if (!sprite) return;
-  const { stage, particles, nowMs, reducedMotion, solar } = input;
   const scale = ATMOSPHERE_LEVEL_SCALES[level];
   const count = Math.max(1, Math.min(particles.length, Math.round(particles.length * scale.particleFraction)));
   const lightMult = 0.78 + clamp01(solar.day * 0.22 + solar.golden * 0.16 + solar.noir * 0.08);
@@ -326,6 +382,135 @@ function drawSnowflakes(ctx: CanvasRenderingContext2D, input: WindowAtmosphereIn
     ctx.drawImage(sprite as CanvasImageSource, sx - d / 2, sy - d / 2, d, d);
   }
   ctx.restore();
+}
+
+function resolvePrecipitationDpr(): number {
+  if (typeof window === 'undefined' || !Number.isFinite(window.devicePixelRatio)) return 1;
+  return Math.min(Math.max(1, window.devicePixelRatio), 2);
+}
+
+function staticPrecipitationKey(
+  input: WindowAtmosphereInput,
+  level: SliceWeatherLevel,
+  dpr: number
+): string {
+  const { weather, bounds: b, stage, solar, particles } = input;
+  const first = particles[0];
+  const last = particles[particles.length - 1];
+  return [
+    weather,
+    level,
+    dpr,
+    b.x.toFixed(2),
+    b.y.toFixed(2),
+    b.w.toFixed(2),
+    b.h.toFixed(2),
+    stage.ox.toFixed(2),
+    stage.oy.toFixed(2),
+    stage.drawW.toFixed(2),
+    stage.drawH.toFixed(2),
+    stage.scale.toFixed(4),
+    solar.day.toFixed(3),
+    solar.golden.toFixed(3),
+    solar.noir.toFixed(3),
+    particles.length,
+    first.u.toFixed(4),
+    first.v.toFixed(4),
+    first.size.toFixed(2),
+    last.u.toFixed(4),
+    last.v.toFixed(4),
+    last.size.toFixed(2),
+  ].join('|');
+}
+
+function drawPrecipitationDirect(
+  ctx: Draw2DContext,
+  input: WindowAtmosphereInput,
+  level: SliceWeatherLevel
+) {
+  if (input.weather === 'snow') {
+    drawSnowflakes(ctx, input, level);
+  } else {
+    drawRainStreaks(ctx, input, level, input.weather === 'thunderstorm');
+  }
+}
+
+function drawStaticPrecipitation(
+  ctx: CanvasRenderingContext2D,
+  input: WindowAtmosphereInput,
+  level: SliceWeatherLevel
+) {
+  if (input.particles.length === 0) return;
+  const b = input.bounds;
+  const dpr = resolvePrecipitationDpr();
+  const pxW = Math.ceil(b.w * dpr);
+  const pxH = Math.ceil(b.h * dpr);
+  if (
+    !Number.isFinite(pxW) ||
+    !Number.isFinite(pxH) ||
+    pxW <= 0 ||
+    pxH <= 0 ||
+    pxW > MAX_STATIC_PRECIP_DIM ||
+    pxH > MAX_STATIC_PRECIP_DIM
+  ) {
+    drawPrecipitationDirect(ctx, input, level);
+    return;
+  }
+
+  const key = staticPrecipitationKey(input, level, dpr);
+  const cached = staticPrecipCache;
+  const cacheHit =
+    cached !== null &&
+    cached.key === key &&
+    cached.particles === input.particles &&
+    cached.particleCount === input.particles.length;
+
+  let activeCache = cached;
+  if (!cacheHit) {
+    let surface = cached?.surface ?? null;
+    if (!surface) {
+      surface = createOffscreenSurface(pxW, pxH);
+      if (!surface) {
+        drawPrecipitationDirect(ctx, input, level);
+        return;
+      }
+    } else if (cached && (cached.pxW !== pxW || cached.pxH !== pxH)) {
+      surface.canvas.width = pxW;
+      surface.canvas.height = pxH;
+    }
+
+    const octx = surface.ctx;
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, pxW, pxH);
+    octx.save();
+    octx.setTransform(dpr, 0, 0, dpr, -b.x * dpr, -b.y * dpr);
+    drawPrecipitationDirect(octx, input, level);
+    octx.restore();
+
+    activeCache = {
+      surface,
+      key,
+      particles: input.particles,
+      particleCount: input.particles.length,
+      pxW,
+      pxH,
+      dpr,
+    };
+    staticPrecipCache = activeCache;
+  }
+
+  if (!activeCache) return;
+  ctx.drawImage(
+    activeCache.surface.canvas as CanvasImageSource,
+    0,
+    0,
+    activeCache.pxW,
+    activeCache.pxH,
+    b.x,
+    b.y,
+    activeCache.pxW / activeCache.dpr,
+    activeCache.pxH / activeCache.dpr
+  );
 }
 
 function drawLightning(
@@ -393,12 +578,20 @@ export function drawWindowAtmosphere(ctx: CanvasRenderingContext2D, input: Windo
   drawDensityBanks(ctx, b, veil, tone.bankAlpha * scale.bank, t, scale.bankCount);
   drawSkylineScatter(ctx, b, input.solar, input.weather, level);
   if (input.weather === 'rain' || input.weather === 'thunderstorm') {
-    drawRainStreaks(ctx, input, level, input.weather === 'thunderstorm');
+    if (input.reducedMotion) {
+      drawStaticPrecipitation(ctx, input, level);
+    } else {
+      drawRainStreaks(ctx, input, level, input.weather === 'thunderstorm');
+    }
     if (input.weather === 'thunderstorm' && !input.reducedMotion) {
       drawLightning(ctx, b, input.lightningFlash, input.nowMs, level);
     }
   } else if (input.weather === 'snow') {
-    drawSnowflakes(ctx, input, level);
+    if (input.reducedMotion) {
+      drawStaticPrecipitation(ctx, input, level);
+    } else {
+      drawSnowflakes(ctx, input, level);
+    }
   }
   ctx.restore();
   return true;

@@ -21,9 +21,9 @@ export const WEATHER_INTENSITY_STANDARDS = {
   rain: {
     moderateMinMmH: 3,
     heavyMinMmH: 15,
-    lightCodes: [51, 53, 61, 80],
+    lightCodes: [51, 53, 56, 61, 66, 80],
     moderateCodes: [55, 63, 81],
-    heavyCodes: [65, 82],
+    heavyCodes: [57, 65, 67, 82],
   },
   snow: {
     moderateMinCmH: 1,
@@ -56,6 +56,8 @@ export const WEATHER_INTENSITY_STANDARDS = {
 export interface SliceWeatherMetrics {
   readonly precipitationMm?: number | null;
   readonly snowfallCm?: number | null;
+  /** Accumulation period in seconds (e.g. Open-Meteo `current.interval` = 900); omitted assumes hourly (3600 s). */
+  readonly intervalSec?: number | null;
   readonly visibilityM?: number | null;
   readonly air?: AirParticleReading | string | null;
 }
@@ -73,6 +75,13 @@ const finiteNonNeg = (v: unknown): number | undefined => {
 };
 
 const hasCode = (codes: readonly number[], code: number): boolean => codes.includes(code);
+
+/** Normalizes an interval accumulation (e.g. Open-Meteo 900 s precipitation/snowfall) to a per-hour rate. */
+export function normalizeToHourlyRate(amount: number, intervalSec?: number | null): number {
+  const sec = finiteNonNeg(intervalSec);
+  if (sec === undefined || sec <= 0 || sec === 3600) return amount;
+  return (amount * 3600) / sec;
+}
 
 function toAirReading(air?: AirParticleReading | string | null): AirParticleReading | null {
   if (!air) return null;
@@ -141,7 +150,7 @@ export function resolveSliceWeatherLevel(
   if (weather === 'clear') return null;
   if (weather === 'rain') {
     const mm = finiteNonNeg(metrics.precipitationMm);
-    if (mm !== undefined) return rainLevelFromPrecip(mm);
+    if (mm !== undefined) return rainLevelFromPrecip(normalizeToHourlyRate(mm, metrics.intervalSec));
     if (typeof code === 'number' && Number.isFinite(code)) {
       if (hasCode(WEATHER_INTENSITY_STANDARDS.rain.heavyCodes, code)) return 3;
       if (hasCode(WEATHER_INTENSITY_STANDARDS.rain.lightCodes, code)) return 1;
@@ -152,8 +161,9 @@ export function resolveSliceWeatherLevel(
   if (weather === 'snow') {
     const cm = finiteNonNeg(metrics.snowfallCm);
     if (cm !== undefined) {
-      if (cm >= WEATHER_INTENSITY_STANDARDS.snow.heavyMinCmH) return 3;
-      if (cm >= WEATHER_INTENSITY_STANDARDS.snow.moderateMinCmH) return 2;
+      const cmH = normalizeToHourlyRate(cm, metrics.intervalSec);
+      if (cmH >= WEATHER_INTENSITY_STANDARDS.snow.heavyMinCmH) return 3;
+      if (cmH >= WEATHER_INTENSITY_STANDARDS.snow.moderateMinCmH) return 2;
       return 1;
     }
     if (typeof code === 'number' && Number.isFinite(code)) {
@@ -165,7 +175,7 @@ export function resolveSliceWeatherLevel(
   }
   if (weather === 'thunderstorm') {
     const mm = finiteNonNeg(metrics.precipitationMm);
-    if (mm !== undefined) return rainLevelFromPrecip(mm);
+    if (mm !== undefined) return rainLevelFromPrecip(normalizeToHourlyRate(mm, metrics.intervalSec));
     if (typeof code === 'number' && Number.isFinite(code)) {
       if (hasCode(WEATHER_INTENSITY_STANDARDS.thunderstorm.heavyCodes, code)) return 3;
       if (hasCode(WEATHER_INTENSITY_STANDARDS.thunderstorm.lightCodes, code)) return 1;
@@ -176,6 +186,7 @@ export function resolveSliceWeatherLevel(
   if (weather === 'fog') {
     const vis = finiteNonNeg(metrics.visibilityM);
     if (vis !== undefined) {
+      if (vis > WEATHER_INTENSITY_STANDARDS.fog.lightMaxM) return null;
       if (vis < WEATHER_INTENSITY_STANDARDS.fog.heavyBelowM) return 3;
       if (vis < WEATHER_INTENSITY_STANDARDS.fog.moderateBelowM) return 2;
       return 1;
@@ -192,19 +203,29 @@ export function resolveSliceWeatherLevel(
  * dust); otherwise 황사 only for mineral dust and 미세먼지 for AirKorea 보통 이상 fine dust.
  */
 export function resolveSliceWeather(code: number, metrics: SliceWeatherMetrics = {}): SliceWeatherState {
-  let weather: SliceWeatherKind;
-  if (code >= 95) weather = 'thunderstorm';
-  // WMO codes: 71-77 snow, 85-86 snow showers; 51-67 drizzle/rain, 80-82 rain showers.
-  else if ((code >= 71 && code <= 77) || code === 85 || code === 86) weather = 'snow';
-  else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) weather = 'rain';
-  else if (code >= 45 && code <= 48) weather = 'fog';
-  else {
-    const reading = toAirReading(metrics.air);
-    if (isMineralDustReading(reading)) weather = 'yellow_dust';
-    else if (fineDustLevelFromReading(reading) !== null) weather = 'haze';
-    else weather = 'clear';
+  if (code >= 95) {
+    return { weather: 'thunderstorm', level: resolveSliceWeatherLevel('thunderstorm', code, metrics) };
   }
-  return { weather, level: resolveSliceWeatherLevel(weather, code, metrics) };
+  // WMO codes: 71-77 snow, 85-86 snow showers; 51-67 drizzle/rain, 80-82 rain showers.
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
+    return { weather: 'snow', level: resolveSliceWeatherLevel('snow', code, metrics) };
+  }
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+    return { weather: 'rain', level: resolveSliceWeatherLevel('rain', code, metrics) };
+  }
+  if (code >= 45 && code <= 48) {
+    const fogLevel = resolveSliceWeatherLevel('fog', code, metrics);
+    if (fogLevel !== null) return { weather: 'fog', level: fogLevel };
+  }
+  const reading = toAirReading(metrics.air);
+  if (isMineralDustReading(reading)) {
+    return { weather: 'yellow_dust', level: yellowDustLevelFromReading(reading) };
+  }
+  const fineLevel = fineDustLevelFromReading(reading);
+  if (fineLevel !== null) {
+    return { weather: 'haze', level: fineLevel };
+  }
+  return { weather: 'clear', level: null };
 }
 
 /** Legacy helper returning only the weather kind; `air` may be a full reading or bare grade. */
