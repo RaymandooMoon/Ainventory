@@ -11,7 +11,7 @@
 
 import { drawSpriteFrame } from './staffGait.ts';
 import type { RoomId } from './boardroomSceneData.ts';
-import type { SliceWeatherKind } from './execAutonomousLife.ts';
+import type { SliceWeatherKind, SliceWeatherLevel } from './execAutonomousLife.ts';
 import type { UVPoint, UVRect } from './execSuiteSceneData.ts';
 import type { StageRect } from './stageCameraMath.ts';
 
@@ -58,14 +58,15 @@ export function computeSceneLighting(params: {
   solarHour: number;
   solar: SolarWeights;
   weather: SliceWeatherKind;
+  weatherLevel?: SliceWeatherLevel;
   curtainAlpha: number;
   lightsAlpha: number;
   isBoardroom: boolean;
   boardroomOledActive: boolean;
 }): SceneLightingState {
-  const { solarHour, solar, weather, curtainAlpha, lightsAlpha, isBoardroom, boardroomOledActive } = params;
+  const { solarHour, solar, weather, weatherLevel = 2, curtainAlpha, lightsAlpha, isBoardroom, boardroomOledActive } = params;
 
-  const weatherAtten =
+  const baseAtten =
     weather === 'thunderstorm'
       ? 0.22
       : weather === 'rain'
@@ -79,6 +80,8 @@ export function computeSceneLighting(params: {
               : weather === 'haze'
                 ? 0.74
                 : 1.0;
+  const levelFactor = weatherLevel === 1 ? 0.65 : weatherLevel === 3 ? 1.35 : 1.0;
+  const weatherAtten = weather === 'clear' ? 1.0 : clamp01(1 - (1 - baseAtten) * levelFactor);
 
   // Panoramic glass windows sit on the NW (upper-left) wall in both rooms.
   const dayProgress = clamp01((solarHour - 6.5) / 12.5);
@@ -134,7 +137,8 @@ export function computeSceneLighting(params: {
 
   const ambientDarkenRgba = solar.golden > 0.28 ? '28, 16, 30' : '8, 12, 22';
   const ambientDarkenAlpha = clamp01(
-    solar.noir * 0.17 + solar.golden * 0.06 + (weather === 'thunderstorm' ? 0.08 : 0)
+    solar.noir * 0.17 + solar.golden * 0.06 +
+      (weather === 'thunderstorm' ? 0.05 + (weatherLevel - 1) * 0.03 : weather === 'rain' && weatherLevel === 3 ? 0.04 : 0)
   );
 
   const warmLampRimAlpha = clamp01(lightsAlpha * (solar.noir * 0.85 + solar.golden * 0.45) * 0.22);

@@ -91,7 +91,7 @@ export function createExecStep(s: ExecScene) {
         curtainsClosed: st.curtainsClosed,
         setCurtainsClosed: (closed) => {
           st.curtainsClosed = closed;
-          soundscape.syncAmbience({ weather: st.weather, curtainsClosed: st.curtainsClosed });
+          soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
         },
         pushLog,
         onRoomTransfer: (ag, _fromRoom, toRoom) => {
@@ -134,7 +134,13 @@ export function createExecStep(s: ExecScene) {
 
     // Sunset architectural lighting & brand wall logo backlight
     const solar = computeSolarWeights(st.solarHour);
-    const autoLights = clamp01(solar.noir * 1.15 + solar.golden * 0.52 + (st.weather === 'thunderstorm' ? 0.45 : 0));
+    const stormDim =
+      st.weather === 'thunderstorm'
+        ? (st.weatherLevel === 3 ? 0.62 : st.weatherLevel === 1 ? 0.28 : 0.45)
+        : st.weather === 'rain' && st.weatherLevel === 3
+          ? 0.25
+          : 0;
+    const autoLights = clamp01(solar.noir * 1.15 + solar.golden * 0.52 + stormDim);
     const targetLights = st.lightsMode === 'on' ? 1 : st.lightsMode === 'off' ? 0 : autoLights;
     st.lightsAlpha += (targetLights - st.lightsAlpha) * Math.min(1, dt * 3.2);
 
@@ -194,22 +200,35 @@ export function createExecStep(s: ExecScene) {
 
     // Window weather particles
     if (!prefersReducedMotion) {
+      const levelSpeed = st.weatherLevel === 3 ? 1.45 : st.weatherLevel === 1 ? 0.72 : 1.0;
+      const isRainy = st.weather === 'rain' || st.weather === 'thunderstorm';
       for (const p of particles) {
         const speedMult =
-          st.weather === 'snow' ? 0.25 : st.weather === 'yellow_dust' || st.weather === 'haze' || st.weather === 'fog' ? 0.14 : 1.0;
+          st.weather === 'snow'
+            ? 0.24 * levelSpeed
+            : st.weather === 'yellow_dust' || st.weather === 'haze' || st.weather === 'fog'
+              ? 0.14 * levelSpeed
+              : (st.weather === 'thunderstorm' ? 1.2 : 1.0) * levelSpeed;
         p.v += p.speed * speedMult * dt;
-        p.u += (st.weather === 'yellow_dust' || st.weather === 'haze' ? 0.055 : p.drift) * dt;
-        if (p.v > 0.58) {
-          p.v = 0.12;
-          p.u = 0.23 + Math.random() * 0.25;
+        const drift = isRainy
+          ? -0.045 * levelSpeed
+          : st.weather === 'yellow_dust' || st.weather === 'haze'
+            ? 0.055 * levelSpeed
+            : p.drift;
+        p.u += drift * dt;
+        if (p.v > 0.57) {
+          p.v = 0.125;
+          p.u = 0.235 + Math.random() * 0.238;
         }
-        if (p.u > 0.48) p.u = 0.23;
-        if (p.u < 0.22) p.u = 0.47;
+        if (p.u > 0.475) p.u = 0.235;
+        if (p.u < 0.23) p.u = 0.47;
       }
     }
     if (!prefersReducedMotion && st.weather === 'thunderstorm') {
+      const flashRate = st.weatherLevel === 3 ? 0.58 : st.weatherLevel === 1 ? 0.18 : 0.35;
+      const flashPeak = st.weatherLevel === 3 ? 1.0 : st.weatherLevel === 1 ? 0.65 : 0.88;
       if (st.lightningFlash > 0) st.lightningFlash = Math.max(0, st.lightningFlash - dt * 4.5);
-      else if (Math.random() < dt * 0.35) st.lightningFlash = 0.92;
+      else if (Math.random() < dt * flashRate) st.lightningFlash = flashPeak;
     } else {
       st.lightningFlash = 0;
     }

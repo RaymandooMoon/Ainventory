@@ -119,13 +119,18 @@ export function startExecController(
       st.solarHour = ((h % 24) + 24) % 24;
       assetQueue.flushRoom(st.activeRoomId);
     },
-    setWeather(w) {
+    setWeather(w, level) {
       st.weather = w;
-      soundscape.syncAmbience({ weather: st.weather, curtainsClosed: st.curtainsClosed });
+      if (level !== undefined) st.weatherLevel = level;
+      soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
+    },
+    setWeatherLevel(level) {
+      st.weatherLevel = level;
+      soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
     },
     setCurtainsClosed(closed) {
       st.curtainsClosed = closed;
-      soundscape.syncAmbience({ weather: st.weather, curtainsClosed: st.curtainsClosed });
+      soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
       pushLog('의장님', closed ? '전 층 커튼 닫기 실행' : '전 층 커튼 열기 실행');
     },
     setLightsMode(mode) {
@@ -136,7 +141,7 @@ export function startExecController(
     },
     setSoundEnabled(enabled) {
       soundscape.setEnabled(enabled);
-      soundscape.syncAmbience({ weather: st.weather, curtainsClosed: st.curtainsClosed });
+      soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
       if (enabled) soundscape.playCue('command');
       options.onSnapshot?.(buildSnapshot());
     },
@@ -445,7 +450,7 @@ export function startExecController(
 
       if (action === 'CURTAIN' && typeof ev.curtainsClosed === 'boolean') {
         st.curtainsClosed = ev.curtainsClosed;
-        soundscape.syncAmbience({ weather: st.weather, curtainsClosed: st.curtainsClosed });
+        soundscape.syncAmbience({ weather: st.weather, weatherLevel: st.weatherLevel, curtainsClosed: st.curtainsClosed });
         pushLog(ag.bp.nickname, `${tag}외부 연동 → 커튼 ${ev.curtainsClosed ? '닫기' : '열기'}`);
         return;
       }
