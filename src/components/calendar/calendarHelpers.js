@@ -1,4 +1,5 @@
 import { Cloud, CloudRain, CloudSun, Snowflake, Sun } from 'lucide-react';
+import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
 import {
   localizeCalendarNote,
   localizeOutfitTitle,
@@ -182,4 +183,101 @@ export function resolveEntryTitle(entry, outfits, lang = 'ko') {
     localizeCalendarNote(entry.note, lang) ||
     tx(lang, '데일리 룩', 'Daily Look')
   );
+}
+
+/**
+ * @param {{
+ *   garments?: Array<Record<string, any>>,
+ *   logs?: Array<Record<string, any>>,
+ *   outfits?: Array<Record<string, any>>,
+ *   baseMap?: Map<number, any> | null,
+ * }} [options]
+ * @returns {Map<number, any>}
+ */
+export function buildCalendarGarmentMap({
+  garments = [],
+  logs = [],
+  outfits = [],
+  baseMap = null,
+} = {}) {
+  const map = new Map();
+  const addItem = (item) => {
+    if (!item || typeof item !== 'object') return;
+    const id = Number(item.id);
+    if (Number.isFinite(id)) {
+      map.set(id, item);
+    }
+  };
+  for (const entry of Array.isArray(logs) ? logs : []) {
+    for (const item of Array.isArray(entry?.items) ? entry.items : []) {
+      addItem(item);
+    }
+  }
+  for (const outfit of Array.isArray(outfits) ? outfits : []) {
+    for (const item of Array.isArray(outfit?.items) ? outfit.items : []) {
+      addItem(item);
+    }
+  }
+  if (baseMap instanceof Map) {
+    for (const [id, item] of baseMap.entries()) {
+      const numId = Number(id);
+      if (Number.isFinite(numId) && item) {
+        map.set(numId, item);
+      }
+    }
+  }
+  for (const item of Array.isArray(garments) ? garments : []) {
+    addItem(item);
+  }
+  return map;
+}
+
+/**
+ * @param {{
+ *   garments?: Array<Record<string, any>>,
+ *   activeEntry?: Record<string, any> | null,
+ *   selectedItemIds?: Array<number | string>,
+ *   outfits?: Array<Record<string, any>>,
+ *   garmentMap?: Map<number, any> | null,
+ * }} [options]
+ * @returns {Array<Record<string, any>>}
+ */
+export function buildCalendarPickerGarments({
+  garments = [],
+  activeEntry = null,
+  selectedItemIds = [],
+  outfits = [],
+  garmentMap = null,
+} = {}) {
+  const activeList = filterActiveClosetGarments(garments);
+  const result = [];
+  const seen = new Set();
+
+  for (const item of activeList) {
+    const id = Number(item?.id);
+    if (!Number.isFinite(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(item);
+  }
+
+  const resolvedMap = garmentMap instanceof Map ? garmentMap : new Map();
+  const referencedIds = [
+    ...(Array.isArray(selectedItemIds) ? selectedItemIds : []),
+    ...(activeEntry
+      ? resolveEntryItems(activeEntry, Array.isArray(outfits) ? outfits : [], resolvedMap).map(
+          (item) => Number(item.id)
+        )
+      : []),
+  ];
+
+  for (const rawId of referencedIds) {
+    const id = Number(rawId);
+    if (!Number.isFinite(id) || seen.has(id)) continue;
+    const resolved = resolvedMap.get(id);
+    if (!resolved) continue;
+    seen.add(id);
+    result.push(resolved);
+  }
+
+  return result;
 }

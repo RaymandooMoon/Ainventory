@@ -70,8 +70,14 @@ export function registerGarmentCrudRoutes(router, deps) {
       }
     }
 
-    const { category = 'all', q = '', include_wishlist = '0', status = '' } = req.query;
-    const rawStatus = String(status || '').trim().toLowerCase();
+    const { category = 'all', q = '', include_wishlist = '0', status } = req.query;
+    if (status !== undefined && typeof status !== 'string') {
+      return res.status(400).json({
+        error: '유효하지 않은 의류 상태입니다.',
+        code: 'INVALID_GARMENT_STATUS',
+      });
+    }
+    const rawStatus = typeof status === 'string' ? status.trim().toLowerCase() : '';
     const includeInactive =
       rawStatus === 'all' || String(req.query.include_inactive || '').trim() === '1';
     let requestedStatus = null;
@@ -85,6 +91,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       }
     }
     const inSpec = buildClosetInClause(authz.closets, 'g.closet_owner');
+    const normalizedStatusExpr = "COALESCE(NULLIF(LOWER(TRIM(g.status)), ''), 'active')";
     let sql = `SELECT g.*, u.display_name AS owner_display_name
                FROM garments g
                LEFT JOIN users u ON u.id = g.owner_user_id
@@ -92,11 +99,11 @@ export function registerGarmentCrudRoutes(router, deps) {
     const params = [...inSpec.params];
 
     if (requestedStatus) {
-      sql += " AND COALESCE(g.status, 'active') = ?";
+      sql += ` AND ${normalizedStatusExpr} = ?`;
       params.push(requestedStatus);
     } else if (!includeInactive) {
       const inactivePlaceholders = INACTIVE_CLOSET_STATUSES.map(() => '?').join(', ');
-      sql += ` AND COALESCE(g.status, 'active') NOT IN (${inactivePlaceholders})`;
+      sql += ` AND ${normalizedStatusExpr} NOT IN (${inactivePlaceholders})`;
       params.push(...INACTIVE_CLOSET_STATUSES);
     }
     if (category && category !== 'all') {
@@ -186,11 +193,12 @@ export function registerGarmentCrudRoutes(router, deps) {
     const explicitSeed = Boolean(req.body?.explicitSeed);
 
     const inactivePlaceholders = INACTIVE_CLOSET_STATUSES.map(() => '?').join(', ');
+    const normalizedStatusExpr = "COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active')";
     if (!isBuiltInSeedCloset && !explicitSeed) {
       const rows = (
         await db
           .prepare(
-            `SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(status, 'active') NOT IN (${inactivePlaceholders}) ORDER BY is_favorite DESC, id DESC`
+            `SELECT * FROM garments WHERE closet_owner = ? AND ${normalizedStatusExpr} NOT IN (${inactivePlaceholders}) ORDER BY is_favorite DESC, id DESC`
           )
           .all(targetCloset, ...INACTIVE_CLOSET_STATUSES)
       ).map(parseGarmentRow);
@@ -211,7 +219,7 @@ export function registerGarmentCrudRoutes(router, deps) {
     const rows = (
       await db
         .prepare(
-          `SELECT * FROM garments WHERE closet_owner = ? AND COALESCE(status, 'active') NOT IN (${inactivePlaceholders}) ORDER BY is_favorite DESC, id DESC`
+          `SELECT * FROM garments WHERE closet_owner = ? AND ${normalizedStatusExpr} NOT IN (${inactivePlaceholders}) ORDER BY is_favorite DESC, id DESC`
         )
         .all(targetCloset, ...INACTIVE_CLOSET_STATUSES)
     ).map(parseGarmentRow);
@@ -462,7 +470,12 @@ export function registerGarmentCrudRoutes(router, deps) {
     let resolvedStatus = 'active';
     if (targetIsWishlist) {
       resolvedStatus = 'wishlist';
-    } else if (status !== undefined && status !== null && String(status).trim() !== '') {
+    } else if (typeof status !== 'string') {
+      return res.status(400).json({
+        error: '유효하지 않은 의류 상태입니다.',
+        code: 'INVALID_GARMENT_STATUS',
+      });
+    } else if (status.trim() !== '') {
       const normalizedStatus = normalizeGarmentStatus(status);
       if (!normalizedStatus) {
         return res.status(400).json({

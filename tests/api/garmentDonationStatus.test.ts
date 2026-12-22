@@ -222,5 +222,97 @@ describe('API: Garment donated status persistence, active closet filter & histor
       { headers: { Authorization: `Bearer ${member.token}` } }
     );
     assert.equal(badQuery.status, 400);
+
+    // Non-string status payloads are rejected with 400 on PATCH, POST, and GET
+    for (const malformedStatus of [['sold'], [], 123, null]) {
+      const malformedPatch = await fetch(`${baseUrl}/api/garments/${garmentB.id}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({ status: malformedStatus }),
+      });
+      assert.equal(malformedPatch.status, 400);
+      const malformedPatchBody = (await malformedPatch.json()) as { code?: string };
+      assert.equal(malformedPatchBody.code, 'INVALID_GARMENT_STATUS');
+
+      const malformedPost = await fetch(`${baseUrl}/api/garments`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          closet_owner: member.defaultCloset,
+          name: '잘못된 상태 테스트',
+          category: 'top',
+          subcategory: 'knit',
+          status: malformedStatus,
+        }),
+      });
+      assert.equal(malformedPost.status, 400);
+      const malformedPostBody = (await malformedPost.json()) as { code?: string };
+      assert.equal(malformedPostBody.code, 'INVALID_GARMENT_STATUS');
+    }
+
+    const multiStatusQuery = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=active&status=donated`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(multiStatusQuery.status, 400);
+    const multiStatusQueryBody = (await multiStatusQuery.json()) as { code?: string };
+    assert.equal(multiStatusQueryBody.code, 'INVALID_GARMENT_STATUS');
+
+    // Legacy uppercase/whitespace statuses are normalized in SQL queries
+    const createLegacy = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        closet_owner: member.defaultCloset,
+        name: '레거시 기부 자켓',
+        category: 'outer',
+        subcategory: 'jacket',
+        color_name: '차콜',
+        color_hex: '#2F3136',
+        price: 180000,
+      }),
+    });
+    assert.equal(createLegacy.status, 201);
+    const { garment: legacyGarment } = (await createLegacy.json()) as {
+      garment: { id: number; status: string };
+    };
+    await dbMod.default
+      .prepare('UPDATE garments SET status = ? WHERE id = ?')
+      .run('  DONATED  ', legacyGarment.id);
+
+    const activeAfterLegacyRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(activeAfterLegacyRes.status, 200);
+    const activeAfterLegacyBody = (await activeAfterLegacyRes.json()) as {
+      garments: Array<{ id: number }>;
+    };
+    assert.deepEqual(
+      activeAfterLegacyBody.garments.map((g) => g.id),
+      [garmentB.id]
+    );
+
+    const donatedAfterLegacyRes = await fetch(
+      `${baseUrl}/api/garments?closet=${encodeURIComponent(member.defaultCloset)}&status=donated`,
+      { headers: { Authorization: `Bearer ${member.token}` } }
+    );
+    assert.equal(donatedAfterLegacyRes.status, 200);
+    const donatedAfterLegacyBody = (await donatedAfterLegacyRes.json()) as {
+      garments: Array<{ id: number }>;
+    };
+    assert.deepEqual(
+      donatedAfterLegacyBody.garments.map((g) => g.id).sort((a, b) => a - b),
+      [garmentA.id, legacyGarment.id].sort((a, b) => a - b)
+    );
+
+    const ensureSeedsRes = await fetch(`${baseUrl}/api/garments/ensure-material-seeds`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ closet_owner: member.defaultCloset }),
+    });
+    assert.equal(ensureSeedsRes.status, 200);
+    const ensureSeedsBody = (await ensureSeedsRes.json()) as { garments: Array<{ id: number }> };
+    assert.deepEqual(ensureSeedsBody.garments.map((g) => g.id), [garmentB.id]);
   });
 });

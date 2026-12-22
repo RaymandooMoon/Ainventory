@@ -91,7 +91,7 @@ export function registerGarmentItemRoutes(router, deps) {
       nextCategory !== existing.category || body.subcategory !== undefined
         ? nextSpec.slotKey
         : existing.slot_key;
-    let nextStatus = existing.status;
+    let nextStatus = normalizeGarmentStatus(existing.status) || existing.status || 'active';
     if (body.status !== undefined) {
       const normalizedStatus = normalizeGarmentStatus(body.status);
       if (!normalizedStatus) {

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContract.ts';
+import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
 import {
   localizeBrandName,
   localizeCalendarNote,
@@ -27,6 +28,8 @@ import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.jsx';
 import {
+  buildCalendarGarmentMap,
+  buildCalendarPickerGarments,
   inferWeatherKey,
   parseIsoDateLocal,
   resolveDefaultWeatherFields,
@@ -146,6 +149,22 @@ function SlideOverDrawerSession({
   onSaveEntry,
   onDeleteEntry,
 }) {
+  const resolvedGarmentMap = useMemo(
+    () =>
+      buildCalendarGarmentMap({
+        garments,
+        logs: dateEntries,
+        outfits,
+        baseMap: garmentMap,
+      }),
+    [dateEntries, garmentMap, garments, outfits]
+  );
+
+  const activeGarments = useMemo(
+    () => /** @type {any[]} */ (filterActiveClosetGarments(garments)),
+    [garments]
+  );
+
   const initialState = useMemo(
     () =>
       buildInitialDrawerState({
@@ -153,8 +172,8 @@ function SlideOverDrawerSession({
         initialEntryId,
         dateEntries,
         outfits,
-        garments,
-        garmentMap,
+        garments: activeGarments,
+        garmentMap: resolvedGarmentMap,
         lang,
         todayStr,
         liveWeather,
@@ -164,8 +183,8 @@ function SlideOverDrawerSession({
       initialEntryId,
       dateEntries,
       outfits,
-      garments,
-      garmentMap,
+      activeGarments,
+      resolvedGarmentMap,
       lang,
       todayStr,
       liveWeather,
@@ -199,7 +218,7 @@ function SlideOverDrawerSession({
     setNoteInput(localizeCalendarNote(entry.note || '', lang));
     const outId = entry.outfit_id ? String(entry.outfit_id) : '';
     setSelectedOutfitId(outId);
-    const resolvedItems = resolveEntryItems(entry, outfits, garmentMap);
+    const resolvedItems = resolveEntryItems(entry, outfits, resolvedGarmentMap);
     setSelectedItemIds(resolvedItems.map((g) => Number(g.id)));
   };
 
@@ -220,7 +239,7 @@ function SlideOverDrawerSession({
       setPickerTab('outfits');
     } else {
       setSelectedOutfitId('');
-      setSelectedItemIds(garments.slice(0, 2).map((g) => Number(g.id)));
+      setSelectedItemIds(activeGarments.slice(0, 2).map((g) => Number(g.id)));
       setPickerTab('pieces');
     }
   };
@@ -242,8 +261,20 @@ function SlideOverDrawerSession({
   };
 
   const curatedGarments = useMemo(
-    () => selectedItemIds.map((id) => garmentMap.get(Number(id))).filter(Boolean),
-    [garmentMap, selectedItemIds]
+    () => selectedItemIds.map((id) => resolvedGarmentMap.get(Number(id))).filter(Boolean),
+    [resolvedGarmentMap, selectedItemIds]
+  );
+
+  const pickerGarments = useMemo(
+    () =>
+      buildCalendarPickerGarments({
+        garments: activeGarments,
+        activeEntry,
+        selectedItemIds,
+        outfits,
+        garmentMap: resolvedGarmentMap,
+      }),
+    [activeEntry, activeGarments, outfits, resolvedGarmentMap, selectedItemIds]
   );
 
   const dateLabelFull = useMemo(() => {
@@ -542,7 +573,7 @@ function SlideOverDrawerSession({
             >
               <Shirt size={13} />
               <span>
-                {tx(lang, '옷장 직접 선택', 'Closet Pieces')} ({garments.length})
+                {tx(lang, '옷장 직접 선택', 'Closet Pieces')} ({pickerGarments.length})
               </span>
             </button>
           </div>
@@ -553,7 +584,7 @@ function SlideOverDrawerSession({
                 {outfits.map((outfit) => {
                   const isSelected = String(selectedOutfitId) === String(outfit.id);
                   const outfitItems = (Array.isArray(outfit.item_ids) ? outfit.item_ids : [])
-                    .map((id) => garmentMap.get(Number(id)))
+                    .map((id) => resolvedGarmentMap.get(Number(id)))
                     .filter(Boolean)
                     .slice(0, 4);
                   return (
@@ -601,9 +632,9 @@ function SlideOverDrawerSession({
                 </span>
               </div>
             )
-          ) : garments.length > 0 ? (
+          ) : pickerGarments.length > 0 ? (
             <div className="cal-ed-garment-picker-grid">
-              {garments.map((item) => {
+              {pickerGarments.map((item) => {
                 const picked = selectedItemIds.includes(Number(item.id));
                 const name = localizeGarmentName(item.name, lang);
                 return (

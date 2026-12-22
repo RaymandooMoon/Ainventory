@@ -2603,7 +2603,7 @@ export default function App() {
             <CalendarView
               user={user}
               activeCloset={personalCalendarCloset}
-              garments={activeGarments}
+              garments={garments}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}

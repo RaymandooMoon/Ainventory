@@ -22,25 +22,24 @@ const VALID_STATUS_SET = new Set(GARMENT_STATUSES);
 const INACTIVE_STATUS_SET = new Set(INACTIVE_CLOSET_STATUSES);
 
 export function normalizeGarmentStatus(raw) {
-  const token = String(raw ?? '')
-    .trim()
-    .toLowerCase();
+  if (typeof raw !== 'string') return null;
+  const token = raw.trim().toLowerCase();
   if (!VALID_STATUS_SET.has(token)) return null;
   return token;
 }
 
 export function isActiveClosetGarment(garment) {
   if (!garment || typeof garment !== 'object') return false;
-  const token = String(garment.status ?? '')
-    .trim()
-    .toLowerCase();
+  if (typeof garment.status !== 'string') return true;
+  const token = garment.status.trim().toLowerCase();
   if (!token) return true;
   return !INACTIVE_STATUS_SET.has(token);
 }
 
 export function isDonatedGarment(garment) {
   if (!garment || typeof garment !== 'object') return false;
-  return String(garment.status ?? '').trim().toLowerCase() === 'donated';
+  if (typeof garment.status !== 'string') return false;
+  return garment.status.trim().toLowerCase() === 'donated';
 }
 
 export function filterActiveClosetGarments(garments) {
