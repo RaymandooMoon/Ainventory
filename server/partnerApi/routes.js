@@ -26,7 +26,6 @@ import {
 import {
   SANDBOX_MANNEQUINS,
   decodePartnerGarmentBase64,
-  fetchAllowlistedGarmentImage,
   hostMatchesAllowlist,
   isPartnerApiEnabled,
   isPartnerSandboxLiveAiEnabled,
@@ -85,8 +84,6 @@ export function createPartnerApiRouter(options) {
   const db = options?.db;
   const env = options?.env || process.env;
   const logger = options?.logger ?? null;
-  const fetchImpl = options?.fetchImpl || globalThis.fetch;
-  const hasCustomFetch = typeof options?.fetchImpl === 'function';
   const liveTryOnImpl = options?.liveTryOnImpl || runSandboxLiveVtonPipeline;
   const nowFn = typeof options?.now === 'function' ? options.now : () => Date.now();
   const tryonLimiter = options?.rateLimiter || createPerMinuteLimiter();
@@ -199,23 +196,7 @@ export function createPartnerApiRouter(options) {
       }
 
       let packshot = parsed.garment.decodedBase64;
-      if (!packshot && parsed.garment.imageUrl && parsed.garment.imageHostname) {
-        const fetched = await fetchAllowlistedGarmentImage(
-          parsed.garment.imageUrl,
-          parsed.garment.imageHostname,
-          { fetchImpl, skipDnsCheck: hasCustomFetch }
-        );
-        if (!fetched.ok) {
-          await releasePartnerUsageReservation(db, {
-            keyId: key.id,
-            month,
-            callsDelta: 1,
-            costKrwDelta: costPerCallKrw,
-          }).catch(() => {});
-          return res.status(400).json({ error: fetched.error || 'GARMENT_IMAGE_FETCH_FAILED', requestId });
-        }
-        packshot = fetched;
-      }
+      // Partner image URLs are refused at parse time; the garment always arrives as base64.
 
       const liveResult = await liveTryOnImpl({
         mannequin: parsed.mannequin,

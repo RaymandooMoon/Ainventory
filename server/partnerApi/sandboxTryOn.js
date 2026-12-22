@@ -331,24 +331,17 @@ export function validateTryOnRequestBody(rawBody, env = process.env) {
     return fail('INVALID_GARMENT_IMAGE');
   }
 
-  const rawImageUrl = typeof garment.imageUrl === 'string' ? garment.imageUrl.trim() : '';
+  // The server never fetches a partner-supplied URL for now: resolving and connecting cannot be
+  // pinned to the same address here, so private-network blocking could not be guaranteed (SSRF).
+  if (typeof garment.imageUrl === 'string' && garment.imageUrl.trim()) return fail('IMAGE_URL_NOT_SUPPORTED_YET');
   const rawBase64 = typeof garment.base64 === 'string' ? garment.base64.trim() : '';
-  if (rawImageUrl && rawBase64) return fail('PROVIDE_IMAGE_URL_OR_BASE64');
-  if (!rawImageUrl && !rawBase64) return fail('GARMENT_IMAGE_REQUIRED');
+  if (!rawBase64) return fail('GARMENT_IMAGE_REQUIRED');
 
-  let validatedImageUrl = null;
-  let validatedImageHostname = null;
-  let decodedBase64 = null;
-  if (rawImageUrl) {
-    const urlCheck = validatePartnerGarmentImageUrl(rawImageUrl, env);
-    if (!urlCheck.ok) return fail(urlCheck.error);
-    validatedImageUrl = urlCheck.url;
-    validatedImageHostname = urlCheck.hostname;
-  } else {
-    const b64Check = decodePartnerGarmentBase64(rawBase64, MAX_GARMENT_IMAGE_BYTES);
-    if (!b64Check.ok) return fail(b64Check.error);
-    decodedBase64 = b64Check;
-  }
+  const validatedImageUrl = null;
+  const validatedImageHostname = null;
+  const b64Check = decodePartnerGarmentBase64(rawBase64, MAX_GARMENT_IMAGE_BYTES);
+  if (!b64Check.ok) return fail(b64Check.error);
+  const decodedBase64 = b64Check;
 
   return {
     ok: true,

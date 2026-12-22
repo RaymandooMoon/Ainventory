@@ -19,7 +19,7 @@
 
 - **API 전체 스위치 (`PARTNER_API_ENABLED`)**: 기본 꺼짐. 값이 `true`일 때만 동작하며, 그 외에는 모든 경로가 `404`를 반환합니다.
 - **시뮬레이션 모드 (기본값, `PARTNER_SANDBOX_LIVE_AI` 미설정 또는 `true` 아님)**: 외부 AI 모델을 호출하지 않고, 선택한 샘플 마네킹에 대응하는 사전 제작 쇼케이스 이미지를 결정적으로 반환합니다. 응답에 `{ "sandbox": true, "simulated": true }`가 명시됩니다.
-- **샌드박스 실 AI 모드 (`PARTNER_SANDBOX_LIVE_AI=true`)**: 선택한 고정 샘플 마네킹과 파트너 의류 이미지에 대해서만 기존 `server/vton` 파이프라인을 실행해 결과 이미지를 반환합니다(`{ "sandbox": true, "simulated": false }`).
+- **샌드박스 실 AI 모드 (`PARTNER_SANDBOX_LIVE_AI=true`)**: 선택한 고정 샘플 마네킹과 파트너 의류 이미지에 대해서만 기존 `server/vton` 파이프라인을 실행해 결과 이미지를 반환합니다(`{ "sandbox": true, "simulated": false }`). **단, 공유(분산) 분당 레이트 리미터와 실제 AI 청구 비용 기반 계량이 모두 도입되기 전까지 `PARTNER_SANDBOX_LIVE_AI`는 반드시 꺼짐 상태를 유지해야 합니다.**
 
 ---
 
@@ -84,7 +84,7 @@ node scripts/partner-api-keys.mjs revoke --id <keyId>
 
 - `category`: `server/vton/constants.js`의 허용 슬롯 enum만 통과합니다.
 - `brand`, `sku`: 선택 문자열이며 각각 최대 60자로 제한합니다.
-- `garment.imageUrl`: `https://` 전용, 사설·루프백·메타데이터 IP 차단, 환경변수 `PARTNER_GARMENT_HOSTS` 패턴 화이트리스트 일치 필수. **`PARTNER_GARMENT_HOSTS`가 비어 있으면 모든 외부 URL을 거부하고 요청 본문의 `garment.base64`만 허용합니다.**
+- `garment.imageUrl`: 지금은 받지 않습니다(`IMAGE_URL_NOT_SUPPORTED_YET`). 서버가 파트너가 준 주소에 접속하지 않도록, 옷 이미지는 `garment.base64`(JPEG·PNG·WebP, 4MB 이하)로만 받습니다. 접속 시점 주소 고정과 네트워크 차단이 갖춰진 뒤에 다시 검토합니다.
 - `garment.base64`: 디코딩 기준 최대 4 MB, PNG/JPEG/WEBP 매직 바이트 검증 통과 필수.
 - 허용 목록 밖의 알 수 없는 필드가 포함된 요청은 `400`으로 거절합니다.
 
@@ -122,4 +122,3 @@ node scripts/partner-api-keys.mjs revoke --id <keyId>
 | `PARTNER_API_ENABLED` | 꺼짐 (미설정) | `true`일 때만 `/api/partner/v1` 활성화. 그 외 모든 경로 `404`. |
 | `PARTNER_SANDBOX_LIVE_AI` | 꺼짐 (미설정) | `true`일 때만 샘플 마네킹에 실제 VTON 파이프라인 실행. 기본은 시뮬레이션 결과 반환. |
 | `SANDBOX_COST_KRW` | `150` | 샌드박스 try-on 1호출당 작업 전 선예약하는 추정 비용(원, 정수). |
-| `PARTNER_GARMENT_HOSTS` | 비어 있음 | `garment.imageUrl` 허용 호스트 목록(쉼표 구분, 예: `cdn.brand.kr,*.assets.brand.kr`). 비어 있으면 `base64`(4MB 이하)만 허용. |

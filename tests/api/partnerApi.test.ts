@@ -258,12 +258,13 @@ describe('Brand VTON Partner API (/api/partner/v1) — sandbox integration tests
     }
     assertNoMemberDataInResponse(mRes.json, 'GET /sandbox/mannequins');
 
-    // Rejects imageUrl when PARTNER_GARMENT_HOSTS is empty
+    // Image URLs are refused outright: the server never fetches a partner-supplied address
     const disallowedUrl = await partnerFetch('POST', '/sandbox/tryon', issued.key, {
       mannequinId: mannequins[0].id,
       garment: { imageUrl: 'https://cdn.partner.example/top.webp', category: 'top' },
     });
     assert.equal(disallowedUrl.status, 400);
+    assert.equal(disallowedUrl.json.error, 'IMAGE_URL_NOT_SUPPORTED_YET');
 
     // Rejects bad category, >60 brand/sku, and oversized >4MB base64 without consuming usage
     const badCat = await partnerFetch('POST', '/sandbox/tryon', issued.key, {
@@ -308,18 +309,24 @@ describe('Brand VTON Partner API (/api/partner/v1) — sandbox integration tests
     assert.equal(usageObj.costKrw, 150);
     assertNoMemberDataInResponse(tryon.json, 'POST /sandbox/tryon');
 
-    // Allowlisted PARTNER_GARMENT_HOSTS permits HTTPS imageUrl
+    // Even with a host allowlist set, URLs stay refused and nothing is fetched
     process.env.PARTNER_GARMENT_HOSTS = 'cdn.brand.example';
     try {
-      const urlOk = await partnerFetch('POST', '/sandbox/tryon', issued.key, {
+      const urlStill = await partnerFetch('POST', '/sandbox/tryon', issued.key, {
         mannequinId: mannequins[1].id,
-        garment: { imageUrl: 'https://cdn.brand.example/item.webp?sig=secretqs', category: 'outer' },
+        garment: { imageUrl: 'https://cdn.brand.example/item.webp', category: 'outer' },
       });
-      assert.equal(urlOk.status, 200);
-      assert.equal(urlOk.json.simulated, true);
+      assert.equal(urlStill.status, 400);
+      assert.equal(urlStill.json.error, 'IMAGE_URL_NOT_SUPPORTED_YET');
     } finally {
       delete process.env.PARTNER_GARMENT_HOSTS;
     }
+    // A second accepted call, by base64, so the usage counters below see two calls
+    const second = await partnerFetch('POST', '/sandbox/tryon', issued.key, {
+      mannequinId: mannequins[1].id,
+      garment: { base64: TINY_PNG_BASE64, category: 'outer' },
+    });
+    assert.equal(second.status, 200);
 
     // GET /usage returns only this key's counters and limits
     const usageRes = await partnerFetch('GET', '/usage', issued.key);

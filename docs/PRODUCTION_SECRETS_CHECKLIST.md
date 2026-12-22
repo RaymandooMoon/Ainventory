@@ -4,7 +4,7 @@
 > 새로운 운영 시크릿이 추가되어 `main`에 반영될 때마다 GitHub Actions([`pending-secrets-notify.yml`](../.github/workflows/pending-secrets-notify.yml))가 미등록 항목을 모아 대표님 이메일(`raymond@ainvtry.com`)로 자동 발송합니다.
 
 - **최종 갱신일**: `2026-12-22`
-- **미등록(대기) 항목**: **51건** (P0: 8건 · P1: 20건 · P2: 23건)
+- **미등록(대기) 항목**: **50건** (P0: 8건 · P1: 20건 · P2: 22건)
 - **체크리스트 내 완료 항목**: 12건
 - **GitHub Secrets 설정 경로**: https://github.com/RaymandooMoon/Ainventory/settings/secrets/actions
 - **GCP Secret Manager 경로**: https://console.cloud.google.com/security/secret-manager?project=ainventory-514018
@@ -111,7 +111,6 @@ iOS TestFlight 자동 업로드, 해외 Stripe 결제, AI 쿼터 커스터마이
 | ⬜ 미등록 | `PARTNER_API_ENABLED` | Cloud Run Env, Render Env | 브랜드 VTON 파트너 샌드박스 API(`/api/partner/v1`)를 켜는 일반 설정값입니다. 기본값은 꺼짐이며 `true`가 아니면 모든 경로가 404를 반환합니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 일반 환경변수 설정입니다. 샌드박스 개방 시에만 `true`로 설정하세요(기본 꺼짐). |
 | ⬜ 미등록 | `PARTNER_SANDBOX_LIVE_AI` | Cloud Run Env, Render Env | 파트너 샌드박스 `POST /api/partner/v1/sandbox/tryon`에서 샘플 마네킹 대상 실제 VTON AI 파이프라인 실행을 켜는 일반 설정값입니다. 기본값은 꺼짐이며 꺼져 있으면 고정 쇼케이스 시뮬레이션 결과를 반환합니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 일반 환경변수 설정입니다. 실제 AI 합성을 시험할 때만 `true`로 설정하세요(기본 꺼짐). |
 | ⬜ 미등록 | `SANDBOX_COST_KRW` | Cloud Run Env, Render Env | 파트너 샌드박스 try-on 호출 1건당 작업 전 선예약하는 추정 AI 비용(원, KRW) 설정값입니다. 비워 두면 기본값 150이 적용됩니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 정수 설정값입니다(예: 150). |
-| ⬜ 미등록 | `PARTNER_GARMENT_HOSTS` | Cloud Run Env, Render Env | 파트너 try-on 요청의 `garment.imageUrl`(HTTPS 전용)에 허용할 호스트 패턴 목록(쉼표 구분, 예: `cdn.brand.kr,*.assets.brand.kr`)입니다. 비워 두면 외부 URL을 모두 차단하고 요청 본문의 `base64`(최대 4MB)만 허용합니다. 비밀 값이 아닙니다. | 발급할 시크릿이 아니라 일반 환경변수 설정입니다. 심사 완료된 파트너 CDN 호스트만 쉼표로 구분해 등록하세요. |
 
 ---
 

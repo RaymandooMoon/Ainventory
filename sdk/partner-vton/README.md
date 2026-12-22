@@ -59,23 +59,9 @@ const summary = await client.usage();
 process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
 ```
 
-## Using Allowlisted `imageUrl`
+## Garment images
 
-When the server configures `PARTNER_GARMENT_HOSTS`, you may pass an HTTPS `garment.imageUrl` on an allowlisted host instead of `base64`:
-
-```js
-const result = await client.tryOn({
-  mannequinId: 'sbx_mannequin_photoreal_m',
-  garment: {
-    imageUrl: 'https://cdn.partner.example/garments/coat-01.webp',
-    category: 'outer',
-    brand: 'Atelier Sample',
-    sku: 'FW26-COAT-01',
-  },
-});
-```
-
-If `PARTNER_GARMENT_HOSTS` is empty on the server, external URLs are rejected and only `garment.base64` (up to 4 MB) is accepted.
+Send the garment as `garment.base64` (JPEG, PNG or WebP, up to 4 MB). Image URLs are refused for now (`IMAGE_URL_NOT_SUPPORTED_YET`): the server does not fetch partner-supplied addresses.
 
 ## Rules & Security
 
