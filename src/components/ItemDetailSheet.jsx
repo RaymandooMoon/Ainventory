@@ -39,7 +39,7 @@ import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../share
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
-import { apiFetch, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
+import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -96,12 +96,16 @@ async function loadGarmentSourceAsDataUrl(rawUrl) {
   if (!trimmed) return null;
   if (trimmed.startsWith('data:image/')) return trimmed;
 
-  const resolvedUrl = withPublicBaseUrl(trimmed);
+  const resolvedUrl = new URL(withPublicBaseUrl(trimmed), document.baseURI);
+  const apiOrigin = new URL(getConfiguredApiBaseUrl(), window.location.href).origin;
+  const trusted =
+    resolvedUrl.origin !== 'null' &&
+    (resolvedUrl.origin === window.location.origin || resolvedUrl.origin === apiOrigin);
   const headers = {};
-  const token = getStoredToken();
+  const token = trusted ? getStoredToken() : null;
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(resolvedUrl, { credentials: 'include', headers });
+  const res = await fetch(resolvedUrl.href, { credentials: trusted ? 'include' : 'omit', headers });
   if (!res.ok) return null;
   const blob = await res.blob();
   if (!blob || blob.size === 0 || blob.size > 8 * 1024 * 1024) return null;

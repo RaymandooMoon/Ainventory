@@ -84,7 +84,7 @@ export function createPerMinuteLimiter({
   const safeWindowMs = Math.max(1000, Math.floor(Number(windowMs) || PER_MINUTE_WINDOW_MS));
   const safeMaxBuckets = Math.max(16, Math.floor(Number(maxBuckets) || MAX_RATE_BUCKETS));
 
-  function sweep(nowMs) {
+  function sweep(nowMs, key) {
     if (buckets.size > 256) {
       for (const [k, stamps] of buckets.entries()) {
         const active = stamps.filter((t) => nowMs - t < safeWindowMs);
@@ -92,7 +92,7 @@ export function createPerMinuteLimiter({
         else buckets.set(k, active);
       }
     }
-    while (buckets.size >= safeMaxBuckets) {
+    while (!buckets.has(key) && buckets.size >= safeMaxBuckets) {
       const oldestKey = buckets.keys().next().value;
       if (oldestKey === undefined) break;
       buckets.delete(oldestKey);
@@ -108,7 +108,7 @@ export function createPerMinuteLimiter({
     const key = String(bucketKey || '').trim();
     const safeLimit = Math.max(1, Math.floor(Number(limit) || 1));
     const currentMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
-    sweep(currentMs);
+    sweep(currentMs, key);
 
     const existing = buckets.get(key) || [];
     const active = existing.filter((t) => currentMs - t < safeWindowMs);

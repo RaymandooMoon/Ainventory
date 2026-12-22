@@ -166,7 +166,10 @@ export default function ProSubscriptionModal({
         script.setAttribute('data-loaded', '1');
         resolve();
       };
-      script.onerror = () => reject(new Error('결제 SDK를 불러오지 못했어요.'));
+      script.onerror = () => {
+        script.remove();
+        reject(new Error('결제 SDK를 불러오지 못했어요.'));
+      };
       document.head.appendChild(script);
     });
 

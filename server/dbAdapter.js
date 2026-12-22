@@ -241,9 +241,6 @@ function wrapSyncSqliteDriver(rawDb, driverName, closeSync) {
         try {
           const result = await sqliteTxStorage.run(1, () => fn(adapter));
           rawDb.exec('COMMIT;');
-          if (typeof rawDb._flushAfterCommit === 'function') {
-            rawDb._flushAfterCommit();
-          }
           return result;
         } catch (err) {
           try {
@@ -487,15 +484,11 @@ export async function createDatabaseAdapter({
   };
 
   const wasmRaw = {
-    _flushAfterCommit: () => {
-      inTx = false;
-      flushToDiskAtomically();
-    },
     exec(sql) {
       const trimmed = String(sql || '').trim().toUpperCase();
       if (trimmed.startsWith('BEGIN')) inTx = true;
       wasmDb.exec(sql);
-      if (trimmed.startsWith('COMMIT') || trimmed.startsWith('ROLLBACK')) {
+      if (/^(?:COMMIT|ROLLBACK)(?:\s+TRANSACTION)?\s*;?$/.test(trimmed)) {
         inTx = false;
       }
       persist();

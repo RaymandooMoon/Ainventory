@@ -11,7 +11,7 @@ import db, {
   computeVerificationHash,
   ensureSiteDemoAccount,
   hashPassword,
-  verifyPassword,
+  verifyPasswordAsync,
 } from '../db.js';
 import { createOnboardingDemoVisitorAccount } from '../onboardingDemoAccount.js';
 import { resolvePublicOrigin } from '../googleOAuthService.js';
@@ -634,9 +634,7 @@ async function handleLogin(req, res, deps) {
         .prepare('SELECT * FROM users WHERE username = ? OR lower(email) = lower(?)')
         .get(idClean, idClean)
     : null;
-  const passwordValid = user
-    ? verifyPassword(pwStr, user.password_hash)
-    : (verifyPassword(pwStr, DUMMY_PASSWORD_HASH), false);
+  const passwordValid = await verifyPasswordAsync(pwStr, user ? user.password_hash : DUMMY_PASSWORD_HASH);
 
   if (!user || !passwordValid) {
     return res.status(401).json({ error: '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.' });

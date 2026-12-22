@@ -690,7 +690,13 @@ export default function LoginView({
       const startUrl = trimmedInviteCode
         ? `${baseStartUrl}&inviteCode=${encodeURIComponent(trimmedInviteCode)}`
         : baseStartUrl;
-      await openExternalOAuthUrl(startUrl);
+      try {
+        const result = await openExternalOAuthUrl(startUrl);
+        if (result === 'native_browser') setLoadingAction(null);
+      } catch (err) {
+        setLoadingAction(null);
+        setError(localizeApiMessage(err?.message || String(err || ''), lang));
+      }
       return;
     }
 
@@ -804,7 +810,10 @@ export default function LoginView({
         if (window.AppleID?.auth) resolve(window.AppleID.auth);
         else reject(new Error('Apple Auth SDK did not initialize'));
       };
-      script.onerror = () => reject(new Error('Failed to load Apple Auth SDK'));
+      script.onerror = () => {
+        script.remove();
+        reject(new Error('Failed to load Apple Auth SDK'));
+      };
       document.head.appendChild(script);
     });
 

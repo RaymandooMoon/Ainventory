@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -72,7 +73,9 @@ export function hashPassword(password, salt = crypto.randomBytes(16).toString('h
   return `${salt}:${hash}`;
 }
 
-export function verifyPassword(password, stored) {
+const scryptAsync = promisify(crypto.scrypt);
+
+function parsePasswordHash(password, stored) {
   if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
     return false;
   }
@@ -85,10 +88,23 @@ export function verifyPassword(password, stored) {
   if (!salt || !originalHash || originalHash.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(originalHash)) {
     return false;
   }
-  const bufA = crypto.scryptSync(password, salt, 64);
-  const bufB = Buffer.from(originalHash, 'hex');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  return { salt, expected: Buffer.from(originalHash, 'hex') };
+}
+
+function matchesPasswordHash(actual, expected) {
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+export function verifyPassword(password, stored) {
+  const parsed = parsePasswordHash(password, stored);
+  if (!parsed) return false;
+  return matchesPasswordHash(crypto.scryptSync(password, parsed.salt, 64), parsed.expected);
+}
+
+export async function verifyPasswordAsync(password, stored) {
+  const parsed = parsePasswordHash(password, stored);
+  if (!parsed) return false;
+  return matchesPasswordHash(await scryptAsync(password, parsed.salt, 64), parsed.expected);
 }
 
 export function computeVerificationHash(username, email, verifiedAt) {

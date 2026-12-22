@@ -653,7 +653,6 @@ export default function StoreModal({
 
       {portalOpen && activeOutcome ? (
         <GachaPortalErrorBoundary
-          key={`${activeOutcome.background?.id || 'portal'}-${activeOutcome.newStackCount ?? 0}`}
           lang={lang}
           outcome={activeOutcome}
           batchResults={activeBatch?.results ?? null}
