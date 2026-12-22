@@ -1602,7 +1602,7 @@
     '추가비 없음': 'No Extra GPU',
     '배경·피부톤 기기 내': 'On-Device BG & Skin-Tone',
     '탈퇴 시 파기': 'Purge on Delete',
-    'Gemini API(Google) 사용 · Vertex AI 전환 준비 완료': 'Gemini API (Google) in use · Vertex AI switch ready',
+    'Gemini API · Vertex 전환 준비': 'Gemini API · Vertex-ready',
     '01 · 글로벌 중고 의류 $289B → $393B (2025→2030)': '01 · Global Resale $289B → $393B (2025→2030)',
     '02 · AI 가상 피팅 SW $9.81B → $23.94B (2026→2031)': '02 · Virtual Fitting SW $9.81B → $23.94B (2026→2031)',
     '04 · EU 대기업 미판매 의류 폐기 금지 (시장 신호)': '04 · EU Unsold-Apparel Ban (Enterprise Signal)',
