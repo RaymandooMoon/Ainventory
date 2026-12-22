@@ -382,9 +382,12 @@ export function registerNewsletterRoutes(router, deps) {
     if (!email || !Number.isFinite(ts) || Math.abs(Date.now() - ts) > 5 * 60 * 1000 || !sig) {
       return res.status(401).json({ ok: false, code: 'UNAUTHORIZED' });
     }
+    // Bind the read-only check to its own signature so it cannot authorize a subscription.
+    const checkOnly = body.checkOnly === true;
+    const action = checkOnly ? 'check' : 'subscribed';
     const expectedSig = crypto
       .createHmac('sha256', syncSecret)
-      .update(`${ts}:${email}:subscribed`)
+      .update(`${ts}:${email}:${action}`)
       .digest('hex');
     if (!timingSafeStringEquals(expectedSig, sig)) {
       return res.status(401).json({ ok: false, code: 'UNAUTHORIZED' });
@@ -395,6 +398,7 @@ export function registerNewsletterRoutes(router, deps) {
     const existing = await db
       .prepare('SELECT id FROM newsletter_subscribers WHERE email = ?')
       .get(email);
+    if (checkOnly) return res.json({ ok: true, status: 'ready' });
     if (existing) {
       await db
         .prepare(

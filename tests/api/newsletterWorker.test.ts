@@ -173,10 +173,28 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(calls.length, 0);
   });
 
+  it('blocks edge mail without a usable sync secret', async () => {
+    let calls = 0;
+    const worker = createWorkerHandler(async () => {
+      calls++;
+      return makeJsonResponse({});
+    });
+    for (const secret of ['', '   too-short       ']) {
+      const response = await worker.fetch(newsletterPost('subscribe', { email: 'edge@example.com', consent: true }),
+        { RESEND_API_KEY: 'stub', NEWSLETTER_SYNC_SECRET: secret });
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).code, 'NEWSLETTER_STORAGE_FAILED');
+    }
+    assert.equal(calls, 0);
+  });
+
   it('requires successful persistence for Edge HMAC Double Opt-In via 6-digit OTP AND one-click magic link without D1/KV', async () => {
     let syncOk = false;
     const calls: RecordedFetch[] = [];
     const worker = createWorkerHandler(async (url, init) => {
+      if (String(url).endsWith('/sync-verified') && JSON.parse(String(init?.body)).checkOnly) {
+        return makeJsonResponse({ ok: true, status: 'ready' });
+      }
       calls.push({
         url: String(url),
         method: String(init?.method || 'GET'),
@@ -191,6 +209,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
 
     const env = {
       RESEND_API_KEY: ['stub', 'edge', 'resend'].join('-'),
+      NEWSLETTER_SYNC_SECRET: 'test-only-sync-secret',
       NEWSLETTER_NOTIFY_EMAIL: 'raymond@ainvtry.com',
       NEWSLETTER_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B2/C3',
       NEWSLETTER_WEBHOOK_SECRET: ['stub', 'hook', '999'].join('-'),
@@ -255,8 +274,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     const verify = () => newsletterPost('verify', {
       email: 'mbo88@naver.com', code, challengeToken: subBody.challengeToken,
     });
-    assert.equal((await worker.fetch(verify(), env)).status, 503);
-    Object.assign(env, { NEWSLETTER_SYNC_SECRET: 'test-only-sync-secret' });
+    assert.equal((await worker.fetch(verify(), { ...env, NEWSLETTER_SYNC_SECRET: '' })).status, 503);
     assert.equal((await worker.fetch(verify(), env)).status, 503);
     assert.equal(calls.length, 2);
     syncOk = true;
@@ -479,6 +497,42 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal((await post('garments', 11 * mb)).status, 200);
     assert.equal((await post('authenticity/submissions', 11 * mb)).status, 200);
     assert.equal((await post('vton/jobs', 15 * mb + 1)).status, 413);
+  });
+
+  it('returns 503 without sending mail when KV cannot save the challenge', async () => {
+    let sent = false;
+    const worker = createWorkerHandler(async () => {
+      sent = true;
+      return makeJsonResponse({});
+    });
+    const kv = { ...createFakeKv(), async put() { throw new Error('write failed'); } };
+    const res = await worker.fetch(newsletterPost('subscribe', { email: 'write@example.com', consent: true }),
+      { NEWSLETTER_KV: kv, RESEND_API_KEY: 'stub' });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, 'NEWSLETTER_STORAGE_FAILED');
+    assert.equal(sent, false);
+  });
+
+  it('saves KV before delivery and invalidates failed mail for immediate retry', async () => {
+    const kv = createFakeKv();
+    const email = 'retry@example.com';
+    const key = 'newsletter:sub:' + email;
+    const env = { NEWSLETTER_KV: kv, RESEND_API_KEY: 'stub' };
+    let pending = false;
+    let token = '';
+    const worker = createWorkerHandler(async (_, init) => {
+      if (token) return makeJsonResponse({ id: 'ok' });
+      pending = Boolean((await kv.get(key, 'json'))?.verification_token_hash);
+      token = extractCodeAndLinkFromResendBody(String(init?.body)).token;
+      return makeJsonResponse({}, 400);
+    });
+    const subscribe = () => worker.fetch(newsletterPost('subscribe', { email, consent: true }), env);
+    const res = await subscribe();
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).code, 'EMAIL_SEND_FAILED');
+    assert.ok(pending);
+    assert.equal((await worker.fetch(newsletterPost('verify', { email, token }), env)).status, 400);
+    assert.equal((await subscribe()).status, 202);
   });
 
   it('completes KV Double Opt-In via one-click verification link token', async () => {

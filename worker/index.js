@@ -936,14 +936,15 @@ async function forwardNewsletterToUpstream(pathSuffix, payload, env, fetchImpl, 
   return { ok: false, status: lastStatus, data: null };
 }
 
-async function mirrorVerifiedToUpstream({ email, lang, source }, env, fetchImpl) {
+async function syncNewsletterUpstream({ email, lang, source, checkOnly = false }, env, fetchImpl) {
   const syncSecret = String(env?.NEWSLETTER_SYNC_SECRET || '').trim();
   if (syncSecret.length < 16) return;
   const ts = String(Date.now());
-  const sig = await hmacHex(syncSecret, `${ts}:${email}:subscribed`);
+  const action = checkOnly ? 'check' : 'subscribed';
+  const sig = await hmacHex(syncSecret, `${ts}:${email}:${action}`);
   return forwardNewsletterToUpstream(
     'sync-verified',
-    { email, lang, source },
+    checkOnly ? { email, checkOnly } : { email, lang, source },
     env,
     fetchImpl,
     {
@@ -1155,8 +1156,37 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
 
       const rawToken = generateRandomHex(24);
       const verifyUrl = `${siteOrigin}/?nl_verify=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}`;
+      const [codeHash, tokenHash] = await Promise.all([
+        hashNewsletterSecret(email, code),
+        hashNewsletterSecret(email, rawToken),
+      ]);
+      const kv = env.NEWSLETTER_KV;
+      try {
+        await saveKvPendingChallenge(kv, check.raw, {
+          email, lang, source, codeHash, tokenHash, nowIso, expiresIso,
+        });
+      } catch {
+        return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
+      }
+
       const mail = await sendEdgeVerificationEmail({ email, lang, code, verifyUrl }, env, fetchImpl);
       if (!mail.sent) {
+        try {
+          const key = `${KV_SUB_PREFIX}${email}`;
+          const current = await kv.get(key, 'json');
+          if (current?.status === 'pending' && current.verification_token_hash === tokenHash) {
+            await kv.put(key, JSON.stringify({
+              ...current,
+              status: check.raw?.status === 'unsubscribed' ? 'unsubscribed' : 'pending',
+              verification_code_hash: null,
+              verification_token_hash: null,
+              verification_expires_at: null,
+              verification_sent_at: null,
+            }));
+          }
+        } catch {
+          // Cleanup is best effort. Preserve the delivery error.
+        }
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1164,20 +1194,6 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
           env
         );
       }
-
-      const [codeHash, tokenHash] = await Promise.all([
-        hashNewsletterSecret(email, code),
-        hashNewsletterSecret(email, rawToken),
-      ]);
-      await saveKvPendingChallenge(env.NEWSLETTER_KV, check.raw, {
-        email,
-        lang,
-        source,
-        codeHash,
-        tokenHash,
-        nowIso,
-        expiresIso,
-      });
 
       return buildJsonResponse(
         {
@@ -1210,6 +1226,11 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         env,
         { 'Retry-After': String(cooldown.retryAfterSec) }
       );
+    }
+
+    const sync = await syncNewsletterUpstream({ email, checkOnly: true }, env, fetchImpl);
+    if (!sync?.ok || sync.data?.ok !== true || sync.data.status !== 'ready') {
+      return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
     }
 
     const secret = resolveSigningSecret(env);
@@ -1381,7 +1402,7 @@ async function handleNewsletterVerify(request, env, ctx, fetchImpl) {
           fetchImpl
         )
       );
-      schedule(mirrorVerifiedToUpstream({ email, lang: result.lang, source: result.source }, env, fetchImpl));
+      schedule(syncNewsletterUpstream({ email, lang: result.lang, source: result.source }, env, fetchImpl));
     }
     return buildJsonResponse(
       {
@@ -1436,7 +1457,7 @@ async function handleNewsletterVerify(request, env, ctx, fetchImpl) {
           fetchImpl
         )
       );
-      schedule(mirrorVerifiedToUpstream({ email, lang: result.lang, source: result.source }, env, fetchImpl));
+      schedule(syncNewsletterUpstream({ email, lang: result.lang, source: result.source }, env, fetchImpl));
     }
     return buildJsonResponse(
       {
@@ -1531,7 +1552,7 @@ async function handleNewsletterVerify(request, env, ctx, fetchImpl) {
     const source = ALLOWED_SOURCES.has(verifiedPayload.s) ? verifiedPayload.s : 'site_modal';
 
     if (!alreadyConsumed) {
-      const sync = await mirrorVerifiedToUpstream({ email, lang, source }, env, fetchImpl);
+      const sync = await syncNewsletterUpstream({ email, lang, source }, env, fetchImpl);
       if (!sync?.ok || sync.data?.ok !== true || sync.data.status !== 'subscribed') {
         return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
       }
