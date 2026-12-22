@@ -1,4 +1,5 @@
 import '../devHq.css';
+import { seoulTime } from './devLiveBoardModel.ts';
 import './execSuiteSlice.css';
 import { DESK_PROP_IDS, DESK_PROP_LABELS_KO } from './execSuiteSceneData.ts';
 import { QUICK_COMMAND_CHIPS } from './execSliceShared.ts';
@@ -32,6 +33,7 @@ export function renderActorInspector(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { ctrlRef, hudHidden, publicViewMode, setSelected, snapshot, activityLog, commandInput, setCommandInput, commandSending, commandFeedback, brainModels, agentBrainProfiles, workerStatus, brainThinkingAgentId, brainErrorByAgent, triggerAgentBrainThink, handleUpdateAgentBrain, sendDirectiveText, handleSendDirectCommand, isNoir, handleToggleFollow, selectedLive } = v;
+  const speech = selectedLive && v.devBoard.speech[selectedLive.id];
   return (
 !hudHidden && !publicViewMode && selectedLive && (
           <aside
@@ -90,6 +92,21 @@ export function renderActorInspector(
                 ✕
               </button>
             </div>
+            {speech && (
+              <section className={`dev-board dev-board-section dev-board-history ${isNoir ? 'is-noir' : 'is-day'}`}>
+                <h3>{v.devBoard.copy.history}</h3>
+                <table data-testid="dev-board-history" aria-label={v.devBoard.copy.history}>
+                  <tbody>
+                    {speech.history.map((line, index) => (
+                      <tr key={`${line.atIso}-${index}`}>
+                        <td className="is-fit"><time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now)}</time></td>
+                        <td>{line.text}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
             <div style={{ marginTop: 9, fontSize: 11, opacity: 0.85, display: 'flex', flexDirection: 'column', gap: 4 }}>
               <div>
                 현재 공간:{' '}
@@ -282,7 +299,7 @@ export function renderActorInspector(
                   >
                     {isThinking ? '모델 사고 중...' : '지금 스스로 생각하고 행동하기'}
                   </button>
-                  {selectedLive.lastBrainThought && (
+                  {!speech && selectedLive.lastBrainThought && (
                     <div
                       data-testid="slice-agent-last-thought"
                       style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.38 }}
@@ -414,31 +431,33 @@ export function renderActorInspector(
               </div>
             )}
 
-            <div
-              style={{
-                marginTop: 8,
-                padding: '7px 9px',
-                borderRadius: 8,
-                fontSize: 11.5,
-                lineHeight: 1.4,
-                background: isNoir ? 'rgba(255,255,255,0.06)' : 'rgba(24,24,27,0.05)',
-              }}
-            >
-              {selectedLive.statusKo}
-              {selectedLive.latestExternalUrl && (
-                <div style={{ marginTop: 5 }}>
-                  <a
-                    href={selectedLive.latestExternalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="slice-actor-external-link"
-                    style={{ fontSize: 11, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
-                  >
-                    원본 PR · 아티팩트 열기 ↗
-                  </a>
-                </div>
-              )}
-            </div>
+            {(!speech || selectedLive.latestExternalUrl) && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '7px 9px',
+                  borderRadius: 8,
+                  fontSize: 11.5,
+                  lineHeight: 1.4,
+                  background: isNoir ? 'rgba(255,255,255,0.06)' : 'rgba(24,24,27,0.05)',
+                }}
+              >
+                {!speech && selectedLive.statusKo}
+                {selectedLive.latestExternalUrl && (
+                  <div style={{ marginTop: speech ? 0 : 5 }}>
+                    <a
+                      href={selectedLive.latestExternalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="slice-actor-external-link"
+                      style={{ fontSize: 11, fontWeight: 700, color: '#38BDF8', textDecoration: 'none' }}
+                    >
+                      원본 PR · 아티팩트 열기 ↗
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
             <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
               <button
                 type="button"

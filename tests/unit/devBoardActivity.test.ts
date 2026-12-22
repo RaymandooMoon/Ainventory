@@ -1,8 +1,9 @@
 // [UPM-OPS-06] A private activity snapshot is the only source of live work.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardActivityView, isDevBoardDto, type BoardActivity, type BoardActor } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
+import { boardActivityView, boardSpeechView, seoulTime, wrapSpeech, isDevBoardDto, type BoardActivity, type BoardActor } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
 import { createInitialExecutiveAgents, stepExecutiveAutonomousLife } from '../../src/dev-hq/exec-slice/execAutonomousLife.ts';
+import { speechPosition } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
 import { buildSuiteWalkmaskGrid } from '../../src/dev-hq/exec-slice/execSuiteSceneData.ts';
 
 const now = Date.parse('2026-12-22T01:42:00Z');
@@ -115,4 +116,65 @@ test('[UPM-OPS-06] malformed activity is rejected before rendering or scheduling
     ...[{ sinceIso: 'no' }, { lastSeenIso: '12/21/2026' }, { lastDone: { ...forge, ok: true, atIso: 'bad' } },
       { role: 'other' }].map(fields => ({ actors: { Dot: { ...forge, ...fields } } })),
   ]) assert.equal(isDevBoardDto({ ...board, activity: { ...snapshot, ...patch } }), false);
+});
+
+test('[UPM-OPS-06] Dot reviews for Mirror and design work appears under Prism', () => {
+  const activity: BoardActivity = { ...snapshot, actors: {
+    Dot: snapshot.actors.Dot, Gemini: { ...forge, role: 'design', action: 'designing' },
+  } };
+  assert.ok(isDevBoardDto({ ok: true, generatedAtIso: ago(0), github: { repos: [] }, approvals: { items: [] }, activity }));
+  const { rows } = boardActivityView(activity, true, now);
+  assert.ok(rows.some(row => row.startsWith('Mirror · Dot 리뷰 중')));
+  assert.ok(rows.some(row => row.startsWith('Prism · Gemini 시안 작업 중')));
+});
+
+test('[UPM-OPS-06] only real speakers lose demo talk, even after their 30 minute bubble expires', () => {
+  const lines = [
+    { speaker: 'Anchor', text: '오래된 소식', atIso: ago(86400000) },
+    { speaker: 'Prism', text: '시안', atIso: ago(1800000) },
+    { speaker: 'Anchor', text: '<b>그대로</b>', atIso: ago(1799999) },
+  ] as const;
+  assert.deepEqual(boardSpeechView(lines, false, now), {});
+  assert.deepEqual(boardSpeechView([], true, now), {});
+  const view = boardSpeechView(lines, true, now);
+  assert.equal(view['exec-ceo']?.bubble, lines[2].text);
+  assert.deepEqual(view['exec-ceo']?.history, [lines[2], lines[0]]);
+  assert.equal(view['dept-cto-stitch']?.bubble, null);
+  assert.equal(view['dept-cto-stitch']?.history.length, 1);
+  assert.equal(view['exec-aro'], undefined);
+  assert.equal(view['exec-cto'], undefined);
+  assert.equal(boardSpeechView(lines, true, now + 1)['exec-ceo']?.bubble, null);
+});
+
+test('[UPM-OPS-06] two measured rows fit exactly and only overflow calls for More', () => {
+  const measure = (text: string) => Array.from(text).length;
+  assert.deepEqual(wrapSpeech('한글두줄', 2, measure), { rows: ['한글', '두줄'], more: false });
+  assert.deepEqual(wrapSpeech('한글두줄더', 2, measure), { rows: ['한글', '두줄'], more: true });
+  assert.deepEqual(wrapSpeech('A😀', 2, measure), { rows: ['A😀'], more: false });
+  assert.deepEqual(wrapSpeech('한글두줄  ', 2, measure), { rows: ['한글', '두줄'], more: false });
+  assert.deepEqual(wrapSpeech('한글 두줄', 2, measure), { rows: ['한글', '두줄'], more: false });
+});
+
+test('[UPM-OPS-06] malformed lines are rejected and phone bubbles clamp without covering faces', () => {
+  const line = { speaker: 'Anchor', text: '소식', atIso: ago(0) };
+  const board = { ok: true, generatedAtIso: ago(0), github: { repos: [] }, approvals: { items: [] } };
+  assert.equal(isDevBoardDto({ ...board, lines: [line] }), true);
+  for (const lines of [
+    null,
+    Array.from({ length: 41 }, () => line),
+    [{ ...line, speaker: 'Unknown' }],
+    [{ ...line, text: '   ' }],
+    [{ ...line, text: '가'.repeat(141) }],
+    [{ ...line, atIso: '2026-02-30T00:00:00Z' }],
+    [{ ...line, task: '나'.repeat(61) }],
+  ]) assert.equal(isDevBoardDto({ ...board, lines }), false);
+  assert.equal(seoulTime(ago(0), now), '10:42');
+  assert.equal(seoulTime('2026-12-21T14:59:00Z', now), '12/21 23:59');
+  const left = speechPosition(12, 200, 180, 48, 390, []);
+  assert.equal(left.x, 4);
+  const right = speechPosition(385, 200, 180, 48, 390, []);
+  assert.equal(right.x + right.w, 386);
+  const face = { x: 180, y: 160, w: 30, h: 30 };
+  const lifted = speechPosition(195, 200, 180, 48, 390, [face]);
+  assert.ok(lifted.y + lifted.h <= face.y - 4);
 });

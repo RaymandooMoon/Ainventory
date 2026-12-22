@@ -2,8 +2,8 @@
 const ACTIVITY_TTL_MS = 10 * 60_000;
 const LIMIT = 8192;
 const ENGINES = ['Claude', 'OpenCode', 'Gemini', 'Astra', 'Dot'];
-const ROLES = ['forge', 'mirror', 'anchor'];
-const ACTIONS = ['writing', 'reviewing', 'fixing', 'checking', 'deploying', 'waiting', 'idle'];
+const ROLES = ['forge', 'mirror', 'anchor', 'design'];
+const ACTIONS = ['writing', 'reviewing', 'fixing', 'checking', 'deploying', 'designing', 'waiting', 'idle'];
 const PHASES = ['start', 'heartbeat', 'end'];
 const FIELDS = ['engine', 'role', 'action', 'phase', 'label', 'task', 'pr', 'atIso', 'runId', 'seq'];
 const encoder = new TextEncoder();
@@ -43,7 +43,7 @@ const FINISHED = { label: '', task: '', pr: null };
 function actorFields(raw, stored = false) {
   const info = stored && raw?.phase === 'end' ? FINISHED : details(raw);
   if (!info || !ROLES.includes(raw.role) || !ACTIONS.includes(raw.action) || !PHASES.includes(raw.phase)) return null;
-  return { ...info, role: raw.role, action: raw.phase === 'end' ? 'idle' : raw.action, phase: raw.phase };
+  return { ...info, role: raw.role, action: stored && raw.phase === 'end' ? 'idle' : raw.action, phase: raw.phase };
 }
 
 function eventFrom(raw) {
@@ -129,7 +129,82 @@ function mergeActor(old, event) {
   const since = Date.parse(atIso);
   const sinceIso = continuing ? old.sinceIso : new Date(Math.max(now - 86_400_000, Math.min(now, since))).toISOString();
   const lastDone = phase === 'end' ? { label, task, pr, ok, atIso: writtenAtIso } : old?.lastDone ?? null;
-  return { ...fields, ...(phase === 'end' ? FINISHED : {}), sinceIso, lastSeenIso: writtenAtIso, lastDone };
+  return { ...fields, ...(phase === 'end' ? { ...FINISHED, action: 'idle' } : {}), sinceIso, lastSeenIso: writtenAtIso, lastDone };
+}
+
+// Anchor is published directly by the coordinator. No ingest role can write that key.
+const AUTO_SPEAKERS = { forge: 'Forge', mirror: 'Mirror', design: 'Prism' };
+const VERBS = {
+  writing: '코드 작성', reviewing: '리뷰', fixing: '리뷰 수정', checking: '검사',
+  deploying: '배포', designing: '시안 작업',
+};
+
+function hasBatchim(word) {
+  // Dot is read as 닷. The other allowed engine names end in open syllables.
+  if (word === 'Dot') return true;
+  const last = word.replace(/[ ·-]+$/, '').at(-1);
+  if (!last) return false;
+  if (/[0-9]/.test(last)) return '013678'.includes(last);
+  return /[가-힣]/.test(last) && (last.charCodeAt(0) - 0xac00) % 28 !== 0;
+}
+
+function activityText({ engine, fields: { task, action }, phase, ok }) {
+  const subject = engine + (hasBatchim(engine) ? '이' : '가');
+  const verb = VERBS[action];
+  if (phase === 'start') return `${subject} ${task}${hasBatchim(task) ? '을' : '를'} ${verb} 시작했어요`;
+  const ending = ok ? `${hasBatchim(verb) ? '을' : '를'} 마쳤어요` : ' 중 멈췄어요';
+  return `${subject} ${task} ${verb}${ending}`;
+}
+
+function lineText(value, max) {
+  if (typeof value !== 'string') return '';
+  const clean = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim();
+  return Array.from(clean).slice(0, max).join('').trim();
+}
+
+function newestFirst(a, b) {
+  return Date.parse(b.atIso) - Date.parse(a.atIso);
+}
+
+function storedLines(raw, speaker) {
+  if (!Array.isArray(raw?.lines)) return [];
+  const lines = [];
+  for (const item of raw.lines) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const atIso = iso(item.atIso);
+    if (!atIso || ('speaker' in item && item.speaker !== speaker)) continue;
+    const text = lineText(item.text, 140);
+    if (!text) continue;
+    const task = lineText(item.task, 60);
+    lines.push({ text, atIso, ...(task && { task }) });
+  }
+  return lines.sort(newestFirst).slice(0, 20);
+}
+
+export async function readBoardLines(env) {
+  const speakers = ['Anchor', ...Object.values(AUTO_SPEAKERS)];
+  const groups = await Promise.all(speakers.map(async speaker => {
+    try {
+      const raw = await env?.DEV_BOARD_KV?.get(`lines:${speaker}`, 'json');
+      return storedLines(raw, speaker).map(line => ({ speaker, ...line }));
+    } catch {
+      return [];
+    }
+  }));
+  return groups.flat().sort(newestFirst).slice(0, 40);
+}
+
+async function appendBoardLine(kv, event, atIso) {
+  const speaker = AUTO_SPEAKERS[event.fields.role];
+  const verb = VERBS[event.fields.action];
+  if (!speaker || !verb || event.phase === 'heartbeat') return;
+  const key = `lines:${speaker}`;
+  const previous = storedLines(await kv.get(key, 'json'), speaker);
+  const text = lineText(activityText(event), 140);
+  const task = lineText(event.fields.task, 60);
+  const line = { text, atIso, ...(task && { task }) };
+  const lines = [line, ...previous].sort(newestFirst).slice(0, 20);
+  await kv.put(key, JSON.stringify({ lines }));
 }
 
 async function authorized(header, expected) {
@@ -193,6 +268,7 @@ export async function ingestActivity(request, env) {
     const next = event.engine === 'board'
       ? { needsYou: event.needsYou, needsYouAtIso: new Date(Date.now()).toISOString() }
       : mergeActor(normalizedActor(previous), event);
+    if (event.engine !== 'board') await appendBoardLine(kv, event, next.lastSeenIso);
     await kv.put(key, JSON.stringify({ ...next, ...run }));
     return reply(200);
   } catch {

@@ -88,6 +88,7 @@ export interface DevBoardDto {
   /** Added by the edge worker. Missing when the page talks to the API directly. */
   readonly claude?: BoardClaude;
   readonly activity?: BoardActivity | null;
+  readonly lines?: readonly BoardLine[];
 }
 
 export const NO_CLAUDE: BoardClaude = { status: 'not_connected', writtenAtIso: null, tasks: [], engines: [] };
@@ -184,7 +185,8 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
 export function isDevBoardDto(value: unknown): value is DevBoardDto {
   const v = value as DevBoardDto | null;
   return Boolean(v && v.ok === true && isIso(v.generatedAtIso) && Array.isArray(v.github?.repos) &&
-    Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)));
+    Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)) &&
+    (v.lines === undefined || (Array.isArray(v.lines) && v.lines.length <= 40 && v.lines.every(validLine))));
 }
 
 export type DevBoardLock =
@@ -204,7 +206,7 @@ export function readBoardLock(body: unknown, cameBackFromSignIn: boolean): DevBo
 
 const ENGINES = ['Claude', 'OpenCode', 'Gemini', 'Astra', 'Dot'] as const;
 type Engine = typeof ENGINES[number];
-const ROLE_NAMES = { anchor: 'Anchor', mirror: 'Mirror', forge: 'Forge' };
+const ROLE_NAMES = { anchor: 'Anchor', mirror: 'Mirror', forge: 'Forge', design: 'Prism' } as const;
 type Role = keyof typeof ROLE_NAMES;
 type Action = keyof typeof BOARD_ACTIVITY_COPY.ko.actions;
 export const ACTIVITY_TTL_MS = 10 * 60_000;
@@ -295,7 +297,7 @@ export function boardActivityView(
   const needsYou = current && activity.needsYouAtIso && Date.parse(activity.needsYouAtIso) >= cutoff ? activity.needsYou : [];
   const rows: string[] = [];
   const inactive: string[] = [];
-  const active: Record<Role, Engine[]> = { anchor: [], mirror: [], forge: [] };
+  const active: Record<Role, Engine[]> = { anchor: [], mirror: [], forge: [], design: [] };
   for (const engine of ENGINES) {
     const actor = activity?.actors?.[engine];
     if (!actor) continue;
@@ -318,4 +320,59 @@ export function boardActivityView(
     rows: [...rows, ...inactive], needsYou,
     office: { 'exec-cto': assignment('forge'), 'exec-aro': assignment('mirror'), 'exec-ceo': assignment('anchor') },
   };
+}
+
+export const BUBBLE_TTL_MS = 30 * 60_000;
+type Speaker = typeof ROLE_NAMES[Role];
+const ACTOR_IDS: Record<Speaker, string> = {
+  Anchor: 'exec-ceo', Forge: 'exec-cto', Mirror: 'exec-aro', Prism: 'dept-cto-stitch',
+};
+
+export interface BoardLine {
+  readonly speaker: Speaker;
+  readonly text: string;
+  readonly atIso: string;
+  readonly task?: string;
+}
+
+function validLine(line: BoardLine) {
+  return typeof line?.speaker === 'string' && Object.hasOwn(ACTOR_IDS, line.speaker) && isIso(line.atIso) &&
+    typeof line.text === 'string' && line.text.trim().length > 0 && Array.from(line.text).length <= 140 &&
+    (line.task === undefined || (typeof line.task === 'string' && Array.from(line.task).length <= 60));
+}
+
+export interface ActorSpeech {
+  readonly bubble: string | null;
+  readonly history: readonly BoardLine[];
+}
+
+/** Missing actor = leave demo talk alone. A null bubble still has private history. */
+export type BoardSpeech = Readonly<Record<string, ActorSpeech | undefined>>;
+
+export function boardSpeechView(lines: readonly BoardLine[] | undefined, unlocked: boolean, now: number): BoardSpeech {
+  if (!unlocked || !lines?.length) return {};
+  const view: Record<string, ActorSpeech> = {};
+  for (const [speaker, id] of Object.entries(ACTOR_IDS)) {
+    const history = lines.filter(line => line.speaker === speaker).sort((a, b) => Date.parse(b.atIso) - Date.parse(a.atIso));
+    if (!history.length) continue;
+    const newest = history[0];
+    const age = now - Date.parse(newest.atIso);
+    view[id] = { history, bubble: age < BUBBLE_TTL_MS ? newest.text : null };
+  }
+  return view;
+}
+
+export function wrapSpeech(text: string, width: number, measure: (row: string) => number) {
+  const rows: string[] = [];
+  let row = '';
+  for (const char of text.trim()) {
+    if (row && measure(row + char) > width) {
+      rows.push(row.trimEnd());
+      if (rows.length === 2) return { rows, more: true };
+      row = '';
+    }
+    if (row || char !== ' ') row += char;
+  }
+  if (row) rows.push(row.trimEnd());
+  return { rows, more: false };
 }

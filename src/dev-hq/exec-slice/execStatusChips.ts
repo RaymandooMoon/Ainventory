@@ -1,3 +1,4 @@
+import { wrapSpeech, type ActorSpeech } from './devLiveBoardModel.ts';
 /** Status pill drawn above an actor's name tag: what the AI said it is doing, in one glance. */
 import type { ActorStatusChip, ActorStatusTone } from './execSuiteTypes.ts';
 
@@ -41,4 +42,58 @@ export function drawActorStatusChip(
   ctx.textBaseline = 'middle';
   ctx.fillText(text, o.x, o.y + 0.5);
   ctx.restore();
+}
+
+interface Box { x: number; y: number; w: number; h: number }
+
+// Keep the status text within the viewport and lift it above faces and earlier chips.
+export function speechPosition(
+  center: number, bottom: number, w: number, h: number, viewport: number, obstacles: readonly Box[],
+): Box {
+  const x = Math.max(4, Math.min(viewport - w - 4, center - w / 2));
+  let y = Math.max(4, bottom - h);
+  for (let i = 0; i < obstacles.length; i++) {
+    const hit = obstacles.find(b => x < b.x + b.w + 4 && x + w + 4 > b.x && y < b.y + b.h + 4 && y + h + 4 > b.y);
+    if (!hit) break;
+    y = Math.max(4, hit.y - h - 4);
+    if (y === 4) break;
+  }
+  return { x, y, w, h };
+}
+
+// Text measurement is independent of the camera. Reuse it between frames.
+const layouts = new WeakMap<ActorSpeech, { width: number; rows: string[]; more: boolean }>();
+
+export function drawSpeechChip(
+  ctx: CanvasRenderingContext2D, speech: ActorSpeech, more: string,
+  x: number, bottom: number, viewport: number, isNoir: boolean, obstacles: readonly Box[],
+) {
+  ctx.save();
+  ctx.font = '600 12px Inter, -apple-system, sans-serif';
+  const width = Math.max(64, Math.min(180, Math.floor(viewport / 2) - 8));
+  let layout = layouts.get(speech);
+  if (!layout || layout.width !== width) {
+    layout = { width, ...wrapSpeech(speech.bubble ?? '', width - 16, row => ctx.measureText(row).width) };
+    layouts.set(speech, layout);
+  }
+  const rows = layout.more && more ? [...layout.rows, more] : layout.rows;
+  const w = Math.max(44, Math.min(width, Math.ceil(Math.max(0, ...rows.map(row => ctx.measureText(row).width))) + 16));
+  const h = Math.max(44, rows.length * 16 + 16);
+  const box = speechPosition(x, bottom, w, h, viewport, obstacles);
+  ctx.fillStyle = isNoir ? 'rgba(15, 17, 21, 0.92)' : 'rgba(255, 255, 255, 0.95)';
+  ctx.strokeStyle = isNoir ? 'rgba(255,255,255,0.16)' : 'rgba(24,24,27,0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, w, h, 12);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = isNoir ? '#F4F4F5' : '#18181B';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  rows.forEach((row, index) => {
+    if (index === 2) ctx.fillStyle = isNoir ? '#A1A1AA' : '#52525B';
+    ctx.fillText(row, box.x + 8, box.y + h / 2 + (index - (rows.length - 1) / 2) * 16, w - 16);
+  });
+  ctx.restore();
+  return box;
 }

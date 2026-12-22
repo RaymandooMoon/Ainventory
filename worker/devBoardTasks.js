@@ -1,4 +1,4 @@
-import { readActivity } from './devBoardActivity.js';
+import { readActivity, readBoardLines } from './devBoardActivity.js';
 
 /**
  * Claude task list for the /dev development board.
@@ -90,7 +90,7 @@ export async function addDevBoardTasks(request, env, response) {
   headers.delete('content-length');
   headers.delete('content-encoding');
   if (!body || body.ok !== true) return new Response(JSON.stringify(body ?? { ok: false }), { status: 502, headers });
-  const [claude, activity] = await Promise.all([readSnapshot(env), readActivity(env)]);
+  const [claude, activity, lines] = await Promise.all([readSnapshot(env), readActivity(env), readBoardLines(env)]);
   headers.set('cache-control', 'no-store');
-  return new Response(JSON.stringify({ ...body, claude, activity }), { status: 200, headers });
+  return new Response(JSON.stringify({ ...body, claude, activity, lines }), { status: 200, headers });
 }

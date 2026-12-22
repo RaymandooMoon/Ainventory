@@ -14,7 +14,7 @@
  */
 
 import { drawLogoReflection, drawLogoSpill, logoEmitter, logoRimAt } from './logoLighting.ts';
-import { drawActorStatusChip } from './execStatusChips.ts';
+import { drawActorStatusChip, drawSpeechChip } from './execStatusChips.ts';
 import {
   boardroomActorDepth,
   BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
@@ -139,6 +139,7 @@ export function createExecRender(
         ctx.drawImage(img, rect.ox, rect.oy, rect.drawW, rect.drawH);
       }
     });
+    st.speechHits = [];
     if (!roomBg.day.complete || roomBg.day.naturalWidth === 0) return;
 
     // Layer 0: Smooth 3-stage pixel-locked solar background (Day -> Golden Hour -> OLED Noir)
@@ -484,9 +485,13 @@ export function createExecRender(
     // Interactive Portal Doorway Switcher Pill right at the automatic glass door
     renderInteractivePortalPill(rect, isNoirDom, vpW);
 
-    // Crisp Apple HIG name tags (silent stage: zero speech bubbles above characters)
+    // Name tags and the current room's status chips.
     const isNarrow = vpW < 520;
     const uiScale = isNarrow ? 0.72 : 1.0;
+    const faces = visibleAgents.map(ag => {
+      const h = getEffectiveAgentHeight(ag, rect);
+      return { x: rect.ox + ag.u * rect.drawW - h / 4, y: rect.oy + ag.v * rect.drawH - h, w: h / 2, h: h / 2 };
+    });
     const rightSeatOccupied = visibleAgents.some(a => a.seatedInBoardroom && a.u > 0.59 && !getAgentBoardroomSeat(a).backrest);
     for (const ag of visibleAgents) {
       const offset = rightSeatOccupied && ag.seatedInBoardroom && getAgentBoardroomSeat(ag).backrest?.asset === 'cto'
@@ -496,7 +501,8 @@ export function createExecRender(
       const targetH = getEffectiveAgentHeight(ag, rect);
       const badgeY = sy - targetH - 12 * uiScale;
       const assignment = st.boardOffice?.[ag.bp.id];
-      const isThinking = !assignment && st.thinkingAgentId === ag.bp.id;
+      const speech = st.boardSpeech?.[ag.bp.id];
+      const isThinking = !speech && !assignment && st.thinkingAgentId === ag.bp.id;
 
       ctx.save();
       const roleShort = resolveRoleBadge(ag.bp);
@@ -547,7 +553,12 @@ export function createExecRender(
       ctx.fillText(label, textX, badgeY + 0.5);
       ctx.restore();
 
-      const chip = assignment ? null : st.statusChips[ag.bp.id];
+      if (speech?.bubble && sx >= 0 && sx <= vpW && sy >= 0 && sy - targetH < vpH) {
+        const box = drawSpeechChip(ctx, speech, st.moreLabel || '더 보기', sx, badgeY - bh, vpW, isNoirDom, faces);
+        faces.push(box);
+        st.speechHits.push({ id: ag.bp.id, ...box });
+      }
+      const chip = assignment || speech ? null : st.statusChips[ag.bp.id];
       if (chip) drawActorStatusChip(ctx, { chip, x: sx, y: badgeY - bh - 4 * uiScale, uiScale, isNoir: isNoirDom, now });
     }
 
