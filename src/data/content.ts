@@ -650,6 +650,7 @@ export interface SiteCopy {
     readonly stackSummaryLabel: string;
     readonly stackSummaryValue: string;
     readonly directCta: string;
+    readonly overviewCta: string;
     readonly irDeckCta: string;
   };
   readonly footer: {
@@ -2091,6 +2092,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       stackSummaryLabel: 'Focus',
       stackSummaryValue: 'Digital Closet · Resale',
       directCta: 'Email Raymond',
+      overviewCta: 'One-page overview',
       irDeckCta: 'Business Plan',
     },
     footer: {
@@ -3564,6 +3566,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       stackSummaryLabel: '핵심',
       stackSummaryValue: '디지털 옷장 · 리셀',
       directCta: '창업자 메일',
+      overviewCta: '한 장 소개',
       irDeckCta: '사업기획서',
     },
     footer: {

@@ -763,6 +763,7 @@ export function AboutStageHud({
 
   // About Subtab 4: Team (Founding Team at Very Top -> FAQ -> Newsletter -> NVIDIA Inception -> CTAs)
   if (interaction.aboutSubtab === 'connect') {
+    const overviewHref = `/overview/?lang=${lang}&theme=${theme}`;
     const faqItems: HudSpotlightItem[] = vision.faqs.map((faq, idx) => ({
       id: faq.id,
       prefix: `Q${idx + 1}`,
@@ -863,6 +864,16 @@ export function AboutStageHud({
           </aside>
 
           <div className="hud-founder-actions">
+            <a
+              href={overviewHref}
+              className="hud-founder-cta"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="site-about-overview-link"
+            >
+              <span>{vision.overviewCta}</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
             <a href={betaMailto} className="hud-founder-cta">
               <span>{vision.directCta}</span>
               <ArrowUpRight size={14} aria-hidden="true" />
