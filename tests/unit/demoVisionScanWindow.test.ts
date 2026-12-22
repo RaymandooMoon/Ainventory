@@ -5,8 +5,10 @@ import { DEMO_VISION_SCAN_OPEN_UNTIL, isDemoVisionScanOpen } from '../../server/
 
 test('demo label scan window closes at its fixed moment', () => {
   const until = Date.parse(DEMO_VISION_SCAN_OPEN_UNTIL);
-  assert.equal(isDemoVisionScanOpen(until - 60_000), true);
-  assert.equal(isDemoVisionScanOpen(until), false);
-  assert.equal(isDemoVisionScanOpen(until + 60_000), false);
+  const prod = { NODE_ENV: 'production' };
+  assert.equal(isDemoVisionScanOpen(until - 60_000, prod), true);
+  assert.equal(isDemoVisionScanOpen(until, prod), false);
+  assert.equal(isDemoVisionScanOpen(until + 60_000, prod), false);
+  assert.equal(isDemoVisionScanOpen(until - 60_000, { NODE_ENV: 'test' }), false, 'off outside the live server');
   assert.ok(until - Date.parse('2026-12-22T08:00:00Z') <= 3 * 60 * 60 * 1000, 'window stays short');
 });

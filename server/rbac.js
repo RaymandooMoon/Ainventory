@@ -674,7 +674,9 @@ export function computeEffectivePermissions(roleCode, rolePermissions, overrides
  */
 export const DEMO_VISION_SCAN_OPEN_UNTIL = '2026-12-22T10:30:00.000Z';
 
-export function isDemoVisionScanOpen(now = Date.now()) {
+export function isDemoVisionScanOpen(now = Date.now(), env = process.env) {
+  // Live server only: tests and local runs keep the demo's paid-AI block.
+  if (env.NODE_ENV !== 'production') return false;
   return now < Date.parse(DEMO_VISION_SCAN_OPEN_UNTIL);
 }
 
