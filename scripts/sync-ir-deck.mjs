@@ -251,7 +251,7 @@ const IR_JOURNEY_CODE_TRUTH = {
   weather: { status: 'live', label: '출시' },
   share: { status: 'live', label: '출시' },
   care: { status: 'live', label: '출시' },
-  resale: { status: 'todo', label: '개발 예정' },
+  resale: { status: 'live', label: '출시' },
 };
 
 function journeyStatusToClass(status) {
@@ -319,7 +319,7 @@ export async function collectIrDeckSnapshot(repoRoot = REPO_ROOT) {
     roadmap[m.id] = {
       phase: m.phase,
       status: m.status,
-      badgeText: isDone ? `${phaseNum}단계 · 구현 완료` : `${phaseNum}단계 · 개발 예정`,
+      badgeText: isDone ? `${phaseNum}단계 · 구현 완료` : `${phaseNum}단계 · 준비 완료 · 공개 전`,
       badgeClass: milestoneStatusToClass(m.status),
       title: m.title,
     };

@@ -117,9 +117,9 @@
     "resale": {
       "num": "06",
       "shortTitle": "판매 키트",
-      "status": "todo",
-      "label": "개발 예정",
-      "badgeClass": "badge badge--todo"
+      "status": "live",
+      "label": "출시",
+      "badgeClass": "badge badge--live"
     }
   },
   "roadmap": {
@@ -140,7 +140,7 @@
     "stage-3": {
       "phase": "3단계",
       "status": "active",
-      "badgeText": "3단계 · 개발 예정",
+      "badgeText": "3단계 · 준비 완료 · 공개 전",
       "badgeClass": "badge badge--gold",
       "title": "방문수거 · 브랜드 VTON API"
     }

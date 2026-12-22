@@ -1833,7 +1833,7 @@
     '① 구성도 — 다음 장에서 7계층에 연결되는 Google API 6종을 확인합니다': '① Blueprint — Next: 6 Google APIs wired directly into the 7 layers',
     '키 격리': 'KEY ISOLATED',
     '서버 프록시 · 거리뷰 사진 미저장': 'Server Proxy · Zero Street Photo Stored',
-    '6개 출시 · 키 격리 준수': '6 Live · Keys Isolated',
+    '5개 출시 + 캘린더 링크 · 키 격리 준수': '5 Live + Calendar Link · Keys Isolated',
     '04 코어': '04 Core',
     '06 데이터': '06 Data',
     '실시간 기상 프록시': 'Live Weather Proxy',
@@ -2707,7 +2707,9 @@
             ? 'BUILT'
             : m[2] === '개발 예정'
               ? 'PLANNED'
-              : m[2];
+              : m[2] === '준비 완료 · 공개 전'
+                ? 'BUILT · NOT OPEN YET'
+                : m[2];
         return `PHASE 0${m[1]} · ${suffix}`;
       }
       default:

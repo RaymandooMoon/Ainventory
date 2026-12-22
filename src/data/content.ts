@@ -1450,7 +1450,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
       mapsEyebrow: 'APIs',
       mapsHeading: 'Google API × Three.js 3D',
-      mapsBadge: '6 Live',
+      mapsBadge: '5 Live + Calendar Link',
       mapsComplianceFooter: 'Server keys · 0 media cached',
       weatherMoods: {
         sunny: 'Clear',
@@ -2923,7 +2923,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       ],
       mapsEyebrow: 'API',
       mapsHeading: 'Google API × Three.js 3D',
-      mapsBadge: '6개 출시',
+      mapsBadge: '5개 출시 + 캘린더 링크',
       mapsComplianceFooter: '키 격리 · 미디어 미저장',
       weatherMoods: {
         sunny: '맑음',
