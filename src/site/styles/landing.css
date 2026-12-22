@@ -11,15 +11,21 @@
 
 .site-landing .site-hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 600px);
+  grid-template-columns: minmax(0, 960px);
+  justify-content: center;
   gap: 56px;
   margin-block: auto;
   padding-block: 16px;
 }
 
 .site-landing .site-hero-editorial {
-  align-items: flex-start;
-  text-align: left;
+  align-items: center;
+  text-align: center;
+}
+
+.site-landing .site-hero-actions,
+.site-landing .site-hero-inception {
+  justify-content: center;
 }
 
 .site-landing .site-hero-eyebrow {
@@ -49,6 +55,7 @@
 
 .site-landing .site-hero-subtitle {
   margin-top: 8px;
+  margin-inline: auto;
   max-width: 480px;
 }
 
