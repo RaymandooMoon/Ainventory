@@ -689,6 +689,9 @@
   .site-dock {
     width: 100%;
     min-height: 50px;
+  }
+
+  .site-dock-pills {
     padding: 2px;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 1.16fr) minmax(0, 0.86fr) minmax(0, 0.86fr);
   }
@@ -962,7 +965,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .site-dock {
+  .site-dock-pills {
     grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.24fr) minmax(0, 0.86fr) minmax(0, 0.86fr);
   }
 

@@ -785,9 +785,6 @@ html[data-weather-surface]:not([data-weather-disabled='true']) :is(
   .site-modal-card,
   .site-analytics-sheet,
   .site-hero-proof-card,
-  .site-bottombar-tray,
-  .site-utility-rail,
-  .site-dock,
   .site-top-3d-dock-inner
 ) {
   position: relative;

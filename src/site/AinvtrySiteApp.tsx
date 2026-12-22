@@ -1802,68 +1802,70 @@ export default function AinvtrySiteApp() {
             aria-label={lang === 'ko' ? '주요 스테이지 탐색' : 'Primary stage navigation'}
           >
             <WeatherGlassDecorator />
-            {BOTTOM_STAGE_PILLS.map((pill, idx) => {
-              const isSelected = activeStage === pill.stageId;
-              const isBursting = rippleBurst?.stageId === pill.stageId;
-              const isStudioLaunch = pill.stageId === 'studio';
-              const stageIndex = String(idx + 1).padStart(2, '0');
-              const handleWarmPill = () => {
-                const loadScreen = isStudioLaunch ? loadStudio : loadStageHud;
-                void loadScreen().catch(() => {});
-                if (!isStudioLaunch && pill.stageId !== 'specs') warmStageModule(pill.stageId);
-              };
-              return (
-                <button
-                  key={pill.stageId}
-                  type="button"
-                  className={`site-pinball-bumper site-dock-pill ${
-                    isStudioLaunch ? 'site-dock-pill--launch' : ''
-                  } ${isSelected ? 'is-active' : ''} ${isBursting ? 'is-ripple-burst' : ''}`}
-                  data-marble-target="true"
-                  data-marble-action="click"
-                  data-stage-pill={pill.stageId}
-                  aria-label={isStudioLaunch ? copy.hero.primaryCta : undefined}
-                  aria-pressed={isSelected}
-                  aria-current={isSelected ? 'page' : undefined}
-                  onPointerEnter={handleWarmPill}
-                  onFocus={handleWarmPill}
-                  onClick={(e) =>
-                    runWithMarbleStrike(e, () => handleSelectStage(pill.stageId, 'dock'), {
-                      preWarm: () => {
-                        handleWarmPill();
-                        if (isStudioLaunch) warmStageModule('studio');
-                      },
-                    })
-                  }
-                >
-                  <span className="site-dock-pill-num" aria-hidden="true">
-                    {stageIndex}
-                  </span>
-                  {isStudioLaunch ? (
-                    <span className="site-dock-pill-label">
-                      <span className="site-dock-pill-label--full">
-                        {lang === 'ko' ? '라이브 스튜디오' : 'Live Studio'}
-                      </span>
-                      <span className="site-dock-pill-label--compact" aria-hidden="true">
-                        {lang === 'ko' ? '스튜디오' : 'Studio'}
-                      </span>
+            <div className="site-dock-pills">
+              {BOTTOM_STAGE_PILLS.map((pill, idx) => {
+                const isSelected = activeStage === pill.stageId;
+                const isBursting = rippleBurst?.stageId === pill.stageId;
+                const isStudioLaunch = pill.stageId === 'studio';
+                const stageIndex = String(idx + 1).padStart(2, '0');
+                const handleWarmPill = () => {
+                  const loadScreen = isStudioLaunch ? loadStudio : loadStageHud;
+                  void loadScreen().catch(() => {});
+                  if (!isStudioLaunch && pill.stageId !== 'specs') warmStageModule(pill.stageId);
+                };
+                return (
+                  <button
+                    key={pill.stageId}
+                    type="button"
+                    className={`site-pinball-bumper site-dock-pill ${
+                      isStudioLaunch ? 'site-dock-pill--launch' : ''
+                    } ${isSelected ? 'is-active' : ''} ${isBursting ? 'is-ripple-burst' : ''}`}
+                    data-marble-target="true"
+                    data-marble-action="click"
+                    data-stage-pill={pill.stageId}
+                    aria-label={isStudioLaunch ? copy.hero.primaryCta : undefined}
+                    aria-pressed={isSelected}
+                    aria-current={isSelected ? 'page' : undefined}
+                    onPointerEnter={handleWarmPill}
+                    onFocus={handleWarmPill}
+                    onClick={(e) =>
+                      runWithMarbleStrike(e, () => handleSelectStage(pill.stageId, 'dock'), {
+                        preWarm: () => {
+                          handleWarmPill();
+                          if (isStudioLaunch) warmStageModule('studio');
+                        },
+                      })
+                    }
+                  >
+                    <span className="site-dock-pill-num" aria-hidden="true">
+                      {stageIndex}
                     </span>
-                  ) : (
-                    <span className="site-dock-pill-label">{copy.nav[pill.navKey]}</span>
-                  )}
-                  {isStudioLaunch && (
-                    <ArrowRight size={13} className="site-dock-pill-arrow" aria-hidden="true" />
-                  )}
-                  {isBursting && (
-                    <span
-                      key={rippleBurst.seq}
-                      className="site-dock-burst-ring"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
+                    {isStudioLaunch ? (
+                      <span className="site-dock-pill-label">
+                        <span className="site-dock-pill-label--full">
+                          {lang === 'ko' ? '라이브 스튜디오' : 'Live Studio'}
+                        </span>
+                        <span className="site-dock-pill-label--compact" aria-hidden="true">
+                          {lang === 'ko' ? '스튜디오' : 'Studio'}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="site-dock-pill-label">{copy.nav[pill.navKey]}</span>
+                    )}
+                    {isStudioLaunch && (
+                      <ArrowRight size={13} className="site-dock-pill-arrow" aria-hidden="true" />
+                    )}
+                    {isBursting && (
+                      <span
+                        key={rippleBurst.seq}
+                        className="site-dock-burst-ring"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </nav>
 
           <div className="site-bottombar-tray" data-marble-floor="true">
