@@ -1,0 +1,48 @@
+.site-snow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 30;
+  pointer-events: none;
+  display: block;
+}
+
+.site-snow-man-btn {
+  position: fixed;
+  z-index: 30;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  border-radius: 9999px;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  touch-action: manipulation;
+}
+
+.site-snow-man-btn[hidden] {
+  display: none;
+}
+
+.site-snow-man-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, #60a5fa);
+  outline-offset: 2px;
+}
+
+/* Lower below .site-shell (z-index: 2) while a settings panel, dialog, menu, or toast is open. */
+.site-snow-canvas.is-obscured,
+.site-snow-man-btn.is-obscured {
+  z-index: 1;
+}
+
+.site-snow-man-btn.is-obscured {
+  pointer-events: none;
+}
+
+.site-snow-canvas.is-hidden,
+.site-snow-man-btn.is-hidden {
+  display: none;
+}

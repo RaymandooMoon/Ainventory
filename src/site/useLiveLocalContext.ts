@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
 import {
+  SITE_WEATHER_SESSION_KEY,
   enforceWeatherGlassEntitlement,
   syncLiveWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
@@ -27,7 +28,6 @@ interface GeoJsResponse {
   readonly country?: string;
 }
 
-const SITE_WEATHER_SESSION_KEY = 'ainvtry_site_live_weather_v1';
 const SITE_WEATHER_TTL_MS = 15 * 60 * 1000;
 const SEOUL_DEFAULT = {
   cityKey: 'seoul',
@@ -131,9 +131,11 @@ export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
       if (
         cached?.weather &&
         typeof cached.fetchedAt === 'number' &&
+        Number.isFinite(cached.fetchedAt) &&
+        cached.fetchedAt > 0 &&
         Date.now() - cached.fetchedAt < SITE_WEATHER_TTL_MS
       ) {
-        syncLiveWeatherSurface(cached.weather, { force: true });
+        syncLiveWeatherSurface(cached.weather, { force: true, fetchedAt: cached.fetchedAt });
         return Promise.resolve();
       }
     }
@@ -147,11 +149,12 @@ export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
   siteWeatherBootPromise = resolveSiteCoordsAndWeather(controller.signal)
     .then((result) => {
       if (!result?.weather) return;
-      syncLiveWeatherSurface(result.weather, { force: true });
+      const fetchedAt = result.weather.fetchedAt ?? Date.now();
+      syncLiveWeatherSurface(result.weather, { force: true, fetchedAt });
       try {
         window.sessionStorage?.setItem(
           SITE_WEATHER_SESSION_KEY,
-          JSON.stringify({ fetchedAt: Date.now(), weather: result.weather })
+          JSON.stringify({ fetchedAt, weather: result.weather })
         );
       } catch {
         // Ignore storage write errors
@@ -233,11 +236,12 @@ export function useLiveLocalContext(lang: SiteLang): LiveLocalContext {
         return;
       }
 
-      syncLiveWeatherSurface(result.weather, { force: true });
+      const fetchedAt = result.weather.fetchedAt ?? Date.now();
+      syncLiveWeatherSurface(result.weather, { force: true, fetchedAt });
       try {
         window.sessionStorage?.setItem(
           SITE_WEATHER_SESSION_KEY,
-          JSON.stringify({ fetchedAt: Date.now(), weather: result.weather })
+          JSON.stringify({ fetchedAt, weather: result.weather })
         );
       } catch {
         // Ignore storage write errors

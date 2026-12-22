@@ -53,6 +53,7 @@ export interface DirectOpenMeteoWeather {
   readonly isSimulated: false;
   readonly fallbackUsed: false;
   readonly weatherUnavailable: false;
+  readonly fetchedAt?: number;
   readonly recommendedMotion: string;
   readonly summary: string;
   readonly weatherTip: string;
@@ -369,6 +370,7 @@ export async function fetchDirectOpenMeteoWeather(
       ...cached.data,
       cityKey: options.cityKey,
       cityName: options.cityName,
+      fetchedAt: cached.fetchedAt,
     };
   }
 
@@ -387,10 +389,12 @@ export async function fetchDirectOpenMeteoWeather(
       const json = await res.json();
       const parsed = parseOpenMeteoForecastPayload(json, options);
       if (!parsed) return null;
-      const merged: DirectOpenMeteoWeather = airQuality
-        ? { ...parsed, airQuality }
-        : parsed;
-      directWeatherCache.set(cacheKey, { fetchedAt: Date.now(), data: merged });
+      const fetchedAt = Date.now();
+      const merged: DirectOpenMeteoWeather = {
+        ...(airQuality ? { ...parsed, airQuality } : parsed),
+        fetchedAt,
+      };
+      directWeatherCache.set(cacheKey, { fetchedAt, data: merged });
       return merged;
     } finally {
       if (timer) clearTimeout(timer);

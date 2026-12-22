@@ -4,13 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import {
-  buildDailyDirectorCacheKey,
-  curateDailyOutfitsWithDirector,
-  ensureDailyDirectorCacheTable,
-  getPreviousDayCachedItemIds,
-  validateDirectorSelections,
-} from '../../server/dailyOutfitDirectorService.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-director-unit-'));
 const isolatedDbPath = path.join(tmpDir, 'director.db');
@@ -18,7 +11,15 @@ process.env.AINVENTORY_DB_PATH = isolatedDbPath;
 process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 
+// Load after AINVENTORY_DB_PATH is set: a static import opens the shared data/ DB, so a second local run hit its cache.
 const dbMod = await import('../../server/db.js');
+const {
+  buildDailyDirectorCacheKey,
+  curateDailyOutfitsWithDirector,
+  ensureDailyDirectorCacheTable,
+  getPreviousDayCachedItemIds,
+  validateDirectorSelections,
+} = await import('../../server/dailyOutfitDirectorService.js');
 
 function makeCandidates(prefix: 'C' | 'D', baseItemId: number) {
   return [1, 2, 3, 4].map((idx) => ({

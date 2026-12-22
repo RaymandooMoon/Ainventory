@@ -8,7 +8,10 @@ import {
   parseOpenMeteoAirQualityPayload,
 } from '../../src/utils/liveWeatherClient.ts';
 import { selectWeatherParticleLayout } from '../../src/utils/weatherParticleLayout.ts';
+import { bootstrapSiteLiveWeatherSurface } from '../../src/site/useLiveLocalContext.ts';
 import {
+  SITE_WEATHER_SESSION_KEY,
+  WEATHER_SURFACE_CACHE_KEY,
   canDisableWeatherGlass,
   classifyWeatherSurface,
   enforceWeatherGlassEntitlement,
@@ -723,5 +726,41 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
 
     const simReason = describeWeatherSurfaceReason(eveningGolden, 'ko', 'rainy_cool');
     assert.match(simReason.reason, /시뮬레이션/);
+  });
+
+  it('keeps the observation time on site restore until fresh weather arrives', async () => {
+    const fetchedAt = Date.now() - 10 * 60 * 1000;
+    const weather = { currentWeatherCode: 75, dayTarget: 'today' };
+    const stored = new Map<string, string>();
+    const readTime = () =>
+      (JSON.parse(stored.get(WEATHER_SURFACE_CACHE_KEY) ?? '{}') as { fetchedAt: number }).fetchedAt;
+    const prevWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        sessionStorage: {
+          getItem: (key: string) =>
+            key === SITE_WEATHER_SESSION_KEY ? JSON.stringify({ fetchedAt, weather }) : null,
+        },
+        localStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => stored.set(key, value),
+        },
+        dispatchEvent: () => true,
+      },
+    });
+    try {
+      await bootstrapSiteLiveWeatherSurface();
+      assert.equal(readTime(), fetchedAt);
+      const beforeFetch = Date.now();
+      syncLiveWeatherSurface(weather, { force: true });
+      assert.ok(readTime() >= beforeFetch);
+    } finally {
+      if (prevWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', prevWindowDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'window');
+      }
+    }
   });
 });

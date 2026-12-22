@@ -58,9 +58,14 @@ export interface MarbleInputDiagnostics {
   readonly lastTouchTarget: string;
 }
 
+export type MarbleStrikeKind = 'navigate' | 'greet';
+
 export interface MarbleStrikeOptions {
   readonly impactDelayMs?: number;
   readonly maxDurationMs?: number;
+  readonly onCollide?: () => void;
+  readonly onPending?: () => void;
+  readonly kind?: MarbleStrikeKind;
 }
 
 export interface MarbleStrikeController {
@@ -341,16 +346,25 @@ export function useMarbleBackdropStage(
 
     interface PendingMarbleStrike {
       readonly el: HTMLElement;
-      readonly onImpact: () => void;
+      onImpact: () => void;
+      onCollide?: () => void;
+      kind: MarbleStrikeKind;
       readonly impactDelayMs: number;
       readonly targetClampedU: number;
       readonly targetClampedV: number;
       fallbackTimer: number;
+      collideFired: boolean;
       impactFired: boolean;
       impactTimer: number;
     }
 
     let pendingStrike: PendingMarbleStrike | null = null;
+
+    const fireCollideOnce = (strike: PendingMarbleStrike) => {
+      if (strike.collideFired) return;
+      strike.collideFired = true;
+      strike.onCollide?.();
+    };
 
     const clearPendingStrike = (cancelController = true) => {
       if (pendingStrike) {
@@ -437,6 +451,7 @@ export function useMarbleBackdropStage(
       activeTimers.add(hitTimer);
 
       triggerHaptic('selection');
+      fireCollideOnce(strike);
 
       const delayMs = overrideDelayMs ?? strike.impactDelayMs;
       const invokeImpact = () => {
@@ -482,9 +497,27 @@ export function useMarbleBackdropStage(
           return false;
         }
 
-        // Second tap on the same in-flight button fast-forwards impact & opens immediately
+        const incomingKind: MarbleStrikeKind = strikeOpts?.kind ?? 'navigate';
+
+        // Never let a greeting strike swallow, fast-forward, or replace a pending navigation strike.
+        if (pendingStrike && pendingStrike.kind === 'navigate' && incomingKind === 'greet') {
+          return false;
+        }
+
+        // Second tap on the same in-flight button fast-forwards impact & opens immediately;
+        // a navigate press on top of an in-flight greet takes over its impact.
         if (pendingStrike && pendingStrike.el === targetEl) {
           const existing = pendingStrike;
+          if (existing.kind === 'greet' && incomingKind === 'navigate') {
+            existing.kind = 'navigate';
+            existing.onImpact = onImpact;
+            if (!existing.collideFired && strikeOpts?.onCollide) {
+              existing.onCollide = strikeOpts.onCollide;
+            }
+            if (!existing.impactFired) {
+              return true;
+            }
+          }
           if (!existing.impactFired) {
             const snapNow = ctrl.getMarbleSnapshot?.();
             completePendingStrike(
@@ -499,6 +532,7 @@ export function useMarbleBackdropStage(
             activeTimers.delete(existing.impactTimer);
             existing.impactTimer = 0;
             pendingStrike = null;
+            fireCollideOnce(existing);
             existing.onImpact();
           }
           return true;
@@ -524,10 +558,13 @@ export function useMarbleBackdropStage(
             const immediateStrike: PendingMarbleStrike = {
               el: targetEl,
               onImpact,
+              onCollide: strikeOpts?.onCollide,
+              kind: incomingKind,
               impactDelayMs,
               targetClampedU: initialSnap.u,
               targetClampedV: initialSnap.v,
               fallbackTimer: 0,
+              collideFired: false,
               impactFired: false,
               impactTimer: 0,
             };
@@ -546,10 +583,13 @@ export function useMarbleBackdropStage(
         const nextStrike: PendingMarbleStrike = {
           el: targetEl,
           onImpact,
+          onCollide: strikeOpts?.onCollide,
+          kind: incomingKind,
           impactDelayMs,
           targetClampedU: clampedUv.u,
           targetClampedV: clampedUv.v,
           fallbackTimer: 0,
+          collideFired: false,
           impactFired: false,
           impactTimer: 0,
         };
@@ -569,6 +609,7 @@ export function useMarbleBackdropStage(
         }, maxDurationMs);
         activeTimers.add(fallbackTimer);
         nextStrike.fallbackTimer = fallbackTimer;
+        strikeOpts?.onPending?.();
         return true;
       },
       cancelStrike() {
@@ -850,6 +891,7 @@ export function useMarbleBackdropStage(
             if (lost && pendingStrike && !pendingStrike.impactFired) {
               const interrupted = pendingStrike;
               clearPendingStrike(false);
+              fireCollideOnce(interrupted);
               interrupted.onImpact();
             }
             if (!disposed) {

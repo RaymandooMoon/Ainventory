@@ -297,10 +297,11 @@
 
 /* 01 라이브 스튜디오 위 체험 안내 말풍선 (첫 화면에서만). */
 .site-dock-pill-bubble {
+  --bubble-tx: -50%;
   position: absolute;
   bottom: calc(100% + 10px);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(var(--bubble-tx));
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--ink-primary);
@@ -325,8 +326,20 @@
 }
 
 @keyframes site-dock-bubble-in {
-  from { opacity: 0; transform: translate(-50%, 4px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translate(var(--bubble-tx), 4px); }
+  to { opacity: 1; transform: translate(var(--bubble-tx), 0); }
+}
+
+/* Keep the bubble on screen on phones while keeping its arrow over the first pill. */
+@media (max-width: 520px) {
+  .site-dock-pill-bubble {
+    --bubble-tx: 0%;
+    left: 0;
+  }
+
+  .site-dock-pill-bubble::after {
+    left: clamp(20px, calc(13vw - 3px), calc(100% - 20px));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

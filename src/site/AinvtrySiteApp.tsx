@@ -53,6 +53,8 @@ import {
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
+import { useSnowLevel } from '../hooks/useSnowLevel.ts';
+import type { SiteSnowHandle } from './snow/SiteSnowLayer.tsx';
 
 let minigamePrefetched = false;
 
@@ -129,6 +131,17 @@ class StageErrorBoundary<T> extends Component<{
 }
 
 const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
+const SiteSnowLayer = lazy(() => import('./snow/SiteSnowLayer.tsx'));
+
+class SnowErrorBoundary extends Component<{ children: React.ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 import {
   BOTTOM_STAGE_PILLS,
   BRAND_LOGO_ASSETS,
@@ -470,6 +483,8 @@ export default function AinvtrySiteApp() {
   }, [connectionHealth, heroThreeReady, isIrCoverEmbed]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const snowLevel = useSnowLevel();
+  const snowLayerRef = useRef<SiteSnowHandle | null>(null);
   const activeStageRef = useRef<StageId>(activeStage);
   const stageInteractionRef = useRef<StageInteractionState>(stageInteraction);
   const [stageTracker] = useState<StageSwitchTracker>(() => createStageSwitchTracker());
@@ -1037,6 +1052,7 @@ export default function AinvtrySiteApp() {
       options?: { readonly preWarm?: () => void }
     ): boolean => {
       options?.preWarm?.();
+      const targetEl = event.currentTarget;
       if (
         isIrCoverEmbed ||
         activeStageRef.current !== 'hero' ||
@@ -1048,14 +1064,26 @@ export default function AinvtrySiteApp() {
         event.shiftKey ||
         event.altKey
       ) {
+        snowLayerRef.current?.impact(targetEl);
         action();
         return false;
       }
       const striker = marbleStrikeRef.current;
-      const targetEl = event.currentTarget;
-      if (striker && targetEl && striker.launchStrike(targetEl, action)) {
+      if (
+        striker &&
+        targetEl &&
+        striker.launchStrike(targetEl, action, {
+          onPending: () => {
+            snowLayerRef.current?.launch(targetEl);
+          },
+          onCollide: () => {
+            snowLayerRef.current?.impact(targetEl);
+          },
+        })
+      ) {
         return true;
       }
+      snowLayerRef.current?.impact(targetEl);
       action();
       return false;
     },
@@ -1084,11 +1112,57 @@ export default function AinvtrySiteApp() {
       const striker = marbleStrikeRef.current;
       const targetEl = event.currentTarget;
       const href = targetEl.href;
-      if (striker && striker.launchStrike(targetEl, () => openTarget(href))) {
+      if (
+        striker &&
+        striker.launchStrike(
+          targetEl,
+          () => {
+            openTarget(href);
+          },
+          {
+            onPending: () => {
+              snowLayerRef.current?.launch(targetEl);
+            },
+            onCollide: () => {
+              snowLayerRef.current?.impact(targetEl);
+            },
+          }
+        )
+      ) {
         event.preventDefault();
       }
     },
     [effectiveReducedMotion, isIrCoverEmbed]
+  );
+
+  const handleSnowmanGreet = useCallback(
+    (pillEl: HTMLElement | null) => {
+      const pill04 =
+        pillEl ?? rootRef.current?.querySelector<HTMLElement>('[data-stage-pill="about"]') ?? null;
+      if (!pill04) return;
+      const react = () => {
+        snowLayerRef.current?.impact(pill04);
+      };
+      if (activeStageRef.current !== 'hero' || effectiveReducedMotion) {
+        react();
+        return;
+      }
+      const striker = marbleStrikeRef.current;
+      if (
+        striker &&
+        striker.launchStrike(pill04, () => {}, {
+          kind: 'greet',
+          onPending: () => {
+            snowLayerRef.current?.launch(pill04);
+          },
+          onCollide: react,
+        })
+      ) {
+        return;
+      }
+      react();
+    },
+    [effectiveReducedMotion]
   );
 
   const handleCloseLegal = useCallback(() => {
@@ -2008,6 +2082,22 @@ export default function AinvtrySiteApp() {
         </div>
         )}
       </div>
+
+      {heroThreeReady && !isIrCoverEmbed && snowLevel > 0 && (
+        <SnowErrorBoundary>
+          <Suspense fallback={null}>
+            <SiteSnowLayer
+              ref={snowLayerRef}
+              rootRef={rootRef}
+              theme={theme}
+              lang={lang}
+              activeStage={activeStage}
+              reducedMotion={effectiveReducedMotion}
+              onSnowmanGreet={handleSnowmanGreet}
+            />
+          </Suspense>
+        </SnowErrorBoundary>
+      )}
 
       {!isIrCoverEmbed && (
         <>
