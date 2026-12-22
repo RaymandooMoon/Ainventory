@@ -875,7 +875,7 @@ export default function AinvtrySiteApp() {
       }
       // 소개(04)를 누르면 창업팀 탭이 바로 보이게 해요 (심사자가 다른 탭을 거치지 않도록).
       if (nextStage === 'about' && activeStageRef.current !== 'about') {
-        const nextInteraction = { ...stageInteractionRef.current, aboutSubtab: 'founder' as const };
+        const nextInteraction = { ...stageInteractionRef.current, aboutSubtab: 'connect' as const };
         stageInteractionRef.current = nextInteraction;
         setStageInteraction(nextInteraction);
       }
