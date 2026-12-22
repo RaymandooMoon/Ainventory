@@ -181,3 +181,18 @@ export function isDevBoardDto(value: unknown): value is DevBoardDto {
   const v = value as DevBoardDto | null;
   return Boolean(v && v.ok === true && Array.isArray(v.github?.repos) && v.approvals && Array.isArray(v.approvals.items));
 }
+
+export type DevBoardLock =
+  | { readonly kind: 'signed_out' }
+  /** Google answered, but this browser did not send the session back. */
+  | { readonly kind: 'session_missing' }
+  | { readonly kind: 'other_account'; readonly account: string | null };
+
+/** Reads why the API refused the board, so the page can say it instead of asking to sign in again. */
+export function readBoardLock(body: unknown, cameBackFromSignIn: boolean): DevBoardLock {
+  const refusal = (body && typeof body === 'object' ? body : {}) as { reason?: unknown; account?: unknown };
+  if (refusal.reason === 'NOT_CHAIRMAN_ACCOUNT') {
+    return { kind: 'other_account', account: typeof refusal.account === 'string' ? refusal.account : null };
+  }
+  return { kind: cameBackFromSignIn ? 'session_missing' : 'signed_out' };
+}

@@ -41,6 +41,11 @@
   padding: 0 16px;
 }
 
+.dev-board-strip[data-collapsed='true'] > .dev-board-note {
+  max-width: 288px;
+  margin: 0 0 8px;
+}
+
 .dev-board-head {
   display: flex;
   align-items: center;

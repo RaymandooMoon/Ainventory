@@ -11,13 +11,30 @@ import {
   deployTextKo,
   readReasonKo,
   seoulTime,
+  type DevBoardLock,
   type BoardRepo,
   type DevBoardDto,
 } from './devLiveBoardModel.ts';
 
 const LOGIN_HREF = '/api/auth/google/start?returnTo=%2Fdev';
 
-function Locked() {
+function Locked({ lock }: { lock: DevBoardLock | null }) {
+  if (lock?.kind === 'other_account') {
+    return (
+      <p className="dev-board-note" data-testid="dev-board-locked" role="status">
+        {lock.account ? `${lock.account} 계정으로 로그인했어요. ` : '로그인은 됐어요. '}
+        의장 계정이 아니라서 현황을 볼 수 없어요. <a href={LOGIN_HREF}>다른 계정으로 로그인</a>
+      </p>
+    );
+  }
+  if (lock?.kind === 'session_missing') {
+    return (
+      <p className="dev-board-note" data-testid="dev-board-locked" role="status">
+        Google 로그인은 됐는데 로그인 상태를 확인하지 못했어요. <a href={LOGIN_HREF}>다시 로그인</a>해 보고,
+        또 이러면 브라우저의 쿠키 차단을 확인해 주세요.
+      </p>
+    );
+  }
   return (
     <p className="dev-board-note" data-testid="dev-board-locked">
       <a href={LOGIN_HREF}>의장 로그인</a>을 하면 실제 개발 현황이 보여요.
@@ -68,7 +85,7 @@ interface StripProps {
 
 /** Small board in the top-left corner of the office. */
 export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collapsed, onToggle, onOpen }) => {
-  const { status, board } = state;
+  const { status, board, lock } = state;
   const claude = board?.claude ?? NO_CLAUDE;
   const active = claude.tasks.filter((t) => t.state === 'needs_you' || t.state === 'working');
   const shown = [...active].sort((a, b) => Number(b.state === 'needs_you') - Number(a.state === 'needs_you')).slice(0, 4);
@@ -90,9 +107,10 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
           </button>
         )}
       </header>
+      {/* A sign-in that did not open the board says so even on the folded phone strip. */}
+      {status === 'locked' && (!collapsed || (lock !== null && lock.kind !== 'signed_out')) && <Locked lock={lock} />}
       {!collapsed && (
         <>
-          {status === 'locked' && <Locked />}
           {status === 'loading' && <p className="dev-board-note">현황을 읽는 중이에요.</p>}
           {status === 'error' && (
             <p className="dev-board-note" role="status">
@@ -277,7 +295,7 @@ function RepoTables({ repo }: { repo: BoardRepo }) {
 
 /** Full board, shown as the first tab of the right-hand monitor. */
 export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boolean }> = ({ state, isNoir }) => {
-  const { status, board } = state;
+  const { status, board, lock } = state;
   const claude = board?.claude ?? NO_CLAUDE;
   const writtenMs = Date.parse(claude.writtenAtIso ?? '');
   const old = Number.isFinite(writtenMs) && Date.now() - writtenMs > TASKS_OLD_AFTER_MS;
@@ -286,7 +304,7 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
   const written = `${seoulTime(claude.writtenAtIso)} 기록${old ? ' · 6시간 넘게 갱신 안 됨' : ''}`;
   return (
     <div className={`dev-board dev-board-panel ${isNoir ? 'is-noir' : 'is-day'}`} data-testid="dev-board-panel">
-      {status === 'locked' && <Locked />}
+      {status === 'locked' && <Locked lock={lock} />}
       {status === 'loading' && !board && <p className="dev-board-note">현황을 읽는 중이에요.</p>}
       {status === 'error' && (
         <p className="dev-board-note" role="status">
