@@ -20,6 +20,8 @@
 
 .site-landing .site-hero-editorial {
   align-items: center;
+  justify-self: center;
+  max-width: 960px;
   text-align: center;
 }
 
