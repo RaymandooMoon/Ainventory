@@ -130,6 +130,16 @@ export default function BatchGarmentUploadSheet({
     };
   }, []);
 
+  // 창을 닫으면 진행 중인 사진 분석을 멈추고 대기열을 비워요 (닫힌 뒤에도 AI 요청이 계속 나가지 않도록).
+  useEffect(() => {
+    if (open) return;
+    if (analysisControllers.current.size === 0) return;
+    queueEpochRef.current += 1;
+    for (const controller of analysisControllers.current.values()) controller.abort();
+    analysisControllers.current.clear();
+    setItems([]);
+  }, [open]);
+
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalA11y({ open, containerRef: dialogRef, onClose, closeDisabled: submitting });
 
@@ -400,7 +410,7 @@ export default function BatchGarmentUploadSheet({
               seasons: item.seasons.length > 0 ? item.seasons : ['봄', '가을'],
               image_data: item.cutoutUrl || item.previewUrl,
               custom_texture: true,
-              uploadSource: isWish ? 'gallery' : 'batch_existing_photo',
+              uploadSource: 'batch_existing_photo',
               ...(isWish ? { wishlist_priority: 'medium' } : {}),
             }),
           });
