@@ -19,6 +19,7 @@ import {
   ensureRbacSchemaAndSeeds,
 } from './rbac.js';
 import { ensureClosetSchemaAndBackfill } from './closetService.js';
+import { ensurePickupTables } from './pickupService.js';
 import { createStorageAdapter } from './storageAdapter.js';
 import {
   generateStatisticalWardrobeForUser,
@@ -1561,6 +1562,7 @@ export async function initDb() {
 
   await ensureRbacSchemaAndSeeds(db);
   await ensureClosetSchemaAndBackfill(db);
+  await ensurePickupTables(db);
 
   // Wave 4: Multi-instance safe schema migration ledger (guarded by pg_advisory_xact_lock inside transaction)
   const recordBaselineMigrations = async (targetDb) => {
@@ -1583,6 +1585,7 @@ export async function initDb() {
       ['20261201_002_wave2_growth_sync', 'Wave 2 product_events, user_economy_state & laundry_basket_items'],
       ['20261201_003_wave3_vton_billing', 'Wave 3 vton_jobs, subscriptions & payment_events'],
       ['20261201_004_wave4_push_scale', 'Wave 4 push_subscriptions, notification_prefs & rate_limit_buckets'],
+      ['20261222_005_pickup_requests', 'Doorstep pickup requests & consent tables'],
     ];
     const nowIso = new Date().toISOString();
     const recordMigration = targetDb.prepare(

@@ -130,6 +130,7 @@ import {
   registerAuthAccountProfileRoutes,
 } from './routes/authAccountProfileRoutes.js';
 import { registerChildProfileRoutes } from './routes/childProfileRoutes.js';
+import { registerPickupRoutes } from './routes/pickupRoutes.js';
 import { registerAdminCoreRoutes } from './routes/adminCoreRoutes.js';
 import {
   registerAnalyticsRoutes,
@@ -157,6 +158,7 @@ import {
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
 import { ensureIdempotencyTable } from './idempotencyStore.js';
+import { ensurePickupTables, isPickupRequestsEnabled } from './pickupService.js';
 import { hashSessionToken, sessionTokenLookupKeys } from './sessionTokenStore.js';
 
 export { safeParseJsonArray };
@@ -180,6 +182,7 @@ await ensureClosetAiHistoryTables(db);
 await ensureMcpOAuthTables(db);
 await ensureAuthenticityTables(db);
 await ensureMinigameLeaderboardTable(db);
+await ensurePickupTables(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -1775,6 +1778,14 @@ export function createApiRouter(options = {}) {
     return res.json(outcome);
   });
 
+  // Doorstep pickup requests (docs/PICKUP_REQUEST_DESIGN.md) — 404 before auth when flag is off
+  router.use('/pickup', (_req, res, next) => {
+    if (!isPickupRequestsEnabled()) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    return next();
+  });
+
   // Protected or Guest Sample Demo routes below
   router.use(requireAuth);
 
@@ -1850,6 +1861,13 @@ export function createApiRouter(options = {}) {
 
   // Parent-managed child profiles (docs/CHILD_PROFILE_DESIGN.md) — 404 unless CHILD_PROFILES_ENABLED=1
   registerChildProfileRoutes(router, {
+    db,
+    requireStrictUserAuth,
+    checkRateLimit: checkDistributedRateLimit,
+  });
+
+  // In-app doorstep pickup requests (docs/PICKUP_REQUEST_DESIGN.md) — 404 unless PICKUP_REQUESTS_ENABLED=1
+  registerPickupRoutes(router, {
     db,
     requireStrictUserAuth,
     checkRateLimit: checkDistributedRateLimit,

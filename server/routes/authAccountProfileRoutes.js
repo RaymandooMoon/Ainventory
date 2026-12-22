@@ -67,6 +67,8 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'api_idempotency_keys',
   'push_subscriptions',
   'notification_prefs',
+  'pickup_requests',
+  'pickup_consent',
 ];
 
 /**
