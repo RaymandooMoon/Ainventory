@@ -51,6 +51,7 @@ import {
   resolveEntryItems,
   shiftIsoDate,
   shiftIsoMonth,
+  resolveEntryTitle,
 } from './calendar/calendarHelpers.js';
 import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.jsx';
 import TravelPackingSheet from './TravelPackingSheet.tsx';
@@ -77,11 +78,8 @@ function buildIcsText(logs, outfits, lang = 'ko') {
   for (const entry of logs) {
     const rawDate = String(entry.worn_date || '').replace(/-/g, '');
     if (rawDate.length !== 8) continue;
-    const matchedOutfit = outfits.find((o) => Number(o.id) === Number(entry.outfit_id));
-    const title =
-      localizeOutfitTitle(matchedOutfit?.title, lang) ||
-      localizeCalendarNote(entry.note, lang) ||
-      'Outfit';
+    // Same title the calendar shows for this entry.
+    const title = resolveEntryTitle(entry, outfits, lang);
     lines.push(
       'BEGIN:VEVENT',
       `UID:ainventory-${entry.id}@ainventory.local`,
@@ -410,11 +408,8 @@ export default function CalendarView({
         date,
       });
     }
-    const matchedOutfit = outfits.find(
-      (o) => Number(o.id) === Number(primaryCalendarEntry.outfit_id)
-    );
-    const outfitTitle = localizeOutfitTitle(matchedOutfit?.title, lang);
-    const title = outfitTitle || defaultTitle;
+    // With details on, use the same title the calendar shows for this entry.
+    const title = resolveEntryTitle(primaryCalendarEntry, outfits, lang) || defaultTitle;
     const itemNames = resolveEntryItems(primaryCalendarEntry, outfits, garmentMap)
       .map((item) => localizeGarmentName(item?.name, lang))
       .filter(Boolean);

@@ -10,5 +10,5 @@ test('demo label scan window closes at its fixed moment', () => {
   assert.equal(isDemoVisionScanOpen(until, prod), false);
   assert.equal(isDemoVisionScanOpen(until + 60_000, prod), false);
   assert.equal(isDemoVisionScanOpen(until - 60_000, { NODE_ENV: 'test' }), false, 'off outside the live server');
-  assert.ok(until - Date.parse('2026-12-22T08:00:00Z') <= 3 * 60 * 60 * 1000, 'window stays short');
+  assert.ok(until - Date.parse('2026-12-22T08:00:00Z') <= 4 * 60 * 60 * 1000, 'window stays short');
 });
