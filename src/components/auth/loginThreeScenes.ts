@@ -1548,6 +1548,8 @@ export function createLoginThreeController(
   let fboEnergyTimer = 3.2;
 
   let isDisposed = false;
+  // 셰이더 미리 컴파일이 끝나기 전에는 그리지 않아요(설정 변경은 상태만 바꾸고, 첫 프레임에서 반영돼요).
+  let bootReady = false;
   let isDocHidden = typeof document !== 'undefined' ? document.hidden : false;
   let isExternallyPaused = false;
   let isContextLost = false;
@@ -2319,6 +2321,7 @@ export function createLoginThreeController(
   };
 
   const syncLoopLifecycle = () => {
+    if (!bootReady) return;
     if (isLoopPaused()) {
       pacer.fpsTier = 'paused';
       stopLoop();
@@ -2374,6 +2377,7 @@ export function createLoginThreeController(
   let lastGlError = 0;
 
   const safeRenderFrame = (dt: number) => {
+    if (!bootReady) return;
     try {
       renderFrame(dt);
     } catch (err) {
@@ -2464,18 +2468,46 @@ export function createLoginThreeController(
   };
 
   resize(initialW, initialH);
-  safeRenderFrame(0.016);
-  if (renderer.getContext()?.isContextLost() || lastRenderError) {
-    isContextLost = Boolean(renderer.getContext()?.isContextLost());
-    canvas.style.opacity = '0';
-    const reason = lastRenderError
-      ? `initial_render_error:${lastRenderError}`
-      : 'context_lost_after_first_frame';
-    onBootDiagnostics?.(reason);
-    onContextLostChange?.(true);
-    triggerEarlyRecoveryIfNeeded(reason);
-  }
-  syncLoopLifecycle();
+  // 첫 프레임에서 셰이더 4개를 한 번에 컴파일하면 메인 스레드가 약 1초 막혀요.
+  // 장면마다 나눠 미리 컴파일하고(KHR_parallel_shader_compile이 있으면 백그라운드), 끝나면 첫 프레임을 그려 부드럽게 보여줘요.
+  canvas.style.opacity = '0';
+  const finishBoot = () => {
+    if (isDisposed) return;
+    bootReady = true;
+    safeRenderFrame(0.016);
+    if (renderer.getContext()?.isContextLost() || lastRenderError) {
+      isContextLost = Boolean(renderer.getContext()?.isContextLost());
+      canvas.style.opacity = '0';
+      const reason = lastRenderError
+        ? `initial_render_error:${lastRenderError}`
+        : 'context_lost_after_first_frame';
+      onBootDiagnostics?.(reason);
+      onContextLostChange?.(true);
+      triggerEarlyRecoveryIfNeeded(reason);
+      return;
+    }
+    canvas.style.transition = canvas.style.transition || 'opacity 400ms ease';
+    canvas.style.opacity = '';
+    syncLoopLifecycle();
+  };
+  const warmupPasses: ReadonlyArray<readonly [THREE.Scene, THREE.Camera]> = [
+    [simScene, orthoCam],
+    [clothScene, clothCam],
+    [blitScene, orthoCam],
+    [marbleScene, marbleCam],
+  ];
+  void (async () => {
+    for (const [scene, camera] of warmupPasses) {
+      if (isDisposed) return;
+      try {
+        await renderer.compileAsync(scene, camera);
+      } catch {
+        // 미리 컴파일을 못 하면 첫 프레임에서 컴파일해요(이전 동작).
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    }
+    finishBoot();
+  })();
 
   return {
     setTheme(isDark: boolean, snapImmediately = false) {
