@@ -43,7 +43,6 @@ import {
   type ConnectionHealth,
 } from '../utils/offlineGameBridge.ts';
 import { scheduleAfterFirstPaint } from '../utils/resourcePriority.ts';
-import LiveAppStageOverlay from './LiveAppStageOverlay.tsx';
 import SiteLegalModal from './SiteLegalModal.tsx';
 import SiteNewsletterModal from './SiteNewsletterModal.tsx';
 import SiteOfflineGameModal from './SiteOfflineGameModal.tsx';
@@ -53,8 +52,14 @@ import {
   verifyNewsletterEmail,
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
-import SiteStageHud from './SiteStageHud.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
+
+function prefetchMinigame() {
+  void import('../minigame/FruitBoxGamePage.tsx').catch(() => {});
+  void import('../minigame/assets/minigameAssetManifest.ts')
+    .then((mod) => mod.preloadMinigameAssets())
+    .catch(() => {});
+}
 
 class MarbleErrorBoundary extends Component<{
   children: React.ReactNode;
@@ -76,6 +81,10 @@ class MarbleErrorBoundary extends Component<{
   }
 }
 
+const loadStudio = () => import('./LiveAppStageOverlay.tsx');
+const loadStageHud = () => import('./SiteStageHud.tsx');
+const LiveAppStageOverlay = lazy(loadStudio);
+const SiteStageHud = lazy(loadStageHud);
 const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
 import {
   BOTTOM_STAGE_PILLS,
@@ -291,10 +300,48 @@ export default function AinvtrySiteApp() {
   });
 
   useEffect(() => {
-    return scheduleAfterFirstPaint(() => {
-      setHeroThreeReady(true);
+    if (heroThreeReady) return;
+    const desktop = window.matchMedia('(min-width: 768px) and (prefers-reduced-motion: no-preference)');
+    const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'click'];
+    let painted = false;
+    let interacted = false;
+    let cancelIdle: (() => void) | undefined;
+
+    const load = () => setHeroThreeReady(true);
+    const onInteraction = () => {
+      interacted = true;
+      if (painted) load();
+    };
+    const schedule = () => {
+      cancelIdle?.();
+      if (!painted) return;
+      if (interacted) return load();
+      if (!desktop.matches) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        const id = window.requestIdleCallback(load, { timeout: 2500 });
+        cancelIdle = () => window.cancelIdleCallback(id);
+      } else {
+        const id = window.setTimeout(load, 2500);
+        cancelIdle = () => window.clearTimeout(id);
+      }
+    };
+
+    const options = { capture: true, passive: true };
+    for (const event of events) window.addEventListener(event, onInteraction, options);
+    desktop.addEventListener('change', schedule);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        painted = true;
+        schedule();
+      });
     });
-  }, []);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelIdle?.();
+      desktop.removeEventListener('change', schedule);
+      for (const event of events) window.removeEventListener(event, onInteraction, options);
+    };
+  }, [heroThreeReady]);
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>(initialCoverConfig.mood);
   const [variantOrigin, setVariantOrigin] = useState<{
     readonly x: number;
@@ -347,12 +394,6 @@ export default function AinvtrySiteApp() {
     if (isIrCoverEmbed) return undefined;
     const cancelSw = scheduleAfterFirstPaint(() => {
       void registerOfflineMinigameServiceWorker();
-      // Pre-warm the lightweight minigame module & WebP assets in memory/SW while online
-      // so tapping the minigame CTA in the offline auto-popup works instantaneously!
-      void import('../minigame/FruitBoxGamePage.tsx').catch(() => {});
-      void import('../minigame/assets/minigameAssetManifest.ts')
-        .then((mod) => mod.preloadMinigameAssets())
-        .catch(() => {});
     });
     const unsubHealth = subscribeConnectionHealth((nextHealth) => {
       setConnectionHealth(nextHealth);
@@ -360,6 +401,8 @@ export default function AinvtrySiteApp() {
         offlineDismissedRef.current = false;
         setOfflineModalOpen(false);
       } else if (!offlineDismissedRef.current && !offlineInlineOpenRef.current) {
+        // subscribeConnectionHealth also forwards window's offline event.
+        prefetchMinigame();
         setOfflineModalOpen(true);
       }
     });
@@ -1057,8 +1100,9 @@ export default function AinvtrySiteApp() {
     };
   }, [settingsOpen]);
 
-  const isHomeCalloutOverDock =
-    activeStage !== 'hero' && getTopControlsDockKind(activeStage, stageInteraction, copy, marbleUnavailable) !== 'none';
+  const topDockKind = activeStage === 'hero'
+    ? 'none'
+    : getTopControlsDockKind(activeStage, stageInteraction, copy, marbleUnavailable);
 
   const betaMailto = `mailto:${SITE_META.contactEmail}?subject=${encodeURIComponent(
     'Ainvtry Private Beta & Partnership Inquiry'
@@ -1174,7 +1218,7 @@ export default function AinvtrySiteApp() {
               {activeStage !== 'hero' && (
                 <div
                   className={`site-home-callout ${homeCalloutOpen ? 'is-visible' : ''} ${
-                    isHomeCalloutOverDock ? 'site-home-callout--over-dock' : ''
+                    topDockKind !== 'none' ? 'site-home-callout--over-dock' : ''
                   }`}
                   role="status"
                   aria-live="polite"
@@ -1406,18 +1450,22 @@ export default function AinvtrySiteApp() {
            ================================================================ */}
         <main className="site-stage">
           {!isIrCoverEmbed && (isIosWebKit ? activeStage === 'studio' : hasVisitedStudio) && (
-            <LiveAppStageOverlay
-              screen={stageInteraction.studioPreviewScreen}
-              lang={lang}
-              theme={theme}
-              mood={motionVariant}
-              isSheetExpanded={false}
-              isVisible={activeStage === 'studio'}
-              fullStudio
-              onSelectScreen={(nextScreen) =>
-                handleUpdateInteraction({ studioPreviewScreen: nextScreen })
-              }
-            />
+            <Suspense
+              fallback={<div className="site-live-app-stage" data-full-studio="true" aria-hidden="true" />}
+            >
+              <LiveAppStageOverlay
+                screen={stageInteraction.studioPreviewScreen}
+                lang={lang}
+                theme={theme}
+                mood={motionVariant}
+                isSheetExpanded={false}
+                isVisible={activeStage === 'studio'}
+                fullStudio
+                onSelectScreen={(nextScreen) =>
+                  handleUpdateInteraction({ studioPreviewScreen: nextScreen })
+                }
+              />
+            </Suspense>
           )}
 
           {isIrCoverEmbed || activeStage === 'hero' ? (
@@ -1619,21 +1667,36 @@ export default function AinvtrySiteApp() {
             </section>
           ) : (
             <>
-              <SiteStageHud
-                marbleUnavailable={marbleUnavailable}
-                activeStage={activeStage}
-                copy={copy}
-                lang={lang}
-                theme={theme}
-                mood={motionVariant}
-                visualStyle={visualStyle}
-                betaMailto={betaMailto}
-                interaction={stageInteraction}
-                selectedPrivacyShield={selectedPrivacyShield}
-                onSelectPrivacyShield={handleSelectPrivacyShield}
-                onUpdateInteraction={handleUpdateInteraction}
-                onOpenLiveStudio={handleOpenLiveStudio}
-              />
+              {activeStage !== 'studio' && (
+                <Suspense
+                  fallback={
+                    <div
+                      className="site-hud-panel site-view-loading"
+                      data-stage={activeStage}
+                      data-top-dock={topDockKind}
+                      data-layout-mode={activeStage === 'about' ? 'sheet' : 'split'}
+                      data-sheet-expanded="false"
+                      aria-hidden="true"
+                    />
+                  }
+                >
+                  <SiteStageHud
+                    marbleUnavailable={marbleUnavailable}
+                    activeStage={activeStage}
+                    copy={copy}
+                    lang={lang}
+                    theme={theme}
+                    mood={motionVariant}
+                    visualStyle={visualStyle}
+                    betaMailto={betaMailto}
+                    interaction={stageInteraction}
+                    selectedPrivacyShield={selectedPrivacyShield}
+                    onSelectPrivacyShield={handleSelectPrivacyShield}
+                    onUpdateInteraction={handleUpdateInteraction}
+                    onOpenLiveStudio={handleOpenLiveStudio}
+                  />
+                </Suspense>
+              )}
               {activeStage !== 'studio' && systemReducedMotion && !motionOverrideEnabled && (
                 <div className="site-stage-motion-banner" data-no-marble="true">
                   <button
@@ -1671,8 +1734,9 @@ export default function AinvtrySiteApp() {
               const isStudioLaunch = pill.stageId === 'studio';
               const stageIndex = String(idx + 1).padStart(2, '0');
               const handleWarmPill = () => {
-                if (pill.stageId === 'specs') return;
-                warmStageModule(pill.stageId);
+                const loadScreen = isStudioLaunch ? loadStudio : loadStageHud;
+                void loadScreen().catch(() => {});
+                if (pill.stageId !== 'specs') warmStageModule(pill.stageId);
               };
               return (
                 <button
@@ -1687,8 +1751,8 @@ export default function AinvtrySiteApp() {
                   aria-label={isStudioLaunch ? copy.hero.primaryCta : undefined}
                   aria-pressed={isSelected}
                   aria-current={isSelected ? 'page' : undefined}
-                  onPointerEnter={!isStudioLaunch ? handleWarmPill : undefined}
-                  onFocus={!isStudioLaunch ? handleWarmPill : undefined}
+                  onPointerEnter={handleWarmPill}
+                  onFocus={handleWarmPill}
                   onClick={(e) =>
                     runWithMarbleStrike(e, () => handleSelectStage(pill.stageId, 'dock'), {
                       preWarm: handleWarmPill,
@@ -1801,6 +1865,9 @@ export default function AinvtrySiteApp() {
                   href={resolveMinigamePath()}
                   data-no-marble="true"
                   className="site-bottombar-link site-bottombar-minigame"
+                  onPointerEnter={prefetchMinigame}
+                  onFocus={prefetchMinigame}
+                  onTouchStart={prefetchMinigame}
                   onClick={(e) =>
                     runLinkWithMarbleStrike(e, (href) => {
                       window.location.assign(href);
