@@ -171,7 +171,10 @@ test('[UPM-OPS-06] only a successful board GET reads and exposes normalized acti
   for (const status of [401, 403, 503]) {
     const refused = await f.get(status);
     assert.equal(refused.status, status);
-    assert.equal('activity' in (await refused.json() as object), false);
+    const body = await refused.json() as object;
+    assert.equal('activity' in body, false);
+    assert.equal('lines' in body, false);
+    assert.equal('speakersWithLines' in body, false);
   }
   assert.equal(f.reads(), before);
   const raw = f.data.get('activity:OpenCode') as object;
@@ -207,7 +210,9 @@ test('[UPM-OPS-06] concurrent writers with stale reads cannot overwrite another 
     f.post({ engine: 'board', action: 'waiting', needsYou: ['검토'] }),
   ]);
   assert.ok(responses.every(response => response.status === 200));
-  assert.deepEqual([...f.data.keys()].sort(), ['activity:Dot', 'activity:OpenCode', 'activity:board']);
+  assert.deepEqual([...f.data.keys()].sort(), [
+    'activity:Dot', 'activity:OpenCode', 'activity:board', 'lines:Forge:Dot', 'lines:Forge:OpenCode',
+  ]);
   f.env.DEV_BOARD_KV.get = get;
   const combined = await f.activity();
   assert.deepEqual(combined.needsYou, ['검토']);
@@ -245,4 +250,135 @@ test('[UPM-OPS-06] stale and idle actors start a new clamped duration on heartbe
   const atIso = new Date(now).toISOString();
   await f.post({ ...start, phase: 'heartbeat', atIso });
   assert.equal((await f.activity()).actors.OpenCode?.sinceIso, atIso);
+});
+
+type Line = { text: string; atIso: string; task?: string };
+type History = { lines: Line[] };
+
+test('[UPM-OPS-06] only accepted work starts and ends speak, using the original action and server clock', async () => {
+  const f = fixture();
+  const run = { ...start, runId: 'speech-01', seq: 0 };
+  const send = async (patch: object) => assert.equal((await f.post({ ...run, ...patch })).status, 200);
+  await send({});
+  const atIso = (await f.activity()).actors.OpenCode!.lastSeenIso;
+  await send({});
+  await send({ phase: 'heartbeat', seq: 1 });
+  await send({ phase: 'end', seq: 2, ok: true });
+  const forge = (f.data.get('lines:Forge:OpenCode') as History).lines;
+  assert.equal(forge.length, 2);
+  assert.deepEqual(forge[1], { text: "OpenCode가 '날씨 3단계' 코드 작성을 시작했어요", task: start.task, atIso });
+  assert.equal(forge[0].text, "OpenCode가 '날씨 3단계' 코드 작성을 마쳤어요");
+  const dot = { engine: 'Dot', role: 'mirror', action: 'reviewing', task: '첫 화면' };
+  await send(dot);
+  await send({ ...dot, phase: 'end', seq: 1, ok: false });
+  assert.deepEqual((f.data.get('lines:Mirror:Dot') as History).lines.map(l => l.text),
+    ["Dot이 '첫 화면' 리뷰 중 멈췄어요", "Dot이 '첫 화면' 리뷰를 시작했어요"]);
+  await send({ engine: 'Gemini', role: 'design', action: 'designing', phase: 'end', ok: true });
+  assert.equal((f.data.get('lines:Prism:Gemini') as History).lines[0].text, "Gemini가 '날씨 3단계' 시안 작업을 마쳤어요");
+  await send({ engine: 'Claude', role: 'anchor' });
+  await send({ engine: 'Claude', role: 'anchor', phase: 'end', seq: 1, ok: true });
+  assert.equal(f.data.has('lines:Anchor'), false);
+});
+
+test('[UPM-OPS-06] two engines on the same character use separate keys and merge on read, and line write failures never fail activity', async () => {
+  const f = fixture();
+  assert.equal((await f.post({ ...start, engine: 'OpenCode', role: 'forge', task: '작업 하나' })).status, 200);
+  assert.equal((await f.post({ ...start, engine: 'Claude', role: 'forge', task: '작업 둘' })).status, 200);
+  assert.equal((f.data.get('lines:Forge:OpenCode') as History).lines.length, 1);
+  assert.equal((f.data.get('lines:Forge:Claude') as History).lines.length, 1);
+  const board = await (await f.get(200)).json() as { lines: (Line & { speaker: string })[]; speakersWithLines: string[] };
+  assert.equal(board.lines.length, 2);
+  assert.ok(board.lines.every(l => l.speaker === 'Forge'));
+  assert.deepEqual(board.lines.map(l => l.task).sort(), ['작업 둘', '작업 하나']);
+  assert.deepEqual(board.speakersWithLines, ['Forge']);
+
+  const put = f.env.DEV_BOARD_KV.put;
+  f.env.DEV_BOARD_KV.put = async (key: string, body: string) => {
+    if (key.startsWith('lines:')) throw new Error('line write failed');
+    return put(key, body);
+  };
+  const res = await f.post({ ...start, engine: 'Astra', role: 'forge', task: '실패 무시' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.equal((await f.activity()).actors.Astra?.task, '실패 무시');
+  assert.equal(f.data.has('lines:Forge:Astra'), false);
+});
+
+test('[UPM-OPS-06] speaker history keeps the newest 20 per key, merges newest 40 plus the newest line of each speaker, and reports speakersWithLines even when pushed out', async () => {
+  const f = fixture();
+  for (let i = 0; i < 22; i++) await f.post({ ...start, task: '작업 ' + i });
+  const stored = (f.data.get('lines:Forge:OpenCode') as History).lines;
+  assert.equal(stored.length, 20);
+  assert.equal(stored[0].task, '작업 21');
+  assert.equal(stored[19].task, '작업 2');
+  f.data.set('lines:Anchor', { lines: [{ text: '오래된 한마디', atIso: '2020-01-01T00:00:00.000Z' }] });
+  for (const [j, [key, name]] of [
+    ['lines:Mirror:Dot', 'Mirror'],
+    ['lines:Prism:Gemini', 'Prism'],
+    ['lines:Unknown:Claude', 'Unknown'],
+  ].entries()) {
+    f.data.set(key, { lines: Array.from({ length: 20 }, (_, i) => ({
+      text: name, atIso: new Date(1700000000000 + i * 10 + j).toISOString(),
+    })) });
+  }
+  const { lines, speakersWithLines } = await (await f.get(200)).json() as {
+    lines: (Line & { speaker: string })[]; speakersWithLines: string[];
+  };
+  assert.equal(lines.length, 41);
+  // Anchor's only line is older than the newest 40, yet its newest line still comes along.
+  assert.equal(lines.filter(l => l.speaker === 'Anchor').length, 1);
+  assert.equal(lines.at(-1)?.speaker, 'Anchor');
+  assert.deepEqual(speakersWithLines, ['Anchor', 'Forge', 'Mirror', 'Prism']);
+  const newest40 = lines.slice(0, 40);
+  assert.ok(newest40.every((l, i) => !i || l.atIso <= newest40[i - 1].atIso));
+});
+
+test('[UPM-OPS-06] Anchor lines stay verbatim with newlines and full length while invalid entries are dropped', async () => {
+  const f = fixture();
+  const atIso = '2026-12-22T01:00:00.000Z';
+  const verbatim = '<b>첫 줄\n둘째 줄</b> ' + '가'.repeat(150);
+  f.data.set('lines:Anchor', { lines: [
+    null, 123, 'str', [], { atIso, text: '\n' }, { atIso, text: 1 }, { atIso: 'bad', text: 'invalid' },
+    { atIso, text: 'bad', speaker: 'Fake' }, { atIso, text: 'wrong', speaker: 'Forge' },
+    { atIso, text: verbatim, task: '나'.repeat(61), extra: true },
+  ] });
+  const get = f.env.DEV_BOARD_KV.get;
+  f.env.DEV_BOARD_KV.get = async key => {
+    if (key === 'lines:Prism:Gemini') throw new Error('unavailable');
+    return get(key);
+  };
+  assert.deepEqual((await (await f.get(200)).json() as History).lines, [
+    { speaker: 'Anchor', text: verbatim, atIso, task: '나'.repeat(60) },
+  ]);
+});
+
+test('[UPM-OPS-06] templates put Korean particles on the verb noun for all work verbs, while idle and waiting stay silent', async () => {
+  const f = fixture();
+  const post = async (patch: object) => assert.equal((await f.post({ ...start, ...patch })).status, 200);
+  await post({ engine: 'Astra', role: 'forge', action: 'fixing', task: '작업 1' });
+  await post({ engine: 'Astra', role: 'forge', action: 'fixing', task: '작업 1', phase: 'end', ok: true });
+  await post({ engine: 'Claude', role: 'forge', action: 'deploying', task: '작업 0' });
+  await post({ engine: 'Claude', role: 'forge', action: 'deploying', task: '작업 0', phase: 'end', ok: true });
+  await post({ engine: 'Dot', role: 'mirror', action: 'checking', task: '작업 2' });
+  await post({ engine: 'Dot', role: 'mirror', action: 'checking', task: '작업 2', phase: 'end', ok: true });
+  await post({ engine: 'Dot', role: 'mirror', action: 'reviewing', task: '첫 화면', phase: 'end', ok: true });
+  await post({ engine: 'Gemini', role: 'design', action: 'designing', task: '작업 9' });
+  await post({ engine: 'OpenCode', role: 'forge', action: 'idle', task: '날씨 3단계' });
+  await post({ engine: 'OpenCode', role: 'forge', action: 'waiting', task: '날씨 3단계' });
+  assert.deepEqual((f.data.get('lines:Forge:Claude') as History).lines.map(l => l.text), [
+    "Claude가 '작업 0' 배포를 마쳤어요",
+    "Claude가 '작업 0' 배포를 시작했어요",
+  ]);
+  assert.deepEqual((f.data.get('lines:Forge:Astra') as History).lines.map(l => l.text), [
+    "Astra가 '작업 1' 리뷰 수정을 마쳤어요",
+    "Astra가 '작업 1' 리뷰 수정을 시작했어요",
+  ]);
+  assert.deepEqual((f.data.get('lines:Mirror:Dot') as History).lines.map(l => l.text), [
+    "Dot이 '첫 화면' 리뷰를 마쳤어요",
+    "Dot이 '작업 2' 검사를 마쳤어요",
+    "Dot이 '작업 2' 검사를 시작했어요",
+  ]);
+  assert.deepEqual((f.data.get('lines:Prism:Gemini') as History).lines.map(l => l.text), [
+    "Gemini가 '작업 9' 시안 작업을 시작했어요",
+  ]);
 });

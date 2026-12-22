@@ -59,11 +59,11 @@ function Counts({ board }: { board: DevBoardDto }) {
         <Count label="작업 중" value={c.working} />
         <Count label="내 확인" value={c.needsYou} tone="ask" />
         <Count label="열린 PR" value={c.openPrs} />
-        <Count label="실패" value={c.failing} tone="bad" />
+        <Count label="실패한 검사" value={c.failing} tone="bad" />
       </dl>
       {c.missingRepos.length > 0 && (
         <p className="dev-board-note" data-testid="dev-board-partial">
-          {c.missingRepos.join(', ')} 저장소에 읽지 못한 값이 있어 PR이나 실패 수에 다 들어가지 않았어요.
+          {c.missingRepos.join(', ')} 저장소의 검사 기록을 읽지 못해 실패한 검사 수에 들어가지 않았어요. {c.missingReasons.join(' · ')}
         </p>
       )}
     </div>

@@ -88,6 +88,8 @@ export interface DevBoardDto {
   /** Added by the edge worker. Missing when the page talks to the API directly. */
   readonly claude?: BoardClaude;
   readonly activity?: BoardActivity | null;
+  readonly lines?: readonly BoardLine[];
+  readonly speakersWithLines?: readonly Speaker[];
 }
 
 export const NO_CLAUDE: BoardClaude = { status: 'not_connected', writtenAtIso: null, tasks: [], engines: [] };
@@ -165,6 +167,21 @@ export interface BoardCounts {
   readonly failing: number | null;
   /** Repositories with something unread, so the PR or failure counts do not cover them fully. */
   readonly missingRepos: readonly string[];
+  /** Korean reason per repo whose checks could not be read, e.g. '케미: 검사 기록을 읽을 권한이 없어요'. */
+  readonly missingReasons: readonly string[];
+}
+
+const MISSING_REASON_KO: Record<string, string> = {
+  TOKEN_NEEDED: '현황판 전용 GitHub 읽기 토큰이 아직 등록되지 않았어요',
+  NO_ACCESS: '등록된 토큰에 이 저장소의 검사 기록을 읽을 권한이 없어요',
+  TOKEN_REJECTED: 'GitHub가 토큰을 받지 않았어요(만료 또는 폐기)',
+  RATE_LIMITED: 'GitHub 호출 한도에 걸려 잠시 뒤 다시 읽어요',
+  UNREACHABLE: 'GitHub에 연결하지 못했어요',
+  GITHUB_ERROR: 'GitHub가 오류로 답했어요',
+};
+
+export function missingReasonKo(code: string | null): string {
+  return (code && MISSING_REASON_KO[code]) || '읽지 못한 이유를 받지 못했어요';
 }
 
 export function boardCounts(board: DevBoardDto): BoardCounts {
@@ -178,13 +195,19 @@ export function boardCounts(board: DevBoardDto): BoardCounts {
     openPrs: readable.length > 0 ? readable.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0) : null,
     failing: withChecks.length > 0 ? withChecks.reduce((n, r) => n + (r.failures?.length ?? 0), 0) : null,
     missingRepos: board.github.repos.filter((r) => !withChecks.includes(r)).map((r) => r.labelKo),
+    missingReasons: board.github.repos
+      .filter((r) => !withChecks.includes(r))
+      .map((r) => `${r.labelKo}: ${missingReasonKo((r as { failuresReason?: string | null; reason?: string | null }).failuresReason ?? (r as { reason?: string | null }).reason ?? null)}`),
   };
 }
 
 export function isDevBoardDto(value: unknown): value is DevBoardDto {
   const v = value as DevBoardDto | null;
   return Boolean(v && v.ok === true && isIso(v.generatedAtIso) && Array.isArray(v.github?.repos) &&
-    Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)));
+    Array.isArray(v.approvals?.items) && (v.activity == null || validActivity(v.activity)) &&
+    (v.lines === undefined || (Array.isArray(v.lines) && v.lines.length <= 40 && v.lines.every(validLine))) &&
+    (v.speakersWithLines === undefined || (Array.isArray(v.speakersWithLines) &&
+      v.speakersWithLines.length <= Object.keys(ACTOR_IDS).length && v.speakersWithLines.every(validSpeaker))));
 }
 
 export type DevBoardLock =
@@ -204,7 +227,7 @@ export function readBoardLock(body: unknown, cameBackFromSignIn: boolean): DevBo
 
 const ENGINES = ['Claude', 'OpenCode', 'Gemini', 'Astra', 'Dot'] as const;
 type Engine = typeof ENGINES[number];
-const ROLE_NAMES = { anchor: 'Anchor', mirror: 'Mirror', forge: 'Forge' };
+const ROLE_NAMES = { anchor: 'Anchor', mirror: 'Mirror', forge: 'Forge', design: 'Prism' } as const;
 type Role = keyof typeof ROLE_NAMES;
 type Action = keyof typeof BOARD_ACTIVITY_COPY.ko.actions;
 export const ACTIVITY_TTL_MS = 10 * 60_000;
@@ -295,7 +318,7 @@ export function boardActivityView(
   const needsYou = current && activity.needsYouAtIso && Date.parse(activity.needsYouAtIso) >= cutoff ? activity.needsYou : [];
   const rows: string[] = [];
   const inactive: string[] = [];
-  const active: Record<Role, Engine[]> = { anchor: [], mirror: [], forge: [] };
+  const active: Record<Role, Engine[]> = { anchor: [], mirror: [], forge: [], design: [] };
   for (const engine of ENGINES) {
     const actor = activity?.actors?.[engine];
     if (!actor) continue;
@@ -318,4 +341,79 @@ export function boardActivityView(
     rows: [...rows, ...inactive], needsYou,
     office: { 'exec-cto': assignment('forge'), 'exec-aro': assignment('mirror'), 'exec-ceo': assignment('anchor') },
   };
+}
+
+export const BUBBLE_TTL_MS = 30 * 60_000;
+type Speaker = typeof ROLE_NAMES[Role];
+const ACTOR_IDS: Record<Speaker, string> = {
+  Anchor: 'exec-ceo', Forge: 'exec-cto', Mirror: 'exec-aro', Prism: 'dept-cto-stitch',
+};
+
+export interface BoardLine {
+  readonly speaker: Speaker;
+  readonly text: string;
+  readonly atIso: string;
+  readonly task?: string;
+}
+
+function validSpeaker(value: unknown): value is Speaker {
+  return typeof value === 'string' && Object.hasOwn(ACTOR_IDS, value);
+}
+
+function validLine(line: BoardLine) {
+  const textOk = typeof line?.text === 'string' && line.text.trim().length > 0 &&
+    (line.speaker === 'Anchor' || Array.from(line.text).length <= 140);
+  return validSpeaker(line?.speaker) && isIso(line.atIso) && textOk &&
+    (line.task === undefined || (typeof line.task === 'string' && Array.from(line.task).length <= 60));
+}
+
+export interface ActorSpeech {
+  readonly bubble: string | null;
+  readonly history: readonly BoardLine[];
+}
+
+/** Missing actor = leave demo talk alone. A null bubble still has private history. */
+export type BoardSpeech = Readonly<Record<string, ActorSpeech | undefined>>;
+
+export function boardSpeechView(
+  lines: readonly BoardLine[] | undefined,
+  unlocked: boolean,
+  now: number,
+  speakersWithLines?: readonly Speaker[],
+): BoardSpeech {
+  if (!unlocked) return {};
+  const list = lines ?? [];
+  const hasLines = new Set<string>(speakersWithLines ?? list.map(line => line.speaker));
+  if (!hasLines.size) return {};
+  const view: Record<string, ActorSpeech> = {};
+  for (const [speaker, id] of Object.entries(ACTOR_IDS)) {
+    if (!hasLines.has(speaker)) continue;
+    const history = list.filter(line => line.speaker === speaker).sort((a, b) => Date.parse(b.atIso) - Date.parse(a.atIso));
+    const newest = history[0];
+    const age = newest ? now - Date.parse(newest.atIso) : Infinity;
+    view[id] = { history, bubble: newest && age < BUBBLE_TTL_MS ? newest.text : null };
+  }
+  return view;
+}
+
+export function wrapSpeech(text: string, width: number, measure: (row: string) => number) {
+  const rows: string[] = [];
+  let row = '';
+  for (const char of text.replace(/\r\n?/g, '\n').trim()) {
+    if (char === '\n') {
+      if (rows.length === 2) return { rows, more: true };
+      rows.push(row.trimEnd());
+      row = '';
+      continue;
+    }
+    if (rows.length === 2) return { rows, more: true };
+    if (row && measure(row + char) > width) {
+      rows.push(row.trimEnd());
+      if (rows.length === 2) return { rows, more: true };
+      row = '';
+    }
+    if (row || char !== ' ') row += char;
+  }
+  if (row) rows.push(row.trimEnd());
+  return { rows, more: false };
 }

@@ -137,7 +137,7 @@ test('[UPM-OPS-06] unread values are null, not zero, and times are Seoul time', 
   } as unknown as DevBoardDto;
   assert.equal(isDevBoardDto(board), true);
   assert.equal(isDevBoardDto({ ok: true }), false);
-  assert.deepEqual(boardCounts(board), { working: null, needsYou: null, openPrs: null, failing: null, missingRepos: ['케미'] });
+  assert.deepEqual(boardCounts(board), { working: null, needsYou: null, openPrs: null, failing: null, missingRepos: ['케미'], missingReasons: ['케미: 등록된 토큰에 이 저장소의 검사 기록을 읽을 권한이 없어요'] });
   assert.equal(seoulTime('2026-12-21T21:41:00Z', T0), '06:41');
   assert.equal(seoulTime('2026-12-21T14:59:00Z', T0), '12/21 23:59');
   assert.equal(seoulTime(null), '시각 없음');

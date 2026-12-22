@@ -244,6 +244,17 @@
   padding-top: 0;
 }
 
+.dev-board-history {
+  margin-top: 8px;
+  max-height: 224px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dev-board-history td:last-child {
+  white-space: pre-wrap;
+}
+
 @media (max-width: 600px), (max-height: 500px) {
   .dev-board-strip {
     max-height: min(var(--strip-limit), 35vh);

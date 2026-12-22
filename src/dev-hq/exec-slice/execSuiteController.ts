@@ -185,6 +185,7 @@ export function startExecController(
         if (!step.ag) continue;
         const target = step.ag;
         const timer = setTimeout(() => {
+          if (st.boardSpeech?.[target.bp.id]) return;
           target.speech = null;
           target.statusKo = step.line;
           target.drives.workIntensity = Math.max(target.drives.workIntensity, 88);
@@ -330,14 +331,14 @@ export function startExecController(
     },
     applyAgentBrainDecision(agentId, decision, meta = {}) {
       const ag = agents.find((a) => a.bp.id === agentId);
-      if (!ag || st.boardOffice?.[agentId]) return;
+      if (!ag || st.boardOffice?.[agentId] || st.boardSpeech?.[agentId]) return;
       applyBrainDecisionToAgent(ag, agents, navGrids, decision, { pushLog, curtainsClosed: st.curtainsClosed }, { modelId: meta.modelId });
       options.onSnapshot?.(buildSnapshot());
     },
     setThinkingAgent(agentId) {
       st.thinkingAgentId = agentId;
     },
-    setBoardOffice(office) {
+    setBoardOffice(office, speech, more) {
       // On lock or a switch to public mode, discard private poses and resume the normal demo.
       if (st.boardOffice && !office) {
         for (const ag of agents) {
@@ -345,6 +346,9 @@ export function startExecController(
         }
       }
       st.boardOffice = office;
+      st.boardSpeech = speech;
+      st.moreLabel = more;
+      st.speechHits = [];
     },
     setActorStatusChips(chips) {
       st.statusChips = { ...chips };
@@ -372,7 +376,7 @@ export function startExecController(
         agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
         agents.find((a) => a.bp.deskId === 'cto') ??
         agents[0];
-      if (!ag || st.boardOffice?.[ag.bp.id]) return;
+      if (!ag || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) return;
       const action = ev.action.toUpperCase();
       const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
 
@@ -515,7 +519,7 @@ export function startExecController(
           agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
           agents.find((a) => a.bp.deskId === 'cto') ??
           agents[0];
-        if (!ag || seen.has(ag.bp.id)) continue;
+        if (!ag || seen.has(ag.bp.id) || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) continue;
         seen.add(ag.bp.id);
         const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
         ag.statusKo = `${tag}${ev.title}`;
@@ -540,7 +544,7 @@ export function startExecController(
     syncExternalTelemetry(events) {
       for (const ev of events) {
         const ag = agents.find((a) => a.bp.id === ev.actorId);
-        if (!ag) continue;
+        if (!ag || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) continue;
         ag.statusKo = ev.textKo;
         ag.drives.workIntensity = 88;
         if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {

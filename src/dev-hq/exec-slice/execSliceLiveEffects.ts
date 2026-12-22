@@ -142,8 +142,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const devBoard = useDevLiveBoard({ enabled: showsDevBoard, signedIn: s.chairmanAuthenticated });
   const boardOffice = devBoard.activity.office;
   useEffect(() => {
-    ctrlRef.current?.setBoardOffice(boardOffice);
-  }, [ctrlRef, boardOffice, triggerAgentBrainThink]);
+    ctrlRef.current?.setBoardOffice(boardOffice, devBoard.speech, devBoard.copy.more);
+  }, [ctrlRef, boardOffice, devBoard.speech, devBoard.copy.more, triggerAgentBrainThink]);
 
   // Fetch per-agent LLM Brain profiles + subscription OAuth worker status when tenant changes
   useEffect(() => {

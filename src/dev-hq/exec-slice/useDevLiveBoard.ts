@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { officeReadHeaders } from './officeReadToken.ts';
 import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
-import { ACTIVITY_TTL_MS, boardActivityView, type BoardActivityView, isDevBoardDto, readBoardLock, type DevBoardDto, type DevBoardLock } from './devLiveBoardModel.ts';
+import { BUBBLE_TTL_MS, boardSpeechView, type BoardSpeech, ACTIVITY_TTL_MS, boardActivityView, type BoardActivityView, isDevBoardDto, readBoardLock, type DevBoardDto, type DevBoardLock } from './devLiveBoardModel.ts';
 
 const POLL_MS = 30_000;
 
@@ -13,6 +13,7 @@ export interface DevLiveBoardState {
   readonly lock: DevBoardLock | null;
   readonly now: number;
   readonly activity: BoardActivityView;
+  readonly speech: BoardSpeech;
   readonly copy: typeof BOARD_ACTIVITY_COPY.ko;
   readonly refreshing: boolean;
   readonly refresh: () => void;
@@ -108,18 +109,28 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   const unlocked = enabled && board !== null;
   const locale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   const snapshot = board?.activity;
+  const lines = board?.lines;
+  const speakersWithLines = board?.speakersWithLines;
+  const speech = useMemo(
+    () => boardSpeechView(lines, unlocked, now, speakersWithLines),
+    [lines, speakersWithLines, unlocked, now],
+  );
   const activity = useMemo(() => boardActivityView(snapshot, unlocked, now, locale), [snapshot, unlocked, locale, now]);
   useEffect(() => {
-    if (!snapshot || !unlocked) return;
+    if (!unlocked) return;
     // Expire even during a slow or failed refresh, independently of the network poll.
-    const stamps = [snapshot.writtenAtIso, ...Object.values(snapshot.actors).map(actor => actor.lastSeenIso)];
-    if (snapshot.needsYouAtIso) stamps.push(snapshot.needsYouAtIso);
+    const stamps = snapshot ? [snapshot.writtenAtIso, ...Object.values(snapshot.actors).map(actor => actor.lastSeenIso)] : [];
+    if (snapshot?.needsYouAtIso) stamps.push(snapshot.needsYouAtIso);
     const deadlines = stamps.map(iso => Date.parse(iso) + ACTIVITY_TTL_MS + 1).filter(ms => ms > now);
+    for (const line of lines ?? []) {
+      const expiry = Date.parse(line.atIso) + BUBBLE_TTL_MS + 1;
+      if (expiry > now) deadlines.push(expiry);
+    }
     if (!deadlines.length) return;
     const serverNow = () => serverOrigin.current + performance.now();
     const delay = Math.min(now + POLL_MS, ...deadlines) - serverNow();
-    const timer = window.setTimeout(() => setNow(serverNow()), Math.max(0, delay));
+    const timer = window.setTimeout(() => setNow(serverNow()), Math.max(0, Math.ceil(delay)));
     return () => window.clearTimeout(timer);
-  }, [snapshot, unlocked, now]);
-  return { status, board, lock, refreshing, refresh, activity, now, copy: BOARD_ACTIVITY_COPY[locale] };
+  }, [snapshot, lines, unlocked, now]);
+  return { status, board, lock, refreshing, refresh, activity, speech, now, copy: BOARD_ACTIVITY_COPY[locale] };
 }

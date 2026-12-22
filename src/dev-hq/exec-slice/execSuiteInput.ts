@@ -69,6 +69,16 @@ export function createExecInput(s: ExecScene) {
     };
   };
 
+  function speechAt(x: number, y: number) {
+    const hits = st.speechHits;
+    if (!hits) return undefined;
+    for (let i = hits.length - 1; i >= 0; i -= 1) {
+      const box = hits[i];
+      if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) return box;
+    }
+    return undefined;
+  }
+
   const onDown = (e: PointerEvent) => {
     const pt = getLocalPoint(e);
     activePointers.set(e.pointerId, { x: pt.x, y: pt.y });
@@ -113,7 +123,7 @@ export function createExecInput(s: ExecScene) {
               (pt.y - rect.oy) / rect.drawH
             )
           : null;
-      canvas.style.cursor = overPortal || overProp || hoverZone !== null ? 'pointer' : 'grab';
+      canvas.style.cursor = speechAt(pt.x, pt.y) || overPortal || overProp || hoverZone !== null ? 'pointer' : 'grab';
       canvas.title = hoverZone ? SPATIAL_ZONE_HINT_KO[hoverZone] : '';
       return;
     }
@@ -225,6 +235,14 @@ export function createExecInput(s: ExecScene) {
 
     const cx = pt.x;
     const cy = pt.y;
+
+    const bubble = speechAt(cx, cy);
+    const speaker = bubble && agents.find(a => a.bp.id === bubble.id && a.roomId === st.activeRoomId);
+    if (speaker) {
+      st.selectedId = speaker.bp.id;
+      options.onSelectActor?.(toActorState(speaker));
+      return;
+    }
 
     // 1. Direct click on interactive automatic doorway portal pill
     if (
