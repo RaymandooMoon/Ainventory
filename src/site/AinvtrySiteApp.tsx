@@ -42,7 +42,7 @@ import {
   subscribeConnectionHealth,
   type ConnectionHealth,
 } from '../utils/offlineGameBridge.ts';
-import { scheduleAfterFirstPaint } from '../utils/resourcePriority.ts';
+import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
 import SiteLegalModal from './SiteLegalModal.tsx';
 import SiteNewsletterModal from './SiteNewsletterModal.tsx';
 import SiteOfflineGameModal from './SiteOfflineGameModal.tsx';
@@ -54,7 +54,11 @@ import {
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
 
+let minigamePrefetched = false;
+
 function prefetchMinigame() {
+  if (minigamePrefetched) return;
+  minigamePrefetched = true;
   void import('../minigame/FruitBoxGamePage.tsx').catch(() => {});
   void import('../minigame/assets/minigameAssetManifest.ts')
     .then((mod) => mod.preloadMinigameAssets())
@@ -286,6 +290,9 @@ export default function AinvtrySiteApp() {
   const [visualStyle, setVisualStyle] = useState<SiteVisualStyle>(initialCoverConfig.visual);
   const [marbleMode, setMarbleMode] = useState<MarbleControlMode>('click');
   const [marbleUnavailable, setMarbleUnavailable] = useState(false);
+  const [motionOverrideEnabled, setMotionOverrideEnabled] = useState<boolean>(() =>
+    readStoredMotionOverride()
+  );
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
@@ -301,7 +308,11 @@ export default function AinvtrySiteApp() {
 
   useEffect(() => {
     if (heroThreeReady) return;
-    const desktop = window.matchMedia('(min-width: 768px) and (prefers-reduced-motion: no-preference)');
+    const desktop = window.matchMedia(
+      motionOverrideEnabled
+        ? '(min-width: 768px)'
+        : '(min-width: 768px) and (prefers-reduced-motion: no-preference)'
+    );
     const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'click'];
     let painted = false;
     let interacted = false;
@@ -315,7 +326,7 @@ export default function AinvtrySiteApp() {
     const schedule = () => {
       cancelIdle?.();
       if (!painted) return;
-      if (interacted) return load();
+      if (isIrCoverEmbed || interacted) return load();
       if (!desktop.matches) return;
       if (typeof window.requestIdleCallback === 'function') {
         const id = window.requestIdleCallback(load, { timeout: 2500 });
@@ -341,7 +352,7 @@ export default function AinvtrySiteApp() {
       desktop.removeEventListener('change', schedule);
       for (const event of events) window.removeEventListener(event, onInteraction, options);
     };
-  }, [heroThreeReady]);
+  }, [heroThreeReady, isIrCoverEmbed, motionOverrideEnabled]);
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>(initialCoverConfig.mood);
   const [variantOrigin, setVariantOrigin] = useState<{
     readonly x: number;
@@ -354,9 +365,6 @@ export default function AinvtrySiteApp() {
   const [isIosWebKit] = useState<boolean>(() => isIosSafariRuntime());
   const [systemReducedMotion, setSystemReducedMotion] = useState<boolean>(() =>
     readSystemReducedMotion()
-  );
-  const [motionOverrideEnabled, setMotionOverrideEnabled] = useState<boolean>(() =>
-    readStoredMotionOverride()
   );
   const [gyroStatus, setGyroStatus] = useState<MarbleGyroStatus>('unsupported');
   const [gyroRequiresPermission, setGyroRequiresPermission] = useState<boolean>(false);
@@ -411,6 +419,19 @@ export default function AinvtrySiteApp() {
       unsubHealth();
     };
   }, [isIrCoverEmbed]);
+
+  useEffect(() => {
+    if (isIrCoverEmbed || connectionHealth !== 'online' || minigamePrefetched) return;
+    let cancel = scheduleAfterFirstPaint(() => {
+      const timer = window.setTimeout(() => {
+        cancel = scheduleIdleTask(() => {
+          if (navigator.onLine) prefetchMinigame();
+        });
+      }, 15_000);
+      cancel = () => window.clearTimeout(timer);
+    });
+    return () => cancel();
+  }, [connectionHealth, isIrCoverEmbed]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const activeStageRef = useRef<StageId>(activeStage);
@@ -1736,7 +1757,7 @@ export default function AinvtrySiteApp() {
               const handleWarmPill = () => {
                 const loadScreen = isStudioLaunch ? loadStudio : loadStageHud;
                 void loadScreen().catch(() => {});
-                if (pill.stageId !== 'specs') warmStageModule(pill.stageId);
+                if (!isStudioLaunch && pill.stageId !== 'specs') warmStageModule(pill.stageId);
               };
               return (
                 <button
@@ -1755,7 +1776,10 @@ export default function AinvtrySiteApp() {
                   onFocus={handleWarmPill}
                   onClick={(e) =>
                     runWithMarbleStrike(e, () => handleSelectStage(pill.stageId, 'dock'), {
-                      preWarm: handleWarmPill,
+                      preWarm: () => {
+                        handleWarmPill();
+                        if (isStudioLaunch) warmStageModule('studio');
+                      },
                     })
                   }
                 >
