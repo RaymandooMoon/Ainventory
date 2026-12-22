@@ -716,8 +716,10 @@ export async function unsubscribeFromNewsletter(
       options?.timeoutMs ?? REQUEST_TIMEOUT_MS,
       options?.fetchImpl ?? fetch
     );
-    if (attempt.status >= 200 && attempt.status < 300) return finish();
-    if (attempt.status === 429) return { ok: false, code: 'RATE_LIMITED' };
+    const { kind, status, data } = attempt;
+    if (kind === 'json' && status >= 200 && status < 300 && data?.ok === true) {
+      return finish();
+    }
   }
   return { ok: false, code: 'SERVER_ERROR' };
 }

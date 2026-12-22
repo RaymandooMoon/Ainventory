@@ -96,14 +96,14 @@ class StageErrorBoundary<T> extends Component<{
   placeholder: (error?: React.ReactNode) => React.ReactNode;
   children: (Screen: T) => React.ReactNode;
 }> {
-  state = { failed: false, Screen: this.props.createScreen() };
+  state = { failed: false, retried: false, Screen: this.props.createScreen() };
 
   static getDerivedStateFromError() {
     return { failed: true };
   }
 
   retry = () => {
-    this.setState({ failed: false, Screen: this.props.createScreen() });
+    this.setState({ failed: false, retried: true, Screen: this.props.createScreen() });
   };
 
   render() {
@@ -115,6 +115,11 @@ class StageErrorBoundary<T> extends Component<{
           <button type="button" className="site-utility-pill" onClick={this.retry}>
             {lang === 'en' ? 'Try again' : '다시 시도'}
           </button>
+          {this.state.retried && (
+            <button type="button" className="site-utility-pill" onClick={() => window.location.reload()}>
+              {lang === 'ko' ? '새로고침' : 'Reload'}
+            </button>
+          )}
         </div>
       );
     }

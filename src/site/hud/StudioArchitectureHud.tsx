@@ -26,14 +26,14 @@ import {
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
 
 class LiveDemoBoundary extends Component<ComponentProps<typeof SiteArchA2uiLiveDemo>> {
-  state = { failed: false, Demo: SiteArchA2uiLiveDemo };
+  state = { failed: false, retried: false, Demo: SiteArchA2uiLiveDemo };
 
   static getDerivedStateFromError() {
     return { failed: true };
   }
 
   retry = () => {
-    this.setState({ failed: false, Demo: lazy(() => import('./SiteArchA2uiLiveDemo.tsx')) });
+    this.setState({ failed: false, retried: true, Demo: lazy(() => import('./SiteArchA2uiLiveDemo.tsx')) });
   };
 
   render() {
@@ -48,6 +48,11 @@ class LiveDemoBoundary extends Component<ComponentProps<typeof SiteArchA2uiLiveD
           <button type="button" onClick={this.retry}>
             {lang === 'ko' ? '다시 시도' : 'Try again'}
           </button>
+          {this.state.retried && (
+            <button type="button" onClick={() => window.location.reload()}>
+              {lang === 'ko' ? '새로고침' : 'Reload'}
+            </button>
+          )}
         </div>
       );
     }
