@@ -107,9 +107,10 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
           </button>
         )}
       </header>
+      {/* A sign-in that did not open the board says so even on the folded phone strip. */}
+      {status === 'locked' && (!collapsed || (lock !== null && lock.kind !== 'signed_out')) && <Locked lock={lock} />}
       {!collapsed && (
         <>
-          {status === 'locked' && <Locked lock={lock} />}
           {status === 'loading' && <p className="dev-board-note">현황을 읽는 중이에요.</p>}
           {status === 'error' && (
             <p className="dev-board-note" role="status">
