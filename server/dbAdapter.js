@@ -71,6 +71,7 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'child_profiles',
   'pickup_requests',
   'pickup_consent',
+  'pickup_partner_test_jobs',
 ]);
 
 /**

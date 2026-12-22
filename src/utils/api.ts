@@ -620,6 +620,16 @@ export async function apiFetch<T = Record<string, unknown>>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const method = String(options.method || 'GET').toUpperCase();
+  const isPickupEndpoint = path === '/pickup' || path.startsWith('/pickup/');
+  if (isPickupEndpoint) {
+    if (isEffectivelyOffline()) {
+      throw new ApiError('오프라인 상태에서는 방문수거 요청을 처리할 수 없습니다.', {
+        status: 0,
+        isBackendUnavailable: true,
+      });
+    }
+    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+  }
   const sampleDemo = isSampleDemoMode();
   const isAuthEndpoint = path.startsWith('/auth/');
   const isProfileConfigEndpoint = path.startsWith('/profile/config');

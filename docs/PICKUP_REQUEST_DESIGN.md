@@ -1,6 +1,6 @@
-# 앱 내 방문수거 요청 설계 (서버 · 데이터 규칙 1차)
+# 앱 내 방문수거 요청 설계 (서버 · 파트너 어댑터 · 앱 UI)
 
-> 상태: 설계 + 서버 1차 구현(기능 플래그 `PICKUP_REQUESTS_ENABLED`, 기본 꺼짐). 화면 없음 · 외부 파트너 연동 없음.
+> 상태: 설계 + 서버 · 파트너 어댑터(`test` 전용) · 앱 내 5단계 신청 시트 구현(기능 플래그 `PICKUP_REQUESTS_ENABLED`, 기본 꺼짐). 파트너 계약·법률 검토 완료 전까지 실사용자에게는 꺼진 상태로 배포하며, 온보딩 데모·샘플 계정에서는 저장 없는 미리보기(`PICKUP_DEMO_PREVIEW`, 기본 켜짐)만 제공합니다.
 > 대표 결정: 앱 내 방문수거 요청을 구축하되 결제·환불·파손/분실 처리는 파트너가 담당(앱 내 결제 없음). 파트너 계약과 법률 검토가 완료될 때까지 실사용자에게는 꺼진 상태로 배포합니다.
 > 이 문서는 출시 전 확인 항목을 정리한 내부 설계 문서이며 법률 자문이 아닙니다. `site/public/privacy/index.html`은 기능이 꺼져 있고 미검토 상태이므로 아직 수정하지 않습니다.
 
@@ -8,15 +8,17 @@
 
 | 항목 | 결정 |
 | :--- | :--- |
-| 기능 플래그 | `PICKUP_REQUESTS_ENABLED` (기본 꺼짐, 요청마다 확인). 꺼져 있으면 회원·관리자·온보딩 데모·비로그인 모두 모든 `/api/pickup/*` 경로에서 `404` (`CHILD_PROFILES_ENABLED`와 동일) |
+| 기능 플래그 | `PICKUP_REQUESTS_ENABLED` (기본 꺼짐, 요청마다 확인). `GET /api/pickup/config`만 플래그가 꺼져 있어도 도달 가능하며 `{ enabled, preview }`를 반환. 나머지 모든 `/api/pickup/*` 경로는 꺼져 있으면 `404` (`CHILD_PROFILES_ENABLED`와 동일) |
+| 데모 미리보기 | `PICKUP_DEMO_PREVIEW` (`false`가 아니면 켜짐). 플래그와 무관하게 온보딩 데모·샘플 계정에서만 `preview: true` 반환. 미리보기는 브라우저 메모리 내 `test` 어댑터 사본으로만 동작하며 `/api/pickup/config` 외 어떤 서버 요청이나 로컬 저장소 쓰기도 수행하지 않음 |
 | 결제 · 책임 범위 | 앱 내 결제 없음. 결제·환불·파손/분실 보상은 계약된 파트너가 직접 처리 |
-| 외부 호출 | 현재 파트너 API 호출 없음. `submitted` 상태 전환은 DB 상태만 변경하며 제출 후에는 취소(`cancelled`)만 가능 |
+| 파트너 어댑터 | `server/pickupPartners/` 단일 인터페이스(`id`, `submit`, `getStatus`, `cancel`). `PICKUP_PARTNER`(기본 `test`)만 허용하며 그 외 값은 폴백 없이 `503` 거절. 실제 파트너 엔드포인트·필드·사명은 정식 계약 전까지 정의하지 않음 |
+| 상태 조회 원칙 | `test` 어댑터는 자체 DB 테이블(`pickup_partner_test_jobs`)에 `received`로 시작하는 상태를 보관하며 스스로 진행하지 않고 테스트 전용 헬퍼로만 변경 가능. 회원에게 보이는 진행 상태(`partnerStatus`)는 항상 `adapter.getStatus(partnerRef)` 결과만 사용 |
 | 암호화 | 주소·전화번호·출입 안내는 `server/fieldCrypto.js`로 AES-256-GCM 암호화 저장 (`enc:v1:<keyId>:<iv>:<tag>:<ciphertext>`, AAD에 테이블·컬럼·요청 ID·소유자 ID 결합) |
-| 로깅 금지 | 주소·전화번호·출입 안내는 서버 로그·오류 메시지 어디에도 기록하지 않음 |
+| 로깅 · 메모리 전달 | 주소·전화번호·출입 안내는 파트너 `submit` 호출 시 메모리로만 전달하고 서버 로그·오류 메시지·`pickup_partner_test_jobs`·브라우저 저장소(`localStorage`/`sessionStorage`/IndexedDB) 어디에도 기록하지 않음 |
 
 ## 2. 데이터 모델 (SQLite · PostgreSQL 공용)
 
-`server/pickupService.js`의 `ensurePickupTables(db)`가 `initDb()` 및 서버 기동 시 생성하며, `pickup_requests`와 `pickup_consent`는 `server/dbAdapter.js`의 `TABLES_WITHOUT_AUTO_ID`에 등록되어 PostgreSQL에서도 동일하게 동작합니다.
+`server/pickupService.js`의 `ensurePickupTables(db)`가 `initDb()` 및 서버 기동 시 생성하며, `pickup_requests`, `pickup_consent`, `pickup_partner_test_jobs`는 `server/dbAdapter.js`의 `TABLES_WITHOUT_AUTO_ID`에 등록되어 PostgreSQL에서도 동일하게 동작합니다.
 
 ### `pickup_requests`
 
@@ -32,6 +34,8 @@
 | `phone` | `TEXT` (암호문, NULL 허용) | 한국 전화번호(휴대폰·지역번호·070·안심번호 `050x`), 파기·철회 시 `NULL` |
 | `access_note` | `TEXT` (암호문, 선택, NULL 허용) | 공동현관 비밀번호·문 앞 안내 등 최대 200자, 파기·철회 시 `NULL` |
 | `status` | `TEXT NOT NULL` | `'draft' \| 'submitted' \| 'cancelled' \| 'completed'` |
+| `partner_id` | `TEXT` (NULL 허용) | 제출 시 사용된 파트너 어댑터 ID (현재 `'test'`) |
+| `partner_ref` | `TEXT` (NULL 허용) | `adapter.submit()`이 반환한 파트너 접수 참조 ID |
 | `created_at` / `updated_at` | `TEXT NOT NULL` (ISO UTC) | 생성·수정 시각 |
 | `purge_after` | `TEXT` (ISO UTC, NULL 허용) | `completed` 또는 `cancelled` 전환 시점 + 30일 |
 
@@ -42,6 +46,16 @@
 | `user_id` | `INTEGER PRIMARY KEY` FK (`users.id ON DELETE CASCADE`) | 소유자 |
 | `version` | `TEXT NOT NULL` | 동의 문구 버전 (현재 `2026-12-v1`) |
 | `granted_at` | `TEXT NOT NULL` (ISO UTC) | 동의 시각 |
+
+### `pickup_partner_test_jobs` (`test` 어댑터 전용 상태 테이블)
+
+| 컬럼 | 형식 | 설명 |
+| :--- | :--- | :--- |
+| `partner_ref` | `TEXT PRIMARY KEY` | `test_<uuid>` 접수 참조 ID |
+| `request_id` | `TEXT NOT NULL` | 연결된 `pickup_requests.id` (주소·전화번호·출입 안내는 저장하지 않음) |
+| `service` / `preferred_date` / `preferred_time_slot` / `garment_count` | 비식별 메타데이터 | 테스트 어댑터 접수 확인용 메타데이터 |
+| `status` | `TEXT NOT NULL` | `'received' \| 'scheduled' \| 'picked_up' \| 'in_progress' \| 'completed' \| 'cancelled'` (`received`로 시작, 자동 진행 없음) |
+| `created_at` / `updated_at` | `TEXT NOT NULL` (ISO UTC) | 접수·상태 변경 시각 |
 
 ## 3. 별도 동의 규칙
 
@@ -60,18 +74,26 @@
 | 회원 탈퇴 (`DELETE /api/auth/account`) | 탈퇴 트랜잭션(`PIPA_OPTIONAL_USER_TABLES`) + FK `ON DELETE CASCADE`로 `pickup_requests` 및 `pickup_consent` 전체 삭제 |
 | 데이터 내보내기 (`GET /api/account/export`) | 소유자 본인에게만 복호화된 `pickupRequests`와 `pickupConsent` 포함 (플래그가 꺼져 있어도 기존 저장 데이터가 있으면 열람권 보장을 위해 포함) |
 
-## 5. API 요약 (플래그 꺼지면 전부 404)
+## 5. API 및 앱 UI 요약
 
 | 메서드 | 경로 | 설명 |
 | :--- | :--- | :--- |
+| `GET` | `/api/pickup/config` | 플래그 꺼짐 여부와 무관하게 도달 가능 (`Cache-Control: private, no-store`). `{ enabled, preview }` 반환 (비로그인은 `401`, 일반 회원은 `enabled = flag && true`, 데모·샘플 계정은 `preview = PICKUP_DEMO_PREVIEW !== 'false'`) |
 | `GET` | `/api/pickup/consent` | 현재 방문수거 동의 상태 및 최신 버전 조회 |
 | `POST` | `/api/pickup/consent` | 동의 기록 (`granted === true` 엄격 일치 필수, `version?`) |
 | `DELETE` | `/api/pickup/consent` | 동의 철회 + 저장된 주소·전화번호·출입 안내 즉시 파기 |
-| `GET` | `/api/pickup/requests` | 내 방문수거 요청 목록 (본인 복호화) |
-| `POST` | `/api/pickup/requests` | 요청 생성 (동의 필수, 입력·소유 의류 검증, 사용자당 10분 10회 생성 제한) |
-| `GET / PATCH / DELETE` | `/api/pickup/requests/:id` | 내 요청 단건 조회·수정·삭제 (타인 ID·잘못된 UUID는 `404`; `PATCH`는 `draft`만 수정·제출 가능하며 `submitted`는 취소만 가능; `DELETE`는 `draft` 삭제·`submitted` 취소 전환; `completed`/`cancelled`는 보관 정리 전까지 유지하며 `409`) |
+| `GET` | `/api/pickup/requests` | 내 방문수거 요청 목록 (각 접수 건의 `partnerStatus`는 `adapter.getStatus`로 조회; 미지원 `PICKUP_PARTNER`는 `503`) |
+| `POST` | `/api/pickup/requests` | 요청 생성 (`status: 'submitted'` 시 `adapter.submit` 호출 후 `partner_ref` 저장; 동의 필수, 소유 의류 검증, 10분 10회 제한, 미지원 `PICKUP_PARTNER`는 `503`) |
+| `GET / PATCH / DELETE` | `/api/pickup/requests/:id` | 내 요청 단건 조회·수정·취소/삭제 (`draft -> submitted`는 `adapter.submit`, `submitted -> cancelled` 및 `DELETE` 취소는 `adapter.cancel` 호출; 미지원 `PICKUP_PARTNER`는 `503`) |
 
-정식 로그인만 허용하며 `site_demo` · 온보딩 데모 · 샘플 계정은 `403`, 모든 응답은 `Cache-Control: private, no-store`로 반환합니다.
+`/api/pickup/config`를 제외한 모든 경로는 플래그가 꺼져 있으면 `404`, `site_demo` · 온보딩 데모 · 샘플 계정은 `403`을 반환하며, 모든 응답은 `Cache-Control: private, no-store`로 반환합니다.
+
+### 앱 내 화면 (`ItemDetailSheet.jsx` -> `PickupRequestSheet.tsx`)
+
+- `ItemDetailSheet`에서 `GET /api/pickup/config`를 조회해 `config.enabled || config.preview`일 때만 "방문수거 신청" 버튼을 노출합니다.
+- 5단계 바텀시트(`목적·옷` -> `날짜·시간` -> `동의` -> `주소·연락처` -> `확인`)로 구성되며, 별도 동의(기본 미체크)가 주소·연락처 입력 단계보다 먼저 나타납니다.
+- 주소·연락처·출입 안내는 `localStorage`/`sessionStorage`/IndexedDB에 저장하지 않으며 시트를 닫으면 컴포넌트 상태에서 즉시 지웁니다.
+- 하단 "내 신청 내역" 목록은 어댑터 상태 칩과 취소 가능한 항목의 "신청 취소" 버튼을 제공합니다. 미리보기 모드에서는 상단 안내 배너와 가상 예시 값을 표시하고 세션 한정 클라이언트 메모리 어댑터로만 동작합니다.
 
 ## 6. `PICKUP_REQUESTS_ENABLED`를 켜기 전 필수 선행 조건
 
@@ -83,4 +105,4 @@
 4. **스토어 데이터 안전성 선언 업데이트**:
    - **Apple App Store (App Privacy)**: `물리적 주소(Physical Address)`, `전화번호(Phone Number)`, `기타 사용자 콘텐츠(출입 안내)`를 `앱 기능`·`사용자와 연결됨: 예`·`추적: 아니오`로 추가.
    - **Google Play (Data safety)**: 주소·전화번호 수집 및 파트너 공유 여부, 암호화 전송·저장 및 삭제 요청 가능 여부 갱신.
-5. **운영 키 · UI · 프로세스 맵**: 운영 전용 `PII_FIELD_ENCRYPTION_KEY`(또는 Cloud KMS 봉투 암호화)를 Secret Manager와 `docs/PRODUCTION_SECRETS_CHECKLIST.json`에 등록하고, Stitch 시안 승인 후 화면과 `src/contracts/userProcessMap.ts`를 연결.
+5. **운영 키 · 파트너 어댑터 · 프로세스 맵**: 운영 전용 `PII_FIELD_ENCRYPTION_KEY`(또는 Cloud KMS 봉투 암호화)를 Secret Manager와 `docs/PRODUCTION_SECRETS_CHECKLIST.json`에 등록하고, 계약된 실 파트너 어댑터 구현·`PICKUP_PARTNER` 설정 및 `src/contracts/userProcessMap.ts` 연결을 완료.

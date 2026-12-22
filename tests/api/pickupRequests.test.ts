@@ -10,6 +10,8 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-pickup-requests
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'test-pickup-requests.db');
 process.env.NODE_ENV = 'test';
 delete process.env.PICKUP_REQUESTS_ENABLED;
+delete process.env.PICKUP_PARTNER;
+delete process.env.PICKUP_DEMO_PREVIEW;
 delete process.env.ADMIN_INITIAL_PASSWORD;
 delete process.env.SITE_DEMO_PASSWORD;
 
@@ -20,6 +22,7 @@ const [
   dbAdapterMod,
   fieldCryptoMod,
   onboardingDemoMod,
+  pickupPartnersMod,
   pickupServiceMod,
   pickupRoutesMod,
   sessionTokenStoreMod,
@@ -30,6 +33,7 @@ const [
   import('../../server/dbAdapter.js'),
   import('../../server/fieldCrypto.js'),
   import('../../server/onboardingDemoAccount.js'),
+  import('../../server/pickupPartners/index.js'),
   import('../../server/pickupService.js'),
   import('../../server/routes/pickupRoutes.js'),
   import('../../server/sessionTokenStore.js'),
@@ -53,6 +57,10 @@ interface PickupRequestDto {
   phone: string | null;
   accessNote: string | null;
   status: string;
+  partnerId?: string | null;
+  partnerRef?: string | null;
+  partnerStatus?: string | null;
+  partnerStatusUpdatedAt?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
   purgeAfter: string | null;
@@ -100,8 +108,14 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
   let memberRate!: MemberCtx;
   let memberDelete!: MemberCtx;
 
-  async function api(method: string, url: string, token?: string, body?: unknown) {
-    const headers: Record<string, string> = {};
+  async function api(
+    method: string,
+    url: string,
+    token?: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>
+  ) {
+    const headers: Record<string, string> = { ...(extraHeaders || {}) };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await fetch(`${baseUrl}/api${url}`, {
@@ -195,6 +209,8 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
 
   after(async () => {
     delete process.env.PICKUP_REQUESTS_ENABLED;
+    delete process.env.PICKUP_PARTNER;
+    delete process.env.PICKUP_DEMO_PREVIEW;
     if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
     if (typeof (dbMod as Record<string, unknown>).closeAndFlushDatabase === 'function') {
       (dbMod as { closeAndFlushDatabase: () => void }).closeAndFlushDatabase();
@@ -1146,5 +1162,169 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     assert.equal(errText.includes(encFromAiFallback), false);
     assert.equal(errText.includes(fallbackAiKey), false);
     assert.equal(errText.includes(unrelatedKey), false);
+  });
+
+  it('exposes GET /api/pickup/config regardless of flag for members and demo preview accounts, and rejects unauthenticated callers', async () => {
+    const demoRes = await api('POST', '/auth/onboarding-demo', undefined, {});
+    assert.equal(demoRes.status, 200);
+    const demoToken = String(demoRes.json.token || '');
+    const siteDemo = await api('POST', '/auth/site-demo', undefined, { embed: true });
+    assert.equal(siteDemo.status, 200);
+    const siteDemoToken = String(siteDemo.json.token || '');
+
+    try {
+      delete process.env.PICKUP_REQUESTS_ENABLED;
+      delete process.env.PICKUP_DEMO_PREVIEW;
+
+      // Unauthenticated caller is refused even though /config bypasses the flag-off 404 gate.
+      assert.equal((await api('GET', '/pickup/config')).status, 401);
+
+      // Flag OFF: member gets enabled=false, preview=false; demo/sample accounts get preview=true.
+      const memberOff = await api('GET', '/pickup/config', memberA.token);
+      assert.equal(memberOff.status, 200);
+      assert.match(String(memberOff.headers.get('cache-control') || ''), /no-store/i);
+      assert.equal(memberOff.json.enabled, false);
+      assert.equal(memberOff.json.preview, false);
+
+      const demoOff = await api('GET', '/pickup/config', demoToken);
+      assert.equal(demoOff.status, 200);
+      assert.equal(demoOff.json.enabled, false);
+      assert.equal(demoOff.json.preview, true);
+
+      const sampleGuestOff = await api('GET', '/pickup/config', undefined, undefined, {
+        'X-Demo-Mode': 'sample',
+      });
+      assert.equal(sampleGuestOff.status, 200);
+      assert.equal(sampleGuestOff.json.enabled, false);
+      assert.equal(sampleGuestOff.json.preview, true);
+
+      const siteDemoOff = await api('GET', '/pickup/config', siteDemoToken);
+      assert.equal(siteDemoOff.status, 200);
+      assert.equal(siteDemoOff.json.enabled, false);
+      assert.equal(siteDemoOff.json.preview, true);
+
+      // Everything else under /api/pickup remains 404 while flag is off.
+      assert.equal((await api('GET', '/pickup/requests', demoToken)).status, 404);
+      assert.equal((await api('GET', '/pickup/requests', memberA.token)).status, 404);
+
+      // Flag ON: member gets enabled=true, preview=false; demo keeps enabled=false, preview=true & 403 on other routes.
+      process.env.PICKUP_REQUESTS_ENABLED = '1';
+      assert.equal((await api('GET', '/pickup/config')).status, 401);
+
+      const memberOn = await api('GET', '/pickup/config', memberA.token);
+      assert.equal(memberOn.status, 200);
+      assert.equal(memberOn.json.enabled, true);
+      assert.equal(memberOn.json.preview, false);
+
+      const demoOn = await api('GET', '/pickup/config', demoToken);
+      assert.equal(demoOn.status, 200);
+      assert.equal(demoOn.json.enabled, false);
+      assert.equal(demoOn.json.preview, true);
+      assert.equal((await api('GET', '/pickup/requests', demoToken)).status, 403);
+
+      // PICKUP_DEMO_PREVIEW=false disables demo preview without affecting regular members.
+      process.env.PICKUP_DEMO_PREVIEW = 'false';
+      const demoPreviewDisabled = await api('GET', '/pickup/config', demoToken);
+      assert.equal(demoPreviewDisabled.status, 200);
+      assert.equal(demoPreviewDisabled.json.enabled, false);
+      assert.equal(demoPreviewDisabled.json.preview, false);
+
+      const samplePreviewDisabled = await api('GET', '/pickup/config', undefined, undefined, {
+        'X-Demo-Mode': 'sample',
+      });
+      assert.equal(samplePreviewDisabled.status, 200);
+      assert.equal(samplePreviewDisabled.json.enabled, false);
+      assert.equal(samplePreviewDisabled.json.preview, false);
+
+      const memberStillOn = await api('GET', '/pickup/config', memberA.token);
+      assert.equal(memberStillOn.status, 200);
+      assert.equal(memberStillOn.json.enabled, true);
+      assert.equal(memberStillOn.json.preview, false);
+    } finally {
+      delete process.env.PICKUP_REQUESTS_ENABLED;
+      delete process.env.PICKUP_DEMO_PREVIEW;
+    }
+  });
+
+  it('routes submit, getStatus, and cancel through the test partner adapter and refuses unknown PICKUP_PARTNER with 503', async () => {
+    process.env.PICKUP_REQUESTS_ENABLED = '1';
+    delete process.env.PICKUP_PARTNER;
+    const memberPartner = await createMember('pickup_member_partner');
+    assert.equal((await api('POST', '/pickup/consent', memberPartner.token, { granted: true })).status, 200);
+
+    try {
+      const created = await api(
+        'POST',
+        '/pickup/requests',
+        memberPartner.token,
+        validRequestBody([memberPartner.garmentId], { status: 'submitted' })
+      );
+      assert.equal(created.status, 201);
+      const reqDto = created.json.request as PickupRequestDto;
+      assert.equal(reqDto.status, 'submitted');
+      assert.equal(reqDto.partnerId, 'test');
+      assert.ok(typeof reqDto.partnerRef === 'string' && reqDto.partnerRef.startsWith('test_'));
+      assert.equal(reqDto.partnerStatus, 'received');
+      assert.ok(reqDto.partnerStatusUpdatedAt && !Number.isNaN(Date.parse(reqDto.partnerStatusUpdatedAt)));
+
+      // Status comes from adapter.getStatus and stays received until advanced by test-only helper.
+      const reread = await api('GET', `/pickup/requests/${reqDto.id}`, memberPartner.token);
+      assert.equal(reread.status, 200);
+      assert.equal((reread.json.request as PickupRequestDto).partnerStatus, 'received');
+
+      await pickupPartnersMod.advanceTestPartnerStatusForTest(db, reqDto.partnerRef, 'scheduled');
+      const afterAdvance = await api('GET', `/pickup/requests/${reqDto.id}`, memberPartner.token);
+      assert.equal(afterAdvance.status, 200);
+      assert.equal((afterAdvance.json.request as PickupRequestDto).partnerStatus, 'scheduled');
+
+      // Cancelling calls adapter.cancel and reflects cancelled via adapter.getStatus.
+      const cancelled = await api('PATCH', `/pickup/requests/${reqDto.id}`, memberPartner.token, {
+        status: 'cancelled',
+      });
+      assert.equal(cancelled.status, 200);
+      const cancelledDto = cancelled.json.request as PickupRequestDto;
+      assert.equal(cancelledDto.status, 'cancelled');
+      assert.equal(cancelledDto.partnerStatus, 'cancelled');
+
+      // Completed partner job cannot be cancelled.
+      const second = await api(
+        'POST',
+        '/pickup/requests',
+        memberPartner.token,
+        validRequestBody([memberPartner.garmentId], { status: 'submitted' })
+      );
+      assert.equal(second.status, 201);
+      const secondDto = second.json.request as PickupRequestDto;
+      assert.ok(secondDto.partnerRef);
+      await pickupPartnersMod.advanceTestPartnerStatusForTest(db, secondDto.partnerRef, 'completed');
+      const readCompleted = await api('GET', `/pickup/requests/${secondDto.id}`, memberPartner.token);
+      assert.equal(readCompleted.status, 200);
+      assert.equal((readCompleted.json.request as PickupRequestDto).partnerStatus, 'completed');
+      const cancelCompleted = await api('PATCH', `/pickup/requests/${secondDto.id}`, memberPartner.token, {
+        status: 'cancelled',
+      });
+      assert.equal(cancelCompleted.status, 409);
+      assert.equal(cancelCompleted.json.code, 'PICKUP_REQUEST_NOT_CANCELLABLE');
+
+      // Any PICKUP_PARTNER other than test refuses with 503 and does not fall back.
+      process.env.PICKUP_PARTNER = 'unsupported_partner';
+      const refusedList = await api('GET', '/pickup/requests', memberPartner.token);
+      assert.equal(refusedList.status, 503);
+      assert.equal(refusedList.json.code, 'PICKUP_PARTNER_UNAVAILABLE');
+      const refusedCreate = await api(
+        'POST',
+        '/pickup/requests',
+        memberPartner.token,
+        validRequestBody([memberPartner.garmentId], { status: 'submitted' })
+      );
+      assert.equal(refusedCreate.status, 503);
+      assert.equal(refusedCreate.json.code, 'PICKUP_PARTNER_UNAVAILABLE');
+      const refusedGet = await api('GET', `/pickup/requests/${reqDto.id}`, memberPartner.token);
+      assert.equal(refusedGet.status, 503);
+      const refusedDel = await api('DELETE', `/pickup/requests/${secondDto.id}`, memberPartner.token);
+      assert.equal(refusedDel.status, 503);
+    } finally {
+      delete process.env.PICKUP_PARTNER;
+    }
   });
 });

@@ -5,15 +5,17 @@
  * Design: docs/PICKUP_REQUEST_DESIGN.md
  *
  * Security Invariants:
- *   - Every path answers 404 unless PICKUP_REQUESTS_ENABLED is on (checked per request).
- *   - Strict auth only; demo and sample accounts are refused (403).
+ *   - GET /api/pickup/config stays reachable when the flag is off and returns { enabled, preview }.
+ *   - Every other path answers 404 unless PICKUP_REQUESTS_ENABLED is on (checked per request).
+ *   - Strict auth only on request/consent routes; demo and sample accounts are refused (403).
  *   - Owner-only isolation: another user's request id answers 404 (no existence leak).
  *   - Separate pickup_consent required before creating/editing requests; withdrawal purges PII.
  *   - Creation is rate-limited; address, phone, and access_note are encrypted and never logged.
- *   - Zero partner/external HTTP calls anywhere.
+ *   - Partner calls go through server/pickupPartners/ (only `test` supported; unknown PICKUP_PARTNER -> 503).
  */
 import { SITE_DEMO_ROLE_CODE, SITE_DEMO_USERNAME } from '../rbac.js';
 import { ONBOARDING_DEMO_AUTH_PROVIDER, isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
+import { getPickupPartnerAdapter } from '../pickupPartners/index.js';
 import {
   PICKUP_CONSENT_REQUIRED_CODE,
   PICKUP_CONSENT_REQUIRED_STATUS,
@@ -25,10 +27,11 @@ import {
   grantPickupConsent,
   hasPickupConsent,
   isCurrentPickupConsent,
+  isPickupDemoPreviewEnabled,
   isPickupRequestsEnabled,
   listPickupRequestsForOwner,
   normalizePickupRequestInput,
-  toPickupRequestPayload,
+  resolvePickupRequestWithPartnerStatus,
   updatePickupRequest,
   verifyGarmentsBelongToUser,
   withdrawPickupConsent,
@@ -67,9 +70,13 @@ export function registerPickupRoutes(router, deps) {
     const authProvider = String(user?.authProvider || row?.auth_provider || '').trim().toLowerCase();
     const defaultCloset = String(user?.defaultCloset || row?.default_closet || '').trim().toLowerCase();
     return (
+      Boolean(req.isSampleGuest) ||
+      Boolean(req.isSampleDemo) ||
+      Boolean(user?.isSampleDemo) ||
       Boolean(user?.isSiteDemo) ||
       role === SITE_DEMO_ROLE_CODE ||
       role === 'sample_demo' ||
+      role === 'guest' ||
       username === SITE_DEMO_USERNAME ||
       username === 'sample_guest' ||
       authProvider === ONBOARDING_DEMO_AUTH_PROVIDER ||
@@ -120,8 +127,42 @@ export function registerPickupRoutes(router, deps) {
     return next();
   };
 
+  const resolvePartner = (req, res, next) => {
+    try {
+      req.pickupPartner = getPickupPartnerAdapter(db, { env });
+      return next();
+    } catch (err) {
+      if (err?.code === 'PICKUP_PARTNER_UNAVAILABLE') {
+        return res.status(503).json({
+          ok: false,
+          code: 'PICKUP_PARTNER_UNAVAILABLE',
+          error: err.message || '방문수거 파트너 연동이 아직 준비되지 않았습니다.',
+        });
+      }
+      return next(err);
+    }
+  };
+
   const base = [gate, requireStrictUserAuth, refuseDemoAccounts];
   const write = [...base, limitWrites];
+  const partnerBase = [...base, resolvePartner];
+  const partnerWrite = [...partnerBase, limitWrites];
+
+  // Reachable even when PICKUP_REQUESTS_ENABLED is off; auth is enforced by requireAuth.
+  router.get('/pickup/config', (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!req.user) {
+      return res.status(401).json({ error: '로그인이 필요합니다.' });
+    }
+    const isDemo = isDemoOrSampleAccount(req);
+    const isRegularMember =
+      !isDemo && !req.isSampleGuest && !req.isSampleDemo && Number(req.user.id || 0) > 0;
+    return res.json({
+      ok: true,
+      enabled: isPickupRequestsEnabled(env) && isRegularMember,
+      preview: isDemo && isPickupDemoPreviewEnabled(env),
+    });
+  });
 
   router.get('/pickup/consent', ...base, async (req, res) => {
     const consent = await getPickupConsent(db, req.user.id);
@@ -160,12 +201,15 @@ export function registerPickupRoutes(router, deps) {
     return res.json({ ok: true, ...outcome });
   });
 
-  router.get('/pickup/requests', ...base, async (req, res) => {
-    const requests = await listPickupRequestsForOwner(db, req.user.id, { env });
+  router.get('/pickup/requests', ...partnerBase, async (req, res) => {
+    const requests = await listPickupRequestsForOwner(db, req.user.id, {
+      env,
+      adapter: req.pickupPartner,
+    });
     return res.json({ ok: true, requests });
   });
 
-  router.post('/pickup/requests', ...write, async (req, res) => {
+  router.post('/pickup/requests', ...partnerWrite, async (req, res) => {
     const consented = await hasPickupConsent(db, req.user.id);
     if (!consented) {
       return res.status(PICKUP_CONSENT_REQUIRED_STATUS).json({
@@ -208,13 +252,23 @@ export function registerPickupRoutes(router, deps) {
     }
     let created;
     try {
-      created = await createPickupRequest(db, req.user.id, parsed.fields, { env });
+      created = await createPickupRequest(db, req.user.id, parsed.fields, {
+        env,
+        adapter: req.pickupPartner,
+      });
     } catch (err) {
       if (err?.code === 'PICKUP_ENCRYPTION_UNAVAILABLE') {
         return res.status(503).json({
           ok: false,
           code: 'PICKUP_ENCRYPTION_UNAVAILABLE',
           error: '암호화 설정이 완료되지 않아 방문수거 요청을 저장할 수 없습니다.',
+        });
+      }
+      if (err?.code === 'PICKUP_PARTNER_UNAVAILABLE') {
+        return res.status(503).json({
+          ok: false,
+          code: 'PICKUP_PARTNER_UNAVAILABLE',
+          error: err.message || '방문수거 파트너 연동이 아직 준비되지 않았습니다.',
         });
       }
       throw err;
@@ -230,17 +284,20 @@ export function registerPickupRoutes(router, deps) {
     const row = await getOwnedPickupRequestRow(db, req.user.id, created.id);
     return res.status(201).json({
       ok: true,
-      request: toPickupRequestPayload(row, req.user.id, env),
+      request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
     });
   });
 
-  router.get('/pickup/requests/:id', ...base, validateId, async (req, res) => {
+  router.get('/pickup/requests/:id', ...partnerBase, validateId, async (req, res) => {
     const row = await getOwnedPickupRequestRow(db, req.user.id, req.params.id);
     if (!row) return res.status(404).json({ ok: false, error: '방문수거 요청을 찾을 수 없습니다.' });
-    return res.json({ ok: true, request: toPickupRequestPayload(row, req.user.id, env) });
+    return res.json({
+      ok: true,
+      request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
+    });
   });
 
-  router.patch('/pickup/requests/:id', ...write, validateId, async (req, res) => {
+  router.patch('/pickup/requests/:id', ...partnerWrite, validateId, async (req, res) => {
     const current = await getOwnedPickupRequestRow(db, req.user.id, req.params.id);
     if (!current) {
       return res.status(404).json({ ok: false, error: '방문수거 요청을 찾을 수 없습니다.' });
@@ -274,6 +331,7 @@ export function registerPickupRoutes(router, deps) {
       updated = await updatePickupRequest(db, req.user.id, current, parsed.fields, {
         env,
         userRow: resolveEffectiveUserRow(req),
+        adapter: req.pickupPartner,
       });
     } catch (err) {
       if (err?.code === 'PICKUP_ENCRYPTION_UNAVAILABLE') {
@@ -281,6 +339,13 @@ export function registerPickupRoutes(router, deps) {
           ok: false,
           code: 'PICKUP_ENCRYPTION_UNAVAILABLE',
           error: '암호화 설정이 완료되지 않아 방문수거 요청을 저장할 수 없습니다.',
+        });
+      }
+      if (err?.code === 'PICKUP_PARTNER_UNAVAILABLE') {
+        return res.status(503).json({
+          ok: false,
+          code: 'PICKUP_PARTNER_UNAVAILABLE',
+          error: err.message || '방문수거 파트너 연동이 아직 준비되지 않았습니다.',
         });
       }
       throw err;
@@ -294,11 +359,17 @@ export function registerPickupRoutes(router, deps) {
       });
     }
     const row = await getOwnedPickupRequestRow(db, req.user.id, req.params.id);
-    return res.json({ ok: true, request: toPickupRequestPayload(row, req.user.id, env) });
+    return res.json({
+      ok: true,
+      request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
+    });
   });
 
-  router.delete('/pickup/requests/:id', ...write, validateId, async (req, res) => {
-    const outcome = await deletePickupRequest(db, req.user.id, req.params.id);
+  router.delete('/pickup/requests/:id', ...partnerWrite, validateId, async (req, res) => {
+    const outcome = await deletePickupRequest(db, req.user.id, req.params.id, {
+      env,
+      adapter: req.pickupPartner,
+    });
     if (!outcome.ok) {
       return res.status(outcome.status || 409).json({
         ok: false,
@@ -312,7 +383,7 @@ export function registerPickupRoutes(router, deps) {
         ok: true,
         deleted: false,
         cancelled: true,
-        request: toPickupRequestPayload(row, req.user.id, env),
+        request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
       });
     }
     return res.json({ ok: true, deleted: true });

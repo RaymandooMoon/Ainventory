@@ -13,11 +13,14 @@
  *   - Retention sweep deletes address/phone/access_note 30 days after completed/cancelled
  *     (`purge_after`), expires submitted requests >30 days past preferred_date as cancelled
  *     and erases their PII, and deletes drafts older than 7 days.
- *   - Zero partner/external HTTP calls anywhere; submitted requests are only cancellable.
+ *   - Partner adapter interface (server/pickupPartners/): default `test` adapter only;
+ *     any other PICKUP_PARTNER refuses with 503 (no fallback). Address/phone/accessNote
+ *     are passed to the adapter in memory only and never logged.
  */
 import crypto from 'node:crypto';
 import { getAuthorizedClosetsForUser, isWishlistClosetKey } from './closetService.js';
 import { decryptFieldValue, encryptFieldValue } from './fieldCrypto.js';
+import { ensureTestPartnerTable, getPickupPartnerAdapter } from './pickupPartners/index.js';
 
 export const PICKUP_SERVICES = Object.freeze(['laundry', 'care', 'resale', 'donation']);
 export const PICKUP_STATUSES = Object.freeze(['draft', 'submitted', 'cancelled', 'completed']);
@@ -54,6 +57,10 @@ export function isPickupRequestsEnabled(env = process.env) {
   return raw === '1' || raw === 'true' || raw === 'on';
 }
 
+export function isPickupDemoPreviewEnabled(env = process.env) {
+  return String(env.PICKUP_DEMO_PREVIEW ?? '').trim().toLowerCase() !== 'false';
+}
+
 function isMissingTableError(err) {
   const code = String(err?.code || '');
   const msg = String(err?.message || '');
@@ -87,12 +94,29 @@ export function ensurePickupTables(db) {
           phone TEXT DEFAULT NULL,
           access_note TEXT DEFAULT NULL,
           status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'submitted', 'cancelled', 'completed')),
+          partner_id TEXT DEFAULT NULL,
+          partner_ref TEXT DEFAULT NULL,
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           updated_at TEXT NOT NULL DEFAULT (datetime('now')),
           purge_after TEXT DEFAULT NULL,
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         )
       `);
+      const partnerColumns = [
+        'ALTER TABLE pickup_requests ADD COLUMN partner_id TEXT DEFAULT NULL',
+        'ALTER TABLE pickup_requests ADD COLUMN partner_ref TEXT DEFAULT NULL',
+      ];
+      for (const sql of partnerColumns) {
+        try {
+          await db.exec(sql);
+        } catch (err) {
+          const code = String(err?.code || '');
+          const msg = String(err?.message || '');
+          if (code !== '42701' && !/duplicate column/i.test(msg)) {
+            throw err;
+          }
+        }
+      }
       await db.exec(
         'CREATE INDEX IF NOT EXISTS idx_pickup_requests_user ON pickup_requests (user_id, created_at)'
       );
@@ -102,6 +126,7 @@ export function ensurePickupTables(db) {
       await db.exec(
         'CREATE INDEX IF NOT EXISTS idx_pickup_requests_status_created ON pickup_requests (status, created_at)'
       );
+      await ensureTestPartnerTable(db);
     })();
     ready.catch(() => readyByDb.delete(db));
     readyByDb.set(db, ready);
@@ -399,7 +424,7 @@ function parseGarmentIdsJson(raw) {
 }
 
 /** Formats a pickup_requests row, decrypting PII strictly for its verified owner. */
-export function toPickupRequestPayload(row, ownerUserId, env = process.env) {
+export function toPickupRequestPayload(row, ownerUserId, env = process.env, partnerStatusInfo = null) {
   if (!row || Number(row.user_id) !== Number(ownerUserId)) return null;
   const uid = Number(ownerUserId);
   return {
@@ -412,10 +437,28 @@ export function toPickupRequestPayload(row, ownerUserId, env = process.env) {
     phone: decryptOptionalPii(row.phone, 'phone', row.id, uid, env),
     accessNote: decryptOptionalPii(row.access_note, 'access_note', row.id, uid, env),
     status: String(row.status),
+    partnerId: row.partner_id ?? null,
+    partnerRef: row.partner_ref ?? null,
+    partnerStatus: partnerStatusInfo ? String(partnerStatusInfo.status) : null,
+    partnerStatusUpdatedAt: partnerStatusInfo ? String(partnerStatusInfo.updatedAtIso) : null,
     createdAt: row.created_at ?? null,
     updatedAt: row.updated_at ?? null,
     purgeAfter: row.purge_after ?? null,
   };
+}
+
+/** Hydrates a pickup_requests row with live status from adapter.getStatus(partnerRef). */
+export async function resolvePickupRequestWithPartnerStatus(
+  row,
+  ownerUserId,
+  adapter,
+  { env = process.env } = {}
+) {
+  if (!row || Number(row.user_id) !== Number(ownerUserId)) return null;
+  const partnerStatusInfo = row.partner_ref
+    ? await adapter.getStatus(String(row.partner_ref))
+    : null;
+  return toPickupRequestPayload(row, ownerUserId, env, partnerStatusInfo);
 }
 
 export async function getPickupConsent(db, userId) {
@@ -504,13 +547,23 @@ export async function withdrawPickupConsent(db, userId, { nowMs = Date.now() } =
   });
 }
 
-export async function listPickupRequestsForOwner(db, userId, { env = process.env } = {}) {
+export async function listPickupRequestsForOwner(
+  db,
+  userId,
+  { env = process.env, adapter = null } = {}
+) {
+  const partnerAdapter = adapter || getPickupPartnerAdapter(db, { env });
   await ensurePickupTables(db);
   const uid = Number(userId);
   const rows = await db
     .prepare('SELECT * FROM pickup_requests WHERE user_id = ? ORDER BY created_at DESC, id DESC')
     .all(uid);
-  return (rows || []).map((row) => toPickupRequestPayload(row, uid, env)).filter(Boolean);
+  const payloads = await Promise.all(
+    (rows || []).map((row) =>
+      resolvePickupRequestWithPartnerStatus(row, uid, partnerAdapter, { env })
+    )
+  );
+  return payloads.filter(Boolean);
 }
 
 export async function getOwnedPickupRequestRow(db, userId, id) {
@@ -522,7 +575,13 @@ export async function getOwnedPickupRequestRow(db, userId, id) {
 }
 
 /** @returns {Promise<{ ok: boolean, id?: string, status?: number, code?: string, error?: string, currentVersion?: string }>} */
-export async function createPickupRequest(db, userId, fields, { env = process.env, nowMs = Date.now() } = {}) {
+export async function createPickupRequest(
+  db,
+  userId,
+  fields,
+  { env = process.env, nowMs = Date.now(), adapter = null } = {}
+) {
+  const partnerAdapter = adapter || getPickupPartnerAdapter(db, { env });
   await ensurePickupTables(db);
   const uid = Number(userId);
   const id = crypto.randomUUID();
@@ -535,12 +594,29 @@ export async function createPickupRequest(db, userId, fields, { env = process.en
     if (!(await hasCurrentConsentOnConn(conn, uid))) {
       return consentRequiredResult();
     }
+    let partnerId = null;
+    let partnerRef = null;
+    if (status === 'submitted') {
+      const submitted = await partnerAdapter.submit({
+        requestId: id,
+        service: fields.service,
+        garmentIds: fields.garmentIds,
+        preferredDate: fields.preferredDate,
+        preferredTimeSlot: fields.preferredTimeSlot,
+        addressLine: fields.addressLine,
+        phone: fields.phone,
+        accessNote: fields.accessNote ?? null,
+      });
+      partnerId = partnerAdapter.id;
+      partnerRef = String(submitted.partnerRef);
+    }
     await conn
       .prepare(
         `INSERT INTO pickup_requests (
            id, user_id, garment_ids, service, preferred_date, preferred_time_slot,
-           address_line, phone, access_note, status, created_at, updated_at, purge_after
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+           address_line, phone, access_note, status, partner_id, partner_ref,
+           created_at, updated_at, purge_after
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
       )
       .run(
         id,
@@ -553,6 +629,8 @@ export async function createPickupRequest(db, userId, fields, { env = process.en
         encPhone,
         encAccessNote,
         status,
+        partnerId,
+        partnerRef,
         nowIso,
         nowIso
       );
@@ -565,7 +643,7 @@ export async function createPickupRequest(db, userId, fields, { env = process.en
  * @param {number} userId
  * @param {any} currentRow
  * @param {Record<string, any>} fields
- * @param {{ env?: Record<string, string | undefined>, nowMs?: number, userRow?: any }} [options]
+ * @param {{ env?: Record<string, string | undefined>, nowMs?: number, userRow?: any, adapter?: any }} [options]
  * @returns {Promise<{ ok: boolean, status?: number, code?: string, error?: string, currentVersion?: string }>}
  */
 export async function updatePickupRequest(
@@ -573,8 +651,9 @@ export async function updatePickupRequest(
   userId,
   currentRow,
   fields,
-  { env = process.env, nowMs = Date.now(), userRow = null } = {}
+  { env = process.env, nowMs = Date.now(), userRow = null, adapter = null } = {}
 ) {
+  const partnerAdapter = adapter || getPickupPartnerAdapter(db, { env });
   await ensurePickupTables(db);
   const uid = Number(userId);
   const currentStatus = String(currentRow.status || 'draft');
@@ -668,7 +747,12 @@ export async function updatePickupRequest(
       return consentRequiredResult();
     }
 
+    /** @type {{ partnerId: string, partnerRef: string } | null} */
+    let submittedPartner = null;
     if (currentStatus === 'draft') {
+      let inMemoryAddress = has('addressLine') ? String(fields.addressLine) : null;
+      let inMemoryPhone = has('phone') ? String(fields.phone) : null;
+      let inMemoryAccessNote = has('accessNote') ? (fields.accessNote ?? null) : null;
       if (fields.status === 'submitted') {
         const effectivePreferredDate = has('preferredDate')
           ? fields.preferredDate
@@ -703,7 +787,14 @@ export async function updatePickupRequest(
               error: '방문수거를 제출하려면 수거 주소와 전화번호가 필요합니다.',
             };
           }
-          if (!decryptOptionalPii(freshRow.address_line, 'address_line', freshRow.id, uid, env)) {
+          inMemoryAddress = decryptOptionalPii(
+            freshRow.address_line,
+            'address_line',
+            freshRow.id,
+            uid,
+            env
+          );
+          if (!inMemoryAddress) {
             return {
               ok: false,
               status: 400,
@@ -721,7 +812,8 @@ export async function updatePickupRequest(
               error: '방문수거를 제출하려면 수거 주소와 전화번호가 필요합니다.',
             };
           }
-          if (!decryptOptionalPii(freshRow.phone, 'phone', freshRow.id, uid, env)) {
+          inMemoryPhone = decryptOptionalPii(freshRow.phone, 'phone', freshRow.id, uid, env);
+          if (!inMemoryPhone) {
             return {
               ok: false,
               status: 400,
@@ -731,7 +823,14 @@ export async function updatePickupRequest(
           }
         }
         if (!has('accessNote') && freshRow.access_note) {
-          if (decryptOptionalPii(freshRow.access_note, 'access_note', freshRow.id, uid, env) === null) {
+          inMemoryAccessNote = decryptOptionalPii(
+            freshRow.access_note,
+            'access_note',
+            freshRow.id,
+            uid,
+            env
+          );
+          if (inMemoryAccessNote === null) {
             return {
               ok: false,
               status: 400,
@@ -761,6 +860,43 @@ export async function updatePickupRequest(
             error: ownerCheck.error,
           };
         }
+      }
+
+      if (fields.status === 'submitted') {
+        const submitted = await partnerAdapter.submit({
+          requestId: String(freshRow.id),
+          service: has('service') ? fields.service : String(freshRow.service),
+          garmentIds: has('garmentIds')
+            ? fields.garmentIds
+            : parseGarmentIdsJson(freshRow.garment_ids),
+          preferredDate: has('preferredDate')
+            ? fields.preferredDate
+            : (freshRow.preferred_date ?? null),
+          preferredTimeSlot: has('preferredTimeSlot')
+            ? fields.preferredTimeSlot
+            : (freshRow.preferred_time_slot ?? null),
+          addressLine: String(inMemoryAddress || ''),
+          phone: String(inMemoryPhone || ''),
+          accessNote: inMemoryAccessNote,
+        });
+        submittedPartner = {
+          partnerId: partnerAdapter.id,
+          partnerRef: String(submitted.partnerRef),
+        };
+      }
+    } else if (currentStatus === 'submitted' && fields.status === 'cancelled' && freshRow.partner_ref) {
+      try {
+        await partnerAdapter.cancel(String(freshRow.partner_ref));
+      } catch (err) {
+        if (err?.code === 'PICKUP_REQUEST_NOT_CANCELLABLE') {
+          return {
+            ok: false,
+            status: 409,
+            code: 'PICKUP_REQUEST_NOT_CANCELLABLE',
+            error: err.message || '이미 수거가 진행 중이거나 완료된 신청은 취소할 수 없습니다.',
+          };
+        }
+        throw err;
       }
     }
 
@@ -804,6 +940,12 @@ export async function updatePickupRequest(
         params.push(new Date(nowMs + PICKUP_PII_RETENTION_DAYS * DAY_MS).toISOString());
       }
     }
+    if (submittedPartner) {
+      setClauses.push('partner_id = ?');
+      params.push(submittedPartner.partnerId);
+      setClauses.push('partner_ref = ?');
+      params.push(submittedPartner.partnerRef);
+    }
 
     setClauses.push('updated_at = ?');
     params.push(nowIso, String(currentRow.id), uid, currentStatus);
@@ -830,14 +972,20 @@ export async function updatePickupRequest(
 }
 
 /** @returns {Promise<{ ok: boolean, deleted?: boolean, cancelled?: boolean, status?: number, code?: string, error?: string }>} */
-export async function deletePickupRequest(db, userId, id, { nowMs = Date.now() } = {}) {
+export async function deletePickupRequest(
+  db,
+  userId,
+  id,
+  { env = process.env, nowMs = Date.now(), adapter = null } = {}
+) {
+  const partnerAdapter = adapter || getPickupPartnerAdapter(db, { env });
   await ensurePickupTables(db);
   const uid = Number(userId);
   const reqId = String(id);
   const nowIso = new Date(nowMs).toISOString();
   return runUserPickupTx(db, uid, async (conn) => {
     const current = await conn
-      .prepare('SELECT status FROM pickup_requests WHERE id = ? AND user_id = ?')
+      .prepare('SELECT status, partner_ref FROM pickup_requests WHERE id = ? AND user_id = ?')
       .get(reqId, uid);
     if (!current) {
       return {
@@ -863,6 +1011,21 @@ export async function deletePickupRequest(db, userId, id, { nowMs = Date.now() }
       return { ok: true, deleted: true, cancelled: false };
     }
     if (currentStatus === 'submitted') {
+      if (current.partner_ref) {
+        try {
+          await partnerAdapter.cancel(String(current.partner_ref));
+        } catch (err) {
+          if (err?.code === 'PICKUP_REQUEST_NOT_CANCELLABLE') {
+            return {
+              ok: false,
+              status: 409,
+              code: 'PICKUP_REQUEST_NOT_CANCELLABLE',
+              error: err.message || '이미 수거가 진행 중이거나 완료된 신청은 취소할 수 없습니다.',
+            };
+          }
+          throw err;
+        }
+      }
       const purgeAfter = new Date(nowMs + PICKUP_PII_RETENTION_DAYS * DAY_MS).toISOString();
       const cancelled = await conn
         .prepare(

@@ -15,6 +15,7 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Truck,
   WashingMachine,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import {
   pushLaundryBasketToServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
+import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
@@ -71,6 +73,7 @@ import {
 import { parseSafePriceKrw } from '../shared/resaleListingProof.js';
 import GarmentObject25D from './GarmentObject25D.jsx';
 import NearbyCareMapModal from './NearbyCareMapModal.jsx';
+import PickupRequestSheet from './PickupRequestSheet.tsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import '../styles/garmentAcquisition.css';
@@ -255,6 +258,8 @@ function ItemDetailContent({
   const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
+  const [pickupConfig, setPickupConfig] = useState({ enabled: false, preview: false });
+  const [pickupSheetOpen, setPickupSheetOpen] = useState(false);
   const [inLaundryBasket, setInLaundryBasket] = useState(() =>
     loadLaundryBasket().garmentIds.includes(Number(garment.id))
   );
@@ -275,6 +280,18 @@ function ItemDetailContent({
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
     return () => window.removeEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
   }, [garment.id]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    fetchPickupConfig(controller.signal).then((cfg) => {
+      if (active) setPickupConfig(cfg);
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [user?.id, user?.username, user?.role]);
 
   const isBagItem = initialBagSpec.isBag;
   const hasBackImage = Boolean(garment.back_image_url);
@@ -1161,6 +1178,22 @@ function ItemDetailContent({
         >
           <Tag size={15} aria-hidden="true" />
           <span>{tx(lang, '중고 판매 키트 · OOTD 카드', 'Resale Kit · OOTD Card')}</span>
+        </button>
+      )}
+
+      {!isWishlistItem && (pickupConfig.enabled || pickupConfig.preview) && (
+        <button
+          type="button"
+          className="sc-secondary-pill"
+          data-item-pickup-request-btn="true"
+          style={{ width: '100%', justifyContent: 'center', minHeight: 44 }}
+          onClick={() => {
+            triggerHaptic('selection');
+            setPickupSheetOpen(true);
+          }}
+        >
+          <Truck size={15} aria-hidden="true" />
+          <span>{tx(lang, '방문수거 신청', 'Doorstep pickup')}</span>
         </button>
       )}
 
@@ -2204,6 +2237,17 @@ function ItemDetailContent({
         onGarmentsUpdated={(updatedList) => {
           updatedList.forEach((item) => onUpdated?.(item));
         }}
+        lang={lang}
+        showToast={showToast}
+      />
+
+      <PickupRequestSheet
+        open={pickupSheetOpen}
+        onClose={() => setPickupSheetOpen(false)}
+        config={pickupConfig}
+        initialGarment={garment}
+        closetGarments={closetGarments}
+        user={user}
         lang={lang}
         showToast={showToast}
       />

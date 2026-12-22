@@ -1778,8 +1778,12 @@ export function createApiRouter(options = {}) {
     return res.json(outcome);
   });
 
-  // Doorstep pickup requests (docs/PICKUP_REQUEST_DESIGN.md) — 404 before auth when flag is off
-  router.use('/pickup', (_req, res, next) => {
+  // Doorstep pickup requests (docs/PICKUP_REQUEST_DESIGN.md) — 404 before auth when flag is off,
+  // except GET /api/pickup/config which remains reachable for authenticated and demo callers.
+  router.use('/pickup', (req, res, next) => {
+    if (req.method === 'GET' && (req.path === '/config' || req.path === '/config/')) {
+      return next();
+    }
     if (!isPickupRequestsEnabled()) {
       return res.status(404).json({ error: 'Not found' });
     }
