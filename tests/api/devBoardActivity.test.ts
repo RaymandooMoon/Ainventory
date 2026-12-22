@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import type { BoardActivity } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
+import { isDevBoardDto } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
 import { createWorkerHandler } from '../../worker/index.js';
 import { DEV_BOARD_PATH } from '../../worker/devBoardTasks.js';
 
@@ -304,7 +305,7 @@ test('[UPM-OPS-06] two engines on the same character use separate keys and merge
   assert.equal(f.data.has('lines:Forge:Astra'), false);
 });
 
-test('[UPM-OPS-06] speaker history keeps the newest 20 per key, merges newest 40 plus the newest line of each speaker, and reports speakersWithLines even when pushed out', async () => {
+test('[UPM-OPS-06] speaker history keeps the newest 20 per key, keeps the newest line of each speaker within 40 lines, and reports speakersWithLines even when pushed out', async () => {
   const f = fixture();
   for (let i = 0; i < 22; i++) await f.post({ ...start, task: '작업 ' + i });
   const stored = (f.data.get('lines:Forge:OpenCode') as History).lines;
@@ -324,12 +325,17 @@ test('[UPM-OPS-06] speaker history keeps the newest 20 per key, merges newest 40
   const { lines, speakersWithLines } = await (await f.get(200)).json() as {
     lines: (Line & { speaker: string })[]; speakersWithLines: string[];
   };
-  assert.equal(lines.length, 41);
-  // Anchor's only line is older than the newest 40, yet its newest line still comes along.
+  // The page accepts at most 40 lines, so the merge never sends more.
+  assert.equal(lines.length, 40);
+  // Anchor's only line is older than everything else, yet its newest line is kept.
   assert.equal(lines.filter(l => l.speaker === 'Anchor').length, 1);
   assert.equal(lines.at(-1)?.speaker, 'Anchor');
   assert.deepEqual(speakersWithLines, ['Anchor', 'Forge', 'Mirror', 'Prism']);
-  const newest40 = lines.slice(0, 40);
+  assert.equal(isDevBoardDto({
+    ok: true, generatedAtIso: new Date().toISOString(),
+    github: { repos: [] }, approvals: { items: [] }, lines, speakersWithLines,
+  }), true, 'the page accepts the merged lines');
+  const newest40 = lines;
   assert.ok(newest40.every((l, i) => !i || l.atIso <= newest40[i - 1].atIso));
 });
 

@@ -201,15 +201,18 @@ export async function readBoardLines(env) {
   const all = groups.flat();
   const speakersWithLines = LINE_SPEAKERS.filter(speaker => all.some(line => line.speaker === speaker));
   const sorted = all.sort(newestFirst);
-  const lines = sorted.slice(0, 40);
-  // Each speaker's newest line always comes along, so a busy speaker cannot push another
-  // speaker's fresh bubble out of the newest-40 list.
+  // Each speaker's newest line is kept first, so a busy speaker cannot push another
+  // speaker's fresh bubble out; the rest fills up to 40, the most the page accepts.
+  const kept = new Set();
   for (const speaker of speakersWithLines) {
-    if (!lines.some(line => line.speaker === speaker)) {
-      const newest = sorted.find(line => line.speaker === speaker);
-      if (newest) lines.push(newest);
-    }
+    const newest = sorted.find(line => line.speaker === speaker);
+    if (newest) kept.add(newest);
   }
+  for (const line of sorted) {
+    if (kept.size >= 40) break;
+    kept.add(line);
+  }
+  const lines = sorted.filter(line => kept.has(line));
   return { lines, speakersWithLines };
 }
 
