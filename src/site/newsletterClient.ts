@@ -702,11 +702,12 @@ export async function unsubscribeFromNewsletter(
     options?.envOverride,
     options?.hostnameOverride
   );
-  clearStoredNewsletterSubscription();
-  clearPendingNewsletterVerification();
-  if (isStaticOnly) {
+  const finish = (): NewsletterUnsubscribeResult => {
+    clearStoredNewsletterSubscription();
+    clearPendingNewsletterVerification();
     return { ok: true };
-  }
+  };
+  if (isStaticOnly) return finish();
 
   for (let i = 0; i < unsubscribeUrls.length; i += 1) {
     const attempt = await postJsonWithTimeout(
@@ -715,14 +716,10 @@ export async function unsubscribeFromNewsletter(
       options?.timeoutMs ?? REQUEST_TIMEOUT_MS,
       options?.fetchImpl ?? fetch
     );
-    if (attempt.kind === 'json') {
-      if (attempt.status === 429) {
-        return { ok: false, code: 'RATE_LIMITED' };
-      }
-      if (attempt.status >= 200 && attempt.status < 300) {
-        return { ok: true };
-      }
+    const { kind, status, data } = attempt;
+    if (kind === 'json' && status >= 200 && status < 300 && data?.ok === true) {
+      return finish();
     }
   }
-  return { ok: true };
+  return { ok: false, code: 'SERVER_ERROR' };
 }

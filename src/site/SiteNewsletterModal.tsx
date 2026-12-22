@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -400,8 +400,12 @@ export function SiteNewsletterForm({
     if (!savedSub || unsubscribing) return;
     setUnsubscribing(true);
     setErrorMsg('');
-    await unsubscribeFromNewsletter(savedSub.email);
+    const result = await unsubscribeFromNewsletter(savedSub.email);
     setUnsubscribing(false);
+    if (!result.ok) {
+      setErrorMsg(copy.genericError);
+      return;
+    }
     setSavedSub(null);
     setPendingVerify(null);
     setNoticeMsg(copy.unsubscribedNotice);
@@ -805,10 +809,12 @@ export default function SiteNewsletterModal({
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return undefined;
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    if (!cardRef.current?.querySelector('input')) closeBtnRef.current?.focus();
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -825,7 +831,7 @@ export default function SiteNewsletterModal({
       if (e.shiftKey && (active === first || !cardRef.current.contains(active))) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && active === last) {
+      } else if (!e.shiftKey && (active === last || !cardRef.current.contains(active))) {
         e.preventDefault();
         first.focus();
       }

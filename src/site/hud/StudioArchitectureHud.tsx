@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Component, type ComponentProps, Fragment, Suspense, lazy, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Box, CloudSun, Layers, SlidersHorizontal } from 'lucide-react';
 import type { StageInteractionState } from '../../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -24,6 +24,53 @@ import {
   PRIVACY_SHIELD_TIER_MAP,
 } from './architectureTechCatalog.ts';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
+
+class LiveDemoBoundary extends Component<ComponentProps<typeof SiteArchA2uiLiveDemo>> {
+  state = { failed: false, retried: false, Demo: SiteArchA2uiLiveDemo };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  retry = () => {
+    this.setState({ failed: false, retried: true, Demo: lazy(() => import('./SiteArchA2uiLiveDemo.tsx')) });
+  };
+
+  render() {
+    const { lang } = this.props;
+    const { failed, Demo } = this.state;
+    if (failed) {
+      return (
+        <div className="hud-card" role="alert">
+          <p className="hud-body-copy">
+            {lang === 'ko' ? '라이브 데모를 불러오지 못했어요.' : 'The live demo couldn’t load.'}
+          </p>
+          <button type="button" onClick={this.retry}>
+            {lang === 'ko' ? '다시 시도' : 'Try again'}
+          </button>
+          {this.state.retried && (
+            <button type="button" onClick={() => window.location.reload()}>
+              {lang === 'ko' ? '새로고침' : 'Reload'}
+            </button>
+          )}
+        </div>
+      );
+    }
+    return (
+      <Suspense
+        fallback={
+          <div className="hud-card" role="status">
+            <p className="hud-body-copy">
+              {lang === 'en' ? 'Loading live showcase…' : '라이브 쇼케이스를 준비하고 있어요…'}
+            </p>
+          </div>
+        }
+      >
+        <Demo {...this.props} />
+      </Suspense>
+    );
+  }
+}
 
 /* ==========================================================================
  * 1. STUDIO STAGE HUD (Fitting | App | Care)
@@ -870,21 +917,11 @@ export function ArchitectureStageHud({
   if (interaction.architectureSubtab === 'live-demo') {
     return (
       <div className="hud-stack">
-        <Suspense
-          fallback={
-            <div className="hud-card" role="status">
-              <p className="hud-body-copy">
-                {lang === 'en' ? 'Loading live showcase…' : '라이브 쇼케이스를 준비하고 있어요…'}
-              </p>
-            </div>
-          }
-        >
-          <SiteArchA2uiLiveDemo
-            lang={lang}
-            onUpdateInteraction={onUpdateInteraction}
-            onOpenLiveStudio={onOpenLiveStudio}
-          />
-        </Suspense>
+        <LiveDemoBoundary
+          lang={lang}
+          onUpdateInteraction={onUpdateInteraction}
+          onOpenLiveStudio={onOpenLiveStudio}
+        />
       </div>
     );
   }

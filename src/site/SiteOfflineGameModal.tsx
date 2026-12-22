@@ -29,12 +29,21 @@ export default function SiteOfflineGameModal({
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
-  // Manage WCAG 2.2 AA initial focus, Escape dismissal, Tab focus trap & focus restoration
+  const isOverlayActive = isOpen || isPlayingInline;
+  const onDismissRef = useRef(onDismiss);
   useEffect(() => {
-    if (!isOpen || isPlayingInline) return undefined;
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    if (!isOverlayActive) return undefined;
     prevFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => prevFocusRef.current?.focus();
+  }, [isOverlayActive]);
 
+  useEffect(() => {
+    if (!isOpen || isPlayingInline) return undefined;
     const focusTimer = window.setTimeout(() => {
       playBtnRef.current?.focus();
     }, 20);
@@ -42,7 +51,7 @@ export default function SiteOfflineGameModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onDismiss();
+        onDismissRef.current();
         return;
       }
       if (e.key === 'Tab' && cardRef.current) {
@@ -66,9 +75,8 @@ export default function SiteOfflineGameModal({
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKeyDown);
-      prevFocusRef.current?.focus?.();
     };
-  }, [isOpen, isPlayingInline, onDismiss]);
+  }, [isOpen, isPlayingInline]);
 
   if (isPlayingInline) {
     return (
