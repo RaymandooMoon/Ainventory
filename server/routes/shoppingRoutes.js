@@ -11,6 +11,7 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
+import { filterActiveClosetGarments } from '../../src/shared/garmentStatus.js';
 import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
@@ -99,17 +100,22 @@ export function registerShoppingRoutes(router, deps) {
     }
     const savedUrl = uploadRes.url;
 
-    const closetItems = (
-      await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
-    ).map(parseGarmentRow);
+    /** @type {any[]} */
+    const closetItems = filterActiveClosetGarments(
+      (
+        await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
+      ).map(parseGarmentRow)
+    );
 
     // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
     let partnerItems = [];
     if (!isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')) {
       const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
-      partnerItems = (
-        await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
-      ).map(parseGarmentRow);
+      partnerItems = filterActiveClosetGarments(
+        (
+          await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
+        ).map(parseGarmentRow)
+      );
     } else if (!isSampleGuestMode && req.user?.id) {
       const callerUid = Number(req.user.id);
       const partnerGarmentMap = new Map();
@@ -162,7 +168,7 @@ export function registerShoppingRoutes(router, deps) {
         // Non-fatal if shared closet tables are unavailable in minimal DB setups
       }
 
-      partnerItems = Array.from(partnerGarmentMap.values());
+      partnerItems = filterActiveClosetGarments(Array.from(partnerGarmentMap.values()));
     }
 
     const stripCtrl = (raw) => {

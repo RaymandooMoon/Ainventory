@@ -1,0 +1,244 @@
+/* ==========================================================================
+   ResaleDonateTab — Donation Flow Inside ResaleListingKitModal
+   Achromatic Apple HIG · 8pt Grid · Light/Dark Auto-Adaptive
+   ========================================================================== */
+
+.resale-donate-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resale-donate-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.resale-donate-section-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 720;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary, #1d1d1f);
+  word-break: keep-all;
+}
+
+.resale-donate-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--ink-primary, #1d1d1f);
+  color: var(--card-bg, #ffffff);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+
+.resale-donate-notice svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.resale-donate-error {
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--ink-primary, #1d1d1f);
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+
+.resale-donate-empty {
+  padding: 16px 14px;
+  border-radius: 16px;
+  border: 1px dashed var(--card-border, rgba(29, 29, 31, 0.16));
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-secondary, #515154);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.resale-donate-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 232px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.resale-donate-garment-row {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-primary, #1d1d1f);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.resale-donate-garment-row.is-selected {
+  background: var(--card-bg, #ffffff);
+  border-color: var(--ink-primary, #1d1d1f);
+}
+
+.resale-donate-garment-row:focus-visible,
+.resale-donate-link-btn:focus-visible,
+.resale-donate-submit-btn:focus-visible {
+  outline: 2px solid var(--ink-primary, #1d1d1f);
+  outline-offset: 2px;
+}
+
+.resale-donate-checkbox {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--card-border, rgba(29, 29, 31, 0.24));
+  background: var(--card-bg, #ffffff);
+  color: var(--card-bg, #ffffff);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.resale-donate-garment-row.is-selected .resale-donate-checkbox {
+  border-color: var(--ink-primary, #1d1d1f);
+  background: var(--ink-primary, #1d1d1f);
+}
+
+.resale-donate-thumb {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.08));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  overflow: hidden;
+  color: var(--ink-secondary, #515154);
+}
+
+.resale-donate-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.resale-donate-garment-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.resale-donate-garment-name {
+  font-size: 0.82rem;
+  font-weight: 680;
+  color: var(--ink-primary, #1d1d1f);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resale-donate-garment-meta {
+  font-size: 0.72rem;
+  color: var(--ink-secondary, #515154);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resale-donate-places-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resale-donate-place-row {
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.1));
+  background: var(--card-bg, #ffffff);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.resale-donate-place-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.resale-donate-place-name {
+  font-size: 0.84rem;
+  font-weight: 720;
+  color: var(--ink-primary, #1d1d1f);
+  word-break: keep-all;
+}
+
+.resale-donate-place-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--ink-secondary, #515154);
+  word-break: keep-all;
+}
+
+.resale-donate-link-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.14));
+  background: var(--bg-surface, #f5f5f7);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.74rem;
+  font-weight: 680;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: border-color 140ms ease;
+}
+
+.resale-donate-link-btn:hover {
+  border-color: var(--ink-primary, #1d1d1f);
+}
+
+.resale-donate-footer {
+  grid-template-columns: 1fr;
+}
+
+.resale-donate-submit-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}

@@ -1102,6 +1102,7 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
     'Wishlist items cannot be logged on your wear calendar.',
   '통계는 보유 중인 옷장 기준으로만 집계됩니다.':
     'Wardrobe analytics are calculated only for owned closets.',
+  '유효하지 않은 의류 상태입니다.': 'Invalid garment status.',
 };
 
 export function localizeApiMessage(

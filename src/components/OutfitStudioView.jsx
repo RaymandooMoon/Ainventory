@@ -141,6 +141,7 @@ export default function OutfitStudioView({
   onConsumePreEquipped,
   onClosetUpdated,
   onGarmentRegistered,
+  onGarmentUpdated,
   onNavigateTab,
   onRequestPremiumFeature,
   showToast,
@@ -2423,6 +2424,9 @@ export default function OutfitStudioView({
         onCloseExplanationPopup={() => setExplanationPopupOpen(false)}
         onRestoreActiveVariant={handleRestoreActiveVariant}
         onSwapSlotGarment={handleSwapExplanationGarment}
+        onGarmentsUpdated={(updatedList) => {
+          updatedList.forEach((item) => onGarmentUpdated?.(item));
+        }}
       />
 
       {/* In-App Stage Background Store & Tiered Gacha Modal (lazy-loaded on first open) */}

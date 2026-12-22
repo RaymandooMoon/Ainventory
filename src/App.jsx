@@ -66,6 +66,7 @@ import {
   savePendingInviteToken,
   saveStoredRealClosetKey,
 } from './services/closetService.ts';
+import { filterActiveClosetGarments } from './shared/garmentStatus.js';
 import { scheduleIdleTask } from './utils/resourcePriority.ts';
 import {
   getStoredLang,
@@ -1077,6 +1078,11 @@ export default function App() {
     showToast,
     user,
   ]);
+
+  const activeGarments = useMemo(
+    () => filterActiveClosetGarments(garments),
+    [garments]
+  );
 
   const selectedGarment = useMemo(() => {
     if (selectedItemId === null || selectedItemId === undefined) return null;
@@ -2529,7 +2535,7 @@ export default function App() {
             <WardrobeView
               user={user}
               activeCloset={activeCloset}
-              garments={garments}
+              garments={activeGarments}
               wishlistGarments={wishlistGarments}
               realClosets={closetsOverview.realClosets}
               wishlistClosetKey={wishlistClosetKey}
@@ -2570,7 +2576,7 @@ export default function App() {
               key={studioSessionKey}
               user={user}
               activeCloset={activeCloset}
-              garments={garments}
+              garments={activeGarments}
               wishlistGarments={wishlistGarments}
               theme={resolvedTheme}
               lang={lang}
@@ -2586,6 +2592,7 @@ export default function App() {
               onConsumePreEquipped={handleConsumePreEquipped}
               onClosetUpdated={handleClosetUpdated}
               onGarmentRegistered={handleGarmentRegistered}
+              onGarmentUpdated={handleGarmentUpdated}
               onNavigateTab={navigateTab}
               onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
@@ -2613,7 +2620,7 @@ export default function App() {
             <StatsView
               user={user}
               activeCloset={activeCloset}
-              garments={garments}
+              garments={activeGarments}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
@@ -2625,7 +2632,9 @@ export default function App() {
               onSelectGarment={handleOpenGarmentDetail}
               onStyleGarment={handleTryInOutfits}
               onOpenOutfits={() => navigateTab('outfits')}
+              onGarmentUpdated={handleGarmentUpdated}
               onRequestPremiumFeature={handleRequestPremiumFeature}
+              showToast={showToast}
             />
           )}
 
@@ -2682,6 +2691,7 @@ export default function App() {
           <ItemDetailSheet
             user={user}
             garment={selectedGarment}
+            closetGarments={activeGarments}
             realClosets={closetsOverview.realClosets}
             activeRealClosetKey={activeCloset}
             open={Boolean(selectedGarment)}

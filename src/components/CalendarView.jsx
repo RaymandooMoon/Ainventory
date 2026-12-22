@@ -31,8 +31,10 @@ import {
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
+import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
 import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.jsx';
 import {
+  buildCalendarGarmentMap,
   formatIsoDateLocal,
   shiftIsoDate,
   shiftIsoMonth,
@@ -359,9 +361,14 @@ export default function CalendarView({
     };
   }, [fetchCalendarData, refreshKey, lang, showToast]);
 
-  const garmentMap = useMemo(
-    () => new Map(garments.map((g) => [Number(g.id), g])),
+  const activeGarments = useMemo(
+    () => filterActiveClosetGarments(garments),
     [garments]
+  );
+
+  const garmentMap = useMemo(
+    () => buildCalendarGarmentMap({ garments, logs, outfits }),
+    [garments, logs, outfits]
   );
 
   const handleNavigatePeriod = useCallback(
@@ -682,7 +689,7 @@ export default function CalendarView({
         todayStr={todayStr}
         logs={logs}
         outfits={outfits}
-        garments={garments}
+        garments={activeGarments}
         garmentMap={garmentMap}
         liveWeather={liveWeather}
         lang={lang}
@@ -695,7 +702,7 @@ export default function CalendarView({
         open={packingOpen}
         onClose={() => setPackingOpen(false)}
         activeCloset={activeCloset}
-        garments={garments}
+        garments={activeGarments}
         lang={lang}
         showToast={showToast}
       />

@@ -6,6 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { colorSimilarityScore } from '../shared/colorMath.js';
+import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
 import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
   ACCESSORY_JEWELRY_CATALOG,
@@ -416,6 +417,224 @@ export const STANDALONE_SAMPLE_GARMENTS: SampleCatalogGarment[] = [
 export const CYBER_DEMO_SHOWCASE_GARMENTS: SampleCatalogGarment[] =
   STANDALONE_SAMPLE_GARMENTS.filter((item) => item.key.startsWith('cyber_demo_'));
 
+const STANDALONE_SAMPLE_ID_SET = new Set<number>(
+  STANDALONE_SAMPLE_GARMENTS.map((g) => Number(g.id))
+);
+
+const STANDALONE_DEFAULT_SUBCATEGORY_BY_CATEGORY: Readonly<Record<string, string>> = {
+  top: 'knit',
+  bottom: 'slacks',
+  outer: 'coat',
+  shoes: 'sneakers',
+  accessory: 'bag',
+  jewelry: 'necklace',
+};
+
+type StandaloneGarmentExtraKey =
+  | 'fit'
+  | 'texture_feel'
+  | 'material_composition'
+  | 'thickness'
+  | 'style_mood'
+  | 'purchase_date'
+  | 'purchase_store'
+  | 'product_code'
+  | 'care_tip'
+  | 'fit_note'
+  | 'garment_details'
+  | 'official_source_url'
+  | 'cutout_source'
+  | 'ownership_scope'
+  | 'wishlist_url'
+  | 'wishlist_priority'
+  | 'has_strap'
+  | 'bag_carry_style';
+
+function isBuiltInStandaloneCloset(closetKey: string): boolean {
+  return closetKey === 'sample' || closetKey === 'husband' || closetKey === 'wife';
+}
+
+function buildStandaloneClosetGarments(
+  targetCloset: string,
+  allCustom: readonly GarmentRecord[]
+): GarmentRecord[] {
+  const customForCloset = allCustom.filter((g) => g.closet_owner === targetCloset);
+  if (!isBuiltInStandaloneCloset(targetCloset)) {
+    return customForCloset;
+  }
+  const customById = new Map<number, GarmentRecord>(
+    customForCloset.map((g) => [Number(g.id), g])
+  );
+  const extraCustom = customForCloset.filter((g) => !STANDALONE_SAMPLE_ID_SET.has(Number(g.id)));
+  const mergedSamples = STANDALONE_SAMPLE_GARMENTS.map((g) => {
+    const override = customById.get(Number(g.id));
+    return override
+      ? { ...override, closet_owner: targetCloset }
+      : { ...g, closet_owner: targetCloset };
+  });
+  return [...extraCustom, ...mergedSamples];
+}
+
+function extractStandaloneExtraPatch(
+  body: Record<string, unknown>
+): Partial<Record<StandaloneGarmentExtraKey, unknown>> {
+  const extra: Partial<Record<StandaloneGarmentExtraKey, unknown>> = {};
+  const stringFields: ReadonlyArray<readonly [StandaloneGarmentExtraKey, number]> = [
+    ['fit', 32],
+    ['texture_feel', 32],
+    ['material_composition', 140],
+    ['thickness', 24],
+    ['style_mood', 32],
+    ['purchase_date', 20],
+    ['purchase_store', 80],
+    ['product_code', 64],
+    ['care_tip', 240],
+    ['fit_note', 300],
+    ['official_source_url', 500],
+    ['ownership_scope', 32],
+    ['wishlist_url', 500],
+    ['wishlist_priority', 24],
+  ];
+  for (const [key, maxLen] of stringFields) {
+    if (body[key] !== undefined) {
+      extra[key] = String(body[key]).trim().slice(0, maxLen);
+    }
+  }
+  if (
+    body.garment_details !== undefined &&
+    body.garment_details &&
+    typeof body.garment_details === 'object'
+  ) {
+    extra.garment_details = body.garment_details;
+  }
+  if (typeof body.cutout_source === 'string' && body.cutout_source.trim()) {
+    extra.cutout_source = body.cutout_source.trim().slice(0, 32);
+  }
+  if (body.has_strap !== undefined) {
+    extra.has_strap = Boolean(body.has_strap);
+  }
+  if (body.bag_carry_style !== undefined) {
+    extra.bag_carry_style =
+      body.bag_carry_style === null ? null : String(body.bag_carry_style).trim();
+  }
+  return extra;
+}
+
+function applyStandaloneGarmentPatch(
+  existing: GarmentRecord,
+  body: Record<string, unknown>,
+  nextStatus?: string
+): GarmentRecord {
+  const nextCategory =
+    body.category !== undefined && String(body.category).trim()
+      ? String(body.category).trim()
+      : existing.category;
+  const nextSubcategory =
+    body.subcategory !== undefined && String(body.subcategory).trim()
+      ? String(body.subcategory).trim()
+      : nextCategory !== existing.category
+        ? STANDALONE_DEFAULT_SUBCATEGORY_BY_CATEGORY[nextCategory] || existing.subcategory
+        : existing.subcategory;
+  const categoryOrSubChanged =
+    nextCategory !== existing.category || body.subcategory !== undefined;
+  const nextSpec = categoryOrSubChanged
+    ? resolveManifestSlotAndGlb(nextCategory, nextSubcategory)
+    : null;
+  const nextPrice =
+    body.price !== undefined ? Math.max(0, Number(body.price) || 0) : existing.price;
+  const nextWearCount =
+    body.wear_count !== undefined
+      ? Math.max(0, Number(body.wear_count) || 0)
+      : existing.wear_count;
+  const rawNotes = body.memo !== undefined ? body.memo : body.notes;
+  const nextNotes =
+    rawNotes !== undefined
+      ? String(rawNotes).trim().slice(0, 500)
+      : String(existing.memo ?? existing.notes ?? '');
+  const hasNewImageData = typeof body.image_data === 'string' && body.image_data.trim().length > 0;
+  const nextImageUrl = hasNewImageData
+    ? String(body.image_data).trim()
+    : typeof body.image_url === 'string' && body.image_url.trim()
+      ? body.image_url.trim()
+      : existing.image_url;
+
+  return {
+    ...existing,
+    ...extractStandaloneExtraPatch(body),
+    name:
+      body.name !== undefined && String(body.name).trim()
+        ? String(body.name).trim().slice(0, 120)
+        : existing.name,
+    ...(body.name_en !== undefined ? { name_en: String(body.name_en).trim().slice(0, 120) } : {}),
+    category: nextCategory,
+    subcategory: nextSubcategory,
+    slot_key:
+      body.slot_key !== undefined
+        ? String(body.slot_key).trim()
+        : nextSpec
+          ? nextSpec.slotKey
+          : existing.slot_key,
+    base_glb:
+      body.base_glb !== undefined
+        ? String(body.base_glb).trim()
+        : nextSpec
+          ? nextSpec.baseGlb
+          : existing.base_glb,
+    physics_preset:
+      body.physics_preset !== undefined
+        ? String(body.physics_preset).trim()
+        : nextSpec
+          ? nextSpec.physicsPreset
+          : existing.physics_preset,
+    status: nextStatus ?? (normalizeGarmentStatus(existing.status) || existing.status || 'active'),
+    is_favorite:
+      body.is_favorite !== undefined ? Boolean(body.is_favorite) : existing.is_favorite,
+    price: nextPrice,
+    wear_count: nextWearCount,
+    cpw: nextWearCount > 0 ? Math.round(nextPrice / nextWearCount) : nextPrice,
+    brand: body.brand !== undefined ? String(body.brand).trim().slice(0, 80) : existing.brand,
+    size:
+      body.size !== undefined ? String(body.size).trim().slice(0, 32) : String(existing.size || ''),
+    memo: nextNotes,
+    notes: nextNotes,
+    color_name:
+      body.color_name !== undefined
+        ? String(body.color_name).trim().slice(0, 32)
+        : existing.color_name,
+    color_hex:
+      body.color_hex !== undefined
+        ? String(body.color_hex).trim().slice(0, 16)
+        : existing.color_hex,
+    fabric: body.fabric !== undefined ? String(body.fabric).trim().slice(0, 48) : existing.fabric,
+    seasons:
+      Array.isArray(body.seasons) && body.seasons.length > 0
+        ? body.seasons.map(String)
+        : existing.seasons,
+    min_temp:
+      body.min_temp !== undefined && Number.isFinite(Number(body.min_temp))
+        ? Number(body.min_temp)
+        : existing.min_temp,
+    max_temp:
+      body.max_temp !== undefined && Number.isFinite(Number(body.max_temp))
+        ? Number(body.max_temp)
+        : existing.max_temp,
+    water_resistant:
+      body.water_resistant !== undefined
+        ? Boolean(body.water_resistant)
+        : existing.water_resistant,
+    formality:
+      body.formality !== undefined
+        ? String(body.formality).trim().slice(0, 24)
+        : existing.formality,
+    image_url: nextImageUrl,
+    custom_texture: hasNewImageData
+      ? true
+      : body.custom_texture !== undefined
+        ? Boolean(body.custom_texture)
+        : existing.custom_texture,
+  };
+}
+
 function loadCustomStandaloneGarments(): GarmentRecord[] {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -598,9 +817,21 @@ function parseBody(rawBody: unknown): Record<string, unknown> {
   return {};
 }
 
-function createHttpError(message: string, status: number): Error & { status: number } {
-  const err = new Error(message) as Error & { status: number };
+function createHttpError(
+  message: string,
+  status: number,
+  code?: string
+): Error & { status: number; code?: string; data?: Record<string, unknown> } {
+  const err = new Error(message) as Error & {
+    status: number;
+    code?: string;
+    data?: Record<string, unknown>;
+  };
   err.status = status;
+  if (code) {
+    err.code = code;
+    err.data = { error: message, code };
+  }
   return err;
 }
 
@@ -1503,20 +1734,37 @@ export async function handleStandaloneApiFallback(
   const closet = String(
     params.get('closet') || body.closet_owner || activeUser?.defaultCloset || 'sample'
   );
-  const isSeededCloset = closet === 'sample' || closet === 'husband' || closet === 'wife';
-  const rawCustomForCloset = loadCustomStandaloneGarments().filter((g) => g.closet_owner === closet);
-  const customForCloset = rawCustomForCloset;
-  const seededGarments: GarmentRecord[] = isSeededCloset
-    ? [
-        ...customForCloset,
-        ...STANDALONE_SAMPLE_GARMENTS.map((g) => ({ ...g, closet_owner: closet })),
-      ]
-    : customForCloset;
+  const allCustomGarments = loadCustomStandaloneGarments();
+  const rawCustomForCloset = allCustomGarments.filter((g) => g.closet_owner === closet);
+  const seededGarments: GarmentRecord[] = buildStandaloneClosetGarments(closet, allCustomGarments);
+  const activeSeededGarments: GarmentRecord[] = filterActiveClosetGarments(seededGarments);
 
   if (pathname === '/garments' && method === 'GET') {
     const reqCat = params.get('category') || 'all';
     const reqQuery = (params.get('q') || '').trim().toLowerCase();
+    const statusParams = params.getAll('status');
+    if (statusParams.length > 1) {
+      throw createHttpError('유효하지 않은 의류 상태입니다.', 400, 'INVALID_GARMENT_STATUS');
+    }
+    const rawStatus = (statusParams[0] || '').trim().toLowerCase();
+    const includeInactive =
+      rawStatus === 'all' || (params.get('include_inactive') || '').trim() === '1';
     let filtered = seededGarments;
+    if (rawStatus && rawStatus !== 'all') {
+      const normalized = normalizeGarmentStatus(rawStatus);
+      if (!normalized) {
+        throw createHttpError('유효하지 않은 의류 상태입니다.', 400, 'INVALID_GARMENT_STATUS');
+      }
+      filtered = filtered.filter((g) => {
+        const currentStatus =
+          typeof g.status === 'string' && g.status.trim()
+            ? g.status.trim().toLowerCase()
+            : 'active';
+        return currentStatus === normalized;
+      });
+    } else if (!includeInactive) {
+      filtered = filterActiveClosetGarments(filtered);
+    }
     if (reqCat && reqCat !== 'all') {
       filtered = filtered.filter((g) => g.category === reqCat);
     }
@@ -1532,29 +1780,49 @@ export async function handleStandaloneApiFallback(
 
   if (pathname === '/garments/ensure-material-seeds' && method === 'POST') {
     const targetCloset = String(body.closet_owner || activeUser?.defaultCloset || closet);
-    const isBuiltIn =
-      targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife';
+    const isBuiltIn = isBuiltInStandaloneCloset(targetCloset);
     if (!isBuiltIn && !body.explicitSeed) {
-      return { ok: true, inserted: 0, insertedCount: 0, skippedPersonalCloset: true, garments: rawCustomForCloset };
+      return {
+        ok: true,
+        inserted: 0,
+        insertedCount: 0,
+        skippedPersonalCloset: true,
+        garments: filterActiveClosetGarments(rawCustomForCloset),
+      };
     }
     const beforeLen = loadCustomStandaloneGarments().filter(
       (g) => g.closet_owner === targetCloset
     ).length;
-    const updatedForCloset = isBuiltIn
-      ? STANDALONE_SAMPLE_GARMENTS.map((g) => ({ ...g, closet_owner: targetCloset }))
+    const rawUpdatedForCloset = isBuiltIn
+      ? buildStandaloneClosetGarments(targetCloset, allCustomGarments)
       : ensureStandaloneMaterialSeedsForCloset(targetCloset);
-    const inserted = isBuiltIn ? 0 : Math.max(0, updatedForCloset.length - beforeLen);
-    return { ok: true, inserted, insertedCount: inserted, garments: updatedForCloset };
+    const inserted = isBuiltIn ? 0 : Math.max(0, rawUpdatedForCloset.length - beforeLen);
+    return {
+      ok: true,
+      inserted,
+      insertedCount: inserted,
+      garments: filterActiveClosetGarments(rawUpdatedForCloset),
+    };
   }
 
   if (pathname === '/garments' && method === 'POST') {
+    let resolvedStatus = 'active';
+    if (body.status !== undefined) {
+      const normalized = normalizeGarmentStatus(body.status);
+      if (!normalized) {
+        throw createHttpError('유효하지 않은 의류 상태입니다.', 400, 'INVALID_GARMENT_STATUS');
+      }
+      resolvedStatus = normalized;
+    }
     const targetCloset = String(body.closet_owner || activeUser?.defaultCloset || closet);
     const category = String(body.category || 'top');
     const subcategory = String(body.subcategory || category);
     const spec = resolveManifestSlotAndGlb(category, subcategory);
     const price = Math.max(0, Number(body.price) || 0);
+    const allCustom = loadCustomStandaloneGarments();
+    const maxExistingId = allCustom.reduce((max, g) => Math.max(max, Number(g.id) || 0), 0);
     const created: GarmentRecord = {
-      id: Date.now(),
+      id: Math.max(Date.now(), maxExistingId + 1),
       closet_owner: targetCloset,
       name: String(body.name || '새 아이템').trim(),
       category,
@@ -1575,7 +1843,7 @@ export async function handleStandaloneApiFallback(
       wear_count: Math.max(0, Number(body.wear_count) || 0),
       cpw: price,
       is_favorite: false,
-      status: 'active',
+      status: resolvedStatus,
       image_url: String(
         body.image_data || body.image_url || getStudioSeedImageForGarment(category, subcategory)
       ),
@@ -1584,10 +1852,42 @@ export async function handleStandaloneApiFallback(
       physics_preset: String(body.physics_preset || spec.physicsPreset),
       custom_texture: Boolean(body.image_data),
     };
-    const allCustom = loadCustomStandaloneGarments();
-    allCustom.unshift(created);
-    saveCustomStandaloneGarments(allCustom);
+    saveCustomStandaloneGarments([created, ...allCustom]);
     return { ok: true, garment: created };
+  }
+
+  if (/^\/garments\/-?\d+$/.test(pathname) && method === 'PATCH') {
+    const targetId = Number(pathname.split('/')[2]);
+    const nextStatus =
+      body.status !== undefined ? normalizeGarmentStatus(body.status) : undefined;
+    if (body.status !== undefined && !nextStatus) {
+      throw createHttpError('유효하지 않은 의류 상태입니다.', 400, 'INVALID_GARMENT_STATUS');
+    }
+    const allCustom = loadCustomStandaloneGarments();
+    const isSampleId = STANDALONE_SAMPLE_ID_SET.has(targetId);
+    let customIdx = allCustom.findIndex(
+      (g) => Number(g.id) === targetId && g.closet_owner === closet
+    );
+    if (customIdx < 0 && !isSampleId) {
+      customIdx = allCustom.findIndex((g) => Number(g.id) === targetId);
+    }
+    if (customIdx >= 0) {
+      const updated = applyStandaloneGarmentPatch(allCustom[customIdx], body, nextStatus ?? undefined);
+      const nextCustom = allCustom.map((g, idx) => (idx === customIdx ? updated : g));
+      saveCustomStandaloneGarments(nextCustom);
+      return { ok: true, garment: updated };
+    }
+    const matchedSample = seededGarments.find((g) => Number(g.id) === targetId);
+    if (matchedSample) {
+      const patchedSample = applyStandaloneGarmentPatch(
+        matchedSample,
+        body,
+        nextStatus ?? undefined
+      );
+      saveCustomStandaloneGarments([patchedSample, ...allCustom]);
+      return { ok: true, garment: patchedSample };
+    }
+    throw createHttpError('아이템을 찾을 수 없습니다.', 404);
   }
 
   if (pathname.startsWith('/garments/') && method === 'DELETE') {
@@ -1627,13 +1927,11 @@ export async function handleStandaloneApiFallback(
     const cachedDemo = await readCachedResponse<{ garments?: GarmentRecord[] }>(
       `demo:/garments?closet=${encodeURIComponent(targetCloset)}`
     );
-    const pool =
+    const rawPool =
       cachedAuth?.garments ||
       cachedDemo?.garments ||
-      (targetCloset === 'sample' || targetCloset === 'husband' || targetCloset === 'wife'
-        ? STANDALONE_SAMPLE_GARMENTS
-        : []);
-    return computeStandaloneShoppingAnalysis(body, pool);
+      buildStandaloneClosetGarments(targetCloset, allCustomGarments);
+    return computeStandaloneShoppingAnalysis(body, filterActiveClosetGarments(rawPool));
   }
 
   if (pathname === '/shopping/history' && method === 'GET') {
@@ -1768,12 +2066,12 @@ export async function handleStandaloneApiFallback(
     };
 
     const recommendations = (() => {
-      if (!seededGarments.length) return [];
+      if (!activeSeededGarments.length) return [];
       const cooldownCtx = extractCooldownContext([], targetDateStr);
 
       const look1Pool = generateStyledLookCandidates({
         weatherCtx,
-        garments: seededGarments,
+        garments: activeSeededGarments,
         presetKey: look1Style,
         lookId: 'commute',
         lookIdx: 0,
@@ -1797,7 +2095,7 @@ export async function handleStandaloneApiFallback(
 
       const look2Pool = generateStyledLookCandidates({
         weatherCtx,
-        garments: seededGarments,
+        garments: activeSeededGarments,
         presetKey: look2Style,
         lookId: 'daily',
         lookIdx: 1,
@@ -1913,7 +2211,7 @@ export async function handleStandaloneApiFallback(
         titleEn: p.titleEn,
       })),
       recommendations,
-      isClosetEmpty: seededGarments.length === 0,
+      isClosetEmpty: activeSeededGarments.length === 0,
       isSampleDemo: closet === 'sample',
       isPremiumAccess,
     };
@@ -1929,9 +2227,10 @@ export async function handleStandaloneApiFallback(
     ]);
     const showcaseItems =
       closet === 'sample'
-        ? seededGarments.filter((g) => cyberShowcaseLookUrls.has(String(g.image_url || '')))
+        ? activeSeededGarments.filter((g) => cyberShowcaseLookUrls.has(String(g.image_url || '')))
         : [];
-    const outfitItems = showcaseItems.length >= 3 ? showcaseItems : seededGarments.slice(0, 5);
+    const outfitItems =
+      showcaseItems.length >= 3 ? showcaseItems : activeSeededGarments.slice(0, 5);
     return {
       outfits: outfitItems.length
         ? [
@@ -1954,12 +2253,12 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/analytics' && method === 'GET') {
-    const totalItems = seededGarments.length;
-    const totalValue = seededGarments.reduce((acc, g) => acc + (Number(g.price) || 0), 0);
-    const totalWears = seededGarments.reduce((acc, g) => acc + (Number(g.wear_count) || 0), 0);
+    const totalItems = activeSeededGarments.length;
+    const totalValue = activeSeededGarments.reduce((acc, g) => acc + (Number(g.price) || 0), 0);
+    const totalWears = activeSeededGarments.reduce((acc, g) => acc + (Number(g.wear_count) || 0), 0);
     const avgCpw = totalWears > 0 ? Math.round(totalValue / totalWears) : 0;
 
-    const cpwRanking = [...seededGarments]
+    const cpwRanking = [...activeSeededGarments]
       .map((g) => ({
         ...g,
         cpw: g.wear_count > 0 ? Math.round(g.price / g.wear_count) : g.price,
@@ -1969,7 +2268,7 @@ export async function handleStandaloneApiFallback(
 
     const categoryDist: Record<string, number> = {};
     const colorMap: Record<string, { count: number; hex: string }> = {};
-    for (const g of seededGarments) {
+    for (const g of activeSeededGarments) {
       categoryDist[g.category] = (categoryDist[g.category] || 0) + 1;
       if (!colorMap[g.color_name]) {
         colorMap[g.color_name] = { count: 0, hex: g.color_hex };

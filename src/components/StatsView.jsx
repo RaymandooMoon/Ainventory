@@ -47,7 +47,9 @@ export default function StatsView({
   onStyleGarment,
   onOpenOutfits,
   onOpenResaleKit,
+  onGarmentUpdated,
   onRequestPremiumFeature,
+  showToast,
 }) {
   const handleGuardedSelectGarment = (garment) => {
     if (!guardUserPermission(user, 'btn:stats:detail')) return;
@@ -507,7 +509,12 @@ export default function StatsView({
         onClose={() => setResaleGarment(null)}
         initialTab="resale"
         garment={resaleGarment}
+        closetGarments={garments}
+        onGarmentsUpdated={(updatedList) => {
+          updatedList.forEach((item) => onGarmentUpdated?.(item));
+        }}
         lang={lang}
+        showToast={showToast}
       />
     </section>
   );

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { ArrowRight, Award, Clock, Layers, Tag } from 'lucide-react';
+import { isActiveClosetGarment } from '../../shared/garmentStatus.js';
 import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -179,7 +180,7 @@ export function UnwornSleeperCard({
         const full = garmentById.get(Number(s.id));
         return full ? { ...full, ...s } : s;
       })
-      .filter(Boolean);
+      .filter((item) => item && isActiveClosetGarment(item));
 
     const strictlyUnworn = garments.filter((g) => (Number(g.wear_count) || 0) === 0);
     const localFallback = garments
