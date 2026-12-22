@@ -352,6 +352,9 @@ export default function AinvtrySiteApp() {
     let interacted = false;
 
     const load = () => setHeroThreeReady(true);
+    // 측정용: 주소에 ?hero3d=auto 가 있으면 첫 조작 없이 첫 화면이 그려진 직후 3D를 켜요 (기본 동작은 그대로).
+    const autoForMeasurement =
+      typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('hero3d') === 'auto';
     const onInteraction = () => {
       interacted = true;
       if (painted) load();
@@ -361,7 +364,7 @@ export default function AinvtrySiteApp() {
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         painted = true;
-        if (isIrCoverEmbed || interacted) load();
+        if (isIrCoverEmbed || interacted || autoForMeasurement) load();
       });
     });
     return () => {
