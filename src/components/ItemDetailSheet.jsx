@@ -33,6 +33,7 @@ import {
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
 import { fetchPickupConfig } from '../services/pickupClient.ts';
+import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
@@ -2289,7 +2290,7 @@ export default function ItemDetailSheet({
       maxWidth={560}
     >
       <ItemDetailContent
-        key={`${garment.id}-${lang}`}
+        key={`${getPickupAccountKey(user)}-${garment.id}-${lang}`}
         user={user}
         garment={garment}
         closetGarments={closetGarments}

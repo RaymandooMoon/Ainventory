@@ -85,13 +85,16 @@ export async function submitPickupRequestApi(input: {
   addressLine: string;
   phone: string;
   accessNote: string | null;
-}): Promise<PickupRequestRecord> {
+}, signal?: AbortSignal): Promise<PickupRequestRecord> {
   await apiFetch('/pickup/consent', {
     method: 'POST',
+    signal,
     body: JSON.stringify({ granted: true }),
   });
+  signal?.throwIfAborted();
   const res = await apiFetch<{ request?: Record<string, unknown> }>('/pickup/requests', {
     method: 'POST',
+    signal,
     body: JSON.stringify({
       garmentIds: input.garmentIds,
       service: input.service,

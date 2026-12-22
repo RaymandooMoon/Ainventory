@@ -11,7 +11,7 @@
  *   - address_line, phone, and access_note are AES-256-GCM encrypted at rest with
  *     row+column+owner AAD (server/fieldCrypto.js) and are NEVER logged.
  *   - Retention sweep deletes address/phone/access_note 30 days after completed/cancelled
- *     (`purge_after`), expires submitted requests >30 days past preferred_date as cancelled
+ *     (`purge_after`), expires cancellable jobs >30 days past preferred_date with the partner
  *     and erases their PII, and deletes drafts older than 7 days.
  *   - Partner adapter interface (server/pickupPartners/): default `test` adapter only;
  *     any other PICKUP_PARTNER refuses with 503 (no fallback). Address/phone/accessNote
@@ -20,12 +20,17 @@
 import crypto from 'node:crypto';
 import { getAuthorizedClosetsForUser, isWishlistClosetKey } from './closetService.js';
 import { decryptFieldValue, encryptFieldValue } from './fieldCrypto.js';
-import { ensureTestPartnerTable, getPickupPartnerAdapter } from './pickupPartners/index.js';
+import {
+  CANCELLABLE_PARTNER_STATUSES,
+  ensureTestPartnerTable,
+  getPickupPartnerAdapter,
+  isPickupPartnerSupported,
+} from './pickupPartners/index.js';
 
 export const PICKUP_SERVICES = Object.freeze(['laundry', 'care', 'resale', 'donation']);
 export const PICKUP_STATUSES = Object.freeze(['draft', 'submitted', 'cancelled', 'completed']);
 export const PICKUP_TIME_SLOTS = Object.freeze(['dawn', 'morning', 'afternoon', 'evening', 'night']);
-export const PICKUP_CONSENT_VERSION = '2026-12-v1';
+export const PICKUP_CONSENT_VERSION = '2026-12-v2';
 export const PICKUP_CONSENT_REQUIRED_CODE = 'PICKUP_CONSENT_REQUIRED';
 export const PICKUP_CONSENT_REQUIRED_STATUS = 428;
 export const PICKUP_PII_RETENTION_DAYS = 30;
@@ -447,18 +452,53 @@ export function toPickupRequestPayload(row, ownerUserId, env = process.env, part
   };
 }
 
+async function lookupPartnerStatus(row, adapter) {
+  if (!adapter || !row.partner_ref || (row.partner_id && row.partner_id !== adapter.id)) return null;
+  try {
+    return await adapter.getStatus(String(row.partner_ref));
+  } catch (err) {
+    if (err?.code === 'PICKUP_PARTNER_REF_NOT_FOUND') return null;
+    throw err;
+  }
+}
+
+// Only the first transition out of submitted sets the retention deadline.
+async function recordPartnerOutcome(db, row, info, nowMs, expired = false) {
+  if (row.status !== 'submitted' || (info?.status !== 'completed' && info?.status !== 'cancelled')) {
+    return false;
+  }
+  const reportedMs = Date.parse(info.updatedAtIso);
+  const endedMs = Number.isFinite(reportedMs) ? Math.min(reportedMs, nowMs) : nowMs;
+  const purgeMs = expired ? nowMs : endedMs + PICKUP_PII_RETENTION_DAYS * DAY_MS;
+  const result = await db
+    .prepare(
+      `UPDATE pickup_requests SET status = ?, purge_after = ?, updated_at = ?
+       WHERE id = ? AND user_id = ? AND partner_ref = ? AND status = 'submitted'`
+    )
+    .run(
+      info.status,
+      new Date(purgeMs).toISOString(),
+      new Date(nowMs).toISOString(),
+      row.id,
+      row.user_id,
+      row.partner_ref
+    );
+  return Number(result.changes) > 0;
+}
+
 /** Hydrates a pickup_requests row with live status from adapter.getStatus(partnerRef). */
 export async function resolvePickupRequestWithPartnerStatus(
+  db,
   row,
   ownerUserId,
   adapter,
   { env = process.env } = {}
 ) {
   if (!row || Number(row.user_id) !== Number(ownerUserId)) return null;
-  const partnerStatusInfo = row.partner_ref
-    ? await adapter.getStatus(String(row.partner_ref))
-    : null;
-  return toPickupRequestPayload(row, ownerUserId, env, partnerStatusInfo);
+  const info = await lookupPartnerStatus(row, adapter);
+  const changed = await recordPartnerOutcome(db, row, info, Date.now());
+  const current = changed ? await getOwnedPickupRequestRow(db, ownerUserId, row.id) : row;
+  return toPickupRequestPayload(current, ownerUserId, env, info);
 }
 
 export async function getPickupConsent(db, userId) {
@@ -560,7 +600,7 @@ export async function listPickupRequestsForOwner(
     .all(uid);
   const payloads = await Promise.all(
     (rows || []).map((row) =>
-      resolvePickupRequestWithPartnerStatus(row, uid, partnerAdapter, { env })
+      resolvePickupRequestWithPartnerStatus(db, row, uid, partnerAdapter, { env })
     )
   );
   return payloads.filter(Boolean);
@@ -1053,35 +1093,50 @@ export async function deletePickupRequest(
   });
 }
 
+async function reconcileSubmittedPickups(db, nowMs) {
+  if (!isPickupPartnerSupported()) return 0;
+  const adapter = getPickupPartnerAdapter(db, { nowFn: () => nowMs });
+  const cutoff = new Date(nowMs - PICKUP_SUBMITTED_EXPIRY_DAYS * DAY_MS).toISOString();
+  const submitted = await db
+    .prepare(
+      `SELECT id, user_id, status, partner_id, partner_ref, preferred_date, created_at
+       FROM pickup_requests WHERE status = 'submitted' AND partner_ref IS NOT NULL`
+    )
+    .all();
+  let expiredCount = 0;
+  for (const row of submitted) {
+    let info = await lookupPartnerStatus(row, adapter);
+    const overdue = row.preferred_date ? row.preferred_date < cutoff.slice(0, 10) : row.created_at < cutoff;
+    let expired = false;
+    if (overdue && CANCELLABLE_PARTNER_STATUSES.includes(info?.status)) {
+      try {
+        info = await adapter.cancel(row.partner_ref);
+        expired = info.status === 'cancelled';
+      } catch (err) {
+        // The job may have advanced between getStatus and cancel.
+        if (err?.code !== 'PICKUP_REQUEST_NOT_CANCELLABLE') throw err;
+        info = await lookupPartnerStatus(row, adapter);
+      }
+    }
+    const changed = await recordPartnerOutcome(db, row, info, nowMs, expired);
+    if (expired && changed) expiredCount++;
+  }
+  return expiredCount;
+}
+
 /**
  * Periodic retention sweep:
- *  1) Expires submitted requests with no progress >30 days past preferred_date as cancelled.
+ *  1) Reconciles partner outcomes and cancels only overdue, cancellable jobs.
  *  2) Deletes encrypted address/phone/access_note for completed/cancelled rows past `purge_after`.
  *  3) Deletes draft requests older than 7 days.
  */
 export async function sweepPickupRequestRetention(db, nowMs = Date.now()) {
   const nowIso = new Date(nowMs).toISOString();
   const draftCutoffIso = new Date(nowMs - PICKUP_DRAFT_RETENTION_DAYS * DAY_MS).toISOString();
-  const expiredDateCutoff = new Date(nowMs - PICKUP_SUBMITTED_EXPIRY_DAYS * DAY_MS)
-    .toISOString()
-    .slice(0, 10);
-  const expiredCreatedCutoffIso = new Date(
-    nowMs - PICKUP_SUBMITTED_EXPIRY_DAYS * DAY_MS
-  ).toISOString();
   try {
     const run = async (tx) => {
       const conn = tx || db;
-      const expiredSubmitted = await conn
-        .prepare(
-          `UPDATE pickup_requests
-           SET status = 'cancelled', purge_after = ?, updated_at = ?
-           WHERE status = 'submitted'
-             AND (
-               (preferred_date IS NOT NULL AND preferred_date < ?)
-               OR (preferred_date IS NULL AND created_at < ?)
-             )`
-        )
-        .run(nowIso, nowIso, expiredDateCutoff, expiredCreatedCutoffIso);
+      const expiredSubmittedCount = await reconcileSubmittedPickups(conn, nowMs);
       const purged = await conn
         .prepare(
           `UPDATE pickup_requests
@@ -1096,7 +1151,7 @@ export async function sweepPickupRequestRetention(db, nowMs = Date.now()) {
         .prepare("DELETE FROM pickup_requests WHERE status = 'draft' AND created_at <= ?")
         .run(draftCutoffIso);
       return {
-        expiredSubmittedCount: Number(expiredSubmitted?.changes || 0),
+        expiredSubmittedCount,
         purgedPiiCount: Number(purged?.changes || 0),
         deletedDraftCount: Number(deletedDrafts?.changes || 0),
       };
@@ -1127,10 +1182,13 @@ export async function getPickupDataForAccountExport(db, userId, { env = process.
       consentRow && consentRow.granted_at
         ? { version: String(consentRow.version), grantedAt: String(consentRow.granted_at) }
         : null;
-    const pickupRequests = (requestRows || [])
-      .map((row) => toPickupRequestPayload(row, uid, env))
-      .filter(Boolean);
-    return { pickupConsent, pickupRequests };
+    const adapter = isPickupPartnerSupported(env) ? getPickupPartnerAdapter(db, { env }) : null;
+    const pickupRequests = await Promise.all(
+      (requestRows || []).map((row) =>
+        resolvePickupRequestWithPartnerStatus(db, row, uid, adapter, { env })
+      )
+    );
+    return { pickupConsent, pickupRequests: pickupRequests.filter(Boolean) };
   } catch (err) {
     if (isMissingTableError(err)) {
       return { pickupConsent: null, pickupRequests: [] };

@@ -620,6 +620,10 @@ export async function apiFetch<T = Record<string, unknown>>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const method = String(options.method || 'GET').toUpperCase();
+  // Exports can contain decrypted pickup details even when pickup is disabled.
+  if (/^\/?account\/export\/?(?:[?#]|$)/i.test(path)) {
+    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+  }
   const isPickupEndpoint = path === '/pickup' || path.startsWith('/pickup/');
   if (isPickupEndpoint) {
     if (isEffectivelyOffline()) {

@@ -14,6 +14,7 @@ import {
 } from '../../server/pickupPartners/index.js';
 import {
   PICKUP_CONSENT_PAYMENT_KO,
+  PICKUP_CONSENT_PRIMARY_EN,
   PICKUP_CONSENT_PRIMARY_KO,
   PREVIEW_DUMMY_ADDRESS_KO,
   PREVIEW_DUMMY_PHONE,
@@ -22,6 +23,7 @@ import {
   createInitialPickupFormState,
   filterEligiblePickupGarments,
   getPickupDateRange,
+  getPickupSessionKey,
   getPickupStatusDisplay,
   isPickupDateInRange,
   isPickupRequestCancellable,
@@ -178,6 +180,33 @@ describe('server/pickupPartners — adapter contract and test adapter', () => {
 describe('src/services/pickupRequestModel — step validation and preview adapter', () => {
   const fixedNow = new Date(2026, 11, 22); // 2026-12-22
 
+  it('isolates pickup sessions by account, garment and mode and disables the sheet without config', () => {
+    const member = { id: 5, username: 'member' };
+    const live = { enabled: true, preview: false };
+    const key = getPickupSessionKey(member, 3, live);
+    assert.ok(key);
+    assert.equal(getPickupSessionKey({ ...member }, 3, live), key);
+    assert.notEqual(getPickupSessionKey({ ...member, id: 6 }, 3, live), key);
+    assert.notEqual(getPickupSessionKey({ ...member, isSampleDemo: true }, 3, live), key);
+    assert.notEqual(getPickupSessionKey(member, 4, live), key);
+    assert.notEqual(getPickupSessionKey(member, 3, { enabled: false, preview: true }), key);
+    assert.equal(getPickupSessionKey(member, 3, { enabled: false, preview: false }), null);
+  });
+
+  it('never infers partner progress from the local lifecycle', () => {
+    for (const status of [null, undefined, 'submitted', 'unknown']) {
+      assert.equal(getPickupStatusDisplay(status, 'completed', 'ko').label, '상태 확인 중');
+      assert.equal(getPickupStatusDisplay(status, 'submitted', 'en').label, 'Checking status');
+    }
+  });
+
+  it('allows only static seed thumbnails in preview', () => {
+    const garments = [{ id: 1, image_url: '/seed/cream-knit.webp' }, { id: 2, image_url: '/api/private' },
+      { id: 3, image_url: '/seed/../api/private' }, { id: 4, image_url: 'https://example.org/api/private' }];
+    const preview = filterEligiblePickupGarments(garments, null, null, true);
+    assert.deepEqual(preview.map((item) => item.image_url), [garments[0].image_url, undefined, undefined, undefined]);
+  });
+
   it('enforces purpose & garments, date range (today+1..+30), unticked consent gate, and required phone/address', () => {
     const initial = createInitialPickupFormState({
       initialGarmentId: 42,
@@ -229,6 +258,8 @@ describe('src/services/pickupRequestModel — step validation and preview adapte
     const consentFail = validatePickupStep(2, initial, { now: fixedNow });
     assert.equal(consentFail.valid, false);
     assert.ok(consentFail.errors.consent);
+    assert.ok(PICKUP_CONSENT_PRIMARY_KO.includes('주소, 연락처, 출입 메모'));
+    assert.ok(PICKUP_CONSENT_PRIMARY_EN.includes('entry notes'));
     assert.ok(PICKUP_CONSENT_PRIMARY_KO.includes('30일 안에 지워져요'));
     assert.ok(PICKUP_CONSENT_PAYMENT_KO.includes('앱 안에서 결제하지 않아요'));
 

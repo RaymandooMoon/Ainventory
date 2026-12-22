@@ -284,7 +284,7 @@ export function registerPickupRoutes(router, deps) {
     const row = await getOwnedPickupRequestRow(db, req.user.id, created.id);
     return res.status(201).json({
       ok: true,
-      request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
+      request: await resolvePickupRequestWithPartnerStatus(db, row, req.user.id, req.pickupPartner, { env }),
     });
   });
 
@@ -293,7 +293,7 @@ export function registerPickupRoutes(router, deps) {
     if (!row) return res.status(404).json({ ok: false, error: '방문수거 요청을 찾을 수 없습니다.' });
     return res.json({
       ok: true,
-      request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
+      request: await resolvePickupRequestWithPartnerStatus(db, row, req.user.id, req.pickupPartner, { env }),
     });
   });
 
@@ -361,7 +361,7 @@ export function registerPickupRoutes(router, deps) {
     const row = await getOwnedPickupRequestRow(db, req.user.id, req.params.id);
     return res.json({
       ok: true,
-      request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
+      request: await resolvePickupRequestWithPartnerStatus(db, row, req.user.id, req.pickupPartner, { env }),
     });
   });
 
@@ -383,7 +383,7 @@ export function registerPickupRoutes(router, deps) {
         ok: true,
         deleted: false,
         cancelled: true,
-        request: await resolvePickupRequestWithPartnerStatus(row, req.user.id, req.pickupPartner, { env }),
+        request: await resolvePickupRequestWithPartnerStatus(db, row, req.user.id, req.pickupPartner, { env }),
       });
     }
     return res.json({ ok: true, deleted: true });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, ChevronLeft, ChevronRight, Info, Loader2, RefreshCw } from 'lucide-react';
 import { resolveStudioSeedUrl } from '../shared/garmentTaxonomy.js';
 import { cancelPickupRequestApi, listPickupRequestsApi, submitPickupRequestApi } from '../services/pickupClient.ts';
@@ -23,6 +23,7 @@ import {
   type PickupRequestRecord,
   type PickupServiceType,
   type PickupTimeSlot,
+  type PickupUser,
   addCalendarDays,
   createBrowserPreviewPickupAdapter,
   createInitialPickupFormState,
@@ -30,6 +31,7 @@ import {
   formatLocalIsoDate,
   getPickupDateRange,
   getPickupServiceMeta,
+  getPickupSessionKey,
   getPickupStatusDisplay,
   getPickupTimeSlotMeta,
   getPreviewDummyContact,
@@ -49,12 +51,7 @@ export interface PickupRequestSheetProps {
   config: PickupConfig;
   initialGarment?: Partial<PickupGarmentOption> | null;
   closetGarments?: Array<Partial<PickupGarmentOption>>;
-  user?: {
-    id?: number;
-    defaultCloset?: string | null;
-    username?: string | null;
-    role?: string | null;
-  } | null;
+  user?: PickupUser | null;
   lang?: string;
   showToast?: (message: string) => void;
 }
@@ -116,6 +113,9 @@ function PickupRequestSheetSession({
   const [loadingHistory, setLoadingHistory] = useState(() => !isPreview);
   const [historyError, setHistoryError] = useState('');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const submission = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => submission.current?.abort(), []);
 
   const refreshLiveHistory = useCallback(
     async (signal?: AbortSignal) => {
@@ -253,6 +253,8 @@ function PickupRequestSheetSession({
         return;
       }
 
+      const controller = new AbortController();
+      submission.current = controller;
       const created = await submitPickupRequestApi({
         garmentIds: form.garmentIds,
         service: form.service,
@@ -261,13 +263,14 @@ function PickupRequestSheetSession({
         addressLine: cleanAddress,
         phone: normalizedPhone,
         accessNote: cleanNote || null,
-      });
+      }, controller.signal);
+      if (controller.signal.aborted) return;
       setForm(createInitialPickupFormState({ initialGarmentId: initialSelectedId, preview: false, lang, now: sessionNow }));
       setTouchedContact(false);
       setStep(0);
       setRequests((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
       showToast?.(tx(lang, '방문수거 신청을 접수했어요.', 'Your doorstep pickup request has been submitted.'));
-      void refreshLiveHistory();
+      void refreshLiveHistory(controller.signal);
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : '';
       setSubmitError(
@@ -744,6 +747,7 @@ function PickupRequestSheetSession({
 
 export default function PickupRequestSheet(props: PickupRequestSheetProps) {
   if (!props.open) return null;
-  const sessionKey = `${props.initialGarment?.id ?? 'none'}-${props.config.preview ? 'preview' : 'live'}`;
+  const sessionKey = getPickupSessionKey(props.user, props.initialGarment?.id, props.config);
+  if (!sessionKey) return null;
   return <PickupRequestSheetSession key={sessionKey} {...props} />;
 }

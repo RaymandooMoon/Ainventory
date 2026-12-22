@@ -52,9 +52,9 @@ export const PICKUP_PREVIEW_BANNER_EN =
   'This is a preview. Nothing is submitted or saved. Please enter a made-up address only.';
 
 export const PICKUP_CONSENT_PRIMARY_KO =
-  '주소와 연락처는 수거 파트너에게만 전달되고, 수거가 끝나거나 취소된 뒤 30일 안에 지워져요';
+  '주소, 연락처, 출입 메모는 수거 파트너에게만 전달되고, 수거가 끝나거나 취소된 뒤 30일 안에 지워져요';
 export const PICKUP_CONSENT_PRIMARY_EN =
-  'Your address and phone number are shared only with the pickup partner and deleted within 30 days after pickup is completed or cancelled.';
+  'Your address, phone number, and entry notes are shared only with the pickup partner and deleted within 30 days after pickup is completed or cancelled.';
 
 export const PICKUP_CONSENT_PAYMENT_KO =
   '앱 안에서 결제하지 않아요. 비용과 배상은 수거 파트너가 맡아요.';
@@ -68,6 +68,32 @@ export const PICKUP_ACCESS_NOTE_HINT_EN =
 export interface PickupConfig {
   enabled: boolean;
   preview: boolean;
+}
+
+export interface PickupUser {
+  id?: number;
+  defaultCloset?: string | null;
+  username?: string | null;
+  role?: string | null;
+  isSampleDemo?: boolean;
+  isSiteDemo?: boolean;
+  authProvider?: string | null;
+}
+
+export function getPickupAccountKey(user?: PickupUser | null): string {
+  return JSON.stringify([
+    user?.id, user?.username, user?.role, user?.defaultCloset,
+    user?.isSampleDemo, user?.isSiteDemo, user?.authProvider,
+  ]);
+}
+
+export function getPickupSessionKey(
+  user: PickupUser | null | undefined,
+  garmentId: number | undefined,
+  config: PickupConfig
+): string | null {
+  if (!config.enabled && !config.preview) return null;
+  return `${getPickupAccountKey(user)}-${garmentId ?? 'none'}-${config.preview ? 'preview' : 'live'}`;
 }
 
 export interface PickupGarmentOption {
@@ -401,7 +427,10 @@ export function filterEligiblePickupGarments(
       category: item.category,
       subcategory: item.subcategory,
       color_name: item.color_name,
-      image_url: item.image_url,
+      // Only bundled demo images may load in preview. Other URLs use the static seed fallback.
+      image_url: preview && !/^\/seed\/[\w-]+\.(?:webp|png|jpe?g)$/i.test(item.image_url || '')
+        ? undefined
+        : item.image_url,
       closet_owner: item.closet_owner,
       owner_user_id: item.owner_user_id,
       ownership_scope: item.ownership_scope,
@@ -446,26 +475,24 @@ export function getPickupTimeSlotMeta(
 
 export function getPickupStatusDisplay(
   partnerStatus: PickupPartnerStatus | string | null | undefined,
-  fallbackStatus: PickupLifecycleStatus | string | null | undefined,
+  _fallbackStatus: PickupLifecycleStatus | string | null | undefined,
   lang: string = 'ko'
 ): { code: string; label: string; tone: 'active' | 'done' | 'cancelled' | 'neutral' } {
-  const effective = String(partnerStatus || fallbackStatus || 'received');
-  switch (effective) {
+  switch (partnerStatus) {
     case 'received':
-    case 'submitted':
-      return { code: effective, label: tx(lang, '신청됨', 'Requested'), tone: 'active' };
+      return { code: partnerStatus, label: tx(lang, '신청됨', 'Requested'), tone: 'active' };
     case 'scheduled':
-      return { code: effective, label: tx(lang, '방문 예정', 'Scheduled'), tone: 'active' };
+      return { code: partnerStatus, label: tx(lang, '방문 예정', 'Scheduled'), tone: 'active' };
     case 'picked_up':
-      return { code: effective, label: tx(lang, '수거 완료', 'Picked up'), tone: 'neutral' };
+      return { code: partnerStatus, label: tx(lang, '수거 완료', 'Picked up'), tone: 'neutral' };
     case 'in_progress':
-      return { code: effective, label: tx(lang, '진행 중', 'In progress'), tone: 'neutral' };
+      return { code: partnerStatus, label: tx(lang, '진행 중', 'In progress'), tone: 'neutral' };
     case 'completed':
-      return { code: effective, label: tx(lang, '완료', 'Completed'), tone: 'done' };
+      return { code: partnerStatus, label: tx(lang, '완료', 'Completed'), tone: 'done' };
     case 'cancelled':
-      return { code: effective, label: tx(lang, '취소', 'Cancelled'), tone: 'cancelled' };
+      return { code: partnerStatus, label: tx(lang, '취소', 'Cancelled'), tone: 'cancelled' };
     default:
-      return { code: effective, label: tx(lang, '임시저장', 'Draft'), tone: 'neutral' };
+      return { code: 'unknown', label: tx(lang, '상태 확인 중', 'Checking status'), tone: 'neutral' };
   }
 }
 

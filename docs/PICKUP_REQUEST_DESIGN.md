@@ -44,7 +44,7 @@
 | 컬럼 | 형식 | 설명 |
 | :--- | :--- | :--- |
 | `user_id` | `INTEGER PRIMARY KEY` FK (`users.id ON DELETE CASCADE`) | 소유자 |
-| `version` | `TEXT NOT NULL` | 동의 문구 버전 (현재 `2026-12-v1`) |
+| `version` | `TEXT NOT NULL` | 동의 문구 버전 (현재 `2026-12-v2`) |
 | `granted_at` | `TEXT NOT NULL` (ISO UTC) | 동의 시각 |
 
 ### `pickup_partner_test_jobs` (`test` 어댑터 전용 상태 테이블)
@@ -67,8 +67,8 @@
 
 | 경우 | 처리 |
 | :--- | :--- |
-| 완료(`completed`) · 취소(`cancelled`) 후 30일 경과 | 기존 주기 정리(`server/start.js` `sessionSweepTimer` -> `sweepPickupRequestRetention`)가 `purge_after <= now`인 행의 `address_line`, `phone`, `access_note`를 `NULL`로 삭제 (요청 이력 메타데이터만 유지) |
-| 제출(`submitted`) 후 진행 없이 희망 수거일 30일 초과 경과 | 같은 주기 정리가 `preferred_date`가 30일을 초과해 지난 `submitted` 요청을 `cancelled`로 전환한 뒤, 다른 종료 상태와 동일하게 `address_line`, `phone`, `access_note`를 `NULL`로 파기 (요청 이력 메타데이터만 유지) |
+| 완료(`completed`) · 취소(`cancelled`) 후 30일 경과 | 조회와 주기 정리 때 파트너가 알려 준 종료 시각을 기준으로 파기 일정을 정하고, `sweepPickupRequestRetention`이 `purge_after <= now`인 행의 `address_line`, `phone`, `access_note`를 `NULL`로 삭제 (요청 이력 메타데이터만 유지) |
+| 제출(`submitted`) 후 진행 없이 희망 수거일 30일 초과 경과 | 파트너 상태가 `received` 또는 `scheduled`일 때만 취소를 요청하고 취소가 확인되면 즉시 `address_line`, `phone`, `access_note`를 `NULL`로 파기 (요청 이력 메타데이터만 유지) |
 | 임시저장(`draft`) 7일 경과 | 같은 주기 정리가 `created_at <= now - 7d`인 `draft` 행을 통째로 삭제 |
 | 동의 철회 (`DELETE /api/pickup/consent`) | 해당 사용자의 모든 요청에서 `address_line`, `phone`, `access_note` 즉시 `NULL` 처리 |
 | 회원 탈퇴 (`DELETE /api/auth/account`) | 탈퇴 트랜잭션(`PIPA_OPTIONAL_USER_TABLES`) + FK `ON DELETE CASCADE`로 `pickup_requests` 및 `pickup_consent` 전체 삭제 |

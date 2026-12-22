@@ -324,7 +324,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     // Older consent versions in DB must NOT count as current pickup consent.
     await db
       .prepare('INSERT INTO pickup_consent (user_id, version, granted_at) VALUES (?, ?, ?)')
-      .run(memberA.id, '2026-01-v0', new Date().toISOString());
+      .run(memberA.id, '2026-12-v1', new Date().toISOString());
     const staleConsent = await api('GET', '/pickup/consent', memberA.token);
     assert.equal(staleConsent.status, 200);
     assert.equal(staleConsent.json.granted, false);
@@ -644,10 +644,8 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     );
     // Backdate oldDraft and activeSubmitted to 8 days ago; freshDraft stays 2 days ago.
     const nowMs = Date.now();
-    // Simulate partner/system completion for completedReq (users cannot self-complete via PATCH).
-    await db
-      .prepare("UPDATE pickup_requests SET status = 'completed', purge_after = ? WHERE id = ?")
-      .run(new Date(nowMs + 30 * DAY_MS).toISOString(), completedReq.id);
+    assert.ok(completedReq.partnerRef);
+    await pickupPartnersMod.advanceTestPartnerStatusForTest(db, completedReq.partnerRef, 'completed', { nowMs });
     await db
       .prepare('UPDATE pickup_requests SET created_at = ? WHERE id IN (?, ?)')
       .run(new Date(nowMs - 8 * DAY_MS).toISOString(), oldDraft.id, activeSubmitted.id);
@@ -660,6 +658,9 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     assert.equal(firstSweep.expiredSubmittedCount, 0);
     assert.equal(firstSweep.deletedDraftCount, 1);
     assert.equal(firstSweep.purgedPiiCount, 0);
+    const completed = await db.prepare('SELECT * FROM pickup_requests WHERE id = ?').get(completedReq.id);
+    assert.equal(completed?.status, 'completed');
+    assert.equal(completed?.purge_after, new Date(nowMs + 30 * DAY_MS).toISOString());
     assert.equal(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(oldDraft.id), undefined);
     assert.ok(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(freshDraft.id));
     assert.ok(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(activeSubmitted.id));
@@ -702,6 +703,9 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       .get(activeSubmitted.id)) as unknown as RawPickupRow;
     assert.ok(expiredRow, 'expired submitted record retains non-PII metadata');
     assert.equal(expiredRow.status, 'cancelled');
+    assert.ok(activeSubmitted.partnerRef);
+    const adapter = pickupPartnersMod.getPickupPartnerAdapter(db);
+    assert.equal((await adapter.getStatus(activeSubmitted.partnerRef)).status, 'cancelled');
     assert.ok(expiredRow.purge_after);
     assert.equal(expiredRow.address_line, null);
     assert.equal(expiredRow.phone, null);
@@ -714,6 +718,42 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     assert.equal(repeat.deletedDraftCount, 0);
   });
 
+  it('checks overdue jobs with the partner and retains progress or the original terminal deadline', async () => {
+    process.env.PICKUP_REQUESTS_ENABLED = '1';
+    const member = await createMember('pickup_overdue');
+    await api('POST', '/pickup/consent', member.token, { granted: true });
+    const nowMs = Date.now() + 40 * DAY_MS;
+    const changedAt = nowMs - 5 * DAY_MS;
+    const jobs = new Map<string, PickupRequestDto>();
+    for (const status of ['picked_up', 'in_progress', 'completed', 'cancelled', 'missing']) {
+      const res = await api('POST', '/pickup/requests', member.token,
+        validRequestBody([member.garmentId], { status: 'submitted' }));
+      assert.equal(res.status, 201);
+      const job = res.json.request as PickupRequestDto;
+      assert.ok(job.partnerRef);
+      jobs.set(status, job);
+      if (status === 'missing') {
+        await db.prepare('DELETE FROM pickup_partner_test_jobs WHERE partner_ref = ?').run(job.partnerRef);
+      } else {
+        await pickupPartnersMod.advanceTestPartnerStatusForTest(db, job.partnerRef, status, { nowMs: changedAt });
+      }
+    }
+
+    await pickupServiceMod.sweepPickupRequestRetention(db, nowMs);
+    for (const [status, job] of jobs) {
+      const row = await db.prepare('SELECT * FROM pickup_requests WHERE id = ?').get(job.id);
+      const terminal = status === 'completed' || status === 'cancelled';
+      assert.equal(row?.status, terminal ? status : 'submitted');
+      assert.equal(row?.purge_after, terminal ? new Date(changedAt + 30 * DAY_MS).toISOString() : null);
+      assert.ok(row?.address_line);
+    }
+    await pickupServiceMod.sweepPickupRequestRetention(db, changedAt + 30 * DAY_MS);
+    for (const [status, job] of jobs) {
+      const row = await db.prepare('SELECT * FROM pickup_requests WHERE id = ?').get(job.id);
+      assert.equal(row?.access_note === null, status === 'completed' || status === 'cancelled');
+    }
+  });
+
   it('exports decrypted pickup rows for the owner only and erases all pickup rows on account deletion', async () => {
     process.env.PICKUP_REQUESTS_ENABLED = '1';
     assert.equal((await api('POST', '/pickup/consent', memberDelete.token, { granted: true })).status, 200);
@@ -723,13 +763,16 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       memberDelete.token,
       validRequestBody([memberDelete.garmentId], {
         service: 'laundry',
+        status: 'submitted',
         addressLine: '서울특별시 용산구 한강대로 405, 3층',
         phone: '010-2222-3333',
         accessNote: '경비실 옆 보관',
       })
     );
     assert.equal(created.status, 201);
-    const delReqId = (created.json.request as PickupRequestDto).id;
+    const { id: delReqId, partnerRef } = created.json.request as PickupRequestDto;
+    assert.ok(partnerRef);
+    const progress = await pickupPartnersMod.advanceTestPartnerStatusForTest(db, partnerRef, 'scheduled');
 
     // Owner export decrypts address/phone/accessNote (and works even if flag is switched back off).
     process.env.PICKUP_REQUESTS_ENABLED = '0';
@@ -743,6 +786,8 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       assert.equal(backup.pickupConsent?.version, pickupServiceMod.PICKUP_CONSENT_VERSION);
       assert.equal(backup.pickupRequests?.length, 1);
       assert.equal(backup.pickupRequests?.[0]?.id, delReqId);
+      assert.equal(backup.pickupRequests?.[0]?.partnerStatus, 'scheduled');
+      assert.equal(backup.pickupRequests?.[0]?.partnerStatusUpdatedAt, progress.updatedAtIso);
       assert.equal(backup.pickupRequests?.[0]?.addressLine, '서울특별시 용산구 한강대로 405, 3층');
       assert.equal(backup.pickupRequests?.[0]?.phone, '010-2222-3333');
       assert.equal(backup.pickupRequests?.[0]?.accessNote, '경비실 옆 보관');
@@ -1297,14 +1342,21 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       const secondDto = second.json.request as PickupRequestDto;
       assert.ok(secondDto.partnerRef);
       await pickupPartnersMod.advanceTestPartnerStatusForTest(db, secondDto.partnerRef, 'completed');
-      const readCompleted = await api('GET', `/pickup/requests/${secondDto.id}`, memberPartner.token);
-      assert.equal(readCompleted.status, 200);
-      assert.equal((readCompleted.json.request as PickupRequestDto).partnerStatus, 'completed');
       const cancelCompleted = await api('PATCH', `/pickup/requests/${secondDto.id}`, memberPartner.token, {
         status: 'cancelled',
       });
       assert.equal(cancelCompleted.status, 409);
       assert.equal(cancelCompleted.json.code, 'PICKUP_REQUEST_NOT_CANCELLABLE');
+      const readCompleted = await api('GET', `/pickup/requests/${secondDto.id}`, memberPartner.token);
+      assert.equal(readCompleted.status, 200);
+      const completed = readCompleted.json.request as PickupRequestDto;
+      assert.equal(completed.partnerStatus, 'completed');
+      assert.equal(completed.status, 'completed');
+      assert.ok(completed.partnerStatusUpdatedAt);
+      assert.equal(completed.purgeAfter, new Date(Date.parse(completed.partnerStatusUpdatedAt) + 30 * DAY_MS).toISOString());
+      const stored = await db.prepare('SELECT * FROM pickup_requests WHERE id = ?').get(secondDto.id);
+      assert.equal(stored?.status, 'completed');
+      assert.equal(stored?.purge_after, completed.purgeAfter);
 
       // Any PICKUP_PARTNER other than test refuses with 503 and does not fall back.
       process.env.PICKUP_PARTNER = 'unsupported_partner';
