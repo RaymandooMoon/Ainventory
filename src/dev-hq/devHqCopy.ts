@@ -346,3 +346,25 @@ export const FALLBACK_PUBLIC_HQ_STATE: DevHqStateResponseDto = {
   ],
   departments: [],
 };
+
+/** Private board activity. Task titles come from the routing machine in Korean. */
+export const BOARD_ACTIVITY_COPY = {
+  ko: {
+    title: '지금 누가 무엇을', board: '개발 현황판', open: '전체 보기',
+    seen: '마지막 확인', last: '마지막:', failed: '실패', decision: '내 확인 필요',
+    minutes: (n: number) => n ? `${n}분째` : '방금 시작',
+    actions: {
+      writing: '코드 작성 중', reviewing: '리뷰 중', fixing: '리뷰 수정 중', checking: '검사 돌리는 중',
+      deploying: '배포 중', waiting: '결정 기다리는 중', idle: '쉬는 중',
+    },
+  },
+  en: {
+    title: 'Who’s doing what', board: 'Development board', open: 'View all',
+    seen: 'Last seen', last: 'Last:', failed: 'Failed', decision: 'Needs your input',
+    minutes: (n: number) => n ? `${n} min` : 'Just started',
+    actions: {
+      writing: 'Writing code', reviewing: 'Reviewing', fixing: 'Addressing feedback', checking: 'Running checks',
+      deploying: 'Deploying', waiting: 'Waiting for a decision', idle: 'On a break',
+    },
+  },
+};

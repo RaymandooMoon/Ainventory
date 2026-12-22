@@ -1,3 +1,4 @@
+import type { BoardOffice } from './devLiveBoardModel.ts';
 /** Public and shared types for the exec-suite renderer modules. */
 /**
  * Multi-Room Pre-Rendered 2D Canvas Engine (`exec-suite` <-> `boardroom-suite`)
@@ -154,6 +155,7 @@ export interface ExecSuiteController {
   applyAgentBrainDecision: (agentId: ExecId, decision: ExternalBrainDecision, meta?: { modelId?: string }) => void;
   setThinkingAgent: (agentId: ExecId | null) => void;
   setInspectorOpen: (open: boolean) => void;
+  setBoardOffice: (office: BoardOffice | null) => void;
   setActorStatusChips: (chips: Readonly<Record<string, ActorStatusChip>>) => void;
   walkAgentToPoint: (agentId: ExecId, u: number, v: number, speech?: string) => void;
   handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
@@ -211,6 +213,7 @@ export interface ExecSceneMutableState {
   lastSnapshotTs: number;
   lastAppliedPackSignature: string;
   /** Per-actor status pill above the name tag (white-label tenants such as Mooncrew); empty = silent stage. */
+  boardOffice?: BoardOffice | null;
   statusChips: Readonly<Record<string, ActorStatusChip>>;
 }
 

@@ -222,3 +222,40 @@
 .dev-board-num {
   color: var(--board-muted);
 }
+
+.dev-board-strip {
+  max-height: 70dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dev-board-activity {
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+.dev-board-activity .dev-board-tasks {
+  margin: 0;
+}
+
+.dev-board-strip[data-collapsed='true'] .dev-board-activity {
+  padding-top: 0;
+}
+
+@media (max-width: 600px) {
+  .dev-board-strip {
+    max-height: 35vh;
+    max-height: 35dvh;
+  }
+
+  .dev-board-strip button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-board-strip {
+    scroll-behavior: auto;
+    transition: none;
+  }
+}

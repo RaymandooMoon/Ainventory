@@ -84,8 +84,10 @@ export function createExecStep(s: ExecScene) {
     }
 
     // Step executives continuously (in live-only mode, idle seated agents stay at desks awaiting real external work!)
-    if (st.autonomousRoamEnabled) {
+    if (st.autonomousRoamEnabled || st.boardOffice) {
       stepExecutiveAutonomousLife(agents, navGrids, dt, {
+        boardOffice: st.boardOffice,
+        reducedMotion: prefersReducedMotion,
         weather: st.weather,
         solarHour: st.solarHour,
         curtainsClosed: st.curtainsClosed,
@@ -157,6 +159,7 @@ export function createExecStep(s: ExecScene) {
         isFixedDeskId(ag.bp.deskId) &&
         ag.roomId === 'exec-suite' &&
         ag.activity === 'SEATED' &&
+        st.boardOffice?.[ag.bp.id]?.mode !== 'idle' &&
         ag.deskState !== 'nolaptop'
           ? 1
           : 0;
