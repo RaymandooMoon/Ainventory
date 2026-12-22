@@ -87,8 +87,42 @@ class MarbleErrorBoundary extends Component<{
 
 const loadStudio = () => import('./LiveAppStageOverlay.tsx');
 const loadStageHud = () => import('./SiteStageHud.tsx');
-const LiveAppStageOverlay = lazy(loadStudio);
-const SiteStageHud = lazy(loadStageHud);
+const createStudio = () => lazy(loadStudio);
+const createStageHud = () => lazy(loadStageHud);
+
+class StageErrorBoundary<T> extends Component<{
+  lang: SiteLang;
+  createScreen: () => T;
+  placeholder: (error?: React.ReactNode) => React.ReactNode;
+  children: (Screen: T) => React.ReactNode;
+}> {
+  state = { failed: false, Screen: this.props.createScreen() };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  retry = () => {
+    this.setState({ failed: false, Screen: this.props.createScreen() });
+  };
+
+  render() {
+    const { lang, placeholder, children } = this.props;
+    if (this.state.failed) {
+      return placeholder(
+        <div className="site-stage-error">
+          <span role="alert">{lang === 'en' ? "Couldn't load this screen" : '화면을 불러오지 못했어요'}</span>
+          <button type="button" className="site-utility-pill" onClick={this.retry}>
+            {lang === 'en' ? 'Try again' : '다시 시도'}
+          </button>
+        </div>
+      );
+    }
+
+    return <Suspense fallback={placeholder()}>{children(this.state.Screen)}</Suspense>;
+  }
+}
+
 const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
 import {
   BOTTOM_STAGE_PILLS,
@@ -1471,22 +1505,35 @@ export default function AinvtrySiteApp() {
            ================================================================ */}
         <main className="site-stage">
           {!isIrCoverEmbed && (isIosWebKit ? activeStage === 'studio' : hasVisitedStudio) && (
-            <Suspense
-              fallback={<div className="site-live-app-stage" data-full-studio="true" aria-hidden="true" />}
+            <StageErrorBoundary
+              lang={lang}
+              createScreen={createStudio}
+              placeholder={(error) => (
+                <div
+                  className="site-live-app-stage"
+                  data-full-studio="true"
+                  data-hidden={activeStage !== 'studio'}
+                  aria-hidden={!error}
+                >
+                  {error}
+                </div>
+              )}
             >
-              <LiveAppStageOverlay
-                screen={stageInteraction.studioPreviewScreen}
-                lang={lang}
-                theme={theme}
-                mood={motionVariant}
-                isSheetExpanded={false}
-                isVisible={activeStage === 'studio'}
-                fullStudio
-                onSelectScreen={(nextScreen) =>
-                  handleUpdateInteraction({ studioPreviewScreen: nextScreen })
-                }
-              />
-            </Suspense>
+              {(LiveAppStageOverlay) => (
+                <LiveAppStageOverlay
+                  screen={stageInteraction.studioPreviewScreen}
+                  lang={lang}
+                  theme={theme}
+                  mood={motionVariant}
+                  isSheetExpanded={false}
+                  isVisible={activeStage === 'studio'}
+                  fullStudio
+                  onSelectScreen={(nextScreen) =>
+                    handleUpdateInteraction({ studioPreviewScreen: nextScreen })
+                  }
+                />
+              )}
+            </StageErrorBoundary>
           )}
 
           {isIrCoverEmbed || activeStage === 'hero' ? (
@@ -1689,34 +1736,40 @@ export default function AinvtrySiteApp() {
           ) : (
             <>
               {activeStage !== 'studio' && (
-                <Suspense
-                  fallback={
+                <StageErrorBoundary
+                  lang={lang}
+                  createScreen={createStageHud}
+                  placeholder={(error) => (
                     <div
-                      className="site-hud-panel site-view-loading"
+                      className={error ? 'site-hud-panel' : 'site-hud-panel site-view-loading'}
                       data-stage={activeStage}
                       data-top-dock={topDockKind}
                       data-layout-mode={activeStage === 'about' ? 'sheet' : 'split'}
                       data-sheet-expanded="false"
-                      aria-hidden="true"
-                    />
-                  }
+                      aria-hidden={!error}
+                    >
+                      {error}
+                    </div>
+                  )}
                 >
-                  <SiteStageHud
-                    marbleUnavailable={marbleUnavailable}
-                    activeStage={activeStage}
-                    copy={copy}
-                    lang={lang}
-                    theme={theme}
-                    mood={motionVariant}
-                    visualStyle={visualStyle}
-                    betaMailto={betaMailto}
-                    interaction={stageInteraction}
-                    selectedPrivacyShield={selectedPrivacyShield}
-                    onSelectPrivacyShield={handleSelectPrivacyShield}
-                    onUpdateInteraction={handleUpdateInteraction}
-                    onOpenLiveStudio={handleOpenLiveStudio}
-                  />
-                </Suspense>
+                  {(SiteStageHud) => (
+                    <SiteStageHud
+                      marbleUnavailable={marbleUnavailable}
+                      activeStage={activeStage}
+                      copy={copy}
+                      lang={lang}
+                      theme={theme}
+                      mood={motionVariant}
+                      visualStyle={visualStyle}
+                      betaMailto={betaMailto}
+                      interaction={stageInteraction}
+                      selectedPrivacyShield={selectedPrivacyShield}
+                      onSelectPrivacyShield={handleSelectPrivacyShield}
+                      onUpdateInteraction={handleUpdateInteraction}
+                      onOpenLiveStudio={handleOpenLiveStudio}
+                    />
+                  )}
+                </StageErrorBoundary>
               )}
               {activeStage !== 'studio' && systemReducedMotion && !motionOverrideEnabled && (
                 <div className="site-stage-motion-banner" data-no-marble="true">

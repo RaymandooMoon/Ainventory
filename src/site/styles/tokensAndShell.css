@@ -686,6 +686,12 @@ html[data-ios-safari='true'] .site-live-app-stage {
   pointer-events: none;
 }
 
+.site-stage-error {
+  padding: 16px;
+  text-align: center;
+  pointer-events: auto;
+}
+
 .site-hud-panel.site-view-loading {
   height: auto;
   visibility: hidden;
