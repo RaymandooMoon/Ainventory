@@ -352,6 +352,9 @@ export default function AinvtrySiteApp() {
     let interacted = false;
 
     const load = () => setHeroThreeReady(true);
+    // 측정용: 주소에 ?hero3d=auto 가 있으면 첫 조작 없이 첫 화면이 그려진 직후 3D를 켜요 (기본 동작은 그대로).
+    const autoForMeasurement =
+      typeof window !== 'undefined' && /(?:^|[?&])hero3d=auto(?:&|$)/.test(window.location?.search ?? '');
     const onInteraction = () => {
       interacted = true;
       if (painted) load();
@@ -361,7 +364,7 @@ export default function AinvtrySiteApp() {
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
         painted = true;
-        if (isIrCoverEmbed || interacted) load();
+        if (isIrCoverEmbed || interacted || autoForMeasurement) load();
       });
     });
     return () => {
@@ -852,6 +855,12 @@ export default function AinvtrySiteApp() {
       }
       if (nextStage === 'studio') {
         setHasVisitedStudio(true);
+      }
+      // 소개(04)를 누르면 창업팀 탭이 바로 보이게 해요 (심사자가 다른 탭을 거치지 않도록).
+      if (nextStage === 'about' && activeStageRef.current !== 'about') {
+        const nextInteraction = { ...stageInteractionRef.current, aboutSubtab: 'founder' as const };
+        stageInteractionRef.current = nextInteraction;
+        setStageInteraction(nextInteraction);
       }
       setActiveStage(nextStage);
 
@@ -1561,12 +1570,36 @@ export default function AinvtrySiteApp() {
                       )}
                     </h1>
                   ) : (
-                    <>
-                      <h1 className="site-landing-title">{copy.hero.headline}</h1>
-                      <p className="site-landing-welcome">
-                        {copy.hero.titleLead}{lang === 'en' && ' ' + copy.hero.titleAccent}
-                      </p>
-                    </>
+                    <h1 className="site-landing-title">
+                      {(() => {
+                        const lead = copy.hero.titleLead;
+                        const cut = lead.lastIndexOf(', ');
+                        const head = cut >= 0 ? lead.slice(0, cut + 2) : '';
+                        const tail = cut >= 0 ? lead.slice(cut + 2) : lead;
+                        return (
+                          <>
+                            {head}
+                            <span className="site-landing-title-keep">
+                              {tail.split(/(인벤토리)/).map((part, idx) =>
+                                part === '인벤토리' ? (
+                                  <span key={idx} className="site-hero-title-highlight">
+                                    {part}
+                                  </span>
+                                ) : (
+                                  part
+                                ),
+                              )}
+                            </span>
+                          </>
+                        );
+                      })()}
+                      {lang === 'en' && (
+                        <>
+                          {' '}
+                          <span className="site-hero-title-highlight">{copy.hero.titleAccent}</span>
+                        </>
+                      )}
+                    </h1>
                   )}
 
                   {!isIrCoverEmbed && <p className="site-hero-subtitle">{copy.hero.subtitle}</p>}

@@ -39,11 +39,12 @@
   text-wrap: balance;
 }
 
-.site-landing-welcome {
-  margin: 24px 0 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--ink-primary);
+.site-landing-title-keep {
+  white-space: nowrap;
+}
+
+.site-landing .site-landing-title + .site-hero-subtitle {
+  margin-top: 20px;
 }
 
 .site-landing .site-hero-subtitle {
@@ -109,9 +110,8 @@
     font-size: clamp(26px, 7.4vw, 40px);
   }
 
-  .site-landing-welcome {
-    margin-top: 16px;
-    font-size: 15px;
+  .site-landing .site-landing-title + .site-hero-subtitle {
+    margin-top: 14px;
   }
 
   .site-landing .site-hero-actions,
