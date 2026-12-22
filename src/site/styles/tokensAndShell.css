@@ -614,6 +614,7 @@ html[data-ios-safari='true'] .site-live-app-stage {
 }
 
 .site-utility-rail {
+  position: relative;
   gap: 0;
   padding: 0 4px;
   border-radius: var(--r-pill);
@@ -678,7 +679,8 @@ html[data-ios-safari='true'] .site-live-app-stage {
 
 .site-stage {
   position: relative;
-  flex: 1 1 auto;
+  /* Size the stage from the space left by the header and bottom stack. */
+  flex: 1 1 0;
   min-height: 0;
   display: flex;
   align-items: center;
@@ -1456,14 +1458,11 @@ html[data-ios-safari='true'] .site-live-app-stage {
 }
 
 .site-dock {
-  /* Weather initialization adds relative positioning late, moving the absolute veil if the dock isn't anchored. */
   position: relative;
   min-height: 52px;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
-  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
   width: min(100%, 760px);
-  padding: 3px;
   border-radius: var(--r-pill);
   border: 1px solid var(--hairline);
   background: var(--bg-glass);
@@ -1471,6 +1470,25 @@ html[data-ios-safari='true'] .site-live-app-stage {
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
   box-shadow: var(--glass-specular), 0 14px 36px -16px rgba(0, 0, 0, 0.44);
   pointer-events: auto;
+}
+
+/* The buttons size the row. Stretch the weather layers over that same row
+   from the first render, independent of weather initialization. */
+.site-dock-pills,
+.site-dock > .wg-decorator {
+  grid-area: 1 / 1;
+  display: grid;
+}
+
+.site-dock-pills {
+  grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
+  padding: 3px;
+}
+
+.site-dock > .wg-decorator,
+.site-dock .wg-veil-clip {
+  position: relative;
+  inset: auto;
 }
 
 .site-dock-pill {
@@ -1614,6 +1632,7 @@ html[data-ios-safari='true'] .site-live-app-stage {
 }
 
 .site-bottombar-tray {
+  position: relative;
   width: calc(100% + var(--site-pad-x) * 2);
   margin: 0 calc(var(--site-pad-x) * -1);
   padding: 5px var(--site-pad-x) max(5px, env(safe-area-inset-bottom));
