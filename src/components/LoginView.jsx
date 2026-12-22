@@ -792,7 +792,9 @@ export default function LoginView({
         resolve(window.AppleID.auth);
         return;
       }
-      const existing = document.querySelector('script[data-appleid-auth-sdk="true"]');
+      const existing = /** @type {HTMLScriptElement | null} */ (
+        document.querySelector('script[data-appleid-auth-sdk="true"]')
+      );
       const script = existing || document.createElement('script');
       script.addEventListener('load', () => {
         if (window.AppleID?.auth) resolve(window.AppleID.auth);
