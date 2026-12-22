@@ -1561,12 +1561,23 @@ export default function AinvtrySiteApp() {
                       )}
                     </h1>
                   ) : (
-                    <>
-                      <h1 className="site-landing-title">{copy.hero.headline}</h1>
-                      <p className="site-landing-welcome">
-                        {copy.hero.titleLead}{lang === 'en' && ' ' + copy.hero.titleAccent}
-                      </p>
-                    </>
+                    <h1 className="site-landing-title">
+                      {copy.hero.titleLead.split(/(인벤토리)/).map((part, idx) =>
+                        part === '인벤토리' ? (
+                          <span key={idx} className="site-hero-title-highlight">
+                            {part}
+                          </span>
+                        ) : (
+                          part
+                        ),
+                      )}
+                      {lang === 'en' && (
+                        <>
+                          {' '}
+                          <span className="site-hero-title-highlight">{copy.hero.titleAccent}</span>
+                        </>
+                      )}
+                    </h1>
                   )}
 
                   {!isIrCoverEmbed && <p className="site-hero-subtitle">{copy.hero.subtitle}</p>}
