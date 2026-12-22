@@ -6,13 +6,14 @@
  *
  * Security Invariants:
  *   - Every path answers 404 unless PICKUP_REQUESTS_ENABLED is on (checked per request).
- *   - Strict auth only; read-only site_demo role is refused (403).
+ *   - Strict auth only; demo and sample accounts are refused (403).
  *   - Owner-only isolation: another user's request id answers 404 (no existence leak).
  *   - Separate pickup_consent required before creating/editing requests; withdrawal purges PII.
  *   - Creation is rate-limited; address, phone, and access_note are encrypted and never logged.
  *   - Zero partner/external HTTP calls anywhere.
  */
-import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
+import { SITE_DEMO_ROLE_CODE, SITE_DEMO_USERNAME } from '../rbac.js';
+import { ONBOARDING_DEMO_AUTH_PROVIDER, isOnboardingDemoAccount } from '../onboardingDemoAccount.js';
 import {
   PICKUP_CONSENT_REQUIRED_CODE,
   PICKUP_CONSENT_REQUIRED_STATUS,
@@ -23,6 +24,7 @@ import {
   getPickupConsent,
   grantPickupConsent,
   hasPickupConsent,
+  isCurrentPickupConsent,
   isPickupRequestsEnabled,
   listPickupRequestsForOwner,
   normalizePickupRequestInput,
@@ -57,16 +59,40 @@ export function registerPickupRoutes(router, deps) {
     return next();
   };
 
-  const refuseSiteDemo = (req, res, next) => {
-    if (req.user?.role === SITE_DEMO_ROLE_CODE) {
+  const isDemoOrSampleAccount = (req) => {
+    const user = req.user;
+    const row = req.userRow;
+    const role = String(user?.role || row?.role || '').trim().toLowerCase();
+    const username = String(user?.username || row?.username || '').trim().toLowerCase();
+    const authProvider = String(user?.authProvider || row?.auth_provider || '').trim().toLowerCase();
+    const defaultCloset = String(user?.defaultCloset || row?.default_closet || '').trim().toLowerCase();
+    return (
+      Boolean(user?.isSiteDemo) ||
+      role === SITE_DEMO_ROLE_CODE ||
+      role === 'sample_demo' ||
+      username === SITE_DEMO_USERNAME ||
+      username === 'sample_guest' ||
+      authProvider === ONBOARDING_DEMO_AUTH_PROVIDER ||
+      authProvider === 'sample_demo' ||
+      defaultCloset === 'sample' ||
+      isOnboardingDemoAccount(row) ||
+      isOnboardingDemoAccount(user)
+    );
+  };
+
+  const refuseDemoAccounts = (req, res, next) => {
+    if (isDemoOrSampleAccount(req)) {
       return res.status(403).json({
         ok: false,
-        error: '사이트 데모 계정에서는 방문수거 요청을 사용할 수 없습니다.',
+        error: '데모 또는 샘플 계정에서는 방문수거 요청을 사용할 수 없습니다.',
         code: 'PERMISSION_DENIED',
       });
     }
     return next();
   };
+
+  const resolveEffectiveUserRow = (req) =>
+    req.userRow ? { ...req.userRow, role: req.user?.role || req.userRow.role } : req.user;
 
   const limitWrites = async (req, res, next) => {
     const outcome = await checkRateLimit(
@@ -94,14 +120,14 @@ export function registerPickupRoutes(router, deps) {
     return next();
   };
 
-  const base = [gate, requireStrictUserAuth, refuseSiteDemo];
+  const base = [gate, requireStrictUserAuth, refuseDemoAccounts];
   const write = [...base, limitWrites];
 
   router.get('/pickup/consent', ...base, async (req, res) => {
     const consent = await getPickupConsent(db, req.user.id);
     return res.json({
       ok: true,
-      granted: Boolean(consent),
+      granted: isCurrentPickupConsent(consent),
       consent,
       currentVersion: PICKUP_CONSENT_VERSION,
     });
@@ -109,7 +135,7 @@ export function registerPickupRoutes(router, deps) {
 
   router.post('/pickup/consent', ...write, async (req, res) => {
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-    if (body.granted !== true && body.accepted !== true) {
+    if (body.granted !== true) {
       return res.status(400).json({
         ok: false,
         code: 'INVALID_CONSENT_PAYLOAD',
@@ -155,7 +181,7 @@ export function registerPickupRoutes(router, deps) {
     }
     const ownerCheck = await verifyGarmentsBelongToUser(
       db,
-      req.userRow || req.user,
+      resolveEffectiveUserRow(req),
       parsed.fields.garmentIds
     );
     if (!ownerCheck.ok) {
@@ -192,6 +218,14 @@ export function registerPickupRoutes(router, deps) {
         });
       }
       throw err;
+    }
+    if (!created.ok) {
+      return res.status(created.status || PICKUP_CONSENT_REQUIRED_STATUS).json({
+        ok: false,
+        code: created.code || PICKUP_CONSENT_REQUIRED_CODE,
+        error: created.error,
+        ...(created.currentVersion ? { currentVersion: created.currentVersion } : {}),
+      });
     }
     const row = await getOwnedPickupRequestRow(db, req.user.id, created.id);
     return res.status(201).json({
@@ -235,23 +269,12 @@ export function registerPickupRoutes(router, deps) {
         });
       }
     }
-    if (current.status === 'draft' && parsed.fields.garmentIds !== undefined) {
-      const ownerCheck = await verifyGarmentsBelongToUser(
-        db,
-        req.userRow || req.user,
-        parsed.fields.garmentIds
-      );
-      if (!ownerCheck.ok) {
-        return res.status(ownerCheck.status || 403).json({
-          ok: false,
-          code: ownerCheck.code,
-          error: ownerCheck.error,
-        });
-      }
-    }
     let updated;
     try {
-      updated = await updatePickupRequest(db, req.user.id, current, parsed.fields, { env });
+      updated = await updatePickupRequest(db, req.user.id, current, parsed.fields, {
+        env,
+        userRow: resolveEffectiveUserRow(req),
+      });
     } catch (err) {
       if (err?.code === 'PICKUP_ENCRYPTION_UNAVAILABLE') {
         return res.status(503).json({
@@ -267,6 +290,7 @@ export function registerPickupRoutes(router, deps) {
         ok: false,
         code: updated.code,
         error: updated.error,
+        ...(updated.currentVersion ? { currentVersion: updated.currentVersion } : {}),
       });
     }
     const row = await getOwnedPickupRequestRow(db, req.user.id, req.params.id);
@@ -274,8 +298,23 @@ export function registerPickupRoutes(router, deps) {
   });
 
   router.delete('/pickup/requests/:id', ...write, validateId, async (req, res) => {
-    const deleted = await deletePickupRequest(db, req.user.id, req.params.id);
-    if (!deleted) return res.status(404).json({ ok: false, error: '방문수거 요청을 찾을 수 없습니다.' });
+    const outcome = await deletePickupRequest(db, req.user.id, req.params.id);
+    if (!outcome.ok) {
+      return res.status(outcome.status || 409).json({
+        ok: false,
+        ...(outcome.code ? { code: outcome.code } : {}),
+        error: outcome.error || '방문수거 요청을 찾을 수 없습니다.',
+      });
+    }
+    if (outcome.cancelled) {
+      const row = await getOwnedPickupRequestRow(db, req.user.id, req.params.id);
+      return res.json({
+        ok: true,
+        deleted: false,
+        cancelled: true,
+        request: toPickupRequestPayload(row, req.user.id, env),
+      });
+    }
     return res.json({ ok: true, deleted: true });
   });
 }

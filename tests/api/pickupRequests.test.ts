@@ -19,16 +19,20 @@ const [
   dbMod,
   dbAdapterMod,
   fieldCryptoMod,
+  onboardingDemoMod,
   pickupServiceMod,
   pickupRoutesMod,
+  sessionTokenStoreMod,
 ] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
   import('../../server/dbAdapter.js'),
   import('../../server/fieldCrypto.js'),
+  import('../../server/onboardingDemoAccount.js'),
   import('../../server/pickupService.js'),
   import('../../server/routes/pickupRoutes.js'),
+  import('../../server/sessionTokenStore.js'),
 ]);
 
 interface MemberCtx {
@@ -59,6 +63,8 @@ interface RawPickupRow {
   user_id: number;
   garment_ids: string;
   service: string;
+  preferred_date: string | null;
+  preferred_time_slot: string | null;
   address_line: string | null;
   phone: string | null;
   access_note: string | null;
@@ -110,7 +116,8 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
   async function createGarmentFor(
     token: string,
     closetOwner: string,
-    name: string
+    name: string,
+    extra: Record<string, unknown> = {}
   ): Promise<number> {
     const res = await api('POST', '/garments', token, {
       closet_owner: closetOwner,
@@ -120,6 +127,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       color_name: '차콜',
       color_hex: '#2F3136',
       fabric: '울 100%',
+      ...extra,
     });
     assert.equal(res.status, 201);
     const garment = res.json.garment as { id: number };
@@ -199,6 +207,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     const demoRes = await api('POST', '/auth/onboarding-demo', undefined, {});
     assert.equal(demoRes.status, 200);
     const demoToken = String(demoRes.json.token || '');
+    const demoUser = demoRes.json.user as { id: number };
 
     const fakeId = '11111111-1111-4111-8111-111111111111';
     for (const token of [undefined, memberA.token, adminToken, demoToken]) {
@@ -220,6 +229,55 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     const siteDemoToken = String(siteDemo.json.token || '');
     assert.equal((await api('GET', '/pickup/requests', siteDemoToken)).status, 403);
     assert.equal((await api('POST', '/pickup/consent', siteDemoToken, { granted: true })).status, 403);
+
+    // Onboarding demo visitor, shared onboarding_demo, and sample accounts must all be rejected (403).
+    assert.equal((await api('GET', '/pickup/consent', demoToken)).status, 403);
+    assert.equal((await api('POST', '/pickup/consent', demoToken, { granted: true })).status, 403);
+    assert.equal((await api('GET', '/pickup/requests', demoToken)).status, 403);
+    assert.equal(
+      (await api('POST', '/pickup/requests', demoToken, validRequestBody([memberA.garmentId]))).status,
+      403
+    );
+    const demoConsentCount = (await db
+      .prepare('SELECT COUNT(*) AS n FROM pickup_consent WHERE user_id = ?')
+      .get(demoUser.id)) as { n: number };
+    const demoReqCount = (await db
+      .prepare('SELECT COUNT(*) AS n FROM pickup_requests WHERE user_id = ?')
+      .get(demoUser.id)) as { n: number };
+    assert.equal(Number(demoConsentCount.n), 0);
+    assert.equal(Number(demoReqCount.n), 0);
+
+    const sessionExpiry = new Date(Date.now() + 3600_000).toISOString();
+    const sharedDemo = (await onboardingDemoMod.ensureFreshOnboardingDemoAccount()) as { id: number } | null;
+    const sharedDemoId = Number(sharedDemo?.id || 0);
+    assert.ok(sharedDemoId > 0);
+    const sharedDemoToken = 'test-shared-onboarding-demo-session-token';
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(sessionTokenStoreMod.hashSessionToken(sharedDemoToken), sharedDemoId, sessionExpiry);
+    assert.equal((await api('POST', '/pickup/consent', sharedDemoToken, { granted: true })).status, 403);
+    assert.equal(
+      (await api('POST', '/pickup/requests', sharedDemoToken, validRequestBody([memberA.garmentId]))).status,
+      403
+    );
+
+    const sampleAccRes = await db
+      .prepare(
+        `INSERT INTO users (username, password_hash, display_name, role, auth_provider, default_closet)
+         VALUES ('sample_pickup_test', '!locked!', 'Sample Test', 'member', 'sample_demo', 'sample')`
+      )
+      .run();
+    const sampleUserId = Number(sampleAccRes.lastInsertRowid);
+    assert.ok(sampleUserId > 0);
+    const sampleAccToken = 'test-sample-demo-account-session-token';
+    await db
+      .prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(sessionTokenStoreMod.hashSessionToken(sampleAccToken), sampleUserId, sessionExpiry);
+    assert.equal((await api('POST', '/pickup/consent', sampleAccToken, { granted: true })).status, 403);
+    assert.equal(
+      (await api('POST', '/pickup/requests', sampleAccToken, validRequestBody([memberA.garmentId]))).status,
+      403
+    );
   });
 
   it('requires separate pickup_consent distinct from AI consent', async () => {
@@ -235,10 +293,34 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
 
     assert.equal((await api('POST', '/pickup/consent', memberA.token, { granted: false })).status, 400);
     assert.equal((await api('POST', '/pickup/consent', memberA.token, {})).status, 400);
+    assert.equal((await api('POST', '/pickup/consent', memberA.token, { accepted: true })).status, 400);
+    assert.equal(
+      (await api('POST', '/pickup/consent', memberA.token, { granted: false, accepted: true })).status,
+      400
+    );
+    assert.equal((await api('POST', '/pickup/consent', memberA.token, { granted: 'true' })).status, 400);
+    assert.equal((await api('POST', '/pickup/consent', memberA.token, { granted: 1 })).status, 400);
     assert.equal(
       (await api('POST', '/pickup/consent', memberA.token, { granted: true, version: 'old-v0' })).status,
       400
     );
+
+    // Older consent versions in DB must NOT count as current pickup consent.
+    await db
+      .prepare('INSERT INTO pickup_consent (user_id, version, granted_at) VALUES (?, ?, ?)')
+      .run(memberA.id, '2026-01-v0', new Date().toISOString());
+    const staleConsent = await api('GET', '/pickup/consent', memberA.token);
+    assert.equal(staleConsent.status, 200);
+    assert.equal(staleConsent.json.granted, false);
+    assert.equal(await pickupServiceMod.hasPickupConsent(db, memberA.id), false);
+    const blockedStale = await api(
+      'POST',
+      '/pickup/requests',
+      memberA.token,
+      validRequestBody([memberA.garmentId])
+    );
+    assert.equal(blockedStale.status, 428);
+    assert.equal(blockedStale.json.code, 'PICKUP_CONSENT_REQUIRED');
 
     const granted = await api('POST', '/pickup/consent', memberA.token, { granted: true });
     assert.equal(granted.status, 200);
@@ -408,7 +490,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       assert.equal((await api('DELETE', `/pickup/requests/${requestA.id}`, memberB.token)).status, 404);
       assert.equal((await api('GET', '/pickup/requests/not-a-uuid', memberA.token)).status, 404);
 
-      // Submitting only changes status (no partner call), and submitted requests refuse non-status edits.
+      // Submitting only changes status (no partner call), and submitted requests are only cancellable.
       const submitted = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'submitted' });
       assert.equal(submitted.status, 200);
       assert.equal((submitted.json.request as PickupRequestDto).status, 'submitted');
@@ -422,15 +504,26 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       const backToDraft = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'draft' });
       assert.equal(backToDraft.status, 409);
 
-      const completed = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'completed' });
-      assert.equal(completed.status, 200);
-      const completedDto = completed.json.request as PickupRequestDto;
-      assert.equal(completedDto.status, 'completed');
-      assert.ok(completedDto.purgeAfter && !Number.isNaN(Date.parse(completedDto.purgeAfter)));
+      const selfComplete = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'completed' });
+      assert.equal(selfComplete.status, 409);
+      assert.equal(selfComplete.json.code, 'INVALID_STATUS_TRANSITION');
 
-      const editTerminal = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'cancelled' });
+      const resubmit = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'submitted' });
+      assert.equal(resubmit.status, 409);
+      assert.equal(resubmit.json.code, 'INVALID_STATUS_TRANSITION');
+
+      const cancelled = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'cancelled' });
+      assert.equal(cancelled.status, 200);
+      const cancelledDto = cancelled.json.request as PickupRequestDto;
+      assert.equal(cancelledDto.status, 'cancelled');
+      assert.ok(cancelledDto.purgeAfter && !Number.isNaN(Date.parse(cancelledDto.purgeAfter)));
+
+      const editTerminal = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'draft' });
       assert.equal(editTerminal.status, 409);
       assert.equal(editTerminal.json.code, 'PICKUP_REQUEST_TERMINAL');
+      const reopenSubmitted = await api('PATCH', `/pickup/requests/${requestA.id}`, memberA.token, { status: 'submitted' });
+      assert.equal(reopenSubmitted.status, 409);
+      assert.equal(reopenSubmitted.json.code, 'PICKUP_REQUEST_TERMINAL');
     } finally {
       console.log = origLog;
       console.warn = origWarn;
@@ -438,6 +531,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     }
 
     const joinedLogs = capturedLogs.join('\n');
+    assert.ok(joinedLogs.includes('[fieldCrypto]'));
     assert.equal(joinedLogs.includes(secretAddress), false);
     assert.equal(joinedLogs.includes(secretPhone), false);
     assert.equal(joinedLogs.includes(secretNote), false);
@@ -532,13 +626,12 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       (await api('PATCH', `/pickup/requests/${cancelledReq.id}`, memberSweep.token, { status: 'cancelled' })).status,
       200
     );
-    assert.equal(
-      (await api('PATCH', `/pickup/requests/${completedReq.id}`, memberSweep.token, { status: 'completed' })).status,
-      200
-    );
-
     // Backdate oldDraft and activeSubmitted to 8 days ago; freshDraft stays 2 days ago.
     const nowMs = Date.now();
+    // Simulate partner/system completion for completedReq (users cannot self-complete via PATCH).
+    await db
+      .prepare("UPDATE pickup_requests SET status = 'completed', purge_after = ? WHERE id = ?")
+      .run(new Date(nowMs + 30 * DAY_MS).toISOString(), completedReq.id);
     await db
       .prepare('UPDATE pickup_requests SET created_at = ? WHERE id IN (?, ?)')
       .run(new Date(nowMs - 8 * DAY_MS).toISOString(), oldDraft.id, activeSubmitted.id);
@@ -548,6 +641,7 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
 
     // Immediate sweep: deletes oldDraft (>7d), keeps freshDraft, keeps activeSubmitted, keeps <30d PII.
     const firstSweep = await pickupServiceMod.sweepPickupRequestRetention(db, nowMs);
+    assert.equal(firstSweep.expiredSubmittedCount, 0);
     assert.equal(firstSweep.deletedDraftCount, 1);
     assert.equal(firstSweep.purgedPiiCount, 0);
     assert.equal(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(oldDraft.id), undefined);
@@ -556,10 +650,12 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
 
     // At +29 days: completed/cancelled PII is still inside its 30-day window.
     const day29 = await pickupServiceMod.sweepPickupRequestRetention(db, nowMs + 29 * DAY_MS);
+    assert.equal(day29.expiredSubmittedCount, 0);
     assert.equal(day29.purgedPiiCount, 0);
 
     // At +31 days: completed/cancelled PII is purged while metadata remains; activeSubmitted keeps PII.
     const day31 = await pickupServiceMod.sweepPickupRequestRetention(db, nowMs + 31 * DAY_MS);
+    assert.equal(day31.expiredSubmittedCount, 0);
     assert.equal(day31.purgedPiiCount, 2);
     for (const id of [cancelledReq.id, completedReq.id]) {
       const row = (await db.prepare('SELECT * FROM pickup_requests WHERE id = ?').get(id)) as unknown as RawPickupRow;
@@ -571,11 +667,33 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     const stillActive = (await db
       .prepare('SELECT * FROM pickup_requests WHERE id = ?')
       .get(activeSubmitted.id)) as unknown as RawPickupRow;
+    assert.equal(stillActive.status, 'submitted');
     assert.ok(fieldCryptoMod.isEncryptedFieldValue(stillActive.address_line));
     assert.ok(fieldCryptoMod.isEncryptedFieldValue(stillActive.phone));
 
+    // Submitted requests expire only once preferred_date is more than 30 days past.
+    assert.ok(activeSubmitted.preferredDate);
+    const prefMs = Date.parse(`${activeSubmitted.preferredDate}T12:00:00.000Z`);
+    const day30PastPref = await pickupServiceMod.sweepPickupRequestRetention(db, prefMs + 30 * DAY_MS);
+    assert.equal(day30PastPref.expiredSubmittedCount, 0);
+    assert.equal(day30PastPref.purgedPiiCount, 0);
+
+    const day31PastPref = await pickupServiceMod.sweepPickupRequestRetention(db, prefMs + 31 * DAY_MS);
+    assert.equal(day31PastPref.expiredSubmittedCount, 1);
+    assert.equal(day31PastPref.purgedPiiCount, 1);
+    const expiredRow = (await db
+      .prepare('SELECT * FROM pickup_requests WHERE id = ?')
+      .get(activeSubmitted.id)) as unknown as RawPickupRow;
+    assert.ok(expiredRow, 'expired submitted record retains non-PII metadata');
+    assert.equal(expiredRow.status, 'cancelled');
+    assert.ok(expiredRow.purge_after);
+    assert.equal(expiredRow.address_line, null);
+    assert.equal(expiredRow.phone, null);
+    assert.equal(expiredRow.access_note, null);
+
     // Running the sweep again is idempotent.
-    const repeat = await pickupServiceMod.sweepPickupRequestRetention(db, nowMs + 31 * DAY_MS);
+    const repeat = await pickupServiceMod.sweepPickupRequestRetention(db, prefMs + 31 * DAY_MS);
+    assert.equal(repeat.expiredSubmittedCount, 0);
     assert.equal(repeat.purgedPiiCount, 0);
     assert.equal(repeat.deletedDraftCount, 0);
   });
@@ -654,5 +772,379 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
     const insertConsentSql = 'INSERT INTO pickup_consent (user_id, version, granted_at) VALUES ($1, $2, $3)';
     assert.equal(dbAdapterMod.appendReturningIdIfNeeded(insertReqSql), insertReqSql);
     assert.equal(dbAdapterMod.appendReturningIdIfNeeded(insertConsentSql), insertConsentSql);
+  });
+
+  it('rejects shared garments owned by another closet member and untagged shared-closet garments', async () => {
+    process.env.PICKUP_REQUESTS_ENABLED = '1';
+    const sharedOwner = await createMember('pickup_shared_owner');
+    const sharedPartner = await createMember('pickup_shared_partner');
+    assert.equal((await api('POST', '/pickup/consent', sharedOwner.token, { granted: true })).status, 200);
+    assert.equal((await api('POST', '/pickup/consent', sharedPartner.token, { granted: true })).status, 200);
+
+    const inviteRes = await api('POST', '/closets/invitations', sharedOwner.token, {
+      closetKey: sharedOwner.defaultCloset,
+      mode: 'invite',
+      channel: 'link',
+    });
+    assert.equal(inviteRes.status, 201);
+    const inviteToken = String(inviteRes.json.inviteUrl || '').split('/invite/')[1] || '';
+    assert.ok(inviteToken.length > 0);
+    const acceptRes = await api(
+      'POST',
+      `/closets/invitations/${inviteToken}/accept`,
+      sharedPartner.token,
+      {}
+    );
+    assert.equal(acceptRes.status, 200);
+
+    const partnerSharedGarmentId = await createGarmentFor(
+      sharedPartner.token,
+      sharedOwner.defaultCloset,
+      '공유 캐시미어 니트',
+      { ownership_scope: 'shared' }
+    );
+
+    const blockedSingle = await api(
+      'POST',
+      '/pickup/requests',
+      sharedOwner.token,
+      validRequestBody([partnerSharedGarmentId])
+    );
+    assert.equal(blockedSingle.status, 403);
+    assert.equal(blockedSingle.json.code, 'GARMENT_NOT_OWNED');
+
+    const blockedMixed = await api(
+      'POST',
+      '/pickup/requests',
+      sharedOwner.token,
+      validRequestBody([sharedOwner.garmentId, partnerSharedGarmentId])
+    );
+    assert.equal(blockedMixed.status, 403);
+    assert.equal(blockedMixed.json.code, 'GARMENT_NOT_OWNED');
+
+    const ownerOwnAllowed = await api(
+      'POST',
+      '/pickup/requests',
+      sharedPartner.token,
+      validRequestBody([partnerSharedGarmentId])
+    );
+    assert.equal(ownerOwnAllowed.status, 201);
+
+    const untaggedId = await createGarmentFor(
+      sharedPartner.token,
+      sharedOwner.defaultCloset,
+      '미지정 공유 의류',
+      { ownership_scope: 'shared' }
+    );
+    await db.prepare('UPDATE garments SET owner_user_id = NULL WHERE id = ?').run(untaggedId);
+    const blockedUntagged = await api(
+      'POST',
+      '/pickup/requests',
+      sharedOwner.token,
+      validRequestBody([untaggedId])
+    );
+    assert.equal(blockedUntagged.status, 403);
+    assert.equal(blockedUntagged.json.code, 'GARMENT_NOT_OWNED');
+  });
+
+  it('enforces conditional PATCH conflicts, draft submit re-validation, and DELETE status rules', async () => {
+    process.env.PICKUP_REQUESTS_ENABLED = '1';
+    const memberLife = await createMember('pickup_member_life');
+    assert.equal((await api('POST', '/pickup/consent', memberLife.token, { granted: true })).status, 200);
+
+    // Conditional PATCH conflict on stale status + never reopening cancelled/completed rows.
+    const draftConflictRes = await api(
+      'POST',
+      '/pickup/requests',
+      memberLife.token,
+      validRequestBody([memberLife.garmentId], { status: 'draft' })
+    );
+    assert.equal(draftConflictRes.status, 201);
+    const draftConflict = draftConflictRes.json.request as PickupRequestDto;
+    const staleDraftRow = await db
+      .prepare('SELECT * FROM pickup_requests WHERE id = ?')
+      .get(draftConflict.id);
+    assert.ok(staleDraftRow);
+    assert.equal(
+      (await api('PATCH', `/pickup/requests/${draftConflict.id}`, memberLife.token, { status: 'cancelled' })).status,
+      200
+    );
+    const staleUpdate = await pickupServiceMod.updatePickupRequest(
+      db,
+      memberLife.id,
+      staleDraftRow,
+      { status: 'submitted' }
+    );
+    assert.equal(staleUpdate.ok, false);
+    assert.equal(staleUpdate.status, 409);
+    const stillCancelled = (await db
+      .prepare('SELECT status FROM pickup_requests WHERE id = ?')
+      .get(draftConflict.id)) as { status: string };
+    assert.equal(stillCancelled.status, 'cancelled');
+
+    // Concurrent PATCH submit race on draft: one succeeds (200), the other conflicts (409).
+    const raceDraftRes = await api(
+      'POST',
+      '/pickup/requests',
+      memberLife.token,
+      validRequestBody([memberLife.garmentId], { status: 'draft' })
+    );
+    assert.equal(raceDraftRes.status, 201);
+    const raceDraftId = (raceDraftRes.json.request as PickupRequestDto).id;
+    const [raceA, raceB] = await Promise.all([
+      api('PATCH', `/pickup/requests/${raceDraftId}`, memberLife.token, { status: 'submitted' }),
+      api('PATCH', `/pickup/requests/${raceDraftId}`, memberLife.token, { status: 'submitted' }),
+    ]);
+    assert.deepEqual([raceA.status, raceB.status].sort(), [200, 409]);
+
+    // Completed terminal row refuses PATCH and DELETE.
+    const completedRes = await api(
+      'POST',
+      '/pickup/requests',
+      memberLife.token,
+      validRequestBody([memberLife.garmentId], { status: 'submitted' })
+    );
+    assert.equal(completedRes.status, 201);
+    const completedId = (completedRes.json.request as PickupRequestDto).id;
+    await db
+      .prepare("UPDATE pickup_requests SET status = 'completed', purge_after = ? WHERE id = ?")
+      .run(new Date(Date.now() + 30 * DAY_MS).toISOString(), completedId);
+    assert.equal(
+      (await api('PATCH', `/pickup/requests/${completedId}`, memberLife.token, { status: 'draft' })).status,
+      409
+    );
+    assert.equal(
+      (await api('PATCH', `/pickup/requests/${completedId}`, memberLife.token, { status: 'cancelled' })).status,
+      409
+    );
+    const delCompleted = await api('DELETE', `/pickup/requests/${completedId}`, memberLife.token);
+    assert.equal(delCompleted.status, 409);
+    assert.equal(delCompleted.json.code, 'PICKUP_REQUEST_TERMINAL');
+    assert.ok(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(completedId));
+
+    // Status-only draft submit re-validates preferred_date, decryptable contacts, and garment ownership.
+    const tempGarmentId = await createGarmentFor(memberLife.token, memberLife.defaultCloset, '임시 코트');
+    const submitDraftRes = await api(
+      'POST',
+      '/pickup/requests',
+      memberLife.token,
+      validRequestBody([tempGarmentId], { status: 'draft' })
+    );
+    assert.equal(submitDraftRes.status, 201);
+    const submitDraftId = (submitDraftRes.json.request as PickupRequestDto).id;
+    const origSubmitRow = (await db
+      .prepare('SELECT * FROM pickup_requests WHERE id = ?')
+      .get(submitDraftId)) as unknown as RawPickupRow;
+
+    await db
+      .prepare('UPDATE pickup_requests SET preferred_date = ? WHERE id = ?')
+      .run(isoDateOffset(-1), submitDraftId);
+    const pastSubmit = await api('PATCH', `/pickup/requests/${submitDraftId}`, memberLife.token, {
+      status: 'submitted',
+    });
+    assert.equal(pastSubmit.status, 400);
+    assert.equal(pastSubmit.json.code, 'INVALID_PREFERRED_DATE');
+    await db
+      .prepare('UPDATE pickup_requests SET preferred_date = ? WHERE id = ?')
+      .run(origSubmitRow.preferred_date, submitDraftId);
+
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      await db
+        .prepare('UPDATE pickup_requests SET address_line = ? WHERE id = ?')
+        .run('enc:v1:k1:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAA:AAAA', submitDraftId);
+      const badAddrSubmit = await api('PATCH', `/pickup/requests/${submitDraftId}`, memberLife.token, {
+        status: 'submitted',
+      });
+      assert.equal(badAddrSubmit.status, 400);
+      assert.equal(badAddrSubmit.json.code, 'PICKUP_CONTACT_UNREADABLE');
+      await db
+        .prepare('UPDATE pickup_requests SET address_line = ? WHERE id = ?')
+        .run(origSubmitRow.address_line, submitDraftId);
+
+      await db
+        .prepare('UPDATE pickup_requests SET access_note = ? WHERE id = ?')
+        .run('enc:v1:k1:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAA:AAAA', submitDraftId);
+      const badNoteSubmit = await api('PATCH', `/pickup/requests/${submitDraftId}`, memberLife.token, {
+        status: 'submitted',
+      });
+      assert.equal(badNoteSubmit.status, 400);
+      assert.equal(badNoteSubmit.json.code, 'PICKUP_CONTACT_UNREADABLE');
+      await db
+        .prepare('UPDATE pickup_requests SET access_note = ? WHERE id = ?')
+        .run(origSubmitRow.access_note, submitDraftId);
+    } finally {
+      console.error = origErr;
+    }
+
+    await db.prepare('DELETE FROM garments WHERE id = ?').run(tempGarmentId);
+    const lostGarmentSubmit = await api('PATCH', `/pickup/requests/${submitDraftId}`, memberLife.token, {
+      status: 'submitted',
+    });
+    assert.equal(lostGarmentSubmit.status, 403);
+    assert.equal(lostGarmentSubmit.json.code, 'GARMENT_NOT_OWNED');
+
+    // DELETE rules: draft -> deleted; submitted -> cancelled (kept); cancelled -> 409 (kept).
+    const delDraftRes = await api('DELETE', `/pickup/requests/${submitDraftId}`, memberLife.token);
+    assert.equal(delDraftRes.status, 200);
+    assert.equal(delDraftRes.json.deleted, true);
+    assert.equal(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(submitDraftId), undefined);
+
+    const submittedForDelRes = await api(
+      'POST',
+      '/pickup/requests',
+      memberLife.token,
+      validRequestBody([memberLife.garmentId], { status: 'submitted' })
+    );
+    assert.equal(submittedForDelRes.status, 201);
+    const submittedForDelId = (submittedForDelRes.json.request as PickupRequestDto).id;
+    const delSubmitted = await api('DELETE', `/pickup/requests/${submittedForDelId}`, memberLife.token);
+    assert.equal(delSubmitted.status, 200);
+    assert.equal(delSubmitted.json.deleted, false);
+    assert.equal(delSubmitted.json.cancelled, true);
+    const cancelledViaDel = delSubmitted.json.request as PickupRequestDto;
+    assert.equal(cancelledViaDel.status, 'cancelled');
+    assert.ok(cancelledViaDel.purgeAfter);
+
+    const delCancelled = await api('DELETE', `/pickup/requests/${submittedForDelId}`, memberLife.token);
+    assert.equal(delCancelled.status, 409);
+    assert.equal(delCancelled.json.code, 'PICKUP_REQUEST_TERMINAL');
+    assert.ok(await db.prepare('SELECT id FROM pickup_requests WHERE id = ?').get(submittedForDelId));
+  });
+
+  it('blocks writes after consent withdrawal or stale version and preserves fieldCrypto fallback rotation', async () => {
+    process.env.PICKUP_REQUESTS_ENABLED = '1';
+    const memberRace = await createMember('pickup_member_race');
+    assert.equal((await api('POST', '/pickup/consent', memberRace.token, { granted: true })).status, 200);
+
+    const draftRes = await api(
+      'POST',
+      '/pickup/requests',
+      memberRace.token,
+      validRequestBody([memberRace.garmentId], { status: 'draft' })
+    );
+    assert.equal(draftRes.status, 201);
+    const draftId = (draftRes.json.request as PickupRequestDto).id;
+    const draftRow = await db.prepare('SELECT * FROM pickup_requests WHERE id = ?').get(draftId);
+    assert.ok(draftRow);
+
+    // Stale consent version blocks non-cancel PATCH with 428.
+    await db
+      .prepare('UPDATE pickup_consent SET version = ? WHERE user_id = ?')
+      .run('2026-01-v0', memberRace.id);
+    const stalePatch = await api('PATCH', `/pickup/requests/${draftId}`, memberRace.token, { service: 'care' });
+    assert.equal(stalePatch.status, 428);
+    assert.equal(stalePatch.json.code, 'PICKUP_CONSENT_REQUIRED');
+
+    // After withdrawal, transactional consent re-check blocks direct create/update writes.
+    assert.equal((await api('DELETE', '/pickup/consent', memberRace.token)).status, 200);
+    const blockedCreate = await pickupServiceMod.createPickupRequest(
+      db,
+      memberRace.id,
+      validRequestBody([memberRace.garmentId])
+    );
+    assert.equal(blockedCreate.ok, false);
+    assert.equal(blockedCreate.status, 428);
+    const blockedUpdate = await pickupServiceMod.updatePickupRequest(
+      db,
+      memberRace.id,
+      draftRow,
+      { addressLine: '서울특별시 종로구 세종대로 175' }
+    );
+    assert.equal(blockedUpdate.ok, false);
+    assert.equal(blockedUpdate.status, 428);
+
+    // Concurrent withdrawal vs POST never leaves PII stored once consent is withdrawn.
+    assert.equal((await api('POST', '/pickup/consent', memberRace.token, { granted: true })).status, 200);
+    await Promise.all([
+      api('DELETE', '/pickup/consent', memberRace.token),
+      api('POST', '/pickup/requests', memberRace.token, validRequestBody([memberRace.garmentId])),
+    ]);
+    const remainingPii = (await db
+      .prepare(
+        'SELECT COUNT(*) AS n FROM pickup_requests WHERE user_id = ? AND (address_line IS NOT NULL OR phone IS NOT NULL OR access_note IS NOT NULL)'
+      )
+      .get(memberRace.id)) as { n: number };
+    assert.equal(Number(remainingPii.n), 0);
+
+    // fieldCrypto: rotation away from fallback keys still decrypts old rows and logs redacted errors.
+    const aad = pickupServiceMod.pickupFieldAad(
+      'address_line',
+      '22222222-2222-4222-8222-222222222222',
+      memberRace.id
+    );
+    const sampleAddr = '서울특별시 중구 세종대로 110, 101호';
+    const fallbackAiKey = 'a'.repeat(40);
+    const rotatedKey = 'b'.repeat(40);
+    const unrelatedKey = 'd'.repeat(40);
+
+    const encFromAiFallback = fieldCryptoMod.encryptFieldValue(sampleAddr, {
+      aad,
+      env: { NODE_ENV: 'production', AI_CREDENTIAL_ENCRYPTION_KEY: fallbackAiKey },
+    });
+    assert.equal(
+      fieldCryptoMod.decryptFieldValue(encFromAiFallback, {
+        aad,
+        env: {
+          NODE_ENV: 'production',
+          PII_FIELD_ENCRYPTION_KEY: rotatedKey,
+          PII_FIELD_ENCRYPTION_KEY_ID: 'k2',
+          AI_CREDENTIAL_ENCRYPTION_KEY: fallbackAiKey,
+        },
+      }),
+      sampleAddr
+    );
+    assert.equal(
+      fieldCryptoMod.decryptFieldValue(encFromAiFallback, {
+        aad,
+        env: {
+          NODE_ENV: 'production',
+          PII_FIELD_ENCRYPTION_KEY: rotatedKey,
+          PII_FIELD_ENCRYPTION_KEY_ID: 'k2',
+          PII_FIELD_ENCRYPTION_PREVIOUS_KEYS: `k1:${fallbackAiKey}`,
+        },
+      }),
+      sampleAddr
+    );
+
+    const encFromDevFallback = fieldCryptoMod.encryptFieldValue(sampleAddr, {
+      aad,
+      env: { NODE_ENV: 'test' },
+    });
+    assert.equal(
+      fieldCryptoMod.decryptFieldValue(encFromDevFallback, {
+        aad,
+        env: {
+          NODE_ENV: 'test',
+          PII_FIELD_ENCRYPTION_KEY: rotatedKey,
+          PII_FIELD_ENCRYPTION_KEY_ID: 'k2',
+        },
+      }),
+      sampleAddr
+    );
+
+    const decryptErrLogs: string[] = [];
+    const origErr = console.error;
+    console.error = (...args: unknown[]) => {
+      decryptErrLogs.push(args.map((a) => String(a)).join(' '));
+    };
+    try {
+      assert.equal(
+        fieldCryptoMod.decryptFieldValue(encFromAiFallback, {
+          aad,
+          env: { NODE_ENV: 'production', PII_FIELD_ENCRYPTION_KEY: unrelatedKey },
+        }),
+        null
+      );
+    } finally {
+      console.error = origErr;
+    }
+    const errText = decryptErrLogs.join('\n');
+    assert.ok(errText.includes('[fieldCrypto]'));
+    assert.equal(errText.includes(sampleAddr), false);
+    assert.equal(errText.includes(encFromAiFallback), false);
+    assert.equal(errText.includes(fallbackAiKey), false);
+    assert.equal(errText.includes(unrelatedKey), false);
   });
 });

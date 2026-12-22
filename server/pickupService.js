@@ -11,8 +11,9 @@
  *   - address_line, phone, and access_note are AES-256-GCM encrypted at rest with
  *     row+column+owner AAD (server/fieldCrypto.js) and are NEVER logged.
  *   - Retention sweep deletes address/phone/access_note 30 days after completed/cancelled
- *     (`purge_after`), and deletes drafts older than 7 days.
- *   - Zero partner/external HTTP calls anywhere; submitted requests only change status.
+ *     (`purge_after`), expires submitted requests >30 days past preferred_date as cancelled
+ *     and erases their PII, and deletes drafts older than 7 days.
+ *   - Zero partner/external HTTP calls anywhere; submitted requests are only cancellable.
  */
 import crypto from 'node:crypto';
 import { getAuthorizedClosetsForUser, isWishlistClosetKey } from './closetService.js';
@@ -25,6 +26,7 @@ export const PICKUP_CONSENT_VERSION = '2026-12-v1';
 export const PICKUP_CONSENT_REQUIRED_CODE = 'PICKUP_CONSENT_REQUIRED';
 export const PICKUP_CONSENT_REQUIRED_STATUS = 428;
 export const PICKUP_PII_RETENTION_DAYS = 30;
+export const PICKUP_SUBMITTED_EXPIRY_DAYS = 30;
 export const PICKUP_DRAFT_RETENTION_DAYS = 7;
 export const PICKUP_ADDRESS_MIN = 5;
 export const PICKUP_ADDRESS_MAX = 200;
@@ -342,7 +344,7 @@ export function normalizePickupRequestInput(body, { partial = false, nowMs = Dat
   return { ok: true, fields };
 }
 
-/** Verifies every garment id exists in the user's real owned closets (never sample/wishlist/other user). */
+/** Verifies every garment id exists and is owned by the requester (never shared-by-other/sample/wishlist). */
 export async function verifyGarmentsBelongToUser(db, userRow, garmentIds) {
   const denied = {
     ok: false,
@@ -352,7 +354,10 @@ export async function verifyGarmentsBelongToUser(db, userRow, garmentIds) {
   };
   if (!userRow || !Array.isArray(garmentIds) || garmentIds.length === 0) return denied;
   const userId = Number(userRow.id);
+  if (!Number.isInteger(userId) || userId <= 0) return denied;
+  const ownDefaultCloset = String(userRow.default_closet || userRow.defaultCloset || '').trim();
   const authz = await getAuthorizedClosetsForUser(db, userRow, userRow.role);
+  const sharedClosets = new Set(authz.sharedClosets || []);
   const allowedClosets = new Set(
     (authz.realClosets || []).filter((c) => c && c !== 'sample' && !isWishlistClosetKey(c))
   );
@@ -362,7 +367,7 @@ export async function verifyGarmentsBelongToUser(db, userRow, garmentIds) {
   const placeholders = uniqueIds.map(() => '?').join(', ');
   const rows = await db
     .prepare(
-      `SELECT id, closet_owner, owner_user_id, ownership_scope
+      `SELECT id, closet_owner, owner_user_id
        FROM garments
        WHERE id IN (${placeholders})`
     )
@@ -374,7 +379,9 @@ export async function verifyGarmentsBelongToUser(db, userRow, garmentIds) {
     if (!allowedClosets.has(closetOwner)) return denied;
     const rowOwnerId =
       row.owner_user_id !== null && row.owner_user_id !== undefined ? Number(row.owner_user_id) : null;
-    if (rowOwnerId !== null && rowOwnerId > 0 && rowOwnerId !== userId && row.ownership_scope !== 'shared') {
+    if (rowOwnerId !== null && rowOwnerId > 0) {
+      if (rowOwnerId !== userId) return denied;
+    } else if (sharedClosets.has(closetOwner) || closetOwner !== ownDefaultCloset) {
       return denied;
     }
   }
@@ -423,23 +430,58 @@ export async function getPickupConsent(db, userId) {
   };
 }
 
+export function isCurrentPickupConsent(consent) {
+  return Boolean(consent && consent.version === PICKUP_CONSENT_VERSION && consent.grantedAt);
+}
+
+function consentRequiredResult() {
+  return {
+    ok: false,
+    status: PICKUP_CONSENT_REQUIRED_STATUS,
+    code: PICKUP_CONSENT_REQUIRED_CODE,
+    error: '방문수거 개인정보 처리 동의가 필요합니다. 동의 후 다시 시도해 주세요.',
+    currentVersion: PICKUP_CONSENT_VERSION,
+  };
+}
+
+async function runUserPickupTx(db, userId, fn) {
+  const uid = Number(userId);
+  const run = async (tx) => {
+    const conn = tx || db;
+    if (conn.dialect === 'postgres') {
+      await conn.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid);
+    }
+    return fn(conn);
+  };
+  return typeof db.transaction === 'function' ? db.transaction(run) : run(db);
+}
+
+async function hasCurrentConsentOnConn(conn, userId) {
+  const row = await conn
+    .prepare('SELECT version, granted_at FROM pickup_consent WHERE user_id = ?')
+    .get(Number(userId));
+  return Boolean(row && row.granted_at && String(row.version) === PICKUP_CONSENT_VERSION);
+}
+
 export async function hasPickupConsent(db, userId) {
-  return Boolean(await getPickupConsent(db, userId));
+  return isCurrentPickupConsent(await getPickupConsent(db, userId));
 }
 
 export async function grantPickupConsent(db, userId, { version = PICKUP_CONSENT_VERSION, nowMs = Date.now() } = {}) {
   await ensurePickupTables(db);
   const uid = Number(userId);
   const grantedAt = new Date(nowMs).toISOString();
-  await db
-    .prepare(
-      `INSERT INTO pickup_consent (user_id, version, granted_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         version = excluded.version,
-         granted_at = excluded.granted_at`
-    )
-    .run(uid, version, grantedAt);
+  await runUserPickupTx(db, uid, async (conn) => {
+    await conn
+      .prepare(
+        `INSERT INTO pickup_consent (user_id, version, granted_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           version = excluded.version,
+           granted_at = excluded.granted_at`
+      )
+      .run(uid, version, grantedAt);
+  });
   return { version, grantedAt };
 }
 
@@ -448,8 +490,7 @@ export async function withdrawPickupConsent(db, userId, { nowMs = Date.now() } =
   await ensurePickupTables(db);
   const uid = Number(userId);
   const nowIso = new Date(nowMs).toISOString();
-  const run = async (tx) => {
-    const conn = tx || db;
+  return runUserPickupTx(db, uid, async (conn) => {
     await conn.prepare('DELETE FROM pickup_consent WHERE user_id = ?').run(uid);
     const purged = await conn
       .prepare(
@@ -460,8 +501,7 @@ export async function withdrawPickupConsent(db, userId, { nowMs = Date.now() } =
       )
       .run(nowIso, uid);
     return { withdrawn: true, purgedRequests: Number(purged?.changes || 0) };
-  };
-  return typeof db.transaction === 'function' ? db.transaction(run) : run(db);
+  });
 }
 
 export async function listPickupRequestsForOwner(db, userId, { env = process.env } = {}) {
@@ -481,6 +521,7 @@ export async function getOwnedPickupRequestRow(db, userId, id) {
   return row || null;
 }
 
+/** @returns {Promise<{ ok: boolean, id?: string, status?: number, code?: string, error?: string, currentVersion?: string }>} */
 export async function createPickupRequest(db, userId, fields, { env = process.env, nowMs = Date.now() } = {}) {
   await ensurePickupTables(db);
   const uid = Number(userId);
@@ -490,31 +531,50 @@ export async function createPickupRequest(db, userId, fields, { env = process.en
   const encPhone = encryptOptionalPii(fields.phone, 'phone', id, uid, env);
   const encAccessNote = encryptOptionalPii(fields.accessNote ?? null, 'access_note', id, uid, env);
   const status = fields.status === 'submitted' ? 'submitted' : 'draft';
-  await db
-    .prepare(
-      `INSERT INTO pickup_requests (
-         id, user_id, garment_ids, service, preferred_date, preferred_time_slot,
-         address_line, phone, access_note, status, created_at, updated_at, purge_after
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-    )
-    .run(
-      id,
-      uid,
-      JSON.stringify(fields.garmentIds),
-      fields.service,
-      fields.preferredDate,
-      fields.preferredTimeSlot,
-      encAddress,
-      encPhone,
-      encAccessNote,
-      status,
-      nowIso,
-      nowIso
-    );
-  return { id };
+  return runUserPickupTx(db, uid, async (conn) => {
+    if (!(await hasCurrentConsentOnConn(conn, uid))) {
+      return consentRequiredResult();
+    }
+    await conn
+      .prepare(
+        `INSERT INTO pickup_requests (
+           id, user_id, garment_ids, service, preferred_date, preferred_time_slot,
+           address_line, phone, access_note, status, created_at, updated_at, purge_after
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+      )
+      .run(
+        id,
+        uid,
+        JSON.stringify(fields.garmentIds),
+        fields.service,
+        fields.preferredDate,
+        fields.preferredTimeSlot,
+        encAddress,
+        encPhone,
+        encAccessNote,
+        status,
+        nowIso,
+        nowIso
+      );
+    return { ok: true, id };
+  });
 }
 
-export async function updatePickupRequest(db, userId, currentRow, fields, { env = process.env, nowMs = Date.now() } = {}) {
+/**
+ * @param {any} db
+ * @param {number} userId
+ * @param {any} currentRow
+ * @param {Record<string, any>} fields
+ * @param {{ env?: Record<string, string | undefined>, nowMs?: number, userRow?: any }} [options]
+ * @returns {Promise<{ ok: boolean, status?: number, code?: string, error?: string, currentVersion?: string }>}
+ */
+export async function updatePickupRequest(
+  db,
+  userId,
+  currentRow,
+  fields,
+  { env = process.env, nowMs = Date.now(), userRow = null } = {}
+) {
   await ensurePickupTables(db);
   const uid = Number(userId);
   const currentStatus = String(currentRow.status || 'draft');
@@ -527,6 +587,8 @@ export async function updatePickupRequest(db, userId, currentRow, fields, { env 
     };
   }
   const fieldKeys = Object.keys(fields);
+  const has = (k) => Object.prototype.hasOwnProperty.call(fields, k);
+  const isPureCancel = fieldKeys.length === 1 && fields.status === 'cancelled';
   if (currentStatus === 'submitted') {
     const nonStatus = fieldKeys.filter((k) => k !== 'status');
     if (nonStatus.length > 0) {
@@ -534,15 +596,15 @@ export async function updatePickupRequest(db, userId, currentRow, fields, { env 
         ok: false,
         status: 409,
         code: 'PICKUP_REQUEST_ALREADY_SUBMITTED',
-        error: '제출된 방문수거 요청은 상태만 변경할 수 있습니다.',
+        error: '제출된 방문수거 요청은 취소만 가능합니다.',
       };
     }
-    if (fields.status === 'draft') {
+    if (fields.status !== 'cancelled') {
       return {
         ok: false,
         status: 409,
         code: 'INVALID_STATUS_TRANSITION',
-        error: '제출된 요청은 임시저장 상태로 되돌릴 수 없습니다.',
+        error: '제출된 방문수거 요청은 취소만 가능합니다.',
       };
     }
   } else if (currentStatus === 'draft') {
@@ -554,108 +616,332 @@ export async function updatePickupRequest(db, userId, currentRow, fields, { env 
         error: '임시저장 상태의 요청은 바로 완료로 변경할 수 없습니다.',
       };
     }
-    if (fields.status === 'submitted') {
-      const hasAddress = fields.addressLine !== undefined || Boolean(currentRow.address_line);
-      const hasPhone = fields.phone !== undefined || Boolean(currentRow.phone);
-      if (!hasAddress || !hasPhone) {
-        return {
-          ok: false,
-          status: 400,
-          code: 'PICKUP_CONTACT_REQUIRED',
-          error: '방문수거를 제출하려면 수거 주소와 전화번호가 필요합니다.',
-        };
+  } else {
+    return {
+      ok: false,
+      status: 409,
+      code: 'PICKUP_REQUEST_CONFLICT',
+      error: '현재 상태에서는 방문수거 요청을 변경할 수 없습니다.',
+    };
+  }
+
+  const encAddress = has('addressLine')
+    ? encryptOptionalPii(fields.addressLine, 'address_line', currentRow.id, uid, env)
+    : undefined;
+  const encPhone = has('phone')
+    ? encryptOptionalPii(fields.phone, 'phone', currentRow.id, uid, env)
+    : undefined;
+  const encAccessNote = has('accessNote')
+    ? encryptOptionalPii(fields.accessNote, 'access_note', currentRow.id, uid, env)
+    : undefined;
+
+  return runUserPickupTx(db, uid, async (conn) => {
+    const freshRow = await conn
+      .prepare('SELECT * FROM pickup_requests WHERE id = ? AND user_id = ?')
+      .get(String(currentRow.id), uid);
+    if (!freshRow) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: '방문수거 요청을 찾을 수 없습니다.',
+      };
+    }
+    const freshStatus = String(freshRow.status || '');
+    if (freshStatus === 'completed' || freshStatus === 'cancelled') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'PICKUP_REQUEST_TERMINAL',
+        error: '완료되거나 취소된 방문수거 요청은 변경할 수 없습니다.',
+      };
+    }
+    if (freshStatus !== currentStatus) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'PICKUP_REQUEST_CONFLICT',
+        error: '방문수거 요청 상태가 변경되어 수정할 수 없습니다.',
+      };
+    }
+    if (!isPureCancel && !(await hasCurrentConsentOnConn(conn, uid))) {
+      return consentRequiredResult();
+    }
+
+    if (currentStatus === 'draft') {
+      if (fields.status === 'submitted') {
+        const effectivePreferredDate = has('preferredDate')
+          ? fields.preferredDate
+          : freshRow.preferred_date;
+        const dateCheck = normalizePreferredDate(effectivePreferredDate, nowMs);
+        if (dateCheck.error) {
+          return {
+            ok: false,
+            status: 400,
+            code: dateCheck.code || 'INVALID_PREFERRED_DATE',
+            error: dateCheck.error,
+          };
+        }
+        const effectiveTimeSlot = has('preferredTimeSlot')
+          ? fields.preferredTimeSlot
+          : freshRow.preferred_time_slot;
+        const slotCheck = normalizePreferredTimeSlot(effectiveTimeSlot);
+        if (slotCheck.error) {
+          return {
+            ok: false,
+            status: 400,
+            code: slotCheck.code || 'INVALID_TIME_SLOT',
+            error: slotCheck.error,
+          };
+        }
+        if (!has('addressLine')) {
+          if (!freshRow.address_line) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'PICKUP_CONTACT_REQUIRED',
+              error: '방문수거를 제출하려면 수거 주소와 전화번호가 필요합니다.',
+            };
+          }
+          if (!decryptOptionalPii(freshRow.address_line, 'address_line', freshRow.id, uid, env)) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'PICKUP_CONTACT_UNREADABLE',
+              error: '저장된 수거 주소 정보를 확인할 수 없습니다. 주소를 다시 입력해 주세요.',
+            };
+          }
+        }
+        if (!has('phone')) {
+          if (!freshRow.phone) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'PICKUP_CONTACT_REQUIRED',
+              error: '방문수거를 제출하려면 수거 주소와 전화번호가 필요합니다.',
+            };
+          }
+          if (!decryptOptionalPii(freshRow.phone, 'phone', freshRow.id, uid, env)) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'PICKUP_CONTACT_UNREADABLE',
+              error: '저장된 전화번호 정보를 확인할 수 없습니다. 전화번호를 다시 입력해 주세요.',
+            };
+          }
+        }
+        if (!has('accessNote') && freshRow.access_note) {
+          if (decryptOptionalPii(freshRow.access_note, 'access_note', freshRow.id, uid, env) === null) {
+            return {
+              ok: false,
+              status: 400,
+              code: 'PICKUP_CONTACT_UNREADABLE',
+              error: '저장된 출입 안내 정보를 확인할 수 없습니다. 출입 안내를 다시 입력해 주세요.',
+            };
+          }
+        }
+      }
+
+      if (has('garmentIds') || fields.status === 'submitted') {
+        const effectiveGarmentIds = has('garmentIds')
+          ? fields.garmentIds
+          : parseGarmentIdsJson(freshRow.garment_ids);
+        const effectiveUserRow =
+          userRow || (await conn.prepare('SELECT * FROM users WHERE id = ?').get(uid));
+        const ownerCheck = await verifyGarmentsBelongToUser(
+          conn,
+          effectiveUserRow,
+          effectiveGarmentIds
+        );
+        if (!ownerCheck.ok) {
+          return {
+            ok: false,
+            status: ownerCheck.status || 403,
+            code: ownerCheck.code,
+            error: ownerCheck.error,
+          };
+        }
       }
     }
-  }
 
-  const nowIso = new Date(nowMs).toISOString();
-  const setClauses = [];
-  const params = [];
-  const has = (k) => Object.prototype.hasOwnProperty.call(fields, k);
+    const nowIso = new Date(nowMs).toISOString();
+    const setClauses = [];
+    const params = [];
 
-  if (has('garmentIds')) {
-    setClauses.push('garment_ids = ?');
-    params.push(JSON.stringify(fields.garmentIds));
-  }
-  if (has('service')) {
-    setClauses.push('service = ?');
-    params.push(fields.service);
-  }
-  if (has('preferredDate')) {
-    setClauses.push('preferred_date = ?');
-    params.push(fields.preferredDate);
-  }
-  if (has('preferredTimeSlot')) {
-    setClauses.push('preferred_time_slot = ?');
-    params.push(fields.preferredTimeSlot);
-  }
-  if (has('addressLine')) {
-    setClauses.push('address_line = ?');
-    params.push(encryptOptionalPii(fields.addressLine, 'address_line', currentRow.id, uid, env));
-  }
-  if (has('phone')) {
-    setClauses.push('phone = ?');
-    params.push(encryptOptionalPii(fields.phone, 'phone', currentRow.id, uid, env));
-  }
-  if (has('accessNote')) {
-    setClauses.push('access_note = ?');
-    params.push(encryptOptionalPii(fields.accessNote, 'access_note', currentRow.id, uid, env));
-  }
-  if (has('status')) {
-    setClauses.push('status = ?');
-    params.push(fields.status);
-    if (fields.status === 'cancelled' || fields.status === 'completed') {
-      setClauses.push('purge_after = ?');
-      params.push(new Date(nowMs + PICKUP_PII_RETENTION_DAYS * DAY_MS).toISOString());
+    if (has('garmentIds')) {
+      setClauses.push('garment_ids = ?');
+      params.push(JSON.stringify(fields.garmentIds));
     }
-  }
+    if (has('service')) {
+      setClauses.push('service = ?');
+      params.push(fields.service);
+    }
+    if (has('preferredDate')) {
+      setClauses.push('preferred_date = ?');
+      params.push(fields.preferredDate);
+    }
+    if (has('preferredTimeSlot')) {
+      setClauses.push('preferred_time_slot = ?');
+      params.push(fields.preferredTimeSlot);
+    }
+    if (has('addressLine')) {
+      setClauses.push('address_line = ?');
+      params.push(encAddress);
+    }
+    if (has('phone')) {
+      setClauses.push('phone = ?');
+      params.push(encPhone);
+    }
+    if (has('accessNote')) {
+      setClauses.push('access_note = ?');
+      params.push(encAccessNote);
+    }
+    if (has('status')) {
+      setClauses.push('status = ?');
+      params.push(fields.status);
+      if (fields.status === 'cancelled') {
+        setClauses.push('purge_after = ?');
+        params.push(new Date(nowMs + PICKUP_PII_RETENTION_DAYS * DAY_MS).toISOString());
+      }
+    }
 
-  setClauses.push('updated_at = ?');
-  params.push(nowIso, currentRow.id, uid);
+    setClauses.push('updated_at = ?');
+    params.push(nowIso, String(currentRow.id), uid, currentStatus);
 
-  await db
-    .prepare(`UPDATE pickup_requests SET ${setClauses.join(', ')} WHERE id = ? AND user_id = ?`)
-    .run(...params);
-  return { ok: true };
+    let whereSql = 'WHERE id = ? AND user_id = ? AND status = ?';
+    if (!isPureCancel) {
+      whereSql += ' AND EXISTS (SELECT 1 FROM pickup_consent WHERE user_id = ? AND version = ?)';
+      params.push(uid, PICKUP_CONSENT_VERSION);
+    }
+
+    const res = await conn
+      .prepare(`UPDATE pickup_requests SET ${setClauses.join(', ')} ${whereSql}`)
+      .run(...params);
+    if (Number(res?.changes || 0) === 0) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'PICKUP_REQUEST_CONFLICT',
+        error: '방문수거 요청 상태가 변경되어 수정할 수 없습니다.',
+      };
+    }
+    return { ok: true };
+  });
 }
 
-export async function deletePickupRequest(db, userId, id) {
+/** @returns {Promise<{ ok: boolean, deleted?: boolean, cancelled?: boolean, status?: number, code?: string, error?: string }>} */
+export async function deletePickupRequest(db, userId, id, { nowMs = Date.now() } = {}) {
   await ensurePickupTables(db);
-  const res = await db
-    .prepare('DELETE FROM pickup_requests WHERE id = ? AND user_id = ?')
-    .run(String(id), Number(userId));
-  return Number(res?.changes || 0) > 0;
+  const uid = Number(userId);
+  const reqId = String(id);
+  const nowIso = new Date(nowMs).toISOString();
+  return runUserPickupTx(db, uid, async (conn) => {
+    const current = await conn
+      .prepare('SELECT status FROM pickup_requests WHERE id = ? AND user_id = ?')
+      .get(reqId, uid);
+    if (!current) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        error: '방문수거 요청을 찾을 수 없습니다.',
+      };
+    }
+    const currentStatus = String(current.status || '');
+    if (currentStatus === 'draft') {
+      const deleted = await conn
+        .prepare("DELETE FROM pickup_requests WHERE id = ? AND user_id = ? AND status = 'draft'")
+        .run(reqId, uid);
+      if (Number(deleted?.changes || 0) === 0) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'PICKUP_REQUEST_CONFLICT',
+          error: '방문수거 요청 상태가 변경되어 삭제할 수 없습니다.',
+        };
+      }
+      return { ok: true, deleted: true, cancelled: false };
+    }
+    if (currentStatus === 'submitted') {
+      const purgeAfter = new Date(nowMs + PICKUP_PII_RETENTION_DAYS * DAY_MS).toISOString();
+      const cancelled = await conn
+        .prepare(
+          `UPDATE pickup_requests
+           SET status = 'cancelled', purge_after = ?, updated_at = ?
+           WHERE id = ? AND user_id = ? AND status = 'submitted'`
+        )
+        .run(purgeAfter, nowIso, reqId, uid);
+      if (Number(cancelled?.changes || 0) === 0) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'PICKUP_REQUEST_CONFLICT',
+          error: '방문수거 요청 상태가 변경되어 취소할 수 없습니다.',
+        };
+      }
+      return { ok: true, deleted: false, cancelled: true };
+    }
+    return {
+      ok: false,
+      status: 409,
+      code: 'PICKUP_REQUEST_TERMINAL',
+      error: '완료되거나 취소된 방문수거 요청은 보관 기간 정리 전까지 삭제할 수 없습니다.',
+    };
+  });
 }
 
 /**
  * Periodic retention sweep:
- *  1) Deletes encrypted address/phone/access_note 30 days after completed/cancelled (`purge_after`).
- *  2) Deletes draft requests older than 7 days.
+ *  1) Expires submitted requests with no progress >30 days past preferred_date as cancelled.
+ *  2) Deletes encrypted address/phone/access_note for completed/cancelled rows past `purge_after`.
+ *  3) Deletes draft requests older than 7 days.
  */
 export async function sweepPickupRequestRetention(db, nowMs = Date.now()) {
   const nowIso = new Date(nowMs).toISOString();
   const draftCutoffIso = new Date(nowMs - PICKUP_DRAFT_RETENTION_DAYS * DAY_MS).toISOString();
+  const expiredDateCutoff = new Date(nowMs - PICKUP_SUBMITTED_EXPIRY_DAYS * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+  const expiredCreatedCutoffIso = new Date(
+    nowMs - PICKUP_SUBMITTED_EXPIRY_DAYS * DAY_MS
+  ).toISOString();
   try {
-    const purged = await db
-      .prepare(
-        `UPDATE pickup_requests
-         SET address_line = NULL, phone = NULL, access_note = NULL, updated_at = ?
-         WHERE status IN ('completed', 'cancelled')
-           AND purge_after IS NOT NULL
-           AND purge_after <= ?
-           AND (address_line IS NOT NULL OR phone IS NOT NULL OR access_note IS NOT NULL)`
-      )
-      .run(nowIso, nowIso);
-    const deletedDrafts = await db
-      .prepare("DELETE FROM pickup_requests WHERE status = 'draft' AND created_at <= ?")
-      .run(draftCutoffIso);
-    return {
-      purgedPiiCount: Number(purged?.changes || 0),
-      deletedDraftCount: Number(deletedDrafts?.changes || 0),
+    const run = async (tx) => {
+      const conn = tx || db;
+      const expiredSubmitted = await conn
+        .prepare(
+          `UPDATE pickup_requests
+           SET status = 'cancelled', purge_after = ?, updated_at = ?
+           WHERE status = 'submitted'
+             AND (
+               (preferred_date IS NOT NULL AND preferred_date < ?)
+               OR (preferred_date IS NULL AND created_at < ?)
+             )`
+        )
+        .run(nowIso, nowIso, expiredDateCutoff, expiredCreatedCutoffIso);
+      const purged = await conn
+        .prepare(
+          `UPDATE pickup_requests
+           SET address_line = NULL, phone = NULL, access_note = NULL, updated_at = ?
+           WHERE status IN ('completed', 'cancelled')
+             AND purge_after IS NOT NULL
+             AND purge_after <= ?
+             AND (address_line IS NOT NULL OR phone IS NOT NULL OR access_note IS NOT NULL)`
+        )
+        .run(nowIso, nowIso);
+      const deletedDrafts = await conn
+        .prepare("DELETE FROM pickup_requests WHERE status = 'draft' AND created_at <= ?")
+        .run(draftCutoffIso);
+      return {
+        expiredSubmittedCount: Number(expiredSubmitted?.changes || 0),
+        purgedPiiCount: Number(purged?.changes || 0),
+        deletedDraftCount: Number(deletedDrafts?.changes || 0),
+      };
     };
+    return typeof db.transaction === 'function' ? await db.transaction(run) : await run(db);
   } catch (err) {
     if (isMissingTableError(err)) {
-      return { purgedPiiCount: 0, deletedDraftCount: 0 };
+      return { expiredSubmittedCount: 0, purgedPiiCount: 0, deletedDraftCount: 0 };
     }
     throw err;
   }
