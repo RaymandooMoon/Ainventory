@@ -792,6 +792,11 @@ export function createPaperBoard2D(options: {
     }
   };
 
+  const onVisibilityChange = () => {
+    if (!document.hidden && (dirty || hasPendingAnimation())) scheduleLoop();
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
   const requestPaintNow = (): void => {
     dirty = true;
     if (!disposed && !document.hidden) {
@@ -1058,6 +1063,7 @@ export function createPaperBoard2D(options: {
     dispose() {
       if (disposed) return;
       disposed = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;

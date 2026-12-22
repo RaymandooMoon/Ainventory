@@ -589,6 +589,10 @@ export default function AinvtrySiteApp() {
   }, [stageTracker]);
 
   const copy = SITE_COPY[lang];
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
   const activeVariantMeta = getLoginThreeVariantMeta(motionVariant);
   const transparencyPct = Math.round((1 - uiAlpha) * 100);
   const activeView = stageIdToViewId(activeStage);
@@ -1097,9 +1101,8 @@ export default function AinvtrySiteApp() {
       const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState({}, '', cleanUrl);
 
-      let cancelled = false;
-      void verifyNewsletterEmail({ email: verifyEmail, token: verifyToken, lang }).then((res) => {
-        if (cancelled) return;
+      void verifyNewsletterEmail({ email: verifyEmail, token: verifyToken, lang: langRef.current }).then((res) => {
+        const lang = langRef.current;
         if (res.ok) {
           setNewsletterLinkError('');
           setNewsletterLinkNotice(
@@ -1118,9 +1121,7 @@ export default function AinvtrySiteApp() {
         }
         setNewsletterOpen(true);
       });
-      return () => {
-        cancelled = true;
-      };
+      return undefined;
     }
 
     return scheduleAfterFirstPaint(() => {
@@ -1129,7 +1130,7 @@ export default function AinvtrySiteApp() {
         void syncOfflineNewsletterSubscription(saved, 'site_about');
       }
     });
-  }, [lang]);
+  }, []);
 
   // Display settings popover: focus moves in on open; outside press or Escape closes it
   useEffect(() => {

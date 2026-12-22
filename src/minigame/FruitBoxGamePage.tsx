@@ -636,6 +636,7 @@ export default function FruitBoxGamePage({
         setIsUrgent(nextUrgent);
       }
 
+      if (ceilSec > lastCountdownSecRef.current) lastCountdownSecRef.current = ceilSec;
       if (ceilSec <= 10 && ceilSec > 0 && ceilSec < lastCountdownSecRef.current) {
         lastCountdownSecRef.current = ceilSec;
         audioRef.current?.playCountdownTick(ceilSec);
@@ -895,6 +896,14 @@ export default function FruitBoxGamePage({
     [finishGame, refreshLeaderboard, resetDragHud, spawnFloatingCallout, triggerHitFlash, triggerMegaCallout]
   );
 
+  const cancelDrag = useCallback((event?: { pointerId: number }) => {
+    const drag = dragRef.current;
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    dragRef.current = null;
+    stageCtrlRef.current?.setSelection(null, [], 'idle');
+    resetDragHud();
+  }, [resetDragHud]);
+
   // Guard against stuck selection boxes if pointer releases outside browser or window blurs
   useEffect(() => {
     const onGlobalRelease = (ev: PointerEvent) => {
@@ -903,22 +912,16 @@ export default function FruitBoxGamePage({
       dragRef.current = null;
       commitDragRelease(drag, ev.clientX, ev.clientY);
     };
-    const onWindowBlur = () => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      dragRef.current = null;
-      stageCtrlRef.current?.setSelection(null, [], 'idle');
-      resetDragHud();
-    };
+    const onWindowBlur = () => cancelDrag();
     window.addEventListener('pointerup', onGlobalRelease);
-    window.addEventListener('pointercancel', onGlobalRelease);
+    window.addEventListener('pointercancel', cancelDrag);
     window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('pointerup', onGlobalRelease);
-      window.removeEventListener('pointercancel', onGlobalRelease);
+      window.removeEventListener('pointercancel', cancelDrag);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [commitDragRelease, resetDragHud]);
+  }, [commitDragRelease, cancelDrag]);
 
   const updateDragAtPointer = useCallback((clientX: number, clientY: number) => {
     const drag = dragRef.current;
@@ -1057,7 +1060,7 @@ export default function FruitBoxGamePage({
     [updateDragAtPointer]
   );
 
-  const handlePointerUpOrCancel = useCallback(
+  const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
@@ -1146,7 +1149,16 @@ export default function FruitBoxGamePage({
         </div>
 
         {/* Center Score, Selection Sum & Countdown */}
-        <div className="mg-hud-metrics" role="status" aria-live="polite">
+        <span
+          role="status"
+          aria-live="polite"
+          style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}
+        >
+          {phase === 'gameover'
+            ? `게임 종료 · ${gameState.score}점`
+            : phase === 'playing' && gameState.isFeverActive ? '피버 시작' : ''}
+        </span>
+        <div className="mg-hud-metrics">
           <div className="mg-stat-chip is-score">
             <span className="mg-stat-label">SCORE</span>
             <span className="mg-stat-value" data-testid="mg-score">
@@ -1249,8 +1261,8 @@ export default function FruitBoxGamePage({
         className="mg-stage-wrap"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUpOrCancel}
-        onPointerCancel={handlePointerUpOrCancel}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={cancelDrag}
       >
         <canvas
           key={canvasKey}

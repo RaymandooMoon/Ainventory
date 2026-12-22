@@ -52,9 +52,14 @@ if (typeof window !== 'undefined') {
   };
 
   window.addEventListener('message', (event: MessageEvent) => {
-    if (!isTrustedParentOrigin(event.origin)) return;
+    if (event.source !== window.parent || !isTrustedParentOrigin(event.origin)) return;
     const data = event.data as Partial<LiveAppSyncFromParentPayload> | null;
     if (!data || data.type !== 'ainvtry-live-app-sync') return;
+    if (data.screen !== undefined && !['outfits', 'closet', 'calendar', 'stats', 'profile'].includes(data.screen)) return;
+    if (data.lang !== undefined && !['ko', 'en'].includes(data.lang)) return;
+    if (data.theme !== undefined && !['dark', 'light'].includes(data.theme)) return;
+    if (data.mood !== undefined && !['luxury', 'aurora'].includes(data.mood)) return;
+    if (data.visible !== undefined && typeof data.visible !== 'boolean') return;
     if (typeof data.visible === 'boolean') {
       winRecord.__AINVTRY_EMBED_VISIBLE__ = data.visible;
       window.dispatchEvent(

@@ -62,6 +62,12 @@ export default function NanoBananaParallaxViewport({
   const [focusedLayerId, setFocusedLayerId] = useState<string | null>(null);
   const [failedSrcs, setFailedSrcs] = useState<Readonly<Record<string, boolean>>>({});
   const reducedMotion = usePrefersReducedMotion();
+  const focusedLayerRef = useRef(focusedLayerId);
+  const repaintRestingRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    focusedLayerRef.current = focusedLayerId;
+    repaintRestingRef.current?.();
+  }, [focusedLayerId]);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -88,6 +94,7 @@ export default function NanoBananaParallaxViewport({
 
   // Smooth RAF pointer-tilt & ambient multi-plane parallax loop (GPU transform-only)
   useEffect(() => {
+    const compact = window.matchMedia('(max-width: 859px)');
     let rafId = 0;
     const startTs = performance.now();
 
@@ -109,10 +116,9 @@ export default function NanoBananaParallaxViewport({
       cur.x += (tgt.x - cur.x) * 0.085;
       cur.y += (tgt.y - cur.y) * 0.085;
 
+      const isCompact = compact.matches;
       const stageEl = stageRef.current;
       if (stageEl) {
-        const isCompact =
-          typeof window !== 'undefined' && window.innerWidth <= 859;
         if (isExploded) {
           const baseRx = isCompact ? 18 : 21;
           const baseRy = isCompact ? -18 : -25;
@@ -129,8 +135,6 @@ export default function NanoBananaParallaxViewport({
         }
       }
 
-      const isCompact =
-        typeof window !== 'undefined' && window.innerWidth <= 859;
       const zScale = isCompact ? 0.54 : 0.78;
       const travelX = isCompact ? 7 : 15;
       const travelY = isCompact ? 4.5 : 10;
@@ -139,7 +143,7 @@ export default function NanoBananaParallaxViewport({
         const el = planeRefs.current[layer.id];
         if (!el) continue;
 
-        const isFocused = focusedLayerId === layer.id;
+        const isFocused = focusedLayerRef.current === layer.id;
         const speed = layer.speedMultiplier;
         const dx = reducedMotion || isExploded ? 0 : cur.x * travelX * speed;
         const dy = reducedMotion || isExploded ? 0 : cur.y * travelY * speed;
@@ -153,12 +157,22 @@ export default function NanoBananaParallaxViewport({
         el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, ${(baseZ + focusBoost).toFixed(1)}px) scale(${planeScale})`;
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      if (!reducedMotion) rafId = window.requestAnimationFrame(tick);
     };
 
+    if (reducedMotion) {
+      const repaint = () => tick(startTs);
+      repaintRestingRef.current = repaint;
+      repaint();
+      compact.addEventListener('change', repaint);
+      return () => {
+        compact.removeEventListener('change', repaint);
+        repaintRestingRef.current = null;
+      };
+    }
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [focusedLayerId, reducedMotion, scene.layers, viewMode]);
+  }, [reducedMotion, scene.layers, viewMode]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (reducedMotion || e.pointerType === 'touch') return;
