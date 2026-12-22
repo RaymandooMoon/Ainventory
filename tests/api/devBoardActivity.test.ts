@@ -95,6 +95,22 @@ test('[UPM-OPS-06] stale sequences and finished runs are acknowledged without re
   assert.equal('endedRunIds' in actor, false);
 });
 
+test('[UPM-OPS-06] a newer run can only be replaced by another run\'s start, not by its late events', async () => {
+  const f = fixture();
+  assert.equal((await f.post({ ...start, runId: 'run-old-1', seq: 0 })).status, 200);
+  assert.equal((await f.post({ ...start, label: '리뷰 수정', runId: 'run-new-1', seq: 0 })).status, 200);
+  for (const late of [
+    { ...start, runId: 'run-old-1', seq: 1, phase: 'heartbeat' },
+    { ...start, runId: 'run-old-1', seq: 2, phase: 'end', ok: true },
+  ]) {
+    const response = await f.post(late);
+    assert.deepEqual(await response.json(), { ok: true, ignored: true });
+  }
+  const actor = (await f.activity()).actors.OpenCode!;
+  assert.equal(actor.label, '리뷰 수정');
+  assert.equal(actor.action, 'writing');
+});
+
 test('[UPM-OPS-06] replaying a board event cannot restore cleared decisions', async () => {
   const f = fixture();
   const event = { engine: 'board', action: 'waiting', needsYou: ['검토'], runId: 'board-01', seq: 0 };
@@ -109,6 +125,7 @@ test('[UPM-OPS-06] each engine remembers only its 20 most recently finished runs
   const f = fixture();
   const ids = Array.from({ length: 21 }, (_, i) => `finished-${i}`);
   for (const runId of ids) {
+    assert.equal((await f.post({ ...start, runId, seq: 0 })).status, 200);
     assert.equal((await f.post({ ...start, runId, seq: 1, phase: 'end', ok: true })).status, 200);
   }
   const saved = f.data.get('activity:OpenCode') as { lastRunId: string; lastSeq: number; endedRunIds: string[] };

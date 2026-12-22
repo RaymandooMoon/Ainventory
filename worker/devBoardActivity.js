@@ -73,6 +73,9 @@ function nextRunState(previous, { runId, seq, phase }) {
   // Legacy writes still update activity, but must not erase replay protection.
   if (!runId) return lastRunId ? { lastRunId, lastSeq, endedRunIds } : {};
   if (endedRunIds.includes(runId) || (runId === lastRunId && seq <= lastSeq)) return null;
+  // A different run may take over only with its start event, so a late event of an older run
+  // that never sent its end cannot overwrite the newer run.
+  if (lastRunId && runId !== lastRunId && (phase === 'heartbeat' || phase === 'end')) return null;
   return {
     lastRunId: runId,
     lastSeq: seq,
