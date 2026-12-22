@@ -88,12 +88,18 @@ describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () =
   });
 });
 
-it('keeps the site hero poster until interaction except in the IR cover', () => {
+it('starts the site hero 3D on idle after first paint, but keeps the poster for reduced motion until interaction', () => {
   const src = readRepoFile('src/site/AinvtrySiteApp.tsx');
   const effect = src.slice(src.indexOf('if (heroThreeReady) return'), src.indexOf('}, [heroThreeReady'));
-  for (const mode of ['idle', 'early', 'embed']) {
+  for (const mode of ['idle', 'early', 'embed', 'reduced']) {
     const events = new EventTarget();
     const frames: Array<() => void> = [];
+    const idles: Array<() => void> = [];
+    Object.assign(events, {
+      requestIdleCallback: (fn: () => void) => { idles.push(fn); return idles.length; },
+      cancelIdleCallback() {},
+      matchMedia: () => ({ matches: mode === 'reduced' }),
+    });
     let ready = false;
     const cleanup = runInNewContext(`(() => { ${effect} })()`, {
       window: events,
@@ -107,7 +113,16 @@ it('keeps the site hero poster until interaction except in the IR cover', () => 
     frames.shift()!();
     assert.equal(ready, false);
     frames.shift()!();
-    assert.equal(ready, mode !== 'idle');
+    assert.equal(ready, mode === 'early' || mode === 'embed');
+    if (mode === 'idle') {
+      assert.equal(idles.length, 1);
+      idles.shift()!();
+      assert.equal(ready, true);
+    }
+    if (mode === 'reduced') {
+      assert.equal(idles.length, 0);
+      assert.equal(ready, false);
+    }
     events.dispatchEvent(new Event('keydown'));
     assert.equal(ready, true);
     cleanup();

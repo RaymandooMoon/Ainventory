@@ -1482,6 +1482,7 @@ export function createLoginThreeController(
   let clickTargetWorldX = 0;
   let clickTargetWorldY = -0.28;
   let hasStrikeTarget = false;
+  let softwareActiveUntil = 0;
   let strikeTargetWorldX = 0;
   let strikeTargetWorldY = -0.28;
   let strikeLastWallMs = 0;
@@ -2448,7 +2449,18 @@ export function createLoginThreeController(
     pacer.committedFrames += 1;
     elapsed += dt;
     safeRenderFrame(dt);
-    scheduleNextFrame();
+    // GPU가 없는(소프트웨어) 환경에서는 매 프레임 그리기가 메인 스레드를 오래 막아요.
+    // 사용자가 움직이는 동안에만 계속 그리고, 조용해지면 마지막 장면을 멈춘 채로 둬요.
+    // 포인터·클릭·구슬 발사 핸들러가 syncLoopLifecycle()로 루프를 다시 깨워요.
+    const softwareUserActive =
+      isPointerDown ||
+      isGrabbingMarble ||
+      hasStrikeTarget ||
+      hasClickTarget ||
+      Math.hypot(marbleVx, marbleVy) > 0.018 ||
+      Math.hypot(targetPtrX - smoothPtrX, targetPtrY - smoothPtrY) > 0.012;
+    if (softwareUserActive) softwareActiveUntil = now + 1200;
+    if (now < softwareActiveUntil) scheduleNextFrame();
   };
 
   resize(initialW, initialH);
