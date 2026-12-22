@@ -176,10 +176,12 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(worn_date)) ? String(worn_date) : todayStr;
+    // 서버는 UTC 날짜를 써서, 한국 시간 새벽에는 오늘 기록이 '예정'으로 잘못 분류됐어요. 가장 빠른 시간대(UTC+14)의 오늘까지는 '입음'으로 봐요.
+    const latestLocalToday = new Date(Date.now() + 14 * 3600 * 1000).toISOString().slice(0, 10);
     const resolvedStatus =
       status === 'planned' || status === 'worn'
         ? status
-        : cleanDate > todayStr
+        : cleanDate > latestLocalToday
           ? 'planned'
           : 'worn';
 

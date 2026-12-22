@@ -349,7 +349,7 @@ export function registerGarmentCrudRoutes(router, deps) {
     let possessionProofId = null;
     let possessionVerifiedAt = null;
     let ownershipProofMethod =
-      normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
+      !targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
     let receiptMeta = {};

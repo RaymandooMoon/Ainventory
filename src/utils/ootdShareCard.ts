@@ -85,13 +85,14 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
 
   // Top weather pill + monochrome monogram badge
   if (options.showWeather !== false && options.weatherLabel) {
+    const weatherText = options.weatherLabel.slice(0, 32);
+    ctx.font = '600 26px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath();
-    ctx.roundRect(76, 76, Math.min(540, ctx.measureText(options.weatherLabel).width + 180), 62, 31);
+    ctx.roundRect(76, 76, Math.min(540, ctx.measureText(weatherText).width + 64), 62, 31);
     ctx.fill();
     ctx.fillStyle = '#F5F5F7';
-    ctx.font = '600 26px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-    ctx.fillText(options.weatherLabel.slice(0, 32), 108, 116);
+    ctx.fillText(weatherText, 108, 116);
   }
 
   // Corner mark

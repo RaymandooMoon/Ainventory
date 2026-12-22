@@ -27,6 +27,15 @@ import {
   inspectGarmentTagAndLookup,
 } from '../officialAcquisitionService.js';
 
+function toSafeIngestErrorMessage(err, status, fallback) {
+  return status >= 400 &&
+    status < 500 &&
+    typeof err?.message === 'string' &&
+    !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
+    ? err.message
+    : fallback;
+}
+
 /**
  * @param {import('express').Router} router
  * @param {Record<string, any>} deps
@@ -212,7 +221,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     } catch (err) {
       const status = Number(err?.status) || 500;
       res.status(status).json({
-        error: err?.message || '공식 상품 검색 중 오류가 발생했습니다.',
+        error: toSafeIngestErrorMessage(err, status, '공식 상품 검색 중 오류가 발생했습니다.'),
       });
     }
   });
@@ -348,7 +357,7 @@ export function registerGarmentIngestRoutes(router, deps) {
       } catch (err) {
         const status = Number(err?.status) || 500;
         res.status(status).json({
-          error: err?.message || '택·바코드 공식 정보 조회 중 오류가 발생했습니다.',
+          error: toSafeIngestErrorMessage(err, status, '택·바코드 공식 정보 조회 중 오류가 발생했습니다.'),
         });
       }
     }
@@ -385,7 +394,7 @@ export function registerGarmentIngestRoutes(router, deps) {
       } catch (err) {
         const status = Number(err?.status) || 500;
         res.status(status).json({
-          error: err?.message || '쇼핑몰 링크 분석 중 오류가 발생했습니다.',
+          error: toSafeIngestErrorMessage(err, status, '쇼핑몰 링크 분석 중 오류가 발생했습니다.'),
         });
       }
     }
@@ -423,7 +432,7 @@ export function registerGarmentIngestRoutes(router, deps) {
       } catch (err) {
         const status = Number(err?.status) || 500;
         res.status(status).json({
-          error: err?.message || '쇼핑몰 캡처 분석 중 오류가 발생했습니다.',
+          error: toSafeIngestErrorMessage(err, status, '쇼핑몰 캡처 분석 중 오류가 발생했습니다.'),
         });
       }
     }
