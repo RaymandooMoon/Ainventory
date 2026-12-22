@@ -340,6 +340,7 @@ export function createExecRender(
       solarHour: st.solarHour,
       solar,
       weather: st.weather,
+      weatherLevel: st.weatherLevel,
       curtainAlpha: st.curtainAlpha,
       lightsAlpha: st.lightsAlpha,
       isBoardroom,

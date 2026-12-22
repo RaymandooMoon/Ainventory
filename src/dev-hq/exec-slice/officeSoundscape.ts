@@ -7,7 +7,7 @@
  * - Minimal Apple HIG tactile cues for approvals, human directives, automatic sliding doors, and espresso steam.
  */
 
-import type { SliceWeatherKind } from './execAutonomousLife.ts';
+import type { SliceWeatherKind, SliceWeatherLevel } from './execAutonomousLife.ts';
 
 export type OfficeSoundCue =
   | 'approval'
@@ -21,7 +21,7 @@ export type OfficeSoundCue =
 export interface OfficeSoundscapeController {
   isEnabled: () => boolean;
   setEnabled: (enabled: boolean) => boolean;
-  syncAmbience: (state: { weather: SliceWeatherKind; curtainsClosed: boolean }) => void;
+  syncAmbience: (state: { weather: SliceWeatherKind; weatherLevel?: SliceWeatherLevel; curtainsClosed: boolean }) => void;
   playCue: (cue: OfficeSoundCue) => void;
   destroy: () => void;
 }
@@ -34,6 +34,7 @@ export function createOfficeSoundscape(): OfficeSoundscapeController {
   let rainFilter: BiquadFilterNode | null = null;
   let rainGain: GainNode | null = null;
   let lastWeather: SliceWeatherKind = 'clear';
+  let lastWeatherLevel: SliceWeatherLevel = 2;
   let lastCurtains = false;
 
   const ensureContext = (): AudioContext | null => {
@@ -94,8 +95,10 @@ export function createOfficeSoundscape(): OfficeSoundscapeController {
     if (!ctx || !rainGain || !rainFilter) return;
     const now = ctx.currentTime;
     const isRainy = lastWeather === 'rain' || lastWeather === 'thunderstorm';
+    const levelGain = lastWeatherLevel === 3 ? 1.35 : lastWeatherLevel === 1 ? 0.65 : 1.0;
+    const baseGain = lastWeather === 'thunderstorm' ? (lastCurtains ? 0.032 : 0.068) : lastCurtains ? 0.022 : 0.048;
     const targetGain =
-      !enabled || !isRainy ? 0 : lastWeather === 'thunderstorm' ? (lastCurtains ? 0.032 : 0.068) : lastCurtains ? 0.022 : 0.048;
+      !enabled || !isRainy ? 0 : baseGain * levelGain;
     const targetFreq = lastCurtains ? 520 : 1380;
     rainGain.gain.cancelScheduledValues(now);
     rainGain.gain.setTargetAtTime(targetGain, now, 0.25);
@@ -151,8 +154,9 @@ export function createOfficeSoundscape(): OfficeSoundscapeController {
       applyAmbience();
       return enabled;
     },
-    syncAmbience({ weather, curtainsClosed }) {
+    syncAmbience({ weather, weatherLevel, curtainsClosed }) {
       lastWeather = weather;
+      if (weatherLevel !== undefined) lastWeatherLevel = weatherLevel;
       lastCurtains = curtainsClosed;
       if (enabled) {
         applyAmbience();

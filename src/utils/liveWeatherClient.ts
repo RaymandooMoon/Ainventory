@@ -41,7 +41,9 @@ export interface DirectOpenMeteoWeather {
   readonly visibilityM?: number;
   readonly directRadiation?: number;
   readonly diffuseRadiation?: number;
+  readonly currentIntervalSec?: number;
   readonly currentPrecipitation?: number;
+  readonly currentSnowfall?: number;
   readonly isDay?: boolean;
   readonly airQuality?: OpenMeteoAirQuality;
   readonly isRainy: boolean;
@@ -101,7 +103,7 @@ export function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
   return (
     `https://api.open-meteo.com/v1/forecast?latitude=${safeLat}&longitude=${safeLon}` +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset,shortwave_radiation_sum' +
-    '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,direct_radiation,diffuse_radiation' +
+    '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,snowfall,direct_radiation,diffuse_radiation' +
     '&timezone=auto&forecast_days=3'
   );
 }
@@ -162,6 +164,7 @@ interface RawOpenMeteoPayload {
     shortwave_radiation_sum?: number[];
   };
   current?: {
+    interval?: number;
     temperature_2m?: number;
     relative_humidity_2m?: number;
     weather_code?: number;
@@ -170,6 +173,7 @@ interface RawOpenMeteoPayload {
     visibility?: number;
     is_day?: number;
     precipitation?: number;
+    snowfall?: number;
     direct_radiation?: number;
     diffuse_radiation?: number;
   };
@@ -225,9 +229,19 @@ export function parseOpenMeteoForecastPayload(
   const windSpeed = Math.round(Number(daily.wind_speed_10m_max?.[idx] ?? currentWindSpeed ?? 10));
   const humidity = currentHumidity ?? (precipProb >= 50 ? 78 : 50);
 
+  const currentIntervalRaw =
+    cur && cur.interval !== null && cur.interval !== undefined && Number.isFinite(Number(cur.interval))
+      ? Number(cur.interval)
+      : undefined;
+  const currentIntervalSec =
+    currentIntervalRaw !== undefined && currentIntervalRaw > 0 ? currentIntervalRaw : undefined;
   const currentPrecipVal =
     cur && cur.precipitation !== null && cur.precipitation !== undefined && Number.isFinite(Number(cur.precipitation))
       ? Number(cur.precipitation)
+      : undefined;
+  const currentSnowfallVal =
+    cur && cur.snowfall !== null && cur.snowfall !== undefined && Number.isFinite(Number(cur.snowfall))
+      ? Number(cur.snowfall)
       : undefined;
   const isRainingNow =
     (code >= 51 && code <= 67) ||
@@ -294,7 +308,9 @@ export function parseOpenMeteoForecastPayload(
       cur && Number.isFinite(Number(cur.diffuse_radiation))
         ? Math.round(Number(cur.diffuse_radiation))
         : undefined,
+    ...(currentIntervalSec !== undefined ? { currentIntervalSec } : {}),
     currentPrecipitation: currentPrecipVal,
+    ...(currentSnowfallVal !== undefined ? { currentSnowfall: currentSnowfallVal } : {}),
     isDay: cur && (cur.is_day === 0 || cur.is_day === 1) ? Boolean(cur.is_day) : undefined,
     isRainy,
     isRaining: isRainingNow,

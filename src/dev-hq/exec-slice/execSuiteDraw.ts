@@ -91,6 +91,7 @@ export function createExecDraw(s: ExecScene) {
     ctx.translate(skyOffsetX, skyOffsetY);
     drawWindowAtmosphere(ctx, {
       weather: st.weather,
+      level: st.weatherLevel,
       solar,
       bounds: { x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 },
       stage: rect,
@@ -104,7 +105,7 @@ export function createExecDraw(s: ExecScene) {
 
   function renderSolarShafts(rect: StageRect, solar: { day: number; golden: number; noir: number }) {
     const sunStrength =
-      (solar.day * 0.75 + solar.golden * 1.0) * (1 - st.curtainAlpha) * weatherSunTransmission(st.weather);
+      (solar.day * 0.75 + solar.golden * 1.0) * (1 - st.curtainAlpha) * weatherSunTransmission(st.weather, st.weatherLevel);
     if (sunStrength <= 0.04) return;
 
     const hourNorm = clamp01((st.solarHour - 7) / 11);

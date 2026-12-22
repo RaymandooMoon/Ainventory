@@ -1,7 +1,7 @@
 /** Module-level types and constants shared by the ExecSuiteSlicePage split. */
 import '../devHq.css';
 import './execSuiteSlice.css';
-import type { SliceWeatherKind } from './execAutonomousLife.ts';
+import type { SliceWeatherKind, SliceWeatherLevel } from './execAutonomousLife.ts';
 import { type SliceAppEventKind, type SliceCameraPreset } from './execSuiteRenderer.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 
@@ -89,6 +89,12 @@ export const WEATHER_OPTIONS: readonly { key: SliceWeatherKind; label: string }[
   { key: 'thunderstorm', label: '뇌우' },
 ];
 
+export const WEATHER_LEVEL_OPTIONS: readonly { level: SliceWeatherLevel; label: string }[] = [
+  { level: 1, label: '약' },
+  { level: 2, label: '중' },
+  { level: 3, label: '강' },
+];
+
 export const TIME_PRESETS: readonly { hour: number; label: string }[] = [
   { hour: 9.5, label: '아침 09시' },
   { hour: 13.5, label: '낮 13시' },
@@ -167,4 +173,9 @@ export function createTenantDefaultIntegrations(
   };
 }
 
-export { mapOpenMeteoToSliceWeather } from './sliceWeatherMapping.ts';
+export {
+  formatLiveWeatherBadge,
+  mapOpenMeteoToSliceWeather,
+  resolveSliceWeather,
+  weatherHasLevels,
+} from './sliceWeatherMapping.ts';

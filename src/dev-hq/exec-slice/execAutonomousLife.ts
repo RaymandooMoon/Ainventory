@@ -45,6 +45,8 @@ import {
 
 /** `haze` = 미세먼지 (fine-particle pollution); `yellow_dust` = 황사 (mineral dust). */
 export type SliceWeatherKind = 'clear' | 'rain' | 'snow' | 'yellow_dust' | 'haze' | 'thunderstorm' | 'fog';
+/** 3-step weather intensity level (1 = light, 2 = medium, 3 = heavy). */
+export type SliceWeatherLevel = 1 | 2 | 3;
 
 export type MultiRoomNavGrids = Record<RoomId, WalkmaskNavGrid>;
 

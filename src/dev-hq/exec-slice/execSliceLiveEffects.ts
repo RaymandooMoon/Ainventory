@@ -1,6 +1,5 @@
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
-import { airParticleLabel, classifyAirParticles } from '../../utils/airParticleKind.ts';
 import { openOfficeEventStream, type OfficeEventStream } from './officeEventStream.ts';
 import { openOfficeLiveStream } from './officeLiveStream.ts';
 import { useCallback, useEffect } from 'react';
@@ -24,7 +23,8 @@ import {
   AgentBrainProfileState,
   WorkerStatusState,
   createTenantDefaultIntegrations,
-  mapOpenMeteoToSliceWeather,
+  formatLiveWeatherBadge,
+  resolveSliceWeather,
 } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 
@@ -39,6 +39,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     solarHour,
     weather,
     setWeather,
+    weatherLevel,
+    setWeatherLevel,
     setLiveWeatherBadge,
     setCurtainsClosed,
     lightsMode,
@@ -93,6 +95,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       initialRoomId: activeRoomId,
       initialHour: solarHour,
       initialWeather: weather,
+      initialWeatherLevel: weatherLevel,
       officePack: pack,
       onSelectActor: (a) => setSelected(a),
       onClickDeskProp: (_actorId: ExecId, prop: DeskPropId) => {
@@ -299,8 +302,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   }, [solarHour]);
 
   useEffect(() => {
-    ctrlRef.current?.setWeather(weather);
-  }, [weather]);
+    ctrlRef.current?.setWeather(weather, weatherLevel);
+  }, [weather, weatherLevel]);
 
   useEffect(() => {
     ctrlRef.current?.setLightsMode(lightsMode);
@@ -336,12 +339,26 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           dayTarget: 'today',
         });
         if (!active || !w) return;
-        const mapped = mapOpenMeteoToSliceWeather(w.currentWeatherCode ?? w.weatherCode, w.airQuality ?? null);
+        const resolved = resolveSliceWeather(w.currentWeatherCode ?? w.weatherCode, {
+          precipitationMm: w.currentPrecipitation,
+          snowfallCm: w.currentSnowfall,
+          intervalSec: w.currentIntervalSec,
+          visibilityM: w.visibilityM,
+          air: w.airQuality ?? null,
+        });
         const temp = Math.round(w.currentTemp ?? w.tempC);
-        // Same reading as the window effect: the sky condition plus 황사 / 미세먼지 when the air shows it.
-        const airLabel = airParticleLabel(classifyAirParticles(w.airQuality ?? null));
-        setLiveWeatherBadge(`${pack.tenant.cityNameKo} ${temp}° · ${w.condition}${airLabel ? ` · ${airLabel}` : ''}`);
-        setWeather(mapped);
+        setLiveWeatherBadge(
+          formatLiveWeatherBadge({
+            cityName: pack.tenant.cityNameKo,
+            tempC: temp,
+            condition: w.condition,
+            weather: resolved.weather,
+            level: resolved.level,
+            air: w.airQuality ?? null,
+          })
+        );
+        setWeather(resolved.weather);
+        if (resolved.level !== null) setWeatherLevel(resolved.level);
       } catch {
         // Offline safe fallback
       }

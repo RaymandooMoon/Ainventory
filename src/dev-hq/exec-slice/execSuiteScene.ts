@@ -92,6 +92,7 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   st.roomFadeAlpha = 0; // Smooth 350ms room switch cross-fade veil
   st.solarHour = options.initialHour ?? 20.5;
   st.weather = options.initialWeather ?? 'clear';
+  st.weatherLevel = options.initialWeatherLevel ?? 2;
   st.curtainsClosed = false;
   st.curtainAlpha = 0;
   st.lightsMode = 'auto';
@@ -595,9 +596,10 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     applyPackInternal(st.activePack);
   }
 
-  const particles: WeatherParticle[] = Array.from({ length: 72 }, (_, i) => ({
-    u: 0.23 + ((i * 37) % 100) * 0.0025,
-    v: 0.12 + ((i * 53) % 100) * 0.0046,
+  // Quasi-random golden-ratio seeding keeps every prefix (level 1 / 2 / 3) evenly spread across the glass.
+  const particles: WeatherParticle[] = Array.from({ length: 180 }, (_, i) => ({
+    u: 0.235 + ((i * 0.61803398875) % 1) * 0.238,
+    v: 0.125 + (((i * 0.38196601125 + (i % 7) * 0.137) % 1)) * 0.445,
     speed: 0.18 + (i % 7) * 0.045,
     size: 1.2 + (i % 4) * 0.7,
     drift: -0.04 + (i % 5) * 0.015,

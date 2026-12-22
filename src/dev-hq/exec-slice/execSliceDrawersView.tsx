@@ -6,7 +6,7 @@ import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
 import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
-import { WEATHER_OPTIONS, TIME_PRESETS, APP_EVENTS } from './execSliceShared.ts';
+import { WEATHER_OPTIONS, WEATHER_LEVEL_OPTIONS, TIME_PRESETS, APP_EVENTS, weatherHasLevels } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
@@ -155,7 +155,7 @@ export function renderDrawers(
 export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, showWalkmask, setShowWalkmask, hudHidden, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, initialProbeDone, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount } = v;
+  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, initialProbeDone, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount } = v;
   return (
 !hudHidden && !publicViewMode && (
         <footer
@@ -441,7 +441,7 @@ export function renderBottomDock(
 
               <span style={{ opacity: 0.25 }}>|</span>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
                 {WEATHER_OPTIONS.map((wo) => (
                   <button
                     key={wo.key}
@@ -462,6 +462,49 @@ export function renderBottomDock(
                     {wo.label}
                   </button>
                 ))}
+                {weatherHasLevels(weather) && (
+                  <div
+                    role="group"
+                    aria-label="날씨 강도"
+                    data-testid="slice-weather-level-group"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 2,
+                      marginLeft: 4,
+                      padding: 2,
+                      borderRadius: 999,
+                      border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                      background: isNoir ? 'rgba(255,255,255,0.06)' : 'rgba(24,24,27,0.05)',
+                    }}
+                  >
+                    {WEATHER_LEVEL_OPTIONS.map((lo) => {
+                      const active = weatherLevel === lo.level;
+                      return (
+                        <button
+                          key={lo.level}
+                          type="button"
+                          data-testid={`slice-level-${lo.level}`}
+                          aria-pressed={active}
+                          onClick={() => setWeatherLevel(lo.level)}
+                          style={{
+                            padding: '2.5px 8px',
+                            borderRadius: 999,
+                            border: 'none',
+                            background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
+                            color: active ? (isNoir ? '#18181B' : '#FFFFFF') : 'inherit',
+                            fontSize: 10.5,
+                            fontWeight: active ? 700 : 600,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {lo.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 

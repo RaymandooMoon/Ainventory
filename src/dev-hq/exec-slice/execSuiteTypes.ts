@@ -20,6 +20,7 @@ import {
   type AutonomousDecisionLog,
   type ExternalBrainDecision,
   type SliceWeatherKind,
+  type SliceWeatherLevel,
 } from './execAutonomousLife.ts';
 import {
   type AgentSlotType,
@@ -134,7 +135,8 @@ export interface ExecSuiteController {
   setFollowActor: (actorId: ExecId | null) => void;
   toggleDeskProp: (actorId: ExecId, prop: DeskPropId, value?: boolean) => void;
   setSolarHour: (hour: number) => void;
-  setWeather: (weather: SliceWeatherKind) => void;
+  setWeather: (weather: SliceWeatherKind, level?: SliceWeatherLevel) => void;
+  setWeatherLevel: (level: SliceWeatherLevel) => void;
   setCurtainsClosed: (closed: boolean) => void;
   setLightsMode: (mode: LightsMode) => void;
   setShowWalkmask: (show: boolean) => void;
@@ -187,6 +189,7 @@ export interface ExecSceneMutableState {
   roomFadeAlpha: number;
   solarHour: number;
   weather: SliceWeatherKind;
+  weatherLevel: SliceWeatherLevel;
   curtainsClosed: boolean;
   curtainAlpha: number;
   lightsMode: LightsMode;
@@ -215,6 +218,7 @@ export type ExecSuiteMountOptions = {
     initialRoomId?: RoomId;
     initialHour?: number;
     initialWeather?: SliceWeatherKind;
+    initialWeatherLevel?: SliceWeatherLevel;
     officePack?: OfficePackManifest;
     onSelectActor?: (actor: ExecLiveActorState | null) => void;
     onClickDeskProp?: (actorId: ExecId, prop: DeskPropId) => void;
