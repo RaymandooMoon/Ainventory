@@ -323,7 +323,7 @@ export function waveEnvelope(elapsed, duration = WAVE_DURATION) {
 }
 
 const KEEP_CLEAR = [
-  '.site-landing-title', '.site-hero-title', '.site-hero-eyebrow', '.site-hero-subtitle', '.site-hero-inception',
+  '.site-landing-title', '.site-hero-title', '.site-hero-eyebrow', '.site-hero-subtitle', '.site-hero-tech', '.site-hero-inception',
   '.site-bottombar', '.site-hero-motion-strip',
 ].join(', ');
 

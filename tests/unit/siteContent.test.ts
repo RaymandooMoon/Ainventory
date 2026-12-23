@@ -21,6 +21,11 @@ import {
   type SiteTheme,
 } from '../../src/site/siteContent.ts';
 
+const HERO_TECH = {
+  ko: 'Gemini · Google Cloud 기반',
+  en: 'Built with Gemini on Google Cloud',
+};
+
 describe('ainvtry.com official site content & icon-first architecture contract', () => {
   it('aligns domain, contact email, founder identity, and stage/view mapping for startup verification', () => {
     assert.equal(SITE_META.domain, 'ainvtry.com');
@@ -265,6 +270,8 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         ? '내 옷장을 폰에 담고, 입기 전에 입어보세요'
         : 'Put your wardrobe in your phone and try it on before you wear it');
       assert.equal(copy.hero.tryCta, isKo ? '로그인 없이 체험하기' : 'Try without signing in');
+      assert.equal(copy.hero.heroTech, HERO_TECH[lang]);
+      assert.equal(copy.hero.overviewCta, isKo ? '소개 1장' : 'Overview');
       assert.equal(copy.hero.irCta, isKo ? 'IR 자료' : 'IR Deck');
       assert.equal(
         copy.hero.previewAlt,
@@ -595,7 +602,8 @@ describe('ainvtry.com official site content & icon-first architecture contract',
 
     const siteIndexHtml = fs.readFileSync(path.join(siteRoot, 'index.html'), 'utf8');
     assert.ok(siteIndexHtml.includes('content="noai, noimageai"'));
-    assert.ok(!/Gemini/i.test(siteIndexHtml), 'site/index.html must not expose AI vendor name');
+    const unapprovedHtml = siteIndexHtml.replaceAll(HERO_TECH.en, '').replaceAll(HERO_TECH.ko, '');
+    assert.ok(!/Gemini/i.test(unapprovedHtml), 'site/index.html must not expose AI vendor name');
 
     const docsIrHtml = fs.readFileSync(docsIrPath, 'utf8');
     assert.ok(
@@ -606,10 +614,12 @@ describe('ainvtry.com official site content & icon-first architecture contract',
     // Stage 4: Zero confidential pricing, take rates, profit margins, partner stores, or Gemini leakage in public copy
     for (const lang of ['en', 'ko'] as const) {
       const copy = SITE_COPY[lang];
-      // The owner approved naming the AI processor in the face-photo notice and the privacy summary only.
+      // The owner approved naming the AI processor in the hero credit, face-photo notice and privacy summary only.
       const { privacySections, ...legalRest } = copy.legal;
       assert.ok(JSON.stringify(privacySections).includes('Google Gemini'), `[${lang}] Privacy summary must name the processor`);
-      const serialized = JSON.stringify({ ...copy, legal: legalRest }).replaceAll(FACE_PHOTO_NOTICE[lang], '');
+      const serialized = JSON.stringify({ ...copy, legal: legalRest })
+        .replace(`"heroTech":"${HERO_TECH[lang]}"`, '')
+        .replaceAll(FACE_PHOTO_NOTICE[lang], '');
       for (const secret of [
         '6,900',
         '6.9–9.9K',

@@ -70,6 +70,7 @@
   };
 
   const TEXT_EN = {
+    '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.': 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
     '$9.81B ➔ $23.94B · 매년 19.5% 성장': '$9.81B ➔ $23.94B · 19.5% CAGR',
     '(Mordor 2026)': '(Mordor 2026)',
     '(ThredUp 2026)': '(ThredUp 2026)',
@@ -2636,7 +2637,7 @@
       case 'hero.titleLead':
         return 'Welcome to your';
       case 'hero.subtitle':
-        return 'Compare before you shop, preview for today’s weather, and turn unworn clothes into cash or donations.';
+        return TEXT_EN[raw.trim()] ?? raw;
       case 'hero.secondaryCta':
         return 'Contact Founder';
       case 'hero.tocCover':

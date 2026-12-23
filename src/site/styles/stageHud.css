@@ -2018,6 +2018,13 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: var(--ink-secondary);
 }
 
+.hud-ai-tag {
+  padding: 1px 5px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-pill);
+  font-size: 0.68rem;
+}
+
 .hud-founder-hiring {
   display: flex;
   flex-direction: column;

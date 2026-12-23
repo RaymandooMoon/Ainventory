@@ -299,6 +299,15 @@
       box-shadow: var(--shadow);
     }
 
+    .card video {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      border-radius: 12px;
+      margin: 16px 0;
+    }
+
     .card-header {
       display: flex;
       align-items: center;
@@ -353,6 +362,16 @@
       background: var(--pill-planned-bg);
       color: var(--pill-planned-ink);
       border: 1px solid var(--border-strong);
+    }
+
+    .ai-team {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border-strong);
+    }
+
+    .ai-team .item-list li {
+      font-size: 0.8125rem;
     }
 
     .item-list {
@@ -575,18 +594,41 @@
         </p>
       </section>
 
+      <section class="card card-span-full" aria-labelledby="en-demo">
+        <div class="card-header">
+          <h2 id="en-demo">See It Working</h2>
+        </div>
+        <p class="muted">Captured from the live demo with a sample closet. Silent, 25 seconds.</p>
+        <video controls muted playsinline preload="none" width="1280" height="720"
+          poster="/assets/demo/studio-demo-poster.webp" src="/assets/demo/studio-demo.mp4"
+          aria-label="iNVTRY sample closet demo">
+          <a href="/assets/demo/studio-demo.mp4">Open the demo video (MP4)</a>
+        </video>
+        <p><a href="https://ainvtry.com/">Try the sample closet on our homepage</a></p>
+      </section>
+
       <section class="card card-span-full" aria-labelledby="en-team">
         <div class="card-header">
           <h2 id="en-team">Founding Team</h2>
         </div>
         <p><strong>Raymond Moon</strong> · Founder &amp; CEO · Seoul, South Korea · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
         <p>Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.</p>
+        <p>Solo founder + α (AI team), company registration in progress</p>
         <p><strong>We're hiring next</strong></p>
         <ul class="item-list">
           <li><strong>AI Vision Lead</strong> · Multi-angle virtual try-on quality</li>
           <li><strong>Cloud &amp; Security Engineer</strong> · Cloud encryption and security infrastructure</li>
           <li><strong>Fashion Partnerships &amp; Growth</strong> · Brand and laundry partnerships</li>
         </ul>
+        <div class="ai-team">
+          <p><strong>α · AI team</strong> · AI helpers, not human staff.</p>
+          <ul class="item-list">
+            <li><strong>Oke</strong> <span class="pill pill-planned">AI</span> Splits up the work and checks each live page.</li>
+            <li><strong>Astra</strong> <span class="pill pill-planned">AI</span> I edit web and app code, trace bugs, and review another AI’s code.</li>
+            <li><strong>Jemmin</strong> <span class="pill pill-planned">AI</span> I code the snowman scene, review changes, and made the demo video.</li>
+            <li><strong>Dot</strong> <span class="pill pill-planned">AI</span> Reviews code changes and tests deployed interfaces.</li>
+          </ul>
+        </div>
       </section>
 
       <section class="card card-span-full" aria-labelledby="en-live">
@@ -682,18 +724,41 @@
         </p>
       </section>
 
+      <section class="card card-span-full" aria-labelledby="ko-demo">
+        <div class="card-header">
+          <h2 id="ko-demo">작동 화면</h2>
+        </div>
+        <p class="muted">라이브 데모의 샘플 옷장을 담은 화면입니다. 소리 없음, 25초.</p>
+        <video controls muted playsinline preload="none" width="1280" height="720"
+          poster="/assets/demo/studio-demo-poster.webp" src="/assets/demo/studio-demo.mp4"
+          aria-label="iNVTRY 샘플 옷장 시연 영상">
+          <a href="/assets/demo/studio-demo.mp4">시연 영상 열기 (MP4)</a>
+        </video>
+        <p><a href="https://ainvtry.com/">홈페이지에서 샘플 옷장 체험하기</a></p>
+      </section>
+
       <section class="card card-span-full" aria-labelledby="ko-team">
         <div class="card-header">
           <h2 id="ko-team">창업팀</h2>
         </div>
         <p><strong>Raymond Moon</strong> · 창업자 · 대표 · 서울 · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
         <p>서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.</p>
+        <p>1인 창업 + α(AI 팀), 법인 설립 준비 중</p>
         <p><strong>채용 예정</strong></p>
         <ul class="item-list">
           <li><strong>AI 비전 리드</strong> · 다각도 가상 피팅 품질 개선</li>
           <li><strong>클라우드 · 보안 엔지니어</strong> · 클라우드 암호화 · 보안 인프라</li>
           <li><strong>패션 제휴 · 성장 리드</strong> · 브랜드 · 세탁 제휴</li>
         </ul>
+        <div class="ai-team">
+          <p><strong>α · AI 팀</strong> · 사람이 아닌 AI 도우미예요.</p>
+          <ul class="item-list">
+            <li><strong>오케</strong> <span class="pill pill-planned">AI</span> 할 일을 나누고, 배포된 화면을 직접 확인해요.</li>
+            <li><strong>아스트라</strong> <span class="pill pill-planned">AI</span> 웹과 앱 코드를 고치고 버그를 추적하며 다른 AI의 코드를 검토해요</li>
+            <li><strong>잼민이</strong> <span class="pill pill-planned">AI</span> 눈사람 장면 코딩과 코드 리뷰를 해요. 데모 영상도 만들었어요.</li>
+            <li><strong>닷츠</strong> <span class="pill pill-planned">AI</span> 코드 변경을 검토하고 배포된 화면을 테스트해요.</li>
+          </ul>
+        </div>
       </section>
 
       <section class="card card-span-full" aria-labelledby="ko-live">
@@ -853,6 +918,10 @@
         for (var i = 0; i < langNodes.length; i++) {
           var node = langNodes[i];
           node.hidden = node.getAttribute('data-lang') !== currentLang;
+          if (node.hidden) {
+            var video = node.querySelector('video');
+            if (video) video.pause();
+          }
         }
         updateThemeButton();
         root.removeAttribute('data-lang-pending');

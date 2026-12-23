@@ -17,7 +17,7 @@
     "kicker": "The CyberTrunk",
     "titleLead": "어서 오세요, 당신의 인벤토리에",
     "titleAccent": "iNVTRY",
-    "subtitle": "쇼핑 전엔 내 옷과 비교하고, 날씨에 맞게 미리 입혀보고, 잠든 옷은 현금과 기부로.",
+    "subtitle": "사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.",
     "secondaryCta": "창업자 문의",
     "tocCover": "01 · 표지 — 어서 오세요, 당신의 인벤토리에 · iNVTRY",
     "tocAgendaItem": "어서 오세요, 당신의 인벤토리에",
@@ -25,7 +25,7 @@
       "kicker": "The CyberTrunk",
       "titleLead": "Welcome to your",
       "titleAccent": "iNVTRY",
-      "subtitle": "Compare before you shop, preview for today’s weather, and turn unworn clothes into cash or donations.",
+      "subtitle": "Buy, wear, care, pass on. Manage the full lifecycle of your clothes.",
       "secondaryCta": "Contact Founder"
     }
   },
@@ -59,10 +59,10 @@
     "unitSuites": 207,
     "apiSuites": 68,
     "e2eSuites": 23,
-    "caseCount": 1938,
-    "roundedPlus": "1930+",
-    "summaryShort": "298개 묶음 · 1938개 검증 통과",
-    "summaryLine": "자동 품질 검증 298개 묶음(1938개 항목) · 웹·앱"
+    "caseCount": 1940,
+    "roundedPlus": "1940+",
+    "summaryShort": "298개 묶음 · 1940개 검증 통과",
+    "summaryLine": "자동 품질 검증 298개 묶음(1940개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,

@@ -798,6 +798,7 @@ export function AboutStageHud({
               </div>
             </div>
             <p className="hud-founder-bio">{vision.founderBio}</p>
+            <p className="hud-founder-bio">{vision.founderStatus}</p>
             <div className="hud-founder-hiring">
               <span className="hud-founder-hiring-title">{vision.hiringTitle}</span>
               <ul>
@@ -805,6 +806,18 @@ export function AboutStageHud({
                   <li key={role.title}>
                     <strong>{role.title}</strong>
                     <span>{role.focus}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="hud-founder-hiring">
+              <span className="hud-founder-hiring-title">{vision.aiTeamTitle}</span>
+              <p className="hud-founder-bio">{vision.aiTeamNote}</p>
+              <ul>
+                {vision.aiTeam.map((member) => (
+                  <li key={member.name}>
+                    <strong>{member.name} <span className="hud-ai-tag">AI</span></strong>
+                    <span>{member.line}</span>
                   </li>
                 ))}
               </ul>
