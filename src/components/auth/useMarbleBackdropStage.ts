@@ -78,6 +78,7 @@ export interface MarbleStrikeController {
   ) => boolean;
   readonly cancelStrike: () => void;
   readonly getPendingTarget: () => HTMLElement | null;
+  readonly getMarblePoint: () => { x: number; y: number } | null;
 }
 
 export interface UseMarbleBackdropStageOptions {
@@ -342,6 +343,7 @@ export function useMarbleBackdropStage(
     let cachedTargets: CachedTarget[] = [];
     let cachedStageRect: DOMRect | null = null;
     let cacheTimestamp = 0;
+    let isContextLost = false;
     let globalHitCooldownUntil = 0;
     let floorRailCooldownUntil = 0;
     const perTargetCooldown = new WeakMap<HTMLElement, number>();
@@ -476,6 +478,9 @@ export function useMarbleBackdropStage(
       }
     };
 
+    // Borrowed by the snow simulation, which consumes both coordinates immediately.
+    const marblePoint = { x: 0, y: 0 };
+    let gazeSnapshot: MarbleStepSnapshot | undefined;
     const strikeController: MarbleStrikeController = {
       launchStrike(targetEl, onImpact, strikeOpts) {
         const ctrl = controllerRef.current;
@@ -621,10 +626,43 @@ export function useMarbleBackdropStage(
       getPendingTarget() {
         return pendingStrike?.el ?? null;
       },
+      getMarblePoint() {
+        const ctrl = controllerRef.current;
+        const opts = optionsRef.current;
+        if (
+          !ctrl ||
+          !ctrl.getMarbleSnapshot ||
+          pausedModeRef.current ||
+          document.hidden ||
+          reducedMotion ||
+          isContextLost ||
+          opts.disableHeroMarbleInput ||
+          opts.externalMarbleHidden ||
+          stageModeRef.current === 'portal'
+        ) {
+          return null;
+        }
+        const stageRect = cachedStageRect ?? stageEl.getBoundingClientRect();
+        if (!cachedStageRect && stageRect.width > 0 && stageRect.height > 0) {
+          cachedStageRect = stageRect;
+        }
+        if (stageRect.width <= 0 || stageRect.height <= 0) {
+          return null;
+        }
+        const snap = ctrl.getMarbleSnapshot(gazeSnapshot);
+        if (!snap || !Number.isFinite(snap.u) || !Number.isFinite(snap.v)) {
+          return null;
+        }
+        gazeSnapshot = snap;
+        marblePoint.x = stageRect.left + snap.u * stageRect.width;
+        marblePoint.y = stageRect.top + (1 - snap.v) * stageRect.height;
+        return marblePoint;
+      },
     };
 
     const invalidateCache = () => {
       cacheTimestamp = 0;
+      cachedStageRect = null;
     };
     invalidateCacheRef.current = invalidateCache;
 
@@ -892,6 +930,7 @@ export function useMarbleBackdropStage(
             : undefined,
           onContextLostChange: (lost) => {
             initialContextLost = lost;
+            isContextLost = lost;
             if (lost && pendingStrike && !pendingStrike.impactFired) {
               const interrupted = pendingStrike;
               clearPendingStrike(false);
@@ -1567,6 +1606,7 @@ export function useMarbleBackdropStage(
     const handleResize = () => {
       invalidateCache();
       const rect = stageEl.getBoundingClientRect();
+      cachedStageRect = rect;
       controller.resize(
         Math.max(1, Math.round(rect.width || window.innerWidth)),
         Math.max(1, Math.round(rect.height || window.innerHeight))

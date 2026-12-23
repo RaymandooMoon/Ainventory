@@ -97,6 +97,231 @@ export function flakeAlpha(x, y, radius, boxes) {
   return smoothstep(0, 10, distance - radius);
 }
 
+// --- Pure Gaze & Gesture Maths (shared by 2D and 3D renderers) ---
+export const GAZE_SCALE_PX = 220;
+export const GAZE_SMOOTH_TIME = 0.18;
+export const LOOK_AROUND_DURATION = 2.2;
+export const WAVE_DURATION = 1.5;
+
+const GAZE_YAW_MAX = 0.26;
+const GAZE_PITCH_MAX = 0.16;
+const GAZE_EYE_X_MAX = 1.3;
+const GAZE_EYE_Y_MAX = 1.2;
+const GAZE_GLINT_X_MAX = 0.5;
+const GAZE_GLINT_Y_MAX = 0.45;
+const MOUSE_REST_SEC = 5;
+const GAZE_POLL_INTERVAL = 0.05;
+const MARBLE_REST_SEC = 3;
+const MARBLE_REST_PX = 8;
+const LOOK_AROUND_MIN = 9;
+const LOOK_AROUND_MAX = 16;
+const IDLE_WAVE_MIN = 40;
+const IDLE_WAVE_MAX = 70;
+const WAVE_COOLDOWN = 4;
+const POST_HIT_WAVE_DELAY = 0.9;
+
+export function nextSeed(seed) {
+  return (Math.imul(seed | 0, 1664525) + 1013904223) >>> 0;
+}
+
+export function seedUnit(seed) {
+  return (seed >>> 0) / 4294967296;
+}
+
+/**
+ * Smoothly saturating unit-circle gaze direction from head centre to target.
+ * @param {number} dx
+ * @param {number} dy
+ * @param {number} [scalePx]
+ * @param {{ x: number, y: number } | null} [out]
+ */
+export function gazeDirection(dx, dy, scalePx = GAZE_SCALE_PX, out = null) {
+  const res = out || { x: 0, y: 0 };
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(scalePx) || scalePx <= 0) {
+    res.x = 0;
+    res.y = 0;
+    return res;
+  }
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 1e-6) {
+    res.x = 0;
+    res.y = 0;
+    return res;
+  }
+  const mag = Math.tanh(dist / scalePx);
+  res.x = (dx / dist) * mag;
+  res.y = (dy / dist) * mag;
+  return res;
+}
+
+/**
+ * Critically damped spring step with exact exponential decay and zero overshoot.
+ * @param {number} value
+ * @param {number} velocity
+ * @param {number} target
+ * @param {number} smoothTime
+ * @param {number} dt
+ * @param {{ value: number, velocity: number } | null} [out]
+ */
+export function stepDamped(value, velocity, target, smoothTime, dt, out = null) {
+  const res = out || { value: 0, velocity: 0 };
+  const v = Number.isFinite(value) ? value : 0;
+  const vel = Number.isFinite(velocity) ? velocity : 0;
+  const tgt = Number.isFinite(target) ? target : 0;
+  if (!Number.isFinite(dt) || dt <= 0) {
+    res.value = v;
+    res.velocity = vel;
+    return res;
+  }
+  if (!Number.isFinite(smoothTime) || smoothTime <= 1e-5) {
+    res.value = tgt;
+    res.velocity = 0;
+    return res;
+  }
+  const omega = 2 / smoothTime;
+  const exp = Math.exp(-omega * dt);
+  const diff = v - tgt;
+  const temp = (vel + omega * diff) * dt;
+  let nextVel = (vel - omega * temp) * exp;
+  let nextVal = tgt + (diff + temp) * exp;
+  const toTarget = tgt - v;
+  const pastTarget = nextVal - tgt;
+  if (toTarget * pastTarget > 0 || (toTarget === 0 && pastTarget !== 0)) {
+    nextVal = tgt;
+    nextVel = 0;
+  }
+  res.value = nextVal;
+  res.velocity = nextVel;
+  return res;
+}
+
+/**
+ * Maps normalized gaze ([-1, 1], +x right, +y down) into head, eye and glint offsets.
+ * @param {number} gazeX
+ * @param {number} gazeY
+ * @param {{ yaw: number, pitch: number, eyeX: number, eyeY: number, glintX: number, glintY: number } | null} [out]
+ */
+export function gazePose(gazeX, gazeY, out = null) {
+  const res = out || { yaw: 0, pitch: 0, eyeX: 0, eyeY: 0, glintX: 0, glintY: 0 };
+  const gx = Number.isFinite(gazeX) ? clamp(gazeX, -1, 1) : 0;
+  const gy = Number.isFinite(gazeY) ? clamp(gazeY, -1, 1) : 0;
+  res.yaw = gx * GAZE_YAW_MAX;
+  res.pitch = gy * GAZE_PITCH_MAX;
+  res.eyeX = gx * GAZE_EYE_X_MAX;
+  res.eyeY = gy * GAZE_EYE_Y_MAX;
+  res.glintX = gx * GAZE_GLINT_X_MAX;
+  res.glintY = gy * GAZE_GLINT_Y_MAX;
+  return res;
+}
+
+/**
+ * Orthographically projects a face-local point (x right, y down) on a sphere of
+ * given radius rotated by yaw (+right) and pitch (+down), matching Three.js XYZ order.
+ * @param {number} x
+ * @param {number} y
+ * @param {number} radius
+ * @param {number} yaw
+ * @param {number} pitch
+ * @param {{ x: number, y: number, z: number, scaleX: number, scaleY: number } | null} [out]
+ */
+export function projectFacePoint(x, y, radius, yaw, pitch, out = null) {
+  const res = out || { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
+  const R = Number.isFinite(radius) && radius > 1e-4 ? radius : 1;
+  const yawC = Number.isFinite(yaw) ? clamp(yaw, -1.2, 1.2) : 0;
+  const pitchC = Number.isFinite(pitch) ? clamp(pitch, -1.2, 1.2) : 0;
+  let px = Number.isFinite(x) ? x : 0;
+  let py = Number.isFinite(y) ? y : 0;
+  const maxR = R * 0.985;
+  const r2 = px * px + py * py;
+  if (r2 > maxR * maxR) {
+    const k = maxR / Math.sqrt(r2);
+    px *= k;
+    py *= k;
+  }
+  const z0 = Math.sqrt(Math.max(0, R * R - px * px - py * py));
+  const cy = Math.cos(yawC), sy = Math.sin(yawC);
+  const cp = Math.cos(pitchC), sp = Math.sin(pitchC);
+  const x1 = px * cy + z0 * sy;
+  const z1 = -px * sy + z0 * cy;
+  const y2 = py * cp + z1 * sp;
+  const z2 = -py * sp + z1 * cp;
+  const ax = Math.asin(clamp(px / R, -0.985, 0.985));
+  const ay = Math.asin(clamp(py / R, -0.985, 0.985));
+  const cosX0 = Math.max(0.2, Math.cos(ax));
+  const cosY0 = Math.max(0.2, Math.cos(ay));
+  res.x = x1;
+  res.y = y2;
+  res.z = z2;
+  res.scaleX = clamp(Math.cos(clamp(ax + yawC, -1.4, 1.4)) / cosX0, 0.35, 1.15);
+  res.scaleY = clamp(Math.cos(clamp(ay + pitchC, -1.4, 1.4)) / cosY0, 0.35, 1.15);
+  return res;
+}
+
+/**
+ * Idle look-around glance: left hold, right hold, return to centre, with slight head tilt.
+ * @param {number} elapsed
+ * @param {number} [duration]
+ * @param {{ gazeX: number, gazeY: number, tilt: number } | null} [out]
+ */
+export function lookAroundPose(elapsed, duration = LOOK_AROUND_DURATION, out = null) {
+  const res = out || { gazeX: 0, gazeY: 0, tilt: 0 };
+  if (!Number.isFinite(elapsed) || !Number.isFinite(duration) || duration <= 0 || elapsed <= 0 || elapsed >= duration) {
+    res.gazeX = 0;
+    res.gazeY = 0;
+    res.tilt = 0;
+    return res;
+  }
+  const u = elapsed / duration;
+  let gx = 0;
+  let gy = 0;
+  let tilt = 0;
+  if (u < 0.16) {
+    const t = smoothstep(0, 0.16, u);
+    gx = -0.78 * t;
+    gy = -0.06 * t;
+    tilt = 0.05 * t;
+  } else if (u < 0.39) {
+    gx = -0.78;
+    gy = -0.06;
+    tilt = 0.05;
+  } else if (u < 0.57) {
+    const t = smoothstep(0.39, 0.57, u);
+    gx = lerp(-0.78, 0.78, t);
+    gy = lerp(-0.06, -0.04, t);
+    tilt = lerp(0.05, -0.05, t);
+  } else if (u < 0.8) {
+    gx = 0.78;
+    gy = -0.04;
+    tilt = -0.05;
+  } else {
+    const t = smoothstep(0.8, 1, u);
+    gx = lerp(0.78, 0, t);
+    gy = lerp(-0.04, 0, t);
+    tilt = lerp(-0.05, 0, t);
+  }
+  res.gazeX = gx;
+  res.gazeY = gy;
+  res.tilt = tilt;
+  return res;
+}
+
+/**
+ * Smooth left-arm wave envelope: ease up, 3 swings, ease down.
+ * @param {number} elapsed
+ * @param {number} [duration]
+ */
+export function waveEnvelope(elapsed, duration = WAVE_DURATION) {
+  if (!Number.isFinite(elapsed) || !Number.isFinite(duration) || duration <= 0 || elapsed <= 0 || elapsed >= duration) {
+    return 0;
+  }
+  const u = elapsed / duration;
+  const up = smoothstep(0, 0.22, u);
+  const down = 1 - smoothstep(0.78, 1, u);
+  const env = up * down;
+  const swingPhase = clamp((u - 0.16) / 0.68, 0, 1) * Math.PI * 6;
+  return env * (1.18 + 0.28 * Math.sin(swingPhase));
+}
+
 const KEEP_CLEAR = [
   '.site-landing-title', '.site-hero-title', '.site-hero-eyebrow', '.site-hero-subtitle', '.site-hero-inception',
   '.site-bottombar', '.site-hero-motion-strip',
@@ -113,6 +338,7 @@ const KEEP_CLEAR = [
  *   dock?: HTMLElement | null,
  *   getCapElements: () => SnowCapElement[],
  *   getDockButtons: () => HTMLElement[],
+ *   getGazePoint?: () => ({ x: number, y: number } | null),
  *   manButton?: HTMLButtonElement | null,
  *   reducedMotion?: boolean,
  *   theme?: SnowTheme,
@@ -155,6 +381,7 @@ export function createSnowScene({
   dock = null,
   getCapElements,
   getDockButtons,
+  getGazePoint = null,
   manButton = null,
   reducedMotion = false,
   theme = 'dark',
@@ -170,18 +397,60 @@ export function createSnowScene({
   let last = 0;
   let firstFrameFired = false;
   let snowmanShown = false;
+  let firstAdultWaved = false;
   let wantsDock = true;
   let manOpacity = 1;
   let atDock = true;
   let dockAnchor = null;
   let footCap = null;
   let footerAnchor = null;
-  let reactionUntil = 0;
+  let reactionTimer = 0;
   let expectTimer = 0;
+  let expectingHighFive = false;
   let capsMoving = true;
   let hasActiveParticles = false;
   let shadowDirty = true;
   let nextCapIdx = 0;
+
+  // Cached stage viewport offset (updated only by measureLayout / init).
+  let stageLeft = 0;
+  let stageTop = 0;
+
+  // Living gaze & gesture state (zero allocations per frame).
+  let rngSeed = 0x51a7c3d1;
+  const randomRange = (min, max) => {
+    rngSeed = nextSeed(rngSeed);
+    return lerp(min, max, seedUnit(rngSeed));
+  };
+  let mouseSeen = false;
+  let mouseInside = false;
+  let mouseClientX = 0;
+  let mouseClientY = 0;
+  let mouseIdleTime = 0;
+  let gazePollCooldown = 0;
+  let marbleHasPoint = false;
+  let marbleClientX = 0;
+  let marbleClientY = 0;
+  let marbleRestX = 0;
+  let marbleRestY = 0;
+  let marbleRestTime = 0;
+  let targetGazeX = 0;
+  let targetGazeY = 0;
+  let targetHeadTilt = 0;
+  let lookAroundTimer = 0;
+  let nextLookAroundIn = randomRange(LOOK_AROUND_MIN, LOOK_AROUND_MAX);
+  let nextIdleWaveIn = randomRange(IDLE_WAVE_MIN, IDLE_WAVE_MAX);
+  let waveCooldown = 0;
+  let waveSource = '';
+  let postHitWaveArmed = false;
+  let postHitWaveTimer = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let wakeTimer = null;
+
+  const tmpGaze = { x: 0, y: 0 };
+  const tmpDamp = { value: 0, velocity: 0 };
+  const tmpLook = { gazeX: 0, gazeY: 0, tilt: 0 };
+  const tmpPose = { yaw: 0, pitch: 0, eyeX: 0, eyeY: 0, glintX: 0, glintY: 0 };
 
   const parseLevel = lv => {
     const map = { stop: 0, light: 1, medium: 2, strong: 3 };
@@ -226,10 +495,15 @@ export function createSnowScene({
   paintFlake();
 
   const spriteScale = () => state.theme === 'light' ? 2.2 : 1;
+  const flakePaint = { x: 0, y: 0, diameter: 0, alpha: 0 };
   function flakeStyle(f) {
     const x = f.x * state.W, y = f.y * state.H;
     const diameter = (state.W < 620 ? 1.5 : 2) * (1 + f.sz) * spriteScale();
-    return { x, y, diameter, alpha: flakeAlpha(x, y, diameter / 2, keepClear) };
+    flakePaint.x = x;
+    flakePaint.y = y;
+    flakePaint.diameter = diameter;
+    flakePaint.alpha = flakeAlpha(x, y, diameter / 2, keepClear);
+    return flakePaint;
   }
 
   // Cosine spacing gives the rounded tips extra samples without increasing
@@ -367,7 +641,14 @@ export function createSnowScene({
     scarfAngle: 0, scarfVel: 0,
     nodAngle: 0, nodVel: 0, lookY: 0, targetLookY: 0,
     armLift: 0, armLiftVel: 0,
-    waveTimer: 0, recoilX: 0, recoilVel: 0, squash: 0, squashVel: 0
+    waveTimer: 0, waveDuration: WAVE_DURATION, waveAngle: 0,
+    recoilX: 0, recoilVel: 0, squash: 0, squashVel: 0,
+    gazeX: 0, gazeY: 0,
+    gazeVelX: 0, gazeVelY: 0,
+    headYaw: 0, headPitch: 0, headRoll: 0, blink: 1, leftLift: 0, rightLift: 0,
+    headTilt: 0, headTiltVel: 0,
+    eyeX: 0, eyeY: 0,
+    glintX: 0, glintY: 0
   };
 
   function snowmanAnchor() {
@@ -390,14 +671,23 @@ export function createSnowScene({
 
   // The actual 04 cap occludes the feet. Track its moving edge as snow
   // shakes off and regrows, without adding a second surface or outline.
+  const feetContact = { y: 0, width: 0, height: 0 };
   function contact(g, k) {
     const radius = lerp(17.8, 25.8, smoothstep(1, 3, g));
-    if (!atDock || !footCap) return { y: 0, width: radius * 1.65, height: 6 };
+    if (!atDock || !footCap) {
+      feetContact.y = 0;
+      feetContact.width = radius * 1.65;
+      feetContact.height = 6;
+      return feetContact;
+    }
     const x = man.x + man.recoilX - footCap.rect.x;
     let i = 0;
     while (i < footCap.segs && footCap.profile[i].dx < x) i++;
     const y = -(footCap.rect.y + man.y + footCap.sections[i].top) / k;
-    return { y: clamp(y, 0, 16), width: radius * 2.24, height: 10 };
+    feetContact.y = clamp(y, 0, 16);
+    feetContact.width = radius * 2.24;
+    feetContact.height = 10;
+    return feetContact;
   }
 
   function measureFooter(sr) {
@@ -465,8 +755,41 @@ export function createSnowScene({
     }
   }
 
+  function cancelGestures() {
+    if (lookAroundTimer > 0) {
+      lookAroundTimer = 0;
+      nextLookAroundIn = randomRange(LOOK_AROUND_MIN, LOOK_AROUND_MAX);
+    }
+    man.waveTimer = 0;
+    man.waveAngle = 0;
+    man.leftLift = man.armLift;
+    man.headRoll -= man.headTilt;
+    man.headTilt = man.headTiltVel = 0;
+    waveSource = '';
+    postHitWaveTimer = 0;
+  }
+
+  function startWave(duration = WAVE_DURATION, source = 'click', applyCooldown = true) {
+    if (disposed || isReducedMotion || renderedGrowth() < 2.5) return false;
+    if (lookAroundTimer > 0) {
+      lookAroundTimer = 0;
+      nextLookAroundIn = randomRange(LOOK_AROUND_MIN, LOOK_AROUND_MAX);
+    }
+    man.waveDuration = duration;
+    man.waveTimer = duration;
+    man.waveAngle = 0;
+    man.leftLift = man.armLift;
+    man.headRoll -= man.headTilt;
+    man.headTilt = man.headTiltVel = 0;
+    waveSource = source;
+    if (applyCooldown) waveCooldown = WAVE_COOLDOWN;
+    resumeLoop();
+    return true;
+  }
+
   function hitSnowman(contactSpeed, contactHeightRatio = .65, fromLeft = true) {
     if (isReducedMotion || man.growth < .25) return;
+    cancelGestures();
     const dir = fromLeft ? 1 : -1;
     const g = man.growth;
     if (g < 1.5) {
@@ -499,12 +822,13 @@ export function createSnowScene({
 
   // --- External Marble / Button Triggers ---
   function expectHit(idx) {
-    if (disposed || isReducedMotion || !wantsDock || !atDock) return;
+    if (disposed || isReducedMotion || !started || document.hidden || !wantsDock || !atDock) return;
     resumeLoop();
-    if (idx === 3) {
-      if (man.growth >= 2.5) expectTimer = 1.4;
-      return;
-    }
+    cancelGestures();
+    expectTimer = 1.4;
+    expectingHighFive = idx === 3 && man.growth >= 2.5;
+    if (idx === 3) return;
+    postHitWaveArmed = false;
     const btns = getDockButtons ? getDockButtons() : [];
     const btn = btns[idx];
     if (!btn) return;
@@ -523,7 +847,7 @@ export function createSnowScene({
   }
 
   function hitDock(idx, impactX, speed = 600) {
-    if (disposed || isReducedMotion) return;
+    if (disposed || isReducedMotion || !started || document.hidden) return;
     resumeLoop();
     expectTimer = 0;
     const btns = getDockButtons ? getDockButtons() : [];
@@ -531,10 +855,13 @@ export function createSnowScene({
     const cap = btn ? caps.find(c => c.el === btn) : null;
     if (cap) shakeCap(cap, impactX ?? null);
     if (idx === 3 && wantsDock && atDock && man.growth >= .4) {
-      reactionUntil = performance.now() + 600;
+      const shouldQueueWave = postHitWaveArmed && man.growth >= 2.5;
+      postHitWaveArmed = false;
+      reactionTimer = .6;
       const highFive = man.growth >= 2.5;
       const fromLeft = impactX == null ? true : impactX <= man.x;
       hitSnowman(speed, highFive ? .9 : .65, fromLeft);
+      if (shouldQueueWave) postHitWaveTimer = POST_HIT_WAVE_DELAY;
       const cx = highFive ? man.x - 36.4 * man.scale : man.x - (man.growth < 1.5 ? 25 : 27) * man.scale;
       const cy = highFive ? man.y + 53.5 * man.scale : man.y + (man.growth < 1.5 ? 35 : 46) * man.scale;
       spawnBurst(cx, cy, highFive ? -95 : -45, 75, 10, 14, 10);
@@ -542,7 +869,7 @@ export function createSnowScene({
   }
 
   function shake(el) {
-    if (disposed || isReducedMotion || !el) return;
+    if (disposed || isReducedMotion || !started || document.hidden || !el) return;
     resumeLoop();
     const cap = caps.find(c => c.el === el);
     if (!cap) return;
@@ -585,20 +912,35 @@ export function createSnowScene({
 
   function resetPose() {
     expectTimer = 0;
+    reactionTimer = 0;
+    postHitWaveArmed = false;
+    postHitWaveTimer = 0;
+    lookAroundTimer = 0;
+    waveSource = '';
+    targetGazeX = 0;
+    targetGazeY = 0;
+    targetHeadTilt = 0;
     man.angle = 0; man.angVel = 0;
     man.scarfAngle = 0; man.scarfVel = 0;
     man.nodAngle = 0; man.nodVel = 0;
     man.lookY = 0; man.targetLookY = 0;
     man.armLift = 0; man.armLiftVel = 0;
-    man.waveTimer = 0;
+    man.waveTimer = 0; man.waveDuration = WAVE_DURATION; man.waveAngle = 0;
     man.recoilX = 0; man.recoilVel = 0;
     man.squash = 0; man.squashVel = 0;
+    man.gazeX = 0; man.gazeY = 0;
+    man.gazeVelX = 0; man.gazeVelY = 0;
+    man.headRoll = 0; man.blink = 1; man.leftLift = 0; man.rightLift = 0;
+    man.headYaw = 0; man.headPitch = 0;
+    man.headTilt = 0; man.headTiltVel = 0;
+    man.eyeX = 0; man.eyeY = 0;
+    man.glintX = 0; man.glintY = 0;
   }
 
   function setManVisible(visible) {
     if (disposed || wantsDock === visible) return;
     wantsDock = visible;
-    reactionUntil = 0;
+    reactionTimer = 0;
     if (!visible) {
       resetPose();
       if (state.intro.active) showAdult();
@@ -622,9 +964,11 @@ export function createSnowScene({
     if (next === isReducedMotion) return;
     isReducedMotion = next;
     if (isReducedMotion) {
-      pauseLoop();
+      waveCooldown = 0;
+      pauseLoop(false);
       finishMove();
-      reactionUntil = 0;
+      mouseInside = false;
+      marbleHasPoint = false;
       state.intro.active = false;
       state.intro.t = 0;
       resetPose();
@@ -642,6 +986,9 @@ export function createSnowScene({
       shadowDirty = true;
       drawFrame();
     } else if (started) {
+      gazePollCooldown = 0;
+      nextLookAroundIn = randomRange(LOOK_AROUND_MIN, LOOK_AROUND_MAX);
+      nextIdleWaveIn = randomRange(IDLE_WAVE_MIN, IDLE_WAVE_MAX);
       resumeLoop();
     }
   }
@@ -658,6 +1005,10 @@ export function createSnowScene({
       c.dirty = true;
     }
     capsMoving = !isReducedMotion;
+    if (!firstAdultWaved && !isReducedMotion && renderedGrowth() >= 2.5) {
+      firstAdultWaved = true;
+      startWave(WAVE_DURATION, 'first', false);
+    }
     updateManButton();
     shadowDirty = true;
     if (isReducedMotion) drawFrame();
@@ -676,11 +1027,13 @@ export function createSnowScene({
       shadowDirty = true;
       return;
     }
+    firstAdultWaved = state.level === 3;
     state.intro.active = true;
     state.intro.t = 0;
     man.growth = .05;
     man.targetGrowth = .1;
     man.waveTimer = 0;
+    man.waveAngle = 0;
     capsMoving = true;
     shadowDirty = true;
   }
@@ -749,6 +1102,7 @@ export function createSnowScene({
   function updateLayout() {
     capsMoving = false;
     const sr = stage.getBoundingClientRect();
+    stageLeft = sr.left; stageTop = sr.top;
     state.W = sr.width; state.H = sr.height;
     if (dock) {
       const dr = dock.getBoundingClientRect();
@@ -854,7 +1208,7 @@ export function createSnowScene({
       fading?.resize(state.W, state.H);
     }
     if (firstFrameFired && (isReducedMotion || !state.showFlakes)) drawFrame();
-    if (firstFrameFired && !state.showFlakes && isIdle()) pauseLoop();
+    if (firstFrameFired && !state.showFlakes && isIdle() && !mouseInside && !marbleHasPoint) pauseLoop(true);
     else resumeLoop();
   }
 
@@ -1139,7 +1493,7 @@ export function createSnowScene({
       const c = document.createElement('canvas'); c.width = c.height = 128;
       const g = c.getContext('2d');
       g.fillStyle = '#4a4a4a'; g.fillRect(0, 0, 128, 128);
-      for (let col = 0; col < 2; col++) for (let row = -1; row < 5; row++) for (const s of [-1, 1]) {
+      for (let col = 0; col < 2; col++) for (let row = -1; row < 5; row++) for (let s = -1; s <= 1; s += 2) {
         const cx = 32 + col * 64 + s * 14, cy = row * 32 + 16;
         g.save(); g.translate(cx, cy); g.rotate(s * -.5);
         const gr = g.createRadialGradient(-3, -4, 1, 0, 0, 22);
@@ -1249,20 +1603,20 @@ export function createSnowScene({
     eyeMat = new THREE.MeshPhysicalMaterial({ color: 0x0b0c10, roughness: .12, clearcoat: 1, clearcoatRoughness: .02, envMapIntensity: 1.3 });
     glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     const eyes = [];
-    for (const s of [-1, 1]) {
+    for (let s = -1; s <= 1; s += 2) {
       const ex = s * 6.9, ey = -.3, e = new THREE.Group();
       e.position.set(ex, ey, headPoint(ex, ey) - .3);
       e.rotation.set(.02, s * .42, 0);
       const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), eyeMat); ball.scale.set(2.4, 2.5, 1.5); e.add(ball);
       const g1 = new THREE.Mesh(new THREE.SphereGeometry(.66, 14, 10), glintMat); g1.position.set(-.72 - s * .25, .95, 1.22); g1.scale.z = .5;
       const g2 = new THREE.Mesh(new THREE.SphereGeometry(.34, 10, 8), glintMat); g2.position.set(.8 - s * .25, -.95, 1.22); g2.scale.z = .5;
-      e.add(g1, g2); headG.add(e); eyes.push(e);
+      e.add(g1, g2); headG.add(e); eyes.push({ group: e, side: s, g1, g2 });
     }
     const smilePts = Array.from({ length: 9 }, (_, i) => { const x = lerp(-1.75, 1.75, i / 8), y = -4.75 + .8 * (x / 1.75) ** 2; return new THREE.Vector3(x, y, headPoint(x, y) + .1); });
     headG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(smilePts), 24, .3, 10, false), eyeMat));
     for (const p of [smilePts[0], smilePts[8]]) { const b = new THREE.Mesh(new THREE.SphereGeometry(.3, 10, 8), eyeMat); b.position.copy(p); headG.add(b); }
     blushMat = new THREE.MeshBasicMaterial({ map: blobTex, color: 0xe8956e, transparent: true, opacity: .2, depthWrite: false });
-    for (const s of [-1, 1]) {
+    for (let s = -1; s <= 1; s += 2) {
       const bx = s * 9.6, by = -4.4, b = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 4.4), blushMat);
       b.position.set(bx, by, headPoint(bx, by) + .9); b.rotation.y = s * .62; b.rotation.x = .28; headG.add(b);
     }
@@ -1540,9 +1894,33 @@ export function createSnowScene({
         const hs = cur.hdR / HR;
         headG.position.set(-man.angVel * .12, cur.hdY + Math.sin(state.el * 1.6) * .18, 0);
         headG.scale.setScalar(hs);
-        headG.rotation.set(man.nodAngle - .02, man.lookY, Math.sin(state.el * 1.1) * .022 - man.angVel * .012);
-        const bl = state.el % 4.3, blink = bl < .16 ? Math.abs(bl / .08 - 1) : 1;
-        for (const e of eyes) e.scale.set(lerp(1.16, 1, smoothstep(1, 3, g)), Math.max(.08, blink) * lerp(1.16, 1, smoothstep(1, 3, g)), 1);
+        headG.rotation.set(
+          man.headPitch - .02,
+          man.headYaw,
+          man.headRoll
+        );
+        const blink = man.blink;
+        const eyeScaleBase = lerp(1.16, 1, smoothstep(1, 3, g));
+        for (const eye of eyes) {
+          const s = eye.side;
+          const ex = s * 6.9 + man.eyeX;
+          const ey = -.3 - man.eyeY;
+          eye.group.position.set(ex, ey, headPoint(ex, ey) - .3);
+          eye.group.rotation.set(.02 + man.eyeY / HR, s * .42 + man.eyeX / HR, 0);
+          eye.group.scale.set(eyeScaleBase, Math.max(.08, blink) * eyeScaleBase, 1);
+
+          let g1x = -.72 - s * .25 + man.glintX;
+          let g1y = .95 - man.glintY;
+          const g1r = Math.hypot(g1x / 1.72, g1y / 1.8);
+          if (g1r > 1) { g1x /= g1r; g1y /= g1r; }
+          eye.g1.position.set(g1x, g1y, Math.sqrt(Math.max(.2, 1 - (g1x / 2.4) ** 2 - (g1y / 2.5) ** 2)) * 1.38);
+
+          let g2x = .8 - s * .25 + man.glintX * .8;
+          let g2y = -.95 - man.glintY * .8;
+          const g2r = Math.hypot(g2x / 1.92, g2y / 2.02);
+          if (g2r > 1) { g2x /= g2r; g2y /= g2r; }
+          eye.g2.position.set(g2x, g2y, Math.sqrt(Math.max(.2, 1 - (g2x / 2.4) ** 2 - (g2y / 2.5) ** 2)) * 1.38);
+        }
         hookG.scale.setScalar(lerp(.6, .78, smoothstep(1, 2, g)) * lerp(1, 1.18, smoothstep(2, 3, g)));
 
         const ad = smoothstep(2, 3, g), bs = smoothstep(1.2, 1.9, g);
@@ -1570,9 +1948,8 @@ export function createSnowScene({
         const armS = smoothstep(2.1, 2.95, g);
         leftArm.visible = rightArm.visible = armS > .02;
         for (const [arm, s] of [[leftArm, -1], [rightArm, 1]]) { arm.position.set(s * (ARM[0] - 9 * (1 - armS)), cur.neck + ARM[1], 0); arm.scale.setScalar(lerp(.3, 1, armS)); }
-        const waveOff = man.waveTimer > 0 ? (1.0 + Math.sin(state.el * 11) * .26) * Math.min(1, man.waveTimer * 2.5) : 0;
-        leftArm.rotation.z = -(man.armLift + waveOff) + Math.sin(state.el * 1.4) * .03 - man.angVel * .02;
-        rightArm.rotation.z = Math.sin(state.el * 1.4) * .03 + man.armLift * .12 - man.angVel * .02;
+        leftArm.rotation.z = -man.leftLift;
+        rightArm.rotation.z = man.rightLift;
       }
 
       // Update Chunks
@@ -1644,6 +2021,10 @@ export function createSnowScene({
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     let dpr = getDpr(state.W || innerWidth);
+    const tmpProj = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
+    const tmpSmileL = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
+    const tmpSmileM = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
+    const tmpSmileR = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
     const roundRectPath = (x, y, w, h, r) => {
       if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
       else ctx.rect(x, y, w, h);
@@ -1717,21 +2098,57 @@ export function createSnowScene({
         ctx.save(); ctx.globalAlpha = manOpacity; ctx.translate(man.x + man.recoilX, -man.y); ctx.scale(k, k);
         ctx.save(); ctx.beginPath(); ctx.rect(-60, -120, 120, 120); ctx.clip(); ctx.rotate(-.66 * Math.tanh(man.angle / .66));
         const arm = smoothstep(2.1, 2.95, g);
-        if (arm > .05) for (const s of [-1, 1]) {
-          const lift = s < 0 ? man.armLift + (man.waveTimer > 0 ? 1.0 + Math.sin(state.el * 11) * .26 : 0) : 0;
+        if (arm > .05) for (let s = -1; s <= 1; s += 2) {
+          const lift = s < 0 ? man.leftLift : man.rightLift;
           ctx.save(); ctx.translate(s * 15.5, -nk + 4.6); ctx.scale(arm, arm); ctx.rotate(-s * lift); ctx.strokeStyle = gold; ctx.lineCap = 'round';
           ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-s * 3, -1); ctx.quadraticCurveTo(s * 12, .5, s * 17.6, 11.6); ctx.stroke();
           ctx.lineWidth = 3.4; ctx.beginPath(); ctx.moveTo(s * 17.2, 10.8); ctx.lineTo(s * 18.6, 13.6); ctx.stroke(); ctx.restore();
         }
         disc(0, -loY, loR); disc(0, -hY, hR);
-        const hs = L3(.8, 1.05, 1.32), top = -hY - hR + .5;
+        const headUnit = hR / 15;
+        const blink = man.blink;
+        ctx.save();
+        ctx.translate(0, -hY);
+        if (man.headRoll) ctx.rotate(-man.headRoll);
+        const hs = L3(.8, 1.05, 1.32), top = -hR + .5;
         ctx.strokeStyle = gold; ctx.lineWidth = 2 * hs; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, top); ctx.lineTo(0, top - 4 * hs); ctx.arc(0, top - 8.6 * hs, 3.9 * hs, 1.3, 2.95, true); ctx.stroke();
-        for (const s of [-1, 1]) {
-          const ex = s * 6.9 * hR / 15, ey = -hY + .4;
-          ctx.fillStyle = '#0d0e12'; ctx.beginPath(); ctx.ellipse(ex, ey, 3.2, 3.4, 0, 0, 6.29); ctx.fill(); disc(ex - 1.1, ey - 1.2, .95, '#fff');
-          ctx.fillStyle = 'rgba(232,149,110,.22)'; ctx.beginPath(); ctx.ellipse(s * 13.4, -hY + 6.4, 2.7, 1.8, 0, 0, 6.29); ctx.fill();
+        for (let s = -1; s <= 1; s += 2) {
+          const baseEx = (s * 6.9 + man.eyeX) * headUnit;
+          const baseEy = .4 + man.eyeY * headUnit;
+          projectFacePoint(baseEx, baseEy, hR, man.headYaw, man.headPitch, tmpProj);
+          if (tmpProj.z > 0) {
+            ctx.fillStyle = '#0d0e12';
+            ctx.beginPath();
+            ctx.ellipse(tmpProj.x, tmpProj.y, 3.2 * tmpProj.scaleX, 3.4 * tmpProj.scaleY * Math.max(.08, blink), 0, 0, 6.29);
+            ctx.fill();
+            if (blink > .25) {
+              let gx = -1.1 + man.glintX * headUnit;
+              let gy = -1.2 + man.glintY * headUnit;
+              const gr = Math.hypot(gx / 2.1, gy / 2.25);
+              if (gr > 1) { gx /= gr; gy /= gr; }
+              disc(tmpProj.x + gx * tmpProj.scaleX, tmpProj.y + gy * tmpProj.scaleY * blink, .95 * Math.min(blink, tmpProj.scaleX), '#fff');
+            }
+          }
+          projectFacePoint(s * 13.4, 6.4, hR, man.headYaw, man.headPitch, tmpProj);
+          if (tmpProj.z > 0) {
+            ctx.fillStyle = 'rgba(232,149,110,.22)';
+            ctx.beginPath();
+            ctx.ellipse(tmpProj.x, tmpProj.y, 2.7 * tmpProj.scaleX, 1.8 * tmpProj.scaleY, 0, 0, 6.29);
+            ctx.fill();
+          }
         }
-        ctx.strokeStyle = '#0d0e12'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, -hY + 4.2, 2.6, .45, Math.PI - .45); ctx.stroke();
+        projectFacePoint(-2.34, 5.33, hR, man.headYaw, man.headPitch, tmpSmileL);
+        projectFacePoint(0, 6.8, hR, man.headYaw, man.headPitch, tmpSmileM);
+        projectFacePoint(2.34, 5.33, hR, man.headYaw, man.headPitch, tmpSmileR);
+        if (tmpSmileM.z > 0) {
+          const ctrlX = 2 * tmpSmileM.x - .5 * (tmpSmileL.x + tmpSmileR.x);
+          const ctrlY = 2 * tmpSmileM.y - .5 * (tmpSmileL.y + tmpSmileR.y);
+          ctx.strokeStyle = '#0d0e12'; ctx.lineWidth = 1; ctx.beginPath();
+          ctx.moveTo(tmpSmileL.x, tmpSmileL.y);
+          ctx.quadraticCurveTo(ctrlX, ctrlY, tmpSmileR.x, tmpSmileR.y);
+          ctx.stroke();
+        }
+        ctx.restore();
         const sc = smoothstep(1.15, 1.95, g);
         if (sc > .05) {
           disc(-1.4, -lerp(19, 25.2, tCA), 3.4 * sc, gold);
@@ -1811,7 +2228,9 @@ export function createSnowScene({
   function isIdle() {
     if (atDock !== wantsDock || manOpacity < 1) return false;
     if (state.showFlakes && state.level > 0) return false;
-    if (state.intro.active || expectTimer > 0 || man.waveTimer > 0) return false;
+    if (state.intro.active || expectTimer > 0 || reactionTimer > 0 || man.waveTimer > 0) return false;
+    if (postHitWaveTimer > 0 || lookAroundTimer > 0 || man.blink < 1) return false;
+    if (!mouseSeen && marbleHasPoint && atDock && renderedGrowth() > .05) return false;
     if (capsMoving || hasActiveParticles) return false;
     if (Math.abs(man.targetGrowth - man.growth) > .005) return false;
     if (Math.abs(man.angle) > .004 || Math.abs(man.angVel) > .01) return false;
@@ -1821,7 +2240,112 @@ export function createSnowScene({
     if (Math.abs(man.armLift) > .004 || Math.abs(man.armLiftVel) > .01) return false;
     if (Math.abs(man.recoilX) > .05 || Math.abs(man.recoilVel) > .1) return false;
     if (Math.abs(man.squash) > .004 || Math.abs(man.squashVel) > .01) return false;
+    if (Math.abs(man.gazeX - targetGazeX) > .004 || Math.abs(man.gazeVelX) > .01) return false;
+    if (Math.abs(man.gazeY - targetGazeY) > .004 || Math.abs(man.gazeVelY) > .01) return false;
+    if (Math.abs(man.headTilt - targetHeadTilt) > .003 || Math.abs(man.headTiltVel) > .01) return false;
     return true;
+  }
+
+  function liveTarget(dt) {
+    if (mouseSeen) {
+      if (mouseInside) mouseIdleTime += dt;
+      return mouseInside && mouseIdleTime <= MOUSE_REST_SEC;
+    }
+    if (!getGazePoint || !atDock || !wantsDock) {
+      marbleHasPoint = false;
+      return false;
+    }
+    gazePollCooldown -= dt;
+    marbleRestTime += dt;
+    if (gazePollCooldown <= 1e-9) {
+      gazePollCooldown = GAZE_POLL_INTERVAL;
+      const pt = getGazePoint();
+      marbleHasPoint = Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y));
+      if (marbleHasPoint) {
+        marbleClientX = pt.x;
+        marbleClientY = pt.y;
+        if (Math.hypot(pt.x - marbleRestX, pt.y - marbleRestY) > MARBLE_REST_PX) {
+          marbleRestX = pt.x;
+          marbleRestY = pt.y;
+          marbleRestTime = 0;
+        }
+      }
+    }
+    return marbleHasPoint;
+  }
+
+  function aimAtTarget(g) {
+    const hY = lerp(lerp(36, 47.4, smoothstep(1, 2, g)), 59.4, smoothstep(2, 3, g));
+    const k = man.scale * lerp(.16, 1, smoothstep(0, .9, g));
+    const lean = .66 * Math.tanh(man.angle / .66);
+    const headX = stageLeft + man.x + man.recoilX - Math.sin(lean) * hY * k;
+    const headY = stageTop - man.y - Math.cos(lean) * hY * k;
+    const dx = (mouseSeen ? mouseClientX : marbleClientX) - headX;
+    const dy = (mouseSeen ? mouseClientY : marbleClientY) - headY;
+    gazeDirection(dx, dy, GAZE_SCALE_PX, tmpGaze);
+    targetGazeX = tmpGaze.x;
+    targetGazeY = tmpGaze.y;
+  }
+
+  function stepIdleGesture(dt, adult) {
+    nextLookAroundIn -= dt;
+    if (adult) nextIdleWaveIn -= dt;
+    if (adult && nextIdleWaveIn <= 0) {
+      nextIdleWaveIn = randomRange(IDLE_WAVE_MIN, IDLE_WAVE_MAX);
+      nextLookAroundIn = Math.max(nextLookAroundIn, 3);
+      startWave(WAVE_DURATION, 'idle', false);
+      return;
+    }
+    if (nextLookAroundIn <= 0) {
+      nextLookAroundIn = randomRange(LOOK_AROUND_MIN, LOOK_AROUND_MAX);
+      lookAroundTimer = 1e-6;
+    }
+    if (lookAroundTimer <= 0) return;
+    lookAroundTimer += dt;
+    lookAroundPose(lookAroundTimer, LOOK_AROUND_DURATION, tmpLook);
+    targetGazeX = tmpLook.gazeX;
+    targetGazeY = tmpLook.gazeY;
+    targetHeadTilt = tmpLook.tilt;
+    if (lookAroundTimer >= LOOK_AROUND_DURATION) lookAroundTimer = 0;
+  }
+
+  function stepExpression(dt) {
+    const g = renderedGrowth();
+    const live = g > .05 && liveTarget(dt);
+    targetGazeX = targetGazeY = targetHeadTilt = 0;
+    // A phone's marble is always there: once it rests, he keeps an eye on it between gestures.
+    const resting = live && !mouseSeen && marbleRestTime > MARBLE_REST_SEC;
+    const idle = g >= 1.5 && (!live || resting) && !state.intro.active && expectTimer <= 0 &&
+      reactionTimer <= 0 && postHitWaveTimer <= 0 && man.waveTimer <= 0 &&
+      atDock === wantsDock && manOpacity >= 1;
+    if (idle) stepIdleGesture(dt, g >= 2.5);
+    else lookAroundTimer = 0;
+    if (live && lookAroundTimer <= 0 && man.waveTimer <= 0) aimAtTarget(g);
+
+    stepDamped(man.gazeX, man.gazeVelX, targetGazeX, GAZE_SMOOTH_TIME, dt, tmpDamp);
+    man.gazeX = tmpDamp.value;
+    man.gazeVelX = tmpDamp.velocity;
+    stepDamped(man.gazeY, man.gazeVelY, targetGazeY, GAZE_SMOOTH_TIME, dt, tmpDamp);
+    man.gazeY = tmpDamp.value;
+    man.gazeVelY = tmpDamp.velocity;
+    stepDamped(man.headTilt, man.headTiltVel, targetHeadTilt, GAZE_SMOOTH_TIME, dt, tmpDamp);
+    man.headTilt = tmpDamp.value;
+    man.headTiltVel = tmpDamp.velocity;
+    gazePose(man.gazeX, man.gazeY, tmpPose);
+    man.headYaw = clamp(man.lookY + tmpPose.yaw, -.38, .38);
+    man.headPitch = clamp(man.nodAngle + tmpPose.pitch, -.22, .16 + .08 * smoothstep(2, 3, g));
+    man.eyeX = tmpPose.eyeX;
+    man.eyeY = man.headPitch > .16
+      ? Math.min(tmpPose.eyeY, Math.max(0, GAZE_EYE_Y_MAX - (man.headPitch - .16) * 15))
+      : tmpPose.eyeY;
+    man.glintX = tmpPose.glintX;
+    man.glintY = tmpPose.glintY;
+    man.headRoll = Math.sin(state.el * 1.1) * .022 - man.angVel * .012 + man.headTilt;
+    const bl = state.el % 4.3;
+    man.blink = bl < .16 ? Math.abs(bl / .08 - 1) : 1;
+    const sway = Math.sin(state.el * 1.4) * .03 - man.angVel * .02;
+    man.leftLift = man.armLift + man.waveAngle - sway;
+    man.rightLift = man.armLift * .12 + sway;
   }
 
   function step(dt) {
@@ -1858,7 +2382,12 @@ export function createSnowScene({
         man.targetGrowth = lerp(2.0, 3.0, smoothstep(2.15, 3.35, t));
       } else {
         man.targetGrowth = 3.0;
-        if (man.waveTimer <= 0 && t < 3.55) { man.waveTimer = 1.05; man.nodVel += 3.2; }
+        if (man.waveTimer <= 0 && t < 3.55 && expectTimer <= 0 && reactionTimer <= 0) {
+          man.waveDuration = 1.05;
+          man.waveTimer = 1.05;
+          waveSource = 'intro';
+          man.nodVel += 3.2;
+        }
         if (t >= state.intro.dur) { state.intro.active = false; man.targetGrowth = state.level; }
       }
     }
@@ -1886,6 +2415,10 @@ export function createSnowScene({
     const gRate = state.intro.active ? 4.2 : 2.1;
     man.growth += (man.targetGrowth - man.growth) * Math.min(1, dt * gRate);
 
+    if (!firstAdultWaved && renderedGrowth() >= 2.5 && !state.intro.active) {
+      firstAdultWaved = true;
+      if (expectTimer <= 0 && reactionTimer <= 0) startWave(WAVE_DURATION, 'first', false);
+    }
     const g = man.growth;
     const kSpring = g < 1.5 ? 26 : g < 2.5 ? 52 : 80;
     const cDamp = g < 1.5 ? 2.4 : g < 2.5 ? 4.3 : 6.4;
@@ -1901,8 +2434,15 @@ export function createSnowScene({
     man.targetLookY *= Math.max(0, 1 - dt * 1.4);
     man.lookY += (man.targetLookY - man.lookY) * Math.min(1, dt * 6);
 
-    if (expectTimer > 0) expectTimer = Math.max(0, expectTimer - dt);
-    const wantLift = expectTimer > 0 ? 1.2 : 0;
+    // The native button click runs before React launches the strike in the same event.
+    if (dt > 0 && expectTimer <= 0) postHitWaveArmed = false;
+    if (reactionTimer > 0) reactionTimer = Math.max(0, reactionTimer - dt);
+    if (waveCooldown > 0) waveCooldown = Math.max(0, waveCooldown - dt);
+    if (expectTimer > 0) {
+      expectTimer = Math.max(0, expectTimer - dt);
+      if (expectTimer === 0) postHitWaveArmed = false;
+    }
+    const wantLift = expectingHighFive && expectTimer > 0 ? 1.2 : 0;
     man.armLiftVel += (68 * (wantLift - man.armLift) - 9.5 * man.armLiftVel) * dt;
     man.armLift = clamp(man.armLift + man.armLiftVel * dt, -.15, 1.5);
 
@@ -1910,8 +2450,24 @@ export function createSnowScene({
     man.recoilX += man.recoilVel * dt;
     man.squashVel += (-110 * man.squash - 12 * man.squashVel) * dt;
     man.squash += man.squashVel * dt;
-    if (man.waveTimer > 0) man.waveTimer = Math.max(0, man.waveTimer - dt);
 
+    if (postHitWaveTimer > 0) {
+      postHitWaveTimer = Math.max(0, postHitWaveTimer - dt);
+      if (postHitWaveTimer === 0 && expectTimer <= 0 && atDock === wantsDock) {
+        startWave(WAVE_DURATION, 'click', true);
+      }
+    }
+    if (man.waveTimer > 0) {
+      man.waveTimer = Math.max(0, man.waveTimer - dt);
+      man.waveAngle = man.waveTimer > 0
+        ? waveEnvelope(man.waveDuration - man.waveTimer, man.waveDuration)
+        : 0;
+      if (man.waveTimer === 0) waveSource = '';
+    } else {
+      man.waveAngle = 0;
+    }
+
+    stepExpression(dt);
     updateManButton();
 
     // 4. Chunks (gravity, air drag, dock landing, fade)
@@ -1971,7 +2527,7 @@ export function createSnowScene({
   // BOOTSTRAP, LOOP & LIFECYCLE
   // =========================================================================
   function drawFrame() {
-    if (!started || !rendererApi || disposed) return;
+    if (!started || document.hidden || !rendererApi || disposed) return;
     try {
       rendererApi.render();
       fading?.render();
@@ -1985,26 +2541,63 @@ export function createSnowScene({
     }
   }
 
+  function clearWakeTimer() {
+    if (wakeTimer !== null) {
+      clearTimeout(wakeTimer);
+      wakeTimer = null;
+    }
+  }
+
+  function scheduleWakeTimer() {
+    clearWakeTimer();
+    if (disposed || isReducedMotion || !started || document.hidden || state.showFlakes) return;
+    const rg = renderedGrowth();
+    if (rg <= .05) return;
+    const isMouseHold = mouseSeen && mouseInside && mouseIdleTime <= MOUSE_REST_SEC;
+    if (!isMouseHold && (rg < 1.5 || (!mouseSeen && marbleHasPoint))) return;
+    const delaySec = isMouseHold
+      ? Math.max(.05, MOUSE_REST_SEC - mouseIdleTime + .02)
+      : Math.min(Math.max(.1, nextLookAroundIn), rg >= 2.5 ? Math.max(.1, nextIdleWaveIn) : Infinity);
+    if (!Number.isFinite(delaySec)) return;
+    wakeTimer = setTimeout(() => {
+      wakeTimer = null;
+      if (disposed || isReducedMotion || !started || document.hidden || state.showFlakes) return;
+      if (isMouseHold) {
+        if (mouseSeen && mouseInside) mouseIdleTime = MOUSE_REST_SEC + .02;
+      } else {
+        nextLookAroundIn = Math.max(0, nextLookAroundIn - delaySec);
+        if (renderedGrowth() >= 2.5) nextIdleWaveIn = Math.max(0, nextIdleWaveIn - delaySec);
+      }
+      resumeLoop();
+    }, Math.round(delaySec * 1000));
+  }
+
   function loop(now) {
     if (!running || disposed) return;
     rafId = requestAnimationFrame(loop);
-    if (document.hidden) { pauseLoop(); return; }
+    if (document.hidden) { pauseLoop(false); return; }
     const minInterval = isIdle() ? 31.5 : 15.5;
     if (last && now - last < minInterval) return;
     const dt = last ? Math.min(.045, Math.max(0, (now - last) / 1000)) : 0;
     last = now;
     step(dt);
     drawFrame();
-    if (!state.showFlakes && isIdle()) pauseLoop();
+    if (!state.showFlakes && isIdle()) pauseLoop(true);
   }
 
-  function pauseLoop() {
+  function pauseLoop(scheduleNext = false) {
+    // A measurement while asleep must not push the pending wake-up back.
+    if (scheduleNext && !running && wakeTimer !== null) return;
     running = false;
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (scheduleNext) scheduleWakeTimer();
+    else clearWakeTimer();
   }
 
   function resumeLoop() {
-    if (disposed || running || isReducedMotion || !started) return;
+    if (disposed || isReducedMotion || !started || document.hidden) return;
+    clearWakeTimer();
+    if (running) return;
     running = true;
     last = 0;
     rafId = requestAnimationFrame(loop);
@@ -2022,14 +2615,23 @@ export function createSnowScene({
 
   function stop() {
     started = false;
+    clearTimeout(fadeTimer);
+    fading?.dispose();
+    fading = null;
     // No frames run while stopped, so finish any snowman fade now.
     finishMove();
-    reactionUntil = 0;
-    pauseLoop();
+    reactionTimer = 0;
+    expectTimer = 0;
+    postHitWaveArmed = false;
+    postHitWaveTimer = 0;
+    lookAroundTimer = 0;
+    mouseInside = false;
+    pauseLoop(false);
   }
 
   // Initial dimensions for renderer pixel ratio & shadow map sizing
   const initRect = stage.getBoundingClientRect();
+  stageLeft = initRect.left; stageTop = initRect.top;
   state.W = initRect.width; state.H = initRect.height;
 
   // The simulation, listeners and button have one owner throughout. Only
@@ -2107,8 +2709,88 @@ export function createSnowScene({
   }
   updateManButton();
 
-  stage.addEventListener('pointerdown', resumeLoop, true);
+  /** @param {PointerEvent} event */
+  function onPointerMove(event) {
+    if (disposed || isReducedMotion || !started || document.hidden) return;
+    if (event.pointerType !== 'mouse') return;
+    const x = event.clientX;
+    const y = event.clientY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (!mouseSeen || !mouseInside || x !== mouseClientX || y !== mouseClientY) {
+      mouseSeen = true;
+      mouseInside = true;
+      mouseClientX = x;
+      mouseClientY = y;
+      mouseIdleTime = 0;
+      resumeLoop();
+    }
+  }
+
+  /** @param {PointerEvent} event */
+  function onPointerOut(event) {
+    if (disposed || event.pointerType !== 'mouse') return;
+    if (event.relatedTarget === null && mouseInside) {
+      mouseInside = false;
+      if (started && !isReducedMotion && !document.hidden) resumeLoop();
+    }
+  }
+
+  /** @param {PointerEvent} event */
+  function onPointerLeave(event) {
+    if (disposed || event.pointerType !== 'mouse') return;
+    if (mouseInside) {
+      mouseInside = false;
+      if (started && !isReducedMotion && !document.hidden) resumeLoop();
+    }
+  }
+
+  function onWindowBlur() {
+    if (disposed || !mouseInside) return;
+    mouseInside = false;
+    if (started && !isReducedMotion && !document.hidden) resumeLoop();
+  }
+
+  /** @param {PointerEvent} event */
+  function onStagePointerDown(event) {
+    if (disposed || isReducedMotion || !started || document.hidden) return;
+    if (event.pointerType === 'touch') {
+      mouseSeen = false;
+      mouseInside = false;
+      gazePollCooldown = 0;
+    }
+    resumeLoop();
+  }
+
+  /** @param {PointerEvent} event */
+  function onManPointerEnter(event) {
+    if (disposed || isReducedMotion || !started || document.hidden) return;
+    if (event.pointerType !== 'mouse') return;
+    if (!wantsDock || !atDock || renderedGrowth() < 2.5) return;
+    if (state.intro.active || expectTimer > 0 || reactionTimer > 0 || postHitWaveTimer > 0) return;
+    if (man.waveTimer > 0 || waveCooldown > 0) return;
+    startWave(WAVE_DURATION, 'hover', true);
+  }
+
+  function onManClick() {
+    if (disposed || isReducedMotion || !started || document.hidden) return;
+    if (!wantsDock || !atDock || renderedGrowth() < 2.5) return;
+    if (expectTimer > 0 || postHitWaveTimer > 0) return;
+    const canInterruptHover = man.waveTimer > 0 && waveSource === 'hover';
+    if (waveCooldown > 0 && !canInterruptHover) return;
+    postHitWaveArmed = true;
+    if (!state.intro.active && man.waveTimer <= 0) {
+      startWave(WAVE_DURATION, 'click', true);
+    }
+  }
+
+  stage.addEventListener('pointerdown', onStagePointerDown, true);
   addEventListener('resize', measureLayout);
+  addEventListener('pointermove', onPointerMove, { passive: true });
+  addEventListener('pointerout', onPointerOut, { passive: true });
+  addEventListener('blur', onWindowBlur, { passive: true });
+  document.documentElement?.addEventListener('pointerleave', onPointerLeave, { passive: true });
+  manButton?.addEventListener('pointerenter', onManPointerEnter, { passive: true });
+  manButton?.addEventListener('click', onManClick);
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureLayout) : null;
   if (ro) {
     if (stage) ro.observe(stage);
@@ -2120,8 +2802,14 @@ export function createSnowScene({
     disposed = true;
     resetBubble();
     stop();
-    stage.removeEventListener('pointerdown', resumeLoop, true);
+    stage.removeEventListener('pointerdown', onStagePointerDown, true);
     removeEventListener('resize', measureLayout);
+    removeEventListener('pointermove', onPointerMove);
+    removeEventListener('pointerout', onPointerOut);
+    removeEventListener('blur', onWindowBlur);
+    document.documentElement?.removeEventListener('pointerleave', onPointerLeave);
+    manButton?.removeEventListener('pointerenter', onManPointerEnter);
+    manButton?.removeEventListener('click', onManClick);
     ro?.disconnect();
     mounts?.disconnect();
     panelObserver?.disconnect();
@@ -2130,6 +2818,7 @@ export function createSnowScene({
     main?.removeEventListener('animationcancel', onEntrance);
     main?.removeEventListener('animationend', clipPanel);
     clearTimeout(fadeTimer);
+    clearWakeTimer();
     fading?.dispose();
     candidate?.dispose();
     rendererApi?.dispose?.();
@@ -2155,7 +2844,8 @@ export function createSnowScene({
 
   return {
     prepare3d, swap, fallback,
-    busy: () => !firstFrameFired || state.intro.active || man.waveTimer > 0 || expectTimer > 0 || performance.now() < reactionUntil,
+    busy: () => !firstFrameFired || state.intro.active || expectTimer > 0 || reactionTimer > 0 ||
+      postHitWaveTimer > 0 || waveSource === 'hover' || waveSource === 'click',
     hitDock: guard(hitDock),
     expectHit: guard(expectHit),
     shake: guard(shake),
@@ -2176,7 +2866,8 @@ export function createSnowScene({
       state,
       caps,
       advance(sec, dt = 1 / 60) {
-        for (let t = 0; t < sec; t += dt) step(dt);
+        if (!started || disposed || document.hidden || isReducedMotion || !(dt > 0) || !Number.isFinite(sec)) return;
+        for (let i = 0; i * dt < sec; i++) step(Math.min(dt, sec - i * dt));
         shadowDirty = true;
         drawFrame();
       }

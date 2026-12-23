@@ -114,7 +114,7 @@ export interface LoginThreeController {
   }) => void;
   setExternalMarbleHidden?: (hidden: boolean) => void;
   resetHeroMarble?: () => void;
-  getMarbleSnapshot?: () => MarbleStepSnapshot;
+  getMarbleSnapshot?: (out?: MarbleStepSnapshot) => MarbleStepSnapshot;
   getDiagnostics?: () => LoginThreeDiagnostics;
   requestRender?: () => void;
   triggerPulse: (nx: number, ny: number, strength?: number) => void;
@@ -3026,10 +3026,9 @@ export function createLoginThreeController(
       marbleSinkVel = 0.0;
       markPacerActivity(pacer, performance.now(), true);
     },
-    getMarbleSnapshot() {
-      const [u, v] = worldToUv(marbleX, marbleY);
-      marbleSnapshot.u = u;
-      marbleSnapshot.v = v;
+    getMarbleSnapshot(out) {
+      marbleSnapshot.u = worldToUvU(marbleX);
+      marbleSnapshot.v = worldToUvV(marbleY);
       marbleSnapshot.radiusNormY = marbleR;
       marbleSnapshot.vx = marbleVx;
       marbleSnapshot.vy = marbleVy;
@@ -3038,7 +3037,7 @@ export function createLoginThreeController(
       marbleSnapshot.isGrabbing = isGrabbingMarble;
       marbleSnapshot.userDriven = userDrivenMarble;
       marbleSnapshot.elapsed = elapsed;
-      return { ...marbleSnapshot };
+      return out ? Object.assign(out, marbleSnapshot) : { ...marbleSnapshot };
     },
     getDiagnostics() {
       const [u, v] = worldToUv(marbleX, marbleY);
