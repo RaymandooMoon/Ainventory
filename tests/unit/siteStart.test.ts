@@ -126,3 +126,12 @@ it('wraps every weather texture on the homepage so none becomes the largest cont
     ), name);
   }
 });
+
+it('hides the full-screen weather canvas whenever its WebGL context is gone', () => {
+  const overlay = readFileSync(
+    new URL('../../src/components/ui/WeatherGlassThreeOverlay.tsx', import.meta.url), 'utf8'
+  );
+  assert.match(overlay, /bootGl\.isContextLost\(\) \|\| isSoftwareWebGlContext\(bootGl\)\) \{\s*hideDeadCanvas\(canvas, true\);/);
+  assert.match(overlay, /const onContextLost = [^}]*hideDeadCanvas\(canvas, true\);/);
+  assert.match(overlay, /const onContextRestored = [^}]*hideDeadCanvas\(canvas, false\);/);
+});
