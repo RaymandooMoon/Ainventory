@@ -1,3 +1,7 @@
+export function isLowEndDevice(nav: { hardwareConcurrency?: number; deviceMemory?: number }): boolean {
+  return (nav.hardwareConcurrency || 8) <= 2 || (Number(nav.deviceMemory) || 8) <= 2;
+}
+
 let cachedIsSoftwareGl: boolean | null = null;
 
 export function peekCachedSoftwareWebGl(): boolean | null {

@@ -38,6 +38,7 @@ const MAX_FLAKES_COMPACT = 90;
  *   shake: (el: HTMLElement) => void,
  *   setTheme: (theme: SnowTheme) => void,
  *   setLevel: (level: number | string) => void,
+ *   setManVisible: (visible: boolean) => void,
  *   setShowFlakes: (show: boolean) => void,
  *   setReducedMotion: (on: boolean) => void,
  *   playIntro: () => void,
@@ -79,6 +80,10 @@ export function createSnowScene({
   let idleSince = 0;
   let firstFrameFired = false;
   let snowmanShown = false;
+  let manVisible = true;
+  let manOpacity = 1;
+  let fadingGrowth = 0;
+  let reactionUntil = 0;
   let expectTimer = 0;
   let capsMoving = true;
   let hasActiveParticles = false;
@@ -237,7 +242,7 @@ export function createSnowScene({
 
   function updateManButton() {
     if (!manButton) return;
-    const hidden = !(man.growth > .3);
+    const hidden = !manVisible || !(man.growth > .3);
     if (manBtnCache.hidden !== hidden) {
       manBtnCache.hidden = hidden;
       manButton.hidden = hidden;
@@ -320,7 +325,8 @@ export function createSnowScene({
     const btn = btns[idx];
     const cap = btn ? caps.find(c => c.el === btn) : null;
     if (cap) shakeCap(cap, impactX ?? null);
-    if (idx === 3 && man.growth >= .4) {
+    if (idx === 3 && manVisible && man.growth >= .4) {
+      reactionUntil = performance.now() + 600;
       const highFive = man.growth >= 2.5;
       const fromLeft = impactX == null ? true : impactX <= man.x;
       hitSnowman(speed, highFive ? .9 : .65, fromLeft);
@@ -347,7 +353,7 @@ export function createSnowScene({
     capsMoving = true;
     if (snowmanShown) {
       man.targetGrowth = state.level;
-      if (isReducedMotion) man.growth = state.level;
+      if (isReducedMotion || !manVisible) man.growth = state.level;
     }
     if (isReducedMotion) {
       for (const c of caps) {
@@ -370,11 +376,27 @@ export function createSnowScene({
     if (isReducedMotion) { shadowDirty = true; drawFrame(); }
   }
 
+  function setManVisible(visible) {
+    if (disposed || manVisible === visible) return;
+    manVisible = visible;
+    if (!visible && snowmanShown) {
+      fadingGrowth = man.growth; // Fade the current pose without flashing the grown model.
+      state.intro.active = false;
+      man.waveTimer = 0;
+      man.growth = man.targetGrowth = state.level;
+    }
+    if (visible) reactionUntil = 0;
+    updateManButton();
+    shadowDirty = true;
+    if (isReducedMotion || !started) manOpacity = Number(visible);
+    if (isReducedMotion) drawFrame();
+    else resumeLoop();
+  }
+
   function setShowFlakes(show) {
     if (disposed) return;
     resumeLoop();
     state.showFlakes = Boolean(show);
-    if (isReducedMotion) drawFrame();
   }
 
   function setReducedMotion(on) {
@@ -384,6 +406,8 @@ export function createSnowScene({
     isReducedMotion = next;
     if (isReducedMotion) {
       pauseLoop();
+      manOpacity = Number(manVisible);
+      reactionUntil = 0;
       state.intro.active = false;
       state.intro.t = 0;
       expectTimer = 0;
@@ -1196,13 +1220,32 @@ export function createSnowScene({
       powMat.size = 4.6 * pr;
     }
 
+    const manMaterials = new Map();
+    manRoot.traverse(({ material }) => {
+      if (material) manMaterials.set(material, { opacity: material.opacity, transparent: material.transparent });
+    });
+    let lastOpacity = 1;
     let tick = 0; renderer.shadowMap.autoUpdate = false;
     function render() {
       for (const cap of caps) if (cap.dirty && cap.mesh) rebuildCapMesh(cap);
 
       // Snowman: g is 0 melted, 1 baby, 2 child, 3 adult
-      const g = man.growth;
-      manRoot.visible = g > .02;
+      const g = manVisible ? man.growth : fadingGrowth;
+      manRoot.visible = g > .02 && manOpacity > 0;
+      if (lastOpacity !== manOpacity) {
+        lastOpacity = manOpacity;
+        manRoot.scale.setScalar(lerp(.8, 1, manOpacity));
+        key.shadow.intensity = .72 * manOpacity;
+        for (const [material, base] of manMaterials) {
+          const transparent = base.transparent || manOpacity < 1;
+          if (material.transparent !== transparent) {
+            material.transparent = transparent;
+            material.needsUpdate = true;
+          }
+          material.opacity = base.opacity * manOpacity;
+        }
+        shadowDirty = true;
+      }
       if (manRoot.visible) {
         snowUniforms.uTime.value = state.el;
         shapeBody(g);
@@ -1294,7 +1337,7 @@ export function createSnowScene({
       flkGeo.setDrawRange(0, nf);
       flkGeo.attributes.position.needsUpdate = true;
 
-      renderer.shadowMap.needsUpdate = manRoot.visible && (shadowDirty || expectTimer > 0 || state.intro.active || !isIdle() || (tick++ & 1) === 0);
+      renderer.shadowMap.needsUpdate = shadowDirty || (manRoot.visible && (expectTimer > 0 || state.intro.active || !isIdle() || (tick++ & 1) === 0));
       shadowDirty = false;
       renderer.render(scene, camera);
     }
@@ -1364,14 +1407,14 @@ export function createSnowScene({
       }
 
       // Snowman (2D fallback, same character as the 3D one)
-      const g = man.growth;
-      if (g > .05) {
+      const g = manVisible ? man.growth : fadingGrowth;
+      if (g > .05 && manOpacity > 0) {
         const melt = smoothstep(0, .9, g), tBC = smoothstep(1, 2, g), tCA = smoothstep(2, 3, g), L3 = (a, b, c) => lerp(lerp(a, b, tBC), c, tCA);
-        const k = man.scale * lerp(.16, 1, melt), loY = L3(12.8, 15.8, 18.8), loR = L3(17.8, 21.6, 25.8), hY = L3(36, 47.4, 59.4), hR = L3(18.6, 20.2, 21.6), nk = L3(24, 32.4, 41);
+        const k = man.scale * lerp(.8, 1, manOpacity) * lerp(.16, 1, melt), loY = L3(12.8, 15.8, 18.8), loR = L3(17.8, 21.6, 25.8), hY = L3(36, 47.4, 59.4), hR = L3(18.6, 20.2, 21.6), nk = L3(24, 32.4, 41);
         const snowFill = (cx, cy, r) => { const gr = ctx.createRadialGradient(cx - r * .4, cy - r * .5, r * .1, cx, cy, r * 1.15); gr.addColorStop(0, '#ffffff'); gr.addColorStop(.55, isLight ? '#e8eef8' : '#edf2fa'); gr.addColorStop(1, isLight ? '#93a9cd' : '#9db1d6'); return gr; };
         const disc = (cx, cy, r, fill) => { ctx.fillStyle = fill || snowFill(cx, cy, r); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.29); ctx.fill(); };
         const yarn = isLight ? '#4a4b50' : '#5d5e64', yarnD = isLight ? '#38393d' : '#47484d', gold = '#cfa34e';
-        ctx.save(); ctx.translate(man.x + man.recoilX, -man.y); ctx.scale(k, k);
+        ctx.save(); ctx.globalAlpha = manOpacity; ctx.translate(man.x + man.recoilX, -man.y); ctx.scale(k, k);
         ctx.save(); ctx.beginPath(); ctx.rect(-60, -120, 120, 122); ctx.clip(); ctx.rotate(-.66 * Math.tanh(man.angle / .66));
         const arm = smoothstep(2.1, 2.95, g);
         if (arm > .05) for (const s of [-1, 1]) {
@@ -1443,6 +1486,7 @@ export function createSnowScene({
   // SIMULATION STEP (TIME-BASED DELTA TIME)
   // =========================================================================
   function isIdle() {
+    if (manOpacity !== Number(manVisible)) return false;
     if (state.showFlakes && state.level > 0) return false;
     if (state.intro.active || expectTimer > 0 || man.waveTimer > 0) return false;
     if (capsMoving || hasActiveParticles) return false;
@@ -1459,6 +1503,9 @@ export function createSnowScene({
 
   function step(dt) {
     state.el += dt;
+    if (manOpacity !== Number(manVisible) && (manVisible || performance.now() >= reactionUntil)) {
+      manOpacity = clamp(manOpacity + (manVisible ? 1 : -1) * dt / .25, 0, 1);
+    }
 
     // 1. Intro choreography (~4.35s: baby -> child -> adult -> wave)
     if (state.intro.active) {
@@ -1647,6 +1694,9 @@ export function createSnowScene({
 
   function stop() {
     started = false;
+    // No frames run while stopped, so finish any snowman fade now.
+    manOpacity = Number(manVisible);
+    reactionUntil = 0;
     pauseLoop();
   }
 
@@ -1735,6 +1785,7 @@ export function createSnowScene({
     shake,
     setTheme,
     setLevel,
+    setManVisible,
     setShowFlakes,
     setReducedMotion,
     playIntro,

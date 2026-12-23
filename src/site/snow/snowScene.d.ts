@@ -31,6 +31,7 @@ export interface SnowSceneController {
   measure: () => void;
   setTheme: (theme: SnowTheme) => void;
   setLevel: (level: SnowLevel) => void;
+  setManVisible: (visible: boolean) => void;
   setShowFlakes: (show: boolean) => void;
   setReducedMotion: (on: boolean) => void;
   shake: (el: HTMLElement) => void;
