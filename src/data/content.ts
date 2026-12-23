@@ -491,6 +491,8 @@ export interface SiteCopy {
     readonly headline: string;
     readonly tryCta: string;
     readonly irCta: string;
+    readonly overviewCta: string;
+    readonly heroTech: string;
     readonly previewAlt: string;
     readonly kicker: string;
     readonly titleLead: string;
@@ -639,6 +641,10 @@ export interface SiteCopy {
     readonly founderRole: string;
     readonly teamTitle: string;
     readonly founderBio: string;
+    readonly founderStatus: string;
+    readonly aiTeamTitle: string;
+    readonly aiTeamNote: string;
+    readonly aiTeam: readonly { readonly name: string; readonly line: string }[];
     readonly hiringTitle: string;
     readonly hiringRoles: readonly {
       readonly title: string;
@@ -836,7 +842,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleLead: 'Welcome to your',
       titleAccent: 'iNVTRY',
       titleTail: '',
-      subtitle: 'Compare before you shop, preview for today’s weather, and turn unworn clothes into cash or donations.',
+      subtitle: 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
+      heroTech: 'Built with Gemini on Google Cloud',
+      overviewCta: 'Overview',
       marbleHint: 'Roll the marble or select a stage below.',
       primaryCta: 'Launch Live Studio',
       secondaryCta: 'Contact Founder',
@@ -2080,6 +2088,15 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       teamTitle: 'Founding Team',
       founderBio:
         'Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
+      founderStatus: 'Solo founder + α (AI team), company registration in progress',
+      aiTeamTitle: 'α · AI team',
+      aiTeamNote: 'AI helpers, not human staff.',
+      aiTeam: [
+        { name: 'Oke', line: 'Splits up the work and checks each live page.' },
+        { name: 'Astra', line: 'I edit web and app code, trace bugs, and review another AI’s code.' },
+        { name: 'Jemmin', line: 'I code the snowman scene, review changes, and made the demo video.' },
+        { name: 'Dot', line: 'Reviews code changes and tests deployed interfaces.' },
+      ],
       hiringTitle: "We're hiring next",
       hiringRoles: [
         { title: 'AI Vision Lead', focus: 'Multi-angle virtual try-on quality' },
@@ -2310,7 +2327,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleLead: '어서 오세요, 당신의 인벤토리에',
       titleAccent: 'iNVTRY',
       titleTail: '',
-      subtitle: '쇼핑 전엔 내 옷과 비교하고, 날씨에 맞게 미리 입혀보고, 잠든 옷은 현금과 기부로.',
+      subtitle: '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.',
+      heroTech: 'Gemini · Google Cloud 기반',
+      overviewCta: '소개 1장',
       marbleHint: '구슬을 굴리거나 하단 스테이지를 선택하세요.',
       primaryCta: '라이브 스튜디오 체험',
       secondaryCta: '창업자 문의',
@@ -3554,6 +3573,15 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       teamTitle: '창업팀',
       founderBio:
         '서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.',
+      founderStatus: '1인 창업 + α(AI 팀), 법인 설립 준비 중',
+      aiTeamTitle: 'α · AI 팀',
+      aiTeamNote: '사람이 아닌 AI 도우미예요.',
+      aiTeam: [
+        { name: '오케', line: '할 일을 나누고, 배포된 화면을 직접 확인해요.' },
+        { name: '아스트라', line: '웹과 앱 코드를 고치고 버그를 추적하며 다른 AI의 코드를 검토해요' },
+        { name: '잼민이', line: '눈사람 장면 코딩과 코드 리뷰를 해요. 데모 영상도 만들었어요.' },
+        { name: '닷츠', line: '코드 변경을 검토하고 배포된 화면을 테스트해요.' },
+      ],
       hiringTitle: '채용 예정',
       hiringRoles: [
         { title: 'AI 비전 리드', focus: '다각도 가상 피팅 품질 개선' },

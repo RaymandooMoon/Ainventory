@@ -8,6 +8,17 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 describe('Public /overview/ one-page overview', () => {
+  it('links the hero pill in the same tab and tags each About helper as AI', () => {
+    const app = read('src/site/AinvtrySiteApp.tsx');
+    const link = app.match(/<a\s[^>]*data-testid="site-hero-overview-link"[\s\S]*?<\/a>/)?.[0];
+    assert.ok(link?.includes('href={`/overview/?lang=${lang}&theme=${theme}`}'));
+    assert.doesNotMatch(link ?? '', /\starget=|window\.open/);
+    assert.ok(app.includes('{copy.hero.heroTech}'));
+    const hud = read('src/site/hud/SpecsAboutHud.tsx');
+    assert.match(hud, /vision\.aiTeam\.map[\s\S]*?\{member.name\}.*>AI</);
+    assert.ok(hud.includes('{vision.founderStatus}'));
+  });
+
   it('ships canonical, EN/KO mains, site og:image, and no private/insecure strings', () => {
     const html = read('site/public/overview/index.html');
 
@@ -27,13 +38,36 @@ describe('Public /overview/ one-page overview', () => {
     assert.match(html, /작동하는 MVP · 로그인 없이 체험 가능 · 정식 출시 준비 중/);
     assert.doesNotMatch(html, /linkedin/i);
     for (const lang of ['en', 'ko'] as const) {
-      assert.ok(html.includes(SITE_COPY[lang].vision.founderBio));
+      const team = html.split(`id="${lang}-team"`)[1].split('</section>')[0];
+      const vision = SITE_COPY[lang].vision;
+      assert.ok(team.includes(vision.founderBio));
+      assert.ok(team.includes(vision.founderStatus));
+      assert.ok(team.includes(vision.aiTeamTitle));
+      assert.ok(team.includes(vision.aiTeamNote));
+      assert.ok(vision.aiTeam.length >= 3);
+      const entries = [...team.matchAll(/<li><strong>([^<]+)<\/strong> <span class="[^"]+">AI<\/span> (.*?)<\/li>/g)];
+      assert.deepEqual(entries.map(([, name, line]) => ({ name, line })), vision.aiTeam);
     }
 
     assert.ok(!html.includes('/mnt/'), 'overview page must not contain /mnt/');
     assert.ok(!html.includes('docs/'), 'overview page must not contain docs/');
     assert.doesNotMatch(html, /passcode/i, 'overview page must not contain passcode');
     assert.ok(!html.includes('http://'), 'overview page must not contain http://');
+  });
+
+  it('offers a silent, user-started demo in each language', () => {
+    const html = read('site/public/overview/index.html');
+    for (const lang of ['en', 'ko']) {
+      const main = html.split(`<main id="content-${lang}"`)[1].split('</main>')[0];
+      const videos = main.match(/<video\b[^>]*>/gi) ?? [];
+      assert.equal(videos.length, 1);
+      const [video] = videos;
+      assert.match(video, /\spreload="none"/);
+      assert.match(video, /\smuted\b/);
+      assert.match(video, /\splaysinline\b/);
+      assert.ok(video.includes('poster="/assets/demo/studio-demo-poster.webp"'));
+      assert.doesNotMatch(video, /\sautoplay\b/i);
+    }
   });
 
   it('serves /overview/ as a static asset outside wrangler.jsonc worker routes', () => {

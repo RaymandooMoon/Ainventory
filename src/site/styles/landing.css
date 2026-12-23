@@ -59,11 +59,20 @@
   margin-top: 8px;
   margin-inline: auto;
   max-width: 480px;
+  white-space: pre-line;
+}
+
+.site-hero-tech {
+  margin: 6px 0 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .site-landing .site-hero-actions {
   gap: 8px;
-  margin-top: 24px;
+  /* Leaves room for the snow resting on the buttons. */
+  margin-top: 28px;
 }
 
 .site-landing .site-hero-cta {
@@ -106,7 +115,10 @@
     margin-top: 14px;
   }
 
-  .site-landing .site-hero-actions,
+  .site-landing .site-hero-actions {
+    margin-top: 24px;
+  }
+
   .site-landing .site-hero-inception {
     margin-top: 16px;
     justify-content: center;

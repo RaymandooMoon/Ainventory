@@ -1744,7 +1744,12 @@ export default function AinvtrySiteApp() {
                     </h1>
                   )}
 
-                  {!isIrCoverEmbed && <p className="site-hero-subtitle">{copy.hero.subtitle}</p>}
+                  {!isIrCoverEmbed && (
+                    <>
+                      <p className="site-hero-subtitle">{copy.hero.subtitle.replace('. ', '.\n')}</p>
+                      <p className="site-hero-tech">{copy.hero.heroTech}</p>
+                    </>
+                  )}
 
                   {!isIrCoverEmbed && (
                     <div className="site-hero-actions" data-no-marble="true">
@@ -1770,6 +1775,17 @@ export default function AinvtrySiteApp() {
                         }
                       >
                         <span>{copy.hero.irCta}</span>
+                        <ArrowRight size={14} aria-hidden="true" />
+                      </a>
+                      <a
+                        href={`/overview/?lang=${lang}&theme=${theme}`}
+                        className="site-hero-cta site-hero-cta--secondary"
+                        data-testid="site-hero-overview-link"
+                        data-marble-target="true"
+                        data-marble-action="click"
+                        onClick={(e) => runLinkWithMarbleStrike(e, (href) => window.location.assign(href))}
+                      >
+                        <span>{copy.hero.overviewCta}</span>
                         <ArrowRight size={14} aria-hidden="true" />
                       </a>
                     </div>
