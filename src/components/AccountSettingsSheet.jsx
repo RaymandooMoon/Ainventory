@@ -28,6 +28,7 @@ import {
   flushPendingOfflineSync,
   getConfiguredApiBaseUrl,
   hasUserPermission,
+  isLiveAppEmbedSession,
   isSiteDemoUser,
   setStoredToken,
 } from '../utils/api.ts';
@@ -167,6 +168,8 @@ function AccountSettingsContent({
     hasUserPermission(user, 'admin:manage_roles');
   const canOpenMegascansLab = isAdminUser && canAccessAdminMegascansLab(user);
   const isSiteDemo = isSiteDemoUser(user);
+  const hideDemoLogoutInEmbed =
+    isLiveAppEmbedSession() && Boolean(user?.isSampleDemo || isSiteDemo);
   const canDeleteAccount = !user?.isSampleDemo;
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
   const [adminCurrencyInput, setAdminCurrencyInput] = useState(() =>
@@ -1819,22 +1822,24 @@ function AccountSettingsContent({
       </div>
 
       {/* Logout */}
-      <button
-        id="account-logout-btn"
-        type="button"
-        className="btn btn-secondary btn-full"
-        onClick={() => {
-          onClose?.();
-          onLogout?.();
-        }}
-      >
-        <LogOut size={16} />
-        <span>
-          {user?.isSampleDemo || isSiteDemo
-            ? tx(lang, '데모 종료 및 로그인 화면으로 이동', 'Exit Demo & Go to Sign In')
-            : tx(lang, '로그아웃', 'Sign Out')}
-        </span>
-      </button>
+      {!hideDemoLogoutInEmbed && (
+        <button
+          id="account-logout-btn"
+          type="button"
+          className="btn btn-secondary btn-full"
+          onClick={() => {
+            onClose?.();
+            onLogout?.();
+          }}
+        >
+          <LogOut size={16} />
+          <span>
+            {user?.isSampleDemo || isSiteDemo
+              ? tx(lang, '데모 종료 및 로그인 화면으로 이동', 'Exit Demo & Go to Sign In')
+              : tx(lang, '로그아웃', 'Sign Out')}
+          </span>
+        </button>
+      )}
 
       {/* Mandatory Store Compliance: Immediate Permanent Account & Data Deletion */}
       {canDeleteAccount && (

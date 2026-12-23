@@ -1445,16 +1445,41 @@ export default function LoginView({
             {/* Centered Adaptive Frosted-Glass Auth Monolith */}
             <section
               className={`atelier-monolith ${isShaking ? 'is-shaking' : ''}`}
-              aria-label={isEn ? 'Authentication panel' : '로그인 및 회원가입 패널'}
+              aria-label={
+                isEmbedMode
+                  ? isEn
+                    ? 'Trial panel'
+                    : '체험 시작 패널'
+                  : isEn
+                    ? 'Authentication panel'
+                    : '로그인 및 회원가입 패널'
+              }
             >
-            {isEmbedMode && (
+            {isEmbedMode ? (
               <>
                 {sampleDemoRow}
-                <div className="atelier-demo-or-divider">{isEn ? 'or sign in' : '또는 로그인'}</div>
+                {error && (
+                  <div role="status" aria-live="polite" className="atelier-inline-note">
+                    <div className="atelier-inline-note-main">
+                      <AlertCircle size={14} className="atelier-inline-note-icon" />
+                      <p className="atelier-inline-note-text">{error}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="atelier-inline-note-retry-btn"
+                      disabled={loading}
+                      onClick={handleEnterSampleDemo}
+                    >
+                      <RotateCcw size={12} />
+                      <span>{isEn ? 'Retry' : '다시 시도'}</span>
+                    </button>
+                  </div>
+                )}
               </>
-            )}
+            ) : (
+              <>
             {/* In-App Browser (KakaoTalk / Instagram / Naver) External Browser Guard */}
-            {!isEmbedMode && inAppBrowser.isInApp && (
+            {inAppBrowser.isInApp && (
               <div
                 id="inapp-browser-warning-banner"
                 role="region"
@@ -2251,7 +2276,9 @@ export default function LoginView({
               </form>
             )}
 
-            {!isEmbedMode && sampleDemoRow}
+            {sampleDemoRow}
+              </>
+            )}
           </section>
 
           {/* Store Compliance Legal Footer (>= 48px Touch Targets) */}
