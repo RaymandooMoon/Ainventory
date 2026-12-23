@@ -168,9 +168,10 @@ function AccountSettingsContent({
     hasUserPermission(user, 'admin:manage_roles');
   const canOpenMegascansLab = isAdminUser && canAccessAdminMegascansLab(user);
   const isSiteDemo = isSiteDemoUser(user);
-  const hideDemoLogoutInEmbed =
+  const isEmbedDemo =
     isLiveAppEmbedSession() && Boolean(user?.isSampleDemo || isSiteDemo);
-  const canDeleteAccount = !user?.isSampleDemo;
+  // The homepage studio is a shared demo: it has no account of its own to manage.
+  const canDeleteAccount = !user?.isSampleDemo && !isEmbedDemo;
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
   const [adminCurrencyInput, setAdminCurrencyInput] = useState(() =>
     String(loadStoredEconomyState().iBalance ?? 0)
@@ -990,7 +991,7 @@ function AccountSettingsContent({
       )}
 
       {/* Password Change (guarded by btn:account:password) */}
-      {!user?.isSampleDemo && (
+      {!user?.isSampleDemo && !isEmbedDemo && (
         <div className="hig-sheet-card" data-password-change-card="true">
           <div className="hig-sheet-row-between">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1822,7 +1823,7 @@ function AccountSettingsContent({
       </div>
 
       {/* Logout */}
-      {!hideDemoLogoutInEmbed && (
+      {!isEmbedDemo && (
         <button
           id="account-logout-btn"
           type="button"
