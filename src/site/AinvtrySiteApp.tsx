@@ -1391,19 +1391,6 @@ export default function AinvtrySiteApp() {
                 )}
                 <span>{theme === 'dark' ? copy.nav.switchToLight : copy.nav.switchToDark}</span>
               </button>
-              {!isIrCoverEmbed && (
-                <>
-                  <span className="site-utility-sep" aria-hidden="true" />
-                  {/* 회원 로그인: 라이브 스튜디오는 샘플 계정으로 바로 들어가서, 로그인 화면은 여기서 열어요. */}
-                  <a
-                    href="/app?auth=1&auth_stage=auth"
-                    className="site-utility-pill"
-                    data-testid="site-member-sign-in"
-                  >
-                    <span>{lang === 'en' ? 'Sign in' : '로그인'}</span>
-                  </a>
-                </>
-              )}
             </div>
 
             <div className="site-topbar-center">

@@ -701,6 +701,10 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       path.resolve(import.meta.dirname, '../../src/site/AinvtrySiteApp.tsx'),
       'utf8'
     );
+    assert.doesNotMatch(siteAppSrc, /site-member-sign-in/);
+    const topbar = siteAppSrc.match(/<div className="site-topbar">([\s\S]*?)\{settingsOpen &&/);
+    assert.ok(topbar);
+    assert.doesNotMatch(topbar[1], /auth_stage=auth/);
     assert.ok(
       siteAppSrc.includes("useState<MarbleControlMode>('click')"),
       'Homepage marble mode must default to click-only (gyro off)'
