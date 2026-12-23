@@ -11,6 +11,7 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const SITE_INDEX_PATH = path.join(REPO_ROOT, 'site', 'index.html');
+const SUPPORT_HTML_PATH = path.join(REPO_ROOT, 'site', 'public', 'support', 'index.html');
 const ROBOTS_TXT_PATH = path.join(REPO_ROOT, 'site', 'public', 'robots.txt');
 const HEADERS_PATH = path.join(REPO_ROOT, 'site', 'public', '_headers');
 
@@ -97,6 +98,29 @@ describe('Official site SEO, JSON-LD & bot prerender auto-sync', () => {
     for (const forbidden of ['Gemini', '6,900', 'Musinsa', '무신사', '29CM', '2027 H2', '누끼', 'H100', 'MILANO']) {
       assert.ok(!html.includes(forbidden), `site/index.html must never expose "${forbidden}"`);
     }
+
+    // Pre-launch guardrails: no /app links or sign-in copy on site/index.html or /support/
+    const appNode = parsed['@graph'].find((node) => node['@type'] === 'SoftwareApplication');
+    assert.ok(appNode, 'JSON-LD must include SoftwareApplication node');
+    assert.equal(appNode.url, 'https://ainvtry.com/');
+    assert.equal((appNode as { creativeWorkStatus?: string }).creativeWorkStatus, 'In development');
+    assert.equal('offers' in appNode, false, 'SoftwareApplication must omit offers before launch');
+    assert.ok(
+      typeof appNode.description === 'string' && appNode.description.endsWith('Preparing for launch.'),
+      'SoftwareApplication description must end with "Preparing for launch."'
+    );
+    assert.ok(
+      html.includes('Digital closet and multi-angle virtual try-on platform for mobile and web, preparing for launch.'),
+      'Prerender header must state preparing for launch'
+    );
+    assert.ok(!html.includes('ainvtry.com/app'), 'site/index.html must not contain ainvtry.com/app');
+
+    const supportHtml = fs.readFileSync(SUPPORT_HTML_PATH, 'utf8');
+    assert.ok(!supportHtml.includes('ainvtry.com/app'), 'site/public/support/index.html must not contain ainvtry.com/app');
+    assert.ok(!supportHtml.includes('로그인'), 'site/public/support/index.html must not contain "로그인"');
+    assert.doesNotMatch(supportHtml, /sign[\s-]in/i, 'site/public/support/index.html must not contain "sign in"');
+    assert.ok(supportHtml.includes('지금 써 볼 수 있나요?') && supportHtml.includes('Can I try it now?'));
+    assert.ok(supportHtml.includes('<a href="/">홈페이지</a>') && supportHtml.includes('<a href="/">homepage</a>'));
   });
 
   test('shares the English preview with alt text and ships both landscape PNGs', () => {
