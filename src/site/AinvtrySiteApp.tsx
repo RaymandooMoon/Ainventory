@@ -473,6 +473,8 @@ export default function AinvtrySiteApp() {
   } | null>(null);
 
   const [activeStage, setActiveStage] = useState<StageId>('hero');
+  const [isFirstHomeView, setIsFirstHomeView] = useState(true);
+  if (isFirstHomeView && activeStage !== 'hero') setIsFirstHomeView(false);
   const [hasVisitedStudio, setHasVisitedStudio] = useState<boolean>(false);
   const [isIosWebKit] = useState<boolean>(() => isIosSafariRuntime());
   const [systemReducedMotion, setSystemReducedMotion] = useState<boolean>(() =>
@@ -1700,7 +1702,7 @@ export default function AinvtrySiteApp() {
             <section
               key="hero"
               tabIndex={isIrCoverEmbed ? undefined : 0}
-              className={isIrCoverEmbed ? 'site-view site-view--home' : 'site-view site-view--home site-landing'}
+              className={isIrCoverEmbed ? 'site-view site-view--home' : `site-view site-view--home site-landing${isFirstHomeView ? ' is-first-view' : ''}`}
             >
               <div className="site-hero-grid">
                 <div className="site-hero-editorial">

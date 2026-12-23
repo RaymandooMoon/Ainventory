@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { capLimits, tailDip, flakeAlpha } from '../../src/site/snow/snowScene.js';
+import { footerPlacement, capLimits, tailDip, flakeAlpha } from '../../src/site/snow/snowScene.js';
 
 it('reserves two pixels at the screen and three before content', () => {
   assert.deepEqual(capLimits(6, 12, true), { peak: 4, front: 3, rim: false });
@@ -25,4 +25,31 @@ it('fades by the nearest distance from the flake edge, including corners', () =>
   assert.equal(flakeAlpha(17, 5, 2, boxes), .5);
   assert.equal(flakeAlpha(16, 18, 0, boxes), 1);
   assert.equal(flakeAlpha(5, -12, 2, boxes), 1);
+});
+
+for (const [layout, width, padding, lastRight, innerHeight] of [
+  ['Korean phone', 412, 12, 294, 44],
+  ['English phone', 412, 12, 352, 44],
+  ['desktop', 1440, 36, 980, 80],
+] as const) {
+  it(`fits the full snowman beside the ${layout} footer links`, () => {
+    const right = width - padding;
+    const bottom = 900 - 34;
+    const pose = footerPlacement({ top: bottom - innerHeight, bottom, right, lastRight });
+    assert.ok(pose);
+    assert.equal(pose.height, Math.min(innerHeight - 4, 60));
+    assert.equal(pose.bottom, bottom - 3);
+    assert.equal(pose.left + pose.width, right);
+    assert.ok(pose.left >= lastRight + 12);
+    assert.ok(pose.bottom - pose.height > bottom - innerHeight);
+  });
+}
+
+it('hides in a collapsed strip or when the last button leaves less than 12px clearance', () => {
+  const strip = { top: 800, bottom: 844, right: 400, lastRight: 0 };
+  const pose = footerPlacement(strip);
+  assert.ok(pose);
+  assert.ok(footerPlacement({ ...strip, lastRight: pose.left - 12 }));
+  assert.equal(footerPlacement({ ...strip, lastRight: pose.left - 11 }), null);
+  assert.equal(footerPlacement({ ...strip, bottom: strip.top }), null);
 });

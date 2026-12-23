@@ -713,6 +713,14 @@ html[data-ios-safari='true'] .site-live-app-stage {
   animation: siteFadeUp 0.42s var(--site-ease) both;
 }
 
+/* On page load the headline is visible from the first frame and only slides in.
+   Text that starts at opacity 0 never counts as the largest contentful paint. */
+@media (prefers-reduced-motion: no-preference) {
+  .site-view--home.is-first-view {
+    animation-name: siteRise;
+  }
+}
+
 .site-hero-grid {
   display: flex;
   align-items: center;
@@ -1723,6 +1731,11 @@ html[data-ios-safari='true'] .site-live-app-stage {
 /* ==========================================================================
  * Animations & Accessibility Overrides
  * ========================================================================== */
+
+@keyframes siteRise {
+  from { transform: translate3d(0, 12px, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
 
 @keyframes siteFadeUp {
   from {

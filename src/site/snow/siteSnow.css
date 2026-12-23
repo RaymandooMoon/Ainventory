@@ -38,17 +38,20 @@
   outline-offset: 2px;
 }
 
-/* Lower below .site-shell (z-index: 2) while a settings panel, dialog, menu, or toast is open. */
 .site-snow-canvas.is-obscured,
 .site-snow-man-btn.is-obscured {
-  z-index: 1;
+  visibility: hidden;
 }
 
 .site-snow-man-btn.is-obscured {
   pointer-events: none;
 }
 
-.site-snow-canvas.is-hidden,
 .site-snow-man-btn.is-hidden {
   display: none;
+}
+
+/* A renderer swap can still be fading the last hero frame when a stage opens. */
+.site-root:not([data-active-stage='hero']) .site-snow-canvas {
+  transition: none !important;
 }
