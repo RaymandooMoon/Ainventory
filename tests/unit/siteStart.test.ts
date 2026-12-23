@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { WebGLRenderer } from 'three';
@@ -110,4 +111,18 @@ it('retries a broken scene import exactly once after one second', async t => {
   t.mock.timers.tick(1);
   await assert.rejects(chunk, /chunk failed/);
   assert.equal(calls, 2);
+});
+
+it('wraps every weather texture on the homepage so none becomes the largest contentful paint', () => {
+  const read = (file: string) => readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
+  const names = [...read('styles/weatherGlassSurface.css').matchAll(/^\s*--wg-([a-z-]+-svg(?:-dark|-light)?):/gm)]
+    .map(match => match[1]);
+  const site = read('site/styles/tokensAndShell.css');
+  assert.ok(names.length >= 9);
+  for (const name of names) {
+    assert.ok(site.includes(`--site-${name}: var(--wg-${name});`), name);
+    assert.ok(site.includes(
+      `--wg-${name}: -webkit-cross-fade(var(--site-${name}), var(--site-${name}), 100%);`
+    ), name);
+  }
 });
