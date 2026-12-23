@@ -9,7 +9,6 @@ import {
 } from 'react';
 import { useSnowLevel } from '../../hooks/useSnowLevel.ts';
 import type { StageId } from '../../three/stageTypes.ts';
-import { scheduleIdleTask } from '../../utils/resourcePriority.ts';
 import { markSnowIntroPlayed, shouldPlaySnowIntro } from '../../utils/snowSeason.ts';
 import {
   detectSoftwareWebGlFromContext,
@@ -39,6 +38,7 @@ export interface SiteSnowLayerProps {
   readonly theme: SiteTheme;
   readonly lang: SiteLang;
   readonly activeStage: StageId;
+  readonly prefer2d: boolean;
   readonly reducedMotion: boolean;
   readonly onSnowmanGreet: (pillEl: HTMLElement | null) => void;
 }
@@ -129,7 +129,7 @@ function hasVisibleOverlay(): boolean {
 }
 
 const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function SiteSnowLayer(
-  { rootRef, theme, lang, activeStage, reducedMotion, onSnowmanGreet },
+  { rootRef, theme, lang, activeStage, prefer2d, reducedMotion, onSnowmanGreet },
   ref
 ) {
   const snowLevel = useSnowLevel();
@@ -137,7 +137,6 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   const manBtnRef = useRef<HTMLButtonElement | null>(null);
   const controllerRef = useRef<LiveSnowSceneController | null>(null);
   const usedCanvasesRef = useRef<WeakSet<HTMLCanvasElement>>(new WeakSet());
-  const firstFrameDoneRef = useRef(false);
   const runningRef = useRef(false);
   const measureRaf1Ref = useRef(0);
   const measureRaf2Ref = useRef(0);
@@ -309,7 +308,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
 
   // Lower the snow layer whenever a modal, settings panel, menu, or toast is open.
   useEffect(() => {
-    if (activeStage === 'studio' || typeof document === 'undefined' || !document.body) {
+    if (typeof document === 'undefined' || !document.body) {
       return undefined;
     }
     let disposed = false;
@@ -426,7 +425,6 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     };
   }, [rootRef]);
 
-  // Wait for window load + idle callback before loading Three.js and snowScene.js.
   useEffect(() => {
     if (failed) return undefined;
     const canvas = canvasRef.current;
@@ -440,14 +438,12 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     }
 
     let disposed = false;
-    let cancelIdle: (() => void) | null = null;
-    let onLoadHandler: (() => void) | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let resizeBound = false;
     let exposedDebug = false;
     const pendingShakes = pendingCaptureShakeRef.current;
     const manBtn = manBtnRef.current;
-    const useWebGl2 = !force2d && canUseHardwareWebGl2();
+    const useWebGl2 = !prefer2d && !force2d && canUseHardwareWebGl2();
 
     const cleanupController = (ctrl: LiveSnowSceneController | null) => {
       if (ctrl) {
@@ -469,7 +465,6 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
       if (manBtn) {
         manBtn.hidden = true;
       }
-      firstFrameDoneRef.current = false;
       controllerRef.current = null;
       runningRef.current = false;
     };
@@ -504,7 +499,6 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         const handleFirstFrame = () => {
           if (firstFrameHandled || disposed || !ctrl) return;
           firstFrameHandled = true;
-          firstFrameDoneRef.current = true;
           if (!tryPlayDailyIntro(ctrl)) {
             ctrl.showAdult();
           }
@@ -547,6 +541,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         }
 
         controllerRef.current = ctrl;
+        ctrl.setManVisible(activeStageRef.current === 'hero');
         if (isDebug3dEnabled() && typeof window !== 'undefined') {
           window.__siteSnow = ctrl;
           exposedDebug = true;
@@ -583,31 +578,10 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
       }
     };
 
-    const scheduleAfterLoad = () => {
-      if (disposed) return;
-      cancelIdle = scheduleIdleTask(() => {
-        void boot();
-      }, 2500);
-    };
-
-    if (force2d) {
-      void boot();
-    } else if (typeof document === 'undefined' || document.readyState === 'complete') {
-      scheduleAfterLoad();
-    } else {
-      onLoadHandler = () => {
-        onLoadHandler = null;
-        scheduleAfterLoad();
-      };
-      window.addEventListener('load', onLoadHandler, { once: true });
-    }
+    void boot();
 
     return () => {
       disposed = true;
-      if (onLoadHandler) {
-        window.removeEventListener('load', onLoadHandler);
-      }
-      cancelIdle?.();
       cancelScheduledMeasure();
       if (resizeBound) {
         window.removeEventListener('resize', onWindowResize);
@@ -621,6 +595,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     canvasKey,
     failed,
     force2d,
+    prefer2d,
     getCapElements,
     getDockButtons,
     rootRef,
@@ -650,21 +625,14 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   }, [lang, scheduleMeasure]);
 
   useEffect(() => {
+    controllerRef.current?.setManVisible(activeStage === 'hero');
     controllerRef.current?.setShowFlakes(activeStage === 'hero');
   }, [activeStage]);
 
   useEffect(syncRunning, [activeStage, obscured, syncRunning]);
 
-  // Play the daily intro on the first unobstructed visit to the hero stage.
-  useEffect(() => {
-    const ctrl = controllerRef.current;
-    if (!ctrl || !firstFrameDoneRef.current) return;
-    if (activeStage !== 'hero' || obscured || reducedMotion) return;
-    tryPlayDailyIntro(ctrl);
-  }, [activeStage, obscured, reducedMotion, tryPlayDailyIntro]);
-
   const handleSnowmanClick = useCallback(() => {
-    if (obscuredRef.current || activeStageRef.current === 'studio') return;
+    if (obscuredRef.current || activeStageRef.current !== 'hero') return;
     const buttons = getDockButtons();
     const pill04 =
       buttons[3] ?? rootRef.current?.querySelector<HTMLElement>('[data-stage-pill="about"]') ?? null;
@@ -673,22 +641,24 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
 
   if (failed) return null;
 
-  const hiddenForStage = activeStage === 'studio';
+  const hiddenForStage = activeStage !== 'hero';
   const manBtnDisabled = reducedMotion || obscured || hiddenForStage;
-  const stateClasses = `${obscured ? ' is-obscured' : ''}${hiddenForStage ? ' is-hidden' : ''}`;
+  // The app fills the studio stage: stop and hide the whole layer there.
+  const canvasHidden = activeStage === 'studio' ? ' is-hidden' : '';
+  const stateClasses = obscured ? ' is-obscured' : '';
 
   return (
     <>
       <canvas
         key={canvasKey}
         ref={canvasRef}
-        className={`site-snow-canvas${stateClasses}`}
+        className={`site-snow-canvas${stateClasses}${canvasHidden}`}
         aria-hidden="true"
       />
       <button
         ref={manBtnRef}
         type="button"
-        className={`site-snow-man-btn${stateClasses}`}
+        className={`site-snow-man-btn${stateClasses}${hiddenForStage ? ' is-hidden' : ''}`}
         hidden
         disabled={manBtnDisabled}
         aria-hidden={manBtnDisabled || undefined}

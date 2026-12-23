@@ -5,6 +5,7 @@ import path from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import {
   detectSoftwareWebGlFromContext,
+  isLowEndDevice,
   peekCachedSoftwareWebGl,
   resetSoftwareWebGlCacheForTests,
 } from '../../src/utils/webglCapabilities.ts';
@@ -88,10 +89,17 @@ describe('Three.js Code-Splitting & Zero-Three WebGL Capability Contracts', () =
   });
 });
 
+it('uses the low-end path when either device hint is at most two', () => {
+  assert.equal(isLowEndDevice({ hardwareConcurrency: 2, deviceMemory: 8 }), true);
+  assert.equal(isLowEndDevice({ hardwareConcurrency: 8, deviceMemory: 2 }), true);
+  assert.equal(isLowEndDevice({ hardwareConcurrency: 4 }), false);
+  assert.equal(isLowEndDevice({}), false);
+});
+
 it('starts the site hero 3D on idle after first paint, but keeps the poster for reduced motion until interaction', () => {
   const src = readRepoFile('src/site/AinvtrySiteApp.tsx');
   const effect = src.slice(src.indexOf('if (heroThreeReady) return'), src.indexOf('}, [heroThreeReady'));
-  for (const mode of ['idle', 'early', 'embed', 'reduced']) {
+  for (const mode of ['idle', 'early', 'embed', 'reduced', 'lowEnd']) {
     const events = new EventTarget();
     const frames: Array<() => void> = [];
     const idles: Array<() => void> = [];
@@ -104,6 +112,7 @@ it('starts the site hero 3D on idle after first paint, but keeps the poster for 
     const cleanup = runInNewContext(`(() => { ${effect} })()`, {
       window: events,
       heroThreeReady: false,
+      lowEnd: mode === 'lowEnd',
       isIrCoverEmbed: mode === 'embed',
       setHeroThreeReady: () => { ready = true; },
       requestAnimationFrame: (fn: () => void) => frames.push(fn),
@@ -119,11 +128,53 @@ it('starts the site hero 3D on idle after first paint, but keeps the poster for 
       idles.shift()!();
       assert.equal(ready, true);
     }
-    if (mode === 'reduced') {
+    if (mode === 'reduced' || mode === 'lowEnd') {
       assert.equal(idles.length, 0);
       assert.equal(ready, false);
     }
     events.dispatchEvent(new Event('keydown'));
+    assert.equal(ready, true);
+    cleanup();
+  }
+});
+
+it('starts snow once after paint, load or its deadline, and idle without interaction', () => {
+  const src = readRepoFile('src/site/AinvtrySiteApp.tsx');
+  const effect = src.slice(src.indexOf('if (isIrCoverEmbed || snowReady)'), src.indexOf('}, [isIrCoverEmbed, snowReady]'));
+  for (const mode of ['complete', 'load', 'timeout', 'embed']) {
+    const events = new EventTarget();
+    const frames: Array<() => void> = [];
+    const idles: Array<() => void> = [];
+    let deadline = () => {};
+    let ready = false;
+    Object.assign(events, {
+      setTimeout(fn: () => void, ms: number) { assert.equal(ms, 4000); deadline = fn; },
+      clearTimeout() {},
+    });
+    const cleanup = runInNewContext(`(() => { ${effect} })()`, {
+      window: events, document: { readyState: mode }, snowReady: false, isIrCoverEmbed: mode === 'embed',
+      requestAnimationFrame: (fn: () => void) => frames.push(fn),
+      cancelAnimationFrame() {},
+      scheduleIdleTask(fn: () => void, ms: number) {
+        assert.equal(ms, 2000);
+        idles.push(fn);
+        return () => {};
+      },
+      setSnowReady: () => { ready = true; },
+    });
+    if (mode === 'embed') {
+      assert.equal(frames.length, 0);
+      continue;
+    }
+    frames.shift()!();
+    assert.equal(idles.length, 0);
+    frames.shift()!();
+    assert.equal(idles.length, mode === 'complete' ? 1 : 0);
+    if (mode === 'timeout') deadline();
+    events.dispatchEvent(new Event('load'));
+    assert.equal(idles.length, 1);
+    assert.equal(ready, false);
+    idles.shift()!();
     assert.equal(ready, true);
     cleanup();
   }

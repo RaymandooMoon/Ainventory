@@ -53,6 +53,7 @@ import {
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
+import { isLowEndDevice } from '../utils/webglCapabilities.ts';
 import { useSnowLevel } from '../hooks/useSnowLevel.ts';
 import type { SiteSnowHandle } from './snow/SiteSnowLayer.tsx';
 
@@ -345,6 +346,8 @@ export default function AinvtrySiteApp() {
   const [motionOverrideEnabled, setMotionOverrideEnabled] = useState<boolean>(() =>
     readStoredMotionOverride()
   );
+  const [lowEnd] = useState(() => typeof navigator !== 'undefined' && isLowEndDevice(navigator));
+  const [snowReady, setSnowReady] = useState(false);
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
@@ -369,10 +372,6 @@ export default function AinvtrySiteApp() {
     // 첫 화면이 그려진 뒤 한가할 때 3D를 저절로 켜요. 움직임 줄이기 설정이나 저사양 기기는 첫 조작까지 정지 화면을 유지해요.
     const reduceMotion =
       typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const nav = typeof navigator === 'undefined' ? undefined : navigator;
-    const lowEnd = Boolean(
-      nav && ((nav.hardwareConcurrency || 8) <= 2 || (Number(Reflect.get(nav, 'deviceMemory')) || 8) <= 2)
-    );
     const autoStart = !reduceMotion && !lowEnd;
     const scheduleAuto = () => {
       if (typeof window.requestIdleCallback === 'function') {
@@ -401,7 +400,39 @@ export default function AinvtrySiteApp() {
       cancelIdle();
       for (const event of events) window.removeEventListener(event, onInteraction, options);
     };
-  }, [heroThreeReady, isIrCoverEmbed]);
+  }, [heroThreeReady, isIrCoverEmbed, lowEnd]);
+
+  useEffect(() => {
+    if (isIrCoverEmbed || snowReady) return;
+    let painted = false;
+    let loaded = document.readyState === 'complete';
+    let cancelIdle = () => {};
+    const schedule = () => {
+      if (painted && loaded) {
+        window.clearTimeout(timeout);
+        window.removeEventListener('load', onLoad);
+        cancelIdle = scheduleIdleTask(() => setSnowReady(true), 2000);
+      }
+    };
+    const onLoad = () => {
+      loaded = true;
+      schedule();
+    };
+    const timeout = window.setTimeout(onLoad, 4000);
+    if (!loaded) window.addEventListener('load', onLoad, { once: true });
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        painted = true;
+        schedule();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('load', onLoad);
+      window.clearTimeout(timeout);
+      cancelIdle();
+    };
+  }, [isIrCoverEmbed, snowReady]);
   const [motionVariant, setMotionVariant] = useState<LoginThreeVariantId>(initialCoverConfig.mood);
   const [variantOrigin, setVariantOrigin] = useState<{
     readonly x: number;
@@ -2083,11 +2114,12 @@ export default function AinvtrySiteApp() {
         )}
       </div>
 
-      {heroThreeReady && !isIrCoverEmbed && snowLevel > 0 && (
+      {snowReady && !isIrCoverEmbed && snowLevel > 0 && (
         <SnowErrorBoundary>
           <Suspense fallback={null}>
             <SiteSnowLayer
               ref={snowLayerRef}
+              prefer2d={lowEnd}
               rootRef={rootRef}
               theme={theme}
               lang={lang}
