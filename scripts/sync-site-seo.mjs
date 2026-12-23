@@ -79,7 +79,7 @@ function formatPrivacyShieldSummary(shield) {
     case 'biometric':
       return 'Skin tone is analyzed only on your device via MediaPipe WebAssembly. Body estimates and realistic try-on send photos for AI processing only with your consent.';
     case 'oidc':
-      return 'Stateless Apple and Google OIDC verification stores zero third-party identity tokens and expires sessions automatically.';
+      return 'Google sign-in is available on the web. Apple sign-in is in preparation. Stateless Google OIDC verification stores zero third-party identity tokens and expires sessions automatically.';
     case 'vault':
       return 'Strict per-user closet isolation, upload validation, and short-lived virtual try-on scratch storage.';
     case 'exif':

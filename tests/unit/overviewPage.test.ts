@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { SITE_COPY } from '../../src/data/content.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -20,6 +21,14 @@ describe('Public /overview/ one-page overview', () => {
       html,
       /<meta\b(?=[^>]*\bproperty="og:image")(?=[^>]*\bcontent="https:\/\/ainvtry\.com\/assets\/og\/og-en\.png")[^>]*>/i
     );
+
+    assert.doesNotMatch(html, /Live Web App|Live Today|라이브 제공|라이브 웹 앱/);
+    assert.match(html, /Working MVP · Try it without signing in · Preparing for official launch/);
+    assert.match(html, /작동하는 MVP · 로그인 없이 체험 가능 · 정식 출시 준비 중/);
+    assert.doesNotMatch(html, /linkedin/i);
+    for (const lang of ['en', 'ko'] as const) {
+      assert.ok(html.includes(SITE_COPY[lang].vision.founderBio));
+    }
 
     assert.ok(!html.includes('/mnt/'), 'overview page must not contain /mnt/');
     assert.ok(!html.includes('docs/'), 'overview page must not contain docs/');

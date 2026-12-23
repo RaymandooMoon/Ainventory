@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0c0c0e" media="(prefers-color-scheme: dark)" />
   <meta name="robots" content="noai, noimageai" />
   <title>iNVTRY — One-page overview</title>
-  <meta name="description" content="iNVTRY on one page: a digital closet with multi-angle AI virtual try-on. What is live today, what is built, what is planned, and how to reach us." />
+  <meta name="description" content="iNVTRY on one page (working MVP, preparing for official launch): a digital closet with multi-angle AI virtual try-on. What works today, what is built, what is planned, and how to reach us." />
   <link rel="canonical" href="https://ainvtry.com/overview/" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="en_US" />
@@ -16,14 +16,14 @@
   <meta property="og:url" content="https://ainvtry.com/overview/" />
   <meta property="og:site_name" content="Ainvtry" />
   <meta property="og:title" content="iNVTRY — One-page overview" />
-  <meta property="og:description" content="iNVTRY on one page: a digital closet with multi-angle AI virtual try-on. What is live today, what is built, what is planned, and how to reach us." />
+  <meta property="og:description" content="iNVTRY on one page (working MVP, preparing for official launch): a digital closet with multi-angle AI virtual try-on. What works today, what is built, what is planned, and how to reach us." />
   <meta property="og:image" content="https://ainvtry.com/assets/og/og-en.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="iNVTRY logo above the words “A digital wardrobe to try on your own clothes”" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="iNVTRY — One-page overview" />
-  <meta name="twitter:description" content="iNVTRY on one page: a digital closet with multi-angle AI virtual try-on. What is live today, what is built, what is planned, and how to reach us." />
+  <meta name="twitter:description" content="iNVTRY on one page (working MVP, preparing for official launch): a digital closet with multi-angle AI virtual try-on. What works today, what is built, what is planned, and how to reach us." />
   <meta name="twitter:image" content="https://ainvtry.com/assets/og/og-en.png" />
   <meta name="twitter:image:alt" content="iNVTRY logo above the words “A digital wardrobe to try on your own clothes”" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -398,6 +398,11 @@
       background: var(--accent);
     }
 
+    .card p + .item-list {
+      margin-top: 16px;
+    }
+
+    .card p.muted,
     .muted {
       color: var(--ink-muted);
     }
@@ -530,11 +535,11 @@
         <p class="subtitle" data-lang="ko" hidden>디지털 옷장 &amp; 멀티앵글 AI 가상 피팅</p>
         <div class="meta-strip">
           <span data-lang="en">
-            Live Web App (try without signing in):
+            Working MVP · Try it without signing in · Preparing for official launch:
             <a href="https://www.ainvtry.com" rel="noopener noreferrer">https://www.ainvtry.com</a>
           </span>
           <span data-lang="ko" hidden>
-            라이브 웹 앱 (로그인 없이 체험 가능):
+            작동하는 MVP · 로그인 없이 체험 가능 · 정식 출시 준비 중:
             <a href="https://www.ainvtry.com" rel="noopener noreferrer">https://www.ainvtry.com</a>
           </span>
           <span class="meta-badge" data-lang="en">NVIDIA Inception Member</span>
@@ -570,11 +575,26 @@
         </p>
       </section>
 
+      <section class="card card-span-full" aria-labelledby="en-team">
+        <div class="card-header">
+          <h2 id="en-team">Founding Team</h2>
+        </div>
+        <p><strong>Raymond Moon</strong> · Founder &amp; CEO · Seoul, South Korea · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+        <p>Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.</p>
+        <p><strong>We're hiring next</strong></p>
+        <ul class="item-list">
+          <li><strong>AI Vision Lead</strong> · Multi-angle virtual try-on quality</li>
+          <li><strong>Cloud &amp; Security Engineer</strong> · Cloud encryption and security infrastructure</li>
+          <li><strong>Fashion Partnerships &amp; Growth</strong> · Brand and laundry partnerships</li>
+        </ul>
+      </section>
+
       <section class="card card-span-full" aria-labelledby="en-live">
         <div class="card-header">
-          <h2 id="en-live">Live Today</h2>
-          <span class="pill pill-live">Live</span>
+          <h2 id="en-live">What Works Today</h2>
+          <span class="pill pill-live">Working MVP</span>
         </div>
+        <p class="muted">iNVTRY is preparing for launch. You can try a sample closet in the studio on our homepage.</p>
         <ul class="item-list item-list-columns">
           <li>In-store and online duplicate purchase check against your closet.</li>
           <li>Weather-matched 4-layer, 8-angle AI virtual try-on and Three.js 3D studio preview.</li>
@@ -662,11 +682,26 @@
         </p>
       </section>
 
+      <section class="card card-span-full" aria-labelledby="ko-team">
+        <div class="card-header">
+          <h2 id="ko-team">창업팀</h2>
+        </div>
+        <p><strong>Raymond Moon</strong> · 창업자 · 대표 · 서울 · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+        <p>서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.</p>
+        <p><strong>채용 예정</strong></p>
+        <ul class="item-list">
+          <li><strong>AI 비전 리드</strong> · 다각도 가상 피팅 품질 개선</li>
+          <li><strong>클라우드 · 보안 엔지니어</strong> · 클라우드 암호화 · 보안 인프라</li>
+          <li><strong>패션 제휴 · 성장 리드</strong> · 브랜드 · 세탁 제휴</li>
+        </ul>
+      </section>
+
       <section class="card card-span-full" aria-labelledby="ko-live">
         <div class="card-header">
-          <h2 id="ko-live">라이브 제공</h2>
-          <span class="pill pill-live">라이브</span>
+          <h2 id="ko-live">지금 작동하는 기능</h2>
+          <span class="pill pill-live">작동하는 MVP</span>
         </div>
+        <p class="muted">정식 출시를 준비하고 있습니다. 홈페이지 스튜디오에서 샘플 옷장을 체험할 수 있습니다.</p>
         <ul class="item-list item-list-columns">
           <li>온·오프라인 쇼핑 전 내 옷장 기반 중복 구매 확인.</li>
           <li>실시간 날씨 기반 4레이어·8각도 AI 가상 피팅 및 Three.js 3D 스튜디오 프리뷰.</li>

@@ -150,7 +150,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.stack.cards.length, 6);
       assert.equal(copy.journey.cuts.length, 6);
       // One status vocabulary everywhere, and the same step never shows two different statuses
-      const statusWords = lang === 'ko' ? ['출시', '베타', '예정'] : ['Live', 'Beta', 'Planned'];
+      const statusWords = lang === 'ko' ? ['작동 중', '베타', '예정'] : ['Working', 'Beta', 'Planned'];
       const statusByState = { live: statusWords[0], hybrid: statusWords[1], todo: statusWords[2] };
       for (const cut of copy.journey.cuts) {
         const step = copy.coreFeatures.steps.find((s) => s.id === cut.id);
@@ -361,7 +361,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       const calendarNode = copy.architecture.mapsNodes.find((n) => n.id === 'calendar');
       // Google Calendar one-tap link + .ics export shipped in PR #152.
       assert.equal(calendarNode?.status, 'live');
-      assert.equal(calendarNode?.statusLabel, isKo ? '출시' : 'Live');
+      assert.equal(calendarNode?.statusLabel, isKo ? '작동 중' : 'Working');
 
       // 3. Specs — Key Metrics + Tech Stack (deduplicated pure engineering specs)
       assert.deepEqual(
@@ -393,7 +393,7 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.mission.centerKicker, 'iNVTRY LOOP');
       assert.deepEqual(
         copy.vision.milestones.map((m) => m.phase),
-        isKo ? ['출시 01', '출시 02', '3단계'] : ['Live 01', 'Live 02', 'Phase 03']
+        isKo ? ['1단계', '2단계', '3단계'] : ['Phase 01', 'Phase 02', 'Phase 03']
       );
       assert.equal(copy.vision.irDeckCta, isKo ? '사업기획서' : 'Business Plan');
     }

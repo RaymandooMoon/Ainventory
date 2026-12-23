@@ -226,6 +226,7 @@ function collectAssetHashes(repoRoot) {
 function readGitMetadata(repoRoot) {
   try {
     const commitDate = execFileSync('git', ['log', '-1', '--format=%cs'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
       cwd: repoRoot,
       encoding: 'utf8',
     }).trim();
@@ -240,18 +241,18 @@ function readGitMetadata(repoRoot) {
 
 /**
  * Code-truth 3-tier feature status for IR deck (C5 compliance).
- * - buy / weather / share (CalendarView.jsx) -> 출시
+ * - buy / weather / share (CalendarView.jsx) -> 작동 중
  * - scan (care_label_scan OCR implemented)   -> 베타
- * - care (fabric care + nearby cleaners)     -> 출시 (doorstep pickup is named as planned in copy)
+ * - care (fabric care + nearby cleaners)     -> 작동 중 (doorstep pickup is named as planned in copy)
  * - resale (commerce)                        -> 개발 예정
  */
 const IR_JOURNEY_CODE_TRUTH = {
-  buy: { status: 'live', label: '출시' },
+  buy: { status: 'live', label: '작동 중' },
   scan: { status: 'hybrid', label: '베타' },
-  weather: { status: 'live', label: '출시' },
-  share: { status: 'live', label: '출시' },
-  care: { status: 'live', label: '출시' },
-  resale: { status: 'live', label: '출시' },
+  weather: { status: 'live', label: '작동 중' },
+  share: { status: 'live', label: '작동 중' },
+  care: { status: 'live', label: '작동 중' },
+  resale: { status: 'live', label: '작동 중' },
 };
 
 function journeyStatusToClass(status) {

@@ -635,10 +635,10 @@ const NODE_TECH_CATALOG: Readonly<Record<string, NodeTechEntry>> = {
       {
         id: 'vertex-paid',
         icon: 'cpu',
-        name: 'Vertex AI Inference',
+        name: 'Google AI API Inference',
         badge: 'API',
         descKo: 'Express 5 서버 프록시를 통한 안전한 유료 추론 티어 연동',
-        descEn: 'Server-proxied Vertex AI inference without browser key exposure',
+        descEn: 'Server-proxied Google AI API inference without browser key exposure',
       },
       {
         id: 'swiftshader',
