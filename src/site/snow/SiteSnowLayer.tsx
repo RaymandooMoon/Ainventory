@@ -446,6 +446,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
           dock: dockEl,
           getCapElements,
           getDockButtons,
+          getGazePoint: () => strikeRef.current?.getMarblePoint() ?? null,
           manButton: manBtnRef.current,
           reducedMotion: reducedMotionRef.current,
           theme: themeRef.current,
@@ -519,6 +520,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     getDockButtons,
     rootRef,
     scheduleMeasure,
+    strikeRef,
     syncRunning,
     tryPlayDailyIntro,
   ]);

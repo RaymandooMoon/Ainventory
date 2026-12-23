@@ -1204,28 +1204,13 @@ export default function AinvtrySiteApp() {
     (pillEl: HTMLElement | null) => {
       const pill04 =
         pillEl ?? rootRef.current?.querySelector<HTMLElement>('[data-stage-pill="about"]') ?? null;
-      if (!pill04) return;
-      const react = () => {
-        snowLayerRef.current?.impact(pill04);
-      };
-      if (activeStageRef.current !== 'hero' || effectiveReducedMotion) {
-        react();
-        return;
-      }
-      const striker = marbleStrikeRef.current;
-      if (
-        striker &&
-        striker.launchStrike(pill04, () => {}, {
-          kind: 'greet',
-          onPending: () => {
-            snowLayerRef.current?.launch(pill04);
-          },
-          onCollide: react,
-        })
-      ) {
-        return;
-      }
-      react();
+      if (!pill04 || activeStageRef.current !== 'hero' || effectiveReducedMotion) return;
+      // The button already waves. Only an actual marble collision interrupts it.
+      marbleStrikeRef.current?.launchStrike(pill04, () => {}, {
+        kind: 'greet',
+        onPending: () => snowLayerRef.current?.launch(pill04),
+        onCollide: () => snowLayerRef.current?.impact(pill04),
+      });
     },
     [effectiveReducedMotion]
   );
