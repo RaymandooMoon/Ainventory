@@ -176,3 +176,12 @@
     mask-image: none !important;
   }
 }
+
+/* From 520px the dock leaves room for the snowman beside it, clear of the category icons. */
+@media (min-width: 520px) {
+  .tabbar-snow-snowman {
+    right: calc(100% + 10px);
+    bottom: -1px;
+    max-height: calc(100% + 2px);
+  }
+}

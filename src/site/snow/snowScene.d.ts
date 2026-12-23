@@ -1,8 +1,6 @@
-import type * as ThreeNamespace from 'three';
-
 export type SnowLevel = 0 | 1 | 2 | 3;
 export type SnowTheme = 'light' | 'dark';
-export type SnowCapKind = 'pill' | 'circle' | 'logo' | 'bubble' | 'dock';
+export type SnowCapKind = 'pill' | 'circle' | 'logo' | 'dock';
 
 export interface SnowCapElement {
   el: HTMLElement;
@@ -10,7 +8,7 @@ export interface SnowCapElement {
 }
 
 export interface SnowSceneOptions {
-  THREE: typeof ThreeNamespace | null;
+  onFailure: (reason: string) => void;
   canvas: HTMLCanvasElement;
   stage: HTMLElement | null;
   dock: HTMLElement | null;
@@ -25,6 +23,10 @@ export interface SnowSceneOptions {
 }
 
 export interface SnowSceneController {
+  prepare3d: (three: typeof import('./snowThree.ts'), context: WebGL2RenderingContext, signal: AbortSignal) => Promise<void>;
+  swap: () => void;
+  fallback: () => void;
+  busy: () => boolean;
   start: () => void;
   stop: () => void;
   dispose: () => void;
@@ -44,3 +46,14 @@ export interface SnowSceneController {
 }
 
 export function createSnowScene(options: SnowSceneOptions): SnowSceneController | null;
+
+export function capLimits(top: number, contentTop: number, topbar: boolean): {
+  peak: number;
+  front: number;
+  rim: boolean;
+};
+export function tailDip(offset: number): number;
+export function flakeAlpha(
+  x: number, y: number, radius: number,
+  boxes: readonly Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>[]
+): number;

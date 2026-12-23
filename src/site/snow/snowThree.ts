@@ -23,7 +23,6 @@ export {
   MeshStandardMaterial,
   Object3D,
   OrthographicCamera,
-  PMREMGenerator,
   PlaneGeometry,
   Points,
   PointsMaterial,
@@ -37,3 +36,5 @@ export {
   Vector3,
   WebGLRenderer,
 } from 'three';
+export { createLightweightStudioCubeEnvMap } from '../../three/stages/stageMaterials.ts';
+export { snowWarmup } from './snowWarmup.js';

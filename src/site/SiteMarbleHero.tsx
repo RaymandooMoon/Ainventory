@@ -61,15 +61,6 @@ declare global {
   }
 }
 
-function isDebug3dQueryEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return new URLSearchParams(window.location.search).get('debug3d') === '1';
-  } catch {
-    return false;
-  }
-}
-
 function isNoMarbleQueryEnabled(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -80,7 +71,8 @@ function isNoMarbleQueryEnabled(): boolean {
 }
 
 export interface SiteMarbleHeroProps {
-  readonly onFallbackChange: (unavailable: boolean) => void;
+  readonly onFallbackChange: (unavailable: boolean, reason?: string) => void;
+  readonly onFirstFrame: (software: boolean) => void;
   readonly theme: SiteTheme;
   readonly motionVariant: LoginThreeVariantId;
   readonly variantChangeOrigin: { readonly x: number; readonly y: number; readonly seq: number } | null;
@@ -256,6 +248,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   onGyroStatusChange,
   onGyroRequesterReady,
   onFallbackChange,
+  onFirstFrame,
 }: SiteMarbleHeroProps) {
   const isDark = theme === 'dark';
   const mood: MoodMode = motionVariant;
@@ -288,8 +281,6 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
   const tmpStartVecRef = useRef<THREE.Vector3>(new THREE.Vector3());
   const tmpHeroCamPosRef = useRef<THREE.Vector3>(new THREE.Vector3());
   const tmpHeroTargetPosRef = useRef<THREE.Vector3>(new THREE.Vector3());
-  const [debug3dEnabled] = useState<boolean>(() => isDebug3dQueryEnabled());
-  const [debugHudText, setDebugHudText] = useState<string>('');
 
   // Sync refs synchronously on render so rAF overlay passes never see a stale stage or subtab
   rawActiveStageRef.current = activeStage;
@@ -398,12 +389,11 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
                   syncStageTransition(rig, nextStage);
                 }
               })
-              .catch((err) => {
+              .catch(() => {
                 loadingStagesRef.current.delete(nextStage);
                 if (rigRef.current !== rig || activeStageRef.current !== nextStage) return;
                 failedStageRef.current = nextStage;
                 setFailedStage(nextStage);
-                console.warn(`[SiteMarbleHero] Failed to load 3D stage "${nextStage}":`, err);
               });
           }
           return;
@@ -759,6 +749,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     disableHeroMarbleInput: activeStage !== 'hero' || hideMarbleForCleanCapture,
     marbleControlMode,
     deferBootUntilPaint: false,
+    onFirstFrame,
     onOverlayRender: handleOverlayRender,
     onOverlayResize: handleOverlayResize,
     onOverlayDispose: handleOverlayDispose,
@@ -772,8 +763,11 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
 
   const unavailable = webglFallback || Boolean(webglBootReason) || failedStage === effectiveThreeStage;
   useEffect(() => {
-    onFallbackChange(unavailable);
-  }, [onFallbackChange, unavailable]);
+    const reason = webglBootReason ?? (failedStage ? 'stage chunk failed' : 'WebGL off');
+    if (/context_?lost/.test(reason)) onFallbackChange(unavailable, 'context lost');
+    else if (/^webgl2_|^gl_context_null/.test(reason)) onFallbackChange(unavailable, 'WebGL off');
+    else onFallbackChange(unavailable, reason.split(':')[0]);
+  }, [onFallbackChange, unavailable, webglBootReason, failedStage]);
 
   // Sync HUD interaction changes into active 3D stage BEFORE stage transitions run
   useEffect(() => {
@@ -814,14 +808,10 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
             controllerRef.current?.requestRender?.();
           }
         })
-        .catch((err) => {
+        .catch(() => {
           if (!cancelled && activeStageRef.current === effectiveThreeStage) {
             failedStageRef.current = effectiveThreeStage;
             setFailedStage(effectiveThreeStage);
-            console.warn(
-              `[SiteMarbleHero] Failed to preload 3D stage "${effectiveThreeStage}":`,
-              err
-            );
           }
         });
       return () => {
@@ -1047,7 +1037,7 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     };
   }, [effectiveThreeStage, canvasRef, stageRef]);
 
-  // Expose zero-overhead live 3D diagnostics getter & opt-in ?debug3d=1 mobile overlay
+  // Expose zero-overhead live 3D diagnostics getter
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
@@ -1067,43 +1057,10 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
 
     window.__AINVTRY_3D_DIAG__ = readSnapshot;
 
-    if (!debug3dEnabled) {
-      return () => {
-        if (window.__AINVTRY_3D_DIAG__ === readSnapshot) {
-          delete window.__AINVTRY_3D_DIAG__;
-        }
-      };
-    }
-
-    const formatHud = () => {
-      const snap = readSnapshot();
-      const r = snap.renderer;
-      const inp = snap.input;
-      const line1 = r
-        ? `3D f:${r.committedFrames} (${r.fpsTier}/${r.detectedRefreshHz}Hz) dpr:${r.dpr} aa:${r.antialias ? 1 : 0} hf:${r.useHalfFloat ? 1 : 0} sm:${r.safeMode ? 1 : 0} ${r.canvasW}x${r.canvasH}`
-        : `3D boot fallback (fb:${snap.webglFallback ? 1 : 0}${snap.webglBootReason ? ` · ${snap.webglBootReason}` : ''})`;
-      const line2 = r
-        ? `stg:${snap.activeStage}/${snap.effectiveThreeStage} rm:${r.reducedMotion ? 1 : 0}${inp?.reducedMotionOverride ? '(ovr)' : ''} p:${r.paused ? 1 : 0} hid:${r.isDocHidden ? 1 : 0} lost:${r.isContextLost ? 1 : 0} gl:${r.glError}`
-        : `stg:${snap.activeStage} vp:${snap.viewport} dpr:${snap.devicePixelRatio}`;
-      const line3 = inp
-        ? `t:${inp.touchStarts}/${inp.touchMoves} sT:${snap.stageTouchStarts}/${snap.stageDrags} gyro:${inp.gyroStatus}:${inp.gyroSource}(${inp.gyroEvents}) mP:${inp.modalPaused ? 1 : 0}`
-        : `sT:${snap.stageTouchStarts}/${snap.stageDrags}`;
-      const line4 = r
-        ? `m:(${r.marbleU},${r.marbleV}) v:${r.marbleSpeed} t:${r.elapsed}s${r.glRenderer ? ` · ${r.glRenderer}` : ''}${r.lastError ? ` ERR:${r.lastError}` : ''}`
-        : '';
-      setDebugHudText(line4 ? `${line1}\n${line2}\n${line3}\n${line4}` : `${line1}\n${line2}\n${line3}`);
-    };
-
-    formatHud();
-    const timer = window.setInterval(formatHud, 450);
-
     return () => {
-      window.clearInterval(timer);
-      if (window.__AINVTRY_3D_DIAG__ === readSnapshot) {
-        delete window.__AINVTRY_3D_DIAG__;
-      }
+      if (window.__AINVTRY_3D_DIAG__ === readSnapshot) delete window.__AINVTRY_3D_DIAG__;
     };
-  }, [debug3dEnabled, webglFallback, webglBootReason]);
+  }, [webglFallback, webglBootReason]);
 
   return (
     <div
@@ -1116,11 +1073,6 @@ const SiteMarbleHero = memo(function SiteMarbleHero({
     >
       <canvas key={canvasKey} ref={canvasRef} className="site-marble-canvas" />
       <div className="site-marble-veil" />
-      {debug3dEnabled && debugHudText ? (
-        <div className="site-3d-debug-hud" data-testid="site-3d-debug-hud">
-          {debugHudText}
-        </div>
-      ) : null}
     </div>
   );
 });

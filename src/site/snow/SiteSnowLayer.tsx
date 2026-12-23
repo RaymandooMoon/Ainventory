@@ -10,17 +10,14 @@ import {
 import { useSnowLevel } from '../../hooks/useSnowLevel.ts';
 import type { StageId } from '../../three/stageTypes.ts';
 import { markSnowIntroPlayed, shouldPlaySnowIntro } from '../../utils/snowSeason.ts';
-import {
-  detectSoftwareWebGlFromContext,
-  peekCachedSoftwareWebGl,
-} from '../../utils/webglCapabilities.ts';
+import type { MarbleStrikeController } from '../../components/auth/useMarbleBackdropStage.ts';
+import { importSceneChunk } from '../../utils/lazyWithChunkRetry.ts';
+import { startLog } from '../startLog.ts';
 import type { SiteLang, SiteTheme } from '../siteContent.ts';
-import type { SnowCapElement, SnowSceneController, SnowSceneOptions } from './snowScene.js';
+import type { SnowCapElement, SnowSceneController } from './snowScene.js';
+import { snowWaitReason } from './snowStart.ts';
+import { startSnowUpgrade } from './snowUpgrade.ts';
 import './siteSnow.css';
-
-type LiveSnowSceneController = SnowSceneController & {
-  setReducedMotion?: (on: boolean) => void;
-};
 
 declare global {
   interface Window {
@@ -39,6 +36,8 @@ export interface SiteSnowLayerProps {
   readonly lang: SiteLang;
   readonly activeStage: StageId;
   readonly prefer2d: boolean;
+  readonly baseFrame: number | null | 'base fallback' | 'software GPU';
+  readonly strikeRef: RefObject<MarbleStrikeController | null>;
   readonly reducedMotion: boolean;
   readonly onSnowmanGreet: (pillEl: HTMLElement | null) => void;
 }
@@ -59,48 +58,6 @@ const OVERLAY_CHECK_THROTTLE_MS = 150;
 
 const PRESSABLE_CAP_SELECTOR =
   '.site-topbar .site-utility-pill, .site-topbar .site-brand-pill, .site-hero-cta';
-
-let cachedCanUseWebGl2: boolean | null = null;
-
-function canUseHardwareWebGl2(): boolean {
-  if (cachedCanUseWebGl2 !== null) return cachedCanUseWebGl2;
-  if (typeof document === 'undefined' || typeof WebGL2RenderingContext === 'undefined') {
-    cachedCanUseWebGl2 = false;
-    return false;
-  }
-  if (peekCachedSoftwareWebGl() === true) {
-    cachedCanUseWebGl2 = false;
-    return false;
-  }
-  try {
-    const probe = document.createElement('canvas');
-    probe.width = 1;
-    probe.height = 1;
-    const gl2 = probe.getContext('webgl2');
-    if (!gl2) {
-      cachedCanUseWebGl2 = false;
-      return false;
-    }
-    const isSoftware = detectSoftwareWebGlFromContext(gl2);
-    gl2.getExtension('WEBGL_lose_context')?.loseContext();
-    probe.width = 0;
-    probe.height = 0;
-    cachedCanUseWebGl2 = !isSoftware;
-    return cachedCanUseWebGl2;
-  } catch {
-    cachedCanUseWebGl2 = false;
-    return false;
-  }
-}
-
-function isDebug3dEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return new URLSearchParams(window.location.search).get('debug3d') === '1';
-  } catch {
-    return false;
-  }
-}
 
 function isElementVisible(el: HTMLElement, ignoreOpacity = false): boolean {
   if (!el.isConnected || el.hidden || el.getAttribute('aria-hidden') === 'true') {
@@ -129,21 +86,21 @@ function hasVisibleOverlay(): boolean {
 }
 
 const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function SiteSnowLayer(
-  { rootRef, theme, lang, activeStage, prefer2d, reducedMotion, onSnowmanGreet },
+  { rootRef, theme, lang, activeStage, prefer2d, baseFrame, strikeRef, reducedMotion, onSnowmanGreet },
   ref
 ) {
   const snowLevel = useSnowLevel();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const manBtnRef = useRef<HTMLButtonElement | null>(null);
-  const controllerRef = useRef<LiveSnowSceneController | null>(null);
-  const usedCanvasesRef = useRef<WeakSet<HTMLCanvasElement>>(new WeakSet());
+  const controllerRef = useRef<SnowSceneController | null>(null);
+  const gpuRef = useRef<HTMLCanvasElement | null>(null);
+  const upgradeRef = useRef<ReturnType<typeof startSnowUpgrade>>(undefined);
   const runningRef = useRef(false);
   const measureRaf1Ref = useRef(0);
   const measureRaf2Ref = useRef(0);
   const pendingCaptureShakeRef = useRef<Set<HTMLElement>>(new Set());
 
-  const [canvasKey, setCanvasKey] = useState(0);
-  const [force2d, setForce2d] = useState(false);
+  const [first2d, setFirst2d] = useState(false);
   const [failed, setFailed] = useState(false);
   const [obscured, setObscured] = useState(() => hasVisibleOverlay());
 
@@ -193,11 +150,6 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
       if (isElementVisible(el)) caps.push({ el, kind: 'pill' });
     }
 
-    const bubble = root.querySelector<HTMLElement>('.site-dock-pill-bubble');
-    if (bubble && isElementVisible(bubble)) {
-      caps.push({ el: bubble, kind: 'bubble' });
-    }
-
     const dockPills = getDockButtons();
     for (let i = 0; i < dockPills.length; i += 1) {
       const el = dockPills[i];
@@ -245,7 +197,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     if (running) scheduleMeasure();
   }, [scheduleMeasure]);
 
-  const tryPlayDailyIntro = useCallback((ctrl: LiveSnowSceneController): boolean => {
+  const tryPlayDailyIntro = useCallback((ctrl: SnowSceneController): boolean => {
     if (
       activeStageRef.current !== 'hero' ||
       reducedMotionRef.current ||
@@ -431,21 +383,14 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     const root = rootRef.current;
     if (!canvas || !root) return undefined;
 
-    // A disposed canvas can't be reused for a new scene; ask React for a fresh <canvas>.
-    if (usedCanvasesRef.current.has(canvas)) {
-      setCanvasKey((prev) => prev + 1);
-      return undefined;
-    }
-
     let disposed = false;
     let resizeObserver: ResizeObserver | null = null;
     let resizeBound = false;
     let exposedDebug = false;
     const pendingShakes = pendingCaptureShakeRef.current;
     const manBtn = manBtnRef.current;
-    const useWebGl2 = !prefer2d && !force2d && canUseHardwareWebGl2();
 
-    const cleanupController = (ctrl: LiveSnowSceneController | null) => {
+    const cleanupController = (ctrl: SnowSceneController | null) => {
       if (ctrl) {
         try {
           ctrl.stop();
@@ -469,14 +414,10 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
       runningRef.current = false;
     };
 
-    const failOrRetry2d = () => {
+    const fail = (reason: string) => {
       if (disposed) return;
-      if (useWebGl2) {
-        setForce2d(true);
-        setCanvasKey((prev) => prev + 1);
-      } else {
-        setFailed(true);
-      }
+      startLog.fallback('snow', reason);
+      setFailed(true);
     };
 
     const onWindowResize = () => {
@@ -485,31 +426,20 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
 
     const boot = async () => {
       if (disposed) return;
-      let ctrl: LiveSnowSceneController | null = null;
+      let ctrl: SnowSceneController | null = null;
       try {
-        const [threeMod, sceneMod] = await Promise.all([
-          useWebGl2 ? import('./snowThree.ts') : Promise.resolve(null),
-          import('./snowScene.js'),
-        ]);
+        const sceneMod = await importSceneChunk(() => import('./snowScene.js')).catch(() => null);
         if (disposed) return;
-
-        let firstFrameHandled = false;
-        let deferredFirstFrame = false;
-
-        const handleFirstFrame = () => {
-          if (firstFrameHandled || disposed || !ctrl) return;
-          firstFrameHandled = true;
-          if (!tryPlayDailyIntro(ctrl)) {
-            ctrl.showAdult();
-          }
-        };
+        if (!sceneMod) return fail('chunk failed');
 
         const stageEl = root;
         const dockEl = root.querySelector<HTMLElement>('.site-dock');
 
-        usedCanvasesRef.current.add(canvas);
-        const created: LiveSnowSceneController | null = sceneMod.createSnowScene({
-          THREE: threeMod as unknown as SnowSceneOptions['THREE'],
+        const created: SnowSceneController | null = sceneMod.createSnowScene({
+          onFailure: reason => {
+            if (upgradeRef.current) upgradeRef.current.fail(reason);
+            else fail(reason);
+          },
           canvas,
           stage: stageEl,
           dock: dockEl,
@@ -521,34 +451,20 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
           level: levelRef.current,
           showFlakes: activeStageRef.current === 'hero',
           onFirstFrame: () => {
-            if (ctrl) {
-              handleFirstFrame();
-            } else {
-              deferredFirstFrame = true;
-            }
+            if (!ctrl || disposed) return;
+            startLog.mark('snow2D');
+            if (!tryPlayDailyIntro(ctrl)) ctrl.showAdult();
+            setFirst2d(true);
           },
         });
 
-        if (!created) {
-          failOrRetry2d();
-          return;
-        }
+        if (!created) return fail('2D unavailable');
         ctrl = created;
-
-        if (disposed) {
-          cleanupController(ctrl);
-          return;
-        }
-
         controllerRef.current = ctrl;
         ctrl.setManVisible(activeStageRef.current === 'hero');
-        if (isDebug3dEnabled() && typeof window !== 'undefined') {
+        if (startLog.enabled) {
           window.__siteSnow = ctrl;
           exposedDebug = true;
-        }
-
-        if (deferredFirstFrame) {
-          handleFirstFrame();
         }
 
         window.addEventListener('resize', onWindowResize, { passive: true });
@@ -564,6 +480,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         }
 
         if (typeof document !== 'undefined' && document.fonts?.ready) {
+          document.fonts.addEventListener('loadingdone', scheduleMeasure);
           void document.fonts.ready
             .then(() => {
               if (!disposed) scheduleMeasure();
@@ -574,7 +491,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         syncRunning();
       } catch {
         cleanupController(ctrl);
-        failOrRetry2d();
+        fail('2D error');
       }
     };
 
@@ -587,15 +504,14 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         window.removeEventListener('resize', onWindowResize);
       }
       resizeObserver?.disconnect();
+      document.fonts?.removeEventListener('loadingdone', scheduleMeasure);
       pendingShakes.clear();
+      upgradeRef.current?.dispose();
       cleanupController(controllerRef.current);
     };
   }, [
     cancelScheduledMeasure,
-    canvasKey,
     failed,
-    force2d,
-    prefer2d,
     getCapElements,
     getDockButtons,
     rootRef,
@@ -603,6 +519,45 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     syncRunning,
     tryPlayDailyIntro,
   ]);
+
+  useEffect(() => {
+    const ctrl = controllerRef.current;
+    const canvas = canvasRef.current;
+    const gpu = gpuRef.current;
+    if (!ctrl || !canvas || !gpu || failed || !first2d) return;
+    if (typeof baseFrame === 'string') {
+      startLog.fallback('snow', baseFrame);
+      return;
+    }
+    const reason = () => snowWaitReason({
+      first2d,
+      baseFrame,
+      reduced: reducedMotion,
+      lowEnd: prefer2d,
+      hero: activeStageRef.current === 'hero',
+      obscured: obscuredRef.current || hasVisibleOverlay(),
+      hidden: document.hidden,
+      busy: ctrl.busy() || Boolean(strikeRef.current?.getPendingTarget())
+        || pendingCaptureShakeRef.current.size > 0,
+    }, performance.now());
+    if (reducedMotion || prefer2d) {
+      startLog.fallback('snow', reason());
+      return;
+    }
+    if (baseFrame === null) {
+      startLog.reason('snow', 'waiting for base');
+      return;
+    }
+    const upgrade = startSnowUpgrade(ctrl, canvas, gpu, reason, detail => {
+      startLog.fallback('snow', detail);
+      setFailed(true);
+    });
+    upgradeRef.current = upgrade;
+    return () => {
+      upgrade?.dispose();
+      upgradeRef.current = undefined;
+    };
+  }, [baseFrame, failed, first2d, prefer2d, reducedMotion, strikeRef]);
 
   useEffect(() => {
     const ctrl = controllerRef.current;
@@ -616,7 +571,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   }, [snowLevel]);
 
   useEffect(() => {
-    controllerRef.current?.setReducedMotion?.(reducedMotion);
+    controllerRef.current?.setReducedMotion(reducedMotion);
   }, [reducedMotion]);
 
   useEffect(() => {
@@ -650,9 +605,16 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   return (
     <>
       <canvas
-        key={canvasKey}
         ref={canvasRef}
         className={`site-snow-canvas${stateClasses}${canvasHidden}`}
+        aria-hidden="true"
+      />
+      <canvas
+        // A stopped upgrade loses its context for good, so every new try gets a new canvas.
+        key={`${baseFrame}-${reducedMotion}-${prefer2d}`}
+        ref={gpuRef}
+        className={`site-snow-canvas${stateClasses}${canvasHidden}`}
+        style={{ opacity: 0 }}
         aria-hidden="true"
       />
       <button

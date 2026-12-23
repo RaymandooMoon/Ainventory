@@ -4,6 +4,7 @@
   width: 100%;
   height: 100%;
   z-index: 30;
+  clip-path: var(--snow-clip, none);
   pointer-events: none;
   display: block;
 }
