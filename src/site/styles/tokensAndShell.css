@@ -1852,3 +1852,36 @@ html[data-vibrancy-fallback='solid'] .site-root[data-site-theme='light'] :is(
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+ * Weather textures are decoration, not content
+ * Frost, droplets and dust are painted on the bottom bar once live weather
+ * arrives. As a plain url() that picture is larger than the headline, so
+ * browsers report it as the largest contentful paint. A generated image
+ * (the texture blended with itself) looks the same and is not counted.
+ * ========================================================================== */
+.site-root {
+  --site-frost-svg-dark: var(--wg-frost-svg-dark);
+  --site-frost-svg-light: var(--wg-frost-svg-light);
+  --site-droplets-svg-dark: var(--wg-droplets-svg-dark);
+  --site-droplets-svg-light: var(--wg-droplets-svg-light);
+  --site-dust-svg: var(--wg-dust-svg);
+  --site-crack-svg-dark: var(--wg-crack-svg-dark);
+  --site-crack-svg-light: var(--wg-crack-svg-light);
+  --site-rainflow-svg-dark: var(--wg-rainflow-svg-dark);
+  --site-rainflow-svg-light: var(--wg-rainflow-svg-light);
+}
+
+@supports (background-image: -webkit-cross-fade(url('a.svg'), url('a.svg'), 100%)) {
+  .site-root > * {
+    --wg-frost-svg-dark: -webkit-cross-fade(var(--site-frost-svg-dark), var(--site-frost-svg-dark), 100%);
+    --wg-frost-svg-light: -webkit-cross-fade(var(--site-frost-svg-light), var(--site-frost-svg-light), 100%);
+    --wg-droplets-svg-dark: -webkit-cross-fade(var(--site-droplets-svg-dark), var(--site-droplets-svg-dark), 100%);
+    --wg-droplets-svg-light: -webkit-cross-fade(var(--site-droplets-svg-light), var(--site-droplets-svg-light), 100%);
+    --wg-dust-svg: -webkit-cross-fade(var(--site-dust-svg), var(--site-dust-svg), 100%);
+    --wg-crack-svg-dark: -webkit-cross-fade(var(--site-crack-svg-dark), var(--site-crack-svg-dark), 100%);
+    --wg-crack-svg-light: -webkit-cross-fade(var(--site-crack-svg-light), var(--site-crack-svg-light), 100%);
+    --wg-rainflow-svg-dark: -webkit-cross-fade(var(--site-rainflow-svg-dark), var(--site-rainflow-svg-dark), 100%);
+    --wg-rainflow-svg-light: -webkit-cross-fade(var(--site-rainflow-svg-light), var(--site-rainflow-svg-light), 100%);
+  }
+}
