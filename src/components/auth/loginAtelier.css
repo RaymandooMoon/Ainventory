@@ -1238,7 +1238,6 @@
   width: 100%;
 }
 
-.atelier-demo-or-divider,
 .atelier-divider {
   display: flex;
   align-items: center;
@@ -1249,8 +1248,6 @@
   line-height: 1.5;
 }
 
-.atelier-demo-or-divider::before,
-.atelier-demo-or-divider::after,
 .atelier-divider::before,
 .atelier-divider::after {
   content: '';

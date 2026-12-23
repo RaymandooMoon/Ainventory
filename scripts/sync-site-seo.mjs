@@ -335,15 +335,9 @@ export function buildSiteSeoJsonLd(snapshot) {
     name: `${snapshot.meta.brandName} (${snapshot.meta.logoMark})`,
     applicationCategory: 'LifestyleApplication',
     operatingSystem: 'Web, iOS, Android',
-    url: snapshot.meta.appUrl,
-    description: `Digital closet management, weather-aware layered outfit planning, multi-angle virtual try-on, ${snapshot.versions.threeBadge} 3D garment previews, and privacy-first on-device facial skin-tone analysis.`,
-    offers: {
-      '@type': 'Offer',
-      price: '0',
-      priceCurrency: 'USD',
-      description:
-        'Freemium B2C SaaS with optional Pro subscription tiers for expanded garment capacity, higher-volume multi-angle virtual try-on generation, and wardrobe analytics.',
-    },
+    creativeWorkStatus: 'In development',
+    url: snapshot.meta.siteUrl,
+    description: `Digital closet management, weather-aware layered outfit planning, multi-angle virtual try-on, ${snapshot.versions.threeBadge} 3D garment previews, and privacy-first on-device facial skin-tone analysis. Preparing for launch.`,
   };
 
   return {
@@ -422,7 +416,7 @@ export function renderSitePrerenderSummaryBlock(snapshot) {
     `          <h1>${escapeHtml(snapshot.meta.brandName)} (${escapeHtml(snapshot.meta.logoMark)})</h1>`,
     '          <p>',
     `            ${escapeHtml(snapshot.hero.subtitle)}`,
-    '            Digital closet and multi-angle virtual try-on platform for mobile and web.',
+    '            Digital closet and multi-angle virtual try-on platform for mobile and web, preparing for launch.',
     '          </p>',
     '        </header>' + membershipSection,
     '',
@@ -469,7 +463,6 @@ export function renderSitePrerenderSummaryBlock(snapshot) {
     '          <h2 id="prerender-company">Company and Contact</h2>',
     '          <p>',
     `            Founded by ${escapeHtml(snapshot.meta.founderName)} in ${escapeHtml(snapshot.meta.location)}.`,
-    `            Live web application: <a href="${escapeHtml(snapshot.meta.appUrl)}" style="color:#ffffff;">${escapeHtml(snapshot.meta.appUrl)}</a> ·`,
     `            Contact: <a href="mailto:${escapeHtml(snapshot.meta.contactEmail)}" style="color:#ffffff;">${escapeHtml(snapshot.meta.contactEmail)}</a>`,
     '          </p>',
     '        </footer>',
