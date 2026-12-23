@@ -7,7 +7,7 @@ import { runSnowGroups } from './snowStart.ts';
 
 // r187's compileAsync traverses hidden objects, but skips WebGLShadowMap's
 // private depth and blur draws. Keep their equivalent programs referenced.
-export function snowWarmup(renderer, scene, camera, manMaterials, caps, scarf, label) {
+export function snowWarmup(renderer, scene, camera, manMaterials, cap, scarf, label) {
   const target = new WebGLRenderTarget(1, 1);
   /** @type {Array<MeshDepthMaterial | ShaderMaterial>} */
   const shadowMaterials = [
@@ -48,7 +48,6 @@ export function snowWarmup(renderer, scene, camera, manMaterials, caps, scarf, l
       }
     });
   };
-  // Cap elements may all be hidden while layout changes. Include both materials anyway.
   const seen = new Set();
   const include = mesh => {
     const m = mesh.material;
@@ -58,7 +57,8 @@ export function snowWarmup(renderer, scene, camera, manMaterials, caps, scarf, l
     if (manMaterials.has(m) && !m.transparent) add(mesh, true);
   };
   scene.traverse(include);
-  for (const material of caps) include(new Mesh(label.geometry, material));
+  // The real cap meshes are attached only at swap. Compile their RGBA variant now.
+  include(cap);
   for (const material of shadowMaterials) {
     const geometry = material instanceof ShaderMaterial ? triangle : label.geometry;
     add(new Mesh(geometry, material), false, true);

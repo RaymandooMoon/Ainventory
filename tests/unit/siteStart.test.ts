@@ -22,17 +22,29 @@ it('keeps the daily intro in 2D and rechecks every gate before swapping', () => 
 
 it('stops at the first or total snow compile deadline even if a group never resolves', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
   const pending = () => new Promise<void>(() => {});
   const signal = new AbortController().signal;
   const first = runSnowGroups([pending], signal);
-  t.mock.timers.tick(1501);
+  let timedOut = false;
+  void first.catch(() => { timedOut = true; });
+  t.mock.timers.tick(7999);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(timedOut, false);
+  t.mock.timers.tick(1);
   await assert.rejects(first, /compile over budget/);
   let calls = 0;
-  const total = runSnowGroups([async () => { calls++; }, pending, async () => { calls++; }], signal);
+  const total = runSnowGroups([async () => { calls++; now = 7000; }, pending, async () => { calls++; }], signal);
   await new Promise<void>(resolve => setImmediate(resolve));
   t.mock.timers.tick(20);
   await new Promise<void>(resolve => setImmediate(resolve));
-  t.mock.timers.tick(8001);
+  timedOut = false;
+  void total.catch(() => { timedOut = true; });
+  t.mock.timers.tick(37999);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(timedOut, false);
+  t.mock.timers.tick(1);
   await assert.rejects(total, /compile over budget/);
   assert.equal(calls, 1);
 });

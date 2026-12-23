@@ -74,11 +74,11 @@ it('links only in warmup, including grown, transparent and compact/wide shadow v
       else Reflect.deleteProperty(globalThis, key);
     });
   }
-  const el = canvas();
+  const dock = Array.from({ length: 4 }, () => canvas());
   const { gl, count } = instrumentGL(canvas());
   const ctrl = createSnowScene({
     canvas: canvas(), stage: canvas(), dock: canvas(), manButton: null,
-    getCapElements: () => [{ el, kind: 'dock' }], getDockButtons: () => [el],
+    getCapElements: () => dock.map(el => ({ el, kind: 'dock' })), getDockButtons: () => dock,
     onFailure: assert.fail, reducedMotion: false, level: 1, theme: 'light', showFlakes: true,
   });
   assert.ok(ctrl);
@@ -99,10 +99,12 @@ it('links only in warmup, including grown, transparent and compact/wide shadow v
   advance(4);
   ctrl.hitDock(3, 120, 500);
   advance(0.05);
+  ctrl.setTheme('dark');
   ctrl.setManVisible(false);
   advance(0.15);
   ctrl.setManVisible(true);
   advance(0.3);
+  ctrl.setTheme('light');
   rect.width = 950;
   ctrl.measure();
   advance(0.1);

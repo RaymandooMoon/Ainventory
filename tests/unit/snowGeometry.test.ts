@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { footerPlacement, capLimits, tailDip, flakeAlpha } from '../../src/site/snow/snowScene.js';
+import { logoPlacement, footerPlacement, capLimits, tailDip, flakeAlpha } from '../../src/site/snow/snowScene.js';
 
 it('reserves two pixels at the screen and three before content', () => {
   assert.deepEqual(capLimits(6, 12, true), { peak: 4, front: 3, rim: false });
@@ -52,4 +52,25 @@ it('hides in a collapsed strip or when the last button leaves less than 12px cle
   assert.ok(footerPlacement({ ...strip, lastRight: pose.left - 12 }));
   assert.equal(footerPlacement({ ...strip, lastRight: pose.left - 11 }), null);
   assert.equal(footerPlacement({ ...strip, bottom: strip.top }), null);
+});
+
+it('anchors to the visible logo tops, excluding padding and low flourishes', () => {
+  const box = { left: 20, top: 10, width: 80, height: 40 };
+  const logo = logoPlacement(box, { tops: [1, .7, .25, .2, .22, .2, .25, 1], bottom: .7 });
+  assert.equal(logo.x, 40);
+  assert.equal(logo.w, 50);
+  assert.equal(logo.y, 18);
+  assert.ok(Math.abs(logo.front - 3) < 1e-6);
+  assert.ok(logo.offsets[0] > logo.offsets[2]);
+  assert.ok(logo.offsets.every(y => y >= 0 && y <= logo.front));
+});
+
+it('uses the image box and limits logo drips to 15% even without readable alpha', () => {
+  const box = { left: 12, top: 14, width: 44, height: 12 };
+  const fallback = logoPlacement(box);
+  assert.equal(fallback.x, box.left);
+  assert.equal(fallback.y, box.top);
+  assert.equal(fallback.w, box.width);
+  assert.equal(fallback.front, box.height * .15);
+  assert.deepEqual(logoPlacement(box, { tops: [1, 1], bottom: 0 }), fallback);
 });

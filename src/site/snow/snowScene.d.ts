@@ -64,3 +64,8 @@ export function footerPlacement(strip: {
   right: number;
   lastRight: number;
 }): { left: number; bottom: number; width: number; height: number } | null;
+
+export function logoPlacement(
+  box: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+  outline?: { tops: readonly number[]; bottom: number } | null
+): { x: number; y: number; w: number; front: number; offsets: number[] };
