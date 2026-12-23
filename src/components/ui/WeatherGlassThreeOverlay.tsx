@@ -237,6 +237,11 @@ function setWebglModeAttr(mode: 'active' | 'fallback'): void {
   }
 }
 
+/** A canvas whose context is lost is painted opaque white by the browser, which would cover the page. */
+export function hideDeadCanvas(canvas: { style: { visibility: string } }, dead: boolean) {
+  canvas.style.visibility = dead ? 'hidden' : '';
+}
+
 export default function WeatherGlassThreeOverlay() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -263,18 +268,22 @@ export default function WeatherGlassThreeOverlay() {
         powerPreference: 'high-performance',
       });
     } catch {
+      hideDeadCanvas(canvas, true);
       setWebglModeAttr('fallback');
       return undefined;
     }
 
     // Abort WebGL overlay on SwiftShader / llvmpipe so Playwright & CPU renderers use CSS fallback
-    if (isSoftwareWebGlContext(renderer.getContext())) {
+    const bootGl = renderer.getContext();
+    if (bootGl.isContextLost() || isSoftwareWebGlContext(bootGl)) {
+      hideDeadCanvas(canvas, true);
       renderer.forceContextLoss?.();
       renderer.dispose();
       setWebglModeAttr('fallback');
       return undefined;
     }
 
+    hideDeadCanvas(canvas, false);
     const isIosSafari = isIosSafariRuntime();
     const maxDpr = isIosSafari ? 2.0 : 1.75;
     renderer.setClearColor(0x000000, 0);
@@ -640,12 +649,14 @@ export default function WeatherGlassThreeOverlay() {
     const onContextLost = (ev: Event) => {
       ev.preventDefault();
       contextLost = true;
+      hideDeadCanvas(canvas, true);
       stopLoop();
       setWebglModeAttr('fallback');
     };
 
     const onContextRestored = () => {
       contextLost = false;
+      hideDeadCanvas(canvas, false);
       syncCanvasSize();
       refreshPaneCandidates();
       ensureLoopRunning();
