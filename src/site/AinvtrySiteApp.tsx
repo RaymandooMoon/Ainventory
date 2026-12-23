@@ -55,6 +55,9 @@ import SiteStageAnalytics from './SiteStageAnalytics.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
 import { isLowEndDevice } from '../utils/webglCapabilities.ts';
 import { useSnowLevel } from '../hooks/useSnowLevel.ts';
+import { importSceneChunk } from '../utils/lazyWithChunkRetry.ts';
+import { startLog } from './startLog.ts';
+import SiteStartHud from './SiteStartHud.tsx';
 import type { SiteSnowHandle } from './snow/SiteSnowLayer.tsx';
 
 let minigamePrefetched = false;
@@ -131,13 +134,20 @@ class StageErrorBoundary<T> extends Component<{
   }
 }
 
-const SiteMarbleHero = lazy(() => import('./SiteMarbleHero.tsx'));
-const SiteSnowLayer = lazy(() => import('./snow/SiteSnowLayer.tsx'));
+const SiteMarbleHero = lazy(() => {
+  startLog.mark('base start');
+  startLog.reason('base', 'loading');
+  return importSceneChunk(() => import('./SiteMarbleHero.tsx'));
+});
+const SiteSnowLayer = lazy(() => importSceneChunk(() => import('./snow/SiteSnowLayer.tsx')));
 
 class SnowErrorBoundary extends Component<{ children: React.ReactNode }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+  componentDidCatch() {
+    startLog.fallback('snow', 'chunk failed or render error');
   }
   render() {
     return this.state.failed ? null : this.props.children;
@@ -347,6 +357,22 @@ export default function AinvtrySiteApp() {
     readStoredMotionOverride()
   );
   const [lowEnd] = useState(() => typeof navigator !== 'undefined' && isLowEndDevice(navigator));
+  const [baseFrame, setBaseFrame] = useState<number | null | 'base fallback' | 'software GPU'>(null);
+  const onBaseFrame = useCallback((software: boolean) => {
+    const at = performance.now();
+    startLog.mark('base frame', at);
+    startLog.reason('base', '');
+    setBaseFrame(prev => typeof prev === 'string' ? prev : software ? 'software GPU' : at);
+  }, []);
+  const onBaseFallback = useCallback((unavailable: boolean, reason?: string) => {
+    setMarbleUnavailable(unavailable);
+    if (unavailable) {
+      startLog.fallback('base', reason ?? 'chunk failed');
+      setBaseFrame('base fallback');
+    } else {
+      startLog.reason('base', '');
+    }
+  }, []);
   const [snowReady, setSnowReady] = useState(false);
   const [heroThreeReady, setHeroThreeReady] = useState(false);
   const lastSyncedCoverStateRef = useRef<{
@@ -411,14 +437,17 @@ export default function AinvtrySiteApp() {
       if (painted && loaded) {
         window.clearTimeout(timeout);
         window.removeEventListener('load', onLoad);
-        cancelIdle = scheduleIdleTask(() => setSnowReady(true), 2000);
+        cancelIdle = scheduleIdleTask(() => {
+          startLog.mark('snow ready');
+          setSnowReady(true);
+        }, 400);
       }
     };
     const onLoad = () => {
       loaded = true;
       schedule();
     };
-    const timeout = window.setTimeout(onLoad, 4000);
+    const timeout = window.setTimeout(onLoad, 1200);
     if (!loaded) window.addEventListener('load', onLoad, { once: true });
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
@@ -1308,9 +1337,10 @@ export default function AinvtrySiteApp() {
          ================================================================ */}
       {heroThreeReady ? (
         <Suspense fallback={marbleFallback}>
-          <MarbleErrorBoundary fallback={marbleFallback} onFailure={() => setMarbleUnavailable(true)}>
+          <MarbleErrorBoundary fallback={marbleFallback} onFailure={() => onBaseFallback(true)}>
             <SiteMarbleHero
-              onFallbackChange={setMarbleUnavailable}
+              onFallbackChange={onBaseFallback}
+              onFirstFrame={onBaseFrame}
               theme={theme}
               motionVariant={motionVariant}
               variantChangeOrigin={variantOrigin}
@@ -2114,12 +2144,17 @@ export default function AinvtrySiteApp() {
         )}
       </div>
 
+      {startLog.enabled && (
+        <SiteStartHud reduced={effectiveReducedMotion} lowEnd={lowEnd} snowLevel={snowLevel} />
+      )}
       {snowReady && !isIrCoverEmbed && snowLevel > 0 && (
         <SnowErrorBoundary>
           <Suspense fallback={null}>
             <SiteSnowLayer
               ref={snowLayerRef}
               prefer2d={lowEnd}
+              baseFrame={baseFrame}
+              strikeRef={marbleStrikeRef}
               rootRef={rootRef}
               theme={theme}
               lang={lang}

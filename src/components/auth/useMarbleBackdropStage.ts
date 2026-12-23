@@ -1,3 +1,5 @@
+import { importSceneChunk } from '../../utils/lazyWithChunkRetry.ts';
+import { startLog } from '../../site/startLog.ts';
 import type * as THREE from 'three';
 import { useEffect, useRef, useState } from 'react';
 import { observeOpenModalDialogs } from '../../utils/adaptiveFramePacer.ts';
@@ -123,6 +125,7 @@ export interface UseMarbleBackdropStageOptions {
   /** 'free' (default, Login): gyro + drag + hover + flick. 'click' (Homepage default): gyro off, rolls strictly to clicked/tapped points. */
   readonly marbleControlMode?: MarbleControlMode;
   readonly deferBootUntilPaint?: boolean;
+  readonly onFirstFrame?: (software: boolean) => void;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
   readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
@@ -844,12 +847,12 @@ export function useMarbleBackdropStage(
         | typeof import('./loginThreeScenes.ts').createLoginThreeController
         | null = null;
       try {
-        const mod = await import('./loginThreeScenes.ts');
+        const mod = await importSceneChunk(() => import('./loginThreeScenes.ts'));
+        if (!disposed && optionsRef.current.onFirstFrame) startLog.mark('base chunk');
         createControllerFn = mod.createLoginThreeController;
-      } catch (err) {
+      } catch {
         if (!disposed) {
-          const msg = err instanceof Error ? err.message : String(err);
-          setWebglBootReason(`module_import_error:${msg}`);
+          setWebglBootReason('chunk failed');
           setWebglFallback(true);
           optionsRef.current.onControllerReady?.(null);
         }
@@ -864,6 +867,7 @@ export function useMarbleBackdropStage(
       let capturedBootReason: string | null = null;
       try {
         controller = createControllerFn(canvas, {
+          onFirstFrame: initialOpts.onFirstFrame,
           initialDark: initialDarkRef.current,
           initialStage: initialStageRef.current,
           initialVariant: initialVariantRef.current,

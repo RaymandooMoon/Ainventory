@@ -299,7 +299,7 @@
 .site-dock-pill-bubble {
   --bubble-tx: -50%;
   position: absolute;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + var(--snow-gap, 10px));
   left: 50%;
   transform: translateX(var(--bubble-tx));
   padding: 6px 12px;
@@ -326,7 +326,7 @@
 }
 
 @keyframes site-dock-bubble-in {
-  from { opacity: 0; transform: translate(var(--bubble-tx), 4px); }
+  from { opacity: 0; transform: translate(var(--bubble-tx), var(--snow-entry, 4px)); }
   to { opacity: 1; transform: translate(var(--bubble-tx), 0); }
 }
 

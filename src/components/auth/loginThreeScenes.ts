@@ -1,3 +1,5 @@
+import { waitForBasePrograms } from '../../utils/programReadiness.ts';
+import { startLog } from '../../site/startLog.ts';
 import * as THREE from 'three';
 import {
   createAdaptivePacerState,
@@ -76,6 +78,7 @@ export interface LoginThreeDiagnostics {
   readonly elapsed: number;
   readonly glError: number;
   readonly glRenderer: string;
+  readonly parallelCompile: boolean;
   readonly lastError: string | null;
 }
 
@@ -147,6 +150,8 @@ function isSoftwareWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
   return (
     vendor.includes('swiftshader') ||
     vendor.includes('llvmpipe') ||
+    vendor.includes('softpipe') ||
+    vendor.includes('basic render') ||
     vendor.includes('software')
   );
 }
@@ -1121,6 +1126,7 @@ export function createLoginThreeController(
     onOverlayDispose?: () => void;
     onOverlayContextRestored?: (renderer: THREE.WebGLRenderer) => void;
     onContextLostChange?: (lost: boolean) => void;
+    onFirstFrame?: (software: boolean) => void;
     onBootDiagnostics?: (reason: string) => void;
     onEarlyContextLoss?: (reason: string) => void;
   }
@@ -1138,6 +1144,7 @@ export function createLoginThreeController(
     onBootDiagnostics,
     onEarlyContextLoss,
   } = options;
+  const bootStart = performance.now();
   let reducedMotion = Boolean(options.reducedMotion);
   const isIosSafari = isIosSafariRuntime();
   let renderer: THREE.WebGLRenderer;
@@ -1190,6 +1197,8 @@ export function createLoginThreeController(
   }
   canvas.style.opacity = '';
 
+  const parallelCompile = Boolean(initialGl.getExtension('KHR_parallel_shader_compile'));
+  renderer.debug.onShaderError = () => { throw new Error('shader link failed'); };
   const glRendererLabel = getUnmaskedRendererString(renderer);
   const isSoftwareGl = isSoftwareWebGLRenderer(renderer);
   const maxDpr = isSoftwareGl ? 1.0 : isIosSafari ? 2.0 : 1.75;
@@ -2359,6 +2368,10 @@ export function createLoginThreeController(
     lastNow = performance.now();
     resetPacerOnResume(pacer, lastNow);
     onOverlayContextRestored?.(renderer);
+    if (!bootReady) {
+      void warmup().catch(failWarmup);
+      return;
+    }
     safeRenderFrame(0.016);
     canvas.style.opacity = '';
     onContextLostChange?.(false);
@@ -2472,7 +2485,6 @@ export function createLoginThreeController(
   // 장면마다 나눠 미리 컴파일하고(KHR_parallel_shader_compile이 있으면 백그라운드), 끝나면 첫 프레임을 그려 부드럽게 보여줘요.
   canvas.style.opacity = '0';
   const finishBoot = () => {
-    if (isDisposed) return;
     bootReady = true;
     safeRenderFrame(0.016);
     if (renderer.getContext()?.isContextLost() || lastRenderError) {
@@ -2488,26 +2500,43 @@ export function createLoginThreeController(
     }
     canvas.style.transition = canvas.style.transition || 'opacity 400ms ease';
     canvas.style.opacity = '';
+    onContextLostChange?.(false);
+    options.onFirstFrame?.(isSoftwareGl);
     syncLoopLifecycle();
   };
-  const warmupPasses: ReadonlyArray<readonly [THREE.Scene, THREE.Camera]> = [
-    [simScene, orthoCam],
-    [clothScene, clothCam],
-    [blitScene, orthoCam],
-    [marbleScene, marbleCam],
-  ];
-  void (async () => {
-    for (const [scene, camera] of warmupPasses) {
-      if (isDisposed) return;
+  // Submit every required variant, including the linear offscreen passes.
+  // Restore the default target before yielding to input or resize handlers.
+  const warmupPasses = [
+    [simScene, orthoCam, simWrite],
+    [clothScene, clothCam, backdropRT],
+    [clothScene, clothCam, null],
+    [blitScene, orthoCam, null],
+    [marbleScene, marbleCam, null],
+  ] as const;
+  const warmup = async () => {
+    if (options.onFirstFrame) startLog.mark('base compile');
+    const pending: Promise<unknown>[] = [];
+    for (const [scene, camera, target] of warmupPasses) {
+      if (isDisposed || isContextLost) return;
+      if (!target && (scene === simScene || (scene === blitScene && !backdropRT))) continue;
+      renderer.setRenderTarget(target);
       try {
-        await renderer.compileAsync(scene, camera);
-      } catch {
-        // 미리 컴파일을 못 하면 첫 프레임에서 컴파일해요(이전 동작).
+        pending.push(renderer.compileAsync(scene, camera).catch(() => false));
+      } finally {
+        renderer.setRenderTarget(null);
       }
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      await new Promise(resolve => window.setTimeout(resolve, 0));
     }
-    finishBoot();
-  })();
+    await waitForBasePrograms(renderer, pending, bootStart, () => isDisposed || isContextLost);
+    if (!isDisposed && !isContextLost) finishBoot();
+  };
+  const failWarmup = () => {
+    if (isDisposed || isContextLost) return;
+    canvas.style.opacity = '';
+    onBootDiagnostics?.('compile failed or timed out');
+    onContextLostChange?.(true);
+  };
+  void warmup().catch(failWarmup);
 
   return {
     setTheme(isDark: boolean, snapImmediately = false) {
@@ -3037,6 +3066,7 @@ export function createLoginThreeController(
         elapsed: Number(elapsed.toFixed(2)),
         glError: lastGlError,
         glRenderer: glRendererLabel,
+        parallelCompile,
         lastError: lastRenderError,
       };
     },
@@ -3063,7 +3093,7 @@ export function createLoginThreeController(
       pendingBurstStrength = clamp(strength, 0.22, 1.05);
       pendingBurstRadius = 0.026;
       if (reducedMotion) {
-        renderFrame(0.016);
+        safeRenderFrame(0.016);
       }
     },
     triggerLoginSurge(_nx: number, _ny: number) {

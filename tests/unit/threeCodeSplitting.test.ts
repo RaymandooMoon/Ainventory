@@ -148,7 +148,7 @@ it('starts snow once after paint, load or its deadline, and idle without interac
     let deadline = () => {};
     let ready = false;
     Object.assign(events, {
-      setTimeout(fn: () => void, ms: number) { assert.equal(ms, 4000); deadline = fn; },
+      setTimeout(fn: () => void, ms: number) { assert.equal(ms, 1200); deadline = fn; },
       clearTimeout() {},
     });
     const cleanup = runInNewContext(`(() => { ${effect} })()`, {
@@ -156,10 +156,11 @@ it('starts snow once after paint, load or its deadline, and idle without interac
       requestAnimationFrame: (fn: () => void) => frames.push(fn),
       cancelAnimationFrame() {},
       scheduleIdleTask(fn: () => void, ms: number) {
-        assert.equal(ms, 2000);
+        assert.equal(ms, 400);
         idles.push(fn);
         return () => {};
       },
+      startLog: { mark(name: string) { assert.equal(name, 'snow ready'); } },
       setSnowReady: () => { ready = true; },
     });
     if (mode === 'embed') {

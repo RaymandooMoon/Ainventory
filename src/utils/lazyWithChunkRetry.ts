@@ -32,3 +32,13 @@ export function lazyWithChunkRetry<P extends object = Record<string, unknown>>(
     }
   });
 }
+
+/** For optional scene modules, including non-component imports and Safari's generic load errors. */
+export async function importSceneChunk<T>(importer: () => Promise<T>): Promise<T> {
+  try {
+    return await importer();
+  } catch {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return importer();
+  }
+}

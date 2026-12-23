@@ -11,15 +11,43 @@ const fbm = x => noise1(x) * .62 + noise1(x * 2.4 + 11.3) * .26 + noise1(x * 5.2
 const CAP_DEPTH = [0, 5, 9, 14];
 const MAX_CHUNKS = 300;
 const MAX_POWDER = 380;
-const MAX_FLAKES_WIDE = 180;
-const MAX_FLAKES_COMPACT = 90;
+const MAX_FLAKES_WIDE = 120;
+const MAX_FLAKES_COMPACT = 40;
+
+export function capLimits(top, contentTop, topbar) {
+  const rim = topbar && top - 2 < 4;
+  const front = Math.min(contentTop - top - 3, rim ? 4 : Infinity);
+  const peak = rim ? Math.max(0, front) : topbar ? top - 2 : Infinity;
+  return { peak, front, rim };
+}
+
+export function tailDip(offset) {
+  return .45 + .55 * smoothstep(0, 13, Math.abs(offset));
+}
+
+export function flakeAlpha(x, y, radius, boxes) {
+  let distance = 10 + radius;
+  for (const box of boxes) {
+    const dx = Math.max(box.left - x, x - box.right, 0);
+    const dy = Math.max(box.top - y, y - box.bottom, 0);
+    if (dx >= distance || dy >= distance) continue;
+    distance = Math.min(distance, Math.hypot(dx, dy));
+    if (distance <= radius) return 0;
+  }
+  return smoothstep(0, 10, distance - radius);
+}
+
+const KEEP_CLEAR = [
+  '.site-landing-title', '.site-hero-title', '.site-hero-eyebrow', '.site-hero-subtitle', '.site-hero-inception',
+  '.site-bottombar', '.site-hero-motion-strip',
+].join(', ');
 
 /**
- * @typedef {'pill' | 'circle' | 'logo' | 'bubble' | 'dock'} SnowCapKind
+ * @typedef {'pill' | 'circle' | 'logo' | 'dock'} SnowCapKind
  * @typedef {'light' | 'dark'} SnowTheme
  * @typedef {{ el: HTMLElement, kind: SnowCapKind }} SnowCapElement
  * @typedef {{
- *   THREE?: any,
+ *   onFailure: (reason: string) => void,
  *   canvas: HTMLCanvasElement,
  *   stage: HTMLElement,
  *   dock?: HTMLElement | null,
@@ -33,6 +61,10 @@ const MAX_FLAKES_COMPACT = 90;
  *   onFirstFrame?: () => void
  * }} SnowSceneOptions
  * @typedef {{
+ *   prepare3d: (three: typeof import('./snowThree.ts'), context: WebGL2RenderingContext, signal: AbortSignal) => Promise<void>,
+ *   swap: () => void,
+ *   fallback: () => void,
+ *   busy: () => boolean,
  *   hitDock: (idx: number, impactX?: number, speed?: number) => void,
  *   expectHit: (idx: number) => void,
  *   shake: (el: HTMLElement) => void,
@@ -57,7 +89,7 @@ const MAX_FLAKES_COMPACT = 90;
  * @returns {SnowSceneController | null}
  */
 export function createSnowScene({
-  THREE = null,
+  onFailure,
   canvas,
   stage,
   dock = null,
@@ -74,7 +106,6 @@ export function createSnowScene({
   let disposed = false;
   let started = false;
   let running = false;
-  let contextLost = false;
   let rafId = 0;
   let last = 0;
   let idleSince = 0;
@@ -107,10 +138,17 @@ export function createSnowScene({
   };
 
   const getDpr = (w = state.W) => Math.min(devicePixelRatio || 1, (w || innerWidth) < 520 ? 1.75 : 2);
-  const maxFlakes = () => (state.W < 520 ? MAX_FLAKES_COMPACT : MAX_FLAKES_WIDE);
+  const maxFlakes = () => (state.W < 620 ? MAX_FLAKES_COMPACT : MAX_FLAKES_WIDE);
 
   // --- Snow Caps Data ---
   const caps = [];
+  const keepClear = [];
+
+  function flakeStyle(f) {
+    const x = f.x * state.W, y = f.y * state.H;
+    const diameter = (state.W < 620 ? 1.5 : 2) * (1 + f.sz);
+    return { x, y, diameter, alpha: flakeAlpha(x, y, diameter / 2, keepClear) };
+  }
 
   function capProfile(cap, u) {
     const { w, h, r, kind } = cap.rect;
@@ -121,12 +159,23 @@ export function createSnowScene({
       edge = smoothstep(0, .14, u) * smoothstep(0, .14, 1 - u);
     } else {
       const rr = Math.min(r, h * .5, w * .5);
-      const inset = Math.min(rr * .72, w * .22);
-      if (px < rr) dropY = rr - Math.sqrt(Math.max(0, rr * rr - (rr - px) ** 2));
-      else if (px > w - rr) dropY = rr - Math.sqrt(Math.max(0, rr * rr - (px - (w - rr)) ** 2));
-      edge = smoothstep(0, Math.max(4, inset), px) * smoothstep(0, Math.max(4, inset), w - px);
+      // Stop before the vertical tangent of the pill and taper both surfaces together.
+      const side = Math.min(px, w - px);
+      const offset = clamp(rr - side, 0, rr * .7);
+      dropY = rr - Math.sqrt(rr * rr - offset * offset);
+      edge = smoothstep(rr * .3, Math.max(4, rr * .88), side);
     }
-    return { dx: px, dropY, edge };
+    return { dx: px, dropY: Math.min(dropY, cap.rect.front), edge };
+  }
+
+  function capSection(cap, i) {
+    const { front, rim, peak } = cap.rect;
+    const { dx, dropY, edge } = capProfile(cap, i / cap.segs);
+    const height = Math.min(peak, cap.h[i]);
+    const lip = cap.kind === 'logo' ? 1 : 1 + height * (.22 + .3 * noise1(dx / 17 + cap.seed));
+    const base = rim ? front : dropY;
+    const bottom = Math.min(front, base + lip * edge * Math.min(1, height));
+    return { dx, top: base - height, bottom };
   }
 
   function capTargetHeight(cap, i) {
@@ -134,9 +183,13 @@ export function createSnowScene({
     const u = i / cap.segs;
     const { edge } = capProfile(cap, u);
     const scale = cap.kind === 'logo' ? .56 : cap.kind === 'circle' ? .76 : cap.kind === 'dock' ? 1.0 : .84;
-    const base = CAP_DEPTH[state.level] * scale;
+    const { rim, peak, tail } = cap.rect;
+    if (rim) return peak * edge;
+    const compact = state.W < 620 && cap.kind !== 'dock';
+    const base = CAP_DEPTH[state.level] * scale * (compact ? .65 : 1);
     const organic = .62 + .64 * fbm(u * 5.2 + cap.seed);
-    return base * organic * edge;
+    const dip = tail == null ? 1 : tailDip(u * cap.rect.w - tail);
+    return Math.min(peak, base * organic) * edge * dip;
   }
 
   // --- Particles: Irregular Chunks + Fine Powder + Falling Flakes ---
@@ -148,7 +201,7 @@ export function createSnowScene({
   }));
   const flakes = Array.from({ length: MAX_FLAKES_WIDE }, () => ({
     x: Math.random(), y: Math.random(), s: 24 + Math.random() * 44,
-    w: Math.random() * 6.28, amp: 10 + Math.random() * 18, sz: 2.2 + Math.random() * 3.8
+    w: Math.random() * 6.28, amp: 10 + Math.random() * 18, sz: Math.random()
   }));
   let chunkIdx = 0, powderIdx = 0;
 
@@ -349,6 +402,7 @@ export function createSnowScene({
     if (disposed) return;
     resumeLoop();
     state.level = parseLevel(lv);
+    measureLayout();
     state.intro.active = false;
     capsMoving = true;
     if (snowmanShown) {
@@ -432,7 +486,7 @@ export function createSnowScene({
       updateManButton();
       shadowDirty = true;
       drawFrame();
-    } else if (started && !contextLost) {
+    } else if (started) {
       resumeLoop();
     }
   }
@@ -479,6 +533,41 @@ export function createSnowScene({
   // --- Layout Measurement (Dynamic React Caps) ---
   function measureLayout() {
     if (disposed) return;
+    try {
+      updateLayout();
+    } catch {
+      onFailure('layout error');
+    }
+  }
+
+  function protectBubble(cap, bubble, sr) {
+    const r = bubble.getBoundingClientRect();
+    const arrow = parseFloat(getComputedStyle(bubble, '::after').left);
+    cap.rect.tail = r.left - sr.left - cap.rect.x + arrow;
+    let peak = 0;
+    for (let i = 0; i <= cap.segs; i++) {
+      peak = Math.max(peak, capTargetHeight(cap, i));
+    }
+    // Six pixels of arrow, two pixels of clearance, plus the containing border.
+    const border = parseFloat(getComputedStyle(cap.el).borderTopWidth);
+    stage.style.setProperty('--snow-gap', (peak + 8 + border) + 'px');
+    stage.style.setProperty('--snow-entry', '0px');
+    const box = bubble.getBoundingClientRect();
+    const left = box.left - sr.left - 1, right = box.right - sr.left + 1;
+    const top = box.top - sr.top - 1, bottom = box.bottom - sr.top + 7;
+    keepClear.push({ left, right, top, bottom });
+    // Cut the same hole in both canvases, including during the GPU crossfade.
+    const point = (x, y) => x + 'px ' + y + 'px';
+    const start = point(left, top);
+    const hole = [start, point(right, top), point(right, bottom), point(left, bottom), start];
+    stage.style.setProperty('--snow-clip', 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ' + hole.join(', ') + ')');
+  }
+
+  function resetBubble() {
+    for (const key of ['--snow-gap', '--snow-entry', '--snow-clip']) stage.style.removeProperty?.(key);
+  }
+
+  function updateLayout() {
     resumeLoop();
     const sr = stage.getBoundingClientRect();
     state.W = sr.width; state.H = sr.height;
@@ -492,6 +581,16 @@ export function createSnowScene({
     for (const cap of caps) byEl.set(cap.el, cap);
     const seen = new Set();
     const nextCaps = [];
+    keepClear.length = 0;
+    const record = r => {
+      if (!r.width || !r.height) return Infinity;
+      keepClear.push({ left: r.left - sr.left, right: r.right - sr.left,
+        top: r.top - sr.top, bottom: r.bottom - sr.top });
+      return r.top - sr.top;
+    };
+    for (const el of stage.querySelectorAll?.(KEEP_CLEAR) ?? []) record(el.getBoundingClientRect());
+    const bubble = stage.querySelector?.('.site-dock-pill-bubble');
+    if (!bubble || !state.level) resetBubble();
 
     for (const item of raw) {
       if (!item || !item.el || seen.has(item.el) || !item.el.isConnected) continue;
@@ -503,7 +602,20 @@ export function createSnowScene({
 
       seen.add(el);
       const rad = parseFloat(cs.borderTopLeftRadius) || 0;
-      const rect = { x: r.left - sr.left, y: r.top - sr.top + (kind === 'logo' ? 6 : 0), w: r.width, h: r.height, r: rad, kind };
+      let contentTop = Infinity;
+      for (const child of el.childNodes ?? []) {
+        if (child === bubble) continue;
+        if (child instanceof Element) {
+          contentTop = Math.min(contentTop, record(child.getBoundingClientRect()));
+        } else if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          contentTop = Math.min(contentTop, record(range.getBoundingClientRect()));
+        }
+      }
+      const y = r.top - sr.top;
+      const limits = capLimits(y, contentTop, Boolean(el.closest?.('.site-topbar')));
+      const rect = { x: r.left - sr.left, y, w: r.width, h: r.height, r: rad, kind, ...limits };
       let cap = byEl.get(el);
       if (cap && cap.kind === kind) {
         cap.rect = rect;
@@ -519,10 +631,12 @@ export function createSnowScene({
           seed: idx * 7.31 + 1.7,
           dirty: true, mesh: null, shadowMesh: null
         };
-        if (isReducedMotion) {
-          for (let i = 0; i <= segs; i++) cap.h[i] = capTargetHeight(cap, i);
-        }
         rendererApi?.createCapMesh?.(cap);
+      }
+      if (state.level && bubble?.parentElement === el) protectBubble(cap, bubble, sr);
+      for (let i = 0; i <= cap.segs; i++) {
+        const target = capTargetHeight(cap, i);
+        cap.h[i] = isReducedMotion ? target : Math.min(target, cap.h[i]);
       }
       nextCaps.push(cap);
     }
@@ -543,12 +657,10 @@ export function createSnowScene({
   // =========================================================================
   // RENDERER 1: THREE.JS WEBGL (ONE CANVAS OVERLAY)
   // =========================================================================
-  function initWebGL(THREE, targetCanvas) {
+  function initWebGL(THREE, targetCanvas, context) {
     let renderer = null;
     let scene = null;
-    let pmrem = null;
-    let envScene = null;
-    let envRT = null;
+    let warmup = null;
     let key = null;
     let bumpTex = null;
     let blobTex = null;
@@ -578,12 +690,8 @@ export function createSnowScene({
         }
         m.dispose();
       };
-      if (envScene) {
-        envScene.traverse(o => { if (o.geometry) freeGeo(o.geometry); if (o.material) freeMat(o.material); });
-        envScene.clear();
-        envScene = null;
-      }
-      if (pmrem) { pmrem.dispose(); pmrem = null; }
+      warmup?.dispose();
+      freeTex(scene?.environment);
       if (scene) {
         scene.traverse(obj => {
           if (obj.geometry) freeGeo(obj.geometry);
@@ -593,20 +701,19 @@ export function createSnowScene({
       }
       for (const m of [snowMat, capMat, contactShadowMat, manSnow, goldMat, eyeMat, glintMat, blushMat, powMat, flkMat, ...knitMats]) freeMat(m);
       for (const t of [bumpTex, blobTex, labelTex, softDot]) freeTex(t);
-      if (envRT) { envRT.dispose(); envRT = null; }
       if (scene) scene.environment = null;
       if (key?.shadow?.map) { key.shadow.map.dispose(); key.shadow.map = null; }
       if (key?.shadow?.mapPass) { key.shadow.mapPass.dispose(); key.shadow.mapPass = null; }
       if (scene) scene.clear();
       if (renderer) {
         renderer.dispose();
-        renderer.forceContextLoss?.();
         renderer = null;
       }
     }
 
     try {
-    renderer = new THREE.WebGLRenderer({ canvas: targetCanvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ canvas: targetCanvas, context, alpha: true, antialias: true });
+    renderer.debug.onShaderError = () => { throw new Error('shader link failed'); };
     renderer.setPixelRatio(getDpr(state.W || innerWidth));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
@@ -614,25 +721,8 @@ export function createSnowScene({
     scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(0, 1, 0, -1, -500, 500);
 
-    // Procedural studio environment map (no external addon required)
-    pmrem = new THREE.PMREMGenerator(renderer);
-    envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x181b22);
-    const addPanel = (col, x, y, z, sx, sy) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(sx, sy), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
-      m.position.set(x, y, z); m.lookAt(0, 0, 0); envScene.add(m);
-    };
-    addPanel(0xffffff, 0, 12, 8, 16, 10);
-    addPanel(0xffe9c2, -12, 6, 10, 8, 8);
-    addPanel(0xb9cde8, 12, 4, 6, 10, 8);
-    addPanel(0x465066, 0, -10, 4, 18, 12);
-    envRT = pmrem.fromScene(envScene, .04);
-    scene.environment = envRT.texture;
-    envScene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-    envScene.clear();
-    envScene = null;
-    pmrem.dispose();
-    pmrem = null;
+    // A prefiltered cube avoids PMREMGenerator's synchronous private passes.
+    scene.environment = THREE.createLightweightStudioCubeEnvMap();
 
     const hemi = new THREE.HemisphereLight(0xf6f9ff, 0x6f86b4, .5);
     key = new THREE.DirectionalLight(0xfff6e8, 2.6);
@@ -743,17 +833,16 @@ export function createSnowScene({
       const pos = cap.mesh.geometry.attributes.position.array;
       let maxH = 0;
       for (let i = 0; i <= N; i++) {
-        const u = i / N, v = cap.h[i];
+        const v = cap.h[i];
         if (v > maxH) maxH = v;
-        const { dx, dropY } = capProfile(cap, u);
+        const { dx, top, bottom } = capSection(cap, i);
         const depth = v < .12 ? 0 : Math.min(14, 3 + v * .9);
         for (let j = 0; j <= M; j++) {
           const a = (j / M) * Math.PI;
           const s = Math.sin(a);
           const k = (i * (M + 1) + j) * 3;
           pos[k] = x + dx;
-          // Sits right on top edge, extends UPWARD (+Y), tiny 0.8px lip on rim
-          pos[k + 1] = v < .12 ? (-y - dropY - .4) : (-y - dropY + Math.pow(s, .62) * v - (1 - s) * (1 + (cap.kind === 'logo' ? 0 : v) * (.22 + .3 * noise1(u * w / 17 + cap.seed))));
+          pos[k + 1] = -y - lerp(bottom, top, Math.pow(s, .62));
           pos[k + 2] = Math.cos(a) * depth;
         }
       }
@@ -1062,6 +1151,8 @@ export function createSnowScene({
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       geo.setIndex(idx);
+      // Match the geometry layout used by writeTail before compiling.
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(P.length), 3));
       const mesh = cast(new THREE.Mesh(geo, mat)); mesh.frustumCulled = false; scarfG.add(mesh);
       return { mesh, geo, P, width, thick, fr };
     }
@@ -1175,7 +1266,19 @@ export function createSnowScene({
     const flkGeo = new THREE.BufferGeometry();
     const flkPos = new Float32Array(MAX_FLAKES_WIDE * 3);
     flkGeo.setAttribute('position', new THREE.BufferAttribute(flkPos, 3));
-    flkMat = new THREE.PointsMaterial({ map: softDot, size: 6.2, sizeAttenuation: false, transparent: true, opacity: .85, depthWrite: false });
+    const sizes = new THREE.BufferAttribute(new Float32Array(MAX_FLAKES_WIDE), 1);
+    const colors = new THREE.BufferAttribute(new Float32Array(MAX_FLAKES_WIDE * 4).fill(1), 4);
+    flkGeo.setAttribute('diameter', sizes);
+    flkGeo.setAttribute('color', colors);
+    // PointsMaterial already multiplies its size uniform by the renderer pixel ratio.
+    flkMat = new THREE.PointsMaterial({ size: 1, vertexColors: true, sizeAttenuation: false,
+      transparent: true, toneMapped: false, depthWrite: false });
+    flkMat.onBeforeCompile = shader => {
+      shader.vertexShader = 'attribute float diameter;\n' + shader.vertexShader.replace(
+        'gl_PointSize = size;', 'gl_PointSize = size * diameter;');
+      shader.fragmentShader = shader.fragmentShader.replace('void main() {',
+        'void main() { if (distance(gl_PointCoord, vec2(0.5)) > 0.5) discard;');
+    };
     const flkPts = new THREE.Points(flkGeo, flkMat);
     flkPts.frustumCulled = false;
     scene.add(flkPts);
@@ -1216,7 +1319,6 @@ export function createSnowScene({
       if (compact !== shadowCompact) { shadowCompact = compact; applyShadowSize(compact); }
       camera.left = 0; camera.right = w; camera.top = 0; camera.bottom = -h;
       camera.updateProjectionMatrix();
-      flkMat.size = 5.8 * pr;
       powMat.size = 4.6 * pr;
     }
 
@@ -1329,11 +1431,14 @@ export function createSnowScene({
       // Update Falling Flakes
       const nf = (isReducedMotion || !state.showFlakes) ? 0 : Math.round(maxFlakes() * [0, .28, .62, 1][state.level]);
       for (let i = 0; i < nf; i++) {
-        const f = flakes[i];
-        flkPos[i * 3] = f.x * state.W;
-        flkPos[i * 3 + 1] = -f.y * state.H;
+        const { x, y, diameter, alpha } = flakeStyle(flakes[i]);
+        colors.setW(i, alpha);
+        sizes.setX(i, diameter);
+        flkPos[i * 3] = x;
+        flkPos[i * 3 + 1] = -y;
         flkPos[i * 3 + 2] = 52;
       }
+      colors.needsUpdate = sizes.needsUpdate = true;
       flkGeo.setDrawRange(0, nf);
       flkGeo.attributes.position.needsUpdate = true;
 
@@ -1342,8 +1447,11 @@ export function createSnowScene({
       renderer.render(scene, camera);
     }
 
+    warmup = THREE.snowWarmup(renderer, scene, camera, manMaterials,
+      [capMat, contactShadowMat], wrap.material, label);
     return {
       isWebGL: true,
+      compile: warmup.compile,
       resize, applyTheme, render, createCapMesh, disposeCapMesh,
       dispose: disposeWebGL,
       info: () => renderer ? { triangles: renderer.info.render.triangles, calls: renderer.info.render.calls } : { triangles: 0, calls: 0 }
@@ -1390,13 +1498,13 @@ export function createSnowScene({
         }
         ctx.beginPath();
         for (let i = 0; i <= cap.segs; i++) {
-          const u = i / cap.segs, { dx, dropY } = capProfile(cap, u);
-          const px = x + dx, py = y + dropY - cap.h[i];
+          const { dx, top } = capSection(cap, i);
+          const px = x + dx, py = y + top;
           if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
         }
         for (let i = cap.segs; i >= 0; i--) {
-          const u = i / cap.segs, { dx, dropY } = capProfile(cap, u);
-          ctx.lineTo(x + dx, y + dropY + .8);
+          const { dx, bottom } = capSection(cap, i);
+          ctx.lineTo(x + dx, y + bottom);
         }
         ctx.closePath();
         const grd = ctx.createLinearGradient(0, y - maxH, 0, y + 2);
@@ -1467,17 +1575,20 @@ export function createSnowScene({
 
       // Falling Flakes
       const nf = (isReducedMotion || !state.showFlakes) ? 0 : Math.round(maxFlakes() * [0, .28, .62, 1][state.level]);
-      ctx.fillStyle = isLight ? 'rgba(110,132,164,0.6)' : 'rgba(255,255,255,0.82)';
+      ctx.fillStyle = isLight ? 'rgba(111,134,166,0.62)' : 'rgba(255,255,255,0.85)';
       for (let i = 0; i < nf; i++) {
-        const f = flakes[i];
-        ctx.beginPath(); ctx.arc(f.x * state.W, f.y * state.H, f.sz * .5, 0, 6.28); ctx.fill();
+        const { x, y, diameter, alpha } = flakeStyle(flakes[i]);
+        if (!alpha) continue;
+        ctx.globalAlpha = alpha;
+        ctx.beginPath(); ctx.arc(x, y, diameter / 2, 0, 2 * Math.PI); ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
 
     return {
       isWebGL: false,
-      resize, applyTheme() {}, render, createCapMesh() {}, disposeCapMesh() {},
-      dispose() { ctx.clearRect(0, 0, canvas.width, canvas.height); },
+      resize, applyTheme() {}, render, createCapMesh(_cap) {}, disposeCapMesh(_cap) {},
+      dispose() { canvas.width = canvas.height = 0; },
       info: () => ({ triangles: 0, calls: 0 })
     };
   }
@@ -1642,8 +1753,13 @@ export function createSnowScene({
   // BOOTSTRAP, LOOP & LIFECYCLE
   // =========================================================================
   function drawFrame() {
-    if (!started || !rendererApi || disposed || contextLost) return;
-    rendererApi.render();
+    if (!started || !rendererApi || disposed) return;
+    try {
+      rendererApi.render();
+    } catch {
+      onFailure('render error');
+      return;
+    }
     if (!firstFrameFired) {
       firstFrameFired = true;
       onFirstFrame?.();
@@ -1675,7 +1791,7 @@ export function createSnowScene({
 
   function resumeLoop() {
     idleSince = 0;
-    if (disposed || running || contextLost || isReducedMotion || !started) return;
+    if (disposed || running || isReducedMotion || !started) return;
     running = true;
     last = 0;
     rafId = requestAnimationFrame(loop);
@@ -1684,7 +1800,6 @@ export function createSnowScene({
   function start() {
     if (disposed) return;
     started = true;
-    if (contextLost) return;
     if (isReducedMotion) {
       drawFrame();
       return;
@@ -1704,45 +1819,54 @@ export function createSnowScene({
   const initRect = stage.getBoundingClientRect();
   state.W = initRect.width; state.H = initRect.height;
 
-  let rendererApi = null;
-  if (THREE) {
-    rendererApi = initWebGL(THREE, canvas);
-  } else {
-    rendererApi = init2DFallback();
-    if (!rendererApi) return null;
+  // The simulation, listeners and button have one owner throughout. Only
+  // the renderer changes, so even a strike during warmup transfers exactly.
+  let rendererApi = init2DFallback();
+  if (!rendererApi) return null;
+  let candidate = null;
+  let fading = null;
+  let fadeTimer = 0;
+
+  async function prepare3d(THREE, context, signal) {
+    const startTime = performance.now();
+    candidate = initWebGL(THREE, context.canvas, context);
+    await candidate.compile(signal, startTime);
   }
 
-  const onContextLost = e => {
-    e.preventDefault();
-    contextLost = true;
-    pauseLoop();
-  };
-  const onContextRestored = () => {
-    if (disposed) return;
-    contextLost = false;
+  function swap() {
+    if (disposed || !candidate) return;
+    candidate.resize(state.W, state.H);
+    for (const cap of caps) candidate.createCapMesh(cap);
+    candidate.applyTheme();
     shadowDirty = true;
-    if (!started) return;
-    if (isReducedMotion) drawFrame();
-    else resumeLoop();
-  };
-
-  try {
-    if (rendererApi.isWebGL) {
-      canvas.addEventListener('webglcontextlost', onContextLost);
-      canvas.addEventListener('webglcontextrestored', onContextRestored);
-    }
-
-    measureLayout();
-    rendererApi.applyTheme();
-  } catch (err) {
-    if (rendererApi.isWebGL) {
-      canvas.removeEventListener('webglcontextlost', onContextLost);
-      canvas.removeEventListener('webglcontextrestored', onContextRestored);
-    }
-    rendererApi.dispose();
-    throw err;
+    candidate.render();
+    fading = rendererApi;
+    rendererApi = candidate;
+    candidate = null;
+    fadeTimer = window.setTimeout(() => {
+      fading?.dispose();
+      fading = null;
+    }, 300);
   }
 
+  function fallback() {
+    clearTimeout(fadeTimer);
+    const gpu = candidate || (rendererApi.isWebGL ? rendererApi : null);
+    candidate = null;
+    try {
+      if (rendererApi.isWebGL) {
+        rendererApi = fading || init2DFallback();
+        fading = null;
+        rendererApi.resize(state.W, state.H);
+        rendererApi.render();
+      }
+    } finally {
+      for (const cap of caps) cap.mesh = cap.shadowMesh = null;
+      gpu?.dispose();
+    }
+  }
+
+  updateLayout();
   // Initial cap fill (snowman stays hidden until playIntro or showAdult)
   for (const c of caps) {
     const mul = isReducedMotion ? 1 : .85;
@@ -1762,14 +1886,14 @@ export function createSnowScene({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    resetBubble();
     stop();
     stage.removeEventListener('pointerdown', resumeLoop, true);
     removeEventListener('resize', measureLayout);
     ro?.disconnect();
-    if (rendererApi?.isWebGL) {
-      canvas.removeEventListener('webglcontextlost', onContextLost);
-      canvas.removeEventListener('webglcontextrestored', onContextRestored);
-    }
+    clearTimeout(fadeTimer);
+    fading?.dispose();
+    candidate?.dispose();
     rendererApi?.dispose?.();
     rendererApi = null;
     caps.length = 0;
@@ -1779,10 +1903,24 @@ export function createSnowScene({
     }
   }
 
+  // These run inside the marble's input/render callbacks. A snow error
+  // must never escape into the base scene's first-frame checks.
+  function guard(action) {
+    return (...args) => {
+      try {
+        action(...args);
+      } catch {
+        onFailure('interaction error');
+      }
+    };
+  }
+
   return {
-    hitDock,
-    expectHit,
-    shake,
+    prepare3d, swap, fallback,
+    busy: () => !firstFrameFired || state.intro.active || man.waveTimer > 0 || expectTimer > 0 || performance.now() < reactionUntil,
+    hitDock: guard(hitDock),
+    expectHit: guard(expectHit),
+    shake: guard(shake),
     setTheme,
     setLevel,
     setManVisible,
