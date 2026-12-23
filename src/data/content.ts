@@ -2088,7 +2088,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       teamTitle: 'Founding Team',
       founderBio:
         'Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.',
-      founderStatus: 'Solo founder + α (AI team), company registration in progress',
+      founderStatus: 'Solo founder + α (AI team), preparing to incorporate',
       aiTeamTitle: 'α · AI team',
       aiTeamNote: 'AI helpers, not human staff.',
       aiTeam: [

@@ -8,14 +8,21 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 describe('Public /overview/ one-page overview', () => {
-  it('links the hero pill in the same tab and tags each About helper as AI', () => {
+  it('links the hero pill in the same tab and tags each Blueprint helper as AI', () => {
     const app = read('src/site/AinvtrySiteApp.tsx');
     const link = app.match(/<a\s[^>]*data-testid="site-hero-overview-link"[\s\S]*?<\/a>/)?.[0];
     assert.ok(link?.includes('href={`/overview/?lang=${lang}&theme=${theme}`}'));
     assert.doesNotMatch(link ?? '', /\starget=|window\.open/);
     assert.ok(app.includes('{copy.hero.heroTech}'));
     const hud = read('src/site/hud/SpecsAboutHud.tsx');
-    assert.match(hud, /vision\.aiTeam\.map[\s\S]*?\{member.name\}.*>AI</);
+    assert.doesNotMatch(hud, /aiTeam|hud-ai-tag/);
+    const architecture = read('src/site/hud/StudioArchitectureHud.tsx');
+    const blueprint = architecture.split("interaction.architectureSubtab === 'blueprint'")[1]
+      .split("interaction.architectureSubtab === 'metrics'")[0];
+    assert.ok(blueprint.includes('{vision.aiTeamTitle}'));
+    assert.ok(blueprint.includes('{vision.aiTeamNote}'));
+    assert.ok(blueprint.includes('{member.line}'));
+    assert.match(blueprint, /vision\.aiTeam\.map[\s\S]*?\{member.name\}.*>AI</);
     assert.ok(hud.includes('{vision.founderStatus}'));
   });
 
@@ -42,10 +49,19 @@ describe('Public /overview/ one-page overview', () => {
       const vision = SITE_COPY[lang].vision;
       assert.ok(team.includes(vision.founderBio));
       assert.ok(team.includes(vision.founderStatus));
-      assert.ok(team.includes(vision.aiTeamTitle));
-      assert.ok(team.includes(vision.aiTeamNote));
-      assert.ok(vision.aiTeam.length >= 3);
-      const entries = [...team.matchAll(/<li><strong>([^<]+)<\/strong> <span class="[^"]+">AI<\/span> (.*?)<\/li>/g)];
+      assert.equal(vision.founderStatus, lang === 'en'
+        ? 'Solo founder + α (AI team), preparing to incorporate'
+        : '1인 창업 + α(AI 팀), 법인 설립 준비 중');
+      const tech = html.split(`id="${lang}-tech"`)[1].split('</section>')[0];
+      assert.ok(tech.includes(`id="${lang}-arch"`));
+      assert.doesNotMatch(team, /ai-team|>AI<\/span>/);
+      for (const text of [vision.aiTeamTitle, vision.aiTeamNote, ...vision.aiTeam.map(m => m.line)]) {
+        assert.ok(!team.includes(text));
+      }
+      assert.ok(tech.includes(vision.aiTeamTitle));
+      assert.ok(tech.includes(vision.aiTeamNote));
+      assert.equal(vision.aiTeam.length, 4);
+      const entries = [...tech.matchAll(/<li><strong>([^<]+)<\/strong> <span class="[^"]+">AI<\/span> (.*?)<\/li>/g)];
       assert.deepEqual(entries.map(([, name, line]) => ({ name, line })), vision.aiTeam);
     }
 

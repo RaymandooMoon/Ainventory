@@ -367,6 +367,7 @@ export function ArchitectureStageHud({
   ]);
 
   if (interaction.architectureSubtab === 'blueprint') {
+    const vision = copy.vision;
     const isMvp = interaction.architectureMode === 'mvp';
     const modeKey = isMvp ? 'mvp' : 'prod';
 
@@ -593,6 +594,18 @@ export function ArchitectureStageHud({
           </div>
         </section>
         {technology}
+        <section className="hud-founder-hiring hud-arch-ai-team" aria-label={vision.aiTeamTitle}>
+          <h3 className="hud-founder-hiring-title">{vision.aiTeamTitle}</h3>
+          <p className="hud-founder-bio">{vision.aiTeamNote}</p>
+          <ul>
+            {vision.aiTeam.map((member) => (
+              <li key={member.name}>
+                <strong>{member.name} <span className="hud-ai-tag">AI</span></strong>
+                <span>{member.line}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
     );
   }
