@@ -1473,8 +1473,17 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
         r.request().method() === 'GET' &&
         r.status() === 200
     );
+    // The weather capsule checks the member's permissions, so a press before /api/auth/me lands is denied.
+    // Fast CI runs reached the press first; wait for the member to be loaded and rendered.
+    const initialMemberResp = page.waitForResponse(
+      (r) => r.url().includes('/api/auth/me') && r.status() === 200
+    );
     await page.goto('/outfits');
     await initialRecsResp;
+    await (await initialMemberResp).finished();
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    );
 
     const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
     const modelStage = page.locator(`#${CARBON_DOM_CONTRACT.character25dMannequinId}`);
