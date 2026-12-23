@@ -810,18 +810,6 @@ export function AboutStageHud({
                 ))}
               </ul>
             </div>
-            <div className="hud-founder-hiring">
-              <span className="hud-founder-hiring-title">{vision.aiTeamTitle}</span>
-              <p className="hud-founder-bio">{vision.aiTeamNote}</p>
-              <ul>
-                {vision.aiTeam.map((member) => (
-                  <li key={member.name}>
-                    <strong>{member.name} <span className="hud-ai-tag">AI</span></strong>
-                    <span>{member.line}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
           </section>
 
           <section className="hud-connect-faq-section" aria-label={vision.faqTitle}>

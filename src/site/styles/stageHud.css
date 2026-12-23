@@ -2062,6 +2062,15 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: var(--ink-primary);
 }
 
+.hud-arch-ai-team {
+  grid-column: 1 / -1;
+  padding-bottom: 12px;
+}
+
+.hud-arch-ai-team > :is(h3, p) {
+  margin: 0;
+}
+
 .hud-inception-card {
   display: flex;
   flex-direction: column;
