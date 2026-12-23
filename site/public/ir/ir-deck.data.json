@@ -83,7 +83,7 @@
       "num": "01",
       "shortTitle": "중복 확인",
       "status": "live",
-      "label": "출시",
+      "label": "작동 중",
       "badgeClass": "badge badge--live"
     },
     "scan": {
@@ -97,41 +97,41 @@
       "num": "03",
       "shortTitle": "날씨 코디",
       "status": "live",
-      "label": "출시",
+      "label": "작동 중",
       "badgeClass": "badge badge--live"
     },
     "share": {
       "num": "04",
       "shortTitle": "캘린더",
       "status": "live",
-      "label": "출시",
+      "label": "작동 중",
       "badgeClass": "badge badge--live"
     },
     "care": {
       "num": "05",
       "shortTitle": "세탁 · 세탁소",
       "status": "live",
-      "label": "출시",
+      "label": "작동 중",
       "badgeClass": "badge badge--live"
     },
     "resale": {
       "num": "06",
       "shortTitle": "판매 키트",
       "status": "live",
-      "label": "출시",
+      "label": "작동 중",
       "badgeClass": "badge badge--live"
     }
   },
   "roadmap": {
     "stage-1": {
-      "phase": "출시 01",
+      "phase": "1단계",
       "status": "done",
       "badgeText": "1단계 · 구현 완료",
       "badgeClass": "badge badge--live",
       "title": "레이어드 피팅 · 온디바이스 피부톤"
     },
     "stage-2": {
-      "phase": "출시 02",
+      "phase": "2단계",
       "status": "done",
       "badgeText": "2단계 · 구현 완료",
       "badgeClass": "badge badge--live",

@@ -287,8 +287,8 @@ export default function LiveAppStageOverlay({
             loading="eager"
             title={
               lang === 'ko'
-                ? 'iNVTRY 라이브 앱 데모 체험'
-                : 'iNVTRY interactive live app demo'
+                ? 'iNVTRY 앱 데모 체험'
+                : 'iNVTRY interactive app demo'
             }
             className={`site-live-app-iframe ${isLoaded ? 'is-ready' : ''}`}
             style={{
