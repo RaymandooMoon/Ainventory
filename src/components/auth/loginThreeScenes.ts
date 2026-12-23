@@ -1144,7 +1144,6 @@ export function createLoginThreeController(
     onBootDiagnostics,
     onEarlyContextLoss,
   } = options;
-  const bootStart = performance.now();
   let reducedMotion = Boolean(options.reducedMotion);
   const isIosSafari = isIosSafariRuntime();
   let renderer: THREE.WebGLRenderer;
@@ -2490,6 +2489,8 @@ export function createLoginThreeController(
     if (renderer.getContext()?.isContextLost() || lastRenderError) {
       isContextLost = Boolean(renderer.getContext()?.isContextLost());
       canvas.style.opacity = '0';
+      // Let a restored context run the whole boot again, first-frame callback included.
+      if (isContextLost) bootReady = false;
       const reason = lastRenderError
         ? `initial_render_error:${lastRenderError}`
         : 'context_lost_after_first_frame';
@@ -2513,11 +2514,16 @@ export function createLoginThreeController(
     [blitScene, orthoCam, null],
     [marbleScene, marbleCam, null],
   ] as const;
+  let warmupRun = 0;
   const warmup = async () => {
+    // A context lost and restored while booting starts a new run with its own deadline.
+    const run = ++warmupRun;
+    const start = performance.now();
+    const stopped = () => isDisposed || isContextLost || run !== warmupRun;
     if (options.onFirstFrame) startLog.mark('base compile');
     const pending: Promise<unknown>[] = [];
     for (const [scene, camera, target] of warmupPasses) {
-      if (isDisposed || isContextLost) return;
+      if (stopped()) return;
       if (!target && (scene === simScene || (scene === blitScene && !backdropRT))) continue;
       renderer.setRenderTarget(target);
       try {
@@ -2527,11 +2533,11 @@ export function createLoginThreeController(
       }
       await new Promise(resolve => window.setTimeout(resolve, 0));
     }
-    await waitForBasePrograms(renderer, pending, bootStart, () => isDisposed || isContextLost);
-    if (!isDisposed && !isContextLost) finishBoot();
+    await waitForBasePrograms(renderer, pending, start, stopped);
+    if (!stopped()) finishBoot();
   };
   const failWarmup = () => {
-    if (isDisposed || isContextLost) return;
+    if (isDisposed || isContextLost || renderer.getContext()?.isContextLost()) return;
     canvas.style.opacity = '';
     onBootDiagnostics?.('compile failed or timed out');
     onContextLostChange?.(true);

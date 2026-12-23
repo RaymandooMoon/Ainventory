@@ -548,7 +548,10 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
       startLog.reason('snow', 'waiting for base');
       return;
     }
-    const upgrade = startSnowUpgrade(ctrl, canvas, gpu, reason, () => setFailed(true));
+    const upgrade = startSnowUpgrade(ctrl, canvas, gpu, reason, detail => {
+      startLog.fallback('snow', detail);
+      setFailed(true);
+    });
     upgradeRef.current = upgrade;
     return () => {
       upgrade?.dispose();
@@ -607,6 +610,8 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
         aria-hidden="true"
       />
       <canvas
+        // A stopped upgrade loses its context for good, so every new try gets a new canvas.
+        key={`${baseFrame}-${reducedMotion}-${prefer2d}`}
         ref={gpuRef}
         className={`site-snow-canvas${stateClasses}${canvasHidden}`}
         style={{ opacity: 0 }}

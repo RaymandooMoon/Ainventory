@@ -364,12 +364,15 @@ export default function AinvtrySiteApp() {
     startLog.reason('base', '');
     setBaseFrame(prev => typeof prev === 'string' ? prev : software ? 'software GPU' : at);
   }, []);
+  const baseFellBackRef = useRef(false);
   const onBaseFallback = useCallback((unavailable: boolean, reason?: string) => {
     setMarbleUnavailable(unavailable);
     if (unavailable) {
+      baseFellBackRef.current = true;
       startLog.fallback('base', reason ?? 'chunk failed');
       setBaseFrame('base fallback');
-    } else {
+    } else if (baseFellBackRef.current) {
+      baseFellBackRef.current = false;
       startLog.reason('base', '');
     }
   }, []);

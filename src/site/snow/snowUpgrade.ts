@@ -10,7 +10,7 @@ export function startSnowUpgrade(
   flat: HTMLCanvasElement,
   canvas: HTMLCanvasElement,
   waitReason: () => string,
-  onFatal: () => void
+  onFatal: (reason: string) => void
 ) {
   if (failedThisPage) return;
   const abort = new AbortController();
@@ -33,7 +33,7 @@ export function startSnowUpgrade(
     try {
       ctrl.fallback();
     } catch {
-      onFatal();
+      onFatal('fallback error');
     } finally {
       if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
@@ -88,7 +88,7 @@ export function startSnowUpgrade(
   return {
     dispose: () => stop(),
     fail: (reason: string) => {
-      if (!swapped || signal.aborted) onFatal();
+      if (!swapped || signal.aborted) onFatal(reason);
       else stop(reason);
     },
   };
