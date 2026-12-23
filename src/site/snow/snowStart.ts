@@ -29,7 +29,7 @@ export async function runSnowGroups(
   const overBudget = new Error('compile over budget');
   for (const [index, compile] of groups.entries()) {
     signal.throwIfAborted();
-    const deadline = start + (index ? 8000 : 1500);
+    const deadline = start + (index ? 45000 : 8000);
     const remaining = deadline - performance.now();
     if (remaining <= 0) throw overBudget;
     let timer: ReturnType<typeof setTimeout> | undefined;

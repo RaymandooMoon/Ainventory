@@ -55,3 +55,9 @@
 .site-root:not([data-active-stage='hero']) .site-snow-canvas {
   transition: none !important;
 }
+
+/* The glass canvas has an inline z-index. Keep its light between the shell (2)
+   and the snow (30) while snow shows; panels and dialogs (40+) get it back. */
+.site-root > .site-snow-canvas:not(.is-obscured) ~ .wg-three-scissor-overlay {
+  z-index: 29 !important;
+}
