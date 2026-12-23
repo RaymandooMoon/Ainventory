@@ -14,6 +14,19 @@ const MAX_POWDER = 380;
 const MAX_FLAKES_WIDE = 120;
 const MAX_FLAKES_COMPACT = 40;
 
+// Adult model bounds in scene units, including the hook and both mittens.
+const MAN_HEIGHT = 100;
+const MAN_WIDTH = 74;
+const PANEL_REST = 12;
+
+export function footerPlacement({ top, bottom, right, lastRight }) {
+  const height = Math.min(bottom - top - 4, 60);
+  const width = height * MAN_WIDTH / MAN_HEIGHT;
+  const left = right - width;
+  if (height <= 0 || left < lastRight + 12) return null;
+  return { left, bottom: bottom - 3, width, height };
+}
+
 export function capLimits(top, contentTop, topbar) {
   const rim = topbar && top - 2 < 4;
   const front = Math.min(contentTop - top - 3, rim ? 4 : Infinity);
@@ -108,12 +121,13 @@ export function createSnowScene({
   let running = false;
   let rafId = 0;
   let last = 0;
-  let idleSince = 0;
   let firstFrameFired = false;
   let snowmanShown = false;
-  let manVisible = true;
+  let wantsDock = true;
   let manOpacity = 1;
-  let fadingGrowth = 0;
+  let atDock = true;
+  let dockAnchor = null;
+  let footerAnchor = null;
   let reactionUntil = 0;
   let expectTimer = 0;
   let capsMoving = true;
@@ -291,11 +305,54 @@ export function createSnowScene({
     return { x, y, scale };
   }
 
+  function measureFooter(sr) {
+    const tray = stage.querySelector?.('.site-bottombar-tray');
+    const bar = tray?.querySelector('.site-bottombar');
+    if (!bar) return null;
+    const rect = tray.getBoundingClientRect();
+    const style = getComputedStyle(tray);
+    if (!rect.width || !rect.height || style.visibility !== 'visible' || +style.opacity === 0) return null;
+    let lastRight = rect.left + parseFloat(style.paddingLeft);
+    for (const el of bar.querySelectorAll('.site-bottombar-rights, a, button')) {
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'visible' && +cs.opacity > 0) lastRight = Math.max(lastRight, box.right);
+    }
+    const pose = footerPlacement({
+      top: rect.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+      bottom: rect.bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom),
+      right: rect.right - parseFloat(style.paddingRight),
+      lastRight,
+    });
+    const dockBottom = sr.top + state.dockRect.y + state.dockRect.h;
+    if (!pose || pose.bottom > sr.bottom || pose.bottom - pose.height < dockBottom) return null;
+    return { x: pose.left + pose.width / 2 - sr.left, y: sr.top - pose.bottom, scale: pose.height / MAN_HEIGHT };
+  }
+
+  function renderedGrowth() {
+    if (atDock) return man.growth;
+    return footerAnchor && snowmanShown && state.level ? 3 : 0;
+  }
+
+  function placeMan() {
+    const anchor = atDock ? dockAnchor : footerAnchor;
+    if (anchor) Object.assign(man, anchor);
+    shadowDirty = true;
+  }
+
+  function finishMove() {
+    atDock = wantsDock;
+    manOpacity = 1;
+    placeMan();
+    updateManButton();
+  }
+
   const manBtnCache = { hidden: null, left: NaN, top: NaN, width: NaN, height: NaN };
 
   function updateManButton() {
     if (!manButton) return;
-    const hidden = !manVisible || !(man.growth > .3);
+    const hidden = !wantsDock || !atDock || !(man.growth > .3);
     if (manBtnCache.hidden !== hidden) {
       manBtnCache.hidden = hidden;
       manButton.hidden = hidden;
@@ -347,7 +404,7 @@ export function createSnowScene({
 
   // --- External Marble / Button Triggers ---
   function expectHit(idx) {
-    if (disposed || isReducedMotion) return;
+    if (disposed || isReducedMotion || !wantsDock || !atDock) return;
     resumeLoop();
     if (idx === 3) {
       if (man.growth >= 2.5) expectTimer = 1.4;
@@ -378,7 +435,7 @@ export function createSnowScene({
     const btn = btns[idx];
     const cap = btn ? caps.find(c => c.el === btn) : null;
     if (cap) shakeCap(cap, impactX ?? null);
-    if (idx === 3 && manVisible && man.growth >= .4) {
+    if (idx === 3 && wantsDock && atDock && man.growth >= .4) {
       reactionUntil = performance.now() + 600;
       const highFive = man.growth >= 2.5;
       const fromLeft = impactX == null ? true : impactX <= man.x;
@@ -400,14 +457,14 @@ export function createSnowScene({
   // --- Controls ---
   function setLevel(lv) {
     if (disposed) return;
-    resumeLoop();
     state.level = parseLevel(lv);
     measureLayout();
     state.intro.active = false;
     capsMoving = true;
+    resumeLoop();
     if (snowmanShown) {
       man.targetGrowth = state.level;
-      if (isReducedMotion || !manVisible) man.growth = state.level;
+      if (isReducedMotion || !wantsDock) man.growth = state.level;
     }
     if (isReducedMotion) {
       for (const c of caps) {
@@ -430,19 +487,29 @@ export function createSnowScene({
     if (isReducedMotion) { shadowDirty = true; drawFrame(); }
   }
 
+  function resetPose() {
+    expectTimer = 0;
+    man.angle = 0; man.angVel = 0;
+    man.scarfAngle = 0; man.scarfVel = 0;
+    man.nodAngle = 0; man.nodVel = 0;
+    man.lookY = 0; man.targetLookY = 0;
+    man.armLift = 0; man.armLiftVel = 0;
+    man.waveTimer = 0;
+    man.recoilX = 0; man.recoilVel = 0;
+    man.squash = 0; man.squashVel = 0;
+  }
+
   function setManVisible(visible) {
-    if (disposed || manVisible === visible) return;
-    manVisible = visible;
-    if (!visible && snowmanShown) {
-      fadingGrowth = man.growth; // Fade the current pose without flashing the grown model.
-      state.intro.active = false;
-      man.waveTimer = 0;
-      man.growth = man.targetGrowth = state.level;
+    if (disposed || wantsDock === visible) return;
+    wantsDock = visible;
+    reactionUntil = 0;
+    if (!visible) {
+      resetPose();
+      if (state.intro.active) showAdult();
+      if (snowmanShown) man.growth = man.targetGrowth = state.level;
     }
-    if (visible) reactionUntil = 0;
-    updateManButton();
-    shadowDirty = true;
-    if (isReducedMotion || !started) manOpacity = Number(visible);
+    if (isReducedMotion || !started) finishMove();
+    else updateManButton();
     if (isReducedMotion) drawFrame();
     else resumeLoop();
   }
@@ -460,19 +527,11 @@ export function createSnowScene({
     isReducedMotion = next;
     if (isReducedMotion) {
       pauseLoop();
-      manOpacity = Number(manVisible);
+      finishMove();
       reactionUntil = 0;
       state.intro.active = false;
       state.intro.t = 0;
-      expectTimer = 0;
-      man.angle = 0; man.angVel = 0;
-      man.scarfAngle = 0; man.scarfVel = 0;
-      man.nodAngle = 0; man.nodVel = 0;
-      man.lookY = 0; man.targetLookY = 0;
-      man.armLift = 0; man.armLiftVel = 0;
-      man.waveTimer = 0;
-      man.recoilX = 0; man.recoilVel = 0;
-      man.squash = 0; man.squashVel = 0;
+      resetPose();
       for (const p of chunks) { p.a = 0; p.landed = 0; }
       for (const q of powder) q.a = 0;
       hasActiveParticles = false;
@@ -556,6 +615,10 @@ export function createSnowScene({
     const left = box.left - sr.left - 1, right = box.right - sr.left + 1;
     const top = box.top - sr.top - 1, bottom = box.bottom - sr.top + 7;
     keepClear.push({ left, right, top, bottom });
+    clipBox(left, top, right, bottom);
+  }
+
+  function clipBox(left, top, right, bottom) {
     // Cut the same hole in both canvases, including during the GPU crossfade.
     const point = (x, y) => x + 'px ' + y + 'px';
     const start = point(left, top);
@@ -563,12 +626,32 @@ export function createSnowScene({
     stage.style.setProperty('--snow-clip', 'polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ' + hole.join(', ') + ')');
   }
 
+  // The HUD and live app mount asynchronously. Cover the full travel of
+  // siteFadeUp so a burst cannot cross the panel during its entrance.
+  function clipPanel() {
+    if (disposed || state.showFlakes) return;
+    stage.style.removeProperty?.('--snow-clip');
+    const sr = stage.getBoundingClientRect();
+    const panel = stage.querySelector?.('.site-hud-panel, .site-live-app-stage[data-hidden="false"] .site-live-app-phone');
+    if (panel !== observedPanel) {
+      panelObserver?.disconnect();
+      observedPanel = panel;
+      if (panel) panelObserver?.observe(panel);
+    }
+    if (!panel) return;
+    const r = panel.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    // The lowest strip of a panel is empty: let the dock's snow rest against it
+    // instead of being cut flat at the edge.
+    clipBox(r.left - sr.left - 1, r.top - sr.top - 13, r.right - sr.left + 1, r.bottom - sr.top - PANEL_REST);
+  }
+
   function resetBubble() {
     for (const key of ['--snow-gap', '--snow-entry', '--snow-clip']) stage.style.removeProperty?.(key);
   }
 
   function updateLayout() {
-    resumeLoop();
+    capsMoving = false;
     const sr = stage.getBoundingClientRect();
     state.W = sr.width; state.H = sr.height;
     if (dock) {
@@ -591,6 +674,7 @@ export function createSnowScene({
     for (const el of stage.querySelectorAll?.(KEEP_CLEAR) ?? []) record(el.getBoundingClientRect());
     const bubble = stage.querySelector?.('.site-dock-pill-bubble');
     if (!bubble || !state.level) resetBubble();
+    if (!state.showFlakes) clipPanel();
 
     for (const item of raw) {
       if (!item || !item.el || seen.has(item.el) || !item.el.isConnected) continue;
@@ -606,6 +690,8 @@ export function createSnowScene({
       for (const child of el.childNodes ?? []) {
         if (child === bubble) continue;
         if (child instanceof Element) {
+          // A press ripple or glow is not a label.
+          if (!child.textContent.trim() && !child.matches('svg, img') && !child.querySelector('svg, img')) continue;
           contentTop = Math.min(contentTop, record(child.getBoundingClientRect()));
         } else if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) {
           const range = document.createRange();
@@ -637,6 +723,7 @@ export function createSnowScene({
       for (let i = 0; i <= cap.segs; i++) {
         const target = capTargetHeight(cap, i);
         cap.h[i] = isReducedMotion ? target : Math.min(target, cap.h[i]);
+        if (cap.cool[i] > 0 || target - cap.h[i] > .02) capsMoving = true;
       }
       nextCaps.push(cap);
     }
@@ -644,14 +731,15 @@ export function createSnowScene({
     for (const oldCap of byEl.values()) rendererApi?.disposeCapMesh?.(oldCap);
     caps.length = 0;
     caps.push(...nextCaps);
-    capsMoving = true;
 
-    const anc = snowmanAnchor();
-    man.x = anc.x; man.y = anc.y; man.scale = anc.scale;
+    dockAnchor = snowmanAnchor();
+    footerAnchor = measureFooter(sr);
+    placeMan();
     updateManButton();
     if (state.W > 0 && state.H > 0) rendererApi?.resize?.(state.W, state.H);
-    shadowDirty = true;
-    if (isReducedMotion && rendererApi && firstFrameFired) drawFrame();
+    if (firstFrameFired && (isReducedMotion || !state.showFlakes)) drawFrame();
+    if (firstFrameFired && !state.showFlakes && isIdle()) pauseLoop();
+    else resumeLoop();
   }
 
   // =========================================================================
@@ -1332,7 +1420,7 @@ export function createSnowScene({
       for (const cap of caps) if (cap.dirty && cap.mesh) rebuildCapMesh(cap);
 
       // Snowman: g is 0 melted, 1 baby, 2 child, 3 adult
-      const g = manVisible ? man.growth : fadingGrowth;
+      const g = renderedGrowth();
       manRoot.visible = g > .02 && manOpacity > 0;
       if (lastOpacity !== manOpacity) {
         lastOpacity = manOpacity;
@@ -1359,8 +1447,9 @@ export function createSnowScene({
         manPivot.scale.set(k * spread * (1 + (1 - sq) * .5), k * meltY * sq, k);
         manPivot.rotation.set(.09, -.1 + Math.sin(state.el * .8) * .035, lean);
         const mk = man.scale * lerp(.35, 1, melt) * lerp(.86, 1.04, smoothstep(1, 3, g));
+        mound.visible = atDock;
         mound.scale.set(mk, mk * lerp(.3, 1, melt), mk);
-        manShadow.visible = state.theme === 'light' && g > .15;
+        manShadow.visible = atDock && state.theme === 'light' && g > .15;
         manShadow.scale.set(84 * mk, 17 * mk, 1); manShadow.position.set(6 * mk, 1.5, -40);
         key.target.position.set(man.x, man.y + 45 * man.scale, 18);
         key.position.copy(key.target.position).add(KEY_DIR);
@@ -1515,7 +1604,7 @@ export function createSnowScene({
       }
 
       // Snowman (2D fallback, same character as the 3D one)
-      const g = manVisible ? man.growth : fadingGrowth;
+      const g = renderedGrowth();
       if (g > .05 && manOpacity > 0) {
         const melt = smoothstep(0, .9, g), tBC = smoothstep(1, 2, g), tCA = smoothstep(2, 3, g), L3 = (a, b, c) => lerp(lerp(a, b, tBC), c, tCA);
         const k = man.scale * lerp(.8, 1, manOpacity) * lerp(.16, 1, melt), loY = L3(12.8, 15.8, 18.8), loR = L3(17.8, 21.6, 25.8), hY = L3(36, 47.4, 59.4), hR = L3(18.6, 20.2, 21.6), nk = L3(24, 32.4, 41);
@@ -1553,7 +1642,9 @@ export function createSnowScene({
           ctx.save(); ctx.translate(0, -8); tail(lerp(8.6, 10.4, tCA), 13.2, lerp(17.5, 29.5, tCA) * sc, .1, yarn); ctx.restore();
         }
         ctx.restore();
-        ctx.fillStyle = isLight ? '#dfe7f4' : '#e9effa'; ctx.beginPath(); ctx.ellipse(-1.5, 1.4, 23, 5, 0, 0, 6.29); ctx.fill();
+        if (atDock) {
+          ctx.fillStyle = isLight ? '#dfe7f4' : '#e9effa'; ctx.beginPath(); ctx.ellipse(-1.5, 1.4, 23, 5, 0, 0, 6.29); ctx.fill();
+        }
         ctx.restore();
       }
 
@@ -1597,7 +1688,7 @@ export function createSnowScene({
   // SIMULATION STEP (TIME-BASED DELTA TIME)
   // =========================================================================
   function isIdle() {
-    if (manOpacity !== Number(manVisible)) return false;
+    if (atDock !== wantsDock || manOpacity < 1) return false;
     if (state.showFlakes && state.level > 0) return false;
     if (state.intro.active || expectTimer > 0 || man.waveTimer > 0) return false;
     if (capsMoving || hasActiveParticles) return false;
@@ -1614,8 +1705,14 @@ export function createSnowScene({
 
   function step(dt) {
     state.el += dt;
-    if (manOpacity !== Number(manVisible) && (manVisible || performance.now() >= reactionUntil)) {
-      manOpacity = clamp(manOpacity + (manVisible ? 1 : -1) * dt / .25, 0, 1);
+    if (atDock !== wantsDock) {
+      manOpacity = Math.max(0, manOpacity - dt / .18);
+      if (!manOpacity) {
+        atDock = wantsDock;
+        placeMan();
+      }
+    } else {
+      manOpacity = Math.min(1, manOpacity + dt / .18);
     }
 
     // 1. Intro choreography (~4.35s: baby -> child -> adult -> wave)
@@ -1769,19 +1866,14 @@ export function createSnowScene({
   function loop(now) {
     if (!running || disposed) return;
     rafId = requestAnimationFrame(loop);
-    if (document.hidden) { last = now; return; }
+    if (document.hidden) { pauseLoop(); return; }
     const minInterval = isIdle() ? 31.5 : 15.5;
     if (last && now - last < minInterval) return;
     const dt = last ? Math.min(.045, Math.max(0, (now - last) / 1000)) : 0;
     last = now;
     step(dt);
     drawFrame();
-    if (!state.showFlakes && isIdle()) {
-      if (!idleSince) idleSince = now;
-      if (now - idleSince >= 4000) pauseLoop();
-    } else {
-      idleSince = 0;
-    }
+    if (!state.showFlakes && isIdle()) pauseLoop();
   }
 
   function pauseLoop() {
@@ -1790,7 +1882,6 @@ export function createSnowScene({
   }
 
   function resumeLoop() {
-    idleSince = 0;
     if (disposed || running || isReducedMotion || !started) return;
     running = true;
     last = 0;
@@ -1810,7 +1901,7 @@ export function createSnowScene({
   function stop() {
     started = false;
     // No frames run while stopped, so finish any snowman fade now.
-    manOpacity = Number(manVisible);
+    finishMove();
     reactionUntil = 0;
     pauseLoop();
   }
@@ -1866,6 +1957,15 @@ export function createSnowScene({
     }
   }
 
+  const main = stage.querySelector?.('.site-stage');
+  let observedPanel = null;
+  const panelObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(clipPanel);
+  const mounts = typeof MutationObserver === 'undefined' ? null : new MutationObserver(clipPanel);
+  if (main) {
+    mounts?.observe(main, { childList: true });
+    main.addEventListener('animationend', clipPanel);
+  }
+
   updateLayout();
   // Initial cap fill (snowman stays hidden until playIntro or showAdult)
   for (const c of caps) {
@@ -1891,6 +1991,9 @@ export function createSnowScene({
     stage.removeEventListener('pointerdown', resumeLoop, true);
     removeEventListener('resize', measureLayout);
     ro?.disconnect();
+    mounts?.disconnect();
+    panelObserver?.disconnect();
+    main?.removeEventListener('animationend', clipPanel);
     clearTimeout(fadeTimer);
     fading?.dispose();
     candidate?.dispose();

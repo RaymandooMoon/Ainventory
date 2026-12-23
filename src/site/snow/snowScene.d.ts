@@ -57,3 +57,10 @@ export function flakeAlpha(
   x: number, y: number, radius: number,
   boxes: readonly Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>[]
 ): number;
+
+export function footerPlacement(strip: {
+  top: number;
+  bottom: number;
+  right: number;
+  lastRight: number;
+}): { left: number; bottom: number; width: number; height: number } | null;

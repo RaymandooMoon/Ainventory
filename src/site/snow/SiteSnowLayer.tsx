@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type RefObject,
@@ -188,7 +189,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   const syncRunning = useCallback(() => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
-    const running = !obscuredRef.current && activeStageRef.current !== 'studio';
+    const running = !obscuredRef.current && !document.hidden;
     if (running !== runningRef.current) {
       if (running) ctrl.start();
       else ctrl.stop();
@@ -477,6 +478,8 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
           const topbar = root.querySelector<HTMLElement>('.site-topbar');
           if (topbar) resizeObserver.observe(topbar);
           if (dockEl) resizeObserver.observe(dockEl);
+          const tray = root.querySelector('.site-bottombar-tray');
+          if (tray) resizeObserver.observe(tray);
         }
 
         if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -574,15 +577,19 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     controllerRef.current?.setReducedMotion(reducedMotion);
   }, [reducedMotion]);
 
-  useEffect(() => {
-    if (!controllerRef.current) return;
-    scheduleMeasure();
-  }, [lang, scheduleMeasure]);
+  useLayoutEffect(() => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    const hero = activeStage === 'hero';
+    ctrl.setManVisible(hero);
+    ctrl.setShowFlakes(hero);
+    ctrl.measure();
+  }, [activeStage, lang]);
 
   useEffect(() => {
-    controllerRef.current?.setManVisible(activeStage === 'hero');
-    controllerRef.current?.setShowFlakes(activeStage === 'hero');
-  }, [activeStage]);
+    document.addEventListener('visibilitychange', syncRunning);
+    return () => document.removeEventListener('visibilitychange', syncRunning);
+  }, [syncRunning]);
 
   useEffect(syncRunning, [activeStage, obscured, syncRunning]);
 
@@ -598,22 +605,20 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
 
   const hiddenForStage = activeStage !== 'hero';
   const manBtnDisabled = reducedMotion || obscured || hiddenForStage;
-  // The app fills the studio stage: stop and hide the whole layer there.
-  const canvasHidden = activeStage === 'studio' ? ' is-hidden' : '';
   const stateClasses = obscured ? ' is-obscured' : '';
 
   return (
     <>
       <canvas
         ref={canvasRef}
-        className={`site-snow-canvas${stateClasses}${canvasHidden}`}
+        className={`site-snow-canvas${stateClasses}`}
         aria-hidden="true"
       />
       <canvas
         // A stopped upgrade loses its context for good, so every new try gets a new canvas.
         key={`${baseFrame}-${reducedMotion}-${prefer2d}`}
         ref={gpuRef}
-        className={`site-snow-canvas${stateClasses}${canvasHidden}`}
+        className={`site-snow-canvas${stateClasses}`}
         style={{ opacity: 0 }}
         aria-hidden="true"
       />
