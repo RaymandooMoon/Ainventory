@@ -13,6 +13,7 @@ import {
   WashingMachine,
   X,
 } from 'lucide-react';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   addManyToLaundryBasket,
@@ -53,16 +54,29 @@ export default function SmartLaundryBasketModal({
   onOpenCareArchive,
   showToast,
 }) {
-  const [basket, setBasket] = useState(() => loadLaundryBasket());
+  const [basket, setBasket] = useState(() => loadLaundryBasket(activeCloset));
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [importingCalendar, setImportingCalendar] = useState(false);
   const [completingBucketKey, setCompletingBucketKey] = useState(null);
   const completingLockRef = useRef(false);
+  const activeClosetRef = useRef(activeCloset);
 
   useEffect(() => {
+    activeClosetRef.current = activeCloset;
+  }, [activeCloset]);
+
+  useEffect(() => {
+    const cleanCloset = String(activeCloset || '').trim();
     const sync = (ev) => {
-      setBasket(ev?.detail || loadLaundryBasket());
+      if (ev?.type === 'storage') {
+        setBasket(loadLaundryBasket(activeCloset));
+        return;
+      }
+      const detail = ev?.detail;
+      if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+      if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      setBasket(loadLaundryBasket(activeCloset));
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, sync);
     window.addEventListener('storage', sync);
@@ -70,14 +84,18 @@ export default function SmartLaundryBasketModal({
       window.removeEventListener(LAUNDRY_BASKET_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [activeCloset]);
 
   useEffect(() => {
     if (!open) return undefined;
     let active = true;
-    setBasket(loadLaundryBasket());
-    void syncLaundryBasketWithServer(activeCloset, apiFetch).then((synced) => {
-      if (active) setBasket(synced);
+    const closetAtOpen = activeCloset;
+    const memberAtOpen = getCurrentDeviceMemberId();
+    setBasket(loadLaundryBasket(closetAtOpen, memberAtOpen));
+    void syncLaundryBasketWithServer(closetAtOpen, apiFetch).then((synced) => {
+      if (active && getCurrentDeviceMemberId() === memberAtOpen) {
+        setBasket(synced);
+      }
     });
     return () => {
       active = false;
@@ -120,12 +138,17 @@ export default function SmartLaundryBasketModal({
   const handleImportRecentWorn = useCallback(async () => {
     triggerHaptic('selection');
     setImportingCalendar(true);
+    const closetAtStart = activeCloset;
+    const memberAtStart = getCurrentDeviceMemberId();
     try {
-      const q = encodeURIComponent(activeCloset || 'sample');
+      const q = encodeURIComponent(closetAtStart || 'sample');
       const [calRes, outRes] = await Promise.all([
         apiFetch(`/calendar?closet=${q}`),
         apiFetch(`/outfits?closet=${q}`),
       ]);
+      if (activeClosetRef.current !== closetAtStart || getCurrentDeviceMemberId() !== memberAtStart) {
+        return;
+      }
       const recentIds = extractRecentCalendarGarmentIds(
         calRes?.logs || [],
         outRes?.outfits || [],
@@ -143,9 +166,9 @@ export default function SmartLaundryBasketModal({
         setPickerOpen(true);
         return;
       }
-      const { state, addedCount } = addManyToLaundryBasket(validIds);
+      const { state, addedCount } = addManyToLaundryBasket(validIds, closetAtStart);
       setBasket(state);
-      void pushLaundryBasketToServer(activeCloset, state, apiFetch);
+      void pushLaundryBasketToServer(closetAtStart, state, apiFetch);
       triggerHaptic('medium');
       showToast?.(
         addedCount > 0
@@ -178,12 +201,14 @@ export default function SmartLaundryBasketModal({
       if (completingLockRef.current || completingBucketKey) return;
       completingLockRef.current = true;
       setCompletingBucketKey(bucket.key);
+      const closetAtSubmit = activeCloset;
+      const memberAtSubmit = getCurrentDeviceMemberId();
       try {
         const ids = bucket.items.map((entry) => Number(entry.garment.id));
         const validIds = Array.from(
           new Set(ids.filter((gid) => Number.isSafeInteger(gid) && gid > 0))
         );
-        const isSample = isSampleDemoMode() || activeCloset === 'sample';
+        const isSample = isSampleDemoMode() || closetAtSubmit === 'sample';
         const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
         const washDate = getLocalDateKey();
         const newCompletions = [];
@@ -196,41 +221,116 @@ export default function SmartLaundryBasketModal({
             });
           }
         }
-        const previous = loadLaundryBasket();
+        const previous = loadLaundryBasket(closetAtSubmit, memberAtSubmit);
         const next = markLaundryItemsWashed(
           ids,
-          newCompletions.length > 0 ? newCompletions : undefined
+          newCompletions.length > 0 ? newCompletions : undefined,
+          closetAtSubmit
         );
         setBasket(next);
 
+        let fullSkippedCount = 0;
+        let noAccessSkippedCount = 0;
         if (!isSample && hasSession) {
-          const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
+          const result = await pushLaundryBasketToServer(closetAtSubmit, next, apiFetch);
+          const sameContext =
+            activeClosetRef.current === closetAtSubmit &&
+            getCurrentDeviceMemberId() === memberAtSubmit;
           if (!result.ok) {
             if (result.conflict) {
               const cleaned =
                 newCompletions.length > 0
-                  ? removePendingLaundryCompletion(newCompletions.map((c) => c.id))
+                  ? removePendingLaundryCompletion(
+                      newCompletions.map((c) => c.id),
+                      closetAtSubmit,
+                      memberAtSubmit
+                    )
                   : result.state;
-              setBasket(cleaned);
+              if (sameContext) setBasket(cleaned);
             } else {
-              setBasket(restoreLaundryBasketState(previous));
+              const restored = restoreLaundryBasketState(previous, closetAtSubmit, memberAtSubmit);
+              if (sameContext) setBasket(restored);
             }
-            showToast?.(
-              result.conflict
-                ? tx(
-                    lang,
-                    '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
-                    'Your laundry basket changed on another device and was refreshed. Please try again.'
-                  )
-                : tx(
-                    lang,
-                    result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
-                    'Could not save wash completion to the server. Please try again.'
-                  )
-            );
+            if (sameContext) {
+              showToast?.(
+                result.conflict
+                  ? tx(
+                      lang,
+                      '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
+                      'Your laundry basket changed on another device and was refreshed. Please try again.'
+                    )
+                  : tx(
+                      lang,
+                      result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
+                      'Could not save wash completion to the server. Please try again.'
+                    )
+              );
+            }
             return;
           }
-          setBasket(result.state);
+          if (sameContext) setBasket(result.state);
+          const newCompIdSet = new Set(newCompletions.map((c) => c.id));
+          const fullIds = new Set();
+          const noAccessIds = new Set();
+          for (const receipt of result.completions || []) {
+            if (!newCompIdSet.has(receipt.id)) continue;
+            const explicitFull = Array.isArray(receipt.historyFullGarmentIds)
+              ? receipt.historyFullGarmentIds
+              : [];
+            const explicitNoAccess = Array.isArray(receipt.noAccessGarmentIds)
+              ? receipt.noAccessGarmentIds
+              : [];
+            if (explicitFull.length > 0 || explicitNoAccess.length > 0) {
+              for (const gid of explicitFull) fullIds.add(gid);
+              for (const gid of explicitNoAccess) noAccessIds.add(gid);
+              continue;
+            }
+            const skipped = Array.isArray(receipt.skippedGarmentIds)
+              ? receipt.skippedGarmentIds
+              : [];
+            const fallbackIds =
+              skipped.length > 0
+                ? skipped
+                : newCompletions.find((c) => c.id === receipt.id)?.garmentIds || [];
+            if (receipt.reason === 'HISTORY_FULL') {
+              for (const gid of fallbackIds) fullIds.add(gid);
+            } else if (receipt.reason === 'NO_ACCESS') {
+              for (const gid of fallbackIds) noAccessIds.add(gid);
+            }
+          }
+          fullSkippedCount = fullIds.size;
+          noAccessSkippedCount = noAccessIds.size;
+          if (!sameContext) return;
+        }
+
+        if (fullSkippedCount > 0 || noAccessSkippedCount > 0) {
+          triggerHaptic('warning');
+          if (fullSkippedCount > 0 && noAccessSkippedCount > 0) {
+            showToast?.(
+              tx(
+                lang,
+                `세탁 바구니는 저장했어요. 기록이 가득 찬 옷 ${fullSkippedCount}벌, 이 옷장에 없는 옷 ${noAccessSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
+                `Basket saved. ${fullSkippedCount} ${fullSkippedCount === 1 ? 'garment has' : 'garments have'} a full history and ${noAccessSkippedCount} ${noAccessSkippedCount === 1 ? 'garment is' : 'garments are'} no longer in this closet, so their wash was not recorded.`
+              )
+            );
+          } else if (fullSkippedCount > 0) {
+            showToast?.(
+              tx(
+                lang,
+                `세탁 바구니는 저장했어요. 기록이 가득 찬 옷 ${fullSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
+                `Basket saved. ${fullSkippedCount} ${fullSkippedCount === 1 ? 'garment has' : 'garments have'} a full history, so ${fullSkippedCount === 1 ? 'its' : 'their'} wash was not recorded.`
+              )
+            );
+          } else {
+            showToast?.(
+              tx(
+                lang,
+                `세탁 바구니는 저장했어요. 이 옷장에 없는 옷 ${noAccessSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
+                `Basket saved. ${noAccessSkippedCount} ${noAccessSkippedCount === 1 ? 'garment is' : 'garments are'} no longer in this closet, so ${noAccessSkippedCount === 1 ? 'its' : 'their'} wash was not recorded.`
+              )
+            );
+          }
+          return;
         }
 
         triggerHaptic('medium');
@@ -317,7 +417,7 @@ export default function SmartLaundryBasketModal({
               type="button"
               onClick={() => {
                 triggerHaptic('warning');
-                const cleared = clearLaundryBasket();
+                const cleared = clearLaundryBasket(activeCloset);
                 setBasket(cleared);
                 void pushLaundryBasketToServer(activeCloset, cleared, apiFetch);
               }}
@@ -348,7 +448,7 @@ export default function SmartLaundryBasketModal({
                     type="button"
                     onClick={() => {
                       triggerHaptic('selection');
-                      const { state } = toggleLaundryBasketItem(Number(item.id));
+                      const { state } = toggleLaundryBasketItem(Number(item.id), activeCloset);
                       setBasket(state);
                       void pushLaundryBasketToServer(activeCloset, state, apiFetch);
                     }}
@@ -552,7 +652,7 @@ export default function SmartLaundryBasketModal({
                             aria-label={tx(lang, '바구니에서 제외', 'Remove from basket')}
                             onClick={() => {
                               triggerHaptic('selection');
-                              const next = removeFromLaundryBasket(Number(garment.id));
+                              const next = removeFromLaundryBasket(Number(garment.id), activeCloset);
                               setBasket(next);
                               void pushLaundryBasketToServer(activeCloset, next, apiFetch);
                             }}

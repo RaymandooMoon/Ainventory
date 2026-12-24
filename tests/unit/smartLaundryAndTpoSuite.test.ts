@@ -16,6 +16,10 @@ import {
 import { buildLookTagPins } from '../../src/utils/lookTagPins.ts';
 import { buildOutfitRationaleNote } from '../../src/utils/outfitRationaleEngine.ts';
 import {
+  getCurrentDeviceMemberId,
+  setCurrentDeviceMemberId,
+} from '../../src/services/deviceOwner.ts';
+import {
   addManyToLaundryBasket,
   loadLaundryBasket,
   markLaundryItemsWashed,
@@ -278,26 +282,31 @@ describe('Laundry basket pending completions and offline queue coalescing', () =
       dispatchEvent: () => true,
     } as unknown as Window & typeof globalThis;
 
+    const prevMemberId = getCurrentDeviceMemberId();
+    const closetKey = 'closet_test';
+    const memberId = 101;
+    setCurrentDeviceMemberId(memberId);
+
     try {
-      addManyToLaundryBasket([11, 22, 33]);
+      addManyToLaundryBasket([11, 22, 33], closetKey);
       const c1 = { id: 'comp_reload_1', washDate: '2026-12-24', garmentIds: [11] };
       const c2 = { id: 'comp_reload_2', washDate: '2026-12-24', garmentIds: [22] };
-      const afterWash1 = markLaundryItemsWashed([11], c1);
-      const offlineRes = await pushLaundryBasketToServer('closet_test', afterWash1, async () => ({
+      const afterWash1 = markLaundryItemsWashed([11], c1, closetKey);
+      const offlineRes = await pushLaundryBasketToServer(closetKey, afterWash1, async () => ({
         ok: true,
         offlineQueued: true,
       }));
       assert.equal(offlineRes.offlineQueued, true);
 
-      markLaundryItemsWashed([22], c2);
+      markLaundryItemsWashed([22], c2, closetKey);
 
       // Simulate reload by reading straight from persisted localStorage.
-      const reloaded = loadLaundryBasket();
+      const reloaded = loadLaundryBasket(closetKey, memberId);
       assert.deepEqual(reloaded.garmentIds, [33]);
       assert.deepEqual(reloaded.completions, [c1, c2]);
 
       // Conflict keeps pending completions until the server accepts a save.
-      const conflictRes = await pushLaundryBasketToServer('closet_test', reloaded, async () => {
+      const conflictRes = await pushLaundryBasketToServer(closetKey, reloaded, async () => {
         const err = new Error('conflict') as Error & {
           status?: number;
           data?: { basket?: Record<string, unknown> };
@@ -315,16 +324,16 @@ describe('Laundry basket pending completions and offline queue coalescing', () =
       });
       assert.equal(conflictRes.ok, false);
       assert.equal(conflictRes.conflict, true);
-      assert.deepEqual(loadLaundryBasket().completions, [c1, c2]);
+      assert.deepEqual(loadLaundryBasket(closetKey, memberId).completions, [c1, c2]);
 
       // Removing a rejected online completion drops only that id.
-      removePendingLaundryCompletion('comp_reload_2');
-      assert.deepEqual(loadLaundryBasket().completions, [c1]);
-      markLaundryItemsWashed([22], c2);
+      removePendingLaundryCompletion('comp_reload_2', closetKey, memberId);
+      assert.deepEqual(loadLaundryBasket(closetKey, memberId).completions, [c1]);
+      markLaundryItemsWashed([22], c2, closetKey);
 
       // Next sync sends pending completions with the remote basket version and clears them on acceptance.
       const putBodies: Array<Record<string, unknown>> = [];
-      const synced = await syncLaundryBasketWithServer('closet_test', async (reqPath, init) => {
+      const synced = await syncLaundryBasketWithServer(closetKey, async (reqPath, init) => {
         if (!init?.method || init.method === 'GET') {
           return {
             ok: true,
@@ -347,14 +356,19 @@ describe('Laundry basket pending completions and offline queue coalescing', () =
             version: 3,
             initialized: true,
           },
+          completions: [
+            { id: c1.id, status: 'saved' },
+            { id: c2.id, status: 'saved' },
+          ],
         };
       });
       assert.equal(putBodies.length, 1);
       assert.equal(putBodies[0].baseVersion, 2);
       assert.deepEqual(putBodies[0].completions, [c1, c2]);
       assert.equal(synced.completions, undefined);
-      assert.equal(loadLaundryBasket().completions, undefined);
+      assert.equal(loadLaundryBasket(closetKey, memberId).completions, undefined);
     } finally {
+      setCurrentDeviceMemberId(prevMemberId);
       globalThis.window = prevWindow;
     }
   });
@@ -402,7 +416,13 @@ describe('Laundry basket pending completions and offline queue coalescing', () =
       if (reqPath === '/laundry-basket') {
         sentBodies.push(JSON.parse(String(opts.body || '{}')) as Record<string, unknown>);
       }
-      return { ok: true };
+      return {
+        ok: true,
+        completions: [
+          { id: c1.id, status: 'saved' },
+          { id: c2.id, status: 'saved' },
+        ],
+      };
     });
     assert.equal(flushed, 1);
     assert.equal(sentBodies.length, 1);

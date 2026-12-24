@@ -349,7 +349,7 @@ async function handlePutLaundryBasket(req, res, deps) {
   if (!authz.ok) return res.status(authz.status).json({ error: authz.error });
   const today = typeof deps.getTodayIso === 'function' ? deps.getTodayIso() : undefined;
   try {
-    const basket = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
+    const result = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
       garmentIds: req.body?.garmentIds || [],
       lastWashedByGarmentId: req.body?.lastWashedByGarmentId || {},
       updatedByUserId: req.user.id,
@@ -361,7 +361,8 @@ async function handlePutLaundryBasket(req, res, deps) {
         !isWishlistClosetKey(closetOwner) &&
         deps.resolveAuthorizedClosets(req, closetOwner, { mode: 'write' }).ok,
     });
-    return res.json({ ok: true, basket });
+    const { completions: completionResults = [], ...basket } = result;
+    return res.json({ ok: true, basket, completions: completionResults });
   } catch (err) {
     if (err?.status === 400 || err?.status === 409) {
       return res.status(err.status).json({

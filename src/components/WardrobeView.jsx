@@ -20,6 +20,7 @@ import {
   classifyAccessoryOrJewelryPart,
   isJewelryGarment,
 } from '../services/fittingRenderer.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
@@ -143,7 +144,9 @@ export default function WardrobeView({
   const [batchUploadOpen, setBatchUploadOpen] = useState(false);
   const [storeCheckOpen, setStoreCheckOpen] = useState(false);
   const [laundryModalOpen, setLaundryModalOpen] = useState(false);
-  const [laundryCount, setLaundryCount] = useState(() => loadLaundryBasket().garmentIds.length);
+  const [laundryCount, setLaundryCount] = useState(
+    () => loadLaundryBasket(activeCloset).garmentIds.length
+  );
   const [careMapState, setCareMapState] = useState({ open: false, garment: null, serviceType: null });
   const ensuredSeedRef = useRef(new Set());
 
@@ -179,8 +182,14 @@ export default function WardrobeView({
   }, [isSharedCloset, activeRealClosetMeta, lang]);
 
   useEffect(() => {
+    const cleanCloset = String(activeCloset || '').trim();
     const syncBasketCount = (ev) => {
-      const next = ev?.detail || loadLaundryBasket();
+      if (ev?.type !== 'storage') {
+        const detail = ev?.detail;
+        if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+        if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      }
+      const next = loadLaundryBasket(activeCloset);
       setLaundryCount(Array.isArray(next.garmentIds) ? next.garmentIds.length : 0);
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasketCount);
@@ -189,13 +198,15 @@ export default function WardrobeView({
       window.removeEventListener(LAUNDRY_BASKET_EVENT, syncBasketCount);
       window.removeEventListener('storage', syncBasketCount);
     };
-  }, []);
+  }, [activeCloset]);
 
   useEffect(() => {
+    setLaundryCount(loadLaundryBasket(activeCloset).garmentIds.length);
     if (!isMemberAccount || !activeCloset) return undefined;
     let cancelled = false;
+    const memberAtSync = getCurrentDeviceMemberId();
     void syncLaundryBasketWithServer(activeCloset, apiFetch).then((next) => {
-      if (!cancelled) {
+      if (!cancelled && getCurrentDeviceMemberId() === memberAtSync) {
         setLaundryCount(Array.isArray(next.garmentIds) ? next.garmentIds.length : 0);
       }
     });

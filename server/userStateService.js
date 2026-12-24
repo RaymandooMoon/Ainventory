@@ -307,7 +307,7 @@ async function insertLaundryCompletionEventsInTx(
   conn,
   { cleanCloset, completionList, uid, nowIso, canWriteCloset }
 ) {
-  if (!completionList.length) return;
+  if (!completionList.length) return [];
   const allCompletionGids = Array.from(new Set(completionList.flatMap((c) => c.garmentIds)));
   const ownedIds = await resolveWritableOwnedGarmentIds(
     conn,
@@ -315,17 +315,36 @@ async function insertLaundryCompletionEventsInTx(
     allCompletionGids,
     canWriteCloset
   );
-  if (ownedIds.size === 0) return;
 
+  const results = [];
   for (const comp of completionList) {
+    let savedCount = 0;
+    const historyFullIds = [];
+    const noAccessIds = [];
+
     for (const gid of comp.garmentIds) {
-      if (!ownedIds.has(gid)) continue;
+      if (!ownedIds.has(gid)) {
+        noAccessIds.push(gid);
+        continue;
+      }
       const idempKey = `wash:${gid}:${comp.washDate}:${comp.id}`;
       // 이미 처리된 완료 건은 같은 이벤트가 다시 생기지 않도록 건너뛴다.
       const existingEvent = await conn
         .prepare('SELECT id FROM garment_life_events WHERE id = ?')
         .get(idempKey);
-      if (existingEvent) continue;
+      if (existingEvent) {
+        savedCount += 1;
+        continue;
+      }
+
+      // 기록 한도를 먼저 확인해 가득 찬 경우 멱등 키 예약을 남기지 않는다.
+      const countRow = await conn
+        .prepare('SELECT COUNT(*) AS cnt FROM garment_life_events WHERE garment_id = ?')
+        .get(gid);
+      if (Number(countRow?.cnt || 0) >= MAX_LIFE_EVENTS_PER_GARMENT) {
+        historyFullIds.push(gid);
+        continue;
+      }
 
       if (uid !== null && Number.isInteger(uid) && uid > 0) {
         const reserved = await conn
@@ -336,13 +355,11 @@ async function insertLaundryCompletionEventsInTx(
              ON CONFLICT (user_id, mutation_id) DO NOTHING`
           )
           .run(uid, idempKey, nowIso);
-        if (!Number(reserved?.changes)) continue;
+        if (!Number(reserved?.changes)) {
+          savedCount += 1;
+          continue;
+        }
       }
-
-      const countRow = await conn
-        .prepare('SELECT COUNT(*) AS cnt FROM garment_life_events WHERE garment_id = ?')
-        .get(gid);
-      if (Number(countRow?.cnt || 0) >= MAX_LIFE_EVENTS_PER_GARMENT) continue;
 
       await conn
         .prepare(
@@ -352,8 +369,41 @@ async function insertLaundryCompletionEventsInTx(
            ON CONFLICT (id) DO NOTHING`
         )
         .run(idempKey, gid, cleanCloset, comp.washDate, uid, nowIso);
+      savedCount += 1;
     }
+
+    const skippedGarmentIds = [...historyFullIds, ...noAccessIds];
+    if (comp.garmentIds.length === 0) {
+      results.push({ id: comp.id, status: 'saved' });
+      continue;
+    }
+    if (savedCount === 0) {
+      const reason = historyFullIds.length > 0 ? 'HISTORY_FULL' : 'NO_ACCESS';
+      results.push({
+        id: comp.id,
+        status: 'rejected',
+        reason,
+        skippedGarmentIds,
+        ...(historyFullIds.length > 0 ? { historyFullGarmentIds: historyFullIds } : {}),
+        ...(noAccessIds.length > 0 ? { noAccessGarmentIds: noAccessIds } : {}),
+      });
+      continue;
+    }
+    if (skippedGarmentIds.length > 0) {
+      const reason = historyFullIds.length > 0 ? 'HISTORY_FULL' : 'NO_ACCESS';
+      results.push({
+        id: comp.id,
+        status: 'saved',
+        reason,
+        skippedGarmentIds,
+        ...(historyFullIds.length > 0 ? { historyFullGarmentIds: historyFullIds } : {}),
+        ...(noAccessIds.length > 0 ? { noAccessGarmentIds: noAccessIds } : {}),
+      });
+      continue;
+    }
+    results.push({ id: comp.id, status: 'saved' });
   }
+  return results;
 }
 
 async function resolveForeignGarmentIds(db, cleanCloset, candidateIds) {
@@ -460,7 +510,10 @@ export async function replaceClosetLaundryBasket(
   const expectedBaseVersion = parsedBase !== null && Number.isInteger(parsedBase) && parsedBase >= 0 ? parsedBase : null;
 
   let staleConflict = false;
+  let completionResults = [];
   await db.transaction(async (tx) => {
+    staleConflict = false;
+    completionResults = [];
     const conn = tx || db;
     await conn
       .prepare(
@@ -484,7 +537,7 @@ export async function replaceClosetLaundryBasket(
     const allTrackedIds = candidateIds.filter((gid) => !foreignIds.has(gid));
     const inBasketSet = new Set(cleanIds.filter((gid) => !foreignIds.has(gid)));
     await upsertClosetLaundryItemsInTx(conn, { cleanCloset, allTrackedIds, inBasketSet, cleanWashed, uid, nowIso });
-    await insertLaundryCompletionEventsInTx(conn, {
+    completionResults = await insertLaundryCompletionEventsInTx(conn, {
       cleanCloset,
       completionList,
       uid,
@@ -502,5 +555,5 @@ export async function replaceClosetLaundryBasket(
       { basket: latest }
     );
   }
-  return latest;
+  return completionList.length > 0 ? { ...latest, completions: completionResults } : latest;
 }

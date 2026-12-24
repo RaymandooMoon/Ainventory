@@ -27,6 +27,7 @@ import {
 } from '../contracts/carbonDesignContract.ts';
 import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
@@ -278,8 +279,9 @@ function ItemDetailContent({
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
   const [pickupConfig, setPickupConfig] = useState({ enabled: false, preview: false });
   const [pickupSheetOpen, setPickupSheetOpen] = useState(false);
+  const laundryClosetKey = garment.closet_owner || activeRealClosetKey || 'sample';
   const [inLaundryBasket, setInLaundryBasket] = useState(() =>
-    loadLaundryBasket().garmentIds.includes(Number(garment.id))
+    loadLaundryBasket(laundryClosetKey).garmentIds.includes(Number(garment.id))
   );
   const [memo, setMemo] = useState(() => initialDisplayMemo);
   const [hasStrap, setHasStrap] = useState(() => Boolean(initialBagSpec.has_strap));
@@ -291,13 +293,17 @@ function ItemDetailContent({
   const [refiningStudio, setRefiningStudio] = useState(false);
 
   useEffect(() => {
+    const cleanCloset = String(laundryClosetKey || '').trim();
     const syncBasket = (ev) => {
-      const next = ev?.detail || loadLaundryBasket();
+      const detail = ev?.detail;
+      if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+      if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      const next = loadLaundryBasket(laundryClosetKey);
       setInLaundryBasket(next.garmentIds.includes(Number(garment.id)));
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
     return () => window.removeEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
-  }, [garment.id]);
+  }, [garment.id, laundryClosetKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2145,13 +2151,12 @@ function ItemDetailContent({
                 onClick={() => {
                   if (!guardUserPermission(user, 'btn:closet:laundry')) return;
                   triggerHaptic('selection');
-                  const { state, added } = toggleLaundryBasketItem(Number(garment.id));
-                  setInLaundryBasket(added);
-                  void pushLaundryBasketToServer(
-                    garment.closet_owner || activeRealClosetKey || 'sample',
-                    state,
-                    apiFetch
+                  const { state, added } = toggleLaundryBasketItem(
+                    Number(garment.id),
+                    laundryClosetKey
                   );
+                  setInLaundryBasket(added);
+                  void pushLaundryBasketToServer(laundryClosetKey, state, apiFetch);
                   showToast?.(
                     added
                       ? tx(lang, '스마트 세탁 바구니에 담았습니다.', 'Added to Smart Laundry Basket.')

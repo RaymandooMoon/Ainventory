@@ -6,7 +6,25 @@ import {
   buildGarmentLifeExport,
   buildGarmentLifeView,
 } from '../../src/services/garmentLife.ts';
-import { buildWashIdempotencyKey } from '../../src/services/laundryBasketStore.ts';
+import {
+  GUEST_DEVICE_OWNER_ID,
+  setCurrentDeviceMemberId,
+} from '../../src/services/deviceOwner.ts';
+import {
+  buildLaundryBasketStorageKey,
+  buildWashIdempotencyKey,
+  loadLaundryBasket,
+  markLaundryItemsWashed,
+  pushLaundryBasketToServer,
+  syncLaundryBasketWithServer,
+} from '../../src/services/laundryBasketStore.ts';
+import {
+  enqueueOfflineMutation,
+  flushOfflineQueue,
+  getQueuedMutationCount,
+  purgeAllLocalUserData,
+  setOfflineUserScope,
+} from '../../src/utils/offlineSync.ts';
 import {
   GARMENT_REPAIR_OPENS_ON,
   isGarmentRepairOpen,
@@ -543,4 +561,321 @@ it('checks repair opening date and builds per-completion wash idempotency keys',
   assert.equal(keyA, keyARetry);
   assert.notEqual(keyA, keyB);
   assert.match(keyA, /^[A-Za-z0-9_.:-]{8,128}$/);
+});
+
+function createLaundryTestStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    getItem(key: string) {
+      return map.has(key) ? (map.get(key) ?? null) : null;
+    },
+    setItem(key: string, value: string) {
+      map.set(key, String(value));
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    clear() {
+      map.clear();
+    },
+  };
+}
+
+function withLaundryGlobals(fn: (storage: Storage) => Promise<void> | void) {
+  return async () => {
+    const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const storage = createLaundryTestStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: storage,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        localStorage: storage,
+        dispatchEvent: () => true,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+    setOfflineUserScope(null);
+    try {
+      await fn(storage);
+    } finally {
+      await purgeAllLocalUserData();
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      setOfflineUserScope(null);
+      if (prevLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+      if (prevWindow) {
+        Object.defineProperty(globalThis, 'window', prevWindow);
+      } else {
+        delete (globalThis as Record<string, unknown>).window;
+      }
+    }
+  };
+}
+
+describe('laundryBasketStore per-member and per-closet completion isolation', () => {
+  it(
+    'isolates pending completions and versions across two closets',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      assert.notEqual(
+        buildLaundryBasketStorageKey('closet_a'),
+        buildLaundryBasketStorageKey('closet_b')
+      );
+
+      markLaundryItemsWashed(
+        [10],
+        [{ id: 'comp_closet_a', washDate: '2026-12-20', garmentIds: [10] }],
+        'closet_a'
+      );
+      markLaundryItemsWashed(
+        [20],
+        [{ id: 'comp_closet_b', washDate: '2026-12-21', garmentIds: [20] }],
+        'closet_b'
+      );
+
+      const sentPayloads: Array<Record<string, unknown>> = [];
+      const fetcher = async (_path: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        sentPayloads.push(body);
+        const closet = String(body.closet_owner || '');
+        const version = closet === 'closet_a' ? 3 : 7;
+        return {
+          ok: true,
+          basket: {
+            garmentIds: [],
+            lastWashedByGarmentId: {},
+            version,
+            initialized: true,
+          },
+          completions:
+            closet === 'closet_a' ? [{ id: 'comp_closet_a', status: 'saved' }] : [],
+        };
+      };
+
+      const resA = await pushLaundryBasketToServer('closet_a', loadLaundryBasket('closet_a'), fetcher);
+      assert.equal(resA.ok, true);
+      assert.equal(sentPayloads.length, 1);
+      assert.equal(sentPayloads[0].closet_owner, 'closet_a');
+      assert.deepEqual(
+        (sentPayloads[0].completions as Array<{ id: string }>).map((c) => c.id),
+        ['comp_closet_a']
+      );
+      assert.equal(loadLaundryBasket('closet_a').version, 3);
+      assert.equal(loadLaundryBasket('closet_a').completions, undefined);
+      // Closet B stays completely untouched.
+      assert.deepEqual(
+        (loadLaundryBasket('closet_b').completions || []).map((c) => c.id),
+        ['comp_closet_b']
+      );
+      assert.equal(loadLaundryBasket('closet_b').version, undefined);
+
+      // Answer without comp_closet_b keeps it pending while storing closet_b's version.
+      const resB = await pushLaundryBasketToServer('closet_b', loadLaundryBasket('closet_b'), fetcher);
+      assert.equal(resB.ok, true);
+      assert.deepEqual(
+        (sentPayloads[1].completions as Array<{ id: string }>).map((c) => c.id),
+        ['comp_closet_b']
+      );
+      assert.equal(loadLaundryBasket('closet_b').version, 7);
+      assert.deepEqual(
+        (loadLaundryBasket('closet_b').completions || []).map((c) => c.id),
+        ['comp_closet_b']
+      );
+    })
+  );
+
+  it(
+    'isolates pending completions and offline queue when switching members on the same device',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      setOfflineUserScope('scope-101');
+      markLaundryItemsWashed(
+        [10],
+        [{ id: 'comp_m101', washDate: '2026-12-20', garmentIds: [10] }],
+        'closet_shared'
+      );
+      await enqueueOfflineMutation({
+        path: '/laundry-basket',
+        method: 'PUT',
+        body: {
+          closet_owner: 'closet_shared',
+          garmentIds: [],
+          lastWashedByGarmentId: { '10': '2026-12-20' },
+          baseVersion: 1,
+          completions: [{ id: 'comp_m101', washDate: '2026-12-20', garmentIds: [10] }],
+        },
+      });
+
+      // Switch to member 202 on the same device.
+      setCurrentDeviceMemberId(202);
+      setOfflineUserScope('scope-202');
+      assert.equal(loadLaundryBasket('closet_shared').completions, undefined);
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      const m202Calls: Array<Record<string, unknown>> = [];
+      const flushedAs202 = await flushOfflineQueue(async (_path, opts) => {
+        m202Calls.push(JSON.parse(String(opts.body || '{}')) as Record<string, unknown>);
+        return { ok: true };
+      });
+      assert.equal(flushedAs202, 0);
+      assert.equal(m202Calls.length, 0);
+
+      await pushLaundryBasketToServer(
+        'closet_shared',
+        loadLaundryBasket('closet_shared'),
+        async (_path, init) => {
+          m202Calls.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+          return {
+            ok: true,
+            basket: { garmentIds: [], lastWashedByGarmentId: {}, version: 2, initialized: true },
+            completions: [],
+          };
+        }
+      );
+      assert.equal(m202Calls.length, 1);
+      assert.equal(m202Calls[0].completions, undefined);
+
+      // Switch back to member 101: completion and queue entry are intact.
+      setCurrentDeviceMemberId(101);
+      setOfflineUserScope('scope-101');
+      assert.deepEqual(
+        (loadLaundryBasket('closet_shared').completions || []).map((c) => c.id),
+        ['comp_m101']
+      );
+      assert.equal(await getQueuedMutationCount(), 1);
+
+      // Flushing with an answer that omits comp_m101 keeps it queued and pending.
+      const firstFlush = await flushOfflineQueue(async () => ({
+        ok: true,
+        basket: { garmentIds: [], lastWashedByGarmentId: { '10': '2026-12-20' }, version: 2, initialized: true },
+      }));
+      assert.equal(firstFlush, 0);
+      assert.equal(await getQueuedMutationCount(), 1);
+      assert.deepEqual(
+        (loadLaundryBasket('closet_shared').completions || []).map((c) => c.id),
+        ['comp_m101']
+      );
+
+      // Flushing with confirmation removes it from both queue and local pending list.
+      const secondFlush = await flushOfflineQueue(async () => ({
+        ok: true,
+        basket: { garmentIds: [], lastWashedByGarmentId: { '10': '2026-12-20' }, version: 3, initialized: true },
+        completions: [{ id: 'comp_m101', status: 'saved' }],
+      }));
+      assert.equal(secondFlush, 1);
+      assert.equal(await getQueuedMutationCount(), 0);
+      assert.equal(loadLaundryBasket('closet_shared').completions, undefined);
+    })
+  );
+
+  it(
+    'removes only completion ids confirmed as saved or rejected',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      markLaundryItemsWashed(
+        [1, 2, 3],
+        [
+          { id: 'c_saved', washDate: '2026-12-20', garmentIds: [1] },
+          { id: 'c_rejected', washDate: '2026-12-20', garmentIds: [2] },
+          { id: 'c_missing', washDate: '2026-12-20', garmentIds: [3] },
+        ],
+        'closet_a'
+      );
+
+      const res = await pushLaundryBasketToServer(
+        'closet_a',
+        loadLaundryBasket('closet_a'),
+        async () => ({
+          ok: true,
+          basket: { garmentIds: [], lastWashedByGarmentId: {}, version: 2, initialized: true },
+          completions: [
+            { id: 'c_saved', status: 'saved' },
+            { id: 'c_rejected', status: 'rejected', reason: 'HISTORY_FULL', skippedGarmentIds: [2] },
+            { id: 'c_missing', status: 'pending' },
+          ],
+        })
+      );
+      assert.equal(res.ok, true);
+      assert.deepEqual(
+        (loadLaundryBasket('closet_a').completions || []).map((c) => c.id),
+        ['c_missing']
+      );
+      assert.deepEqual(
+        (res.completions || []).map((r) => ({ id: r.id, status: r.status })),
+        [
+          { id: 'c_saved', status: 'saved' },
+          { id: 'c_rejected', status: 'rejected' },
+        ]
+      );
+    })
+  );
+
+  it(
+    'loads old stored basket state without sending legacy completions or version',
+    withLaundryGlobals(async (storage) => {
+      setCurrentDeviceMemberId(101);
+      storage.setItem(
+        'ainventory_laundry_basket_v1',
+        JSON.stringify({
+          garmentIds: [11, 22],
+          lastWashedByGarmentId: { '11': '2026-12-19' },
+          version: 9,
+          initialized: true,
+          completions: [{ id: 'legacy_comp', washDate: '2026-12-19', garmentIds: [11] }],
+        })
+      );
+
+      const loaded = loadLaundryBasket('closet_a');
+      assert.deepEqual(loaded.garmentIds, [11, 22]);
+      assert.deepEqual(loaded.lastWashedByGarmentId, { '11': '2026-12-19' });
+      assert.equal(loaded.completions, undefined);
+      assert.equal(loaded.version, undefined);
+
+      const putBodies: Array<Record<string, unknown>> = [];
+      await syncLaundryBasketWithServer('closet_a', async (reqPath, init) => {
+        if (init?.method === 'PUT') {
+          putBodies.push(JSON.parse(String(init.body || '{}')) as Record<string, unknown>);
+          return {
+            ok: true,
+            basket: {
+              garmentIds: [11, 22],
+              lastWashedByGarmentId: { '11': '2026-12-19' },
+              version: 1,
+              initialized: true,
+            },
+            completions: [],
+          };
+        }
+        assert.match(reqPath, /^\/laundry-basket\?closet=closet_a$/);
+        return {
+          basket: {
+            garmentIds: [],
+            lastWashedByGarmentId: {},
+            version: 0,
+            initialized: false,
+          },
+        };
+      });
+      assert.equal(putBodies.length, 1);
+      assert.equal(putBodies[0].completions, undefined);
+      assert.equal(putBodies[0].baseVersion, 0);
+    })
+  );
 });

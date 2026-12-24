@@ -1157,6 +1157,15 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       },
     });
     assert.equal(saveRes.status, 200);
+    assert.deepEqual(saveRes.json.completions, [
+      {
+        id: compId,
+        status: 'saved',
+        reason: 'NO_ACCESS',
+        skippedGarmentIds: [other.garmentId, 999999],
+        noAccessGarmentIds: [other.garmentId, 999999],
+      },
+    ]);
     const v2 = Number((saveRes.json.basket as { version: number }).version);
 
     const ownerLife1 = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
@@ -1182,23 +1191,160 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       completions: [{ id: compId, washDate, garmentIds: [owner.garmentId] }],
     });
     assert.equal(replayRes.status, 200);
+    assert.deepEqual(replayRes.json.completions, [{ id: compId, status: 'saved' }]);
     const ownerLife2 = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
       .json as unknown as LifeResponseDto;
     assert.equal(ownerLife2.events.length, 1);
 
-    // Tomorrow's date is allowed (timezone tolerance).
+    // Completion with only a garment from another closet reports NO_ACCESS and still saves basket.
     const v3 = Number((replayRes.json.basket as { version: number }).version);
+    const foreignOnlyRes = await api('PUT', '/laundry-basket', owner.token, {
+      closet_owner: owner.defaultCloset,
+      garmentIds: [secondOwnerGarment],
+      lastWashedByGarmentId: { [String(owner.garmentId)]: washDate },
+      baseVersion: v3,
+      completions: [{ id: 'comp_foreign_only', washDate, garmentIds: [other.garmentId] }],
+    });
+    assert.equal(foreignOnlyRes.status, 200);
+    assert.deepEqual(foreignOnlyRes.json.completions, [
+      {
+        id: 'comp_foreign_only',
+        status: 'rejected',
+        reason: 'NO_ACCESS',
+        skippedGarmentIds: [other.garmentId],
+        noAccessGarmentIds: [other.garmentId],
+      },
+    ]);
+    const otherLifeAfterForeign = (await api('GET', `/garments/${other.garmentId}/life`, other.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(otherLifeAfterForeign.events.length, 0);
+
+    // Tomorrow's date is allowed (timezone tolerance).
+    const v4 = Number((foreignOnlyRes.json.basket as { version: number }).version);
     const tomorrowRes = await api('PUT', '/laundry-basket', owner.token, {
       closet_owner: owner.defaultCloset,
       garmentIds: [],
       lastWashedByGarmentId: { [String(secondOwnerGarment)]: tomorrow },
-      baseVersion: v3,
+      baseVersion: v4,
       completions: [{ id: 'comp_tomorrow_1', washDate: tomorrow, garmentIds: [secondOwnerGarment] }],
     });
     assert.equal(tomorrowRes.status, 200);
+    assert.deepEqual(tomorrowRes.json.completions, [{ id: 'comp_tomorrow_1', status: 'saved' }]);
     const secondLife = (await api('GET', `/garments/${secondOwnerGarment}/life`, owner.token))
       .json as unknown as LifeResponseDto;
     assert.equal(secondLife.events.length, 1);
     assert.equal(secondLife.events[0].eventDate, tomorrow);
+  });
+
+  it('reports HISTORY_FULL without reserving the idempotency key and writes on retry after deleting one event', async () => {
+    const member = await createMember('life_basket_full');
+    const otherGarment = await createGarmentFor(
+      member.token,
+      member.defaultCloset,
+      '여유 있는 셔츠'
+    );
+    const washDate = currentLifeToday;
+    const limit = lifeServiceMod.MAX_LIFE_EVENTS_PER_GARMENT;
+
+    await db.transaction(async () => {
+      for (let i = 0; i < limit; i += 1) {
+        await db
+          .prepare(
+            `INSERT INTO garment_life_events (
+               id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id, created_at
+             ) VALUES (?, ?, ?, 'wash', ?, '', '', NULL, ?, ?)`
+          )
+          .run(
+            `full-basket-${member.garmentId}-${i}`,
+            member.garmentId,
+            member.defaultCloset,
+            washDate,
+            member.id,
+            new Date().toISOString()
+          );
+      }
+    });
+
+    // All garments full: basket is still saved, status is rejected HISTORY_FULL, no reservation left.
+    const fullCompId = 'comp_history_full_1';
+    const fullRes = await api('PUT', '/laundry-basket', member.token, {
+      closet_owner: member.defaultCloset,
+      garmentIds: [],
+      lastWashedByGarmentId: { [String(member.garmentId)]: washDate },
+      baseVersion: 0,
+      completions: [{ id: fullCompId, washDate, garmentIds: [member.garmentId] }],
+    });
+    assert.equal(fullRes.status, 200);
+    const fullBasket = fullRes.json.basket as {
+      version: number;
+      lastWashedByGarmentId: Record<string, string>;
+    };
+    assert.equal(fullBasket.version, 1);
+    assert.equal(fullBasket.lastWashedByGarmentId[String(member.garmentId)], washDate);
+    assert.deepEqual(fullRes.json.completions, [
+      {
+        id: fullCompId,
+        status: 'rejected',
+        reason: 'HISTORY_FULL',
+        skippedGarmentIds: [member.garmentId],
+        historyFullGarmentIds: [member.garmentId],
+      },
+    ]);
+
+    const fullIdempKey = `wash:${member.garmentId}:${washDate}:${fullCompId}`;
+    const reservationRow = await db
+      .prepare('SELECT mutation_id FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?')
+      .get(member.id, fullIdempKey);
+    assert.equal(reservationRow, undefined);
+
+    // Mixed completion: writable garment is saved, full garment is listed in skippedGarmentIds.
+    const partialRes = await api('PUT', '/laundry-basket', member.token, {
+      closet_owner: member.defaultCloset,
+      garmentIds: [],
+      lastWashedByGarmentId: {
+        [String(member.garmentId)]: washDate,
+        [String(otherGarment)]: washDate,
+      },
+      baseVersion: fullBasket.version,
+      completions: [
+        { id: 'comp_history_partial_1', washDate, garmentIds: [member.garmentId, otherGarment] },
+      ],
+    });
+    assert.equal(partialRes.status, 200);
+    assert.deepEqual(partialRes.json.completions, [
+      {
+        id: 'comp_history_partial_1',
+        status: 'saved',
+        reason: 'HISTORY_FULL',
+        skippedGarmentIds: [member.garmentId],
+        historyFullGarmentIds: [member.garmentId],
+      },
+    ]);
+    const otherAfterPartial = (await api('GET', `/garments/${otherGarment}/life`, member.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(otherAfterPartial.events.length, 1);
+
+    // After deleting one event, re-sending the exact same completion writes the event.
+    const deleted = await api(
+      'DELETE',
+      `/garments/${member.garmentId}/life/full-basket-${member.garmentId}-0`,
+      member.token
+    );
+    assert.equal(deleted.status, 200);
+
+    const partialBasketVersion = Number((partialRes.json.basket as { version: number }).version);
+    const retryRes = await api('PUT', '/laundry-basket', member.token, {
+      closet_owner: member.defaultCloset,
+      garmentIds: [],
+      lastWashedByGarmentId: { [String(member.garmentId)]: washDate },
+      baseVersion: partialBasketVersion,
+      completions: [{ id: fullCompId, washDate, garmentIds: [member.garmentId] }],
+    });
+    assert.equal(retryRes.status, 200);
+    assert.deepEqual(retryRes.json.completions, [{ id: fullCompId, status: 'saved' }]);
+    const savedEvent = await db
+      .prepare('SELECT id FROM garment_life_events WHERE id = ?')
+      .get(fullIdempKey);
+    assert.ok(savedEvent);
   });
 });
