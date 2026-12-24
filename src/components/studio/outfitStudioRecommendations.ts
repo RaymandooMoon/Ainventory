@@ -108,6 +108,7 @@ export interface StudioOutfitExplanationInput {
   readonly outfitTitle: string;
   readonly lang: string;
   readonly isActiveVariantCustomEdited: boolean;
+  readonly isDemoShowcaseOutfitEquipped?: boolean;
   readonly originalVariantItemIds: ReadonlySet<number>;
 }
 
@@ -568,6 +569,7 @@ export function buildStudioOutfitExplanation({
   outfitTitle,
   lang,
   isActiveVariantCustomEdited,
+  isDemoShowcaseOutfitEquipped = false,
   originalVariantItemIds,
 }: StudioOutfitExplanationInput): ReturnType<typeof buildOutfitExplanation> | null {
   if (!explanationPopupOpen) return null;
@@ -577,8 +579,10 @@ export function buildStudioOutfitExplanation({
     effectiveActiveRec?.stylePreset ||
     (activeLookIdx === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
   return buildOutfitExplanation({
-    rec: effectiveActiveRec,
-    variant: activeVariantObj,
+    // 샘플 첫 코디는 날씨 추천 문구 대신 실제 착용한 옷으로 해설을 만든다.
+    rec: isDemoShowcaseOutfitEquipped ? null : effectiveActiveRec,
+    variant: isDemoShowcaseOutfitEquipped ? null : activeVariantObj,
+    isShowcase: isDemoShowcaseOutfitEquipped,
     equippedSlots: slots,
     weather,
     lookIdx: activeLookIdx,
@@ -586,9 +590,9 @@ export function buildStudioOutfitExplanation({
     styleKey: resolvedStyleKey,
     outfitTitle:
       outfitTitle.trim() ||
-      localizeOutfitTitle(activeVariantObj?.title || effectiveActiveRec?.title, lang) ||
+      (!isDemoShowcaseOutfitEquipped && localizeOutfitTitle(activeVariantObj?.title || effectiveActiveRec?.title, lang)) ||
       '',
-    isCustomEdited: isActiveVariantCustomEdited,
+    isCustomEdited: !isDemoShowcaseOutfitEquipped && isActiveVariantCustomEdited,
     originalVariantItemIds,
   });
 }

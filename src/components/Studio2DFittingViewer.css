@@ -5691,6 +5691,10 @@ html[data-vibrancy-fallback='solid']
    5A. BOTTOM-LEFT HUD STACK & BOTTOM-RIGHT QUICK ADD CLOTHING (+) BUTTON
    ========================================================================== */
 .studio-bottom-left-hud-stack {
+  /* 고정 레이어에 영향을 주지 않도록 버튼 영역만 스테이지 안쪽 폭으로 잡는다. */
+  container-type: inline-size;
+  width: calc(100% - 2 * var(--studio-popover-side-gap));
+  --studio-popover-side-gap: 12px;
   position: absolute;
   left: 12px;
   right: auto;
@@ -6857,6 +6861,7 @@ html[data-vibrancy-fallback='solid']
   }
 
   .studio-bottom-left-hud-stack {
+    --studio-popover-side-gap: 10px;
     left: 10px;
     right: auto;
     bottom: 68px;
@@ -11614,7 +11619,8 @@ html[data-vibrancy-fallback='solid']
   left: 0;
   bottom: calc(100% + 8px);
   z-index: 95;
-  width: min(272px, calc(100vw - 44px));
+  /* 스테이지 폭에서 좌우 여백을 뺀 범위 안으로 제한해 2열 협소 스테이지에서도 잘리지 않게 유지 */
+  width: min(272px, calc(100vw - 44px), 100cqi);
   padding: 12px;
   border-radius: 16px;
   background: rgba(18, 19, 23, 0.88);
@@ -11630,7 +11636,7 @@ html[data-vibrancy-fallback='solid']
 }
 
 .studio-stage-glass-popover.is-rationale-popover {
-  width: min(312px, calc(100vw - 44px));
+  width: min(312px, calc(100vw - 44px), 100cqi);
   max-height: min(320px, 48vh);
   overflow-y: auto;
 }
@@ -11650,9 +11656,12 @@ html[data-vibrancy-fallback='solid']
 }
 
 .studio-stage-popover-head strong {
+  min-width: 0;
   font-size: 0.76rem;
   font-weight: 740;
   letter-spacing: -0.015em;
+  overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .studio-stage-popover-close {
@@ -11688,16 +11697,21 @@ html[data-vibrancy-fallback='solid']
 }
 
 .studio-stage-density-opt {
+  min-width: 0;
   min-height: 32px;
-  padding: 0 6px;
+  padding: 4px 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: rgba(245, 245, 247, 0.74);
   font-size: 0.72rem;
   font-weight: 660;
+  line-height: 1.2;
+  text-align: center;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: keep-all;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
@@ -11722,16 +11736,21 @@ html[data-vibrancy-fallback='solid']
 }
 
 .studio-stage-extra-toggle {
+  min-width: 0;
   min-height: 32px;
-  padding: 0 10px;
+  padding: 4px 10px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(245, 245, 247, 0.78);
   font-size: 0.72rem;
   font-weight: 640;
+  line-height: 1.2;
+  text-align: center;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: keep-all;
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -11758,6 +11777,8 @@ html[data-vibrancy-fallback='solid']
   font-size: 0.7rem;
   line-height: 1.45;
   color: rgba(245, 245, 247, 0.76);
+  overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .studio-2d-vton-viewer[data-stage-theme='light'] .studio-stage-rationale-headline {
@@ -11780,12 +11801,15 @@ html[data-vibrancy-fallback='solid']
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .studio-stage-rationale-label {
   font-size: 0.68rem;
   font-weight: 720;
   color: #ffffff;
+  overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .studio-2d-vton-viewer[data-stage-theme='light'] .studio-stage-rationale-label {
@@ -11796,6 +11820,8 @@ html[data-vibrancy-fallback='solid']
   font-size: 0.7rem;
   line-height: 1.45;
   color: rgba(245, 245, 247, 0.8);
+  overflow-wrap: break-word;
+  word-break: keep-all;
 }
 
 .studio-2d-vton-viewer[data-stage-theme='light'] .studio-stage-rationale-summary {

@@ -8,7 +8,9 @@ import './Studio2DFittingViewer.css';
  * Defensively normalizes any legacy 3D / 2.5D props (`mode`, `viewMode`, `renderMode`,
  * `cameraPreset`, `presetNonce`, `onUserOrbit`, `gender`) to `'2d-vton'`.
  */
-const Studio25DCanvas = memo(function Studio25DCanvas({
+const Studio25DCanvas = memo(
+  /** @param {{ isDemoShowcaseOutfitEquipped?: boolean, [key: string]: unknown }} props */
+  function Studio25DCanvas({
   slots,
   renderResult,
   theme = 'light',
@@ -76,6 +78,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
   selectedPlace = null,
   outfitSaveBar = null,
   isProvisionalInitialSlots = false,
+  isDemoShowcaseOutfitEquipped = true,
 }) {
   const normalizedMode = normalizeViewerMode(legacyMode ?? mode ?? viewMode ?? renderMode);
 
@@ -145,6 +148,7 @@ const Studio25DCanvas = memo(function Studio25DCanvas({
       selectedPlace={selectedPlace}
       outfitSaveBar={outfitSaveBar}
       isProvisionalInitialSlots={isProvisionalInitialSlots}
+      isDemoShowcaseOutfitEquipped={isDemoShowcaseOutfitEquipped}
     />
   );
 });

@@ -389,6 +389,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   selectedPlace = null,
   outfitSaveBar = null,
   isProvisionalInitialSlots = false,
+  isDemoShowcaseOutfitEquipped = true,
 }) {
   void _legacyQuickSelectPreset;
   void _legacyOpenBodyModal;
@@ -911,9 +912,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     };
   }, []);
 
-  const [demoShowcaseEnabled, setDemoShowcaseEnabled] = useState(
+  const sampleFlatLayOnly = isDemoAccount && !isDemoShowcaseOutfitEquipped;
+  const [demoShowcaseRequested, setDemoShowcaseEnabled] = useState(
     () => isDemoVtonShowcaseActive() || isDemoAccount
   );
+  const demoShowcaseEnabled = isDemoAccount ? isDemoShowcaseOutfitEquipped : demoShowcaseRequested;
   const [hasServerConfiguredKey, setHasServerConfiguredKey] = useState(false);
   const hasServerConfiguredKeyRef = useRef(false);
   hasServerConfiguredKeyRef.current = hasServerConfiguredKey;
@@ -923,7 +926,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setDemoShowcaseEnabled(true);
     setPostLoginRevealActive(false);
     setStageMode('ai-vton');
-  }, [isDemoAccount]);
+  }, [isDemoAccount, sampleFlatLayOnly]);
 
   // Smart Credit-Saver & Persistent History Gallery state
   const [autoGenEnabled, setAutoGenEnabled] = useState(() => readStoredAutoGenEnabled());
@@ -1913,6 +1916,18 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         pendingScenarioApproveRef.current === normalizedScenarioKey
     );
 
+    // 샘플 사진과 옷이 다르면 저장된 피팅을 조회하거나 새 사진을 생성하지 않는다.
+    if (sampleFlatLayOnly && equippedCount > 0) {
+      clearFirstLookCountdown();
+      setAiState(null);
+      setAiLoading(false);
+      setProgressiveBgAnglesLoading(false);
+      setPinnedHistoryItem(null);
+      setHistoryOpen(false);
+      setStagedNeedsApply(true);
+      return undefined;
+    }
+
     if (!isVtonPipelineActive || equippedCount === 0) {
       if (equippedCount === 0) {
         abortControllerRef.current?.abort();
@@ -2692,6 +2707,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     };
   }, [
     isVtonPipelineActive,
+    sampleFlatLayOnly,
     isStageOutdoor,
     scenarioVtonKey,
     normalizedScenarioKey,
@@ -2717,9 +2733,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     showToast,
   ]);
 
+  const showSampleFlatLayNotice = useCallback(() => {
+    if (sampleFlatLayOnly) showToast('sample_first_outfit_only');
+    return sampleFlatLayOnly;
+  }, [sampleFlatLayOnly, showToast]);
+
   const handleEnableDemoShowcase = useCallback(
     (e) => {
       e?.stopPropagation?.();
+      if (showSampleFlatLayNotice()) return;
       if (equippedCount === 0) {
         showToast('empty_outfit');
         return;
@@ -2734,11 +2756,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setStageMode('ai-vton');
       setRetryNonce((n) => n + 1);
     },
-    [equippedCount, clearFrontOnlyFallbackState, showToast]
+    [equippedCount, clearFrontOnlyFallbackState, showToast, showSampleFlatLayNotice]
   );
 
   const runApprovedStagedSynthesis = useCallback(
     ({ forceBypass = false } = {}) => {
+      if (showSampleFlatLayNotice()) return;
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
       }
@@ -2770,12 +2793,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       clearFirstLookCountdown,
       clearFrontOnlyFallbackState,
       showToast,
+      showSampleFlatLayNotice,
     ]
   );
 
   const handleApproveStagedSynthesis = useCallback(
     (e) => {
       e?.stopPropagation?.();
+      if (showSampleFlatLayNotice()) return;
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
       }
@@ -2794,7 +2819,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
       runApprovedStagedSynthesis({ forceBypass: false });
     },
-    [user, equippedCount, topTuckEligible, runApprovedStagedSynthesis, showToast]
+    [
+      user,
+      equippedCount,
+      topTuckEligible,
+      runApprovedStagedSynthesis,
+      showToast,
+      showSampleFlatLayNotice,
+    ]
   );
 
   const resolvedAiImageUrlRef = useRef(null);
@@ -2802,6 +2834,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const handleOpenStyleOptionsModal = useCallback(
     (e) => {
       e?.stopPropagation?.();
+      if (showSampleFlatLayNotice()) return;
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
       }
@@ -2816,7 +2849,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setStyleModalContext(resolvedAiImageUrlRef.current ? 'restyle' : 'generate');
       setStyleOptionsModalOpen(true);
     },
-    [user, equippedCount, showToast]
+    [user, equippedCount, showToast, showSampleFlatLayNotice]
   );
 
   const handleConfirmStyleOptions = useCallback(
@@ -2839,6 +2872,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const handleRetryAiSynthesis = useCallback(
     /** @param {{ stopPropagation?: () => void }} [e] */ (e) => {
       e?.stopPropagation?.();
+      if (showSampleFlatLayNotice()) return;
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
         return;
       }
@@ -2875,6 +2909,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       clearFirstLookCountdown,
       clearFrontOnlyFallbackState,
       showToast,
+      showSampleFlatLayNotice,
     ]
   );
 
@@ -2928,7 +2963,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     async (e) => {
       e?.stopPropagation?.();
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) return;
-      if (isRepairingAngle || equippedCount === 0) return;
+      if (isDemoAccount || isRepairingAngle || equippedCount === 0) return;
       const targetAngle = canonicalSliceAngle;
       const cacheParams = {
         avatarConfigHash: resolvedAvatarHash,
@@ -3002,6 +3037,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
     },
     [
+      isDemoAccount,
       isRepairingAngle,
       equippedCount,
       canonicalSliceAngle,
@@ -3189,7 +3225,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const isShowingPinnedHistory = Boolean(
-    stageMode === 'ai-vton' && hasPinnedHistoryOverride
+    !isDemoAccount && stageMode === 'ai-vton' && hasPinnedHistoryOverride
   );
 
   const pinnedHistorySliceUrl = useMemo(() => {
@@ -3214,7 +3250,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, [hasPinnedHistoryOverride, pinnedHistoryItem, canonicalSliceAngle]);
 
   const pinnedHistoryForceMirrorX = Boolean(
-    stageMode === 'ai-vton' &&
+    !isDemoAccount &&
+      stageMode === 'ai-vton' &&
       hasPinnedHistoryOverride &&
       pinnedHistoryItem &&
       canonicalSliceAngle === 225 &&
@@ -3223,8 +3260,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const availableAiImageUrl =
-    equippedCount > 0
-      ? pinnedHistorySliceUrl ||
+    !sampleFlatLayOnly && equippedCount > 0
+      ? (isDemoAccount && demoSliceUrl) ||
+        (isDemoAccount ? null : pinnedHistorySliceUrl) ||
         scenarioSnapSliceUrl ||
         memorySlice?.imageUrl ||
         (aiState?.cacheKey === currentAiCacheKey ? aiState.imageUrl : null) ||
@@ -3246,6 +3284,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, [resolvedAiImageUrl]);
 
   const resolvedOriginalSheetUrl = useMemo(() => {
+    if (sampleFlatLayOnly) return null;
     void scenarioSnapEpoch;
     void historyCount;
     if (isShowingPinnedHistory && pinnedHistoryItem) {
@@ -3277,6 +3316,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
     return null;
   }, [
+    sampleFlatLayOnly,
     scenarioSnapEpoch,
     historyCount,
     isShowingPinnedHistory,
@@ -3305,7 +3345,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
   const expand360TurnaroundNow = useCallback(
     async (targetSignedDeg = 180) => {
-      if (expanding360Ref.current) return;
+      if (isDemoAccount || expanding360Ref.current) return;
       const liveSnap = latestInputsRef.current;
       if (!liveSnap || !liveSnap.slots || Object.values(liveSnap.slots).filter(Boolean).length === 0) {
         return;
@@ -3401,6 +3441,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
     },
     [
+      isDemoAccount,
       commitAngleDeg,
       flashJustLitAngle,
       flashSwipeAngleBadge,
@@ -3478,6 +3519,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const showStageBgPickerBtn = Boolean(stageMode !== 'flatlay' && !canReturnToCharacter);
 
   const readyCanonicalAngles = useMemo(() => {
+    if (sampleFlatLayOnly) return [];
     void scenarioSnapEpoch;
     void historyCount;
     const set = new Set();
@@ -3514,6 +3556,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
     return Array.from(set);
   }, [
+    sampleFlatLayOnly,
     scenarioSnapEpoch,
     historyCount,
     isShowingPinnedHistory,
@@ -3541,6 +3584,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const resolvedAngleSlices = useMemo(() => {
+    if (sampleFlatLayOnly) return {};
     void scenarioSnapEpoch;
     void historyCount;
     const map = {};
@@ -3588,6 +3632,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
     return map;
   }, [
+    sampleFlatLayOnly,
     scenarioSnapEpoch,
     historyCount,
     isShowingPinnedHistory,
@@ -4981,7 +5026,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         )}
 
       {/* Persistent IndexedDB AI Fitting History Drawer / Popover (Top-Right anchored, 0ms / 0-credit reuse) */}
-      {historyOpen && (
+      {!sampleFlatLayOnly && historyOpen && (
         <div
           className="studio-vton-history-popover"
           data-vton-history-popover="true"
@@ -5447,6 +5492,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         <button
           type="button"
           data-vton-history-btn="true"
+          disabled={sampleFlatLayOnly}
           aria-haspopup="dialog"
           aria-expanded={historyOpen}
           aria-label={

@@ -408,4 +408,26 @@ describe('outfitStudioRecommendations (pure Look 1/2 curation, paywall & explana
     assert.equal(explanation.title, '내 출근 코디');
     assert.equal(explanation.isCustomEdited, true);
   });
+
+  it('includes the showcase necklace only in sample notes', () => {
+    const input = {
+      explanationPopupOpen: true,
+      effectiveActiveRec: null,
+      activeVariantObj: null,
+      slots: { jwl_neck: { id: 17, category: 'jewelry', name: '실버 초커' } },
+      weather: { avgTemp: 14 },
+      activeLookIdx: 0,
+      activeVariantIdx: 0,
+      lookStyleConfig: DEFAULT_LOOK_STYLE_CONFIG,
+      outfitTitle: '샘플 코디 1',
+      lang: 'ko',
+      isActiveVariantCustomEdited: true,
+      originalVariantItemIds: new Set<number>(),
+    };
+    assert.equal(buildStudioOutfitExplanation(input)?.itemReasons.length, 0);
+    const notes = buildStudioOutfitExplanation({ ...input, isDemoShowcaseOutfitEquipped: true });
+    assert.equal(notes?.itemReasons[0]?.name, '실버 초커');
+    assert.equal(notes?.isCustomEdited, false);
+    assert.doesNotMatch(JSON.stringify(notes), /직접 (편집|바꾸신)|custom mix|Edited \(/u);
+  });
 });

@@ -121,6 +121,13 @@ export function formatStudioStatusMessage(reason: unknown, lang: StudioLang = 'k
       '360° fitting requires a Premium account'
     );
   }
+  if (code === 'sample_first_outfit_only') {
+    return pick(
+      lang,
+      '샘플에서는 첫 코디만 AI 사진으로 볼 수 있어요. 다른 코디는 옷 배치로 보여드려요.',
+      'In the sample, only the first outfit has an AI photo. Other outfits show as a flat lay.'
+    );
+  }
   return pick(lang, '플랫레이 룩북으로 보여드릴게요', 'Showing your flat-lay lookbook');
 }
 
@@ -135,7 +142,8 @@ export function resolveStudioStatusCapsule(
     reason === 'generating_360' ||
     reason === 'turnaround_360_failed' ||
     reason === 'daily_vton_quota_exceeded' ||
-    reason === 'premium_required_360'
+    reason === 'premium_required_360' ||
+    reason === 'sample_first_outfit_only'
   ) {
     return { message, action: null, actionLabel: '', offerSample: false };
   }

@@ -46,6 +46,55 @@ export interface RestoredHistorySlotsResult {
 
 const EQUIPPABLE_SLOT_KEY_SET: ReadonlySet<string> = new Set(ALL_EQUIPPABLE_SLOT_KEYS);
 
+const DEMO_SHOWCASE_IGNORED_SLOTS: ReadonlySet<FittingSlotKey> = new Set<FittingSlotKey>([
+  'underwear',
+  'underwear_top',
+]);
+
+// 데모 사진(/seed/demo-cyber-female-*.webp)에 실제로 찍힌 옷의 이미지 이름.
+const DEMO_SHOWCASE_ASSETS: ReadonlyArray<readonly [FittingSlotKey, string]> = [
+  ['outer', 'cyber-black-moto-jacket'],
+  ['top', 's4-winter-15-black-merino-mockneck'],
+  ['bottom', 'cyber-black-belted-pleated-skirt'],
+  ['socks', 'cyber-black-sheer-stockings'],
+  ['shoes', 'cyber-black-combat-boots'],
+  ['acc_belt', 's5-31-black-leather-belt'],
+  ['jwl_neck', 'cyber-silver-chain-choker'],
+];
+
+function normalizeSlotGarmentId(item: StudioGarmentLike | null | undefined): string | null {
+  if (!item || item.id == null) return null;
+  const raw = String(item.id).trim();
+  if (!raw) return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? String(num) : raw;
+}
+
+/**
+ * 현재 착용 중인 노출 의류가 샘플 쇼케이스 코디(buildInitialStudioSlots(garments, null, true))와
+ * 정확히 일치하는지 판별한다. underwear / underwear_top은 무시하고,
+ * 스타킹·신발·목걸이·벨트 등 나머지 모든 가시 슬롯의 garment id를 슬롯별로 비교한다.
+ */
+export function doesSlotsMatchDemoShowcase(
+  slots: Partial<StudioSlotsMap> | null | undefined,
+  garments: readonly StudioGarmentLike[] | null | undefined
+): boolean {
+  if (!slots || typeof slots !== 'object') return false;
+  if (!Array.isArray(garments) || garments.length === 0) return false;
+  const expected = buildInitialStudioSlots(garments, null, true);
+  // 원래 옷이 없어 비슷한 옷으로 채워진 코디는 사진과 다르므로 일치로 보지 않는다.
+  for (const [slotKey, asset] of DEMO_SHOWCASE_ASSETS) {
+    if (!String(expected[slotKey]?.image_url || '').includes(`/seed/${asset}.webp`)) return false;
+  }
+  for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+    if (DEMO_SHOWCASE_IGNORED_SLOTS.has(slotKey)) continue;
+    const expectedId = normalizeSlotGarmentId(expected[slotKey]);
+    const actualId = normalizeSlotGarmentId(slots[slotKey]);
+    if (expectedId !== actualId) return false;
+  }
+  return true;
+}
+
 function isEquippableSlotKey(key: string): key is FittingSlotKey {
   return EQUIPPABLE_SLOT_KEY_SET.has(key);
 }

@@ -55,6 +55,7 @@ const SLOT_LABELS = {
   acc_bag: { ko: '가방', en: 'BAG' },
   acc_head: { ko: '모자', en: 'HEAD' },
   acc_neck: { ko: '넥웨어', en: 'NECK' },
+  jwl_neck: { ko: '목걸이', en: 'NECKLACE' },
   acc_gloves: { ko: '장갑', en: 'GLOVES' },
   acc_belt: { ko: '벨트', en: 'BELT' },
   socks: { ko: '양말', en: 'SOCKS' },
@@ -421,6 +422,7 @@ export function buildItemSelectionReason({
  *   styleKey?: string,
  *   outfitTitle?: string,
  *   isCustomEdited?: boolean,
+ *   isShowcase?: boolean,
  *   originalVariantItemIds?: ReadonlySet<number> | null,
  * }} params
  */
@@ -434,6 +436,7 @@ export function buildOutfitExplanation({
   styleKey = 'business_casual',
   outfitTitle = '',
   isCustomEdited = false,
+  isShowcase = false,
   originalVariantItemIds = null,
 }) {
   const safeStyleKey = resolveLookStylePresetKey(
@@ -451,7 +454,8 @@ export function buildOutfitExplanation({
 
   const equippedEntries = [];
   const seenGarmentIds = new Set();
-  for (const slotKey of DISPLAY_SLOT_ORDER) {
+  const displaySlots = isShowcase ? [...DISPLAY_SLOT_ORDER, 'jwl_neck'] : DISPLAY_SLOT_ORDER;
+  for (const slotKey of displaySlots) {
     const garment = equippedSlots?.[slotKey];
     if (!garment || typeof garment !== 'object') continue;
     const gid = Number(garment.id);
@@ -484,17 +488,17 @@ export function buildOutfitExplanation({
   let overallSummaryKo = '';
   let overallSummaryEn = '';
 
-  if (isCustomEdited) {
+  if (isCustomEdited || isShowcase) {
     const weatherAssessKo = hasColdRisk
       ? `현재 체감 ${avgTemp}°C(${tempMin}°~${tempMax}°)에는 아우터 보온이 부족할 수 있어 겉옷을 더하면 더 든든해요.`
       : hasHeatRisk
         ? `오늘 기온 ${avgTemp}°C(${tempMin}°~${tempMax}°)에는 아우터가 조금 더울 수 있어요.`
-        : `직접 바꾸신 조합도 오늘 체감 ${avgTemp}°C(${tempMin}°~${tempMax}°) 날씨에 무리 없이 잘 맞아요.`;
+        : `${isShowcase ? '이 코디는' : '직접 바꾸신 조합도'} 오늘 체감 ${avgTemp}°C(${tempMin}°~${tempMax}°) 날씨에 무리 없이 잘 맞아요.`;
     const weatherAssessEn = hasColdRisk
       ? `At ${avgTemp}°C (${tempMin}°–${tempMax}°), adding an outer layer will keep you warmer.`
       : hasHeatRisk
         ? `At ${avgTemp}°C (${tempMin}°–${tempMax}°), this outer layer may feel warm outdoors.`
-        : `Your custom mix still fits today's ${avgTemp}°C (${tempMin}°–${tempMax}°) weather comfortably.`;
+        : `${isShowcase ? 'This outfit' : 'Your custom mix still'} fits today's ${avgTemp}°C (${tempMin}°–${tempMax}°) weather comfortably.`;
     const colorLineKo =
       distinctColors.length >= 2
         ? `${distinctColors.slice(0, 3).join(' · ')} 중심으로 전체 톤 균형이 ${paletteScore >= 4 ? '안정적이에요.' : '무난하게 이어져요.'}`
