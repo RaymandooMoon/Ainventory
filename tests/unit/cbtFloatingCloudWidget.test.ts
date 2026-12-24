@@ -501,6 +501,14 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.match(widgetSrc, /클립보드 붙여넣기 가능/);
       assert.match(widgetSrc, /Paste supported/);
       assert.match(widgetSrc, /expandedPreviewUrl/);
+      assert.match(widgetSrc, /useState\(false\)/);
+      assert.match(widgetSrc, /handleToggleIncludeScreenshot/);
+      assert.match(widgetSrc, /triggerViewportCapture\(\)/);
+      const openStart = widgetSrc.indexOf('const openFeedbackSheet = useCallback');
+      const openEnd = widgetSrc.indexOf('}, []);', openStart);
+      const openBody = widgetSrc.slice(openStart, openEnd);
+      assert.ok(openBody.includes('setIncludeScreenshot(false)'));
+      assert.equal(openBody.includes('captureAppViewportScreenshot'), false);
 
       // Glass-synced add button and 56x56px thumbnail strip CSS
       assert.match(cssSrc, /\.cbt-extra-thumb-item\s*\{[\s\S]*?width:\s*56px;[\s\S]*?height:\s*56px;/);

@@ -4,6 +4,12 @@
  */
 import { ensureTransparentCutout } from '../cutoutService.ts';
 import {
+  getCurrentDeviceMemberId,
+  isOwnedByCurrentDeviceMember,
+  matchesExpectedDeviceOwner,
+  normalizeDeviceMemberId,
+} from '../deviceOwner.ts';
+import {
   CUTOUT_PIPELINE_VERSION,
   type EffectiveWeatherMode,
   LEGACY_CUTOUT_PIPELINE_VERSIONS,
@@ -31,6 +37,7 @@ const l1SliceCache = new Map<string, CachedAiVtonSlice>();
 const seenFlatLayCombos = new Set<string>();
 
 let vtonDbPromise: Promise<IDBDatabase | null> | null = null;
+let vtonDbOwnerIndexedDb: IDBFactory | null = null;
 
 /**
  * Deterministic IndexedDB cache key per 3-Layer Weather + RGBA Cutout specification:
@@ -91,19 +98,28 @@ export function peekMemoryAiVtonSlice(params: {
 }): CachedAiVtonSlice | null {
   const key = buildAiVtonCacheKey(params);
   const hit = l1SliceCache.get(key);
-  if (!hit) return null;
+  if (!hit || !isOwnedByCurrentDeviceMember(hit.ownerId)) return null;
   l1SliceCache.delete(key);
   l1SliceCache.set(key, hit);
   return hit;
 }
 
 function openVtonIndexedDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  if (vtonDbPromise) return vtonDbPromise;
+  if (typeof indexedDB === 'undefined' || !indexedDB) return Promise.resolve(null);
+  if (vtonDbPromise && vtonDbOwnerIndexedDb === indexedDB) return vtonDbPromise;
+
+  const currentIdb = indexedDB;
+  vtonDbOwnerIndexedDb = currentIdb;
+  const resetIfCurrent = () => {
+    if (vtonDbOwnerIndexedDb === currentIdb) {
+      vtonDbPromise = null;
+      vtonDbOwnerIndexedDb = null;
+    }
+  };
 
   vtonDbPromise = new Promise((resolve) => {
     try {
-      const req = indexedDB.open(VTON_IDB_NAME, VTON_IDB_VERSION);
+      const req = currentIdb.open(VTON_IDB_NAME, VTON_IDB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(VTON_IDB_STORE)) {
@@ -112,9 +128,16 @@ function openVtonIndexedDb(): Promise<IDBDatabase | null> {
         }
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onerror = () => {
+        resetIfCurrent();
+        resolve(null);
+      };
+      req.onblocked = () => {
+        resetIfCurrent();
+        resolve(null);
+      };
     } catch {
+      resetIfCurrent();
       resolve(null);
     }
   });
@@ -129,14 +152,19 @@ export async function readCachedAiVtonSlice(params: {
   effectiveWeather?: EffectiveWeatherMode | null;
   weather?: unknown;
 }): Promise<{ slice: CachedAiVtonSlice; layer: 'memory' | 'indexeddb' } | null> {
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const mem = peekMemoryAiVtonSlice(params);
   if (mem) {
     if (!verifiedTransparentCacheKeys.has(mem.cacheKey)) {
       const verifiedUrl = await ensureTransparentCutout(mem.imageUrl);
+      if (!isOwnedByCurrentDeviceMember(mem.ownerId, expectedOwnerId)) {
+        return null;
+      }
       markCacheKeyTransparentVerified(mem.cacheKey);
       if (verifiedUrl && verifiedUrl !== mem.imageUrl) {
         const upgradedMem: CachedAiVtonSlice = { ...mem, imageUrl: verifiedUrl };
-        await persistAiVtonSlices([upgradedMem]);
+        const saved = await persistAiVtonSlices([upgradedMem], { expectedOwnerId });
+        if (!saved) return null;
         return { slice: upgradedMem, layer: 'memory' };
       }
     }
@@ -153,7 +181,13 @@ export async function readCachedAiVtonSlice(params: {
       const req = tx.objectStore(VTON_IDB_STORE).get(cacheKey);
       req.onsuccess = () => {
         const rec = req.result as CachedAiVtonSlice | undefined;
-        if (rec && typeof rec.imageUrl === 'string' && rec.imageUrl.startsWith('data:image/')) {
+        // 현재 탭 회원에게 속한 슬라이스만 반환한다.
+        if (
+          rec &&
+          typeof rec.imageUrl === 'string' &&
+          rec.imageUrl.startsWith('data:image/') &&
+          isOwnedByCurrentDeviceMember(rec.ownerId, expectedOwnerId)
+        ) {
           resolve(rec);
         } else {
           resolve(null);
@@ -169,13 +203,17 @@ export async function readCachedAiVtonSlice(params: {
 
   // Enforce 4-corner + enclosed-hole alpha verification guard on ALL cached records
   const verifiedUrl = await ensureTransparentCutout(rawRecord.imageUrl);
+  if (!isOwnedByCurrentDeviceMember(rawRecord.ownerId, expectedOwnerId)) {
+    return null;
+  }
   markCacheKeyTransparentVerified(rawRecord.cacheKey);
   if (verifiedUrl && verifiedUrl !== rawRecord.imageUrl) {
     const upgradedRec: CachedAiVtonSlice = {
       ...rawRecord,
       imageUrl: verifiedUrl,
     };
-    await persistAiVtonSlices([upgradedRec]);
+    const saved = await persistAiVtonSlices([upgradedRec], { expectedOwnerId });
+    if (!saved) return null;
     return { slice: upgradedRec, layer: 'indexeddb' };
   }
 
@@ -183,18 +221,61 @@ export async function readCachedAiVtonSlice(params: {
   return { slice: rawRecord, layer: 'indexeddb' };
 }
 
-export async function persistAiVtonSlices(entries: CachedAiVtonSlice[]): Promise<void> {
-  for (const entry of entries) {
-    setL1Slice(entry);
+export interface PersistAiVtonSlicesOptions {
+  expectedOwnerId?: string;
+}
+
+export async function persistAiVtonSlices(
+  entries: CachedAiVtonSlice[],
+  options?: PersistAiVtonSlicesOptions
+): Promise<CachedAiVtonSlice[] | null> {
+  if (entries.length === 0) return null;
+
+  const expectedOwnerId = options?.expectedOwnerId;
+  // 작업 시작 시점의 회원과 다르면 DB를 열기 전에 저장을 중단한다.
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return null;
+  }
+
+  // 저장을 시작한 시점의 현재 탭 회원 ID를 슬라이스에 고정한다.
+  const ownerId =
+    expectedOwnerId !== undefined
+      ? normalizeDeviceMemberId(expectedOwnerId)
+      : getCurrentDeviceMemberId();
+  const stampedEntries: CachedAiVtonSlice[] = entries.map((entry) => ({
+    ...entry,
+    ownerId,
+  }));
+
+  if (expectedOwnerId === undefined) {
+    for (const entry of stampedEntries) {
+      setL1Slice(entry);
+    }
   }
   const db = await openVtonIndexedDb();
-  if (!db || entries.length === 0) return;
+  // DB가 열린 뒤에도 현재 탭 회원이 그대로인지 다시 확인한다.
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return null;
+  }
+  if (!db) {
+    if (expectedOwnerId !== undefined) {
+      for (const entry of stampedEntries) {
+        setL1Slice(entry);
+      }
+    }
+    return stampedEntries;
+  }
 
-  await new Promise<void>((resolve) => {
+  const wrote = await new Promise<boolean>((resolve) => {
     try {
+      // 실제 put 직전에 현재 탭 회원이 바뀌지 않았는지 다시 확인한다.
+      if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+        resolve(false);
+        return;
+      }
       const tx = db.transaction(VTON_IDB_STORE, 'readwrite');
       const store = tx.objectStore(VTON_IDB_STORE);
-      for (const entry of entries) {
+      for (const entry of stampedEntries) {
         store.put(entry);
       }
 
@@ -216,13 +297,24 @@ export async function persistAiVtonSlices(entries: CachedAiVtonSlice[]): Promise
         }
       };
 
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(true);
+      tx.onabort = () => resolve(true);
     } catch {
-      resolve();
+      resolve(true);
     }
   });
+
+  if (!wrote || !matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return null;
+  }
+
+  if (expectedOwnerId !== undefined) {
+    for (const entry of stampedEntries) {
+      setL1Slice(entry);
+    }
+  }
+  return stampedEntries;
 }
 
 function isSupportedHistoryCacheKey(cacheKey?: string | null): boolean {
@@ -234,13 +326,15 @@ function isSupportedHistoryCacheKey(cacheKey?: string | null): boolean {
 }
 
 export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistoryEntry[]> {
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const allRecords: CachedAiVtonSlice[] = [];
   const seenKeys = new Set<string>();
 
   for (const memSlice of l1SliceCache.values()) {
     if (
       isSupportedHistoryCacheKey(memSlice?.cacheKey) &&
-      memSlice.imageUrl?.startsWith('data:image/')
+      memSlice.imageUrl?.startsWith('data:image/') &&
+      isOwnedByCurrentDeviceMember(memSlice.ownerId, expectedOwnerId)
     ) {
       seenKeys.add(memSlice.cacheKey);
       allRecords.push(memSlice);
@@ -261,11 +355,16 @@ export async function listCachedAiVtonOutfits(limit = 120): Promise<AiVtonHistor
       }
     });
 
+    if (getCurrentDeviceMemberId() !== expectedOwnerId) {
+      return [];
+    }
+
     for (const rec of dbRecords) {
       if (
         isSupportedHistoryCacheKey(rec?.cacheKey) &&
         !seenKeys.has(rec.cacheKey) &&
-        rec.imageUrl?.startsWith('data:image/')
+        rec.imageUrl?.startsWith('data:image/') &&
+        isOwnedByCurrentDeviceMember(rec.ownerId, expectedOwnerId)
       ) {
         seenKeys.add(rec.cacheKey);
         allRecords.push(rec);
@@ -357,8 +456,12 @@ export async function deleteCachedAiVtonOutfit(params: {
     }
   }
 
+  const expectedOwnerId = getCurrentDeviceMemberId();
   for (const key of keysToDelete) {
-    l1SliceCache.delete(key);
+    const existing = l1SliceCache.get(key);
+    if (existing && isOwnedByCurrentDeviceMember(existing.ownerId, expectedOwnerId)) {
+      l1SliceCache.delete(key);
+    }
   }
 
   const db = await openVtonIndexedDb();
@@ -369,13 +472,59 @@ export async function deleteCachedAiVtonOutfit(params: {
       const tx = db.transaction(VTON_IDB_STORE, 'readwrite');
       const store = tx.objectStore(VTON_IDB_STORE);
       for (const key of keysToDelete) {
-        store.delete(key);
+        const getReq = store.get(key);
+        getReq.onsuccess = () => {
+          const existing = getReq.result as CachedAiVtonSlice | undefined;
+          // 현재 회원의 피팅 기록만 단건 삭제한다.
+          if (existing && isOwnedByCurrentDeviceMember(existing.ownerId, expectedOwnerId)) {
+            store.delete(key);
+          }
+        };
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
     } catch {
       resolve();
+    }
+  });
+}
+
+/**
+ * 메모리 피팅 캐시와 IndexedDB 저장소의 모든 AI 피팅 슬라이스를 비운다.
+ */
+export async function clearAllCachedAiVtonSlices(): Promise<void> {
+  l1SliceCache.clear();
+  seenFlatLayCombos.clear();
+  verifiedTransparentCacheKeys.clear();
+
+  const db = await openVtonIndexedDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    try {
+      if (db.objectStoreNames && !db.objectStoreNames.contains(VTON_IDB_STORE)) {
+        finish();
+        return;
+      }
+      const tx = db.transaction(VTON_IDB_STORE, 'readwrite');
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
+      const req = tx.objectStore(VTON_IDB_STORE).clear();
+      if (req && typeof req === 'object') {
+        req.onerror = finish;
+      }
+    } catch {
+      vtonDbPromise = null;
+      vtonDbOwnerIndexedDb = null;
+      finish();
     }
   });
 }

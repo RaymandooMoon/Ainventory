@@ -43,9 +43,13 @@ import {
 import { normalizeTopTuckMode } from '../src/shared/topTuckMode.js';
 import { resolveQuotaTierForUser, resolveQuotaUserIdForUser } from './onboardingDemoAccount.js';
 import {
+  AI_CONSENT_REQUIRED_CODE,
   AI_CONSENT_REQUIRED_STATUS,
   buildAiConsentRequiredBody,
+  createAiConsentRequiredError,
   hasAiProcessingConsent,
+  hasLiveAiProcessingConsent,
+  isAiConsentRequiredError,
 } from './aiProcessingConsent.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 
@@ -452,6 +456,18 @@ export function createVtonRouter(options = {}) {
         ? payload.correctionHint.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 360)
         : '';
     const requestedSkipVisionQc = Boolean(payload.skipVisionQc ?? false);
+    const signedInUserId = req.vtonAuth.isAuthenticated
+      ? (req.vtonAuth.userRow?.id ?? null)
+      : null;
+    // 로그인 회원은 합성 전마다 DB에서 최신 AI 처리 동의를 다시 확인한다.
+    const assertLiveConsent = req.vtonAuth.isAuthenticated
+      ? async () => {
+          const consented = await hasLiveAiProcessingConsent(targetDb, signedInUserId);
+          if (!consented) {
+            throw createAiConsentRequiredError();
+          }
+        }
+      : undefined;
 
     req.vtonSynthesisParams = {
       mode: modeResult.mode,
@@ -559,6 +575,7 @@ export function createVtonRouter(options = {}) {
       authorizedClosets: req.vtonAuth.authorizedClosets,
       isSampleGuest: req.vtonAuth.isSampleGuest,
       isAuthenticated: req.vtonAuth.isAuthenticated,
+      ...(assertLiveConsent ? { assertLiveConsent } : {}),
     };
 
     return next();
@@ -627,12 +644,19 @@ export function createVtonRouter(options = {}) {
         ...req.vtonAuth.userRow,
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
       });
+      const quotaUserId = resolveQuotaUserIdForUser(
+        req.vtonAuth.userRow,
+        req.vtonAuth.userRow.id
+      );
+      const quotaTier = resolveQuotaTierForUser(req.vtonAuth.userRow, effectiveSub.tier);
+      const quotaRequestId = crypto.randomUUID();
       const quota = await checkAndConsumeAiQuota(targetDb, {
-        userId: resolveQuotaUserIdForUser(req.vtonAuth.userRow, req.vtonAuth.userRow.id),
+        userId: quotaUserId,
         role: req.vtonAuth.roleCode || req.vtonAuth.userRow.role || 'member',
-        subscriptionTier: resolveQuotaTierForUser(req.vtonAuth.userRow, effectiveSub.tier),
+        subscriptionTier: quotaTier,
         feature: 'vton_synthesize',
         units,
+        requestId: quotaRequestId,
         meta: {
           turnaroundSheet: is360,
           turnaroundLayout: req.vtonSynthesisParams?.turnaroundLayout || null,
@@ -657,9 +681,35 @@ export function createVtonRouter(options = {}) {
       }
       req.vtonQuota = quota;
       req.vtonQuotaUnitsConsumed = units;
+      req.vtonQuotaUserId = quotaUserId;
+      req.vtonQuotaTier = quotaTier;
+      req.vtonQuotaRequestId = quotaRequestId;
+      req.vtonQuotaRefunded = false;
       return next();
     } catch (err) {
       return next(err);
+    }
+  }
+
+  // 이 요청에서 차감한 VTON 할당량을 최대 한 번만 환불한다.
+  async function refundConsumedVtonQuota(req, reason) {
+    if (!req || req.vtonQuotaRefunded) return false;
+    const quotaUserId = req.vtonQuotaUserId;
+    const consumedUnits = Number(req.vtonQuotaUnitsConsumed || 0);
+    if (!quotaUserId || !(consumedUnits > 0)) return false;
+    req.vtonQuotaRefunded = true;
+    try {
+      const refundRes = await refundAiQuotaUnit(targetDb, {
+        userId: quotaUserId,
+        feature: 'vton_synthesize',
+        units: consumedUnits,
+        subscriptionTier: req.vtonQuotaTier || null,
+        requestId: req.vtonQuotaRequestId || null,
+        reason,
+      });
+      return Boolean(refundRes?.refunded);
+    } catch {
+      return false;
     }
   }
 
@@ -736,13 +786,7 @@ export function createVtonRouter(options = {}) {
       // The fitting was charged before the job was accepted: give it back when no job starts
       // (duplicate rejected, or queueing failed). Matters more now that demo visitors share one pool.
       const refundUnqueued = async (reason) => {
-        if (!quotaUserId || !(consumedUnits > 0)) return;
-        await refundAiQuotaUnit(targetDb, {
-          userId: quotaUserId,
-          feature: 'vton_synthesize',
-          units: consumedUnits,
-          reason,
-        }).catch(() => {});
+        await refundConsumedVtonQuota(req, reason);
       };
 
       let lockAcquired = false;
@@ -770,6 +814,10 @@ export function createVtonRouter(options = {}) {
           executor: async (reportProgress) => {
             const startedAt = Date.now();
             try {
+              // 작업 실행 직전에 회원의 최신 AI 처리 동의를 다시 확인한다.
+              if (typeof synthParams?.assertLiveConsent === 'function') {
+                await synthParams.assertLiveConsent();
+              }
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
               const synthesized = await synthesizeLook(synthParams);
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
@@ -783,6 +831,12 @@ export function createVtonRouter(options = {}) {
                 fallbackReason: synthesized?.fallbackReason || null,
               }).catch(() => {});
               return synthesized;
+            } catch (err) {
+              // 동의 철회 오류는 동의 코드 사유로 실패시켜 기존 환불 경로를 탄다.
+              if (isAiConsentRequiredError(err)) {
+                throw createAiConsentRequiredError(AI_CONSENT_REQUIRED_CODE);
+              }
+              throw err;
             } finally {
               await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});
             }
@@ -936,7 +990,13 @@ export function createVtonRouter(options = {}) {
     res.status(404).json({ error: 'VTON API endpoint not found' });
   });
 
-  router.use((err, _req, res, _next) => {
+  router.use(async (err, req, res, _next) => {
+    // 동기 합성 중 동의가 철회되면 차감한 할당량을 한 번만 환불하고 428로 응답한다.
+    if (isAiConsentRequiredError(err)) {
+      await refundConsumedVtonQuota(req, 'ai_consent_withdrawn');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+    }
     if (err?.type === 'entity.too.large' || err?.status === 413) {
       return res.status(413).json({
         error: '요청 데이터 크기가 허용 한도(15MB)를 초과했습니다.',

@@ -47,3 +47,58 @@ test('English handles stored Korean color names and old saved places', () => {
     assert.doesNotMatch(JSON.stringify(note), /[\p{Script=Hangul}]|undefined/u);
   }
 });
+
+test('counts every equipped piece including socks and only says Bag included when a bag is equipped', () => {
+  const slotsWithoutBag = {
+    outer: { id: 1, name: '블랙 크롭 레더 모토 라이더 자켓', category: 'outer', color_name: '블랙' },
+    bottom: { id: 2, name: '블랙 플리츠 미니 스커트', category: 'bottom', color_name: '블랙' },
+    socks: { id: 3, name: '블랙 시어 싸이하이 스타킹', category: 'socks', color_name: '블랙' },
+    shoes: { id: 4, name: '블랙 컴뱃 부츠', category: 'shoes', color_name: '블랙' },
+    jwl_neck: { id: 5, name: '실버 체인 초커', category: 'jewelry', color_name: '실버' },
+  };
+  const prefWithBagOn = { density: 'balanced' as const, includeBag: true, includeAccessory: true };
+
+  const enNoBag = buildOutfitRationaleNote({
+    slots: slotsWithoutBag,
+    weather,
+    stylingPref: prefWithBagOn,
+    lang: 'en',
+  });
+  assert.equal(enNoBag.equippedCount, 5);
+  assert.ok(enNoBag.headline.includes('5 pcs'));
+  assert.ok(enNoBag.items[2].summary.includes('5 pcs'));
+  assert.ok(enNoBag.items[2].summary.includes('No bag'));
+  assert.equal(enNoBag.items[2].summary.includes('Bag included'), false);
+
+  const koNoBag = buildOutfitRationaleNote({
+    slots: slotsWithoutBag,
+    weather,
+    stylingPref: prefWithBagOn,
+    lang: 'ko',
+  });
+  assert.equal(koNoBag.equippedCount, 5);
+  assert.ok(koNoBag.items[2].summary.includes('가방 제외'));
+  assert.equal(koNoBag.items[2].summary.includes('가방 포함'), false);
+
+  const slotsWithBag = {
+    ...slotsWithoutBag,
+    accessory: { id: 6, name: '페블 레더 쇼퍼 토트백', category: 'accessory', subcategory: 'tote', color_name: '블랙' },
+  };
+  const enWithBag = buildOutfitRationaleNote({
+    slots: slotsWithBag,
+    weather,
+    stylingPref: { density: 'balanced' as const, includeBag: false, includeAccessory: true },
+    lang: 'en',
+  });
+  assert.equal(enWithBag.equippedCount, 6);
+  assert.ok(enWithBag.items[2].summary.includes('Bag included'));
+
+  const koWithBag = buildOutfitRationaleNote({
+    slots: slotsWithBag,
+    weather,
+    stylingPref: { density: 'balanced' as const, includeBag: false, includeAccessory: true },
+    lang: 'ko',
+  });
+  assert.equal(koWithBag.equippedCount, 6);
+  assert.ok(koWithBag.items[2].summary.includes('가방 포함'));
+});

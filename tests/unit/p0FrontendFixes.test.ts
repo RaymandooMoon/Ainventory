@@ -376,6 +376,7 @@ it('allows map gestures and ignores late care shop results and errors', async ()
       useCallback: (fn: unknown) => fn, requestSeqRef: { current: 0 }, lang: 'en',
       fetchNearbyCareShops: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
       setLoadingShops: record, setErrorMsg: record, setShops: record, setSelectedShopId: record,
+      setRequestFailed: record, isSampleAccount: false, resolveNearbyCareErrorMessage: () => 'failed',
     }
   );
   const first = load({}, 'dry_clean');

@@ -190,7 +190,7 @@ export default function CbtFloatingCloudWidget({
   const [isCapturing, setIsCapturing] = useState(false);
   const [screenshotDataUrl, setScreenshotDataUrl] = useState<string | null>(null);
   const [captureWarning, setCaptureWarning] = useState<string | null>(null);
-  const [includeScreenshot, setIncludeScreenshot] = useState(true);
+  const [includeScreenshot, setIncludeScreenshot] = useState(false);
   const [expandedPreviewUrl, setExpandedPreviewUrl] = useState<string | null>(null);
   const [expandedPreviewAlt, setExpandedPreviewAlt] = useState<string>('');
   const [extraImages, setExtraImages] = useState<readonly ExtraFeedbackImage[]>([]);
@@ -289,6 +289,10 @@ export default function CbtFloatingCloudWidget({
     setExtraImages([]);
     setIsProcessingImages(false);
     setImageAttachNotice(null);
+    setIncludeScreenshot(false);
+    setIsCapturing(false);
+    setScreenshotDataUrl(null);
+    setCaptureWarning(null);
     setIsOpen(false);
     setSubmitted(false);
     setSubmitError(null);
@@ -405,39 +409,12 @@ export default function CbtFloatingCloudWidget({
     void appendImageFiles(imageFiles);
   };
 
-  const openFeedbackSheet = useCallback((initialCategory?: FeedbackCategory) => {
-    if (autoCloseTimerRef.current !== null) {
-      window.clearTimeout(autoCloseTimerRef.current);
-      autoCloseTimerRef.current = null;
-    }
-
+  // 사용자가 스위치를 켰을 때만 현재 화면을 캡처합니다.
+  const triggerViewportCapture = useCallback(() => {
     const seq = ++captureSeqRef.current;
-
-    if (
-      initialCategory === 'bug' ||
-      initialCategory === 'improvement' ||
-      initialCategory === 'other'
-    ) {
-      setCategory(initialCategory);
-    }
-    extraImagesRef.current = [];
-    latestAutoShotRef.current = null;
-    setSubmitted(false);
-    setSubmitError(null);
-    setExpandedPreviewUrl(null);
-    setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
-    setImageAttachNotice(null);
     setCaptureWarning(null);
-    setIncludeScreenshot(true);
-    setScreenshotDataUrl(null);
     setIsCapturing(true);
-    setIsOpen(true);
 
-    // Defer capture by one paint frame so the sheet opens instantaneously on tap
-    // without waiting on WebGL buffer flush or canvas encoding. Both instant composite
-    // and domToCanvas explicitly exclude `[data-cbt-feedback-sheet="true"]`.
     const startCapture = () => {
       if (!mountedRef.current || captureSeqRef.current !== seq) return;
       let receivedInstantPreview = false;
@@ -481,6 +458,51 @@ export default function CbtFloatingCloudWidget({
     } else {
       startCapture();
     }
+  }, []);
+
+  const handleToggleIncludeScreenshot = useCallback(() => {
+    if (includeScreenshot) {
+      captureSeqRef.current += 1;
+      setIsCapturing(false);
+      setIncludeScreenshot(false);
+      return;
+    }
+    setIncludeScreenshot(true);
+    if (!screenshotDataUrl && !isCapturing) {
+      triggerViewportCapture();
+    }
+  }, [includeScreenshot, isCapturing, screenshotDataUrl, triggerViewportCapture]);
+
+  const openFeedbackSheet = useCallback((initialCategory?: FeedbackCategory) => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+
+    captureSeqRef.current += 1;
+
+    if (
+      initialCategory === 'bug' ||
+      initialCategory === 'improvement' ||
+      initialCategory === 'other'
+    ) {
+      setCategory(initialCategory);
+    }
+    extraImagesRef.current = [];
+    latestAutoShotRef.current = null;
+    setSubmitted(false);
+    setSubmitError(null);
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+    setExtraImages([]);
+    setIsProcessingImages(false);
+    setImageAttachNotice(null);
+    setCaptureWarning(null);
+    // 시트가 열릴 때는 캡처 스위치를 꺼 두고 바로 캡처하지 않습니다.
+    setIncludeScreenshot(false);
+    setScreenshotDataUrl(null);
+    setIsCapturing(false);
+    setIsOpen(true);
   }, []);
 
   // Listen for programmatic `ainvtry:open-feedback` events
@@ -735,7 +757,7 @@ export default function CbtFloatingCloudWidget({
     ? isEn
       ? 'Capturing your screen...'
       : '지금 화면을 담고 있어요'
-    : !screenshotDataUrl
+    : captureWarning
       ? isEn
         ? 'Could not capture screen; sending note only'
         : '화면을 담지 못해 글만 보낼게요'
@@ -898,10 +920,10 @@ export default function CbtFloatingCloudWidget({
                     type="button"
                     role="switch"
                     className="cbt-switch-btn"
-                    aria-checked={includeScreenshot && Boolean(screenshotDataUrl || isCapturing)}
+                    aria-checked={includeScreenshot}
                     aria-label={isEn ? 'Include screen capture' : '화면 캡처 함께 보내기'}
-                    disabled={!isCapturing && !screenshotDataUrl}
-                    onClick={() => setIncludeScreenshot((prev) => !prev)}
+                    disabled={submitting}
+                    onClick={handleToggleIncludeScreenshot}
                   >
                     <span className="cbt-switch-knob" aria-hidden="true" />
                   </button>
@@ -1059,9 +1081,13 @@ export default function CbtFloatingCloudWidget({
                     aria-hidden="true"
                   />
                   <span>
-                    {isEn
-                      ? 'Current screen and device info are included automatically.'
-                      : '현재 화면과 기기 정보가 함께 전달돼요.'}
+                    {includeScreenshot
+                      ? isEn
+                        ? 'Current screen and device info are included automatically.'
+                        : '현재 화면과 기기 정보가 함께 전달돼요.'
+                      : isEn
+                        ? 'Route and device info are included; turn on the switch above to add a screen capture.'
+                        : '현재 경로와 기기 정보가 전달돼요. 화면 캡처는 위 스위치를 켤 때만 담겨요.'}
                   </span>
                 </div>
 

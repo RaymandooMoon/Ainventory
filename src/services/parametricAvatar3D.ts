@@ -183,10 +183,11 @@ export function deriveBodySpecFromUser(
     inbodyType?: { key?: string | null } | string | null;
     isSampleDemo?: boolean;
   } | null,
-  current?: BodyMorphSpec | null
+  current?: BodyMorphSpec | null,
+  options?: { allowSample?: boolean }
 ): BodyMorphSpec {
   const base = current || getStoredBodySpec();
-  if (!user || user.isSampleDemo) {
+  if (!user || (user.isSampleDemo && !options?.allowSample)) {
     return sanitizeBodySpec(base);
   }
   const accountGender: 'male' | 'female' =

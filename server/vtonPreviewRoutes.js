@@ -18,6 +18,12 @@ import {
   synthesizeFastPreviewWithFallback,
 } from './meanflowPreviewAdapter.js';
 import { resolveMeanflowTurnaroundConfig } from './meanflowTurnaroundAdapter.js';
+import {
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  createAiConsentRequiredError,
+  hasLiveAiProcessingConsent,
+} from './aiProcessingConsent.js';
 
 const DAILY_PREVIEW_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_USER_DAILY_PREVIEW_CAP = 60;
@@ -201,14 +207,57 @@ function createPreviewPostHandler(deps) {
       ? `user:${req.vtonAuth.userRow.id}`
       : `guest:${resolveClientIp(req)}`;
     const safeInput = sanitizePreviewPayload(payload);
+
+    // 로그인 회원은 외부 프리뷰 제공자를 호출하기 직전에 최신 AI 처리 동의를 다시 확인한다.
+    const signedInUserId = req.vtonAuth?.isAuthenticated
+      ? (req.vtonAuth.userRow?.id ?? null)
+      : null;
+    const checkLiveConsent = async () => {
+      if (!req.vtonAuth?.isAuthenticated) return true;
+      return hasLiveAiProcessingConsent(targetDb, signedInUserId);
+    };
+    if (!(await checkLiveConsent())) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+    }
+
+    let consentWithdrawn = false;
+    let meanflowAttempted = false;
+    const baseMeanflowFetch =
+      typeof options.meanflowFetchImpl === 'function'
+        ? options.meanflowFetchImpl
+        : globalThis.fetch;
+    const guardedMeanflowFetchImpl =
+      req.vtonAuth?.isAuthenticated && typeof baseMeanflowFetch === 'function'
+        ? async (url, init) => {
+            meanflowAttempted = true;
+            return baseMeanflowFetch(url, init);
+          }
+        : options.meanflowFetchImpl;
+    const guardedGeminiFastPreviewImpl =
+      typeof options.geminiFastPreviewImpl === 'function'
+        ? async (gemParams) => {
+            // MeanFlow 시도 후 Gemini 폴백으로 넘어갈 때 최신 동의를 다시 확인한다.
+            if (meanflowAttempted && !(await checkLiveConsent())) {
+              consentWithdrawn = true;
+              throw createAiConsentRequiredError();
+            }
+            return options.geminiFastPreviewImpl(gemParams);
+          }
+        : undefined;
+
     const outcome = await synthesizeFastPreviewWithFallback(
       { ...safeInput, userKey },
       {
         config: options.meanflowPreviewConfig,
-        fetchImpl: options.meanflowFetchImpl,
-        geminiFastPreviewImpl: options.geminiFastPreviewImpl,
+        fetchImpl: guardedMeanflowFetchImpl,
+        geminiFastPreviewImpl: guardedGeminiFastPreviewImpl,
       }
     );
+    if (consentWithdrawn) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+    }
     await recordVtonTelemetryEvent(targetDb, {
       userId: req.vtonAuth?.userRow?.id ?? 0,
       feature: VTON_TELEMETRY_FEATURES.preview,

@@ -65,6 +65,7 @@ import {
   loadMemorizedFaceIdentity,
   saveMemorizedFaceIdentity,
 } from '../services/faceMemoryStore.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { evaluateFacePhotoQuality } from '../utils/faceAnalysisDiagnostics.ts';
 import {
   STYLING_DENSITY_OPTIONS,
@@ -414,9 +415,10 @@ function ProfileModalContent({
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
+    const expectedOwnerId = getCurrentDeviceMemberId();
     loadMemorizedFaceIdentity()
       .then((memory) => {
-        if (cancelled || !memory) return;
+        if (cancelled || !memory || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         setSourceImageUrl((prev) => prev || memory.sourceImageDataUrl);
         setCandidateFaceUrl((prev) => prev || memory.singleFacePortraitDataUrl);
         setLightingMode(memory.lightingMode || 'auto_d65');
@@ -684,6 +686,8 @@ function ProfileModalContent({
     options = {}
   ) => {
     if (!imgSrc) return;
+    // 분석 시작 시점의 회원 ID를 고정해 로그아웃·계정 전환 후 오염을 막는다.
+    const expectedOwnerId = getCurrentDeviceMemberId();
     const isUserUpload = Boolean(options.isUserUpload);
     const updateFacePhoto = options.updateFacePhoto ?? isUserUpload;
     const skipNeuralDetector = Boolean(options.skipNeuralDetector);
@@ -706,10 +710,12 @@ function ProfileModalContent({
         }),
         updateFacePhoto ? downscaleUserPortrait(imgSrc, 720, 0.85) : Promise.resolve(null),
       ]);
-      if (analysisSeqRef.current !== requestSeq) return;
-      setAnalysisResult(res);
-      setDraftSubType(res.subTypeLabelKo);
-      setDraftPresetKey(res.matchedPresetKey);
+      if (
+        analysisSeqRef.current !== requestSeq ||
+        getCurrentDeviceMemberId() !== expectedOwnerId
+      ) {
+        return;
+      }
 
       const autoMst = findClosestMstFromHex(res.skinToneHex);
       const syncedMstLevel = res.mstLevel ?? autoMst.level;
@@ -719,27 +725,45 @@ function ProfileModalContent({
         ? res.singleFacePortraitDataUrl || res.previewDataUrl || compactSourceUrl || imgSrc
         : undefined;
 
+      let memorizedRecord = null;
+      if (resolvedFaceUrl) {
+        // Memorize selected face identity in IndexedDB so refreshing the page restores it immediately
+        memorizedRecord = await saveMemorizedFaceIdentity(
+          {
+            sourceImageDataUrl: compactSourceUrl || sourceImageUrl || imgSrc,
+            singleFacePortraitDataUrl: resolvedFaceUrl,
+            lightingMode: nextLighting,
+            manualFaceBox: nextManualBox ?? null,
+            selectedFaceIndex:
+              typeof nextSelectedIdx === 'number'
+                ? nextSelectedIdx
+                : typeof res.selectedFaceIndex === 'number'
+                  ? res.selectedFaceIndex
+                  : null,
+            analysisSnapshot: res,
+          },
+          { expectedOwnerId }
+        );
+        if (
+          !memorizedRecord ||
+          analysisSeqRef.current !== requestSeq ||
+          getCurrentDeviceMemberId() !== expectedOwnerId
+        ) {
+          return;
+        }
+      }
+
+      setAnalysisResult(res);
+      setDraftSubType(res.subTypeLabelKo);
+      setDraftPresetKey(res.matchedPresetKey);
+
       if (resolvedFaceUrl) {
         setCandidateFaceUrl(resolvedFaceUrl);
         if (pendingPhotoForRealism || draftStylePref !== 'stylized_isometric') {
           setPendingPhotoForRealism(false);
           setDraftStylePref('photorealistic');
         }
-        // Memorize selected face identity in IndexedDB so refreshing the page restores it immediately
-        const memorizedRecord = await saveMemorizedFaceIdentity({
-          sourceImageDataUrl: compactSourceUrl || sourceImageUrl || imgSrc,
-          singleFacePortraitDataUrl: resolvedFaceUrl,
-          lightingMode: nextLighting,
-          manualFaceBox: nextManualBox ?? null,
-          selectedFaceIndex:
-            typeof nextSelectedIdx === 'number'
-              ? nextSelectedIdx
-              : typeof res.selectedFaceIndex === 'number'
-                ? res.selectedFaceIndex
-                : null,
-          analysisSnapshot: res,
-        });
-        if (memorizedRecord && analysisSeqRef.current === requestSeq) {
+        if (memorizedRecord) {
           setMemorizedAt(memorizedRecord.memorizedAt);
         }
       }
@@ -762,7 +786,12 @@ function ProfileModalContent({
       );
       triggerHaptic('light');
     } catch (err) {
-      if (analysisSeqRef.current !== requestSeq) return;
+      if (
+        analysisSeqRef.current !== requestSeq ||
+        getCurrentDeviceMemberId() !== expectedOwnerId
+      ) {
+        return;
+      }
       setAnalysisResult(null);
       if (isUserUpload) {
         setSourceImageUrl('');
@@ -802,11 +831,14 @@ function ProfileModalContent({
       return;
     }
 
+    const expectedOwnerId = getCurrentDeviceMemberId();
     fileReaderRef.current?.abort?.();
     const reader = new FileReader();
     fileReaderRef.current = reader;
     reader.onerror = () => {
-      if (fileReaderRef.current !== reader) return;
+      if (fileReaderRef.current !== reader || getCurrentDeviceMemberId() !== expectedOwnerId) {
+        return;
+      }
       analysisSeqRef.current += 1;
       setAnalyzing(false);
       setAnalysisResult(null);
@@ -820,6 +852,9 @@ function ProfileModalContent({
       );
     };
     reader.onload = () => {
+      if (fileReaderRef.current !== reader || getCurrentDeviceMemberId() !== expectedOwnerId) {
+        return;
+      }
       const dataUrl = String(reader.result || '');
       if (!dataUrl) {
         analysisSeqRef.current += 1;
@@ -1115,6 +1150,7 @@ function ProfileModalContent({
       bodySpec?.waistScale !== legacyBody.waistScale ||
       bodySpec?.hipScale !== legacyBody.hipScale;
 
+    const expectedOwnerId = getCurrentDeviceMemberId();
     const prevAvatarSpec = getAvatarSpecSnapshot().spec;
     const prevStylePref = getStoredVtonStylePreference();
     setSavingProfile(true);
@@ -1135,29 +1171,41 @@ function ProfileModalContent({
       if (primarySource === 'body') {
         if (skinChanged) {
           saveSteps.push(() =>
-            Promise.resolve(onApplySkinProfile?.(skinPayload, { throwOnError: true }))
+            Promise.resolve(
+              onApplySkinProfile?.(skinPayload, { throwOnError: true, expectedOwnerId })
+            )
           );
         }
         saveSteps.push(() =>
-          Promise.resolve(onApplyBodySpec?.(legacyBody, { throwOnError: true }))
+          Promise.resolve(
+            onApplyBodySpec?.(legacyBody, { throwOnError: true, expectedOwnerId })
+          )
         );
       } else {
         if (bodyChanged) {
           saveSteps.push(() =>
-            Promise.resolve(onApplyBodySpec?.(legacyBody, { throwOnError: true }))
+            Promise.resolve(
+              onApplyBodySpec?.(legacyBody, { throwOnError: true, expectedOwnerId })
+            )
           );
         }
         saveSteps.push(() =>
-          Promise.resolve(onApplySkinProfile?.(skinPayload, { throwOnError: true }))
+          Promise.resolve(
+            onApplySkinProfile?.(skinPayload, { throwOnError: true, expectedOwnerId })
+          )
         );
       }
       for (const runStep of saveSteps) {
+        // 저장 도중 회원이 바뀌었으면 남은 서버 전송과 저장을 중단한다.
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         await runStep();
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       }
 
       triggerHaptic('medium');
       onClose?.();
     } catch (err) {
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       try {
         setAvatarSpec(prevAvatarSpec);
         setStoredVtonStylePreference(prevStylePref);

@@ -26,7 +26,10 @@ import {
   type ResalePlatformKey,
   computeConditionGrade,
   extractResaleMeasurementRows,
+  formatResaleColorLabel,
+  formatResaleFabricLabel,
   generateResaleListingCopy,
+  getResaleSpecCardHeaderLabel,
   renderResaleSpecCardPng,
 } from '../utils/resaleListingKit.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
@@ -382,7 +385,7 @@ export default function ResaleListingKitModal({
             <>
               <div className="resale-spec-card" data-resale-spec-card="true">
                 <div className="resale-spec-head">
-                  <span>iNVTRY SPEC CERTIFIED</span>
+                  <span>{getResaleSpecCardHeaderLabel(targetGarment)}</span>
                   <span>
                     WEAR {String(Number(targetGarment.wear_count) || 0).padStart(2, '0')}
                   </span>
@@ -396,7 +399,12 @@ export default function ResaleListingKitModal({
                   ) : null}
                   <div className="resale-spec-badges">
                     <span className="resale-spec-chip">
-                      {[targetGarment.fabric, targetGarment.color_name].filter(Boolean).join(' · ') || 'ARCHIVE'}
+                      {[
+                        formatResaleFabricLabel(targetGarment.fabric, lang),
+                        formatResaleColorLabel(targetGarment.color_name, lang),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'ARCHIVE'}
                     </span>
                     <span className="resale-spec-chip is-dark">{condition.code}</span>
                   </div>

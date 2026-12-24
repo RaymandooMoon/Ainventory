@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { ArrowRight, Award, Clock, Layers, Tag } from 'lucide-react';
 import { isActiveClosetGarment } from '../../shared/garmentStatus.js';
+import {
+  SLEEPER_UNWORN_THRESHOLD_DAYS,
+  computeDaysUnworn,
+  selectSleepingGarments,
+} from '../../shared/wardrobeSleeperMetrics.js';
 import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -153,15 +158,12 @@ export function MostWornRankingCard({
 }
 
 function estimateDaysUnworn(item) {
-  if (Number.isFinite(Number(item?.daysUnworn)) && Number(item.daysUnworn) > 0) {
+  const computed = computeDaysUnworn(item);
+  if (computed !== null) return computed;
+  if (Number.isFinite(Number(item?.daysUnworn)) && Number(item.daysUnworn) >= 0) {
     return Math.round(Number(item.daysUnworn));
   }
-  const refDate = item?.last_worn_date || item?.created_at;
-  if (!refDate) return null;
-  const parsed = new Date(refDate);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const diffDays = Math.floor((Date.now() - parsed.getTime()) / 86400000);
-  return diffDays > 0 ? diffDays : null;
+  return null;
 }
 
 export function UnwornSleeperCard({
@@ -175,21 +177,25 @@ export function UnwornSleeperCard({
 }) {
   const { sleepers, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
     const garmentById = new Map(garments.map((g) => [Number(g.id), g]));
+    // 45일 이상 입지 않은 활성 의류만 목록에 남깁니다.
     const serverMerged = (Array.isArray(sleepingGarments) ? sleepingGarments : [])
       .map((s) => {
         const full = garmentById.get(Number(s.id));
-        return full ? { ...full, ...s } : s;
+        const mergedItem = full ? { ...full, ...s } : s;
+        const days = estimateDaysUnworn(mergedItem);
+        return days !== null ? { ...mergedItem, daysUnworn: days } : mergedItem;
       })
-      .filter((item) => item && isActiveClosetGarment(item));
+      .filter(
+        (item) =>
+          item &&
+          isActiveClosetGarment(item) &&
+          Number.isFinite(Number(item.daysUnworn)) &&
+          Number(item.daysUnworn) >= SLEEPER_UNWORN_THRESHOLD_DAYS
+      );
 
     const strictlyUnworn = garments.filter((g) => (Number(g.wear_count) || 0) === 0);
-    const localFallback = garments
-      .filter((g) => (Number(g.wear_count) || 0) <= 3)
-      .sort((a, b) => {
-        const wearDiff = (Number(a.wear_count) || 0) - (Number(b.wear_count) || 0);
-        if (wearDiff !== 0) return wearDiff;
-        return (Number(b.price) || 0) - (Number(a.price) || 0);
-      });
+    // 서버 목록이 비어 있어도 45일 이상 미착용 조건을 동일하게 적용합니다.
+    const localFallback = selectSleepingGarments(garments, { limit: 8 });
 
     const merged = serverMerged.length > 0 ? serverMerged : localFallback;
     const topSleepers = merged.slice(0, 8);

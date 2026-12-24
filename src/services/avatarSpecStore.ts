@@ -1884,6 +1884,7 @@ interface LegacyBaselineRecord {
 const storeListeners = new Set<() => void>();
 let cachedSnapshot: AvatarSpecSnapshot | null = null;
 let hasPersistedV2Spec = false;
+let isTransientInMemoryOverride = false;
 let legacyBaselineAtV2Commit: LegacyBaselineRecord | null = null;
 let storageEventBound = false;
 
@@ -1963,21 +1964,29 @@ function ensureSnapshotInitialized(): AvatarSpecSnapshot {
 
 function persistAndPublishSpec(
   nextCleanSpec: AvatarSpec,
-  options?: { throwOnStorageError?: boolean }
+  options?: { throwOnStorageError?: boolean; persist?: boolean }
 ): AvatarSpec {
   const nextHash = computeAvatarConfigHash(nextCleanSpec);
-  hasPersistedV2Spec = true;
-  legacyBaselineAtV2Commit = captureCurrentLegacyStorageBaseline();
+  const shouldPersist = options?.persist !== false;
 
-  if (typeof localStorage !== 'undefined') {
-    try {
-      localStorage.setItem(AVATAR_SPEC_STORAGE_KEY, JSON.stringify(nextCleanSpec));
-    } catch (err) {
-      if (options?.throwOnStorageError) {
-        throw err;
+  if (shouldPersist) {
+    isTransientInMemoryOverride = false;
+    hasPersistedV2Spec = true;
+    legacyBaselineAtV2Commit = captureCurrentLegacyStorageBaseline();
+
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(AVATAR_SPEC_STORAGE_KEY, JSON.stringify(nextCleanSpec));
+      } catch (err) {
+        if (options?.throwOnStorageError) {
+          throw err;
+        }
+        // Ignore quota errors by default
       }
-      // Ignore quota errors by default
     }
+  } else {
+    // 샘플 계정 등 임시 표시 상태는 로컬 저장소를 건드리지 않습니다.
+    isTransientInMemoryOverride = true;
   }
 
   if (cachedSnapshot && cachedSnapshot.avatarConfigHash === nextHash) {
@@ -2007,6 +2016,7 @@ function bindCrossTabStorageListener(): void {
       if (event.newValue) {
         const parsed = sanitizeAvatarSpec(JSON.parse(event.newValue) as unknown);
         const hash = computeAvatarConfigHash(parsed);
+        isTransientInMemoryOverride = false;
         hasPersistedV2Spec = true;
         legacyBaselineAtV2Commit = captureCurrentLegacyStorageBaseline();
         if (!cachedSnapshot || cachedSnapshot.avatarConfigHash !== hash) {
@@ -2039,7 +2049,7 @@ export function subscribeAvatarSpec(listener: () => void): () => void {
 
 export function setAvatarSpec(
   nextOrUpdater: AvatarSpec | ((prev: AvatarSpec) => AvatarSpec),
-  options?: { throwOnStorageError?: boolean }
+  options?: { throwOnStorageError?: boolean; persist?: boolean }
 ): AvatarSpec {
   const prev = ensureSnapshotInitialized().spec;
   const rawNext = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
@@ -2050,6 +2060,7 @@ function mergeAvatarSpecPatch(prev: AvatarSpec, patch: AvatarSpecPatch): AvatarS
   const nextFrame = patch.framePreset
     ? normalizeFramePreset(patch.framePreset, prev.framePreset)
     : prev.framePreset;
+  const frameChanged = nextFrame !== prev.framePreset;
   const nextArchetype = patch.archetypePreset
     ? normalizeArchetypePreset(patch.archetypePreset, prev.archetypePreset)
     : prev.archetypePreset;
@@ -2059,6 +2070,11 @@ function mergeAvatarSpecPatch(prev: AvatarSpec, patch: AvatarSpecPatch): AvatarS
 
   const mergedAnthro = {
     ...prev.anthropometrics,
+    ...(frameChanged &&
+    nextFrame !== 'custom' &&
+    patch.anthropometrics?.chestForm === undefined
+      ? { chestForm: defaultChestFormForFrame(nextFrame) }
+      : {}),
     ...(patch.anthropometrics || {}),
   };
 
@@ -2070,6 +2086,9 @@ function mergeAvatarSpecPatch(prev: AvatarSpec, patch: AvatarSpecPatch): AvatarS
   const patchApp = patch.appearance || {};
   const mergedApp: Record<string, unknown> = {
     ...prev.appearance,
+    ...(frameChanged && nextFrame === 'feminine' && patchApp.facialHair === undefined
+      ? { facialHair: 'none' }
+      : {}),
     ...patchApp,
   };
 
@@ -2114,15 +2133,29 @@ function mergeAvatarSpecPatch(prev: AvatarSpec, patch: AvatarSpecPatch): AvatarS
   });
 }
 
+export interface PatchAvatarSpecOptions {
+  persist?: boolean;
+  baseSpec?: AvatarSpec;
+}
+
 export function patchAvatarSpec(
-  patchOrUpdater: AvatarSpecPatch | ((prev: AvatarSpec) => AvatarSpec | AvatarSpecPatch)
+  patchOrUpdater: AvatarSpecPatch | ((prev: AvatarSpec) => AvatarSpec | AvatarSpecPatch),
+  options?: PatchAvatarSpecOptions
 ): AvatarSpec {
-  const prev = ensureSnapshotInitialized().spec;
+  const shouldPersist = options?.persist !== false;
+  // 실제 회원이 다시 로그인하면 샘플 임시 값 대신 저장된 아바타를 기준으로 합칩니다.
+  const prev = options?.baseSpec
+    ? sanitizeAvatarSpec(options.baseSpec)
+    : shouldPersist && isTransientInMemoryOverride
+      ? createInitialSpecFromStorage()
+      : ensureSnapshotInitialized().spec;
   const resolved = typeof patchOrUpdater === 'function' ? patchOrUpdater(prev) : patchOrUpdater;
   if ('version' in resolved && resolved.version === 2) {
-    return persistAndPublishSpec(sanitizeAvatarSpec(resolved));
+    return persistAndPublishSpec(sanitizeAvatarSpec(resolved), { persist: shouldPersist });
   }
-  return persistAndPublishSpec(mergeAvatarSpecPatch(prev, resolved as AvatarSpecPatch));
+  return persistAndPublishSpec(mergeAvatarSpecPatch(prev, resolved as AvatarSpecPatch), {
+    persist: shouldPersist,
+  });
 }
 
 export function applyFramePreset(
@@ -2206,6 +2239,22 @@ export function applyArchetypePreset(
 
 export function resetAvatarSpec(framePreset: AvatarFramePreset = 'androgynous'): AvatarSpec {
   return persistAndPublishSpec(getDefaultAvatarSpec(framePreset));
+}
+
+/**
+ * 메모리에 캐시된 아바타 스펙 스냅샷을 비워 다음 조회 시 저장소에서 다시 읽게 한다.
+ */
+export function resetAvatarSpecMemorySnapshot(): void {
+  cachedSnapshot = null;
+  hasPersistedV2Spec = false;
+  legacyBaselineAtV2Commit = null;
+  for (const listener of storeListeners) {
+    try {
+      listener();
+    } catch {
+      // 구독자 알림 오류는 무시한다.
+    }
+  }
 }
 
 export interface UseAvatarSpecReturn {

@@ -4,6 +4,7 @@
  */
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { type AvatarDominantHand, patchAvatarSpec } from '../avatarSpecStore.ts';
+import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { fetchServerProfileConfig } from '../profileConfigService.ts';
 import {
   evaluateTurnaroundConsistencyQc,
@@ -51,6 +52,8 @@ export function injectGarmentDetailPreservationPrompt(prompt: string): string {
 export async function synthesizeGeminiMultiAngleVton(
   request: AiVtonSynthesisRequest
 ): Promise<AiVtonSynthesisOutcome> {
+  // 피팅 요청 시작 시점의 회원 ID를 고정해 전환 후 오염을 막는다.
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const mode = normalizeViewerMode(request.legacyMode ?? request.mode);
   const styleMode = normalizeVtonStyleMode(request.styleMode);
   const angleDeg = normalizeTurnaroundAngleDeg(request.viewAngleDeg, DEFAULT_TURNAROUND_ANGLE);
@@ -72,6 +75,7 @@ export async function synthesizeGeminiMultiAngleVton(
         : baseProfile.dominantHand;
 
   if (
+    getCurrentDeviceMemberId() === expectedOwnerId &&
     serverProfileConfig.hasStoredRecord &&
     serverProfileConfig.handedness !== baseProfile.dominantHand &&
     !request.avatarSpec
@@ -111,7 +115,7 @@ export async function synthesizeGeminiMultiAngleVton(
     angleDeg,
   });
 
-  if (!request.forceRefresh) {
+  if (!request.forceRefresh && getCurrentDeviceMemberId() === expectedOwnerId) {
     const cachedHit = await readCachedAiVtonSlice({
       avatarConfigHash: profile.avatarConfigHash,
       outfitComboId,
@@ -119,7 +123,7 @@ export async function synthesizeGeminiMultiAngleVton(
       effectiveWeather,
       angleDeg,
     });
-    if (cachedHit) {
+    if (cachedHit && getCurrentDeviceMemberId() === expectedOwnerId) {
       const angleSlices: Partial<Record<TurnaroundAngleDeg, string>> = {
         [angleDeg]: cachedHit.slice.imageUrl,
       };
@@ -164,7 +168,7 @@ export async function synthesizeGeminiMultiAngleVton(
             cm.interiorChromaRatio <= 0.045;
         }
       }
-      if (cachedQcValid) {
+      if (cachedQcValid && getCurrentDeviceMemberId() === expectedOwnerId) {
         return {
           ok: true,
           fallbackToFlatLay: false,
@@ -195,7 +199,7 @@ export async function synthesizeGeminiMultiAngleVton(
   }
 
   const useTurnaroundSheet = request.turnaroundSheet !== false;
-  const flightKey = `${CUTOUT_PIPELINE_VERSION}::${profile.avatarConfigHash}::${outfitComboId}::${styleMode}::${effectiveWeather}::${useTurnaroundSheet ? 'sheet' : angleDeg}`;
+  const flightKey = `${expectedOwnerId}::${CUTOUT_PIPELINE_VERSION}::${profile.avatarConfigHash}::${outfitComboId}::${styleMode}::${effectiveWeather}::${useTurnaroundSheet ? 'sheet' : angleDeg}`;
 
   const buildAbortedOutcome = (): AiVtonSynthesisOutcome => ({
     ok: false,
@@ -222,7 +226,7 @@ export async function synthesizeGeminiMultiAngleVton(
     createdAt: Date.now(),
   });
 
-  if (request.signal?.aborted) {
+  if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
     return buildAbortedOutcome();
   }
 
@@ -319,6 +323,7 @@ export async function synthesizeGeminiMultiAngleVton(
     buildAbortedOutcome,
     effectiveSignal,
     flightEntry,
+    expectedOwnerId,
   });
 
   flightEntry.promise = runPromise;

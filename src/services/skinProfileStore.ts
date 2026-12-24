@@ -1,4 +1,5 @@
 import { hexToRgb, rgbToCieLab } from '../shared/colorMath.js';
+import { matchesExpectedDeviceOwner } from './deviceOwner.ts';
 import {
   type MstLevel,
   type MstUndertone,
@@ -49,7 +50,20 @@ export interface StoredSkinProfile {
   portraitDataUrl?: string | null;
 }
 
+export interface SkinProfileUpdateInput
+  extends Omit<Partial<StoredSkinProfile>, 'personalColor' | 'gender'> {
+  personalColor?: PersonalColorSeasonKey | string | null;
+  gender?: 'male' | 'female' | string | null;
+}
+
 const SKIN_PROFILE_STORAGE_KEY = 'ainventory_skin_profile_v1';
+
+const SEASON_SUBTYPE_PREFIXES: Record<PersonalColorSeasonKey, readonly string[]> = {
+  spring_warm: ['봄', 'spring'],
+  summer_cool: ['여름', 'summer'],
+  autumn_warm: ['가을', 'autumn'],
+  winter_cool: ['겨울', 'winter'],
+};
 
 export const SEASON_BEST_SWATCHES: Record<
   PersonalColorSeasonKey,
@@ -270,6 +284,59 @@ export function normalizeSeasonKey(raw?: string | null): PersonalColorSeasonKey 
   return 'autumn_warm';
 }
 
+// 서브타입 문구가 지정한 퍼스널 컬러 계절과 같은 계열인지 확인합니다.
+export function isSubTypeCompatibleWithSeason(
+  subTypeLabelKo?: string | null,
+  season?: PersonalColorSeasonKey | string | null
+): boolean {
+  const label = String(subTypeLabelKo || '')
+    .trim()
+    .toLowerCase();
+  if (!label) return false;
+  const normalizedSeason = normalizeSeasonKey(season);
+  return SEASON_SUBTYPE_PREFIXES[normalizedSeason].some((prefix) => label.startsWith(prefix));
+}
+
+function isPresetCompatibleWithSeason(
+  presetKey: string | null | undefined,
+  season: PersonalColorSeasonKey
+): boolean {
+  if (!presetKey) return false;
+  const found = SKIN_TONE_MANNEQUIN_PRESETS.find((preset) => preset.key === presetKey);
+  return Boolean(found && found.personalColor === season);
+}
+
+// 같은 계절 프리셋 가운데 피부톤과 가장 가까운 항목을 고릅니다.
+export function findClosestPresetForSeason(
+  skinToneHex: string,
+  personalColor: PersonalColorSeasonKey | string
+): SkinTonePreset {
+  const season = normalizeSeasonKey(personalColor);
+  const seasonPresets = SKIN_TONE_MANNEQUIN_PRESETS.filter(
+    (preset) => preset.personalColor === season
+  );
+  const pool = seasonPresets.length > 0 ? seasonPresets : SKIN_TONE_MANNEQUIN_PRESETS;
+  const targetRgb = hexToRgb(skinToneHex || '#DFBA9B');
+  const targetLab = rgbToCieLab(targetRgb.r, targetRgb.g, targetRgb.b);
+
+  let best = pool[0];
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (const preset of pool) {
+    const pRgb = hexToRgb(preset.skinToneHex);
+    const pLab = rgbToCieLab(pRgb.r, pRgb.g, pRgb.b);
+    const dL = targetLab.L - pLab.L;
+    const da = targetLab.a - pLab.a;
+    const db = targetLab.b - pLab.b;
+    const dist = Math.sqrt(dL * dL + da * da * 1.4 + db * db * 1.4);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = preset;
+    }
+  }
+  return best;
+}
+
 export function findClosestSkinPreset(
   skinToneHex: string,
   personalColor?: string | null
@@ -299,6 +366,83 @@ export function findClosestSkinPreset(
   return best;
 }
 
+// 저장소를 쓰지 않고 계절과 서브타입이 일치하는 피부 프로필을 계산합니다.
+export function resolveSkinProfile(
+  profile: SkinProfileUpdateInput,
+  base: StoredSkinProfile = DEFAULT_SKIN_PROFILE
+): StoredSkinProfile {
+  const nextPc = profile.personalColor
+    ? normalizeSeasonKey(profile.personalColor)
+    : base.personalColor;
+  const nextHex =
+    profile.skinToneHex && /^#[0-9a-fA-F]{6}$/.test(profile.skinToneHex)
+      ? profile.skinToneHex.toUpperCase()
+      : base.skinToneHex;
+  const seasonPreset = findClosestPresetForSeason(nextHex, nextPc);
+
+  const hexChanged = nextHex !== base.skinToneHex;
+  const autoMst = findClosestMstFromHex(nextHex);
+  const mstLevel = isMstLevel(profile.mstLevel)
+    ? profile.mstLevel
+    : hexChanged || !isMstLevel(base.mstLevel)
+      ? autoMst.level
+      : base.mstLevel;
+  const mstUndertone = profile.mstUndertone
+    ? normalizeMstUndertone(profile.mstUndertone, autoMst.undertone)
+    : hexChanged || !base.mstUndertone
+      ? autoMst.undertone
+      : base.mstUndertone;
+  const mstSwatch = getMstSwatch(mstLevel, mstUndertone);
+
+  // 같은 계절의 피부 분석 서브타입은 유지하고, 계절이 바뀌면 새 계절 기준으로 다시 맞춥니다.
+  const candidateSubType = profile.subTypeLabelKo || base.subTypeLabelKo;
+  const resolvedSubType = isSubTypeCompatibleWithSeason(candidateSubType, nextPc)
+    ? candidateSubType
+    : seasonPreset.subTypeLabelKo;
+
+  const candidateSeasonLabel = profile.personalColorLabelKo || base.personalColorLabelKo;
+  const resolvedSeasonLabel = isSubTypeCompatibleWithSeason(candidateSeasonLabel, nextPc)
+    ? candidateSeasonLabel
+    : SEASON_BEST_SWATCHES[nextPc].labelKo;
+
+  const candidatePresetKey = profile.presetKey || base.presetKey;
+  const resolvedPresetKey = isPresetCompatibleWithSeason(candidatePresetKey, nextPc)
+    ? candidatePresetKey
+    : seasonPreset.key;
+
+  const resolvedGender: 'male' | 'female' =
+    profile.gender === 'female'
+      ? 'female'
+      : profile.gender === 'male'
+        ? 'male'
+        : base.gender || 'male';
+
+  const resolvedMstCode =
+    profile.mstCode && (!hexChanged || profile.mstCode !== base.mstCode)
+      ? profile.mstCode
+      : mstSwatch.code;
+
+  const nextPortraitDataUrl =
+    'portraitDataUrl' in profile
+      ? typeof profile.portraitDataUrl === 'string' && profile.portraitDataUrl.trim()
+        ? profile.portraitDataUrl.trim()
+        : null
+      : base.portraitDataUrl ?? null;
+
+  return {
+    skinToneHex: nextHex,
+    personalColor: nextPc,
+    personalColorLabelKo: resolvedSeasonLabel,
+    subTypeLabelKo: resolvedSubType,
+    gender: resolvedGender,
+    presetKey: resolvedPresetKey,
+    mstLevel,
+    mstUndertone,
+    mstCode: resolvedMstCode,
+    portraitDataUrl: nextPortraitDataUrl,
+  };
+}
+
 export function getStoredSkinProfile(): StoredSkinProfile {
   if (typeof localStorage === 'undefined') return DEFAULT_SKIN_PROFILE;
   try {
@@ -310,7 +454,7 @@ export function getStoredSkinProfile(): StoredSkinProfile {
       typeof parsed.skinToneHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.skinToneHex)
         ? parsed.skinToneHex.toUpperCase()
         : DEFAULT_SKIN_PROFILE.skinToneHex;
-    const preset = findClosestSkinPreset(hex, pc);
+    const preset = findClosestPresetForSeason(hex, pc);
     const autoMst = findClosestMstFromHex(hex);
     const mstLevel = isMstLevel(parsed.mstLevel) ? parsed.mstLevel : autoMst.level;
     const mstUndertone = parsed.mstUndertone
@@ -328,13 +472,23 @@ export function getStoredSkinProfile(): StoredSkinProfile {
         ? parsed.portraitDataUrl
         : null;
 
+    const resolvedSeasonLabel = isSubTypeCompatibleWithSeason(parsed.personalColorLabelKo, pc)
+      ? parsed.personalColorLabelKo!
+      : SEASON_BEST_SWATCHES[pc].labelKo;
+    const resolvedSubType = isSubTypeCompatibleWithSeason(parsed.subTypeLabelKo, pc)
+      ? parsed.subTypeLabelKo!
+      : preset.subTypeLabelKo;
+    const resolvedPresetKey = isPresetCompatibleWithSeason(parsed.presetKey, pc)
+      ? parsed.presetKey!
+      : preset.key;
+
     return {
       skinToneHex: hex,
       personalColor: pc,
-      personalColorLabelKo: parsed.personalColorLabelKo || SEASON_BEST_SWATCHES[pc].labelKo,
-      subTypeLabelKo: parsed.subTypeLabelKo || preset.subTypeLabelKo,
+      personalColorLabelKo: resolvedSeasonLabel,
+      subTypeLabelKo: resolvedSubType,
       gender: parsed.gender === 'female' ? 'female' : 'male',
-      presetKey: parsed.presetKey || preset.key,
+      presetKey: resolvedPresetKey,
       mstLevel,
       mstUndertone,
       mstCode: parsed.mstCode || mstSwatch.code,
@@ -345,50 +499,25 @@ export function getStoredSkinProfile(): StoredSkinProfile {
   }
 }
 
-export function saveStoredSkinProfile(profile: Partial<StoredSkinProfile>): StoredSkinProfile {
-  const current = getStoredSkinProfile();
-  const nextPc = profile.personalColor
-    ? normalizeSeasonKey(profile.personalColor)
-    : current.personalColor;
-  const nextHex =
-    profile.skinToneHex && /^#[0-9a-fA-F]{6}$/.test(profile.skinToneHex)
-      ? profile.skinToneHex.toUpperCase()
-      : current.skinToneHex;
-  const matched = findClosestSkinPreset(nextHex, nextPc);
+export interface SaveStoredSkinProfileOptions {
+  expectedOwnerId?: string;
+}
 
-  const hexChanged = nextHex !== current.skinToneHex;
-  const autoMst = findClosestMstFromHex(nextHex);
-  const mstLevel = isMstLevel(profile.mstLevel)
-    ? profile.mstLevel
-    : hexChanged || !isMstLevel(current.mstLevel)
-      ? autoMst.level
-      : current.mstLevel;
-  const mstUndertone = profile.mstUndertone
-    ? normalizeMstUndertone(profile.mstUndertone, autoMst.undertone)
-    : hexChanged || !current.mstUndertone
-      ? autoMst.undertone
-      : current.mstUndertone;
-  const mstSwatch = getMstSwatch(mstLevel, mstUndertone);
+export function saveStoredSkinProfile(profile: SkinProfileUpdateInput): StoredSkinProfile;
+export function saveStoredSkinProfile(
+  profile: SkinProfileUpdateInput,
+  options?: SaveStoredSkinProfileOptions
+): StoredSkinProfile | null;
+export function saveStoredSkinProfile(
+  profile: SkinProfileUpdateInput,
+  options?: SaveStoredSkinProfileOptions
+): StoredSkinProfile | null {
+  // 비동기 작업 시작 시점의 회원과 다르면 피부 프로필을 저장하지 않는다.
+  if (!matchesExpectedDeviceOwner(options?.expectedOwnerId)) {
+    return null;
+  }
 
-  const nextPortraitDataUrl =
-    'portraitDataUrl' in profile
-      ? typeof profile.portraitDataUrl === 'string' && profile.portraitDataUrl.trim()
-        ? profile.portraitDataUrl.trim()
-        : null
-      : current.portraitDataUrl ?? null;
-
-  const merged: StoredSkinProfile = {
-    skinToneHex: nextHex,
-    personalColor: nextPc,
-    personalColorLabelKo: profile.personalColorLabelKo || SEASON_BEST_SWATCHES[nextPc].labelKo,
-    subTypeLabelKo: profile.subTypeLabelKo || matched.subTypeLabelKo,
-    gender: profile.gender || current.gender || 'male',
-    presetKey: profile.presetKey || matched.key,
-    mstLevel,
-    mstUndertone,
-    mstCode: profile.mstCode || mstSwatch.code,
-    portraitDataUrl: nextPortraitDataUrl,
-  };
+  const merged = resolveSkinProfile(profile, getStoredSkinProfile());
 
   if (typeof localStorage !== 'undefined') {
     try {
