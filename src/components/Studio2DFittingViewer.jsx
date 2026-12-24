@@ -3225,7 +3225,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   );
 
   const isShowingPinnedHistory = Boolean(
-    !sampleFlatLayOnly && stageMode === 'ai-vton' && hasPinnedHistoryOverride
+    !isDemoAccount && stageMode === 'ai-vton' && hasPinnedHistoryOverride
   );
 
   const pinnedHistorySliceUrl = useMemo(() => {
@@ -3261,7 +3261,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const availableAiImageUrl =
     !sampleFlatLayOnly && equippedCount > 0
       ? (isDemoAccount && demoSliceUrl) ||
-        pinnedHistorySliceUrl ||
+        (isDemoAccount ? null : pinnedHistorySliceUrl) ||
         scenarioSnapSliceUrl ||
         memorySlice?.imageUrl ||
         (aiState?.cacheKey === currentAiCacheKey ? aiState.imageUrl : null) ||

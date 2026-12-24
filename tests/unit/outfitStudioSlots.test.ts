@@ -241,6 +241,14 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
       ...demoSlots, top: demoSlots.outer, outer: demoSlots.top,
     }, demoCloset), false);
     assert.equal(doesSlotsMatchDemoShowcase({}, []), false);
+    // 원래 신발이 없어 다른 신발로 채워지면 첫 코디로 보지 않는다.
+    const otherShoes = demoCloset.map((g) =>
+      g.id === demoSlots.shoes?.id ? { ...loafers, id: g.id } : g
+    );
+    assert.equal(
+      doesSlotsMatchDemoShowcase(buildInitialStudioSlots(otherShoes, null, true), otherShoes),
+      false
+    );
   });
 
   it('persists and rehydrates cached initial studio slots safely via localStorage', () => {

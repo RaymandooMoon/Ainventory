@@ -71,17 +71,18 @@ export function doesSlotsMatchDemoShowcase(
   if (!slots || typeof slots !== 'object') return false;
   if (!Array.isArray(garments) || garments.length === 0) return false;
   const expected = buildInitialStudioSlots(garments, null, true);
-  let expectedVisibleCount = 0;
+  // 원래 옷이 없어 비슷한 옷으로 채워진 코디는 사진과 다르므로 일치로 보지 않는다.
+  for (const slotKey of Object.keys(DEMO_SHOWCASE_SLOT_PATTERNS) as DemoShowcaseSlotKey[]) {
+    const garment = expected[slotKey];
+    if (!garment || !DEMO_SHOWCASE_SLOT_PATTERNS[slotKey][0].test(describeGarment(garment))) return false;
+  }
   for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
     if (DEMO_SHOWCASE_IGNORED_SLOTS.has(slotKey)) continue;
     const expectedId = normalizeSlotGarmentId(expected[slotKey]);
     const actualId = normalizeSlotGarmentId(slots[slotKey]);
-    if (expectedId !== null) {
-      expectedVisibleCount += 1;
-    }
     if (expectedId !== actualId) return false;
   }
-  return expectedVisibleCount > 0;
+  return true;
 }
 
 function isEquippableSlotKey(key: string): key is FittingSlotKey {
@@ -290,6 +291,10 @@ function findFirstForSlot(
   return wearableList.find((g) => doesGarmentMatchSubSlot(g, slotKey)) || null;
 }
 
+function describeGarment(g: StudioGarmentLike): string {
+  return `${g.name || ''} ${g.name_en || ''} ${g.subcategory || ''} ${g.color_name || ''} ${g.image_url || ''}`;
+}
+
 function findFirstMatchingPattern(
   wearableList: readonly StudioGarmentLike[],
   slotKey: DemoShowcaseSlotKey
@@ -299,9 +304,7 @@ function findFirstMatchingPattern(
     const matched = wearableList.find(
       (g) =>
         doesGarmentMatchSubSlot(g, slotKey) &&
-        pattern.test(
-          `${g.name || ''} ${g.name_en || ''} ${g.subcategory || ''} ${g.color_name || ''} ${g.image_url || ''}`
-        )
+        pattern.test(describeGarment(g))
     );
     if (matched) return matched;
   }
