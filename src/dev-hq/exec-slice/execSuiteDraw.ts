@@ -475,8 +475,8 @@ export function createExecDraw(s: ExecScene) {
     const targetCount = agents.filter((a) => a.roomId === targetRoom).length;
     const label =
       st.activeRoomId === 'exec-suite'
-        ? `대회의실 이동 →${targetCount > 0 ? ` (${targetCount})` : ''}`
-        : `← 임원실 복귀${targetCount > 0 ? ` (${targetCount})` : ''}`;
+        ? `대회의실 이동 →${targetCount > 0 ? ` △ ${targetCount}` : ''}`
+        : `← 임원실 복귀${targetCount > 0 ? ` △ ${targetCount}` : ''}`;
     const uiScale = vpW < 520 ? 0.8 : 1.0;
     const px = rect.ox + 0.326 * rect.drawW;
     const py = rect.oy + 0.848 * rect.drawH;
@@ -491,7 +491,8 @@ export function createExecDraw(s: ExecScene) {
     st.portalHitBox = { x: rx, y: ry, w: tw, h: bh, targetRoomId: targetRoom };
 
     ctx.fillStyle = isNoirDom ? 'rgba(18, 20, 25, 0.90)' : 'rgba(255, 255, 255, 0.94)';
-    ctx.strokeStyle = targetCount > 0 ? 'rgba(74, 222, 128, 0.78)' : 'rgba(214, 184, 137, 0.65)';
+    // 인원은 연출한 캐릭터 수(△)라서, 실제 신호를 뜻하는 초록을 쓰지 않습니다.
+    ctx.strokeStyle = 'rgba(214, 184, 137, 0.65)';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.roundRect(rx, ry, tw, bh, bh * 0.5);

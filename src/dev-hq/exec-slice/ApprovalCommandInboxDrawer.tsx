@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
+import { SourceMark } from './SourcedCount.tsx';
+import { countRealPending, readMarkLabel, resolveReadCount, type ReadState } from './sourcedCount.ts';
 import {
   describeBriefSource,
   describeCommandAgent,
@@ -34,12 +37,14 @@ export interface PendingApprovalItem {
   readonly executionResult?: ApprovalExecutionResult | null;
   readonly createdAtIso?: string;
   readonly decisionNote?: string | null;
+  readonly isSimulated?: true;
 }
 
 interface ApprovalCommandInboxDrawerProps {
   readonly isNoir: boolean;
   readonly brandName: string;
   readonly initialTab?: 'approvals' | 'commands';
+  readonly officeStateRead: ReadState;
   readonly approvals: readonly PendingApprovalItem[];
   readonly commands: readonly QueuedCommandItem[];
   readonly syncingApprovals: boolean;
@@ -65,6 +70,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
   isNoir,
   brandName,
   initialTab = 'approvals',
+  officeStateRead,
   approvals,
   commands,
   syncingApprovals,
@@ -90,6 +96,16 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
 
   const pendingApprovals = approvals.filter((a) => a.status === 'pending');
   const historyApprovals = approvals.filter((a) => a.status !== 'pending').slice(0, 6);
+  const stateReadable = officeStateRead === 'read' || officeStateRead === 'stale';
+  const realPendingCount = countRealPending(approvals);
+  const approvalCountView = resolveReadCount(officeStateRead, realPendingCount);
+  const commandCountView = resolveReadCount(officeStateRead, commands.length);
+  const approvalCountText = stateReadable ? approvalCountView.text : '–';
+  const commandCountText = stateReadable ? commandCountView.text : '–';
+  const stateMarkLabel = readMarkLabel(officeStateRead, BOARD_ACTIVITY_COPY.ko.sourceKey.labels);
+  const confirmCurrent = confirmItem ? approvals.find((a) => a.id === confirmItem.id) : undefined;
+  const confirmStaleOrMissing = Boolean(confirmItem && (!confirmCurrent || confirmCurrent.status !== 'pending'));
+  const confirmLocked = Boolean(confirmItem && !confirmItem.isSimulated && officeStateRead !== 'read');
 
   const openConfirmFor = (item: PendingApprovalItem) => {
     setConfirmItem(item);
@@ -99,10 +115,18 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
 
   const handleConfirmExecute = async () => {
     if (!confirmItem || executing) return;
+    const current = approvals.find((a) => a.id === confirmItem.id);
+    if (!current || current.status !== 'pending') {
+      setExecFeedback({
+        ok: false,
+        message: '이미 처리된 결재예요. 목록을 다시 확인해 주세요.',
+      });
+      return;
+    }
     setExecuting(true);
     setExecFeedback(null);
     try {
-      const res = await onExecuteApproval(confirmItem, confirmNote.trim() || undefined);
+      const res = await onExecuteApproval(current, confirmNote.trim() || undefined);
       if (res.ok) {
         setExecFeedback({ ok: true, message: res.summary || '2단계 안전 확인 후 실행을 완료했습니다.' });
         window.setTimeout(() => {
@@ -113,7 +137,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
         setExecFeedback({
           ok: false,
           message: res.error || '실행 권한 또는 외부 API 응답을 확인해 주세요.',
-          manualUrl: res.manualUrl || confirmItem.externalUrl || null,
+          manualUrl: res.manualUrl || current.externalUrl || null,
         });
       }
     } finally {
@@ -185,6 +209,10 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
             data-testid="inbox-tab-approvals"
             onClick={() => setTab('approvals')}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 4,
               padding: '6px 8px',
               borderRadius: 8,
               border: 'none',
@@ -196,13 +224,25 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            결재 대기 ({pendingApprovals.length})
+            <span>결재 대기 ({approvalCountText})</span>
+            {approvalCountView.kind ? (
+              <SourceMark
+                kind={approvalCountView.kind}
+                isNoir={isNoir}
+                onLight={tab === 'approvals' ? isNoir : !isNoir}
+                label={stateMarkLabel}
+              />
+            ) : null}
           </button>
           <button
             type="button"
             data-testid="inbox-tab-commands"
             onClick={() => setTab('commands')}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 4,
               padding: '6px 8px',
               borderRadius: 8,
               border: 'none',
@@ -214,7 +254,15 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            명령 타임라인 ({commands.length})
+            <span>명령 타임라인 ({commandCountText})</span>
+            {commandCountView.kind ? (
+              <SourceMark
+                kind={commandCountView.kind}
+                isNoir={isNoir}
+                onLight={tab === 'commands' ? isNoir : !isNoir}
+                label={stateMarkLabel}
+              />
+            ) : null}
           </button>
         </div>
 
@@ -292,13 +340,20 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   lineHeight: 1.5,
                 }}
               >
-                현재 대기 중인 결재가 없습니다. 상단 <strong>실제 PR · CBT 동기화</strong>를 누르면 열린 GitHub PR과 미결 CBT 피드백을 불러옵니다.
+                {stateReadable ? (
+                  <>
+                    현재 대기 중인 결재가 없습니다. 상단 <strong>실제 PR · CBT 동기화</strong>를 누르면 열린 GitHub PR과 미결 CBT 피드백을 불러옵니다.
+                  </>
+                ) : (
+                  '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'
+                )}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                 {pendingApprovals.map((item) => {
                   const actKind: ApprovalActionType = item.actionType ?? 'standard';
                   const meta = ACTION_TYPE_META[actKind];
+                  const decisionLocked = officeStateRead !== 'read' && !item.isSimulated;
                   return (
                     <div
                       key={item.id}
@@ -315,7 +370,13 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                         <span style={{ fontSize: 10, fontWeight: 700, color: meta.color }}>
-                          ● {meta.label} · {item.sourceApp}
+                          {item.isSimulated ? (
+                            <>
+                              <span data-source="staged">△ 연출</span> · {meta.label} · {item.sourceApp}
+                            </>
+                          ) : (
+                            `● ${meta.label} · ${item.sourceApp}`
+                          )}
                         </span>
                         {item.externalUrl && (
                           <a
@@ -354,6 +415,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                         <button
                           type="button"
                           data-testid="inbox-open-confirm-btn"
+                          disabled={decisionLocked}
                           onClick={() => openConfirmFor(item)}
                           style={{
                             flex: 1,
@@ -364,13 +426,15 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                             color: '#0E0F12',
                             fontSize: 11,
                             fontWeight: 700,
-                            cursor: 'pointer',
+                            opacity: decisionLocked ? 0.45 : 1,
+                            cursor: decisionLocked ? 'not-allowed' : 'pointer',
                           }}
                         >
                           {meta.requiresTwoStep ? '2단계 확인 · 실행' : '승인 확인'}
                         </button>
                         <button
                           type="button"
+                          disabled={decisionLocked}
                           onClick={() => void onDecideApproval(item, 'reject')}
                           style={{
                             padding: '5.5px 10px',
@@ -380,12 +444,18 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                             color: 'inherit',
                             fontSize: 11,
                             fontWeight: 600,
-                            cursor: 'pointer',
+                            opacity: decisionLocked ? 0.45 : 1,
+                            cursor: decisionLocked ? 'not-allowed' : 'pointer',
                           }}
                         >
                           반려
                         </button>
                       </div>
+                      {decisionLocked && (
+                        <div style={{ fontSize: 10.5, opacity: 0.78, marginTop: 2, lineHeight: 1.4 }}>
+                          연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -410,6 +480,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                       }}
                     >
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.isSimulated ? <span data-source="staged">연출 · </span> : null}
                         {item.title}
                       </span>
                       <span
@@ -441,7 +512,9 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   lineHeight: 1.5,
                 }}
               >
-                아직 보낸 지시가 없습니다. 임원에게 지시를 보내면 담당자, 실행 경로(OAuth 워커 또는 MCP), 진행 상태가 여기에 표시됩니다.
+                {stateReadable
+                  ? '아직 보낸 지시가 없습니다. 임원에게 지시를 보내면 담당자, 실행 경로(OAuth 워커 또는 MCP), 진행 상태가 여기에 표시됩니다.'
+                  : '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'}
               </div>
             ) : (
               commands.slice(0, 12).map((cmd) => {
@@ -624,6 +697,18 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               </div>
             )}
 
+            {confirmLocked && (
+              <div style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.4 }}>
+                연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.
+              </div>
+            )}
+
+            {confirmStaleOrMissing && !execFeedback && (
+              <div style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.4 }}>
+                이미 처리된 결재예요. 목록을 다시 확인해 주세요.
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
               <button
                 type="button"
@@ -647,7 +732,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               <button
                 type="button"
                 data-testid="inbox-confirm-execute-btn"
-                disabled={executing}
+                disabled={executing || confirmLocked || confirmStaleOrMissing}
                 onClick={() => void handleConfirmExecute()}
                 style={{
                   flex: 1.4,
@@ -658,7 +743,8 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   color: '#0E0F12',
                   fontSize: 12,
                   fontWeight: 800,
-                  cursor: executing ? 'wait' : 'pointer',
+                  opacity: confirmLocked || confirmStaleOrMissing ? 0.45 : 1,
+                  cursor: executing ? 'wait' : confirmLocked || confirmStaleOrMissing ? 'not-allowed' : 'pointer',
                 }}
               >
                 {executing ? '실행 중...' : '최종 실행 확인'}
