@@ -59,10 +59,10 @@
     "unitSuites": 210,
     "apiSuites": 68,
     "e2eSuites": 23,
-    "caseCount": 1957,
-    "roundedPlus": "1950+",
-    "summaryShort": "301개 묶음 · 1957개 검증 통과",
-    "summaryLine": "자동 품질 검증 301개 묶음(1957개 항목) · 웹·앱"
+    "caseCount": 1961,
+    "roundedPlus": "1960+",
+    "summaryShort": "301개 묶음 · 1961개 검증 통과",
+    "summaryLine": "자동 품질 검증 301개 묶음(1961개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,

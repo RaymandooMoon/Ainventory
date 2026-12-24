@@ -8,6 +8,18 @@ import {
 } from '../../src/services/studioStatusCapsule.ts';
 
 describe('Studio status capsule (DESIGN.md v3 calm AI model fitting copy)', () => {
+  it('explains the sample flat lay without offering generation or retry', () => {
+    const reason = 'sample_first_outfit_only';
+    assert.equal(formatStudioStatusMessage(reason, 'ko'),
+      '샘플에서는 첫 코디만 AI 사진으로 볼 수 있어요. 다른 코디는 옷 배치로 보여드려요.');
+    assert.deepEqual(resolveStudioStatusCapsule(reason, 'en'), {
+      message: 'In the sample, only the first outfit has an AI photo. Other outfits show as a flat lay.',
+      action: null,
+      actionLabel: '',
+      offerSample: false,
+    });
+  });
+
   it('frames a missing key as a studio feature with the activate CTA', () => {
     const spec = resolveStudioStatusCapsule('gemini_api_key_not_configured', 'ko');
     assert.equal(spec.message, 'AI 모델 피팅이 꺼져 있어요');

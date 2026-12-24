@@ -87,6 +87,7 @@ import {
 } from './studio/outfitStudioFormatters.ts';
 import {
   buildInitialStudioSlots,
+  doesSlotsMatchDemoShowcase,
   buildSlotsFromHistoryIds,
   buildSlotsFromSavedOutfit,
   computeToggledEquipSlots,
@@ -904,6 +905,12 @@ export default function OutfitStudioView({
     manualRainUmbrellaCleared,
   ]);
 
+  const isDemoShowcaseOutfitEquipped = useMemo(
+    () => isDemoShowcaseAccount && doesSlotsMatchDemoShowcase(slots, garments),
+    [isDemoShowcaseAccount, slots, garments]
+  );
+  const showcaseTitle = tx(lang, '샘플 코디 1', 'Sample outfit 1');
+
   const equippedWishlistCount = useMemo(
     () =>
       ALL_EQUIPPABLE_SLOT_KEYS.reduce(
@@ -927,6 +934,12 @@ export default function OutfitStudioView({
     }
     prevEquippedTitleSigRef.current = equippedTitleSig;
   }, [equippedTitleSig]);
+
+  useEffect(() => {
+    if (isDemoShowcaseOutfitEquipped && !hasCustomOutfitTitleRef.current) {
+      setOutfitTitle(showcaseTitle);
+    }
+  }, [isDemoShowcaseOutfitEquipped, showcaseTitle]);
 
   const totalWearableCount = useMemo(
     () => garments.filter((g) => isWearableStudioGarment(g)).length,
@@ -1229,6 +1242,7 @@ export default function OutfitStudioView({
         explanationPopupOpen,
         effectiveActiveRec,
         activeVariantObj,
+        isDemoShowcaseOutfitEquipped,
         slots,
         weather,
         activeLookIdx,
@@ -1241,6 +1255,7 @@ export default function OutfitStudioView({
       }),
     [
       explanationPopupOpen,
+      isDemoShowcaseOutfitEquipped,
       effectiveActiveRec,
       activeVariantObj,
       slots,
@@ -1414,7 +1429,8 @@ export default function OutfitStudioView({
       markTodayOutfitGenerated();
       userModifiedSlotsRef.current = false;
       setUserEditedFromRec(false);
-      setManualRainUmbrellaCleared(false);
+      const applyShowcase = isDemoShowcaseAccount && recIndex === 0 && targetVarIdx === 0;
+      setManualRainUmbrellaCleared(applyShowcase);
       activeRecIdRef.current = rec.id;
       setActiveRecId(rec.id);
       setLastAppliedLookIdx(recIndex);
@@ -1424,6 +1440,11 @@ export default function OutfitStudioView({
         return next;
       });
       setHasExplicitSlotState(true);
+      if (applyShowcase) {
+        setSlots(buildInitialStudioSlots(garments, null, true));
+        triggerGoldAutoOutfitTitle(showcaseTitle);
+        return;
+      }
       const rawMapped = mapWeatherRecToSlots(targetVariant, garments, weather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
@@ -1448,6 +1469,9 @@ export default function OutfitStudioView({
       lookStyleConfig.look2Style,
       applySaggingPolicyForStyle,
       syncAutoOutfitTitleForRec,
+      isDemoShowcaseAccount,
+      showcaseTitle,
+      triggerGoldAutoOutfitTitle,
     ]
   );
 
@@ -1490,6 +1514,7 @@ export default function OutfitStudioView({
       // preserve their custom outfit and open the live re-evaluated explanation popup.
       if (
         openExplanation &&
+        !(isDemoShowcaseAccount && safeLookIdx === 0 && safeVarIdx === 0) &&
         isActiveVariantCustomEdited &&
         safeLookIdx === activeLookIdx &&
         safeVarIdx === activeVariantIdx
@@ -1509,6 +1534,7 @@ export default function OutfitStudioView({
       effectivePremiumAccess,
       onRequestPremiumFeature,
       handleApplyRecommendation,
+      isDemoShowcaseAccount,
       showToast,
       lang,
       isActiveVariantCustomEdited,
@@ -2179,6 +2205,7 @@ export default function OutfitStudioView({
         {/* Center: Isometric Parametric Character Stage */}
         <div className="studio-25d-stage-col">
           <Studio25DCanvas
+            isDemoShowcaseOutfitEquipped={isDemoShowcaseOutfitEquipped}
             slots={slots}
             isProvisionalInitialSlots={Boolean(
               !isDemoShowcaseAccount && !preEquippedGarment && !initialWeatherResolved
@@ -2211,7 +2238,7 @@ export default function OutfitStudioView({
             onSelectLookVariant={handleSelectLookVariant}
             onAiLookGenerated={(meta) => {
               markTodayOutfitGenerated();
-              if (!hasCustomOutfitTitleRef.current) {
+              if (!isDemoShowcaseOutfitEquipped && !hasCustomOutfitTitleRef.current) {
                 titleGenCounterRef.current += 1;
                 const nextTitle = buildAutoOutfitTitle({
                   styleMode: meta?.styleMode,

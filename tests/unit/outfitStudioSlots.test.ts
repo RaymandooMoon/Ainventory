@@ -5,6 +5,7 @@ import {
   buildSlotsFromHistoryIds,
   buildSlotsFromSavedOutfit,
   computeToggledEquipSlots,
+  doesSlotsMatchDemoShowcase,
   isBottomBeltAllowed,
   mapWeatherRecToSlots,
   readCachedInitialStudioSlots,
@@ -194,6 +195,12 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
     assert.equal(preResult.bottom?.id, 201);
     assert.equal(preResult.shoes?.id, 401);
 
+    const fallbackOnepiece = buildInitialStudioSlots([midiDress, loafers], null, false, null);
+    assert.equal(fallbackOnepiece.onepiece?.id, 301);
+    assert.equal(fallbackOnepiece.shoes?.id, 401);
+  });
+
+  it('matches showcase IDs per visible slot and ignores both underwear slots', () => {
     const demoCloset = [
       {
         id: 1,
@@ -219,9 +226,21 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
     assert.equal(demoSlots.acc_belt?.id, 6);
     assert.equal(demoSlots.jwl_neck?.id, 7);
 
-    const fallbackOnepiece = buildInitialStudioSlots([midiDress, loafers], null, false, null);
-    assert.equal(fallbackOnepiece.onepiece?.id, 301);
-    assert.equal(fallbackOnepiece.shoes?.id, 401);
+    assert.equal(doesSlotsMatchDemoShowcase({
+      ...demoSlots,
+      outer: { ...demoCloset[0] },
+      underwear: { id: 8 },
+      underwear_top: { id: 9 },
+    }, demoCloset), true);
+    for (const key of ['outer', 'top', 'bottom', 'socks', 'shoes', 'acc_belt', 'jwl_neck'] as const) {
+      assert.equal(doesSlotsMatchDemoShowcase({ ...demoSlots, [key]: null }, demoCloset), false);
+      assert.equal(doesSlotsMatchDemoShowcase({ ...demoSlots, [key]: { id: 99 } }, demoCloset), false);
+    }
+    assert.equal(doesSlotsMatchDemoShowcase({ ...demoSlots, acc_head: beanie }, demoCloset), false);
+    assert.equal(doesSlotsMatchDemoShowcase({
+      ...demoSlots, top: demoSlots.outer, outer: demoSlots.top,
+    }, demoCloset), false);
+    assert.equal(doesSlotsMatchDemoShowcase({}, []), false);
   });
 
   it('persists and rehydrates cached initial studio slots safely via localStorage', () => {

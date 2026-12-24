@@ -46,6 +46,44 @@ export interface RestoredHistorySlotsResult {
 
 const EQUIPPABLE_SLOT_KEY_SET: ReadonlySet<string> = new Set(ALL_EQUIPPABLE_SLOT_KEYS);
 
+const DEMO_SHOWCASE_IGNORED_SLOTS: ReadonlySet<FittingSlotKey> = new Set<FittingSlotKey>([
+  'underwear',
+  'underwear_top',
+]);
+
+function normalizeSlotGarmentId(item: StudioGarmentLike | null | undefined): string | null {
+  if (!item || item.id == null) return null;
+  const raw = String(item.id).trim();
+  if (!raw) return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? String(num) : raw;
+}
+
+/**
+ * 현재 착용 중인 노출 의류가 샘플 쇼케이스 코디(buildInitialStudioSlots(garments, null, true))와
+ * 정확히 일치하는지 판별한다. underwear / underwear_top은 무시하고,
+ * 스타킹·신발·목걸이·벨트 등 나머지 모든 가시 슬롯의 garment id를 슬롯별로 비교한다.
+ */
+export function doesSlotsMatchDemoShowcase(
+  slots: Partial<StudioSlotsMap> | null | undefined,
+  garments: readonly StudioGarmentLike[] | null | undefined
+): boolean {
+  if (!slots || typeof slots !== 'object') return false;
+  if (!Array.isArray(garments) || garments.length === 0) return false;
+  const expected = buildInitialStudioSlots(garments, null, true);
+  let expectedVisibleCount = 0;
+  for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
+    if (DEMO_SHOWCASE_IGNORED_SLOTS.has(slotKey)) continue;
+    const expectedId = normalizeSlotGarmentId(expected[slotKey]);
+    const actualId = normalizeSlotGarmentId(slots[slotKey]);
+    if (expectedId !== null) {
+      expectedVisibleCount += 1;
+    }
+    if (expectedId !== actualId) return false;
+  }
+  return expectedVisibleCount > 0;
+}
+
 function isEquippableSlotKey(key: string): key is FittingSlotKey {
   return EQUIPPABLE_SLOT_KEY_SET.has(key);
 }
