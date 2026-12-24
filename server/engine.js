@@ -835,26 +835,33 @@ function weatherCodeToKorean(code) {
   return '구름 조금';
 }
 
+function toFiniteOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
 function inferWeatherMotion(code, precipProb, windSpeed, condition = '') {
   if (
-    precipProb >= 45 ||
+    (precipProb !== null && precipProb !== undefined && Number(precipProb) >= 45) ||
     (code >= 51 && code <= 99) ||
     /비|눈|소나기|우산|뇌우/.test(String(condition))
   ) {
     return 'umbrella';
   }
   if (
-    Number(windSpeed) >= 22 ||
+    (windSpeed !== null && windSpeed !== undefined && Number(windSpeed) >= 22) ||
     /강풍|돌풍|칼바람|바람|gale|windy/i.test(String(condition))
   ) {
     return 'wind';
   }
-  if (Number(windSpeed) >= 15) {
+  if (windSpeed !== null && windSpeed !== undefined && Number(windSpeed) >= 15) {
     return 'walk';
   }
   return 'idle';
 }
 
+/** @param {{ lat: number, lon: number, label?: string } | null} [customCoords] */
 export async function fetchTomorrowWeather(
   cityKey = 'seoul',
   scenario = 'live',
@@ -997,6 +1004,7 @@ export async function fetchTomorrowWeather(
         const airQuality = await airQualityPromise;
         const gData = {
           ...googleRes.weather,
+          source: 'google',
           ...(airQuality ? { airQuality } : {}),
           recommendedMotion: inferWeatherMotion(
             googleRes.weather.weatherCode,
@@ -1029,80 +1037,96 @@ export async function fetchTomorrowWeather(
       }
       if (!res || !res.ok) throw lastFetchErr || new Error('Open-Meteo request failed');
       const json = await res.json();
-      const idx = resolvedDayTarget === 'tomorrow' && json.daily?.time?.length > 1 ? 1 : 0;
+      const dailyTimes = Array.isArray(json.daily?.time) ? json.daily.time : [];
+      if (dailyTimes.length === 0) {
+        throw new Error('Missing Open-Meteo daily forecast');
+      }
+      const idx = resolvedDayTarget === 'tomorrow' ? 1 : 0;
+      if (
+        resolvedDayTarget === 'tomorrow' &&
+        (dailyTimes.length <= idx || typeof dailyTimes[idx] !== 'string' || !dailyTimes[idx])
+      ) {
+        throw new Error('Missing Open-Meteo tomorrow forecast row');
+      }
       const cur =
         resolvedDayTarget === 'today' && json.current && typeof json.current === 'object'
           ? json.current
           : null;
-      const currentTemp =
-        cur && Number.isFinite(Number(cur.temperature_2m))
-          ? Math.round(Number(cur.temperature_2m)) || 0
-          : undefined;
-      const currentWeatherCode =
-        cur && Number.isFinite(cur.weather_code) ? Number(cur.weather_code) : undefined;
-      const currentWindSpeed =
-        cur && Number.isFinite(Number(cur.wind_speed_10m))
-          ? Math.round(Number(cur.wind_speed_10m))
-          : undefined;
-      const currentHumidity =
-        cur && Number.isFinite(Number(cur.relative_humidity_2m))
-          ? Math.round(Number(cur.relative_humidity_2m))
-          : undefined;
+      const currentTempNum = cur ? toFiniteOrNull(cur.temperature_2m) : null;
+      const currentTemp = currentTempNum !== null ? Math.round(currentTempNum) || 0 : undefined;
+      const currentWeatherCodeNum = cur ? toFiniteOrNull(cur.weather_code) : null;
+      const currentWeatherCode = currentWeatherCodeNum !== null ? currentWeatherCodeNum : undefined;
+      const currentWindNum = cur ? toFiniteOrNull(cur.wind_speed_10m) : null;
+      const currentWindSpeed = currentWindNum !== null ? Math.round(currentWindNum) : undefined;
+      const currentHumidityNum = cur ? toFiniteOrNull(cur.relative_humidity_2m) : null;
+      const currentHumidity = currentHumidityNum !== null ? Math.round(currentHumidityNum) : undefined;
 
-      const dailyCode = json.daily.weather_code?.[idx] ?? 1;
-      const code = currentWeatherCode ?? dailyCode;
+      const dailyCodeNum = toFiniteOrNull(json.daily?.weather_code?.[idx]);
+      const code = currentWeatherCodeNum !== null ? currentWeatherCodeNum : dailyCodeNum;
+      if (code === null) {
+        throw new Error('Missing Open-Meteo weather code');
+      }
       const condition = weatherCodeToKorean(code);
-      const minRaw = Number(json.daily.temperature_2m_min?.[idx]);
-      const maxRaw = Number(json.daily.temperature_2m_max?.[idx]);
-      if (!Number.isFinite(minRaw) || !Number.isFinite(maxRaw)) {
+      const minRaw = toFiniteOrNull(json.daily?.temperature_2m_min?.[idx]);
+      const maxRaw = toFiniteOrNull(json.daily?.temperature_2m_max?.[idx]);
+      if (minRaw === null || maxRaw === null) {
         throw new Error('Invalid Open-Meteo temperature payload');
       }
-      const precipProb = Math.round(json.daily.precipitation_probability_max?.[idx] ?? 10);
-      const windSpeed = Math.round(
-        json.daily.wind_speed_10m_max?.[idx] ?? currentWindSpeed ?? 10
-      );
+      const precipProbNum = toFiniteOrNull(json.daily?.precipitation_probability_max?.[idx]);
+      const precipProb = precipProbNum !== null ? Math.round(precipProbNum) : null;
+      const dailyWindNum = toFiniteOrNull(json.daily?.wind_speed_10m_max?.[idx]);
+      const windSpeed =
+        dailyWindNum !== null
+          ? Math.round(dailyWindNum)
+          : currentWindSpeed !== undefined
+            ? currentWindSpeed
+            : null;
       const sunrise =
         typeof json.daily?.sunrise?.[idx] === 'string' ? json.daily.sunrise[idx] : null;
       const sunset =
         typeof json.daily?.sunset?.[idx] === 'string' ? json.daily.sunset[idx] : null;
-      const shortwaveRadiationSum = Number.isFinite(
-        Number(json.daily?.shortwave_radiation_sum?.[idx])
-      )
-        ? Number(json.daily.shortwave_radiation_sum[idx])
-        : undefined;
-      const cloudCover =
-        cur && Number.isFinite(Number(cur.cloud_cover)) ? Math.round(Number(cur.cloud_cover)) : undefined;
-      const visibilityM =
-        cur && Number.isFinite(Number(cur.visibility)) ? Math.round(Number(cur.visibility)) : undefined;
-      const directRadiation =
-        cur && Number.isFinite(Number(cur.direct_radiation))
-          ? Math.round(Number(cur.direct_radiation))
-          : undefined;
-      const diffuseRadiation =
-        cur && Number.isFinite(Number(cur.diffuse_radiation))
-          ? Math.round(Number(cur.diffuse_radiation))
-          : undefined;
-      const currentPrecipitation =
-        cur && Number.isFinite(Number(cur.precipitation)) ? Number(cur.precipitation) : undefined;
+      const shortwaveRadiationSumNum = toFiniteOrNull(json.daily?.shortwave_radiation_sum?.[idx]);
+      const shortwaveRadiationSum =
+        shortwaveRadiationSumNum !== null ? shortwaveRadiationSumNum : undefined;
+      const cloudCoverNum = cur ? toFiniteOrNull(cur.cloud_cover) : null;
+      const cloudCover = cloudCoverNum !== null ? Math.round(cloudCoverNum) : undefined;
+      const visibilityMNum = cur ? toFiniteOrNull(cur.visibility) : null;
+      const visibilityM = visibilityMNum !== null ? Math.round(visibilityMNum) : undefined;
+      const directRadiationNum = cur ? toFiniteOrNull(cur.direct_radiation) : null;
+      const directRadiation = directRadiationNum !== null ? Math.round(directRadiationNum) : undefined;
+      const diffuseRadiationNum = cur ? toFiniteOrNull(cur.diffuse_radiation) : null;
+      const diffuseRadiation = diffuseRadiationNum !== null ? Math.round(diffuseRadiationNum) : undefined;
+      const currentPrecipitationNum = cur ? toFiniteOrNull(cur.precipitation) : null;
+      const currentPrecipitation = currentPrecipitationNum !== null ? currentPrecipitationNum : undefined;
       const isDay = cur && (cur.is_day === 0 || cur.is_day === 1) ? Boolean(cur.is_day) : undefined;
-      const resolvedHumidity = currentHumidity ?? (precipProb >= 50 ? 78 : 50);
+      const resolvedHumidity = currentHumidity !== undefined ? currentHumidity : null;
       const roundedMin = Math.round(minRaw) || 0;
       const roundedMax = Math.round(maxRaw) || 0;
-      const feelsLikeMin = estimateFeelsLikeTemp({
-        tempC: roundedMin,
-        windSpeedKmh: windSpeed,
-        humidity: resolvedHumidity,
-      });
-      const feelsLikeMax = estimateFeelsLikeTemp({
-        tempC: roundedMax,
-        windSpeedKmh: windSpeed,
-        humidity: resolvedHumidity,
-      });
-      const feelsLikeTemp = estimateFeelsLikeTemp({
-        tempC: currentTemp !== undefined ? currentTemp : roundedMin * 0.45 + roundedMax * 0.55,
-        windSpeedKmh: currentWindSpeed ?? windSpeed,
-        humidity: resolvedHumidity,
-      });
+      const feelsLikeMin =
+        windSpeed !== null && resolvedHumidity !== null
+          ? estimateFeelsLikeTemp({
+              tempC: roundedMin,
+              windSpeedKmh: windSpeed,
+              humidity: resolvedHumidity,
+            })
+          : null;
+      const feelsLikeMax =
+        windSpeed !== null && resolvedHumidity !== null
+          ? estimateFeelsLikeTemp({
+              tempC: roundedMax,
+              windSpeedKmh: windSpeed,
+              humidity: resolvedHumidity,
+            })
+          : null;
+      const effectiveWindForFeels = currentWindSpeed ?? windSpeed;
+      const feelsLikeTemp =
+        effectiveWindForFeels !== null && resolvedHumidity !== null
+          ? estimateFeelsLikeTemp({
+              tempC: currentTemp !== undefined ? currentTemp : roundedMin * 0.45 + roundedMax * 0.55,
+              windSpeedKmh: effectiveWindForFeels,
+              humidity: resolvedHumidity,
+            })
+          : null;
       const estimatedUv =
         typeof directRadiation === 'number' && directRadiation > 0
           ? Math.min(11, Math.max(1, Math.round(directRadiation / 85)))
@@ -1116,9 +1140,10 @@ export async function fetchTomorrowWeather(
         cityName: city.name,
         latitude: city.lat,
         longitude: city.lon,
-        date: json.daily.time[idx] || targetDateStr,
+        date: dailyTimes[idx] || targetDateStr,
         dayTarget: resolvedDayTarget,
         scenarioKey: 'live',
+        source: 'open-meteo',
         weatherProvider: 'open_meteo',
         condition,
         weatherCode: code,
@@ -1131,7 +1156,11 @@ export async function fetchTomorrowWeather(
         uvIndex: estimatedUv,
         uvLevel: classifyUvLevel(estimatedUv),
         precipitationType:
-          code >= 71 && code <= 86 ? 'SNOW' : precipProb >= 45 || (code >= 51 && code <= 69) ? 'RAIN' : 'NONE',
+          code >= 71 && code <= 86
+            ? 'SNOW'
+            : (precipProb !== null && precipProb >= 45) || (code >= 51 && code <= 69)
+              ? 'RAIN'
+              : 'NONE',
         ...(currentWeatherCode !== undefined ? { currentWeatherCode } : {}),
         ...(currentWindSpeed !== undefined ? { currentWindSpeed } : {}),
         precipProb,
@@ -1346,9 +1375,17 @@ export function prepareWeatherRecommendationPlan(
   const dayLabelKo = weather?.dayTarget === 'tomorrow' ? '내일' : '오늘';
   let weatherTip = '';
   if (isRainy) {
-    weatherTip = `${dayLabelKo} 비 소식(${weather.precipProb}%)이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
+    const probPart =
+      typeof weather.precipProb === 'number' && Number.isFinite(weather.precipProb)
+        ? `(${Math.round(weather.precipProb)}%)`
+        : '';
+    weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
   } else if (isWindy) {
-    weatherTip = `강한 바람(풍속 ${weather.windSpeed}km/h)이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
+    const windPart =
+      typeof weather.windSpeed === 'number' && Number.isFinite(weather.windSpeed)
+        ? `(풍속 ${Math.round(weather.windSpeed)}km/h)`
+        : '';
+    weatherTip = `강한 바람${windPart}이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
   } else if (diurnalSwing >= 9) {
     weatherTip = `${dayLabelKo} 최저(${weather.tempMin}°C)와 최고(${weather.tempMax}°C) 기온 차가 ${diurnalSwing}°C로 큽니다. 얇은 이너 위에 탈착하기 좋은 아우터가 필수입니다.`;
   } else if (avgTemp <= 4) {
@@ -1431,7 +1468,7 @@ export function assembleWeatherRecommendationsResponse(
       isRaining: plan.weatherCtx.isRainy,
       isSnowy: plan.weatherCtx.isSnowy,
       isWindy: plan.weatherCtx.isWindy,
-      humidity: weather.humidity ?? (plan.weatherCtx.isRainy ? 78 : 50),
+      humidity: weather.humidity ?? null,
       summary: plan.weatherTip,
       weatherTip: plan.weatherTip,
     },

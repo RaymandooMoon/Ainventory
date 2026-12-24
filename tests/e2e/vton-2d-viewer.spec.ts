@@ -656,7 +656,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     }
     await expect(weatherPanel.locator('[data-weather-source-caption="true"]')).toBeVisible();
     await expect(weatherPanel.locator('[data-weather-source-caption="true"]')).toContainText(
-      'Open-Meteo'
+      /Open-Meteo|Google Weather|현재 불러오지 못했어요|Currently unavailable/
     );
 
     const liveScenarioBtn = weatherPanel.locator('button[data-weather-scenario="live"]');

@@ -79,10 +79,12 @@ import {
   STUDIO_TIMING_MS,
 } from './studio/outfitStudioConstants.ts';
 import {
+  buildStudioWeatherRequestKey,
   deduplicateSavedOutfits,
   doesGarmentMatchOccasion,
   getKnownStudioTemps,
   parseSeasons,
+  resolveCalendarWeatherRecord,
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
   resolveStudioCityDisplayLabel,
@@ -284,6 +286,39 @@ export default function OutfitStudioView({
   const [dayTarget, setDayTarget] = useState('today');
   const [gpsCoords] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
+  const [localDateKey, setLocalDateKey] = useState(() => getLocalDateKey());
+
+  useEffect(() => {
+    const syncLocalDate = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const nextKey = getLocalDateKey();
+      setLocalDateKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncLocalDate();
+      }
+    };
+    const timer = window.setInterval(syncLocalDate, 60_000);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  const currentWeatherRequestKey = useMemo(
+    () =>
+      buildStudioWeatherRequestKey({
+        scenarioKey,
+        dayTarget,
+        localDateKey,
+        cityKey,
+        selectedPlace,
+        gpsCoords,
+      }),
+    [scenarioKey, dayTarget, localDateKey, cityKey, selectedPlace, gpsCoords]
+  );
 
   const [stylingPref, setStylingPref] = useState(() => getStoredStylingPreference());
   const stylingPrefRef = useRef(stylingPref);
@@ -509,7 +544,7 @@ export default function OutfitStudioView({
     }
   }, [weatherSnapshotScopeKey, rawSlots, activeRecId, manualRainUmbrellaCleared]);
 
-  const initialLookCacheScopeKey = `${activeCloset || 'sample'}:${effectiveGender}:${lookStyleConfig.look1Style}:${getLocalDateKey()}`;
+  const initialLookCacheScopeKey = `${activeCloset || 'sample'}:${effectiveGender}:${lookStyleConfig.look1Style}:${localDateKey}`;
 
   // Hydrate demo showcase or today's cached AI Look 1 immediately as soon as garments load;
   // on a cold boot without a cached Look 1, wait cleanly for /weather/recommendations instead of
@@ -587,9 +622,21 @@ export default function OutfitStudioView({
       .then(/** @param {{ weather?: Record<string, any>, recommendations?: any[] }} rawData */ async (rawData) => {
         if (cancelled) return;
         let data = rawData;
-        const rawLiveUnavailable = Boolean(
-          rawData?.weather?.fallbackUsed || rawData?.weather?.weatherUnavailable
-        );
+        const hasUsableLiveTemp = (w) =>
+          Boolean(
+            w &&
+              ((typeof w.currentTemp === 'number' && Number.isFinite(w.currentTemp)) ||
+                (typeof w.tempMin === 'number' &&
+                  Number.isFinite(w.tempMin) &&
+                  typeof w.tempMax === 'number' &&
+                  Number.isFinite(w.tempMax)))
+          );
+        const rawLiveUnavailable =
+          !rawData?.weather ||
+          Boolean(rawData.weather.fallbackUsed) ||
+          Boolean(rawData.weather.weatherUnavailable) ||
+          rawData.weather.isSimulated === true ||
+          !hasUsableLiveTemp(rawData.weather);
         if (scenarioKey === 'live' && rawLiveUnavailable) {
           const fallbackCity =
             CITY_COORDS.find((c) => c.key === cityKey) ||
@@ -623,10 +670,14 @@ export default function OutfitStudioView({
           if (cancelled) return;
           if (rescuedWeather) {
             const mergedWeather = {
-              ...(rawData?.weather || {}),
+              ...(rawData?.weather?.quotaFallbackTriggered
+                ? { quotaFallbackTriggered: true }
+                : {}),
               ...rescuedWeather,
+              source: 'open-meteo',
               scenarioKey: 'live',
               dayTarget,
+              requestKey: currentWeatherRequestKey,
               fallbackUsed: false,
               weatherUnavailable: false,
               isSimulated: false,
@@ -640,7 +691,11 @@ export default function OutfitStudioView({
         }
         if (
           scenarioKey === 'live' &&
-          (!data?.weather || data.weather.fallbackUsed || data.weather.weatherUnavailable)
+          (!data?.weather ||
+            data.weather.fallbackUsed ||
+            data.weather.weatherUnavailable ||
+            data.weather.isSimulated === true ||
+            !hasUsableLiveTemp(data.weather))
         ) {
           const rawW = data?.weather || {};
           data = {
@@ -658,6 +713,7 @@ export default function OutfitStudioView({
               ...(rawW.quotaFallbackTriggered ? { quotaFallbackTriggered: true } : {}),
               scenarioKey: 'live',
               dayTarget,
+              requestKey: currentWeatherRequestKey,
               weatherUnavailable: true,
               fallbackUsed: Boolean(rawW.fallbackUsed),
               isRainy: false,
@@ -673,6 +729,7 @@ export default function OutfitStudioView({
               ...data.weather,
               scenarioKey,
               dayTarget,
+              requestKey: currentWeatherRequestKey,
             },
           };
         }
@@ -680,17 +737,15 @@ export default function OutfitStudioView({
           notifyGmpQuotaExceeded();
         }
         setWeatherPayload(data);
-        if (
-          scenarioKey === 'live' &&
-          dayTarget === 'today' &&
-          data?.weather &&
-          !data.weather.fallbackUsed &&
-          !data.weather.weatherUnavailable
-        ) {
-          syncLiveWeatherSurface(data.weather);
+        const effectiveW = resolveEffectiveStudioWeather(
+          data?.weather,
+          scenarioKey,
+          dayTarget,
+          currentWeatherRequestKey
+        );
+        if (scenarioKey === 'live' && dayTarget === 'today' && effectiveW.reading === 'live') {
+          syncLiveWeatherSurface(effectiveW);
         }
-
-        const effectiveW = resolveEffectiveStudioWeather(data?.weather, scenarioKey, dayTarget);
         const internalCalcWeather =
           effectiveW.reading === 'unavailable'
             ? { ...effectiveW, avgTemp: LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp }
@@ -802,6 +857,7 @@ export default function OutfitStudioView({
                 '서울',
               scenarioKey,
               dayTarget,
+              requestKey: currentWeatherRequestKey,
               weatherUnavailable: true,
               fallbackUsed: true,
               isRainy: false,
@@ -831,6 +887,7 @@ export default function OutfitStudioView({
     cityKey,
     scenarioKey,
     dayTarget,
+    currentWeatherRequestKey,
     gpsCoords,
     selectedPlace,
     skinProfile,
@@ -845,8 +902,14 @@ export default function OutfitStudioView({
   ]);
 
   const weather = useMemo(
-    () => resolveEffectiveStudioWeather(weatherPayload?.weather, scenarioKey, dayTarget),
-    [weatherPayload, scenarioKey, dayTarget]
+    () =>
+      resolveEffectiveStudioWeather(
+        weatherPayload?.weather,
+        scenarioKey,
+        dayTarget,
+        currentWeatherRequestKey
+      ),
+    [weatherPayload, scenarioKey, dayTarget, currentWeatherRequestKey]
   );
 
   const isRainyWeatherActive = Boolean(
@@ -1831,11 +1894,11 @@ export default function OutfitStudioView({
     if (ownedEquipped.length === 0) return;
     setLoggingTomorrow(true);
     try {
-      const targetDate =
-        weather?.date ||
-        (dayTarget === 'tomorrow'
-          ? getLocalDateKey(new Date(Date.now() + 86400000))
-          : getLocalDateKey());
+      const targetDateObj = new Date();
+      if (dayTarget === 'tomorrow') {
+        targetDateObj.setDate(targetDateObj.getDate() + 1);
+      }
+      const targetDate = getLocalDateKey(targetDateObj);
       const labelTitle =
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         tx(
@@ -1847,7 +1910,7 @@ export default function OutfitStudioView({
         );
       const knownTemps = getKnownStudioTemps(weather);
       const tempRangeSuffix =
-        knownTemps.min !== null && knownTemps.max !== null
+        weather?.reading === 'live' && knownTemps.min !== null && knownTemps.max !== null
           ? ` (${knownTemps.min}°/${knownTemps.max}°)`
           : '';
       await apiFetch('/calendar', {
@@ -1949,16 +2012,14 @@ export default function OutfitStudioView({
         }),
       });
 
-      const targetDate =
-        weather?.date && /^\d{4}-\d{2}-\d{2}$/.test(String(weather.date))
-          ? String(weather.date)
-          : dayTarget === 'tomorrow'
-            ? getLocalDateKey(new Date(Date.now() + 86400000))
-            : getLocalDateKey(new Date());
+      const targetDateObj = new Date();
+      if (dayTarget === 'tomorrow') {
+        targetDateObj.setDate(targetDateObj.getDate() + 1);
+      }
+      const targetDate = getLocalDateKey(targetDateObj);
 
       // 기록에는 실제로 읽은 날씨만 남깁니다. 골라 본 연출 날씨는 그날의 날씨가 아닙니다.
-      const isWeatherKnown = weather?.reading === 'live';
-      const knownTemps = getKnownStudioTemps(weather);
+      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather);
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
@@ -1966,8 +2027,8 @@ export default function OutfitStudioView({
           worn_date: targetDate,
           outfit_id: savedOutfitRes?.id ?? null,
           item_ids: ownedEquipped.map((g) => g.id),
-          weather_summary: isWeatherKnown ? weather?.condition || '' : '',
-          temp_c: isWeatherKnown ? knownTemps.avg : null,
+          weather_summary,
+          temp_c,
           status: dayTarget === 'tomorrow' ? 'planned' : 'worn',
           note: title,
         }),
@@ -2015,8 +2076,7 @@ export default function OutfitStudioView({
           .map((g) => resolveGarmentDisplayName(g, lang))
           .join(' · ');
       // 기록에는 실제로 읽은 날씨만 남깁니다. 골라 본 연출 날씨는 그날의 날씨가 아닙니다.
-      const isWeatherKnown = weather?.reading === 'live';
-      const knownTemps = getKnownStudioTemps(weather);
+      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather);
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
@@ -2024,8 +2084,8 @@ export default function OutfitStudioView({
           worn_date: todayKey,
           outfit_id: null,
           item_ids: ownedEquipped.map((g) => g.id),
-          weather_summary: isWeatherKnown ? weather?.condition || '' : '',
-          temp_c: isWeatherKnown ? knownTemps.avg : null,
+          weather_summary,
+          temp_c,
           status: 'worn',
           note: title,
         }),
@@ -2264,12 +2324,15 @@ export default function OutfitStudioView({
     localizeOutfitTitle(activeRecommendation?.title, lang) ||
     tx(lang, '오늘의 코디', 'Today Look');
 
-  const isWeatherKnown = weather?.reading === 'live' || weather?.reading === 'scenario';
   const knownWeatherTemps = getKnownStudioTemps(weather);
   const resolvedOotdWeatherLabel =
-    isWeatherKnown && weather?.condition
-      ? `${weather.condition}${knownWeatherTemps.avg !== null ? ` ${knownWeatherTemps.avg}°C` : ''}`
-      : '';
+    weather?.reading === 'scenario'
+      ? weather?.condition
+        ? tx(lang, `연출 날씨 · ${weather.condition}`, `Simulated · ${weather.condition}`)
+        : tx(lang, '연출 날씨', 'Simulated')
+      : weather?.reading === 'live' && weather?.condition
+        ? `${weather.condition}${knownWeatherTemps.avg !== null ? ` ${knownWeatherTemps.avg}°C` : ''}`
+        : '';
   const islandHeaderTempBadge =
     knownWeatherTemps.current !== null && scenarioKey === 'live' && dayTarget !== 'tomorrow'
       ? `${knownWeatherTemps.current}°C`

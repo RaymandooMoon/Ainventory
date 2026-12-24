@@ -152,7 +152,9 @@ describe('snowSeason', () => {
     assert.equal(selectFreshCurrentWeatherObservation([{ fetchedAt, data }], fetchedAt), null);
     const current = normalizeGoogleWeatherResponses({
       currentPayload: { weatherCondition: { type: 'SNOW' }, temperature: { degrees: -2 } },
-      dailyPayload: null,
+      dailyPayload: {
+        forecastDays: [{ minTemperature: { degrees: -4 }, maxTemperature: { degrees: 1 } }],
+      },
       alertsPayload: null,
       cityKey: 'seoul',
       cityName: 'Seoul',

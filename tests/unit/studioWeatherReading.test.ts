@@ -2,12 +2,17 @@ import type { GarmentRecord } from '../../src/contracts/carbonDesignContract.ts'
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildStudioWeatherRequestKey,
   getKnownStudioTemps,
+  resolveCalendarWeatherRecord,
   resolveEffectiveStudioWeather,
   type StudioWeatherData,
 } from '../../src/components/studio/outfitStudioFormatters.ts';
 import { buildStudioSwapSuggestions } from '../../src/services/a2uiDecisionSurfaces.ts';
-import { getWeatherStageBadgeMeta } from '../../src/services/weatherPromptBuilder.ts';
+import {
+  getWeatherStageBadgeMeta,
+  normalizeRawWeatherToContext,
+} from '../../src/services/weatherPromptBuilder.ts';
 import {
   buildItemSelectionReason,
   buildOutfitExplanation,
@@ -355,5 +360,206 @@ describe('studio weather reading state', () => {
       min: null,
       max: null,
     });
+  });
+
+  it('gives pending when requestKey differs by place, day, or date (or is missing)', () => {
+    const seoulTodayKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-24',
+      cityKey: 'seoul',
+    });
+    const busanTodayKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-24',
+      cityKey: 'busan',
+    });
+    const seoulTomorrowKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'tomorrow',
+      localDateKey: '2026-12-24',
+      cityKey: 'seoul',
+    });
+    const seoulNextDateKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-25',
+      cityKey: 'seoul',
+    });
+    const placeAKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-24',
+      cityKey: 'seoul',
+      selectedPlace: { lat: 37.5665, lng: 126.978 },
+    });
+    const placeBKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-24',
+      cityKey: 'seoul',
+      selectedPlace: { lat: 35.1796, lng: 129.0756 },
+    });
+    const gpsKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-24',
+      cityKey: 'gps',
+      gpsCoords: { lat: 37.5512, lon: 126.9245 },
+    });
+
+    assert.notEqual(placeAKey, placeBKey);
+    assert.notEqual(placeAKey, seoulTodayKey);
+    assert.ok(gpsKey.endsWith('|gps:37.55,126.92'));
+
+    const stamped: StudioWeatherData = {
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      requestKey: seoulTodayKey,
+      cityName: '서울',
+      currentTemp: 12,
+      tempMin: 6,
+      tempMax: 15,
+      avgTemp: 11,
+      condition: '맑음',
+    };
+
+    assert.equal(resolveEffectiveStudioWeather(stamped, 'live', 'today', seoulTodayKey).reading, 'live');
+    assert.equal(resolveEffectiveStudioWeather(stamped, 'live', 'today').reading, 'live');
+
+    for (const [label, key, targetDay] of [
+      ['city mismatch', busanTodayKey, 'today'],
+      ['place coord mismatch', placeBKey, 'today'],
+      ['day mismatch', seoulTomorrowKey, 'tomorrow'],
+      ['date mismatch', seoulNextDateKey, 'today'],
+    ] as const) {
+      const result = resolveEffectiveStudioWeather(stamped, 'live', targetDay, key);
+      assert.equal(result.reading, 'pending', label);
+      assertNoForecastFields(result);
+    }
+
+    const unstamped: StudioWeatherData = {
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      cityName: '서울',
+      currentTemp: 12,
+      tempMin: 6,
+      tempMax: 15,
+      avgTemp: 11,
+      condition: '맑음',
+    };
+    const unstampedResult = resolveEffectiveStudioWeather(unstamped, 'live', 'today', seoulTodayKey);
+    assert.equal(unstampedResult.reading, 'pending');
+    assertNoForecastFields(unstampedResult);
+  });
+
+  it('marks simulated and temperature-less live payloads as unavailable', () => {
+    const simulated = resolveEffectiveStudioWeather(
+      {
+        scenarioKey: 'live',
+        dayTarget: 'today',
+        isSimulated: true,
+        currentTemp: 14,
+        tempMin: 9,
+        tempMax: 18,
+        condition: '맑음',
+      },
+      'live',
+      'today'
+    );
+    assert.equal(simulated.reading, 'unavailable');
+    assertNoForecastFields(simulated);
+
+    const noTempCases: StudioWeatherData[] = [
+      { scenarioKey: 'live', dayTarget: 'today', condition: '맑음' },
+      { scenarioKey: 'live', dayTarget: 'today', avgTemp: 15, condition: '맑음' },
+      { scenarioKey: 'live', dayTarget: 'today', tempMin: 9, condition: '맑음' },
+      { scenarioKey: 'live', dayTarget: 'today', tempMax: 18, condition: '맑음' },
+      {
+        scenarioKey: 'live',
+        dayTarget: 'today',
+        currentTemp: Number.NaN,
+        tempMin: Number.NaN,
+        tempMax: 18,
+      },
+    ];
+    for (const payload of noTempCases) {
+      const resolved = resolveEffectiveStudioWeather(payload, 'live', 'today');
+      assert.equal(resolved.reading, 'unavailable');
+      assertNoForecastFields(resolved);
+    }
+
+    const zeroCurrent = resolveEffectiveStudioWeather(
+      { scenarioKey: 'live', dayTarget: 'today', currentTemp: 0, condition: '맑음' },
+      'live',
+      'today'
+    );
+    assert.equal(zeroCurrent.reading, 'live');
+    assert.equal(getKnownStudioTemps(zeroCurrent).current, 0);
+
+    const minMaxOnly = resolveEffectiveStudioWeather(
+      { scenarioKey: 'live', dayTarget: 'today', tempMin: 3, tempMax: 11, condition: '맑음' },
+      'live',
+      'today'
+    );
+    assert.equal(minMaxOnly.reading, 'live');
+  });
+
+  it('records no weather fields when saving while pending, unavailable, or scenario', () => {
+    assert.deepEqual(resolveCalendarWeatherRecord({ reading: 'pending', condition: '맑음', avgTemp: 14 }), {
+      weather_summary: '',
+      temp_c: null,
+    });
+    assert.deepEqual(
+      resolveCalendarWeatherRecord({ reading: 'unavailable', condition: '비', avgTemp: 11 }),
+      { weather_summary: '', temp_c: null }
+    );
+    assert.deepEqual(
+      resolveCalendarWeatherRecord({ reading: 'scenario', condition: '한파', avgTemp: -7 }),
+      { weather_summary: '', temp_c: null }
+    );
+    assert.deepEqual(
+      resolveCalendarWeatherRecord({ reading: 'live', condition: '맑음', avgTemp: 15.4 }),
+      { weather_summary: '맑음', temp_c: 15 }
+    );
+    assert.deepEqual(
+      resolveCalendarWeatherRecord({ reading: 'live', currentTemp: 12 }),
+      { weather_summary: '', temp_c: null }
+    );
+  });
+
+  it('leaves temperature out in weatherPromptBuilder when unknown (no 16° or 0°/0°)', () => {
+    const emptyCtx = normalizeRawWeatherToContext({ mode: 'realtime' });
+    assert.equal(emptyCtx.temperature, null);
+
+    const liveNullTempCtx = normalizeRawWeatherToContext({
+      reading: 'live',
+      tempMin: null,
+      tempMax: null,
+      avgTemp: null,
+      currentTemp: null,
+    });
+    assert.equal(liveNullTempCtx.temperature, null);
+
+    const badgeNoTemp = getWeatherStageBadgeMeta(
+      { reading: 'live', tempMin: null, tempMax: null, currentTemp: null, condition: '흐림' },
+      'ko'
+    );
+    assert.equal(badgeNoTemp.tempText, '');
+    assert.doesNotMatch(badgeNoTemp.fullText, /0°\/0°/);
+    assert.doesNotMatch(badgeNoTemp.fullText, /16°/);
+    assert.doesNotMatch(badgeNoTemp.fullText, /\d/);
+
+    const badgeCurrentOnly = getWeatherStageBadgeMeta(
+      { reading: 'live', tempMin: null, tempMax: null, currentTemp: 14.2, condition: '맑음' },
+      'en'
+    );
+    assert.equal(badgeCurrentOnly.tempText, '14°');
+    assert.doesNotMatch(badgeCurrentOnly.fullText, /0°\/0°/);
+
+    const badgeWithoutReading = getWeatherStageBadgeMeta({ mode: 'realtime' }, 'ko');
+    assert.equal(badgeWithoutReading.tempText, '');
+    assert.doesNotMatch(badgeWithoutReading.fullText, /16°/);
   });
 });

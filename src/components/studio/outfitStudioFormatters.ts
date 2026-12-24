@@ -1,4 +1,5 @@
 import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
+import { getKnownStudioTemps, type StudioKnownTemps } from '../../utils/studioKnownTemps.ts';
 import {
   mapGarmentToFittingSlot,
   resolveParentFittingTab,
@@ -30,6 +31,8 @@ import {
   type ScenarioWeatherPresetKey,
   type StudioCityOption,
 } from './outfitStudioConstants.ts';
+
+export { getKnownStudioTemps, type StudioKnownTemps };
 
 export interface GarmentDetailsLike {
   readonly belt_compatible?: boolean;
@@ -66,15 +69,25 @@ export interface BagCarryBadge {
 
 export type StudioWeatherReading = 'live' | 'scenario' | 'pending' | 'unavailable';
 
-export interface StudioKnownTemps {
-  readonly current: number | null;
-  readonly avg: number | null;
-  readonly min: number | null;
-  readonly max: number | null;
+export interface StudioWeatherRequestKeyInput {
+  readonly scenarioKey: string;
+  readonly dayTarget: string;
+  readonly localDateKey: string;
+  readonly cityKey?: string | null;
+  readonly selectedPlace?: {
+    readonly lat?: number | null;
+    readonly lng?: number | null;
+  } | null;
+  readonly gpsCoords?: {
+    readonly lat?: number | null;
+    readonly lon?: number | null;
+  } | null;
 }
 
 export interface StudioWeatherData {
   readonly reading?: StudioWeatherReading;
+  readonly requestKey?: string;
+  readonly source?: 'google' | 'open-meteo' | string;
   readonly cityKey?: string;
   readonly cityName?: string;
   readonly condition?: string;
@@ -86,13 +99,14 @@ export interface StudioWeatherData {
   readonly tempMin?: number;
   readonly tempMax?: number;
   readonly avgTemp?: number;
-  readonly precipProb?: number;
-  readonly windSpeed?: number;
-  readonly humidity?: number;
+  readonly precipProb?: number | null;
+  readonly windSpeed?: number | null;
+  readonly humidity?: number | null;
   readonly uvIndex?: number;
   readonly weatherTip?: string;
   readonly sunrise?: string | null;
   readonly sunset?: string | null;
+  readonly isSimulated?: boolean;
   readonly fallbackUsed?: boolean;
   readonly weatherUnavailable?: boolean;
   readonly isRainy?: boolean;
@@ -104,21 +118,43 @@ export interface StudioWeatherData {
   readonly [key: string]: unknown;
 }
 
-function toFiniteRoundedTemp(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null;
+function hasFiniteTempValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
-export function getKnownStudioTemps(
-  weather: StudioWeatherData | null | undefined
-): StudioKnownTemps {
-  if (!weather || (weather.reading !== 'live' && weather.reading !== 'scenario')) {
-    return { current: null, avg: null, min: null, max: null };
+export function buildStudioWeatherRequestKey(input: StudioWeatherRequestKeyInput): string {
+  let placePart = input.cityKey || 'seoul';
+  if (
+    input.selectedPlace &&
+    typeof input.selectedPlace.lat === 'number' &&
+    Number.isFinite(input.selectedPlace.lat) &&
+    typeof input.selectedPlace.lng === 'number' &&
+    Number.isFinite(input.selectedPlace.lng)
+  ) {
+    placePart = `place:${input.selectedPlace.lat.toFixed(2)},${input.selectedPlace.lng.toFixed(2)}`;
+  } else if (
+    input.cityKey === 'gps' &&
+    input.gpsCoords &&
+    typeof input.gpsCoords.lat === 'number' &&
+    Number.isFinite(input.gpsCoords.lat) &&
+    typeof input.gpsCoords.lon === 'number' &&
+    Number.isFinite(input.gpsCoords.lon)
+  ) {
+    placePart = `gps:${input.gpsCoords.lat.toFixed(2)},${input.gpsCoords.lon.toFixed(2)}`;
   }
+  return `${input.scenarioKey}|${input.dayTarget}|${input.localDateKey}|${placePart}`;
+}
+
+export function resolveCalendarWeatherRecord(
+  weather: StudioWeatherData | null | undefined
+): { readonly weather_summary: string; readonly temp_c: number | null } {
+  if (weather?.reading !== 'live') {
+    return { weather_summary: '', temp_c: null };
+  }
+  const knownTemps = getKnownStudioTemps(weather);
   return {
-    current: toFiniteRoundedTemp(weather.currentTemp),
-    avg: toFiniteRoundedTemp(weather.avgTemp),
-    min: toFiniteRoundedTemp(weather.tempMin),
-    max: toFiniteRoundedTemp(weather.tempMax),
+    weather_summary: typeof weather.condition === 'string' ? weather.condition : '',
+    temp_c: knownTemps.avg,
   };
 }
 
@@ -380,11 +416,17 @@ function isScenarioWeatherPresetKey(key: string): key is ScenarioWeatherPresetKe
 export function resolveEffectiveStudioWeather(
   rawWeather: StudioWeatherData | null | undefined,
   scenarioKey: string,
-  dayTarget: string
+  dayTarget: string,
+  expectedRequestKey?: string
 ): StudioWeatherData {
   const raw = rawWeather || null;
+  const rawMatchesRequest =
+    !expectedRequestKey || Boolean(raw && raw.requestKey === expectedRequestKey);
   const rawMatchesScenario = Boolean(
-    raw && raw.scenarioKey === scenarioKey && (!raw.dayTarget || raw.dayTarget === dayTarget)
+    raw &&
+      raw.scenarioKey === scenarioKey &&
+      (!raw.dayTarget || raw.dayTarget === dayTarget) &&
+      rawMatchesRequest
   );
 
   if (isScenarioWeatherPresetKey(scenarioKey)) {
@@ -439,13 +481,23 @@ export function resolveEffectiveStudioWeather(
     };
   }
 
-  if (raw.weatherUnavailable === true || raw.fallbackUsed === true) {
+  const hasUsableObservationTemp =
+    hasFiniteTempValue(raw.currentTemp) ||
+    (hasFiniteTempValue(raw.tempMin) && hasFiniteTempValue(raw.tempMax));
+
+  if (
+    raw.weatherUnavailable === true ||
+    raw.fallbackUsed === true ||
+    raw.isSimulated === true ||
+    !hasUsableObservationTemp
+  ) {
     return {
       ...(raw.cityKey ? { cityKey: raw.cityKey } : {}),
       cityName: raw.cityName || '서울',
       ...(raw.date ? { date: raw.date } : {}),
       ...(raw.latitude !== undefined ? { latitude: raw.latitude } : {}),
       ...(raw.longitude !== undefined ? { longitude: raw.longitude } : {}),
+      ...(raw.requestKey ? { requestKey: raw.requestKey } : {}),
       dayTarget: raw.dayTarget || dayTarget,
       scenarioKey: 'live',
       reading: 'unavailable',

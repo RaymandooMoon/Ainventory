@@ -191,7 +191,7 @@ describe('outfitStudioFormatters (pure studio formatting & weather resolution)',
     assert.equal(liveFallback.tempMax, undefined);
 
     const liveMatched = resolveEffectiveStudioWeather(
-      { scenarioKey: 'live', avgTemp: 21, cityName: '도쿄' },
+      { scenarioKey: 'live', currentTemp: 21, avgTemp: 21, cityName: '도쿄' },
       'live',
       'today'
     );

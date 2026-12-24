@@ -911,7 +911,7 @@ export function buildStudioSwapSuggestions(params: {
     readonly avgTemp?: number;
     readonly isRainy?: boolean;
     readonly isRaining?: boolean;
-    readonly precipProb?: number;
+    readonly precipProb?: number | null;
   } | null;
 }): StudioSwapSuggestion[] {
   const { data, garments, weather } = params;

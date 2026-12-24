@@ -1,4 +1,6 @@
+import type { StudioWeatherData } from '../components/studio/outfitStudioFormatters.ts';
 import { classifyInBodyType } from '../shared/inbodyBodyType.js';
+import { getKnownStudioTemps } from '../utils/studioKnownTemps.ts';
 import { resolveBagCarryAnatomy, type DominantHand } from './vtonQualityControl.ts';
 
 export type WeatherMode =
@@ -23,7 +25,7 @@ export type EffectiveWeatherMode = Exclude<WeatherMode, 'realtime'>;
 export interface WeatherContextInput {
   mode?: WeatherMode;
   selectedMode?: WeatherMode;
-  temperature: number;
+  temperature: number | null;
   feelsLike?: number;
   liveCondition?: EffectiveWeatherMode;
 }
@@ -285,9 +287,19 @@ export function resolveEffectiveWeather(
 ): EffectiveWeatherMode {
   const activeMode = input.mode ?? input.selectedMode ?? 'realtime';
   if (activeMode !== 'realtime') return activeMode;
-  const feels = input.feelsLike ?? input.temperature;
-  if (input.temperature <= -5 || feels <= -10) return 'coldwave';
-  if (input.temperature >= 31 || feels >= 33) return 'heatwave';
+  const hasTemp = typeof input.temperature === 'number' && Number.isFinite(input.temperature);
+  const feels =
+    typeof input.feelsLike === 'number' && Number.isFinite(input.feelsLike)
+      ? input.feelsLike
+      : hasTemp
+        ? input.temperature
+        : null;
+  if ((hasTemp && (input.temperature as number) <= -5) || (feels !== null && feels <= -10)) {
+    return 'coldwave';
+  }
+  if ((hasTemp && (input.temperature as number) >= 31) || (feels !== null && feels >= 33)) {
+    return 'heatwave';
+  }
   return input.liveCondition ?? 'clear';
 }
 
@@ -501,7 +513,7 @@ function mapScenarioTokenToWeatherMode(token: string): WeatherMode | null {
 
 export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherContextInput {
   if (!rawWeather) {
-    return { mode: 'clear', temperature: 16 };
+    return { mode: 'clear', temperature: null };
   }
 
   if (typeof rawWeather === 'string') {
@@ -526,7 +538,7 @@ export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherConte
       return { mode: mapped, temperature: defaultTempByMode[mapped] };
     }
     const inferred = inferLiveConditionFromRaw({ condition: rawWeather });
-    return { mode: 'realtime', temperature: 16, liveCondition: inferred };
+    return { mode: 'realtime', temperature: null, liveCondition: inferred };
   }
 
   if (typeof rawWeather === 'object' && rawWeather !== null) {
@@ -534,10 +546,26 @@ export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherConte
     const explicitToken = String(rec.mode ?? rec.scenarioKey ?? rec.scenario ?? '');
     const explicitMode = mapScenarioTokenToWeatherMode(explicitToken);
 
-    const tempMin = Number(rec.tempMin ?? rec.temperatureMin ?? NaN);
-    const tempMax = Number(rec.tempMax ?? rec.temperatureMax ?? NaN);
-    const directTemp = Number(rec.temperature ?? rec.avgTemp ?? rec.temp ?? NaN);
-    const temperature = Number.isFinite(directTemp)
+    const toFiniteNum = (val: unknown): number =>
+      val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val))
+        ? Number(val)
+        : NaN;
+    const hasExplicitReading =
+      rec.reading === 'live' ||
+      rec.reading === 'scenario' ||
+      rec.reading === 'pending' ||
+      rec.reading === 'unavailable';
+    const knownTemps = getKnownStudioTemps(rec as StudioWeatherData);
+    const tempMin = hasExplicitReading
+      ? (knownTemps.min ?? NaN)
+      : toFiniteNum(rec.tempMin ?? rec.temperatureMin);
+    const tempMax = hasExplicitReading
+      ? (knownTemps.max ?? NaN)
+      : toFiniteNum(rec.tempMax ?? rec.temperatureMax);
+    const directTemp = hasExplicitReading
+      ? (knownTemps.avg ?? knownTemps.current ?? NaN)
+      : toFiniteNum(rec.temperature ?? rec.avgTemp ?? rec.temp);
+    const temperature: number | null = Number.isFinite(directTemp)
       ? directTemp
       : Number.isFinite(tempMin) && Number.isFinite(tempMax)
         ? // In cold/winter conditions, weight toward morning low so sub-zero coldwave triggers accurately
@@ -550,13 +578,13 @@ export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherConte
           ? tempMin
           : Number.isFinite(tempMax)
             ? tempMax
-            : 16;
+            : null;
 
-    const rawFeels = Number(rec.feelsLike ?? rec.apparentTemp ?? NaN);
-    const windSpeed = Number(rec.windSpeed ?? 0);
+    const rawFeels = toFiniteNum(rec.feelsLike ?? rec.apparentTemp);
+    const windSpeed = toFiniteNum(rec.windSpeed);
     const feelsLike = Number.isFinite(rawFeels)
       ? rawFeels
-      : temperature <= 5 && windSpeed >= 20
+      : temperature !== null && temperature <= 5 && Number.isFinite(windSpeed) && windSpeed >= 20
         ? Math.round(temperature - Math.min(8, windSpeed * 0.22))
         : undefined;
 
@@ -587,7 +615,7 @@ export function normalizeRawWeatherToContext(rawWeather?: unknown): WeatherConte
     };
   }
 
-  return { mode: 'clear', temperature: 16 };
+  return { mode: 'clear', temperature: null };
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -1182,12 +1210,15 @@ export function getWeatherStageBadgeMeta(
   };
 
   const entry = labels[effectiveWeather] || labels.clear;
-  const tMin = Number(rawWeather?.tempMin);
-  const tMax = Number(rawWeather?.tempMax);
+  const knownTemps = getKnownStudioTemps(rawWeather as StudioWeatherData | null | undefined);
   const tempText =
-    Number.isFinite(tMin) && Number.isFinite(tMax)
-      ? `${Math.round(tMin)}°/${Math.round(tMax)}°`
-      : `${Math.round(ctx.temperature)}°`;
+    knownTemps.min !== null && knownTemps.max !== null
+      ? `${knownTemps.min}°/${knownTemps.max}°`
+      : knownTemps.current !== null
+        ? `${knownTemps.current}°`
+        : knownTemps.avg !== null
+          ? `${knownTemps.avg}°`
+          : '';
 
   const curationLabel = isEn ? entry.enCuration : entry.koCuration;
   const weatherLabel = isEn ? entry.enWeather : entry.koWeather;
@@ -1197,6 +1228,8 @@ export function getWeatherStageBadgeMeta(
     curationLabel,
     weatherLabel,
     tempText,
-    fullText: `${curationLabel} | ${weatherLabel} ${tempText}`,
+    fullText: tempText
+      ? `${curationLabel} | ${weatherLabel} ${tempText}`
+      : `${curationLabel} | ${weatherLabel}`,
   };
 }

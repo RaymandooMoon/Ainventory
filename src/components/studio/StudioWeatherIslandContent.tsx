@@ -339,17 +339,13 @@ function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { reado
     scenarioKey
   );
   const sourceCaption =
-    weather?.fallbackUsed && scenarioKey === 'live'
-      ? tx(
-          lang,
-          '기상 정보: 오프라인 기본 예보 (네트워크 연결 확인 필요)',
-          'Weather source: Offline fallback estimate (check network connection)'
-        )
-      : tx(
-          lang,
-          '기상 정보 출처: Open-Meteo 예보 API (기상청·글로벌 수치예보 연동)',
-          'Weather source: Open-Meteo Forecast API (KMA & Global NWP)'
-        );
+    weather?.reading === 'scenario'
+      ? tx(lang, '연출한 날씨예요. 실제 예보가 아니에요.', 'Simulated weather, not a forecast.')
+      : weather?.source === 'google'
+        ? tx(lang, '기상 정보 출처: Google Weather', 'Weather source: Google Weather')
+        : weather?.source === 'open-meteo'
+          ? tx(lang, '기상 정보 출처: Open-Meteo 예보 API', 'Weather source: Open-Meteo Forecast API')
+          : null;
   return (
     <>
       <p className="weather-popup-tip">
@@ -359,9 +355,11 @@ function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { reado
         <strong>{tx(lang, `배경 효과 · ${effectInfo.label}`, `Backdrop · ${effectInfo.label}`)}</strong>
         <span> — {effectInfo.reason}</span>
       </p>
-      <p className="weather-popup-source-caption" data-weather-source-caption="true">
-        {sourceCaption}
-      </p>
+      {sourceCaption && (
+        <p className="weather-popup-source-caption" data-weather-source-caption="true">
+          {sourceCaption}
+        </p>
+      )}
     </>
   );
 }
