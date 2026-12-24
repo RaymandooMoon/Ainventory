@@ -807,6 +807,45 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     }
   });
 
+  it('clears the note and cost of a member who leaves while the garment stays, and keeps the others', async () => {
+    const owner = await createMember('life_leave_owner');
+    const guest = await createMember('life_leave_guest');
+    const today = lifeServiceMod.getSeoulTodayIso();
+    const ownerRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(owner.id);
+    const guestRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(guest.id);
+    const invite = await closetServiceMod.createClosetInvitation(db, ownerRow, {
+      closetKey: owner.defaultCloset,
+      mode: 'invite',
+      channel: 'link',
+    });
+    assert.equal(
+      (await closetServiceMod.acceptClosetInvitation(db, invite.rawToken, guestRow)).ok,
+      true
+    );
+    for (const [token, note, cost] of [
+      [guest.token, '나간 사람 메모', 3000],
+      [owner.token, '남은 사람 메모', 4000],
+    ] as const) {
+      const res = await api('POST', `/garments/${owner.garmentId}/life`, token, {
+        kind: 'wash',
+        eventDate: today,
+        method: 'home',
+        note,
+        cost,
+      });
+      assert.equal(res.status, 201);
+    }
+    const left = await closetServiceMod.leaveSharedCloset(db, guestRow, owner.defaultCloset, {
+      reclaimOwnedItems: false,
+    });
+    assert.equal(left.ok, true);
+    const events = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token)).json
+      .events as LifeEventDto[];
+    assert.equal(events.length, 2);
+    assert.deepEqual(events.map((e) => e.note).sort(), ['', '남은 사람 메모']);
+    assert.deepEqual(events.map((e) => e.cost ?? 0).sort(), [0, 4000]);
+  });
+
   it('scopes notes and costs across export, shared closet split, and account deletion', async () => {
     const owner = await createMember('life_owner_u1');
     const guest = await createMember('life_guest_u2');
