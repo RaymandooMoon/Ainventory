@@ -96,3 +96,23 @@ export function countEffectiveCalendarLogs({
   }
   return safeServerCount;
 }
+
+/**
+ * 샘플 계정에서 "착용"으로 기록한 옷은 서버가 아니라 이 브라우저에만 남습니다.
+ * 통계 화면도 같은 기록을 세어, 안내가 말한 활용률과 화면의 숫자가 같게 합니다.
+ */
+export function withDemoWearLogs<
+  T extends { id?: number | string | null; wear_count?: number | string | null },
+>(garments: readonly T[], closetOwner: string): T[] {
+  const wornTimes = new Map<number, number>();
+  for (const log of listDemoCalendarLogs(closetOwner)) {
+    if (log.status !== 'worn') continue;
+    for (const id of new Set(log.item_ids)) wornTimes.set(id, (wornTimes.get(id) || 0) + 1);
+  }
+  return garments.map((garment) => {
+    const extra = wornTimes.get(Number(garment.id)) || 0;
+    return extra > 0
+      ? { ...garment, wear_count: (Number(garment.wear_count) || 0) + extra }
+      : garment;
+  });
+}

@@ -10,7 +10,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { countEffectiveCalendarLogs } from '../services/demoCalendarStore.ts';
+import { countEffectiveCalendarLogs, withDemoWearLogs } from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
 import { apiFetch, formatKRW, isSiteDemoUser } from '../utils/api.ts';
@@ -36,7 +36,7 @@ import './stats/statsBento.css';
 export default function StatsView({
   user,
   activeCloset,
-  garments = [],
+  garments: closetGarments = [],
   theme,
   lang = 'ko',
   skinProfile,
@@ -74,8 +74,12 @@ export default function StatsView({
   const [savedGapKeys, setSavedGapKeys] = useState({});
   const [savingGapKey, setSavingGapKey] = useState(null);
 
-  const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
+  const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
+  const garments = useMemo(
+    () => (isSiteDemo ? withDemoWearLogs(closetGarments, closetOwner) : closetGarments),
+    [closetGarments, closetOwner, isSiteDemo]
+  );
 
   useEffect(() => {
     let cancelled = false;
