@@ -153,9 +153,10 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   st.oledTelemetry = {
     brandName: st.activePack?.tenant.brandName || 'iNVTRY',
     accentHex: st.activePack?.tenant.accentHex || '#D6B889',
-    pendingApprovals: 0,
-    pendingCommands: 0,
-    latestHeadline: '6대 실전 커넥터(GitHub · Antigravity · Stitch · Browser · Cloudflare · GCP) 대기 중',
+    pendingApprovals: null,
+    pendingCommands: null,
+    integrationsRead: false,
+    latestHeadline: '연동 상태를 읽는 중',
     integrations: {},
   };
 

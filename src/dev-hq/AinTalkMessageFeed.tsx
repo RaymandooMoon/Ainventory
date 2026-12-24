@@ -112,7 +112,11 @@ export const AinTalkMessageFeed: React.FC<AinTalkMessageFeedProps> = ({
                     </a>
                   )}
                 </div>
-                <span className="devhq-aintalk-time">{msg.timeLabel}</span>
+                <span className="devhq-aintalk-time">
+                  {msg.isStaged ? <span data-source="staged">{isKo ? '연출' : 'Staged'}</span> : null}
+                  {msg.isStaged && msg.timeLabel ? ' · ' : null}
+                  {msg.timeLabel}
+                </span>
               </div>
             {msg.a2uiMessages && msg.a2uiMessages.length > 0 && (
               <div className="devhq-aintalk-a2ui-wrap" data-devhq-aintalk-a2ui="true">

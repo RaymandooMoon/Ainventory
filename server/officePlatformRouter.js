@@ -484,7 +484,15 @@ export function createOfficePlatformRouter(options = {}) {
   /** @type {Set<string>} */
   const inFlightApprovalClaims = new Set();
 
-  async function acquireApprovalExecutionClaim(tenantId, approvalId) {
+  /** 'deciding' 표시는 외부 실행이 없으므로, 처리 도중 서버가 꺼져 2분 넘게 남은 것은 다시 잡을 수 있습니다. */
+  const STALE_DECISION_CLAIM_MS = 2 * 60 * 1000;
+
+  /**
+   * @param {string} tenantId
+   * @param {string} approvalId
+   * @param {'executing' | 'deciding'} [claimStatus]
+   */
+  async function acquireApprovalExecutionClaim(tenantId, approvalId, claimStatus = 'executing') {
     if (inFlightApprovalClaims.has(approvalId)) return false;
     inFlightApprovalClaims.add(approvalId);
     if (db && typeof db.prepare === 'function') {
@@ -493,12 +501,26 @@ export function createOfficePlatformRouter(options = {}) {
         const res = await db
           .prepare(
             `INSERT OR IGNORE INTO office_platform_approval_claims (approval_id, tenant_id, status, claimed_at)
-             VALUES (?, ?, 'executing', ?)`
+             VALUES (?, ?, ?, ?)`
           )
-          .run(approvalId, tenantId, new Date().toISOString());
+          .run(approvalId, tenantId, claimStatus, new Date().toISOString());
         if (Number(res?.changes || 0) !== 1) {
-          inFlightApprovalClaims.delete(approvalId);
-          return false;
+          // 'executing'은 외부에서 이미 실행됐을 수 있어 자동으로 다시 잡지 않습니다.
+          const retaken = await db
+            .prepare(
+              `UPDATE office_platform_approval_claims SET status = ?, claimed_at = ?
+               WHERE approval_id = ? AND status = 'deciding' AND claimed_at < ?`
+            )
+            .run(
+              claimStatus,
+              new Date().toISOString(),
+              approvalId,
+              new Date(Date.now() - STALE_DECISION_CLAIM_MS).toISOString()
+            );
+          if (Number(retaken?.changes || 0) !== 1) {
+            inFlightApprovalClaims.delete(approvalId);
+            return false;
+          }
         }
       } catch (err) {
         inFlightApprovalClaims.delete(approvalId);
@@ -1701,33 +1723,50 @@ export function createOfficePlatformRouter(options = {}) {
         res.status(404).json({ ok: false, error: 'Approval item not found' });
         return;
       }
-      item.status = kind === 'approve' ? 'approved' : 'rejected';
-      item.decidedAtIso = new Date().toISOString();
-      item.decisionNote = note || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려');
-      updatedApproval = item;
-      if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
+      // 한 결재는 한 번만 결정합니다. 두 번 누르거나 두 기기에서 동시에 눌러도 명령은 하나만 쌓입니다.
+      if (item.status !== 'pending') {
+        res.status(409).json({ ok: false, error: 'APPROVAL_ALREADY_DECIDED', approval: item });
+        return;
+      }
+      if (!(await acquireApprovalExecutionClaim(tenantId, approvalId, 'deciding'))) {
+        res.status(409).json({ ok: false, error: 'APPROVAL_IN_PROGRESS', approval: item });
+        return;
+      }
+      const before = { status: item.status, decidedAtIso: item.decidedAtIso, decisionNote: item.decisionNote };
+      let decided = false;
+      try {
+        item.status = kind === 'approve' ? 'approved' : 'rejected';
+        item.decidedAtIso = new Date().toISOString();
+        item.decisionNote = note || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려');
+        updatedApproval = item;
+        if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
 
-      queuedCommand = await queueCommand(tenantId, store, {
-        agentId: item.agentId,
-        kind,
-        note: `${item.title} — ${item.decisionNote}`,
-        approvalId: item.id,
-        externalUrl: item.externalUrl ?? null,
-      });
+        queuedCommand = await queueCommand(tenantId, store, {
+          agentId: item.agentId,
+          kind,
+          note: `${item.title} — ${item.decisionNote}`,
+          approvalId: item.id,
+          externalUrl: item.externalUrl ?? null,
+        });
 
-      broadcastSse(store, 'approval_update', item);
-      broadcastSse(store, 'office_event', {
-        id: `evt_${crypto.randomUUID().slice(0, 10)}`,
-        tenantId,
-        agentId: item.agentId,
-        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
-        sourceApp: 'human-command',
-        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
-        externalUrl: item.externalUrl ?? null,
-        deskProps: { documents: false },
-        createdAtIso: item.decidedAtIso,
-      });
-      appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
+        broadcastSse(store, 'approval_update', item);
+        broadcastSse(store, 'office_event', {
+          id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+          tenantId,
+          agentId: item.agentId,
+          action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
+          sourceApp: 'human-command',
+          title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+          externalUrl: item.externalUrl ?? null,
+          deskProps: { documents: false },
+          createdAtIso: item.decidedAtIso,
+        });
+        appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
+        decided = true;
+      } finally {
+        if (!decided) Object.assign(item, before);
+        await finalizeApprovalExecutionClaim(approvalId, decided).catch(() => {});
+      }
     } else {
       const parsedSlash = parseServerSlashDirective(note, agentId);
       const effectiveAgentId = parsedSlash.primaryAgentId || agentId;
