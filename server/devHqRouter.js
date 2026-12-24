@@ -332,7 +332,43 @@ function scrubTelemetryText(input, maxLen = 96) {
     .slice(0, maxLen);
 }
 
-async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) {
+const KNOWN_ROSTER_IDS = new Set([
+  'exec-ceo',
+  'exec-aro',
+  'exec-cto',
+  'dept-cto-stitch',
+  'dept-cto-qc',
+  'dept-cto-client',
+  'dept-cto-security',
+  'dept-cto-3d-ai',
+  'dept-cto-backend',
+  'dept-ceo-finance',
+  'dept-ceo-treasury',
+  'dept-ceo-marketing',
+  'dept-ceo-sales',
+  'dept-aro-eval',
+  'dept-aro-talent',
+  'dept-aro-audit',
+]);
+
+function buildKnownRosterIds(roster) {
+  const ids = new Set();
+  for (const exec of Array.isArray(roster?.executives) ? roster.executives : []) {
+    if (exec?.id) ids.add(String(exec.id));
+  }
+  for (const dept of Array.isArray(roster?.departments) ? roster.departments : []) {
+    if (dept?.id) ids.add(String(dept.id));
+  }
+  return ids.size > 0 ? ids : KNOWN_ROSTER_IDS;
+}
+
+async function collectRealCompanyOperations({
+  db,
+  env,
+  fetchImpl,
+  isChairman,
+  knownRosterIds = KNOWN_ROSTER_IDS,
+}) {
   const nowMs = Date.now();
   const ACTIVE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes real work window
   const RECENT_ENDED_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours recent ended/expired telemetry window
@@ -438,8 +474,12 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
   const gh = await fetchGithubLiveSignals({ env, fetchImpl });
   for (const run of gh.runs.slice(0, 4)) {
     const status = String(run?.status || '').toLowerCase();
-    const rawName = String(run?.name || 'CI Workflow').slice(0, 64);
-    const safeName = !isChairman && hasSensitivePublicTitle(rawName) ? '' : rawName;
+    const fullName = String(run?.name || 'CI Workflow');
+    const rawName = fullName.slice(0, 64);
+    const safeName =
+      !isChairman && (hasSensitivePublicTitle(fullName) || hasSensitivePublicTitle(rawName))
+        ? ''
+        : rawName;
     const updatedAt = parseValidIsoDate(run?.updated_at).iso || parseValidIsoDate(run?.created_at).iso || null;
     if (status === 'in_progress' || status === 'queued' || status === 'requested') {
       activeTasks.push({
@@ -474,14 +514,18 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
   }
 
   for (const commit of gh.commits.slice(0, 3)) {
-    const rawMsg = String(commit?.commit?.message || '').split('\n')[0].trim().slice(0, 72);
+    const fullMsg = String(commit?.commit?.message || '').split('\n')[0].trim();
+    const rawMsg = fullMsg.slice(0, 72);
     const authorDate = parseValidIsoDate(commit?.commit?.author?.date);
     const committerDate = parseValidIsoDate(commit?.commit?.committer?.date);
     const commitIso = authorDate.iso || committerDate.iso || null;
     const mapped = inferActorIdsFromCommitMessage(rawMsg);
     const shortSha = String(commit?.sha || '').slice(0, 7);
     if (!shortSha) continue;
-    const safeMsg = !isChairman && hasSensitivePublicTitle(rawMsg) ? '' : rawMsg;
+    const safeMsg =
+      !isChairman && (hasSensitivePublicTitle(fullMsg) || hasSensitivePublicTitle(rawMsg))
+        ? ''
+        : rawMsg;
     // A commit only proves the commit exists; never label it as deploy verification or success.
     recentCompletedTasks.push({
       id: `git-${shortSha}`,
@@ -560,13 +604,29 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
     }
   }
 
-  recentCompletedTasks.sort((a, b) => (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0));
+  const filterTasksForTier = (tasks) =>
+    isChairman
+      ? tasks
+      : tasks
+          .map((task) => ({
+            ...task,
+            actorIds: task.actorIds.filter((id) => knownRosterIds.has(id)),
+            collaboratorId:
+              task.collaboratorId && knownRosterIds.has(task.collaboratorId)
+                ? task.collaboratorId
+                : null,
+          }))
+          .filter((task) => task.actorIds.length > 0);
+
+  const visibleActiveTasks = filterTasksForTier(activeTasks);
+  const visibleRecentTasks = filterTasksForTier(recentCompletedTasks);
+  visibleRecentTasks.sort((a, b) => (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0));
 
   return {
-    mode: activeTasks.length > 0 ? 'ACTIVE' : 'STANDBY',
-    activeTaskCount: activeTasks.length,
-    activeTasks,
-    recentCompletedTasks: recentCompletedTasks.slice(0, 6),
+    mode: visibleActiveTasks.length > 0 ? 'ACTIVE' : 'STANDBY',
+    activeTaskCount: visibleActiveTasks.length,
+    activeTasks: visibleActiveTasks,
+    recentCompletedTasks: visibleRecentTasks.slice(0, 6),
     polledAt: new Date(nowMs).toISOString(),
   };
 }
@@ -899,6 +959,7 @@ export function registerDevHqRoutes(
 
     const charter = readJsonFileSafe(CHARTER_PATH, {});
     const roster = readJsonFileSafe(ROSTER_PATH, {});
+    const knownRosterIds = buildKnownRosterIds(roster);
     const basePublic = projectTier1PublicState({ charter, roster });
     const access = await resolveDevHqAccessTier(req, { db, env, resolveOptionalSessionUser });
     const liveOperations = await collectRealCompanyOperations({
@@ -906,6 +967,7 @@ export function registerDevHqRoutes(
       env,
       fetchImpl,
       isChairman: Boolean(access.authenticated),
+      knownRosterIds,
     });
 
     if (!access.authenticated) {
@@ -1214,14 +1276,25 @@ export function registerDevHqRoutes(
           .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
           .get(sessionId);
         if (raced && (String(raced.status) === 'ACTIVE' || String(raced.status) === 'EXPIRED')) {
-          await db
+          const racedUpdate = await db
             .prepare(
               `UPDATE dev_hq_live_sessions
                SET status = ?, updated_at_ms = ?, expires_at_ms = ?
                WHERE session_id = ? AND status IN ('ACTIVE', 'EXPIRED')`
             )
             .run(endStatus, nowMs, nowMs, sessionId);
-          return res.status(200).json({ ok: true, sessionId, status: endStatus });
+          if (Number(racedUpdate?.changes || 0) > 0) {
+            return res.status(200).json({ ok: true, sessionId, status: endStatus });
+          }
+          const afterRaced = await db
+            .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
+            .get(sessionId);
+          return res.status(200).json({
+            ok: true,
+            sessionId,
+            status: String(afterRaced?.status || 'UNKNOWN_SESSION'),
+            ...(afterRaced ? { unchanged: true } : {}),
+          });
         }
         return res.status(200).json({
           ok: true,
@@ -1283,24 +1356,41 @@ export function registerDevHqRoutes(
 
     // A delayed heartbeat must never reopen an ended or expired session.
     if (action === 'HEARTBEAT') {
-      const result = await db.prepare(
-        `UPDATE dev_hq_live_sessions
-         SET updated_at_ms = ?, expires_at_ms = ?,
-             detail_chairman_ko = COALESCE(?, detail_chairman_ko),
-             detail_chairman_en = COALESCE(?, detail_chairman_en)
-         WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`
-      ).run(
+      const rawSentAtMs = req.body?.sentAtMs;
+      const hasSentAtMs =
+        typeof rawSentAtMs === 'number' &&
+        Number.isFinite(rawSentAtMs) &&
+        Math.abs(rawSentAtMs) <= Number.MAX_SAFE_INTEGER;
+      const sentAtMs = hasSentAtMs ? Math.floor(rawSentAtMs) : null;
+      const heartbeatSql = hasSentAtMs
+        ? `UPDATE dev_hq_live_sessions
+           SET updated_at_ms = ?, expires_at_ms = ?,
+               detail_chairman_ko = COALESCE(?, detail_chairman_ko),
+               detail_chairman_en = COALESCE(?, detail_chairman_en)
+           WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ? AND updated_at_ms <= ?`
+        : `UPDATE dev_hq_live_sessions
+           SET updated_at_ms = ?, expires_at_ms = ?,
+               detail_chairman_ko = COALESCE(?, detail_chairman_ko),
+               detail_chairman_en = COALESCE(?, detail_chairman_en)
+           WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`;
+      const result = await db.prepare(heartbeatSql).run(
         nowMs, expiresAtMs,
         req.body?.detailKo ? detailChairmanKo : null,
         req.body?.detailEn ? detailChairmanEn : null,
         sessionId,
-        nowMs
+        nowMs,
+        ...(hasSentAtMs ? [sentAtMs] : [])
       );
       if (!Number(result?.changes || 0)) {
         const afterHeartbeat = await db
-          .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
+          .prepare(`SELECT status, updated_at_ms, expires_at_ms FROM dev_hq_live_sessions WHERE session_id = ?`)
           .get(sessionId);
-        if (afterHeartbeat && String(afterHeartbeat.status) === 'EXPIRED') {
+        if (
+          afterHeartbeat &&
+          (String(afterHeartbeat.status) === 'EXPIRED' ||
+            (String(afterHeartbeat.status) === 'ACTIVE' &&
+              Number(afterHeartbeat.expires_at_ms) <= nowMs))
+        ) {
           return res.status(409).json({
             ok: false,
             code: 'EXPIRED_SESSION',
@@ -1309,12 +1399,45 @@ export function registerDevHqRoutes(
             error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
           });
         }
+        if (hasSentAtMs && afterHeartbeat && sentAtMs < Number(afterHeartbeat.updated_at_ms)) {
+          return res.status(200).json({
+            ok: true,
+            sessionId,
+            status: String(afterHeartbeat.status),
+            unchanged: true,
+          });
+        }
         return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
       }
       return res.status(200).json({
         ok: true, sessionId, status: 'ACTIVE', actorIds, expiresAt: new Date(expiresAtMs).toISOString(),
       });
     }
+
+    const replyMissedStartRefresh = async () => {
+      const recheck = await db
+        .prepare(`SELECT status, expires_at_ms FROM dev_hq_live_sessions WHERE session_id = ?`)
+        .get(sessionId);
+      if (
+        recheck &&
+        (String(recheck.status) === 'EXPIRED' ||
+          (String(recheck.status) === 'ACTIVE' && Number(recheck.expires_at_ms) <= nowMs))
+      ) {
+        return res.status(409).json({
+          ok: false,
+          code: 'EXPIRED_SESSION',
+          sessionId,
+          status: 'EXPIRED',
+          error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        sessionId,
+        status: String(recheck?.status || 'INACTIVE'),
+        ...(recheck ? { unchanged: true } : {}),
+      });
+    };
 
     if (existingBeforeValidation) {
       const existingStatus = String(existingBeforeValidation.status || '');
@@ -1327,19 +1450,7 @@ export function registerDevHqRoutes(
           )
           .run(expiresAtMs, sessionId, nowMs);
         if (!Number(refreshResult?.changes || 0)) {
-          const recheck = await db
-            .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
-            .get(sessionId);
-          if (recheck && String(recheck.status) === 'EXPIRED') {
-            return res.status(409).json({
-              ok: false,
-              code: 'EXPIRED_SESSION',
-              sessionId,
-              status: 'EXPIRED',
-              error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
-            });
-          }
-          return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
+          return await replyMissedStartRefresh();
         }
         return res.status(200).json({
           ok: true,
@@ -1390,13 +1501,16 @@ export function registerDevHqRoutes(
         });
       }
       if (racedStatus === 'ACTIVE') {
-        await db
+        const racedRefresh = await db
           .prepare(
             `UPDATE dev_hq_live_sessions
              SET expires_at_ms = ?
              WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`
           )
           .run(expiresAtMs, sessionId, nowMs);
+        if (!Number(racedRefresh?.changes || 0)) {
+          return await replyMissedStartRefresh();
+        }
         return res.status(200).json({
           ok: true,
           sessionId,

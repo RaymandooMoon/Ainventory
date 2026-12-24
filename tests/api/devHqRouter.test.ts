@@ -1147,4 +1147,446 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.equal(pubJson.chairmanAuthenticated, false);
     assert.deepEqual(pubJson.directives, []);
   });
+
+  it('filters unknown actorIds and collaboratorId from public GET /api/dev-hq/state while preserving them for signed-in Chairman', async () => {
+    const now = Date.now();
+    let viewer: { id: number; email: string; role: string; auth_provider: string } | null = null;
+    const rosterDb = {
+      exec: async () => {},
+      prepare: (sql: string) => ({
+        run: async () => ({ changes: 0 }),
+        get: async () => undefined,
+        all: async () => {
+          if (sql.includes("WHERE status = 'ACTIVE'")) {
+            return [
+              {
+                session_id: 'roster-mixed-active',
+                actor_ids_json: JSON.stringify(['exec-cto', 'ghost-internal']),
+                collaborator_id: 'ghost-collab',
+                source: 'AGENT_TASK',
+                status: 'ACTIVE',
+                title_public_ko: '혼합 담당자 작업',
+                title_public_en: 'Mixed actor task',
+                detail_chairman_ko: '혼합 담당자 상세',
+                detail_chairman_en: 'Mixed actor detail',
+                updated_at_ms: now,
+                expires_at_ms: now + 60_000,
+              },
+              {
+                session_id: 'roster-unknown-active',
+                actor_ids_json: JSON.stringify(['ghost-only']),
+                collaborator_id: 'exec-ceo',
+                source: 'AGENT_TASK',
+                status: 'ACTIVE',
+                title_public_ko: '미등록 담당자 작업',
+                title_public_en: 'Unknown actor task',
+                detail_chairman_ko: '미등록 담당자 상세',
+                detail_chairman_en: 'Unknown actor detail',
+                updated_at_ms: now - 1000,
+                expires_at_ms: now + 60_000,
+              },
+            ];
+          }
+          if (sql.includes("WHERE status IN ('COMPLETED', 'FAILED', 'SKIPPED')")) {
+            return [
+              {
+                session_id: 'roster-mixed-ended',
+                actor_ids_json: JSON.stringify(['dept-cto-qc', 'internal-bot']),
+                collaborator_id: 'internal-lead',
+                source: 'AGENT_TASK',
+                status: 'COMPLETED',
+                title_public_ko: '종료 혼합 담당자 작업',
+                title_public_en: 'Ended mixed actor task',
+                detail_chairman_ko: '종료 혼합 상세',
+                detail_chairman_en: 'Ended mixed detail',
+                updated_at_ms: now - 2000,
+                expires_at_ms: now - 2000,
+              },
+            ];
+          }
+          return [];
+        },
+      }),
+    };
+    const rosterApp = express();
+    const rosterRouter = express.Router();
+    registerDevHqRoutes(rosterRouter, {
+      db: rosterDb,
+      env: { NODE_ENV: 'test', CHAIRMAN_EMAIL: 'raymond@ainvtry.com' },
+      resolveOptionalSessionUser: async () => viewer,
+    });
+    rosterApp.use('/api', rosterRouter);
+    const rosterServer = http.createServer(rosterApp);
+    await new Promise<void>((resolve) => rosterServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = rosterServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+      const pubRes = await fetch(`http://127.0.0.1:${port}/api/dev-hq/state`);
+      assert.equal(pubRes.status, 200);
+      const pubBody = await pubRes.json();
+      assert.equal(pubBody.liveOperations.activeTaskCount, 1);
+      assert.equal(pubBody.liveOperations.mode, 'ACTIVE');
+      const pubMixedActive = pubBody.liveOperations.activeTasks.find(
+        (t: { id: string }) => t.id === hashedSessionTaskId('roster-mixed-active')
+      );
+      assert.ok(pubMixedActive);
+      assert.deepEqual(pubMixedActive.actorIds, ['exec-cto']);
+      assert.equal(pubMixedActive.collaboratorId, null);
+      assert.equal(
+        pubBody.liveOperations.activeTasks.some(
+          (t: { id: string }) => t.id === hashedSessionTaskId('roster-unknown-active')
+        ),
+        false
+      );
+      const pubMixedEnded = pubBody.liveOperations.recentCompletedTasks.find(
+        (t: { id: string }) => t.id === hashedSessionTaskId('roster-mixed-ended')
+      );
+      assert.ok(pubMixedEnded);
+      assert.deepEqual(pubMixedEnded.actorIds, ['dept-cto-qc']);
+      assert.equal(pubMixedEnded.collaboratorId, null);
+      const pubSerialized = JSON.stringify(pubBody);
+      for (const secretId of ['ghost-internal', 'ghost-collab', 'ghost-only', 'internal-bot', 'internal-lead']) {
+        assert.equal(pubSerialized.includes(secretId), false);
+      }
+
+      viewer = {
+        id: 1,
+        email: 'raymond@ainvtry.com',
+        role: 'member',
+        auth_provider: 'google',
+      };
+      const chairRes = await fetch(`http://127.0.0.1:${port}/api/dev-hq/state`);
+      assert.equal(chairRes.status, 200);
+      const chairBody = await chairRes.json();
+      assert.equal(chairBody.liveOperations.activeTaskCount, 2);
+      const chairMixedActive = chairBody.liveOperations.activeTasks.find(
+        (t: { id: string }) => t.id === 'live-roster-mixed-active'
+      );
+      assert.ok(chairMixedActive);
+      assert.deepEqual(chairMixedActive.actorIds, ['exec-cto', 'ghost-internal']);
+      assert.equal(chairMixedActive.collaboratorId, 'ghost-collab');
+      const chairUnknownActive = chairBody.liveOperations.activeTasks.find(
+        (t: { id: string }) => t.id === 'live-roster-unknown-active'
+      );
+      assert.ok(chairUnknownActive);
+      assert.deepEqual(chairUnknownActive.actorIds, ['ghost-only']);
+      assert.equal(chairUnknownActive.collaboratorId, 'exec-ceo');
+      const chairMixedEnded = chairBody.liveOperations.recentCompletedTasks.find(
+        (t: { id: string }) => t.id === 'live-roster-mixed-ended'
+      );
+      assert.ok(chairMixedEnded);
+      assert.deepEqual(chairMixedEnded.actorIds, ['dept-cto-qc', 'internal-bot']);
+      assert.equal(chairMixedEnded.collaboratorId, 'internal-lead');
+    } finally {
+      await new Promise<void>((resolve) => rosterServer.close(() => resolve()));
+    }
+  });
+
+  it('checks full GitHub workflow names and commit messages for sensitive content before truncating', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    const now = Date.now();
+    const benignLongCommit = `feat: ${'m'.repeat(80)}`;
+    const ghApp = express();
+    const ghRouter = express.Router();
+    registerDevHqRoutes(ghRouter, {
+      db: null,
+      env: {
+        NODE_ENV: 'development',
+        DEV_HQ_DISABLE_GITHUB_POLL: '0',
+        GITHUB_REPOSITORY: 'RaymandooMoon/Ainventory-sensitivity-test',
+      },
+      fetchImpl: (async (url: unknown) => {
+        const target = String(url || '');
+        if (target.includes('/actions/runs')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              workflow_runs: [
+                {
+                  id: 701,
+                  name: `Deploy pipeline ${'x'.repeat(60)} user@example.com`,
+                  status: 'in_progress',
+                  updated_at: new Date(now - 1000).toISOString(),
+                },
+                {
+                  id: 702,
+                  name: `Verify ${'y'.repeat(60)} sk-1234567890abcdef`,
+                  status: 'completed',
+                  conclusion: 'success',
+                  updated_at: new Date(now - 2000).toISOString(),
+                },
+              ],
+            }),
+          } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              sha: 'aaaa11122233344',
+              commit: {
+                message: `chore: ${'z'.repeat(70)} secret@example.com`,
+                author: { date: new Date(now - 3000).toISOString() },
+              },
+            },
+            {
+              sha: 'bbbb11122233344',
+              commit: {
+                message: `fix: ${'w'.repeat(60)} abcdefghijkl123456789012`,
+                author: { date: new Date(now - 4000).toISOString() },
+              },
+            },
+            {
+              sha: 'cccc11122233344',
+              commit: {
+                message: benignLongCommit,
+                author: { date: new Date(now - 5000).toISOString() },
+              },
+            },
+          ],
+        } as Response;
+      }) as typeof fetch,
+    });
+    ghApp.use('/api', ghRouter);
+    const ghServer = http.createServer(ghApp);
+    await new Promise<void>((resolve) => ghServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = ghServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const res = await fetch(`http://127.0.0.1:${port}/api/dev-hq/state`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+
+      const activeRun = body.liveOperations.activeTasks.find(
+        (t: { id: string }) => t.id === 'gh-run-701'
+      );
+      assert.ok(activeRun);
+      assert.equal(activeRun.titleKo, 'CI 워크플로 작업');
+      assert.equal(activeRun.titleEn, 'CI workflow task');
+
+      const completedRun = body.liveOperations.recentCompletedTasks.find(
+        (t: { id: string }) => t.id === 'gh-run-702'
+      );
+      assert.ok(completedRun);
+      assert.equal(completedRun.titleKo, 'CI 워크플로 작업');
+      assert.equal(completedRun.titleEn, 'CI workflow task');
+
+      const emailCommit = body.liveOperations.recentCompletedTasks.find(
+        (t: { id: string }) => t.id === 'git-aaaa111'
+      );
+      assert.ok(emailCommit);
+      assert.equal(emailCommit.titleKo, '최근 커밋 (aaaa111)');
+      assert.equal(emailCommit.titleEn, 'Recent commit (aaaa111)');
+
+      const tokenCommit = body.liveOperations.recentCompletedTasks.find(
+        (t: { id: string }) => t.id === 'git-bbbb111'
+      );
+      assert.ok(tokenCommit);
+      assert.equal(tokenCommit.titleKo, '최근 커밋 (bbbb111)');
+      assert.equal(tokenCommit.titleEn, 'Recent commit (bbbb111)');
+
+      const safeCommit = body.liveOperations.recentCompletedTasks.find(
+        (t: { id: string }) => t.id === 'git-cccc111'
+      );
+      assert.ok(safeCommit);
+      assert.equal(safeCommit.titleKo, `최근 커밋 (cccc111): ${benignLongCommit.slice(0, 72)}`);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      await new Promise<void>((resolve) => ghServer.close(() => resolve()));
+    }
+  });
+
+  it('re-reads real status with unchanged: true when end-signal and START race-branch UPDATEs change 0 rows', async () => {
+    const future = Date.now() + 60_000;
+    const selectQueues: Record<string, Array<Record<string, unknown> | undefined>> = {
+      'race-end-1': [undefined, { status: 'ACTIVE' }, { status: 'FAILED' }],
+      'race-start-existing': [
+        { status: 'ACTIVE', actor_ids_json: JSON.stringify(['exec-cto']) },
+        { status: 'SKIPPED', expires_at_ms: future },
+      ],
+      'race-start-insert': [
+        undefined,
+        { status: 'ACTIVE', actor_ids_json: JSON.stringify(['exec-cto']) },
+        { status: 'FAILED', expires_at_ms: future },
+      ],
+    };
+    const raceDb = {
+      exec: async () => {},
+      prepare: (sql: string) => ({
+        run: async () => {
+          if (sql.includes('rate_limit_buckets')) return { changes: 1 };
+          return { changes: 0 };
+        },
+        get: async (...params: unknown[]) => {
+          if (sql.includes('rate_limit_buckets')) {
+            return { count: 1, expires_at_ms: future };
+          }
+          if (sql.includes('FROM dev_hq_live_sessions')) {
+            const id = String(params[0] || '');
+            return selectQueues[id]?.shift();
+          }
+          return undefined;
+        },
+        all: async () => [],
+      }),
+    };
+    const raceApp = express();
+    raceApp.use(express.json());
+    const raceRouter = express.Router();
+    registerDevHqRoutes(raceRouter, {
+      db: raceDb,
+      env: { NODE_ENV: 'test', DEV_HQ_CHAIRMAN_TOKEN: chairmanToken },
+    });
+    raceApp.use('/api', raceRouter);
+    const raceServer = http.createServer(raceApp);
+    await new Promise<void>((resolve) => raceServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = raceServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const send = (body: Record<string, unknown>) =>
+        fetch(`http://127.0.0.1:${port}/api/dev-hq/agent-telemetry`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agent-Telemetry-Token': chairmanToken },
+          body: JSON.stringify({ source: 'AGENT_TASK', ...body }),
+        });
+
+      const endRaceRes = await send({ sessionId: 'race-end-1', action: 'COMPLETE' });
+      assert.equal(endRaceRes.status, 200);
+      assert.deepEqual(await endRaceRes.json(), {
+        ok: true,
+        sessionId: 'race-end-1',
+        status: 'FAILED',
+        unchanged: true,
+      });
+
+      const startExistingRes = await send({
+        sessionId: 'race-start-existing',
+        action: 'START',
+        actorIds: ['exec-cto'],
+      });
+      assert.equal(startExistingRes.status, 200);
+      assert.deepEqual(await startExistingRes.json(), {
+        ok: true,
+        sessionId: 'race-start-existing',
+        status: 'SKIPPED',
+        unchanged: true,
+      });
+
+      const startInsertRes = await send({
+        sessionId: 'race-start-insert',
+        action: 'START',
+        actorIds: ['exec-cto'],
+      });
+      assert.equal(startInsertRes.status, 200);
+      assert.deepEqual(await startInsertRes.json(), {
+        ok: true,
+        sessionId: 'race-start-insert',
+        status: 'FAILED',
+        unchanged: true,
+      });
+
+      for (const [id, queue] of Object.entries(selectQueues)) {
+        assert.equal(queue.length, 0, `expected all scripted reads consumed for ${id}`);
+      }
+    } finally {
+      await new Promise<void>((resolve) => raceServer.close(() => resolve()));
+    }
+  });
+
+  it('ignores stale HEARTBEAT sentAtMs with unchanged: true and refreshes when current or omitted', async () => {
+    const send = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Telemetry-Token': chairmanToken },
+        body: JSON.stringify({ source: 'AGENT_TASK', ...body }),
+      });
+
+    const sessionId = 'hb-sent-at-ms';
+    const startRes = await send({
+      sessionId,
+      action: 'START',
+      actorIds: ['exec-cto'],
+      ttlSec: 60,
+      titlePublicKo: '하트비트 순서 테스트',
+      detailKo: '최초 상세',
+      detailEn: 'Initial detail',
+    });
+    assert.equal(startRes.status, 200);
+
+    const before = await dbMod.default
+      .prepare(
+        'SELECT updated_at_ms, expires_at_ms, detail_chairman_ko, detail_chairman_en FROM dev_hq_live_sessions WHERE session_id = ?'
+      )
+      .get(sessionId);
+    assert.ok(before);
+
+    // Stale sentAtMs older than updated_at_ms refreshes nothing and responds with unchanged: true
+    const staleRes = await send({
+      sessionId,
+      action: 'HEARTBEAT',
+      actorIds: ['exec-cto'],
+      ttlSec: 180,
+      sentAtMs: Number(before.updated_at_ms) - 1000,
+      detailKo: '덮어쓰기 금지 상세',
+      detailEn: 'Should not overwrite',
+    });
+    assert.equal(staleRes.status, 200);
+    assert.deepEqual(await staleRes.json(), {
+      ok: true,
+      sessionId,
+      status: 'ACTIVE',
+      unchanged: true,
+    });
+    const afterStale = await dbMod.default
+      .prepare(
+        'SELECT updated_at_ms, expires_at_ms, detail_chairman_ko, detail_chairman_en FROM dev_hq_live_sessions WHERE session_id = ?'
+      )
+      .get(sessionId);
+    assert.equal(Number(afterStale?.updated_at_ms), Number(before.updated_at_ms));
+    assert.equal(Number(afterStale?.expires_at_ms), Number(before.expires_at_ms));
+    assert.equal(afterStale?.detail_chairman_ko, before.detail_chairman_ko);
+    assert.equal(afterStale?.detail_chairman_en, before.detail_chairman_en);
+
+    // Equal sentAtMs refreshes normally
+    const currentRes = await send({
+      sessionId,
+      action: 'HEARTBEAT',
+      actorIds: ['exec-cto'],
+      ttlSec: 180,
+      sentAtMs: Number(before.updated_at_ms),
+      detailKo: '하트비트 갱신 테스트',
+      detailEn: 'Refreshed detail',
+    });
+    assert.equal(currentRes.status, 200);
+    const currentBody = await currentRes.json();
+    assert.equal(currentBody.status, 'ACTIVE');
+    assert.equal('unchanged' in currentBody, false);
+    const afterCurrent = await dbMod.default
+      .prepare('SELECT expires_at_ms, detail_chairman_ko FROM dev_hq_live_sessions WHERE session_id = ?')
+      .get(sessionId);
+    assert.ok(Number(afterCurrent?.expires_at_ms) > Number(before.expires_at_ms));
+    assert.equal(afterCurrent?.detail_chairman_ko, '하트비트 갱신 테스트');
+
+    // Omitted sentAtMs behaves as before and refreshes normally
+    const omittedRes = await send({
+      sessionId,
+      action: 'HEARTBEAT',
+      actorIds: ['exec-cto'],
+      ttlSec: 300,
+      detailKo: '기본 하트비트 테스트',
+    });
+    assert.equal(omittedRes.status, 200);
+    const omittedBody = await omittedRes.json();
+    assert.equal(omittedBody.status, 'ACTIVE');
+    assert.equal('unchanged' in omittedBody, false);
+    const afterOmitted = await dbMod.default
+      .prepare('SELECT expires_at_ms, detail_chairman_ko FROM dev_hq_live_sessions WHERE session_id = ?')
+      .get(sessionId);
+    assert.ok(Number(afterOmitted?.expires_at_ms) > Number(afterCurrent?.expires_at_ms));
+    assert.equal(afterOmitted?.detail_chairman_ko, '기본 하트비트 테스트');
+  });
 });
