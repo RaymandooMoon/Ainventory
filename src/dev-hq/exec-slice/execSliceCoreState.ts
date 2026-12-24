@@ -65,7 +65,7 @@ export function useSliceCoreState() {
   const [solarHour, setSolarHour] = useState<number>(21.0);
   const [weather, setWeather] = useState<SliceWeatherKind>('clear');
   const [weatherLevel, setWeatherLevel] = useState<SliceWeatherLevel>(2);
-  const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('서울 LIVE');
+  const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('날씨 확인 중');
   const [curtainsClosed, setCurtainsClosed] = useState<boolean>(false);
   const [lightsMode, setLightsMode] = useState<LightsMode>('auto');
   const [preset, setPreset] = useState<SliceCameraPreset>('ALL');

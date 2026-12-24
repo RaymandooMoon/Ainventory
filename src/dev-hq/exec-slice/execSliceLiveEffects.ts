@@ -368,7 +368,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(() => {
     let active = true;
-    setLiveWeatherBadge(`${pack.tenant.cityNameKo} LIVE`);
+    setLiveWeatherBadge(`${pack.tenant.cityNameKo} 날씨 확인 중`);
     const loadLiveWeather = async () => {
       try {
         const w = await fetchDirectOpenMeteoWeather({
@@ -434,7 +434,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         };
         if (data.ok && data.integrations) {
           setIntegrations(data.integrations);
-          setLatestHeadline(`${pack.tenant.brandName} · 6대 커넥터 라이브 프로브 동기화 완료`);
+          const checked = Object.values(data.integrations);
+          const answered = checked.filter((i) => i.status === 'ok' || i.status === 'active').length;
+          setLatestHeadline(`${pack.tenant.brandName} · 연동 ${checked.length}곳을 점검해 ${answered}곳이 응답했어요`);
         }
       }
     } catch {
