@@ -11,8 +11,8 @@ import {
 import type { RoomId } from './boardroomSceneData.ts';
 import type { ExternalBrainDecision, SliceWeatherKind, SliceWeatherLevel } from './execAutonomousLife.ts';
 import type { DevHqLiveTaskDto } from '../devHqTypes.ts';
+import type { ActorStatusChip } from './execSuiteTypes.ts';
 import {
-  type ActorStatusChip,
   type ExecLiveActorState,
   type ExecSuiteController,
   type ExecSuiteSnapshot,

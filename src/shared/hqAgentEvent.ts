@@ -1,6 +1,10 @@
 /**
  * HQ agent event format, version 1.
  * Pure TypeScript: no React, no DOM, no network.
+ *
+ * Parsing proves the shape of an event, never its truth.
+ * An event cannot grant itself `'measured'` status; only the caller knows which
+ * source names it reads from and trusts via `options.trustedMeasuredSources`.
  */
 
 export type HqAgentSourceKind = 'measured' | 'self_reported' | 'staged' | 'not_connected' | 'unknown';
@@ -46,6 +50,21 @@ export interface HqAgentEvent {
   next?: HqAgentNext;
 }
 
+export type HqAgentUnknownKey =
+  | 'time'
+  | 'source'
+  | 'task'
+  | 'state'
+  | 'evidence'
+  | 'unknown_list'
+  | 'next'
+  | 'conflict';
+
+export interface ReadHqAgentEventOptions {
+  /** Source names the caller itself reads from and trusts for `'measured'` events. */
+  readonly trustedMeasuredSources?: readonly string[];
+}
+
 export type ReadHqAgentEventResult =
   | { ok: true; event: HqAgentEvent }
   | { ok: false; reason: string };
@@ -87,6 +106,31 @@ export const HQ_AGENT_NEXT_OPTIONS: readonly HqAgentNext[] = Object.freeze([
   'retry',
   'none',
 ]);
+
+export const HQ_AGENT_UNKNOWN_KEYS: readonly HqAgentUnknownKey[] = Object.freeze([
+  'time',
+  'source',
+  'task',
+  'state',
+  'evidence',
+  'unknown_list',
+  'next',
+  'conflict',
+]);
+
+/** Short ko/en labels for every unknown key emitted by this module. */
+export const HQ_AGENT_UNKNOWN_LABELS: Readonly<
+  Record<HqAgentUnknownKey, Readonly<Record<HqAgentLang, string>>>
+> = Object.freeze({
+  time: Object.freeze({ ko: '기록 시각', en: 'Event time' }),
+  source: Object.freeze({ ko: '출처', en: 'Source' }),
+  task: Object.freeze({ ko: '작업 내용', en: 'Task' }),
+  state: Object.freeze({ ko: '상태', en: 'State' }),
+  evidence: Object.freeze({ ko: '근거', en: 'Evidence' }),
+  unknown_list: Object.freeze({ ko: '모르는 항목 목록', en: 'Unknown list' }),
+  next: Object.freeze({ ko: '다음 행동', en: 'Next action' }),
+  conflict: Object.freeze({ ko: '기록 충돌', en: 'Conflicting records' }),
+});
 
 const STATE_SET: ReadonlySet<string> = new Set(HQ_AGENT_STATES);
 const KNOWN_SOURCE_KIND_SET: ReadonlySet<string> = new Set(HQ_AGENT_KNOWN_SOURCE_KINDS);
@@ -212,7 +256,22 @@ function addUnique(target: string[], item: string): void {
   if (!target.includes(item)) target.push(item);
 }
 
-function readSource(raw: unknown, unknown: string[]): HqAgentSource {
+function buildTrustedMeasuredSources(options?: ReadHqAgentEventOptions): ReadonlySet<string> {
+  const trusted = new Set<string>();
+  if (!options?.trustedMeasuredSources) return trusted;
+  for (const entry of options.trustedMeasuredSources) {
+    if (typeof entry === 'string' && readTrimmedString(entry) !== null) {
+      trusted.add(entry);
+    }
+  }
+  return trusted;
+}
+
+function readSource(
+  raw: unknown,
+  unknown: string[],
+  trustedMeasuredSources: ReadonlySet<string>
+): HqAgentSource {
   if (!isRecord(raw)) {
     addUnique(unknown, 'source');
     return { kind: 'unknown', name: 'unknown' };
@@ -227,13 +286,18 @@ function readSource(raw: unknown, unknown: string[]): HqAgentSource {
   const parsedName = readTrimmedString(raw.name);
   if (!parsedName) {
     addUnique(unknown, 'source');
-    return { kind, name: 'unknown' };
   }
-  return { kind, name: parsedName };
+  if (
+    kind === 'measured' &&
+    (parsedName === null || raw.name !== parsedName || !trustedMeasuredSources.has(parsedName))
+  ) {
+    kind = 'self_reported';
+    addUnique(unknown, 'source');
+  }
+  return { kind, name: parsedName ?? 'unknown' };
 }
 
 function readEvidence(raw: unknown, unknown: string[]): HqAgentEvidence[] {
-  if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     addUnique(unknown, 'evidence');
     return [];
@@ -256,13 +320,21 @@ function readEvidence(raw: unknown, unknown: string[]): HqAgentEvidence[] {
 }
 
 function readUnknownList(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+  if (!Array.isArray(raw)) return ['unknown_list'];
   const list: string[] = [];
   for (const item of raw) {
+    if (typeof item !== 'string') {
+      addUnique(list, 'unknown_list');
+      continue;
+    }
     const cleaned = readTrimmedString(item);
     if (cleaned) addUnique(list, cleaned);
   }
   return list;
+}
+
+function cloneEvidenceItem(item: HqAgentEvidence): HqAgentEvidence {
+  return item.ref !== undefined ? { label: item.label, ref: item.ref } : { label: item.label };
 }
 
 function cloneEvent(event: HqAgentEvent): HqAgentEvent {
@@ -273,7 +345,7 @@ function cloneEvent(event: HqAgentEvent): HqAgentEvent {
     source: { kind: event.source.kind, name: event.source.name },
     task: event.task,
     state: event.state,
-    evidence: event.evidence.map((item) => (item.ref !== undefined ? { label: item.label, ref: item.ref } : { label: item.label })),
+    evidence: event.evidence.map(cloneEvidenceItem),
     unknown: [...event.unknown],
   };
   if (event.next !== undefined) copy.next = event.next;
@@ -281,22 +353,25 @@ function cloneEvent(event: HqAgentEvent): HqAgentEvent {
 }
 
 /**
- * Validates and normalizes an untrusted event payload into a v1 HqAgentEvent.
- * Missing or unrecognised state, source or time becomes `'unknown'` and is
- * recorded in `unknown`, never guessed.
+ * Validates and normalizes the shape of an untrusted event payload into a v1 HqAgentEvent.
+ * Missing or unrecognised fields are recorded in `unknown`, never guessed.
+ * A raw event claiming `source.kind: 'measured'` whose name is not in
+ * `options.trustedMeasuredSources` is downgraded to `'self_reported'` with `'source'`
+ * added to `unknown`. Without options, nothing is read as `'measured'`.
  */
-export function readHqAgentEvent(raw: unknown): ReadHqAgentEventResult {
+export function readHqAgentEvent(raw: unknown, options?: ReadHqAgentEventOptions): ReadHqAgentEventResult {
   if (!isRecord(raw)) return { ok: false, reason: 'EVENT_NOT_OBJECT' };
   if (raw.v !== 1) return { ok: false, reason: 'EVENT_UNSUPPORTED_VERSION' };
   const id = readTrimmedString(raw.id);
   if (!id) return { ok: false, reason: 'EVENT_INVALID_ID' };
 
+  const trustedMeasuredSources = buildTrustedMeasuredSources(options);
   const unknown = readUnknownList(raw.unknown);
 
   const at = typeof raw.at === 'string' && parseHqAgentEventTime(raw.at) !== null ? raw.at : 'unknown';
   if (at === 'unknown') addUnique(unknown, 'time');
 
-  const source = readSource(raw.source, unknown);
+  const source = readSource(raw.source, unknown, trustedMeasuredSources);
 
   const task = readTrimmedString(raw.task) ?? 'unknown';
   if (task === 'unknown') addUnique(unknown, 'task');
@@ -325,47 +400,122 @@ export function readHqAgentEvent(raw: unknown): ReadHqAgentEventResult {
     unknown,
   };
 
-  if (raw.next !== undefined) {
-    if (typeof raw.next === 'string' && NEXT_SET.has(raw.next)) {
-      event.next = raw.next as HqAgentNext;
-    } else {
-      addUnique(unknown, 'next');
-    }
+  if (typeof raw.next === 'string' && NEXT_SET.has(raw.next)) {
+    event.next = raw.next as HqAgentNext;
+  } else {
+    addUnique(unknown, 'next');
   }
 
   return { ok: true, event };
 }
 
-function shouldReplace(existing: HqAgentEvent, candidate: HqAgentEvent): boolean {
-  const existingMs = parseHqAgentEventTime(existing.at);
-  const candidateMs = parseHqAgentEventTime(candidate.at);
-  if (existingMs !== null && candidateMs !== null) return candidateMs >= existingMs;
-  if (existingMs === null && candidateMs !== null) return true;
-  if (existingMs !== null && candidateMs === null) return false;
+/** Stable event identity combining source name and event id (never id alone). */
+export function hqAgentEventKey(event: Pick<HqAgentEvent, 'source' | 'id'>): string {
+  return JSON.stringify([event.source.name, event.id]);
+}
+
+function evidenceKey(item: HqAgentEvidence): string {
+  return JSON.stringify([item.label, item.ref ?? null]);
+}
+
+function hasSameEvidence(a: readonly HqAgentEvidence[], b: readonly HqAgentEvidence[]): boolean {
+  const aKeys = new Set(a.map(evidenceKey));
+  const bKeys = new Set(b.map(evidenceKey));
+  if (aKeys.size !== bKeys.size) return false;
+  for (const key of aKeys) {
+    if (!bKeys.has(key)) return false;
+  }
   return true;
 }
 
+function mergeEvidence(
+  first: readonly HqAgentEvidence[],
+  second: readonly HqAgentEvidence[]
+): HqAgentEvidence[] {
+  const seen = new Set<string>();
+  const merged: HqAgentEvidence[] = [];
+  for (const item of [...first, ...second]) {
+    const key = evidenceKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(cloneEvidenceItem(item));
+  }
+  return merged;
+}
+
+function compareEventTime(prev: HqAgentEvent, curr: HqAgentEvent): 'newer' | 'older' | 'tie' {
+  const prevMs = parseHqAgentEventTime(prev.at);
+  const currMs = parseHqAgentEventTime(curr.at);
+  if (prevMs !== null && currMs !== null) {
+    if (currMs > prevMs) return 'newer';
+    if (currMs < prevMs) return 'older';
+    return 'tie';
+  }
+  if (prevMs === null && currMs !== null) return 'newer';
+  if (prevMs !== null && currMs === null) return 'older';
+  return 'tie';
+}
+
+function mergeConflict(prev: HqAgentEvent, curr: HqAgentEvent): HqAgentEvent {
+  const unknown: string[] = [];
+  for (const key of prev.unknown) addUnique(unknown, key);
+  for (const key of curr.unknown) addUnique(unknown, key);
+  addUnique(unknown, 'conflict');
+
+  const merged: HqAgentEvent = {
+    v: 1,
+    id: curr.id,
+    at: curr.at,
+    source: { kind: curr.source.kind, name: curr.source.name },
+    task: curr.task,
+    state: 'unknown',
+    evidence: mergeEvidence(prev.evidence, curr.evidence),
+    unknown,
+  };
+  if (prev.next !== undefined && prev.next === curr.next) {
+    merged.next = curr.next;
+  }
+  return merged;
+}
+
 /**
- * Drops duplicate event ids (newest valid `at` wins per id; ties keep the
- * later entry) and returns a new array sorted ascending by time, with
- * `'unknown'` timestamps placed last.
+ * Merges events keyed by `hqAgentEventKey` (source name + id).
+ * A strictly newer valid timestamp wins without inheriting older evidence.
+ * When two events share the same key and time and disagree on state or evidence,
+ * both facts are kept: `state` becomes `'unknown'`, `evidence` is merged without
+ * duplicates, and `'conflict'` is added to `unknown`.
+ * Returns a new array sorted ascending by time, with `'unknown'` timestamps last.
  */
 export function mergeHqAgentEvents(list: readonly HqAgentEvent[]): HqAgentEvent[] {
-  const byId = new Map<string, HqAgentEvent>();
+  const byKey = new Map<string, HqAgentEvent>();
   for (const item of list) {
-    const prev = byId.get(item.id);
-    if (!prev || shouldReplace(prev, item)) {
-      byId.set(item.id, cloneEvent(item));
+    const key = hqAgentEventKey(item);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, cloneEvent(item));
+      continue;
+    }
+    const cmp = compareEventTime(prev, item);
+    if (cmp === 'newer') {
+      byKey.set(key, cloneEvent(item));
+    } else if (cmp === 'tie') {
+      const conflicts =
+        prev.state !== item.state ||
+        !hasSameEvidence(prev.evidence, item.evidence) ||
+        prev.unknown.includes('conflict');
+      byKey.set(key, conflicts ? mergeConflict(prev, item) : cloneEvent(item));
     }
   }
-  return Array.from(byId.values()).sort((a, b) => {
+  return Array.from(byKey.values()).sort((a, b) => {
     const aMs = parseHqAgentEventTime(a.at);
     const bMs = parseHqAgentEventTime(b.at);
     if (aMs !== null && bMs !== null) {
-      return aMs !== bMs ? aMs - bMs : a.id.localeCompare(b.id);
+      return aMs !== bMs
+        ? aMs - bMs
+        : a.id.localeCompare(b.id) || a.source.name.localeCompare(b.source.name);
     }
     if (aMs !== null) return -1;
     if (bMs !== null) return 1;
-    return a.id.localeCompare(b.id);
+    return a.id.localeCompare(b.id) || a.source.name.localeCompare(b.source.name);
   });
 }

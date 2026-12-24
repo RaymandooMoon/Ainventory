@@ -3,7 +3,7 @@
  * Uses `readHqAgentEvent` and `HQ_AGENT_SYMBOLS` directly, with no timers and no network calls.
  */
 import { useEffect, useRef, useState } from 'react';
-import { HQ_AGENT_SYMBOLS } from '../shared/hqAgentEvent.ts';
+import { HQ_AGENT_SYMBOLS, parseHqAgentEventTime } from '../shared/hqAgentEvent.ts';
 import type { HqAgentNext } from '../shared/hqAgentEvent.ts';
 import { SourceShapeSvg, StateShapeSvg } from './AgentSymbols.tsx';
 import type { SymbolSvgProps } from './AgentSymbols.tsx';
@@ -20,6 +20,15 @@ function a11yProps(label?: string) {
   return { role: 'img' as const, 'aria-label': label };
 }
 
+function ThumbPaths() {
+  return (
+    <>
+      <path d="M7 10.5v10" />
+      <path d="M7 10.5L10 4.5C10.6 3.2 12 2.5 13 3.2C13.9 3.8 14 5.1 13.7 6.5L13 10.5H19C20.3 10.5 21.2 11.7 20.9 13L19.4 19C19.1 20 18.2 20.5 17.2 20.5H4.5C3.4 20.5 2.5 19.6 2.5 18.5V12.5C2.5 11.4 3.4 10.5 4.5 10.5Z" />
+    </>
+  );
+}
+
 function ActionShapeSvg({ next, size = 20, label }: { next: HqAgentNext | undefined } & SymbolSvgProps) {
   const props = a11yProps(label);
   return (
@@ -32,10 +41,12 @@ function ActionShapeSvg({ next, size = 20, label }: { next: HqAgentNext | undefi
         </>
       ) : next === 'approve' ? (
         <>
-          <circle cx="8" cy="12" r="4.5" />
-          <path d="M6.2 12.2l1.4 1.4 2.4-2.8" strokeWidth="1.8" />
-          <rect x="14.5" y="7.5" width="7" height="9" rx="1" />
-          <path d="M16.5 10l3 4M19.5 10l-3 4" strokeWidth="1.8" />
+          <g transform="translate(0 6) scale(0.5)" strokeWidth="3.2">
+            <ThumbPaths />
+          </g>
+          <g transform="translate(12 18) scale(0.5 -0.5)" strokeWidth="3.2">
+            <ThumbPaths />
+          </g>
         </>
       ) : next === 'wait' ? (
         <>
@@ -48,7 +59,25 @@ function ActionShapeSvg({ next, size = 20, label }: { next: HqAgentNext | undefi
   );
 }
 
-function UiIcon({ kind, size = 20 }: { kind: 'eye-off' | 'eye' | 'globe' | 'flask' | 'clock' | 'note' | 'arrow-left' | 'arrow-right' | 'link' | 'task'; size?: number }) {
+function UiIcon({
+  kind,
+  size = 20,
+}: {
+  kind:
+    | 'eye-off'
+    | 'eye'
+    | 'globe'
+    | 'flask'
+    | 'clock'
+    | 'note'
+    | 'arrow-left'
+    | 'arrow-right'
+    | 'link'
+    | 'task'
+    | 'thumb-up'
+    | 'thumb-down';
+  size?: number;
+}) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {kind === 'eye' ? (
@@ -102,6 +131,12 @@ function UiIcon({ kind, size = 20 }: { kind: 'eye-off' | 'eye' | 'globe' | 'flas
           <path d="M13 6.5l1.8-1.8a3.5 3.5 0 0 1 5 5L18 11.5" />
           <path d="M11 17.5l-1.8 1.8a3.5 3.5 0 0 1-5-5L6 12.5" />
         </>
+      ) : null}
+      {kind === 'thumb-up' ? <ThumbPaths /> : null}
+      {kind === 'thumb-down' ? (
+        <g transform="translate(0 24) scale(1 -1)">
+          <ThumbPaths />
+        </g>
       ) : null}
     </svg>
   );
@@ -189,6 +224,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
 
       <div className="hq-demo-banner-row">
         <p className="hq-demo-banner" data-testid="hq-demo-banner">
+          <SourceShapeSvg kind="staged" size={18} />
           <UiIcon kind="flask" size={18} />
           <span className="hq-demo-word">{t.banner}</span>
         </p>
@@ -213,8 +249,16 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
           </h2>
           <ol className="hq-demo-track" aria-label={t.progressAria}>
             {STEP_NUMBERS.map((num) => {
+              if (num > step) {
+                const label = `${num}/4 ${t.unreachedLabel}`;
+                return (
+                  <li key={num} className="is-future">
+                    <span className="hq-demo-track-empty" role="img" aria-label={label} />
+                  </li>
+                );
+              }
               const preview = resolveDemoStep(num, num === 4 ? decision : 'pending', lang);
-              const cls = num === step ? 'is-current' : num < step ? 'is-past' : undefined;
+              const cls = num === step ? 'is-current' : 'is-past';
               const label = `${num}/4 ${HQ_AGENT_SYMBOLS.state[preview.event.state].label[lang]}`;
               return (
                 <li key={num} className={cls} aria-current={num === step ? 'step' : undefined}>
@@ -258,7 +302,11 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
             <div>
               <dt>{t.whenLabel}</dt>
               <dd>
-                <time dateTime={event.at} className="hq-demo-num" aria-label={`${t.clockAria} ${timeText}`}>
+                <time
+                  dateTime={parseHqAgentEventTime(event.at) !== null ? event.at : undefined}
+                  className="hq-demo-num"
+                  aria-label={`${t.clockAria} ${timeText}`}
+                >
                   {timeText}
                 </time>
               </dd>
@@ -305,7 +353,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
                 ) : (
                   <ul className="hq-demo-list">
                     {event.unknown.map((key) => (
-                      <li key={key}>{t.unknownLabels[key] ?? key}</li>
+                      <li key={key}>{Object.hasOwn(t.unknownLabels, key) ? t.unknownLabels[key] : key}</li>
                     ))}
                   </ul>
                 )}
@@ -331,7 +379,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
               data-testid="hq-demo-approve"
               onClick={() => handleDecision('approved')}
             >
-              <StateShapeSvg state="done" size={20} onDark />
+              <UiIcon kind="thumb-up" size={20} />
               <span className="hq-demo-word">{t.approve}</span>
             </button>
             <button
@@ -341,7 +389,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
               data-testid="hq-demo-decline"
               onClick={() => handleDecision('declined')}
             >
-              <StateShapeSvg state="failed" size={20} />
+              <UiIcon kind="thumb-down" size={20} />
               <span className="hq-demo-word">{t.decline}</span>
             </button>
           </div>

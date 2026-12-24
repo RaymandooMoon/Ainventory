@@ -14,14 +14,14 @@ export const STATUS_CHIP_MAX_CHARS = 22;
 
 /** Simulated or unspecified speech always defaults to `'staged'`. */
 export function resolveSpeechSource(
-  speech: Pick<ActorSpeech, 'source'> | null | undefined,
+  speech: Partial<ActorSpeech> | null | undefined,
 ): HqAgentSourceKind {
   return speech?.source ?? 'staged';
 }
 
 /** Simulated or unspecified chips always default to `'staged'`. */
 export function resolveChipSource(
-  chip: Pick<ActorStatusChip, 'source'> | null | undefined,
+  chip: Partial<ActorStatusChip> | null | undefined,
 ): HqAgentSourceKind {
   return chip?.source ?? 'staged';
 }

@@ -4,11 +4,27 @@
  * v1 event format with honest unknown markers and zero network calls.
  */
 import type { HqLang } from './hqCopy.ts';
-import { readHqAgentEvent } from '../shared/hqAgentEvent.ts';
+import {
+  HQ_AGENT_UNKNOWN_KEYS,
+  HQ_AGENT_UNKNOWN_LABELS,
+  parseHqAgentEventTime,
+  readHqAgentEvent,
+} from '../shared/hqAgentEvent.ts';
 import type { HqAgentEvent } from '../shared/hqAgentEvent.ts';
 
 export type DemoDecision = 'pending' | 'approved' | 'declined';
 export type DemoStepNumber = 1 | 2 | 3 | 4;
+export type DemoStepKey = 'started' | 'failed' | 'approval' | 'pending' | 'done' | 'declined';
+
+function buildDemoUnknownLabels(
+  lang: HqLang,
+  extra: Readonly<Record<string, string>>
+): Readonly<Record<string, string>> {
+  const shared = Object.fromEntries(
+    HQ_AGENT_UNKNOWN_KEYS.map((key) => [key, HQ_AGENT_UNKNOWN_LABELS[key][lang]])
+  );
+  return Object.freeze({ ...extra, ...shared });
+}
 
 export interface DemoCopy {
   readonly banner: string;
@@ -29,11 +45,12 @@ export interface DemoCopy {
   readonly unknownEmpty: string;
   readonly taskName: string;
   readonly sourceName: string;
-  readonly stepTitles: Readonly<Record<'started' | 'failed' | 'approval' | 'done' | 'declined', string>>;
-  readonly actionSentences: Readonly<Record<'started' | 'failed' | 'approval' | 'done' | 'declined', string>>;
+  readonly stepTitles: Readonly<Record<DemoStepKey, string>>;
+  readonly actionSentences: Readonly<Record<DemoStepKey, string>>;
   readonly unknownLabels: Readonly<Record<string, string>>;
   readonly evidenceNotes: Readonly<Record<'failed' | 'approval' | 'done' | 'declined', string>>;
   readonly progressAria: string;
+  readonly unreachedLabel: string;
   readonly demoSymbolAria: string;
   readonly clockAria: string;
   readonly evidenceAria: string;
@@ -65,6 +82,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       started: 'Started',
       failed: 'Failed',
       approval: 'Waiting for approval',
+      pending: 'Waiting for a choice',
       done: 'Done',
       declined: 'Stopped (declined)',
     }),
@@ -72,14 +90,15 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       started: 'You can wait here or move to the next step.',
       failed: 'Check for missing notes before retrying, or move to the next step.',
       approval: 'Press Approve or Decline to pick the ending. Nothing is sent anywhere.',
+      pending: 'Go back to step 3 and press Approve or Decline.',
       done: 'This walkthrough is complete. Move to the connect page when ready.',
       declined: 'You declined, so the task stopped. Go back to change your choice or visit the connect page.',
     }),
-    unknownLabels: Object.freeze({
+    unknownLabels: buildDemoUnknownLabels('en', {
       progress: 'How far along the draft is',
       cause: 'The exact reason the step stopped',
       external_impact: 'How the final message looks to readers',
-      evidence: 'Measured proof is missing because this is staged sample data',
+      decision: 'Whether Approve or Decline was chosen',
       after_stop: 'Whether this task will be tried again later',
     }),
     evidenceNotes: Object.freeze({
@@ -89,6 +108,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       declined: 'Sample note: stopped after Decline was pressed',
     }),
     progressAria: 'Demo progress',
+    unreachedLabel: 'Not reached yet',
     demoSymbolAria: 'Demo · made-up data',
     clockAria: 'Event time',
     evidenceAria: 'Evidence items',
@@ -118,6 +138,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       started: '시작함',
       failed: '실패함',
       approval: '승인 대기',
+      pending: '선택 대기',
       done: '끝남',
       declined: '거절되어 멈춤',
     }),
@@ -125,14 +146,15 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       started: '잠시 기다리거나 다음 단계로 넘어갈 수 있습니다.',
       failed: '다시 시도하기 전에 빠진 자료가 있는지 살피고 다음 단계로 가 보세요.',
       approval: '승인이나 거절을 눌러 결과를 확인하세요. 아무 곳에도 전송되지 않습니다.',
+      pending: '3단계로 돌아가 승인이나 거절을 눌러 주세요.',
       done: '시연을 모두 살펴보았습니다. 준비되면 AI 연결 화면으로 이동할 수 있습니다.',
       declined: '요청을 거절해 작업이 멈췄습니다. 이전으로 돌아가 바꾸거나 연결 화면으로 이동할 수 있습니다.',
     }),
-    unknownLabels: Object.freeze({
+    unknownLabels: buildDemoUnknownLabels('ko', {
       progress: '초안이 얼마나 진행되었는지',
       cause: '실패한 정확한 원인',
       external_impact: '받는 사람 화면에서 어떻게 보일지',
-      evidence: '시연용 자료라 측정으로 확인된 근거가 없음',
+      decision: '승인과 거절 중 무엇을 골랐는지',
       after_stop: '멈춘 뒤 다시 시도할지 여부',
     }),
     evidenceNotes: Object.freeze({
@@ -142,6 +164,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
       declined: '예시 메모: 이 시연에서 거절 버튼을 눌러 멈춤',
     }),
     progressAria: '시연 진행 단계',
+    unreachedLabel: '아직 가지 않음',
     demoSymbolAria: '시연 · 가짜 자료',
     clockAria: '기록 시각',
     evidenceAria: '근거 수',
@@ -149,8 +172,6 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     actionAria: '할 수 있는 일',
   }),
 });
-
-export type DemoStepKey = 'started' | 'failed' | 'approval' | 'done' | 'declined';
 
 export interface DemoStepRecord {
   readonly number: DemoStepNumber;
@@ -199,6 +220,17 @@ export function buildDemoRawEvent(step: DemoStepNumber, decision: DemoDecision, 
       next: 'approve',
     };
   }
+  if (decision === 'pending') {
+    return {
+      ...base,
+      id: 'demo-step-4-pending',
+      at: 'unknown',
+      state: 'unknown',
+      evidence: [],
+      unknown: ['decision'],
+      next: 'approve',
+    };
+  }
   if (decision === 'declined') {
     return {
       ...base,
@@ -228,14 +260,22 @@ export function resolveDemoStep(step: DemoStepNumber, decision: DemoDecision, la
     throw new Error(`DEMO_EVENT_INVALID:${parsed.reason}`);
   }
   const key: DemoStepKey =
-    step === 1 ? 'started' : step === 2 ? 'failed' : step === 3 ? 'approval' : decision === 'declined' ? 'declined' : 'done';
+    step === 1
+      ? 'started'
+      : step === 2
+        ? 'failed'
+        : step === 3
+          ? 'approval'
+          : decision === 'pending'
+            ? 'pending'
+            : decision === 'declined'
+              ? 'declined'
+              : 'done';
   return { number: step, key, raw, event: parsed.event };
 }
 
-/** Deterministic HH:MM formatter from an ISO UTC timestamp so UI matches across locales. */
+/** Deterministic HH:MM formatter from a valid ISO timestamp; returns `'?'` when unknown or invalid. */
 export function formatDemoTime(at: string): string {
-  if (at.length >= 16 && at.includes('T')) {
-    return at.slice(11, 16);
-  }
-  return '00:00';
+  if (parseHqAgentEventTime(at) === null) return '?';
+  return at.slice(11, 16);
 }
