@@ -18,6 +18,7 @@ export function createSliceCommandActions(
     tenantGenerationRef,
     rehydrateStateRef,
     setSpatialToast,
+    decidingApprovalRef,
     pack,
     setPack,
     setActivePackKey,
@@ -201,11 +202,11 @@ export function createSliceCommandActions(
         action: 'WORKING',
         sourceApp: 'onboarding-test',
         sourceKind: 'staged',
-        title: `${pack.tenant.brandName} 30초 연동 테스트 신호 수신 완료`,
+        title: '[연습] 신호를 서버에 보내지 못해 화면 반응만 보여요',
         deskProps: { notebook: true, tablet: true },
       });
-      ctrlRef.current?.playSoundCue('approved');
-      return { ok: true, message: '로컬 무대 테스트 신호 반응 확인됨' };
+      ctrlRef.current?.playSoundCue('alert');
+      return { ok: false, message: '서버에 신호를 보내지 못했어요. 의장 로그인을 확인해 주세요.' };
     }
   };
 
@@ -305,82 +306,30 @@ export function createSliceCommandActions(
     }
   };
 
-  const handleTriggerAdapterSample = async (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => {
-    const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    const endpoint =
-      source === 'github'
-        ? `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/github`
-        : source === 'cloudflare'
-          ? `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/cloudflare`
-          : source === 'gcp'
-            ? `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/gcp`
-            : `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/agent-tool`;
-
-    const payload =
-      source === 'github'
-        ? {
-            event: 'pull_request',
-            action: 'opened',
-            repository: { full_name: pack.tenant.githubRepo || 'RaymandooMoon/Ainventory' },
-            pull_request: {
-              number: 0,
-              title: '[연습] 연동 확인용 결재',
-              html_url: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
-              user: { login: 'RaymandooMoon' },
-            },
-          }
-        : source === 'cloudflare'
-          ? {
-              alert_type: 'pages_deployment',
-              severity: 'info',
-              text: '[연습] 배포 알림이 오는지 보는 신호',
-              url: pack.tenant.probeUrl || 'https://ainvtry.com/dev-slice/',
-            }
-          : source === 'gcp'
-            ? {
-                incident: {
-                  state: 'closed',
-                  policy_name: '[연습] 알림 규칙',
-                  summary: '[연습] 서버 알림이 오는지 보는 신호',
-                  url: 'https://console.cloud.google.com/run',
-                },
-              }
-            : source === 'stitch'
-              ? {
-                  source: 'stitch',
-                  phase: 'START',
-                  agentId: 'exec-ceo',
-                  screenName: 'WarRoom-HUD-v2',
-                  title: '[연습] 시안 신호가 오는지 보는 중',
-                  externalUrl: 'https://stitch.withgoogle.com/',
-                }
-              : {
-                  source: 'gemini-browser',
-                  phase: 'COMPLETE',
-                  agentId: 'exec-aro',
-                  title: '[연습] 화면 점검 신호가 오는지 보는 중',
-                  externalUrl: pack.tenant.probeUrl || 'https://ainvtry.com/dev-slice/',
-                };
-
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error('offline');
-    } catch {
-      // Static preview fallback
-      ctrlRef.current?.handlePlatformBridgeEvent({
-        agentId: source === 'gemini-browser' ? 'exec-aro' : source === 'stitch' ? 'exec-ceo' : 'exec-cto',
-        action: source === 'github' ? 'APPROVAL_REQUEST' : 'WORKING',
-        sourceApp: source,
-        sourceKind: 'staged',
-        title: `[연습] ${source} 신호. 서버에는 보내지 못했어요.`,
-        deskProps: source === 'github' ? { documents: true, tablet: true } : { tablet: true },
-      });
+  /** 연습 신호는 서버로 보내지 않습니다. 실제 결재함과 연동 상태에 지어낸 값이 섞이지 않게 합니다. */
+  const handleTriggerAdapterSample = (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => {
+    if (source === 'github') {
+      const sample: PendingApprovalItem = {
+        id: `apr_local_${Date.now()}`,
+        agentId: 'exec-cto',
+        sourceApp: 'github',
+        actionType: 'standard',
+        title: '[연습] GitHub 결재가 오면 이렇게 보여요',
+        summary: '승인해도 아무것도 실행되지 않아요.',
+        externalUrl: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
+        status: 'pending',
+        isSimulated: true,
+      };
+      setAllApprovals((prev) => [sample, ...prev].slice(0, 25));
     }
+    ctrlRef.current?.handlePlatformBridgeEvent({
+      agentId: source === 'gemini-browser' ? 'exec-aro' : source === 'stitch' ? 'exec-ceo' : 'exec-cto',
+      action: source === 'github' ? 'APPROVAL_REQUEST' : 'WORKING',
+      sourceApp: source,
+      sourceKind: 'staged',
+      title: `[연습] ${source} 신호가 오면 이렇게 움직여요`,
+      deskProps: source === 'github' ? { documents: true, tablet: true } : { tablet: true },
+    });
   };
 
   const handleTriggerLiveMcpApproval = () => {
@@ -426,6 +375,8 @@ export function createSliceCommandActions(
       });
       return;
     }
+    if (decidingApprovalRef.current) return;
+    decidingApprovalRef.current = item.id;
     // 서버가 받았다고 답한 뒤에만 처리된 것으로 바꿉니다. 실패하면 결재는 그대로 남고 이유를 알립니다.
     const failed = (reason: string) => {
       if (gen !== tenantGenerationRef.current) return;
@@ -444,12 +395,20 @@ export function createSliceCommandActions(
       const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
       if (gen !== tenantGenerationRef.current) return;
       if (!res.ok || data?.ok === false) {
-        failed(res.status === 401 || res.status === 403 ? '의장 로그인을 다시 해 주세요.' : '잠시 뒤 다시 눌러 주세요.');
+        failed(
+          res.status === 409
+            ? '이미 처리된 결재예요.'
+            : res.status === 401 || res.status === 403
+              ? '의장 로그인을 다시 해 주세요.'
+              : '잠시 뒤 다시 눌러 주세요.'
+        );
         return;
       }
       markDecided();
     } catch {
       failed('연결을 확인해 주세요.');
+    } finally {
+      decidingApprovalRef.current = null;
     }
   };
 

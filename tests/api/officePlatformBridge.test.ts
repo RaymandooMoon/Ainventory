@@ -370,6 +370,17 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     const rejJson = (await rejRes.json()) as { approval: { status: string } };
     assert.equal(rejJson.approval.status, 'rejected');
 
+    // 이미 결정한 결재는 두 번 바꿀 수 없고, 명령도 다시 쌓이지 않습니다.
+    const againRes = await fetch(`${url1}/tenants/invtry-hq/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ kind: 'approve', approvalId: ghJson.approval.id }),
+    });
+    assert.equal(againRes.status, 409);
+    const againJson = (await againRes.json()) as { error: string; approval: { status: string } };
+    assert.equal(againJson.error, 'APPROVAL_ALREADY_DECIDED');
+    assert.equal(againJson.approval.status, 'rejected');
+
     // 2. Cloudflare Notification Webhook
     const cfRes = await fetch(`${url1}/tenants/invtry-hq/adapters/cloudflare`, {
       method: 'POST',

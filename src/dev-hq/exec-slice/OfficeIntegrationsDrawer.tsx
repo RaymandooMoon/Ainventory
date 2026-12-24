@@ -279,7 +279,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
       {/* Quick Adapter Verification Triggers */}
       <div>
         <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5 }}>
-          어댑터 수신 시뮬레이션 (실제 API 호출)
+          연습 신호 (연출, 서버로 보내지 않아요)
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4.5 }}>
           {(

@@ -1701,33 +1701,44 @@ export function createOfficePlatformRouter(options = {}) {
         res.status(404).json({ ok: false, error: 'Approval item not found' });
         return;
       }
-      item.status = kind === 'approve' ? 'approved' : 'rejected';
-      item.decidedAtIso = new Date().toISOString();
-      item.decisionNote = note || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려');
-      updatedApproval = item;
-      if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
+      // 한 결재는 한 번만 결정합니다. 두 번 누르거나 두 기기에서 동시에 눌러도 명령은 하나만 쌓입니다.
+      if (item.status !== 'pending' || !(await acquireApprovalExecutionClaim(tenantId, approvalId))) {
+        res.status(409).json({ ok: false, error: 'APPROVAL_ALREADY_DECIDED', approval: item });
+        return;
+      }
+      let decided = false;
+      try {
+        item.status = kind === 'approve' ? 'approved' : 'rejected';
+        item.decidedAtIso = new Date().toISOString();
+        item.decisionNote = note || (kind === 'approve' ? '의장님 승인 완료' : '의장님 반려');
+        updatedApproval = item;
+        if (!callbackTarget && item.callbackUrl) callbackTarget = item.callbackUrl;
 
-      queuedCommand = await queueCommand(tenantId, store, {
-        agentId: item.agentId,
-        kind,
-        note: `${item.title} — ${item.decisionNote}`,
-        approvalId: item.id,
-        externalUrl: item.externalUrl ?? null,
-      });
+        queuedCommand = await queueCommand(tenantId, store, {
+          agentId: item.agentId,
+          kind,
+          note: `${item.title} — ${item.decisionNote}`,
+          approvalId: item.id,
+          externalUrl: item.externalUrl ?? null,
+        });
 
-      broadcastSse(store, 'approval_update', item);
-      broadcastSse(store, 'office_event', {
-        id: `evt_${crypto.randomUUID().slice(0, 10)}`,
-        tenantId,
-        agentId: item.agentId,
-        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
-        sourceApp: 'human-command',
-        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
-        externalUrl: item.externalUrl ?? null,
-        deskProps: { documents: false },
-        createdAtIso: item.decidedAtIso,
-      });
-      appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
+        broadcastSse(store, 'approval_update', item);
+        broadcastSse(store, 'office_event', {
+          id: `evt_${crypto.randomUUID().slice(0, 10)}`,
+          tenantId,
+          agentId: item.agentId,
+          action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
+          sourceApp: 'human-command',
+          title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+          externalUrl: item.externalUrl ?? null,
+          deskProps: { documents: false },
+          createdAtIso: item.decidedAtIso,
+        });
+        appendAudit(store, 'human-owner', `APPROVAL_${item.status.toUpperCase()}`, `${item.title} (${item.id})`);
+        decided = true;
+      } finally {
+        await finalizeApprovalExecutionClaim(approvalId, decided).catch(() => {});
+      }
     } else {
       const parsedSlash = parseServerSlashDirective(note, agentId);
       const effectiveAgentId = parsedSlash.primaryAgentId || agentId;

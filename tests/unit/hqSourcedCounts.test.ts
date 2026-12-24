@@ -257,3 +257,10 @@ it('an approval is marked as handled only after the server accepted it, and samp
   assert.match(decision, /승인' : '반려'}하지 못했어요/);
   assert.doesNotMatch(actions, /Edge 38ms|p95 84ms|Visual QC PASS|PR #128|136건/);
 });
+
+it('practice signals never reach the server and one approval is sent once', () => {
+  const actions = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceCommandActions.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(actions, /\/adapters\//);
+  assert.match(actions, /if \(decidingApprovalRef\.current\) return;/);
+  assert.doesNotMatch(actions, /ok: true, message: '로컬 무대/);
+});
