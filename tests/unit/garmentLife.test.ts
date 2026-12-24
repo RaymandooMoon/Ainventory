@@ -169,7 +169,7 @@ describe('[UPM-CLOSET-09] garmentLife view builder and privacy-stripped export',
     assert.deepEqual(monthOnly.ownedDays, {
       days: 10,
       basis: 'created_at',
-      label: '옷장에 넣은 지 10일',
+      label: '앱에 등록한 지 10일',
     });
     assert.equal(monthOnly.purchase.displayDate, '2024.11');
     assert.equal(monthOnly.purchase.month, '2024-11');
@@ -187,7 +187,7 @@ describe('[UPM-CLOSET-09] garmentLife view builder and privacy-stripped export',
     assert.deepEqual(futurePurchase.ownedDays, {
       days: 4,
       basis: 'created_at',
-      label: '옷장에 넣은 지 4일',
+      label: '앱에 등록한 지 4일',
     });
   });
 

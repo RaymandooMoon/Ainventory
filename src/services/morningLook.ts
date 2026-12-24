@@ -3,6 +3,8 @@
  * Kept free of React, DOM, and bundler-only imports so `node --test` can load it directly.
  */
 
+import { hasPlaceDayPassed } from '../utils/liveWeatherClient.ts';
+
 export interface MorningLookGarment {
   readonly id?: number | string | null;
   readonly name?: string | null;
@@ -69,11 +71,14 @@ export interface MorningWeatherInput {
   readonly receivedDateKey?: string | null;
   /** The day the forecast itself is for, as the weather source gave it. */
   readonly date?: string | null;
+  readonly timezone?: string | null;
+  readonly dayTarget?: string | null;
   readonly [key: string]: unknown;
 }
 
 export interface MorningWeatherView {
   readonly known: boolean;
+  readonly matchesRecordDay: boolean;
   readonly place: string;
   readonly temp: string;
   readonly condition: string;
@@ -511,6 +516,7 @@ export function pickHeadlineItems(
 function unknownWeatherView(lang: string): MorningWeatherView {
   return {
     known: false,
+    matchesRecordDay: false,
     place: '',
     temp: '',
     condition: '',
@@ -520,6 +526,15 @@ function unknownWeatherView(lang: string): MorningWeatherView {
         ? 'Weather could not be loaded. Picks use a default temperature.'
         : '날씨를 읽지 못했어요. 기본 기온으로 고른 코디예요.',
   };
+}
+
+function isValidTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function localizeCondition(rawCondition: string, lang: string): string {
@@ -616,12 +631,24 @@ export function describeMorningWeather(
   if (weather.fallbackUsed === true) {
     return unknownWeatherView(lang);
   }
+  if (weather.dayTarget === 'tomorrow') {
+    return unknownWeatherView(lang);
+  }
   if (!isWeatherReceiptFreshAndToday(weather, now, todayKey)) {
     return unknownWeatherView(lang);
   }
-  // 자정 직전에 요청한 어제 예보나 아직 어제인 해외 장소의 예보는 오늘 날씨로 적지 않아요.
+  // 장소의 날이 이미 지난 예보는 기기 날짜와 같아도 오늘 날씨가 아니에요.
   const forecastDate = typeof weather.date === 'string' ? weather.date.trim().slice(0, 10) : '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(forecastDate) && forecastDate !== todayKey) {
+  const hasForecastDate = /^\d{4}-\d{2}-\d{2}$/.test(forecastDate);
+  const matchesRecordDay = !hasForecastDate || forecastDate === todayKey;
+  const rawTimeZone = typeof weather.timezone === 'string' ? weather.timezone.trim() : '';
+  const timezone = rawTimeZone && isValidTimeZone(rawTimeZone) ? rawTimeZone : '';
+  if (
+    hasForecastDate &&
+    (timezone
+      ? hasPlaceDayPassed({ date: forecastDate, timezone, dayTarget: 'today' }, now)
+      : !matchesRecordDay)
+  ) {
     return unknownWeatherView(lang);
   }
 
@@ -658,6 +685,7 @@ export function describeMorningWeather(
 
   return {
     known: true,
+    matchesRecordDay,
     place,
     temp,
     condition,

@@ -181,6 +181,15 @@
   flex-shrink: 0;
 }
 
+.morning-weather-day-note {
+  margin: 6px 4px 0;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
 /* Inline notices */
 .morning-inline-notice {
   margin: 0 20px 12px;

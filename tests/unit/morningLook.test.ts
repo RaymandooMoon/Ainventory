@@ -369,6 +369,115 @@ describe('morningLook pure service helpers', () => {
     assert.equal(morningShownKey(42), 'ainventory_morning_shown_42');
   });
 
+  it('describeMorningWeather decides cross-day readings by the place timezone and sets matchesRecordDay', () => {
+    const laEveningUtc = Date.UTC(2026, 11, 25, 0, 30, 0); // LA 2026-12-24 16:30, Seoul 2026-12-25 09:30
+    const seoulAfterMidnightUtc = Date.UTC(2026, 11, 25, 15, 30, 0); // Seoul 2026-12-26 00:30
+    const baseWeather = {
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      cityName: '서울',
+      condition: '흐림',
+      currentTemp: 1,
+      tempMin: -2,
+      tempMax: 4,
+      isSimulated: false,
+      fallbackUsed: false,
+      weatherUnavailable: false,
+      receivedAt: laEveningUtc,
+      receivedDateKey: '2026-12-24',
+    };
+
+    // (a) Device day before the place day with valid time zone -> known, matchesRecordDay false
+    const placeAheadView = describeMorningWeather(
+      { ...baseWeather, date: '2026-12-25', timezone: 'Asia/Seoul' },
+      'ko',
+      laEveningUtc,
+      '2026-12-24'
+    );
+    assert.equal(placeAheadView.known, true);
+    assert.equal(placeAheadView.matchesRecordDay, false);
+    assert.equal(placeAheadView.temp, '1°');
+    assert.equal(placeAheadView.condition, '흐림');
+
+    // (b) Yesterday's forecast after the place's midnight -> unknown
+    const afterPlaceMidnight = describeMorningWeather(
+      {
+        ...baseWeather,
+        date: '2026-12-25',
+        timezone: 'Asia/Seoul',
+        receivedAt: seoulAfterMidnightUtc,
+        receivedDateKey: '2026-12-26',
+      },
+      'ko',
+      seoulAfterMidnightUtc,
+      '2026-12-26'
+    );
+    assert.equal(afterPlaceMidnight.known, false);
+    assert.equal(afterPlaceMidnight.matchesRecordDay, false);
+
+    // (b2) The place has just passed midnight while the device day still equals the forecast day
+    const placeJustPassed = describeMorningWeather(
+      {
+        ...baseWeather,
+        date: '2026-12-24',
+        timezone: 'Asia/Seoul',
+      },
+      'ko',
+      laEveningUtc,
+      '2026-12-24'
+    );
+    assert.equal(placeJustPassed.known, false);
+
+    // (c) No time zone (or invalid time zone) and other date -> unknown
+    const noTimezoneOtherDate = describeMorningWeather(
+      { ...baseWeather, date: '2026-12-25' },
+      'ko',
+      laEveningUtc,
+      '2026-12-24'
+    );
+    assert.equal(noTimezoneOtherDate.known, false);
+    assert.equal(noTimezoneOtherDate.matchesRecordDay, false);
+
+    const invalidTimezoneOtherDate = describeMorningWeather(
+      { ...baseWeather, date: '2026-12-25', timezone: 'Invalid/Zone' },
+      'ko',
+      laEveningUtc,
+      '2026-12-24'
+    );
+    assert.equal(invalidTimezoneOtherDate.known, false);
+    assert.equal(invalidTimezoneOtherDate.matchesRecordDay, false);
+
+    // (d) Same day -> known, matchesRecordDay true
+    const sameDayView = describeMorningWeather(
+      {
+        ...baseWeather,
+        date: '2026-12-25',
+        timezone: 'Asia/Seoul',
+        receivedDateKey: '2026-12-25',
+      },
+      'ko',
+      laEveningUtc,
+      '2026-12-25'
+    );
+    assert.equal(sameDayView.known, true);
+    assert.equal(sameDayView.matchesRecordDay, true);
+
+    // Tomorrow forecast never counts as today's
+    const tomorrowView = describeMorningWeather(
+      {
+        ...baseWeather,
+        dayTarget: 'tomorrow',
+        date: '2026-12-25',
+        timezone: 'Asia/Seoul',
+      },
+      'ko',
+      laEveningUtc,
+      '2026-12-24'
+    );
+    assert.equal(tomorrowView.known, false);
+    assert.equal(tomorrowView.matchesRecordDay, false);
+  });
+
   it('buildMorningLooks keeps the English names for the English screen', () => {
     const [look] = buildMorningLooks([
       {

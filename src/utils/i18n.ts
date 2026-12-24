@@ -767,8 +767,12 @@ const FASHION_PHRASE_PAIRS: ReadonlyArray< readonly [string, string] > = [
   ['성남 분당구 정자동', 'Jeongja-dong, Bundang-gu'],
   ['부산 해운대구 우동', 'U-dong, Haeundae-gu'],
   ['제주 제주시 애월읍', 'Aewol-eup, Jeju'],
-  ['서울 · 중구 명동', 'Myeongdong, Jung-gu'],
+  ['서울 · 중구 명동', 'Seoul · Myeongdong, Jung-gu'],
+  ['서울 중구 명동', 'Seoul · Myeongdong, Jung-gu'],
   ['서울', 'Seoul'],
+  ['울산', 'Ulsan'],
+  ['울릉도', 'Ulleungdo'],
+  ['울진', 'Uljin'],
   ['분당', 'Bundang'],
   ['성남', 'Seongnam'],
   ['인천', 'Incheon'],
@@ -780,10 +784,18 @@ const FASHION_PHRASE_PAIRS: ReadonlyArray< readonly [string, string] > = [
   ['도쿄', 'Tokyo'],
   ['뉴욕', 'New York'],
   ['파리', 'Paris'],
+  ['여름', 'Summer'],
+  ['가을', 'Autumn'],
+  ['겨울', 'Winter'],
   ['조끼', 'Vest'],
   ['베스트', 'Vest'],
   ['사이트 데모', 'Site Demo'],
 ];
+
+// Longest first, so that '울' (wool) never eats the end of '서울' (Seoul)
+const FASHION_PHRASES_LONGEST_FIRST = [...FASHION_PHRASE_PAIRS].sort(
+  (a, b) => b[0].length - a[0].length
+);
 
 // Standard Revised Romanization of Korean (국어의 로마자 표기법) fallback for arbitrary proper nouns
 const RR_INITIALS = [
@@ -883,10 +895,13 @@ function romanizeHangulWord(word: string): string {
 
 function replaceKoreanPhrasesAndRomanize(raw: string): string {
   let text = raw;
-  for (const [ko, en] of FASHION_PHRASE_PAIRS) {
-    if (text.includes(ko)) {
-      text = text.split(ko).join(` ${en} `);
-    }
+  for (const [ko, en] of FASHION_PHRASES_LONGEST_FIRST) {
+    if (!text.includes(ko)) continue;
+    // A one-syllable word counts only at the start of a word ('겨울' is not wool)
+    text =
+      ko.length === 1
+        ? text.replace(new RegExp(`(^|[^\\uAC00-\\uD7A3])${ko}`, 'g'), `$1 ${en} `)
+        : text.split(ko).join(` ${en} `);
   }
   if (HANGUL_REGEX.test(text)) {
     text = text.replace(/[\uAC00-\uD7A3\u3131-\u318E]+/g, (match) => romanizeHangulWord(match));
@@ -1024,6 +1039,9 @@ export function localizeOutfitTitle(
   if (Object.hasOwn(OUTFIT_TITLE_KO_TO_EN, raw)) {
     return OUTFIT_TITLE_KO_TO_EN[raw];
   }
+
+  const exactPhrase = FASHION_PHRASE_PAIRS.find(([ko]) => ko === raw);
+  if (exactPhrase) return exactPhrase[1];
 
   // Compound garment look title (`Item A · Item B`)
   if (raw.includes(' · ')) {

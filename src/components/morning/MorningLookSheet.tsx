@@ -572,9 +572,10 @@ export default function MorningLookSheet({
     const noteTitle = resolveLookName(currentLook, lang);
     const owner = closetOwner || 'sample';
     const freshWeatherView = describeMorningWeather(weatherSourceRef.current, lang, nowMs, nowKey);
-    const weatherSummary = freshWeatherView.known ? freshWeatherView.condition : '';
-    const tempC = freshWeatherView.known ? parseTempInt(freshWeatherView.temp) : null;
-    const metaWeather = freshWeatherView.known
+    const saveWeatherOnRecord = freshWeatherView.known && freshWeatherView.matchesRecordDay;
+    const weatherSummary = saveWeatherOnRecord ? freshWeatherView.condition : '';
+    const tempC = saveWeatherOnRecord ? parseTempInt(freshWeatherView.temp) : null;
+    const metaWeather = saveWeatherOnRecord
       ? [
           lang === 'en' ? localizeOutfitTitle(freshWeatherView.place, 'en') : freshWeatherView.place,
           freshWeatherView.temp,
@@ -807,6 +808,14 @@ export default function MorningLookSheet({
   if (!open || typeof document === 'undefined') return null;
 
   const weatherView = describeMorningWeather(weatherSource, lang);
+  const rawPlaceDate =
+    typeof weatherSource?.date === 'string' ? weatherSource.date.trim().slice(0, 10) : '';
+  const placeDateLabel =
+    weatherView.known &&
+    !weatherView.matchesRecordDay &&
+    /^\d{4}-\d{2}-\d{2}$/.test(rawPlaceDate)
+      ? formatMorningDate(rawPlaceDate, lang, false)
+      : '';
   const isExistingPending = phase === 'existing_pending';
   const isAfterState = phase === 'saved' || phase === 'existing' || isExistingPending;
   const showUndo = phase === 'saved' && !undoBlocked && savedLogSnapshot !== null;
@@ -889,6 +898,18 @@ export default function MorningLookSheet({
                 </span>
               </div>
             )}
+            {placeDateLabel ? (
+              <p
+                className="morning-weather-day-note tabular-nums"
+                data-morning-weather-day-note="true"
+              >
+                {tx(
+                  lang,
+                  `그곳은 지금 ${placeDateLabel}이에요. 기온은 오늘 기록에 적지 않아요.`,
+                  `It is ${placeDateLabel} there now. The temperature is not saved in today's log.`
+                )}
+              </p>
+            ) : null}
           </div>
 
           {dayChangedNotice && (
