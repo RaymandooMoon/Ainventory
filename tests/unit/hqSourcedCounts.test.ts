@@ -249,3 +249,11 @@ it('re-checks the approval item in current approvals before executing in the con
   assert.match(confirmBlock, /이미 처리된 결재예요\. 목록을 다시 확인해 주세요\./);
   assert.match(inbox, /disabled=\{executing \|\| confirmLocked \|\| confirmStaleOrMissing\}/);
 });
+
+it('an approval is marked as handled only after the server accepted it, and samples say they are samples', () => {
+  const actions = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceCommandActions.ts', import.meta.url), 'utf8');
+  const decision = actions.slice(actions.indexOf('const handleApprovalDecision'));
+  assert.ok(decision.indexOf('if (!res.ok || data?.ok === false)') < decision.lastIndexOf('markDecided();'));
+  assert.match(decision, /승인' : '반려'}하지 못했어요/);
+  assert.doesNotMatch(actions, /Edge 38ms|p95 84ms|Visual QC PASS|PR #128|136건/);
+});

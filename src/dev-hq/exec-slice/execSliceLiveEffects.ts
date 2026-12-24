@@ -629,8 +629,15 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             return;
           }
           lastReadRefused = false;
-          if (liveChanges !== liveChangesAtStart && retryCount < 3) {
-            hydrateState(retryCount + 1);
+          if (liveChanges !== liveChangesAtStart) {
+            // 읽는 사이 결재가 바뀌었으면 이 목록은 이미 옛것입니다. 적용하지 않고 다시 읽습니다.
+            if (retryCount < 3) {
+              hydrateState(retryCount + 1);
+            } else {
+              window.setTimeout(() => {
+                if (!closed && seq === hydrateSeq) hydrateState();
+              }, 2000);
+            }
             return;
           }
           stateReadStatus = 'read';
