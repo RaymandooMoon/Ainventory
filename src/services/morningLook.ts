@@ -66,6 +66,8 @@ export interface MorningWeatherInput {
   readonly weatherUnavailable?: boolean | null;
   readonly isSimulated?: boolean | null;
   readonly fetchedAt?: number | null;
+  readonly receivedAt?: number | null;
+  readonly receivedDateKey?: string | null;
   readonly [key: string]: unknown;
 }
 
@@ -530,11 +532,44 @@ function localizeCondition(rawCondition: string, lang: string): string {
 
 export const MORNING_WEATHER_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 
+function localDateKeyFromMs(ms: number): string {
+  const dt = new Date(ms);
+  const year = dt.getFullYear();
+  const month = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function isWeatherReceiptFreshAndToday(
+  weather: MorningWeatherInput,
+  nowMs: number,
+  todayKey: string
+): boolean {
+  if (!Number.isFinite(nowMs)) return false;
+  const receivedAtMs = toFiniteNumber(weather.receivedAt);
+  if (receivedAtMs === null) return false;
+  const receivedDateKey =
+    typeof weather.receivedDateKey === 'string' ? weather.receivedDateKey.trim() : '';
+  if (!receivedDateKey || receivedDateKey !== todayKey) return false;
+
+  let effectiveTimeMs = receivedAtMs;
+  if (weather.fetchedAt !== undefined && weather.fetchedAt !== null) {
+    const fetchedAtMs = toFiniteNumber(weather.fetchedAt);
+    if (fetchedAtMs === null) return false;
+    effectiveTimeMs = Math.min(effectiveTimeMs, fetchedAtMs);
+  }
+
+  return nowMs - effectiveTimeMs <= MORNING_WEATHER_MAX_AGE_MS;
+}
+
 /**
- * True only when the weather payload itself represents today's real (live, non-simulated) forecast.
+ * True only when the weather payload itself represents today's real (live, non-simulated)
+ * forecast received today and within the 3-hour freshness window.
  */
 export function isTodayLiveWeatherPayload(
-  payload: { readonly weather?: MorningWeatherInput | null } | null | undefined
+  payload: { readonly weather?: MorningWeatherInput | null } | null | undefined,
+  now: number = Date.now(),
+  todayKey: string = localDateKeyFromMs(now)
 ): boolean {
   const weather = payload?.weather;
   if (!weather || typeof weather !== 'object') return false;
@@ -548,14 +583,16 @@ export function isTodayLiveWeatherPayload(
     return false;
   }
   if (weather.isSimulated === true) return false;
+  if (!isWeatherReceiptFreshAndToday(weather, now, todayKey)) return false;
   return true;
 }
 
 /**
  * Formats live weather for the morning sheet.
  * Reports `known: false` (and zero digits anywhere) when weather is missing,
- * simulated, stale (fetchedAt older than 3 hours), marked `weatherUnavailable`,
- * or marked `fallbackUsed` without a rescued real reading.
+ * simulated, missing `receivedAt` or `receivedDateKey`, not received today,
+ * stale (older than 3 hours by the older of `receivedAt` and `fetchedAt`),
+ * marked `weatherUnavailable`, or marked `fallbackUsed` without a rescued real reading.
  * Note: `fetchDirectOpenMeteoWeather` in `src/utils/liveWeatherClient.ts` sets
  * `fallbackUsed: false`, `weatherUnavailable: false`, `isSimulated: false`, and `fetchedAt`
  * when merged onto the backend payload inside `OutfitStudioView.jsx`.
@@ -563,7 +600,8 @@ export function isTodayLiveWeatherPayload(
 export function describeMorningWeather(
   weather: MorningWeatherInput | null | undefined,
   lang = 'ko',
-  now: number = Date.now()
+  now: number = Date.now(),
+  todayKey: string = localDateKeyFromMs(now)
 ): MorningWeatherView {
   if (!weather || typeof weather !== 'object') {
     return unknownWeatherView(lang);
@@ -577,11 +615,8 @@ export function describeMorningWeather(
   if (weather.fallbackUsed === true) {
     return unknownWeatherView(lang);
   }
-  if (weather.fetchedAt !== undefined && weather.fetchedAt !== null) {
-    const fetchedAtMs = toFiniteNumber(weather.fetchedAt);
-    if (fetchedAtMs === null || now - fetchedAtMs > MORNING_WEATHER_MAX_AGE_MS) {
-      return unknownWeatherView(lang);
-    }
+  if (!isWeatherReceiptFreshAndToday(weather, now, todayKey)) {
+    return unknownWeatherView(lang);
   }
 
   const currentTemp = toFiniteNumber(weather.currentTemp);

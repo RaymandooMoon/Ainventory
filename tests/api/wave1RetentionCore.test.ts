@@ -416,6 +416,153 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     assert.equal(countFor('2026-12-22'), 2);
   });
 
+  it('guards DELETE /api/calendar/:id with expect and returns stored GET-shaped log on only_if_no_worn_log POST', async () => {
+    const user = await registerEmailUser('calendar-expect@example.com', '조건삭제테스터');
+    const g1Res = await createGarment(user.token, user.defaultCloset, '차콜 울 블레이저');
+    const g2Res = await createGarment(user.token, user.defaultCloset, '아이보리 셔츠', {
+      category: 'top',
+      subcategory: 'shirt',
+    });
+    assert.equal(g1Res.status, 201);
+    assert.equal(g2Res.status, 201);
+    const g1Id = Number(g1Res.body.garment?.id);
+    const g2Id = Number(g2Res.body.garment?.id);
+
+    const postOnce = async (wornDate: string, extra: Record<string, unknown> = {}) => {
+      const res = await fetch(`${baseUrl}/api/calendar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          closet_owner: user.defaultCloset,
+          worn_date: wornDate,
+          item_ids: [g1Id],
+          status: 'worn',
+          weather_summary: '구름 조금',
+          temp_c: 4,
+          note: '아침 코디 기록',
+          only_if_no_worn_log: true,
+          ...extra,
+        }),
+      });
+      assert.equal(res.status, 201);
+      return (await res.json()) as {
+        ok: boolean;
+        id: number;
+        log: {
+          id: number;
+          worn_date: string;
+          status: string;
+          item_ids: number[];
+          items: Array<{ id: number }>;
+          outfit_id: number | null;
+          note: string;
+          weather_summary: string;
+          temp_c: number | null;
+        };
+      };
+    };
+
+    const deleteWithBody = (logId: number, body?: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/calendar/${logId}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+
+    const listLogIds = async () => {
+      const calRes = await fetch(
+        `${baseUrl}/api/calendar?closet=${encodeURIComponent(user.defaultCloset)}`,
+        { headers: { Authorization: `Bearer ${user.token}` } }
+      );
+      assert.equal(calRes.status, 200);
+      const calBody = (await calRes.json()) as { logs: Array<{ id: number }> };
+      return new Set(calBody.logs.map((row) => Number(row.id)));
+    };
+
+    // 1) POST with only_if_no_worn_log returns stored log in GET shape
+    const created = await postOnce('2026-12-23');
+    assert.equal(created.ok, true);
+    assert.equal(Number(created.log.id), Number(created.id));
+    assert.equal(created.log.worn_date, '2026-12-23');
+    assert.equal(created.log.status, 'worn');
+    assert.deepEqual(created.log.item_ids, [g1Id]);
+    assert.equal(Array.isArray(created.log.items), true);
+    assert.equal(Number(created.log.items[0].id), g1Id);
+    assert.equal(created.log.outfit_id, null);
+    assert.equal(created.log.note, '아침 코디 기록');
+    assert.equal(created.log.weather_summary, '구름 조금');
+    assert.equal(Number(created.log.temp_c), 4);
+
+    const baseExpect = {
+      worn_date: created.log.worn_date,
+      status: created.log.status,
+      item_ids: created.log.item_ids,
+      outfit_id: created.log.outfit_id,
+      note: created.log.note,
+      weather_summary: created.log.weather_summary,
+      temp_c: created.log.temp_c,
+    };
+
+    // 2) Changed note, weather_summary, temp_c, and item_ids each give 409 LOG_CHANGED and keep the log
+    const mismatches = [
+      { ...baseExpect, note: '수정된 메모' },
+      { ...baseExpect, weather_summary: '비 예보' },
+      { ...baseExpect, temp_c: 9 },
+      { ...baseExpect, temp_c: null },
+      { ...baseExpect, item_ids: [g2Id] },
+      { ...baseExpect, item_ids: [g1Id, g2Id] },
+      { ...baseExpect, worn_date: '2026-12-24' },
+      { ...baseExpect, status: 'planned' },
+    ];
+    for (const expectPayload of mismatches) {
+      const res = await deleteWithBody(created.id, { expect: expectPayload });
+      assert.equal(res.status, 409);
+      const body = (await res.json()) as { ok: boolean; error: string };
+      assert.equal(body.ok, false);
+      assert.equal(body.error, 'LOG_CHANGED');
+      assert.equal((await listLogIds()).has(Number(created.id)), true);
+    }
+
+    // 3) Matching expect deletes the log and reconciles wear_count
+    const matchRes = await deleteWithBody(created.id, { expect: baseExpect });
+    assert.equal(matchRes.status, 200);
+    const matchBody = (await matchRes.json()) as { ok: boolean };
+    assert.equal(matchBody.ok, true);
+    assert.equal((await listLogIds()).has(Number(created.id)), false);
+
+    // 4) Deleting again returns 404
+    const goneRes = await deleteWithBody(created.id, { expect: baseExpect });
+    assert.equal(goneRes.status, 404);
+
+    // 5) Normalized equivalent expect matches and deletes (10-char date, sorted unique ids, trimmed text, numeric temp)
+    const normCreated = await postOnce('2026-12-24', { item_ids: [g2Id, g1Id] });
+    const normRes = await deleteWithBody(normCreated.id, {
+      expect: {
+        worn_date: '2026-12-24T00:00:00.000Z',
+        status: 'worn',
+        item_ids: [g1Id, g2Id, g1Id],
+        outfit_id: null,
+        note: '  아침 코디 기록  ',
+        weather_summary: '  구름 조금  ',
+        temp_c: '4',
+      },
+    });
+    assert.equal(normRes.status, 200);
+    assert.equal((await listLogIds()).has(Number(normCreated.id)), false);
+
+    // 6) Without expect still deletes for existing callers
+    const plainCreated = await postOnce('2026-12-25');
+    const plainRes = await deleteWithBody(plainCreated.id);
+    assert.equal(plainRes.status, 200);
+    assert.equal((await listLogIds()).has(Number(plainCreated.id)), false);
+  });
+
   it('produces real Shared Closet partnerInsight for co-members in POST /api/shopping/analyze', async () => {
     const alice = await registerEmailUser('alice-shared@example.com', '민지');
     const bob = await registerEmailUser('bob-shared@example.com', '준호');

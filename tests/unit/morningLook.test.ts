@@ -11,6 +11,14 @@ import {
 } from '../../src/services/morningLook.ts';
 
 const coat = { id: 1, name: '블랙 울 코트', category: 'outer', subcategory: 'coat' };
+
+function localDateKey(ms: number): string {
+  const dt = new Date(ms);
+  const year = dt.getFullYear();
+  const month = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 const knit = { id: 2, name: '차콜 터틀넥', category: 'top', subcategory: 'knit' };
 const slacks = { id: 3, name: '차콜 슬랙스', category: 'bottom', subcategory: 'slacks' };
 const boots = { id: 4, name: '블랙 첼시 부츠', category: 'shoes', subcategory: 'boots' };
@@ -134,6 +142,7 @@ describe('morningLook pure service helpers', () => {
   });
 
   it('describeMorningWeather accepts rescued Open-Meteo weather and never shows the estimated feels-like', () => {
+    const baseMs = new Date(2026, 11, 24, 8, 0, 0, 0).getTime();
     const rescued = {
       cityName: '서울',
       condition: '구름 조금',
@@ -145,9 +154,11 @@ describe('morningLook pure service helpers', () => {
       isSimulated: false,
       fallbackUsed: false,
       weatherUnavailable: false,
-      fetchedAt: 1766540000000,
+      fetchedAt: baseMs,
+      receivedAt: baseMs,
+      receivedDateKey: localDateKey(baseMs),
     };
-    const koView = describeMorningWeather(rescued, 'ko', rescued.fetchedAt + 60_000);
+    const koView = describeMorningWeather(rescued, 'ko', baseMs + 60_000);
     assert.equal(koView.known, true);
     assert.equal(koView.place, '서울');
     assert.equal(koView.temp, '4°');
@@ -158,16 +169,20 @@ describe('morningLook pure service helpers', () => {
     const enView = describeMorningWeather(
       { ...rescued, feelsLikeTemp: 1 },
       'en',
-      rescued.fetchedAt + 60_000
+      baseMs + 60_000
     );
     assert.equal(enView.known, true);
     assert.equal(enView.condition, 'Partly Cloudy');
     assert.equal(enView.summary.includes('Feels'), false);
   });
 
-  it('describeMorningWeather treats simulated or stale (>3h) weather as unknown', () => {
-    const baseNow = 1766540000000 + 60_000;
+  it('describeMorningWeather and isTodayLiveWeatherPayload enforce receivedAt, receivedDateKey, and older-of receivedAt/fetchedAt', () => {
+    const baseNow = new Date(2026, 11, 24, 10, 0, 0, 0).getTime();
+    const todayKey = localDateKey(baseNow);
+    const yesterdayKey = localDateKey(new Date(2026, 11, 23, 23, 30, 0, 0).getTime());
     const baseWeather = {
+      scenarioKey: 'live',
+      dayTarget: 'today',
       cityName: '서울',
       condition: '맑음',
       currentTemp: 6,
@@ -176,67 +191,125 @@ describe('morningLook pure service helpers', () => {
       isSimulated: false,
       fallbackUsed: false,
       weatherUnavailable: false,
-      fetchedAt: baseNow,
+      receivedAt: baseNow,
+      receivedDateKey: todayKey,
     };
 
     const simulated = describeMorningWeather({ ...baseWeather, isSimulated: true }, 'ko', baseNow);
     assert.equal(simulated.known, false);
     assert.equal(/\d/.test(simulated.summary), false);
 
-    const atLimit = describeMorningWeather(
-      { ...baseWeather, fetchedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS },
-      'ko',
-      baseNow
-    );
-    assert.equal(atLimit.known, true);
+    // Without receivedAt -> unknown / false
+    const missingReceivedAt = { ...baseWeather, receivedAt: undefined, fetchedAt: baseNow };
+    assert.equal(describeMorningWeather(missingReceivedAt, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: missingReceivedAt }, baseNow), false);
 
-    const stale = describeMorningWeather(
-      { ...baseWeather, fetchedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS - 1 },
-      'ko',
-      baseNow
-    );
-    assert.equal(stale.known, false);
-    assert.equal(/\d/.test(stale.summary), false);
+    // Without receivedDateKey or from yesterday (even within 3 hours across midnight) -> unknown / false
+    const missingDateKey = { ...baseWeather, receivedDateKey: undefined };
+    assert.equal(describeMorningWeather(missingDateKey, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: missingDateKey }, baseNow), false);
 
-    const badTimestamp = describeMorningWeather(
-      { ...baseWeather, fetchedAt: Number.NaN },
-      'ko',
-      baseNow
-    );
-    assert.equal(badTimestamp.known, false);
+    const afterMidnight = new Date(2026, 11, 24, 0, 30, 0, 0).getTime();
+    const yesterdayStamp = {
+      ...baseWeather,
+      receivedAt: afterMidnight - 60 * 60 * 1000,
+      receivedDateKey: yesterdayKey,
+    };
+    assert.equal(describeMorningWeather(yesterdayStamp, 'ko', afterMidnight).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: yesterdayStamp }, afterMidnight), false);
+
+    // Exact 3-hour limit by receivedAt -> known / true; 1ms past -> unknown / false
+    const atLimit = { ...baseWeather, receivedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS };
+    assert.equal(describeMorningWeather(atLimit, 'ko', baseNow).known, true);
+    assert.equal(isTodayLiveWeatherPayload({ weather: atLimit }, baseNow), true);
+
+    const staleByReceived = { ...baseWeather, receivedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS - 1 };
+    assert.equal(describeMorningWeather(staleByReceived, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: staleByReceived }, baseNow), false);
+    assert.equal(/\d/.test(describeMorningWeather(staleByReceived, 'ko', baseNow).summary), false);
+
+    // When fetchedAt exists, the older timestamp counts
+    const staleFetchedFreshReceived = {
+      ...baseWeather,
+      receivedAt: baseNow - 60_000,
+      fetchedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS - 1,
+    };
+    assert.equal(describeMorningWeather(staleFetchedFreshReceived, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: staleFetchedFreshReceived }, baseNow), false);
+
+    const staleReceivedFreshFetched = {
+      ...baseWeather,
+      receivedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS - 1,
+      fetchedAt: baseNow - 60_000,
+    };
+    assert.equal(describeMorningWeather(staleReceivedFreshFetched, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: staleReceivedFreshFetched }, baseNow), false);
+
+    const freshBoth = {
+      ...baseWeather,
+      receivedAt: baseNow - 60_000,
+      fetchedAt: baseNow - 120_000,
+    };
+    assert.equal(describeMorningWeather(freshBoth, 'ko', baseNow).known, true);
+    assert.equal(isTodayLiveWeatherPayload({ weather: freshBoth }, baseNow), true);
+
+    const badTimestamp = { ...baseWeather, receivedAt: Number.NaN };
+    assert.equal(describeMorningWeather(badTimestamp, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: badTimestamp }, baseNow), false);
+
+    const badFetched = { ...baseWeather, fetchedAt: Number.NaN };
+    assert.equal(describeMorningWeather(badFetched, 'ko', baseNow).known, false);
+    assert.equal(isTodayLiveWeatherPayload({ weather: badFetched }, baseNow), false);
   });
 
   it('isTodayLiveWeatherPayload allows only live non-simulated today (or missing dayTarget) payloads', () => {
+    const baseNow = new Date(2026, 11, 24, 9, 0, 0, 0).getTime();
+    const receipt = { receivedAt: baseNow, receivedDateKey: localDateKey(baseNow) };
     assert.equal(
-      isTodayLiveWeatherPayload({
-        weather: { scenarioKey: 'live', dayTarget: 'today', isSimulated: false },
-      }),
+      isTodayLiveWeatherPayload(
+        {
+          weather: { scenarioKey: 'live', dayTarget: 'today', isSimulated: false, ...receipt },
+        },
+        baseNow
+      ),
       true
     );
     assert.equal(
-      isTodayLiveWeatherPayload({
-        weather: { scenarioKey: 'live' },
-      }),
+      isTodayLiveWeatherPayload(
+        {
+          weather: { scenarioKey: 'live', ...receipt },
+        },
+        baseNow
+      ),
       true
     );
-    assert.equal(isTodayLiveWeatherPayload(null), false);
-    assert.equal(isTodayLiveWeatherPayload({}), false);
+    assert.equal(isTodayLiveWeatherPayload(null, baseNow), false);
+    assert.equal(isTodayLiveWeatherPayload({}, baseNow), false);
     assert.equal(
-      isTodayLiveWeatherPayload({
-        weather: { scenarioKey: 'rainy_cool', dayTarget: 'today', isSimulated: false },
-      }),
+      isTodayLiveWeatherPayload(
+        {
+          weather: { scenarioKey: 'rainy_cool', dayTarget: 'today', isSimulated: false, ...receipt },
+        },
+        baseNow
+      ),
       false
     );
     assert.equal(
-      isTodayLiveWeatherPayload({
-        weather: { scenarioKey: 'live', dayTarget: 'tomorrow', isSimulated: false },
-      }),
+      isTodayLiveWeatherPayload(
+        {
+          weather: { scenarioKey: 'live', dayTarget: 'tomorrow', isSimulated: false, ...receipt },
+        },
+        baseNow
+      ),
       false
     );
     assert.equal(
-      isTodayLiveWeatherPayload({
-        weather: { scenarioKey: 'live', dayTarget: 'today', isSimulated: true },
-      }),
+      isTodayLiveWeatherPayload(
+        {
+          weather: { scenarioKey: 'live', dayTarget: 'today', isSimulated: true, ...receipt },
+        },
+        baseNow
+      ),
       false
     );
   });

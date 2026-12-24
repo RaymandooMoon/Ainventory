@@ -108,7 +108,6 @@ import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 
 import {
   buildMorningLooks,
-  describeMorningWeather,
   isTodayLiveWeatherPayload,
   readMorningAutoOpen,
   readMorningShownDate,
@@ -646,6 +645,17 @@ export default function OutfitStudioView({
         }
         if (data?.weather?.quotaFallbackTriggered) {
           notifyGmpQuotaExceeded();
+        }
+        if (data?.weather && typeof data.weather === 'object') {
+          const receivedAt = Date.now();
+          data = {
+            ...data,
+            weather: {
+              ...data.weather,
+              receivedAt,
+              receivedDateKey: getLocalDateKey(new Date(receivedAt)),
+            },
+          };
         }
         setWeatherPayload(data);
         if (scenarioKey === 'live' && dayTarget === 'today' && data?.weather) {
@@ -2236,10 +2246,6 @@ export default function OutfitStudioView({
     scenarioKey === 'live' && dayTarget === 'today' && hasTodayLiveWeatherPayload
       ? weatherPayload.weather
       : null;
-  const morningWeatherView = useMemo(
-    () => describeMorningWeather(morningWeatherSource, lang),
-    [morningWeatherSource, lang]
-  );
   const morningAutoBlocked = Boolean(
     !morningAutoOpenAllowed ||
       loggingWornToday ||
@@ -2730,7 +2736,7 @@ export default function OutfitStudioView({
             open={morningLookOpen}
             onClose={() => setMorningLookOpen(false)}
             looks={morningLooks}
-            weatherView={morningWeatherView}
+            weatherSource={morningWeatherSource}
             closetOwner={activeCloset || 'sample'}
             isBrowserOnly={isMorningBrowserOnly}
             todayKey={todayKey}
