@@ -206,22 +206,18 @@ const TELEMETRY_END_STATUS = Object.freeze({
   FAIL: 'FAILED',
   SKIP: 'SKIPPED',
 });
-<<<<<<< HEAD
 const TELEMETRY_STATUS_OUTCOME = Object.freeze({
   COMPLETED: 'success',
   FAILED: 'failed',
   SKIPPED: 'skipped',
   EXPIRED: 'unknown',
 });
-=======
->>>>>>> origin/main
 const ALLOWED_TELEMETRY_ACTIONS = new Set([
   'START',
   'HEARTBEAT',
   ...Object.keys(TELEMETRY_END_STATUS),
 ]);
 
-<<<<<<< HEAD
 function parseSessionActorIds(actorIdsJson) {
   try {
     const parsed = JSON.parse(String(actorIdsJson || '[]'));
@@ -324,18 +320,6 @@ function parseValidIsoDate(raw) {
     return { iso: null, ms: NaN };
   }
   return { iso: str, ms };
-=======
-/** @returns {{ ko: string, en: string }} */
-export function workflowOutcomeLabel(conclusion) {
-  const value = String(conclusion || '').toLowerCase();
-  if (value === 'success') return { ko: '완료', en: 'done' };
-  if (value === 'failure' || value === 'timed_out' || value === 'startup_failure') {
-    return { ko: '실패', en: 'failed' };
-  }
-  if (value === 'cancelled') return { ko: '취소', en: 'cancelled' };
-  if (value === 'skipped') return { ko: '건너뜀', en: 'skipped' };
-  return { ko: '종료', en: 'ended' };
->>>>>>> origin/main
 }
 
 function scrubTelemetryText(input, maxLen = 96) {
@@ -471,11 +455,7 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         titleEn: safeName ? `CI Running: ${safeName}` : getPublicTitleFallback('GITHUB_ACTIONS', 'en'),
         timestamp: updatedAt,
       });
-<<<<<<< HEAD
     } else {
-=======
-    } else if (recentCompletedTasks.length < 3) {
->>>>>>> origin/main
       const outcome = workflowOutcomeLabel(run?.conclusion);
       recentCompletedTasks.push({
         id: `gh-run-${run.id}`,
@@ -486,13 +466,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         evidence: 'measured',
         actorIds: ['dept-cto-qc'],
         collaboratorId: null,
-<<<<<<< HEAD
         titleKo: safeName ? `워크플로 ${outcome.ko}: ${safeName} (${run?.conclusion || status})` : getPublicTitleFallback('GITHUB_ACTIONS', 'ko'),
         titleEn: safeName ? `Workflow ${outcome.en}: ${safeName} (${run?.conclusion || status})` : getPublicTitleFallback('GITHUB_ACTIONS', 'en'),
-=======
-        titleKo: `워크플로 ${outcome.ko}: ${name} (${run?.conclusion || status})`,
-        titleEn: `Workflow ${outcome.en}: ${name} (${run?.conclusion || status})`,
->>>>>>> origin/main
         timestamp: updatedAt,
       });
     }
@@ -1200,7 +1175,6 @@ export function registerDevHqRoutes(
     }
 
     const nowMs = Date.now();
-<<<<<<< HEAD
     await db
       .prepare(`UPDATE dev_hq_live_sessions SET status = 'EXPIRED' WHERE status = 'ACTIVE' AND expires_at_ms <= ?`)
       .run(nowMs);
@@ -1275,18 +1249,6 @@ export function registerDevHqRoutes(
         status: 'EXPIRED',
         error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
       });
-=======
-    const endStatus = TELEMETRY_END_STATUS[action];
-    if (endStatus) {
-      await db
-        .prepare(
-          `UPDATE dev_hq_live_sessions
-           SET status = ?, updated_at_ms = ?, expires_at_ms = ?
-           WHERE session_id = ?`
-        )
-        .run(endStatus, nowMs, nowMs, sessionId);
-      return res.status(200).json({ ok: true, sessionId, status: endStatus });
->>>>>>> origin/main
     }
 
     const rawActors = Array.isArray(req.body?.actorIds) ? req.body.actorIds : [];
