@@ -566,7 +566,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     }
     await expect(weatherPanel).toContainText('오늘 날씨 코디');
     await expect(weatherPanel.locator('[data-weather-source-caption="true"]')).toContainText(
-      'Open-Meteo'
+      /Open-Meteo|Google Weather|현재 불러오지 못했어요|Currently unavailable/
     );
     await expect(weatherPanel.locator('select.weather-city-select')).toHaveCount(0);
     await expect(weatherPanel.locator('[data-weather-surface-reason="true"]')).toBeVisible();

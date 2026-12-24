@@ -776,7 +776,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
   },
 
-  // ==================== C. AI 피팅 스튜디오 (5) ====================
+  // ==================== C. AI 피팅 스튜디오 (6) ====================
   {
     id: 'UPM-STUDIO-01',
     domain: 'studio',
@@ -1026,6 +1026,41 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/minigame-apple-3d.spec.ts'],
       api: [],
       unit: ['tests/unit/fruitBoxEngine.test.ts', 'tests/unit/fruitBoxStorage.test.ts'],
+    },
+  },
+  {
+    id: 'UPM-STUDIO-06',
+    domain: 'studio',
+    priority: 'P1',
+    titleKo: '오늘 아침 코디 확인과 한 번에 착용 기록',
+    titleEn: 'Today Morning Look Sheet & One-Tap Wear Log',
+    actor: 'member',
+    entry: {
+      route: '/',
+      triggerLabelKo: '오전 5시부터 10시 59분 자동 오픈 또는 날씨 아일랜드 내 [오늘 아침 코디 보기] 버튼 선택',
+      selector: '[data-open-morning-look-btn="true"]',
+    },
+    steps: [
+      '스튜디오 추천 코디 최대 3장을 중복 없이 스냅 카드로 스냅샷 표시하고 실시간 날씨(미확인 시 숫자 없이 안내) 표시',
+      '오늘 이미 착용 기록이 있는지 GET /api/calendar 또는 브라우저 저장소 확인 후 이미 있으면 완료 상태로 오픈',
+      '오늘 입었어요 탭 시 status=worn 기록(POST /api/calendar 또는 saveDemoCalendarLog) 및 방금 저장한 경우에만 되돌리기(DELETE) 제공',
+    ],
+    exit: {
+      outcomeKo: '오늘 착용 기록 완료 상태 또는 스튜디오 적용, 캘린더 이동 완료',
+      selector: '[data-morning-look-recorded="true"]',
+      apiEndpoints: ['GET /api/calendar', 'POST /api/calendar', 'DELETE /api/calendar/:id'],
+    },
+    sourceFiles: [
+      'src/components/morning/MorningLookSheet.tsx',
+      'src/components/morning/MorningLookSheet.css',
+      'src/services/morningLook.ts',
+      'src/components/OutfitStudioView.jsx',
+      'src/components/studio/StudioWeatherIslandContent.tsx',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/morning-look.spec.ts'],
+      api: [],
+      unit: ['tests/unit/morningLook.test.ts'],
     },
   },
 

@@ -652,6 +652,29 @@ async function tryCoalesceLaundryMutation(
   return true;
 }
 
+export function isOnlineOnlyCalendarRequest(
+  path: string,
+  method: string | undefined,
+  rawBody: unknown
+): boolean {
+  const upperMethod = String(method || 'GET').toUpperCase();
+  const withSlash = String(path || '').startsWith('/') ? String(path || '') : `/${String(path || '')}`;
+  const withoutQuery = withSlash.split('?')[0].split('#')[0];
+  const pathname = withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
+  if (upperMethod === 'POST' && pathname === '/calendar') {
+    return parseBodyRecord(rawBody).only_if_no_worn_log === true;
+  }
+  if (upperMethod === 'DELETE' && /^\/calendar\/-?\d+$/.test(pathname)) {
+    const body = parseBodyRecord(rawBody);
+    return (
+      Object.prototype.hasOwnProperty.call(body, 'expect') &&
+      body.expect !== undefined &&
+      body.expect !== null
+    );
+  }
+  return false;
+}
+
 export async function enqueueOfflineMutation(entry: {
   path: string;
   method: string;
@@ -660,6 +683,9 @@ export async function enqueueOfflineMutation(entry: {
   mutationId?: string;
   timeoutMs?: number;
 }): Promise<string> {
+  if (isOnlineOnlyCalendarRequest(entry.path, entry.method, entry.body)) {
+    throw new Error('연결된 뒤에 기록할 수 있어요.');
+  }
   const mutationId =
     typeof entry.mutationId === 'string' && entry.mutationId.trim()
       ? entry.mutationId.trim()
@@ -1120,6 +1146,9 @@ export async function applyOptimisticLocalMutation(
   }
   const upperMethod = String(method || 'POST').toUpperCase();
   const body = parseBodyRecord(rawBody);
+  if (isOnlineOnlyCalendarRequest(path, upperMethod, body)) {
+    throw new Error('연결된 뒤에 기록할 수 있어요.');
+  }
   const isDemo = !shouldQueue;
   const tempId = upperMethod === 'POST' ? nextTempNegativeId() : undefined;
 

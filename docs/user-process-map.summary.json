@@ -1,7 +1,7 @@
 {
-  "total": 49,
-  "e2eCovered": 48,
-  "apiOrUnitCovered": 49,
+  "total": 50,
+  "e2eCovered": 49,
+  "apiOrUnitCovered": 50,
   "e2ePct": 98,
   "p0Total": 15,
   "p0E2eCovered": 15,
@@ -29,9 +29,9 @@
       "domain": "studio",
       "code": "C",
       "labelKo": "AI 피팅 스튜디오",
-      "total": 5,
-      "e2eCovered": 5,
-      "apiOrUnitCovered": 5
+      "total": 6,
+      "e2eCovered": 6,
+      "apiOrUnitCovered": 6
     },
     {
       "domain": "calendar",

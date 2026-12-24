@@ -13,6 +13,7 @@ import {
   flushOfflineQueue,
   generateClientMutationId,
   getQueuedMutationCount,
+  isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
   waitForOfflineSyncSettled,
@@ -625,11 +626,60 @@ function coerceApiPayload<T>(payload: Record<string, unknown>): T {
  * - Flushes pending offline mutations BEFORE refreshing online GET caches to prevent clobbering
  * - Falls back to `handleStandaloneApiFallback` on Capacitor APK / static hosts without Express backend
  */
+const ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE = '연결된 뒤에 기록할 수 있어요.';
+
+function normalizeRequestPathname(path: string): string {
+  const withSlash = path.startsWith('/') ? path : `/${path}`;
+  const withoutQuery = withSlash.split('?')[0].split('#')[0];
+  return withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
+}
+
 export async function apiFetch<T = Record<string, unknown>>(
   path: string,
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const method = String(options.method || 'GET').toUpperCase();
+  if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
+    if (isEffectivelyOffline()) {
+      throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
+        status: 0,
+        isBackendUnavailable: true,
+      });
+    }
+    const isConditionalCalendarPost =
+      method === 'POST' && normalizeRequestPathname(path) === '/calendar';
+    const conditionalMutationId = isConditionalCalendarPost
+      ? String(
+          options.headers?.['X-Idempotency-Key'] ||
+            options.headers?.['x-idempotency-key'] ||
+            generateClientMutationId()
+        )
+      : undefined;
+    const conditionalOptions: ApiRequestOptions = conditionalMutationId
+      ? {
+          ...options,
+          headers: { ...(options.headers || {}), 'X-Idempotency-Key': conditionalMutationId },
+        }
+      : options;
+    try {
+      return coerceApiPayload<T>(await rawNetworkFetch(path, conditionalOptions));
+    } catch (err) {
+      if (isNetworkOrBackendUnavailable(err)) {
+        const candidateStatus =
+          err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
+            ? (err as { status: number }).status
+            : 0;
+        const candidateTimeout =
+          err && typeof err === 'object' && Boolean((err as { isTimeout?: unknown }).isTimeout);
+        throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
+          status: candidateStatus,
+          isBackendUnavailable: true,
+          ...(candidateTimeout ? { isTimeout: true } : {}),
+        });
+      }
+      throw err;
+    }
+  }
   // Exports can contain decrypted pickup details even when pickup is disabled.
   if (/^\/?account\/export\/?(?:[?#]|$)/i.test(path)) {
     return coerceApiPayload<T>(await rawNetworkFetch(path, options));

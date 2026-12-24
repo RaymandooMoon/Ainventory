@@ -19,8 +19,10 @@ export interface DirectOpenMeteoWeather {
   readonly latitude: number;
   readonly longitude: number;
   readonly date: string;
+  readonly timezone?: string;
   readonly dayTarget: 'today' | 'tomorrow';
   readonly scenarioKey: 'live';
+  readonly source: 'open-meteo';
   readonly condition: string;
   readonly weatherCode: number;
   readonly tempMin: number;
@@ -31,9 +33,9 @@ export interface DirectOpenMeteoWeather {
   readonly currentWeatherCode?: number;
   readonly currentWindSpeed?: number;
   readonly diurnalSwing: number;
-  readonly precipProb: number;
-  readonly windSpeed: number;
-  readonly humidity: number;
+  readonly precipProb: number | null;
+  readonly windSpeed: number | null;
+  readonly humidity: number | null;
   readonly sunrise: string | null;
   readonly sunset: string | null;
   readonly shortwaveRadiationSum?: number;
@@ -62,7 +64,51 @@ export interface DirectOpenMeteoWeather {
 const DIRECT_WEATHER_TTL_MS = 15 * 60 * 1000;
 const DIRECT_OPEN_METEO_TIMEOUT_MS = 5000;
 const DIRECT_AIR_QUALITY_TIMEOUT_MS = 3500;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const directWeatherCache = new Map<string, { fetchedAt: number; data: DirectOpenMeteoWeather }>();
+
+function addCalendarDays(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * True when the place of a stored forecast has moved on to another day.
+ * The device's own midnight is a different moment for a place abroad.
+ */
+export function hasPlaceDayPassed(
+  weather: { readonly date?: unknown; readonly timezone?: unknown; readonly dayTarget?: unknown } | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (typeof weather?.date !== 'string' || typeof weather.timezone !== 'string') return false;
+  if (!DATE_KEY_RE.test(weather.date)) return false;
+  const expected = formatDateKeyInTimeZone(
+    nowMs,
+    weather.timezone,
+    weather.dayTarget === 'tomorrow' ? 'tomorrow' : 'today'
+  );
+  return expected !== null && expected !== weather.date;
+}
+
+function formatDateKeyInTimeZone(
+  timestampMs: number,
+  timeZone: string,
+  dayTarget: 'today' | 'tomorrow'
+): string | null {
+  try {
+    const todayKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(timestampMs));
+    if (!DATE_KEY_RE.test(todayKey)) return null;
+    return dayTarget === 'tomorrow' ? addCalendarDays(todayKey, 1) : todayKey;
+  } catch {
+    return null;
+  }
+}
 
 function weatherCodeToKorean(code: number): string {
   if (code === 0) return '쾌청함';
@@ -76,23 +122,32 @@ function weatherCodeToKorean(code: number): string {
   return '구름 조금';
 }
 
+function toFiniteOrNull(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
 function inferWeatherMotion(
   code: number,
-  precipProb: number,
-  windSpeed: number,
+  precipProb: number | null,
+  windSpeed: number | null,
   condition: string
 ): string {
   if (
-    precipProb >= 45 ||
+    (precipProb !== null && precipProb >= 45) ||
     (code >= 51 && code <= 99) ||
     /비|눈|소나기|우산|뇌우/.test(condition)
   ) {
     return 'umbrella';
   }
-  if (windSpeed >= 22 || /강풍|돌풍|칼바람|바람|gale|windy/i.test(condition)) {
+  if (
+    (windSpeed !== null && windSpeed >= 22) ||
+    /강풍|돌풍|칼바람|바람|gale|windy/i.test(condition)
+  ) {
     return 'wind';
   }
-  if (windSpeed >= 15) {
+  if (windSpeed !== null && windSpeed >= 15) {
     return 'walk';
   }
   return 'idle';
@@ -153,30 +208,31 @@ export function parseOpenMeteoAirQualityPayload(raw: unknown): OpenMeteoAirQuali
 }
 
 interface RawOpenMeteoPayload {
+  timezone?: string | null;
   daily?: {
-    time?: string[];
-    weather_code?: number[];
-    temperature_2m_max?: number[];
-    temperature_2m_min?: number[];
-    precipitation_probability_max?: number[];
-    wind_speed_10m_max?: number[];
-    sunrise?: string[];
-    sunset?: string[];
-    shortwave_radiation_sum?: number[];
+    time?: (string | null)[];
+    weather_code?: (number | null)[];
+    temperature_2m_max?: (number | null)[];
+    temperature_2m_min?: (number | null)[];
+    precipitation_probability_max?: (number | null)[];
+    wind_speed_10m_max?: (number | null)[];
+    sunrise?: (string | null)[];
+    sunset?: (string | null)[];
+    shortwave_radiation_sum?: (number | null)[];
   };
   current?: {
-    interval?: number;
-    temperature_2m?: number;
-    relative_humidity_2m?: number;
-    weather_code?: number;
-    wind_speed_10m?: number;
-    cloud_cover?: number;
-    visibility?: number;
-    is_day?: number;
-    precipitation?: number;
-    snowfall?: number;
-    direct_radiation?: number;
-    diffuse_radiation?: number;
+    interval?: number | null;
+    temperature_2m?: number | null;
+    relative_humidity_2m?: number | null;
+    weather_code?: number | null;
+    wind_speed_10m?: number | null;
+    cloud_cover?: number | null;
+    visibility?: number | null;
+    is_day?: number | null;
+    precipitation?: number | null;
+    snowfall?: number | null;
+    direct_radiation?: number | null;
+    diffuse_radiation?: number | null;
   };
 }
 
@@ -189,76 +245,81 @@ export function parseOpenMeteoForecastPayload(
   const daily = json.daily;
   if (!daily || !Array.isArray(daily.time) || daily.time.length === 0) return null;
 
-  const idx = options.dayTarget === 'tomorrow' && daily.time.length > 1 ? 1 : 0;
-  const minRaw = Number(daily.temperature_2m_min?.[idx]);
-  const maxRaw = Number(daily.temperature_2m_max?.[idx]);
-  if (!Number.isFinite(minRaw) || !Number.isFinite(maxRaw)) return null;
+  const idx = options.dayTarget === 'tomorrow' ? 1 : 0;
+  const rawDate = daily.time[idx];
+  const forecastDate = typeof rawDate === 'string' ? rawDate.trim() : '';
+  if (!DATE_KEY_RE.test(forecastDate)) {
+    return null;
+  }
+  const responseTimezone =
+    typeof json.timezone === 'string' && json.timezone.trim()
+      ? json.timezone.trim()
+      : undefined;
+  const minRaw = toFiniteOrNull(daily.temperature_2m_min?.[idx]);
+  const maxRaw = toFiniteOrNull(daily.temperature_2m_max?.[idx]);
+  if (minRaw === null || maxRaw === null) return null;
 
   const tempMin = Math.round(minRaw) || 0;
   const tempMax = Math.round(maxRaw) || 0;
   const avgTemp = Math.round(tempMin * 0.45 + tempMax * 0.55) || 0;
   const diurnalSwing = tempMax - tempMin;
 
-  const dailyCode = Number(daily.weather_code?.[idx] ?? 1);
+  const dailyCodeNum = toFiniteOrNull(daily.weather_code?.[idx]);
   const cur = options.dayTarget === 'today' && json.current && typeof json.current === 'object'
     ? json.current
     : null;
-  const currentTemp =
-    cur && Number.isFinite(Number(cur.temperature_2m))
-      ? Math.round(Number(cur.temperature_2m)) || 0
-      : undefined;
-  const currentWeatherCode =
-    cur && Number.isFinite(cur.weather_code)
-      ? Number(cur.weather_code)
-      : undefined;
-  const currentWindSpeed =
-    cur && Number.isFinite(Number(cur.wind_speed_10m))
-      ? Math.round(Number(cur.wind_speed_10m))
-      : undefined;
-  const currentHumidity =
-    cur && Number.isFinite(Number(cur.relative_humidity_2m))
-      ? Math.round(Number(cur.relative_humidity_2m))
-      : undefined;
+  const currentTempNum = cur ? toFiniteOrNull(cur.temperature_2m) : null;
+  const currentTemp = currentTempNum !== null ? Math.round(currentTempNum) || 0 : undefined;
+  const currentWeatherCodeNum = cur ? toFiniteOrNull(cur.weather_code) : null;
+  const currentWeatherCode = currentWeatherCodeNum !== null ? currentWeatherCodeNum : undefined;
+  const currentWindNum = cur ? toFiniteOrNull(cur.wind_speed_10m) : null;
+  const currentWindSpeed = currentWindNum !== null ? Math.round(currentWindNum) : undefined;
+  const currentHumidityNum = cur ? toFiniteOrNull(cur.relative_humidity_2m) : null;
+  const currentHumidity = currentHumidityNum !== null ? Math.round(currentHumidityNum) : undefined;
 
-  const code = Number.isFinite(currentWeatherCode)
-    ? (currentWeatherCode as number)
-    : Number.isFinite(dailyCode)
-      ? dailyCode
-      : 1;
+  const code = currentWeatherCodeNum !== null ? currentWeatherCodeNum : dailyCodeNum;
+  if (code === null) return null;
   const condition = weatherCodeToKorean(code);
-  const precipProb = Math.round(Number(daily.precipitation_probability_max?.[idx] ?? 0));
-  const windSpeed = Math.round(Number(daily.wind_speed_10m_max?.[idx] ?? currentWindSpeed ?? 10));
-  const humidity = currentHumidity ?? (precipProb >= 50 ? 78 : 50);
+  const precipProbNum = toFiniteOrNull(daily.precipitation_probability_max?.[idx]);
+  const precipProb = precipProbNum !== null ? Math.round(precipProbNum) : null;
+  const dailyWindNum = toFiniteOrNull(daily.wind_speed_10m_max?.[idx]);
+  const windSpeed =
+    dailyWindNum !== null
+      ? Math.round(dailyWindNum)
+      : currentWindSpeed !== undefined
+        ? currentWindSpeed
+        : null;
+  const humidity = currentHumidity !== undefined ? currentHumidity : null;
 
-  const currentIntervalRaw =
-    cur && cur.interval !== null && cur.interval !== undefined && Number.isFinite(Number(cur.interval))
-      ? Number(cur.interval)
-      : undefined;
+  const currentIntervalRaw = cur ? toFiniteOrNull(cur.interval) : null;
   const currentIntervalSec =
-    currentIntervalRaw !== undefined && currentIntervalRaw > 0 ? currentIntervalRaw : undefined;
-  const currentPrecipVal =
-    cur && cur.precipitation !== null && cur.precipitation !== undefined && Number.isFinite(Number(cur.precipitation))
-      ? Number(cur.precipitation)
-      : undefined;
-  const currentSnowfallVal =
-    cur && cur.snowfall !== null && cur.snowfall !== undefined && Number.isFinite(Number(cur.snowfall))
-      ? Number(cur.snowfall)
-      : undefined;
+    currentIntervalRaw !== null && currentIntervalRaw > 0 ? currentIntervalRaw : undefined;
+  const currentPrecipNum = cur ? toFiniteOrNull(cur.precipitation) : null;
+  const currentPrecipVal = currentPrecipNum !== null ? currentPrecipNum : undefined;
+  const currentSnowfallNum = cur ? toFiniteOrNull(cur.snowfall) : null;
+  const currentSnowfallVal = currentSnowfallNum !== null ? currentSnowfallNum : undefined;
+  const shortwaveNum = toFiniteOrNull(daily.shortwave_radiation_sum?.[idx]);
+  const cloudCoverNum = cur ? toFiniteOrNull(cur.cloud_cover) : null;
+  const visibilityNum = cur ? toFiniteOrNull(cur.visibility) : null;
+  const directRadNum = cur ? toFiniteOrNull(cur.direct_radiation) : null;
+  const diffuseRadNum = cur ? toFiniteOrNull(cur.diffuse_radiation) : null;
   const isRainingNow =
     (code >= 51 && code <= 67) ||
     (code >= 80 && code <= 82) ||
     code >= 95 ||
     (currentPrecipVal !== undefined && currentPrecipVal > 0);
-  const isRainy = precipProb >= 45 || isRainingNow;
+  const isRainy = (precipProb !== null && precipProb >= 45) || isRainingNow;
   const isSnowy = (code >= 71 && code <= 77) || code === 85 || code === 86;
-  const isWindy = windSpeed >= 22;
+  const isWindy = windSpeed !== null && windSpeed >= 22;
 
   const dayLabelKo = options.dayTarget === 'tomorrow' ? '내일' : '오늘';
   let weatherTip = '';
   if (isRainy) {
-    weatherTip = `${dayLabelKo} 비 소식(${precipProb}%)이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
+    const probPart = precipProb !== null ? `(${precipProb}%)` : '';
+    weatherTip = `${dayLabelKo} 비 소식${probPart}이 있습니다. 밝은 밑단 바지나 스웨이드 슈즈는 피하고 발수 아우터·가죽 슈즈 위주로 준비하세요.`;
   } else if (isWindy) {
-    weatherTip = `강한 바람(풍속 ${windSpeed}km/h)이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
+    const windPart = windSpeed !== null ? `(풍속 ${windSpeed}km/h)` : '';
+    weatherTip = `강한 바람${windPart}이 예보되어 있습니다. 바람을 막아주는 트렌치·오버코트와 머플러 레이어드를 추천합니다.`;
   } else if (diurnalSwing >= 9) {
     weatherTip = `${dayLabelKo} 최저(${tempMin}°C)와 최고(${tempMax}°C) 기온 차가 ${diurnalSwing}°C로 큽니다. 얇은 이너 위에 탈착하기 좋은 아우터가 필수입니다.`;
   } else if (avgTemp <= 4) {
@@ -272,9 +333,11 @@ export function parseOpenMeteoForecastPayload(
     cityName: options.cityName,
     latitude: options.lat,
     longitude: options.lon,
-    date: daily.time[idx] || new Date().toISOString().slice(0, 10),
+    date: forecastDate,
+    ...(responseTimezone ? { timezone: responseTimezone } : {}),
     dayTarget: options.dayTarget,
     scenarioKey: 'live',
+    source: 'open-meteo',
     condition,
     weatherCode: code,
     tempMin,
@@ -290,25 +353,11 @@ export function parseOpenMeteoForecastPayload(
     humidity,
     sunrise: typeof daily.sunrise?.[idx] === 'string' ? daily.sunrise[idx] : null,
     sunset: typeof daily.sunset?.[idx] === 'string' ? daily.sunset[idx] : null,
-    shortwaveRadiationSum: Number.isFinite(Number(daily.shortwave_radiation_sum?.[idx]))
-      ? Number(daily.shortwave_radiation_sum?.[idx])
-      : undefined,
-    cloudCover:
-      cur && Number.isFinite(Number(cur.cloud_cover))
-        ? Math.round(Number(cur.cloud_cover))
-        : undefined,
-    visibilityM:
-      cur && Number.isFinite(Number(cur.visibility))
-        ? Math.round(Number(cur.visibility))
-        : undefined,
-    directRadiation:
-      cur && Number.isFinite(Number(cur.direct_radiation))
-        ? Math.round(Number(cur.direct_radiation))
-        : undefined,
-    diffuseRadiation:
-      cur && Number.isFinite(Number(cur.diffuse_radiation))
-        ? Math.round(Number(cur.diffuse_radiation))
-        : undefined,
+    shortwaveRadiationSum: shortwaveNum !== null ? shortwaveNum : undefined,
+    cloudCover: cloudCoverNum !== null ? Math.round(cloudCoverNum) : undefined,
+    visibilityM: visibilityNum !== null ? Math.round(visibilityNum) : undefined,
+    directRadiation: directRadNum !== null ? Math.round(directRadNum) : undefined,
+    diffuseRadiation: diffuseRadNum !== null ? Math.round(diffuseRadNum) : undefined,
     ...(currentIntervalSec !== undefined ? { currentIntervalSec } : {}),
     currentPrecipitation: currentPrecipVal,
     ...(currentSnowfallVal !== undefined ? { currentSnowfall: currentSnowfallVal } : {}),
@@ -363,15 +412,30 @@ export async function fetchDirectOpenMeteoWeather(
   if (typeof fetch !== 'function') return null;
   if (!Number.isFinite(options.lat) || !Number.isFinite(options.lon)) return null;
 
-  const cacheKey = `${options.lat.toFixed(2)},${options.lon.toFixed(2)}:${options.dayTarget}`;
+  const now = Date.now();
+  const requestDateKey = formatDateKeyInTimeZone(now, 'Asia/Seoul', options.dayTarget);
+  if (!requestDateKey) return null;
+  const cacheKey = `${options.lat.toFixed(2)},${options.lon.toFixed(2)}:${options.dayTarget}:${requestDateKey}`;
   const cached = directWeatherCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < DIRECT_WEATHER_TTL_MS) {
-    return {
-      ...cached.data,
-      cityKey: options.cityKey,
-      cityName: options.cityName,
-      fetchedAt: cached.fetchedAt,
-    };
+  if (cached) {
+    const expectedCachedDate = formatDateKeyInTimeZone(
+      now,
+      cached.data.timezone || 'Asia/Seoul',
+      options.dayTarget
+    );
+    if (
+      now - cached.fetchedAt < DIRECT_WEATHER_TTL_MS &&
+      expectedCachedDate !== null &&
+      cached.data.date === expectedCachedDate
+    ) {
+      return {
+        ...cached.data,
+        cityKey: options.cityKey,
+        cityName: options.cityName,
+        fetchedAt: cached.fetchedAt,
+      };
+    }
+    directWeatherCache.delete(cacheKey);
   }
 
   try {
@@ -390,11 +454,23 @@ export async function fetchDirectOpenMeteoWeather(
       const parsed = parseOpenMeteoForecastPayload(json, options);
       if (!parsed) return null;
       const fetchedAt = Date.now();
+      const expectedDate = formatDateKeyInTimeZone(
+        fetchedAt,
+        parsed.timezone || 'Asia/Seoul',
+        options.dayTarget
+      );
+      if (!expectedDate || parsed.date !== expectedDate) {
+        return null;
+      }
+      const storeDateKey = formatDateKeyInTimeZone(fetchedAt, 'Asia/Seoul', options.dayTarget);
       const merged: DirectOpenMeteoWeather = {
         ...(airQuality ? { ...parsed, airQuality } : parsed),
         fetchedAt,
       };
-      directWeatherCache.set(cacheKey, { fetchedAt, data: merged });
+      if (storeDateKey) {
+        const storeCacheKey = `${options.lat.toFixed(2)},${options.lon.toFixed(2)}:${options.dayTarget}:${storeDateKey}`;
+        directWeatherCache.set(storeCacheKey, { fetchedAt, data: merged });
+      }
       return merged;
     } finally {
       if (timer) clearTimeout(timer);

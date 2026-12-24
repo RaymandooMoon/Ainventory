@@ -21,6 +21,37 @@ export type DemoCalendarLog = {
 
 export const DEMO_CALENDAR_STORAGE_KEY = 'ainventory_demo_calendar_v1';
 const MAX_ENTRIES = 200;
+const DEMO_ID_RAND_SPAN = 1000;
+let lastDemoIdMag = 0;
+
+function randomInt(maxExclusive: number): number {
+  try {
+    const cryptoObj = globalThis.crypto;
+    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      cryptoObj.getRandomValues(buf);
+      return buf[0] % maxExclusive;
+    }
+  } catch {
+    // Fallback below
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+function nextDemoCalendarLogId(rows: readonly DemoCalendarLog[]): number {
+  const usedIds = new Set(rows.map((row) => Number(row.id)));
+  const timeBase = Date.now() * DEMO_ID_RAND_SPAN;
+  let mag = timeBase > lastDemoIdMag ? timeBase + randomInt(DEMO_ID_RAND_SPAN) : lastDemoIdMag + 1;
+  if (!Number.isSafeInteger(-mag) || mag <= 0) {
+    const minExisting = Math.min(0, ...rows.map((row) => Number(row.id) || 0));
+    mag = Math.max(Math.abs(minExisting), lastDemoIdMag) + 1;
+  }
+  while (usedIds.has(-mag)) {
+    mag += 1;
+  }
+  lastDemoIdMag = mag;
+  return -mag;
+}
 
 function readAll(): DemoCalendarLog[] {
   try {
@@ -61,10 +92,7 @@ export function saveDemoCalendarLog(
   const rows = readAll();
   const existingIndex =
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
-  const id =
-    existingIndex >= 0
-      ? Number(rows[existingIndex].id)
-      : Math.min(0, ...rows.map((row) => Number(row.id) || 0)) - 1;
+  const id = existingIndex >= 0 ? Number(rows[existingIndex].id) : nextDemoCalendarLogId(rows);
   const row: DemoCalendarLog = {
     id,
     closet_owner: String(input.closet_owner || 'sample'),
@@ -84,6 +112,93 @@ export function saveDemoCalendarLog(
     return null;
   }
   return row;
+}
+
+export type DemoCalendarLogExpect = {
+  worn_date: string;
+  status: string;
+  item_ids: number[];
+  outfit_id: number | null;
+  note: string;
+  weather_summary: string;
+  temp_c: number | null;
+};
+
+export type DeleteDemoCalendarLogResult = 'deleted' | 'not_found' | 'changed' | 'error';
+
+function normalizeDemoItemIds(raw: unknown): number[] | null {
+  if (!Array.isArray(raw)) return null;
+  return Array.from(
+    new Set(raw.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))
+  ).sort((a, b) => a - b);
+}
+
+function normalizeDemoOutfitId(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isSafeInteger(n) && n > 0 ? n : Number.NaN;
+}
+
+function normalizeDemoTemp(val: unknown): number | null {
+  if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? (n === 0 ? 0 : n) : Number.NaN;
+}
+
+export function matchesDemoCalendarLog(
+  stored: DemoCalendarLog,
+  expect: DemoCalendarLogExpect
+): boolean {
+  if (!expect || typeof expect !== 'object' || Array.isArray(expect)) return false;
+  if (String(stored.worn_date ?? '').slice(0, 10) !== String(expect.worn_date ?? '').slice(0, 10)) {
+    return false;
+  }
+  const storedStatus = String(stored.status || 'worn').trim() || 'worn';
+  const expectStatus = String(expect.status || 'worn').trim() || 'worn';
+  if (storedStatus !== expectStatus) return false;
+
+  const storedIds = normalizeDemoItemIds(stored.item_ids);
+  const expectIds = normalizeDemoItemIds(expect.item_ids);
+  if (
+    !storedIds ||
+    !expectIds ||
+    storedIds.length !== expectIds.length ||
+    storedIds.some((gid, idx) => gid !== expectIds[idx])
+  ) {
+    return false;
+  }
+
+  if (normalizeDemoOutfitId(stored.outfit_id) !== normalizeDemoOutfitId(expect.outfit_id)) {
+    return false;
+  }
+  if (
+    String(stored.note ?? '').trim().slice(0, 500) !==
+    String(expect.note ?? '').trim().slice(0, 500)
+  ) {
+    return false;
+  }
+  if (
+    String(stored.weather_summary ?? '').trim().slice(0, 120) !==
+    String(expect.weather_summary ?? '').trim().slice(0, 120)
+  ) {
+    return false;
+  }
+  if (normalizeDemoTemp(stored.temp_c) !== normalizeDemoTemp(expect.temp_c)) {
+    return false;
+  }
+  return true;
+}
+
+export function deleteDemoCalendarLogIfMatch(
+  id: number,
+  expect: DemoCalendarLogExpect
+): DeleteDemoCalendarLogResult {
+  const rows = readAll();
+  const targetIdx = rows.findIndex((row) => Number(row.id) === Number(id));
+  if (targetIdx < 0) return 'not_found';
+  if (!matchesDemoCalendarLog(rows[targetIdx], expect)) return 'changed';
+  const nextRows = rows.filter((_, idx) => idx !== targetIdx);
+  return writeAll(nextRows) ? 'deleted' : 'error';
 }
 
 export function deleteDemoCalendarLog(id: number): boolean {

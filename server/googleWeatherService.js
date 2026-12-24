@@ -15,9 +15,60 @@ const REQUEST_TIMEOUT_MS = 6500;
 const WEATHER_TTL_MS = 20 * 60 * 1000; // 20 minutes
 const ALERTS_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 80;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const weatherCache = new Map();
 const alertsCache = new Map();
+
+function addCalendarDays(dateKey, days) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function formatDateKeyInTimeZone(timestampMs, timeZone, dayTarget = 'today') {
+  try {
+    const todayKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(timestampMs));
+    if (!DATE_KEY_RE.test(todayKey)) return null;
+    return dayTarget === 'tomorrow' ? addCalendarDays(todayKey, 1) : todayKey;
+  } catch {
+    return null;
+  }
+}
+
+function formatDisplayDate(displayDateObj) {
+  const year = readFiniteNumber(displayDateObj?.year);
+  const month = readFiniteNumber(displayDateObj?.month);
+  const day = readFiniteNumber(displayDateObj?.day);
+  if (
+    year === null ||
+    month === null ||
+    day === null ||
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    candidate.getUTCFullYear() !== year ||
+    candidate.getUTCMonth() !== month - 1 ||
+    candidate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
 
 function roundCoordKey(lat, lon) {
   return `${Number(lat).toFixed(2)}:${Number(lon).toFixed(2)}`;
@@ -116,7 +167,8 @@ export function estimateFeelsLikeTemp({ tempC, windSpeedKmh = 10, humidity = 50 
 }
 
 export function mapGoogleConditionToWmo(conditionType) {
-  const type = String(conditionType || '').toUpperCase();
+  const type = String(conditionType || '').trim().toUpperCase();
+  if (!type) return null;
   if (/THUNDER|STORM/.test(type)) return { code: 95, ko: '뇌우 · 소나기' };
   if (/HEAVY_SNOW|BLOWING_SNOW|SNOWSTORM/.test(type)) return { code: 75, ko: '강한 눈' };
   if (/SNOW|FLURRIES/.test(type)) return { code: 73, ko: '눈' };
@@ -130,17 +182,23 @@ export function mapGoogleConditionToWmo(conditionType) {
   }
   if (/MOSTLY_CLEAR|PARTLY_CLEAR/.test(type)) return { code: 1, ko: '대체로 맑음' };
   if (/WIND/.test(type)) return { code: 2, ko: '강풍' };
-  return { code: 0, ko: '맑음' };
+  if (/CLEAR|SUNNY/.test(type)) return { code: 0, ko: '맑음' };
+  return null;
 }
 
-function readTempDegrees(obj) {
-  const val = Number(obj?.degrees);
+function readFiniteNumber(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const val = Number(raw);
   return Number.isFinite(val) ? val : null;
 }
 
+function readTempDegrees(obj) {
+  return readFiniteNumber(obj?.degrees);
+}
+
 function readSpeedKmh(speedObj) {
-  const val = Number(speedObj?.value);
-  if (!Number.isFinite(val)) return null;
+  const val = readFiniteNumber(speedObj?.value);
+  if (val === null) return null;
   const unit = String(speedObj?.unit || 'KILOMETERS_PER_HOUR').toUpperCase();
   if (unit === 'MILES_PER_HOUR') return Math.round(val * 1.60934);
   if (unit === 'METERS_PER_SECOND') return Math.round(val * 3.6);
@@ -210,12 +268,25 @@ export function normalizeGoogleWeatherResponses({
   lon,
   dayTarget = 'today',
   targetDateStr,
+  nowMs = Date.now(),
 }) {
   const forecastDays = Array.isArray(dailyPayload?.forecastDays)
     ? dailyPayload.forecastDays
     : [];
-  const dayIdx = dayTarget === 'tomorrow' && forecastDays.length > 1 ? 1 : 0;
-  const dayRecord = forecastDays[dayIdx] || forecastDays[0] || null;
+  const responseTimeZone = String(
+    dailyPayload?.timeZone?.id || currentPayload?.timeZone?.id || ''
+  ).trim();
+  const expectedDate = responseTimeZone
+    ? formatDateKeyInTimeZone(nowMs, responseTimeZone, dayTarget)
+    : targetDateStr;
+  // Google의 하루 예보는 아침 7시에 바뀌어요. 새벽에는 첫 줄이 어제 날짜일 수 있어서 순서가 아니라 날짜로 찾아요.
+  const dayRecord = expectedDate
+    ? forecastDays.find((day) => formatDisplayDate(day?.displayDate) === expectedDate) || null
+    : null;
+  if (!dayRecord) {
+    return null;
+  }
+  const formattedDate = expectedDate;
   const daytime = dayRecord?.daytimeForecast || null;
   const nighttime = dayRecord?.nighttimeForecast || null;
   const useCurrent = dayTarget === 'today' && currentPayload && typeof currentPayload === 'object';
@@ -227,12 +298,10 @@ export function normalizeGoogleWeatherResponses({
 
   const minRaw =
     readTempDegrees(dayRecord?.minTemperature) ??
-    readTempDegrees(currentPayload?.currentConditionsHistory?.minTemperature) ??
-    currentTempRaw;
+    (useCurrent ? readTempDegrees(currentPayload?.currentConditionsHistory?.minTemperature) : null);
   const maxRaw =
     readTempDegrees(dayRecord?.maxTemperature) ??
-    readTempDegrees(currentPayload?.currentConditionsHistory?.maxTemperature) ??
-    currentTempRaw;
+    (useCurrent ? readTempDegrees(currentPayload?.currentConditionsHistory?.maxTemperature) : null);
 
   if (minRaw === null || maxRaw === null) {
     return null;
@@ -249,16 +318,21 @@ export function normalizeGoogleWeatherResponses({
     ? currentPayload.weatherCondition
     : daytime?.weatherCondition || nighttime?.weatherCondition;
   const mappedCond = mapGoogleConditionToWmo(conditionSource?.type);
+  if (!mappedCond) {
+    return null;
+  }
   const localizedCondText = String(conditionSource?.description?.text || '').trim();
 
-  const currentPrecipProb = Number(currentPayload?.precipitation?.probability?.percent);
-  const dayPrecipProb = Number(daytime?.precipitation?.probability?.percent);
-  const nightPrecipProb = Number(nighttime?.precipitation?.probability?.percent);
-  const precipCandidates = [currentPrecipProb, dayPrecipProb, nightPrecipProb].filter((v) =>
-    Number.isFinite(v)
+  const currentPrecipProb = useCurrent
+    ? readFiniteNumber(currentPayload?.precipitation?.probability?.percent)
+    : null;
+  const dayPrecipProb = readFiniteNumber(daytime?.precipitation?.probability?.percent);
+  const nightPrecipProb = readFiniteNumber(nighttime?.precipitation?.probability?.percent);
+  const precipCandidates = [currentPrecipProb, dayPrecipProb, nightPrecipProb].filter(
+    (v) => v !== null
   );
   const precipProb =
-    precipCandidates.length > 0 ? Math.round(Math.max(...precipCandidates)) : 10;
+    precipCandidates.length > 0 ? Math.round(Math.max(...precipCandidates)) : null;
 
   const precipitationType = String(
     (useCurrent
@@ -275,41 +349,32 @@ export function normalizeGoogleWeatherResponses({
   const windGust =
     readSpeedKmh(useCurrent ? currentPayload?.wind?.gust : daytime?.wind?.gust) ??
     readSpeedKmh(daytime?.wind?.gust);
-  const windSpeed = Math.round(dayWindSpeed ?? currentWindSpeed ?? 10);
+  const windSpeed = dayWindSpeed ?? currentWindSpeed ?? null;
 
   const humidityRaw = useCurrent
-    ? Number(currentPayload?.relativeHumidity)
-    : Number(daytime?.relativeHumidity);
-  const humidity = Number.isFinite(humidityRaw)
-    ? Math.round(humidityRaw)
-    : precipProb >= 50
-      ? 75
-      : 50;
+    ? readFiniteNumber(currentPayload?.relativeHumidity)
+    : readFiniteNumber(daytime?.relativeHumidity);
+  const humidity = humidityRaw !== null ? Math.round(humidityRaw) : null;
 
   const uvCandidates = [
-    useCurrent ? Number(currentPayload?.uvIndex) : NaN,
-    Number(daytime?.uvIndex),
-  ].filter((v) => Number.isFinite(v) && v >= 0);
+    useCurrent ? readFiniteNumber(currentPayload?.uvIndex) : null,
+    readFiniteNumber(daytime?.uvIndex),
+  ].filter((v) => v !== null && v >= 0);
   const uvIndex = uvCandidates.length > 0 ? Math.round(Math.max(...uvCandidates)) : 0;
   const uvLevel = classifyUvLevel(uvIndex);
 
   const cloudRaw = useCurrent
-    ? Number(currentPayload?.cloudCover)
-    : Number(daytime?.cloudCover);
-  const cloudCover = Number.isFinite(cloudRaw) ? Math.round(cloudRaw) : undefined;
+    ? readFiniteNumber(currentPayload?.cloudCover)
+    : readFiniteNumber(daytime?.cloudCover);
+  const cloudCover = cloudRaw !== null ? Math.round(cloudRaw) : undefined;
 
-  const visRaw = Number(currentPayload?.visibility?.distance);
-  const visibilityM = Number.isFinite(visRaw)
-    ? String(currentPayload?.visibility?.unit || '').toUpperCase() === 'KILOMETERS'
-      ? Math.round(visRaw * 1000)
-      : Math.round(visRaw)
-    : undefined;
-
-  const displayDateObj = dayRecord?.displayDate;
-  const formattedDate =
-    displayDateObj && displayDateObj.year && displayDateObj.month && displayDateObj.day
-      ? `${String(displayDateObj.year).padStart(4, '0')}-${String(displayDateObj.month).padStart(2, '0')}-${String(displayDateObj.day).padStart(2, '0')}`
-      : targetDateStr;
+  const visRaw = useCurrent ? readFiniteNumber(currentPayload?.visibility?.distance) : null;
+  const visibilityM =
+    visRaw !== null
+      ? String(currentPayload?.visibility?.unit || '').toUpperCase() === 'KILOMETERS'
+        ? Math.round(visRaw * 1000)
+        : Math.round(visRaw)
+      : undefined;
 
   const tempMin = Math.round(minRaw);
   const tempMax = Math.round(maxRaw);
@@ -334,13 +399,13 @@ export function normalizeGoogleWeatherResponses({
   const isRainy =
     precipitationType === 'RAIN' ||
     precipitationType === 'RAIN_AND_SNOW' ||
-    precipProb >= 45 ||
+    (precipProb !== null && precipProb >= 45) ||
     (mappedCond.code >= 51 && mappedCond.code <= 69) ||
     mappedCond.code === 95 ||
     alertStylingDirectives.includes('rain_storm');
   const isWindy =
-    windSpeed >= 22 ||
-    (Number.isFinite(windGust) && windGust >= 32) ||
+    (windSpeed !== null && windSpeed >= 22) ||
+    (windGust !== null && windGust >= 32) ||
     alertStylingDirectives.includes('cold_wind');
 
   return {
@@ -349,8 +414,10 @@ export function normalizeGoogleWeatherResponses({
     latitude: lat,
     longitude: lon,
     date: formattedDate,
+    ...(responseTimeZone ? { timezone: responseTimeZone } : {}),
     dayTarget,
     scenarioKey: 'live',
+    source: 'google',
     weatherProvider: 'google_weather',
     condition: localizedCondText || mappedCond.ko,
     weatherCode: mappedCond.code,
@@ -444,13 +511,34 @@ export async function fetchGoogleWeatherSnapshot({
 
   const safeLang = languageCode === 'en' ? 'en' : 'ko';
   const coordKey = roundCoordKey(safeLat, safeLon);
-  const weatherCacheKey = `${coordKey}:${safeLang}`;
   const now = Date.now();
+  const resolvedDateKey =
+    targetDateStr || formatDateKeyInTimeZone(now, 'Asia/Seoul', dayTarget) || '';
+  const weatherCacheKey = `${coordKey}:${safeLang}:${dayTarget}:${resolvedDateKey}`;
 
   let cachedWeather = weatherCache.get(weatherCacheKey);
-  if (cachedWeather && now - cachedWeather.fetchedAt >= WEATHER_TTL_MS) {
-    weatherCache.delete(weatherCacheKey);
-    cachedWeather = null;
+  if (cachedWeather) {
+    const cachedTz = String(
+      cachedWeather.dailyPayload?.timeZone?.id ||
+        cachedWeather.currentPayload?.timeZone?.id ||
+        ''
+    ).trim();
+    const cachedDayRecord =
+      cachedWeather.dailyPayload?.forecastDays?.[dayTarget === 'tomorrow' ? 1 : 0];
+    const cachedDate = formatDisplayDate(cachedDayRecord?.displayDate);
+    const expectedCachedDate = cachedTz
+      ? formatDateKeyInTimeZone(now, cachedTz, dayTarget)
+      : resolvedDateKey;
+    if (
+      now - cachedWeather.fetchedAt >= WEATHER_TTL_MS ||
+      !cachedDate ||
+      !expectedCachedDate ||
+      cachedDate !== expectedCachedDate
+    ) {
+      weatherCache.delete(weatherCacheKey);
+      alertsCache.delete(weatherCacheKey);
+      cachedWeather = null;
+    }
   }
 
   let cachedAlerts = alertsCache.get(weatherCacheKey);
@@ -473,7 +561,7 @@ export async function fetchGoogleWeatherSnapshot({
       cachedWeather
         ? Promise.resolve(cachedWeather.dailyPayload)
         : fetchGoogleWeatherJson(
-            `/forecast/days:lookup?${baseQuery}&unitsSystem=METRIC&days=2&pageSize=2`
+            `/forecast/days:lookup?${baseQuery}&unitsSystem=METRIC&days=3&pageSize=3`
           ),
       cachedAlerts
         ? Promise.resolve(cachedAlerts.alertsPayload)
@@ -485,22 +573,7 @@ export async function fetchGoogleWeatherSnapshot({
           ),
     ]);
 
-    if (!cachedWeather) {
-      pruneCache(weatherCache, WEATHER_TTL_MS);
-      weatherCache.set(weatherCacheKey, {
-        fetchedAt: now,
-        currentPayload,
-        dailyPayload,
-      });
-    }
-    if (!cachedAlerts) {
-      pruneCache(alertsCache, ALERTS_TTL_MS);
-      alertsCache.set(weatherCacheKey, {
-        fetchedAt: now,
-        alertsPayload,
-      });
-    }
-
+    const completedAt = Date.now();
     const normalized = normalizeGoogleWeatherResponses({
       currentPayload,
       dailyPayload,
@@ -511,10 +584,27 @@ export async function fetchGoogleWeatherSnapshot({
       lon: safeLon,
       dayTarget,
       targetDateStr,
+      nowMs: completedAt,
     });
 
     if (!normalized) {
       return { weather: null, quotaExceeded: false, reason: 'incomplete_payload' };
+    }
+
+    if (!cachedWeather) {
+      pruneCache(weatherCache, WEATHER_TTL_MS);
+      weatherCache.set(weatherCacheKey, {
+        fetchedAt: completedAt,
+        currentPayload,
+        dailyPayload,
+      });
+    }
+    if (!cachedAlerts) {
+      pruneCache(alertsCache, ALERTS_TTL_MS);
+      alertsCache.set(weatherCacheKey, {
+        fetchedAt: completedAt,
+        alertsPayload,
+      });
     }
 
     return { weather: normalized, quotaExceeded: false };

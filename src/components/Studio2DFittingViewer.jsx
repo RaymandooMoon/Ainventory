@@ -7,6 +7,7 @@ import {
   Cloud,
   CloudDrizzle,
   CloudLightning,
+  CloudOff,
   CloudRain,
   CloudSnow,
   CloudSun,
@@ -19,6 +20,7 @@ import {
   Lock,
   Map as MapIcon,
   MapPin,
+  Minus,
   Plus,
   RefreshCw,
   Shirt,
@@ -154,6 +156,7 @@ import {
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
 } from '../shared/topTuckMode.js';
+import { getKnownStudioTemps } from './studio/outfitStudioFormatters.ts';
 import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
 import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';
@@ -282,7 +285,9 @@ const WEATHER_CAPSULE_SHORT_LABELS = {
   mild: { ko: '포근', en: 'Mild' },
 };
 
-function renderWeatherCapsuleIcon(effectiveWeather, scenarioKey) {
+function renderWeatherCapsuleIcon(effectiveWeather, scenarioKey, weatherReading) {
+  if (weatherReading === 'pending') return <Minus size={15} />;
+  if (weatherReading === 'unavailable') return <CloudOff size={15} />;
   if (effectiveWeather === 'sunshower') return <CloudSun size={15} />;
   if (effectiveWeather === 'thunderstorm') return <CloudLightning size={15} />;
   if (effectiveWeather === 'dry_lightning') return <Zap size={15} />;
@@ -1475,13 +1480,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [resolvedBgItem]
   );
 
+  const weatherReading = weather?.reading;
+  const isWeatherUnknown = weatherReading === 'pending' || weatherReading === 'unavailable';
   const effectiveWeather = useMemo(
-    () => resolveEffectiveWeatherFromRaw(weather),
-    [weather]
+    () => (isWeatherUnknown ? 'clear' : resolveEffectiveWeatherFromRaw(weather)),
+    [isWeatherUnknown, weather]
   );
-  const stageEffectiveWeather = isStageOutdoor ? effectiveWeather : 'clear';
+  const stageEffectiveWeather =
+    isStageOutdoor && !isWeatherUnknown ? effectiveWeather : 'clear';
 
   useEffect(() => {
+    if (isWeatherUnknown) return;
     publishActiveWeatherGlassState({
       glassPreset: resolveWeatherGlassPreset(effectiveWeather, scenarioKey),
       effectiveWeather,
@@ -1489,7 +1498,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       isDark: resolvedTheme === 'dark',
       isOutdoor: isStageOutdoor,
     });
-  }, [effectiveWeather, scenarioKey, resolvedTheme, isStageOutdoor]);
+  }, [isWeatherUnknown, effectiveWeather, scenarioKey, resolvedTheme, isStageOutdoor]);
 
   const vtonWeather = useMemo(() => {
     if (
@@ -3238,9 +3247,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     commitAngleDeg,
   ]);
 
-  const isRainy = isStageOutdoor && effectiveWeather === 'rain';
+  const isRainy = isStageOutdoor && !isWeatherUnknown && effectiveWeather === 'rain';
   const isWindy =
-    isStageOutdoor && (effectiveWeather === 'wind' || effectiveWeather === 'coldwave');
+    isStageOutdoor &&
+    !isWeatherUnknown &&
+    (effectiveWeather === 'wind' || effectiveWeather === 'coldwave');
 
   const hasPinnedHistoryOverride = Boolean(
     pinnedHistoryItem &&
@@ -3793,20 +3804,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     : 0;
 
   const capsuleTempC = useMemo(() => {
+    if (isWeatherUnknown) return null;
+    const knownTemps = getKnownStudioTemps(weather);
     if (
       scenarioKey === 'live' &&
       weather?.dayTarget !== 'tomorrow' &&
-      typeof weather?.currentTemp === 'number' &&
-      Number.isFinite(weather.currentTemp)
+      knownTemps.current !== null
     ) {
-      return Math.round(weather.currentTemp);
+      return knownTemps.current;
     }
-    if (typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)) {
-      return Math.round(weather.avgTemp);
+    if (knownTemps.avg !== null) {
+      return knownTemps.avg;
     }
-    if (typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number') {
-      return Math.round((weather.tempMin + weather.tempMax) / 2);
+    if (knownTemps.min !== null && knownTemps.max !== null) {
+      return Math.round((knownTemps.min + knownTemps.max) / 2);
     }
+    if (scenarioKey === 'live') return null;
     if (effectiveWeather === 'coldwave') return -7;
     if (effectiveWeather === 'snow') return -1;
     if (effectiveWeather === 'sleet') return 1;
@@ -3819,17 +3832,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     if (effectiveWeather === 'earthquake') return 17;
     if (effectiveWeather === 'rain') return 11;
     if (scenarioKey === 'warm_spring') return 19;
-    return 12;
-  }, [weather, effectiveWeather, scenarioKey]);
+    return null;
+  }, [isWeatherUnknown, weather, effectiveWeather, scenarioKey]);
 
   const capsuleStatusWord = useMemo(() => {
+    if (weatherReading === 'pending') {
+      return isEn ? 'Loading weather' : '날씨 불러오는 중';
+    }
+    if (weatherReading === 'unavailable') {
+      return isEn ? 'Weather unavailable' : '날씨를 읽지 못했어요';
+    }
     if (scenarioKey === 'warm_spring') {
       return isEn ? WEATHER_CAPSULE_SHORT_LABELS.mild.en : WEATHER_CAPSULE_SHORT_LABELS.mild.ko;
     }
     const pair =
       WEATHER_CAPSULE_SHORT_LABELS[effectiveWeather] || WEATHER_CAPSULE_SHORT_LABELS.clear;
     return isEn ? pair.en : pair.ko;
-  }, [effectiveWeather, scenarioKey, isEn]);
+  }, [weatherReading, effectiveWeather, scenarioKey, isEn]);
 
   const hasConfiguredGeminiKey = hasServerConfiguredKey;
   void hasConfiguredGeminiKey;
@@ -3928,11 +3947,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resolveStageLightingFrame({
         backgroundId: resolvedBgItem.id,
         isOutdoor: isStageOutdoor,
-        weather: {
-          ...(weather || {}),
-          effectiveWeather,
-          scenarioKey,
-        },
+        weather: isWeatherUnknown
+          ? {
+              effectiveWeather: 'clear',
+              scenarioKey: 'live',
+            }
+          : {
+              ...(weather || {}),
+              effectiveWeather,
+              scenarioKey,
+            },
         timestampMs: clockNowMs,
         lightingPreset: normalizedLightingPreset,
         lightingIntensity: clampedLightingIntensity,
@@ -3942,6 +3966,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     [
       resolvedBgItem.id,
       isStageOutdoor,
+      isWeatherUnknown,
       weather,
       effectiveWeather,
       scenarioKey,
@@ -4096,13 +4121,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       <div aria-hidden="true" className="studio-25d-keylight" />
       <div aria-hidden="true" className="studio-25d-cyclorama-floor" />
       <FittingAtelierBackdrop
-        effectiveWeather={effectiveWeather}
+        effectiveWeather={isWeatherUnknown ? 'clear' : effectiveWeather}
         scenarioKey={scenarioKey}
         theme={resolvedTheme}
         timeOfDay={timeOfDay}
         backgroundId={resolvedBgItem.id}
         isOutdoor={isStageOutdoor}
-        weather={weather}
+        weather={isWeatherUnknown ? null : weather}
         weatherSurface={weatherSurface}
         clockNowMs={clockNowMs}
         lightingPreset={normalizedLightingPreset}
@@ -4150,6 +4175,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             <StudioThreeStageLayer
               isOutdoor={isStageOutdoor}
               weatherMode={stageEffectiveWeather}
+              suppressWeatherEffects={isWeatherUnknown}
               timeOfDay={timeOfDay}
               auraTier={resolvedBgItem?.tier || auraTier}
               theme={resolvedTheme}
@@ -4157,7 +4183,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               paused={!embedVisible}
               hasCharacter={true}
               stageBackgroundId={resolvedBgItem.id}
-              weather={weather}
+              weather={isWeatherUnknown ? null : weather}
               clockNowMs={clockNowMs}
               lightingPreset={normalizedLightingPreset}
               lightingIntensity={clampedLightingIntensity}
@@ -4444,16 +4470,20 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             data-atelier-weather-capsule="true"
             data-weather-glass="true"
             data-weather-glass-radius="999"
-            data-weather-stage-badge={effectiveWeather}
+            data-weather-stage-badge={isWeatherUnknown ? weatherReading : effectiveWeather}
             data-weather-island-expanded={weatherPopupOpen ? 'true' : 'false'}
             data-weather-press-state="idle"
             aria-haspopup="dialog"
             aria-expanded={Boolean(weatherPopupOpen)}
             aria-controls={CARBON_DOM_CONTRACT.weatherRecommendPanelId}
             aria-label={
-              isEn
-                ? `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. Hold or tap to open weather and outfit settings`
-                : `${resolvedLocationLabel} ${capsuleTempC}°C, ${weatherBadgeMeta.curationLabel}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
+              isWeatherUnknown
+                ? isEn
+                  ? `${resolvedLocationLabel} –, ${capsuleStatusWord}. Hold or tap to open weather and outfit settings`
+                  : `${resolvedLocationLabel} –, ${capsuleStatusWord}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
+                : isEn
+                  ? `${resolvedLocationLabel} ${capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}, ${weatherBadgeMeta.curationLabel}. Hold or tap to open weather and outfit settings`
+                  : `${resolvedLocationLabel} ${capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}, ${weatherBadgeMeta.curationLabel}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
             }
             title={
               isEn
@@ -4470,11 +4500,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           >
             <WeatherGlassDecorator compact hideParticles />
             <span className="atelier-weather-capsule-icon" aria-hidden="true">
-              {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey)}
+              {renderWeatherCapsuleIcon(effectiveWeather, scenarioKey, weatherReading)}
             </span>
             <strong className="atelier-weather-capsule-temp">
-              {compactIslandLocationLabel} · {capsuleTempC}°C
+              {compactIslandLocationLabel} ·{' '}
+              {!isWeatherUnknown && capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}
             </strong>
+            {isWeatherUnknown && (
+              <span
+                className={`atelier-weather-capsule-status${weatherReading === 'unavailable' ? ' is-unavailable' : ''}`}
+              >
+                {capsuleStatusWord}
+              </span>
+            )}
             <span className="atelier-weather-capsule-action-cue" aria-hidden="true">
               <SlidersHorizontal size={10} strokeWidth={2.2} />
               <ChevronDown
@@ -4483,7 +4521,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               />
             </span>
             <span className="sr-only" data-weather-capsule-datetime="true">
-              {weatherCapsuleDateTimeLabel} · {weatherBadgeMeta.tempText} · {capsuleStatusWord}
+              {isWeatherUnknown
+                ? capsuleStatusWord
+                : `${weatherCapsuleDateTimeLabel} · ${weatherBadgeMeta.tempText} · ${capsuleStatusWord}`}
             </span>
           </button>
           {!weatherPopupOpen &&
