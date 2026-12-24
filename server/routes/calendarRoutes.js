@@ -399,11 +399,11 @@ export function registerCalendarRoutes(router, deps) {
     const requestedDate =
       body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
         ? String(body.worn_date)
-        : preCheck.worn_date;
-    const txResult = await db.transaction(async () => {
+        : null;
+    const updateLockedLog = (seenDate) => db.transaction(async () => {
       if (db.dialect === 'postgres') {
         // 저장(POST)과 같은 잠금을 같은 순서로 잡아, 한 날짜의 '입음' 전환이 서로 엇갈리지 않게 해요.
-        for (const date of Array.from(new Set([preCheck.worn_date, requestedDate])).sort()) {
+        for (const date of Array.from(new Set([seenDate, requestedDate || seenDate])).sort()) {
           await db
             .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
             .get(`calendar_worn_once|${preCheck.closet_owner}|${date}`);
@@ -412,6 +412,8 @@ export function registerCalendarRoutes(router, deps) {
       await db.prepare('UPDATE wear_logs SET status = status WHERE id = ?').run(id);
       const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
       if (!existing) return null;
+      // 잠그는 사이 다른 요청이 날짜를 옮겼으면, 옮겨 간 날짜로 다시 잠그고 시작해요.
+      if (existing.worn_date !== seenDate) return { movedTo: existing.worn_date };
 
       const nextStatus =
         body.status === 'planned' || body.status === 'worn' ? body.status : existing.status || 'worn';
@@ -481,6 +483,14 @@ export function registerCalendarRoutes(router, deps) {
       const parsedItemIds = dedupePositiveIntIds(safeParseJsonArray(rawUpdated.item_ids, []));
       return { status: nextStatus, log: { ...rawUpdated, item_ids: parsedItemIds } };
     });
+
+    let txResult = await updateLockedLog(preCheck.worn_date);
+    for (let retry = 0; retry < 3 && txResult?.movedTo; retry += 1) {
+      txResult = await updateLockedLog(txResult.movedTo);
+    }
+    if (txResult?.movedTo) {
+      return res.status(409).json({ ok: false, error: '다른 곳에서 같은 기록을 바꾸고 있어요. 다시 시도해 주세요.' });
+    }
 
     if (!txResult) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
     res.json({ ok: true, id, status: txResult.status, log: txResult.log });

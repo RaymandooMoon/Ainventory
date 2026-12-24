@@ -414,6 +414,26 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     assert.equal(countFor('2026-12-20'), 1);
     assert.equal(countFor('2026-12-21'), 1);
     assert.equal(countFor('2026-12-22'), 2);
+
+    // 4) Edits that race on the date of one log all land on a fresh read, none is lost or answered with an error
+    const patchLog = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/calendar/${freeABody.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify(body),
+      });
+    const raced = await Promise.all([
+      patchLog({ worn_date: '2026-12-19' }),
+      patchLog({ note: '날짜 이동 중 메모' }),
+      patchLog({ status: 'planned' }),
+    ]);
+    assert.deepEqual(raced.map((r) => r.status), [200, 200, 200]);
+    const settled = (await (await patchLog({})).json()) as {
+      log: { worn_date: string; note: string; status: string };
+    };
+    assert.equal(settled.log.worn_date, '2026-12-19');
+    assert.equal(settled.log.note, '날짜 이동 중 메모');
+    assert.equal(settled.log.status, 'planned');
   });
 
   it('guards DELETE /api/calendar/:id with expect and returns stored GET-shaped log on only_if_no_worn_log POST', async () => {
