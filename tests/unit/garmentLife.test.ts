@@ -352,3 +352,16 @@ describe('[UPM-CLOSET-09] garmentLife view builder and privacy-stripped export',
     }
   });
 });
+
+it('says dates are missing instead of zero days when only a count exists', () => {
+  const view = buildGarmentLifeView({
+    garment: { id: 1, name: '코트', price: 1_400_000, wear_count: 14, created_at: '2026-12-24T01:00:00Z', status: 'active' } as never,
+    life: { garmentId: 1, events: [], wear: { days: 0, firstDate: null, lastDate: null }, lastWashedDate: null } as never,
+    todayKey: '2026-12-24',
+    lang: 'ko',
+  });
+  const text = JSON.stringify(view.rows[1]);
+  assert.match(text, /14회 · 날짜는 기록되지 않았어요/);
+  assert.match(text, /1회당 100,000원/);
+  assert.doesNotMatch(JSON.stringify(view), /0일/);
+});

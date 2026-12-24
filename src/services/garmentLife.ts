@@ -272,7 +272,10 @@ function resolveOwnedDays(
       return {
         days: diff,
         basis: 'purchase_date',
-        label: tx(lang, `보유 ${diff.toLocaleString('ko-KR')}일`, `Owned ${diff.toLocaleString('en-US')}d`),
+        label:
+          diff === 0
+            ? tx(lang, '오늘 구매', 'Bought today')
+            : tx(lang, `보유 ${diff.toLocaleString('ko-KR')}일`, `Owned ${diff.toLocaleString('en-US')}d`),
       };
     }
   }
@@ -283,11 +286,14 @@ function resolveOwnedDays(
       return {
         days: diff,
         basis: 'created_at',
-        label: tx(
-          lang,
-          `옷장에 넣은 지 ${diff.toLocaleString('ko-KR')}일`,
-          `In closet ${diff.toLocaleString('en-US')}d`
-        ),
+        label:
+          diff === 0
+            ? tx(lang, '오늘 옷장에 넣음', 'Added today')
+            : tx(
+                lang,
+                `옷장에 넣은 지 ${diff.toLocaleString('ko-KR')}일`,
+                `In closet ${diff.toLocaleString('en-US')}d`
+              ),
       };
     }
   }
@@ -447,8 +453,8 @@ export function buildGarmentLifeView({
     const lastDate = wearDays > 0 ? normalizeIsoDateKey(life?.wear?.lastDate) : null;
     const displayLastDate = formatDisplayDate(lastDate);
     const undatedCountHigher = garmentWearCount > wearDays;
-    const effectiveCountForCpw =
-      wearDays > 0 ? Math.max(wearDays, garmentWearCount) : null;
+    const maxWearCount = Math.max(wearDays, garmentWearCount);
+    const effectiveCountForCpw = maxWearCount > 0 ? maxWearCount : null;
     const costPerWear =
       price !== null && effectiveCountForCpw !== null && effectiveCountForCpw > 0
         ? Math.round(price / effectiveCountForCpw)
@@ -461,11 +467,17 @@ export function buildGarmentLifeView({
     const wearExtraLines: string[] = [];
     if (undatedCountHigher) {
       wearExtraLines.push(
-        tx(
-          lang,
-          `날짜 없는 기록 포함 ${garmentWearCount.toLocaleString('ko-KR')}회`,
-          `Includes undated records: ${garmentWearCount.toLocaleString('en-US')} wears`
-        )
+        wearDays > 0
+          ? tx(
+              lang,
+              `날짜 없는 기록 포함 ${garmentWearCount.toLocaleString('ko-KR')}회`,
+              `Includes undated records: ${garmentWearCount.toLocaleString('en-US')} wears`
+            )
+          : tx(
+              lang,
+              `${garmentWearCount.toLocaleString('ko-KR')}회 · 날짜는 기록되지 않았어요`,
+              `${garmentWearCount.toLocaleString('en-US')} wears, dates not recorded`
+            )
       );
     }
 
