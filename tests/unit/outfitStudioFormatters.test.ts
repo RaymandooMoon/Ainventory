@@ -184,8 +184,11 @@ describe('outfitStudioFormatters (pure studio formatting & weather resolution)',
 
     const liveFallback = resolveEffectiveStudioWeather(null, 'live', 'tomorrow');
     assert.equal(liveFallback.scenarioKey, 'live');
-    assert.equal(liveFallback.condition, '내일 예보');
-    assert.equal(liveFallback.avgTemp, 13);
+    assert.equal(liveFallback.reading, 'pending');
+    assert.equal(liveFallback.condition, undefined);
+    assert.equal(liveFallback.avgTemp, undefined);
+    assert.equal(liveFallback.tempMin, undefined);
+    assert.equal(liveFallback.tempMax, undefined);
 
     const liveMatched = resolveEffectiveStudioWeather(
       { scenarioKey: 'live', avgTemp: 21, cityName: '도쿄' },
@@ -193,6 +196,7 @@ describe('outfitStudioFormatters (pure studio formatting & weather resolution)',
       'today'
     );
     assert.equal(liveMatched.scenarioKey, 'live');
+    assert.equal(liveMatched.reading, 'live');
     assert.equal(liveMatched.avgTemp, 21);
     assert.equal(liveMatched.dayTarget, 'today');
   });

@@ -2,12 +2,13 @@ import {
   CalendarPlus,
   Check,
   Cloud,
+  CloudOff,
   CloudRain,
   CloudSun,
   Flame,
   Lock,
+  Minus,
   Snowflake,
-  Sun,
   Wind,
 } from 'lucide-react';
 import { localizeOutfitTitle, tx } from '../../utils/i18n.ts';
@@ -27,7 +28,11 @@ import {
   type LookStyleConfig,
   type StudioScenarioOption,
 } from './outfitStudioConstants.ts';
-import { sanitizeZeroHangulEn, type StudioWeatherData } from './outfitStudioFormatters.ts';
+import {
+  getKnownStudioTemps,
+  sanitizeZeroHangulEn,
+  type StudioWeatherData,
+} from './outfitStudioFormatters.ts';
 import type {
   CuratedStudioRecommendation,
   StudioRecommendationVariant,
@@ -44,13 +49,14 @@ export function StudioWeatherCondIcon({
   scenarioKey,
   size = 18,
 }: StudioWeatherCondIconProps) {
-  if (weather?.isRainy) return <CloudRain size={size} />;
-  if (weather?.isSnowy || scenarioKey === 'winter_cold') return <Snowflake size={size} />;
+  if (!weather || weather.reading === 'pending') return <Minus size={size} />;
+  if (weather.reading === 'unavailable') return <CloudOff size={size} />;
+  if (weather.isRainy) return <CloudRain size={size} />;
+  if (weather.isSnowy || scenarioKey === 'winter_cold') return <Snowflake size={size} />;
   if (scenarioKey === 'summer_heatwave') return <Flame size={size} />;
   if (scenarioKey === 'cloudy_overcast') return <Cloud size={size} />;
-  if (weather?.isWindy) return <Wind size={size} />;
-  if (weather) return <CloudSun size={size} />;
-  return <Sun size={size} />;
+  if (weather.isWindy) return <Wind size={size} />;
+  return <CloudSun size={size} />;
 }
 
 export interface StudioWeatherIslandContentProps {
@@ -83,39 +89,45 @@ function formatWeatherEnvMetaText(
   weather: StudioWeatherData | null,
   scenarioKey: string,
   dayTarget: string,
-  isRainyWeatherActive: boolean,
   lang: string
 ): string {
+  if (weather?.reading === 'pending') {
+    return tx(lang, '날씨 불러오는 중', 'Loading weather');
+  }
+  if (weather?.reading === 'unavailable') {
+    return tx(lang, '날씨를 읽지 못했어요', 'Weather unavailable');
+  }
+  const knownTemps = getKnownStudioTemps(weather);
   const feelsC = getEffectiveFeelsLikeTemp(weather);
   const uvVal = Number(weather?.uvIndex);
-  const uvText =
-    Number.isFinite(uvVal) && uvVal > 0
-      ? ` · UV ${Math.round(uvVal)} (${formatUvLevelLabel(classifyUvLevelClient(uvVal), lang)})`
-      : '';
+  const parts: string[] = [];
   const feelsText =
     feelsC !== null ? (lang === 'en' ? ` · Feels ${feelsC}°C` : ` · 체감 ${feelsC}°C`) : '';
-  const precip = weather?.precipProb ?? (isRainyWeatherActive ? 80 : 10);
-  const wind = Math.round(weather?.windSpeed ?? 8);
-  const currentTemp = weather?.currentTemp;
 
-  if (
-    scenarioKey === 'live' &&
-    dayTarget !== 'tomorrow' &&
-    typeof currentTemp === 'number' &&
-    Number.isFinite(currentTemp)
-  ) {
-    return tx(
-      lang,
-      `현재 ${Math.round(currentTemp)}°C${feelsText} · 강수 ${precip}% · 풍속 ${wind}km/h${uvText}`,
-      `Now ${Math.round(currentTemp)}°C${feelsText} · Precip ${precip}% · Wind ${wind}km/h${uvText}`
+  if (scenarioKey === 'live' && dayTarget !== 'tomorrow' && knownTemps.current !== null) {
+    parts.push(
+      tx(lang, `현재 ${knownTemps.current}°C${feelsText}`, `Now ${knownTemps.current}°C${feelsText}`)
     );
+  } else if (knownTemps.avg !== null) {
+    parts.push(
+      tx(lang, `평균 ${knownTemps.avg}°C${feelsText}`, `Avg ${knownTemps.avg}°C${feelsText}`)
+    );
+  } else if (feelsC !== null) {
+    parts.push(tx(lang, `체감 ${feelsC}°C`, `Feels ${feelsC}°C`));
   }
-  const avgTemp = Math.round(weather?.avgTemp ?? 13);
-  return tx(
-    lang,
-    `평균 ${avgTemp}°C${feelsText} · 강수 ${precip}% · 풍속 ${wind}km/h${uvText}`,
-    `Avg ${avgTemp}°C${feelsText} · Precip ${precip}% · Wind ${wind}km/h${uvText}`
-  );
+
+  if (typeof weather?.precipProb === 'number' && Number.isFinite(weather.precipProb)) {
+    const precip = Math.round(weather.precipProb);
+    parts.push(tx(lang, `강수 ${precip}%`, `Precip ${precip}%`));
+  }
+  if (typeof weather?.windSpeed === 'number' && Number.isFinite(weather.windSpeed)) {
+    const wind = Math.round(weather.windSpeed);
+    parts.push(tx(lang, `풍속 ${wind}km/h`, `Wind ${wind}km/h`));
+  }
+  if (Number.isFinite(uvVal) && uvVal > 0) {
+    parts.push(`UV ${Math.round(uvVal)} (${formatUvLevelLabel(classifyUvLevelClient(uvVal), lang)})`);
+  }
+  return parts.join(' · ');
 }
 
 function resolveWeatherTipText(
@@ -124,6 +136,16 @@ function resolveWeatherTipText(
   dayTarget: string,
   lang: string
 ): string {
+  if (weather?.reading === 'pending') {
+    return tx(lang, '날씨를 확인하고 있어요.', 'Checking the weather.');
+  }
+  if (weather?.reading === 'unavailable') {
+    return tx(
+      lang,
+      '날씨 정보를 가져오지 못해 현재 기온과 예보 상태를 표시하지 않고 있어요.',
+      'Weather could not be read, so no temperature or forecast is shown.'
+    );
+  }
   if (weather?.weatherTip && (lang !== 'en' || !HANGUL_CHAR_RE.test(String(weather.weatherTip)))) {
     return String(weather.weatherTip).trim();
   }
@@ -253,7 +275,11 @@ function WeatherCalendarLogButton(props: {
 }
 
 function WeatherSummaryTopRow(props: StudioWeatherIslandContentProps & { readonly resolvedLang: string }) {
-  const { resolvedLang: lang, weather, scenarioKey, dayTarget, isRainyWeatherActive } = props;
+  const { resolvedLang: lang, weather, scenarioKey, dayTarget } = props;
+  const isWeatherUnknown = weather?.reading === 'pending' || weather?.reading === 'unavailable';
+  const knownTemps = getKnownStudioTemps(weather);
+  const tempRangeText =
+    knownTemps.min !== null && knownTemps.max !== null ? `${knownTemps.min}°/${knownTemps.max}°` : '–';
   const shortPair = SHORT_SCENARIO_LABELS[scenarioKey];
   const condBadge = shortPair
     ? lang === 'en'
@@ -268,13 +294,11 @@ function WeatherSummaryTopRow(props: StudioWeatherIslandContentProps & { readonl
         </span>
         <div className="weather-popup-temp-texts">
           <div className="weather-popup-temp-row tabular-nums">
-            <strong className="weather-popup-temp-main">
-              {weather ? `${weather.tempMin}°/${weather.tempMax}°` : '9°/17°'}
-            </strong>
-            <span className="weather-popup-cond-badge">{condBadge}</span>
+            <strong className="weather-popup-temp-main">{tempRangeText}</strong>
+            {!isWeatherUnknown && <span className="weather-popup-cond-badge">{condBadge}</span>}
           </div>
           <span className="weather-popup-env-meta tabular-nums">
-            {formatWeatherEnvMetaText(weather, scenarioKey, dayTarget, isRainyWeatherActive, lang)}
+            {formatWeatherEnvMetaText(weather, scenarioKey, dayTarget, lang)}
           </span>
         </div>
       </div>
@@ -290,6 +314,25 @@ function WeatherSummaryTopRow(props: StudioWeatherIslandContentProps & { readonl
 
 function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { readonly resolvedLang: string }) {
   const { resolvedLang: lang, weather, weatherSurfaceState, scenarioKey, dayTarget } = props;
+  if (weather?.reading === 'pending') {
+    return (
+      <p className="weather-popup-tip">
+        {resolveWeatherTipText(weather, false, dayTarget, lang)}
+      </p>
+    );
+  }
+  if (weather?.reading === 'unavailable') {
+    return (
+      <>
+        <p className="weather-popup-tip">
+          {resolveWeatherTipText(weather, false, dayTarget, lang)}
+        </p>
+        <p className="weather-popup-source-caption" data-weather-source-caption="true">
+          {tx(lang, '기상 정보: 현재 불러오지 못했어요', 'Weather source: Currently unavailable')}
+        </p>
+      </>
+    );
+  }
   const effectInfo = describeWeatherSurfaceReason(
     weatherSurfaceState,
     lang === 'en' ? 'en' : 'ko',
@@ -529,9 +572,32 @@ function WeatherLookCard(props: WeatherLookCardProps) {
 }
 
 function WeatherLooksSection(props: StudioWeatherIslandContentProps & { readonly resolvedLang: string }) {
-  const { resolvedLang: lang, lookStyleConfig, recommendations, effectivePremiumAccess } = props;
+  const { resolvedLang: lang, weather, lookStyleConfig, recommendations, effectivePremiumAccess } =
+    props;
+  if (weather?.reading === 'pending') {
+    return (
+      <div className="weather-popup-section">
+        <p className="weather-popup-tip" data-weather-pending-looks="true">
+          {tx(
+            lang,
+            '날씨를 확인하고 코디를 고르고 있어요',
+            'Checking the weather to pick outfits'
+          )}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="weather-popup-section">
+      {weather?.reading === 'unavailable' && (
+        <p className="weather-popup-tip" data-weather-unavailable-default-note="true">
+          {tx(
+            lang,
+            '날씨를 읽지 못해 기본 기온(13°C)으로 골랐어요',
+            'Weather unavailable, so these use a default of 13°C'
+          )}
+        </p>
+      )}
       <div className="weather-popup-looks-stack">
         {[0, 1].map((lookIdx) => (
           <WeatherLookCard

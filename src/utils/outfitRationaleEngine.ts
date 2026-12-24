@@ -105,29 +105,32 @@ export function buildOutfitRationaleNote({
   const densityKey = stylingPref?.density || 'balanced';
   const densityLabel = lang === 'en' ? DENSITY_EN[densityKey] : DENSITY_KO[densityKey];
 
+  const isWeatherUnknown =
+    weather?.reading === 'pending' || weather?.reading === 'unavailable';
   const actualTemp =
-    typeof weather?.currentTemp === 'number' && Number.isFinite(weather.currentTemp)
+    !isWeatherUnknown && typeof weather?.currentTemp === 'number' && Number.isFinite(weather.currentTemp)
       ? Math.round(weather.currentTemp)
-      : typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
+      : !isWeatherUnknown && typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
         ? Math.round(weather.avgTemp)
-        : typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
+        : !isWeatherUnknown && typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
           ? Math.round((weather.tempMin + weather.tempMax) / 2)
           : null;
   const feelsLikeTemp =
-    typeof weather?.feelsLikeTemp === 'number' && Number.isFinite(weather.feelsLikeTemp)
+    !isWeatherUnknown && typeof weather?.feelsLikeTemp === 'number' && Number.isFinite(weather.feelsLikeTemp)
       ? Math.round(weather.feelsLikeTemp)
-      : typeof weather?.feelsLikeMin === 'number' && typeof weather?.feelsLikeMax === 'number'
+      : !isWeatherUnknown && typeof weather?.feelsLikeMin === 'number' && typeof weather?.feelsLikeMax === 'number'
         ? Math.round((weather.feelsLikeMin + weather.feelsLikeMax) / 2)
         : null;
   const uvIndex =
-    typeof weather?.uvIndex === 'number' && Number.isFinite(weather.uvIndex)
+    !isWeatherUnknown && typeof weather?.uvIndex === 'number' && Number.isFinite(weather.uvIndex)
       ? Math.round(weather.uvIndex)
       : null;
-  const primaryAlert = Array.isArray(weather?.alerts) && weather.alerts.length > 0
-    ? weather.alerts[0]
-    : null;
-  const isRainy = Boolean(weather?.isRainy || weather?.isRaining);
-  const isWindy = Boolean(weather?.isWindy);
+  const primaryAlert =
+    !isWeatherUnknown && Array.isArray(weather?.alerts) && weather.alerts.length > 0
+      ? weather.alerts[0]
+      : null;
+  const isRainy = !isWeatherUnknown && Boolean(weather?.isRainy || weather?.isRaining);
+  const isWindy = !isWeatherUnknown && Boolean(weather?.isWindy);
 
   // 1. Place & TPO rationale
   const rawPlace = selectedPlace?.name || weather?.cityName || (lang === 'en' ? 'Daily' : '데일리');

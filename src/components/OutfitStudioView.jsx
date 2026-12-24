@@ -74,13 +74,14 @@ import {
   DEFAULT_CITIES,
   DEFAULT_SCENARIOS,
   EMPTY_STUDIO_SLOTS,
-  SHORT_SCENARIO_LABELS,
+  LIVE_WEATHER_FALLBACK_DEFAULTS,
   STUDIO_DRAWER_BATCH_CONFIG,
   STUDIO_TIMING_MS,
 } from './studio/outfitStudioConstants.ts';
 import {
   deduplicateSavedOutfits,
   doesGarmentMatchOccasion,
+  getKnownStudioTemps,
   parseSeasons,
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
@@ -586,7 +587,10 @@ export default function OutfitStudioView({
       .then(/** @param {{ weather?: Record<string, any>, recommendations?: any[] }} rawData */ async (rawData) => {
         if (cancelled) return;
         let data = rawData;
-        if (scenarioKey === 'live' && rawData?.weather?.fallbackUsed) {
+        const rawLiveUnavailable = Boolean(
+          rawData?.weather?.fallbackUsed || rawData?.weather?.weatherUnavailable
+        );
+        if (scenarioKey === 'live' && rawLiveUnavailable) {
           const fallbackCity =
             CITY_COORDS.find((c) => c.key === cityKey) ||
             CITY_COORDS.find((c) => c.key === 'seoul') ||
@@ -618,43 +622,99 @@ export default function OutfitStudioView({
           });
           if (cancelled) return;
           if (rescuedWeather) {
+            const mergedWeather = {
+              ...(rawData?.weather || {}),
+              ...rescuedWeather,
+              scenarioKey: 'live',
+              dayTarget,
+              fallbackUsed: false,
+              weatherUnavailable: false,
+              isSimulated: false,
+            };
+            delete mergedWeather.reading;
             data = {
               ...rawData,
-              weather: {
-                ...(rawData?.weather || {}),
-                ...rescuedWeather,
-              },
+              weather: mergedWeather,
             };
           }
+        }
+        if (
+          scenarioKey === 'live' &&
+          (!data?.weather || data.weather.fallbackUsed || data.weather.weatherUnavailable)
+        ) {
+          const rawW = data?.weather || {};
+          data = {
+            ...(data || {}),
+            weather: {
+              ...(rawW.cityKey ? { cityKey: rawW.cityKey } : { cityKey }),
+              cityName:
+                rawW.cityName ||
+                selectedPlace?.name ||
+                (cityKey === 'gps' && gpsCoords?.label) ||
+                '서울',
+              ...(rawW.date ? { date: rawW.date } : {}),
+              ...(rawW.latitude !== undefined ? { latitude: rawW.latitude } : {}),
+              ...(rawW.longitude !== undefined ? { longitude: rawW.longitude } : {}),
+              ...(rawW.quotaFallbackTriggered ? { quotaFallbackTriggered: true } : {}),
+              scenarioKey: 'live',
+              dayTarget,
+              weatherUnavailable: true,
+              fallbackUsed: Boolean(rawW.fallbackUsed),
+              isRainy: false,
+              isRaining: false,
+              isSnowy: false,
+              isWindy: false,
+            },
+          };
+        } else if (data?.weather) {
+          data = {
+            ...data,
+            weather: {
+              ...data.weather,
+              scenarioKey,
+              dayTarget,
+            },
+          };
         }
         if (data?.weather?.quotaFallbackTriggered) {
           notifyGmpQuotaExceeded();
         }
         setWeatherPayload(data);
-        if (scenarioKey === 'live' && dayTarget === 'today' && data?.weather) {
+        if (
+          scenarioKey === 'live' &&
+          dayTarget === 'today' &&
+          data?.weather &&
+          !data.weather.fallbackUsed &&
+          !data.weather.weatherUnavailable
+        ) {
           syncLiveWeatherSurface(data.weather);
         }
 
-        const effectiveW = {
-          ...(data?.weather || {}),
-          scenarioKey,
-          dayTarget,
-          ...(scenarioKey === 'rainy_cool' ? { isRainy: true, isRaining: true } : {}),
-          ...(scenarioKey === 'snowy_winter' ? { isSnowy: true } : {}),
-        };
+        const effectiveW = resolveEffectiveStudioWeather(data?.weather, scenarioKey, dayTarget);
+        const internalCalcWeather =
+          effectiveW.reading === 'unavailable'
+            ? { ...effectiveW, avgTemp: LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp }
+            : effectiveW;
         const effectivePremium = Boolean(isPremiumUser);
-        const recs = curateStyledRecommendations({
-          rawRecs: data?.recommendations,
-          garments,
-          weather: effectiveW,
-          lookStyleConfig,
-          allowOutdoorUmbrella: isEquippedStageOutdoor,
-          isPremium: effectivePremium,
-          closetOwner: activeCloset || 'sample',
-          personalColorKey: skinProfile?.personalColor || 'autumn_warm',
-          tpoCategory: selectedPlace?.tpoCategory || 'daily',
-          gender: isDemoShowcaseAccount ? null : effectiveGender,
-        });
+        const recs =
+          effectiveW.reading === 'pending'
+            ? []
+            : curateStyledRecommendations({
+                rawRecs: data?.recommendations,
+                garments,
+                weather: effectiveW,
+                fallbackAvgTemp:
+                  effectiveW.reading === 'unavailable'
+                    ? LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp
+                    : undefined,
+                lookStyleConfig,
+                allowOutdoorUmbrella: isEquippedStageOutdoor,
+                isPremium: effectivePremium,
+                closetOwner: activeCloset || 'sample',
+                personalColorKey: skinProfile?.personalColor || 'autumn_warm',
+                tpoCategory: selectedPlace?.tpoCategory || 'daily',
+                gender: isDemoShowcaseAccount ? null : effectiveGender,
+              });
 
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
         forceAutoApplyWeatherRef.current = false;
@@ -676,13 +736,13 @@ export default function OutfitStudioView({
             chosenRec.variants[activeVarIdx].available !== false
               ? chosenRec.variants[activeVarIdx]
               : chosenRec;
-          const rawMappedSlots = mapWeatherRecToSlots(activeVariant, garments, effectiveW, {
+          const rawMappedSlots = mapWeatherRecToSlots(activeVariant, garments, internalCalcWeather, {
             allowOutdoorUmbrella: isEquippedStageOutdoor,
           });
           const mappedSlots = applyStylingDensityFilter(
             rawMappedSlots,
             stylingPrefRef.current,
-            effectiveW
+            internalCalcWeather
           );
           if (!effectiveW.isRainy && !effectiveW.isRaining && !effectiveW.isSnowy) {
             autoEquippedUmbrellaIdRef.current = null;
@@ -732,15 +792,33 @@ export default function OutfitStudioView({
         }
       })
       .catch(() => {
-        if (!cancelled && !userModifiedSlotsRef.current && garments.length > 0) {
-          setSlots((prev) =>
-            Object.values(prev).some(Boolean)
-              ? prev
-              : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
-          );
-          setHasExplicitSlotState(true);
-        }
         if (!cancelled) {
+          setWeatherPayload({
+            weather: {
+              cityKey,
+              cityName:
+                selectedPlace?.name ||
+                (cityKey === 'gps' && gpsCoords?.label) ||
+                '서울',
+              scenarioKey,
+              dayTarget,
+              weatherUnavailable: true,
+              fallbackUsed: true,
+              isRainy: false,
+              isRaining: false,
+              isSnowy: false,
+              isWindy: false,
+            },
+            recommendations: [],
+          });
+          if (!userModifiedSlotsRef.current && garments.length > 0) {
+            setSlots((prev) =>
+              Object.values(prev).some(Boolean)
+                ? prev
+                : buildInitialStudioSlots(garments, null, isDemoShowcaseAccount, effectiveGender)
+            );
+            setHasExplicitSlotState(true);
+          }
           setInitialWeatherResolved(true);
         }
       });
@@ -1191,34 +1269,35 @@ export default function OutfitStudioView({
 
   const effectivePremiumAccess = isPremiumUser;
 
-  const recommendations = useMemo(
-    () =>
-      curateStyledRecommendations({
-        rawRecs: weatherPayload?.recommendations,
-        garments,
-        weather,
-        lookStyleConfig,
-        allowOutdoorUmbrella: isEquippedStageOutdoor,
-        isPremium: effectivePremiumAccess,
-        closetOwner: activeCloset || 'sample',
-        personalColorKey: skinProfile?.personalColor || 'autumn_warm',
-        tpoCategory: selectedPlace?.tpoCategory || 'daily',
-        gender: isDemoShowcaseAccount ? null : effectiveGender,
-      }),
-    [
-      weatherPayload,
+  const recommendations = useMemo(() => {
+    if (weather.reading === 'pending') return [];
+    return curateStyledRecommendations({
+      rawRecs: weatherPayload?.recommendations,
       garments,
       weather,
+      fallbackAvgTemp:
+        weather.reading === 'unavailable' ? LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp : undefined,
       lookStyleConfig,
-      isEquippedStageOutdoor,
-      effectivePremiumAccess,
-      activeCloset,
-      skinProfile?.personalColor,
-      selectedPlace?.tpoCategory,
-      isDemoShowcaseAccount,
-      effectiveGender,
-    ]
-  );
+      allowOutdoorUmbrella: isEquippedStageOutdoor,
+      isPremium: effectivePremiumAccess,
+      closetOwner: activeCloset || 'sample',
+      personalColorKey: skinProfile?.personalColor || 'autumn_warm',
+      tpoCategory: selectedPlace?.tpoCategory || 'daily',
+      gender: isDemoShowcaseAccount ? null : effectiveGender,
+    });
+  }, [
+    weatherPayload,
+    garments,
+    weather,
+    lookStyleConfig,
+    isEquippedStageOutdoor,
+    effectivePremiumAccess,
+    activeCloset,
+    skinProfile?.personalColor,
+    selectedPlace?.tpoCategory,
+    isDemoShowcaseAccount,
+    effectiveGender,
+  ]);
 
   const activeRecommendation =
     recommendations.find((r) => r.id === activeRecId) || recommendations[0] || null;
@@ -1248,7 +1327,9 @@ export default function OutfitStudioView({
   }, [effectiveActiveRec, activeVariantIdx]);
 
   const originalVariantItemIds = useMemo(() => {
-    if (!activeVariantObj || garments.length === 0) return new Set();
+    if (weather.reading === 'pending' || !activeVariantObj || garments.length === 0) {
+      return new Set();
+    }
     const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, weather, {
       allowOutdoorUmbrella: isEquippedStageOutdoor,
     });
@@ -1678,11 +1759,14 @@ export default function OutfitStudioView({
       selectedVariantByLookRef.current = next;
       return next;
     });
+    if (weather.reading === 'pending') return;
 
     const nextRecs = curateStyledRecommendations({
       rawRecs: weatherPayload?.recommendations,
       garments,
       weather,
+      fallbackAvgTemp:
+        weather.reading === 'unavailable' ? LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp : undefined,
       lookStyleConfig: nextConfig,
       allowOutdoorUmbrella: isEquippedStageOutdoor,
       isPremium: effectivePremiumAccess,
@@ -1761,6 +1845,11 @@ export default function OutfitStudioView({
             : `${weather?.cityName || '서울'} 오늘 코디`,
           dayTarget === 'tomorrow' ? 'Tomorrow Weather Look' : 'Today Weather Look'
         );
+      const knownTemps = getKnownStudioTemps(weather);
+      const tempRangeSuffix =
+        knownTemps.min !== null && knownTemps.max !== null
+          ? ` (${knownTemps.min}°/${knownTemps.max}°)`
+          : '';
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
@@ -1769,7 +1858,7 @@ export default function OutfitStudioView({
           outfit_id: null,
           item_ids: ownedEquipped.map((g) => g.id),
           status: 'planned',
-          note: `${labelTitle} (${weather?.tempMin ?? 9}°/${weather?.tempMax ?? 17}°)`,
+          note: `${labelTitle}${tempRangeSuffix}`,
         }),
       });
       triggerHaptic('medium');
@@ -1867,6 +1956,9 @@ export default function OutfitStudioView({
             ? getLocalDateKey(new Date(Date.now() + 86400000))
             : getLocalDateKey(new Date());
 
+      // 기록에는 실제로 읽은 날씨만 남깁니다. 골라 본 연출 날씨는 그날의 날씨가 아닙니다.
+      const isWeatherKnown = weather?.reading === 'live';
+      const knownTemps = getKnownStudioTemps(weather);
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
@@ -1874,11 +1966,8 @@ export default function OutfitStudioView({
           worn_date: targetDate,
           outfit_id: savedOutfitRes?.id ?? null,
           item_ids: ownedEquipped.map((g) => g.id),
-          weather_summary: weather?.condition || SHORT_SCENARIO_LABELS[scenarioKey]?.ko || '예보',
-          temp_c:
-            typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
-              ? Math.round(weather.avgTemp)
-              : null,
+          weather_summary: isWeatherKnown ? weather?.condition || '' : '',
+          temp_c: isWeatherKnown ? knownTemps.avg : null,
           status: dayTarget === 'tomorrow' ? 'planned' : 'worn',
           note: title,
         }),
@@ -1925,6 +2014,9 @@ export default function OutfitStudioView({
           .slice(0, 2)
           .map((g) => resolveGarmentDisplayName(g, lang))
           .join(' · ');
+      // 기록에는 실제로 읽은 날씨만 남깁니다. 골라 본 연출 날씨는 그날의 날씨가 아닙니다.
+      const isWeatherKnown = weather?.reading === 'live';
+      const knownTemps = getKnownStudioTemps(weather);
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
@@ -1932,11 +2024,8 @@ export default function OutfitStudioView({
           worn_date: todayKey,
           outfit_id: null,
           item_ids: ownedEquipped.map((g) => g.id),
-          weather_summary: weather?.condition || SHORT_SCENARIO_LABELS[scenarioKey]?.ko || '맑음',
-          temp_c:
-            typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
-              ? Math.round(weather.avgTemp)
-              : null,
+          weather_summary: isWeatherKnown ? weather?.condition || '' : '',
+          temp_c: isWeatherKnown ? knownTemps.avg : null,
           status: 'worn',
           note: title,
         }),
@@ -2175,9 +2264,18 @@ export default function OutfitStudioView({
     localizeOutfitTitle(activeRecommendation?.title, lang) ||
     tx(lang, '오늘의 코디', 'Today Look');
 
-  const resolvedOotdWeatherLabel = weather?.condition
-    ? `${weather.condition}${typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp) ? ` ${Math.round(weather.avgTemp)}°C` : ''}`
-    : '';
+  const isWeatherKnown = weather?.reading === 'live' || weather?.reading === 'scenario';
+  const knownWeatherTemps = getKnownStudioTemps(weather);
+  const resolvedOotdWeatherLabel =
+    isWeatherKnown && weather?.condition
+      ? `${weather.condition}${knownWeatherTemps.avg !== null ? ` ${knownWeatherTemps.avg}°C` : ''}`
+      : '';
+  const islandHeaderTempBadge =
+    knownWeatherTemps.current !== null && scenarioKey === 'live' && dayTarget !== 'tomorrow'
+      ? `${knownWeatherTemps.current}°C`
+      : knownWeatherTemps.avg !== null
+        ? `${knownWeatherTemps.avg}°C`
+        : null;
 
   const sharedWardrobeDrawerProps = {
     lang,
@@ -2412,16 +2510,7 @@ export default function OutfitStudioView({
           `${resolvedCityDisplayLabel} · ${dayTarget === 'tomorrow' ? '내일' : '오늘'} 날씨와 코디`,
           `${resolvedCityDisplayLabel} · ${dayTarget === 'tomorrow' ? 'Tomorrow' : 'Today'} Weather & Looks`
         )}
-        headerTempBadge={
-          typeof weather?.currentTemp === 'number' &&
-          Number.isFinite(weather.currentTemp) &&
-          scenarioKey === 'live' &&
-          dayTarget !== 'tomorrow'
-            ? `${Math.round(weather.currentTemp)}°C`
-            : typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
-              ? `${Math.round(weather.avgTemp)}°C`
-              : null
-        }
+        headerTempBadge={islandHeaderTempBadge}
         headerIcon={<StudioWeatherCondIcon weather={weather} scenarioKey={scenarioKey} size={17} />}
       >
         <StudioWeatherIslandContent

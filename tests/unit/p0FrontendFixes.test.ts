@@ -425,7 +425,7 @@ it('plans owned garments only, with permission and a local calendar date', async
     {
       user: {}, guardUserPermission: (_: unknown, key: string) => allowed && key === 'btn:calendar:log_wear',
       equippedItems: [{ id: 2 }, { id: 3, is_wishlist: true }, { id: -1 }, { id: 0 }],
-      weather: {}, dayTarget: 'tomorrow', activeRecommendation: {}, lang: 'en', activeCloset: 'me',
+      weather: {}, getKnownStudioTemps: () => ({ current: null, avg: null, min: null, max: null }), dayTarget: 'tomorrow', activeRecommendation: {}, lang: 'en', activeCloset: 'me',
       setLoggingTomorrow() {}, triggerHaptic() {}, onClosetUpdated: null, showToast: null,
       localizeOutfitTitle: () => 'Look', getLocalDateKey: () => 'local-day',
       apiFetch: (_: string, { body }: { body: string }) => requests.push(JSON.parse(body)),

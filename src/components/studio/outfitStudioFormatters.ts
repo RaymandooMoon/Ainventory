@@ -19,7 +19,6 @@ import {
   FORMAL_KEYWORDS_RE,
   HANGUL_CHAR_RE,
   INSPECTOR_MATERIAL_RULES,
-  LIVE_WEATHER_FALLBACK_DEFAULTS,
   OFFICE_KEYWORDS_RE,
   PARENT_CATEGORY_HEADER_LABELS,
   SCENARIO_WEATHER_PRESETS,
@@ -65,18 +64,37 @@ export interface BagCarryBadge {
   readonly label: string;
 }
 
+export type StudioWeatherReading = 'live' | 'scenario' | 'pending' | 'unavailable';
+
+export interface StudioKnownTemps {
+  readonly current: number | null;
+  readonly avg: number | null;
+  readonly min: number | null;
+  readonly max: number | null;
+}
+
 export interface StudioWeatherData {
+  readonly reading?: StudioWeatherReading;
   readonly cityKey?: string;
   readonly cityName?: string;
   readonly condition?: string;
   readonly date?: string;
   readonly dayTarget?: string;
   readonly scenarioKey?: string;
+  readonly currentTemp?: number;
+  readonly tempC?: number;
   readonly tempMin?: number;
   readonly tempMax?: number;
   readonly avgTemp?: number;
   readonly precipProb?: number;
   readonly windSpeed?: number;
+  readonly humidity?: number;
+  readonly uvIndex?: number;
+  readonly weatherTip?: string;
+  readonly sunrise?: string | null;
+  readonly sunset?: string | null;
+  readonly fallbackUsed?: boolean;
+  readonly weatherUnavailable?: boolean;
   readonly isRainy?: boolean;
   readonly isRaining?: boolean;
   readonly isSnowy?: boolean;
@@ -84,6 +102,24 @@ export interface StudioWeatherData {
   readonly latitude?: number;
   readonly longitude?: number;
   readonly [key: string]: unknown;
+}
+
+function toFiniteRoundedTemp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null;
+}
+
+export function getKnownStudioTemps(
+  weather: StudioWeatherData | null | undefined
+): StudioKnownTemps {
+  if (!weather || (weather.reading !== 'live' && weather.reading !== 'scenario')) {
+    return { current: null, avg: null, min: null, max: null };
+  }
+  return {
+    current: toFiniteRoundedTemp(weather.currentTemp),
+    avg: toFiniteRoundedTemp(weather.avgTemp),
+    min: toFiniteRoundedTemp(weather.tempMin),
+    max: toFiniteRoundedTemp(weather.tempMax),
+  };
 }
 
 export interface StudioCityDisplayInput {
@@ -365,16 +401,24 @@ export function resolveEffectiveStudioWeather(
       scenarioKey,
       ...(preset.includeDayTarget ? { dayTarget } : {}),
       ...preset.forcedFlags,
+      reading: 'scenario',
     };
   }
 
-  if (!rawMatchesScenario || !raw) {
+  if (scenarioKey !== 'live') {
+    if (rawMatchesScenario && raw) {
+      return {
+        ...raw,
+        scenarioKey,
+        dayTarget: raw.dayTarget || dayTarget,
+        reading: 'scenario',
+      };
+    }
     return {
       cityName: raw?.cityName || '서울',
-      ...LIVE_WEATHER_FALLBACK_DEFAULTS,
-      condition: dayTarget === 'tomorrow' ? '내일 예보' : '오늘 예보',
       dayTarget,
-      scenarioKey: 'live',
+      scenarioKey,
+      reading: 'pending',
       isRainy: false,
       isRaining: false,
       isSnowy: false,
@@ -382,7 +426,44 @@ export function resolveEffectiveStudioWeather(
     };
   }
 
-  return { ...raw, scenarioKey: 'live', dayTarget: raw.dayTarget || dayTarget };
+  if (!rawMatchesScenario || !raw) {
+    return {
+      cityName: raw?.cityName || '서울',
+      dayTarget,
+      scenarioKey: 'live',
+      reading: 'pending',
+      isRainy: false,
+      isRaining: false,
+      isSnowy: false,
+      isWindy: false,
+    };
+  }
+
+  if (raw.weatherUnavailable === true || raw.fallbackUsed === true) {
+    return {
+      ...(raw.cityKey ? { cityKey: raw.cityKey } : {}),
+      cityName: raw.cityName || '서울',
+      ...(raw.date ? { date: raw.date } : {}),
+      ...(raw.latitude !== undefined ? { latitude: raw.latitude } : {}),
+      ...(raw.longitude !== undefined ? { longitude: raw.longitude } : {}),
+      dayTarget: raw.dayTarget || dayTarget,
+      scenarioKey: 'live',
+      reading: 'unavailable',
+      weatherUnavailable: Boolean(raw.weatherUnavailable),
+      fallbackUsed: Boolean(raw.fallbackUsed),
+      isRainy: false,
+      isRaining: false,
+      isSnowy: false,
+      isWindy: false,
+    };
+  }
+
+  return {
+    ...raw,
+    scenarioKey: 'live',
+    dayTarget: raw.dayTarget || dayTarget,
+    reading: 'live',
+  };
 }
 
 export function resolveStudioCityDisplayLabel({

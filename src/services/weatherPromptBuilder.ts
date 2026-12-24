@@ -1067,9 +1067,29 @@ export function getWeatherStageBadgeMeta(
   rawWeather: any,
   lang: 'ko' | 'en' = 'ko'
 ): WeatherStageBadgeMeta {
+  const isEn = lang === 'en';
+  if (rawWeather?.reading === 'pending') {
+    const label = isEn ? 'Loading weather' : '날씨 불러오는 중';
+    return {
+      effectiveWeather: 'clear',
+      curationLabel: label,
+      weatherLabel: label,
+      tempText: '',
+      fullText: label,
+    };
+  }
+  if (rawWeather?.reading === 'unavailable') {
+    const label = isEn ? 'Weather unavailable' : '날씨를 읽지 못했어요';
+    return {
+      effectiveWeather: 'clear',
+      curationLabel: label,
+      weatherLabel: label,
+      tempText: '',
+      fullText: label,
+    };
+  }
   const ctx = normalizeRawWeatherToContext(rawWeather);
   const effectiveWeather = resolveEffectiveWeather(ctx);
-  const isEn = lang === 'en';
 
   const labels: Record<
     EffectiveWeatherMode,
