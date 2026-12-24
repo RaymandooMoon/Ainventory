@@ -1,5 +1,6 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { buildResaleListingProof } from '../shared/resaleListingProof.js';
+import { englishGarmentName, localizeColorName } from './i18n.ts';
 
 export type ResalePlatformKey = 'danggeun' | 'bunjang' | 'kream';
 
@@ -133,14 +134,16 @@ export function generateResaleListingCopy(
 ): { title: string; body: string; recommendedPrice: number } {
   const isEn = lang === 'en';
   const brand = String(garment?.brand || '').trim();
-  const name = String(garment?.name || '').trim() || (isEn ? 'Garment' : '의류 아이템');
+  const name =
+    (isEn ? englishGarmentName(garment) : String(garment?.name || '').trim()) ||
+    (isEn ? 'Garment' : '의류 아이템');
   const size = String(garment?.size || garment?.official_measurements?.selected_size || '').trim();
   const wears = Math.max(0, Number(garment?.wear_count) || 0);
   const recommendedPrice = estimateResalePriceKrw(garment);
   const condition = computeConditionGrade(wears);
   const metrics = extractResaleMeasurementRows(garment, lang);
   const material = String(garment?.material_composition || garment?.fabric || '').trim();
-  const color = String(garment?.color_name || '').trim();
+  const color = localizeColorName(String(garment?.color_name || '').trim(), lang);
   const includePurchaseProof = options.includePurchaseProof !== false;
   const includeCareHistory = options.includeCareHistory !== false;
   const proof = buildResaleListingProof(garment, {
@@ -283,7 +286,11 @@ export async function renderResaleSpecCardPng(
   // Title & size
   ctx.fillStyle = '#1D1D1F';
   ctx.font = '700 38px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  const titleText = String(garment?.name || (isEn ? 'Wardrobe Piece' : '의류 아이템')).slice(0, 28);
+  const titleText = (
+    isEn
+      ? englishGarmentName(garment) || 'Wardrobe Piece'
+      : String(garment?.name || '의류 아이템')
+  ).slice(0, 28);
   ctx.fillText(titleText, 84, 728);
 
   ctx.fillStyle = '#515154';
@@ -291,7 +298,7 @@ export async function renderResaleSpecCardPng(
   const subParts = [
     garment?.brand,
     garment?.size ? `${isEn ? 'Size' : '사이즈'} ${garment.size}` : '',
-    garment?.color_name,
+    isEn ? localizeColorName(garment?.color_name, 'en') : garment?.color_name,
     garment?.fabric,
   ].filter(Boolean);
   ctx.fillText(subParts.join(' · ') || (isEn ? grade.en : grade.ko), 84, 770);

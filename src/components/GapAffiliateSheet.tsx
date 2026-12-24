@@ -34,7 +34,7 @@ import {
   type WardrobeGapRecommendation,
 } from '../services/wardrobeGapEngine.ts';
 import { formatKRW } from '../utils/api.ts';
-import { tx } from '../utils/i18n.ts';
+import { englishGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import '../styles/a2uiEditorialDecision.css';
@@ -333,7 +333,15 @@ export default function GapAffiliateSheet({
                     typeof owned.id === 'number' ? authorizedGarmentMap.get(owned.id) : undefined;
                   const rawImg = authItem?.image_url ?? (authorizedGarmentMap.size === 0 ? owned.imageUrl : '');
                   const safeImg = rawImg && isSafeA2uiUrl(rawImg) ? rawImg : '';
-                  const displayName = authItem?.name || owned.name;
+                  const rawName = authItem?.name || owned.name;
+                  const rawGarment =
+                    typeof owned.id === 'number'
+                      ? garments.find((g) => Number(g.id) === owned.id)
+                      : undefined;
+                  const displayName =
+                    lang === 'en'
+                      ? englishGarmentName({ name: rawName, name_en: rawGarment?.name_en })
+                      : rawName;
                   return (
                     <div key={`${owned.id ?? owned.name}-${idx}`} className="gap-matched-item">
                       {safeImg ? (

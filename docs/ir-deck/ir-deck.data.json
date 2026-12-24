@@ -55,14 +55,14 @@
     "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(기기 내 피부톤) · IndexedDB"
   },
   "tests": {
-    "suiteCount": 298,
-    "unitSuites": 207,
+    "suiteCount": 300,
+    "unitSuites": 209,
     "apiSuites": 68,
     "e2eSuites": 23,
-    "caseCount": 1940,
-    "roundedPlus": "1940+",
-    "summaryShort": "298개 묶음 · 1940개 검증 통과",
-    "summaryLine": "자동 품질 검증 298개 묶음(1940개 항목) · 웹·앱"
+    "caseCount": 1954,
+    "roundedPlus": "1950+",
+    "summaryShort": "300개 묶음 · 1954개 검증 통과",
+    "summaryLine": "자동 품질 검증 300개 묶음(1954개 항목) · 웹·앱"
   },
   "garment": {
     "beforeBytes": 582332,

@@ -30,6 +30,7 @@ import {
 } from '../a2ui/a2uiTypes.ts';
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { normalizeWardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
+import { englishGarmentName } from '../utils/i18n.ts';
 import type { WardrobeGapRecommendation } from './wardrobeGapEngine.ts';
 import type { OutfitExplanationData } from '../components/studio/OutfitExplanationPopup.tsx';
 
@@ -199,7 +200,7 @@ export function buildStoreQuickCheckA2uiMessages(
 
   const checklistItems: Array<Record<string, unknown>> = [];
   if (sleeper) {
-    const sleeperName = safeStr(sleeper.name, isEn ? 'Owned item' : '보유 옷', 60);
+    const sleeperName = safeStr(isEn ? englishGarmentName(sleeper) : sleeper.name, isEn ? 'Owned item' : '보유 옷', 60);
     checklistItems.push({
       key: `sleeper_${safeInt(sleeper.id, 1)}`,
       label: isEn
@@ -209,7 +210,7 @@ export function buildStoreQuickCheckA2uiMessages(
       checked: false,
     });
   } else if (topSimilar) {
-    const topName = safeStr(topSimilar.name, isEn ? 'Owned item' : '보유 옷', 60);
+    const topName = safeStr(isEn ? englishGarmentName(topSimilar) : topSimilar.name, isEn ? 'Owned item' : '보유 옷', 60);
     checklistItems.push({
       key: `compare_${topSimilarId || 1}`,
       label: isEn
@@ -593,11 +594,11 @@ export function buildTravelPackingA2uiMessages(params: {
     const safeItemKey = safeToken(item.key, `pack_${idx}`, 64);
     const rawSlot = resolveGranularCategory(item.category);
     const safeSlotKey = isSafeSwapSlotKey(rawSlot) ? rawSlot : 'top';
-    const swapName = swap ? safeStr(swap.name, 'item', 60) : '';
+    const swapName = swap ? safeStr(isEn ? englishGarmentName(swap) : swap.name, 'item', 60) : '';
     return {
       key: safeItemKey,
       itemIndex: idx,
-      label: safeStr(item.name, isEn ? `Item ${idx + 1}` : `아이템 ${idx + 1}`, 90),
+      label: safeStr(isEn ? englishGarmentName(item) : item.name, isEn ? `Item ${idx + 1}` : `아이템 ${idx + 1}`, 90),
       caption: isUnwashed
         ? isEn
           ? 'In laundry basket · tap swap for clean piece'
@@ -958,7 +959,7 @@ export function buildStudioSwapSuggestions(params: {
         if (rep) {
           usedSlots.add(item.slotKey);
           const repNameKo = safeStr(rep.name, '대체 옷', 60);
-          const repNameEn = safeStr(rep.name_en || rep.name, 'replacement', 60);
+          const repNameEn = safeStr(englishGarmentName(rep), 'replacement', 60);
           suggestions.push({
             key: `rain_swap_${item.slotKey}_${rep.id}`,
             slotKey: item.slotKey,
@@ -966,7 +967,7 @@ export function buildStudioSwapSuggestions(params: {
             labelKo: `비 오는 날 대비 ${repNameKo}로 교체`,
             labelEn: `Swap to ${repNameEn} for rain`,
             captionKo: `${safeStr(item.name, '', 50)} 대신 방수·가죽 소재로 비 오염을 줄여요.`,
-            captionEn: `Replaces ${safeStr(item.nameEn || item.name, '', 50)} with weather-ready protection.`,
+            captionEn: `Replaces ${safeStr(englishGarmentName({ name: item.nameEn || item.name }), '', 50)} with weather-ready protection.`,
             currentGarmentId: item.garmentId,
             replacementGarment: rep,
           });
@@ -986,7 +987,7 @@ export function buildStudioSwapSuggestions(params: {
       if (rep && !WARM_FABRIC_RE.test(itemText)) {
         usedSlots.add(item.slotKey);
         const repNameKo = safeStr(rep.name, '대체 옷', 60);
-        const repNameEn = safeStr(rep.name_en || rep.name, 'replacement', 60);
+        const repNameEn = safeStr(englishGarmentName(rep), 'replacement', 60);
         suggestions.push({
           key: `cold_swap_${item.slotKey}_${rep.id}`,
           slotKey: item.slotKey,
@@ -1014,7 +1015,7 @@ export function buildStudioSwapSuggestions(params: {
         if (rep) {
           usedSlots.add(item.slotKey);
           const repNameKo = safeStr(rep.name, '대체 옷', 60);
-          const repNameEn = safeStr(rep.name_en || rep.name, 'replacement', 60);
+          const repNameEn = safeStr(englishGarmentName(rep), 'replacement', 60);
           suggestions.push({
             key: `heat_swap_${item.slotKey}_${rep.id}`,
             slotKey: item.slotKey,
@@ -1039,7 +1040,7 @@ export function buildStudioSwapSuggestions(params: {
       if (rep) {
         usedSlots.add(item.slotKey);
         const repNameKo = safeStr(rep.name, '대체 하의', 60);
-        const repNameEn = safeStr(rep.name_en || rep.name, 'replacement', 60);
+        const repNameEn = safeStr(englishGarmentName(rep), 'replacement', 60);
         suggestions.push({
           key: `vpl_swap_${item.slotKey}_${rep.id}`,
           slotKey: item.slotKey,
@@ -1064,7 +1065,7 @@ export function buildStudioSwapSuggestions(params: {
       if (rep) {
         usedSlots.add(item.slotKey);
         const repNameKo = safeStr(rep.name, '대체 옷', 60);
-        const repNameEn = safeStr(rep.name_en || rep.name, 'replacement', 60);
+        const repNameEn = safeStr(englishGarmentName(rep), 'replacement', 60);
         suggestions.push({
           key: `rotation_swap_${item.slotKey}_${rep.id}`,
           slotKey: item.slotKey,
@@ -1072,7 +1073,7 @@ export function buildStudioSwapSuggestions(params: {
           labelKo: `덜 입은 ${repNameKo}로 분위기 전환`,
           labelEn: `Rotate in ${repNameEn}`,
           captionKo: `${safeStr(item.name, '', 50)} 대신 활용도가 낮은 보유 옷으로 바로 입어보세요.`,
-          captionEn: `Try a fresher piece from your closet in place of ${safeStr(item.nameEn || item.name, '', 50)}.`,
+          captionEn: `Try a fresher piece from your closet in place of ${safeStr(englishGarmentName({ name: item.nameEn || item.name }), '', 50)}.`,
           currentGarmentId: item.garmentId,
           replacementGarment: rep,
         });
@@ -1099,7 +1100,7 @@ export function buildOutfitNotesA2uiMessages(params: {
           slotKey: s.slotKey,
           swapGarmentId: Number(s.replacementGarment.id),
           swapLabel: isEn
-            ? `Swap slot to ${safeStr(s.replacementGarment.name_en || s.replacementGarment.name, 'item', 60)}`
+            ? `Swap slot to ${safeStr(englishGarmentName(s.replacementGarment), 'item', 60)}`
             : `${safeStr(s.replacementGarment.name, '아이템', 60)}로 바로 교체`,
         }))
       : [

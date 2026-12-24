@@ -21,6 +21,7 @@ import {
   computePaletteBalanceScore,
   resolveGarmentTempRange,
 } from './outfitStylingScoring.js';
+import { englishGarmentName } from '../utils/i18n.ts';
 
 const DISPLAY_SLOT_ORDER = [
   'outer',
@@ -108,8 +109,11 @@ function cleanShortColor(garment, isEn) {
     인디고: 'indigo',
     테라코타: 'terracotta',
   };
-  for (const [k, v] of Object.entries(map)) {
-    if (ko.includes(k)) return v;
+  const parts = ko.includes('/') ? ko.split('/') : [ko];
+  for (const part of parts) {
+    for (const [k, v] of Object.entries(map)) {
+      if (part.includes(k)) return v;
+    }
   }
   return isEn ? 'neutral' : ko || '뉴트럴';
 }
@@ -590,7 +594,7 @@ export function buildOutfitExplanation({
       slotLabelEn: labels.en,
       garmentId: gid,
       name: String(garment.name || garment.name_en || ''),
-      nameEn: String(garment.name_en || garment.name || ''),
+      nameEn: englishGarmentName(garment),
       imageUrl: String(garment.cutout_url || garment.image_url || ''),
       colorName: String(garment.color_name || ''),
       colorHex: String(garment.color_hex || ''),

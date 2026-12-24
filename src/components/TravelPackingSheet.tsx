@@ -33,7 +33,7 @@ import {
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { apiFetch } from '../utils/api.ts';
-import { localizeApiMessage, tx } from '../utils/i18n.ts';
+import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import '../styles/a2uiEditorialDecision.css';
@@ -356,11 +356,12 @@ export default function TravelPackingSheet({
       });
       const saved = await persistUpdatedItems(activeList.id, nextItems);
       if (saved) {
+        const replacementEn = lang === 'en' ? englishGarmentName(replacement) : '';
         showToast?.(
           tx(
             lang,
             `${replacement.name}(으)로 바로 교체했어요.`,
-            `Swapped to ${replacement.name}.`
+            `Swapped to ${replacementEn}.`
           )
         );
       }
@@ -758,6 +759,20 @@ export default function TravelPackingSheet({
                       <div className="packing-item-list">
                         {entries.map(({ item, index, isUnwashed, swapCandidate }) => {
                           const isChecked = isPackingItemChecked(item);
+                          const matchedGarment = item.garment_id
+                            ? garmentLookupMap.get(Number(item.garment_id))
+                            : undefined;
+                          const itemDisplayName =
+                            lang === 'en'
+                              ? englishGarmentName({
+                                  name: item.name,
+                                  name_en: matchedGarment?.name_en,
+                                })
+                              : item.name;
+                          const swapCandidateEn =
+                            lang === 'en' && swapCandidate
+                              ? englishGarmentName(swapCandidate)
+                              : '';
                           return (
                             <div key={`${dayNum}-${index}`} className="packing-item-shell">
                               <div
@@ -785,7 +800,7 @@ export default function TravelPackingSheet({
                                       textDecoration: isChecked ? 'line-through' : 'none',
                                     }}
                                   >
-                                    {item.name}
+                                    {itemDisplayName}
                                   </div>
                                   <div style={{ fontSize: '0.72rem', opacity: 0.68 }}>
                                     {isUnwashed
@@ -802,12 +817,12 @@ export default function TravelPackingSheet({
                                   aria-label={tx(
                                     lang,
                                     `${swapCandidate.name}로 교체`,
-                                    `Swap to ${swapCandidate.name}`
+                                    `Swap to ${swapCandidateEn}`
                                   )}
                                   title={tx(
                                     lang,
                                     `${swapCandidate.name}로 바로 교체`,
-                                    `Swap with ${swapCandidate.name}`
+                                    `Swap with ${swapCandidateEn}`
                                   )}
                                   onClick={() => void handleSwapPackingItem(index, swapCandidate)}
                                 >

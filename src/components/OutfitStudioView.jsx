@@ -38,6 +38,7 @@ import {
   syncLiveWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
 import {
+  englishGarmentName,
   localizeApiMessage,
   localizeColorName,
   localizeGarmentName,
@@ -1591,10 +1592,11 @@ export default function OutfitStudioView({
       ...prev,
       [slotKey]: isEquipped ? null : garment,
     }));
+    const enName = lang === 'en' ? englishGarmentName(garment) : '';
     showToast?.(
       isEquipped
-        ? tx(lang, `${garment.name} 착용을 해제했어요.`, `Removed ${garment.name}.`)
-        : tx(lang, `자외선 대비 ${garment.name}을(를) 착용했어요.`, `Equipped ${garment.name} for UV protection.`)
+        ? tx(lang, `${garment.name} 착용을 해제했어요.`, `Removed ${enName}.`)
+        : tx(lang, `자외선 대비 ${garment.name}을(를) 착용했어요.`, `Equipped ${enName} for UV protection.`)
     );
   };
 
@@ -2088,7 +2090,7 @@ export default function OutfitStudioView({
       tx(
         lang,
         `${ownedMatch.name}(으)로 바로 교체했어요.`,
-        `Swapped to ${ownedMatch.name_en || ownedMatch.name}.`
+        `Swapped to ${englishGarmentName(ownedMatch)}.`
       )
     );
   };

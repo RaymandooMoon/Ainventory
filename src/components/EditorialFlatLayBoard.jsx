@@ -37,6 +37,7 @@ const StudioCharacterRelightCanvas = lazy(
   () => import('./three/StudioCharacterRelightCanvas.tsx')
 );
 
+const CROSSFADE_FALLBACK_MS = 150;
 const SWIPE_MIN_DISTANCE_PX = 40;
 const SWIPE_FAST_FLICK_VELOCITY_PX_PER_MS = 0.8;
 
@@ -729,7 +730,6 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   const aiImgRef = useRef(null);
   const outgoingGhostImgRef = useRef(null);
   const motionBlurFeRef = useRef(null);
-  const bridgeRafRef = useRef(null);
   const prevCommittedFrameRef = useRef(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [aiImgAspect, setAiImgAspect] = useState(0.76);
@@ -1616,15 +1616,11 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
 
   // relightIdentityKey is hoisted above floorPlacement so turnaround bounds stay locked per outfit.
 
-  // Dual-layer counter-rotating 2.5D rotateY bridge + 105ms smoothstep S-curve crossfade
+  // Dual-layer counter-rotating 2.5D rotateY bridge + smoothstep S-curve crossfade
   // runs imperatively in rAF so angle transitions trigger zero extra React re-renders.
   useLayoutEffect(() => {
     const incomingEl = aiImgRef.current;
     const ghostEl = outgoingGhostImgRef.current;
-    if (bridgeRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(bridgeRafRef.current);
-      bridgeRafRef.current = null;
-    }
 
     const identityKey = `${profile.avatarConfigHash}::${outfitComboId}`;
     const prev = prevCommittedFrameRef.current;
@@ -1679,7 +1675,21 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     incomingEl.style.transformOrigin = floorPlacement.soleTransformOrigin;
 
     const startTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let frameId = null;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(fallbackTimer);
+      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frameId);
+      }
+      resetVisuals();
+    };
+    const fallbackTimer = setTimeout(finish, CROSSFADE_FALLBACK_MS);
     const tick = (nowTs) => {
+      if (finished) return;
+      frameId = null;
       const elapsed = Math.max(0, nowTs - startTs);
       const progress = Math.min(1, elapsed / durationMs);
       const bridge = computeCrossfadeBridgeState({
@@ -1700,22 +1710,15 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
         extraYawDeg: bridge.incomingYawDeg,
       });
 
-      if (!bridge.done) {
-        bridgeRafRef.current = requestAnimationFrame(tick);
+      if (bridge.done) {
+        finish();
       } else {
-        bridgeRafRef.current = null;
-        resetVisuals();
+        frameId = requestAnimationFrame(tick);
       }
     };
 
     tick(startTs);
-
-    return () => {
-      if (bridgeRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(bridgeRafRef.current);
-        bridgeRafRef.current = null;
-      }
-    };
+    return finish;
   }, [
     hasAiImage,
     aiImageUrl,
