@@ -1,5 +1,7 @@
+import { HQ_AGENT_SYMBOLS } from '../../shared/hqAgentEvent.ts';
+import type { HqAgentSourceKind, HqAgentState } from '../../shared/hqAgentEvent.ts';
 import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
-import type { DevHqLocale } from '../devHqTypes.ts';
+import type { DevHqLiveTaskDto, DevHqLocale } from '../devHqTypes.ts';
 
 /** Types and plain-text rules for the live development board in /dev. No React here, so tests can read it. */
 
@@ -129,6 +131,16 @@ export const CHECK_STATE_KO: Record<CheckState, string> = {
   unreadable: '읽지 못함',
 };
 
+export function readReasonText(reason: string | null | undefined, locale: DevHqLocale = 'ko'): string {
+  const table: Record<string, string> = BOARD_ACTIVITY_COPY[locale].readReasons;
+  return (reason && Object.hasOwn(table, reason) ? table[reason] : undefined) || table.FALLBACK;
+}
+
+export function claudeReasonText(status: string, locale: DevHqLocale = 'ko'): string {
+  const table: Record<string, string> = BOARD_ACTIVITY_COPY[locale].claudeReasons;
+  return (Object.hasOwn(table, status) ? table[status] : undefined) || table.FALLBACK;
+}
+
 export function readReasonKo(reason: string | null | undefined): string {
   return READ_REASONS[reason || ''] || '읽지 못했어요';
 }
@@ -180,8 +192,378 @@ const MISSING_REASON_KO: Record<string, string> = {
   GITHUB_ERROR: 'GitHub가 오류로 답했어요',
 };
 
+export function missingReasonText(code: string | null | undefined, locale: DevHqLocale = 'ko'): string {
+  const table: Record<string, string> = BOARD_ACTIVITY_COPY[locale].missingReasons;
+  return (code && Object.hasOwn(table, code) ? table[code] : undefined) || table.FALLBACK;
+}
+
 export function missingReasonKo(code: string | null): string {
   return (code && MISSING_REASON_KO[code]) || '읽지 못한 이유를 받지 못했어요';
+}
+
+export type BoardDatumKind =
+  | 'github_repo'
+  | 'github_pr'
+  | 'github_check'
+  | 'github_deploy'
+  | 'claude_task'
+  | 'claude_engine'
+  | 'engine_activity'
+  | 'approval';
+
+export interface BoardSourceInput {
+  readonly kind: BoardDatumKind;
+  readonly readable: boolean;
+  readonly reason?: string | null;
+  readonly reasonText?: string | null;
+  readonly useMissingReason?: boolean;
+  readonly timestampIso?: string | null;
+  readonly outcome?:
+    | CheckState
+    | DeployState
+    | DevHqLiveTaskDto['outcome']
+    | TaskState
+    | 'ok'
+    | null
+    | undefined;
+  readonly expectsOutcome?: boolean;
+  readonly locale?: DevHqLocale;
+}
+
+export interface BoardSourceInfo {
+  readonly kind: HqAgentSourceKind;
+  readonly timestampIso: string | null;
+  readonly timeKind: 'measured' | 'written' | 'none';
+  readonly reason: string | null;
+  readonly missingTime: boolean;
+  readonly missingOutcome: boolean;
+  readonly srText: string;
+}
+
+const SELF_REPORTED_DATUM_KINDS: ReadonlySet<BoardDatumKind> = new Set([
+  'claude_task',
+  'claude_engine',
+  'engine_activity',
+]);
+
+/** Maps each board datum to its honest source symbol, timestamp kind, and screen-reader text. */
+export function resolveBoardSource(input: BoardSourceInput, now: number = Date.now()): BoardSourceInfo {
+  const locale: DevHqLocale = input.locale ?? 'ko';
+  const copy = BOARD_ACTIVITY_COPY[locale];
+  const labelOf = (k: HqAgentSourceKind) => copy.sourceKey.labels[k];
+  const isSelfReported = SELF_REPORTED_DATUM_KINDS.has(input.kind);
+  const validTime = isIso(input.timestampIso);
+  const timestampIso = validTime ? input.timestampIso! : null;
+  const baseTimeKind: 'measured' | 'written' = isSelfReported ? 'written' : 'measured';
+
+  if (!input.readable || input.outcome === 'unreadable') {
+    const reason =
+      input.reasonText?.trim() ||
+      (input.kind === 'claude_task' || input.kind === 'claude_engine'
+        ? claudeReasonText(input.reason || 'unreadable', locale)
+        : input.useMissingReason
+          ? missingReasonText(input.reason, locale)
+          : readReasonText(input.reason, locale));
+    return {
+      kind: 'not_connected',
+      timestampIso,
+      timeKind: validTime ? baseTimeKind : 'none',
+      reason,
+      missingTime: !validTime,
+      missingOutcome: false,
+      srText: `${labelOf('not_connected')} · ${reason}`,
+    };
+  }
+
+  const missingTime = !validTime;
+  const missingOutcome =
+    input.outcome === 'unknown' ||
+    Boolean(input.expectsOutcome && (input.outcome === null || input.outcome === undefined));
+
+  if (missingTime || missingOutcome) {
+    const parts: string[] = [];
+    if (missingTime) parts.push(copy.timeKinds.missing);
+    if (missingOutcome) parts.push(copy.outcomeMissing);
+    const reason = parts.join(' · ');
+    return {
+      kind: 'unknown',
+      timestampIso,
+      timeKind: validTime ? baseTimeKind : 'none',
+      reason,
+      missingTime,
+      missingOutcome,
+      srText: `${labelOf('unknown')} · ${reason}`,
+    };
+  }
+
+  const kind: HqAgentSourceKind = isSelfReported ? 'self_reported' : 'measured';
+  const timeText = `${seoulTime(timestampIso, now)} ${copy.timeKinds[baseTimeKind]}`;
+  return {
+    kind,
+    timestampIso,
+    timeKind: baseTimeKind,
+    reason: null,
+    missingTime: false,
+    missingOutcome: false,
+    srText: `${labelOf(kind)} · ${timeText}`,
+  };
+}
+
+export type MappedTaskOutcomeState = 'done' | 'failed' | 'stopped' | 'unknown';
+
+/** Never maps failed, skipped, cancelled, unknown, or missing outcome to done. */
+export function mapTaskOutcomeToState(
+  outcome: DevHqLiveTaskDto['outcome'] | string | null | undefined,
+): MappedTaskOutcomeState {
+  if (outcome === 'success') return 'done';
+  if (outcome === 'failed') return 'failed';
+  if (outcome === 'skipped' || outcome === 'cancelled') return 'stopped';
+  return 'unknown';
+}
+
+export function checkStateToSymbolState(state: CheckState): HqAgentState {
+  if (state === 'passed') return 'done';
+  if (state === 'running') return 'working';
+  if (state === 'failed') return 'failed';
+  if (state === 'cancelled') return 'stopped';
+  return 'unknown';
+}
+
+export interface LiveTaskDisplay {
+  readonly id: string;
+  readonly title: string;
+  readonly source: BoardSourceInfo;
+  readonly outcomeState: MappedTaskOutcomeState | null;
+  readonly outcomeLabel: string | null;
+  readonly timeText: string;
+  readonly timestampIso: string | null;
+}
+
+export function mapLiveTaskToDisplay(
+  task: DevHqLiveTaskDto,
+  locale: DevHqLocale = 'ko',
+  now: number = Date.now(),
+): LiveTaskDisplay {
+  const copy = BOARD_ACTIVITY_COPY[locale];
+  const isEnded = task.status === 'RECENT_COMPLETED';
+  const outcomeState = isEnded ? mapTaskOutcomeToState(task.outcome) : null;
+  const outcomeDetail =
+    isEnded && (task.outcome === 'skipped' || task.outcome === 'cancelled')
+      ? copy.outcomeDetail[task.outcome]
+      : null;
+  const outcomeLabel = outcomeState
+    ? outcomeDetail
+      ? `${HQ_AGENT_SYMBOLS.state[outcomeState].label[locale]} (${outcomeDetail})`
+      : HQ_AGENT_SYMBOLS.state[outcomeState].label[locale]
+    : null;
+  const validTime = isIso(task.timestamp);
+  const timestampIso = validTime ? task.timestamp : null;
+  const timeText = validTime ? seoulTime(task.timestamp, now) : copy.timeKinds.missing;
+
+  let source: BoardSourceInfo;
+  if (task.evidence !== 'measured' && task.evidence !== 'self_reported') {
+    const parts: string[] = [];
+    if (!validTime) parts.push(copy.timeKinds.missing);
+    parts.push(copy.outcomeMissing);
+    const reason = parts.join(' · ');
+    source = {
+      kind: 'unknown',
+      timestampIso,
+      timeKind: 'none',
+      reason,
+      missingTime: !validTime,
+      missingOutcome: true,
+      srText: `${copy.sourceKey.labels.unknown} · ${reason}`,
+    };
+  } else {
+    source = resolveBoardSource(
+      {
+        kind: task.evidence === 'measured' ? 'github_check' : 'engine_activity',
+        readable: true,
+        timestampIso: task.timestamp,
+        outcome: isEnded ? (outcomeState === 'unknown' ? 'unknown' : task.outcome) : undefined,
+        expectsOutcome: isEnded,
+        locale,
+      },
+      now,
+    );
+  }
+
+  return {
+    id: task.id,
+    title: locale === 'en' ? task.titleEn : task.titleKo,
+    source,
+    outcomeState,
+    outcomeLabel,
+    timeText,
+    timestampIso,
+  };
+}
+
+export function newestValidIso(values: readonly (string | null | undefined)[]): string | null {
+  let bestIso: string | null = null;
+  let bestMs = -Infinity;
+  for (const val of values) {
+    if (!isIso(val)) continue;
+    const ms = Date.parse(val!);
+    if (ms >= bestMs) {
+      bestMs = ms;
+      bestIso = val!;
+    }
+  }
+  return bestIso;
+}
+
+export interface BoardKeyCounts {
+  readonly measured: number;
+  readonly selfReported: number;
+  readonly notConnected: number;
+  readonly unknown: number;
+  readonly notConnectedReasons: readonly string[];
+}
+
+function createKeyCounter() {
+  let measured = 0;
+  let selfReported = 0;
+  let notConnected = 0;
+  let unknown = 0;
+  const reasons: string[] = [];
+  return {
+    add(info: BoardSourceInfo) {
+      if (info.kind === 'measured') measured += 1;
+      else if (info.kind === 'self_reported') selfReported += 1;
+      else if (info.kind === 'not_connected') {
+        notConnected += 1;
+        if (info.reason && !reasons.includes(info.reason)) reasons.push(info.reason);
+      } else if (info.kind === 'unknown') {
+        unknown += 1;
+      }
+    },
+    addNotConnected(reason: string) {
+      notConnected += 1;
+      if (reason && !reasons.includes(reason)) reasons.push(reason);
+    },
+    result(): BoardKeyCounts {
+      return { measured, selfReported, notConnected, unknown, notConnectedReasons: reasons };
+    },
+  };
+}
+
+/** Counts every data item on the development board by source. Never counts staged animation. */
+export function computeBoardKeyCounts(input: {
+  readonly board: DevBoardDto | null;
+  readonly status: 'loading' | 'locked' | 'ready' | 'error';
+  readonly lock: DevBoardLock | null;
+  readonly activityEntries?: BoardActivityEntries;
+  readonly recentEndedTasks?: readonly DevHqLiveTaskDto[];
+  readonly locale?: DevHqLocale;
+  readonly now?: number;
+}): BoardKeyCounts {
+  const locale: DevHqLocale = input.locale ?? 'ko';
+  const now = input.now ?? Date.now();
+  const copy = BOARD_ACTIVITY_COPY[locale];
+  const counter = createKeyCounter();
+  const { board } = input;
+
+  if (!board) {
+    if (input.status === 'locked') {
+      counter.addNotConnected(copy.lockedReason[input.lock?.kind ?? 'signed_out']);
+    } else if (input.status === 'error') {
+      counter.addNotConnected(copy.errorReason);
+    }
+    for (const task of input.recentEndedTasks ?? []) {
+      counter.add(mapLiveTaskToDisplay(task, locale, now).source);
+    }
+    return counter.result();
+  }
+
+  for (const repo of board.github.repos) {
+    if (repo.status !== 'ok') {
+      counter.add(resolveBoardSource({ kind: 'github_repo', readable: false, reason: repo.reason, timestampIso: repo.measuredAtIso, locale }, now));
+      continue;
+    }
+    if (repo.failuresReason) {
+      counter.add(resolveBoardSource({ kind: 'github_check', readable: false, reason: repo.failuresReason, timestampIso: repo.measuredAtIso, locale }, now));
+    } else if ((repo.failures ?? []).length > 0) {
+      for (const f of repo.failures ?? []) {
+        counter.add(resolveBoardSource({ kind: 'github_check', readable: true, timestampIso: f.failedAtIso, outcome: 'failed', locale }, now));
+      }
+    } else {
+      counter.add(resolveBoardSource({ kind: 'github_check', readable: true, timestampIso: repo.measuredAtIso, outcome: 'passed', locale }, now));
+    }
+    for (const pr of repo.openPrs ?? []) {
+      counter.add(resolveBoardSource({ kind: 'github_pr', readable: pr.checks.state !== 'unreadable', timestampIso: pr.updatedAtIso, outcome: pr.checks.state, locale }, now));
+    }
+    if (repo.mergedReason) {
+      counter.add(resolveBoardSource({ kind: 'github_pr', readable: false, reason: repo.mergedReason, timestampIso: repo.measuredAtIso, locale }, now));
+    } else {
+      for (const pr of repo.merged ?? []) {
+        const hasUnknownDeploy = pr.deploy.some((d) => d.state === 'unknown');
+        counter.add(resolveBoardSource({ kind: 'github_pr', readable: true, timestampIso: pr.mergedAtIso, outcome: hasUnknownDeploy ? 'unknown' : 'passed', locale }, now));
+      }
+    }
+    for (const p of repo.production ?? []) {
+      counter.add(resolveBoardSource({ kind: 'github_deploy', readable: p.ok, reason: p.reason, timestampIso: p.deployedAtIso, outcome: p.sha ? 'live' : 'unknown', expectsOutcome: true, locale }, now));
+    }
+    if (repo.mainChecks) {
+      counter.add(resolveBoardSource({ kind: 'github_check', readable: repo.mainChecks.state !== 'unreadable', timestampIso: repo.mainChecks.atIso ?? repo.measuredAtIso, outcome: repo.mainChecks.state, expectsOutcome: true, locale }, now));
+    }
+  }
+
+  const claude = board.claude ?? NO_CLAUDE;
+  if (claude.status !== 'ok') {
+    counter.add(resolveBoardSource({ kind: 'claude_task', readable: false, reason: claude.status, timestampIso: claude.writtenAtIso, locale }, now));
+  } else {
+    for (const t of claude.tasks) {
+      counter.add(resolveBoardSource({ kind: 'claude_task', readable: true, timestampIso: t.updatedAtIso ?? claude.writtenAtIso, outcome: t.state, locale }, now));
+    }
+  }
+  for (const e of claude.engines) {
+    const anyQuota = e.fiveHourLeftPct !== null || e.weeklyLeftPct !== null;
+    counter.add(resolveBoardSource({ kind: 'claude_engine', readable: anyQuota, reason: anyQuota ? undefined : 'unreadable', timestampIso: e.measuredAtIso ?? claude.writtenAtIso, locale }, now));
+  }
+
+  if (board.approvals.items.length > 0) {
+    for (const a of board.approvals.items) {
+      counter.add(resolveBoardSource({ kind: 'approval', readable: true, timestampIso: a.createdAtIso ?? board.approvals.measuredAtIso, locale }, now));
+    }
+  } else {
+    counter.add(resolveBoardSource({ kind: 'approval', readable: true, timestampIso: board.approvals.measuredAtIso, locale }, now));
+  }
+
+  if (input.activityEntries) {
+    for (const entry of input.activityEntries.needsYou) counter.add(entry.source);
+    for (const entry of input.activityEntries.rows) counter.add(entry.source);
+  }
+  for (const task of input.recentEndedTasks ?? []) {
+    counter.add(mapLiveTaskToDisplay(task, locale, now).source);
+  }
+
+  return counter.result();
+}
+
+/** Public-view key counts from sanitized live operations only. Never counts staged animation. */
+export function computePublicKeyCounts(input: {
+  readonly activeTasks: readonly DevHqLiveTaskDto[];
+  readonly recentEndedTasks: readonly DevHqLiveTaskDto[];
+  readonly loadError?: boolean;
+  readonly locale?: DevHqLocale;
+  readonly now?: number;
+}): BoardKeyCounts {
+  const locale: DevHqLocale = input.locale ?? 'ko';
+  const now = input.now ?? Date.now();
+  const copy = BOARD_ACTIVITY_COPY[locale];
+  const counter = createKeyCounter();
+  if (input.loadError) {
+    counter.addNotConnected(copy.errorReason);
+  }
+  for (const task of input.activeTasks) {
+    counter.add(mapLiveTaskToDisplay(task, locale, now).source);
+  }
+  for (const task of input.recentEndedTasks) {
+    counter.add(mapLiveTaskToDisplay(task, locale, now).source);
+  }
+  return counter.result();
 }
 
 export function boardCounts(board: DevBoardDto): BoardCounts {
@@ -285,6 +667,7 @@ interface BoardAssignment {
   readonly count: number;
   readonly label: string;
   readonly statusKo: string;
+  readonly source: HqAgentSourceKind;
 }
 
 export type BoardOffice = Readonly<Record<string, BoardAssignment | undefined>>;
@@ -293,6 +676,16 @@ export interface BoardActivityView {
   readonly needsYou: readonly string[];
   /** Null leaves the demo in control. A private board with no events has three idle desks. */
   readonly office: BoardOffice | null;
+}
+
+export interface BoardActivityEntry {
+  readonly text: string;
+  readonly source: BoardSourceInfo;
+}
+
+export interface BoardActivityEntries {
+  readonly rows: readonly BoardActivityEntry[];
+  readonly needsYou: readonly BoardActivityEntry[];
 }
 
 function activityLine(actor: BoardActor, fresh: boolean, now: number, locale: DevHqLocale) {
@@ -335,12 +728,49 @@ export function boardActivityView(
     const mode = needsYou.length ? 'meeting' : count ? 'work' : 'idle';
     const action = activity?.actors?.[engines[0]]?.action ?? 'idle';
     const statusKo = mode === 'meeting' ? BOARD_ACTIVITY_COPY.ko.actions.waiting : BOARD_ACTIVITY_COPY.ko.actions[action];
-    return { mode, count, label, statusKo };
+    const source: HqAgentSourceKind = !activity ? 'not_connected' : !current ? 'unknown' : 'self_reported';
+    return { mode, count, label, statusKo, source };
   }
   return {
     rows: [...rows, ...inactive], needsYou,
     office: { 'exec-cto': assignment('forge'), 'exec-aro': assignment('mirror'), 'exec-ceo': assignment('anchor') },
   };
+}
+
+/** Same rows as `boardActivityView`, paired with their honest `BoardSourceInfo`. */
+export function boardActivityEntries(
+  activity: BoardActivity | null | undefined,
+  unlocked: boolean,
+  now: number,
+  locale: DevHqLocale = 'ko',
+): BoardActivityEntries {
+  if (!unlocked) return { rows: [], needsYou: [] };
+  const cutoff = now - ACTIVITY_TTL_MS;
+  const current = activity && Date.parse(activity.writtenAtIso) >= cutoff;
+  const needsYouList =
+    current && activity.needsYouAtIso && Date.parse(activity.needsYouAtIso) >= cutoff ? activity.needsYou : [];
+  const needsYou = needsYouList.map((text) => ({
+    text,
+    source: resolveBoardSource({ kind: 'engine_activity', readable: true, timestampIso: activity?.needsYouAtIso, locale }, now),
+  }));
+  const activeRows: BoardActivityEntry[] = [];
+  const inactiveRows: BoardActivityEntry[] = [];
+  for (const engine of ENGINES) {
+    const actor = activity?.actors?.[engine];
+    if (!actor) continue;
+    const fresh = Boolean(current && Date.parse(actor.lastSeenIso) >= cutoff);
+    const working = fresh && actor.phase !== 'end' && actor.action !== 'idle';
+    const ts =
+      fresh && (actor.action === 'idle' || actor.phase === 'end') && actor.lastDone
+        ? actor.lastDone.atIso
+        : actor.lastSeenIso;
+    const entry: BoardActivityEntry = {
+      text: `${ROLE_NAMES[actor.role]} · ${engine} ${activityLine(actor, fresh, now, locale)}`,
+      source: resolveBoardSource({ kind: 'engine_activity', readable: true, timestampIso: ts, locale }, now),
+    };
+    (working ? activeRows : inactiveRows).push(entry);
+  }
+  return { rows: [...activeRows, ...inactiveRows], needsYou };
 }
 
 export const BUBBLE_TTL_MS = 30 * 60_000;
@@ -370,6 +800,7 @@ function validLine(line: BoardLine) {
 export interface ActorSpeech {
   readonly bubble: string | null;
   readonly history: readonly BoardLine[];
+  readonly source?: HqAgentSourceKind;
 }
 
 /** Missing actor = leave demo talk alone. A null bubble still has private history. */
@@ -391,7 +822,12 @@ export function boardSpeechView(
     const history = list.filter(line => line.speaker === speaker).sort((a, b) => Date.parse(b.atIso) - Date.parse(a.atIso));
     const newest = history[0];
     const age = newest ? now - Date.parse(newest.atIso) : Infinity;
-    view[id] = { history, bubble: newest && age < BUBBLE_TTL_MS ? newest.text : null };
+    const bubble = newest && age < BUBBLE_TTL_MS ? newest.text : null;
+    if (bubble !== null && newest) {
+      view[id] = { history, bubble, source: isIso(newest.atIso) ? 'self_reported' : 'unknown' };
+    } else {
+      view[id] = { history, bubble: null };
+    }
   }
   return view;
 }

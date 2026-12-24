@@ -1,4 +1,5 @@
 import '../devHq.css';
+import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { seoulTime } from './devLiveBoardModel.ts';
 import './execSuiteSlice.css';
 import { DESK_PROP_IDS, DESK_PROP_LABELS_KO } from './execSuiteSceneData.ts';
@@ -99,7 +100,12 @@ export function renderActorInspector(
                   <tbody>
                     {speech.history.map((line, index) => (
                       <tr key={`${line.atIso}-${index}`}>
-                        <td className="is-fit"><time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now)}</time></td>
+                        <td className="is-fit">
+                          <span className="dev-board-src" data-kind="self_reported">
+                            <SourceShapeSvg kind="self_reported" size={12} cutoutColor={isNoir ? '#0E0F12' : '#FFFFFF'} label={v.devBoard.copy.sourceKey.labels.self_reported} />
+                          </span>
+                          <time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now)}</time>
+                        </td>
                         <td>{line.text}</td>
                       </tr>
                     ))}
@@ -442,7 +448,17 @@ export function renderActorInspector(
                   background: isNoir ? 'rgba(255,255,255,0.06)' : 'rgba(24,24,27,0.05)',
                 }}
               >
-                {!speech && selectedLive.statusKo}
+                {!speech && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <SourceShapeSvg
+                      kind={selectedLive.statusSource}
+                      size={12}
+                      cutoutColor={isNoir ? '#0E0F12' : '#FFFFFF'}
+                      label={v.boardCopy.sourceKey.labels[selectedLive.statusSource]}
+                    />
+                    <span>{selectedLive.statusKo}</span>
+                  </span>
+                )}
                 {selectedLive.latestExternalUrl && (
                   <div style={{ marginTop: speech ? 0 : 5 }}>
                     <a

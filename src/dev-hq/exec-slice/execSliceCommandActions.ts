@@ -64,6 +64,7 @@ export function createSliceCommandActions(
         agentId: selectedLive.id,
         action: 'WORKING',
         sourceApp: 'human-command',
+        sourceKind: 'staged',
         title: note,
         deskProps: { notebook: true },
       });
@@ -129,6 +130,7 @@ export function createSliceCommandActions(
           agentId: step.agentId,
           action: parsed.kind === 'meeting' ? 'MEETING' : 'WORKING',
           sourceApp: 'slash-command',
+          sourceKind: 'staged',
           title: step.task,
           deskProps: { notebook: true },
         });
@@ -195,6 +197,7 @@ export function createSliceCommandActions(
         agentId: 'exec-cto',
         action: 'WORKING',
         sourceApp: 'onboarding-test',
+        sourceKind: 'staged',
         title: `${pack.tenant.brandName} 30초 연동 테스트 신호 수신 완료`,
         deskProps: { notebook: true, tablet: true },
       });
@@ -356,6 +359,7 @@ export function createSliceCommandActions(
         agentId: source === 'gemini-browser' ? 'exec-aro' : source === 'stitch' ? 'exec-ceo' : 'exec-cto',
         action: source === 'github' ? 'APPROVAL_REQUEST' : 'WORKING',
         sourceApp: source,
+        sourceKind: 'staged',
         title: `${source} 실전 신호 수신 (로컬 프리뷰)`,
         deskProps: source === 'github' ? { documents: true, tablet: true } : { tablet: true },
       });
@@ -403,6 +407,7 @@ export function createSliceCommandActions(
         agentId: 'exec-cto',
         action: 'APPROVAL_REQUEST',
         sourceApp: 'github',
+        sourceKind: 'staged',
         title: localItem.title,
         externalUrl: localItem.externalUrl,
         deskProps: { documents: true },
@@ -428,6 +433,7 @@ export function createSliceCommandActions(
         agentId: item.agentId,
         action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
         sourceApp: 'human-command',
+        sourceKind: 'staged',
         title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
         deskProps: { documents: false },
       });

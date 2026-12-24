@@ -1,5 +1,6 @@
 import '../devHq.css';
 import './execSuiteSlice.css';
+import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -27,7 +28,11 @@ async function copyOfficeReadLink(tenantId: string, button: HTMLButtonElement): 
 export function renderPublicTopBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { pack, activeRoomId, execCount, boardroomCount, liveWeatherBadge, hourDisplay, handleSwitchRoom, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode } = v;
+  const { pack, activeRoomId, execCount, boardroomCount, liveWeatherBadge, hourDisplay, handleSwitchRoom, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode, liveOpsTasks, boardCopy } = v;
+  const hasMeasured = liveOpsTasks.activeTasks.some((t) => t.evidence === 'measured');
+  const hasSelfReported = liveOpsTasks.activeTasks.some((t) => t.evidence === 'self_reported');
+  const pillSource = hasMeasured ? 'measured' : hasSelfReported ? 'self_reported' : 'staged';
+  const pillCutout = isNoir ? '#0E0F12' : '#FFFFFF';
   return (
 !hudHidden && publicViewMode && (
         <header
@@ -104,16 +109,27 @@ export function renderPublicTopBar(
             )}
             <span
               style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
                 fontSize: 10.5,
                 fontWeight: 700,
                 padding: '2.5px 8px',
                 borderRadius: 999,
-                background: 'rgba(74, 222, 128, 0.16)',
-                color: '#4ADE80',
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.06)',
+                color: isNoir ? '#F4F4F5' : '#18181B',
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              {mooncrewMode ? '● LIVE · 내 AI 동료들' : `● LIVE · ${hourDisplay} · ${liveWeatherBadge}`}
+              {mooncrewMode ? (
+                '● LIVE · 내 AI 동료들'
+              ) : (
+                <>
+                  <SourceShapeSvg kind={pillSource} size={11} cutoutColor={pillCutout} />
+                  <span>{boardCopy.sourceKey.labels[pillSource]} · {hourDisplay} · {liveWeatherBadge}</span>
+                </>
+              )}
             </span>
           </div>
           <div className="exec-slice-header-controls">
