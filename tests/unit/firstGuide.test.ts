@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isSampleGarmentUnworn } from '../../src/shared/sampleWearRule.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -715,7 +716,9 @@ test('standaloneFallback removes made-up 92 and shares computeWardrobeUtilizatio
 test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and keeps fallback analytics consistent', async () => {
   assert.ok(STANDALONE_SAMPLE_GARMENTS.length > 0);
   const expectedMetrics = computeWardrobeUtilization(STANDALONE_SAMPLE_GARMENTS);
-  const expectedRuleUnworn = STANDALONE_SAMPLE_GARMENTS.filter((_, i) => i % 3 === 1).length;
+  const expectedRuleUnworn = STANDALONE_SAMPLE_GARMENTS.filter((g) =>
+    isSampleGarmentUnworn(String(g.image_url || ''))
+  ).length;
   assert.equal(expectedMetrics.unwornCount, expectedRuleUnworn);
   assert.ok(expectedMetrics.unwornCount > 0);
   assert.ok(expectedMetrics.utilizationPct > 0 && expectedMetrics.utilizationPct < 100);
