@@ -12,6 +12,7 @@ import {
   deleteDemoCalendarLog,
   listDemoCalendarLogs,
   saveDemoCalendarLog,
+  hasDemoOutfitOnlyWearLogs,
   withDemoWearLogs,
 } from '../services/demoCalendarStore.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
@@ -116,6 +117,8 @@ export default function CalendarView({
 }) {
   const [logs, setLogs] = useState([]);
   const [outfits, setOutfits] = useState([]);
+  // 코디 목록을 서버에서 확인한 옷장. 기기에 남은 옛 목록이나 실패는 넣지 않습니다.
+  const [outfitsCheckedCloset, setOutfitsCheckedCloset] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   // 저장 창이 열려 있으면 알림 캡슐이 창 뒤에 가려집니다. 실패는 창 안에 적습니다.
@@ -352,6 +355,8 @@ export default function CalendarView({
     return {
       nextLogs: calRes.logs || [],
       nextOutfits: outRes.outfits || [],
+      nextOutfitsCheckedCloset:
+        Array.isArray(outRes?.outfits) && !outRes?._fromOfflineCache ? activeCloset || 'sample' : '',
       nextWeather: weatherRes?.weather || null,
     };
   }, [activeCloset, browserOnlyCalendar]);
@@ -359,10 +364,11 @@ export default function CalendarView({
   const reloadCalendar = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
     try {
-      const { nextLogs, nextOutfits, nextWeather } = await fetchCalendarData();
+      const { nextLogs, nextOutfits, nextOutfitsCheckedCloset, nextWeather } = await fetchCalendarData();
       if (seq === reloadSeqRef.current) {
         setLogs(nextLogs);
         setOutfits(nextOutfits);
+        setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
         if (nextWeather) {
           setLiveWeather(nextWeather);
           syncLiveWeatherSurface(nextWeather);
@@ -389,10 +395,11 @@ export default function CalendarView({
     const seq = ++reloadSeqRef.current;
     (async () => {
       try {
-        const { nextLogs, nextOutfits, nextWeather } = await fetchCalendarData();
+        const { nextLogs, nextOutfits, nextOutfitsCheckedCloset, nextWeather } = await fetchCalendarData();
         if (cancelled || seq !== reloadSeqRef.current) return;
         setLogs(nextLogs);
         setOutfits(nextOutfits);
+        setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
         if (nextWeather) setLiveWeather(nextWeather);
       } catch (err) {
         if (!cancelled && seq === reloadSeqRef.current) {
@@ -562,11 +569,12 @@ export default function CalendarView({
           );
           return;
         }
-        afterGarmentsSnapshot = withDemoWearLogs(
-          activeGarments,
-          savedClosetOwner,
-          outfitItemsMap
-        );
+        // 코디 번호만 있는 옛 기록은 코디 목록 없이는 셀 수 없습니다. 그때는 전후 숫자를 말하지 않습니다.
+        const wearCountsKnown =
+          outfitsCheckedCloset === savedClosetOwner || !hasDemoOutfitOnlyWearLogs(savedClosetOwner);
+        afterGarmentsSnapshot = wearCountsKnown
+          ? withDemoWearLogs(activeGarments, savedClosetOwner, outfitItemsMap)
+          : null;
       } else if (existingEntry) {
         await apiFetch(`/calendar/${existingEntry.id}`, {
           method: 'PATCH',

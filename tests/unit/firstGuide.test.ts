@@ -911,7 +911,12 @@ test('reviewer point 1: CalendarView shows error toast, keeps drawer open, and s
     /if \(!savedRow\)[\s\S]*triggerHaptic\('warning'\)[\s\S]*이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.[\s\S]*return;/
   );
   assert.match(calendarSrc, /beforeGarmentsSnapshot = withDemoWearLogs\(/);
-  assert.match(calendarSrc, /afterGarmentsSnapshot = withDemoWearLogs\(/);
+  assert.match(calendarSrc, /afterGarmentsSnapshot = wearCountsKnown\s*\? withDemoWearLogs\(/);
+  assert.match(
+    calendarSrc,
+    /outfitsCheckedCloset === savedClosetOwner \|\| !hasDemoOutfitOnlyWearLogs\(savedClosetOwner\)/
+  );
+  assert.match(calendarSrc, /!outRes\?\._fromOfflineCache \? activeCloset \|\| 'sample' : ''/);
 });
 
 test('reviewer point 3: scope check ignores mismatched member/closet saves and shared closet omits numbers', () => {
