@@ -903,14 +903,23 @@ export async function fetchTomorrowWeather(
   }
 
   const cacheKey = `${hasCustom ? `${city.lat.toFixed(2)},${city.lon.toFixed(2)}` : safeCityKey}:${resolvedDayTarget}:${targetDateStr}`;
+  // The cache is shared by everyone near the same place. Weather may be shared, but the place name and
+  // exact coordinates belong to whoever asked, so each answer carries only the requester's own.
+  const forRequester = (data) => ({
+    ...data,
+    cityKey: hasCustom ? 'gps' : safeCityKey,
+    cityName: city.name,
+    latitude: city.lat,
+    longitude: city.lon,
+  });
   const cached = weatherCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < (cached.ttlMs || WEATHER_SUCCESS_TTL_MS)) {
-    return { ...cached.data, cityName: city.name };
+    return forRequester(cached.data);
   }
 
   const pending = weatherInFlight.get(cacheKey);
   if (pending) {
-    return pending;
+    return forRequester(await pending);
   }
 
   const airQualityPromise = (async () => {

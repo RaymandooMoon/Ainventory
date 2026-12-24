@@ -25,14 +25,42 @@
     th, td { text-align: left; vertical-align: top; padding: 8px; border-top: 1px solid var(--line); }
     th { font-weight: 600; white-space: nowrap; }
     nav.links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; margin-top: 16px; }
+    .notice { margin: 24px 0 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+    .notice h2 { font-size: 15px; margin: 0 0 8px; }
+    .notice p { margin: 0 0 8px; }
+    .notice ul { margin: 0; padding-left: 20px; }
+    .notice li + li { margin-top: 6px; }
     hr { border: 0; border-top: 1px solid var(--line); margin: 48px 0; }
   </style>
 </head>
 <body>
   <main>
     <h1>iNVTRY 개인정보처리방침</h1>
-    <p class="muted">시행일 2026년 12월 22일 · 운영 Ainvtry(대표 Raymond Moon, 대한민국 서울) · 문의 <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+    <p class="muted">시행일 2026년 12월 22일 · 운영 Ainvtry(창업자 · 대표 Raymond Moon, 대한민국 서울) · 문의 <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
     <p>iNVTRY(앱과 <a href="https://ainvtry.com/app">ainvtry.com/app</a>)는 옷장 관리, AI 코디·가상 피팅, 매장 중복 구매 확인에 필요한 만큼만 개인정보를 처리합니다. 이 방침은 iOS·Android 앱과 웹 앱에 똑같이 적용됩니다.</p>
+
+    <aside class="notice" aria-labelledby="ip-notice-ko">
+      <h2 id="ip-notice-ko">홈페이지 방문자의 접속 IP 주소 전달을 알려 드립니다</h2>
+      <p>2026년 11월 25일부터 12월 24일까지, 홈페이지(ainvtry.com)는 방문자가 있는 대략의 도시를 알아내 날씨를 보여 주려고 외부 서비스 GeoJS(get.geojs.io)에 요청을 보냈습니다. 이때 방문자의 접속 IP 주소가 GeoJS에 전달됐습니다. 이 방침에 적어야 했는데 적지 않았습니다.</p>
+      <p>2026년 12월 24일에 이 요청을 없앴습니다. 지금은 Cloudflare가 접속 IP 주소로 짐작한 대략의 도시를 쓰고, 약 10km 단위로 줄인 좌표를 Open-Meteo(open-meteo.com)에 보내 날씨와 대기질을 받습니다. 이 요청은 방문자의 브라우저가 직접 보내므로 Open-Meteo에도 접속 IP 주소가 전달됩니다. Open-Meteo는 아래 업체 표에 아직 없어 방침을 고칠 때 더하겠습니다.</p>
+    </aside>
+
+    <aside class="notice" aria-labelledby="changes-ko">
+      <h2 id="changes-ko">2027년 1월 25일부터 이 방침에 더하는 내용</h2>
+      <p>방침에 빠져 있거나 짧게 적혀 있던 내용을 더합니다. 이용자의 권리에 중요한 내용이라 30일 넘게 앞서 알립니다.</p>
+      <p><strong>이미 하고 있지만 자세히 적지 않았던 것</strong></p>
+      <ul>
+        <li><strong>날씨에 쓰는 장소</strong>: 앱은 기본 도시(서울), 직접 고른 장소, 마지막으로 본 장소의 이름과 좌표를 씁니다. 홈페이지는 Cloudflare가 접속 IP 주소로 짐작한 대략의 도시를 씁니다. 장소와 날씨는 쓰고 있는 기기의 브라우저 저장소에도 남습니다. 브라우저에서 사이트 데이터를 지우면 없어집니다. 여럿이 쓰는 기기에서는 앞사람이 본 장소와 날씨가 보일 수 있습니다.</li>
+        <li><strong>날씨와 대기질을 받아 오는 곳</strong>: 앱은 위 좌표를 Google LLC(Google Maps Platform 날씨, 미국)와 Open-Meteo로 보내고, 홈페이지는 Open-Meteo로 보냅니다. 기기가 Open-Meteo에 직접 요청할 때는 접속 IP 주소도 전달됩니다.</li>
+        <li><strong>장소 배경 사진</strong>: 고른 장소의 이름, 좌표, 장소 번호를 Google Maps Platform(미국)으로 보내 배경 사진을 받습니다.</li>
+        <li><strong>OpenRouter를 직접 연결한 경우</strong>: 옷장 AI 대화뿐 아니라 오늘의 코디 추천에 쓰는 정보도 OpenRouter, Inc.(미국)로 보냅니다. 장소, 날씨, 외출 목적, 퍼스널 컬러, 고른 스타일, 후보 옷의 번호·브랜드·이름·색·소재·입은 횟수입니다. 체형 분류는 AI 처리에 동의한 경우에만 보냅니다. 계정 설정에서 연결을 끊으면 보내지 않습니다.</li>
+      </ul>
+      <p><strong>아직 하지 않는 것</strong></p>
+      <ul>
+        <li><strong>Google 성별·생일(선택)</strong>: 지금은 읽지 않습니다. 1월 25일 전에는 시작하지 않습니다. 시작하면 동의한 경우에만 읽어 프로필의 성별·나이·연령대를 채우고, 생일 날짜는 저장하지 않습니다.</li>
+        <li><strong>유료 결제와 Apple 로그인</strong>: 아직 열지 않았습니다. 아래 본문의 결제와 Apple 로그인 내용은 연 뒤에 적용됩니다. Apple 로그인을 열면 연결 토큰을 암호화해 저장하고, 계정을 지울 때 철회를 시도합니다. 철회에 실패해도 계정은 지웁니다. 법에 따라 남기는 기록은 4번과 같습니다.</li>
+      </ul>
+    </aside>
 
     <h2>1. 처리하는 개인정보와 목적</h2>
     <div class="table-wrap">
@@ -130,7 +158,7 @@
     </ul>
 
     <h2>9. 개인정보 보호책임자와 문의</h2>
-    <p>개인정보 보호책임자: Raymond Moon(대표) · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+    <p>개인정보 보호책임자: Raymond Moon(창업자 · 대표) · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
     <p class="muted">개인정보 침해 신고·상담은 개인정보침해신고센터(국번 없이 118, privacy.kisa.or.kr), 개인정보분쟁조정위원회(1833-6972, www.kopico.go.kr)에도 할 수 있습니다.</p>
 
     <h2>10. 방침 변경</h2>
@@ -145,8 +173,31 @@
 
     <div lang="en">
       <h1>iNVTRY Privacy Policy</h1>
-      <p class="muted">Effective December 22, 2026 · Operated by Ainvtry (Raymond Moon, Seoul, South Korea) · Contact <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+      <p class="muted">Effective December 22, 2026 · Operated by Ainvtry (Founder &amp; CEO Raymond Moon, Seoul, South Korea) · Contact <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
       <p>iNVTRY (the iOS and Android apps and the web app at ainvtry.com/app) processes only the personal data it needs for closet management, AI styling and virtual try-on, and in-store duplicate checks. If the Korean and English versions differ, the Korean version applies.</p>
+
+      <aside class="notice" aria-labelledby="ip-notice-en">
+        <h2 id="ip-notice-en">Notice about homepage visitors' IP addresses</h2>
+        <p>From November 25 to December 24, 2026, our homepage (ainvtry.com) sent a request to an outside service, GeoJS (get.geojs.io), to find a visitor's approximate city and show the weather there. GeoJS received the visitor's IP address with that request. This policy should have said so and did not.</p>
+        <p>We removed that request on December 24, 2026. We now use the approximate city that Cloudflare estimates from the IP address, and send coordinates rounded to about 10 km to Open-Meteo (open-meteo.com) for weather and air quality. The visitor's browser sends that request directly, so Open-Meteo also receives the IP address. Open-Meteo is not yet in the list of companies below. We will add it when we update this policy.</p>
+      </aside>
+
+      <aside class="notice" aria-labelledby="changes-en">
+        <h2 id="changes-en">What we add to this policy from January 25, 2027</h2>
+        <p>We are adding details that this policy left out or described too briefly. Because they matter to your rights, we are telling you more than 30 days ahead.</p>
+        <p><strong>What we already do but did not describe fully</strong></p>
+        <ul>
+          <li><strong>Places used for weather</strong>: the app uses the name and coordinates of the default city (Seoul), a place you choose, or the place you last viewed. The homepage uses the approximate city that Cloudflare estimates from your IP address. The place and weather also stay in the browser storage of the device you use, until you clear the site data in your browser. On a shared device, the place and weather the previous person viewed may be shown.</li>
+          <li><strong>Where weather and air quality come from</strong>: the app sends those coordinates to Google LLC (Google Maps Platform weather, United States) and Open-Meteo. The homepage sends them to Open-Meteo. When your device contacts Open-Meteo directly, it also receives your IP address.</li>
+          <li><strong>Place background photos</strong>: we send the name, coordinates and place ID of the place you choose to Google Maps Platform (United States) to get a background photo.</li>
+          <li><strong>If you connect your own OpenRouter account</strong>: besides Closet AI chats, the details used for the daily outfit also go to OpenRouter, Inc. (United States): place, weather, purpose of the outing, personal color, chosen style, and the ID, brand, name, color, fabric and wear count of candidate garments. Your body-shape category is sent only if you agreed to AI processing. Nothing is sent after you disconnect it in Account Settings.</li>
+        </ul>
+        <p><strong>What we do not do yet</strong></p>
+        <ul>
+          <li><strong>Google gender and birthday (optional)</strong>: we do not read these now and will not start before January 25. If we start, we will read them only when you agree, to fill in gender, age and age group in your profile. The birth date itself will not be stored.</li>
+          <li><strong>Paid checkout and Apple sign-in</strong>: neither is open yet. What the policy below says about payments and Apple sign-in applies once they open. When Apple sign-in opens, we will store the connection token encrypted and try to revoke it when you delete your account. If that fails, your account is still deleted. Records the law requires us to keep are listed in section 4.</li>
+        </ul>
+      </aside>
 
       <h2>1. What we collect and why</h2>
       <ul>
@@ -154,7 +205,7 @@
         <li><strong>Profile</strong>: gender, age or age group, height, weight, body fat %, chest/waist/hip/head measurements, body shape, skin tone and personal color, handedness. Used for fit-aware styling and try-on.</li>
         <li><strong>Photos</strong>: garment, receipt and care-label photos; live possession-proof photos (stored as a hash and a liveness score); full-body and face photos for onboarding gender, age group, height, weight, body fat and body-shape estimates; the face photo used for skin tone and try-on; try-on result images; bug-report screenshots.</li>
         <li><strong>Closet activity</strong>: items, outfits, wear logs, store checks, packing lists, laundry, wishlist, shared-closet invitations and members.</li>
-        <li><strong>AI features</strong>: Closet AI conversations, AI credit and usage records, and any AI key you connect yourself (stored encrypted).</li>
+        <li><strong>AI features</strong>: Closet AI conversations, AI credit and usage records, any AI key you connect yourself (stored encrypted), and external AI connection tokens.</li>
         <li><strong>Payments (web only)</strong>: subscription status, order ID, amount and status, payment-provider customer ID, authenticity-check payment orders.</li>
         <li><strong>Location</strong>: approximate location when you search for nearby laundries and tailors. Not saved.</li>
         <li><strong>Usage</strong>: in-app feature events (linked to your account when signed in, without names or emails), notification settings and web push subscriptions.</li>
@@ -196,12 +247,13 @@
         <li>The newsletter is separate from your account and lasts until you unsubscribe.</li>
         <li>Access logs kept by our hosting providers are deleted under each provider's retention policy.</li>
       </ul>
+      <p>Electronic files are erased so that they cannot be restored. We do not keep personal data in paper records.</p>
 
       <h2>5. Children</h2>
       <p>iNVTRY accounts are for adults aged 18 and over. We are designing child profiles managed by a parent. When that launches, a child's data will be entered by the parent and sent to AI only with the parent's separate consent.</p>
 
       <h2>6. Your rights</h2>
-      <p>You can ask to access, correct or delete your data, stop its processing, or withdraw consent. Edit your profile or delete your account in Account Settings, or email <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a> from your account email. We reply within 10 days after verifying the request.</p>
+      <p>You can ask to access, correct or delete your data, stop its processing, or withdraw consent. Edit your profile or delete your account in Account Settings, or email <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a> from your account email. We reply within 10 days after verifying the request. You may also make a request through an authorized agent, in which case proof of delegation is required.</p>
 
       <h2>7. Cookies and on-device storage</h2>
       <p>We use an HttpOnly session cookie to keep you signed in and on-device storage (such as IndexedDB) for offline use. We do not use advertising or tracking cookies.</p>
@@ -217,7 +269,8 @@
       </ul>
 
       <h2>9. Contact</h2>
-      <p>Privacy officer: Raymond Moon (Founder) · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+      <p>Privacy officer: Raymond Moon (Founder &amp; CEO) · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+      <p class="muted">You can also report or consult on privacy infringements with the Personal Information Infringement Report Center (118 in Korea, privacy.kisa.or.kr) or the Personal Information Dispute Mediation Committee (1833-6972, www.kopico.go.kr).</p>
 
       <h2>10. Changes</h2>
       <p>We post changes on this page at least 7 days before they take effect, and 30 days before changes that significantly affect your rights.</p>
