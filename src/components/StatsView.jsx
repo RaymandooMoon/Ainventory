@@ -71,7 +71,8 @@ export default function StatsView({
     }
     onSelectGarment?.(garment);
   };
-  const [outfitsState, setOutfitsState] = useState({ closetOwner: '', list: [] });
+  const [outfitsState, setOutfitsState] = useState({ closetOwner: '', list: [], failed: false });
+  const [outfitsReloadKey, setOutfitsReloadKey] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
@@ -92,7 +93,8 @@ export default function StatsView({
     onStatsViewedRef.current?.();
   }, [canViewStats]);
 
-  const outfitsLoading = outfitsState.closetOwner !== closetOwner;
+  const outfitsFailed = outfitsState.closetOwner === closetOwner && outfitsState.failed === true;
+  const outfitsLoading = outfitsState.closetOwner !== closetOwner || outfitsFailed;
   const activeOutfits = outfitsLoading ? [] : outfitsState.list;
   const activeOutfitCount = activeOutfits.length;
   const hasOutfitOnlyWearLogs = useMemo(
@@ -129,6 +131,8 @@ export default function StatsView({
         setOutfitsState({
           closetOwner,
           list: Array.isArray(outRes?.outfits) ? outRes.outfits : [],
+          // 서버 대신 기기에 남은 목록이 왔으면 최신인지 알 수 없습니다.
+          failed: !Array.isArray(outRes?.outfits) || Boolean(outRes?._fromOfflineCache),
         });
         setWearLogCount(
           countEffectiveCalendarLogs({
@@ -140,7 +144,8 @@ export default function StatsView({
         setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
-          setOutfitsState({ closetOwner, list: [] });
+          // 목록을 받지 못한 것과 코디가 없는 것은 다릅니다. 실패로 남겨 숫자를 보류합니다.
+          setOutfitsState({ closetOwner, list: [], failed: true });
           setWearLogCount(
             countEffectiveCalendarLogs({
               isSiteDemo,
@@ -155,7 +160,7 @@ export default function StatsView({
     return () => {
       cancelled = true;
     };
-  }, [closetOwner, garments.length, isSiteDemo]);
+  }, [closetOwner, garments.length, isSiteDemo, outfitsReloadKey]);
 
   const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
   const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);
@@ -333,13 +338,23 @@ export default function StatsView({
               </div>
               <span className="stats-mindful-note" style={{ justifyContent: 'center' }}>
                 {utilizationLoading
-                  ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                  ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                   : tx(
                       lang,
                       `${wornItemsCount} / ${garments.length}벌 착용 완료`,
                       `${wornItemsCount} / ${garments.length} worn`
                     )}
               </span>
+              {utilizationLoading && outfitsFailed && (
+                <button
+                  type="button"
+                  className="stats-gap-teaser-strip"
+                  style={{ minHeight: 44, justifyContent: 'center' }}
+                  onClick={() => setOutfitsReloadKey((key) => key + 1)}
+                >
+                  {tx(lang, '다시 시도', 'Try again')}
+                </button>
+              )}
             </article>
           </div>
 

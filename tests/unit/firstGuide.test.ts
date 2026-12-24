@@ -1190,7 +1190,8 @@ test('final reviewer point 3: App.jsx counts STATS_VIEWED when entering result o
 test('final reviewer point 4: StatsView shows dash placeholder while outfits load for legacy outfit-only demo logs', () => {
   const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
   assert.match(statsSrc, /hasDemoOutfitOnlyWearLogs\(closetOwner\)/);
-  assert.match(statsSrc, /const outfitsLoading = outfitsState\.closetOwner !== closetOwner;/);
+  assert.match(statsSrc, /const outfitsLoading = outfitsState\.closetOwner !== closetOwner \|\| outfitsFailed;/);
+  assert.match(statsSrc, /failed: !Array\.isArray\(outRes\?\.outfits\) \|\| Boolean\(outRes\?\._fromOfflineCache\)/);
   assert.match(
     statsSrc,
     /const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;/

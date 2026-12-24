@@ -77,7 +77,7 @@ export function WardrobeHeroSummaryCard({
   const strokeDashoffset = circumference * (1 - clampedRatio);
 
   const statusBadge = utilizationLoading
-    ? tx(lang, '착용 기록 확인 중', 'CHECKING WEAR LOGS')
+    ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
     : metrics.totalItems === 0
       ? tx(lang, '첫 아이템 등록 대기', 'AWAITING FIRST PIECE')
       : metrics.utilizationPct >= 70
@@ -113,7 +113,7 @@ export function WardrobeHeroSummaryCard({
           role="img"
           aria-label={
             utilizationLoading
-              ? tx(lang, '옷장 활용률 불러오는 중', 'Loading wardrobe utilization')
+              ? tx(lang, '옷장 활용률 확인 전', 'Wardrobe utilization not checked yet')
               : tx(
                   lang,
                   `옷장 활용률 ${metrics.utilizationPct}%`,
@@ -186,7 +186,7 @@ export function WardrobeHeroSummaryCard({
             <strong className="stats-kpi-value">{metrics.totalItems}</strong>
             <span className="stats-kpi-note">
               {utilizationLoading
-                ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : tx(
                     lang,
                     `${metrics.wornItems}벌 착용`,
@@ -218,7 +218,7 @@ export function WardrobeHeroSummaryCard({
             </strong>
             <span className="stats-kpi-note">
               {utilizationLoading
-                ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : tx(
                     lang,
                     `아이템당 평균 ${metrics.avgWearPerItem}회`,
@@ -240,7 +240,7 @@ export function WardrobeHeroSummaryCard({
             </strong>
             <span className="stats-kpi-note">
               {utilizationLoading
-                ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : metrics.avgCpw > 0
                   ? tx(lang, '1회 착용 기준 효율', 'Active CPW efficiency')
                   : tx(lang, '착용 기록 시 자동 산출', 'Unlocks on wear log')}
