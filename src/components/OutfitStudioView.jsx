@@ -109,6 +109,7 @@ import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 import {
   buildMorningLooks,
   describeMorningWeather,
+  readMorningAutoOpen,
   readMorningShownDate,
   shouldAutoOpenMorning,
   writeMorningShownDate,
@@ -2263,6 +2264,7 @@ export default function OutfitStudioView({
       blocked: morningAutoBlocked,
       todayLogged: false,
       lastShownDate: readMorningShownDate(user.id),
+      autoOpenEnabled: readMorningAutoOpen(),
       todayKey,
     });
     if (!canCheck) return undefined;
@@ -2288,6 +2290,7 @@ export default function OutfitStudioView({
           blocked: morningAutoBlockedRef.current,
           todayLogged,
           lastShownDate: readMorningShownDate(user.id),
+          autoOpenEnabled: readMorningAutoOpen(),
           todayKey,
         });
         if (shouldOpenNow) {

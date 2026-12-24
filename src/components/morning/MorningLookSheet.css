@@ -829,3 +829,21 @@
     transition: none !important;
   }
 }
+
+.morning-auto-open-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.morning-auto-open-row input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ink-primary);
+}

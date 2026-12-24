@@ -57,6 +57,16 @@ export default defineConfig({
   },
   use: {
     baseURL: BASE_URL,
+    // 회원의 아침 화면은 오전 5시부터 11시 전에 저절로 뜹니다. 시험이 도는 시각에 따라 결과가 달라지지 않게 꺼 둡니다.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: new URL(BASE_URL).origin,
+          localStorage: [{ name: 'ainventory_morning_auto_open', value: 'off' }],
+        },
+      ],
+    },
     trace: 'on-first-retry',
     launchOptions: {
       ...(hasSystemChromium ? { executablePath: systemChromium } : {}),

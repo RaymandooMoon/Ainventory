@@ -86,6 +86,8 @@ export interface ShouldAutoOpenMorningInput {
   readonly todayLogged: boolean;
   readonly lastShownDate: string | null | undefined;
   readonly todayKey: string;
+  /** 회원이 "아침마다 저절로 열기"를 껐으면 false */
+  readonly autoOpenEnabled?: boolean;
 }
 
 const BAG_SUBCATEGORIES = new Set([
@@ -600,6 +602,7 @@ export function shouldAutoOpenMorning(input: ShouldAutoOpenMorningInput): boolea
   const hour = input.now.getHours();
   if (hour < 5 || hour > 10) return false;
   if (input.isMember !== true) return false;
+  if (input.autoOpenEnabled === false) return false;
   if (input.closetHasGarments !== true) return false;
   if (input.blocked === true) return false;
   if (input.todayLogged === true) return false;
@@ -632,6 +635,27 @@ export function writeMorningShownDate(
     const storage = globalThis.localStorage;
     if (!storage || typeof storage.setItem !== 'function') return false;
     storage.setItem(morningShownKey(memberId), String(dateKey || '').trim());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const MORNING_AUTO_OPEN_KEY = 'ainventory_morning_auto_open';
+
+/** 꺼 둔 경우에만 false. 저장소를 읽지 못하면 기본값(켬)입니다. */
+export function readMorningAutoOpen(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(MORNING_AUTO_OPEN_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function writeMorningAutoOpen(enabled: boolean): boolean {
+  try {
+    if (!globalThis.localStorage) return false;
+    globalThis.localStorage.setItem(MORNING_AUTO_OPEN_KEY, enabled ? 'on' : 'off');
     return true;
   } catch {
     return false;

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { loginAsLiveMember } from './helpers/liveAuth.ts';
 
 async function openMorning(page: Page, known: boolean) {
   await page.route('**/api/weather/recommendations**', async (route) => {
@@ -76,5 +77,32 @@ test.describe('[UPM-STUDIO-06] Morning look', () => {
     await expect(sheet.locator('[data-morning-look-recorded="true"]')).toBeVisible();
     const logs = await readLogs(page);
     expect(logs[0].temp_c).toBeNull();
+  });
+
+  test('[UPM-STUDIO-06] opens by itself once in the morning for a member, and the switch turns it off', async ({ page }) => {
+    const morning = new Date();
+    morning.setHours(7, 30, 0, 0);
+    await page.clock.install({ time: morning });
+    await loginAsLiveMember(page);
+    // 다른 시험이 남긴 오늘 기록과 상관없이, 읽기는 빈 캘린더로 답합니다.
+    await page.route('**/api/calendar?**', (route) =>
+      route.request().method() === 'GET' ? route.fulfill({ json: { logs: [] } }) : route.continue()
+    );
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('morning_e2e_on')) {
+        sessionStorage.setItem('morning_e2e_on', '1');
+        localStorage.setItem('ainventory_morning_auto_open', 'on');
+      }
+    });
+    await page.goto('/outfits');
+    const sheet = page.locator('[data-morning-look-sheet="true"]');
+    await expect(sheet).toBeVisible({ timeout: 30_000 });
+    await sheet.getByLabel('아침마다 저절로 열기').uncheck();
+    await sheet.getByRole('button', { name: '닫기' }).click();
+    await expect(sheet).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('ainventory_morning_auto_open'))).toBe('off');
+    expect(
+      await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('ainventory_morning_shown_')))
+    ).toBe(true);
   });
 });

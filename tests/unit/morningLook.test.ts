@@ -199,6 +199,10 @@ describe('morningLook pure service helpers', () => {
       false
     );
 
+    assert.equal(
+      shouldAutoOpenMorning({ ...base, now: new Date(2026, 11, 24, 7, 0), autoOpenEnabled: false }),
+      false
+    );
     assert.equal(morningShownKey(42), 'ainventory_morning_shown_42');
   });
 

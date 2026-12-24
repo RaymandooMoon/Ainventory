@@ -25,6 +25,8 @@ import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import { deleteDemoCalendarLog, listDemoCalendarLogs, saveDemoCalendarLog } from '../../services/demoCalendarStore.ts';
 import {
   pickHeadlineItems,
+  readMorningAutoOpen,
+  writeMorningAutoOpen,
   type MorningLook,
   type MorningLookGarment,
   type MorningWeatherView,
@@ -240,6 +242,7 @@ export default function MorningLookSheet({
   const [undoError, setUndoError] = useState('');
   const [checkError, setCheckError] = useState('');
   const [checkingToday, setCheckingToday] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(readMorningAutoOpen);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -936,6 +939,20 @@ export default function MorningLookSheet({
                 </p>
               )}
             </div>
+          )}
+
+          {!isBrowserOnly && (
+            <label className="morning-auto-open-row">
+              <span>{tx(lang, '아침마다 저절로 열기', 'Open by itself each morning')}</span>
+              <input
+                type="checkbox"
+                checked={autoOpen}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  if (writeMorningAutoOpen(next)) setAutoOpen(next);
+                }}
+              />
+            </label>
           )}
         </div>
 
