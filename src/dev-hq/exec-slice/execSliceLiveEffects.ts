@@ -577,7 +577,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     );
 
     // Re-read on reconnect or a content-free nudge from the realtime room; only the first read replays events.
+    let lastHydrateAt = 0;
     const hydrateState = (initial: boolean) => {
+      lastHydrateAt = Date.now();
       void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
         cache: 'no-store',
         headers: readTok ? { 'x-office-read-token': readTok } : undefined,
@@ -721,10 +723,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       stream.onerror = () => {
         if (closed) return;
         setBridgeConnected(false);
-        if (stateReadStatus === 'read' || stateReadStatus === 'stale') {
-          stateReadStatus = 'stale';
-        }
-        setOfficeStateRead((prev) => (prev === 'read' ? 'stale' : prev));
+        // 스트림만 끊긴 것일 수 있습니다. /state를 다시 읽어 보고, 그것도 실패할 때만 옛 값으로 표시합니다.
+        if (stateReadStatus !== 'pending' && Date.now() - lastHydrateAt > 15_000) hydrateState(false);
       };
     };
 
@@ -745,8 +745,15 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       // EventSource unavailable
     }
 
+    // 스트림이 끊겨 있어도 결재가 막히지 않게, 1분 넘게 읽지 않았으면 다시 읽습니다. 로그인하지 않은 화면은 묻지 않습니다.
+    const refreshTimer = window.setInterval(() => {
+      if (stateReadStatus !== 'read' && stateReadStatus !== 'stale') return;
+      if (Date.now() - lastHydrateAt > 60_000) hydrateState(false);
+    }, 20_000);
+
     return () => {
       closed = true;
+      window.clearInterval(refreshTimer);
       es?.close();
     };
   }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode, tenantGenerationRef]);
