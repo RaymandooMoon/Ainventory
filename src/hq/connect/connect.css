@@ -184,6 +184,9 @@
 }
 
 .hq-connect-message { padding:16px; background:var(--q-card); border:2px solid var(--q-ink); border-radius:6px; box-shadow:4px 4px 0 var(--q-ink); color:var(--q-ink2); }
+.hq-connect-demo-row { margin:0 0 16px; text-align:center; }
+.hq-connect-demo-link { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 8px; color:var(--q-ink); font-size:15px; font-weight:700; text-decoration:underline; text-underline-offset:3px; border-radius:6px; }
+.hq-connect-demo-link:focus-visible { outline:3px solid var(--q-ink); outline-offset:2px; box-shadow:0 0 0 5px var(--q-gold); }
 .hq-connect-auth-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:24px; }
 .hq-connect-agent-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
 .hq-connect-agent-tab { min-height:44px; padding:0 16px; border-radius:6px; border:2px solid var(--q-ink); background:var(--q-card); color:var(--q-ink); font:700 13px var(--q-mono); cursor:pointer; }
