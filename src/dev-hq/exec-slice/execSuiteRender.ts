@@ -14,7 +14,7 @@
  */
 
 import { drawLogoReflection, drawLogoSpill, logoEmitter, logoRimAt } from './logoLighting.ts';
-import { drawActorStatusChip, drawSpeechChip } from './execStatusChips.ts';
+import { drawActorStatusChip, drawSourceSymbol, drawSpeechChip, resolveChipSource, resolveSpeechSource } from './execStatusChips.ts';
 import {
   boardroomActorDepth,
   BOARDROOM_DOOR_OCCLUSION_DEPTH_V,
@@ -502,14 +502,26 @@ export function createExecRender(
       const badgeY = sy - targetH - 12 * uiScale;
       const assignment = st.boardOffice?.[ag.bp.id];
       const speech = st.boardSpeech?.[ag.bp.id];
+      const chip = assignment || speech ? null : st.statusChips[ag.bp.id];
       const isThinking = !speech && !assignment && st.thinkingAgentId === ag.bp.id;
+      const badgeSource = assignment
+        ? assignment.source
+        : speech?.bubble
+          ? resolveSpeechSource(speech)
+          : chip
+            ? resolveChipSource(chip)
+            : ag.statusSource;
 
       ctx.save();
       const roleShort = resolveRoleBadge(ag.bp);
       const label = assignment?.label ?? `${ag.bp.nickname} · ${roleShort}`;
       ctx.font = `600 ${Math.round(10.5 * uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
-      const tw = ctx.measureText(label).width + 16 * uiScale;
+      const symSize = 9.5 * uiScale;
+      const symGap = 4 * uiScale;
+      const tw = ctx.measureText(label).width + symSize + symGap + 14 * uiScale;
       const bh = 18 * uiScale;
+      const badgeFg = isNoirDom ? '#F4F4F5' : '#18181B';
+      const badgeCutout = isNoirDom ? '#0E0F12' : '#FFFFFF';
       ctx.fillStyle = isNoirDom ? 'rgba(15, 17, 21, 0.86)' : 'rgba(255, 255, 255, 0.92)';
       ctx.strokeStyle =
         st.followActorId === ag.bp.id
@@ -527,18 +539,9 @@ export function createExecRender(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = isThinking
-        ? '#FDE68A'
-        : ag.activity !== 'SEATED'
-          ? '#4ADE80'
-          : ag.drives.workIntensity > 68
-            ? '#F59E0B'
-            : '#A1A1AA';
-      ctx.beginPath();
-      ctx.arc(sx - tw * 0.5 + 7.5 * uiScale, badgeY, (isThinking ? 2.8 : 2.4) * uiScale, 0, Math.PI * 2);
-      ctx.fill();
+      drawSourceSymbol(ctx, badgeSource, sx - tw * 0.5 + 7 * uiScale + symSize * 0.5, badgeY, symSize, badgeFg, badgeCutout);
 
-      const textX = sx - tw * 0.5 + 13 * uiScale;
+      const textX = sx - tw * 0.5 + 7 * uiScale + symSize + symGap;
       if (assignment && assignment.count > 1) {
         const start = textX + ctx.measureText(label.slice(0, label.indexOf('×'))).width;
         const width = ctx.measureText(`×${assignment.count}`).width;
@@ -547,7 +550,7 @@ export function createExecRender(
         ctx.roundRect(start - 2 * uiScale, badgeY - 7 * uiScale, width + 4 * uiScale, 14 * uiScale, 4 * uiScale);
         ctx.fill();
       }
-      ctx.fillStyle = isNoirDom ? '#F4F4F5' : '#18181B';
+      ctx.fillStyle = badgeFg;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, textX, badgeY + 0.5);
@@ -560,7 +563,6 @@ export function createExecRender(
           st.speechHits.push({ id: ag.bp.id, ...box });
         }
       }
-      const chip = assignment || speech ? null : st.statusChips[ag.bp.id];
       if (chip) drawActorStatusChip(ctx, { chip, x: sx, y: badgeY - bh - 4 * uiScale, uiScale, isNoir: isNoirDom, now });
     }
 

@@ -1,4 +1,5 @@
 import '../devHq.css';
+import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { seoulTime } from './devLiveBoardModel.ts';
 import './execSuiteSlice.css';
 import { DESK_PROP_IDS, DESK_PROP_LABELS_KO } from './execSuiteSceneData.ts';
@@ -99,7 +100,12 @@ export function renderActorInspector(
                   <tbody>
                     {speech.history.map((line, index) => (
                       <tr key={`${line.atIso}-${index}`}>
-                        <td className="is-fit"><time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now)}</time></td>
+                        <td className="is-fit">
+                          <span className="dev-board-src" data-kind="self_reported">
+                            <SourceShapeSvg kind="self_reported" size={12} cutoutColor={isNoir ? '#0E0F12' : '#FFFFFF'} label={v.devBoard.copy.sourceKey.labels.self_reported} />
+                          </span>
+                          <time dateTime={line.atIso}>{seoulTime(line.atIso, v.devBoard.now)}</time>
+                        </td>
                         <td>{line.text}</td>
                       </tr>
                     ))}
@@ -141,6 +147,19 @@ export function renderActorInspector(
               const isOAuthEngine = /^(opencode|codex|claude):/.test(prof.modelId);
               const engineKey = isOAuthEngine ? prof.modelId.split(':')[0] : null;
               const engineQuota = engineKey ? workerStatus?.engines?.[engineKey] : null;
+              const workerLabel = workerStatus?.online ? '작업기 응답함' : '작업기 응답 없음';
+              const engineConnectionLabel = (() => {
+                if (!isOAuthEngine || !engineQuota) return '확인 안 됨';
+                if (engineQuota.tier === 'OFFLINE' || engineQuota.loggedIn === false) return '엔진 연결 안 됨';
+                if (!workerStatus?.online || engineQuota.tier === 'UNPROBED') return '확인 안 됨';
+                if (
+                  engineQuota.loggedIn === true &&
+                  (engineQuota.tier === 'GREEN' || engineQuota.tier === 'YELLOW' || engineQuota.tier === 'RED')
+                ) {
+                  return `엔진 연결됨 (${engineQuota.tier})`;
+                }
+                return '확인 안 됨';
+              })();
               const agentVmLogs = activityLog
                 .filter(
                   (item) =>
@@ -164,7 +183,7 @@ export function renderActorInspector(
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.78 }}>
-                      담당 AI 엔진 ({workerStatus?.online ? 'OAuth 연결됨' : '클라우드 폴백'})
+                      담당 AI 엔진 ({workerLabel} · 엔진 연결: {engineConnectionLabel})
                     </span>
                     <button
                       type="button"
@@ -219,13 +238,11 @@ export function renderActorInspector(
                       data-testid="slice-agent-oauth-status"
                       style={{ fontSize: 10, opacity: 0.74, fontVariantNumeric: 'tabular-nums' }}
                     >
-                      {workerStatus?.online
-                        ? `${workerStatus.hostLabel || 'OAuth 워커'} · ${engineQuota?.tier || 'READY'}${
-                            typeof engineQuota?.fiveHourRemainingPct === 'number'
-                              ? ` (5h ${engineQuota.fiveHourRemainingPct}% 남음)`
-                              : ''
-                          }`
-                        : '구독 OAuth 워커 오프라인 · 채팅은 클라우드 Gemini로 응답'}
+                      {`${workerStatus?.online ? (workerStatus.hostLabel || workerLabel) : '작업기 응답 없음'} · 엔진 연결: ${engineConnectionLabel}${
+                        workerStatus?.online && typeof engineQuota?.fiveHourRemainingPct === 'number'
+                          ? ` (5h ${engineQuota.fiveHourRemainingPct}% 남음)`
+                          : ''
+                      }`}
                     </div>
                   )}
                   <div
@@ -243,14 +260,14 @@ export function renderActorInspector(
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10 }}>
                       <span style={{ fontWeight: 700, opacity: 0.78 }}>VM 세션 로그</span>
                       <span style={{ opacity: 0.62, fontVariantNumeric: 'tabular-nums' }}>
-                        {agentVmLogs.length > 0 ? `최근 ${agentVmLogs.length}건` : workerStatus?.online ? '실시간 대기' : '오프라인'}
+                        {agentVmLogs.length > 0 ? `최근 ${agentVmLogs.length}건` : workerStatus?.online ? '기록 없음' : '작업기 응답 없음'}
                       </span>
                     </div>
                     {agentVmLogs.length === 0 ? (
                       <div style={{ fontSize: 10, opacity: 0.64, lineHeight: 1.38 }}>
                         {workerStatus?.online
-                          ? '대기 중입니다. 지시를 보내면 VM 작업 내용이 여기에 실시간으로 표시됩니다.'
-                          : 'VM 워커가 연결되면 이 담당자의 작업 로그가 여기에 표시됩니다.'}
+                          ? '표시할 작업 로그가 아직 없습니다.'
+                          : '작업기 응답이 없어 작업 로그를 읽지 못했습니다.'}
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 3.5 }}>
@@ -322,7 +339,7 @@ export function renderActorInspector(
             {/* Context Quick Command Chips + Direct Natural-Language Command Bar */}
             <form onSubmit={(e) => void handleSendDirectCommand(e)} style={{ marginTop: 9 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.68, marginBottom: 4 }}>
-                직접 업무 지시 ({workerStatus?.online ? '구독 OAuth 워커 실행' : '작업 큐 등록 · 클라우드 안내'})
+                직접 업무 지시 ({workerStatus?.online ? '작업기 응답함' : '작업기 응답 없음'})
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
                 {QUICK_COMMAND_CHIPS.map((chip) => (
@@ -442,7 +459,17 @@ export function renderActorInspector(
                   background: isNoir ? 'rgba(255,255,255,0.06)' : 'rgba(24,24,27,0.05)',
                 }}
               >
-                {!speech && selectedLive.statusKo}
+                {!speech && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <SourceShapeSvg
+                      kind={selectedLive.statusSource}
+                      size={12}
+                      cutoutColor={isNoir ? '#0E0F12' : '#FFFFFF'}
+                      label={v.boardCopy.sourceKey.labels[selectedLive.statusSource]}
+                    />
+                    <span>{selectedLive.statusKo}</span>
+                  </span>
+                )}
                 {selectedLive.latestExternalUrl && (
                   <div style={{ marginTop: speech ? 0 : 5 }}>
                     <a

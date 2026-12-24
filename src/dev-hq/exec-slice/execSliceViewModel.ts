@@ -4,7 +4,9 @@ import './execSuiteSlice.css';
 import type { RoomId } from './boardroomSceneData.ts';
 import { type ExecLiveActorState, type SliceCameraPreset } from './execSuiteRenderer.ts';
 import { type AinTalkRoomId } from '../AinTalkWidget.tsx';
-import type { SimDialogueEntry } from '../devHqTypes.ts';
+import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
+import type { DevHqLocale, SimDialogueEntry } from '../devHqTypes.ts';
+import { computePublicKeyCounts } from './devLiveBoardModel.ts';
 import { PACK_PRESETS, BOARDROOM_PRESETS } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -206,5 +208,19 @@ export function useSliceViewModel(
   ).length;
   const pendingCommandCount = commands.filter((c) => c.status === 'pending').length;
 
-  return { isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, ainTalkApiBasePath, ainTalkSimDialogues, handleFocusActorFromAinTalk, handleAinTalkMessageSent, handleToggleFollow, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, selectedLive, healthyIntegrations, pendingCommandCount };
+  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
+  const boardCopy = BOARD_ACTIVITY_COPY[locale];
+  const publicKeyCounts = useMemo(
+    () =>
+      computePublicKeyCounts({
+        activeTasks: s.liveOpsTasks.activeTasks,
+        recentEndedTasks: s.liveOpsTasks.recentCompletedTasks,
+        loadError: s.liveOpsTasks.loadError,
+        locale,
+        now: nowMs,
+      }),
+    [s.liveOpsTasks, locale, nowMs],
+  );
+
+  return { isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, ainTalkApiBasePath, ainTalkSimDialogues, handleFocusActorFromAinTalk, handleAinTalkMessageSent, handleToggleFollow, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, selectedLive, healthyIntegrations, pendingCommandCount, locale, boardCopy, publicKeyCounts, nowMs };
 }

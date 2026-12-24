@@ -9,9 +9,14 @@ import './execSuiteSlice.css';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
 import { type DeskPropId, type ExecId } from './execSuiteSceneData.ts';
 import { mountExecSuiteSlice, type PlatformBridgeVisualEvent } from './execSuiteRenderer.ts';
+import type { HqAgentSourceKind } from '../../shared/hqAgentEvent.ts';
+import type { DevHqLiveOperationsDto, DevHqLocale } from '../devHqTypes.ts';
 import {
   buildExecutiveStatusChips,
+  createLatestPollGuard,
+  mapActiveLiveTasksToTelemetryChips,
   mapLiveTelemetrySessionsToExecUpdates,
+  markTelemetryChipsStale,
   type LiveTelemetrySessionDto,
 } from './execLiveTelemetryBridge.ts';
 import type { SpatialInteractiveZone } from './execSpatialHotspots.ts';
@@ -52,6 +57,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setChairmanAuthenticated,
     liveTelemetryChips,
     setLiveTelemetryChips,
+    liveOpsTasks,
+    setLiveOpsTasks,
     setSpatialToast,
     setProjectSnapshot,
     setProjectRefreshing,
@@ -137,9 +144,16 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     };
   }, [triggerAgentBrainThink]);
 
+  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   // Client packs and public viewers keep their existing movement and telemetry.
   const showsDevBoard = !mooncrewMode && !publicViewMode && (pack.tenant.tenantId || 'invtry-hq') === 'invtry-hq';
-  const devBoard = useDevLiveBoard({ enabled: showsDevBoard, signedIn: s.chairmanAuthenticated });
+  const devBoard = useDevLiveBoard({
+    enabled: showsDevBoard,
+    signedIn: s.chairmanAuthenticated,
+    recentEndedTasks: liveOpsTasks.recentCompletedTasks,
+    recentEndedStale: liveOpsTasks.loadError,
+    recentEndedLastCheckedIso: liveOpsTasks.lastCheckedIso,
+  });
   const boardOffice = devBoard.activity.office;
   useEffect(() => {
     ctrlRef.current?.setBoardOffice(boardOffice, devBoard.speech, devBoard.copy.more);
@@ -204,52 +218,101 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       return undefined;
     }
     let cancelled = false;
+    const pollGuard = createLatestPollGuard();
+    let lastCheckedIso: string | null = null;
+    const applyStaleState = (checkedIso: string | null) => {
+      setLiveOpsTasks((prev) => ({
+        ...prev,
+        loadError: true,
+        lastCheckedIso: prev.lastCheckedIso ?? checkedIso,
+      }));
+      setLiveTelemetryChips((prev) => markTelemetryChipsStale(prev, checkedIso, locale));
+    };
     const syncDevHqLiveState = async () => {
+      const token = pollGuard.next();
       try {
-        const res = await fetch('/api/dev-hq/state', { credentials: 'include', cache: 'no-store' });
-        if (!res.ok || cancelled) return;
+        const res = await fetch('/api/dev-hq/state', {
+          credentials: 'include',
+          cache: 'no-store',
+          signal: token.controller.signal,
+        });
+        if (cancelled || !pollGuard.isCurrent(token)) return;
+        if (!res.ok) {
+          applyStaleState(lastCheckedIso);
+          return;
+        }
         const data = (await res.json()) as {
           chairmanAuthenticated?: boolean;
-          liveOperations?: { activeSessions?: LiveTelemetrySessionDto[] };
+          liveOperations?: Partial<DevHqLiveOperationsDto> & { activeSessions?: LiveTelemetrySessionDto[] };
         };
-        if (cancelled) return;
+        if (cancelled || !pollGuard.isCurrent(token)) return;
         const authed = Boolean(data?.chairmanAuthenticated);
         setChairmanAuthenticated(authed);
         if (authed) {
           brainAutoDisabledRef.current = false;
         }
+        const activeTasks = Array.isArray(data?.liveOperations?.activeTasks)
+          ? data.liveOperations.activeTasks
+          : [];
+        const recentCompletedTasks = Array.isArray(data?.liveOperations?.recentCompletedTasks)
+          ? data.liveOperations.recentCompletedTasks
+          : [];
+        const polledAt = data?.liveOperations?.polledAt;
+        const checkedIso =
+          typeof polledAt === 'string' && Number.isFinite(Date.parse(polledAt))
+            ? polledAt
+            : new Date().toISOString();
+        lastCheckedIso = checkedIso;
+        setLiveOpsTasks({ activeTasks, recentCompletedTasks, loadError: false, lastCheckedIso: checkedIso });
+        const taskChips = mapActiveLiveTasksToTelemetryChips(activeTasks, locale);
         const mapped = mapLiveTelemetrySessionsToExecUpdates(data?.liveOperations?.activeSessions);
-        setLiveTelemetryChips(mapped.chipsByExec);
+        setLiveTelemetryChips({ ...taskChips, ...mapped.chipsByExec });
         for (const ev of mapped.events) {
           ctrlRef.current?.handlePlatformBridgeEvent(ev);
         }
-      } catch {
-        if (!cancelled) setChairmanAuthenticated(false);
+      } catch (err) {
+        if (
+          cancelled ||
+          !pollGuard.isCurrent(token) ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        setChairmanAuthenticated(false);
+        applyStaleState(lastCheckedIso);
       }
     };
     void syncDevHqLiveState();
     const timer = window.setInterval(() => void syncDevHqLiveState(), 15_000);
     return () => {
       cancelled = true;
+      pollGuard.cancel();
       window.clearInterval(timer);
     };
-  }, [mooncrewMode, setChairmanAuthenticated, setLiveTelemetryChips, brainAutoDisabledRef]);
+  }, [mooncrewMode, locale, setChairmanAuthenticated, setLiveTelemetryChips, setLiveOpsTasks, brainAutoDisabledRef]);
 
   // Track C: Display overhead status chips on `/dev` executives (thinking > live pulse > approvals > activity)
   useEffect(() => {
     if (mooncrewMode || !snapshot) return;
     const pendingByActor: Record<string, number> = {};
+    const approvalSourceByActor: Record<string, HqAgentSourceKind> = {};
     for (const ap of approvals) {
       pendingByActor[ap.agentId] = (pendingByActor[ap.agentId] || 0) + 1;
+      const isLocalMock = ap.id.startsWith('apr_local_');
+      if (!isLocalMock || !approvalSourceByActor[ap.agentId]) {
+        approvalSourceByActor[ap.agentId] = isLocalMock ? 'staged' : 'measured';
+      }
     }
     const chips = buildExecutiveStatusChips({
       actors: snapshot.actors,
       telemetryChips: liveTelemetryChips,
       pendingApprovalsByActor: pendingByActor,
+      approvalSourceByActor,
       thinkingAgentId: brainThinkingAgentId,
+      locale,
     });
     ctrlRef.current?.setActorStatusChips(chips);
-  }, [mooncrewMode, snapshot, approvals, liveTelemetryChips, brainThinkingAgentId]);
+  }, [mooncrewMode, snapshot, approvals, liveTelemetryChips, brainThinkingAgentId, locale]);
 
   // Independent per-agent free-will scheduler: each executive follows their own nextThinkSec rhythm
   useEffect(() => {
@@ -337,7 +400,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(() => {
     let active = true;
-    setLiveWeatherBadge(`${pack.tenant.cityNameKo} LIVE`);
+    setLiveWeatherBadge(`${pack.tenant.cityNameKo} 날씨 확인 중`);
     const loadLiveWeather = async () => {
       try {
         const w = await fetchDirectOpenMeteoWeather({
@@ -403,7 +466,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         };
         if (data.ok && data.integrations) {
           setIntegrations(data.integrations);
-          setLatestHeadline(`${pack.tenant.brandName} · 6대 커넥터 라이브 프로브 동기화 완료`);
+          const checked = Object.values(data.integrations);
+          const answered = checked.filter((i) => i.status === 'ok' || i.status === 'active').length;
+          setLatestHeadline(`${pack.tenant.brandName} · 연동 ${checked.length}곳을 점검해 ${answered}곳이 응답했어요`);
         }
       }
     } catch {
@@ -547,7 +612,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           if (ev.action === 'ALERT' || ev.action === 'APPROVAL_REQUEST') {
             notifyIfEnabled(`${pack.tenant.brandName} · ${ev.sourceApp || 'LIVE'}`, ev.title);
             if (ev.sourceApp === 'github' || ev.sourceApp === 'gcp' || ev.sourceApp === 'cloudflare') {
-              ctrlRef.current?.triggerRelayBriefing(ev.title, ev.sourceApp);
+              ctrlRef.current?.triggerRelayBriefing(ev.title, ev.sourceApp, 'self_reported');
             }
           }
         } catch {

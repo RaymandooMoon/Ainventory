@@ -165,7 +165,7 @@ export function startExecController(
     playSoundCue(cue) {
       soundscape.playCue(cue);
     },
-    triggerRelayBriefing(headline, sourceApp = 'live-ops') {
+    triggerRelayBriefing(headline, sourceApp = 'live-ops', sourceKind = 'staged') {
       while (relayTimers.length > 0) {
         const t = relayTimers.pop();
         if (t !== undefined) clearTimeout(t);
@@ -175,10 +175,10 @@ export function startExecController(
       const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];
 
-      const steps: Array<{ ag: SimExecutiveAgent | undefined; delayMs: number; line: string }> = [
-        { ag: cto, delayMs: 0, line: `[${sourceApp}] ${cleanHeadline} 기술 지표 확인 중` },
-        { ag: aro, delayMs: 1800, line: `보안·품질 게이트 교차 검증 완료했습니다.` },
-        { ag: ceo, delayMs: 3600, line: `의장님 결재·조치 요약 준비 완료했습니다.` },
+      const steps: Array<{ ag: SimExecutiveAgent | undefined; delayMs: number; line: string; source: 'staged' | 'self_reported' | 'measured' | 'not_connected' | 'unknown' }> = [
+        { ag: cto, delayMs: 0, line: `[${sourceApp}] ${cleanHeadline}`, source: sourceKind },
+        { ag: aro, delayMs: 1800, line: '연출 · 교차 검토 안내', source: 'staged' },
+        { ag: ceo, delayMs: 3600, line: '연출 · 요약 안내', source: 'staged' },
       ];
 
       for (const step of steps) {
@@ -187,7 +187,9 @@ export function startExecController(
         const timer = setTimeout(() => {
           if (st.boardSpeech?.[target.bp.id]) return;
           target.speech = null;
+          target.speechSource = step.source;
           target.statusKo = step.line;
+          target.statusSource = step.source;
           target.drives.workIntensity = Math.max(target.drives.workIntensity, 88);
           if (target.roomId === st.activeRoomId) {
             triggerDirectorFocus(target.u, target.v - 0.04, 1.66, 1500);
@@ -289,7 +291,7 @@ export function startExecController(
           'MEETING_LAPTOP_OUT',
           '스타라이트 노트북 챙겨 대회의실 다녀오겠습니다!',
           '개인 노트북 지참 · 자동문 통과 대회의실 이동',
-          { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12 }
+          { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12, source: 'staged' }
         );
         pushLog(aro.bp.nickname, '개인 노트북 지참 → 자동문 통과 · 대회의실 이동');
       } else if (kind === 'busy-sprint') {
@@ -303,7 +305,9 @@ export function startExecController(
             if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED') {
               ag.deskState = 'busy';
               ag.coffeeRemainingSec = 65;
-              ag.statusKo = `${ag.bp.laptopModelKo} 초집중 스프린트 중`;
+              ag.statusKo = '연출 · 집중 장면';
+              ag.statusSource = 'staged';
+              ag.speechSource = 'staged';
             }
           }
         }
@@ -319,7 +323,7 @@ export function startExecController(
             'ESPRESSO',
             '',
             '에스프레소 바 이동 중',
-            { targetRoomId: 'exec-suite' }
+            { targetRoomId: 'exec-suite', source: 'staged' }
           );
           soundscape.playCue('espresso');
           pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
@@ -379,6 +383,7 @@ export function startExecController(
       if (!ag || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) return;
       const action = ev.action.toUpperCase();
       const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
+      const eventSource = ev.sourceKind ?? 'self_reported';
 
       if (ev.externalUrl && /^https?:\/\//i.test(ev.externalUrl)) {
         actorExternalUrlByExec.set(ag.bp.id, ev.externalUrl);
@@ -445,7 +450,8 @@ export function startExecController(
             thought: ev.meaningKo || ev.title,
             holdSec: 12,
           },
-          { pushLog, curtainsClosed: st.curtainsClosed }
+          { pushLog, curtainsClosed: st.curtainsClosed },
+          { source: eventSource }
         );
         if (rawMoveAction === 'BOARDROOM') soundscape.playCue('door');
         else if (rawMoveAction === 'COFFEE') soundscape.playCue('espresso');
@@ -456,7 +462,9 @@ export function startExecController(
 
       if (action === 'DESK_PROPS') {
         ag.statusKo = `${tag}${ev.title}`;
+        ag.statusSource = eventSource;
         ag.speech = null;
+        ag.speechSource = eventSource;
         pushLog(ag.bp.nickname, `${tag}${ev.title}`);
         options.onSnapshot?.(buildSnapshot());
         return;
@@ -481,7 +489,7 @@ export function startExecController(
           'MEETING_LAPTOP_OUT',
           '',
           `${tag}${ev.title}`,
-          { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12 }
+          { carryingLaptop: true, targetRoomId: 'boardroom-suite', holdSec: 12, source: eventSource }
         );
         soundscape.playCue('door');
         pushLog(ag.bp.nickname, `${tag}외부 회의 이벤트 → 노트북 지참 대회의실 이동`);
@@ -495,7 +503,7 @@ export function startExecController(
           'ESPRESSO',
           '',
           `${tag}${ev.title}`,
-          { targetRoomId: 'exec-suite' }
+          { targetRoomId: 'exec-suite', source: eventSource }
         );
         soundscape.playCue('espresso');
         pushLog(ag.bp.nickname, `${tag}휴식 이벤트 → 에스프레소 바 이동`);
@@ -504,7 +512,9 @@ export function startExecController(
 
       ag.drives.workIntensity = ev.workIntensity ?? 92;
       ag.statusKo = `${tag}${ev.title}`;
+      ag.statusSource = eventSource;
       ag.speech = null;
+      ag.speechSource = eventSource;
       if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {
         ag.deskState = 'busy';
       }
@@ -522,8 +532,11 @@ export function startExecController(
         if (!ag || seen.has(ag.bp.id) || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) continue;
         seen.add(ag.bp.id);
         const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
+        const eventSource = ev.sourceKind ?? 'self_reported';
         ag.statusKo = `${tag}${ev.title}`;
+        ag.statusSource = eventSource;
         ag.speech = null;
+        ag.speechSource = eventSource;
         ag.drives.workIntensity = ev.workIntensity ?? 88;
         if (ev.externalUrl && /^https?:\/\//i.test(ev.externalUrl)) {
           actorExternalUrlByExec.set(ag.bp.id, ev.externalUrl);
@@ -545,11 +558,14 @@ export function startExecController(
       for (const ev of events) {
         const ag = agents.find((a) => a.bp.id === ev.actorId);
         if (!ag || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) continue;
+        const src = ev.sourceKind ?? 'self_reported';
         ag.statusKo = ev.textKo;
+        ag.statusSource = src;
         ag.drives.workIntensity = 88;
         if (ag.roomId === 'exec-suite' && ag.activity === 'SEATED' && isFixedDeskId(ag.bp.deskId)) {
           ag.deskState = 'busy';
           ag.speech = null;
+          ag.speechSource = src;
         }
       }
     },

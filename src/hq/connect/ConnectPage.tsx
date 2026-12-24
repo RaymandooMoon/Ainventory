@@ -118,6 +118,11 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       </header>
       <ConnectOpeningStage lang={lang} agents={agents} />
       <h1 className="hq-connect-visually-hidden">{t.title}</h1>
+      <p className="hq-connect-demo-row">
+        <a className="hq-connect-demo-link" href={`/hq/?view=demo&lang=${lang}`} data-testid="hq-connect-demo">
+          {t.demoLink}
+        </a>
+      </p>
       {message ? <p className="hq-connect-message" role="status">{message}</p> : null}
       {state?.kind === 'signed-out' ? (
         <div className="hq-connect-auth-actions">

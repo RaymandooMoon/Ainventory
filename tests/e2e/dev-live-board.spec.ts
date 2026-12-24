@@ -86,8 +86,11 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]
   test(`[UPM-OPS-06] signed in, the board shows the measured state and unread parts say why (${name})`, async ({ page }) => {
     await page.route(BOARD_URL, (route) => route.fulfill({ json: board() }));
     await openDev(page, width, height);
-    if (name === 'phone') await page.getByTestId('dev-board-strip').getByRole('button').click();
-    await expect(page.getByTestId('dev-board-counts')).toHaveText('작업 중1내 확인2열린 PR2실패한 검사1');
+    if (name === 'phone') await page.getByTestId('dev-board-strip').getByRole('button', { name: '개발 현황판' }).click();
+    await expect(page.getByTestId('dev-board-counts')).toHaveText(
+      // 숫자마다 어디서 온 값인지(AI 자체 보고 / 측정됨)가 붙어야 합니다.
+      /^AI 자체 보고[^측]*작업 중1AI 자체 보고.*내 확인2측정됨.*열린 PR2측정됨.*실패한 검사1$/
+    );
     await expect(page.getByTestId('dev-board-partial')).toContainText('케미');
 
     await page.getByTestId('dev-board-open').click();

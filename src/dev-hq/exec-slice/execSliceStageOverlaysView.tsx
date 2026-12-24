@@ -1,5 +1,9 @@
 import '../devHq.css';
 import './execSuiteSlice.css';
+import './devLiveBoard.css';
+import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
+import { RecentEndedList, SourceKey } from './DevLiveBoard.tsx';
+import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
@@ -9,12 +13,49 @@ import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 export function renderMissionStrip(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk } = v;
+  const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, mooncrewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk, locale, boardCopy, publicKeyCounts, sourceKeyOpen, setSourceKeyOpen, liveOpsTasks, nowMs } = v;
+  const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
+  if (!hudHidden && !selected && publicViewMode && !mooncrewMode) {
+    return (
+      <section
+        className={`dev-board dev-board-strip exec-slice-mission-strip ${isNoir ? 'is-noir' : 'is-day'}`}
+        data-collapsed={!sourceKeyOpen}
+        data-testid="public-source-key-strip"
+        aria-label={boardCopy.sourceKey.title}
+      >
+        <SourceKey
+          counts={publicKeyCounts}
+          copy={boardCopy}
+          isNoir={isNoir}
+          open={sourceKeyOpen}
+          onToggle={() => setSourceKeyOpen((prev) => !prev)}
+          testId="public-source-key"
+        />
+        {liveOpsTasks.loadError && (liveOpsTasks.activeTasks.length > 0 || liveOpsTasks.recentCompletedTasks.length > 0) && (
+          <span className="dev-board-note" data-testid="public-source-last-checked">
+            {formatLastCheckedLabel(liveOpsTasks.lastCheckedIso, locale)}
+          </span>
+        )}
+        {sourceKeyOpen && liveOpsTasks.recentCompletedTasks.length > 0 && (
+          <RecentEndedList
+            tasks={liveOpsTasks.recentCompletedTasks}
+            locale={locale}
+            copy={boardCopy}
+            now={nowMs}
+            isNoir={isNoir}
+            limit={4}
+            stale={liveOpsTasks.loadError}
+            lastCheckedIso={liveOpsTasks.lastCheckedIso}
+          />
+        )}
+      </section>
+    );
+  }
   return (
 !hudHidden && !publicViewMode && !selected && snapshot && (
           <div
             data-testid="slice-live-mission-strip"
-            className="exec-slice-mission-strip"
+            className={`dev-board exec-slice-mission-strip ${isNoir ? 'is-noir' : 'is-day'}`}
             style={{
               position: 'absolute',
               top: 14,
@@ -31,6 +72,14 @@ export function renderMissionStrip(
               fontVariantNumeric: 'tabular-nums',
             }}
           >
+            <SourceKey
+              counts={publicKeyCounts}
+              copy={boardCopy}
+              isNoir={isNoir}
+              open={sourceKeyOpen}
+              onToggle={() => setSourceKeyOpen((prev) => !prev)}
+              testId="mission-source-key"
+            />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <button
                 type="button"
@@ -104,7 +153,8 @@ export function renderMissionStrip(
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <span style={{ fontSize: 10.5, fontWeight: 700 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700 }}>
+                          <SourceShapeSvg kind={actor.statusSource} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[actor.statusSource]} />
                           {actor.nickname} · {actor.roleBadge}
                         </span>
                         <span

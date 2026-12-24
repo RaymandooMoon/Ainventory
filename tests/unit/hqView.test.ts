@@ -16,4 +16,11 @@ describe('resolveHqView', () => {
     assert.equal(resolveHqView('', '1'), 'connect');
     assert.equal(resolveHqView('?view=office', '1'), 'connect');
   });
+
+  it('opens the public demo view without any build flag', () => {
+    assert.equal(resolveHqView('?view=demo', undefined), 'demo');
+    assert.equal(resolveHqView('?view=demo', '0'), 'demo');
+    assert.equal(resolveHqView('?view=demo&lang=ko', ''), 'demo');
+    assert.equal(resolveHqView('?view=demo', '1'), 'demo');
+  });
 });
