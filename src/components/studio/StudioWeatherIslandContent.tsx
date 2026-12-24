@@ -9,6 +9,8 @@ import {
   Lock,
   Minus,
   Snowflake,
+  Sun,
+  Sunrise,
   Wind,
 } from 'lucide-react';
 import { localizeOutfitTitle, tx } from '../../utils/i18n.ts';
@@ -83,6 +85,7 @@ export interface StudioWeatherIslandContentProps {
     variantIndexOverride?: number | null
   ) => void;
   readonly onSelectLookVariant: (lookIndex: number, variantIdx: number) => void;
+  readonly onOpenMorningLook?: () => void;
 }
 
 function formatWeatherEnvMetaText(
@@ -637,6 +640,17 @@ export default function StudioWeatherIslandContent(props: StudioWeatherIslandCon
         dayTarget={props.dayTarget}
         onSelectDayTarget={props.onSelectDayTarget}
       />
+      {props.dayTarget === 'today' && props.onOpenMorningLook && (
+        <button
+          type="button"
+          className="weather-island-morning-btn"
+          data-open-morning-look-btn="true"
+          onClick={props.onOpenMorningLook}
+        >
+          <Sunrise size={16} strokeWidth={2} aria-hidden="true" />
+          <span>{tx(resolvedLang, '오늘 아침 코디 보기', 'View Morning Picks')}</span>
+        </button>
+      )}
       <div className="weather-popup-section">
         <div className="weather-popup-summary-card">
           <WeatherSummaryTopRow {...props} resolvedLang={resolvedLang} />

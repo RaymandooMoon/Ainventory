@@ -7,9 +7,9 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **48개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **47 / 48 (98%)** | P0 핵심 여정 15/15 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **48 / 48 (100%)** | 전 도메인 계약 검증 |
+| **전체 유저 여정** | **49개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **48 / 49 (98%)** | P0 핵심 여정 15/15 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **49 / 49 (100%)** | 전 도메인 계약 검증 |
 | **E2E 추가 보강 후보** | **1개** | `UPM-ACCT-06` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
@@ -37,12 +37,13 @@ flowchart TD
         UPM_AI_01["UPM-AI-01 [E2E] Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결"]
         UPM_AUTHGUARD_01["UPM-AUTHGUARD-01 [E2E] 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영)"]
     end
-    subgraph DOM_C["C. AI 피팅 스튜디오 (5개)"]
+    subgraph DOM_C["C. AI 피팅 스튜디오 (6개)"]
         UPM_STUDIO_01["UPM-STUDIO-01 [E2E] 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장"]
         UPM_STUDIO_02["UPM-STUDIO-02 [E2E] 360도 AI VTON 비동기 합성 · 중복 락 · 실패 자동 환불"]
         UPM_STUDIO_03["UPM-STUDIO-03 [E2E] 실시간 날씨 다이내믹 아일랜드 · 스트리트뷰 무대 연출 및 Look 1/2 3종 AI 코디 추천"]
         UPM_STUDIO_04["UPM-STUDIO-04 [E2E] 배경 스토어 · 풀스크린 3D 4막 시네마틱 뽑기 · 10스택 확정 프리즘 합성 및 클라우드 동기화"]
         UPM_STUDIO_05["UPM-STUDIO-05 [E2E] 10사과(APPLE 10) 3D/2D 미니게임 플레이 (/minigame)"]
+        UPM_STUDIO_06["UPM-STUDIO-06 [E2E] 오늘 아침 코디 확인과 한 번에 착용 기록"]
     end
     subgraph DOM_D["D. 캘린더 · 여행 패킹 (3개)"]
         UPM_CAL_01["UPM-CAL-01 [E2E] OOTD 일자별 착용 기록 추가 · 원자적 수정 · 삭제"]
@@ -121,7 +122,7 @@ flowchart TD
 | `UPM-AI-01` | **P1** | Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결 | `/closet`<br/>하단 탭바 Stats 오른쪽 [AI] 버튼([data-bottom-ai-chat-btn="true"]) 또는 내 옷장 상단 [옷장 AI] 버튼 탭<br/>`[data-closet-ai-trigger="true"]` | 하단 독 [AI] 버튼으로 옷장 AI를 열어 POST /api/ai/closet-chat/stream A2UI 1.0 선언형 서피스(Polished Variant A 2x2 AtelierOutfitCard 퀵스왑 ⇄·스튜디오 멀티 피팅 equipOutfitInStudio·코디 저장·착용 기록, DuplicateVerdictCard, 고정 보정 칩 [data-closet-ai-refinement-rail="true"])를 스트리밍하고, a2ui_messages_json 세션 저장·복원 및 OpenRouter PKCE 대화가 가능<br/>`[data-closet-ai-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `a2uiWave1StreamAndPersistence.test.ts` |
 | `UPM-AUTHGUARD-01` | **P1** | 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영) | `/closet`<br/>내 옷장 보유 의류 상세 시트(/item/:id)에서 [정가품 검사 신청] 버튼 탭<br/>`[data-open-authenticity-guard-btn="true"]` | 정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·결제·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·추가 촬영·희귀도 승격·각인까지 확인됨<br/>`[data-authenticity-guard-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase3AuthenticityGuard.test.ts`, `phase3AuthenticityGuard.test.ts` |
 
-### C. AI 피팅 스튜디오 (5/5 E2E)
+### C. AI 피팅 스튜디오 (6/6 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -130,6 +131,7 @@ flowchart TD
 | `UPM-STUDIO-03` | **P1** | 실시간 날씨 다이내믹 아일랜드 · 스트리트뷰 무대 연출 및 Look 1/2 3종 AI 코디 추천 | `/`<br/>스튜디오 상단 날씨 캡슐 400ms 길게 누르기·빠른 탭(첫 방문 힌트 포함), 장소 검색, AI 코디 추천 버튼 또는 오후 8시 내일 코디 팝업 선택<br/>`[data-atelier-weather-capsule="true"]` | 제자리 확장 날씨 아일랜드([data-weather-island-expanded="true"])와 날씨 레이어([data-effective-weather]), Look 1/2 (1·2·3번) AI 착장 및 전체·아이템별 선정 이유 팝업이 즉시 반영됨<br/>`[data-weather-island-expanded="true"]` | **E2E**: `mobile-flows.spec.ts`, `inclusive-isometric-vton.spec.ts`, `vton-2d-viewer.spec.ts`, `a2ui-wave3-decision-sheets.spec.ts`<br/>API/Unit: `garmentMetadataCrud.test.ts`, `weatherLookVariantsPaywall.test.ts` |
 | `UPM-STUDIO-04` | **P2** | 배경 스토어 · 풀스크린 3D 4막 시네마틱 뽑기 · 10스택 확정 프리즘 합성 및 클라우드 동기화 | `/`<br/>스튜디오 배경 스토어 버튼 선택<br/>`[data-open-store-btn="true"]` | 획득한 배경 인벤토리 스택·확정 프리즘·잔여 재화(i)·선택 착용 상태가 서버 거래 원장(version CAS)과 일치하게 반영 완료<br/>`[data-store-draw-result="true"]` | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `wave2GrowthAndSync.test.ts`, `waveCEconomyLedgerAndAttendance.test.ts` |
 | `UPM-STUDIO-05` | **P2** | 10사과(APPLE 10) 3D/2D 미니게임 플레이 (/minigame) | `/minigame`<br/>/minigame 경로 진입 후 게임 시작 버튼 클릭 | 오류 없이 보드 인터랙션 및 점수 갱신 완료 | **E2E**: `minigame-apple-3d.spec.ts`<br/>API/Unit: `fruitBoxEngine.test.ts`, `fruitBoxStorage.test.ts` |
+| `UPM-STUDIO-06` | **P1** | 오늘 아침 코디 확인과 한 번에 착용 기록 | `/`<br/>오전 5시부터 10시 59분 자동 오픈 또는 날씨 아일랜드 내 [오늘 아침 코디 보기] 버튼 선택<br/>`[data-open-morning-look-btn="true"]` | 오늘 착용 기록 완료 상태 또는 스튜디오 적용, 캘린더 이동 완료<br/>`[data-morning-look-recorded="true"]` | **E2E**: `morning-look.spec.ts`<br/>API/Unit: `morningLook.test.ts` |
 
 ### D. 캘린더 · 여행 패킹 (3/3 E2E)
 

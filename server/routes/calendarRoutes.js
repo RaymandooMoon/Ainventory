@@ -37,6 +37,94 @@ export function registerCalendarRoutes(router, deps) {
     canWriteClosetOwner,
   } = deps;
 
+  async function loadCalendarGarmentMap(closets) {
+    const garmentInSpec = buildClosetInClause(closets, 'closet_owner');
+    const garmentRows = await db
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
+    return new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
+  }
+
+  async function loadAuthorizedGarmentMap(req, authz) {
+    const realGarmentClosets = Array.from(
+      new Set([
+        ...authz.closets.filter((c) => !isWishlistClosetKey(c)),
+        ...(req.userClosetAuth?.realClosets || []),
+      ])
+    );
+    return loadCalendarGarmentMap(realGarmentClosets);
+  }
+
+  function normalizeStoredOutfitId(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+
+  function normalizeExpectedOutfitId(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isSafeInteger(n) && n > 0 ? n : Number.NaN;
+  }
+
+  function normalizeExpectedTemp(val) {
+    if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? (n === 0 ? 0 : n) : Number.NaN;
+  }
+
+  function matchesExpectedCalendarLog(existing, expect) {
+    if (!expect || typeof expect !== 'object' || Array.isArray(expect)) return false;
+
+    const existingDate = String(existing.worn_date ?? '').slice(0, 10);
+    const expectedDate = String(expect.worn_date ?? '').slice(0, 10);
+    if (existingDate !== expectedDate) return false;
+
+    const existingStatus = String(existing.status || 'worn').trim() || 'worn';
+    const expectedStatus = String(expect.status || 'worn').trim() || 'worn';
+    if (existingStatus !== expectedStatus) return false;
+
+    if (!Array.isArray(expect.item_ids)) return false;
+    const existingIds = dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, [])).sort(
+      (a, b) => a - b
+    );
+    const expectedIds = dedupePositiveIntIds(expect.item_ids).sort((a, b) => a - b);
+    if (
+      existingIds.length !== expectedIds.length ||
+      existingIds.some((gid, idx) => gid !== expectedIds[idx])
+    ) {
+      return false;
+    }
+
+    if (normalizeStoredOutfitId(existing.outfit_id) !== normalizeExpectedOutfitId(expect.outfit_id)) {
+      return false;
+    }
+
+    const existingNote = String(existing.note ?? '').trim().slice(0, 500);
+    const expectedNote = String(expect.note ?? '').trim().slice(0, 500);
+    if (existingNote !== expectedNote) return false;
+
+    const existingWeather = String(existing.weather_summary ?? '').trim().slice(0, 120);
+    const expectedWeather = String(expect.weather_summary ?? '').trim().slice(0, 120);
+    if (existingWeather !== expectedWeather) return false;
+
+    if (normalizeExpectedTemp(existing.temp_c) !== normalizeExpectedTemp(expect.temp_c)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function formatCalendarLogRow(log, garmentMap) {
+    const ids = safeParseJsonArray(log.item_ids, []).map(Number).filter(Boolean);
+    return {
+      ...log,
+      status: log.status || 'worn',
+      item_ids: ids,
+      items: ids.map((id) => garmentMap.get(id)).filter(Boolean),
+    };
+  }
+
   // Calendar / OOTD Wear Logs + Future Outfit Reservations (Requirement 7.a)
   router.get('/calendar', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
@@ -50,27 +138,8 @@ export function registerCalendarRoutes(router, deps) {
       )
       .all(...inSpec.params);
 
-    const realGarmentClosets = Array.from(
-      new Set([
-        ...authz.closets.filter((c) => !isWishlistClosetKey(c)),
-        ...(req.userClosetAuth?.realClosets || []),
-      ])
-    );
-    const garmentInSpec = buildClosetInClause(realGarmentClosets, 'closet_owner');
-    const garmentRows = await db
-      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
-      .all(...garmentInSpec.params);
-    const garmentMap = new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
-
-    const logs = rows.map((log) => {
-      const ids = safeParseJsonArray(log.item_ids, []).map(Number).filter(Boolean);
-      return {
-        ...log,
-        status: log.status || 'worn',
-        item_ids: ids,
-        items: ids.map((id) => garmentMap.get(id)).filter(Boolean),
-      };
-    });
+    const garmentMap = await loadAuthorizedGarmentMap(req, authz);
+    const logs = rows.map((log) => formatCalendarLogRow(log, garmentMap));
 
     res.json({ logs });
   });
@@ -129,7 +198,9 @@ export function registerCalendarRoutes(router, deps) {
       temp_c = null,
       note = '',
       status,
+      only_if_no_worn_log = false,
     } = req.body || {};
+    const onlyIfNoWornLog = only_if_no_worn_log === true;
 
     const authz = resolveAuthorizedClosets(req, closet_owner, { mode: 'write' });
     if (!authz.ok) {
@@ -185,8 +256,27 @@ export function registerCalendarRoutes(router, deps) {
           ? 'planned'
           : 'worn';
 
-    const insertedId = await db.transaction(async () => {
-      const insert = await db
+    const txOutcome = await db.transaction(async (txDb) => {
+      const conn = txDb || db;
+      if (conn?.dialect === 'postgres') {
+        await conn
+          .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+          .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
+      }
+      if (onlyIfNoWornLog && resolvedStatus === 'worn') {
+        const existingRow = await conn
+          .prepare(
+            `SELECT * FROM wear_logs
+             WHERE closet_owner = ? AND worn_date = ? AND status = 'worn'
+             ORDER BY id DESC LIMIT 1`
+          )
+          .get(targetCloset, cleanDate);
+        if (existingRow) {
+          return { alreadyLogged: true, existingRow };
+        }
+      }
+
+      const insert = await conn
         .prepare(`
           INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, weather_summary, temp_c, note, status)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -202,7 +292,7 @@ export function registerCalendarRoutes(router, deps) {
           resolvedStatus
         );
 
-      await reconcileCalendarMutationStatsInTx(db, {
+      await reconcileCalendarMutationStatsInTx(conn, {
         prevLog: null,
         nextLog: {
           closet_owner: targetCloset,
@@ -213,8 +303,26 @@ export function registerCalendarRoutes(router, deps) {
         },
       });
 
-      return insert.lastInsertRowid;
+      const insertedRow = onlyIfNoWornLog
+        ? await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(insert.lastInsertRowid)
+        : null;
+
+      return { alreadyLogged: false, insertedId: insert.lastInsertRowid, insertedRow };
     });
+
+    if (txOutcome.alreadyLogged) {
+      const garmentMap = await loadAuthorizedGarmentMap(req, authz);
+      return res.status(409).json({
+        ok: false,
+        error: 'ALREADY_LOGGED',
+        log: formatCalendarLogRow(txOutcome.existingRow, garmentMap),
+      });
+    }
+    const insertedId = txOutcome.insertedId;
+    const createdLog =
+      onlyIfNoWornLog && txOutcome.insertedRow
+        ? formatCalendarLogRow(txOutcome.insertedRow, await loadAuthorizedGarmentMap(req, authz))
+        : null;
 
     let xpAward = null;
     if (
@@ -234,7 +342,13 @@ export function registerCalendarRoutes(router, deps) {
       }
     }
 
-    res.status(201).json({ ok: true, id: insertedId, status: resolvedStatus, xpAward });
+    res.status(201).json({
+      ok: true,
+      id: insertedId,
+      status: resolvedStatus,
+      ...(createdLog ? { log: createdLog } : {}),
+      xpAward,
+    });
   });
 
   router.patch(
@@ -282,10 +396,24 @@ export function registerCalendarRoutes(router, deps) {
       }
     }
 
-    const txResult = await db.transaction(async () => {
+    const requestedDate =
+      body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
+        ? String(body.worn_date)
+        : null;
+    const updateLockedLog = (seenDate) => db.transaction(async () => {
+      if (db.dialect === 'postgres') {
+        // 저장(POST)과 같은 잠금을 같은 순서로 잡아, 한 날짜의 '입음' 전환이 서로 엇갈리지 않게 해요.
+        for (const date of Array.from(new Set([seenDate, requestedDate || seenDate])).sort()) {
+          await db
+            .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+            .get(`calendar_worn_once|${preCheck.closet_owner}|${date}`);
+        }
+      }
       await db.prepare('UPDATE wear_logs SET status = status WHERE id = ?').run(id);
       const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
       if (!existing) return null;
+      // 잠그는 사이 다른 요청이 날짜를 옮겼으면, 옮겨 간 날짜로 다시 잠그고 시작해요.
+      if (existing.worn_date !== seenDate) return { movedTo: existing.worn_date };
 
       const nextStatus =
         body.status === 'planned' || body.status === 'worn' ? body.status : existing.status || 'worn';
@@ -356,6 +484,14 @@ export function registerCalendarRoutes(router, deps) {
       return { status: nextStatus, log: { ...rawUpdated, item_ids: parsedItemIds } };
     });
 
+    let txResult = await updateLockedLog(preCheck.worn_date);
+    for (let retry = 0; retry < 3 && txResult?.movedTo; retry += 1) {
+      txResult = await updateLockedLog(txResult.movedTo);
+    }
+    if (txResult?.movedTo) {
+      return res.status(409).json({ ok: false, error: '다른 곳에서 같은 기록을 바꾸고 있어요. 다시 시도해 주세요.' });
+    }
+
     if (!txResult) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
     res.json({ ok: true, id, status: txResult.status, log: txResult.log });
   });
@@ -366,22 +502,50 @@ export function registerCalendarRoutes(router, deps) {
     requirePermission('calendar:write'),
     async (req, res) => {
     const id = Number(req.params.id);
+    const hasExpect =
+      req.body !== undefined &&
+      req.body !== null &&
+      typeof req.body === 'object' &&
+      Object.prototype.hasOwnProperty.call(req.body, 'expect') &&
+      req.body.expect !== undefined &&
+      req.body.expect !== null;
+    const expectedLog = hasExpect ? req.body.expect : null;
+
     const preCheck = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
     if (!preCheck) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, preCheck.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 일정 기록은 삭제할 수 없습니다.' });
     }
 
-    const deleted = await db.transaction(async () => {
-      const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
-      if (!existing) return false;
-      const del = await db.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
-      if (!Number(del?.changes)) return false;
-      await reconcileCalendarMutationStatsInTx(db, { prevLog: existing, nextLog: null });
-      return true;
+    const txOutcome = await db.transaction(async (txDb) => {
+      const conn = txDb || db;
+      const selectSql =
+        conn?.dialect === 'postgres'
+          ? 'SELECT * FROM wear_logs WHERE id = ? FOR UPDATE'
+          : 'SELECT * FROM wear_logs WHERE id = ?';
+      const existing = await conn.prepare(selectSql).get(id);
+      if (!existing) return { status: 'not_found' };
+      if (!canWriteClosetOwner(req, existing.closet_owner)) {
+        return { status: 'forbidden' };
+      }
+      if (hasExpect && !matchesExpectedCalendarLog(existing, expectedLog)) {
+        return { status: 'changed' };
+      }
+      const del = await conn.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
+      if (!Number(del?.changes)) return { status: 'not_found' };
+      await reconcileCalendarMutationStatsInTx(conn, { prevLog: existing, nextLog: null });
+      return { status: 'deleted' };
     });
 
-    if (!deleted) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
+    if (txOutcome.status === 'not_found') {
+      return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });
+    }
+    if (txOutcome.status === 'forbidden') {
+      return res.status(403).json({ error: '다른 사용자의 일정 기록은 삭제할 수 없습니다.' });
+    }
+    if (txOutcome.status === 'changed') {
+      return res.status(409).json({ ok: false, error: 'LOG_CHANGED' });
+    }
     res.json({ ok: true });
   });
 }

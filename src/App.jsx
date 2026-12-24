@@ -3262,6 +3262,18 @@ export default function App() {
               showToast={showToast}
               onCurrentLookChange={handleCurrentLookChange}
               onUserChangedLook={handleUserChangedLook}
+              morningAutoOpenAllowed={Boolean(
+                user &&
+                  Number(user.id) > 0 &&
+                  !user.isSampleDemo &&
+                  !isSiteDemoUser(user) &&
+                  !isEmbedMode &&
+                  !showAuthScreen &&
+                  !loginPortal &&
+                  !isOnboardingLoginGate &&
+                  !showFirstGuideBar &&
+                  !firstGuideOverlayOpen
+              )}
             />
           )}
 

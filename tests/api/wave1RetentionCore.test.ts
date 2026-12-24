@@ -320,6 +320,269 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     assert.equal(g2Row.last_worn_date, '2026-11-29');
   });
 
+  it('enforces single worn log per day when POST /api/calendar passes only_if_no_worn_log: true', async () => {
+    const user = await registerEmailUser('calendar-once@example.com', '단일기록테스터');
+    const gRes = await createGarment(user.token, user.defaultCloset, '블랙 울 코트');
+    assert.equal(gRes.status, 201);
+    const garmentId = Number(gRes.body.garment?.id);
+
+    const postLog = (wornDate: string, extra: Record<string, unknown> = {}) =>
+      fetch(`${baseUrl}/api/calendar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          closet_owner: user.defaultCloset,
+          worn_date: wornDate,
+          item_ids: [garmentId],
+          status: 'worn',
+          weather_summary: '맑음',
+          temp_c: 5,
+          note: '아침 코디',
+          ...extra,
+        }),
+      });
+
+    // 1) Sequential posts with only_if_no_worn_log: true -> 201 then 409 ALREADY_LOGGED with GET shape log
+    const first = await postLog('2026-12-20', { only_if_no_worn_log: true });
+    assert.equal(first.status, 201);
+    const firstBody = (await first.json()) as { ok: boolean; id: number };
+    assert.equal(firstBody.ok, true);
+
+    const second = await postLog('2026-12-20', {
+      only_if_no_worn_log: true,
+      note: '두 번째 시도',
+    });
+    assert.equal(second.status, 409);
+    const secondBody = (await second.json()) as {
+      ok: boolean;
+      error: string;
+      log: {
+        id: number;
+        worn_date: string;
+        status: string;
+        item_ids: number[];
+        items: Array<{ id: number }>;
+        note: string;
+      };
+    };
+    assert.equal(secondBody.ok, false);
+    assert.equal(secondBody.error, 'ALREADY_LOGGED');
+    assert.equal(Number(secondBody.log.id), Number(firstBody.id));
+    assert.equal(secondBody.log.worn_date, '2026-12-20');
+    assert.equal(secondBody.log.status, 'worn');
+    assert.deepEqual(secondBody.log.item_ids, [garmentId]);
+    assert.equal(Array.isArray(secondBody.log.items), true);
+    assert.equal(secondBody.log.items.length, 1);
+    assert.equal(Number(secondBody.log.items[0].id), garmentId);
+    assert.equal(secondBody.log.note, '아침 코디');
+
+    // 2) Two simultaneous posts with only_if_no_worn_log: true -> exactly one log
+    const [raceA, raceB] = await Promise.all([
+      postLog('2026-12-21', { only_if_no_worn_log: true }),
+      postLog('2026-12-21', { only_if_no_worn_log: true }),
+    ]);
+    const sortedStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+    assert.deepEqual(sortedStatuses, [201, 409]);
+    const winner = raceA.status === 201 ? raceA : raceB;
+    const loser = raceA.status === 409 ? raceA : raceB;
+    const winnerBody = (await winner.json()) as { id: number };
+    const loserBody = (await loser.json()) as { error: string; log: { id: number } };
+    assert.equal(loserBody.error, 'ALREADY_LOGGED');
+    assert.equal(Number(loserBody.log.id), Number(winnerBody.id));
+
+    // 3) Without only_if_no_worn_log -> two logs on the same day remain allowed
+    const freeA = await postLog('2026-12-22');
+    const freeB = await postLog('2026-12-22');
+    assert.equal(freeA.status, 201);
+    assert.equal(freeB.status, 201);
+    const freeABody = (await freeA.json()) as { id: number };
+    const freeBBody = (await freeB.json()) as { id: number };
+    assert.notEqual(Number(freeABody.id), Number(freeBBody.id));
+
+    const calRes = await fetch(
+      `${baseUrl}/api/calendar?closet=${encodeURIComponent(user.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${user.token}` } }
+    );
+    assert.equal(calRes.status, 200);
+    const calBody = (await calRes.json()) as { logs: Array<{ worn_date: string; status: string }> };
+    const countFor = (date: string) =>
+      calBody.logs.filter((l) => String(l.worn_date).slice(0, 10) === date && l.status === 'worn')
+        .length;
+    assert.equal(countFor('2026-12-20'), 1);
+    assert.equal(countFor('2026-12-21'), 1);
+    assert.equal(countFor('2026-12-22'), 2);
+
+    // 4) Edits that race on the date of one log all land on a fresh read, none is lost or answered with an error
+    const patchLog = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/calendar/${freeABody.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify(body),
+      });
+    const raced = await Promise.all([
+      patchLog({ worn_date: '2026-12-19' }),
+      patchLog({ note: '날짜 이동 중 메모' }),
+      patchLog({ status: 'planned' }),
+    ]);
+    assert.deepEqual(raced.map((r) => r.status), [200, 200, 200]);
+    const settled = (await (await patchLog({})).json()) as {
+      log: { worn_date: string; note: string; status: string };
+    };
+    assert.equal(settled.log.worn_date, '2026-12-19');
+    assert.equal(settled.log.note, '날짜 이동 중 메모');
+    assert.equal(settled.log.status, 'planned');
+  });
+
+  it('guards DELETE /api/calendar/:id with expect and returns stored GET-shaped log on only_if_no_worn_log POST', async () => {
+    const user = await registerEmailUser('calendar-expect@example.com', '조건삭제테스터');
+    const g1Res = await createGarment(user.token, user.defaultCloset, '차콜 울 블레이저');
+    const g2Res = await createGarment(user.token, user.defaultCloset, '아이보리 셔츠', {
+      category: 'top',
+      subcategory: 'shirt',
+    });
+    assert.equal(g1Res.status, 201);
+    assert.equal(g2Res.status, 201);
+    const g1Id = Number(g1Res.body.garment?.id);
+    const g2Id = Number(g2Res.body.garment?.id);
+
+    const postOnce = async (wornDate: string, extra: Record<string, unknown> = {}) => {
+      const res = await fetch(`${baseUrl}/api/calendar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          closet_owner: user.defaultCloset,
+          worn_date: wornDate,
+          item_ids: [g1Id],
+          status: 'worn',
+          weather_summary: '구름 조금',
+          temp_c: 4,
+          note: '아침 코디 기록',
+          only_if_no_worn_log: true,
+          ...extra,
+        }),
+      });
+      assert.equal(res.status, 201);
+      return (await res.json()) as {
+        ok: boolean;
+        id: number;
+        log: {
+          id: number;
+          worn_date: string;
+          status: string;
+          item_ids: number[];
+          items: Array<{ id: number }>;
+          outfit_id: number | null;
+          note: string;
+          weather_summary: string;
+          temp_c: number | null;
+        };
+      };
+    };
+
+    const deleteWithBody = (logId: number, body?: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/calendar/${logId}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+
+    const listLogIds = async () => {
+      const calRes = await fetch(
+        `${baseUrl}/api/calendar?closet=${encodeURIComponent(user.defaultCloset)}`,
+        { headers: { Authorization: `Bearer ${user.token}` } }
+      );
+      assert.equal(calRes.status, 200);
+      const calBody = (await calRes.json()) as { logs: Array<{ id: number }> };
+      return new Set(calBody.logs.map((row) => Number(row.id)));
+    };
+
+    // 1) POST with only_if_no_worn_log returns stored log in GET shape
+    const created = await postOnce('2026-12-23');
+    assert.equal(created.ok, true);
+    assert.equal(Number(created.log.id), Number(created.id));
+    assert.equal(created.log.worn_date, '2026-12-23');
+    assert.equal(created.log.status, 'worn');
+    assert.deepEqual(created.log.item_ids, [g1Id]);
+    assert.equal(Array.isArray(created.log.items), true);
+    assert.equal(Number(created.log.items[0].id), g1Id);
+    assert.equal(created.log.outfit_id, null);
+    assert.equal(created.log.note, '아침 코디 기록');
+    assert.equal(created.log.weather_summary, '구름 조금');
+    assert.equal(Number(created.log.temp_c), 4);
+
+    const baseExpect = {
+      worn_date: created.log.worn_date,
+      status: created.log.status,
+      item_ids: created.log.item_ids,
+      outfit_id: created.log.outfit_id,
+      note: created.log.note,
+      weather_summary: created.log.weather_summary,
+      temp_c: created.log.temp_c,
+    };
+
+    // 2) Changed note, weather_summary, temp_c, and item_ids each give 409 LOG_CHANGED and keep the log
+    const mismatches = [
+      { ...baseExpect, note: '수정된 메모' },
+      { ...baseExpect, weather_summary: '비 예보' },
+      { ...baseExpect, temp_c: 9 },
+      { ...baseExpect, temp_c: null },
+      { ...baseExpect, item_ids: [g2Id] },
+      { ...baseExpect, item_ids: [g1Id, g2Id] },
+      { ...baseExpect, worn_date: '2026-12-24' },
+      { ...baseExpect, status: 'planned' },
+    ];
+    for (const expectPayload of mismatches) {
+      const res = await deleteWithBody(created.id, { expect: expectPayload });
+      assert.equal(res.status, 409);
+      const body = (await res.json()) as { ok: boolean; error: string };
+      assert.equal(body.ok, false);
+      assert.equal(body.error, 'LOG_CHANGED');
+      assert.equal((await listLogIds()).has(Number(created.id)), true);
+    }
+
+    // 3) Matching expect deletes the log and reconciles wear_count
+    const matchRes = await deleteWithBody(created.id, { expect: baseExpect });
+    assert.equal(matchRes.status, 200);
+    const matchBody = (await matchRes.json()) as { ok: boolean };
+    assert.equal(matchBody.ok, true);
+    assert.equal((await listLogIds()).has(Number(created.id)), false);
+
+    // 4) Deleting again returns 404
+    const goneRes = await deleteWithBody(created.id, { expect: baseExpect });
+    assert.equal(goneRes.status, 404);
+
+    // 5) Normalized equivalent expect matches and deletes (10-char date, sorted unique ids, trimmed text, numeric temp)
+    const normCreated = await postOnce('2026-12-24', { item_ids: [g2Id, g1Id] });
+    const normRes = await deleteWithBody(normCreated.id, {
+      expect: {
+        worn_date: '2026-12-24T00:00:00.000Z',
+        status: 'worn',
+        item_ids: [g1Id, g2Id, g1Id],
+        outfit_id: null,
+        note: '  아침 코디 기록  ',
+        weather_summary: '  구름 조금  ',
+        temp_c: '4',
+      },
+    });
+    assert.equal(normRes.status, 200);
+    assert.equal((await listLogIds()).has(Number(normCreated.id)), false);
+
+    // 6) Without expect still deletes for existing callers
+    const plainCreated = await postOnce('2026-12-25');
+    const plainRes = await deleteWithBody(plainCreated.id);
+    assert.equal(plainRes.status, 200);
+    assert.equal((await listLogIds()).has(Number(plainCreated.id)), false);
+  });
+
   it('produces real Shared Closet partnerInsight for co-members in POST /api/shopping/analyze', async () => {
     const alice = await registerEmailUser('alice-shared@example.com', '민지');
     const bob = await registerEmailUser('bob-shared@example.com', '준호');
