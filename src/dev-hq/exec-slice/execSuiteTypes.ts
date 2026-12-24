@@ -1,3 +1,4 @@
+import type { HqAgentSourceKind } from '../../shared/hqAgentEvent.ts';
 import type { BoardOffice, BoardSpeech } from './devLiveBoardModel.ts';
 /** Public and shared types for the exec-suite renderer modules. */
 /**
@@ -89,6 +90,8 @@ export interface ExecLiveActorState {
   readonly targetRef: string | null;
   readonly actionMeaningKo: string | null;
   readonly actionLocationLabelKo: string;
+  readonly statusSource: HqAgentSourceKind;
+  readonly speechSource: HqAgentSourceKind;
 }
 
 export interface ExecSuiteSnapshot {
@@ -113,6 +116,7 @@ export type ActorStatusTone = 'working' | 'break' | 'blocked' | 'approval' | 'id
 export interface ActorStatusChip {
   readonly tone: ActorStatusTone;
   readonly text: string;
+  readonly source?: HqAgentSourceKind;
 }
 
 export interface PlatformBridgeVisualEvent {
@@ -123,6 +127,7 @@ export interface PlatformBridgeVisualEvent {
   readonly targetRef?: string | null;
   readonly meaningKo?: string | null;
   readonly sourceApp?: string;
+  readonly sourceKind?: HqAgentSourceKind;
   readonly title: string;
   readonly externalUrl?: string | null;
   readonly workIntensity?: number;
@@ -147,7 +152,7 @@ export interface ExecSuiteController {
   applyOfficePack: (pack: OfficePackManifest) => void;
   setOledTelemetry: (telemetry: OledWarRoomTelemetry) => void;
   playSoundCue: (cue: OfficeSoundCue) => void;
-  triggerRelayBriefing: (headline: string, sourceApp?: string) => void;
+  triggerRelayBriefing: (headline: string, sourceApp?: string, sourceKind?: HqAgentSourceKind) => void;
   focusPreset: (preset: SliceCameraPreset) => void;
   zoomBy: (factor: number) => void;
   resetCamera: () => void;
@@ -160,7 +165,7 @@ export interface ExecSuiteController {
   walkAgentToPoint: (agentId: ExecId, u: number, v: number, speech?: string) => void;
   handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
   hydrateExternalEvents: (events: readonly PlatformBridgeVisualEvent[]) => void;
-  syncExternalTelemetry: (events: readonly { actorId: string; textKo: string }[]) => void;
+  syncExternalTelemetry: (events: readonly { actorId: string; textKo: string; sourceKind?: HqAgentSourceKind }[]) => void;
   getSnapshot: () => ExecSuiteSnapshot;
   destroy: () => void;
 }

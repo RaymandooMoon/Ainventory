@@ -155,7 +155,7 @@ export function renderDrawers(
 export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, initialProbeDone, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount } = v;
+  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, initialProbeDone, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount } = v;
   return (
 !hudHidden && !publicViewMode && (
         <footer
@@ -259,10 +259,10 @@ export function renderBottomDock(
             <div className="exec-slice-ops-status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', fontSize: 11, minWidth: 0, overflowX: 'auto' }}>
               <span style={{ fontWeight: 700, color: bridgeConnected ? '#4ADE80' : '#D6B889', whiteSpace: 'nowrap' }}>
                 <span className="exec-slice-label-desktop">
-                  {bridgeConnected ? '● 실전 관제 연결됨' : '○ 로컬 스탠드얼론'}
+                  {bridgeConnected ? '● 사옥 신호 연결됨' : '○ 사옥 신호 연결 안 됨'}
                 </span>
                 <span className="exec-slice-label-mobile">
-                  {bridgeConnected ? '● 관제 연결' : '○ 로컬'}
+                  {bridgeConnected ? '● 신호 연결' : '○ 신호 없음'}
                 </span>
               </span>
               <button
@@ -290,7 +290,7 @@ export function renderBottomDock(
                 결재 대기 {approvals.length} · 명령 큐 {pendingCommandCount}
               </button>
               <span className="exec-slice-ops-meta" style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                커넥터 {initialProbeDone ? `${healthyIntegrations}/6` : '측정 중'} · 에이전트 {pack.agents.length}명
+                연동 {initialProbeDone ? `${Object.keys(integrations).length}곳 중 ${healthyIntegrations}곳 응답` : '측정 중'} · 연출 캐릭터 {pack.agents.length}명
               </span>
               <span
                 className="exec-slice-headline"

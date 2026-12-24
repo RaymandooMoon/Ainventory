@@ -12,6 +12,7 @@ import type { HqView } from './hqView.ts';
 
 export const CharmPageLazy = lazy(() => import('./charm/CharmPage.tsx').then((m) => ({ default: m.CharmPage })));
 export const LegalPageLazy = lazy(() => import('./legal/LegalPage.tsx').then((m) => ({ default: m.LegalPage })));
+export const DemoPageLazy = lazy(() => import('./DemoPage.tsx').then((m) => ({ default: m.DemoPage })));
 
 const HQ_DOCUMENT_TITLES: Readonly<Record<HqLang, Readonly<Record<HqView, string>>>> = Object.freeze({
   en: {
@@ -19,12 +20,14 @@ const HQ_DOCUMENT_TITLES: Readonly<Record<HqLang, Readonly<Record<HqView, string
     charm: 'Mooncrew — Charm',
     privacy: 'Mooncrew — Privacy',
     terms: 'Mooncrew — Terms',
+    demo: 'Mooncrew — Demo',
   },
   ko: {
     connect: 'Mooncrew — AI 연결하기',
     charm: 'Mooncrew — 참 뷰',
     privacy: 'Mooncrew — 개인정보처리방침',
     terms: 'Mooncrew — 이용약관',
+    demo: 'Mooncrew — 시연',
   },
 });
 
@@ -47,7 +50,13 @@ export function HqRoot({ search, charmFlag }: { search: string; charmFlag: strin
   if (view === 'connect') return <ConnectPage initialLang={initialLang} />;
   return (
     <Suspense fallback={null}>
-      {view === 'charm' ? <CharmPageLazy initialLang={initialLang} /> : <LegalPageLazy doc={view} search={search} />}
+      {view === 'charm' ? (
+        <CharmPageLazy initialLang={initialLang} />
+      ) : view === 'demo' ? (
+        <DemoPageLazy initialLang={initialLang} />
+      ) : (
+        <LegalPageLazy doc={view} search={search} />
+      )}
     </Suspense>
   );
 }

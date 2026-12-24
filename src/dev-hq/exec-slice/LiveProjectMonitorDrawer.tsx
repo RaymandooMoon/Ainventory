@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
+import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { ExecLiveActorState } from './execSuiteRenderer.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
-import { DevLiveBoardPanel } from './DevLiveBoard.tsx';
+import { DevLiveBoardPanel, RecentEndedList } from './DevLiveBoard.tsx';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 
 export interface RealProjectRecentFile {
@@ -243,6 +245,9 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
   const borderSubtle = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.12)';
   const mutedText = isNoir ? '#A1A1AA' : '#52525B';
+  const boardLocale = devBoard?.locale ?? 'ko';
+  const boardCopy = devBoard?.copy ?? BOARD_ACTIVITY_COPY.ko;
+  const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
 
   return (
     <aside
@@ -473,6 +478,19 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
       {/* TAB 1: Live Executive Movements & Meanings */}
       {activeTab === 'movements' && (
         <>
+          {devBoard && devBoard.recentEndedTasks.length > 0 && (
+            <div className={`dev-board ${isNoir ? 'is-noir' : 'is-day'}`}>
+              <RecentEndedList
+                tasks={devBoard.recentEndedTasks}
+                locale={boardLocale}
+                copy={boardCopy}
+                now={devBoard.now}
+                isNoir={isNoir}
+                stale={devBoard.recentEndedStale}
+                lastCheckedIso={devBoard.recentEndedLastCheckedIso}
+              />
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {actors.map((actor) => {
               const areaLabel = AREA_LABELS_KO[actor.projectArea || ''] || '실무 운영';
@@ -532,8 +550,16 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   </div>
 
                   {/* Exact Meaning of Current Physical Action */}
-                  <div style={{ fontSize: 11.5, lineHeight: 1.42, fontWeight: 500 }}>
-                    {actor.actionMeaningKo || actor.lastBrainThought || actor.statusKo}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 5, fontSize: 11.5, lineHeight: 1.42, fontWeight: 500 }}>
+                    <span style={{ flexShrink: 0, marginTop: 2 }}>
+                      <SourceShapeSvg
+                        kind={actor.statusSource}
+                        size={12}
+                        cutoutColor={cutout}
+                        label={boardCopy.sourceKey.labels[actor.statusSource]}
+                      />
+                    </span>
+                    <span>{actor.actionMeaningKo || actor.lastBrainThought || actor.statusKo}</span>
                   </div>
 
                   {latestVmLog && (
@@ -751,6 +777,12 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, flexWrap: 'wrap' }}>
+                          <SourceShapeSvg
+                            kind={item.source === 'vm-session' || item.source === 'oauth-worker' || item.source === 'ain-talk' ? 'self_reported' : 'staged'}
+                            size={11}
+                            cutoutColor={cutout}
+                            label={boardCopy.sourceKey.labels[item.source === 'vm-session' || item.source === 'oauth-worker' || item.source === 'ain-talk' ? 'self_reported' : 'staged']}
+                          />
                           <strong>{item.agentName.split('(')[0].trim()}</strong>
                           <span
                             style={{
@@ -813,7 +845,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               {/* 2x2 Real Workspace KPI Grid */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
-                  <div style={{ fontSize: 10, color: mutedText }}>실제 소스 파일</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
+                    <SourceShapeSvg kind={projectSnapshot.collectedAtIso ? 'measured' : 'unknown'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.collectedAtIso ? 'measured' : 'unknown']} />
+                    <span>실제 소스 파일</span>
+                  </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     {projectSnapshot.workspace.totalTrackedFiles}
                   </div>
@@ -822,7 +857,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   </div>
                 </div>
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
-                  <div style={{ fontSize: 10, color: mutedText }}>운영 시크릿 준비율</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
+                    <SourceShapeSvg kind={projectSnapshot.secrets.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.secrets.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected']} />
+                    <span>운영 시크릿 준비율</span>
+                  </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     {projectSnapshot.secrets.readinessPct}%
                   </div>
@@ -831,7 +869,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   </div>
                 </div>
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
-                  <div style={{ fontSize: 10, color: mutedText }}>Stitch · UPM 계약</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
+                    <SourceShapeSvg kind={projectSnapshot.stitch.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.stitch.available && projectSnapshot.collectedAtIso ? 'measured' : 'not_connected']} />
+                    <span>Stitch · UPM 계약</span>
+                  </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     {projectSnapshot.stitch.screenCount} 스크린
                   </div>
@@ -840,7 +881,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                   </div>
                 </div>
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
-                  <div style={{ fontSize: 10, color: mutedText }}>실시간 운영 큐</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
+                    <SourceShapeSvg kind={projectSnapshot.collectedAtIso ? 'measured' : 'unknown'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.collectedAtIso ? 'measured' : 'unknown']} />
+                    <span>실시간 운영 큐</span>
+                  </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     결재 {projectSnapshot.liveOps.pendingApprovalsCount} · 큐 {projectSnapshot.liveOps.pendingCommandsCount}
                   </div>

@@ -1,5 +1,7 @@
 import '../devHq.css';
 import './execSuiteSlice.css';
+import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
+import { hasRecentMooncrewSignal } from './mooncrewOfficeBridge.ts';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -27,7 +29,13 @@ async function copyOfficeReadLink(tenantId: string, button: HTMLButtonElement): 
 export function renderPublicTopBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { pack, activeRoomId, execCount, boardroomCount, liveWeatherBadge, hourDisplay, handleSwitchRoom, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode } = v;
+  const { pack, activeRoomId, execCount, boardroomCount, liveWeatherBadge, hourDisplay, handleSwitchRoom, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode, mooncrew, liveOpsTasks, boardCopy, nowMs } = v;
+  const hasMeasured = liveOpsTasks.activeTasks.some((t) => t.evidence === 'measured');
+  const hasSelfReported = liveOpsTasks.activeTasks.some((t) => t.evidence === 'self_reported');
+  const pillSource = hasMeasured ? 'measured' : hasSelfReported ? 'self_reported' : 'staged';
+  const mooncrewIsLive =
+    mooncrew.office?.kind === 'ready' && hasRecentMooncrewSignal(mooncrew.office.agents, nowMs);
+  const pillCutout = isNoir ? '#0E0F12' : '#FFFFFF';
   return (
 !hudHidden && publicViewMode && (
         <header
@@ -104,16 +112,34 @@ export function renderPublicTopBar(
             )}
             <span
               style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
                 fontSize: 10.5,
                 fontWeight: 700,
                 padding: '2.5px 8px',
                 borderRadius: 999,
-                background: 'rgba(74, 222, 128, 0.16)',
-                color: '#4ADE80',
+                border: isNoir ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(24,24,27,0.14)',
+                background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.06)',
+                color: isNoir ? '#F4F4F5' : '#18181B',
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              {mooncrewMode ? '● LIVE · 내 AI 동료들' : `● LIVE · ${hourDisplay} · ${liveWeatherBadge}`}
+              {mooncrewMode ? (
+                mooncrewIsLive ? (
+                  '● LIVE · 내 AI 동료들'
+                ) : (
+                  <>
+                    <SourceShapeSvg kind="staged" size={11} cutoutColor={pillCutout} />
+                    <span>연출 · 내 AI 동료들</span>
+                  </>
+                )
+              ) : (
+                <>
+                  <SourceShapeSvg kind={pillSource} size={11} cutoutColor={pillCutout} />
+                  <span>{boardCopy.sourceKey.labels[pillSource]} · {hourDisplay} · {liveWeatherBadge}</span>
+                </>
+              )}
             </span>
           </div>
           <div className="exec-slice-header-controls">
@@ -146,7 +172,7 @@ export function renderPublicTopBar(
 export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, initialProbeDone, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations } = v;
+  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrations, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, initialProbeDone, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations } = v;
   return (
 !hudHidden && !publicViewMode && (
         <header
@@ -556,7 +582,7 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                {initialProbeDone ? `연동 허브 (${healthyIntegrations}/6)` : '연동 허브 (측정 중)'}
+                {initialProbeDone ? `연동 허브 (${healthyIntegrations}/${Object.keys(integrations).length})` : '연동 허브 (측정 중)'}
               </button>
 
               <button

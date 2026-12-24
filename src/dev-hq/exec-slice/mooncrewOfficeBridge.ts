@@ -3,6 +3,7 @@
  * whose agents sit at the suite's desks, and changes between two polls become the same
  * `PlatformBridgeVisualEvent`s the suite already animates (desk work, espresso break, alert, approval).
  */
+import { parseHqAgentEventTime } from '../../shared/hqAgentEvent.ts';
 import type { OfficePackAgentSpec, OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import type { ActorStatusChip, PlatformBridgeVisualEvent } from './execSuiteTypes.ts';
 import { CREW_PORTRAIT_ROOT, CREW_SPRITE_KEYS, CREW_SPRITE_ROOT, crewSpriteKeyFor, isCrewSpriteKey, type CrewSpriteKey } from './execCrewSprites.ts';
@@ -36,7 +37,24 @@ export interface MooncrewOfficeSnapshot {
 
 export const MOONCREW_MAX_SEATS = 6;
 export const MOONCREW_POLL_MS = 15_000;
+export const MOONCREW_LIVE_WINDOW_MS = 2 * 60_000;
 export const MOONCREW_REPORT_FRESH_MS = 30 * 60_000;
+
+/** True only when a real Mooncrew agent signal from the last 2 minutes exists. */
+export function hasRecentMooncrewSignal(
+  agents: readonly MooncrewOfficeAgent[] | null | undefined,
+  nowMs: number,
+): boolean {
+  if (!Array.isArray(agents)) return false;
+  for (const agent of agents) {
+    const raw = agent?.reportedStatus?.updatedAt;
+    const ts = parseHqAgentEventTime(raw);
+    if (ts !== null && nowMs - ts >= 0 && nowMs - ts <= MOONCREW_LIVE_WINDOW_MS) {
+      return true;
+    }
+  }
+  return false;
+}
 const DESK_SEATS = 3;
 const SOURCE_APP = 'mooncrew';
 

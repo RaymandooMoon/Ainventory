@@ -315,7 +315,9 @@ test('[UPM-OPS-06] Grand Boardroom 4th staff Prism stays stationed in boardroom-
 
   assert.equal(prism.roomId, 'boardroom-suite');
   assert.equal(prism.seatedInBoardroom, true);
-  assert.equal(prism.projectArea, 'stitch');
+  // A simulated character starts without any claim of real work.
+  assert.equal(prism.projectArea, null);
+  assert.equal(prism.statusSource, 'staged');
 
   // Even when rng < 0.35 and timer expires, Prism stays in boardroom-suite
   prism.timer = 0.01;

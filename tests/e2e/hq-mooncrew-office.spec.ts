@@ -9,7 +9,9 @@ test.describe('[UPM-HQ-06] Mooncrew office in the executive suite', () => {
     });
     await page.goto('/dev-slice/?source=mooncrew');
     await expect(page).toHaveTitle(/^Mooncrew/);
-    await expect(page.getByText('LIVE · 내 AI 동료들')).toBeVisible();
+    // 로그인하지 않은 화면의 움직임은 연출입니다. LIVE라고 적으면 안 됩니다.
+    await expect(page.getByText('연출 · 내 AI 동료들')).toBeVisible();
+    await expect(page.getByText('LIVE · 내 AI 동료들')).toHaveCount(0);
     await expect(page.getByTestId('slice-exit-public-view')).toHaveCount(0);
     await page.waitForTimeout(1500);
     expect(officePlatformCalls).toEqual([]);

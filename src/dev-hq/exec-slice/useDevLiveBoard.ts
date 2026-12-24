@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { officeReadHeaders } from './officeReadToken.ts';
 import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
-import { BUBBLE_TTL_MS, boardSpeechView, type BoardSpeech, ACTIVITY_TTL_MS, boardActivityView, type BoardActivityView, isDevBoardDto, readBoardLock, type DevBoardDto, type DevBoardLock } from './devLiveBoardModel.ts';
+import type { DevHqLiveTaskDto, DevHqLocale } from '../devHqTypes.ts';
+import {
+  BUBBLE_TTL_MS,
+  boardSpeechView,
+  type BoardSpeech,
+  ACTIVITY_TTL_MS,
+  boardActivityEntries,
+  boardActivityView,
+  type BoardActivityEntries,
+  type BoardActivityView,
+  isDevBoardDto,
+  readBoardLock,
+  type DevBoardDto,
+  type DevBoardLock,
+} from './devLiveBoardModel.ts';
 
 const POLL_MS = 30_000;
 
@@ -12,7 +26,12 @@ export interface DevLiveBoardState {
   /** Why the board is locked; only set while `status` is `locked`. */
   readonly lock: DevBoardLock | null;
   readonly now: number;
+  readonly locale: DevHqLocale;
   readonly activity: BoardActivityView;
+  readonly activityEntries: BoardActivityEntries;
+  readonly recentEndedTasks: readonly DevHqLiveTaskDto[];
+  readonly recentEndedStale: boolean;
+  readonly recentEndedLastCheckedIso: string | null;
   readonly speech: BoardSpeech;
   readonly copy: typeof BOARD_ACTIVITY_COPY.ko;
   readonly refreshing: boolean;
@@ -25,7 +44,19 @@ function returnedFromSignIn(): boolean {
 }
 
 /** Polls the board every 30 seconds while the tab is visible, and again right after signing in. */
-export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signedIn: boolean }): DevLiveBoardState {
+export function useDevLiveBoard({
+  enabled,
+  signedIn,
+  recentEndedTasks = [],
+  recentEndedStale = false,
+  recentEndedLastCheckedIso = null,
+}: {
+  enabled: boolean;
+  signedIn: boolean;
+  recentEndedTasks?: readonly DevHqLiveTaskDto[];
+  recentEndedStale?: boolean;
+  recentEndedLastCheckedIso?: string | null;
+}): DevLiveBoardState {
   const [now, setNow] = useState(Date.now);
   // Advance server time with a monotonic clock, independent of the device's wall clock.
   const serverOrigin = useRef(0);
@@ -37,8 +68,10 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   const awaitingSession = useRef<boolean>(cameBack);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef<number>(0);
 
   const load = useCallback(async (force: boolean) => {
+    const seq = ++requestSeqRef.current;
     abortRef.current?.abort();
     const abort = new AbortController();
     abortRef.current = abort;
@@ -52,7 +85,7 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
       });
       const refused = res.status === 401 || res.status === 403;
       const data: unknown = res.ok || refused ? await res.json().catch(() => null) : null;
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || seq !== requestSeqRef.current) return;
       if (refused) {
         setBoard(null);
         const next = readBoardLock(data, awaitingSession.current);
@@ -71,9 +104,9 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
         setStatus('error');
       }
     } catch {
-      if (!abort.signal.aborted) setStatus('error');
+      if (!abort.signal.aborted && seq === requestSeqRef.current) setStatus('error');
     } finally {
-      if (!abort.signal.aborted) setRefreshing(false);
+      if (!abort.signal.aborted && seq === requestSeqRef.current) setRefreshing(false);
     }
   }, []);
 
@@ -107,7 +140,7 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
   // A successful board response is the authority, including Google sessions independent
   // of the legacy HQ session flag. A refused response always clears the private view.
   const unlocked = enabled && board !== null;
-  const locale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
+  const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   const snapshot = board?.activity;
   const lines = board?.lines;
   const speakersWithLines = board?.speakersWithLines;
@@ -116,6 +149,10 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
     [lines, speakersWithLines, unlocked, now],
   );
   const activity = useMemo(() => boardActivityView(snapshot, unlocked, now, locale), [snapshot, unlocked, locale, now]);
+  const activityEntries = useMemo(
+    () => boardActivityEntries(snapshot, unlocked, now, locale),
+    [snapshot, unlocked, locale, now],
+  );
   useEffect(() => {
     if (!unlocked) return;
     // Expire even during a slow or failed refresh, independently of the network poll.
@@ -132,5 +169,5 @@ export function useDevLiveBoard({ enabled, signedIn }: { enabled: boolean; signe
     const timer = window.setTimeout(() => setNow(serverNow()), Math.max(0, Math.ceil(delay)));
     return () => window.clearTimeout(timer);
   }, [snapshot, lines, unlocked, now]);
-  return { status, board, lock, refreshing, refresh, activity, speech, now, copy: BOARD_ACTIVITY_COPY[locale] };
+  return { status, board, lock, refreshing, refresh, locale, activity, activityEntries, recentEndedTasks, recentEndedStale, recentEndedLastCheckedIso, speech, now, copy: BOARD_ACTIVITY_COPY[locale] };
 }

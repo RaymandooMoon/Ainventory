@@ -38,7 +38,8 @@
 
 .dev-board-strip[data-collapsed='true'] {
   width: auto;
-  padding: 0 16px;
+  max-width: calc(100vw - 16px);
+  padding: 0 12px;
 }
 
 .dev-board-strip[data-collapsed='true'] > .dev-board-note {
@@ -54,13 +55,156 @@
 }
 
 .dev-board button {
-  min-height: 32px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+
+.dev-board-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.dev-board-src {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  vertical-align: middle;
+  color: var(--board-text);
+  margin-right: 4px;
+}
+
+.dev-board-src[data-kind='not_connected'] {
+  color: var(--board-ask);
+}
+
+.dev-board-src[data-kind='unknown'] {
+  color: var(--board-muted);
+}
+
+.dev-source-key {
+  border-bottom: 1px solid var(--board-line);
+  margin-bottom: 4px;
+}
+
+.dev-board-strip[data-collapsed='true'] .dev-source-key {
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+.dev-board .dev-source-key-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 4px 0;
+  text-align: left;
+}
+
+.dev-source-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.dev-source-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dev-source-key-list {
+  margin: 0;
+  padding: 4px 0 8px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  border-top: 1px dashed var(--board-line);
+}
+
+.dev-source-key-list li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.dev-source-key-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.dev-source-key-num {
+  font-weight: 700;
+  color: var(--board-text);
+}
+
+.dev-source-key-desc {
+  display: block;
+  color: var(--board-muted);
+  overflow-wrap: anywhere;
+}
+
+.dev-board-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.dev-board-recent {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dev-board-recent li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--board-line);
+}
+
+.dev-board-recent-main {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dev-board-recent-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 11px;
+  color: var(--board-muted);
 }
 
 .dev-board .dev-board-title {
@@ -93,6 +237,9 @@
 }
 
 .dev-board-count dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   color: var(--board-muted);
   font-size: 11px;
 }
@@ -122,9 +269,18 @@
 
 .dev-board-tasks li {
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   padding: 4px 0;
+}
+
+.dev-board-task-main {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .dev-board-ellipsis {
@@ -148,8 +304,14 @@
 .dev-board-foot {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 16px;
+  gap: 4px 12px;
   font-size: 11px;
+}
+
+.dev-board-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .dev-board-panel {

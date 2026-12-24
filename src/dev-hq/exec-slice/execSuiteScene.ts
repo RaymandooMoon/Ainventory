@@ -653,6 +653,8 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       targetRef: a.targetRef,
       actionMeaningKo: a.actionMeaningKo,
       actionLocationLabelKo: describeAgentActionLocationKo(a),
+      statusSource: a.statusSource,
+      speechSource: a.speechSource,
     };
   }
 

@@ -55,6 +55,7 @@ const EN = {
   crewTap2: 'Monitor is warm.',
   crewTap3: 'Saved you a desk.',
   crewTap4: 'Oh, hi there!',
+  demoLink: 'See a 90-second demo first',
 } as const;
 
 export type HqCopyKey = keyof typeof EN;
@@ -108,6 +109,7 @@ const KO: Record<HqCopyKey, string> = {
   crewTap2: '모니터 예열 끝.',
   crewTap3: '빈자리 하나 있어요.',
   crewTap4: '어, 반가워요!',
+  demoLink: '연결하기 전에 90초 시연 보기',
 };
 
 export const HQ_COPY: Readonly<Record<HqLang, Readonly<Record<HqCopyKey, string>>>> = Object.freeze({ en: EN, ko: KO });

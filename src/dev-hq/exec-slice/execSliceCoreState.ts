@@ -10,6 +10,8 @@ import {
 } from '../../office-platform/officePackSchema.ts';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { ExternalBrainDecision, SliceWeatherKind, SliceWeatherLevel } from './execAutonomousLife.ts';
+import type { DevHqLiveTaskDto } from '../devHqTypes.ts';
+import type { ActorStatusChip } from './execSuiteTypes.ts';
 import {
   type ExecLiveActorState,
   type ExecSuiteController,
@@ -63,7 +65,7 @@ export function useSliceCoreState() {
   const [solarHour, setSolarHour] = useState<number>(21.0);
   const [weather, setWeather] = useState<SliceWeatherKind>('clear');
   const [weatherLevel, setWeatherLevel] = useState<SliceWeatherLevel>(2);
-  const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('서울 LIVE');
+  const [liveWeatherBadge, setLiveWeatherBadge] = useState<string>('날씨 확인 중');
   const [curtainsClosed, setCurtainsClosed] = useState<boolean>(false);
   const [lightsMode, setLightsMode] = useState<LightsMode>('auto');
   const [preset, setPreset] = useState<SliceCameraPreset>('ALL');
@@ -74,7 +76,14 @@ export function useSliceCoreState() {
   const [ainTalkOpen, setAinTalkOpen] = useState<boolean>(false);
   const [castingStudioOpen, setCastingStudioOpen] = useState<boolean>(false);
   const [chairmanAuthenticated, setChairmanAuthenticated] = useState<boolean>(false);
-  const [liveTelemetryChips, setLiveTelemetryChips] = useState<Readonly<Record<string, { readonly tone: 'working' | 'break' | 'blocked' | 'approval' | 'idle'; readonly text: string }>>>({});
+  const [liveTelemetryChips, setLiveTelemetryChips] = useState<Readonly<Record<string, ActorStatusChip>>>({});
+  const [liveOpsTasks, setLiveOpsTasks] = useState<{
+    readonly activeTasks: readonly DevHqLiveTaskDto[];
+    readonly recentCompletedTasks: readonly DevHqLiveTaskDto[];
+    readonly loadError: boolean;
+    readonly lastCheckedIso: string | null;
+  }>({ activeTasks: [], recentCompletedTasks: [], loadError: false, lastCheckedIso: null });
+  const [sourceKeyOpen, setSourceKeyOpen] = useState<boolean>(false);
   const [spatialToast, setSpatialToast] = useState<string | null>(null);
   const [projectSnapshot, setProjectSnapshot] = useState<RealProjectSnapshotDto | null>(null);
   const [projectRefreshing, setProjectRefreshing] = useState<boolean>(false);
@@ -492,5 +501,5 @@ export function useSliceCoreState() {
   );
 
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler
-  return { canvasRef, ctrlRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, castingStudioOpen, setCastingStudioOpen, handleApplyExecutiveCasting, handleResetExecutiveCasting, chairmanAuthenticated, setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, spatialToast, setSpatialToast, projectSnapshot, setProjectSnapshot, projectRefreshing, setProjectRefreshing, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, workerStatus, setWorkerStatus, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, triggerAgentBrainThink, handleUpdateAgentBrain };
+  return { canvasRef, ctrlRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, castingStudioOpen, setCastingStudioOpen, handleApplyExecutiveCasting, handleResetExecutiveCasting, chairmanAuthenticated, setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks, sourceKeyOpen, setSourceKeyOpen, spatialToast, setSpatialToast, projectSnapshot, setProjectSnapshot, projectRefreshing, setProjectRefreshing, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, workerStatus, setWorkerStatus, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, triggerAgentBrainThink, handleUpdateAgentBrain };
 }
