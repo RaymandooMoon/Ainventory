@@ -43,6 +43,8 @@ export interface LaundryBasketState {
 export interface LaundryPushOptions {
   recordCompletionNotice?: boolean;
   dropCompletionIdsOnConflict?: readonly string[];
+  handledCompletionIds?: readonly string[];
+  isCallerContextActive?: () => boolean;
 }
 
 export interface LaundryPushResult {
@@ -703,9 +705,22 @@ async function executeLaundryBasketPush(
     const afterLocal = loadLaundryBasket(cleanKey, memberId);
     const combinedPending = mergeLaundryCompletions(afterLocal.completions, completionsToSend);
     const remaining = combinedPending.filter((c) => !confirmedIds.has(c.id));
-    const newNotice = options?.recordCompletionNotice
-      ? buildLaundryCompletionNotice(receipts, completionsToSend, confirmedIds)
-      : undefined;
+    const isCallerContextActive = options?.isCallerContextActive;
+    const callerStillActive =
+      getCurrentDeviceMemberId() === memberId &&
+      (isCallerContextActive ? isCallerContextActive() : true);
+    const rawHandledIds = options?.handledCompletionIds;
+    const handledIds =
+      callerStillActive && rawHandledIds && rawHandledIds.length > 0
+        ? new Set(rawHandledIds)
+        : undefined;
+    const noticeIds = handledIds
+      ? new Set(Array.from(confirmedIds).filter((id) => !handledIds.has(id)))
+      : confirmedIds;
+    const newNotice =
+      options?.recordCompletionNotice !== false && noticeIds.size > 0
+        ? buildLaundryCompletionNotice(receipts, completionsToSend, noticeIds)
+        : undefined;
     const completionNotice = mergeLaundryCompletionNotices(afterLocal.completionNotice, newNotice);
     const mergedRemote = mergeRemoteWithPendingCompletions(sanitizeState(res.basket), remaining);
     const persisted = persistLaundryBasket(

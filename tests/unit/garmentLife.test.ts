@@ -20,6 +20,7 @@ import {
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
   syncLaundryBasketWithServer,
+  toggleLaundryBasketItem,
 } from '../../src/services/laundryBasketStore.ts';
 import {
   enqueueOfflineMutation,
@@ -1187,6 +1188,160 @@ describe('laundryBasketStore per-member and per-closet completion isolation', ()
         (pushRes.state.completions || []).map((c) => c.id),
         ['c_still_pending']
       );
+    })
+  );
+
+  it(
+    'records a HISTORY_FULL notice when an add-garment push carries an older pending completion',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      const olderComp = { id: 'c_old_full', washDate: '2026-12-20', garmentIds: [10] };
+      markLaundryItemsWashed([10], olderComp, 'closet_a');
+      const { state, added } = toggleLaundryBasketItem(20, 'closet_a');
+      assert.equal(added, true);
+      assert.deepEqual(state.garmentIds, [20]);
+
+      const sentBodies: Array<Record<string, unknown>> = [];
+      const res = await pushLaundryBasketToServer('closet_a', state, async (_path, init) => {
+        sentBodies.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return {
+          ok: true,
+          basket: {
+            garmentIds: [20],
+            lastWashedByGarmentId: { '10': '2026-12-20' },
+            version: 2,
+            initialized: true,
+          },
+          completions: [
+            { id: olderComp.id, status: 'rejected', reason: 'HISTORY_FULL', skippedGarmentIds: [10] },
+          ],
+        };
+      });
+
+      assert.equal(res.ok, true);
+      assert.equal(sentBodies.length, 1);
+      assert.deepEqual(
+        (sentBodies[0].completions as Array<{ id: string }>).map((c) => c.id),
+        [olderComp.id]
+      );
+      assert.equal(loadLaundryBasket('closet_a', 101).completions, undefined);
+      assert.deepEqual(loadLaundryBasket('closet_a', 101).completionNotice, {
+        historyFullCount: 1,
+        noAccessCount: 0,
+      });
+      assert.deepEqual(consumeLaundryCompletionNotice('closet_a', 101), {
+        historyFullCount: 1,
+        noAccessCount: 0,
+      });
+      assert.equal(consumeLaundryCompletionNotice('closet_a', 101), null);
+    })
+  );
+
+  it(
+    'counts only the older rejected completion in the persisted notice when caller handles its new one',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      const olderComp = { id: 'c_older_rej', washDate: '2026-12-20', garmentIds: [10] };
+      const newComp = { id: 'c_new_rej', washDate: '2026-12-24', garmentIds: [20, 21] };
+      markLaundryItemsWashed([10], olderComp, 'closet_a');
+      const afterNew = markLaundryItemsWashed([20, 21], newComp, 'closet_a');
+
+      const res = await pushLaundryBasketToServer(
+        'closet_a',
+        afterNew,
+        async () => ({
+          ok: true,
+          basket: {
+            garmentIds: [],
+            lastWashedByGarmentId: {},
+            version: 3,
+            initialized: true,
+          },
+          completions: [
+            { id: olderComp.id, status: 'rejected', reason: 'HISTORY_FULL', skippedGarmentIds: [10] },
+            { id: newComp.id, status: 'rejected', reason: 'HISTORY_FULL', skippedGarmentIds: [20, 21] },
+          ],
+        }),
+        {
+          handledCompletionIds: [newComp.id],
+          isCallerContextActive: () => true,
+        }
+      );
+
+      assert.equal(res.ok, true);
+      assert.equal(loadLaundryBasket('closet_a', 101).completions, undefined);
+      assert.deepEqual(
+        (res.completions || []).map((r) => r.id),
+        [olderComp.id, newComp.id]
+      );
+      assert.deepEqual(loadLaundryBasket('closet_a', 101).completionNotice, {
+        historyFullCount: 1,
+        noAccessCount: 0,
+      });
+      assert.deepEqual(consumeLaundryCompletionNotice('closet_a', 101), {
+        historyFullCount: 1,
+        noAccessCount: 0,
+      });
+      assert.equal(consumeLaundryCompletionNotice('closet_a', 101), null);
+    })
+  );
+
+  it(
+    'stores the completion notice for the original closet when the closet switches in flight',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      let activeCloset = 'closet_a';
+      const closetEvents: Array<string | undefined> = [];
+      const prevDispatch = window.dispatchEvent;
+      window.dispatchEvent = (ev: Event) => {
+        if (ev.type === LAUNDRY_BASKET_EVENT) {
+          closetEvents.push((ev as CustomEvent<{ closetKey?: string }>).detail?.closetKey);
+        }
+        return prevDispatch.call(window, ev);
+      };
+
+      const newComp = { id: 'c_inflight_switch', washDate: '2026-12-24', garmentIds: [30, 31] };
+      const next = markLaundryItemsWashed([30, 31], newComp, 'closet_a');
+      closetEvents.length = 0;
+
+      const res = await pushLaundryBasketToServer(
+        'closet_a',
+        next,
+        async () => {
+          activeCloset = 'closet_b';
+          return {
+            ok: true,
+            basket: {
+              garmentIds: [],
+              lastWashedByGarmentId: {},
+              version: 2,
+              initialized: true,
+            },
+            completions: [
+              { id: newComp.id, status: 'rejected', reason: 'HISTORY_FULL', skippedGarmentIds: [30, 31] },
+            ],
+          };
+        },
+        {
+          handledCompletionIds: [newComp.id],
+          isCallerContextActive: () => activeCloset === 'closet_a',
+        }
+      );
+
+      assert.equal(res.ok, true);
+      assert.equal(activeCloset, 'closet_b');
+      assert.deepEqual(closetEvents, ['closet_a']);
+      assert.equal(loadLaundryBasket('closet_a', 101).completions, undefined);
+      assert.deepEqual(loadLaundryBasket('closet_a', 101).completionNotice, {
+        historyFullCount: 2,
+        noAccessCount: 0,
+      });
+      assert.equal(loadLaundryBasket('closet_b', 101).completionNotice, undefined);
+      assert.deepEqual(consumeLaundryCompletionNotice('closet_a', 101), {
+        historyFullCount: 2,
+        noAccessCount: 0,
+      });
+      assert.equal(consumeLaundryCompletionNotice('closet_a', 101), null);
     })
   );
 });

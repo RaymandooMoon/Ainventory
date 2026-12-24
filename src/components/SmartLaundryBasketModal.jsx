@@ -232,17 +232,23 @@ export default function SmartLaundryBasketModal({
 
         let completionNotice = null;
         if (!isSample && hasSession) {
+          const isSameContext = () =>
+            activeClosetRef.current === closetAtSubmit &&
+            getCurrentDeviceMemberId() === memberAtSubmit;
+          const newCompIds = newCompletions.map((c) => c.id);
           const result = await pushLaundryBasketToServer(
             closetAtSubmit,
             next,
             apiFetch,
-            newCompletions.length > 0
-              ? { dropCompletionIdsOnConflict: newCompletions.map((c) => c.id) }
+            newCompIds.length > 0
+              ? {
+                  dropCompletionIdsOnConflict: newCompIds,
+                  handledCompletionIds: newCompIds,
+                  isCallerContextActive: isSameContext,
+                }
               : undefined
           );
-          const sameContext =
-            activeClosetRef.current === closetAtSubmit &&
-            getCurrentDeviceMemberId() === memberAtSubmit;
+          const sameContext = isSameContext();
           if (!result.ok) {
             if (result.conflict) {
               if (sameContext) setBasket(result.state);
