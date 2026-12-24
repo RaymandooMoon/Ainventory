@@ -21,6 +21,7 @@ import {
   computePaletteBalanceScore,
   resolveGarmentTempRange,
 } from './outfitStylingScoring.js';
+import { englishGarmentName } from '../utils/i18n.ts';
 
 const DISPLAY_SLOT_ORDER = [
   'outer',
@@ -590,7 +591,7 @@ export function buildOutfitExplanation({
       slotLabelEn: labels.en,
       garmentId: gid,
       name: String(garment.name || garment.name_en || ''),
-      nameEn: String(garment.name_en || garment.name || ''),
+      nameEn: englishGarmentName(garment),
       imageUrl: String(garment.cutout_url || garment.image_url || ''),
       colorName: String(garment.color_name || ''),
       colorHex: String(garment.color_hex || ''),

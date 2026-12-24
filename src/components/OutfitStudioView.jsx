@@ -38,6 +38,7 @@ import {
   syncLiveWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
 import {
+  englishGarmentName,
   localizeApiMessage,
   localizeColorName,
   localizeGarmentName,
@@ -2088,7 +2089,7 @@ export default function OutfitStudioView({
       tx(
         lang,
         `${ownedMatch.name}(으)로 바로 교체했어요.`,
-        `Swapped to ${ownedMatch.name_en || ownedMatch.name}.`
+        `Swapped to ${englishGarmentName(ownedMatch)}.`
       )
     );
   };

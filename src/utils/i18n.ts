@@ -257,6 +257,12 @@ const COLOR_KO_TO_EN: Readonly<Record<string, string>> = {
   에스프레소: 'Espresso',
   토프: 'Taupe',
   샴페인: 'Champagne',
+  '네이비/레드 체크': 'Navy/Red Check',
+  '누드 베이지': 'Nude Beige',
+  그린: 'Green',
+  '화이트/블랙': 'White/Black',
+  '차콜 블랙': 'Charcoal Black',
+  '아이보리 화이트': 'Ivory White',
 };
 
 const COLOR_PREFIXES_SORTED = [...Object.keys(COLOR_KO_TO_EN)].sort((a, b) => b.length - a.length);
@@ -360,6 +366,31 @@ const EXACT_GARMENT_KO_TO_EN: Readonly<Record<string, string>> = {
   '에스프레소 스웨이드 숏 미드 블루종 자켓': 'Espresso Suede Short Mid Blouson Jacket',
   '카멜 헤어 더블 브레스티드 오버코트': 'Camel Hair Double-Breasted Overcoat',
   '다크 네이비 버진 울 체스터필드 코트': 'Dark Navy Virgin Wool Chesterfield Coat',
+  // Underwear, socks & sheer slip seeds (`server/db.js`)
+  '힙합 로고 밴드 블랙 드로즈 언더웨어': 'Hip-Hop Logo-Band Black Boxer Briefs',
+  '네이비 체크 우븐 코튼 트렁크 복서': 'Navy Check Woven Cotton Boxer Trunks',
+  '누드 베이지 심리스 노라인 이너웨어 세트': 'Nude Beige Seamless No-Line Underwear Set',
+  '제트 블랙 레이스 브라렛 & 브리프 세트': 'Jet Black Lace Bralette & Brief Set',
+  '화이트 더블 스트라이프 스트릿 크루 삭스': 'White Double-Stripe Street Crew Socks',
+  '차콜 블랙 시어 나일론 드레스 크루 삭스': 'Charcoal Black Sheer Nylon Dress Crew Socks',
+  '화이트 시어 린넨 썸머 슬립 원피스': 'White Sheer Linen Summer Slip Dress',
+  '누드 실리콘 심리스 누브라': 'Nude Silicone Seamless Adhesive Bra',
+  '제트 블랙 레이저컷 심리스 T팬티': 'Jet Black Laser-Cut Seamless Thong',
+  // Starter HD wardrobe catalog (`src/shared/starterStyleCatalog.js`)
+  '도브 그레이 이탈리안 울 싱글 블레이저': 'Dove Grey Italian Wool Single Blazer',
+  '미드나잇 네이비 테일러드 울 수트 블레이저': 'Midnight Navy Tailored Wool Suit Blazer',
+  '스톤 베이지 개버딘 싱글 트렌치 코트': 'Stone Beige Gabardine Single Trench Coat',
+  '화이트 이집트 코튼 포플린 드레스 셔츠': 'White Egyptian Cotton Poplin Dress Shirt',
+  '미드나잇 네이비 파인 피케 폴로 셔츠': 'Midnight Navy Fine Cotton Pique Polo',
+  '오트밀 브러시드 캐시미어 크루넥 니트': 'Oatmeal Brushed Cashmere Crewneck Knit',
+  '아이보리 멀버리 실크 드레이프 블라우스': 'Ivory Mulberry Silk Draped Blouse',
+  '차콜 울 원턱 테일러드 드레스 슬랙스': 'Charcoal Wool Single-Pleat Dress Slacks',
+  '인디고 재패니즈 셀비지 스트레이트 데님': 'Indigo Japanese Selvedge Straight Denim',
+  '차콜 파인 울 플리츠 미디 스커트': 'Charcoal Fine Wool Pleated Midi Skirt',
+  '미드나잇 네이비 울 원턱 드레스 슬랙스': 'Midnight Navy Wool Single-Pleat Dress Slacks',
+  '스톤 베이지 울 투턱 와이드 트라우저': 'Stone Beige Wool Double-Pleat Wide Trousers',
+  '오프화이트 풀그레인 레더 코트 스니커즈': 'Off-White Full-Grain Leather Court Sneakers',
+  '블랙 카프스킨 굿이어웰트 페니 로퍼': 'Black Calfskin Goodyear-Welted Penny Loafers',
 };
 
 const BRAND_KO_TO_EN: Readonly<Record<string, string>> = {
@@ -444,6 +475,41 @@ const MEMO_KO_TO_EN: Readonly<Record<string, string>> = {
     'Foolproof beige trench, white shirt, and charcoal slacks for transitional weather',
   '깔끔하고 편안한 주말 브런치 코디': 'Clean and relaxed weekend brunch outfit',
   '올리브 퀼팅 자켓에 포근한 크림 니트 매치': 'Olive quilted jacket paired with a cozy cream knit',
+  '럭셔리 스트릿 · 힙합 캐주얼 캡슐 아이템': 'Luxury Street & Hip-Hop Capsule Item',
+  '힙합 새깅 팬츠 스타일링에 최적화된 와이드 화이트 로고 밴드 남성 드로즈':
+    "Men's boxer briefs with a wide white logo waistband designed for low-slung hip-hop styling",
+  '스트릿·힙합 배기 데님 새깅 연출에 포인트가 되는 클래식 체크 우븐 트렁크':
+    'Classic checked woven boxer trunks that accent baggy denim in a low-slung street fit',
+  '얇은 화이트 원피스·린넨 슬립 착용 시 속옷선(VPL)과 비침을 최소화하는 레이저컷 심리스':
+    'Laser-cut seamless underwear that minimizes visible panty lines and show-through under sheer white dresses and linen slips',
+  '밝고 얇은 원피스/실크 스커트 착용 시 비침 및 레이스 라인(VPL) 시뮬레이션 확인용 블랙 레이스 세트':
+    'Black lace set to wear under light, bright dresses and silk skirts',
+  '스니커즈·쇼츠·새깅 스트릿 코디와 매치하는 골지 화이트 스트라이프 크루 삭스':
+    'Ribbed white striped crew socks made to pair with sneakers, shorts, and low-slung street looks',
+  '로퍼·메리제인·드레스 슈즈에 은은한 시어 텍스처를 더하는 드레스 삭스':
+    'Sheer nylon dress socks that add a subtle translucent finish to loafers, Mary Janes, and dress shoes',
+  '얇은 화이트 린넨 원단으로 언더웨어 컬러·라인(VPL) 비침 시뮬레이션 테스트에 적합한 썸머 원피스':
+    'Breezy lightweight white linen summer slip dress with a subtly sheer drape',
+  '오프숄더·슬립·백리스 원피스 착용 시 어깨끈과 등 밴드 노출을 없애주는 스킨톤 스트랩리스 접착 누브라':
+    'Skin-tone strapless silicone adhesive bra for clean, strap-free wear under off-shoulder, slip, and backless dresses',
+  '타이트한 스커트·슬립 원피스·레깅스 착용 시 힙 속옷선(VPL)을 완벽히 없애는 레이저컷 T팬티':
+    'Laser-cut seamless thong that eliminates visible lines under fitted skirts, slip dresses, and leggings',
+  '실버 크롬 지퍼와 크롭 실루엣의 매트 블랙 카프스킨 모토 라이더 자켓':
+    'Matte black calfskin moto jacket with a cropped silhouette and silver chrome zippers',
+  '하이웨이스트 구조적 나이프 플리츠 라인의 제트 블랙 울 트윌 미니 스커트':
+    'High-waisted jet-black wool twill mini skirt tailored with structured knife pleats',
+  '건메탈 핀 버클 레더 벨트와 날렵한 나이프 플리츠가 결합된 제트 블랙 미니 스커트':
+    'Jet-black mini skirt pairing sharp knife pleats with a gunmetal pin-buckle leather belt',
+  '매트 블랙 웰트 밴드와 30데니어 시어 텍스처의 싸이하이 오버니 스타킹':
+    '30-denier sheer thigh-high stockings finished with a matte black welt band',
+  '더블 웰트 커프와 40데니어 세미 시어 블랙 니트 텍스처의 오버니 스타킹':
+    '40-denier semi-sheer black knit over-the-knee stockings with a double-welt cuff',
+  '청키 러그솔 플랫폼과 미드카프 레이스업 실루엣의 매트 블랙 레더 컴뱃 부츠':
+    'Matte black leather mid-calf lace-up combat boots set on a chunky lug-sole platform',
+  '볼드 플랫폼 트랙솔과 하이 샤프트 레이스업 디테일의 옵시디언 카프스킨 워커 부츠':
+    'Obsidian calfskin walker boots with a high lace-up shaft and bold platform track sole',
+  '925 스털링 실버 더블 레이어드 체인 실루엣의 미니멀 초커 네크리스':
+    'Minimal 925 sterling silver choker necklace in a double-layered chain silhouette',
 };
 
 const USER_NAME_KO_TO_EN: Readonly<Record<string, string>> = {
@@ -826,6 +892,23 @@ function replaceKoreanPhrasesAndRomanize(raw: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+export function hasExactEnglishEntry(
+  kind: 'garment' | 'color' | 'memo',
+  value: string | undefined | null
+): boolean {
+  const raw = String(value ?? '').trim();
+  if (!raw) return false;
+  if (kind === 'garment') {
+    return (
+      Object.hasOwn(EXACT_GARMENT_KO_TO_EN, raw) || Object.hasOwn(CATALOG_GARMENT_KO_TO_EN, raw)
+    );
+  }
+  if (kind === 'color') {
+    return Object.hasOwn(COLOR_KO_TO_EN, raw);
+  }
+  return Object.hasOwn(MEMO_KO_TO_EN, raw);
+}
+
 export function localizeColorName(
   colorName: string | undefined | null,
   lang: string = 'ko'
@@ -893,6 +976,13 @@ export function localizeGarmentName(
 
   // 3. Phrase glossary + clean Romanization safety net
   return replaceKoreanPhrasesAndRomanize(raw);
+}
+
+/** English label for a garment: its own English name, or a translation of the Korean one. */
+export function englishGarmentName(
+  garment: { name?: string | null; name_en?: string | null } | null | undefined
+): string {
+  return localizeGarmentName(garment?.name_en || garment?.name, 'en');
 }
 
 export function localizeGarmentMemo(
