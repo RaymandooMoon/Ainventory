@@ -1,3 +1,4 @@
+import { getLocalDateKey } from '../utils/tomorrowPromptPolicy.ts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -55,6 +56,8 @@ export default function SmartLaundryBasketModal({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [importingCalendar, setImportingCalendar] = useState(false);
+  const [completingBucketKey, setCompletingBucketKey] = useState(null);
+  const [washRecordNotice, setWashRecordNotice] = useState('');
 
   useEffect(() => {
     const sync = (ev) => {
@@ -72,6 +75,7 @@ export default function SmartLaundryBasketModal({
     if (!open) return undefined;
     let active = true;
     setBasket(loadLaundryBasket());
+    setWashRecordNotice('');
     void syncLaundryBasketWithServer(activeCloset, apiFetch).then((synced) => {
       if (active) setBasket(synced);
     });
@@ -171,38 +175,83 @@ export default function SmartLaundryBasketModal({
 
   const handleCompleteCourse = useCallback(
     async (bucket) => {
+      if (completingBucketKey) return;
       const ids = bucket.items.map((entry) => Number(entry.garment.id));
       const previous = loadLaundryBasket();
       const next = markLaundryItemsWashed(ids);
       setBasket(next);
+      setWashRecordNotice('');
 
       const isSample = isSampleDemoMode() || activeCloset === 'sample';
       const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
+      let washEventFailures = 0;
+
       if (!isSample && hasSession && !isEffectivelyOffline()) {
-        const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
-        if (!result.ok) {
-          setBasket(result.conflict ? result.state : restoreLaundryBasketState(previous));
-          showToast?.(
-            result.conflict
-              ? tx(
-                  lang,
-                  '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
-                  'Your laundry basket changed on another device and was refreshed. Please try again.'
-                )
-              : tx(
-                  lang,
-                  result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
-                  'Could not save wash completion to the server. Please try again.'
-                )
-          );
-          return;
+        setCompletingBucketKey(bucket.key);
+        try {
+          const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
+          if (!result.ok) {
+            setBasket(result.conflict ? result.state : restoreLaundryBasketState(previous));
+            showToast?.(
+              result.conflict
+                ? tx(
+                    lang,
+                    '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
+                    'Your laundry basket changed on another device and was refreshed. Please try again.'
+                  )
+                : tx(
+                    lang,
+                    result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
+                    'Could not save wash completion to the server. Please try again.'
+                  )
+            );
+            return;
+          }
+          setBasket(result.state);
+
+          const fallbackDate = getLocalDateKey();
+          for (const gid of ids) {
+            if (!Number.isSafeInteger(gid) || gid <= 0) continue;
+            const washDate =
+              result.state?.lastWashedByGarmentId?.[String(gid)] ||
+              next.lastWashedByGarmentId?.[String(gid)] ||
+              fallbackDate;
+            try {
+              const lifeRes = await apiFetch(`/garments/${gid}/life`, {
+                method: 'POST',
+                headers: { 'X-Idempotency-Key': `wash:${gid}:${washDate}` },
+                body: JSON.stringify({
+                  kind: 'wash',
+                  eventDate: washDate,
+                  method: '',
+                }),
+              });
+              if (lifeRes?.offlineQueued) {
+                washEventFailures += 1;
+              }
+            } catch {
+              washEventFailures += 1;
+            }
+          }
+        } finally {
+          setCompletingBucketKey(null);
         }
-        setBasket(result.state);
       } else if (!isSample && hasSession) {
         void pushLaundryBasketToServer(activeCloset, next, apiFetch);
       }
 
       triggerHaptic('medium');
+      if (washEventFailures > 0) {
+        const notice = tx(
+          lang,
+          `세탁 기록 ${washEventFailures}벌은 남기지 못했어요.`,
+          `Could not save wash history for ${washEventFailures} item(s).`
+        );
+        setWashRecordNotice(notice);
+        showToast?.(notice);
+        return;
+      }
+
       showToast?.(
         tx(
           lang,
@@ -211,7 +260,7 @@ export default function SmartLaundryBasketModal({
         )
       );
     },
-    [activeCloset, lang, showToast]
+    [activeCloset, completingBucketKey, lang, showToast]
   );
 
   return (
@@ -227,6 +276,16 @@ export default function SmartLaundryBasketModal({
       maxWidth={620}
     >
       <div className="space-y-4">
+        {washRecordNotice ? (
+          <p
+            role="status"
+            data-laundry-wash-record-notice="true"
+            className="m-0 px-3.5 py-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 text-xs font-medium text-amber-800 dark:text-amber-300"
+          >
+            {washRecordNotice}
+          </p>
+        ) : null}
+
         {/* Top Action Strip: 1-Tap Calendar Import + Manual Picker + Clear */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -452,10 +511,15 @@ export default function SmartLaundryBasketModal({
                       )}
                       <button
                         type="button"
+                        disabled={Boolean(completingBucketKey)}
                         onClick={() => handleCompleteCourse(bucket)}
-                        className="min-h-[36px] px-2.5 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                        className="min-h-[44px] px-3 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
                       >
-                        <CheckCircle2 size={12} />
+                        {completingBucketKey === bucket.key ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <CheckCircle2 size={12} />
+                        )}
                         <span>{tx(lang, '세탁 완료', 'Done')}</span>
                       </button>
                     </div>

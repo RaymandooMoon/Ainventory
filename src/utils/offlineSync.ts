@@ -969,6 +969,10 @@ export async function applyOptimisticLocalMutation(
   shouldQueue = true,
   mutationId?: string
 ): Promise<Record<string, unknown>> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (/^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedPath)) {
+    throw new Error('연결된 뒤에 기록할 수 있어요.');
+  }
   const upperMethod = String(method || 'POST').toUpperCase();
   const body = parseBodyRecord(rawBody);
   const isDemo = !shouldQueue;

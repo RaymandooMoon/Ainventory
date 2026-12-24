@@ -3393,6 +3393,10 @@ export default function App() {
             onDeleted={handleGarmentDeleted}
             onPromotedToCloset={handleGarmentPromotedToCloset}
             onTryInOutfits={handleTryInOutfits}
+            onOpenCalendar={() => {
+              setSelectedItemId(null);
+              navigateTab('calendar');
+            }}
             onRequestPremiumFeature={handleRequestPremiumFeature}
             onXpAwarded={(award) => setRecentXpAward(award)}
             onProgressionUpdated={(nextProg) => setProgression(nextProg)}

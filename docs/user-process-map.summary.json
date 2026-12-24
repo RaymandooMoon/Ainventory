@@ -1,7 +1,7 @@
 {
-  "total": 48,
-  "e2eCovered": 47,
-  "apiOrUnitCovered": 48,
+  "total": 49,
+  "e2eCovered": 48,
+  "apiOrUnitCovered": 49,
   "e2ePct": 98,
   "p0Total": 15,
   "p0E2eCovered": 15,
@@ -21,9 +21,9 @@
       "domain": "closet",
       "code": "B",
       "labelKo": "내 옷장 · 의류 수집",
-      "total": 10,
-      "e2eCovered": 10,
-      "apiOrUnitCovered": 10
+      "total": 11,
+      "e2eCovered": 11,
+      "apiOrUnitCovered": 11
     },
     {
       "domain": "studio",

@@ -1,3 +1,4 @@
+import { getLocalDateKey } from '../utils/tomorrowPromptPolicy.ts';
 export const LAUNDRY_BASKET_EVENT = 'ainventory:laundry-basket-changed';
 const STORAGE_KEY = 'ainventory_laundry_basket_v1';
 
@@ -141,7 +142,8 @@ export function removeFromLaundryBasket(garmentId: number): LaundryBasketState {
 export function markLaundryItemsWashed(garmentIds: number[]): LaundryBasketState {
   const current = loadLaundryBasket();
   const removeSet = new Set(garmentIds.map((v) => Number(v)).filter((n) => Number.isFinite(n)));
-  const nowIso = new Date().toISOString().slice(0, 10);
+  // 한국 시간 자정부터 오전 9시 사이에 전날로 적히지 않게 기기의 날짜를 씁니다.
+  const nowIso = getLocalDateKey();
   const nextWashed = { ...current.lastWashedByGarmentId };
   for (const id of removeSet) {
     nextWashed[String(id)] = nowIso;

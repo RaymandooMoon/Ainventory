@@ -734,6 +734,47 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       unit: ['tests/unit/phase3AuthenticityGuard.test.ts'],
     },
   },
+  {
+    id: 'UPM-CLOSET-09',
+    domain: 'closet',
+    priority: 'P1',
+    titleKo: '이 옷의 시작과 끝 (구매 · 착용 · 세탁 · 수선 · 넘겨주기 기록)',
+    titleEn: 'Garment Life History (Purchase, Wear, Wash, Repair & Hand-over)',
+    actor: 'member',
+    entry: {
+      route: '/item/:id',
+      triggerLabelKo: '보유 의류 상세 시트 상단 [이 옷의 시작과 끝] 행 탭',
+      selector: '[data-open-garment-life-btn="true"]',
+    },
+    steps: [
+      'GET /api/garments/:id/life로 세탁·수선 기록, 캘린더 착용 일수, 세탁 바구니 완료일 조회',
+      '세탁 기록하기·수선 기록하기 인라인 폼 저장(POST /api/garments/:id/life) 및 인라인 확인 삭제(DELETE /api/garments/:id/life/:eventId)',
+      '개인정보 제외 텍스트 내보내기 미리보기(공유/복사) 또는 넘겨주기 준비(ResaleListingKitModal) 열기',
+    ],
+    exit: {
+      outcomeKo: '옷별 기록 타임라인 조회·추가·삭제 및 개인정보 없는 내보내기 미리보기가 동작함',
+      selector: '[data-garment-life-sheet="true"]',
+      apiEndpoints: [
+        'GET /api/garments/:id/life',
+        'POST /api/garments/:id/life',
+        'DELETE /api/garments/:id/life/:eventId',
+      ],
+    },
+    sourceFiles: [
+      'src/services/garmentLife.ts',
+      'src/components/life/GarmentLifeSheet.tsx',
+      'src/components/life/GarmentLifeSheet.css',
+      'src/components/ItemDetailSheet.jsx',
+      'src/components/SmartLaundryBasketModal.jsx',
+      'server/routes/garmentLifeRoutes.js',
+      'server/garmentLifeEventService.js',
+    ],
+    coverage: {
+      e2e: ['tests/e2e/garment-life.spec.ts'],
+      api: [],
+      unit: ['tests/unit/garmentLife.test.ts'],
+    },
+  },
 
   // ==================== C. AI 피팅 스튜디오 (5) ====================
   {
