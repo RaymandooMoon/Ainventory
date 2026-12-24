@@ -15,9 +15,60 @@ const REQUEST_TIMEOUT_MS = 6500;
 const WEATHER_TTL_MS = 20 * 60 * 1000; // 20 minutes
 const ALERTS_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 80;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const weatherCache = new Map();
 const alertsCache = new Map();
+
+function addCalendarDays(dateKey, days) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+export function formatDateKeyInTimeZone(timestampMs, timeZone, dayTarget = 'today') {
+  try {
+    const todayKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(timestampMs));
+    if (!DATE_KEY_RE.test(todayKey)) return null;
+    return dayTarget === 'tomorrow' ? addCalendarDays(todayKey, 1) : todayKey;
+  } catch {
+    return null;
+  }
+}
+
+function formatDisplayDate(displayDateObj) {
+  const year = readFiniteNumber(displayDateObj?.year);
+  const month = readFiniteNumber(displayDateObj?.month);
+  const day = readFiniteNumber(displayDateObj?.day);
+  if (
+    year === null ||
+    month === null ||
+    day === null ||
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    candidate.getUTCFullYear() !== year ||
+    candidate.getUTCMonth() !== month - 1 ||
+    candidate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
 
 function roundCoordKey(lat, lon) {
   return `${Number(lat).toFixed(2)}:${Number(lon).toFixed(2)}`;
@@ -217,15 +268,25 @@ export function normalizeGoogleWeatherResponses({
   lon,
   dayTarget = 'today',
   targetDateStr,
+  nowMs = Date.now(),
 }) {
   const forecastDays = Array.isArray(dailyPayload?.forecastDays)
     ? dailyPayload.forecastDays
     : [];
-  const dayIdx = dayTarget === 'tomorrow' ? 1 : 0;
-  const dayRecord = forecastDays[dayIdx] || null;
-  if (dayTarget === 'tomorrow' && !dayRecord) {
+  const responseTimeZone = String(
+    dailyPayload?.timeZone?.id || currentPayload?.timeZone?.id || ''
+  ).trim();
+  const expectedDate = responseTimeZone
+    ? formatDateKeyInTimeZone(nowMs, responseTimeZone, dayTarget)
+    : targetDateStr;
+  // Google의 하루 예보는 아침 7시에 바뀌어요. 새벽에는 첫 줄이 어제 날짜일 수 있어서 순서가 아니라 날짜로 찾아요.
+  const dayRecord = expectedDate
+    ? forecastDays.find((day) => formatDisplayDate(day?.displayDate) === expectedDate) || null
+    : null;
+  if (!dayRecord) {
     return null;
   }
+  const formattedDate = expectedDate;
   const daytime = dayRecord?.daytimeForecast || null;
   const nighttime = dayRecord?.nighttimeForecast || null;
   const useCurrent = dayTarget === 'today' && currentPayload && typeof currentPayload === 'object';
@@ -315,12 +376,6 @@ export function normalizeGoogleWeatherResponses({
         : Math.round(visRaw)
       : undefined;
 
-  const displayDateObj = dayRecord?.displayDate;
-  const formattedDate =
-    displayDateObj && displayDateObj.year && displayDateObj.month && displayDateObj.day
-      ? `${String(displayDateObj.year).padStart(4, '0')}-${String(displayDateObj.month).padStart(2, '0')}-${String(displayDateObj.day).padStart(2, '0')}`
-      : targetDateStr;
-
   const tempMin = Math.round(minRaw);
   const tempMax = Math.round(maxRaw);
   const feelsLikeMin = Math.round(feelsMinRaw);
@@ -359,6 +414,7 @@ export function normalizeGoogleWeatherResponses({
     latitude: lat,
     longitude: lon,
     date: formattedDate,
+    ...(responseTimeZone ? { timezone: responseTimeZone } : {}),
     dayTarget,
     scenarioKey: 'live',
     source: 'google',
@@ -455,13 +511,34 @@ export async function fetchGoogleWeatherSnapshot({
 
   const safeLang = languageCode === 'en' ? 'en' : 'ko';
   const coordKey = roundCoordKey(safeLat, safeLon);
-  const weatherCacheKey = `${coordKey}:${safeLang}`;
   const now = Date.now();
+  const resolvedDateKey =
+    targetDateStr || formatDateKeyInTimeZone(now, 'Asia/Seoul', dayTarget) || '';
+  const weatherCacheKey = `${coordKey}:${safeLang}:${dayTarget}:${resolvedDateKey}`;
 
   let cachedWeather = weatherCache.get(weatherCacheKey);
-  if (cachedWeather && now - cachedWeather.fetchedAt >= WEATHER_TTL_MS) {
-    weatherCache.delete(weatherCacheKey);
-    cachedWeather = null;
+  if (cachedWeather) {
+    const cachedTz = String(
+      cachedWeather.dailyPayload?.timeZone?.id ||
+        cachedWeather.currentPayload?.timeZone?.id ||
+        ''
+    ).trim();
+    const cachedDayRecord =
+      cachedWeather.dailyPayload?.forecastDays?.[dayTarget === 'tomorrow' ? 1 : 0];
+    const cachedDate = formatDisplayDate(cachedDayRecord?.displayDate);
+    const expectedCachedDate = cachedTz
+      ? formatDateKeyInTimeZone(now, cachedTz, dayTarget)
+      : resolvedDateKey;
+    if (
+      now - cachedWeather.fetchedAt >= WEATHER_TTL_MS ||
+      !cachedDate ||
+      !expectedCachedDate ||
+      cachedDate !== expectedCachedDate
+    ) {
+      weatherCache.delete(weatherCacheKey);
+      alertsCache.delete(weatherCacheKey);
+      cachedWeather = null;
+    }
   }
 
   let cachedAlerts = alertsCache.get(weatherCacheKey);
@@ -484,7 +561,7 @@ export async function fetchGoogleWeatherSnapshot({
       cachedWeather
         ? Promise.resolve(cachedWeather.dailyPayload)
         : fetchGoogleWeatherJson(
-            `/forecast/days:lookup?${baseQuery}&unitsSystem=METRIC&days=2&pageSize=2`
+            `/forecast/days:lookup?${baseQuery}&unitsSystem=METRIC&days=3&pageSize=3`
           ),
       cachedAlerts
         ? Promise.resolve(cachedAlerts.alertsPayload)
@@ -496,22 +573,7 @@ export async function fetchGoogleWeatherSnapshot({
           ),
     ]);
 
-    if (!cachedWeather) {
-      pruneCache(weatherCache, WEATHER_TTL_MS);
-      weatherCache.set(weatherCacheKey, {
-        fetchedAt: now,
-        currentPayload,
-        dailyPayload,
-      });
-    }
-    if (!cachedAlerts) {
-      pruneCache(alertsCache, ALERTS_TTL_MS);
-      alertsCache.set(weatherCacheKey, {
-        fetchedAt: now,
-        alertsPayload,
-      });
-    }
-
+    const completedAt = Date.now();
     const normalized = normalizeGoogleWeatherResponses({
       currentPayload,
       dailyPayload,
@@ -522,10 +584,27 @@ export async function fetchGoogleWeatherSnapshot({
       lon: safeLon,
       dayTarget,
       targetDateStr,
+      nowMs: completedAt,
     });
 
     if (!normalized) {
       return { weather: null, quotaExceeded: false, reason: 'incomplete_payload' };
+    }
+
+    if (!cachedWeather) {
+      pruneCache(weatherCache, WEATHER_TTL_MS);
+      weatherCache.set(weatherCacheKey, {
+        fetchedAt: completedAt,
+        currentPayload,
+        dailyPayload,
+      });
+    }
+    if (!cachedAlerts) {
+      pruneCache(alertsCache, ALERTS_TTL_MS);
+      alertsCache.set(weatherCacheKey, {
+        fetchedAt: completedAt,
+        alertsPayload,
+      });
     }
 
     return { weather: normalized, quotaExceeded: false };

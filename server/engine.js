@@ -31,6 +31,7 @@ import {
   classifyUvLevel,
   estimateFeelsLikeTemp,
   fetchGoogleWeatherSnapshot,
+  formatDateKeyInTimeZone,
 } from './googleWeatherService.js';
 
 export {
@@ -884,12 +885,9 @@ export async function fetchTomorrowWeather(
       }
     : CITY_MAP[safeCityKey] || CITY_MAP.seoul;
 
-  const targetDateStr = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Seoul',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(Date.now() + (resolvedDayTarget === 'tomorrow' ? 86_400_000 : 0)));
+  const requestNowMs = Date.now();
+  const targetDateStr =
+    formatDateKeyInTimeZone(requestNowMs, 'Asia/Seoul', resolvedDayTarget) || '';
 
   if (scenario && scenario !== 'live' && Object.hasOwn(WEATHER_SCENARIOS, scenario)) {
     const preset = WEATHER_SCENARIOS[scenario];
@@ -920,8 +918,19 @@ export async function fetchTomorrowWeather(
     longitude: city.lon,
   });
   const cached = weatherCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < (cached.ttlMs || WEATHER_SUCCESS_TTL_MS)) {
-    return forRequester(cached.data);
+  if (cached) {
+    const now = Date.now();
+    const expectedCachedDate = cached.data?.timezone
+      ? formatDateKeyInTimeZone(now, cached.data.timezone, resolvedDayTarget)
+      : targetDateStr;
+    if (
+      now - cached.fetchedAt < (cached.ttlMs || WEATHER_SUCCESS_TTL_MS) &&
+      expectedCachedDate !== null &&
+      cached.data?.date === expectedCachedDate
+    ) {
+      return forRequester(cached.data);
+    }
+    weatherCache.delete(cacheKey);
   }
 
   const pending = weatherInFlight.get(cacheKey);
@@ -1042,11 +1051,19 @@ export async function fetchTomorrowWeather(
         throw new Error('Missing Open-Meteo daily forecast');
       }
       const idx = resolvedDayTarget === 'tomorrow' ? 1 : 0;
-      if (
-        resolvedDayTarget === 'tomorrow' &&
-        (dailyTimes.length <= idx || typeof dailyTimes[idx] !== 'string' || !dailyTimes[idx])
-      ) {
-        throw new Error('Missing Open-Meteo tomorrow forecast row');
+      const forecastDate = typeof dailyTimes[idx] === 'string' ? dailyTimes[idx].trim() : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(forecastDate)) {
+        throw new Error('Missing Open-Meteo forecast date');
+      }
+      const responseTimeZone =
+        typeof json.timezone === 'string' && json.timezone.trim() ? json.timezone.trim() : '';
+      const expectedDate = responseTimeZone
+        ? formatDateKeyInTimeZone(Date.now(), responseTimeZone, resolvedDayTarget)
+        : targetDateStr;
+      if (!expectedDate || forecastDate !== expectedDate) {
+        throw new Error(
+          `Open-Meteo forecast date mismatch: got ${forecastDate}, expected ${expectedDate || 'unknown'}`
+        );
       }
       const cur =
         resolvedDayTarget === 'today' && json.current && typeof json.current === 'object'
@@ -1140,7 +1157,8 @@ export async function fetchTomorrowWeather(
         cityName: city.name,
         latitude: city.lat,
         longitude: city.lon,
-        date: dailyTimes[idx] || targetDateStr,
+        date: forecastDate,
+        ...(responseTimeZone ? { timezone: responseTimeZone } : {}),
         dayTarget: resolvedDayTarget,
         scenarioKey: 'live',
         source: 'open-meteo',

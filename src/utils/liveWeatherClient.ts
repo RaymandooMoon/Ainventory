@@ -19,6 +19,7 @@ export interface DirectOpenMeteoWeather {
   readonly latitude: number;
   readonly longitude: number;
   readonly date: string;
+  readonly timezone?: string;
   readonly dayTarget: 'today' | 'tomorrow';
   readonly scenarioKey: 'live';
   readonly source: 'open-meteo';
@@ -63,7 +64,33 @@ export interface DirectOpenMeteoWeather {
 const DIRECT_WEATHER_TTL_MS = 15 * 60 * 1000;
 const DIRECT_OPEN_METEO_TIMEOUT_MS = 5000;
 const DIRECT_AIR_QUALITY_TIMEOUT_MS = 3500;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const directWeatherCache = new Map<string, { fetchedAt: number; data: DirectOpenMeteoWeather }>();
+
+function addCalendarDays(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function formatDateKeyInTimeZone(
+  timestampMs: number,
+  timeZone: string,
+  dayTarget: 'today' | 'tomorrow'
+): string | null {
+  try {
+    const todayKey = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(timestampMs));
+    if (!DATE_KEY_RE.test(todayKey)) return null;
+    return dayTarget === 'tomorrow' ? addCalendarDays(todayKey, 1) : todayKey;
+  } catch {
+    return null;
+  }
+}
 
 function weatherCodeToKorean(code: number): string {
   if (code === 0) return '쾌청함';
@@ -163,6 +190,7 @@ export function parseOpenMeteoAirQualityPayload(raw: unknown): OpenMeteoAirQuali
 }
 
 interface RawOpenMeteoPayload {
+  timezone?: string | null;
   daily?: {
     time?: (string | null)[];
     weather_code?: (number | null)[];
@@ -200,12 +228,15 @@ export function parseOpenMeteoForecastPayload(
   if (!daily || !Array.isArray(daily.time) || daily.time.length === 0) return null;
 
   const idx = options.dayTarget === 'tomorrow' ? 1 : 0;
-  if (
-    options.dayTarget === 'tomorrow' &&
-    (daily.time.length <= idx || typeof daily.time[idx] !== 'string' || !daily.time[idx])
-  ) {
+  const rawDate = daily.time[idx];
+  const forecastDate = typeof rawDate === 'string' ? rawDate.trim() : '';
+  if (!DATE_KEY_RE.test(forecastDate)) {
     return null;
   }
+  const responseTimezone =
+    typeof json.timezone === 'string' && json.timezone.trim()
+      ? json.timezone.trim()
+      : undefined;
   const minRaw = toFiniteOrNull(daily.temperature_2m_min?.[idx]);
   const maxRaw = toFiniteOrNull(daily.temperature_2m_max?.[idx]);
   if (minRaw === null || maxRaw === null) return null;
@@ -284,7 +315,8 @@ export function parseOpenMeteoForecastPayload(
     cityName: options.cityName,
     latitude: options.lat,
     longitude: options.lon,
-    date: daily.time[idx] || new Date().toISOString().slice(0, 10),
+    date: forecastDate,
+    ...(responseTimezone ? { timezone: responseTimezone } : {}),
     dayTarget: options.dayTarget,
     scenarioKey: 'live',
     source: 'open-meteo',
@@ -362,15 +394,30 @@ export async function fetchDirectOpenMeteoWeather(
   if (typeof fetch !== 'function') return null;
   if (!Number.isFinite(options.lat) || !Number.isFinite(options.lon)) return null;
 
-  const cacheKey = `${options.lat.toFixed(2)},${options.lon.toFixed(2)}:${options.dayTarget}`;
+  const now = Date.now();
+  const requestDateKey = formatDateKeyInTimeZone(now, 'Asia/Seoul', options.dayTarget);
+  if (!requestDateKey) return null;
+  const cacheKey = `${options.lat.toFixed(2)},${options.lon.toFixed(2)}:${options.dayTarget}:${requestDateKey}`;
   const cached = directWeatherCache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < DIRECT_WEATHER_TTL_MS) {
-    return {
-      ...cached.data,
-      cityKey: options.cityKey,
-      cityName: options.cityName,
-      fetchedAt: cached.fetchedAt,
-    };
+  if (cached) {
+    const expectedCachedDate = formatDateKeyInTimeZone(
+      now,
+      cached.data.timezone || 'Asia/Seoul',
+      options.dayTarget
+    );
+    if (
+      now - cached.fetchedAt < DIRECT_WEATHER_TTL_MS &&
+      expectedCachedDate !== null &&
+      cached.data.date === expectedCachedDate
+    ) {
+      return {
+        ...cached.data,
+        cityKey: options.cityKey,
+        cityName: options.cityName,
+        fetchedAt: cached.fetchedAt,
+      };
+    }
+    directWeatherCache.delete(cacheKey);
   }
 
   try {
@@ -389,11 +436,23 @@ export async function fetchDirectOpenMeteoWeather(
       const parsed = parseOpenMeteoForecastPayload(json, options);
       if (!parsed) return null;
       const fetchedAt = Date.now();
+      const expectedDate = formatDateKeyInTimeZone(
+        fetchedAt,
+        parsed.timezone || 'Asia/Seoul',
+        options.dayTarget
+      );
+      if (!expectedDate || parsed.date !== expectedDate) {
+        return null;
+      }
+      const storeDateKey = formatDateKeyInTimeZone(fetchedAt, 'Asia/Seoul', options.dayTarget);
       const merged: DirectOpenMeteoWeather = {
         ...(airQuality ? { ...parsed, airQuality } : parsed),
         fetchedAt,
       };
-      directWeatherCache.set(cacheKey, { fetchedAt, data: merged });
+      if (storeDateKey) {
+        const storeCacheKey = `${options.lat.toFixed(2)},${options.lon.toFixed(2)}:${options.dayTarget}:${storeDateKey}`;
+        directWeatherCache.set(storeCacheKey, { fetchedAt, data: merged });
+      }
       return merged;
     } finally {
       if (timer) clearTimeout(timer);

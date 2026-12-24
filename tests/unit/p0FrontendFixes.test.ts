@@ -428,6 +428,7 @@ it('plans owned garments only, with permission and a local calendar date', async
       weather: {}, getKnownStudioTemps: () => ({ current: null, avg: null, min: null, max: null }), dayTarget: 'tomorrow', activeRecommendation: {}, lang: 'en', activeCloset: 'me',
       setLoggingTomorrow() {}, triggerHaptic() {}, onClosetUpdated: null, showToast: null,
       localizeOutfitTitle: () => 'Look', getLocalDateKey: () => 'local-day',
+      localDateKey: 'local-day', setLocalDateKey() {}, resolveCalendarWeatherRecord: () => ({ weather_summary: '', temp_c: null }),
       apiFetch: (_: string, { body }: { body: string }) => requests.push(JSON.parse(body)),
     }
   );
