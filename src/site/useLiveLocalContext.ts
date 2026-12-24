@@ -21,12 +21,12 @@ export interface LiveLocalContext {
   readonly requestCityWeather: () => void;
 }
 
-interface GeoJsResponse {
-  readonly latitude?: string;
-  readonly longitude?: string;
-  readonly city?: string;
-  readonly region?: string;
-  readonly country?: string;
+interface SitePlaceResponse {
+  readonly latitude?: number | null;
+  readonly longitude?: number | null;
+  readonly city?: string | null;
+  readonly region?: string | null;
+  readonly country?: string | null;
 }
 
 const SEOUL_DEFAULT = {
@@ -73,6 +73,8 @@ async function fetchJsonWithTimeout<T>(
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) return null;
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) return null;
     return (await res.json()) as T;
   } catch {
     return null;
@@ -83,29 +85,44 @@ async function fetchJsonWithTimeout<T>(
 }
 
 async function resolveSiteCoordsAndWeather(signal: AbortSignal) {
-  const geo = await fetchJsonWithTimeout<GeoJsResponse>(
-    'https://get.geojs.io/v1/ip/geo.json',
+  const geo = await fetchJsonWithTimeout<SitePlaceResponse>(
+    '/api/site/place',
     signal,
     3800
   );
   if (signal.aborted) return null;
 
-  const latRaw = geo?.latitude ? Number.parseFloat(geo.latitude) : Number.NaN;
-  const lonRaw = geo?.longitude ? Number.parseFloat(geo.longitude) : Number.NaN;
-  const hasGeo = Number.isFinite(latRaw) && Number.isFinite(lonRaw);
+  const lat =
+    typeof geo?.latitude === 'number' &&
+    Number.isFinite(geo.latitude) &&
+    geo.latitude >= -90 &&
+    geo.latitude <= 90
+      ? geo.latitude
+      : null;
+  const lon =
+    typeof geo?.longitude === 'number' &&
+    Number.isFinite(geo.longitude) &&
+    geo.longitude >= -180 &&
+    geo.longitude <= 180
+      ? geo.longitude
+      : null;
+  const hasGeo = lat !== null && lon !== null;
 
   const cityParts = [geo?.city, geo?.region].filter(
-    (v, idx, arr): v is string => Boolean(v && v.trim()) && arr.indexOf(v) === idx
+    (v, idx, arr): v is string =>
+      typeof v === 'string' && Boolean(v.trim()) && arr.indexOf(v) === idx
   );
   const place = hasGeo
-    ? cityParts.slice(0, 2).join(' · ') || geo?.country || SEOUL_DEFAULT.cityName
+    ? cityParts.slice(0, 2).join(' · ') ||
+      (typeof geo?.country === 'string' ? geo.country.trim() : '') ||
+      SEOUL_DEFAULT.cityName
     : SEOUL_DEFAULT.cityName;
 
   const weather = await fetchDirectOpenMeteoWeather({
     cityKey: hasGeo ? 'gps' : SEOUL_DEFAULT.cityKey,
     cityName: place,
-    lat: hasGeo ? latRaw : SEOUL_DEFAULT.lat,
-    lon: hasGeo ? lonRaw : SEOUL_DEFAULT.lon,
+    lat: lat !== null && lon !== null ? lat : SEOUL_DEFAULT.lat,
+    lon: lat !== null && lon !== null ? lon : SEOUL_DEFAULT.lon,
     dayTarget: 'today',
   });
   if (signal.aborted || !weather) return null;
@@ -117,7 +134,8 @@ let siteWeatherBootPromise: Promise<void> | null = null;
 
 /**
  * Automatically hydrates the brand showcase website with real-time weather & air quality
- * using zero-permission IP city lookup (fallback: Seoul real-time Open-Meteo).
+ * using same-origin `/api/site/place` (Cloudflare edge approximate city rounded to ~10 km,
+ * no third-party IP lookup; fallback: Seoul real-time Open-Meteo).
  * Showcase visitors always experience live weather glass ON.
  */
 export function bootstrapSiteLiveWeatherSurface(): Promise<void> {
@@ -186,8 +204,9 @@ const INITIAL_STATE: InternalLiveState = {
 
 /**
  * Privacy-first, zero-permission city weather & air-quality lookup.
- * - Never invokes navigator.geolocation.
- * - Queries coarse IP city + Open-Meteo current weather & air quality and syncs global weather glass.
+ * - Never invokes navigator.geolocation or sends visitor IPs to a third-party geo service.
+ * - Queries same-origin `/api/site/place` (coarse Cloudflare city rounded to ~10 km, fallback: Seoul)
+ *   + Open-Meteo current weather & air quality and syncs global weather glass.
  */
 export function useLiveLocalContext(lang: SiteLang): LiveLocalContext {
   const [state, setState] = useState<InternalLiveState>(INITIAL_STATE);
