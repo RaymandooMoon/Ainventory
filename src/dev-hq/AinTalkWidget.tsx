@@ -13,6 +13,7 @@ import {
   LAST_READ_STORAGE_KEY,
   QUICK_MENTIONS,
   buildAinTalkMessagesByRoom,
+  countUnreadMessages,
   formatUnreadBadge,
   readInitialLastReadMap,
   type AinTalkRoomId,
@@ -159,9 +160,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       if (room.isPrivate && !chairmanAuthenticated) continue;
       const lastRead = lastReadMap[room.id] || 0;
       const msgs = messagesByRoom[room.id] || [];
-      counts[room.id] = msgs.filter(
-        (m) => !m.key.startsWith('seed-') && !m.isMe && m.sortMs > lastRead
-      ).length;
+      counts[room.id] = countUnreadMessages(msgs, lastRead);
     }
     return counts;
   }, [messagesByRoom, lastReadMap, chairmanAuthenticated]);
@@ -377,7 +376,11 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         }
         onClick={onOpen}
       >
-        <span className="devhq-aintalk-fab-dot" aria-hidden="true" />
+        {/* 초록 점은 서버에서 실제 메시지를 읽었을 때만 켭니다. */}
+        <span
+          className={`devhq-aintalk-fab-dot${serverMessages.length > 0 ? '' : ' is-idle'}`}
+          aria-hidden="true"
+        />
         <svg
           className="devhq-aintalk-fab-icon"
           viewBox="0 0 24 24"

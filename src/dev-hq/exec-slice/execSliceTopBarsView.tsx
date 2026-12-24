@@ -1,6 +1,8 @@
 import '../devHq.css';
 import './execSuiteSlice.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
+import { SourceMark } from './SourcedCount.tsx';
+import { resolveReadCount } from './sourcedCount.ts';
 import { hasRecentMooncrewSignal } from './mooncrewOfficeBridge.ts';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
@@ -91,8 +93,12 @@ export function renderPublicTopBar(
                       type="button"
                       role="tab"
                       aria-selected={active}
+                      aria-label={`${rm.label}, 연출 캐릭터 ${rm.count}명`}
                       onClick={() => handleSwitchRoom(rm.id)}
                       style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
                         padding: '3.5px 9px',
                         borderRadius: 999,
                         border: 'none',
@@ -104,7 +110,31 @@ export function renderPublicTopBar(
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {rm.label} {rm.count}
+                      <span>{rm.label}</span>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          padding: '0 5px',
+                          borderRadius: 999,
+                          background: active
+                            ? isNoir
+                              ? 'rgba(24,24,27,0.1)'
+                              : 'rgba(255,255,255,0.16)'
+                            : isNoir
+                              ? 'rgba(255,255,255,0.12)'
+                              : 'rgba(24,24,27,0.1)',
+                        }}
+                      >
+                        <SourceMark
+                          kind="staged"
+                          isNoir={isNoir}
+                          onLight={active ? isNoir : !isNoir}
+                          label={boardCopy.sourceKey.labels.staged}
+                        />
+                        <span>{rm.count}</span>
+                      </span>
                     </button>
                   );
                 })}
@@ -172,7 +202,22 @@ export function renderPublicTopBar(
 export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrations, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, initialProbeDone, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations } = v;
+  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrations, integrationsRead, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, officeStateRead, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations, boardCopy } = v;
+  const inboxCount = resolveReadCount(officeStateRead, approvals.length);
+  const inboxHasPending = officeStateRead === 'read' && approvals.length > 0;
+  const integrationTotal = Object.keys(integrations).length;
+  const integrationText =
+    integrationsRead === 'read'
+      ? `${healthyIntegrations}/${integrationTotal}`
+      : integrationsRead === 'unread'
+        ? '–'
+        : '측정 중';
+  const integrationKind =
+    integrationsRead === 'read'
+      ? 'measured'
+      : integrationsRead === 'unread'
+        ? 'not_connected'
+        : null;
   return (
 !hudHidden && !publicViewMode && (
         <header
@@ -239,6 +284,7 @@ export function renderControlBar(
                       type="button"
                       role="tab"
                       aria-selected={active}
+                      aria-label={`${rm.label}, 연출 캐릭터 ${rm.count}명`}
                       data-testid={`slice-room-${rm.id}`}
                       className="exec-slice-room-tab"
                       onClick={() => handleSwitchRoom(rm.id)}
@@ -263,36 +309,31 @@ export function renderControlBar(
                         style={{
                           minWidth: 16,
                           height: 16,
-                          padding: '0 4px',
+                          padding: '0 5px',
                           borderRadius: 999,
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          gap: 3,
                           fontSize: 10,
                           fontWeight: 700,
-                          background:
-                            rm.count > 0
-                              ? active
-                                ? '#4ADE80'
-                                : 'rgba(74, 222, 128, 0.22)'
-                              : isNoir
-                                ? 'rgba(255,255,255,0.12)'
-                                : 'rgba(24,24,27,0.1)',
-                          color:
-                            rm.count > 0
-                              ? active
-                                ? '#0E0F12'
-                                : isNoir
-                                  ? '#86EFAC'
-                                  : '#166534'
-                              : active
-                                ? isNoir
-                                  ? '#52525B'
-                                  : '#D4D4D8'
-                                : 'inherit',
+                          background: active
+                            ? isNoir
+                              ? 'rgba(24,24,27,0.12)'
+                              : 'rgba(255,255,255,0.18)'
+                            : isNoir
+                              ? 'rgba(255,255,255,0.12)'
+                              : 'rgba(24,24,27,0.1)',
+                          color: 'inherit',
                         }}
                       >
-                        {rm.count}
+                        <SourceMark
+                          kind="staged"
+                          isNoir={isNoir}
+                          onLight={active ? isNoir : !isNoir}
+                          label={boardCopy.sourceKey.labels.staged}
+                        />
+                        <span>{rm.count}</span>
                       </span>
                     </button>
                   );
@@ -360,18 +401,20 @@ export function renderControlBar(
                 data-testid="slice-toggle-inbox-top"
                 onClick={() => toggleRightDrawer('inbox')}
                 style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
                   padding: '5px 10px',
                   borderRadius: 999,
-                  border:
-                    approvals.length > 0
-                      ? '1px solid rgba(251, 191, 36, 0.7)'
-                      : isNoir
-                        ? '1px solid rgba(255,255,255,0.16)'
-                        : '1px solid rgba(24,24,27,0.16)',
+                  border: inboxHasPending
+                    ? '1px solid rgba(251, 191, 36, 0.7)'
+                    : isNoir
+                      ? '1px solid rgba(255,255,255,0.16)'
+                      : '1px solid rgba(24,24,27,0.16)',
                   background:
                     rightDrawer === 'inbox'
                       ? '#D6B889'
-                      : approvals.length > 0
+                      : inboxHasPending
                         ? 'rgba(251, 191, 36, 0.16)'
                         : 'transparent',
                   color: rightDrawer === 'inbox' ? '#0E0F12' : 'inherit',
@@ -382,7 +425,15 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                인박스 ({approvals.length})
+                <span>인박스 ({inboxCount.text})</span>
+                {inboxCount.kind ? (
+                  <SourceMark
+                    kind={inboxCount.kind}
+                    isNoir={isNoir}
+                    onLight={rightDrawer === 'inbox' ? true : !isNoir}
+                    label={boardCopy.sourceKey.labels[inboxCount.kind]}
+                  />
+                ) : null}
               </button>
 
               <button
@@ -570,6 +621,9 @@ export function renderControlBar(
                 data-testid="slice-toggle-integrations"
                 onClick={() => toggleRightDrawer('integrations')}
                 style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
                   padding: '3.5px 8.5px',
                   borderRadius: 999,
                   border: isNoir ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(24,24,27,0.14)',
@@ -582,7 +636,15 @@ export function renderControlBar(
                   whiteSpace: 'nowrap',
                 }}
               >
-                {initialProbeDone ? `연동 허브 (${healthyIntegrations}/${Object.keys(integrations).length})` : '연동 허브 (측정 중)'}
+                <span>연동 허브 ({integrationText})</span>
+                {integrationKind ? (
+                  <SourceMark
+                    kind={integrationKind}
+                    isNoir={isNoir}
+                    onLight={rightDrawer === 'integrations' ? true : !isNoir}
+                    label={boardCopy.sourceKey.labels[integrationKind]}
+                  />
+                ) : null}
               </button>
 
               <button

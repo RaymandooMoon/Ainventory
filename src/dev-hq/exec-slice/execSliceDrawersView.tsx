@@ -5,6 +5,8 @@ import { OfficeIntegrationsDrawer } from './OfficeIntegrationsDrawer.tsx';
 import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
 import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
+import { SourceMark } from './SourcedCount.tsx';
+import { resolveReadCount } from './sourcedCount.ts';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 import { WEATHER_OPTIONS, WEATHER_LEVEL_OPTIONS, TIME_PRESETS, APP_EVENTS, weatherHasLevels } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
@@ -155,7 +157,23 @@ export function renderDrawers(
 export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, initialProbeDone, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount } = v;
+  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount, boardCopy } = v;
+  const approvalCountView = resolveReadCount(officeStateRead, approvals.length);
+  const commandCountView = resolveReadCount(officeStateRead, pendingCommandCount);
+  const inboxHasPending = officeStateRead === 'read' && approvals.length > 0;
+  const integrationTotal = Object.keys(integrations).length;
+  const integrationStatusText =
+    integrationsRead === 'read'
+      ? `연동 ${integrationTotal}곳 중 ${healthyIntegrations}곳 응답`
+      : integrationsRead === 'unread'
+        ? '연동 읽지 못함'
+        : '연동 측정 중';
+  const integrationKind =
+    integrationsRead === 'read'
+      ? 'measured'
+      : integrationsRead === 'unread'
+        ? 'not_connected'
+        : null;
   return (
 !hudHidden && !publicViewMode && (
         <footer
@@ -268,17 +286,19 @@ export function renderBottomDock(
               <button
                 type="button"
                 data-testid="slice-open-inbox-btn"
-                onClick={() => toggleRightDrawer('inbox', approvals.length > 0 ? 'approvals' : 'commands')}
+                onClick={() => toggleRightDrawer('inbox', inboxHasPending ? 'approvals' : 'commands')}
                 style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
                   padding: '2.5px 8.5px',
                   borderRadius: 999,
-                  border:
-                    approvals.length > 0
-                      ? '1px solid rgba(251, 191, 36, 0.65)'
-                      : isNoir
-                        ? '1px solid rgba(255,255,255,0.16)'
-                        : '1px solid rgba(24,24,27,0.16)',
-                  background: approvals.length > 0 ? 'rgba(251, 191, 36, 0.14)' : 'transparent',
+                  border: inboxHasPending
+                    ? '1px solid rgba(251, 191, 36, 0.65)'
+                    : isNoir
+                      ? '1px solid rgba(255,255,255,0.16)'
+                      : '1px solid rgba(24,24,27,0.16)',
+                  background: inboxHasPending ? 'rgba(251, 191, 36, 0.14)' : 'transparent',
                   color: 'inherit',
                   fontSize: 11,
                   fontWeight: 700,
@@ -287,10 +307,38 @@ export function renderBottomDock(
                   whiteSpace: 'nowrap',
                 }}
               >
-                결재 대기 {approvals.length} · 명령 큐 {pendingCommandCount}
+                {approvalCountView.kind ? (
+                  <SourceMark
+                    kind={approvalCountView.kind}
+                    isNoir={isNoir}
+                    label={boardCopy.sourceKey.labels[approvalCountView.kind]}
+                  />
+                ) : null}
+                <span>
+                  결재 대기 {approvalCountView.text} · 명령 큐 {commandCountView.text}
+                </span>
               </button>
-              <span className="exec-slice-ops-meta" style={{ opacity: 0.72, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                연동 {initialProbeDone ? `${Object.keys(integrations).length}곳 중 ${healthyIntegrations}곳 응답` : '측정 중'} · 연출 캐릭터 {pack.agents.length}명
+              <span
+                className="exec-slice-ops-meta"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  opacity: 0.72,
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {integrationKind ? (
+                  <SourceMark
+                    kind={integrationKind}
+                    isNoir={isNoir}
+                    label={boardCopy.sourceKey.labels[integrationKind]}
+                  />
+                ) : null}
+                <span>
+                  {integrationStatusText} · 연출 캐릭터 {pack.agents.length}명
+                </span>
               </span>
               <span
                 className="exec-slice-headline"

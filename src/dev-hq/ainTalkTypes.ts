@@ -60,6 +60,7 @@ export interface UnifiedChatMessage {
   senderName: string;
   senderRoleKo: string;
   isMe: boolean;
+  isStaged?: boolean;
   bodyKo: string;
   bodyEn: string;
   attachmentUrl?: string | null;
@@ -193,6 +194,15 @@ export function readInitialLastReadMap(): Partial<Record<AinTalkRoomId, number>>
 export function formatUnreadBadge(count: number): string {
   if (count <= 0) return '';
   return count > 99 ? '99+' : String(count);
+}
+
+export function countUnreadMessages(
+  messages: readonly Pick<UnifiedChatMessage, 'key' | 'isMe' | 'isStaged' | 'sortMs'>[],
+  lastReadMs: number
+): number {
+  return messages.filter(
+    (m) => !m.key.startsWith('seed-') && !m.isStaged && !m.isMe && m.sortMs > lastReadMs
+  ).length;
 }
 
 /**
@@ -360,6 +370,7 @@ export function buildAinTalkMessagesByRoom(params: {
       senderName: entry.fromName,
       senderRoleKo: entry.fromRoleKo,
       isMe: entry.fromId === 'chairman',
+      isStaged: true,
       bodyKo: entry.messageKo,
       bodyEn: entry.messageEn,
       timeLabel: entry.timeLabel,

@@ -25,8 +25,11 @@ export interface LiveIntegrationStatus {
 export interface OledWarRoomTelemetry {
   readonly brandName: string;
   readonly accentHex: string;
-  readonly pendingApprovals: number;
-  readonly pendingCommands: number;
+  /** null이면 서버에서 읽지 못한 값입니다. 0으로 적지 않습니다. */
+  readonly pendingApprovals: number | null;
+  readonly pendingCommands: number | null;
+  /** 연동 점검 결과를 실제로 읽었는지. 읽지 못했으면 벽에도 값을 적지 않습니다. */
+  readonly integrationsRead: boolean;
   readonly latestHeadline: string;
   readonly integrations: Record<string, LiveIntegrationStatus>;
 }
@@ -125,10 +128,12 @@ export function renderBoardroomLiveOledWall(
   octx.font = '700 13px Inter, -apple-system, sans-serif';
   octx.textAlign = 'left';
   octx.textBaseline = 'middle';
-  octx.fillText(`${telemetry.brandName} · LIVE OPS WAR ROOM`, 30, 18);
+  octx.fillText(telemetry.integrationsRead || telemetry.pendingApprovals !== null
+      ? `${telemetry.brandName} · LIVE OPS WAR ROOM`
+      : `${telemetry.brandName} · 연결 안 됨`, 30, 18);
 
-  const badgeText = `결재 ${telemetry.pendingApprovals} · 명령 ${telemetry.pendingCommands}`;
-  octx.fillStyle = telemetry.pendingApprovals > 0 ? '#FBBF24' : '#4ADE80';
+  const badgeText = `결재 ${telemetry.pendingApprovals ?? '–'} · 명령 ${telemetry.pendingCommands ?? '–'}`;
+  octx.fillStyle = telemetry.pendingApprovals === null ? '#A1A1AA' : telemetry.pendingApprovals > 0 ? '#FBBF24' : '#4ADE80';
   octx.font = '700 12px Inter, -apple-system, sans-serif';
   octx.textAlign = 'right';
   octx.fillText(badgeText, W - 16, 18);
@@ -147,7 +152,7 @@ export function renderBoardroomLiveOledWall(
     const x = padX + col * (cardW + gapX);
     const y = startY + row * (cardH + gapY);
     const item = telemetry.integrations[id];
-    const status: IntegrationHealthStatus = item?.status ?? 'idle';
+    const status: IntegrationHealthStatus = telemetry.integrationsRead ? item?.status ?? 'idle' : 'idle';
     const dotColor = STATUS_DOT_COLOR[status];
 
     octx.fillStyle = status === 'error' ? 'rgba(248, 113, 113, 0.14)' : 'rgba(255, 255, 255, 0.05)';
@@ -178,19 +183,19 @@ export function renderBoardroomLiveOledWall(
     // Metric value (tabular-nums style)
     octx.fillStyle = dotColor;
     octx.font = '700 12.5px Inter, -apple-system, sans-serif';
-    octx.fillText(cleanOledLine(item?.metric, 17, '—'), x + 12, y + 40);
+    octx.fillText(cleanOledLine(telemetry.integrationsRead ? item?.metric : '–', 17, '–'), x + 12, y + 40);
 
     // Compact summary (clean host & service label with zero broken URL truncation)
     octx.fillStyle = 'rgba(228, 228, 231, 0.72)';
     octx.font = '500 9px Inter, -apple-system, sans-serif';
-    octx.fillText(cleanOledLine(item?.summary, 24, '대기 중'), x + 12, y + 56);
+    octx.fillText(cleanOledLine(telemetry.integrationsRead ? item?.summary : '읽지 못함', 24, '대기 중'), x + 12, y + 56);
   });
 
   // Bottom live event ticker bar
   octx.fillStyle = 'rgba(255,255,255,0.06)';
   octx.fillRect(0, H - 32, W, 32);
   const pulse = 0.55 + Math.sin(now * 0.004) * 0.35;
-  octx.fillStyle = `rgba(74, 222, 128, ${pulse})`;
+  octx.fillStyle = telemetry.integrationsRead ? `rgba(74, 222, 128, ${pulse})` : '#A1A1AA';
   octx.beginPath();
   octx.arc(16, H - 16, 3.5, 0, Math.PI * 2);
   octx.fill();
@@ -198,7 +203,7 @@ export function renderBoardroomLiveOledWall(
   octx.font = '600 11px Inter, -apple-system, sans-serif';
   octx.textAlign = 'left';
   octx.fillText(
-    cleanOledLine(telemetry.latestHeadline, 54, '6대 인프라 · AI 에이전트 실시간 동기화 중'),
+    cleanOledLine(telemetry.latestHeadline, 54, '새 소식 없음'),
     28,
     H - 16
   );

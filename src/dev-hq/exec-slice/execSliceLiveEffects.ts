@@ -70,11 +70,15 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setSnapshot,
     setBridgeConnected,
     setAllApprovals,
+    officeStateRead,
+    setOfficeStateRead,
     setApprovalHighlight,
     commands,
     setCommands,
     integrations,
     setIntegrations,
+    integrationsRead,
+    setIntegrationsRead,
     setInitialProbeDone,
     latestHeadline,
     setLatestHeadline,
@@ -390,12 +394,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     ctrlRef.current?.setOledTelemetry({
       brandName: pack.tenant.brandName,
       accentHex: pack.tenant.accentHex || '#D6B889',
-      pendingApprovals: approvals.length,
-      pendingCommands: commands.filter((c) => c.status === 'pending').length,
+      pendingApprovals: officeStateRead === 'read' ? approvals.length : null,
+      pendingCommands:
+        officeStateRead === 'read' ? commands.filter((c) => c.status === 'pending').length : null,
+      integrationsRead: integrationsRead === 'read',
       latestHeadline,
       integrations,
     });
-  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals.length, commands, latestHeadline, integrations]);
+  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals.length, commands, latestHeadline, integrations, officeStateRead, integrationsRead]);
 
   // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(() => {
@@ -447,6 +453,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     const readTok =
       readOfficeReadToken();
     setProbing(true);
+    let readOk = false;
     try {
       const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/telemetry/live-probe`, {
         method: 'POST',
@@ -463,9 +470,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         const data = (await res.json()) as {
           ok?: boolean;
           integrations?: Record<string, LiveIntegrationStatus>;
-        };
-        if (data.ok && data.integrations) {
+        } | null;
+        if (data?.ok && data.integrations) {
+          readOk = true;
           setIntegrations(data.integrations);
+          setIntegrationsRead('read');
           const checked = Object.values(data.integrations);
           const answered = checked.filter((i) => i.status === 'ok' || i.status === 'active').length;
           setLatestHeadline(`${pack.tenant.brandName} · 연동 ${checked.length}곳을 점검해 ${answered}곳이 응답했어요`);
@@ -474,6 +483,12 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     } catch {
       // ignore offline probe error
     } finally {
+      if (!readOk) {
+        setIntegrationsRead((prev) => (prev === 'read' ? prev : 'unread'));
+        setLatestHeadline((prev) =>
+          prev === '연동 상태를 읽는 중' ? '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.' : prev
+        );
+      }
       setProbing(false);
       setInitialProbeDone(true);
     }
@@ -530,6 +545,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
 
     // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
     setInitialProbeDone(false);
+    setOfficeStateRead('pending');
+    setIntegrationsRead('pending');
     setAllApprovals([]);
     setCommands([]);
     setActivityLog([]);
@@ -559,7 +576,12 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
               realtime?: boolean;
             } | null
           ) => {
-            if (closed || !data?.ok) return;
+            if (closed) return;
+            if (!data?.ok) {
+              setOfficeStateRead((prev) => (prev === 'read' ? prev : 'unread'));
+              return;
+            }
+            setOfficeStateRead('read');
             if (initial && data.realtime === true) switchToRoom();
             if (Array.isArray(data.approvals)) {
               setAllApprovals(data.approvals);
@@ -579,7 +601,10 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             }
           }
         )
-        .catch(() => {});
+        .catch(() => {
+          if (closed) return;
+          setOfficeStateRead((prev) => (prev === 'read' ? prev : 'unread'));
+        });
     };
     hydrateState(true);
 

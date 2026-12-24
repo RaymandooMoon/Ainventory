@@ -320,7 +320,8 @@ export function renderApprovalCard(
             data-testid="slice-approval-card"
             style={{
               position: 'absolute',
-              bottom: 16,
+              // AIN Talk 버튼이 반려 버튼을 가리지 않도록 그 위에 둡니다.
+              bottom: 80,
               right: 16,
               width: 304,
               maxWidth: 'calc(100vw - 32px)',
