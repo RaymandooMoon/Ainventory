@@ -373,6 +373,7 @@ export function resolveNewCalendarEntrySelection({
  *   todayStr?: string,
  *   liveWeather?: Record<string, any> | null,
  *   closetKey?: string,
+ *   currentLookItemIds?: Array<number | string> | null,
  * }} [options]
  * @returns {{
  *   activeEntryKey: string,
@@ -397,17 +398,20 @@ export function buildCalendarDrawerInitialState({
   todayStr = '',
   liveWeather = null,
   closetKey = 'sample',
+  currentLookItemIds = null,
 } = {}) {
   const safeEntries = Array.isArray(dateEntries) ? dateEntries : [];
   const safeOutfits = Array.isArray(outfits) ? outfits : [];
   const resolvedMap = garmentMap instanceof Map ? garmentMap : new Map();
 
   let targetEntry = null;
-  if (initialEntryId !== null && initialEntryId !== undefined) {
-    targetEntry = safeEntries.find((e) => Number(e.id) === Number(initialEntryId)) || null;
-  }
-  if (!targetEntry && safeEntries.length > 0) {
-    targetEntry = safeEntries[0];
+  if (initialEntryId !== 'new') {
+    if (initialEntryId !== null && initialEntryId !== undefined) {
+      targetEntry = safeEntries.find((e) => Number(e.id) === Number(initialEntryId)) || null;
+    }
+    if (!targetEntry && safeEntries.length > 0) {
+      targetEntry = safeEntries[0];
+    }
   }
 
   if (targetEntry) {
@@ -438,6 +442,7 @@ export function buildCalendarDrawerInitialState({
     closetKey,
     activeGarments: garments,
     outfits: safeOutfits,
+    currentLookItemIds,
   });
 
   return {

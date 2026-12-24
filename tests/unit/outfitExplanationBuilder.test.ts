@@ -286,3 +286,34 @@ describe('Outfit Explanation Builder — Whole-Outfit & Item-by-Item Notes', () 
     assert.ok(partial.reasonEn.length >= 12);
   });
 });
+
+describe('styling note covers every worn piece', () => {
+  it('counts the bag, gloves and jewelry the studio keeps in its own slots', () => {
+    const piece = (id: number, category: string, subcategory: string) => ({
+      id,
+      category,
+      subcategory,
+      name: `옷 ${id}`,
+      name_en: `Piece ${id}`,
+    });
+    const gloves = piece(8, 'accessory', 'leather_gloves');
+    const equippedSlots = {
+      outer: piece(1, 'outer', 'coat'),
+      top: piece(2, 'top', 'knit'),
+      bottom: piece(3, 'bottom', 'slacks'),
+      shoes: piece(4, 'shoes', 'boots'),
+      accessory: piece(7, 'bag', 'tote'),
+      acc_hand_left: gloves,
+      acc_hand_right: gloves,
+      jwl_neck: piece(9, 'jewelry', 'necklace'),
+      acc_belt: null,
+    };
+    const note = buildOutfitExplanation({ equippedSlots, weather: { avgTemp: 2 } });
+    const byId = new Map(note.itemReasons.map((r) => [r.garmentId, r]));
+    assert.equal(note.itemReasons.length, 7);
+    assert.equal(byId.get(7)?.slotLabelKo, '가방');
+    assert.equal(byId.get(8)?.slotLabelKo, '장갑');
+    assert.match(byId.get(8)?.reasonKo ?? '', /손 보온/);
+    assert.equal(byId.get(9)?.slotLabelKo, '목걸이');
+  });
+});

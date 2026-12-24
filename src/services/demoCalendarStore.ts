@@ -32,14 +32,20 @@ function readAll(): DemoCalendarLog[] {
   }
 }
 
-function writeAll(rows: DemoCalendarLog[]): void {
+function writeAll(rows: DemoCalendarLog[]): boolean {
   try {
-    globalThis.localStorage?.setItem(
+    const storage = globalThis.localStorage;
+    if (!storage || typeof storage.setItem !== 'function') {
+      return false;
+    }
+    storage.setItem(
       DEMO_CALENDAR_STORAGE_KEY,
       JSON.stringify(rows.slice(0, MAX_ENTRIES))
     );
+    return true;
   } catch {
-    // Storage full or blocked: the entry simply is not kept.
+    // Storage full or blocked: the entry is not kept in this browser.
+    return false;
   }
 }
 
@@ -51,7 +57,7 @@ export function listDemoCalendarLogs(closet: string): DemoCalendarLog[] {
 
 export function saveDemoCalendarLog(
   input: Omit<DemoCalendarLog, 'id'> & { id?: number | null }
-): DemoCalendarLog {
+): DemoCalendarLog | null {
   const rows = readAll();
   const existingIndex =
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
@@ -65,19 +71,23 @@ export function saveDemoCalendarLog(
     worn_date: String(input.worn_date || '').slice(0, 10),
     outfit_id: input.outfit_id != null && Number(input.outfit_id) > 0 ? Number(input.outfit_id) : null,
     status: String(input.status || 'worn'),
-    item_ids: Array.isArray(input.item_ids) ? input.item_ids.map(Number).filter((n) => n > 0) : [],
+    item_ids: Array.isArray(input.item_ids)
+      ? input.item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+      : [],
     weather_summary: String(input.weather_summary || ''),
     temp_c: input.temp_c == null || input.temp_c === ('' as unknown) ? null : Number(input.temp_c),
     note: String(input.note || ''),
   };
   if (existingIndex >= 0) rows[existingIndex] = row;
   else rows.unshift(row);
-  writeAll(rows);
+  if (!writeAll(rows)) {
+    return null;
+  }
   return row;
 }
 
-export function deleteDemoCalendarLog(id: number): void {
-  writeAll(readAll().filter((row) => Number(row.id) !== Number(id)));
+export function deleteDemoCalendarLog(id: number): boolean {
+  return writeAll(readAll().filter((row) => Number(row.id) !== Number(id)));
 }
 
 // 샘플 계정에서는 브라우저에 저장된 캘린더 기록까지 반영해 캘린더 화면과 건수를 맞춥니다.
@@ -95,4 +105,110 @@ export function countEffectiveCalendarLogs({
     return listDemoCalendarLogs(closetOwner).length;
   }
   return safeServerCount;
+}
+
+export type DemoOutfitItemIdsLookup =
+  | ReadonlyMap<number, readonly (number | string)[] | null | undefined>
+  | ReadonlyMap<string, readonly (number | string)[] | null | undefined>
+  | Readonly<Record<string | number, readonly (number | string)[] | null | undefined>>;
+
+export function buildDemoOutfitItemsMap(
+  outfits:
+    | readonly ({
+        id?: number | string | null;
+        item_ids?: readonly (number | string)[] | null;
+      } | null | undefined)[]
+    | null
+    | undefined
+): Map<number, number[]> {
+  const map = new Map<number, number[]>();
+  if (!Array.isArray(outfits)) return map;
+  for (const outfit of outfits) {
+    if (!outfit || typeof outfit !== 'object') continue;
+    const id = Number(outfit.id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    const itemIds = Array.isArray(outfit.item_ids)
+      ? Array.from(
+          new Set<number>(
+            (outfit.item_ids as (number | string)[])
+              .map(Number)
+              .filter((n: number) => Number.isFinite(n) && n > 0)
+          )
+        )
+      : [];
+    map.set(id, itemIds);
+  }
+  return map;
+}
+
+function lookupOutfitItemIds(
+  outfitId: number | null | undefined,
+  outfitItemsById?: DemoOutfitItemIdsLookup | null
+): readonly (number | string)[] {
+  if (!outfitItemsById || outfitId == null) return [];
+  const numId = Number(outfitId);
+  if (!Number.isFinite(numId) || numId <= 0) return [];
+  if (outfitItemsById instanceof Map) {
+    const map = outfitItemsById as ReadonlyMap<
+      number | string,
+      readonly (number | string)[] | null | undefined
+    >;
+    const found = map.get(numId) ?? map.get(String(numId));
+    return Array.isArray(found) ? found : [];
+  }
+  const record = outfitItemsById as Readonly<
+    Record<string | number, readonly (number | string)[] | null | undefined>
+  >;
+  const found = Object.prototype.hasOwnProperty.call(record, numId)
+    ? record[numId]
+    : Object.prototype.hasOwnProperty.call(record, String(numId))
+      ? record[String(numId)]
+      : undefined;
+  return Array.isArray(found) ? found : [];
+}
+
+function getPositiveNumericIds(ids: unknown): number[] {
+  if (!Array.isArray(ids)) return [];
+  return ids.map(Number).filter((id) => Number.isFinite(id) && id > 0);
+}
+
+export function hasDemoOutfitOnlyWearLogs(closetOwner: string): boolean {
+  return listDemoCalendarLogs(closetOwner).some((log) => {
+    if (log.status !== 'worn') return false;
+    if (getPositiveNumericIds(log.item_ids).length > 0) return false;
+    const outfitId = Number(log.outfit_id);
+    return Number.isFinite(outfitId) && outfitId > 0;
+  });
+}
+
+/**
+ * 샘플 계정에서 "착용"으로 기록한 옷은 서버가 아니라 이 브라우저에만 남습니다.
+ * 통계 화면도 같은 기록을 세어, 안내가 말한 활용률과 화면의 숫자가 같게 합니다.
+ * item_ids가 비어 있고 outfit_id만 있는 예전 기록은 outfitItemsById가 주어졌을 때 함께 셉니다.
+ */
+export function withDemoWearLogs<
+  T extends { id?: number | string | null; wear_count?: number | string | null },
+>(
+  garments: readonly T[],
+  closetOwner: string,
+  outfitItemsById?: DemoOutfitItemIdsLookup | null
+): T[] {
+  const wornTimes = new Map<number, number>();
+  for (const log of listDemoCalendarLogs(closetOwner)) {
+    if (log.status !== 'worn') continue;
+    const directIds = getPositiveNumericIds(log.item_ids);
+    const resolvedIds =
+      directIds.length > 0
+        ? directIds
+        : getPositiveNumericIds(lookupOutfitItemIds(log.outfit_id, outfitItemsById));
+    for (const id of new Set(resolvedIds)) {
+      wornTimes.set(id, (wornTimes.get(id) || 0) + 1);
+    }
+  }
+  return garments.map((garment) => {
+    const extra = wornTimes.get(Number(garment.id)) || 0;
+    return extra > 0
+      ? { ...garment, wear_count: (Number(garment.wear_count) || 0) + extra }
+      : garment;
+  });
 }

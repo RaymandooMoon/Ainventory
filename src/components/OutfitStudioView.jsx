@@ -148,6 +148,8 @@ export default function OutfitStudioView({
   onNavigateTab,
   onRequestPremiumFeature,
   showToast,
+  onCurrentLookChange,
+  onUserChangedLook,
 }) {
   const [addGarmentModalOpen, setAddGarmentModalOpen] = useState(false);
   const handleOpenAddGarment = useCallback(() => {
@@ -245,6 +247,14 @@ export default function OutfitStudioView({
   const [selectedVariantByLook, setSelectedVariantByLook] = useState({ 0: 0, 1: 0 });
   const [lastAppliedLookIdx, setLastAppliedLookIdx] = useState(0);
   const [userEditedFromRec, setUserEditedFromRec] = useState(() => Boolean(preEquippedGarment));
+  const [userLookChangeTick, setUserLookChangeTick] = useState(0);
+  const lastReportedLookChangeTickRef = useRef(0);
+  const onCurrentLookChangeRef = useRef(onCurrentLookChange);
+  const onUserChangedLookRef = useRef(onUserChangedLook);
+  useEffect(() => {
+    onCurrentLookChangeRef.current = onCurrentLookChange;
+    onUserChangedLookRef.current = onUserChangedLook;
+  }, [onCurrentLookChange, onUserChangedLook]);
   const [explanationPopupOpen, setExplanationPopupOpen] = useState(false);
   const selectedVariantByLookRef = useRef(selectedVariantByLook);
   useEffect(() => {
@@ -1056,14 +1066,22 @@ export default function OutfitStudioView({
 
   useEffect(() => {
     if (!isStudioSlotsResolved) return;
+    const closetKey = activeCloset || 'sample';
     const itemIds = equippedItems
       .filter((g) => !g.is_wishlist && Number(g.id) > 0)
       .map((g) => Number(g.id));
     setCurrentLook({
-      closet: activeCloset || 'sample',
+      closet: closetKey,
       itemIds,
     });
-  }, [equippedItems, activeCloset, isStudioSlotsResolved]);
+    onCurrentLookChangeRef.current?.({ closet: closetKey, itemIds });
+    if (userLookChangeTick > lastReportedLookChangeTickRef.current) {
+      lastReportedLookChangeTickRef.current = userLookChangeTick;
+      if (itemIds.length > 0) {
+        onUserChangedLookRef.current?.({ closet: closetKey, itemIds });
+      }
+    }
+  }, [equippedItems, activeCloset, isStudioSlotsResolved, userLookChangeTick]);
 
   const equippedCountByParentTab = useMemo(() => {
     const accCount = ACCESSORY_SUBTREE_SLOTS.filter((s) => Boolean(slots[s.key])).length;
@@ -1458,6 +1476,7 @@ export default function OutfitStudioView({
         return next;
       });
       setHasExplicitSlotState(true);
+      setUserLookChangeTick((n) => n + 1);
       if (applyShowcase) {
         setSlots(buildInitialStudioSlots(garments, null, true));
         triggerGoldAutoOutfitTitle(showcaseTitle);
@@ -1632,6 +1651,7 @@ export default function OutfitStudioView({
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
+    setUserLookChangeTick((n) => n + 1);
     setSlots((prev) => ({
       ...prev,
       [slotKey]: isEquipped ? null : garment,
@@ -1686,6 +1706,7 @@ export default function OutfitStudioView({
       setActiveRecId(targetRec.id);
       setLastAppliedLookIdx(lookIndex);
       setHasExplicitSlotState(true);
+      setUserLookChangeTick((n) => n + 1);
       const rawMapped = mapWeatherRecToSlots(targetRec, garments, weather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
@@ -1787,6 +1808,7 @@ export default function OutfitStudioView({
     markTodayOutfitGenerated();
     setActiveRecId(null);
     setHasExplicitSlotState(true);
+    setUserLookChangeTick((n) => n + 1);
     if (targetSlotKey === 'acc_umbrella') {
       autoEquippedUmbrellaIdRef.current = null;
       setManualRainUmbrellaCleared(isUnequipping);
@@ -1804,6 +1826,7 @@ export default function OutfitStudioView({
     setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
+    setUserLookChangeTick((n) => n + 1);
     if (slotKey === 'acc_umbrella') {
       autoEquippedUmbrellaIdRef.current = null;
       setManualRainUmbrellaCleared(true);
@@ -1948,6 +1971,7 @@ export default function OutfitStudioView({
     setUserEditedFromRec(true);
     setActiveRecId(null);
     setHasExplicitSlotState(true);
+    setUserLookChangeTick((n) => n + 1);
     if (next.acc_umbrella) {
       setManualRainUmbrellaCleared(false);
     }
@@ -1963,6 +1987,7 @@ export default function OutfitStudioView({
       setUserEditedFromRec(true);
       setActiveRecId(null);
       setHasExplicitSlotState(true);
+      setUserLookChangeTick((n) => n + 1);
       setManualRainUmbrellaCleared(!restored.nextSlots.acc_umbrella);
       triggerHaptic('selection');
       setSlots(restored.nextSlots);
@@ -2121,6 +2146,7 @@ export default function OutfitStudioView({
     userModifiedSlotsRef.current = true;
     setUserEditedFromRec(true);
     setHasExplicitSlotState(true);
+    setUserLookChangeTick((n) => n + 1);
     setActiveRecId(null);
     triggerHaptic('selection');
     setSlots((prev) => {

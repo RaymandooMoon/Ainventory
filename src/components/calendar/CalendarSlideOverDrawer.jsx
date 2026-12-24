@@ -77,6 +77,7 @@ function buildInitialDrawerState({
   todayStr,
   liveWeather,
   closetKey,
+  preferredLookItemIds,
 }) {
   return buildCalendarDrawerInitialState({
     selectedDate,
@@ -89,6 +90,7 @@ function buildInitialDrawerState({
     todayStr,
     liveWeather,
     closetKey,
+    currentLookItemIds: preferredLookItemIds,
   });
 }
 
@@ -105,10 +107,12 @@ function SlideOverDrawerSession({
   garments,
   garmentMap,
   liveWeather,
+  preferredLookItemIds = null,
   lang,
   saving,
   onSaveEntry,
   onDeleteEntry,
+  saveError = '',
 }) {
   const closetKey = activeCloset || 'sample';
 
@@ -141,6 +145,7 @@ function SlideOverDrawerSession({
         todayStr,
         liveWeather,
         closetKey,
+        preferredLookItemIds,
       }),
     [
       selectedDate,
@@ -153,6 +158,7 @@ function SlideOverDrawerSession({
       todayStr,
       liveWeather,
       closetKey,
+      preferredLookItemIds,
     ]
   );
 
@@ -200,6 +206,7 @@ function SlideOverDrawerSession({
       closetKey,
       activeGarments,
       outfits,
+      currentLookItemIds: preferredLookItemIds,
     });
     setActiveEntryKey('new');
     setStatus(selectedDate > todayStr ? 'planned' : 'worn');
@@ -643,6 +650,12 @@ function SlideOverDrawerSession({
         </div>
       </form>
 
+      {saveError && (
+        <p className="cal-ed-drawer-error" role="alert">
+          {saveError}
+        </p>
+      )}
+
       <footer className="cal-ed-drawer-footer">
         {activeEntry && (
           <button
@@ -687,10 +700,12 @@ export default function CalendarSlideOverDrawer({
   garments = [],
   garmentMap,
   liveWeather = null,
+  preferredLookItemIds = null,
   lang = 'ko',
   saving = false,
   onSaveEntry,
   onDeleteEntry,
+  saveError = '',
 }) {
   const headingId = useId();
   const onCloseRef = useRef(onClose);
@@ -805,10 +820,12 @@ export default function CalendarSlideOverDrawer({
         garments={garments}
         garmentMap={garmentMap}
         liveWeather={liveWeather}
+        preferredLookItemIds={preferredLookItemIds}
         lang={lang}
         saving={saving}
         onSaveEntry={onSaveEntry}
         onDeleteEntry={onDeleteEntry}
+        saveError={saveError}
       />
     </div>
   );

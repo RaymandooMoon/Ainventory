@@ -26,7 +26,9 @@ import {
   selectDistinctVariantsFromCandidates,
 } from '../shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
+import { isSampleGarmentUnworn } from '../shared/sampleWearRule.js';
 import { SEASONAL_120_CATALOG } from '../shared/seasonal120Catalog.js';
+import { computeDaysUnworn, selectSleepingGarments } from '../shared/wardrobeSleeperMetrics.js';
 import {
   isValidHandednessToken,
   normalizeHandedness,
@@ -34,6 +36,7 @@ import {
 } from '../services/vtonQualityControl.ts';
 import { fetchDirectOpenMeteoWeather } from './liveWeatherClient.ts';
 import { readCachedResponse } from './offlineSync.ts';
+import { computeWardrobeUtilization, isGarmentWorn } from './wardrobeUtilization.ts';
 
 const LOCAL_USERS_KEY = 'ainventory_standalone_users_v2';
 const LOCAL_OTP_KEY = 'ainventory_standalone_otp_v1';
@@ -370,7 +373,11 @@ export const STANDALONE_SAMPLE_GARMENTS: SampleCatalogGarment[] = [
   ...LUXURY_STREET_CATALOG,
 ].map((item) => {
   const spec = resolveManifestSlotAndGlb(item.category, item.subcategory);
-  const wearCount = ((item.idOffset * 3) % 24) + 2;
+  const imageUrl =
+    item.image_url || getStudioSeedImageForGarment(item.category, item.subcategory);
+  // Shared deterministic path rule (matches server/db.js) so ~1/3 start unworn,
+  // including 4 pieces from the default sample look (ids 9926, 9925, 9111, 9231).
+  const wearCount = isSampleGarmentUnworn(imageUrl) ? 0 : ((item.idOffset * 3) % 24) + 2;
   const cpw = wearCount > 0 ? Math.round(item.price / wearCount) : item.price;
   const materialKey = 'material_key' in item ? (item.material_key ?? null) : null;
   const explicitSlotKey = 'slot_key' in item && item.slot_key ? item.slot_key : spec.slotKey;
@@ -401,8 +408,7 @@ export const STANDALONE_SAMPLE_GARMENTS: SampleCatalogGarment[] = [
     cpw,
     is_favorite: item.key.startsWith('cyber_demo_') ? true : item.idOffset % 4 === 1,
     status: 'active',
-    image_url:
-      item.image_url || getStudioSeedImageForGarment(item.category, item.subcategory),
+    image_url: imageUrl,
     slot_key: explicitSlotKey,
     base_glb: spec.baseGlb,
     physics_preset: spec.physicsPreset,
@@ -2258,13 +2264,35 @@ export async function handleStandaloneApiFallback(
     const totalWears = activeSeededGarments.reduce((acc, g) => acc + (Number(g.wear_count) || 0), 0);
     const avgCpw = totalWears > 0 ? Math.round(totalValue / totalWears) : 0;
 
-    const cpwRanking = [...activeSeededGarments]
-      .map((g) => ({
+    const nowMs = Date.now();
+    const withDaysSinceWorn = activeSeededGarments.map((g) => {
+      const wearCount = Number(g.wear_count) || 0;
+      const price = Number(g.price) || 0;
+      const createdAt = (g as { created_at?: string | null }).created_at ?? null;
+      return {
         ...g,
-        cpw: g.wear_count > 0 ? Math.round(g.price / g.wear_count) : g.price,
-        daysUnworn: 3,
-      }))
+        cpw: wearCount > 0 ? Math.round(price / wearCount) : price,
+        daysUnworn: computeDaysUnworn(
+          { last_worn_date: g.last_worn_date, created_at: createdAt },
+          nowMs
+        ),
+      };
+    });
+    const cpwRanking = withDaysSinceWorn
+      .filter((g) => (Number(g.price) || 0) > 0)
       .sort((a, b) => a.cpw - b.cpw);
+    const bestValueItems = cpwRanking.filter((g) => isGarmentWorn(g)).slice(0, 6);
+    const sleepingFromDates = selectSleepingGarments(
+      withDaysSinceWorn.map((g) => g as unknown as Record<string, unknown>),
+      { nowMs, limit: 12 }
+    );
+    const sleepingItems =
+      sleepingFromDates.length > 0
+        ? sleepingFromDates
+        : withDaysSinceWorn
+            .filter((g) => !isGarmentWorn(g))
+            .sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0))
+            .slice(0, 12);
 
     const categoryDist: Record<string, number> = {};
     const colorMap: Record<string, { count: number; hex: string }> = {};
@@ -2293,17 +2321,23 @@ export async function handleStandaloneApiFallback(
       }))
       .sort((a, b) => b.count - a.count);
 
-    const utilizationRate = totalItems > 0 ? 92 : 0;
+    const {
+      wornCount: wornItemsCount,
+      unwornCount,
+      utilizationPct: utilizationRate,
+    } = computeWardrobeUtilization(activeSeededGarments);
 
     return {
       totalItems,
       totalValue,
       totalWears,
       avgCpw,
+      wornItemsCount,
       utilizationRate,
       cpwRanking,
-      bestValueItems: cpwRanking.slice(0, 6),
-      sleepingItems: [],
+      bestValueItems,
+      sleepingItems,
+      sleepingGarments: sleepingItems,
       categoryDist,
       sortedCategories,
       categoryDistribution: sortedCategories,
@@ -2319,7 +2353,7 @@ export async function handleStandaloneApiFallback(
         totalValue,
         avgCpw,
         utilizationRate,
-        unwornCount: 0,
+        unwornCount,
       },
     };
   }

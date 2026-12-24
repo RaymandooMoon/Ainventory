@@ -8,9 +8,12 @@ import {
   isStaticStandaloneWithoutApi,
 } from '../utils/api.ts';
 import {
+  buildDemoOutfitItemsMap,
   deleteDemoCalendarLog,
   listDemoCalendarLogs,
   saveDemoCalendarLog,
+  hasDemoOutfitOnlyWearLogs,
+  withDemoWearLogs,
 } from '../services/demoCalendarStore.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
@@ -106,11 +109,20 @@ export default function CalendarView({
   onClosetUpdated,
   onRequestPremiumFeature,
   showToast,
+  openTodayDrawerNonce = 0,
+  consumedOpenTodayDrawerNonce = 0,
+  onConsumedOpenTodayDrawer,
+  onEntrySaved,
+  preferredLookItemIds = null,
 }) {
   const [logs, setLogs] = useState([]);
   const [outfits, setOutfits] = useState([]);
+  // 코디 목록을 서버에서 확인한 옷장. 기기에 남은 옛 목록이나 실패는 넣지 않습니다.
+  const [outfitsCheckedCloset, setOutfitsCheckedCloset] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // 저장 창이 열려 있으면 알림 캡슐이 창 뒤에 가려집니다. 실패는 창 안에 적습니다.
+  const [drawerError, setDrawerError] = useState('');
 
   const [todayStr] = useState(() => formatIsoDateLocal(new Date()));
   const [viewMode, setViewMode] = useState('month');
@@ -118,6 +130,9 @@ export default function CalendarView({
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [drawerEntryId, setDrawerEntryId] = useState(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    setDrawerError('');
+  }, [drawerOpen, selectedDate, drawerEntryId]);
   const [packingOpen, setPackingOpen] = useState(false);
   const [includeGoogleCalendarDetails, setIncludeGoogleCalendarDetails] = useState(false);
   const [liveWeather, setLiveWeather] = useState(null);
@@ -127,6 +142,28 @@ export default function CalendarView({
   const icsRevokeTimerRef = useRef(null);
   const attendanceClaimPendingRef = useRef(false);
   const economyHydrationRef = useRef(Promise.resolve());
+  const lastHandledOpenTodayNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (
+      openTodayDrawerNonce <= 0 ||
+      openTodayDrawerNonce <= consumedOpenTodayDrawerNonce ||
+      openTodayDrawerNonce <= lastHandledOpenTodayNonceRef.current
+    ) {
+      return;
+    }
+    lastHandledOpenTodayNonceRef.current = openTodayDrawerNonce;
+    setCursorDate(todayStr);
+    setSelectedDate(todayStr);
+    setDrawerEntryId('new');
+    setDrawerOpen(true);
+    onConsumedOpenTodayDrawer?.(openTodayDrawerNonce);
+  }, [
+    openTodayDrawerNonce,
+    consumedOpenTodayDrawerNonce,
+    todayStr,
+    onConsumedOpenTodayDrawer,
+  ]);
   const isMemberAccount = Boolean(
     user &&
       Number(user.id) > 0 &&
@@ -318,6 +355,8 @@ export default function CalendarView({
     return {
       nextLogs: calRes.logs || [],
       nextOutfits: outRes.outfits || [],
+      nextOutfitsCheckedCloset:
+        Array.isArray(outRes?.outfits) && !outRes?._fromOfflineCache ? activeCloset || 'sample' : '',
       nextWeather: weatherRes?.weather || null,
     };
   }, [activeCloset, browserOnlyCalendar]);
@@ -325,10 +364,11 @@ export default function CalendarView({
   const reloadCalendar = useCallback(async () => {
     const seq = ++reloadSeqRef.current;
     try {
-      const { nextLogs, nextOutfits, nextWeather } = await fetchCalendarData();
+      const { nextLogs, nextOutfits, nextOutfitsCheckedCloset, nextWeather } = await fetchCalendarData();
       if (seq === reloadSeqRef.current) {
         setLogs(nextLogs);
         setOutfits(nextOutfits);
+        setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
         if (nextWeather) {
           setLiveWeather(nextWeather);
           syncLiveWeatherSurface(nextWeather);
@@ -355,10 +395,11 @@ export default function CalendarView({
     const seq = ++reloadSeqRef.current;
     (async () => {
       try {
-        const { nextLogs, nextOutfits, nextWeather } = await fetchCalendarData();
+        const { nextLogs, nextOutfits, nextOutfitsCheckedCloset, nextWeather } = await fetchCalendarData();
         if (cancelled || seq !== reloadSeqRef.current) return;
         setLogs(nextLogs);
         setOutfits(nextOutfits);
+        setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
         if (nextWeather) setLiveWeather(nextWeather);
       } catch (err) {
         if (!cancelled && seq === reloadSeqRef.current) {
@@ -463,7 +504,7 @@ export default function CalendarView({
       : [];
     const hasOutfit = Number.isFinite(Number(outfit_id)) && Number(outfit_id) > 0;
     if (selectedItemIds.length === 0 && !hasOutfit) {
-      showToast?.(
+      setDrawerError(
         tx(
           lang,
           '착용한 옷이나 코디를 1개 이상 선택해 주세요.',
@@ -472,28 +513,76 @@ export default function CalendarView({
       );
       return;
     }
+    const savedIsSample = Boolean(!user || user.isSampleDemo || isSiteDemoUser(user));
+    const savedMemberId = savedIsSample ? 'sample' : String(user?.id ?? '').trim();
+    const savedClosetOwner = String(activeCloset || 'sample').trim() || 'sample';
+    const savedIsBrowserOnly = browserOnlyCalendar;
+    const savedStatus = status === 'planned' ? 'planned' : 'worn';
+    const savedIsEdit = Boolean(existingEntry);
+    const savedWornDate = String(worn_date || '').slice(0, 10);
+    const savedTodayDate = String(todayStr || '').slice(0, 10);
+
     setSaving(true);
+    setDrawerError('');
+    let didSave = false;
+    let beforeGarmentsSnapshot = activeGarments;
+    let afterGarmentsSnapshot = null;
+    const resolvedSavedItemIds =
+      selectedItemIds.length > 0
+        ? selectedItemIds
+        : hasOutfit
+          ? Array.from(
+              new Set(
+                (outfits.find((o) => Number(o.id) === Number(outfit_id))?.item_ids || [])
+                  .map(Number)
+                  .filter((n) => Number.isFinite(n) && n > 0)
+              )
+            )
+          : [];
     try {
-      if (browserOnlyCalendar) {
-        saveDemoCalendarLog({
+      if (savedIsBrowserOnly) {
+        const outfitItemsMap = buildDemoOutfitItemsMap(outfits);
+        beforeGarmentsSnapshot = withDemoWearLogs(
+          activeGarments,
+          savedClosetOwner,
+          outfitItemsMap
+        );
+        const savedRow = saveDemoCalendarLog({
           id: existingEntry ? existingEntry.id : null,
-          closet_owner: activeCloset || 'sample',
-          worn_date,
+          closet_owner: savedClosetOwner,
+          worn_date: savedWornDate,
           outfit_id: hasOutfit ? Number(outfit_id) : null,
-          item_ids: selectedItemIds,
-          status,
+          item_ids: resolvedSavedItemIds,
+          status: savedStatus,
           weather_summary,
           temp_c,
           note,
         });
+        if (!savedRow) {
+          triggerHaptic('warning');
+          setDrawerError(
+            tx(
+              lang,
+              '이 브라우저에 저장하지 못했어요. 저장 공간이나 사생활 보호 설정을 확인해 주세요.',
+              'Could not save in this browser. Check storage space or privacy settings.'
+            )
+          );
+          return;
+        }
+        // 코디 번호만 있는 옛 기록은 코디 목록 없이는 셀 수 없습니다. 그때는 전후 숫자를 말하지 않습니다.
+        const wearCountsKnown =
+          outfitsCheckedCloset === savedClosetOwner || !hasDemoOutfitOnlyWearLogs(savedClosetOwner);
+        afterGarmentsSnapshot = wearCountsKnown
+          ? withDemoWearLogs(activeGarments, savedClosetOwner, outfitItemsMap)
+          : null;
       } else if (existingEntry) {
         await apiFetch(`/calendar/${existingEntry.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
-            worn_date,
+            worn_date: savedWornDate,
             outfit_id: hasOutfit ? Number(outfit_id) : null,
             item_ids: selectedItemIds,
-            status,
+            status: savedStatus,
             weather_summary,
             temp_c,
             note,
@@ -503,39 +592,68 @@ export default function CalendarView({
         await apiFetch('/calendar', {
           method: 'POST',
           body: JSON.stringify({
-            closet_owner: activeCloset || 'sample',
-            worn_date,
+            closet_owner: savedClosetOwner,
+            worn_date: savedWornDate,
             outfit_id: hasOutfit ? Number(outfit_id) : null,
             item_ids: selectedItemIds,
-            status,
+            status: savedStatus,
             weather_summary,
             temp_c,
             note,
           }),
         });
-        trackProductEvent('wear_logged', { status, source: 'calendar' });
+        trackProductEvent('wear_logged', { status: savedStatus, source: 'calendar' });
       }
+      didSave = true;
 
       triggerHaptic('selection');
       await reloadCalendar();
       onClosetUpdated?.();
       setDrawerOpen(false);
     } catch (err) {
-      showToast?.(
+      setDrawerError(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '일정 저장에 실패했습니다.', 'Failed to save calendar entry.')
       );
     } finally {
       setSaving(false);
     }
+
+    if (didSave) {
+      void onEntrySaved?.({
+        memberId: savedMemberId,
+        isSample: savedIsSample,
+        status: savedStatus,
+        itemIds: resolvedSavedItemIds,
+        wornDate: savedWornDate,
+        todayDate: savedTodayDate,
+        outfitId: hasOutfit ? Number(outfit_id) : null,
+        isEdit: savedIsEdit,
+        closetOwner: savedClosetOwner,
+        garmentsSnapshot: beforeGarmentsSnapshot,
+        afterGarmentsSnapshot,
+      });
+    }
   };
 
   const handleDeleteDrawerEntry = async (logId) => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     setSaving(true);
+    setDrawerError('');
     try {
       if (browserOnlyCalendar) {
-        deleteDemoCalendarLog(logId);
+        const deleted = deleteDemoCalendarLog(logId);
+        if (!deleted) {
+          triggerHaptic('warning');
+          setDrawerError(
+            tx(
+              lang,
+              '이 브라우저에 저장하지 못했어요. 저장 공간이나 사생활 보호 설정을 확인해 주세요.',
+              'Could not save in this browser. Check storage space or privacy settings.'
+            )
+          );
+          return;
+        }
       } else {
         await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
       }
@@ -551,7 +669,7 @@ export default function CalendarView({
         setDrawerEntryId(remainingForDay[0].id);
       }
     } catch (err) {
-      showToast?.(
+      setDrawerError(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '삭제에 실패했습니다.', 'Failed to delete entry.')
       );
@@ -802,8 +920,10 @@ export default function CalendarView({
         garments={activeGarments}
         garmentMap={garmentMap}
         liveWeather={liveWeather}
+        preferredLookItemIds={preferredLookItemIds}
         lang={lang}
         saving={saving}
+        saveError={drawerError}
         onSaveEntry={handleSaveDrawerEntry}
         onDeleteEntry={handleDeleteDrawerEntry}
       />

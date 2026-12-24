@@ -34,6 +34,7 @@ test('site demo calendar entries live in this browser: save, edit, list by close
     closet_owner: 'sample', worn_date: '2026-12-22', outfit_id: null, status: 'worn',
     item_ids: [3, 4], weather_summary: '맑음', temp_c: 5, note: '',
   });
+  assert.ok(a);
   assert.ok(a.id < 0, 'local ids never collide with server ids');
   store.saveDemoCalendarLog({ ...a, note: '출근룩' });
   store.saveDemoCalendarLog({

@@ -145,7 +145,7 @@ describe('P0 Frontend Stability, Privacy, PWA, CORS & Spec Hygiene', () => {
     assert.match(statsSrc, /export default function StatsView\(\{[\s\S]*?activeCloset,/);
     assert.match(
       statsSrc,
-      /const closetOwner = activeCloset \|\| garments\[0\]\?\.closet_owner \|\| 'sample';/
+      /const closetOwner = activeCloset \|\| closetGarments\[0\]\?\.closet_owner \|\| 'sample';/
     );
   });
 

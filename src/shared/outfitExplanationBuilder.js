@@ -60,7 +60,26 @@ const SLOT_LABELS = {
   acc_belt: { ko: '벨트', en: 'BELT' },
   socks: { ko: '양말', en: 'SOCKS' },
   acc_umbrella: { ko: '우산', en: 'UMBRELLA' },
+  acc_eye: { ko: '아이웨어', en: 'EYEWEAR' },
+  acc_watch: { ko: '시계', en: 'WATCH' },
+  accessory: { ko: '액세서리', en: 'ACCESSORY' },
+  jewelry: { ko: '주얼리', en: 'JEWELRY' },
 };
+
+/**
+ * The studio also keeps bags, gloves and jewelry in slots of its own. Describe them by what they
+ * are, so the note explains every worn piece and its count matches the studio and the calendar.
+ */
+function resolveReasonSlotKey(slotKey, garment) {
+  if (DISPLAY_SLOT_ORDER.includes(slotKey)) return slotKey;
+  const kind = `${garment?.category || ''} ${garment?.subcategory || ''}`.toLowerCase();
+  if (/\bbag\b|tote|briefcase|crossbody|backpack|messenger|clutch|duffel|hobo/.test(kind)) return 'acc_bag';
+  if (/glove/.test(kind)) return 'acc_gloves';
+  if (/watch/.test(kind)) return 'acc_watch';
+  if (/eyewear|glasses/.test(kind)) return 'acc_eye';
+  if (SLOT_LABELS[slotKey]) return slotKey;
+  return /^jwl_|jewel/.test(`${slotKey} ${kind}`) ? 'jewelry' : 'accessory';
+}
 
 const STYLE_GRAMMAR_SUMMARIES = {
   business_casual: {
@@ -454,7 +473,7 @@ export function buildOutfitExplanation({
 
   const equippedEntries = [];
   const seenGarmentIds = new Set();
-  const displaySlots = isShowcase ? [...DISPLAY_SLOT_ORDER, 'jwl_neck'] : DISPLAY_SLOT_ORDER;
+  const displaySlots = [...new Set([...DISPLAY_SLOT_ORDER, ...Object.keys(equippedSlots || {})])];
   for (const slotKey of displaySlots) {
     const garment = equippedSlots?.[slotKey];
     if (!garment || typeof garment !== 'object') continue;
@@ -572,6 +591,7 @@ export function buildOutfitExplanation({
 
   const itemReasons = equippedEntries.map(({ slotKey, garment }) => {
     const gid = Number(garment.id);
+    const reasonSlotKey = resolveReasonSlotKey(slotKey, garment);
     const isUserPicked = Boolean(
       isCustomEdited &&
         originalVariantItemIds &&
@@ -584,14 +604,14 @@ export function buildOutfitExplanation({
         : null;
     const { reasonKo, reasonEn } = buildItemSelectionReason({
       garment,
-      slotKey,
+      slotKey: reasonSlotKey,
       weather,
       styleKey: safeStyleKey,
       allEquipped,
       isUserPicked,
       directorNote: rawDirNote,
     });
-    const labels = SLOT_LABELS[slotKey] || { ko: slotKey.toUpperCase(), en: slotKey.toUpperCase() };
+    const labels = SLOT_LABELS[reasonSlotKey] || { ko: slotKey.toUpperCase(), en: slotKey.toUpperCase() };
     return {
       slotKey,
       slotLabelKo: labels.ko,

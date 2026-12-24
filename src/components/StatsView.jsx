@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -10,13 +10,19 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { countEffectiveCalendarLogs } from '../services/demoCalendarStore.ts';
+import {
+  buildDemoOutfitItemsMap,
+  countEffectiveCalendarLogs,
+  hasDemoOutfitOnlyWearLogs,
+  withDemoWearLogs,
+} from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
-import { apiFetch, formatKRW, isSiteDemoUser } from '../utils/api.ts';
+import { apiFetch, formatKRW, hasUserPermission, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
+import { computeWardrobeUtilization } from '../utils/wardrobeUtilization.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import {
@@ -35,7 +41,7 @@ import './stats/statsBento.css';
 export default function StatsView({
   user,
   activeCloset,
-  garments = [],
+  garments: closetGarments = [],
   theme,
   lang = 'ko',
   skinProfile,
@@ -51,6 +57,7 @@ export default function StatsView({
   onGarmentUpdated,
   onRequestPremiumFeature,
   showToast,
+  onStatsViewed,
 }) {
   const handleGuardedSelectGarment = (garment) => {
     if (!guardUserPermission(user, 'btn:stats:detail')) return;
@@ -64,7 +71,8 @@ export default function StatsView({
     }
     onSelectGarment?.(garment);
   };
-  const [activeOutfitCount, setActiveOutfitCount] = useState(0);
+  const [outfitsState, setOutfitsState] = useState({ closetOwner: '', list: [], failed: false });
+  const [outfitsReloadKey, setOutfitsReloadKey] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
@@ -73,8 +81,38 @@ export default function StatsView({
   const [savedGapKeys, setSavedGapKeys] = useState({});
   const [savingGapKey, setSavingGapKey] = useState(null);
 
-  const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
+  const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
+  const canViewStats = hasUserPermission(user, 'menu:stats');
+  const onStatsViewedRef = useRef(onStatsViewed);
+  useEffect(() => {
+    onStatsViewedRef.current = onStatsViewed;
+  }, [onStatsViewed]);
+  useEffect(() => {
+    if (!canViewStats) return;
+    onStatsViewedRef.current?.();
+  }, [canViewStats]);
+
+  const outfitsFailed = outfitsState.closetOwner === closetOwner && outfitsState.failed === true;
+  const outfitsLoading = outfitsState.closetOwner !== closetOwner || outfitsFailed;
+  const activeOutfits = outfitsLoading ? [] : outfitsState.list;
+  const activeOutfitCount = activeOutfits.length;
+  const hasOutfitOnlyWearLogs = useMemo(
+    () => (isSiteDemo && outfitsLoading ? hasDemoOutfitOnlyWearLogs(closetOwner) : false),
+    [isSiteDemo, outfitsLoading, closetOwner]
+  );
+  const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;
+  const outfitItemsMap = useMemo(
+    () => (isSiteDemo ? buildDemoOutfitItemsMap(activeOutfits) : null),
+    [activeOutfits, isSiteDemo]
+  );
+  const garments = useMemo(
+    () =>
+      isSiteDemo
+        ? withDemoWearLogs(closetGarments, closetOwner, outfitItemsMap)
+        : closetGarments,
+    [closetGarments, closetOwner, isSiteDemo, outfitItemsMap]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -90,7 +128,12 @@ export default function StatsView({
           apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
-        setActiveOutfitCount(Array.isArray(outRes?.outfits) ? outRes.outfits.length : 0);
+        setOutfitsState({
+          closetOwner,
+          list: Array.isArray(outRes?.outfits) ? outRes.outfits : [],
+          // 서버 대신 기기에 남은 목록이 왔으면 최신인지 알 수 없습니다.
+          failed: !Array.isArray(outRes?.outfits) || Boolean(outRes?._fromOfflineCache),
+        });
         setWearLogCount(
           countEffectiveCalendarLogs({
             isSiteDemo,
@@ -101,11 +144,12 @@ export default function StatsView({
         setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
-          setActiveOutfitCount(0);
+          // 목록을 받지 못한 것과 코디가 없는 것은 다릅니다. 실패로 남겨 숫자를 보류합니다.
+          setOutfitsState({ closetOwner, list: [], failed: true });
           setWearLogCount(
             countEffectiveCalendarLogs({
               isSiteDemo,
-                closetOwner,
+              closetOwner,
               serverLogCount: 0,
             })
           );
@@ -116,16 +160,14 @@ export default function StatsView({
     return () => {
       cancelled = true;
     };
-  }, [closetOwner, garments.length, isSiteDemo]);
+  }, [closetOwner, garments.length, isSiteDemo, outfitsReloadKey]);
 
   const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
   const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);
-  const wornItemsCount = useMemo(
-    () => garments.filter((g) => (Number(g.wear_count) || 0) > 0).length,
+  const { wornCount: wornItemsCount, utilizationPct } = useMemo(
+    () => computeWardrobeUtilization(garments),
     [garments]
   );
-  const utilizationPct =
-    garments.length > 0 ? Math.round((wornItemsCount / garments.length) * 100) : 0;
   const ringRadius = 34;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, utilizationPct / 100)));
@@ -258,7 +300,11 @@ export default function StatsView({
               </span>
             </article>
 
-            <article className="stats-mindful-card" data-stats-utilization-card="true">
+            <article
+              className="stats-mindful-card"
+              data-stats-utilization-card="true"
+              aria-busy={utilizationLoading || undefined}
+            >
               <span className="stats-mindful-label">
                 {tx(lang, '옷장 활용률', 'Closet Utilization')}
               </span>
@@ -272,27 +318,43 @@ export default function StatsView({
                     stroke="var(--bg-tertiary)"
                     strokeWidth="7"
                   />
-                  <circle
-                    cx="42"
-                    cy="42"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--ink-primary)"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringDashOffset}
-                  />
+                  {!utilizationLoading && (
+                    <circle
+                      cx="42"
+                      cy="42"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--ink-primary)"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringDashOffset}
+                    />
+                  )}
                 </svg>
-                <strong className="stats-mini-ring-pct">{utilizationPct}%</strong>
+                <strong className="stats-mini-ring-pct">
+                  {utilizationLoading ? '–' : `${utilizationPct}%`}
+                </strong>
               </div>
               <span className="stats-mindful-note" style={{ justifyContent: 'center' }}>
-                {tx(
-                  lang,
-                  `${wornItemsCount} / ${garments.length}벌 착용 완료`,
-                  `${wornItemsCount} / ${garments.length} worn`
-                )}
+                {utilizationLoading
+                  ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
+                  : tx(
+                      lang,
+                      `${wornItemsCount} / ${garments.length}벌 착용 완료`,
+                      `${wornItemsCount} / ${garments.length} worn`
+                    )}
               </span>
+              {utilizationLoading && outfitsFailed && (
+                <button
+                  type="button"
+                  className="stats-gap-teaser-strip"
+                  style={{ minHeight: 44, justifyContent: 'center' }}
+                  onClick={() => setOutfitsReloadKey((key) => key + 1)}
+                >
+                  {tx(lang, '다시 시도', 'Try again')}
+                </button>
+              )}
             </article>
           </div>
 
@@ -389,6 +451,7 @@ export default function StatsView({
           wearLogCount={wearLogCount}
           lang={lang}
           bentoIndex={0}
+          utilizationLoading={utilizationLoading}
         />
 
         {/* 2. Personal Palette & Body Profile Card (Span 5 — preserves .hig-stats-skin-card contract) */}
