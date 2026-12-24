@@ -106,6 +106,10 @@ export default function CalendarView({
   onClosetUpdated,
   onRequestPremiumFeature,
   showToast,
+  openTodayDrawerNonce = 0,
+  onConsumedOpenTodayDrawer,
+  onEntrySaved,
+  preferredLookItemIds = null,
 }) {
   const [logs, setLogs] = useState([]);
   const [outfits, setOutfits] = useState([]);
@@ -127,6 +131,22 @@ export default function CalendarView({
   const icsRevokeTimerRef = useRef(null);
   const attendanceClaimPendingRef = useRef(false);
   const economyHydrationRef = useRef(Promise.resolve());
+  const lastHandledOpenTodayNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (
+      !openTodayDrawerNonce ||
+      openTodayDrawerNonce === lastHandledOpenTodayNonceRef.current
+    ) {
+      return;
+    }
+    lastHandledOpenTodayNonceRef.current = openTodayDrawerNonce;
+    setCursorDate(todayStr);
+    setSelectedDate(todayStr);
+    setDrawerEntryId('new');
+    setDrawerOpen(true);
+    onConsumedOpenTodayDrawer?.();
+  }, [openTodayDrawerNonce, todayStr, onConsumedOpenTodayDrawer]);
   const isMemberAccount = Boolean(
     user &&
       Number(user.id) > 0 &&
@@ -473,6 +493,19 @@ export default function CalendarView({
       return;
     }
     setSaving(true);
+    let didSave = false;
+    const resolvedSavedItemIds =
+      selectedItemIds.length > 0
+        ? selectedItemIds
+        : hasOutfit
+          ? Array.from(
+              new Set(
+                (outfits.find((o) => Number(o.id) === Number(outfit_id))?.item_ids || [])
+                  .map(Number)
+                  .filter((n) => Number.isFinite(n) && n > 0)
+              )
+            )
+          : [];
     try {
       if (browserOnlyCalendar) {
         saveDemoCalendarLog({
@@ -515,6 +548,7 @@ export default function CalendarView({
         });
         trackProductEvent('wear_logged', { status, source: 'calendar' });
       }
+      didSave = true;
 
       triggerHaptic('selection');
       await reloadCalendar();
@@ -527,6 +561,18 @@ export default function CalendarView({
       );
     } finally {
       setSaving(false);
+    }
+
+    if (didSave) {
+      void onEntrySaved?.({
+        status: status === 'planned' ? 'planned' : 'worn',
+        itemIds: resolvedSavedItemIds,
+        wornDate: worn_date,
+        outfitId: hasOutfit ? Number(outfit_id) : null,
+        isEdit: Boolean(existingEntry),
+        closetOwner: activeCloset || 'sample',
+        garmentsSnapshot: activeGarments,
+      });
     }
   };
 
@@ -802,6 +848,7 @@ export default function CalendarView({
         garments={activeGarments}
         garmentMap={garmentMap}
         liveWeather={liveWeather}
+        preferredLookItemIds={preferredLookItemIds}
         lang={lang}
         saving={saving}
         onSaveEntry={handleSaveDrawerEntry}

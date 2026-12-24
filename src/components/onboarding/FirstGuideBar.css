@@ -1,0 +1,311 @@
+/* ==========================================================================
+ * FirstGuideBar — Slim non-modal guide bar anchored above BottomTabBar.
+ * Matches OnboardingResumeBanner Apple HIG monochrome glass styling.
+ * Respects reduced motion, safe-area inset, and >= 44px touch targets.
+ * ========================================================================== */
+
+.fg-bar-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 76px);
+  transform: translateX(-50%);
+  z-index: 85;
+  width: min(760px, calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  pointer-events: none;
+}
+
+.fg-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px 7px 12px;
+  border-radius: 24px;
+  background: rgba(24, 24, 28, clamp(0.68, var(--hig-nav-bg-opacity, 0.78), 0.96));
+  color: #f5f5f7;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(var(--hig-overlay-blur, 18px)) saturate(175%);
+  -webkit-backdrop-filter: blur(var(--hig-overlay-blur, 18px)) saturate(175%);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.26);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    opacity 180ms ease;
+}
+
+[data-theme='light'] .fg-bar {
+  background: rgba(255, 255, 255, clamp(0.76, var(--hig-nav-bg-opacity, 0.86), 0.97));
+  color: #111113;
+  border-color: rgba(17, 17, 19, 0.14);
+  box-shadow: 0 6px 22px rgba(17, 17, 19, 0.11);
+}
+
+.fg-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fg-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.fg-progress {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  white-space: nowrap;
+}
+
+[data-theme='light'] .fg-progress {
+  background: rgba(17, 17, 19, 0.08);
+}
+
+.fg-sample-pill {
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: inherit;
+  opacity: 0.88;
+  white-space: nowrap;
+}
+
+[data-theme='light'] .fg-sample-pill {
+  border-color: rgba(17, 17, 19, 0.2);
+}
+
+.fg-message {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 560;
+  line-height: 1.32;
+  letter-spacing: -0.01em;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+}
+
+.fg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fg-skip-btn,
+.fg-cta-btn {
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    opacity 150ms ease,
+    background-color 150ms ease,
+    transform 140ms ease;
+}
+
+.fg-skip-btn {
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  color: inherit;
+  opacity: 0.82;
+  font-weight: 560;
+}
+
+[data-theme='light'] .fg-skip-btn {
+  border-color: rgba(17, 17, 19, 0.14);
+}
+
+.fg-skip-btn:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme='light'] .fg-skip-btn:hover {
+  background: rgba(17, 17, 19, 0.06);
+}
+
+.fg-cta-btn {
+  padding: 0 14px;
+  border: none;
+  background: #ffffff;
+  color: #0a0a0c;
+  font-weight: 680;
+}
+
+[data-theme='light'] .fg-cta-btn {
+  background: #111113;
+  color: #ffffff;
+}
+
+.fg-cta-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.fg-cta-btn:active:not(:disabled),
+.fg-skip-btn:active {
+  transform: scale(0.97);
+}
+
+.fg-cta-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.fg-skip-btn:focus-visible,
+.fg-cta-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+[data-theme='light'] .fg-skip-btn:focus-visible,
+[data-theme='light'] .fg-cta-btn:focus-visible {
+  outline-color: #111113;
+}
+
+.fg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Give scrollable screens clearance so bottom items are never covered by the guide bar. */
+.hig-native-shell[data-first-guide-visible='true'] .hig-screen-container {
+  padding-bottom: calc(168px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 600px) {
+  .fg-bar-wrap {
+    bottom: calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 72px);
+    width: calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+
+  .fg-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 20px;
+  }
+
+  .fg-left {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .fg-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .fg-cta-btn {
+    flex: 1 1 auto;
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'] .hig-screen-container {
+    padding-bottom: calc(204px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-bar,
+  .fg-skip-btn,
+  .fg-cta-btn {
+    transition: none;
+  }
+
+  .fg-cta-btn:active:not(:disabled),
+  .fg-skip-btn:active {
+    transform: none;
+  }
+}
+
+/* Phones: one compact row in the free strip between the stage and the tab bar, to the right of the
+ * feedback button, so neither the 360° rail nor the feedback button is ever covered. */
+@media (max-width: 520px) {
+  .fg-bar-wrap {
+    left: calc(100px + env(safe-area-inset-left, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    width: auto;
+    transform: none;
+  }
+
+  .fg-bar {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 4px 5px 12px;
+    border-radius: 20px;
+  }
+
+  .fg-left {
+    flex-flow: column nowrap;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .fg-progress,
+  .fg-sample-pill {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 0.66rem;
+  }
+
+  .fg-message {
+    font-size: 0.75rem;
+    line-height: 1.25;
+  }
+
+  .fg-actions {
+    width: auto;
+    gap: 0;
+  }
+
+  .fg-cta-btn {
+    flex: 0 0 auto;
+    padding: 0 12px;
+  }
+
+  .fg-cta-btn svg {
+    display: none;
+  }
+
+  /* The word stays for screen readers; the eye sees a close mark. */
+  .fg-skip-btn {
+    padding: 0;
+    border-color: transparent;
+    font-size: 0;
+    order: 2;
+  }
+
+  .fg-skip-btn::before {
+    content: '✕' / '';
+    font-size: 0.86rem;
+  }
+}

@@ -77,6 +77,7 @@ function buildInitialDrawerState({
   todayStr,
   liveWeather,
   closetKey,
+  preferredLookItemIds,
 }) {
   return buildCalendarDrawerInitialState({
     selectedDate,
@@ -89,6 +90,7 @@ function buildInitialDrawerState({
     todayStr,
     liveWeather,
     closetKey,
+    currentLookItemIds: preferredLookItemIds,
   });
 }
 
@@ -105,6 +107,7 @@ function SlideOverDrawerSession({
   garments,
   garmentMap,
   liveWeather,
+  preferredLookItemIds = null,
   lang,
   saving,
   onSaveEntry,
@@ -141,6 +144,7 @@ function SlideOverDrawerSession({
         todayStr,
         liveWeather,
         closetKey,
+        preferredLookItemIds,
       }),
     [
       selectedDate,
@@ -153,6 +157,7 @@ function SlideOverDrawerSession({
       todayStr,
       liveWeather,
       closetKey,
+      preferredLookItemIds,
     ]
   );
 
@@ -200,6 +205,7 @@ function SlideOverDrawerSession({
       closetKey,
       activeGarments,
       outfits,
+      currentLookItemIds: preferredLookItemIds,
     });
     setActiveEntryKey('new');
     setStatus(selectedDate > todayStr ? 'planned' : 'worn');
@@ -687,6 +693,7 @@ export default function CalendarSlideOverDrawer({
   garments = [],
   garmentMap,
   liveWeather = null,
+  preferredLookItemIds = null,
   lang = 'ko',
   saving = false,
   onSaveEntry,
@@ -805,6 +812,7 @@ export default function CalendarSlideOverDrawer({
         garments={garments}
         garmentMap={garmentMap}
         liveWeather={liveWeather}
+        preferredLookItemIds={preferredLookItemIds}
         lang={lang}
         saving={saving}
         onSaveEntry={onSaveEntry}

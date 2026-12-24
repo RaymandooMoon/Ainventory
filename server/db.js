@@ -11,6 +11,7 @@ import {
 import { LAYERED_10_CATALOG } from '../src/shared/layered10Catalog.js';
 import { LUXURY_STREET_CATALOG } from '../src/shared/luxuryStreetCatalog.js';
 import { refreshSampleClosetBrandsAndArtwork } from './sampleClosetRefresh.js';
+import { isSampleGarmentUnworn } from '../src/shared/sampleWearRule.js';
 import { SEASONAL_120_CATALOG } from '../src/shared/seasonal120Catalog.js';
 import { createDatabaseAdapter } from './dbAdapter.js';
 import {
@@ -928,6 +929,39 @@ export async function ensureCyberDemoLookSeeds(closetOwner = 'sample') {
   return insertedCount;
 }
 
+/**
+ * Idempotently marks sample closet garments selected by `isSampleGarmentUnworn`
+ * as unworn (`wear_count = 0`, `last_worn_date = NULL`). Never inserts, deletes,
+ * or modifies any other `closet_owner`.
+ */
+export async function ensureSampleUnwornSeeds(targetDb = db) {
+  const rows = await targetDb
+    .prepare(
+      "SELECT id, image_url, wear_count, last_worn_date FROM garments WHERE closet_owner = 'sample'"
+    )
+    .all();
+
+  const updateStmt = targetDb.prepare(
+    "UPDATE garments SET wear_count = 0, last_worn_date = NULL WHERE id = ? AND closet_owner = 'sample'"
+  );
+
+  let updatedCount = 0;
+  for (const row of rows) {
+    if (!isSampleGarmentUnworn(row.image_url)) continue;
+    const alreadyUnworn =
+      row.wear_count !== null &&
+      row.wear_count !== undefined &&
+      row.wear_count !== '' &&
+      Number(row.wear_count) === 0 &&
+      (row.last_worn_date === null || row.last_worn_date === undefined);
+    if (alreadyUnworn) continue;
+
+    const result = await updateStmt.run(row.id);
+    updatedCount += Number(result?.changes || 0);
+  }
+  return updatedCount;
+}
+
 async function ensureSampleClosetSeeded() {
   const sampleCount = Number(
     (await db.prepare("SELECT COUNT(*) as cnt FROM garments WHERE closet_owner = 'sample'").get())
@@ -948,6 +982,7 @@ async function ensureSampleClosetSeeded() {
     await ensureLuxuryStreetSeeds('sample');
     await ensureUnderwearAndSocksSeeds('sample');
     await ensureCyberDemoLookSeeds('sample');
+    await ensureSampleUnwornSeeds();
     return;
   }
 
@@ -1003,6 +1038,7 @@ async function ensureSampleClosetSeeded() {
   await ensureLuxuryStreetSeeds('sample');
   await ensureUnderwearAndSocksSeeds('sample');
   await ensureCyberDemoLookSeeds('sample');
+  await ensureSampleUnwornSeeds();
 }
 
 async function ensureSeasonalHighlightsForDemoClosets() {

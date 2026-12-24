@@ -1,0 +1,686 @@
+import {
+  GUEST_DEVICE_OWNER_ID,
+  getCurrentDeviceMemberId,
+  normalizeDeviceMemberId,
+} from './deviceOwner.ts';
+import {
+  type GarmentWearLike,
+  computeWardrobeUtilization,
+  isGarmentWorn,
+  sumGarmentWearCounts,
+} from '../utils/wardrobeUtilization.ts';
+
+export type FirstGuideStep = 'look' | 'record' | 'result' | 'done' | 'dismissed';
+
+export type FirstGuideSaveStatus = 'worn' | 'planned';
+
+export interface FirstGuideScope {
+  memberId?: string | number | null;
+  closet?: string | null;
+  isSample?: boolean;
+}
+
+export interface FirstGuideStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  readonly length?: number;
+  key?(index: number): string | null;
+}
+
+export interface FirstGuideStorageOptions {
+  localStorage?: FirstGuideStorageLike | null;
+  sessionStorage?: FirstGuideStorageLike | null;
+}
+
+export interface FirstGuideResultMeta {
+  beforePct: number;
+  afterPct: number;
+  beforeWornCount: number;
+  afterWornCount: number;
+  totalCount: number;
+  status: FirstGuideSaveStatus;
+  utilizationChanged: boolean;
+  alreadyWornOnly: boolean;
+  computedFromSample: boolean;
+  confirmed: boolean;
+  savedItemIds: number[];
+}
+
+export interface FirstGuideState {
+  version: 1;
+  step: FirstGuideStep;
+  selectedItemIds: number[];
+  lookConfirmedAt: string | null;
+  result: FirstGuideResultMeta | null;
+  updatedAt: string | null;
+}
+
+export type FirstGuideEvent =
+  | { type: 'LOOK_CHANGED'; itemIds: readonly (number | string)[] }
+  | { type: 'LOOK_CONFIRMED'; itemIds: readonly (number | string)[] }
+  | { type: 'ENTRY_SAVED'; result: FirstGuideResultMeta }
+  | { type: 'STATS_VIEWED' }
+  | { type: 'DISMISS' };
+
+export interface BilingualText {
+  ko: string;
+  en: string;
+}
+
+export interface FirstGuidePresentation {
+  step: 'look' | 'record' | 'result';
+  progress: { current: number; total: number };
+  progressLabel: string;
+  sampleLabel: BilingualText | null;
+  message: BilingualText;
+  cta: BilingualText;
+  ctaDisabled: boolean;
+  skipLabel: BilingualText;
+  regionLabel: BilingualText;
+}
+
+export const FIRST_GUIDE_STORAGE_PREFIX = 'ainventory_first_guide_v1';
+export const FIRST_GUIDE_SAMPLE_SESSION_KEY = 'ainventory_first_guide_sample_v1';
+export const FIRST_GUIDE_TOTAL_STEPS = 3;
+
+const VALID_STEPS: ReadonlySet<string> = new Set([
+  'look',
+  'record',
+  'result',
+  'done',
+  'dismissed',
+]);
+
+function normalizeClosetKey(closet: string | null | undefined): string {
+  const trimmed = typeof closet === 'string' ? closet.trim() : '';
+  return trimmed || 'sample';
+}
+
+function resolveMemberKey(scope: FirstGuideScope): string {
+  if (scope.isSample) return '';
+  const explicit =
+    scope.memberId !== undefined ? normalizeDeviceMemberId(scope.memberId) : getCurrentDeviceMemberId();
+  if (!explicit || explicit === GUEST_DEVICE_OWNER_ID || explicit === '0') {
+    return '';
+  }
+  return explicit;
+}
+
+function isSampleScope(scope: FirstGuideScope): boolean {
+  return Boolean(scope.isSample) || !resolveMemberKey(scope);
+}
+
+export function sanitizeGuideItemIds(
+  itemIds: readonly (number | string)[] | null | undefined
+): number[] {
+  if (!Array.isArray(itemIds)) return [];
+  const seen = new Set<number>();
+  const cleaned: number[] = [];
+  for (const raw of itemIds) {
+    if (typeof raw !== 'number' && typeof raw !== 'string') continue;
+    if (typeof raw === 'string' && raw.trim() === '') continue;
+    const id = Number(raw);
+    if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    cleaned.push(id);
+  }
+  return cleaned;
+}
+
+export function buildFirstGuideMemberStorageKey(scope: FirstGuideScope): string | null {
+  if (isSampleScope(scope)) return null;
+  const memberKey = resolveMemberKey(scope);
+  if (!memberKey) return null;
+  const closetKey = normalizeClosetKey(scope.closet);
+  return `${FIRST_GUIDE_STORAGE_PREFIX}:${encodeURIComponent(memberKey)}:${encodeURIComponent(closetKey)}`;
+}
+
+function getDefaultLocalStorage(): FirstGuideStorageLike | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function getDefaultSessionStorage(): FirstGuideStorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasExistingWearActivity(input: {
+  garments?: readonly (GarmentWearLike | null | undefined)[] | null;
+  calendarEntryCount?: number | null;
+}): boolean {
+  const entryCount = Number(input.calendarEntryCount ?? 0);
+  if (Number.isFinite(entryCount) && entryCount > 0) return true;
+  const list = Array.isArray(input.garments) ? input.garments : [];
+  return list.some((g) => isGarmentWorn(g));
+}
+
+export function createInitialFirstGuideState(options: {
+  isSample?: boolean;
+  hasExistingWearRecord?: boolean;
+  hasExistingCalendarEntry?: boolean;
+  garments?: readonly (GarmentWearLike | null | undefined)[] | null;
+  calendarEntryCount?: number | null;
+  now?: string;
+} = {}): FirstGuideState {
+  const alreadyActiveMember =
+    !options.isSample &&
+    Boolean(
+      options.hasExistingWearRecord ||
+        options.hasExistingCalendarEntry ||
+        hasExistingWearActivity({
+          garments: options.garments,
+          calendarEntryCount: options.calendarEntryCount,
+        })
+    );
+  return {
+    version: 1,
+    step: alreadyActiveMember ? 'done' : 'look',
+    selectedItemIds: [],
+    lookConfirmedAt: null,
+    result: null,
+    updatedAt: options.now ?? null,
+  };
+}
+
+function parseResultMeta(raw: unknown): FirstGuideResultMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const status: FirstGuideSaveStatus = obj.status === 'planned' ? 'planned' : 'worn';
+  const beforePct = Number(obj.beforePct);
+  const afterPct = Number(obj.afterPct);
+  const beforeWornCount = Number(obj.beforeWornCount);
+  const afterWornCount = Number(obj.afterWornCount);
+  const totalCount = Number(obj.totalCount);
+  if (
+    !Number.isFinite(beforePct) ||
+    !Number.isFinite(afterPct) ||
+    !Number.isFinite(beforeWornCount) ||
+    !Number.isFinite(afterWornCount) ||
+    !Number.isFinite(totalCount)
+  ) {
+    return null;
+  }
+  const utilizationChanged = Boolean(obj.utilizationChanged);
+  const computedFromSample = Boolean(obj.computedFromSample);
+  const confirmed =
+    typeof obj.confirmed === 'boolean'
+      ? obj.confirmed
+      : status === 'planned' || utilizationChanged || computedFromSample;
+  return {
+    beforePct,
+    afterPct,
+    beforeWornCount,
+    afterWornCount,
+    totalCount,
+    status,
+    utilizationChanged,
+    alreadyWornOnly: confirmed && !utilizationChanged && Boolean(obj.alreadyWornOnly),
+    computedFromSample,
+    confirmed,
+    savedItemIds: sanitizeGuideItemIds(obj.savedItemIds as readonly (number | string)[]),
+  };
+}
+
+function parseFirstGuideState(raw: unknown): FirstGuideState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const step = typeof obj.step === 'string' && VALID_STEPS.has(obj.step)
+    ? (obj.step as FirstGuideStep)
+    : null;
+  if (!step) return null;
+  return {
+    version: 1,
+    step,
+    selectedItemIds: sanitizeGuideItemIds(obj.selectedItemIds as readonly (number | string)[]),
+    lookConfirmedAt: typeof obj.lookConfirmedAt === 'string' ? obj.lookConfirmedAt : null,
+    result: parseResultMeta(obj.result),
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : null,
+  };
+}
+
+/**
+ * Pure state machine reducer. Steps advance only on real user/save events, never on timers.
+ */
+export function transitionFirstGuideState(
+  state: FirstGuideState,
+  event: FirstGuideEvent,
+  nowIso: string = new Date().toISOString()
+): FirstGuideState {
+  if (state.step === 'done' || state.step === 'dismissed') {
+    return state;
+  }
+
+  if (event.type === 'DISMISS') {
+    return {
+      ...state,
+      step: 'dismissed',
+      updatedAt: nowIso,
+    };
+  }
+
+  if (state.step === 'look') {
+    if (event.type === 'LOOK_CHANGED' || event.type === 'LOOK_CONFIRMED') {
+      const cleanedIds = sanitizeGuideItemIds(event.itemIds);
+      if (cleanedIds.length === 0) {
+        return state;
+      }
+      return {
+        ...state,
+        step: 'record',
+        selectedItemIds: cleanedIds,
+        lookConfirmedAt: nowIso,
+        updatedAt: nowIso,
+      };
+    }
+    return state;
+  }
+
+  if (state.step === 'record') {
+    if (event.type === 'ENTRY_SAVED') {
+      return {
+        ...state,
+        step: 'result',
+        result: {
+          ...event.result,
+          savedItemIds: sanitizeGuideItemIds(event.result.savedItemIds),
+        },
+        updatedAt: nowIso,
+      };
+    }
+    if (event.type === 'LOOK_CHANGED' || event.type === 'LOOK_CONFIRMED') {
+      const cleanedIds = sanitizeGuideItemIds(event.itemIds);
+      if (cleanedIds.length > 0) {
+        return {
+          ...state,
+          selectedItemIds: cleanedIds,
+          updatedAt: nowIso,
+        };
+      }
+    }
+    return state;
+  }
+
+  if (state.step === 'result') {
+    if (event.type === 'STATS_VIEWED') {
+      return {
+        ...state,
+        step: 'done',
+        updatedAt: nowIso,
+      };
+    }
+    return state;
+  }
+
+  return state;
+}
+
+/**
+ * Computes real before/after utilization numbers after saving a calendar entry.
+ * In sample mode, when garment wear_count did not go up after saving, computes
+ * 'after' honestly by adding the saved entry's items to the worn set and sets
+ * computedFromSample = true. Never fakes wear count increases.
+ */
+export function computeGuideSaveResult(input: {
+  beforeGarments: readonly (GarmentWearLike | null | undefined)[] | null | undefined;
+  afterGarments?: readonly (GarmentWearLike | null | undefined)[] | null;
+  savedItemIds: readonly (number | string)[] | null | undefined;
+  status: FirstGuideSaveStatus;
+  isSample?: boolean;
+}): FirstGuideResultMeta {
+  const beforeList = Array.isArray(input.beforeGarments)
+    ? input.beforeGarments.filter((g): g is GarmentWearLike => Boolean(g && typeof g === 'object'))
+    : [];
+  const savedItemIds = sanitizeGuideItemIds(input.savedItemIds);
+  const beforeMetrics = computeWardrobeUtilization(beforeList);
+  const status: FirstGuideSaveStatus = input.status === 'planned' ? 'planned' : 'worn';
+
+  if (status === 'planned') {
+    return {
+      beforePct: beforeMetrics.utilizationPct,
+      afterPct: beforeMetrics.utilizationPct,
+      beforeWornCount: beforeMetrics.wornCount,
+      afterWornCount: beforeMetrics.wornCount,
+      totalCount: beforeMetrics.totalCount,
+      status: 'planned',
+      utilizationChanged: false,
+      alreadyWornOnly: false,
+      computedFromSample: false,
+      confirmed: true,
+      savedItemIds,
+    };
+  }
+
+  const hasAfterSnapshot = Array.isArray(input.afterGarments);
+  const beforeTotalWears = sumGarmentWearCounts(beforeList);
+  const afterTotalWears = hasAfterSnapshot ? sumGarmentWearCounts(input.afterGarments) : beforeTotalWears;
+  const wearCountIncreased = hasAfterSnapshot && afterTotalWears > beforeTotalWears;
+
+  if (wearCountIncreased) {
+    const afterMetrics = computeWardrobeUtilization(input.afterGarments);
+    const utilizationChanged =
+      afterMetrics.utilizationPct !== beforeMetrics.utilizationPct ||
+      afterMetrics.wornCount !== beforeMetrics.wornCount;
+    return {
+      beforePct: beforeMetrics.utilizationPct,
+      afterPct: afterMetrics.utilizationPct,
+      beforeWornCount: beforeMetrics.wornCount,
+      afterWornCount: afterMetrics.wornCount,
+      totalCount: afterMetrics.totalCount,
+      status: 'worn',
+      utilizationChanged,
+      alreadyWornOnly: beforeMetrics.totalCount > 0 && !utilizationChanged,
+      computedFromSample: false,
+      confirmed: true,
+      savedItemIds,
+    };
+  }
+
+  if (input.isSample) {
+    const savedSet = new Set(savedItemIds);
+    const projectedWornCount = beforeList.filter(
+      (g) => isGarmentWorn(g) || (g.id != null && savedSet.has(Number(g.id)))
+    ).length;
+    const projectedPct =
+      beforeMetrics.totalCount > 0
+        ? Math.round((projectedWornCount / beforeMetrics.totalCount) * 100)
+        : 0;
+    const utilizationChanged =
+      projectedPct !== beforeMetrics.utilizationPct ||
+      projectedWornCount !== beforeMetrics.wornCount;
+    return {
+      beforePct: beforeMetrics.utilizationPct,
+      afterPct: projectedPct,
+      beforeWornCount: beforeMetrics.wornCount,
+      afterWornCount: projectedWornCount,
+      totalCount: beforeMetrics.totalCount,
+      status: 'worn',
+      utilizationChanged,
+      alreadyWornOnly: beforeMetrics.totalCount > 0 && !utilizationChanged,
+      computedFromSample: true,
+      confirmed: true,
+      savedItemIds,
+    };
+  }
+
+  return {
+    beforePct: beforeMetrics.utilizationPct,
+    afterPct: beforeMetrics.utilizationPct,
+    beforeWornCount: beforeMetrics.wornCount,
+    afterWornCount: beforeMetrics.wornCount,
+    totalCount: beforeMetrics.totalCount,
+    status: 'worn',
+    utilizationChanged: false,
+    alreadyWornOnly: false,
+    computedFromSample: false,
+    confirmed: false,
+    savedItemIds,
+  };
+}
+
+function readSampleMap(storage: FirstGuideStorageLike): Record<string, FirstGuideState> {
+  try {
+    const raw = storage.getItem(FIRST_GUIDE_SAMPLE_SESSION_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, FirstGuideState> = {};
+    for (const [closetKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const valid = parseFirstGuideState(value);
+      if (valid) out[closetKey] = valid;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function loadStoredFirstGuideState(
+  scope: FirstGuideScope,
+  storageOptions: FirstGuideStorageOptions = {}
+): FirstGuideState | null {
+  const closetKey = normalizeClosetKey(scope.closet);
+  if (isSampleScope(scope)) {
+    const sessionStore =
+      storageOptions.sessionStorage !== undefined
+        ? storageOptions.sessionStorage
+        : getDefaultSessionStorage();
+    if (!sessionStore) return null;
+    const sampleMap = readSampleMap(sessionStore);
+    return sampleMap[closetKey] ?? null;
+  }
+
+  const key = buildFirstGuideMemberStorageKey(scope);
+  if (!key) return null;
+  const localStore =
+    storageOptions.localStorage !== undefined
+      ? storageOptions.localStorage
+      : getDefaultLocalStorage();
+  if (!localStore) return null;
+  try {
+    const raw = localStore.getItem(key);
+    if (!raw) return null;
+    return parseFirstGuideState(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function saveFirstGuideState(
+  scope: FirstGuideScope,
+  state: FirstGuideState,
+  storageOptions: FirstGuideStorageOptions = {}
+): void {
+  const closetKey = normalizeClosetKey(scope.closet);
+  if (isSampleScope(scope)) {
+    const sessionStore =
+      storageOptions.sessionStorage !== undefined
+        ? storageOptions.sessionStorage
+        : getDefaultSessionStorage();
+    if (!sessionStore) return;
+    try {
+      const sampleMap = readSampleMap(sessionStore);
+      sampleMap[closetKey] = state;
+      sessionStore.setItem(FIRST_GUIDE_SAMPLE_SESSION_KEY, JSON.stringify(sampleMap));
+    } catch {
+      // Ignore storage quota or privacy-mode errors.
+    }
+    return;
+  }
+
+  const key = buildFirstGuideMemberStorageKey(scope);
+  if (!key) return;
+  const localStore =
+    storageOptions.localStorage !== undefined
+      ? storageOptions.localStorage
+      : getDefaultLocalStorage();
+  if (!localStore) return;
+  try {
+    localStore.setItem(key, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+/**
+ * Clears all per-member first-guide states stored on this device.
+ * Called from purgeDeviceMemberMedia() when switching device owners.
+ * Does not touch the separate sample-mode sessionStorage key.
+ */
+export function clearAllFirstGuideStates(
+  storageOptions: FirstGuideStorageOptions = {}
+): void {
+  const localStore =
+    storageOptions.localStorage !== undefined
+      ? storageOptions.localStorage
+      : getDefaultLocalStorage();
+  if (!localStore || typeof localStore.length !== 'number' || typeof localStore.key !== 'function') {
+    return;
+  }
+  const prefix = `${FIRST_GUIDE_STORAGE_PREFIX}:`;
+  const keysToRemove: string[] = [];
+  try {
+    for (let i = 0; i < localStore.length; i += 1) {
+      const key = localStore.key(i);
+      if (key && key.startsWith(prefix)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStore.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export function resolveFirstGuideProgress(
+  step: FirstGuideStep
+): { current: number; total: number } | null {
+  if (step === 'look') return { current: 1, total: FIRST_GUIDE_TOTAL_STEPS };
+  if (step === 'record') return { current: 2, total: FIRST_GUIDE_TOTAL_STEPS };
+  if (step === 'result') return { current: 3, total: FIRST_GUIDE_TOTAL_STEPS };
+  return null;
+}
+
+export function buildFirstGuideResultMessage(
+  result: FirstGuideResultMeta | null,
+  isSample: boolean
+): BilingualText {
+  if (!result || result.status === 'planned') {
+    return {
+      ko: isSample
+        ? '예정으로 저장했어요. 착용으로 바꾸면 활용률이 움직여요. 계정에는 저장되지 않아요.'
+        : '예정으로 저장했어요. 착용으로 바꾸면 활용률이 움직여요.',
+      en: isSample
+        ? 'Saved as a plan. Mark it as worn to move your utilization. Not saved to an account.'
+        : 'Saved as a plan. Mark it as worn to move your utilization.',
+    };
+  }
+
+  if (!result.confirmed) {
+    return {
+      ko: '기록은 저장했어요. 활용률은 아직 다시 확인하지 못했어요.',
+      en: 'Your record is saved. We could not re-check your usage rate yet.',
+    };
+  }
+
+  const countSuffix =
+    result.afterWornCount !== result.beforeWornCount && result.beforePct === result.afterPct
+      ? ` (${result.beforeWornCount}→${result.afterWornCount})`
+      : '';
+  const ratioKo = `옷장 활용률 ${result.beforePct}% → ${result.afterPct}%${countSuffix}`;
+  const ratioEn = `Closet utilization ${result.beforePct}% → ${result.afterPct}%${countSuffix}`;
+
+  if (result.alreadyWornOnly) {
+    if (result.computedFromSample) {
+      return {
+        ko: `${ratioKo} · 이미 입은 적 있는 옷이라 활용률은 그대로예요. 샘플에서 계산한 값이라 계정에는 저장되지 않아요.`,
+        en: `${ratioEn} · Already worn before, so utilization stayed the same. Calculated from the sample and not saved to an account.`,
+      };
+    }
+    return {
+      ko: isSample
+        ? `${ratioKo} · 이미 입은 적 있는 옷이라 활용률은 그대로예요. 입은 횟수가 늘었어요. 계정에는 저장되지 않아요.`
+        : `${ratioKo} · 이미 입은 적 있는 옷이라 활용률은 그대로예요. 입은 횟수가 늘었어요.`,
+      en: isSample
+        ? `${ratioEn} · Already worn before, so utilization stayed the same. Wear count went up. Not saved to an account.`
+        : `${ratioEn} · Already worn before, so utilization stayed the same. Wear count went up.`,
+    };
+  }
+
+  if (result.computedFromSample) {
+    return {
+      ko: `${ratioKo} · 샘플에서 계산한 값이며 계정에는 저장되지 않아요.`,
+      en: `${ratioEn} · Calculated from the sample and not saved to an account.`,
+    };
+  }
+
+  return {
+    ko: isSample ? `${ratioKo} · 계정에는 저장되지 않아요.` : ratioKo,
+    en: isSample ? `${ratioEn} · Not saved to an account.` : ratioEn,
+  };
+}
+
+export function getFirstGuidePresentation(input: {
+  state: FirstGuideState;
+  isSample: boolean;
+  activeTab: string;
+  hasCurrentLook: boolean;
+}): FirstGuidePresentation | null {
+  const { state, isSample, activeTab, hasCurrentLook } = input;
+  const progress = resolveFirstGuideProgress(state.step);
+  if (!progress || state.step === 'done' || state.step === 'dismissed') {
+    return null;
+  }
+
+  const sampleLabel: BilingualText | null = isSample
+    ? { ko: '샘플 옷장', en: 'Sample closet' }
+    : null;
+  const skipLabel: BilingualText = { ko: '건너뛰기', en: 'Skip' };
+  const regionLabel: BilingualText = { ko: '첫 사용 안내', en: 'Quick start guide' };
+  const progressLabel = `${progress.current}/${progress.total}`;
+
+  if (state.step === 'look') {
+    const isOnOutfits = activeTab === 'outfits';
+    const cta: BilingualText = !isOnOutfits
+      ? { ko: '코디 화면 보기', en: 'Go to Outfits' }
+      : hasCurrentLook
+        ? { ko: '이 코디로 할게요', en: 'Use this look' }
+        : { ko: '옷을 골라 주세요', en: 'Pick a look' };
+
+    return {
+      step: 'look',
+      progress,
+      progressLabel,
+      sampleLabel,
+      message: {
+        ko: '마음에 드는 코디를 입혀 보세요',
+        en: 'Put together a look you like',
+      },
+      cta,
+      ctaDisabled: isOnOutfits && !hasCurrentLook,
+      skipLabel,
+      regionLabel,
+    };
+  }
+
+  if (state.step === 'record') {
+    return {
+      step: 'record',
+      progress,
+      progressLabel,
+      sampleLabel,
+      message: {
+        ko: '오늘 입었다고 기록해요',
+        en: 'Record it as worn today',
+      },
+      cta: { ko: '오늘 기록하기', en: 'Log today' },
+      ctaDisabled: false,
+      skipLabel,
+      regionLabel,
+    };
+  }
+
+  return {
+    step: 'result',
+    progress,
+    progressLabel,
+    sampleLabel,
+    message: buildFirstGuideResultMessage(state.result, isSample),
+    cta: { ko: '내 통계 보기', en: 'View stats' },
+    ctaDisabled: false,
+    skipLabel,
+    regionLabel,
+  };
+}

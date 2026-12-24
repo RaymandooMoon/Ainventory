@@ -17,6 +17,7 @@ import { apiFetch, formatKRW, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
+import { computeWardrobeUtilization } from '../utils/wardrobeUtilization.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import {
@@ -120,12 +121,10 @@ export default function StatsView({
 
   const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
   const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);
-  const wornItemsCount = useMemo(
-    () => garments.filter((g) => (Number(g.wear_count) || 0) > 0).length,
+  const { wornCount: wornItemsCount, utilizationPct } = useMemo(
+    () => computeWardrobeUtilization(garments),
     [garments]
   );
-  const utilizationPct =
-    garments.length > 0 ? Math.round((wornItemsCount / garments.length) * 100) : 0;
   const ringRadius = 34;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCircumference * (1 - Math.max(0, Math.min(1, utilizationPct / 100)));

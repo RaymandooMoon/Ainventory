@@ -128,7 +128,17 @@ import {
 } from './utils/deviceFacePrivacyNotice.ts';
 import LoginPortalParticleWave from './components/auth/LoginPortalParticleWave.tsx';
 import OnboardingResumeBanner from './components/onboarding/OnboardingResumeBanner.tsx';
+import FirstGuideBar from './components/onboarding/FirstGuideBar.tsx';
 import DeviceFacePrivacyBanner from './components/common/DeviceFacePrivacyBanner.tsx';
+import { getCurrentLookItemIds } from './services/currentLook.ts';
+import {
+  computeGuideSaveResult,
+  createInitialFirstGuideState,
+  hasExistingWearActivity,
+  loadStoredFirstGuideState,
+  saveFirstGuideState,
+  transitionFirstGuideState,
+} from './services/firstGuide.ts';
 import { CBT_FREE_UPGRADE_COPY, hasPremiumFeatureAccess } from './shared/premiumFeatures.js';
 import {
   clearOnboardingStarterCapsule,
@@ -1285,6 +1295,164 @@ export default function App() {
     [garments]
   );
 
+  const isFirstGuideSampleMode = Boolean(!user || user.isSampleDemo || isSiteDemoUser(user));
+  const firstGuideClosetKey = activeCloset || 'sample';
+  /** @type {import('./services/firstGuide.ts').FirstGuideScope} */
+  const firstGuideScope = useMemo(
+    () => ({
+      memberId: isFirstGuideSampleMode ? 'sample' : user?.id,
+      closet: firstGuideClosetKey,
+      isSample: isFirstGuideSampleMode,
+    }),
+    [isFirstGuideSampleMode, user?.id, firstGuideClosetKey]
+  );
+  const firstGuideScopeKey = `${firstGuideScope.isSample ? 'sample' : String(firstGuideScope.memberId ?? '')}:${firstGuideScope.closet}`;
+  const firstGuideScopeKeyRef = useRef(firstGuideScopeKey);
+  useEffect(() => {
+    firstGuideScopeKeyRef.current = firstGuideScopeKey;
+  }, [firstGuideScopeKey]);
+
+  const [firstGuideResolved, setFirstGuideResolved] = useState(
+    /** @type {{ scopeKey: string, state: import('./services/firstGuide.ts').FirstGuideState | null }} */ ({
+      scopeKey: '',
+      state: null,
+    })
+  );
+  const resolvedFirstGuideScopeRef = useRef('');
+  const [currentLookInfo, setCurrentLookInfo] = useState(
+    /** @type {{ scopeKey: string, closet: string, itemIds: number[] }} */ ({
+      scopeKey: '',
+      closet: '',
+      itemIds: [],
+    })
+  );
+  const [openTodayDrawerNonce, setOpenTodayDrawerNonce] = useState(0);
+
+  useEffect(() => {
+    if (!authReady || showAuthScreen || !user || garmentsLoading) return undefined;
+    if (resolvedFirstGuideScopeRef.current === firstGuideScopeKey) return undefined;
+    const stored = loadStoredFirstGuideState(firstGuideScope);
+    if (stored) {
+      resolvedFirstGuideScopeRef.current = firstGuideScopeKey;
+      setFirstGuideResolved({ scopeKey: firstGuideScopeKey, state: stored });
+      return undefined;
+    }
+    if (firstGuideScope.isSample) {
+      resolvedFirstGuideScopeRef.current = firstGuideScopeKey;
+      setFirstGuideResolved({
+        scopeKey: firstGuideScopeKey,
+        state: createInitialFirstGuideState({ isSample: true }),
+      });
+      return undefined;
+    }
+    if (hasExistingWearActivity({ garments: activeGarments })) {
+      const doneState = createInitialFirstGuideState({
+        isSample: false,
+        hasExistingWearRecord: true,
+      });
+      saveFirstGuideState(firstGuideScope, doneState);
+      resolvedFirstGuideScopeRef.current = firstGuideScopeKey;
+      setFirstGuideResolved({ scopeKey: firstGuideScopeKey, state: doneState });
+      return undefined;
+    }
+    let cancelled = false;
+    const q = encodeURIComponent(personalCalendarCloset || firstGuideClosetKey);
+    apiFetch(`/calendar?closet=${q}`, { timeoutMs: 6000 })
+      .then((res) => {
+        if (cancelled) return;
+        const entryList = Array.isArray(res?.logs)
+          ? res.logs
+          : Array.isArray(res?.entries)
+            ? res.entries
+            : [];
+        const initial = createInitialFirstGuideState({
+          isSample: false,
+          calendarEntryCount: entryList.length,
+        });
+        if (initial.step === 'done') {
+          saveFirstGuideState(firstGuideScope, initial);
+        }
+        resolvedFirstGuideScopeRef.current = firstGuideScopeKey;
+        setFirstGuideResolved({ scopeKey: firstGuideScopeKey, state: initial });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        resolvedFirstGuideScopeRef.current = firstGuideScopeKey;
+        setFirstGuideResolved({
+          scopeKey: firstGuideScopeKey,
+          state: createInitialFirstGuideState({ isSample: false }),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    showAuthScreen,
+    user,
+    garmentsLoading,
+    firstGuideScope,
+    firstGuideScopeKey,
+    activeGarments,
+    personalCalendarCloset,
+    firstGuideClosetKey,
+  ]);
+
+  const activeFirstGuideState =
+    firstGuideResolved.scopeKey === firstGuideScopeKey ? firstGuideResolved.state : null;
+
+  const activeLookItemIds = useMemo(
+    () =>
+      currentLookInfo.scopeKey === firstGuideScopeKey &&
+      currentLookInfo.closet === firstGuideClosetKey
+        ? currentLookInfo.itemIds
+        : getCurrentLookItemIds(firstGuideClosetKey),
+    [currentLookInfo, firstGuideScopeKey, firstGuideClosetKey]
+  );
+
+  const applyFirstGuideEvent = useCallback(
+    /** @param {import('./services/firstGuide.ts').FirstGuideEvent} event */
+    (event) => {
+      setFirstGuideResolved((prev) => {
+        if (!prev.state || prev.scopeKey !== firstGuideScopeKeyRef.current) return prev;
+        const next = transitionFirstGuideState(prev.state, event);
+        if (next === prev.state) return prev;
+        saveFirstGuideState(firstGuideScope, next);
+        return { scopeKey: prev.scopeKey, state: next };
+      });
+    },
+    [firstGuideScope]
+  );
+
+  const handleCurrentLookChange = useCallback(({ closet, itemIds }) => {
+    const normalizedCloset = closet || 'sample';
+    const scopeKey = firstGuideScopeKeyRef.current;
+    const nextIds = Array.isArray(itemIds) ? itemIds : [];
+    setCurrentLookInfo((prev) => {
+      if (
+        prev.scopeKey === scopeKey &&
+        prev.closet === normalizedCloset &&
+        prev.itemIds.length === nextIds.length &&
+        prev.itemIds.every((id, idx) => id === nextIds[idx])
+      ) {
+        return prev;
+      }
+      return { scopeKey, closet: normalizedCloset, itemIds: nextIds };
+    });
+  }, []);
+
+  const handleUserChangedLook = useCallback(
+    ({ closet, itemIds }) => {
+      if ((closet || 'sample') !== firstGuideClosetKey) return;
+      applyFirstGuideEvent({ type: 'LOOK_CHANGED', itemIds });
+    },
+    [firstGuideClosetKey, applyFirstGuideEvent]
+  );
+
+  const handleConsumedOpenTodayDrawer = useCallback(() => {
+    setOpenTodayDrawerNonce(0);
+  }, []);
+
   const selectedGarment = useMemo(() => {
     if (selectedItemId === null || selectedItemId === undefined) return null;
     return (
@@ -1533,6 +1701,82 @@ export default function App() {
       }
     },
     [appBasePath, isEmbedMode, user, visibleTabs]
+  );
+
+  const handleFirstGuideAction = useCallback(() => {
+    const step = activeFirstGuideState?.step;
+    if (step === 'look') {
+      if (activeTab !== 'outfits') {
+        navigateTab('outfits');
+        return;
+      }
+      if (activeLookItemIds.length > 0) {
+        applyFirstGuideEvent({ type: 'LOOK_CONFIRMED', itemIds: activeLookItemIds });
+      }
+      return;
+    }
+    if (step === 'record') {
+      setOpenTodayDrawerNonce((n) => n + 1);
+      navigateTab('calendar');
+      return;
+    }
+    if (step === 'result') {
+      navigateTab('stats');
+      applyFirstGuideEvent({ type: 'STATS_VIEWED' });
+    }
+  }, [
+    activeFirstGuideState?.step,
+    activeTab,
+    activeLookItemIds,
+    applyFirstGuideEvent,
+    navigateTab,
+  ]);
+
+  const handleFirstGuideDismiss = useCallback(() => {
+    applyFirstGuideEvent({ type: 'DISMISS' });
+  }, [applyFirstGuideEvent]);
+
+  const handleCalendarEntrySaved = useCallback(
+    async (payload) => {
+      if (activeFirstGuideState?.step !== 'record') return;
+      const scopeKeyAtSave = firstGuideScopeKeyRef.current;
+      const targetCloset = payload?.closetOwner || firstGuideClosetKey;
+      /** @type {import('./utils/wardrobeUtilization.ts').GarmentWearLike[]} */
+      const beforeList = /** @type {any[]} */ (
+        filterActiveClosetGarments(payload?.garmentsSnapshot ?? activeGarments)
+      );
+      /** @type {import('./utils/wardrobeUtilization.ts').GarmentWearLike[] | null} */
+      let afterList = null;
+      if (!isSiteDemoUser(user)) {
+        try {
+          const res = await apiFetch(`/garments?closet=${encodeURIComponent(targetCloset)}`, {
+            timeoutMs: 6000,
+          });
+          if (Array.isArray(res?.garments)) {
+            afterList = filterActiveClosetGarments(res.garments);
+          }
+        } catch {
+          afterList = null;
+        }
+      }
+      if (firstGuideScopeKeyRef.current !== scopeKeyAtSave) return;
+      const result = computeGuideSaveResult({
+        beforeGarments: beforeList,
+        afterGarments: afterList,
+        savedItemIds: payload?.itemIds || [],
+        status: payload?.status === 'planned' ? 'planned' : 'worn',
+        isSample: isFirstGuideSampleMode,
+      });
+      applyFirstGuideEvent({ type: 'ENTRY_SAVED', result });
+    },
+    [
+      activeFirstGuideState?.step,
+      firstGuideClosetKey,
+      activeGarments,
+      user,
+      isFirstGuideSampleMode,
+      applyFirstGuideEvent,
+    ]
   );
 
   // Enforce menu permission if user lands directly on /admin or a revoked tab URL
@@ -2625,6 +2869,32 @@ export default function App() {
         ? 'is-login-portal-preloading is-login-portal-revealing'
         : '';
 
+  const firstGuideOverlayOpen = Boolean(
+    selectedGarment ||
+      profileModalOpen ||
+      onboardingOpen ||
+      accountSheetOpen ||
+      megascansLabOpen ||
+      sampleImportOpen ||
+      sharedClosetModalOpen ||
+      closetAiSheetOpen ||
+      proSubscriptionModalOpen ||
+      careArchiveModal.open ||
+      careArchiveMapOpen ||
+      masterySheetOpen ||
+      permissionDeniedDetail ||
+      premiumPrompt ||
+      pendingInviteToken
+  );
+  const showFirstGuideBar = Boolean(
+    activeFirstGuideState &&
+      activeFirstGuideState.step !== 'done' &&
+      activeFirstGuideState.step !== 'dismissed' &&
+      activeTab !== 'admin' &&
+      !firstGuideOverlayOpen &&
+      !loginPortal
+  );
+
   return (
     <AppErrorBoundary>
       {shouldRenderInviteOverlay && pendingInviteToken && (
@@ -2718,7 +2988,11 @@ export default function App() {
       )}
 
       {shouldRenderAppShell && (
-        <div ref={appShellRef} className={`hig-native-shell ${portalShellClass}`.trim()}>
+        <div
+          ref={appShellRef}
+          className={`hig-native-shell ${portalShellClass}`.trim()}
+          data-first-guide-visible={showFirstGuideBar ? 'true' : undefined}
+        >
           {gmpQuotaExceeded && (
             <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
               <span>
@@ -2887,6 +3161,8 @@ export default function App() {
               onNavigateTab={navigateTab}
               onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
+              onCurrentLookChange={handleCurrentLookChange}
+              onUserChangedLook={handleUserChangedLook}
             />
           )}
 
@@ -2904,6 +3180,14 @@ export default function App() {
               onClosetUpdated={handleClosetUpdated}
               onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
+              openTodayDrawerNonce={openTodayDrawerNonce}
+              onConsumedOpenTodayDrawer={handleConsumedOpenTodayDrawer}
+              onEntrySaved={handleCalendarEntrySaved}
+              preferredLookItemIds={
+                personalCalendarCloset !== firstGuideClosetKey && activeLookItemIds.length > 0
+                  ? activeLookItemIds
+                  : null
+              }
             />
           )}
 
@@ -2944,6 +3228,18 @@ export default function App() {
         </Suspense>
         </AppErrorBoundary>
       </main>
+
+      {showFirstGuideBar && activeFirstGuideState && (
+        <FirstGuideBar
+          state={activeFirstGuideState}
+          isSample={isFirstGuideSampleMode}
+          lang={lang}
+          activeTab={activeTab}
+          hasCurrentLook={activeLookItemIds.length > 0}
+          onPrimaryAction={handleFirstGuideAction}
+          onDismiss={handleFirstGuideDismiss}
+        />
+      )}
 
       {/* Unified Bottom-Center Floating Glassmorphism Tab Bar + Trailing AI Chat Button */}
       <BottomTabBar

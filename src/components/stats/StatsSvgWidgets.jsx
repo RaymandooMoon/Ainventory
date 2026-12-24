@@ -5,6 +5,7 @@ import { formatKRW } from '../../utils/api.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import { aggregateColorSpectrumSwatches } from '../../utils/statsColorSpectrum.ts';
+import { computeWardrobeUtilization } from '../../utils/wardrobeUtilization.ts';
 
 const TONE_VARS = [
   'var(--stats-tone-0)',
@@ -37,10 +38,12 @@ export function WardrobeHeroSummaryCard({
   bentoIndex = 0,
 }) {
   const metrics = useMemo(() => {
-    const totalItems = garments.length;
-    const wornItems = garments.filter((g) => (Number(g.wear_count) || 0) > 0).length;
-    const totalWears = garments.reduce((acc, g) => acc + (Number(g.wear_count) || 0), 0);
-    const utilizationPct = totalItems > 0 ? Math.round((wornItems / totalItems) * 100) : 0;
+    const {
+      totalCount: totalItems,
+      wornCount: wornItems,
+      utilizationPct,
+    } = computeWardrobeUtilization(garments);
+    const totalWears = garments.reduce((acc, g) => acc + (Number(g?.wear_count) || 0), 0);
 
     const pricedWithWears = garments.filter(
       (g) => (Number(g.price) || 0) > 0 && (Number(g.wear_count) || 0) > 0

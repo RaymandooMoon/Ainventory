@@ -14,6 +14,7 @@ import {
   adoptUnownedMemorizedFaceIdentity,
   clearMemorizedFaceIdentity,
 } from './faceMemoryStore.ts';
+import { clearAllFirstGuideStates } from './firstGuide.ts';
 import { clearAllGarmentDrafts } from './garmentDraftStore.ts';
 import { clearCharacterIdentityAnchors } from './vton2d/characterAnchor.ts';
 import { clearAllCachedAiVtonSlices } from './vton2d/sliceCache.ts';
@@ -108,6 +109,7 @@ export async function purgeDeviceMemberMedia(): Promise<void> {
   clearStoredSkinProfilePortrait();
   clearStoredAvatarFacePhoto();
   clearActiveFittingJobKey();
+  clearAllFirstGuideStates();
 }
 
 /**
