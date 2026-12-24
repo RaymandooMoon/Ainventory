@@ -17,7 +17,7 @@ import {
   buildItemSelectionReason,
   buildOutfitExplanation,
 } from '../../src/shared/outfitExplanationBuilder.js';
-import { parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
+import { hasPlaceDayPassed, parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
 
 function assertNoForecastFields(weather: StudioWeatherData) {
   assert.equal(weather.tempMin, undefined);
@@ -576,6 +576,24 @@ describe('studio weather reading state', () => {
       ),
       { weather_summary: '', temp_c: null }
     );
+  });
+
+  it('does not save the old tomorrow forecast as worn today, and notices the midnight of the place', () => {
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(
+        { reading: 'live', date: '2026-12-25', dayTarget: 'tomorrow', condition: '비', avgTemp: 9 },
+        { recordDateKey: '2026-12-25', todayKey: '2026-12-25' }
+      ),
+      { weather_summary: '', temp_c: null }
+    );
+    const paris = { date: '2026-12-24', timezone: 'Europe/Paris', dayTarget: 'today' };
+    assert.equal(hasPlaceDayPassed(paris, Date.parse('2026-12-24T22:59:00Z')), false);
+    assert.equal(hasPlaceDayPassed(paris, Date.parse('2026-12-24T23:01:00Z')), true);
+    assert.equal(
+      hasPlaceDayPassed({ ...paris, date: '2026-12-25', dayTarget: 'tomorrow' }, Date.parse('2026-12-24T23:01:00Z')),
+      true
+    );
+    assert.equal(hasPlaceDayPassed({ date: '2026-12-24' }, Date.parse('2027-01-24T00:00:00Z')), false);
   });
 
   it('saves no weather on a click just after midnight and marks yesterday reading pending after date sync', () => {

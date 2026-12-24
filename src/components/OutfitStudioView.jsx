@@ -32,7 +32,7 @@ import {
 import { CITY_COORDS, apiFetch, isDemoVtonAccount, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
-import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
+import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed } from '../utils/liveWeatherClient.ts';
 import {
   getCurrentWeatherSurfaceState,
   previewScenarioWeatherSurface,
@@ -303,12 +303,18 @@ export default function OutfitStudioView({
   const [gpsCoords] = useState(null);
   const [selectedPlace, setSelectedPlace] = useState(() => getStoredSelectedPlace());
   const [localDateKey, setLocalDateKey] = useState(() => getLocalDateKey());
+  const [placeDayCount, setPlaceDayCount] = useState(0);
+  const weatherForDayCheckRef = useRef(null);
 
   useEffect(() => {
     const syncLocalDate = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const nextKey = getLocalDateKey();
       setLocalDateKey((prev) => (prev === nextKey ? prev : nextKey));
+      if (hasPlaceDayPassed(weatherForDayCheckRef.current)) {
+        weatherForDayCheckRef.current = null;
+        setPlaceDayCount((n) => n + 1);
+      }
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -328,12 +334,12 @@ export default function OutfitStudioView({
       buildStudioWeatherRequestKey({
         scenarioKey,
         dayTarget,
-        localDateKey,
+        localDateKey: placeDayCount ? `${localDateKey}#${placeDayCount}` : localDateKey,
         cityKey,
         selectedPlace,
         gpsCoords,
       }),
-    [scenarioKey, dayTarget, localDateKey, cityKey, selectedPlace, gpsCoords]
+    [scenarioKey, dayTarget, localDateKey, placeDayCount, cityKey, selectedPlace, gpsCoords]
   );
 
   const [stylingPref, setStylingPref] = useState(() => getStoredStylingPreference());
@@ -938,6 +944,10 @@ export default function OutfitStudioView({
       ),
     [weatherPayload, scenarioKey, dayTarget, currentWeatherRequestKey]
   );
+
+  useEffect(() => {
+    weatherForDayCheckRef.current = weather?.reading === 'live' ? weather : null;
+  }, [weather]);
 
   const isRainyWeatherActive = Boolean(
     scenarioKey === 'rainy_cool' || weather?.isRainy || weather?.isRaining
