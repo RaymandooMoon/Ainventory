@@ -2,6 +2,7 @@ import zlib from 'node:zlib';
 import { expect, type Page, test } from '@playwright/test';
 import { CARBON_DOM_CONTRACT } from '../../src/contracts/carbonDesignContract.ts';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
+import { openMeteoDays } from './helpers/openMeteoMock.ts';
 
 const ALL_WEATHER_SCENARIOS = [
   'live',
@@ -551,14 +552,12 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
             diffuse_radiation: 60,
           },
           daily: {
-            time: ['2026-12-05', '2026-12-06', '2026-12-07'],
+            ...openMeteoDays(),
             weather_code: [1, 1, 0],
             temperature_2m_max: [15, 14, 15],
             temperature_2m_min: [6, 6, 5],
             precipitation_probability_max: [5, 10, 0],
             wind_speed_10m_max: [10, 10, 8],
-            sunrise: ['2026-12-05T07:30', '2026-12-06T07:31', '2026-12-07T07:32'],
-            sunset: ['2026-12-05T17:15', '2026-12-06T17:15', '2026-12-07T17:15'],
             shortwave_radiation_sum: [10, 12, 14],
           },
         }),

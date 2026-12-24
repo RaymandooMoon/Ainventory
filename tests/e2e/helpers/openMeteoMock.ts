@@ -5,6 +5,18 @@ import type { Page } from '@playwright/test';
  * only need *a* forecast. Specs that don't test a specific weather case call this so the page
  * gets a fixed, valid forecast and air-quality reply instead of the live API.
  */
+/** The app uses a forecast only when its date is today in the place's time zone, so mocks answer with real dates. */
+export function openMeteoDays() {
+  const days = [0, 1, 2].map((offset) =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() + offset * 86_400_000))
+  );
+  return {
+    time: days,
+    sunrise: days.map((day) => `${day}T07:30`),
+    sunset: days.map((day) => `${day}T17:15`),
+  };
+}
+
 export function buildOpenMeteoForecast() {
   return {
     latitude: 37.5665,
@@ -23,14 +35,12 @@ export function buildOpenMeteoForecast() {
       diffuse_radiation: 60,
     },
     daily: {
-      time: ['2026-12-05', '2026-12-06', '2026-12-07'],
+      ...openMeteoDays(),
       weather_code: [1, 2, 0],
       temperature_2m_max: [15, 14, 15],
       temperature_2m_min: [6, 6, 5],
       precipitation_probability_max: [10, 10, 0],
       wind_speed_10m_max: [10, 10, 8],
-      sunrise: ['2026-12-05T07:30', '2026-12-06T07:31', '2026-12-07T07:32'],
-      sunset: ['2026-12-05T17:15', '2026-12-06T17:15', '2026-12-07T17:15'],
       shortwave_radiation_sum: [10, 12, 14],
     },
   };

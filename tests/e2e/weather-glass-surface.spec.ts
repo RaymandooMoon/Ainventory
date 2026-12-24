@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { grantAiConsentForE2e } from './helpers/liveAuth.ts';
+import { openMeteoDays } from './helpers/openMeteoMock.ts';
 import { pureDomLaunchOptions } from './helpers/processMap.ts';
 
 /**
@@ -41,14 +42,12 @@ function buildOpenMeteoMock(overrides: {
       diffuse_radiation: 35,
     },
     daily: {
-      time: ['2026-12-05', '2026-12-06', '2026-12-07'],
+      ...openMeteoDays(),
       weather_code: [overrides.weatherCode, 1, 0],
       temperature_2m_max: [(overrides.temp ?? 12) + 3, 14, 15],
       temperature_2m_min: [(overrides.temp ?? 12) - 4, 6, 5],
       precipitation_probability_max: [80, 10, 0],
       wind_speed_10m_max: [overrides.windSpeed ?? 14, 10, 8],
-      sunrise: ['2026-12-05T07:30', '2026-12-06T07:31', '2026-12-07T07:32'],
-      sunset: ['2026-12-05T17:15', '2026-12-06T17:15', '2026-12-07T17:15'],
       shortwave_radiation_sum: [10, 12, 14],
     },
   };
