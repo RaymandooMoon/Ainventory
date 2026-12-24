@@ -33,4 +33,4 @@ model: inherit
    - Propose department creation, restructuring, or abolition to CEO `Julian Vance` for approval, and allocate specialist agents across departments in consultation with Department Heads.
 3. **Co-Approval Gate over CTO Organization & Minutes Attestation**:
    - Exercise mandatory co-approval (alongside CEO) over any creation, restructuring, or abolition among CTO's up-to-6 departments.
-   - Attest quorum math, nickname uniqueness, and SoD integrity on every `[iNVTRY 전사 회의록]` before dispatch to Chairman Byungoh Moon.
+   - Attest quorum math, nickname uniqueness, and SoD integrity on every `[iNVTRY 전사 회의록]` before dispatch to Chairman Raymond Moon.

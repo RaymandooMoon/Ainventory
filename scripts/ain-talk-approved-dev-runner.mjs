@@ -2,7 +2,7 @@
 /**
  * scripts/ain-talk-approved-dev-runner.mjs
  * ---------------------------------------------------------------------------
- * Autonomous GitHub Actions runner triggered when Chairman Byungoh Moon
+ * Autonomous GitHub Actions runner triggered when Chairman Raymond Moon
  * clicks "Approve & Run" in an AIN Talk 1-click approval email.
  *
  * Flow:
