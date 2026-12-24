@@ -15,8 +15,13 @@ import {
 } from './utils/accessControl.ts';
 import {
   getAvatarSpecSnapshot,
+  getDefaultAvatarSpec,
+  normalizeArchetypePreset,
   normalizeDominantHand,
+  normalizeFramePreset,
   patchAvatarSpec,
+  resetAvatarSpec,
+  resetAvatarSpecMemorySnapshot,
 } from './services/avatarSpecStore.ts';
 import {
   deriveBodySpecFromUser,
@@ -26,7 +31,9 @@ import {
 } from './services/parametricAvatar3D.ts';
 import { fetchServerProfileConfig } from './services/profileConfigService.ts';
 import {
+  DEFAULT_SKIN_PROFILE,
   getStoredSkinProfile,
+  resolveSkinProfile,
   saveStoredSkinProfile,
 } from './services/skinProfileStore.ts';
 import {
@@ -34,6 +41,13 @@ import {
   hasMemorizedFaceMetaSync,
   loadMemorizedFaceIdentity,
 } from './services/faceMemoryStore.ts';
+import {
+  DEVICE_OWNER_STORAGE_KEY,
+  GUEST_DEVICE_OWNER_ID,
+  claimDeviceForMember,
+  getCurrentDeviceMemberId,
+  setCurrentDeviceMemberId,
+} from './services/deviceMemberData.ts';
 import {
   apiFetch,
   getPrefetchedSampleGarments,
@@ -291,6 +305,38 @@ function parseAppLocation() {
   };
 }
 
+function isRealMemberAccount(accountUser) {
+  if (!accountUser || accountUser.isSampleDemo || isSiteDemoUser(accountUser)) {
+    return false;
+  }
+  const rawId = accountUser.id;
+  if (rawId === null || rawId === undefined) return false;
+  if (typeof rawId === 'number') return Number.isFinite(rawId) && rawId > 0;
+  const trimmed = String(rawId).trim();
+  return Boolean(trimmed) && trimmed !== '0';
+}
+
+function hasStoredDeviceOwner() {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return Boolean(String(localStorage.getItem(DEVICE_OWNER_STORAGE_KEY) ?? '').trim());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @param {string} [gender]
+ * @returns {import('./services/skinProfileStore.ts').StoredSkinProfile}
+ */
+function createCleanSkinProfile(gender = 'male') {
+  return {
+    ...DEFAULT_SKIN_PROFILE,
+    gender: gender === 'female' ? 'female' : 'male',
+    portraitDataUrl: null,
+  };
+}
+
 export default function App() {
   const isEmbedMode = isLiveAppEmbedSession();
   const [initialLoc] = useState(() => parseAppLocation());
@@ -324,10 +370,13 @@ export default function App() {
     return false;
   });
 
+  const startsWithoutActiveMember =
+    shouldProbeSession || (isEmbedMode && initialLoc.showAuth) || isAppRouteMount;
+  const canUseGuestStoredFaceOnMount =
+    !startsWithoutActiveMember && !hasStoredDeviceOwner();
+
   const [user, setUser] = useState(() =>
-    shouldProbeSession || (isEmbedMode && initialLoc.showAuth) || isAppRouteMount
-      ? null
-      : DEFAULT_LOCAL_USER
+    startsWithoutActiveMember ? null : DEFAULT_LOCAL_USER
   );
   const [authReady, setAuthReady] = useState(() => !shouldProbeSession);
   const [showAuthScreen, setShowAuthScreen] = useState(
@@ -366,12 +415,41 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const garmentsMutationSeqRef = useRef(0);
 
-  const [skinProfile, setSkinProfile] = useState(() => getStoredSkinProfile());
-  const [bodySpec, setBodySpec] = useState(() => getStoredBodySpec());
+  const [skinProfile, setSkinProfile] = useState(() =>
+    user?.isSampleDemo
+      ? resolveSkinProfile(
+          {
+            skinToneHex: user.skinToneHex,
+            personalColor: user.personalColor,
+            gender: user.gender,
+          },
+          DEFAULT_SKIN_PROFILE
+        )
+      : canUseGuestStoredFaceOnMount
+        ? getStoredSkinProfile()
+        : createCleanSkinProfile()
+  );
+  const [bodySpec, setBodySpec] = useState(() =>
+    user?.isSampleDemo
+      ? deriveBodySpecFromUser(
+          user,
+          getDefaultBodySpec(user.gender === 'female' ? 'female' : 'male'),
+          { allowSample: true }
+        )
+      : canUseGuestStoredFaceOnMount
+        ? getStoredBodySpec()
+        : getDefaultBodySpec('male')
+  );
   const [faceMemoryChecked, setFaceMemoryChecked] = useState(false);
   const [hasMemorizedFaceMeta, setHasMemorizedFaceMeta] = useState(() =>
-    hasMemorizedFaceMetaSync()
+    canUseGuestStoredFaceOnMount ? hasMemorizedFaceMetaSync() : false
   );
+  const [faceHydrationTarget, setFaceHydrationTarget] = useState(() =>
+    canUseGuestStoredFaceOnMount ? 'sample' : null
+  );
+  const authClaimSeqRef = useRef(0);
+  const pendingPurgeResetRef = useRef(false);
+  const activeUserRef = useRef(user);
   const [deviceFaceNoticeDismissedUserId, setDeviceFaceNoticeDismissedUserId] = useState(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileModalTab, setProfileModalTab] = useState('skin');
@@ -542,30 +620,82 @@ export default function App() {
     }
   }, [user, showToast]);
 
+  const resetPurgedMemberStates = useCallback((nextUser) => {
+    // 다른 회원으로 전환되어 기기 미디어를 비운 직후 이전 회원의 얼굴과 체형 상태를 초기화한다.
+    const nextGender = nextUser?.gender === 'female' ? 'female' : 'male';
+    const cleanSkin = saveStoredSkinProfile(createCleanSkinProfile(nextGender));
+    setSkinProfile(cleanSkin);
+    const cleanBody = saveStoredBodySpec(getDefaultBodySpec(nextGender));
+    setBodySpec(cleanBody);
+    resetAvatarSpec(nextGender === 'female' ? 'feminine' : 'masculine');
+    setHasMemorizedFaceMeta(false);
+    setFaceMemoryChecked(false);
+    setProfileModalOpen(false);
+    setDeviceFaceNoticeDismissedUserId(null);
+  }, []);
+
   const syncAccountToAvatar = useCallback((accountUser) => {
-    if (!accountUser || accountUser.isSampleDemo) return;
+    if (!accountUser) return;
+    const isSampleAccount = Boolean(accountUser.isSampleDemo || isSiteDemoUser(accountUser));
     const accountGender = accountUser.gender === 'female' ? 'female' : 'male';
-    const currentSkin = getStoredSkinProfile();
-    const syncedSkin = saveStoredSkinProfile({
-      ...currentSkin,
-      skinToneHex: accountUser.skinToneHex || currentSkin.skinToneHex,
-      personalColor: accountUser.personalColor || currentSkin.personalColor,
+    const accountFramePreset = normalizeFramePreset(accountGender, 'masculine');
+
+    // 샘플 계정은 실제 회원의 저장된 프로필을 덮어쓰지 않고 화면 상태만 맞춥니다.
+    const skinInput = {
+      ...(accountUser.skinToneHex ? { skinToneHex: accountUser.skinToneHex } : {}),
+      ...(accountUser.personalColor ? { personalColor: accountUser.personalColor } : {}),
       gender: accountGender,
-    });
+    };
+    const syncedSkin = isSampleAccount
+      ? resolveSkinProfile(skinInput, DEFAULT_SKIN_PROFILE)
+      : saveStoredSkinProfile(skinInput);
     setSkinProfile(syncedSkin);
 
-    const syncedBody = saveStoredBodySpec(
-      deriveBodySpecFromUser(accountUser, getStoredBodySpec())
-    );
+    const syncedBody = isSampleAccount
+      ? deriveBodySpecFromUser(accountUser, getDefaultBodySpec(accountGender), {
+          allowSample: true,
+        })
+      : saveStoredBodySpec(deriveBodySpecFromUser(accountUser, getStoredBodySpec()));
     setBodySpec(syncedBody);
 
-    if (accountUser.handedness || accountUser.dominantHand) {
-      patchAvatarSpec({
-        dominantHand: normalizeDominantHand(
-          accountUser.handedness ?? accountUser.dominantHand,
-          'right'
-        ),
+    // 프로필·설정·스타일 노트가 같은 사람을 가리키도록 아바타 스펙을 함께 맞춥니다.
+    const avatarPatch = {
+      framePreset: accountFramePreset,
+      ...(accountUser.bodyShape
+        ? {
+            archetypePreset: normalizeArchetypePreset(
+              accountUser.bodyShape,
+              accountFramePreset === 'feminine' ? 'hourglass' : 'rectangle'
+            ),
+          }
+        : {}),
+      anthropometrics: {
+        heightCm: syncedBody.heightCm,
+        weightKg: syncedBody.weightKg,
+      },
+      appearance: {
+        skinToneHex: syncedSkin.skinToneHex,
+        personalColor: syncedSkin.personalColor,
+        mstLevel: syncedSkin.mstLevel,
+        mstUndertone: syncedSkin.mstUndertone,
+      },
+      ...(accountUser.handedness || accountUser.dominantHand
+        ? {
+            dominantHand: normalizeDominantHand(
+              accountUser.handedness ?? accountUser.dominantHand,
+              'right'
+            ),
+          }
+        : {}),
+    };
+
+    if (isSampleAccount) {
+      patchAvatarSpec(avatarPatch, {
+        persist: false,
+        baseSpec: getDefaultAvatarSpec(accountFramePreset),
       });
+    } else {
+      patchAvatarSpec(avatarPatch);
     }
   }, []);
 
@@ -588,35 +718,63 @@ export default function App() {
       }
     });
     const onFaceMemoryChanged = () => {
+      if (!activeUserRef.current) {
+        setHasMemorizedFaceMeta(false);
+        return;
+      }
       setHasMemorizedFaceMeta(hasMemorizedFaceMetaSync());
     };
     window.addEventListener(FACE_MEMORY_EVENT, onFaceMemoryChanged);
 
-    // Hydrate memorized face identity from IndexedDB so refreshing the page restores my face seamlessly
+    return () => {
+      window.removeEventListener(FACE_MEMORY_EVENT, onFaceMemoryChanged);
+      unsubTheme();
+      unsubWeather();
+      unsubSync();
+    };
+  }, []);
+
+  // 기기 소유권 확인이 끝난 뒤에만 저장된 얼굴 기억을 복원한다.
+  useEffect(() => {
+    if (!faceHydrationTarget) return undefined;
     let memoryCancelled = false;
+    const expectedOwnerId = getCurrentDeviceMemberId();
     loadMemorizedFaceIdentity()
       .then((memory) => {
-        if (memoryCancelled || !memory?.singleFacePortraitDataUrl) return;
+        if (memoryCancelled || getCurrentDeviceMemberId() !== expectedOwnerId) return;
+        if (!memory?.singleFacePortraitDataUrl) {
+          setHasMemorizedFaceMeta(hasMemorizedFaceMetaSync());
+          return;
+        }
         setHasMemorizedFaceMeta(true);
         const currentSkin = getStoredSkinProfile();
-        if (currentSkin.portraitDataUrl === memory.singleFacePortraitDataUrl) return;
+        if (currentSkin.portraitDataUrl === memory.singleFacePortraitDataUrl) {
+          setSkinProfile((prev) =>
+            prev?.portraitDataUrl === currentSkin.portraitDataUrl ? prev : currentSkin
+          );
+          return;
+        }
         const snap = memory.analysisSnapshot;
-        const hydratedSkin = saveStoredSkinProfile({
-          ...currentSkin,
-          ...(snap
-            ? {
-                skinToneHex: snap.skinToneHex || currentSkin.skinToneHex,
-                personalColor: snap.personalColor || currentSkin.personalColor,
-                personalColorLabelKo:
-                  snap.personalColorLabelKo || currentSkin.personalColorLabelKo,
-                subTypeLabelKo: snap.subTypeLabelKo || currentSkin.subTypeLabelKo,
-                mstLevel: snap.mstLevel ?? currentSkin.mstLevel,
-                mstUndertone: snap.mstUndertone ?? currentSkin.mstUndertone,
-                mstCode: snap.mstCode ?? currentSkin.mstCode,
-              }
-            : {}),
-          portraitDataUrl: memory.singleFacePortraitDataUrl,
-        });
+        const hydratedSkin = saveStoredSkinProfile(
+          {
+            ...currentSkin,
+            ...(snap
+              ? {
+                  skinToneHex: snap.skinToneHex || currentSkin.skinToneHex,
+                  personalColor: snap.personalColor || currentSkin.personalColor,
+                  personalColorLabelKo:
+                    snap.personalColorLabelKo || currentSkin.personalColorLabelKo,
+                  subTypeLabelKo: snap.subTypeLabelKo || currentSkin.subTypeLabelKo,
+                  mstLevel: snap.mstLevel ?? currentSkin.mstLevel,
+                  mstUndertone: snap.mstUndertone ?? currentSkin.mstUndertone,
+                  mstCode: snap.mstCode ?? currentSkin.mstCode,
+                }
+              : {}),
+            portraitDataUrl: memory.singleFacePortraitDataUrl,
+          },
+          { expectedOwnerId }
+        );
+        if (!hydratedSkin || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         setSkinProfile(hydratedSkin);
         patchAvatarSpec({
           appearance: {
@@ -634,19 +792,15 @@ export default function App() {
       })
       .catch(() => {})
       .finally(() => {
-        if (!memoryCancelled) {
+        if (!memoryCancelled && getCurrentDeviceMemberId() === expectedOwnerId) {
           setFaceMemoryChecked(true);
         }
       });
 
     return () => {
       memoryCancelled = true;
-      window.removeEventListener(FACE_MEMORY_EVENT, onFaceMemoryChanged);
-      unsubTheme();
-      unsubWeather();
-      unsubSync();
     };
-  }, []);
+  }, [faceHydrationTarget]);
 
   // Browser URL <-> Tab / Item Detail / Invite Route Synchronization
   useEffect(() => {
@@ -667,18 +821,56 @@ export default function App() {
 
   // Boot session -> Verify Bearer token OR HttpOnly cookie session via `/auth/me`
   useEffect(() => {
-    if (!shouldProbeSession) return undefined;
+    if (!shouldProbeSession) {
+      if (!isAppRouteMount && !(isEmbedMode && initialLoc.showAuth)) {
+        syncAccountToAvatar(DEFAULT_LOCAL_USER);
+      }
+      return undefined;
+    }
 
     let cancelled = false;
     apiFetch('/auth/me')
-      .then((data) => {
+      .then(async (data) => {
         if (cancelled) return;
         if (data?.user) {
+          const memberId = /** @type {{ id?: string | number }} */ (data.user).id;
+          const realMember = isRealMemberAccount(data.user);
+          const claimSeq = ++authClaimSeqRef.current;
+          let purged = false;
+          if (realMember) {
+            setCurrentDeviceMemberId(memberId);
+            try {
+              // 실제 회원 세션 복구 시 기기 소유자를 확인하고 미기록 상태면 기존 기기 데이터를 귀속한다.
+              purged = await claimDeviceForMember(memberId, { adoptUnownedDevice: true });
+              if (purged) {
+                pendingPurgeResetRef.current = true;
+              }
+            } catch {
+              // 기기 소유권 확인 오류가 세션 복구를 막지 않게 한다.
+            }
+            if (cancelled || authClaimSeqRef.current !== claimSeq) return;
+          } else {
+            setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+          }
+          const didPurge = realMember && (purged || pendingPurgeResetRef.current);
+          if (didPurge) {
+            pendingPurgeResetRef.current = false;
+            resetPurgedMemberStates(data.user);
+          }
+
           setCookieSessionActive(true, data.user.id);
           setSampleDemoMode(false);
           setUser(data.user);
           setShowAuthScreen(false);
           syncAccountToAvatar(data.user);
+          if (realMember) {
+            setFaceMemoryChecked(false);
+            setHasMemorizedFaceMeta(didPurge ? false : hasMemorizedFaceMetaSync());
+            setFaceHydrationTarget(`member:${String(memberId)}:${claimSeq}`);
+          } else {
+            setHasMemorizedFaceMeta(false);
+            setFaceHydrationTarget(null);
+          }
 
           const hasPendingInvite = Boolean(initialLoc.inviteToken || loadPendingInviteToken());
           const presentation = resolveOnboardingPresentation(
@@ -717,6 +909,7 @@ export default function App() {
             }
           }
         } else {
+          setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
           setStoredToken(null);
           setCookieSessionActive(false);
           if (initialLoc.inviteToken) {
@@ -734,11 +927,13 @@ export default function App() {
           } else {
             setSampleDemoMode(true);
             setUser(DEFAULT_LOCAL_USER);
+            syncAccountToAvatar(DEFAULT_LOCAL_USER);
           }
         }
       })
       .catch(() => {
         if (cancelled) return;
+        setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
         setStoredToken(null);
         setCookieSessionActive(false);
         if (initialLoc.inviteToken) {
@@ -756,6 +951,7 @@ export default function App() {
         } else {
           setSampleDemoMode(true);
           setUser(DEFAULT_LOCAL_USER);
+          syncAccountToAvatar(DEFAULT_LOCAL_USER);
         }
       })
       .finally(() => {
@@ -772,12 +968,16 @@ export default function App() {
     initialLoc.authError,
     initialLoc.authResult,
     initialLoc.inviteToken,
+    initialLoc.showAuth,
     isAppRouteMount,
     isEmbedMode,
+    resetPurgedMemberStates,
     shouldProbeSession,
     showToast,
     syncAccountToAvatar,
   ]);
+
+  const isSampleProfileUser = Boolean(user?.isSampleDemo || isSiteDemoUser(user));
 
   // Hydrate server-side profile configuration (`handedness`, default: `'right'`)
   useEffect(() => {
@@ -787,7 +987,7 @@ export default function App() {
       .then((cfg) => {
         if (cancelled) return;
         if (cfg.hasStoredRecord && cfg.handedness !== getAvatarSpecSnapshot().spec.dominantHand) {
-          patchAvatarSpec({ dominantHand: cfg.handedness });
+          patchAvatarSpec({ dominantHand: cfg.handedness }, { persist: !isSampleProfileUser });
         }
         setUser((prev) =>
           prev
@@ -803,7 +1003,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user?.id]);
+  }, [authReady, isSampleProfileUser, user?.id]);
 
   // Wave 5: Complete Toss Payments live redirect checkout (?billing=success&paymentKey=...&orderId=...)
   useEffect(() => {
@@ -1096,6 +1296,9 @@ export default function App() {
 
   const handleApplySkinProfile = useCallback(
     async (nextProfile, options = {}) => {
+      const expectedOwnerId = options?.expectedOwnerId ?? getCurrentDeviceMemberId();
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
           ? user.gender
@@ -1115,10 +1318,14 @@ export default function App() {
             ? 'female'
             : 'male');
 
-      const saved = saveStoredSkinProfile({
-        ...nextProfile,
-        gender: resolvedGender,
-      });
+      const saved = saveStoredSkinProfile(
+        {
+          ...nextProfile,
+          gender: resolvedGender,
+        },
+        { expectedOwnerId }
+      );
+      if (!saved) return;
       setSkinProfile(saved);
 
       setBodySpec((prev) => {
@@ -1162,15 +1369,18 @@ export default function App() {
                 handedness: getAvatarSpecSnapshot().spec.dominantHand,
               }),
             });
+            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
             if (profileRes?.user) {
               setUser((prev) => (prev ? { ...prev, ...profileRes.user } : profileRes.user));
             }
           } catch (err) {
+            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
             if (options?.throwOnError) throw err;
           }
         }
       }
 
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       showToast(
         isSiteDemoUser(user)
           ? tx(lang, '피부톤 미리보기 적용됨 (데모 전용)', 'Skin tone preview applied (Demo)')
@@ -1182,6 +1392,9 @@ export default function App() {
 
   const handleUpdateBodySpec = useCallback(
     async (nextSpec, options = {}) => {
+      const expectedOwnerId = options?.expectedOwnerId ?? getCurrentDeviceMemberId();
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
           ? user.gender
@@ -1212,7 +1425,7 @@ export default function App() {
 
       setSkinProfile((prev) => {
         if (prev?.gender === resolvedGender) return prev;
-        return saveStoredSkinProfile({ ...prev, gender: resolvedGender });
+        return saveStoredSkinProfile({ ...prev, gender: resolvedGender }, { expectedOwnerId }) ?? prev;
       });
 
       setUser((prev) =>
@@ -1246,15 +1459,18 @@ export default function App() {
                 handedness: getAvatarSpecSnapshot().spec.dominantHand,
               }),
             });
+            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
             if (profileRes?.user) {
               setUser((prev) => (prev ? { ...prev, ...profileRes.user } : profileRes.user));
             }
           } catch (err) {
+            if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
             if (options?.throwOnError) throw err;
           }
         }
       }
 
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       showToast(
         isSiteDemoUser(user)
           ? tx(lang, '체형 미리보기 적용됨 (데모 전용)', 'Body profile preview applied (Demo)')
@@ -1756,6 +1972,9 @@ export default function App() {
   }, [antiGravityEnabled, antiGravityModalPaused]);
 
   const handleEnterSampleCloset = useCallback(() => {
+    authClaimSeqRef.current += 1;
+    pendingPurgeResetRef.current = false;
+    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
     void import('./services/vton2DService.ts')
       .then((m) => m.loadShowcaseDemoVtonSlices('stylized_isometric'))
       .catch(() => {});
@@ -1765,6 +1984,15 @@ export default function App() {
       setOauthErrorCode('');
       setSampleDemoMode(true);
       setUser(DEFAULT_LOCAL_USER);
+      if (hasStoredDeviceOwner()) {
+        // 기존 회원의 기기 데이터를 지우지 않고 데모 화면에서만 얼굴 상태를 비운다.
+        setFaceHydrationTarget(null);
+        setSkinProfile(createCleanSkinProfile(DEFAULT_LOCAL_USER.gender));
+        setBodySpec(getDefaultBodySpec(DEFAULT_LOCAL_USER.gender === 'female' ? 'female' : 'male'));
+        setHasMemorizedFaceMeta(false);
+        setFaceMemoryChecked(false);
+      }
+      syncAccountToAvatar(DEFAULT_LOCAL_USER);
       const prefetched = getPrefetchedSampleGarments();
       if (prefetched && prefetched.length > 0) {
         setGarments((prev) => (prev.length > 0 ? prev : prefetched));
@@ -1776,10 +2004,33 @@ export default function App() {
         window.history.replaceState({}, '', toAppPath('/', appBasePath));
       }
     });
-  }, [appBasePath, isEmbedMode, startLoginPortalTransition]);
+  }, [appBasePath, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]);
 
   const handleLoginSuccess = useCallback(
-    (loggedInUser) => {
+    async (loggedInUser) => {
+      const realMember = isRealMemberAccount(loggedInUser);
+      const claimSeq = ++authClaimSeqRef.current;
+      let purged = false;
+      if (realMember) {
+        setCurrentDeviceMemberId(loggedInUser.id);
+        try {
+          // 실제 회원 로그인 시 기기 소유자를 먼저 확인하고 다르면 로컬 미디어를 비운다.
+          purged = await claimDeviceForMember(loggedInUser.id);
+          if (purged) {
+            pendingPurgeResetRef.current = true;
+          }
+        } catch {
+          // 기기 소유권 확인 오류가 로그인을 막지 않게 한다.
+        }
+        if (authClaimSeqRef.current !== claimSeq) return;
+      } else {
+        setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      }
+      const didPurge = realMember && (purged || pendingPurgeResetRef.current);
+      if (didPurge) {
+        pendingPurgeResetRef.current = false;
+      }
+
       const demoAccount = isDemoVtonAccount(loggedInUser);
       const activePendingInvite = pendingInviteToken || loadPendingInviteToken();
       const presentation = resolveOnboardingPresentation(
@@ -1794,6 +2045,9 @@ export default function App() {
         !onboardingAutoPromptedRef.current;
 
       const commitLoggedInState = () => {
+        if (didPurge) {
+          resetPurgedMemberStates(loggedInUser);
+        }
         setOauthErrorCode('');
         setSampleDemoMode(Boolean(loggedInUser?.isOfflineFallback));
         if (!loggedInUser?.isOfflineFallback && !loggedInUser?.isSampleDemo) {
@@ -1811,6 +2065,14 @@ export default function App() {
           syncAccountToAvatar(loggedInUser);
         } catch {
           // Ignore storage restrictions inside sandboxed embed iframes
+        }
+        if (realMember) {
+          setFaceMemoryChecked(false);
+          setHasMemorizedFaceMeta(didPurge ? false : hasMemorizedFaceMetaSync());
+          setFaceHydrationTarget(`member:${String(loggedInUser.id)}:${claimSeq}`);
+        } else {
+          setHasMemorizedFaceMeta(false);
+          setFaceHydrationTarget(null);
         }
         setSelectedItemId(null);
         setActiveTab(activePendingInvite ? 'closet' : 'outfits');
@@ -1848,6 +2110,7 @@ export default function App() {
       clearPortalTimers,
       isEmbedMode,
       pendingInviteToken,
+      resetPurgedMemberStates,
       startLoginPortalTransition,
       syncAccountToAvatar,
     ]
@@ -1868,6 +2131,7 @@ export default function App() {
 
   // Keep the AI-processing consent gate in step with the signed-in user.
   useEffect(() => {
+    activeUserRef.current = user;
     syncAiConsentFromUser(user);
   }, [user]);
 
@@ -1972,8 +2236,13 @@ export default function App() {
   }, [lang, showToast]);
 
   const handleLogout = useCallback(async () => {
+    authClaimSeqRef.current += 1;
+    pendingPurgeResetRef.current = false;
+    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
     clearPortalTimers();
     setLoginPortal(null);
+    setAccountSheetOpen(false);
+    setProfileModalOpen(false);
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
     setClosetAiSheetOpen(false);
@@ -1994,6 +2263,13 @@ export default function App() {
     setActiveRealClosetKey('');
     setWardrobeMode('real');
     setWishlistGarments([]);
+    // 저장소의 기기 데이터는 유지하되 로그아웃 화면 상태에서는 이전 얼굴을 비운다.
+    setFaceHydrationTarget(null);
+    setSkinProfile(createCleanSkinProfile());
+    setBodySpec(getDefaultBodySpec('male'));
+    setHasMemorizedFaceMeta(false);
+    setFaceMemoryChecked(false);
+    setDeviceFaceNoticeDismissedUserId(null);
     setShowAuthScreen(true);
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
@@ -2001,12 +2277,18 @@ export default function App() {
   }, [appBasePath, clearPortalTimers, isEmbedMode, user]);
 
   const handleAccountDeleted = useCallback(() => {
+    authClaimSeqRef.current += 1;
+    pendingPurgeResetRef.current = false;
+    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
     garmentsMutationSeqRef.current += 1;
     clearCachedClosetAiHistory(user?.id);
     setAccountSheetOpen(false);
+    setProfileModalOpen(false);
     setClosetAiSheetOpen(false);
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
+    setOnboardingOpen(false);
+    onboardingAutoPromptedRef.current = false;
     setStoredToken(null);
     setCookieSessionActive(false);
     setSampleDemoMode(false);
@@ -2015,6 +2297,14 @@ export default function App() {
     setWardrobeMode('real');
     setGarments([]);
     setWishlistGarments([]);
+    // 계정 삭제 후 메모리에 남은 얼굴과 체형 상태를 모두 초기화한다.
+    setFaceHydrationTarget(null);
+    setSkinProfile(createCleanSkinProfile());
+    setBodySpec(getDefaultBodySpec('male'));
+    setHasMemorizedFaceMeta(false);
+    setFaceMemoryChecked(false);
+    setDeviceFaceNoticeDismissedUserId(null);
+    resetAvatarSpecMemorySnapshot();
     setShowAuthScreen(true);
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
@@ -2666,14 +2956,18 @@ export default function App() {
         onOpenAiChat={() => {
           triggerHaptic('selection');
           if (!isAuthenticatedMember) {
-            showToast(
-              tx(
+            // 샘플 계정에서는 뒤에 가려지는 토스트 대신 열린 안내 패널 안에 이유를 직접 표시합니다.
+            setPermissionDeniedDetail({
+              permissionCode: 'ai:chat',
+              featureLabelKo: '옷장 AI 채팅',
+              featureLabelEn: 'Closet AI Chat',
+              sampleMessage: tx(
                 lang,
                 '로그인하면 내 옷장 기반 AI 채팅과 대화 기록을 이용할 수 있습니다.',
                 'Sign in to chat with Closet AI and access your history.'
-              )
-            );
-            handleOpenAccountSheet();
+              ),
+              username: user?.username || null,
+            });
             return;
           }
           setClosetAiDockMode('minimized');
@@ -2805,6 +3099,7 @@ export default function App() {
         detail={permissionDeniedDetail}
         user={user}
         lang={lang}
+        onSignIn={!isEmbedMode ? handleLogout : undefined}
         onClose={() => setPermissionDeniedDetail(null)}
       />
 
@@ -2857,6 +3152,7 @@ export default function App() {
           <NearbyCareMapModal
             open={careArchiveMapOpen}
             onClose={() => setCareArchiveMapOpen(false)}
+            user={user}
             garment={garments[0] || null}
             initialServiceType="dry_clean"
             lang={lang}

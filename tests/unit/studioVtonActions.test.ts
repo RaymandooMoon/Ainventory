@@ -38,7 +38,7 @@ for (const cached of [true, false]) {
     let allowed = false;
     let state;
     const repair = viewerAction('handleRepairCurrentAngle', {
-      isDemoAccount: false,
+      isDemoAccount: false, getCurrentDeviceMemberId: () => '1',
       user: { id: 1 }, guardUserPermission: (_: unknown, permission: string) => {
         assert.equal(permission, 'btn:outfits:ai_vton');
         return allowed;
@@ -83,7 +83,7 @@ test('360 expansion suppresses concurrent requests and releases its lock on abor
   const busy: boolean[] = [];
   const notices: string[] = [];
   const expand = viewerAction('expand360TurnaroundNow', {
-    isDemoAccount: false,
+    isDemoAccount: false, getCurrentDeviceMemberId: () => '1',
     expanding360Ref: { current: false }, latestInputsRef: { current: { slots: { top: {} } } },
     AbortController, normalizeTopTuckMode: noop, setStatusToast: noop,
     setProgressiveBgAnglesLoading: (value: boolean) => busy.push(value),
@@ -103,7 +103,7 @@ test('360 expansion suppresses concurrent requests and releases its lock on abor
 
 test('sample accounts skip angle repair and 360 generation even with permission', async () => {
   const context = {
-    isDemoAccount: true, user: {}, guardUserPermission: () => true,
+    isDemoAccount: true, getCurrentDeviceMemberId: () => 'guest', user: {}, guardUserPermission: () => true,
     equippedCount: 7, isRepairingAngle: false, expanding360Ref: { current: false },
   };
   await viewerAction('handleRepairCurrentAngle', context)();

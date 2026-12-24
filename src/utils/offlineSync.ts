@@ -1467,6 +1467,19 @@ export async function purgeAllLocalUserData(): Promise<void> {
   }
 
   try {
+    // 순환 참조를 피하기 위해 동적 임포트로 기기 회원 미디어를 먼저 비운다.
+    const {
+      GUEST_DEVICE_OWNER_ID,
+      purgeDeviceMemberMedia,
+      setCurrentDeviceMemberId,
+    } = await import('../services/deviceMemberData.ts');
+    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+    await purgeDeviceMemberMedia();
+  } catch {
+    // 기기 미디어 정리 오류로 나머지 로컬 삭제가 중단되지 않게 한다.
+  }
+
+  try {
     if (typeof localStorage !== 'undefined') {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {

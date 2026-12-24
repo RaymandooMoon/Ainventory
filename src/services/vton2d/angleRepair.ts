@@ -5,6 +5,7 @@
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
+import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { fetchServerProfileConfig, getCachedServerHandedness } from '../profileConfigService.ts';
 import { normalizeHandedness } from '../vtonQualityControl.ts';
 import {
@@ -53,6 +54,15 @@ export async function repairSingleVtonAngle(
   model: string | null;
   reason: string | null;
 }> {
+  // 단일 각도 교정 시작 시점의 회원 ID를 고정한다.
+  const expectedOwnerId = getCurrentDeviceMemberId();
+  const buildAbortedRepair = () => ({
+    ok: false,
+    angleDeg: targetAngle,
+    imageUrl: null,
+    model: null,
+    reason: 'aborted',
+  });
   const mode = normalizeViewerMode(request.legacyMode ?? request.mode);
   const serverProfileConfig = await fetchServerProfileConfig(
     normalizeHandedness(
@@ -63,6 +73,9 @@ export async function repairSingleVtonAngle(
         getCachedServerHandedness()
     )
   );
+  if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+    return buildAbortedRepair();
+  }
   const profile = normalizeGenderNeutralProfile({
     ...request,
     ...(serverProfileConfig.hasStoredRecord
@@ -117,6 +130,9 @@ export async function repairSingleVtonAngle(
       ? encodeImageUrlToInlineDataUrl(frontMasterDataUrl)
       : Promise.resolve(null),
   ]);
+  if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+    return buildAbortedRepair();
+  }
   const effectivePortraitUrl = encodedPortrait || profile.portraitDataUrl || null;
   const effectiveProfile: NormalizedVtonProfile =
     effectivePortraitUrl !== profile.portraitDataUrl
@@ -181,8 +197,8 @@ export async function repairSingleVtonAngle(
       }),
     });
 
-    if (request.signal?.aborted) {
-      return { ok: false, angleDeg: targetAngle, imageUrl: null, model: null, reason: 'aborted' };
+    if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+      return buildAbortedRepair();
     }
 
     const rawComposite = sanitizeImageCandidate(
@@ -209,8 +225,8 @@ export async function repairSingleVtonAngle(
       await removeModelBackgroundToPng(rawComposite, cutoutOpts),
       cutoutOpts
     );
-    if (request.signal?.aborted) {
-      return { ok: false, angleDeg: targetAngle, imageUrl: null, model: null, reason: 'aborted' };
+    if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+      return buildAbortedRepair();
     }
 
     const alignMap: Partial<Record<TurnaroundAngleDeg, string>> = { [targetAngle]: rawCut };
@@ -218,6 +234,9 @@ export async function repairSingleVtonAngle(
       alignMap[0] = frontMasterDataUrl;
     }
     await normalizeTurnaroundDataUrlsToFloorBaseline(alignMap);
+    if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+      return buildAbortedRepair();
+    }
     const finalUrl = alignMap[targetAngle] || rawCut;
     const modelName = String(json?.model || 'gemini-nano-banana-3');
     const entryCacheKey = buildAiVtonCacheKey({
@@ -228,25 +247,31 @@ export async function repairSingleVtonAngle(
       angleDeg: targetAngle,
     });
     markCacheKeyTransparentVerified(entryCacheKey);
-    await persistAiVtonSlices([
-      {
-        cacheKey: entryCacheKey,
-        avatarConfigHash: profile.avatarConfigHash,
-        outfitComboId,
-        styleMode,
-        angleDeg: targetAngle,
-        weatherMood,
-        effectiveWeather,
-        imageUrl: finalUrl,
-        sheetImageUrl: null,
-        outfitLabel,
-        garmentLabels,
-        slotGarmentIds,
-        equippedCount: equippedGarments.length,
-        model: modelName,
-        updatedAt: Date.now(),
-      },
-    ]);
+    const persisted = await persistAiVtonSlices(
+      [
+        {
+          cacheKey: entryCacheKey,
+          avatarConfigHash: profile.avatarConfigHash,
+          outfitComboId,
+          styleMode,
+          angleDeg: targetAngle,
+          weatherMood,
+          effectiveWeather,
+          imageUrl: finalUrl,
+          sheetImageUrl: null,
+          outfitLabel,
+          garmentLabels,
+          slotGarmentIds,
+          equippedCount: equippedGarments.length,
+          model: modelName,
+          updatedAt: Date.now(),
+        },
+      ],
+      { expectedOwnerId }
+    );
+    if (!persisted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+      return buildAbortedRepair();
+    }
 
     return {
       ok: true,

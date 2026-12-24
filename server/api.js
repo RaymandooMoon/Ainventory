@@ -78,6 +78,7 @@ import {
 import { ensureUserStateTables } from './userStateService.js';
 import { ensureAiQuotaTable } from './aiQuotaService.js';
 import { ensureVtonJobsTable } from './vtonJobService.js';
+import { ensurePendingStorageDeletionsTable } from './pendingStorageDeletionService.js';
 import {
   BILLING_PLANS,
   ensureBillingTables,
@@ -172,6 +173,7 @@ await ensureUserStateTables(db);
 await ensureIdempotencyTable(db);
 await ensureAiQuotaTable(db);
 await ensureVtonJobsTable(db);
+await ensurePendingStorageDeletionsTable(db);
 await ensureBillingTables(db);
 await ensurePushTables(db);
 await ensureScaleGuardTables(db);

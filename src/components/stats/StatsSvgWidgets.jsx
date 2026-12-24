@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContract.ts';
 import { formatKRW } from '../../utils/api.ts';
-import { localizeColorName, tx } from '../../utils/i18n.ts';
+import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
+import { aggregateColorSpectrumSwatches } from '../../utils/statsColorSpectrum.ts';
 
 const TONE_VARS = [
   'var(--stats-tone-0)',
@@ -504,37 +505,11 @@ export function ColorSpectrumWidget({
 }) {
   const [activeSwatchKey, setActiveSwatchKey] = useState(null);
 
-  const swatches = useMemo(() => {
-    if (garments.length === 0) return [];
-    const map = new Map();
-    for (const item of garments) {
-      const rawHex = String(item.color_hex || '').trim().toUpperCase();
-      const validHex = /^#[0-9A-F]{6}$/i.test(rawHex) ? rawHex : 'var(--stats-tone-1)';
-      const localizedName =
-        localizeColorName(item.color_name, lang) ||
-        tx(lang, '뉴트럴 톤', 'Neutral Tone');
-      const groupKey = `${localizedName.toLowerCase()}::${validHex}`;
-      const prev = map.get(groupKey);
-      if (prev) {
-        prev.count += 1;
-      } else {
-        map.set(groupKey, {
-          key: groupKey,
-          name: localizedName,
-          hex: validHex,
-          count: 1,
-        });
-      }
-    }
-    const total = garments.length;
-    return Array.from(map.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 8)
-      .map((s) => ({
-        ...s,
-        pct: Math.max(1, Math.round((s.count / total) * 100)),
-      }));
-  }, [garments, lang]);
+  // 같은 색상 이름은 하나로 묶고 가장 많이 쓰인 색조를 대표로 표시합니다.
+  const swatches = useMemo(
+    () => aggregateColorSpectrumSwatches(garments, lang, 8),
+    [garments, lang]
+  );
 
   const activeSwatch = useMemo(
     () => swatches.find((s) => s.key === activeSwatchKey) || swatches[0] || null,

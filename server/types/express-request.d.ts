@@ -73,6 +73,8 @@ interface VtonWeather {
 }
 
 interface VtonSynthesisParams {
+  /** 로그인 회원의 AI 처리 동의를 지금 DB에서 다시 확인하고, 없으면 오류를 던진다. */
+  assertLiveConsent?: () => Promise<void>;
   mode?: string;
   profile?: {
     skinToneHex?: string;

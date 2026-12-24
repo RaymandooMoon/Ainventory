@@ -47,6 +47,7 @@ export interface GeminiSynthesisFlightContext {
   buildAbortedOutcome: () => AiVtonSynthesisOutcome;
   effectiveSignal: AbortSignal | undefined;
   flightEntry: InFlightAiEntry;
+  expectedOwnerId?: string;
 }
 
 export interface GeminiFrontOnlyDegradedContext {
@@ -157,4 +158,5 @@ export interface ProgressiveSingleShotSheetContext {
   slotGarmentIds: Record<string, number | string>;
   outfitLabel: string;
   reqHeaders: Record<string, string>;
+  expectedOwnerId?: string;
 }

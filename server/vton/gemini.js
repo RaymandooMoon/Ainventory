@@ -1,6 +1,7 @@
 // Gemini / Vertex image request configs and the model fallback chain.
 // Split out of server/vtonService.js (W3); server/vtonService.js re-exports the public API.
 
+import { AI_CONSENT_REQUIRED_CODE, isAiConsentRequiredError } from '../aiProcessingConsent.js';
 import { buildNanoBanana3HttpOptions, getServerGeminiClient, isNanoBanana3Model } from '../geminiClient.js';
 import { recordGeminiUsage } from '../geminiUsageTelemetry.js';
 import { inspectPngNativeTransparency, transcodePngToAlphaWebp } from '../pngAlphaUtils.js';
@@ -287,6 +288,7 @@ function classifyGeminiHttpError(statusCode, errStatus, errMsg, generationConfig
 
 function isFatalCredentialReason(reason) {
   return (
+    reason === AI_CONSENT_REQUIRED_CODE ||
     reason === 'gemini_api_key_not_configured' ||
     reason === 'gemini_invalid_api_key' ||
     reason === 'gemini_leaked_key' ||
@@ -298,6 +300,13 @@ function isFatalCredentialReason(reason) {
   );
 }
 
+/**
+ * @param {any} partsOrBuilder
+ * @param {string} apiKey
+ * @param {string[]} modelChain
+ * @param {any} [vertexCfg]
+ * @param {{ turnaroundSheet?: boolean; turnaroundLayout?: string | null; assertLiveConsent?: (() => unknown) | null }} [options]
+ */
 async function generateWithGeminiModelChain(
   partsOrBuilder,
   apiKey,
@@ -376,6 +385,11 @@ async function generateWithGeminiModelChain(
         Math.max(5000, maxTotalBudgetMs - innerElapsed)
       );
       const parts = resolveParts(model, Boolean(strategyNativeAlpha));
+
+      // 외부 AI 요청 직전에 실시간 처리 동의를 다시 확인한다.
+      if (typeof options?.assertLiveConsent === 'function') {
+        await options.assertLiveConsent();
+      }
 
       try {
         let json = null;
@@ -484,6 +498,10 @@ async function generateWithGeminiModelChain(
         }
         break;
       } catch (err) {
+        // 동의 거부 오류는 폴백 루프에서 삼키지 않고 그대로 전달한다.
+        if (isAiConsentRequiredError(err)) {
+          throw err;
+        }
         const statusCode = Number(err?.status ?? err?.statusCode ?? 0) || 0;
         const errMsg = String(err?.message || '');
         if (statusCode >= 400) {

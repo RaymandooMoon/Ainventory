@@ -6,6 +6,7 @@ import { AI_CONSENT_DECLINED_REASON, AI_CONSENT_REQUIRED_CODE } from '../aiConse
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
+import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { logVtonQcFailure, type MasterAnchorLandmarks } from '../vtonQualityControl.ts';
 import { selectOptimalStudioKeyHex } from '../weatherPromptBuilder.ts';
 import { requestVtonViaAsyncQueue } from './asyncJobQueue.ts';
@@ -332,7 +333,12 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
     slotGarmentIds,
     outfitLabel,
     reqHeaders,
+    expectedOwnerId,
   } = ctx;
+  const ownerIdAtStart = expectedOwnerId ?? getCurrentDeviceMemberId();
+  if (getCurrentDeviceMemberId() !== ownerIdAtStart) {
+    return buildEmptyOutcome('aborted');
+  }
   const sheetController = new AbortController();
   const sheetTimeoutId = setTimeout(() => sheetController.abort(), 135_000);
   const onParentSheetAbort = () => sheetController.abort();
@@ -392,7 +398,9 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       }),
     });
 
-    if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+    if (request.signal?.aborted || getCurrentDeviceMemberId() !== ownerIdAtStart) {
+      return buildEmptyOutcome('aborted');
+    }
 
     const rawComposite = sanitizeImageCandidate(
       json?.compositeImageUrl ?? json?.afterImageUrl ?? null
@@ -425,7 +433,9 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         studioKeyHex: sheetStudioKeyHex,
         nativeAlpha: isSheetNativeAlpha,
       });
-      if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+      if (request.signal?.aborted || getCurrentDeviceMemberId() !== ownerIdAtStart) {
+        return buildEmptyOutcome('aborted');
+      }
 
       for (const angle of TURNAROUND_ANGLES) {
         const sliceUrl = sliced[angle];
@@ -465,9 +475,14 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         await removeModelBackgroundToPng(rawComposite, fastCutoutOpts),
         fastCutoutOpts
       );
-      if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+      if (request.signal?.aborted || getCurrentDeviceMemberId() !== ownerIdAtStart) {
+        return buildEmptyOutcome('aborted');
+      }
       const zeroMap: Partial<Record<TurnaroundAngleDeg, string>> = { 0: zeroCut };
       await normalizeTurnaroundDataUrlsToFloorBaseline(zeroMap);
+      if (request.signal?.aborted || getCurrentDeviceMemberId() !== ownerIdAtStart) {
+        return buildEmptyOutcome('aborted');
+      }
       const finalZero = zeroMap[0] || zeroCut;
       collectedSlices[0] = finalZero;
       markCacheKeyTransparentVerified(zeroCacheKey);
@@ -496,7 +511,16 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       getReadyAnglesList().length <= 1;
 
     if (!isDegradedFrontOnly && entriesToPersist.length > 0) {
-      await persistAiVtonSlices(entriesToPersist);
+      const persistedSlices = await persistAiVtonSlices(entriesToPersist, {
+        expectedOwnerId: ownerIdAtStart,
+      });
+      if (!persistedSlices || getCurrentDeviceMemberId() !== ownerIdAtStart) {
+        return buildEmptyOutcome('aborted');
+      }
+    }
+
+    if (getCurrentDeviceMemberId() !== ownerIdAtStart) {
+      return buildEmptyOutcome('aborted');
     }
 
     const finalZeroUrl = collectedSlices[0] || null;
@@ -512,6 +536,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         anchorKey: characterAnchorKey,
         zeroSliceDataUrl: finalZeroUrl,
         backdropHex: anchorBackdropHex,
+        expectedOwnerId: ownerIdAtStart,
       });
     }
 

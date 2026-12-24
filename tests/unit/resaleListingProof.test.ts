@@ -10,7 +10,14 @@ import {
   whitelistCareHistory,
   whitelistPurchaseProof,
 } from '../../src/shared/resaleListingProof.js';
-import { type ResaleGarmentInput, generateResaleListingCopy } from '../../src/utils/resaleListingKit.ts';
+import {
+  type ResaleGarmentInput,
+  formatResaleColorLabel,
+  formatResaleFabricLabel,
+  generateResaleListingCopy,
+  getResaleSpecCardHeaderLabel,
+  isResaleGarmentAuthenticated,
+} from '../../src/utils/resaleListingKit.ts';
 
 const ROOT = path.resolve(process.cwd());
 
@@ -395,5 +402,74 @@ describe('Resale listing purchase proof & care history', () => {
     assert.deepEqual([...enLabel.care.lines], ['Care label scanned']);
     assert.equal(koLabel.care.lines.join(' ').includes('드라이'), false);
     assert.equal(enLabel.care.lines.join(' ').toLowerCase().includes('dry'), false);
+  });
+
+  it('shows certified header only for authenticated garments and removes smoke-free claim', () => {
+    assert.equal(isResaleGarmentAuthenticated({ authenticity_status: 'authentic' }), true);
+    assert.equal(isResaleGarmentAuthenticated({ authenticity_status: ' AUTHENTIC ' }), true);
+    assert.equal(getResaleSpecCardHeaderLabel({ authenticity_status: 'authentic' }), 'iNVTRY SPEC CERTIFIED');
+
+    for (const status of [undefined, null, '', 'unverified', 'pending', 'submitted', 'counterfeit', 'inconclusive']) {
+      assert.equal(isResaleGarmentAuthenticated({ authenticity_status: status }), false);
+      assert.equal(getResaleSpecCardHeaderLabel({ authenticity_status: status }), 'iNVTRY listing');
+    }
+
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('getResaleSpecCardHeaderLabel(targetGarment)'));
+    assert.equal(modalSrc.includes('iNVTRY SPEC CERTIFIED'), false);
+
+    const enCopy = generateResaleListingCopy(
+      { id: 701, name: '블랙 크롭 레더 모토 라이더 자켓', fabric: 'leather', color_name: '블랙', wear_count: 0 },
+      'danggeun',
+      'en'
+    );
+    assert.equal(enCopy.body.toLowerCase().includes('smoke-free'), false);
+  });
+
+  it('localizes fabric and color names in resale chips and exported text', () => {
+    assert.equal(formatResaleFabricLabel('leather', 'ko'), '가죽');
+    assert.equal(formatResaleFabricLabel('leather', 'en'), 'Leather');
+    assert.equal(formatResaleFabricLabel('gabardine', 'ko'), '패브릭');
+    assert.equal(formatResaleFabricLabel('gabardine', 'en'), 'Fabric');
+    assert.equal(formatResaleFabricLabel('Tencel', 'en'), 'Tencel');
+    assert.equal(formatResaleFabricLabel('', 'ko'), '');
+
+    assert.equal(formatResaleColorLabel('블랙', 'ko'), '블랙');
+    assert.equal(formatResaleColorLabel('블랙', 'en'), 'Black');
+    assert.equal(formatResaleColorLabel('Black', 'ko'), '블랙');
+    assert.equal(formatResaleColorLabel('navy', 'ko'), '네이비');
+    assert.equal(formatResaleColorLabel('네이비', 'en'), 'Navy');
+    assert.equal(formatResaleColorLabel('', 'en'), '');
+
+    const garment: ResaleGarmentInput = {
+      id: 702,
+      name: '블랙 크롭 레더 모토 라이더 자켓',
+      brand: 'CORVASSE',
+      fabric: 'leather',
+      color_name: '블랙',
+      wear_count: 1,
+    };
+    const koCopy = generateResaleListingCopy(garment, 'danggeun', 'ko');
+    const enCopy = generateResaleListingCopy(garment, 'danggeun', 'en');
+    assert.ok(koCopy.body.includes('• 색상: 블랙'));
+    assert.ok(koCopy.body.includes('• 소재: 가죽'));
+    assert.equal(koCopy.body.includes('• 소재: leather'), false);
+    assert.ok(enCopy.body.includes('- Color: Black'));
+    assert.ok(enCopy.body.includes('- Material: Leather'));
+
+    const englishColorGarment: ResaleGarmentInput = {
+      id: 703,
+      name: '네이비 울 코트',
+      fabric: 'wool',
+      color_name: 'Navy',
+      wear_count: 2,
+    };
+    const koFromEn = generateResaleListingCopy(englishColorGarment, 'danggeun', 'ko');
+    assert.ok(koFromEn.body.includes('• 색상: 네이비'));
+    assert.ok(koFromEn.body.includes('• 소재: 울'));
+
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('formatResaleFabricLabel(targetGarment.fabric, lang)'));
+    assert.ok(modalSrc.includes('formatResaleColorLabel(targetGarment.color_name, lang)'));
   });
 });

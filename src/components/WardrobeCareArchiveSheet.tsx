@@ -26,7 +26,7 @@ import {
   saveSeasonalChecklistState,
 } from '../services/garmentCareAndExport.ts';
 import { apiFetch } from '../utils/api.ts';
-import { tx } from '../utils/i18n.ts';
+import { englishGarmentName, tx } from '../utils/i18n.ts';
 import { emitStatusCapsule, pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import './WardrobeCareArchiveSheet.css';
@@ -370,7 +370,8 @@ export default function WardrobeCareArchiveSheet({
                           fontWeight: 600,
                         }}
                       >
-                        {g.name}
+                        {/* 영어 화면에서는 의류 이름을 영어로 표시합니다. */}
+                        {lang === 'en' ? englishGarmentName(g) : g.name}
                       </span>
                     ))}
                   </div>

@@ -219,7 +219,7 @@ export const FALLBACK_PUBLIC_HQ_STATE: DevHqStateResponseDto = {
   company: {
     brandMark: 'iNVTRY',
     headquartersRoute: '/dev',
-    chairmanPublicName: 'Byungoh Moon',
+    chairmanPublicName: 'Raymond Moon',
     equitySharePct: 100,
     chairmanCredentials: ['USCPA', 'CISA'],
   },

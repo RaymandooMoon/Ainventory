@@ -9,6 +9,11 @@
  *    browser tab reloads without hitting localStorage 5 MB quota errors.
  */
 
+import {
+  getCurrentDeviceMemberId,
+  isOwnedByCurrentDeviceMember,
+} from './deviceOwner.ts';
+
 export const GARMENT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const IDB_NAME = 'ainventory_garment_drafts_v1';
 const IDB_STORE = 'drafts';
@@ -97,6 +102,7 @@ export interface NewAcquisitionDraft {
 
 export interface GarmentRegistrationDraft {
   readonly version: 1;
+  readonly ownerId?: string;
   readonly scopeKey: string;
   readonly entryMode: 'existing' | 'new_acquisition';
   readonly updatedAt: number;
@@ -236,7 +242,7 @@ export function buildDraftSummaryTitle(
 }
 
 function openDraftDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') {
+  if (typeof indexedDB === 'undefined' || !indexedDB) {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -250,6 +256,7 @@ function openDraftDb(): Promise<IDBDatabase | null> {
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
@@ -260,42 +267,64 @@ async function putDraftInIdb(draft: GarmentRegistrationDraft): Promise<void> {
   const db = await openDraftDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // 닫기 오류는 무시한다.
+      }
+      resolve();
+    };
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       tx.objectStore(IDB_STORE).put(draft);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }
 
-async function deleteDraftFromIdb(scopeKey: string): Promise<void> {
+async function deleteDraftFromIdb(
+  scopeKey: string,
+  expectedOwnerId: string = getCurrentDeviceMemberId()
+): Promise<void> {
   const db = await openDraftDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // 닫기 오류는 무시한다.
+      }
+      resolve();
+    };
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).delete(scopeKey);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
+      const store = tx.objectStore(IDB_STORE);
+      const getReq = store.get(scopeKey);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as GarmentRegistrationDraft | undefined;
+        // 현재 회원의 초안일 때만 단건 삭제한다.
+        if (existing && isOwnedByCurrentDeviceMember(existing.ownerId, expectedOwnerId)) {
+          store.delete(scopeKey);
+        }
       };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
+      getReq.onerror = finish;
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
     } catch {
-      db.close();
-      resolve();
+      finish();
     }
   });
 }
@@ -333,6 +362,10 @@ export function getGarmentDraftSync(
   const key = normalizeDraftScopeKey(scopeKey);
   const existing = memoryDrafts.get(key);
   if (!existing) return null;
+  // 현재 탭 회원에게 속한 초안만 반환한다.
+  if (!isOwnedByCurrentDeviceMember(existing.ownerId)) {
+    return null;
+  }
   if (isDraftExpired(existing, nowMs) || !hasMeaningfulGarmentDraft(existing)) {
     memoryDrafts.delete(key);
     void deleteDraftFromIdb(key);
@@ -348,14 +381,18 @@ export async function loadGarmentDraft(
   scopeKey?: string | null,
   nowMs: number = Date.now()
 ): Promise<GarmentRegistrationDraft | null> {
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const sync = getGarmentDraftSync(scopeKey, nowMs);
   if (sync) return sync;
 
   const key = normalizeDraftScopeKey(scopeKey);
   const stored = await getDraftFromIdb(key);
   if (!stored) return null;
+  if (!isOwnedByCurrentDeviceMember(stored.ownerId, expectedOwnerId)) {
+    return null;
+  }
   if (isDraftExpired(stored, nowMs) || !hasMeaningfulGarmentDraft(stored)) {
-    void deleteDraftFromIdb(key);
+    void deleteDraftFromIdb(key, expectedOwnerId);
     return null;
   }
   memoryDrafts.set(key, stored);
@@ -368,9 +405,12 @@ export async function loadGarmentDraft(
  */
 export function saveGarmentDraft(draft: GarmentRegistrationDraft): void {
   const key = normalizeDraftScopeKey(draft.scopeKey);
+  // 저장 시점의 현재 탭 회원 ID를 초안에 고정한다.
+  const ownerId = getCurrentDeviceMemberId();
   const normalized: GarmentRegistrationDraft = {
     ...draft,
     version: 1,
+    ownerId,
     scopeKey: key,
     updatedAt: Number.isFinite(draft.updatedAt) ? draft.updatedAt : Date.now(),
   };
@@ -389,7 +429,7 @@ export function saveGarmentDraft(draft: GarmentRegistrationDraft): void {
   const timer = setTimeout(() => {
     pendingIdbTimers.delete(key);
     const latest = memoryDrafts.get(key);
-    if (latest && hasMeaningfulGarmentDraft(latest)) {
+    if (latest && latest.ownerId === ownerId && hasMeaningfulGarmentDraft(latest)) {
       void putDraftInIdb(latest);
     }
   }, 220);
@@ -401,11 +441,59 @@ export function saveGarmentDraft(draft: GarmentRegistrationDraft): void {
  */
 export function clearGarmentDraft(scopeKey?: string | null): void {
   const key = normalizeDraftScopeKey(scopeKey);
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const prevTimer = pendingIdbTimers.get(key);
   if (prevTimer) {
     clearTimeout(prevTimer);
     pendingIdbTimers.delete(key);
   }
-  memoryDrafts.delete(key);
-  void deleteDraftFromIdb(key);
+  const existing = memoryDrafts.get(key);
+  if (existing && isOwnedByCurrentDeviceMember(existing.ownerId, expectedOwnerId)) {
+    memoryDrafts.delete(key);
+  }
+  void deleteDraftFromIdb(key, expectedOwnerId);
+}
+
+/**
+ * 대기 중인 저장 타이머와 메모리, IndexedDB의 임시 의류 초안을 모두 비운다.
+ */
+export async function clearAllGarmentDrafts(): Promise<void> {
+  for (const timer of pendingIdbTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingIdbTimers.clear();
+  memoryDrafts.clear();
+
+  const db = await openDraftDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close?.();
+      } catch {
+        // DB 종료 오류는 무시한다.
+      }
+      resolve();
+    };
+    try {
+      if (db.objectStoreNames && !db.objectStoreNames.contains(IDB_STORE)) {
+        finish();
+        return;
+      }
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
+      const req = tx.objectStore(IDB_STORE).clear();
+      if (req && typeof req === 'object') {
+        req.onerror = finish;
+      }
+    } catch {
+      finish();
+    }
+  });
 }

@@ -682,7 +682,7 @@ export function injectChairmanDirective(state: OfficeSimState, directiveText: st
   );
   const withDlg = pushDialogue(state.dialogues, state.nextDialogueId, {
     fromId: 'chairman',
-    fromName: 'Byungoh Moon',
+    fromName: 'Raymond Moon',
     fromRoleKo: '의장 (100% 지분)',
     toId: 'exec-ceo',
     toName: 'Anchor',

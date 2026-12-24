@@ -527,7 +527,7 @@ export function projectTier1PublicState({ charter, roster }) {
       headquartersRoute: '/dev',
       chairmanPublicName:
         charter?.devHqSecurityPolicy?.tier1PublicInvestorShowcase?.publicChairmanDisplayName ||
-        'Byungoh Moon',
+        'Raymond Moon',
       equitySharePct: 100,
       chairmanCredentials: ['USCPA', 'CISA'],
     },
@@ -812,7 +812,7 @@ export function registerDevHqRoutes(
       return res.status(403).json({
         ok: false,
         code: 'CHAIRMAN_AUTH_REQUIRED',
-        error: 'Byungoh Moon 의장님 전용 관제 권한이 필요합니다.',
+        error: 'Raymond Moon 의장님 전용 관제 권한이 필요합니다.',
       });
     }
 
@@ -1385,7 +1385,7 @@ export function registerDevHqRoutes(
           : '';
         const prompt = [
           `당신은 iNVTRY(Ainventory)의 ${responder.name} (${responder.roleKo})입니다.`,
-          `현재 AIN Talk "${roomId}" 대화방에서 의장님(Byungoh Moon, 100% 주주)과 대화 중입니다.`,
+          `현재 AIN Talk "${roomId}" 대화방에서 의장님(Raymond Moon, 100% 주주)과 대화 중입니다.`,
           '규칙:',
           '- 자연스럽고 간결한 비즈니스 메신저 톤으로 한국어와 영어를 각각 2문장 이내로 작성하세요.',
           '- 반드시 아래 두 줄 형식으로만 답하세요:',

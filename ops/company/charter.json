@@ -7,7 +7,7 @@
     "headquartersRoute": "https://ainvtry.com/dev"
   },
   "sovereignty": {
-    "chairman": "Byungoh Moon",
+    "chairman": "Raymond Moon",
     "aliases": ["만두님", "Raymandoo님", "Raymond님"],
     "equitySharePct": 100,
     "credentials": ["USCPA", "CISA"],
@@ -84,7 +84,7 @@
         "quorumNumerator": 2,
         "quorumDenominator": 3,
         "exactRationalRule": "yesWeight * 3 >= eligiblePoolExcludingCeo * 2",
-        "soleDecisionMaker": "CHAIRMAN_BYUNGOH_MOON"
+        "soleDecisionMaker": "CHAIRMAN"
       }
     }
   },
@@ -105,7 +105,7 @@
     "tierMode": "OPTION_B_DUAL_TIER_SHOWCASE_AND_COMMAND",
     "tier1PublicInvestorShowcase": {
       "publiclyAccessible": true,
-      "publicChairmanDisplayName": "Byungoh Moon",
+      "publicChairmanDisplayName": "Raymond Moon",
       "purpose": "External investor & visitor transparency into living AI headquarters, floorplan, live agent activity, Trias Politica governance, and sanitized quality metrics.",
       "maskedFields": [
         "privateChairmanAliases",

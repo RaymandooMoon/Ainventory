@@ -5,6 +5,7 @@
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { AI_CONSENT_DECLINED_REASON, ensureAiProcessingConsent } from '../aiConsentGate.ts';
+import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { fetchServerProfileConfig, getCachedServerHandedness } from '../profileConfigService.ts';
 import { isBagGarmentItem, normalizeHandedness } from '../vtonQualityControl.ts';
 import { resolveEffectiveWeatherFromRaw } from '../weatherPromptBuilder.ts';
@@ -44,6 +45,8 @@ export async function synthesizeProgressiveMultiAngleVton(
   request: AiVtonSynthesisRequest,
   callbacks?: ProgressiveVtonCallbacks
 ): Promise<AiVtonSynthesisOutcome> {
+  // 피팅 시작 시점의 회원 ID를 고정해 전환 후 저장과 전송을 막는다.
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const startedAt = Date.now();
   const mode = normalizeViewerMode(request.legacyMode ?? request.mode);
   const serverProfileConfig = await fetchServerProfileConfig(
@@ -112,7 +115,9 @@ export async function synthesizeProgressiveMultiAngleVton(
     createdAt: Date.now(),
   });
 
-  if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+  if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+    return buildEmptyOutcome('aborted');
+  }
   if (equippedGarments.length === 0) return buildEmptyOutcome('empty_outfit');
 
   const collectedSlices: Partial<Record<TurnaroundAngleDeg, string>> = {};
@@ -133,7 +138,9 @@ export async function synthesizeProgressiveMultiAngleVton(
         return [a, hit?.slice?.imageUrl || null, hit?.slice?.sheetImageUrl || null] as const;
       })
     );
-    if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+    if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+      return buildEmptyOutcome('aborted');
+    }
     let cachedSheetImageUrl: string | null = null;
     for (const [a, url, sheetUrl] of cachedHits) {
       if (url) collectedSlices[a] = url;
@@ -188,7 +195,9 @@ export async function synthesizeProgressiveMultiAngleVton(
   if (!isStaticStandaloneWithoutApi() && !(await ensureAiProcessingConsent())) {
     return buildEmptyOutcome(AI_CONSENT_DECLINED_REASON);
   }
-  if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+  if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+    return buildEmptyOutcome('aborted');
+  }
 
   const [serializedSlots, encodedPortrait] = await Promise.all([
     buildMultimodalSlotsPayload(equippedGarments, profile.dominantHand),
@@ -196,7 +205,9 @@ export async function synthesizeProgressiveMultiAngleVton(
       ? encodeImageUrlToInlineDataUrl(profile.portraitDataUrl)
       : Promise.resolve(null),
   ]);
-  if (request.signal?.aborted) return buildEmptyOutcome('aborted');
+  if (request.signal?.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+    return buildEmptyOutcome('aborted');
+  }
 
   const effectivePortraitUrl = encodedPortrait || profile.portraitDataUrl || null;
   const effectiveProfile: NormalizedVtonProfile =
@@ -274,5 +285,6 @@ export async function synthesizeProgressiveMultiAngleVton(
     slotGarmentIds,
     outfitLabel,
     reqHeaders,
+    expectedOwnerId,
   });
 }

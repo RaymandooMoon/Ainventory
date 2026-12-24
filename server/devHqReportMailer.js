@@ -4,7 +4,7 @@
  * Strict Dual-Channel Executive Email Reporter for ainvtry Autonomous HQ.
  *
  * Constitutional Mandate (ops/company/charter.json):
- *   Only TWO reporting channels are ever permitted to contact Chairman Byungoh Moon
+ *   Only TWO reporting channels are ever permitted to contact Chairman Raymond Moon
  *   (raymond@ainvtry.com):
  *     1) `CEO_DIRECT_REPORT`        -> `[iNVTRY CEO 직보]` (Julian "Anchor" Vance, 2.0x)
  *     2) `ALL_HANDS_MINUTES_REPORT` -> `[iNVTRY 전사 회의록]` (Audited by ARO Claire "Mirror" Seo, 1.5x)
@@ -154,7 +154,7 @@ export function buildDualChannelReportEmail(payload, { now = new Date(), env = p
       ${escapeHtml(headline)}
     </h1>
     <div style="font-size:12px;color:#8e8e93;margin-bottom:18px;font-variant-numeric:tabular-nums;">
-      발신 시각: ${escapeHtml(dateLabel)} KST · 수신: Byungoh Moon 의장님 단독 보고
+      발신 시각: ${escapeHtml(dateLabel)} KST · 수신: Raymond Moon 의장님 단독 보고
     </div>
     <ul style="margin:0;padding-left:18px;">
       ${itemsHtml}

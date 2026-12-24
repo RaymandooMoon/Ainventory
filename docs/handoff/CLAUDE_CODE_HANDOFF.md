@@ -1,6 +1,6 @@
 # Claude Code 인계 지시서 (Spatial AI HQ 상품화)
 
-RaymandooMoon/Ainventory에서 "Spatial AI HQ" 상품화 마스터플랜을 이어서 실행해 주세요. 저는 의장 문병오입니다. 보고는 간결한 한국어로 해 주세요. 큰 단계 하나를 끝낼 때마다 멈추고 저에게 보고한 뒤 다음 단계로 넘어갑니다.
+RaymandooMoon/Ainventory에서 "Spatial AI HQ" 상품화 마스터플랜을 이어서 실행해 주세요. 저는 의장 Raymond Moon입니다. 보고는 간결한 한국어로 해 주세요. 큰 단계 하나를 끝낼 때마다 멈추고 저에게 보고한 뒤 다음 단계로 넘어갑니다.
 
 ## 0. 먼저 읽을 것 (코드 수정 전)
 1. 루트 AGENTS.md를 끝까지 읽고 지키세요. 이 저장소에는 CLAUDE.md가 없고 AGENTS.md가 정본입니다. 세부 규칙은 .agent/rules/{common,typescript,react,web}/*.md에 있으니 필요할 때 열어 보세요. AGENTS.md의 "Antigravity 전용" 표현(run_command IsDaemon, lookup_skill, invoke_subagent 등)은 Claude Code의 해당 기능으로 바꿔 적용합니다. 개발 서버는 백그라운드로 띄우고, 스킬 문서는 .agent/skills/<name>/SKILL.md를 직접 읽고, 역할 에이전트는 .agent/agents/*.md 지침을 Task 서브에이전트 프롬프트로 씁니다.

@@ -124,6 +124,7 @@ export interface AiVtonSynthesisRequest extends GenderNeutralProfileInput {
 
 export interface CachedAiVtonSlice {
   cacheKey: string;
+  ownerId?: string;
   avatarConfigHash: string;
   outfitComboId: string;
   styleMode: VtonStyleMode;

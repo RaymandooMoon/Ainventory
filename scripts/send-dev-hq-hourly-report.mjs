@@ -3,7 +3,7 @@
  * scripts/send-dev-hq-hourly-report.mjs
  * ---------------------------------------------------------------------------
  * Hourly CEO Direct Progress Report (`[iNVTRY CEO 직보]`) dispatched to
- * Chairman Byungoh Moon (`raymond@ainvtry.com`) every hour via Resend.
+ * Chairman Raymond Moon (`raymond@ainvtry.com`) every hour via Resend.
  *
  * Strictly routes through `server/devHqReportMailer.js` (Channel 1: CEO_DIRECT_REPORT).
  * Collects live GitHub commits (last 1h & 24h), CI/deploy workflow health,
