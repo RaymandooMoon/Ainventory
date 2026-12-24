@@ -668,14 +668,14 @@ export function buildCbtAnalyticsDiagnosticA2uiMessages({
       ? '아직 집계된 CBT 가입 데이터가 없습니다. 첫 테스터가 유입되면 구간별 이탈 병목이 자동 진단됩니다.'
       : worstDrop > 0
         ? `가장 큰 이탈 구간은 "${bottleneckKo}"입니다. 해당 단계 관련 CBT 피드백을 우선 점검해 전환율을 끌어올려 보세요.`
-        : '현재 활성화 퍼널 전 구간이 고르게 전환되고 있습니다. 주간 코호트 D7 잔존율 추이를 계속 확인해 주세요.';
+        : '현재 활성화 퍼널 전 구간이 고르게 전환되고 있습니다. 가입 주별 7일 이후 재방문율 추이를 계속 확인해 주세요.';
 
   const diagnosisEn =
     totalUsers === 0
       ? 'No CBT signup cohort data yet. Funnel drop-off diagnostics will populate automatically once testers join.'
       : worstDrop > 0
         ? `Largest drop-off occurs at "${bottleneckEn}". Review related CBT feedback reports first to improve conversion.`
-        : 'Activation funnel conversion is steady across steps. Continue monitoring weekly D7 cohort retention.';
+        : 'Activation funnel conversion is steady across steps. Continue monitoring weekly cohorts returning on day 7 or later.';
 
   const metrics = [
     {
@@ -683,7 +683,7 @@ export function buildCbtAnalyticsDiagnosticA2uiMessages({
       value: isKo ? bottleneckKo : bottleneckEn,
     },
     {
-      label: isKo ? 'D7 잔존율' : 'D7 Retention',
+      label: isKo ? '7일 이후 재방문율' : 'Returned on day 7 or later',
       value: `${d7Pct}%`,
     },
     {

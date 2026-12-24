@@ -193,8 +193,35 @@ async function fetchGithubLiveSignals({ env = process.env, fetchImpl = fetch } =
   return liveGithubOpsCache;
 }
 
-const ALLOWED_TELEMETRY_SOURCES = new Set(['STITCH_MCP', 'AGENT_TASK', 'SUBAGENT']);
-const ALLOWED_TELEMETRY_ACTIONS = new Set(['START', 'HEARTBEAT', 'COMPLETE']);
+const ALLOWED_TELEMETRY_SOURCES = new Set([
+  'STITCH_MCP',
+  'AGENT_TASK',
+  'SUBAGENT',
+  'AUTONOMOUS_LOOP',
+]);
+// 끝 신호는 결과를 그대로 말해요. 실패나 건너뜀이 완료로 저장되지 않아요.
+const TELEMETRY_END_STATUS = Object.freeze({
+  COMPLETE: 'COMPLETED',
+  FAIL: 'FAILED',
+  SKIP: 'SKIPPED',
+});
+const ALLOWED_TELEMETRY_ACTIONS = new Set([
+  'START',
+  'HEARTBEAT',
+  ...Object.keys(TELEMETRY_END_STATUS),
+]);
+
+/** @returns {{ ko: string, en: string }} */
+export function workflowOutcomeLabel(conclusion) {
+  const value = String(conclusion || '').toLowerCase();
+  if (value === 'success') return { ko: '완료', en: 'done' };
+  if (value === 'failure' || value === 'timed_out' || value === 'startup_failure') {
+    return { ko: '실패', en: 'failed' };
+  }
+  if (value === 'cancelled') return { ko: '취소', en: 'cancelled' };
+  if (value === 'skipped') return { ko: '건너뜀', en: 'skipped' };
+  return { ko: '종료', en: 'ended' };
+}
 
 function scrubTelemetryText(input, maxLen = 96) {
   return String(input || '')
@@ -272,14 +299,15 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         timestamp: updatedAt,
       });
     } else if (recentCompletedTasks.length < 3) {
+      const outcome = workflowOutcomeLabel(run?.conclusion);
       recentCompletedTasks.push({
         id: `gh-run-${run.id}`,
         source: 'GITHUB_ACTIONS',
         status: 'RECENT_COMPLETED',
         actorIds: ['dept-cto-qc'],
         collaboratorId: null,
-        titleKo: `워크플로 완료: ${name} (${run?.conclusion || status})`,
-        titleEn: `Workflow done: ${name} (${run?.conclusion || status})`,
+        titleKo: `워크플로 ${outcome.ko}: ${name} (${run?.conclusion || status})`,
+        titleEn: `Workflow ${outcome.en}: ${name} (${run?.conclusion || status})`,
         timestamp: updatedAt,
       });
     }
@@ -985,15 +1013,16 @@ export function registerDevHqRoutes(
     }
 
     const nowMs = Date.now();
-    if (action === 'COMPLETE') {
+    const endStatus = TELEMETRY_END_STATUS[action];
+    if (endStatus) {
       await db
         .prepare(
           `UPDATE dev_hq_live_sessions
-           SET status = 'COMPLETED', updated_at_ms = ?, expires_at_ms = ?
+           SET status = ?, updated_at_ms = ?, expires_at_ms = ?
            WHERE session_id = ?`
         )
-        .run(nowMs, nowMs, sessionId);
-      return res.status(200).json({ ok: true, sessionId, status: 'COMPLETED' });
+        .run(endStatus, nowMs, nowMs, sessionId);
+      return res.status(200).json({ ok: true, sessionId, status: endStatus });
     }
 
     const rawActors = Array.isArray(req.body?.actorIds) ? req.body.actorIds : [];

@@ -181,7 +181,11 @@ test.describe('Executable User Process Map — 7 Core P0/P1 Journeys E2E', () =>
       const drawer = page.locator('[data-testid="calendar-slideover-backdrop"]');
       await expect(drawer).toBeVisible({ timeout: 10000 });
 
-      // 1) CREATE wear log (POST /api/calendar)
+      // 1) CREATE wear log (POST /api/calendar) — pick a garment piece explicitly (no auto two-item default)
+      const firstPieceTile = drawer.locator('.cal-ed-garment-pick-tile').first();
+      await expect(firstPieceTile).toBeVisible({ timeout: 10000 });
+      await firstPieceTile.click();
+
       const createPromise = page.waitForResponse(
         (res) => res.url().includes('/api/calendar') && res.request().method() === 'POST',
         { timeout: 15000 }

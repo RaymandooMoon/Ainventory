@@ -420,6 +420,7 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
         ...(Number.isFinite(lastActiveMs) ? [lastActiveMs] : []),
       ];
 
+      // 가입 후 정확히 N일째가 아니라 N일 이후 어느 날이든 한 번 이상 재방문했는지를 집계한다.
       const hasReturnAfter = (minDays) =>
         allActivityTs.some((ts) => ts - createdMs >= minDays * 86400000);
 
