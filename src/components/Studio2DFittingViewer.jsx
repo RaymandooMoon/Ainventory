@@ -47,6 +47,7 @@ import {
   PROFILE_CONFIG_UPDATED_EVENT,
   fetchServerProfileConfig,
 } from '../services/profileConfigService.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   DEFAULT_TURNAROUND_ANGLE,
   TURNAROUND_ANGLES,
@@ -103,7 +104,7 @@ import {
 } from '../services/weatherPromptBuilder.ts';
 import { getStoredLang, localizeGarmentName } from '../utils/i18n.ts';
 import { isDemoVtonAccount } from '../utils/api.ts';
-import { guardUserPermission } from '../utils/accessControl.ts';
+import { guardUserPermission, notifyPermissionDenied } from '../utils/accessControl.ts';
 import { consumePostLoginReveal } from '../utils/logoTransition.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import {
@@ -1217,8 +1218,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const restoringFromHistoryRef = useRef(false);
 
   const refreshHistoryList = useCallback(() => {
+    const expectedOwnerId = getCurrentDeviceMemberId();
     listCachedAiVtonOutfits(120)
       .then((items) => {
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         setHistoryItems(items);
       })
       .catch(() => {
@@ -2179,6 +2182,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     let delayTimerId = null;
 
     const runPipeline = async () => {
+      // 파이프라인 시작 시점의 회원 ID를 고정해 전환 후 상태 오염을 막는다.
+      const expectedOwnerId = getCurrentDeviceMemberId();
       if (!isForceBypass && !resumingIncompleteCache) {
         const idbHit =
           (await readCachedAiVtonSlice({
@@ -2195,7 +2200,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             effectiveWeather: snap.effectiveWeather,
             angleDeg: 0,
           }));
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
 
         if (idbHit) {
           const hitAngle = idbHit.slice.angleDeg ?? 0;
@@ -2211,7 +2216,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               })
             )
           );
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
 
           const siblingMap = {
             [hitAngle]: idbHit.slice.imageUrl,
@@ -2365,7 +2370,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           delayTimerId = setTimeout(resolve, delayMs);
         });
       }
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
 
       hasInitialAutoRunRef.current = true;
       setStagedNeedsApply(false);
@@ -2383,7 +2388,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           : fetchServerProfileConfig(fallbackHand);
         resolveHandednessPromise
           .then((serverCfg) => {
-            if (controller.signal.aborted) return null;
+            if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+              return null;
+            }
             const resolvedHand = serverCfg.hasStoredRecord
               ? serverCfg.handedness
               : fallbackHand;
@@ -2418,7 +2425,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             });
           })
           .then((slices) => {
-            if (controller.signal.aborted) return;
+            if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
             forceBypassCacheRef.current = false;
             userApprovedGenRef.current = false;
             pendingFacePhotoApproveRef.current = null;
@@ -2468,7 +2475,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             showToast('gemini_unavailable');
           })
           .catch(() => {
-            if (controller.signal.aborted) return;
+            if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
             forceBypassCacheRef.current = false;
             userApprovedGenRef.current = false;
             pendingFacePhotoApproveRef.current = null;
@@ -2551,7 +2558,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           },
           {
             onAngleReady: (payload) => {
-              if (controller.signal.aborted) return;
+              if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+                return;
+              }
               preloadImageUrls(
                 payload.allSlices ? Object.values(payload.allSlices) : [payload.imageUrl],
                 payload.imageUrl
@@ -2596,7 +2605,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             },
           }
         );
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         forceBypassCacheRef.current = false;
         pendingCorrectionHintRef.current = '';
         userApprovedGenRef.current = false;
@@ -2683,7 +2692,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           showToast(outcome.reason || 'gemini_unavailable');
         }
       } catch {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         forceBypassCacheRef.current = false;
         userApprovedGenRef.current = false;
         clearFirstLookCountdown();
@@ -2934,14 +2943,29 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     return parts.join(' ').slice(0, 360);
   }, [fixPresetKeys, fixCustomNote]);
 
-  const handleOpenFixModal = useCallback((e) => {
-    e?.preventDefault?.();
-    e?.stopPropagation?.();
-    setOriginalModalOpen(false);
-    setOriginalModalZoomed(false);
-    setFixFeedbackMsg('');
-    setFixModalOpen(true);
-  }, []);
+  const handleOpenFixModal = useCallback(
+    (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      setOriginalModalOpen(false);
+      setOriginalModalZoomed(false);
+      if (showSampleFlatLayNotice()) return;
+      // 샘플 계정에서는 이미지 재생성 창 대신 회원가입 안내를 표시합니다.
+      if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
+        return;
+      }
+      if (isDemoAccount) {
+        notifyPermissionDenied({
+          permissionCode: 'btn:outfits:ai_vton',
+          username: user?.username || null,
+        });
+        return;
+      }
+      setFixFeedbackMsg('');
+      setFixModalOpen(true);
+    },
+    [isDemoAccount, showSampleFlatLayNotice, user]
+  );
 
   const handleToggleFixPreset = useCallback((key) => {
     setFixPresetKeys((prev) =>
@@ -2964,6 +2988,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       e?.stopPropagation?.();
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) return;
       if (isDemoAccount || isRepairingAngle || equippedCount === 0) return;
+      const expectedOwnerId = getCurrentDeviceMemberId();
       const targetAngle = canonicalSliceAngle;
       const cacheParams = {
         avatarConfigHash: resolvedAvatarHash,
@@ -3001,6 +3026,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           frontAnchorUrl,
           buildCombinedFixDirective()
         );
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         if (res.ok && res.imageUrl) {
           preloadImageUrls([res.imageUrl]);
           recordScenarioVtonSnapshot(scenarioVtonKey, targetAngle, res.imageUrl, null, {
@@ -3027,6 +3053,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           );
         }
       } catch {
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         setFixFeedbackMsg(
           isEn
             ? 'Repair request failed. Please try again.'
@@ -3346,6 +3373,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const expand360TurnaroundNow = useCallback(
     async (targetSignedDeg = 180) => {
       if (isDemoAccount || expanding360Ref.current) return;
+      const expectedOwnerId = getCurrentDeviceMemberId();
       const liveSnap = latestInputsRef.current;
       if (!liveSnap || !liveSnap.slots || Object.values(liveSnap.slots).filter(Boolean).length === 0) {
         return;
@@ -3377,7 +3405,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           },
           {
             onAngleReady: (payload) => {
-              if (!payload?.imageUrl) return;
+              if (!payload?.imageUrl || getCurrentDeviceMemberId() !== expectedOwnerId) return;
               preloadImageUrls([payload.imageUrl]);
               recordScenarioVtonSnapshot(
                 liveSnap.scenarioVtonKey,
@@ -3397,6 +3425,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           }
         );
 
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         if (outcome.ok && outcome.angleSlices && Object.keys(outcome.angleSlices).length > 1) {
           preloadImageUrls(Object.values(outcome.angleSlices));
           recordScenarioVtonSnapshot(
@@ -3434,6 +3463,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           );
         }
       } catch {
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         showToast('turnaround_360_failed');
       } finally {
         expanding360Ref.current = false;

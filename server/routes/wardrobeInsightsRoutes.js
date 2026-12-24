@@ -30,6 +30,10 @@ import {
 import { filterActiveClosetGarments } from '../../src/shared/garmentStatus.js';
 import { shiftIsoDate } from '../../src/shared/outfitStylingEngine.js';
 import { hasPremiumFeatureAccess } from '../../src/shared/premiumFeatures.js';
+import {
+  computeDaysUnworn,
+  selectSleepingGarments,
+} from '../../src/shared/wardrobeSleeperMetrics.js';
 
 async function ensureDemoClosetSeeds(closetOwner) {
   if (closetOwner !== 'sample' && closetOwner !== 'husband' && closetOwner !== 'wife') {
@@ -250,20 +254,16 @@ function aggregateWardrobeDistributions(garments) {
 
 function computeWardrobeRankings(garments) {
   const nowMs = Date.now();
+  // 미착용 일수는 마지막 착용일 또는 등록일 기준으로 계산하고 45일 이상만 추립니다.
   const withDaysSinceWorn = garments.map((g) => ({
     ...g,
-    daysUnworn: g.last_worn_date
-      ? Math.max(0, Math.floor((nowMs - new Date(g.last_worn_date).getTime()) / 86400000))
-      : 999,
+    daysUnworn: computeDaysUnworn(g, nowMs),
   }));
   const cpwRanking = [...withDaysSinceWorn]
     .filter((g) => g.price > 0)
     .sort((a, b) => a.cpw - b.cpw);
   const bestValueItems = cpwRanking.filter((g) => g.wear_count > 0).slice(0, 6);
-  const sleepingItems = [...withDaysSinceWorn]
-    .filter((g) => g.wear_count <= 2 || g.daysUnworn >= 45)
-    .sort((a, b) => a.wear_count - b.wear_count || b.daysUnworn - a.daysUnworn)
-    .slice(0, 12);
+  const sleepingItems = selectSleepingGarments(withDaysSinceWorn, { nowMs, limit: 12 });
   return { cpwRanking, bestValueItems, sleepingItems };
 }
 

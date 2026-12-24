@@ -1,6 +1,10 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
+import {
+  GARMENT_COLOR_SWATCHES,
+  normalizeGarmentMaterialKey,
+} from '../shared/garmentMetadata.js';
 import { buildResaleListingProof } from '../shared/resaleListingProof.js';
-import { englishGarmentName, localizeColorName } from './i18n.ts';
+import { englishGarmentName, localizeColorName, localizeMaterialLabel } from './i18n.ts';
 
 export type ResalePlatformKey = 'danggeun' | 'bunjang' | 'kream';
 
@@ -38,6 +42,7 @@ export interface ResaleGarmentInput
   purchase_store?: string | null;
   purchase_price?: number | null;
   acquisition_type?: string | null;
+  authenticity_status?: string | null;
   ownership_proof_method?: string | null;
   receipt_image_url?: string | null;
   receipt_verified_at?: string | null;
@@ -83,6 +88,50 @@ const MEASUREMENT_LABELS: Record<string, { ko: string; en: string }> = {
   thigh: { ko: '허벅지', en: 'Thigh' },
   hem: { ko: '밑단', en: 'Hem' },
 };
+
+// 정품 감정을 실제로 통과한 의류인지 확인합니다.
+export function isResaleGarmentAuthenticated(
+  garment: ResaleGarmentInput | null | undefined
+): boolean {
+  return String(garment?.authenticity_status ?? '').trim().toLowerCase() === 'authentic';
+}
+
+// 정품 감정 통과 여부에 따라 카드 상단 라벨을 반환합니다.
+export function getResaleSpecCardHeaderLabel(
+  garment: ResaleGarmentInput | null | undefined
+): string {
+  return isResaleGarmentAuthenticated(garment) ? 'iNVTRY SPEC CERTIFIED' : 'iNVTRY listing';
+}
+
+// 소재 이름을 현재 언어에 맞게 변환합니다.
+export function formatResaleFabricLabel(
+  fabric: string | null | undefined,
+  lang: 'ko' | 'en' | string = 'ko'
+): string {
+  const raw = String(fabric ?? '').trim();
+  if (!raw) return '';
+  const localized = localizeMaterialLabel(raw, lang);
+  const isGenericFallback =
+    (localized === 'Atelier' || localized === '아틀리에') && !/atelier|아틀리에/i.test(raw);
+  return isGenericFallback ? raw : localized;
+}
+
+// 색상 이름을 현재 언어에 맞게 변환합니다.
+export function formatResaleColorLabel(
+  colorName: string | null | undefined,
+  lang: 'ko' | 'en' | string = 'ko'
+): string {
+  const raw = String(colorName ?? '').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  const swatch = GARMENT_COLOR_SWATCHES.find(
+    (entry) => entry.nameKo.toLowerCase() === lower || entry.nameEn.toLowerCase() === lower
+  );
+  if (swatch) {
+    return lang === 'en' ? swatch.nameEn : swatch.nameKo;
+  }
+  return localizeColorName(raw, lang);
+}
 
 export function estimateResalePriceKrw(garment: ResaleGarmentInput): number {
   const retail = Math.max(0, Number(garment?.price) || 0);
@@ -142,8 +191,14 @@ export function generateResaleListingCopy(
   const recommendedPrice = estimateResalePriceKrw(garment);
   const condition = computeConditionGrade(wears);
   const metrics = extractResaleMeasurementRows(garment, lang);
-  const material = String(garment?.material_composition || garment?.fabric || '').trim();
-  const color = localizeColorName(String(garment?.color_name || '').trim(), lang);
+  const rawComposition = String(garment?.material_composition || '').trim();
+  // 단일 소재 키는 현재 언어로 변환하고, 혼용률 문구는 그대로 유지합니다.
+  const material = rawComposition
+    ? normalizeGarmentMaterialKey(rawComposition)
+      ? formatResaleFabricLabel(rawComposition, lang)
+      : rawComposition
+    : formatResaleFabricLabel(garment?.fabric, lang);
+  const color = formatResaleColorLabel(garment?.color_name, lang);
   const includePurchaseProof = options.includePurchaseProof !== false;
   const includeCareHistory = options.includeCareHistory !== false;
   const proof = buildResaleListingProof(garment, {
@@ -177,7 +232,7 @@ export function generateResaleListingCopy(
         ? [`- Suggested Price: ₩${recommendedPrice.toLocaleString('en-US')}`]
         : []),
       '',
-      'Carefully stored in a smoke-free closet. Feel free to message for details.',
+      'Feel free to message for details.',
     ];
     return { title, body: lines.join('\n'), recommendedPrice };
   }
@@ -255,10 +310,10 @@ export async function renderResaleSpecCardPng(
   ctx.fill();
   ctx.stroke();
 
-  // Top header row
+  // 상단 헤더 행은 정품 감정 통과 시에만 인증 라벨을 표시합니다.
   ctx.fillStyle = '#1D1D1F';
   ctx.font = '700 22px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText('iNVTRY · SPEC CERTIFIED', 84, 108);
+  ctx.fillText(getResaleSpecCardHeaderLabel(garment), 84, 108);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#515154';
@@ -298,8 +353,8 @@ export async function renderResaleSpecCardPng(
   const subParts = [
     garment?.brand,
     garment?.size ? `${isEn ? 'Size' : '사이즈'} ${garment.size}` : '',
-    isEn ? localizeColorName(garment?.color_name, 'en') : garment?.color_name,
-    garment?.fabric,
+    formatResaleColorLabel(garment?.color_name, lang),
+    formatResaleFabricLabel(garment?.fabric, lang),
   ].filter(Boolean);
   ctx.fillText(subParts.join(' · ') || (isEn ? grade.en : grade.ko), 84, 770);
 

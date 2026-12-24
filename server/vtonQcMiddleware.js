@@ -20,6 +20,7 @@ import {
   scrubCutoutArtifactsInBuffer,
 } from '../src/services/vton2DService.ts';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
+import { isAiConsentRequiredError } from './aiProcessingConsent.js';
 
 export const VISION_QC_MODEL = 'gemini-3.1-flash-lite';
 const VISION_QC_TIMEOUT_MS = 25000;
@@ -1089,6 +1090,7 @@ function buildCombinedAbortSignal(timeoutMs, callerSignal = null) {
  * @param {((payload: any) => Promise<{ text?: string | null }>) | null} [options.generateContentImpl]
  * @param {number} [options.timeoutMs]
  * @param {number} [options.retryTimeoutMs]
+ * @param {(() => Promise<unknown> | unknown) | null} [options.assertLiveConsent]
  * @returns {Promise<{ ok: boolean; skipped: boolean; reasons: string[]; verdict?: any; timedOut?: boolean; aborted?: boolean }>}
  */
 export async function runGeminiVisionAngleQc({
@@ -1105,6 +1107,7 @@ export async function runGeminiVisionAngleQc({
   generateContentImpl = null,
   timeoutMs = VISION_QC_TIMEOUT_MS,
   retryTimeoutMs = VISION_QC_RETRY_TIMEOUT_MS,
+  assertLiveConsent = null,
 }) {
   if (signal?.aborted) {
     return { ok: true, skipped: true, aborted: true, reasons: [] };
@@ -1313,7 +1316,17 @@ export async function runGeminiVisionAngleQc({
       return { ok: true, skipped: true, aborted: true, reasons: [] };
     }
     const { anchor, callTimeoutMs } = attempts[i];
+    let consentErr = null;
     try {
+      // 비전 품질 검사 호출 직전에 최신 AI 처리 동의를 확인한다.
+      if (typeof assertLiveConsent === 'function') {
+        try {
+          await assertLiveConsent();
+        } catch (err) {
+          consentErr = err;
+          throw err;
+        }
+      }
       const response = await invokeVisionQc(anchor, callTimeoutMs);
       recordGeminiUsage({ feature: 'vton_vision_qc', model: VISION_QC_MODEL, response });
       const rawText = String(response?.text || '').trim();
@@ -1343,6 +1356,10 @@ export async function runGeminiVisionAngleQc({
         verdict,
       };
     } catch (err) {
+      // 동의 철회 오류는 타임아웃 폴백으로 숨기지 않고 그대로 전달한다.
+      if (err === consentErr || isAiConsentRequiredError(err)) {
+        throw err;
+      }
       lastErr = err;
       if (signal?.aborted) {
         return { ok: true, skipped: true, aborted: true, reasons: [] };
@@ -1477,6 +1494,10 @@ export function createVtonQcMiddleware({
       if (!baseParams || typeof baseParams !== 'object') {
         return next(new Error('Missing vtonSynthesisParams before QC middleware'));
       }
+      const assertLiveConsent =
+        typeof baseParams.assertLiveConsent === 'function'
+          ? baseParams.assertLiveConsent
+          : null;
 
       const isSingleNonZeroAngle =
         !baseParams.turnaroundSheet &&
@@ -1503,6 +1524,13 @@ export function createVtonQcMiddleware({
       for (let attempt = 1; attempt <= effectiveAttemptLimit; attempt += 1) {
         if (requestAbortController.signal.aborted) {
           return undefined;
+        }
+        // 매 합성 시도와 재시도 전에 회원의 최신 AI 처리 동의를 확인한다.
+        if (assertLiveConsent) {
+          await assertLiveConsent();
+          if (requestAbortController.signal.aborted) {
+            return undefined;
+          }
         }
         const hadFrontBagFailure =
           !isSingleNonZeroAngle &&
@@ -1596,6 +1624,13 @@ export function createVtonQcMiddleware({
           (typeof visionQcImpl === 'function' || Boolean(getServerGeminiApiKey()));
 
         if (shouldRunVisionQc) {
+          // 비전 품질 검사 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
+          if (assertLiveConsent) {
+            await assertLiveConsent();
+            if (requestAbortController.signal.aborted) {
+              return undefined;
+            }
+          }
           const runVision =
             typeof visionQcImpl === 'function' ? visionQcImpl : runGeminiVisionAngleQc;
           const visionReport = await runVision({
@@ -1609,6 +1644,7 @@ export function createVtonQcMiddleware({
             bagHasStrap: result.bagHasStrap ?? null,
             bagCarryStyle: result.bagCarryStyle ?? null,
             signal: requestAbortController.signal,
+            ...(assertLiveConsent ? { assertLiveConsent } : {}),
           });
           if (requestAbortController.signal.aborted) {
             return undefined;
@@ -1763,6 +1799,13 @@ export function createVtonQcMiddleware({
       // If even 0° inside all sheets failed, request one dedicated 0° front single portrait rescue.
       // Skip the un-QC'd 4th call when 0° already failed strictly on hallucinated_outerwear.
       if (!positiveOnlyImageUrl && !isHallucinatedOuterwearSingleFront) {
+        // 정면 복구 합성 호출 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
+        if (assertLiveConsent) {
+          await assertLiveConsent();
+          if (requestAbortController.signal.aborted) {
+            return undefined;
+          }
+        }
         try {
           const singleRescue = await synthesizeLook({
             ...baseParams,
@@ -1786,7 +1829,11 @@ export function createVtonQcMiddleware({
             positiveOnlyImageUrl =
               singleQc.frontCutoutDataUrl || singleRescue.compositeImageUrl;
           }
-        } catch {
+        } catch (err) {
+          // 동의 철회 오류는 폴백으로 숨기지 않고 그대로 전달한다.
+          if (isAiConsentRequiredError(err)) {
+            throw err;
+          }
           // fall through to best available last image
         }
       }

@@ -168,10 +168,11 @@ function AccountSettingsContent({
     hasUserPermission(user, 'admin:manage_roles');
   const canOpenMegascansLab = isAdminUser && canAccessAdminMegascansLab(user);
   const isSiteDemo = isSiteDemoUser(user);
-  const isEmbedDemo =
-    isLiveAppEmbedSession() && Boolean(user?.isSampleDemo || isSiteDemo);
-  // The homepage studio is a shared demo: it has no account of its own to manage.
-  const canDeleteAccount = !user?.isSampleDemo && !isEmbedDemo;
+  const isSampleAccount = Boolean(user?.isSampleDemo || isSiteDemo);
+  const isEmbedDemo = isLiveAppEmbedSession() && isSampleAccount;
+  // 샘플 체험 계정에서는 비밀번호 변경과 계정 삭제 항목을 숨깁니다.
+  const canChangePassword = !isSampleAccount && !isEmbedDemo;
+  const canDeleteAccount = !isSampleAccount && !isEmbedDemo;
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
   const [adminCurrencyInput, setAdminCurrencyInput] = useState(() =>
     String(loadStoredEconomyState().iBalance ?? 0)
@@ -991,7 +992,7 @@ function AccountSettingsContent({
       )}
 
       {/* Password Change (guarded by btn:account:password) */}
-      {!user?.isSampleDemo && !isEmbedDemo && (
+      {canChangePassword && (
         <div className="hig-sheet-card" data-password-change-card="true">
           <div className="hig-sheet-row-between">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

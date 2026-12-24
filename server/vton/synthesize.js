@@ -2,6 +2,7 @@
 // Split out of server/vtonService.js (W3); server/vtonService.js re-exports the public API.
 
 import crypto from 'node:crypto';
+import { isAiConsentRequiredError } from '../aiProcessingConsent.js';
 import { getServerProfileConfig } from '../db.js';
 import { selectOptimalStudioKeyHex } from '../../src/services/weatherPromptBuilder.ts';
 import { normalizeHandedness } from '../../src/services/vtonQualityControl.ts';
@@ -61,7 +62,24 @@ export function getVtonServiceStatus() {
  * if Gemini/Vertex credentials are unconfigured or synthesis fails, allowing the client
  * to preserve the Editorial Flat-Lay Board cleanly.
  */
+/**
+ * @param {any} [params]
+ */
 export async function synthesizeVtonLook(params = {}) {
+  const rawAssertLiveConsent =
+    typeof params.assertLiveConsent === 'function' ? params.assertLiveConsent : null;
+  const consentErrors = new Set();
+  // 동의 검증에서 던진 오류를 기억해 재시도나 폴백으로 바꾸지 않는다.
+  const assertLiveConsent = rawAssertLiveConsent
+    ? async () => {
+        try {
+          await rawAssertLiveConsent();
+        } catch (err) {
+          consentErrors.add(err);
+          throw err;
+        }
+      }
+    : undefined;
   const rawProfile =
     params.profile ?? params.bodyProfile ?? params.userProfile ?? params;
 
@@ -264,9 +282,17 @@ export async function synthesizeVtonLook(params = {}) {
   const keyFingerprint = apiKey
     ? crypto.createHash('sha256').update(String(apiKey)).digest('hex').slice(0, 8)
     : 'srv';
-  const flightKey = `${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${forceRefresh ? 1 : 0}:${keyFingerprint}`;
+  const userScope = params.userId !== undefined && params.userId !== null ? String(params.userId) : 'anon';
+  const flightKey = `${userScope}:${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${forceRefresh ? 1 : 0}:${keyFingerprint}`;
   if (!forceRefresh && inFlightSyntheses.has(flightKey)) {
-    return inFlightSyntheses.get(flightKey);
+    // 진행 중인 합성에 합류하기 전에도 실시간 동의를 확인한다.
+    if (assertLiveConsent) {
+      await assertLiveConsent();
+    }
+    const existingFlight = inFlightSyntheses.get(flightKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
   }
 
   const runTask = (async () => {
@@ -293,6 +319,7 @@ export async function synthesizeVtonLook(params = {}) {
               {
                 turnaroundSheet: normalizedProfile.turnaroundSheet,
                 turnaroundLayout: normalizedProfile.turnaroundLayout,
+                assertLiveConsent,
               }
             );
         let finalLayout = layout;
@@ -321,7 +348,7 @@ export async function synthesizeVtonLook(params = {}) {
                 apiKey,
                 modelChain,
                 vertexCfg,
-                { turnaroundSheet: false }
+                { turnaroundSheet: false, assertLiveConsent }
               );
           if (baseGen.ok && baseGen.dataUrl) {
             finalLayout = 'single';
@@ -389,6 +416,7 @@ export async function synthesizeVtonLook(params = {}) {
             {
               turnaroundSheet: normalizedProfile.turnaroundSheet,
               turnaroundLayout: normalizedProfile.turnaroundLayout,
+              assertLiveConsent,
             }
           );
 
@@ -411,6 +439,7 @@ export async function synthesizeVtonLook(params = {}) {
               {
                 turnaroundSheet: normalizedProfile.turnaroundSheet,
                 turnaroundLayout: normalizedProfile.turnaroundLayout,
+                assertLiveConsent,
               }
             );
 
@@ -451,7 +480,7 @@ export async function synthesizeVtonLook(params = {}) {
             apiKey,
             modelChain,
             vertexCfg,
-            { turnaroundSheet: false }
+            { turnaroundSheet: false, assertLiveConsent }
           );
           if (retrySingle?.ok && retrySingle.dataUrl) {
             comboRes = retrySingle;
@@ -485,7 +514,7 @@ export async function synthesizeVtonLook(params = {}) {
           apiKey,
           modelChain,
           vertexCfg,
-          { turnaroundSheet: false }
+          { turnaroundSheet: false, assertLiveConsent }
         );
         if (safeRetryRes?.ok && safeRetryRes.dataUrl) {
           comboRes = safeRetryRes;
@@ -550,7 +579,11 @@ export async function synthesizeVtonLook(params = {}) {
         bagCarryStyle,
         latencyMs: Number(comboRes.latencyMs) || 0,
       };
-    } catch {
+    } catch (err) {
+      // 동의 거부 오류는 폴백 결과로 바꾸지 않고 그대로 전달한다.
+      if (consentErrors.has(err) || isAiConsentRequiredError(err)) {
+        throw err;
+      }
       return buildFallbackResult('gemini_unexpected_error');
     } finally {
       inFlightSyntheses.delete(flightKey);

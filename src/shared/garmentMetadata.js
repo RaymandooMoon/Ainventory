@@ -43,6 +43,20 @@ export const GARMENT_MATERIAL_OPTIONS = Object.freeze([
   { key: 'Platinum & Pearl', ko: '플래티넘 · 진주', en: 'Platinum' },
 ]);
 
+/**
+ * 소재 값을 표준 목록 키로 정규화합니다. 일치하는 항목이 없으면 빈 문자열을 반환합니다.
+ * @param {unknown} rawMaterial
+ * @returns {string}
+ */
+export function normalizeGarmentMaterialKey(rawMaterial) {
+  const normalized = String(rawMaterial ?? '').trim().toLowerCase();
+  if (!normalized) return '';
+  const matched = GARMENT_MATERIAL_OPTIONS.find(
+    (option) => option.key.toLowerCase() === normalized
+  );
+  return matched ? matched.key : '';
+}
+
 export const TEXTURE_FEEL_OPTIONS = Object.freeze([
   { key: 'soft', ko: '부드러움', en: 'Soft' },
   { key: 'structured', ko: '탄탄함', en: 'Structured' },

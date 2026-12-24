@@ -19,15 +19,16 @@ describe('Embedded studio auth-form and demo-logout guard', () => {
     );
     assert.match(
       src,
-      /const isEmbedDemo\s*=\s*isLiveAppEmbedSession\(\)\s*&&\s*Boolean\(user\?\.isSampleDemo \|\| isSiteDemo\);/
+      /const isSampleAccount\s*=\s*Boolean\(user\?\.isSampleDemo \|\| isSiteDemo\);\s*const isEmbedDemo\s*=\s*isLiveAppEmbedSession\(\)\s*&&\s*isSampleAccount;/
     );
     assert.match(
       src,
       /\{!isEmbedDemo && \(\s*<button\s+id="account-logout-btn"/
     );
 
-    assert.match(src, /const canDeleteAccount = !user\?\.isSampleDemo && !isEmbedDemo;/);
-    assert.match(src, /\{!user\?\.isSampleDemo && !isEmbedDemo && \(\s*<div className="hig-sheet-card" data-password-change-card="true">/);
+    assert.match(src, /const canDeleteAccount = !isSampleAccount && !isEmbedDemo;/);
+    assert.match(src, /const canChangePassword = !isSampleAccount && !isEmbedDemo;/);
+    assert.match(src, /\{canChangePassword && \(\s*<div className="hig-sheet-card" data-password-change-card="true">/);
 
     const shouldHide = (isEmbed: boolean, isSampleDemo: boolean, isSiteDemo: boolean): boolean =>
       isEmbed && Boolean(isSampleDemo || isSiteDemo);

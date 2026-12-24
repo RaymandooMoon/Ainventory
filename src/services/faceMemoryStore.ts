@@ -3,6 +3,14 @@ import type {
   SkinToneAnalysisResult,
 } from './skinToneAnalyzer.ts';
 import type { NormalizedFaceBox } from '../utils/faceAnalysisDiagnostics.ts';
+import {
+  GUEST_DEVICE_OWNER_ID,
+  getCurrentDeviceMemberId,
+  isOwnedByCurrentDeviceMember,
+  matchesExpectedDeviceOwner,
+  normalizeDeviceMemberId,
+  readStoredDeviceOwnerId,
+} from './deviceOwner.ts';
 
 const FACE_MEMORY_DB_NAME = 'ainventory_face_memory_db';
 const FACE_MEMORY_DB_VERSION = 1;
@@ -12,6 +20,7 @@ const FACE_MEMORY_META_KEY = 'ainventory_face_memory_meta_v1';
 
 export interface MemorizedFaceIdentity {
   version: 1;
+  ownerId: string;
   memorizedAt: number;
   /** Compact original full photo (<=720px) so the user can re-open face correction even after page refresh */
   sourceImageDataUrl: string;
@@ -24,6 +33,7 @@ export interface MemorizedFaceIdentity {
 }
 
 export interface MemorizedFaceMeta {
+  ownerId: string;
   memorizedAt: number;
   hasManualSelection: boolean;
   detectedFaceCount: number;
@@ -47,10 +57,16 @@ function readFaceMemoryMetaSync(): MemorizedFaceMeta | null {
     const raw = localStorage.getItem(FACE_MEMORY_META_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<MemorizedFaceMeta>;
+    // 소유자 표식이 현재 탭 회원 규칙과 맞지 않으면 메타를 반환하지 않는다.
+    if (!isOwnedByCurrentDeviceMember(parsed.ownerId)) {
+      return null;
+    }
+    const ownerId = readStoredDeviceOwnerId(parsed.ownerId) || getCurrentDeviceMemberId();
     if (typeof parsed.memorizedAt !== 'number' || !Number.isFinite(parsed.memorizedAt)) {
       return null;
     }
     return {
+      ownerId,
       memorizedAt: parsed.memorizedAt,
       hasManualSelection: Boolean(parsed.hasManualSelection),
       detectedFaceCount: Number(parsed.detectedFaceCount) || 1,
@@ -122,15 +138,36 @@ function openFaceMemoryDb(): Promise<IDBDatabase | null> {
   });
 }
 
+export interface SaveMemorizedFaceOptions {
+  expectedOwnerId?: string;
+}
+
 export async function saveMemorizedFaceIdentity(
-  record: Omit<MemorizedFaceIdentity, 'version' | 'memorizedAt'> & { memorizedAt?: number }
+  record: Omit<MemorizedFaceIdentity, 'version' | 'ownerId' | 'memorizedAt'> & {
+    memorizedAt?: number;
+    expectedOwnerId?: string;
+  },
+  options?: SaveMemorizedFaceOptions
 ): Promise<MemorizedFaceIdentity | null> {
   if (!record.singleFacePortraitDataUrl && !record.sourceImageDataUrl) {
     return null;
   }
 
+  const expectedOwnerId = options?.expectedOwnerId ?? record.expectedOwnerId;
+  // 작업 시작 시점의 회원과 다르면 DB를 열기 전에 저장을 중단한다.
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return null;
+  }
+
+  // 저장을 시작한 시점의 현재 탭 회원 ID를 기록에 고정한다.
+  const ownerId =
+    expectedOwnerId !== undefined
+      ? normalizeDeviceMemberId(expectedOwnerId)
+      : getCurrentDeviceMemberId();
+
   const normalized: MemorizedFaceIdentity = {
     version: 1,
+    ownerId,
     memorizedAt: record.memorizedAt ?? Date.now(),
     sourceImageDataUrl: record.sourceImageDataUrl || record.singleFacePortraitDataUrl,
     singleFacePortraitDataUrl: record.singleFacePortraitDataUrl || record.sourceImageDataUrl,
@@ -142,39 +179,73 @@ export async function saveMemorizedFaceIdentity(
   };
 
   const meta: MemorizedFaceMeta = {
+    ownerId,
     memorizedAt: normalized.memorizedAt,
     hasManualSelection: Boolean(normalized.manualFaceBox || normalized.selectedFaceIndex !== null),
     detectedFaceCount: normalized.analysisSnapshot?.detectedFaceCount ?? 1,
     skinToneHex: normalized.analysisSnapshot?.skinToneHex,
   };
-  writeFaceMemoryMetaSync(meta);
+  if (expectedOwnerId === undefined) {
+    writeFaceMemoryMetaSync(meta);
+  }
 
   const db = await openFaceMemoryDb();
-  if (db) {
-    await new Promise<void>((resolve) => {
+  // DB가 열린 뒤에도 현재 탭 회원이 그대로인지 다시 확인한다.
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+    if (db) {
       try {
+        db.close();
+      } catch {
+        // 닫기 오류는 무시한다.
+      }
+    }
+    return null;
+  }
+
+  let wrote = true;
+  if (db) {
+    wrote = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (didWrite: boolean) => {
+        if (settled) return;
+        settled = true;
+        try {
+          db.close();
+        } catch {
+          // 닫기 오류는 무시한다.
+        }
+        resolve(didWrite);
+      };
+      try {
+        // 실제 put 직전에 현재 탭 회원이 바뀌지 않았는지 다시 확인한다.
+        if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+          finish(false);
+          return;
+        }
         const tx = db.transaction(FACE_MEMORY_STORE_NAME, 'readwrite');
         tx.objectStore(FACE_MEMORY_STORE_NAME).put(normalized, FACE_MEMORY_ACTIVE_KEY);
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-        tx.onerror = () => {
-          db.close();
-          resolve();
-        };
+        tx.oncomplete = () => finish(true);
+        tx.onerror = () => finish(true);
+        tx.onabort = () => finish(true);
       } catch {
-        db.close();
-        resolve();
+        finish(true);
       }
     });
   }
 
+  if (!wrote || !matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return null;
+  }
+
+  if (expectedOwnerId !== undefined) {
+    writeFaceMemoryMetaSync(meta);
+  }
   dispatchFaceMemoryEvent();
   return normalized;
 }
 
 export async function loadMemorizedFaceIdentity(): Promise<MemorizedFaceIdentity | null> {
+  const expectedOwnerId = getCurrentDeviceMemberId();
   const db = await openFaceMemoryDb();
   if (!db) return null;
 
@@ -193,8 +264,15 @@ export async function loadMemorizedFaceIdentity(): Promise<MemorizedFaceIdentity
           resolve(null);
           return;
         }
+        // 소유자 표식이 현재 탭 회원 규칙과 맞지 않으면 얼굴 기록을 반환하지 않는다.
+        if (!isOwnedByCurrentDeviceMember(result.ownerId, expectedOwnerId)) {
+          resolve(null);
+          return;
+        }
+        const storedOwnerId = readStoredDeviceOwnerId(result.ownerId) || expectedOwnerId;
         resolve({
           version: 1,
+          ownerId: storedOwnerId,
           memorizedAt:
             typeof result.memorizedAt === 'number' ? result.memorizedAt : Date.now(),
           sourceImageDataUrl:
@@ -220,25 +298,127 @@ export async function loadMemorizedFaceIdentity(): Promise<MemorizedFaceIdentity
   });
 }
 
+/**
+ * 소유자 표식이 없는 기존 얼굴 기록을 지정한 회원 ID로 다시 저장해 귀속한다.
+ */
+export async function adoptUnownedMemorizedFaceIdentity(
+  memberId?: string | number | null
+): Promise<MemorizedFaceIdentity | null> {
+  const targetOwnerId =
+    memberId !== undefined
+      ? normalizeDeviceMemberId(memberId)
+      : getCurrentDeviceMemberId();
+  if (!targetOwnerId || targetOwnerId === GUEST_DEVICE_OWNER_ID) {
+    return null;
+  }
+
+  const db = await openFaceMemoryDb();
+  if (!db) return null;
+
+  const adopted = await new Promise<MemorizedFaceIdentity | null>((resolve) => {
+    let settled = false;
+    const finish = (value: MemorizedFaceIdentity | null) => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // 닫기 오류는 무시한다.
+      }
+      resolve(value);
+    };
+
+    try {
+      const tx = db.transaction(FACE_MEMORY_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(FACE_MEMORY_STORE_NAME);
+      const getReq = store.get(FACE_MEMORY_ACTIVE_KEY);
+      let nextRecord: MemorizedFaceIdentity | null = null;
+
+      getReq.onsuccess = () => {
+        const result = getReq.result as Partial<MemorizedFaceIdentity> | undefined;
+        if (
+          !result ||
+          typeof result.singleFacePortraitDataUrl !== 'string' ||
+          !result.singleFacePortraitDataUrl.trim()
+        ) {
+          return;
+        }
+        // 이미 소유자가 있는 기록은 덮어쓰지 않는다.
+        if (readStoredDeviceOwnerId(result.ownerId)) {
+          return;
+        }
+        nextRecord = {
+          version: 1,
+          ownerId: targetOwnerId,
+          memorizedAt:
+            typeof result.memorizedAt === 'number' && Number.isFinite(result.memorizedAt)
+              ? result.memorizedAt
+              : Date.now(),
+          sourceImageDataUrl:
+            typeof result.sourceImageDataUrl === 'string' && result.sourceImageDataUrl.trim()
+              ? result.sourceImageDataUrl
+              : result.singleFacePortraitDataUrl,
+          singleFacePortraitDataUrl: result.singleFacePortraitDataUrl,
+          lightingMode: result.lightingMode || 'auto_d65',
+          manualFaceBox: result.manualFaceBox ?? null,
+          selectedFaceIndex:
+            typeof result.selectedFaceIndex === 'number' ? result.selectedFaceIndex : null,
+          analysisSnapshot: result.analysisSnapshot ?? null,
+        };
+        store.put(nextRecord, FACE_MEMORY_ACTIVE_KEY);
+      };
+
+      getReq.onerror = () => finish(null);
+      tx.oncomplete = () => finish(nextRecord);
+      tx.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
+    } catch {
+      finish(null);
+    }
+  });
+
+  if (!adopted) {
+    return null;
+  }
+
+  const meta: MemorizedFaceMeta = {
+    ownerId: adopted.ownerId,
+    memorizedAt: adopted.memorizedAt,
+    hasManualSelection: Boolean(
+      adopted.manualFaceBox || adopted.selectedFaceIndex !== null
+    ),
+    detectedFaceCount: adopted.analysisSnapshot?.detectedFaceCount ?? 1,
+    skinToneHex: adopted.analysisSnapshot?.skinToneHex,
+  };
+  writeFaceMemoryMetaSync(meta);
+  dispatchFaceMemoryEvent();
+  return adopted;
+}
+
 export async function clearMemorizedFaceIdentity(): Promise<void> {
   writeFaceMemoryMetaSync(null);
   const db = await openFaceMemoryDb();
   if (db) {
     await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        try {
+          db.close();
+        } catch {
+          // 닫기 오류는 무시한다.
+        }
+        resolve();
+      };
       try {
         const tx = db.transaction(FACE_MEMORY_STORE_NAME, 'readwrite');
         tx.objectStore(FACE_MEMORY_STORE_NAME).delete(FACE_MEMORY_ACTIVE_KEY);
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-        tx.onerror = () => {
-          db.close();
-          resolve();
-        };
+        tx.oncomplete = finish;
+        tx.onerror = finish;
+        tx.onabort = finish;
       } catch {
-        db.close();
-        resolve();
+        finish();
       }
     });
   }

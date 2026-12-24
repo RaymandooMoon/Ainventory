@@ -1,5 +1,6 @@
 import type { GarmentRecord, WearSlotKey } from '../contracts/carbonDesignContract.ts';
 import type { FittingSlotAssignments } from './fittingRenderer.ts';
+import { isGuestOnMemberDevice } from './deviceOwner.ts';
 
 export type BodyShapeKey =
   | 'slim'
@@ -160,7 +161,8 @@ export function saveStoredBodySpec(
   options?: { throwOnError?: boolean }
 ): BodyMorphSpec {
   const clean = sanitizeBodySpec(spec);
-  if (typeof window !== 'undefined') {
+  // 회원이 쓰던 기기의 샘플 화면에서는 저장하지 않는다.
+  if (typeof window !== 'undefined' && !isGuestOnMemberDevice()) {
     try {
       window.localStorage.setItem(BODY_STORAGE_KEY, JSON.stringify(clean));
     } catch (err) {
@@ -183,10 +185,11 @@ export function deriveBodySpecFromUser(
     inbodyType?: { key?: string | null } | string | null;
     isSampleDemo?: boolean;
   } | null,
-  current?: BodyMorphSpec | null
+  current?: BodyMorphSpec | null,
+  options?: { allowSample?: boolean }
 ): BodyMorphSpec {
   const base = current || getStoredBodySpec();
-  if (!user || user.isSampleDemo) {
+  if (!user || (user.isSampleDemo && !options?.allowSample)) {
     return sanitizeBodySpec(base);
   }
   const accountGender: 'male' | 'female' =

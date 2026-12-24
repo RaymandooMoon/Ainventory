@@ -6,6 +6,7 @@ import { AI_CONSENT_DECLINED_REASON, isAiConsentRequiredError } from '../aiConse
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
+import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import {
   evaluateTurnaroundConsistencyQc,
   type TurnaroundConsistencyQcReport,
@@ -73,7 +74,9 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
     buildAbortedOutcome,
     effectiveSignal,
     flightEntry,
+    expectedOwnerId,
   } = ctx;
+  const ownerIdAtStart = expectedOwnerId ?? getCurrentDeviceMemberId();
   try {
     const [serializedSlots, encodedPortrait] = await Promise.all([
       buildMultimodalSlotsPayload(equippedGarments, profile.dominantHand),
@@ -81,6 +84,10 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
         ? encodeImageUrlToInlineDataUrl(profile.portraitDataUrl)
         : Promise.resolve(null),
     ]);
+    // 전처리 중 회원이 바뀌었으면 서버로 이전 회원 사진을 보내지 않고 중단한다.
+    if (getCurrentDeviceMemberId() !== ownerIdAtStart) {
+      return buildAbortedOutcome();
+    }
     const effectivePortraitUrl = encodedPortrait || profile.portraitDataUrl || null;
     const effectiveProfile: NormalizedVtonProfile =
       effectivePortraitUrl !== profile.portraitDataUrl
@@ -138,7 +145,7 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
     let passedCached = false;
 
     for (let attempt = 1; attempt <= maxQcAttempts; attempt += 1) {
-      if (effectiveSignal?.aborted) {
+      if (effectiveSignal?.aborted || getCurrentDeviceMemberId() !== ownerIdAtStart) {
         lastFailureReason = 'aborted';
         break;
       }
@@ -257,6 +264,10 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
           };
           rawComposite = null;
         }
+      }
+
+      if (getCurrentDeviceMemberId() !== ownerIdAtStart) {
+        return buildAbortedOutcome();
       }
 
       if (!rawComposite && !json?.panelImages) {
@@ -600,11 +611,16 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
             anchorKey: characterAnchorKey,
             zeroSliceDataUrl: angleSlices[0],
             backdropHex: flightStudioKeyHex,
+            expectedOwnerId: ownerIdAtStart,
           });
         }
         break;
       }
       lastFailureReason = lastQcReport?.reasons?.[0] || 'qc_failed';
+    }
+
+    if (getCurrentDeviceMemberId() !== ownerIdAtStart) {
+      return buildAbortedOutcome();
     }
 
     if (!passedSlices) {
@@ -639,7 +655,12 @@ export async function runGeminiSynthesisFlight(ctx: GeminiSynthesisFlightContext
       });
     }
 
-    await persistAiVtonSlices(passedEntries);
+    const persistedSlices = await persistAiVtonSlices(passedEntries, {
+      expectedOwnerId: ownerIdAtStart,
+    });
+    if (!persistedSlices || getCurrentDeviceMemberId() !== ownerIdAtStart) {
+      return buildAbortedOutcome();
+    }
 
     const finalImg = passedSlices[angleDeg] || passedSlices[0] || null;
     if (!finalImg) {

@@ -3,6 +3,13 @@
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
 import {
+  getCurrentDeviceMemberId,
+  isOwnedByCurrentDeviceMember,
+  matchesExpectedDeviceOwner,
+  normalizeDeviceMemberId,
+  readStoredDeviceOwnerId,
+} from '../deviceOwner.ts';
+import {
   CUTOUT_STAGE_BACKDROP_HEX,
   normalizeCanonicalAvatarGender,
 } from '../weatherPromptBuilder.ts';
@@ -13,7 +20,38 @@ export const CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY = 'ainventory_char_identity_a
 
 const CHARACTER_ANCHOR_MAX_BYTES = 180 * 1024;
 
-const characterIdentityAnchorMemory = new Map<string, string>();
+interface StoredCharacterAnchorEntry {
+  dataUrl: string;
+  ownerId?: string;
+}
+
+const characterIdentityAnchorMemory = new Map<string, StoredCharacterAnchorEntry>();
+
+function getAnchorStorage(): Storage | null {
+  try {
+    const storage =
+      (typeof window !== 'undefined' ? window.localStorage : undefined) ??
+      (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    return storage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function parseStoredAnchorEntry(rawValue: unknown): StoredCharacterAnchorEntry | null {
+  if (typeof rawValue === 'string' && rawValue.startsWith('data:image/')) {
+    // 배포 전 문자열로만 저장된 기존 앵커는 소유자 표식이 없는 상태로 읽는다.
+    return { dataUrl: rawValue };
+  }
+  if (rawValue && typeof rawValue === 'object') {
+    const record = rawValue as { dataUrl?: unknown; ownerId?: unknown };
+    if (typeof record.dataUrl === 'string' && record.dataUrl.startsWith('data:image/')) {
+      const ownerId = readStoredDeviceOwnerId(record.ownerId);
+      return ownerId ? { dataUrl: record.dataUrl, ownerId } : { dataUrl: record.dataUrl };
+    }
+  }
+  return null;
+}
 
 function estimateDataUrlByteLength(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(',');
@@ -47,25 +85,28 @@ export function getStoredCharacterIdentityAnchor(anchorKey: string): string | nu
   const memHit = characterIdentityAnchorMemory.get(anchorKey);
   if (
     memHit &&
-    memHit.startsWith('data:image/') &&
-    estimateDataUrlByteLength(memHit) <= CHARACTER_ANCHOR_MAX_BYTES
+    isOwnedByCurrentDeviceMember(memHit.ownerId) &&
+    memHit.dataUrl.startsWith('data:image/') &&
+    estimateDataUrlByteLength(memHit.dataUrl) <= CHARACTER_ANCHOR_MAX_BYTES
   ) {
-    return memHit;
+    return memHit.dataUrl;
   }
-  if (typeof window === 'undefined' || !window.localStorage) return null;
+  const storage = getAnchorStorage();
+  if (!storage) return null;
   try {
-    const raw = window.localStorage.getItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY);
+    const raw = storage.getItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed[anchorKey];
+    const entry = parseStoredAnchorEntry(parsed[anchorKey]);
+    // 현재 탭 회원에게 속한 앵커만 반환한다.
     if (
-      typeof candidate === 'string' &&
-      candidate.startsWith('data:image/') &&
-      estimateDataUrlByteLength(candidate) <= CHARACTER_ANCHOR_MAX_BYTES
+      entry &&
+      isOwnedByCurrentDeviceMember(entry.ownerId) &&
+      estimateDataUrlByteLength(entry.dataUrl) <= CHARACTER_ANCHOR_MAX_BYTES
     ) {
-      characterIdentityAnchorMemory.set(anchorKey, candidate);
-      return candidate;
+      characterIdentityAnchorMemory.set(anchorKey, entry);
+      return entry.dataUrl;
     }
   } catch {
     // Ignore storage read/JSON errors
@@ -73,49 +114,74 @@ export function getStoredCharacterIdentityAnchor(anchorKey: string): string | nu
   return null;
 }
 
-function persistCharacterIdentityAnchorEntry(anchorKey: string, dataUrl: string): void {
-  if (!anchorKey || !dataUrl.startsWith('data:image/')) return;
-  if (estimateDataUrlByteLength(dataUrl) > CHARACTER_ANCHOR_MAX_BYTES) return;
+function persistCharacterIdentityAnchorEntry(
+  anchorKey: string,
+  dataUrl: string,
+  ownerId: string = getCurrentDeviceMemberId(),
+  expectedOwnerId?: string
+): boolean {
+  if (!anchorKey || !dataUrl.startsWith('data:image/')) return false;
+  if (estimateDataUrlByteLength(dataUrl) > CHARACTER_ANCHOR_MAX_BYTES) return false;
+  // 실제 저장 직전에 현재 탭 회원이 바뀌지 않았는지 확인한다.
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) return false;
+
+  const entry: StoredCharacterAnchorEntry = { dataUrl, ownerId };
 
   if (characterIdentityAnchorMemory.size >= 6 && !characterIdentityAnchorMemory.has(anchorKey)) {
     const oldest = characterIdentityAnchorMemory.keys().next().value;
     if (oldest) characterIdentityAnchorMemory.delete(oldest);
   }
-  characterIdentityAnchorMemory.set(anchorKey, dataUrl);
+  characterIdentityAnchorMemory.set(anchorKey, entry);
 
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  const storage = getAnchorStorage();
+  if (!storage) return true;
   try {
-    let bag: Record<string, string> = {};
-    const existingRaw = window.localStorage.getItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY);
+    const bag: Record<string, StoredCharacterAnchorEntry | string> = {};
+    const existingRaw = storage.getItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY);
     if (existingRaw) {
       const parsed = JSON.parse(existingRaw) as Record<string, unknown>;
       if (parsed && typeof parsed === 'object') {
         for (const [k, v] of Object.entries(parsed)) {
-          if (typeof v === 'string' && v.startsWith('data:image/')) {
-            bag[k] = v;
+          const parsedEntry = parseStoredAnchorEntry(v);
+          if (parsedEntry) {
+            bag[k] = parsedEntry.ownerId ? parsedEntry : parsedEntry.dataUrl;
           }
         }
       }
     }
     delete bag[anchorKey];
     const entries = Object.entries(bag).slice(-3);
-    const nextBag: Record<string, string> = Object.fromEntries(entries);
-    nextBag[anchorKey] = dataUrl;
-    window.localStorage.setItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY, JSON.stringify(nextBag));
+    const nextBag: Record<string, StoredCharacterAnchorEntry | string> =
+      Object.fromEntries(entries);
+    nextBag[anchorKey] = entry;
+    storage.setItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY, JSON.stringify(nextBag));
   } catch {
     // Ignore storage quota errors; memory map still retains anchor for session
   }
+  return true;
 }
 
 export async function saveCharacterIdentityAnchorFromZeroSlice(params: {
   anchorKey: string;
   zeroSliceDataUrl: string;
   backdropHex?: string | null;
+  expectedOwnerId?: string;
 }): Promise<string | null> {
-  const { anchorKey, zeroSliceDataUrl, backdropHex } = params;
+  const { anchorKey, zeroSliceDataUrl, backdropHex, expectedOwnerId } = params;
   if (!anchorKey || !zeroSliceDataUrl || typeof document === 'undefined' || typeof Image === 'undefined') {
     return null;
   }
+
+  // 비동기 이미지 변환을 시작하기 전에 현재 탭 회원이 맞는지 확인한다.
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return null;
+  }
+
+  // 비동기 이미지 변환이 끝나기 전의 현재 탭 회원 ID를 고정한다.
+  const ownerId =
+    expectedOwnerId !== undefined
+      ? normalizeDeviceMemberId(expectedOwnerId)
+      : getCurrentDeviceMemberId();
 
   return new Promise<string | null>((resolve) => {
     const img = new Image();
@@ -123,6 +189,11 @@ export async function saveCharacterIdentityAnchorFromZeroSlice(params: {
       img.crossOrigin = 'anonymous';
     }
     img.onload = () => {
+      // 이미지 로드가 끝난 시점에 회원이 바뀌었으면 저장하지 않는다.
+      if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+        resolve(null);
+        return;
+      }
       let canvas: HTMLCanvasElement | null = null;
       try {
         const srcW = img.naturalWidth || img.width;
@@ -162,8 +233,13 @@ export async function saveCharacterIdentityAnchorFromZeroSlice(params: {
               candidate.startsWith('data:image/') &&
               estimateDataUrlByteLength(candidate) <= CHARACTER_ANCHOR_MAX_BYTES
             ) {
-              persistCharacterIdentityAnchorEntry(anchorKey, candidate);
-              resolve(candidate);
+              const saved = persistCharacterIdentityAnchorEntry(
+                anchorKey,
+                candidate,
+                ownerId,
+                expectedOwnerId
+              );
+              resolve(saved ? candidate : null);
               return;
             }
           }
@@ -184,4 +260,20 @@ export async function saveCharacterIdentityAnchorFromZeroSlice(params: {
     img.onerror = () => resolve(null);
     img.src = zeroSliceDataUrl;
   });
+}
+
+/**
+ * 메모리와 localStorage에 저장된 캐릭터 기준 앵커를 모두 비운다.
+ */
+export function clearCharacterIdentityAnchors(): Promise<void> {
+  characterIdentityAnchorMemory.clear();
+  try {
+    const storage =
+      (typeof window !== 'undefined' ? window.localStorage : undefined) ??
+      (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    storage?.removeItem(CHARACTER_IDENTITY_ANCHOR_STORAGE_KEY);
+  } catch {
+    // 스토리지 접근 오류는 무시한다.
+  }
+  return Promise.resolve();
 }

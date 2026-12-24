@@ -10,9 +10,10 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { countEffectiveCalendarLogs } from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
-import { apiFetch, formatKRW } from '../utils/api.ts';
+import { apiFetch, formatKRW, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
@@ -73,6 +74,7 @@ export default function StatsView({
   const [savingGapKey, setSavingGapKey] = useState(null);
 
   const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
+  const isSiteDemo = isSiteDemoUser(user);
 
   useEffect(() => {
     let cancelled = false;
@@ -81,17 +83,32 @@ export default function StatsView({
       try {
         const [outRes, calRes, analyticsRes] = await Promise.all([
           apiFetch(`/outfits?closet=${q}`),
-          apiFetch(`/calendar?closet=${q}`),
+          // 사이트 데모 계정은 캘린더와 동일하게 브라우저 저장 기록을 기준으로 집계합니다.
+          isSiteDemo
+            ? Promise.resolve({ logs: [] })
+            : apiFetch(`/calendar?closet=${q}`),
           apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
         setActiveOutfitCount(Array.isArray(outRes?.outfits) ? outRes.outfits.length : 0);
-        setWearLogCount(Array.isArray(calRes?.logs) ? calRes.logs.length : 0);
+        setWearLogCount(
+          countEffectiveCalendarLogs({
+            isSiteDemo,
+            closetOwner,
+            serverLogCount: Array.isArray(calRes?.logs) ? calRes.logs.length : 0,
+          })
+        );
         setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
           setActiveOutfitCount(0);
-          setWearLogCount(0);
+          setWearLogCount(
+            countEffectiveCalendarLogs({
+              isSiteDemo,
+                closetOwner,
+              serverLogCount: 0,
+            })
+          );
           setAnalytics(null);
         }
       }
@@ -99,7 +116,7 @@ export default function StatsView({
     return () => {
       cancelled = true;
     };
-  }, [closetOwner, garments.length]);
+  }, [closetOwner, garments.length, isSiteDemo]);
 
   const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
   const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);

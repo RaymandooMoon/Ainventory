@@ -67,6 +67,7 @@ import {
   GARMENT_MATERIAL_OPTIONS,
   WAIST_TYPE_OPTIONS,
   formatGarmentDetailsSummary,
+  normalizeGarmentMaterialKey,
 } from '../shared/garmentMetadata.js';
 import {
   formatMeasurementEntries,
@@ -227,7 +228,12 @@ function ItemDetailContent({
   const [name, setName] = useState(() => initialDisplayName);
   const [brand, setBrand] = useState(() => initialDisplayBrand);
   const [category, setCategory] = useState(() => normalizeWardrobeCategoryKey(garment.category));
-  const [fabric, setFabric] = useState(() => garment.fabric || 'Cotton');
+  // 소재 선택 박스가 첫 항목으로 잘못 떨어지지 않도록 표준 키로 정규화합니다.
+  const initialNormalizedFabric = normalizeGarmentMaterialKey(garment.fabric);
+  const [fabric, setFabric] = useState(() => initialNormalizedFabric);
+  // 목록에 없는 기존 소재는 사용자가 바꾸지 않은 한 그대로 유지합니다.
+  const effectiveFabric =
+    fabric || (!initialNormalizedFabric && garment.fabric ? garment.fabric : '');
   const [fit, setFit] = useState(() => garment.fit || '');
   const [size, setSize] = useState(() => garment.size || '');
   const [price, setPrice] = useState(() =>
@@ -630,7 +636,7 @@ function ItemDetailContent({
           brand: resolvedBrand,
           category: catOpt.key,
           ...(catOpt.key !== currentNormCat ? { subcategory: catOpt.defaultSubcategory } : {}),
-          fabric,
+          fabric: effectiveFabric,
           fit,
           size: size.trim(),
           price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
@@ -799,7 +805,7 @@ function ItemDetailContent({
             {tx(lang, '소재', 'MATERIAL')}
           </span>
           <span className="hig-detail-kpi-value">
-            {localizeMaterialLabel(fabric, lang)}
+            {localizeMaterialLabel(effectiveFabric, lang)}
           </span>
         </div>
       </div>
@@ -1693,6 +1699,7 @@ function ItemDetailContent({
               disabled={isOfficialLocked}
               onChange={(e) => setFabric(e.target.value)}
             >
+              <option value="">{tx(lang, '선택 안 함', 'Unspecified')}</option>
               {GARMENT_MATERIAL_OPTIONS.map((m) => (
                 <option key={m.key} value={m.key}>
                   {tx(lang, m.ko, m.en)}
@@ -2202,9 +2209,10 @@ function ItemDetailContent({
       <NearbyCareMapModal
         open={careMapOpen}
         onClose={() => setCareMapOpen(false)}
+        user={user}
         garment={{
           ...garment,
-          fabric,
+          fabric: effectiveFabric,
           material_composition: materialComposition,
           care_tip: careTip,
           garment_details: {
@@ -2223,7 +2231,7 @@ function ItemDetailContent({
           ...garment,
           name,
           brand,
-          fabric,
+          fabric: effectiveFabric,
           size: size.trim(),
           material_composition: materialComposition.trim(),
           price: parseSafePriceKrw(price) ?? 0,

@@ -5,6 +5,7 @@ import type {
   SelectedTpoPlace,
   StylingDensityPreference,
 } from '../services/stylingPreferenceStore.ts';
+import { isBagGarmentItem } from '../services/vtonQualityControl.ts';
 import { localizeColorName } from './i18n.ts';
 
 export interface OutfitRationaleItem {
@@ -53,17 +54,19 @@ function englishPlaceName(name: string): string {
   return !result.trim() || HANGUL.test(result) ? 'Your area' : result;
 }
 
-function collectEquippedGarments(slots: Record<string, any> | null | undefined): Record<string, any>[] {
+// 오른쪽 착장 칩과 개수가 일치하도록 양말과 이너를 포함한 모든 착용 의류를 집계합니다.
+function collectEquippedEntries(
+  slots: Record<string, any> | null | undefined
+): Array<{ slotKey: string; garment: Record<string, any> }> {
   if (!slots || typeof slots !== 'object') return [];
   const seen = new Set<string>();
-  const out: Record<string, any>[] = [];
+  const out: Array<{ slotKey: string; garment: Record<string, any> }> = [];
   for (const [k, g] of Object.entries(slots)) {
     if (!g || typeof g !== 'object') continue;
-    if (k === 'underwear' || k === 'inner_top' || k === 'socks') continue;
     const key = String(g.id ?? `${k}:${g.name}`);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(g);
+    out.push({ slotKey: k, garment: g });
   }
   return out;
 }
@@ -87,8 +90,18 @@ export function buildOutfitRationaleNote({
   skinProfile?: Record<string, any> | null;
   lang?: string;
 }): OutfitRationaleNote {
-  const equipped = collectEquippedGarments(slots);
+  const equippedEntries = collectEquippedEntries(slots);
+  const equipped = equippedEntries.map((entry) => entry.garment);
   const count = equipped.length;
+  // 실제로 가방 아이템을 착용한 경우에만 가방 포함으로 표시합니다.
+  const hasEquippedBag = equippedEntries.some(({ slotKey, garment }) =>
+    isBagGarmentItem({
+      slot: slotKey,
+      category: garment.category,
+      subcategory: garment.subcategory,
+      name: garment.name,
+    })
+  );
   const densityKey = stylingPref?.density || 'balanced';
   const densityLabel = lang === 'en' ? DENSITY_EN[densityKey] : DENSITY_KO[densityKey];
 
@@ -167,7 +180,7 @@ export function buildOutfitRationaleNote({
         : '실내외 온도 차이를 고려해 쾌적한 두께감으로 조합했습니다.';
 
   // 3. Density & Accessories rationale
-  const bagNote = stylingPref?.includeBag
+  const bagNote = hasEquippedBag
     ? lang === 'en'
       ? 'Bag included'
       : '가방 포함'

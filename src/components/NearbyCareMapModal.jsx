@@ -15,11 +15,13 @@ import {
   fetchNearbyCareShops,
 } from '../services/mapsClientService.ts';
 import { getStoredSelectedPlace } from '../services/stylingPreferenceStore.ts';
+import { isSampleDemoMode, isSiteDemoUser } from '../utils/api.ts';
 import {
   formatDistanceMeters,
   inferDefaultCareServiceType,
+  resolveNearbyCareErrorMessage,
 } from '../utils/garmentCareEngine.ts';
-import { tx } from '../utils/i18n.ts';
+import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 
@@ -55,10 +57,14 @@ const CARE_SERVICE_TABS = [
 export default function NearbyCareMapModal({
   open,
   onClose,
+  user = null,
   garment = null,
   initialServiceType = null,
   lang = 'ko',
 }) {
+  const isSampleAccount = user
+    ? Boolean(user.isSampleDemo || isSiteDemoUser(user))
+    : isSampleDemoMode();
   const defaultService = useMemo(
     () => initialServiceType || inferDefaultCareServiceType(garment),
     [initialServiceType, garment]
@@ -72,19 +78,23 @@ export default function NearbyCareMapModal({
     if (storedPlace) return { lat: storedPlace.lat, lng: storedPlace.lng };
     return DEFAULT_SEOUL_CENTER;
   });
-  const [centerLabel, setCenterLabel] = useState(() => {
+  const [customCenterLabel, setCustomCenterLabel] = useState(() => {
     const storedPlace = getStoredSelectedPlace();
-    return storedPlace?.name || (lang === 'en' ? 'Seoul Center' : '서울 중심 기준');
+    return storedPlace?.name || '';
   });
+  const centerLabel = customCenterLabel || tx(lang, '서울 중심 기준', 'Seoul Center');
   const [locating, setLocating] = useState(false);
   const [shops, setShops] = useState([]);
   const [loadingShops, setLoadingShops] = useState(false);
+  const [requestFailed, setRequestFailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [locationNotice, setLocationNotice] = useState('');
   const [selectedShopId, setSelectedShopId] = useState(null);
 
   useEffect(() => {
     if (!open) return;
     setServiceType(defaultService);
+    setLocationNotice('');
   }, [open, defaultService]);
 
   useEffect(() => {
@@ -114,6 +124,7 @@ export default function NearbyCareMapModal({
     async (coords, targetService) => {
       const seq = ++requestSeqRef.current;
       setLoadingShops(true);
+      setRequestFailed(false);
       setErrorMsg('');
       try {
         const res = await fetchNearbyCareShops({
@@ -130,30 +141,19 @@ export default function NearbyCareMapModal({
         if (seq !== requestSeqRef.current) return;
         setShops([]);
         setSelectedShopId(null);
-        const msg = String(err?.message || '');
-        if (msg === 'QUOTA_EXCEEDED') {
-          setErrorMsg(
-            tx(
-              lang,
-              'Google Maps 일일 할당량에 도달했습니다. 상단 안내 링크를 확인해 주세요.',
-              'Google Maps daily quota reached. See the top notice for details.'
-            )
-          );
-        } else {
-          setErrorMsg(
-            msg ||
-              tx(
-                lang,
-                '주변 세탁·수선소 정보를 불러오지 못했습니다.',
-                'Failed to load nearby garment care shops.'
-              )
-          );
-        }
+        setRequestFailed(true);
+        setErrorMsg(
+          resolveNearbyCareErrorMessage({
+            rawMessage: err?.message,
+            isSampleAccount,
+            lang,
+          })
+        );
       } finally {
         if (seq === requestSeqRef.current) setLoadingShops(false);
       }
     },
-    [lang]
+    [isSampleAccount, lang]
   );
 
   useEffect(() => {
@@ -166,13 +166,14 @@ export default function NearbyCareMapModal({
 
   const handleUseCurrentLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErrorMsg(
+      setLocationNotice(
         tx(lang, '브라우저에서 현재 위치를 지원하지 않습니다.', 'Geolocation is not supported.')
       );
       return;
     }
     triggerHaptic('selection');
     setLocating(true);
+    setLocationNotice('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const next = {
@@ -180,12 +181,12 @@ export default function NearbyCareMapModal({
           lng: roundApproxCoord(pos.coords.longitude),
         };
         setCenter(next);
-        setCenterLabel(tx(lang, '현재 내 위치 기준', 'Near Current Location'));
+        setCustomCenterLabel(tx(lang, '현재 내 위치 기준', 'Near Current Location'));
         setLocating(false);
       },
       () => {
         setLocating(false);
-        setErrorMsg(
+        setLocationNotice(
           tx(
             lang,
             '위치 권한이 거부되어 기본 위치 기준으로 검색합니다.',
@@ -210,10 +211,11 @@ export default function NearbyCareMapModal({
     <ResponsiveSheetModal
       open={open}
       onClose={onClose}
+      lang={lang}
       title={tx(lang, '주변 세탁 · 수선소 찾기', 'Nearby Laundry & Tailors')}
       subtitle={
         garment?.name
-          ? `${garment.name} · ${centerLabel}`
+          ? `${localizeGarmentName(garment.name, lang)} · ${centerLabel}`
           : centerLabel
       }
       maxWidth={620}
@@ -265,17 +267,39 @@ export default function NearbyCareMapModal({
           </button>
         </div>
 
-        {/* Interactive Google Map Container (explicit height to prevent 0x0 collapse) */}
+        {/* 지도 영역: 요청 실패나 키 미설정 시 빈 검은 화면 대신 차분한 플레이스홀더를 표시합니다. */}
         <div
-          className="relative w-full rounded-2xl overflow-hidden border border-black/10 dark:border-white/10 bg-neutral-100 dark:bg-neutral-900"
-          style={{ height: 260 }}
+          className="relative w-full rounded-2xl overflow-hidden border border-black/10 dark:border-white/10"
+          style={{
+            height: 260,
+            background: 'var(--bg-surface, #f5f5f7)',
+          }}
         >
-          {keyLoading ? (
-            <div className="w-full h-full flex items-center justify-center gap-2 text-xs text-neutral-500">
-              <Loader2 size={16} className="animate-spin" />
-              <span>{tx(lang, '지도를 준비하는 중…', 'Loading Google Maps…')}</span>
+          {requestFailed || (!keyLoading && !mapsApiKey) ? (
+            <div
+              data-nearby-map-placeholder="true"
+              className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2.5"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 42%, rgba(128, 128, 134, 0.14) 0%, transparent 68%)',
+              }}
+            >
+              <div
+                className="w-11 h-11 rounded-full flex items-center justify-center border border-black/10 dark:border-white/15 bg-white/80 dark:bg-white/10 text-neutral-500 dark:text-neutral-300"
+                aria-hidden="true"
+              >
+                <MapPin size={20} />
+              </div>
+              <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {centerLabel}
+              </span>
             </div>
-          ) : mapsApiKey ? (
+          ) : keyLoading || (isSampleAccount && loadingShops) ? (
+            <div className="w-full h-full flex items-center justify-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+              <Loader2 size={16} className="animate-spin" />
+              <span>{tx(lang, '지도를 준비하는 중…', 'Loading map…')}</span>
+            </div>
+          ) : (
             <APIProvider
               apiKey={mapsApiKey}
               libraries={['marker']}
@@ -327,39 +351,42 @@ export default function NearbyCareMapModal({
                 })}
               </GoogleMap>
             </APIProvider>
-          ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-xs text-neutral-500 gap-1.5">
-              <MapPin size={20} />
-              <span>
-                {tx(
-                  lang,
-                  'Google Maps API 키를 확인한 뒤 지도가 표시됩니다.',
-                  'Google Maps will appear once the API key is configured.'
-                )}
-              </span>
-            </div>
           )}
         </div>
 
-        {/* Status / Error Feedback */}
-        {errorMsg && (
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200">
+        {/* 요청 실패 시 단일 안내 문구만 표시합니다. */}
+        {requestFailed && errorMsg && (
+          <div
+            role="status"
+            data-nearby-care-error="true"
+            className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.05] text-xs text-neutral-700 dark:text-neutral-200"
+          >
             <div className="flex items-center gap-2 min-w-0">
-              <AlertCircle size={15} className="shrink-0" />
-              <span className="truncate">{errorMsg}</span>
+              <AlertCircle size={15} className="shrink-0 text-neutral-500 dark:text-neutral-400" />
+              <span className="leading-relaxed break-keep">{errorMsg}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => loadShops(center, serviceType)}
-              className="min-h-[32px] px-2.5 rounded-lg bg-black/10 dark:bg-white/10 font-semibold whitespace-nowrap shrink-0 flex items-center gap-1"
-            >
-              <RefreshCw size={12} />
-              <span>{tx(lang, '재시도', 'Retry')}</span>
-            </button>
+            {!isSampleAccount && (
+              <button
+                type="button"
+                onClick={() => loadShops(center, serviceType)}
+                className="min-h-[32px] px-2.5 rounded-lg bg-black/10 dark:bg-white/10 font-semibold whitespace-nowrap shrink-0 flex items-center gap-1"
+              >
+                <RefreshCw size={12} />
+                <span>{tx(lang, '재시도', 'Retry')}</span>
+              </button>
+            )}
           </div>
         )}
 
-        {/* Live Places Results List */}
+        {!requestFailed && locationNotice && (
+          <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200">
+            <AlertCircle size={15} className="shrink-0" />
+            <span>{locationNotice}</span>
+          </div>
+        )}
+
+        {/* 검색 실패 시에는 빈 결과 문구와 실시간 지도 표기를 숨깁니다. */}
+        {!requestFailed && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400 px-0.5 tabular-nums">
             <span>
@@ -465,6 +492,7 @@ export default function NearbyCareMapModal({
             </div>
           )}
         </div>
+        )}
       </div>
     </ResponsiveSheetModal>
   );

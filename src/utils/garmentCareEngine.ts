@@ -1,3 +1,5 @@
+import { localizeApiMessage, tx } from './i18n.ts';
+
 export type WashMethod =
   | 'dry_clean_only'
   | 'hand_wash'
@@ -467,6 +469,49 @@ export function formatDistanceMeters(meters: number | null | undefined): string 
   if (!Number.isFinite(m) || m < 0) return '';
   if (m < 1000) return `${Math.round(m)}m`;
   return `${(m / 1000).toFixed(1)}km`;
+}
+
+// 주변 세탁·수선소 검색 실패 시 계정 상태와 언어에 맞는 단일 안내 문구를 반환합니다.
+export function resolveNearbyCareErrorMessage({
+  rawMessage = '',
+  isSampleAccount = false,
+  lang = 'ko',
+}: {
+  rawMessage?: string | null;
+  isSampleAccount?: boolean;
+  lang?: string;
+} = {}): string {
+  const msg = String(rawMessage ?? '').trim();
+  if (isSampleAccount || /사이트 데모|site_demo|site demo/i.test(msg)) {
+    return tx(
+      lang,
+      '주변 세탁·수선소 검색은 회원가입 후 이용할 수 있습니다.',
+      'Nearby care shop search works after sign-up.'
+    );
+  }
+  if (msg === 'QUOTA_EXCEEDED') {
+    return tx(
+      lang,
+      'Google 지도 일일 사용량에 도달했습니다. 잠시 후 다시 시도해 주세요.',
+      'Google Maps daily quota reached. Please try again later.'
+    );
+  }
+  if (lang === 'en') {
+    const localized = localizeApiMessage(msg, 'en');
+    if (
+      localized &&
+      localized !== 'Request could not be completed. Please try again.' &&
+      !/^failed to fetch$/i.test(localized) &&
+      !/[\uAC00-\uD7A3]/.test(localized)
+    ) {
+      return localized;
+    }
+    return 'Could not load nearby laundry and tailor shops. Please try again.';
+  }
+  if (msg && /[\uAC00-\uD7A3]/.test(msg)) {
+    return msg;
+  }
+  return '주변 세탁·수선소 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
 }
 
 /**

@@ -522,6 +522,7 @@ const USER_NAME_KO_TO_EN: Readonly<Record<string, string>> = {
   'Apple 사용자': 'Apple Member',
   사용자: 'Member',
   신규회원: 'Member',
+  '사이트 데모': 'Site Demo',
   '모바일 E2E 테스터': 'Mobile E2E Tester',
 };
 
@@ -781,6 +782,7 @@ const FASHION_PHRASE_PAIRS: ReadonlyArray< readonly [string, string] > = [
   ['파리', 'Paris'],
   ['조끼', 'Vest'],
   ['베스트', 'Vest'],
+  ['사이트 데모', 'Site Demo'],
 ];
 
 // Standard Revised Romanization of Korean (국어의 로마자 표기법) fallback for arbitrary proper nouns

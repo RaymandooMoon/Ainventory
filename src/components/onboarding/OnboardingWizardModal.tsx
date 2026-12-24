@@ -33,6 +33,7 @@ import {
   syncAiConsentFromUser,
 } from '../../services/aiConsentGate.ts';
 import { refreshAiProcessingConsent } from '../../services/aiConsentService.ts';
+import { getCurrentDeviceMemberId } from '../../services/deviceOwner.ts';
 import { saveMemorizedFaceIdentity } from '../../services/faceMemoryStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../../services/monkSkinTone.ts';
 import {
@@ -357,9 +358,13 @@ export default function OnboardingWizardModal({
     event.target.value = '';
     if (!file || analyzingPhoto) return;
 
+    // 사진 분석 시작 시점의 회원 ID를 고정해 전환 후 저장·전송을 막는다.
+    const expectedOwnerId = getCurrentDeviceMemberId();
+
     // Always check the live consent state before uploading any photo so consent
     // withdrawn on another tab or device stops the upload before bytes leave.
     const liveConsent = await refreshAiProcessingConsent(user);
+    if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
     if (
       liveConsent.user &&
       (liveConsent.user.aiProcessingConsentAt ?? null) !== (user.aiProcessingConsentAt ?? null)
@@ -370,6 +375,7 @@ export default function OnboardingWizardModal({
     // A new photo is a fresh tap: ask again even right after an earlier "not now".
     clearAiConsentDeclineCooldown();
     const aiAllowed = liveConsent.verified ? await ensureAiProcessingConsent() : false;
+    if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
     if (!liveConsent.verified) {
       setAiSkipReason('unverified');
       setAiEstimate(null);
@@ -386,6 +392,7 @@ export default function OnboardingWizardModal({
     setErrorMsg('');
     try {
       const resizedUrl = await readImageFileResized(file, 920);
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
 
       // Run on-device MediaPipe skin-tone analysis & ephemeral server AI body pre-analysis in parallel.
       // Without AI-processing consent the photo never leaves the device.
@@ -399,6 +406,7 @@ export default function OnboardingWizardModal({
             })
           : Promise.resolve(null),
       ]);
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
 
       let nextSeason = personalColor;
       let nextHex = skinToneHex;
@@ -412,26 +420,30 @@ export default function OnboardingWizardModal({
         const mst = findClosestMstFromHex(nextHex);
         const swatch = getMstSwatch(mst.level, mst.undertone);
 
+        await saveMemorizedFaceIdentity(
+          {
+            sourceImageDataUrl: resizedUrl,
+            singleFacePortraitDataUrl: portraitUrl,
+            lightingMode: 'auto_d65',
+            manualFaceBox: null,
+            selectedFaceIndex: null,
+            analysisSnapshot: {
+              ...analysis,
+              skinToneHex: nextHex,
+              personalColor: nextSeason,
+              personalColorLabelKo: SEASON_BEST_SWATCHES[nextSeason].labelKo,
+              mstLevel: mst.level,
+              mstUndertone: mst.undertone,
+              mstCode: swatch.code,
+              detectedFaceCount: analysis.detectedFaceCount || 1,
+            },
+          },
+          { expectedOwnerId }
+        ).catch(() => {});
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
+
         setPersonalColor(nextSeason);
         setSkinToneHex(nextHex);
-
-        await saveMemorizedFaceIdentity({
-          sourceImageDataUrl: resizedUrl,
-          singleFacePortraitDataUrl: portraitUrl,
-          lightingMode: 'auto_d65',
-          manualFaceBox: null,
-          selectedFaceIndex: null,
-          analysisSnapshot: {
-            ...analysis,
-            skinToneHex: nextHex,
-            personalColor: nextSeason,
-            personalColorLabelKo: SEASON_BEST_SWATCHES[nextSeason].labelKo,
-            mstLevel: mst.level,
-            mstUndertone: mst.undertone,
-            mstCode: swatch.code,
-            detectedFaceCount: analysis.detectedFaceCount || 1,
-          },
-        }).catch(() => {});
       }
 
       let moveToManualStep = !aiAllowed;
@@ -482,16 +494,20 @@ export default function OnboardingWizardModal({
         const mst = findClosestMstFromHex(nextHex);
         const swatch = getMstSwatch(mst.level, mst.undertone);
         const nextSeasonMeta = SEASON_BEST_SWATCHES[nextSeason] || SEASON_BEST_SWATCHES.autumn_warm;
-        saveStoredSkinProfile({
-          skinToneHex: nextHex,
-          personalColor: nextSeason,
-          personalColorLabelKo: nextSeasonMeta.labelKo,
-          gender,
-          mstLevel: mst.level,
-          mstUndertone: mst.undertone,
-          mstCode: swatch.code,
-          ...(portraitUrl ? { portraitDataUrl: portraitUrl } : {}),
-        });
+        const savedSkin = saveStoredSkinProfile(
+          {
+            skinToneHex: nextHex,
+            personalColor: nextSeason,
+            personalColorLabelKo: nextSeasonMeta.labelKo,
+            gender,
+            mstLevel: mst.level,
+            mstUndertone: mst.undertone,
+            mstCode: swatch.code,
+            ...(portraitUrl ? { portraitDataUrl: portraitUrl } : {}),
+          },
+          { expectedOwnerId }
+        );
+        if (!savedSkin || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         patchAvatarSpec({
           appearance: {
             skinToneHex: nextHex,
@@ -504,6 +520,7 @@ export default function OnboardingWizardModal({
         setStep('identity_body');
       }
     } catch (err) {
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
@@ -526,6 +543,7 @@ export default function OnboardingWizardModal({
 
   const handleDefer = async () => {
     if (saving) return;
+    const expectedOwnerId = getCurrentDeviceMemberId();
     triggerHaptic('selection');
     setSaving(true);
     try {
@@ -533,11 +551,13 @@ export default function OnboardingWizardModal({
         status: 'deferred',
         currentStep: step,
       });
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       if (res?.user) {
         onUserUpdated(res.user);
       }
       onDeferred(res?.user);
     } catch {
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       onDeferred();
     } finally {
       setSaving(false);
@@ -553,6 +573,7 @@ export default function OnboardingWizardModal({
 
   const handleContinue = async () => {
     if (saving || analyzingPhoto) return;
+    const expectedOwnerId = getCurrentDeviceMemberId();
     setErrorMsg('');
     setSaving(true);
     try {
@@ -564,18 +585,23 @@ export default function OnboardingWizardModal({
           skinToneHex,
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual' },
         });
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         const mst = findClosestMstFromHex(skinToneHex);
         const swatch = getMstSwatch(mst.level, mst.undertone);
-        saveStoredSkinProfile({
-          skinToneHex,
-          personalColor,
-          personalColorLabelKo: seasonMeta.labelKo,
-          gender,
-          mstLevel: mst.level,
-          mstUndertone: mst.undertone,
-          mstCode: swatch.code,
-          ...(facePhotoUrl ? { portraitDataUrl: facePhotoUrl } : {}),
-        });
+        const savedSkin = saveStoredSkinProfile(
+          {
+            skinToneHex,
+            personalColor,
+            personalColorLabelKo: seasonMeta.labelKo,
+            gender,
+            mstLevel: mst.level,
+            mstUndertone: mst.undertone,
+            mstCode: swatch.code,
+            ...(facePhotoUrl ? { portraitDataUrl: facePhotoUrl } : {}),
+          },
+          { expectedOwnerId }
+        );
+        if (!savedSkin || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         patchAvatarSpec({
           appearance: {
             skinToneHex,
@@ -632,6 +658,7 @@ export default function OnboardingWizardModal({
           skinToneHex,
           stepsPatch: { photo_capture: photoAnalyzed ? 'photo' : 'manual', identity_body: true },
         });
+        if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
         saveStoredBodySpec({
           gender,
           heightCm: confirmedHeightCm,
@@ -676,6 +703,7 @@ export default function OnboardingWizardModal({
             ...starterProfile,
             style: starterStyle,
           });
+          if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
           if (res?.user) onUserUpdated(res.user);
           onClosetSeeded?.();
         } else {
@@ -684,6 +712,7 @@ export default function OnboardingWizardModal({
             currentStep: 'first_tryon',
             stepsPatch: { closet_seed: closetChoice },
           });
+          if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
           if (res?.user) onUserUpdated(res.user);
         }
         triggerHaptic('selection');
@@ -699,6 +728,7 @@ export default function OnboardingWizardModal({
         ...(closetChoice === 'capsule' ? { starter_style: starterStyle } : {}),
         first_tryon: true,
       });
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       if (res?.user) onUserUpdated(res.user);
       trackProductEvent('onboarding_complete', {
         closetChoice,
@@ -710,6 +740,7 @@ export default function OnboardingWizardModal({
         nextAction: closetChoice === 'upload' ? 'open_add_garment' : 'open_outfits',
       });
     } catch (err) {
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
@@ -732,6 +763,7 @@ export default function OnboardingWizardModal({
     }
 
     if (saving) return;
+    const expectedOwnerId = getCurrentDeviceMemberId();
     setErrorMsg('');
     setSaving(true);
     try {
@@ -739,12 +771,14 @@ export default function OnboardingWizardModal({
         ...starterProfile,
         style: pickedStyle,
       });
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       if (res?.user) onUserUpdated(res.user);
       onClosetSeeded?.();
       setStylePickerMode('closed');
       triggerHaptic('selection');
       setStep('first_tryon');
     } catch (err) {
+      if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
       const raw = err instanceof Error ? err.message : '';
       setErrorMsg(
         localizeApiMessage(raw, lang) ||
