@@ -109,6 +109,7 @@ import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 import {
   buildMorningLooks,
   describeMorningWeather,
+  isTodayLiveWeatherPayload,
   readMorningAutoOpen,
   readMorningShownDate,
   shouldAutoOpenMorning,
@@ -250,6 +251,8 @@ export default function OutfitStudioView({
   const [weatherPopupOpen, setWeatherPopupOpen] = useState(false);
   const [morningLookOpen, setMorningLookOpen] = useState(false);
   const morningAutoCheckedKeyRef = useRef('');
+  const morningAutoFailureRef = useRef({ key: '', count: 0 });
+  const [morningOnlineRetryTick, setMorningOnlineRetryTick] = useState(0);
   const [weatherAnchorRect, setWeatherAnchorRect] = useState(null);
   const [weatherOpenTrigger, setWeatherOpenTrigger] = useState('tap');
   const handleCloseWeatherPopup = useCallback(() => {
@@ -2212,6 +2215,13 @@ export default function OutfitStudioView({
     onNavigateTab?.('closet');
   }, [onNavigateTab]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOnline = () => setMorningOnlineRetryTick((n) => n + 1);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
+
   const todayKey = getLocalDateKey();
   const isMorningMember = Boolean(
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
@@ -2221,14 +2231,19 @@ export default function OutfitStudioView({
   const isMorningClosetMine =
     !isMorningMember || (activeCloset || 'sample') === (user.defaultCloset || activeCloset || 'sample');
   const morningLooks = useMemo(() => buildMorningLooks(recommendations, 3), [recommendations]);
+  const hasTodayLiveWeatherPayload = isTodayLiveWeatherPayload(weatherPayload);
   const morningWeatherSource =
-    scenarioKey === 'live' && dayTarget === 'today' ? weatherPayload?.weather ?? null : null;
+    scenarioKey === 'live' && dayTarget === 'today' && hasTodayLiveWeatherPayload
+      ? weatherPayload.weather
+      : null;
   const morningWeatherView = useMemo(
     () => describeMorningWeather(morningWeatherSource, lang),
     [morningWeatherSource, lang]
   );
   const morningAutoBlocked = Boolean(
     !morningAutoOpenAllowed ||
+      loggingWornToday ||
+      savingOutfit ||
       weatherPopupOpen ||
       mobileSheetOpen ||
       bgPickerOpen ||
@@ -2248,10 +2263,16 @@ export default function OutfitStudioView({
 
   useEffect(() => {
     if (!isMorningMember || !isMorningClosetMine || morningLookOpen) return undefined;
-    if (scenarioKey !== 'live' ||
+    if (
+      scenarioKey !== 'live' ||
       dayTarget !== 'today' ||
-      weatherPayload === null ||
-      morningLooks.length === 0 || garments.length === 0) {
+      !hasTodayLiveWeatherPayload ||
+      morningLooks.length === 0 ||
+      garments.length === 0
+    ) {
+      return undefined;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return undefined;
     }
     const autoKey = `${user.id}:${activeCloset || 'sample'}:${todayKey}`;
@@ -2272,10 +2293,25 @@ export default function OutfitStudioView({
     morningAutoCheckedKeyRef.current = autoKey;
     let cancelled = false;
     let settled = false;
+    const recordFailedCheck = () => {
+      if (morningAutoFailureRef.current.key !== autoKey) {
+        morningAutoFailureRef.current = { key: autoKey, count: 1 };
+      } else {
+        morningAutoFailureRef.current.count += 1;
+      }
+      // Allow one more try later the same day after the first failed check.
+      if (morningAutoFailureRef.current.count < 2) {
+        morningAutoCheckedKeyRef.current = '';
+      }
+    };
     apiFetch(`/calendar?closet=${encodeURIComponent(activeCloset || 'sample')}`)
       .then((res) => {
         settled = true;
         if (cancelled) return;
+        if (res?._fromOfflineCache) {
+          recordFailedCheck();
+          return;
+        }
         const rows = Array.isArray(res?.logs) ? res.logs : [];
         const todayLogged = rows.some(
           (row) =>
@@ -2300,7 +2336,8 @@ export default function OutfitStudioView({
       })
       .catch(() => {
         settled = true;
-        // Fail closed when today's log status cannot be confirmed.
+        if (cancelled) return;
+        recordFailedCheck();
       });
 
     return () => {
@@ -2313,7 +2350,7 @@ export default function OutfitStudioView({
     isMorningMember,
     isMorningClosetMine,
     morningLookOpen,
-    weatherPayload,
+    hasTodayLiveWeatherPayload,
     morningLooks.length,
     garments.length,
     user,
@@ -2322,6 +2359,7 @@ export default function OutfitStudioView({
     morningAutoBlocked,
     scenarioKey,
     dayTarget,
+    morningOnlineRetryTick,
   ]);
 
   const resolvedOotdTitle =
@@ -2600,7 +2638,10 @@ export default function OutfitStudioView({
           onApplyRecommendation={handleApplyRecommendation}
           onSelectLookVariant={handleSelectLookVariant}
           onOpenMorningLook={
-            isMorningClosetMine && scenarioKey === 'live' && weatherPayload !== null
+            isMorningClosetMine &&
+            scenarioKey === 'live' &&
+            dayTarget === 'today' &&
+            hasTodayLiveWeatherPayload
               ? handleOpenMorningLook
               : undefined
           }

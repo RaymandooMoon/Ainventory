@@ -528,19 +528,47 @@ function localizeCondition(rawCondition: string, lang: string): string {
   return trimmed;
 }
 
+export const MORNING_WEATHER_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * True only when the weather payload itself represents today's real (live, non-simulated) forecast.
+ */
+export function isTodayLiveWeatherPayload(
+  payload: { readonly weather?: MorningWeatherInput | null } | null | undefined
+): boolean {
+  const weather = payload?.weather;
+  if (!weather || typeof weather !== 'object') return false;
+  if (weather.scenarioKey !== 'live') return false;
+  if (
+    weather.dayTarget !== undefined &&
+    weather.dayTarget !== null &&
+    weather.dayTarget !== '' &&
+    weather.dayTarget !== 'today'
+  ) {
+    return false;
+  }
+  if (weather.isSimulated === true) return false;
+  return true;
+}
+
 /**
  * Formats live weather for the morning sheet.
  * Reports `known: false` (and zero digits anywhere) when weather is missing,
- * marked `weatherUnavailable`, or marked `fallbackUsed` without a rescued real reading.
+ * simulated, stale (fetchedAt older than 3 hours), marked `weatherUnavailable`,
+ * or marked `fallbackUsed` without a rescued real reading.
  * Note: `fetchDirectOpenMeteoWeather` in `src/utils/liveWeatherClient.ts` sets
  * `fallbackUsed: false`, `weatherUnavailable: false`, `isSimulated: false`, and `fetchedAt`
  * when merged onto the backend payload inside `OutfitStudioView.jsx`.
  */
 export function describeMorningWeather(
   weather: MorningWeatherInput | null | undefined,
-  lang = 'ko'
+  lang = 'ko',
+  now: number = Date.now()
 ): MorningWeatherView {
   if (!weather || typeof weather !== 'object') {
+    return unknownWeatherView(lang);
+  }
+  if (weather.isSimulated === true) {
     return unknownWeatherView(lang);
   }
   if (weather.weatherUnavailable === true) {
@@ -548,6 +576,12 @@ export function describeMorningWeather(
   }
   if (weather.fallbackUsed === true) {
     return unknownWeatherView(lang);
+  }
+  if (weather.fetchedAt !== undefined && weather.fetchedAt !== null) {
+    const fetchedAtMs = toFiniteNumber(weather.fetchedAt);
+    if (fetchedAtMs === null || now - fetchedAtMs > MORNING_WEATHER_MAX_AGE_MS) {
+      return unknownWeatherView(lang);
+    }
   }
 
   const currentTemp = toFiniteNumber(weather.currentTemp);

@@ -13,6 +13,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Cloud,
   CloudRain,
   CloudSun,
@@ -31,7 +32,7 @@ import {
   type MorningLookGarment,
   type MorningWeatherView,
 } from '../../services/morningLook.ts';
-import { apiFetch } from '../../utils/api.ts';
+import { ApiError, apiFetch } from '../../utils/api.ts';
 import {
   localizeBrandName,
   localizeGarmentName,
@@ -39,6 +40,7 @@ import {
   tx,
 } from '../../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
+import { getLocalDateKey } from '../../utils/tomorrowPromptPolicy.ts';
 import { parseIsoDateLocal } from '../calendar/calendarHelpers.js';
 import StudioGarmentImage from '../StudioGarmentImage.jsx';
 import './MorningLookSheet.css';
@@ -62,6 +64,34 @@ interface CalendarLogRow {
   weather_summary?: string;
   temp_c?: number | string | null;
   note?: string;
+}
+
+interface SavedLogSnapshot {
+  readonly id: number;
+  readonly wornDate: string;
+  readonly itemIds: number[];
+}
+
+function normalizeItemIdSet(rawIds: unknown): string {
+  if (!Array.isArray(rawIds)) return '';
+  return Array.from(
+    new Set(rawIds.map(Number).filter((n) => Number.isFinite(n) && n > 0))
+  )
+    .sort((a, b) => a - b)
+    .join(',');
+}
+
+function doesStoredLogMatchSnapshot(
+  stored: CalendarLogRow,
+  snapshot: SavedLogSnapshot
+): boolean {
+  const storedId = Number(stored.id);
+  const storedDate = String(stored.worn_date || '').slice(0, 10);
+  const storedStatus = String(stored.status || 'worn');
+  if (!Number.isFinite(storedId) || storedId !== snapshot.id) return false;
+  if (storedDate !== snapshot.wornDate) return false;
+  if (storedStatus !== 'worn') return false;
+  return normalizeItemIdSet(stored.item_ids) === normalizeItemIdSet(snapshot.itemIds);
 }
 
 export interface MorningLookSheetProps {
@@ -209,6 +239,7 @@ export default function MorningLookSheet({
   const savingRef = useRef(false);
   const undoingRef = useRef(false);
   const wasOpenRef = useRef(false);
+  const openRef = useRef(open);
   const checkSeqRef = useRef(0);
   const onCloseRef = useRef(onClose);
   const looksRef = useRef(looks);
@@ -216,26 +247,38 @@ export default function MorningLookSheet({
   const closetOwnerRef = useRef(closetOwner);
   const isBrowserOnlyRef = useRef(isBrowserOnly);
   const todayKeyRef = useRef(todayKey);
+  const dayKeyRef = useRef(todayKey);
   const langRef = useRef(lang);
 
   useEffect(() => {
+    openRef.current = open;
     looksRef.current = looks;
     garmentsRef.current = garments;
     closetOwnerRef.current = closetOwner;
     isBrowserOnlyRef.current = isBrowserOnly;
     todayKeyRef.current = todayKey;
     langRef.current = lang;
-  }, [looks, garments, closetOwner, isBrowserOnly, todayKey, lang]);
+  }, [open, looks, garments, closetOwner, isBrowserOnly, todayKey, lang]);
 
+  useEffect(() => {
+    return () => {
+      openRef.current = false;
+    };
+  }, []);
+
+  const [dayKey, setDayKey] = useState(todayKey);
   const [snapshotLooks, setSnapshotLooks] = useState<MorningLook[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [phase, setPhase] = useState<'before' | 'saved' | 'existing'>('before');
+  const [phase, setPhase] = useState<'before' | 'saved' | 'existing' | 'undo_queued'>('before');
   const [recordedItems, setRecordedItems] = useState<MorningLookGarment[]>([]);
   const [recordedCount, setRecordedCount] = useState(0);
   const [recordedTitle, setRecordedTitle] = useState('');
   const [recordedWeatherMeta, setRecordedWeatherMeta] = useState('');
-  const [savedLogId, setSavedLogId] = useState<number | null>(null);
+  const [savedLogSnapshot, setSavedLogSnapshot] = useState<SavedLogSnapshot | null>(null);
   const [queuedOffline, setQueuedOffline] = useState(false);
+  const [undoBlocked, setUndoBlocked] = useState(false);
+  const [undoNotice, setUndoNotice] = useState('');
+  const [dayChangedNotice, setDayChangedNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [undoing, setUndoing] = useState(false);
   const [errorText, setErrorText] = useState('');
@@ -270,46 +313,14 @@ export default function MorningLookSheet({
     };
   }, [open]);
 
-  // Snapshot looks & inspect today's existing wear log when the sheet opens
-  useEffect(() => {
-    if (!open) {
-      wasOpenRef.current = false;
-      return undefined;
-    }
-    if (wasOpenRef.current) return undefined;
-    wasOpenRef.current = true;
-
-    const activeLang = langRef.current;
-    const activeTodayKey = todayKeyRef.current;
-    const activeOwner = closetOwnerRef.current || 'sample';
-    const browserOnly = isBrowserOnlyRef.current;
-    const activeGarments = garmentsRef.current;
-
-    const initialLooks = looksRef.current.map((look) => ({
-      ...look,
-      items: [...look.items],
-      itemIds: [...look.itemIds],
-    }));
-    setSnapshotLooks(initialLooks);
-    setActiveIdx(0);
-    setPhase('before');
-    setRecordedItems([]);
-    setRecordedCount(0);
-    setRecordedTitle('');
-    setRecordedWeatherMeta('');
-    setSavedLogId(null);
-    setQueuedOffline(false);
-    setSaving(false);
-    setUndoing(false);
-    savingRef.current = false;
-    undoingRef.current = false;
-    setErrorText('');
-    setUndoError('');
-    setCheckError('');
-
-    const seq = ++checkSeqRef.current;
-    const applyExistingLog = (existing: CalendarLogRow) => {
-      const resolvedItems = resolveExistingLogItems(existing, activeGarments, initialLooks);
+  const applyExistingLog = useCallback(
+    (
+      existing: CalendarLogRow,
+      activeGarments: readonly MorningLookGarment[],
+      activeLooks: readonly MorningLook[],
+      activeLang: string
+    ) => {
+      const resolvedItems = resolveExistingLogItems(existing, activeGarments, activeLooks);
       const count =
         resolvedItems.length > 0
           ? resolvedItems.length
@@ -324,6 +335,11 @@ export default function MorningLookSheet({
           ? `${Math.round(Number(existing.temp_c))}°`
           : '';
       const existingWeather = existingTemp || String(existing.weather_summary || '').trim();
+      setSavedLogSnapshot(null);
+      setQueuedOffline(false);
+      setUndoBlocked(false);
+      setUndoNotice('');
+      setCheckError('');
       setRecordedItems(resolvedItems);
       setRecordedCount(count);
       setRecordedTitle(
@@ -332,60 +348,133 @@ export default function MorningLookSheet({
       );
       setRecordedWeatherMeta(existingWeather);
       setPhase('existing');
-    };
+    },
+    []
+  );
 
-    if (browserOnly) {
-      try {
-        const logs = listDemoCalendarLogs(activeOwner);
-        const existing = logs.find(
-          (row) =>
-            String(row.worn_date || '').slice(0, 10) === activeTodayKey && row.status === 'worn'
-        );
-        if (existing) applyExistingLog(existing);
-      } catch {
-        setCheckError(
+  const startForDay = useCallback(
+    (nextDayKey: string, notice = '') => {
+      const activeLang = langRef.current;
+      const activeOwner = closetOwnerRef.current || 'sample';
+      const browserOnly = isBrowserOnlyRef.current;
+      const activeGarments = garmentsRef.current;
+      const initialLooks = looksRef.current.map((look) => ({
+        ...look,
+        items: [...look.items],
+        itemIds: [...look.itemIds],
+      }));
+
+      dayKeyRef.current = nextDayKey;
+      setDayKey(nextDayKey);
+      setSnapshotLooks(initialLooks);
+      setActiveIdx(0);
+      setPhase('before');
+      setRecordedItems([]);
+      setRecordedCount(0);
+      setRecordedTitle('');
+      setRecordedWeatherMeta('');
+      setSavedLogSnapshot(null);
+      setQueuedOffline(false);
+      setUndoBlocked(false);
+      setUndoNotice('');
+      setDayChangedNotice(notice);
+      setSaving(false);
+      setUndoing(false);
+      savingRef.current = false;
+      undoingRef.current = false;
+      setErrorText('');
+      setUndoError('');
+      setCheckError('');
+
+      const seq = ++checkSeqRef.current;
+
+      if (browserOnly) {
+        setCheckingToday(false);
+        try {
+          const logs = listDemoCalendarLogs(activeOwner);
+          const existing = logs.find(
+            (row) =>
+              String(row.worn_date || '').slice(0, 10) === nextDayKey && row.status === 'worn'
+          );
+          if (existing) applyExistingLog(existing, activeGarments, initialLooks, activeLang);
+        } catch {
+          setCheckError(
+            tx(
+              activeLang,
+              '오늘 기록이 있는지 확인하지 못했어요.',
+              'Could not check if today is already logged.'
+            )
+          );
+        }
+        return;
+      }
+
+      setCheckingToday(true);
+      apiFetch<{ logs?: CalendarLogRow[] }>(`/calendar?closet=${encodeURIComponent(activeOwner)}`)
+        .then((res) => {
+          if (!openRef.current || seq !== checkSeqRef.current || savingRef.current) return;
+          const rows = Array.isArray(res?.logs) ? res.logs : [];
+          const existing = rows.find(
+            (row) =>
+              row &&
+              String(row.worn_date || '').slice(0, 10) === nextDayKey &&
+              row.status === 'worn'
+          );
+          if (existing) applyExistingLog(existing, activeGarments, initialLooks, activeLang);
+        })
+        .catch(() => {
+          if (!openRef.current || seq !== checkSeqRef.current || savingRef.current) return;
+          setCheckError(
+            tx(
+              activeLang,
+              '오늘 기록이 있는지 확인하지 못했어요.',
+              'Could not check if today is already logged.'
+            )
+          );
+        })
+        .finally(() => {
+          if (openRef.current && seq === checkSeqRef.current) setCheckingToday(false);
+        });
+    },
+    [applyExistingLog]
+  );
+
+  // Snapshot looks & inspect today's existing wear log when the sheet opens
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      checkSeqRef.current += 1;
+      return undefined;
+    }
+    if (wasOpenRef.current) return undefined;
+    wasOpenRef.current = true;
+    startForDay(todayKeyRef.current, '');
+    return undefined;
+  }, [open, startForDay]);
+
+  // Reset to the new day when the page returns to view after midnight
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (savingRef.current || undoingRef.current) return;
+      const nowKey = getLocalDateKey();
+      if (nowKey !== dayKeyRef.current) {
+        startForDay(
+          nowKey,
           tx(
-            activeLang,
-            '오늘 기록이 있는지 확인하지 못했어요.',
-            'Could not check if today is already logged.'
+            langRef.current,
+            '날짜가 바뀌어 오늘 기록을 다시 확인했어요.',
+            'The date changed, so today was checked again.'
           )
         );
       }
-      return undefined;
-    }
-
-    let cancelled = false;
-    setCheckingToday(true);
-    apiFetch<{ logs?: CalendarLogRow[] }>(`/calendar?closet=${encodeURIComponent(activeOwner)}`)
-      .then((res) => {
-        if (cancelled || seq !== checkSeqRef.current || savingRef.current) return;
-        const rows = Array.isArray(res?.logs) ? res.logs : [];
-        const existing = rows.find(
-          (row) =>
-            row &&
-            String(row.worn_date || '').slice(0, 10) === activeTodayKey &&
-            row.status === 'worn'
-        );
-        if (existing) applyExistingLog(existing);
-      })
-      .catch(() => {
-        if (cancelled || seq !== checkSeqRef.current || savingRef.current) return;
-        setCheckError(
-          tx(
-            activeLang,
-            '오늘 기록이 있는지 확인하지 못했어요.',
-            'Could not check if today is already logged.'
-          )
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setCheckingToday(false);
-      });
-
-    return () => {
-      cancelled = true;
     };
-  }, [open]);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [open, startForDay]);
 
   const scrollToLook = useCallback(
     (nextIdx: number) => {
@@ -440,12 +529,31 @@ export default function MorningLookSheet({
 
   const handleSaveWornToday = useCallback(async () => {
     if (savingRef.current || saving || checkingToday || !currentLook || currentLook.itemIds.length === 0) return;
+
+    const nowKey = getLocalDateKey();
+    if (nowKey !== dayKeyRef.current) {
+      startForDay(
+        nowKey,
+        tx(
+          lang,
+          '날짜가 바뀌어 오늘 기록을 다시 확인했어요.',
+          'The date changed, so today was checked again.'
+        )
+      );
+      return;
+    }
+
     savingRef.current = true;
     setSaving(true);
     setErrorText('');
     setUndoError('');
+    setUndoNotice('');
+    setUndoBlocked(false);
+    setCheckError('');
+    setDayChangedNotice('');
     checkSeqRef.current += 1;
 
+    const activeDayKey = dayKeyRef.current;
     const noteTitle = resolveLookName(currentLook, lang);
     const owner = closetOwner || 'sample';
     const weatherSummary = weatherView.known ? weatherView.condition : '';
@@ -453,15 +561,26 @@ export default function MorningLookSheet({
     const metaWeather = weatherView.known
       ? [lang === 'en' ? localizeOutfitTitle(weatherView.place, 'en') : weatherView.place, weatherView.temp].filter(Boolean).join(' ')
       : '';
+    const itemIdsToSave = [...currentLook.itemIds];
 
     try {
       if (isBrowserOnly) {
+        // Read and write in one synchronous step so another tab's entry is detected immediately.
+        const latestLogs = listDemoCalendarLogs(owner);
+        const existing = latestLogs.find(
+          (row) =>
+            String(row.worn_date || '').slice(0, 10) === activeDayKey && row.status === 'worn'
+        );
+        if (existing) {
+          applyExistingLog(existing, garmentsRef.current, snapshotLooks, lang);
+          return;
+        }
         const savedRow = saveDemoCalendarLog({
           closet_owner: owner,
-          worn_date: todayKey,
+          worn_date: activeDayKey,
           outfit_id: null,
           status: 'worn',
-          item_ids: [...currentLook.itemIds],
+          item_ids: itemIdsToSave,
           weather_summary: weatherSummary,
           temp_c: tempC,
           note: noteTitle,
@@ -473,10 +592,14 @@ export default function MorningLookSheet({
           );
           return;
         }
-        setSavedLogId(savedRow.id);
+        setSavedLogSnapshot({
+          id: savedRow.id,
+          wornDate: String(savedRow.worn_date || activeDayKey).slice(0, 10),
+          itemIds: [...savedRow.item_ids],
+        });
         setQueuedOffline(false);
         setRecordedItems([...currentLook.items]);
-        setRecordedCount(currentLook.itemIds.length || currentLook.items.length);
+        setRecordedCount(itemIdsToSave.length || currentLook.items.length);
         setRecordedTitle(noteTitle);
         setRecordedWeatherMeta(metaWeather);
         setPhase('saved');
@@ -491,13 +614,14 @@ export default function MorningLookSheet({
           method: 'POST',
           body: JSON.stringify({
             closet_owner: owner,
-            worn_date: todayKey,
+            worn_date: activeDayKey,
             outfit_id: null,
-            item_ids: [...currentLook.itemIds],
+            item_ids: itemIdsToSave,
             status: 'worn',
             weather_summary: weatherSummary,
             temp_c: tempC,
             note: noteTitle,
+            only_if_no_worn_log: true,
           }),
         }
       );
@@ -506,16 +630,45 @@ export default function MorningLookSheet({
       const returnedId =
         !isQueued && res?.id != null && Number.isFinite(Number(res.id)) ? Number(res.id) : null;
 
-      setSavedLogId(returnedId);
+      setSavedLogSnapshot(
+        returnedId !== null
+          ? { id: returnedId, wornDate: activeDayKey, itemIds: itemIdsToSave }
+          : null
+      );
       setQueuedOffline(isQueued);
       setRecordedItems([...currentLook.items]);
-      setRecordedCount(currentLook.itemIds.length || currentLook.items.length);
+      setRecordedCount(itemIdsToSave.length || currentLook.items.length);
       setRecordedTitle(noteTitle);
       setRecordedWeatherMeta(metaWeather);
       setPhase('saved');
       triggerHaptic('medium');
       onSaved?.();
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.data?.error === 'ALREADY_LOGGED') {
+        const serverLog = err.data.log;
+        if (serverLog && typeof serverLog === 'object') {
+          applyExistingLog(serverLog as CalendarLogRow, garmentsRef.current, snapshotLooks, lang);
+          return;
+        }
+        try {
+          const refreshed = await apiFetch<{ logs?: CalendarLogRow[] }>(
+            `/calendar?closet=${encodeURIComponent(owner)}`
+          );
+          const rows = Array.isArray(refreshed?.logs) ? refreshed.logs : [];
+          const existing = rows.find(
+            (row) =>
+              row &&
+              String(row.worn_date || '').slice(0, 10) === activeDayKey &&
+              row.status === 'worn'
+          );
+          if (existing) {
+            applyExistingLog(existing, garmentsRef.current, snapshotLooks, lang);
+            return;
+          }
+        } catch {
+          // Fall through to retry message below
+        }
+      }
       triggerHaptic('warning');
       setErrorText(
         tx(lang, '기록하지 못했어요. 다시 눌러 주세요.', 'Could not save this log. Please try again.')
@@ -524,17 +677,69 @@ export default function MorningLookSheet({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [saving, checkingToday, currentLook, lang, closetOwner, weatherView, isBrowserOnly, todayKey, onSaved]);
+  }, [
+    saving,
+    checkingToday,
+    currentLook,
+    lang,
+    closetOwner,
+    weatherView,
+    isBrowserOnly,
+    snapshotLooks,
+    applyExistingLog,
+    startForDay,
+    onSaved,
+  ]);
 
   const handleUndo = useCallback(async () => {
-    if (undoingRef.current || undoing || queuedOffline || savedLogId === null) return;
+    if (undoingRef.current || undoing || queuedOffline || undoBlocked || !savedLogSnapshot) return;
     undoingRef.current = true;
     let undoQueued = false;
     setUndoing(true);
     setUndoError('');
+    setUndoNotice('');
+
+    const owner = closetOwner || 'sample';
+    const snapshot = savedLogSnapshot;
+    const resetToBefore = (notice = '') => {
+      setSavedLogSnapshot(null);
+      setQueuedOffline(false);
+      setUndoBlocked(false);
+      setUndoNotice('');
+      setRecordedItems([]);
+      setRecordedCount(0);
+      setRecordedTitle('');
+      setRecordedWeatherMeta('');
+      setCheckError(notice);
+      setPhase('before');
+    };
+    const blockUndoAsChanged = () => {
+      setUndoBlocked(true);
+      setUndoNotice(
+        tx(
+          lang,
+          '다른 화면에서 고친 기록이라 여기서는 되돌리지 않아요. 캘린더에서 고쳐 주세요.',
+          'This log was edited on another screen, so it will not be undone here. Please edit it in Calendar.'
+        )
+      );
+      triggerHaptic('warning');
+    };
+    const goneNotice = tx(lang, '이미 지워진 기록이에요.', 'This log was already deleted.');
+
     try {
       if (isBrowserOnly) {
-        const deleted = deleteDemoCalendarLog(savedLogId);
+        const latestLogs = listDemoCalendarLogs(owner);
+        const stored = latestLogs.find((row) => Number(row.id) === snapshot.id);
+        if (!stored) {
+          resetToBefore(goneNotice);
+          onSaved?.();
+          return;
+        }
+        if (!doesStoredLogMatchSnapshot(stored, snapshot)) {
+          blockUndoAsChanged();
+          return;
+        }
+        const deleted = deleteDemoCalendarLog(snapshot.id);
         if (!deleted) {
           triggerHaptic('warning');
           setUndoError(
@@ -543,25 +748,50 @@ export default function MorningLookSheet({
           return;
         }
       } else {
-        const res = await apiFetch<{ offlineQueued?: boolean }>(`/calendar/${savedLogId}`, {
+        const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        if (isOnline) {
+          const latestRes = await apiFetch<{
+            logs?: CalendarLogRow[];
+            _fromOfflineCache?: boolean;
+          }>(`/calendar?closet=${encodeURIComponent(owner)}`);
+          if (!latestRes?._fromOfflineCache) {
+            const rows = Array.isArray(latestRes?.logs) ? latestRes.logs : [];
+            const stored = rows.find((row) => row && Number(row.id) === snapshot.id);
+            if (!stored) {
+              resetToBefore(goneNotice);
+              onSaved?.();
+              return;
+            }
+            if (!doesStoredLogMatchSnapshot(stored, snapshot)) {
+              blockUndoAsChanged();
+              return;
+            }
+          }
+        }
+        const res = await apiFetch<{ offlineQueued?: boolean }>(`/calendar/${snapshot.id}`, {
           method: 'DELETE',
         });
         undoQueued = Boolean(res?.offlineQueued);
       }
-      setSavedLogId(null);
-      setQueuedOffline(false);
-      setRecordedItems([]);
-      setRecordedCount(0);
-      setRecordedTitle('');
-      setRecordedWeatherMeta('');
-      setPhase('before');
+
+      if (undoQueued) {
+        setSavedLogSnapshot(null);
+        setQueuedOffline(false);
+        setUndoBlocked(false);
+        setUndoNotice('');
+        setPhase('undo_queued');
+        triggerHaptic('selection');
+        onSaved?.();
+        showToast?.(
+          tx(lang, '연결되면 기록을 되돌릴게요.', 'The log will be removed once you are back online.')
+        );
+        return;
+      }
+
+      resetToBefore('');
       triggerHaptic('selection');
       onSaved?.();
-      showToast?.(
-        undoQueued
-          ? tx(lang, '연결되면 기록을 되돌릴게요.', 'The log will be removed once you are back online.')
-          : tx(lang, '기록을 되돌렸어요.', 'Wear log removed.')
-      );
+      showToast?.(tx(lang, '기록을 되돌렸어요.', 'Wear log removed.'));
     } catch {
       triggerHaptic('warning');
       setUndoError(
@@ -571,14 +801,17 @@ export default function MorningLookSheet({
       undoingRef.current = false;
       setUndoing(false);
     }
-  }, [undoing, queuedOffline, savedLogId, isBrowserOnly, onSaved, showToast, lang]);
+  }, [undoing, queuedOffline, undoBlocked, savedLogSnapshot, closetOwner, isBrowserOnly, onSaved, showToast, lang]);
 
   if (!open || typeof document === 'undefined') return null;
 
-  const isAfterState = phase === 'saved' || phase === 'existing';
-  const showUndo = phase === 'saved' && !queuedOffline && savedLogId !== null;
-  const headerDateLabel = formatMorningDate(todayKey, lang, true);
-  const shortDateLabel = formatMorningDate(todayKey, lang, false);
+  const isUndoQueued = phase === 'undo_queued';
+  const isQueuedSave = phase === 'saved' && queuedOffline;
+  const isPendingState = isQueuedSave || isUndoQueued;
+  const isAfterState = phase === 'saved' || phase === 'existing' || isUndoQueued;
+  const showUndo = phase === 'saved' && !queuedOffline && !undoBlocked && savedLogSnapshot !== null;
+  const headerDateLabel = formatMorningDate(dayKey, lang, true);
+  const shortDateLabel = formatMorningDate(dayKey, lang, false);
   const placeLabel = lang === 'en' ? localizeOutfitTitle(weatherView.place, 'en') : weatherView.place;
   const weatherLeftText = [
     [placeLabel, weatherView.temp].filter(Boolean).join(' '),
@@ -657,6 +890,12 @@ export default function MorningLookSheet({
               </div>
             )}
           </div>
+
+          {dayChangedNotice && (
+            <p className="morning-inline-notice" role="status" data-morning-day-changed="true">
+              {dayChangedNotice}
+            </p>
+          )}
 
           {!isAfterState && checkError && (
             <p className="morning-inline-notice" role="status">
@@ -837,27 +1076,39 @@ export default function MorningLookSheet({
           )}
 
           {isAfterState && (
-            <div className="morning-recorded-wrap" data-morning-look-recorded="true">
+            <div
+              className="morning-recorded-wrap"
+              data-morning-look-recorded={isUndoQueued ? undefined : 'true'}
+              data-morning-look-undo-queued={isUndoQueued ? 'true' : undefined}
+            >
               <section
                 className="morning-recorded-card"
                 aria-label={tx(lang, '오늘 착용 기록', 'Today wear log')}
               >
                 <div className="morning-recorded-head">
                   <span className="morning-recorded-check" aria-hidden="true">
-                    <Check size={17} strokeWidth={2.6} />
+                    {isPendingState ? (
+                      <Clock size={17} strokeWidth={2.2} />
+                    ) : (
+                      <Check size={17} strokeWidth={2.6} />
+                    )}
                   </span>
                   <div className="morning-recorded-head-text">
                     <h3 className="morning-recorded-title">
-                      {phase === 'existing'
-                        ? tx(lang, '오늘 기록이 있어요', 'Logged for today')
-                        : tx(lang, '오늘 입은 옷으로 기록했어요', 'Logged as worn today')}
+                      {isUndoQueued
+                        ? tx(lang, '연결되면 기록을 되돌릴게요', 'Will undo once connected')
+                        : phase === 'existing'
+                          ? tx(lang, '오늘 기록이 있어요', 'Logged for today')
+                          : isQueuedSave
+                            ? tx(lang, '연결되면 기록할게요', 'Will log once connected')
+                            : tx(lang, '오늘 입은 옷으로 기록했어요', 'Logged as worn today')}
                     </h3>
                     <span className="morning-recorded-meta tabular-nums">
                       {[shortDateLabel, recordedWeatherMeta].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                   <span className="morning-recorded-status-pill">
-                    {tx(lang, '착용', 'Worn')}
+                    {isPendingState ? tx(lang, '대기', 'Pending') : tx(lang, '착용', 'Worn')}
                   </span>
                 </div>
 
@@ -868,7 +1119,11 @@ export default function MorningLookSheet({
                     {recordedTitle || tx(lang, '오늘의 코디', 'Today Look')}
                   </span>
                   <span className="morning-recorded-look-count tabular-nums">
-                    {tx(lang, `${recordedCount}벌 기록됨`, `${recordedCount} logged`)}
+                    {isUndoQueued
+                      ? tx(lang, `${recordedCount}벌 되돌리기 대기`, `${recordedCount} waiting to undo`)
+                      : isQueuedSave
+                        ? tx(lang, `${recordedCount}벌 저장 대기`, `${recordedCount} waiting to save`)
+                        : tx(lang, `${recordedCount}벌 기록됨`, `${recordedCount} logged`)}
                   </span>
                 </div>
 
@@ -903,9 +1158,29 @@ export default function MorningLookSheet({
                   </div>
                 )}
 
-                {queuedOffline && (
+                {isQueuedSave && (
                   <p className="morning-inline-notice is-flush" role="status">
-                    {tx(lang, '연결되면 저장할게요.', 'Will save once you are back online.')}
+                    {tx(
+                      lang,
+                      '아직 저장되지 않았어요. 연결되면 이 기기에서 보내요.',
+                      'Not saved yet. This device will send it when connected.'
+                    )}
+                  </p>
+                )}
+
+                {isUndoQueued && (
+                  <p className="morning-inline-notice is-flush" role="status">
+                    {tx(
+                      lang,
+                      '아직 되돌리지 않았어요. 연결되면 이 기기에서 보내요.',
+                      'Not removed yet. This device will send the undo when connected.'
+                    )}
+                  </p>
+                )}
+
+                {undoNotice && (
+                  <p className="morning-inline-notice is-flush" role="status">
+                    {undoNotice}
                   </p>
                 )}
 

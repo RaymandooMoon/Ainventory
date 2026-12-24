@@ -21,6 +21,37 @@ export type DemoCalendarLog = {
 
 export const DEMO_CALENDAR_STORAGE_KEY = 'ainventory_demo_calendar_v1';
 const MAX_ENTRIES = 200;
+const DEMO_ID_RAND_SPAN = 1000;
+let lastDemoIdMag = 0;
+
+function randomInt(maxExclusive: number): number {
+  try {
+    const cryptoObj = globalThis.crypto;
+    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      cryptoObj.getRandomValues(buf);
+      return buf[0] % maxExclusive;
+    }
+  } catch {
+    // Fallback below
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+function nextDemoCalendarLogId(rows: readonly DemoCalendarLog[]): number {
+  const usedIds = new Set(rows.map((row) => Number(row.id)));
+  const timeBase = Date.now() * DEMO_ID_RAND_SPAN;
+  let mag = timeBase > lastDemoIdMag ? timeBase + randomInt(DEMO_ID_RAND_SPAN) : lastDemoIdMag + 1;
+  if (!Number.isSafeInteger(-mag) || mag <= 0) {
+    const minExisting = Math.min(0, ...rows.map((row) => Number(row.id) || 0));
+    mag = Math.max(Math.abs(minExisting), lastDemoIdMag) + 1;
+  }
+  while (usedIds.has(-mag)) {
+    mag += 1;
+  }
+  lastDemoIdMag = mag;
+  return -mag;
+}
 
 function readAll(): DemoCalendarLog[] {
   try {
@@ -61,10 +92,7 @@ export function saveDemoCalendarLog(
   const rows = readAll();
   const existingIndex =
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
-  const id =
-    existingIndex >= 0
-      ? Number(rows[existingIndex].id)
-      : Math.min(0, ...rows.map((row) => Number(row.id) || 0)) - 1;
+  const id = existingIndex >= 0 ? Number(rows[existingIndex].id) : nextDemoCalendarLogId(rows);
   const row: DemoCalendarLog = {
     id,
     closet_owner: String(input.closet_owner || 'sample'),

@@ -37,6 +37,24 @@ export function registerCalendarRoutes(router, deps) {
     canWriteClosetOwner,
   } = deps;
 
+  async function loadCalendarGarmentMap(closets) {
+    const garmentInSpec = buildClosetInClause(closets, 'closet_owner');
+    const garmentRows = await db
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
+    return new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
+  }
+
+  function formatCalendarLogRow(log, garmentMap) {
+    const ids = safeParseJsonArray(log.item_ids, []).map(Number).filter(Boolean);
+    return {
+      ...log,
+      status: log.status || 'worn',
+      item_ids: ids,
+      items: ids.map((id) => garmentMap.get(id)).filter(Boolean),
+    };
+  }
+
   // Calendar / OOTD Wear Logs + Future Outfit Reservations (Requirement 7.a)
   router.get('/calendar', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
@@ -56,21 +74,8 @@ export function registerCalendarRoutes(router, deps) {
         ...(req.userClosetAuth?.realClosets || []),
       ])
     );
-    const garmentInSpec = buildClosetInClause(realGarmentClosets, 'closet_owner');
-    const garmentRows = await db
-      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
-      .all(...garmentInSpec.params);
-    const garmentMap = new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
-
-    const logs = rows.map((log) => {
-      const ids = safeParseJsonArray(log.item_ids, []).map(Number).filter(Boolean);
-      return {
-        ...log,
-        status: log.status || 'worn',
-        item_ids: ids,
-        items: ids.map((id) => garmentMap.get(id)).filter(Boolean),
-      };
-    });
+    const garmentMap = await loadCalendarGarmentMap(realGarmentClosets);
+    const logs = rows.map((log) => formatCalendarLogRow(log, garmentMap));
 
     res.json({ logs });
   });
@@ -129,7 +134,9 @@ export function registerCalendarRoutes(router, deps) {
       temp_c = null,
       note = '',
       status,
+      only_if_no_worn_log = false,
     } = req.body || {};
+    const onlyIfNoWornLog = only_if_no_worn_log === true;
 
     const authz = resolveAuthorizedClosets(req, closet_owner, { mode: 'write' });
     if (!authz.ok) {
@@ -185,8 +192,27 @@ export function registerCalendarRoutes(router, deps) {
           ? 'planned'
           : 'worn';
 
-    const insertedId = await db.transaction(async () => {
-      const insert = await db
+    const txOutcome = await db.transaction(async (txDb) => {
+      const conn = txDb || db;
+      if (onlyIfNoWornLog && resolvedStatus === 'worn') {
+        if (conn?.dialect === 'postgres') {
+          await conn
+            .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+            .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
+        }
+        const existingRow = await conn
+          .prepare(
+            `SELECT * FROM wear_logs
+             WHERE closet_owner = ? AND worn_date = ? AND status = 'worn'
+             ORDER BY id DESC LIMIT 1`
+          )
+          .get(targetCloset, cleanDate);
+        if (existingRow) {
+          return { alreadyLogged: true, existingRow };
+        }
+      }
+
+      const insert = await conn
         .prepare(`
           INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, weather_summary, temp_c, note, status)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -202,7 +228,7 @@ export function registerCalendarRoutes(router, deps) {
           resolvedStatus
         );
 
-      await reconcileCalendarMutationStatsInTx(db, {
+      await reconcileCalendarMutationStatsInTx(conn, {
         prevLog: null,
         nextLog: {
           closet_owner: targetCloset,
@@ -213,8 +239,24 @@ export function registerCalendarRoutes(router, deps) {
         },
       });
 
-      return insert.lastInsertRowid;
+      return { alreadyLogged: false, insertedId: insert.lastInsertRowid };
     });
+
+    if (txOutcome.alreadyLogged) {
+      const realGarmentClosets = Array.from(
+        new Set([
+          ...authz.closets.filter((c) => !isWishlistClosetKey(c)),
+          ...(req.userClosetAuth?.realClosets || []),
+        ])
+      );
+      const garmentMap = await loadCalendarGarmentMap(realGarmentClosets);
+      return res.status(409).json({
+        ok: false,
+        error: 'ALREADY_LOGGED',
+        log: formatCalendarLogRow(txOutcome.existingRow, garmentMap),
+      });
+    }
+    const insertedId = txOutcome.insertedId;
 
     let xpAward = null;
     if (

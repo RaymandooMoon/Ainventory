@@ -320,6 +320,102 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     assert.equal(g2Row.last_worn_date, '2026-11-29');
   });
 
+  it('enforces single worn log per day when POST /api/calendar passes only_if_no_worn_log: true', async () => {
+    const user = await registerEmailUser('calendar-once@example.com', '단일기록테스터');
+    const gRes = await createGarment(user.token, user.defaultCloset, '블랙 울 코트');
+    assert.equal(gRes.status, 201);
+    const garmentId = Number(gRes.body.garment?.id);
+
+    const postLog = (wornDate: string, extra: Record<string, unknown> = {}) =>
+      fetch(`${baseUrl}/api/calendar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          closet_owner: user.defaultCloset,
+          worn_date: wornDate,
+          item_ids: [garmentId],
+          status: 'worn',
+          weather_summary: '맑음',
+          temp_c: 5,
+          note: '아침 코디',
+          ...extra,
+        }),
+      });
+
+    // 1) Sequential posts with only_if_no_worn_log: true -> 201 then 409 ALREADY_LOGGED with GET shape log
+    const first = await postLog('2026-12-20', { only_if_no_worn_log: true });
+    assert.equal(first.status, 201);
+    const firstBody = (await first.json()) as { ok: boolean; id: number };
+    assert.equal(firstBody.ok, true);
+
+    const second = await postLog('2026-12-20', {
+      only_if_no_worn_log: true,
+      note: '두 번째 시도',
+    });
+    assert.equal(second.status, 409);
+    const secondBody = (await second.json()) as {
+      ok: boolean;
+      error: string;
+      log: {
+        id: number;
+        worn_date: string;
+        status: string;
+        item_ids: number[];
+        items: Array<{ id: number }>;
+        note: string;
+      };
+    };
+    assert.equal(secondBody.ok, false);
+    assert.equal(secondBody.error, 'ALREADY_LOGGED');
+    assert.equal(Number(secondBody.log.id), Number(firstBody.id));
+    assert.equal(secondBody.log.worn_date, '2026-12-20');
+    assert.equal(secondBody.log.status, 'worn');
+    assert.deepEqual(secondBody.log.item_ids, [garmentId]);
+    assert.equal(Array.isArray(secondBody.log.items), true);
+    assert.equal(secondBody.log.items.length, 1);
+    assert.equal(Number(secondBody.log.items[0].id), garmentId);
+    assert.equal(secondBody.log.note, '아침 코디');
+
+    // 2) Two simultaneous posts with only_if_no_worn_log: true -> exactly one log
+    const [raceA, raceB] = await Promise.all([
+      postLog('2026-12-21', { only_if_no_worn_log: true }),
+      postLog('2026-12-21', { only_if_no_worn_log: true }),
+    ]);
+    const sortedStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+    assert.deepEqual(sortedStatuses, [201, 409]);
+    const winner = raceA.status === 201 ? raceA : raceB;
+    const loser = raceA.status === 409 ? raceA : raceB;
+    const winnerBody = (await winner.json()) as { id: number };
+    const loserBody = (await loser.json()) as { error: string; log: { id: number } };
+    assert.equal(loserBody.error, 'ALREADY_LOGGED');
+    assert.equal(Number(loserBody.log.id), Number(winnerBody.id));
+
+    // 3) Without only_if_no_worn_log -> two logs on the same day remain allowed
+    const freeA = await postLog('2026-12-22');
+    const freeB = await postLog('2026-12-22');
+    assert.equal(freeA.status, 201);
+    assert.equal(freeB.status, 201);
+    const freeABody = (await freeA.json()) as { id: number };
+    const freeBBody = (await freeB.json()) as { id: number };
+    assert.notEqual(Number(freeABody.id), Number(freeBBody.id));
+
+    const calRes = await fetch(
+      `${baseUrl}/api/calendar?closet=${encodeURIComponent(user.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${user.token}` } }
+    );
+    assert.equal(calRes.status, 200);
+    const calBody = (await calRes.json()) as { logs: Array<{ worn_date: string; status: string }> };
+    const countFor = (date: string) =>
+      calBody.logs.filter((l) => String(l.worn_date).slice(0, 10) === date && l.status === 'worn')
+        .length;
+    assert.equal(countFor('2026-12-20'), 1);
+    assert.equal(countFor('2026-12-21'), 1);
+    assert.equal(countFor('2026-12-22'), 2);
+  });
+
   it('produces real Shared Closet partnerInsight for co-members in POST /api/shopping/analyze', async () => {
     const alice = await registerEmailUser('alice-shared@example.com', '민지');
     const bob = await registerEmailUser('bob-shared@example.com', '준호');

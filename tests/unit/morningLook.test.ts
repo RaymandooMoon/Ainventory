@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  MORNING_WEATHER_MAX_AGE_MS,
   buildMorningLooks,
   describeMorningWeather,
+  isTodayLiveWeatherPayload,
   morningShownKey,
   pickHeadlineItems,
   shouldAutoOpenMorning,
@@ -145,7 +147,7 @@ describe('morningLook pure service helpers', () => {
       weatherUnavailable: false,
       fetchedAt: 1766540000000,
     };
-    const koView = describeMorningWeather(rescued, 'ko');
+    const koView = describeMorningWeather(rescued, 'ko', rescued.fetchedAt + 60_000);
     assert.equal(koView.known, true);
     assert.equal(koView.place, '서울');
     assert.equal(koView.temp, '4°');
@@ -153,10 +155,90 @@ describe('morningLook pure service helpers', () => {
     assert.equal(koView.range, '1° / 7°');
     assert.equal(koView.summary.includes('체감'), false);
 
-    const enView = describeMorningWeather({ ...rescued, feelsLikeTemp: 1 }, 'en');
+    const enView = describeMorningWeather(
+      { ...rescued, feelsLikeTemp: 1 },
+      'en',
+      rescued.fetchedAt + 60_000
+    );
     assert.equal(enView.known, true);
     assert.equal(enView.condition, 'Partly Cloudy');
     assert.equal(enView.summary.includes('Feels'), false);
+  });
+
+  it('describeMorningWeather treats simulated or stale (>3h) weather as unknown', () => {
+    const baseNow = 1766540000000 + 60_000;
+    const baseWeather = {
+      cityName: '서울',
+      condition: '맑음',
+      currentTemp: 6,
+      tempMin: 2,
+      tempMax: 9,
+      isSimulated: false,
+      fallbackUsed: false,
+      weatherUnavailable: false,
+      fetchedAt: baseNow,
+    };
+
+    const simulated = describeMorningWeather({ ...baseWeather, isSimulated: true }, 'ko', baseNow);
+    assert.equal(simulated.known, false);
+    assert.equal(/\d/.test(simulated.summary), false);
+
+    const atLimit = describeMorningWeather(
+      { ...baseWeather, fetchedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS },
+      'ko',
+      baseNow
+    );
+    assert.equal(atLimit.known, true);
+
+    const stale = describeMorningWeather(
+      { ...baseWeather, fetchedAt: baseNow - MORNING_WEATHER_MAX_AGE_MS - 1 },
+      'ko',
+      baseNow
+    );
+    assert.equal(stale.known, false);
+    assert.equal(/\d/.test(stale.summary), false);
+
+    const badTimestamp = describeMorningWeather(
+      { ...baseWeather, fetchedAt: Number.NaN },
+      'ko',
+      baseNow
+    );
+    assert.equal(badTimestamp.known, false);
+  });
+
+  it('isTodayLiveWeatherPayload allows only live non-simulated today (or missing dayTarget) payloads', () => {
+    assert.equal(
+      isTodayLiveWeatherPayload({
+        weather: { scenarioKey: 'live', dayTarget: 'today', isSimulated: false },
+      }),
+      true
+    );
+    assert.equal(
+      isTodayLiveWeatherPayload({
+        weather: { scenarioKey: 'live' },
+      }),
+      true
+    );
+    assert.equal(isTodayLiveWeatherPayload(null), false);
+    assert.equal(isTodayLiveWeatherPayload({}), false);
+    assert.equal(
+      isTodayLiveWeatherPayload({
+        weather: { scenarioKey: 'rainy_cool', dayTarget: 'today', isSimulated: false },
+      }),
+      false
+    );
+    assert.equal(
+      isTodayLiveWeatherPayload({
+        weather: { scenarioKey: 'live', dayTarget: 'tomorrow', isSimulated: false },
+      }),
+      false
+    );
+    assert.equal(
+      isTodayLiveWeatherPayload({
+        weather: { scenarioKey: 'live', dayTarget: 'today', isSimulated: true },
+      }),
+      false
+    );
   });
 
   it('shouldAutoOpenMorning enforces 05:00 to 10:59 local time and blocks sample or already shown users', () => {

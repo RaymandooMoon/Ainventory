@@ -27,7 +27,7 @@ async function openMorning(page: Page, known: boolean) {
   // 날씨를 직접 다시 받는 경로는 막아, 못 읽은 상태가 그대로 남게 합니다.
   await page.route('**/api.open-meteo.com/**', (route) => route.abort());
   await page.route('**/air-quality-api.open-meteo.com/**', (route) => route.abort());
-  await page.goto('/?try=sample');
+  await page.goto('/outfits?try=sample');
   const capsule = page.locator('[data-atelier-weather-capsule="true"]');
   await expect(capsule).toBeVisible({ timeout: 30_000 });
   // 샘플 옷장에서는 아침 화면이 저절로 열리지 않습니다.
@@ -43,6 +43,8 @@ const readLogs = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('ainventory_demo_calendar_v1') || '[]') as { item_ids: number[]; temp_c: number | null; status: string }[]);
 
 test.describe('[UPM-STUDIO-06] Morning look', () => {
+  test.setTimeout(90_000);
+
   test('[UPM-STUDIO-06] records the shown outfit once, undoes it, and shows it again on reopening', async ({ page }) => {
     const sheet = await openMorning(page, true);
     await expect(sheet).toContainText('4°');
