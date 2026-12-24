@@ -1,3 +1,6 @@
+import { DEFAULT_CITIES } from '../components/studio/outfitStudioConstants.ts';
+import { resolveStudioCityDisplayLabel } from '../components/studio/outfitStudioFormatters.ts';
+import { PERSONAL_COLOR_CATALOG } from '../shared/garmentTaxonomy.js';
 import type {
   SelectedTpoPlace,
   StylingDensityPreference,
@@ -27,6 +30,21 @@ const DENSITY_EN: Record<string, string> = {
   balanced: 'Balanced',
   layered: 'Layered',
 };
+
+const HANGUL = /\p{Script=Hangul}/u;
+
+function englishPlaceName(name: string): string {
+  if (!HANGUL.test(name)) return name;
+  const normalize = (value: string) => value.replace(/\s*·\s*/g, ' ').trim();
+  const city = DEFAULT_CITIES.find(({ name: label }) => normalize(label) === normalize(name));
+  const result = resolveStudioCityDisplayLabel({
+    cityKey: city?.key ?? '',
+    cities: DEFAULT_CITIES,
+    weather: { cityName: name },
+    lang: 'en',
+  });
+  return !result.trim() || HANGUL.test(result) ? 'Your area' : result;
+}
 
 function collectEquippedGarments(slots: Record<string, any> | null | undefined): Record<string, any>[] {
   if (!slots || typeof slots !== 'object') return [];
@@ -92,10 +110,11 @@ export function buildOutfitRationaleNote({
   const isWindy = Boolean(weather?.isWindy);
 
   // 1. Place & TPO rationale
-  const placeName = selectedPlace?.name || weather?.cityName || (lang === 'en' ? 'Daily' : '데일리');
+  const rawPlace = selectedPlace?.name || weather?.cityName || (lang === 'en' ? 'Daily' : '데일리');
+  const placeName = lang === 'en' ? englishPlaceName(rawPlace) : rawPlace;
   const tpoText = selectedPlace
     ? lang === 'en'
-      ? `${selectedPlace.name} (${selectedPlace.tpoLabelEn}) — matched formality & silhouette to the destination.`
+      ? `${placeName} (${selectedPlace.tpoLabelEn}) — matched formality & silhouette to the destination.`
       : `${selectedPlace.name} · ${selectedPlace.tpoLabelKo} 분위기에 맞춰 실루엣과 포멀도를 조율했습니다.`
     : lang === 'en'
       ? `${placeName} daily schedule — balanced clean lines for versatile movement.`
@@ -118,7 +137,10 @@ export function buildOutfitRationaleNote({
   const uvPartKo = uvIndex !== null && uvIndex >= 6 ? ` · 자외선 높음(UV ${uvIndex})` : '';
   const uvPartEn = uvIndex !== null && uvIndex >= 6 ? ` · High UV (${uvIndex})` : '';
   const alertPartKo = primaryAlert?.title ? ` · ${primaryAlert.title} 보정 반영` : '';
-  const alertPartEn = primaryAlert?.title ? ` · Adjusted for ${primaryAlert.title}` : '';
+  const alertTitle = primaryAlert?.titleEn || primaryAlert?.title;
+  const alertPartEn = alertTitle
+    ? ` · Adjusted for ${HANGUL.test(alertTitle) ? 'Weather Advisory' : alertTitle}`
+    : '';
 
   const weatherSummary =
     actualTemp !== null || feelsLikeTemp !== null
@@ -165,9 +187,13 @@ export function buildOutfitRationaleNote({
         .filter(Boolean)
     )
   ).slice(0, 3);
-  const seasonLabel = String(
+  const seasonCode = String(
     skinProfile?.seasonLabel || skinProfile?.subType || skinProfile?.personalColor || ''
   ).trim();
+  const season = PERSONAL_COLOR_CATALOG[seasonCode as keyof typeof PERSONAL_COLOR_CATALOG];
+  const seasonLabel = lang === 'en'
+    ? season?.en ?? seasonCode.replaceAll('_', ' ')
+    : season?.ko ?? seasonCode;
   const colorSummary =
     lang === 'en'
       ? `${colorNames.length > 0 ? colorNames.join(' · ') : 'Neutral'} palette${
@@ -178,7 +204,7 @@ export function buildOutfitRationaleNote({
         } 얼굴 톤이 또렷해 보이도록 배색했습니다.`;
 
   const shortPlace = selectedPlace
-    ? `${selectedPlace.name} (${lang === 'en' ? selectedPlace.tpoLabelEn : selectedPlace.tpoLabelKo})`
+    ? `${lang === 'en' ? placeName : selectedPlace.name} (${lang === 'en' ? selectedPlace.tpoLabelEn : selectedPlace.tpoLabelKo})`
     : lang === 'en'
       ? 'Daily Look'
       : '데일리 코디';
