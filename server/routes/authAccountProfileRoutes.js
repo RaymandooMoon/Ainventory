@@ -9,7 +9,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import db, {
-  DATA_DIR,
   OUTBOX_DIR,
   getServerProfileConfig,
   hashPassword,
@@ -43,8 +42,13 @@ import { ensureChildProfilesTable } from '../childProfileService.js';
 import {
   collectUserVtonCacheKeys,
   purgeInvitationsAddressedToUser,
-  purgeVtonCacheKeys,
 } from '../accountErasureHelpers.js';
+import {
+  buildPendingStorageKeys,
+  enqueuePendingStorageDeletions,
+  ensurePendingStorageDeletionsTable,
+  processPendingStorageDeletionKeys,
+} from '../pendingStorageDeletionService.js';
 
 const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
 
@@ -261,7 +265,7 @@ async function collectClosetUploadUrls(closetsToPurge) {
   return Array.from(txUploads);
 }
 
-async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail) {
+async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix) {
   return db.transaction(async () => {
     const dedicated = await checkIsDedicatedCloset(closetKey, userId);
     const closetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
@@ -294,6 +298,14 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await deleteOptionalUserTableRow(db, 'DELETE FROM child_profiles WHERE parent_user_id = ?', userId);
     const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
     const feedbackFileKeysToCleanup = await purgeExtendedComplianceTables(userId, userEmail);
+    // DB 커밋과 같은 트랜잭션에 삭제할 저장소 키만 기록해 파일 정리가 유실되지 않게 한다.
+    const storageKeysToDelete = buildPendingStorageKeys({
+      uploadUrls: uploadUrlsToCleanup,
+      feedbackFileKeys: feedbackFileKeysToCleanup,
+      vtonCacheKeys: vtonCacheKeysToCleanup,
+      vtonOwnerPrefix: dedicated ? sanitizeOwnerPrefix(closetKey) : null,
+    });
+    await enqueuePendingStorageDeletions(db, storageKeysToDelete, new Date().toISOString());
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
     await db.prepare('DELETE FROM user_permission_overrides WHERE user_id = ?').run(userId);
@@ -302,9 +314,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await db.prepare('DELETE FROM users WHERE id = ?').run(userId);
     return {
       isDedicatedCloset: dedicated,
-      uploadUrlsToCleanup,
-      feedbackFileKeysToCleanup,
-      vtonCacheKeysToCleanup,
+      storageKeysToDelete,
     };
   });
 }
@@ -377,12 +387,16 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
   await deleteOptionalUserTableRow(db, 'DELETE FROM ai_usage_logs WHERE user_id = ?', strUserId);
   await deleteOptionalUserTableRow(db, 'DELETE FROM ai_quota_reservations WHERE user_id = ?', strUserId);
   const feedbackFileKeys = await collectFeedbackAttachmentKeys(strUserId, cleanEmail);
+  // 피드백 트리아지 메모와 경로에도 회원 정보가 남지 않도록 함께 비운다.
   await deleteOptionalUserTableRow(
     db,
     `UPDATE cbt_feedback_reports
      SET user_id = NULL, user_email = NULL, user_display_name = NULL,
          screenshot_key = NULL, attachment_keys_json = NULL,
-         device_info = NULL, diagnostics_json = NULL, message = '[deleted]', updated_at = ?
+         device_info = NULL, diagnostics_json = NULL,
+         triage_summary = NULL, triage_recommendation = NULL,
+         triage_plan_json = NULL, founder_note = NULL, route = NULL,
+         message = '[deleted]', updated_at = ?
      WHERE user_id = ? OR (? != '' AND lower(user_email) = ?)`,
     nowIso,
     strUserId,
@@ -390,27 +404,6 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
     cleanEmail
   );
   return feedbackFileKeys;
-}
-
-async function sweepAccountVtonCache(closetKey, sanitizeOwnerPrefix) {
-  const safeOwnerPrefix = sanitizeOwnerPrefix(closetKey);
-  try {
-    await storage.deleteVtonCacheByOwnerPrefix(safeOwnerPrefix);
-  } catch (err) {
-    console.warn('[AccountPurge] Failed to sweep storage vton-cache:', err?.message || err);
-  }
-  const vtonCacheDir = path.resolve(DATA_DIR, 'vton-cache');
-  try {
-    if (!fs.existsSync(vtonCacheDir)) return;
-    for (const entry of fs.readdirSync(vtonCacheDir)) {
-      if (entry.toLowerCase().startsWith(`${safeOwnerPrefix}-`)) {
-        const target = path.resolve(vtonCacheDir, entry);
-        if (target.startsWith(`${vtonCacheDir}${path.sep}`)) fs.rmSync(target, { force: true });
-      }
-    }
-  } catch (err) {
-    console.warn('[AccountPurge] Failed to sweep vton-cache:', err?.message || err);
-  }
 }
 
 async function cleanupAccountOutboxAndTokens(userRow, userId, rateBuckets, sanitizeSafeSlug) {
@@ -450,24 +443,20 @@ async function purgeUserAccountData(userRow, deps) {
   const userId = Number(userRow.id);
   // Child profiles may never have been created (feature flag off); make the purge's delete safe.
   await ensureChildProfilesTable(db);
+  await ensurePendingStorageDeletionsTable(db);
   // Revoke Sign in with Apple before the identity row (and its stored token) is gone.
   const appleRevocation = await revokeStoredAppleTokenForUser(db, userId);
 
   const closetKey = userRow.default_closet;
-  const { isDedicatedCloset, uploadUrlsToCleanup, feedbackFileKeysToCleanup, vtonCacheKeysToCleanup } =
-    await purgeAccountTransactional(userId, closetKey, buildWishlistClosetKey(userId), userRow.email);
-  for (const url of uploadUrlsToCleanup) await deps.unlinkUploadIfUnreferenced(url);
-  for (const fbKey of feedbackFileKeysToCleanup || []) {
-    try {
-      await storage.deleteUpload(path.basename(fbKey));
-    } catch (err) {
-      if (err?.code !== 'ENOENT') {
-        console.warn('[AccountPurge] Failed to delete feedback file:', err?.message || err);
-      }
-    }
-  }
-  if (isDedicatedCloset) await sweepAccountVtonCache(closetKey, deps.sanitizeOwnerPrefix);
-  await purgeVtonCacheKeys(vtonCacheKeysToCleanup);
+  const { isDedicatedCloset, storageKeysToDelete } = await purgeAccountTransactional(
+    userId,
+    closetKey,
+    buildWishlistClosetKey(userId),
+    userRow.email,
+    deps.sanitizeOwnerPrefix
+  );
+  // 커밋 직후 파일 삭제를 시도하고 실패한 키는 재시도 테이블에 남긴다.
+  await processPendingStorageDeletionKeys(db, storageKeysToDelete, { storage });
   forgetVtonTelemetryUser(userId);
   await cleanupAccountOutboxAndTokens(userRow, userId, deps.rateBuckets, deps.sanitizeSafeSlug);
   return { isDedicatedCloset, closetKey, appleRevocation };
@@ -545,10 +534,11 @@ async function handleDeleteAccount(req, res, deps) {
 async function resetSharedOnboardingDemoOnDelete(req, res, deps, userRow) {
   const userId = Number(userRow.id);
   const closetKey = userRow.default_closet || ONBOARDING_DEMO_CLOSET;
-  const uploadUrlsToCleanup = await collectClosetUploadUrls([closetKey]);
-  const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
   await ensureChildProfilesTable(db);
-  await db.transaction(async () => {
+  await ensurePendingStorageDeletionsTable(db);
+  const storageKeysToDelete = await db.transaction(async () => {
+    const uploadUrlsToCleanup = await collectClosetUploadUrls([closetKey]);
+    const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
     for (const table of CLOSET_PURGE_TABLES) {
       await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(closetKey);
     }
@@ -559,13 +549,18 @@ async function resetSharedOnboardingDemoOnDelete(req, res, deps, userRow) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }
     await deleteOptionalUserTableRow(db, 'DELETE FROM child_profiles WHERE parent_user_id = ?', userId);
+    const keys = buildPendingStorageKeys({
+      uploadUrls: uploadUrlsToCleanup,
+      vtonCacheKeys: vtonCacheKeysToCleanup,
+    });
+    await enqueuePendingStorageDeletions(db, keys, new Date().toISOString());
+    return keys;
   });
   await ensureFreshOnboardingDemoAccount();
   if (req.token) {
     await db.prepare('DELETE FROM sessions WHERE token IN (?, ?)').run(...sessionTokenLookupKeys(req.token));
   }
-  for (const url of uploadUrlsToCleanup) await deps.unlinkUploadIfUnreferenced(url);
-  await purgeVtonCacheKeys(vtonCacheKeysToCleanup);
+  await processPendingStorageDeletionKeys(db, storageKeysToDelete, { storage });
   forgetVtonTelemetryUser(userId);
   deps.clearSessionCookie(req, res);
   return res.json({

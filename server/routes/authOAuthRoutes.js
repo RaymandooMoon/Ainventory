@@ -14,6 +14,7 @@ import {
   createPkceChallenge,
   exchangeGoogleAuthCode,
   fetchGooglePeopleProfile,
+  isGooglePeopleScopesEnabled,
   resolveOAuthStateSecret,
   resolveOrCreateGoogleUser,
   resolvePublicOrigin,
@@ -628,8 +629,9 @@ async function exchangeAndVerifyGoogleCallback(req, oauthState, authCode, cfg, r
     return { ok: false, errorCode: 'invalid_google_token' };
   }
 
+  // People 스코프 플래그가 켜진 경우에만 Google People API를 호출한다.
   const peopleProfile =
-    accessToken && !oauthState.linkUserId
+    isGooglePeopleScopesEnabled() && accessToken && !oauthState.linkUserId
       ? await Promise.resolve(resolvers.googlePeopleFetcher(accessToken)).catch(() => ({
           gender: null,
           age: null,

@@ -13,6 +13,136 @@ const initializedDbs = new WeakSet();
 const jobBus = new EventEmitter();
 jobBus.setMaxListeners(128);
 
+// 이 시각 이후에 생성된 완료 피팅 작업만 결과 이미지 정리 대상이 된다.
+export const VTON_RESULT_RETENTION_START = '2026-12-25T00:00:00Z';
+export const VTON_RESULT_RETENTION_MS = 24 * 60 * 60 * 1000;
+export const VTON_RESULT_EXPIRED_REASON = 'vton_result_expired';
+
+const IMAGE_RESULT_FIELDS = new Set([
+  'compositeImageUrl',
+  'baseModelImageUrl',
+  'imageUrl',
+  'afterImageUrl',
+  'sheetImageUrl',
+  'panelImages',
+  'angleSlices',
+  'frontCutoutDataUrl',
+]);
+
+function isMissingTableError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return code === '42P01' || /no such table/i.test(msg);
+}
+
+function parseUtcTimestampMs(raw) {
+  if (typeof raw !== 'string') return Number.NaN;
+  const trimmed = raw.trim();
+  if (!trimmed) return Number.NaN;
+  // SQLite·Postgres 기본 UTC 형식(공백 구분)을 ISO UTC 문자열로 맞춘다.
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed;
+  return Date.parse(normalized);
+}
+
+function isImageDataUrl(value) {
+  return typeof value === 'string' && /^data:image\//i.test(value.trim());
+}
+
+// 결과 객체에서 이미지 필드와 data:image 문자열만 재귀적으로 비운다.
+function emptyImageValues(value, depth = 0) {
+  if (depth > 8 || value === null || value === undefined) {
+    return { value, changed: false };
+  }
+  if (typeof value === 'string') {
+    if (isImageDataUrl(value)) {
+      return { value: null, changed: true };
+    }
+    return { value, changed: false };
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      const res = emptyImageValues(item, depth + 1);
+      if (res.changed) changed = true;
+      return res.value;
+    });
+    return { value: changed ? next : value, changed };
+  }
+  if (typeof value === 'object') {
+    let changed = false;
+    /** @type {Record<string, unknown>} */
+    const next = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (IMAGE_RESULT_FIELDS.has(key)) {
+        if (child !== null && child !== undefined) {
+          next[key] = null;
+          changed = true;
+        } else {
+          next[key] = child;
+        }
+        continue;
+      }
+      const res = emptyImageValues(child, depth + 1);
+      if (res.changed) changed = true;
+      next[key] = res.value;
+    }
+    return { value: changed ? next : value, changed };
+  }
+  return { value, changed: false };
+}
+
+// 만료된 작업 결과에서 이미지만 비우고 클라이언트가 처리하는 폴백 형식으로 만든다.
+function buildExpiredResultJson(rawResultJson, nowIso) {
+  if (typeof rawResultJson !== 'string' || !rawResultJson.trim()) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(rawResultJson);
+  } catch {
+    if (!/data:image\//i.test(rawResultJson)) return null;
+    return JSON.stringify({
+      ok: false,
+      compositeImageUrl: null,
+      baseModelImageUrl: null,
+      geminiUsed: false,
+      fallbackReason: VTON_RESULT_EXPIRED_REASON,
+      resultExpired: true,
+      expiredAt: nowIso,
+    });
+  }
+
+  const { value: stripped, changed } = emptyImageValues(parsed);
+  if (!changed) return null;
+
+  if (!stripped || typeof stripped !== 'object' || Array.isArray(stripped)) {
+    return JSON.stringify({
+      ok: false,
+      compositeImageUrl: null,
+      baseModelImageUrl: null,
+      geminiUsed: false,
+      fallbackReason: VTON_RESULT_EXPIRED_REASON,
+      resultExpired: true,
+      expiredAt: nowIso,
+    });
+  }
+
+  const strippedObj = /** @type {Record<string, unknown>} */ (stripped);
+  const existingReason =
+    typeof strippedObj.fallbackReason === 'string' && strippedObj.fallbackReason.trim()
+      ? strippedObj.fallbackReason
+      : VTON_RESULT_EXPIRED_REASON;
+
+  return JSON.stringify({
+    ...strippedObj,
+    compositeImageUrl: null,
+    geminiUsed: false,
+    fallbackReason: existingReason,
+    resultExpired: true,
+    expiredAt: nowIso,
+  });
+}
+
 export async function ensureVtonJobsTable(db) {
   if (!db || typeof db.exec !== 'function') return;
 
@@ -36,6 +166,11 @@ export async function ensureVtonJobsTable(db) {
   await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_vton_jobs_user_created
       ON vton_jobs (user_id, created_at)
+  `);
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_vton_jobs_status_created
+      ON vton_jobs (status, created_at)
   `);
 
   initializedDbs.add(db);
@@ -232,4 +367,65 @@ export async function enqueueVtonJob(
   });
 
   return initialJob;
+}
+
+// 24시간이 지난 완료 피팅 작업의 결과 이미지 데이터만 비운다.
+export async function sweepExpiredVtonJobResults(db, nowMs = Date.now()) {
+  if (!db || typeof db.prepare !== 'function') {
+    return { sweptCount: 0 };
+  }
+  const effectiveNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const retentionStartMs = Date.parse(VTON_RESULT_RETENTION_START);
+  const cutoffMs = effectiveNowMs - VTON_RESULT_RETENTION_MS;
+  // 기준 시각 이후 생성된 작업이 아직 24시간을 넘길 수 없으면 바로 종료한다.
+  if (!Number.isFinite(retentionStartMs) || cutoffMs <= retentionStartMs) {
+    return { sweptCount: 0 };
+  }
+
+  const nowIso = new Date(effectiveNowMs).toISOString();
+  const retentionStartPrefix = VTON_RESULT_RETENTION_START.slice(0, 10);
+  const cutoffUpperBoundIso = new Date(cutoffMs + 1000).toISOString();
+
+  try {
+    const rows = await db
+      .prepare(
+        `SELECT id, result_json, created_at
+         FROM vton_jobs
+         WHERE status IN ('completed', 'failed')
+           AND result_json IS NOT NULL
+           AND created_at >= ?
+           AND created_at < ?`
+      )
+      .all(retentionStartPrefix, cutoffUpperBoundIso);
+
+    let sweptCount = 0;
+    for (const row of rows || []) {
+      const createdMs = parseUtcTimestampMs(row?.created_at);
+      if (!Number.isFinite(createdMs)) continue;
+      if (createdMs < retentionStartMs || createdMs >= cutoffMs) continue;
+
+      const nextResultJson = buildExpiredResultJson(row?.result_json, nowIso);
+      if (!nextResultJson) continue;
+
+      // 행과 상태·할당량 필드는 유지하고 결과 이미지 데이터만 비운다.
+      const updated = await db
+        .prepare(
+          `UPDATE vton_jobs
+           SET result_json = ?,
+               updated_at = ?
+           WHERE id = ?
+             AND status IN ('completed', 'failed')`
+        )
+        .run(nextResultJson, nowIso, row.id);
+      if (Number(updated?.changes || 0) > 0) {
+        sweptCount += 1;
+      }
+    }
+    return { sweptCount };
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      return { sweptCount: 0 };
+    }
+    throw err;
+  }
 }

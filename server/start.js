@@ -10,6 +10,8 @@ import { resolvePublicOrigin } from './googleOAuthService.js';
 import { createJsonGzipMiddleware } from './httpCompression.js';
 import { mountMcpAndOAuthRoutes, sweepExpiredMcpOAuthRows } from './mcpRemoteServer.js';
 import { createVtonRouter } from './vtonRouter.js';
+import { sweepExpiredVtonJobResults } from './vtonJobService.js';
+import { sweepPendingStorageDeletions } from './pendingStorageDeletionService.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
@@ -390,8 +392,10 @@ app.use((err, req, res, _next) => {
     }
     if (status >= 500) {
       const errCode = err?.code ? ` code=${err.code}` : '';
+      // 쿼리 문자열에 담긴 민감 정보를 빼고 경로만 로그에 남긴다.
+      const safePath = String(req.path || req.originalUrl || '').split('?')[0];
       console.error(
-        `[Server] Unhandled API error (${req.method} ${req.originalUrl || req.path}${errCode}):`,
+        `[Server] Unhandled API error (${req.method} ${safePath}${errCode}):`,
         err?.message || err
       );
     }
@@ -441,9 +445,16 @@ if (isDirectEntrypoint()) {
 
   // Temporary onboarding demo accounts go 24 hours after they were made, even with no new
   // visitor (each demo login also sweeps). Hourly, so none outlives 25 hours while running.
+  // 24시간 지난 완료 피팅 결과 이미지와 남은 삭제 대기 저장소 파일도 매시간 함께 정리한다.
   const demoVisitorSweepTimer = setInterval(() => {
     sweepExpiredOnboardingDemoVisitors().catch((err) => {
       console.warn('[Server] Onboarding demo sweep warning:', err?.message || err);
+    });
+    sweepExpiredVtonJobResults(db).catch((err) => {
+      console.warn('[Server] VTON job result sweep warning:', err?.message || err);
+    });
+    sweepPendingStorageDeletions(db).catch((err) => {
+      console.warn('[Server] Pending storage deletion sweep warning:', err?.message || err);
     });
   }, 60 * 60 * 1000);
   demoVisitorSweepTimer.unref();

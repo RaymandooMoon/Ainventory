@@ -44,6 +44,11 @@ function clampCoord(val, min, max) {
   return n;
 }
 
+// 주변 검색 좌표를 소수 둘째 자리로 반올림한다.
+export function roundApproxCoord(val) {
+  return Number(Number(val).toFixed(2)) + 0;
+}
+
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const R = 6371000;
@@ -270,6 +275,10 @@ export async function searchNearbyCareShops({
     throw err;
   }
 
+  // 주변 검색은 대략적인 위치만 Google에 보내도록 소수 둘째 자리로 반올림한다.
+  const approxLat = roundApproxCoord(validLat);
+  const approxLng = roundApproxCoord(validLng);
+
   const safeService = Object.prototype.hasOwnProperty.call(CARE_SERVICE_QUERIES, serviceType)
     ? serviceType
     : 'dry_clean';
@@ -296,7 +305,7 @@ export async function searchNearbyCareShops({
       rankPreference: 'DISTANCE',
       locationBias: {
         circle: {
-          center: { latitude: validLat, longitude: validLng },
+          center: { latitude: approxLat, longitude: approxLng },
           radius: clampedRadius,
         },
       },
@@ -315,7 +324,7 @@ export async function searchNearbyCareShops({
         address: String(p?.formattedAddress || '').trim(),
         lat: pLat,
         lng: pLng,
-        distanceMeters: haversineMeters(validLat, validLng, pLat, pLng),
+        distanceMeters: haversineMeters(approxLat, approxLng, pLat, pLng),
         rating: typeof p?.rating === 'number' ? Number(p.rating.toFixed(1)) : null,
         userRatingCount:
           typeof p?.userRatingCount === 'number' ? Math.round(p.userRatingCount) : 0,
@@ -335,7 +344,7 @@ export async function searchNearbyCareShops({
     .sort((a, b) => a.distanceMeters - b.distanceMeters);
 
   return {
-    center: { lat: validLat, lng: validLng },
+    center: { lat: approxLat, lng: approxLng },
     serviceType: safeService,
     shops,
   };

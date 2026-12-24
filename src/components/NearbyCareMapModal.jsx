@@ -32,6 +32,13 @@ function SyncMapCenter({ center: { lat, lng } }) {
 }
 
 const DEFAULT_SEOUL_CENTER = { lat: 37.5665, lng: 126.978 };
+
+// 주변 검색 요청은 대략적인 위치만 쓰도록 위도와 경도를 소수 둘째 자리로 반올림한다.
+function roundApproxCoord(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return num;
+  return Number(num.toFixed(2)) + 0;
+}
 const GOOGLE_MAPS_MAP_ID =
   typeof import.meta.env.VITE_GOOGLE_MAPS_MAP_ID === 'string' &&
   import.meta.env.VITE_GOOGLE_MAPS_MAP_ID.trim()
@@ -169,8 +176,8 @@ export default function NearbyCareMapModal({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const next = {
-          lat: Number(pos.coords.latitude.toFixed(5)),
-          lng: Number(pos.coords.longitude.toFixed(5)),
+          lat: roundApproxCoord(pos.coords.latitude),
+          lng: roundApproxCoord(pos.coords.longitude),
         };
         setCenter(next);
         setCenterLabel(tx(lang, '현재 내 위치 기준', 'Near Current Location'));
