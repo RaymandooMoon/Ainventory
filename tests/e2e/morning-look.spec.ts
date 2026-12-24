@@ -1,27 +1,33 @@
 import { expect, test, type Page } from '@playwright/test';
 import { loginAsLiveMember } from './helpers/liveAuth.ts';
 
-async function openMorning(page: Page, known: boolean) {
+async function openMorning(
+  page: Page,
+  known: boolean,
+  getWeatherOverride?: () => Promise<Record<string, unknown>>
+) {
   await page.route('**/api/weather/recommendations**', async (route) => {
     const response = await route.fetch();
     const json = await response.json();
     if (json?.weather) {
       Object.assign(
         json.weather,
-        known
-          ? {
-              weatherUnavailable: false,
-              fallbackUsed: false,
-              cityName: '서울',
-              condition: '구름 조금',
-              currentTemp: 4,
-              tempC: 4,
-              tempMin: 1,
-              tempMax: 7,
-              // 서버는 서울 날짜로 답하므로, 시험 기기의 날짜와 맞춥니다.
-              date: await page.evaluate(() => new Date().toLocaleDateString('en-CA')),
-            }
-          : { weatherUnavailable: true, fallbackUsed: true }
+        getWeatherOverride
+          ? await getWeatherOverride()
+          : known
+            ? {
+                weatherUnavailable: false,
+                fallbackUsed: false,
+                cityName: '서울',
+                condition: '구름 조금',
+                currentTemp: 4,
+                tempC: 4,
+                tempMin: 1,
+                tempMax: 7,
+                // 서버는 서울 날짜로 답하므로, 시험 기기의 날짜와 맞춥니다.
+                date: await page.evaluate(() => new Date().toLocaleDateString('en-CA')),
+              }
+            : { weatherUnavailable: true, fallbackUsed: true }
       );
     }
     await route.fulfill({ response, json });
@@ -42,7 +48,7 @@ async function openMorning(page: Page, known: boolean) {
 }
 
 const readLogs = (page: Page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('ainventory_demo_calendar_v1') || '[]') as { item_ids: number[]; temp_c: number | null; status: string }[]);
+  page.evaluate(() => JSON.parse(localStorage.getItem('ainventory_demo_calendar_v1') || '[]') as { item_ids: number[]; temp_c: number | null; weather_summary: string; status: string }[]);
 
 test.describe('[UPM-STUDIO-06] Morning look', () => {
   test.setTimeout(90_000);
@@ -108,5 +114,73 @@ test.describe('[UPM-STUDIO-06] Morning look', () => {
     expect(
       await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('ainventory_morning_shown_')))
     ).toBe(true);
+  });
+
+  test.describe('device day differs from place day', () => {
+    test.use({ timezoneId: 'America/Los_Angeles' });
+
+    test('[UPM-STUDIO-06] shows Seoul weather and omits it from the log when the device day differs', async ({ page }) => {
+      const dayInfo = { seoulDate: '', deviceDate: '' };
+      const sheet = await openMorning(page, true, async () => {
+        const current = await page.evaluate(() => {
+          const now = new Date();
+          return {
+            seoulDate: now.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }),
+            deviceDate: now.toLocaleDateString('en-CA'),
+          };
+        });
+        dayInfo.seoulDate = current.seoulDate;
+        dayInfo.deviceDate = current.deviceDate;
+        return {
+          weatherUnavailable: false,
+          fallbackUsed: false,
+          isSimulated: false,
+          scenarioKey: 'live',
+          dayTarget: 'today',
+          cityName: '서울',
+          condition: '흐림',
+          currentTemp: 1,
+          tempC: 1,
+          avgTemp: 1,
+          tempMin: -2,
+          tempMax: 4,
+          date: current.seoulDate,
+          timezone: 'Asia/Seoul',
+        };
+      });
+
+      const [, seoulMonth, seoulDay] = dayInfo.seoulDate.split('-').map(Number);
+      const seoulDateLabel = `${seoulMonth}월 ${seoulDay}일`;
+      const daysDiffer = dayInfo.seoulDate !== dayInfo.deviceDate;
+
+      await expect(page.locator('[data-atelier-weather-capsule="true"]')).toContainText('1°');
+      await expect(sheet).toContainText('1°');
+      await expect(sheet).not.toContainText('날씨를 읽지 못했어요');
+
+      const note = sheet.locator('[data-morning-weather-day-note="true"]');
+      if (daysDiffer) {
+        await expect(note).toBeVisible();
+        await expect(note).toContainText(
+          `그곳은 지금 ${seoulDateLabel}이에요. 기온은 오늘 기록에 적지 않아요.`
+        );
+      } else {
+        await expect(note).toHaveCount(0);
+      }
+
+      await sheet.getByRole('button', { name: '오늘 입었어요' }).click();
+      const recorded = sheet.locator('[data-morning-look-recorded="true"]');
+      await expect(recorded).toBeVisible();
+      const logs = await readLogs(page);
+      expect(logs).toHaveLength(1);
+      if (daysDiffer) {
+        await expect(recorded).not.toContainText('°');
+        expect(logs[0].temp_c).toBeNull();
+        expect(logs[0].weather_summary).toBe('');
+      } else {
+        await expect(recorded).toContainText('1°');
+        expect(logs[0].temp_c).toBe(1);
+        expect(logs[0].weather_summary).toBe('흐림');
+      }
+    });
   });
 });
