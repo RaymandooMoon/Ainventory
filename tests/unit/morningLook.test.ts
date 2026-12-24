@@ -207,9 +207,10 @@ describe('morningLook pure service helpers', () => {
     // A forecast made for yesterday but received after midnight is not today's weather
     const oldForecast = { ...baseWeather, date: yesterdayKey };
     assert.equal(describeMorningWeather(oldForecast, 'ko', baseNow).known, false);
-    assert.equal(isTodayLiveWeatherPayload({ weather: oldForecast }, baseNow), false);
+    // The morning screen can still open; it only says that the weather is not known
+    assert.equal(isTodayLiveWeatherPayload({ weather: oldForecast }, baseNow), true);
     const todayForecast = { ...baseWeather, date: todayKey };
-    assert.equal(isTodayLiveWeatherPayload({ weather: todayForecast }, baseNow), true);
+    assert.equal(describeMorningWeather(todayForecast, 'ko', baseNow).known, true);
 
     // Without receivedDateKey or from yesterday (even within 3 hours across midnight) -> unknown / false
     const missingDateKey = { ...baseWeather, receivedDateKey: undefined };

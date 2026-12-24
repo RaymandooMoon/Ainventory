@@ -18,6 +18,8 @@ async function openMorning(page: Page, known: boolean) {
               tempC: 4,
               tempMin: 1,
               tempMax: 7,
+              // 서버는 서울 날짜로 답하므로, 시험 기기의 날짜와 맞춥니다.
+              date: await page.evaluate(() => new Date().toLocaleDateString('en-CA')),
             }
           : { weatherUnavailable: true, fallbackUsed: true }
       );

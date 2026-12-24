@@ -13,7 +13,6 @@ export interface MorningLookGarment {
   readonly slot_key?: string | null;
   readonly image_url?: string | null;
   readonly color_hex?: string | null;
-  readonly [key: string]: unknown;
 }
 
 export interface MorningLookVariantInput {
@@ -553,9 +552,6 @@ function isWeatherReceiptFreshAndToday(
   const receivedDateKey =
     typeof weather.receivedDateKey === 'string' ? weather.receivedDateKey.trim() : '';
   if (!receivedDateKey || receivedDateKey !== todayKey) return false;
-  // 자정 직전에 요청해 자정 뒤에 받은 어제 예보는 오늘 날씨로 보지 않아요.
-  const forecastDate = typeof weather.date === 'string' ? weather.date.trim().slice(0, 10) : '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(forecastDate) && forecastDate !== todayKey) return false;
 
   let effectiveTimeMs = receivedAtMs;
   if (weather.fetchedAt !== undefined && weather.fetchedAt !== null) {
@@ -621,6 +617,11 @@ export function describeMorningWeather(
     return unknownWeatherView(lang);
   }
   if (!isWeatherReceiptFreshAndToday(weather, now, todayKey)) {
+    return unknownWeatherView(lang);
+  }
+  // 자정 직전에 요청한 어제 예보나 아직 어제인 해외 장소의 예보는 오늘 날씨로 적지 않아요.
+  const forecastDate = typeof weather.date === 'string' ? weather.date.trim().slice(0, 10) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(forecastDate) && forecastDate !== todayKey) {
     return unknownWeatherView(lang);
   }
 
