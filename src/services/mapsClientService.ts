@@ -233,9 +233,10 @@ export async function fetchNearbyCareShops({
   const res = await fetch(resolveApiUrl('/maps/nearby-care'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    // 주변 검색에는 대략적인 위치(소수 둘째 자리)만 보낸다.
     body: JSON.stringify({
-      lat,
-      lng,
+      lat: Number(Number(lat).toFixed(2)),
+      lng: Number(Number(lng).toFixed(2)),
       serviceType,
       languageCode: lang === 'en' ? 'en' : 'ko',
       regionCode: 'KR',

@@ -33,6 +33,48 @@ export const ALLOWED_PRODUCT_EVENTS = Object.freeze([
 ]);
 
 const ALLOWED_EVENT_SET = new Set(ALLOWED_PRODUCT_EVENTS);
+
+// 클라이언트 trackProductEvent 호출에서 실제로 보내는 속성 키만 허용한다.
+export const ALLOWED_PRODUCT_EVENT_PROPS = Object.freeze([
+  'action',
+  'category',
+  'climate',
+  'closetChoice',
+  'count',
+  'dayTarget',
+  'decision',
+  'format',
+  'gapKey',
+  'isPro',
+  'itemCount',
+  'mall',
+  'mode',
+  'partner',
+  'photoMode',
+  'planKey',
+  'platform',
+  'provider',
+  'ratio',
+  'source',
+  'status',
+  'target',
+  'unlockOutfitsCount',
+]);
+
+const ALLOWED_PROP_SET = new Set(ALLOWED_PRODUCT_EVENT_PROPS);
+const DATA_URL_PATTERN = /(?:^\s*data:|\bdata:[a-z0-9.+-]+\/[a-z0-9.+-]+)/i;
+const EMAIL_PATTERN = /[^\s@<>()[\],;:"']+@[^\s@<>()[\],;:"']+\.[a-z]{2,}/i;
+const INTL_PHONE_PATTERN = /\+\d[\d\s().-]{7,18}\d/;
+const SEP_PHONE_PATTERN = /(?:^|[^\d])((?:\(?\d{2,4}\)?[\s.-]){2,3}\d{3,4})(?:[^\d]|$)/;
+const RAW_PHONE_PATTERN = /\b\d{10,15}\b/;
+const TOKEN_PATTERNS = [
+  /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/i,
+  /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}/,
+  /\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /\b(?:sk-[A-Za-z0-9_-]{12,}|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_-]{16,}|xox[baprs]-[0-9A-Za-z-]{12,}|re_[A-Za-z0-9_-]{16,}|(?:ainv|hqa)_[A-Za-z0-9_-]{12,})/,
+  /\b(?:access_token|refresh_token|id_token|api_key|apikey|session_token|token)=[^\s&]{8,}/i,
+  /\b[0-9a-f]{32,}\b/i,
+];
 const initializedDbs = new WeakSet();
 
 export async function ensureProductAnalyticsTables(db) {
@@ -74,21 +116,65 @@ async function ensureLazy(db) {
   await ensureProductAnalyticsTables(db);
 }
 
+const CODE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,59}$/;
+
 function sanitizeEventName(raw) {
   const clean = String(raw || '').trim().toLowerCase().slice(0, 64);
   return ALLOWED_EVENT_SET.has(clean) ? clean : null;
 }
 
-function sanitizePropsJson(raw) {
+function looksLikePhoneNumber(text) {
+  if (INTL_PHONE_PATTERN.test(text)) return true;
+  const sepMatch = text.match(SEP_PHONE_PATTERN);
+  if (sepMatch) {
+    const digits = sepMatch[1].replace(/\D/g, '');
+    if (digits.length >= 9 && digits.length <= 15) return true;
+  }
+  return RAW_PHONE_PATTERN.test(text);
+}
+
+function looksLikeOpaqueToken(text) {
+  const parts = text.split(/\s+/);
+  for (const part of parts) {
+    if (part.length < 24) continue;
+    if (!/^[A-Za-z0-9+/_=-]+$/.test(part)) continue;
+    const hasLower = /[a-z]/.test(part);
+    const hasUpper = /[A-Z]/.test(part);
+    const digitCount = (part.match(/\d/g) || []).length;
+    if (/^[A-Za-z0-9+/]{22,}={1,2}$/.test(part) && hasLower && hasUpper) return true;
+    if (part.endsWith('=') && (hasLower || hasUpper) && digitCount >= 1) return true;
+    if (hasLower && hasUpper && digitCount >= 2) return true;
+    if (!part.includes('_') && (hasLower || hasUpper) && digitCount >= 4) return true;
+  }
+  return false;
+}
+
+// 이메일, 전화번호, 토큰, data: URL처럼 보이는 문자열은 분석 로그에서 제외한다.
+function isSensitivePropString(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return false;
+  if (DATA_URL_PATTERN.test(text)) return true;
+  if (EMAIL_PATTERN.test(text)) return true;
+  if (looksLikePhoneNumber(text)) return true;
+  for (const pattern of TOKEN_PATTERNS) {
+    if (pattern.test(text)) return true;
+  }
+  return looksLikeOpaqueToken(text);
+}
+
+export function sanitizePropsJson(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const safe = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
     if (count >= 16) break;
     const key = String(k).trim().slice(0, 40);
-    if (!key || /photo|image|dataurl|email|password|token|secret/i.test(key)) continue;
+    // 허용 목록에 등록된 속성 키만 남긴다.
+    if (!key || !ALLOWED_PROP_SET.has(key)) continue;
     if (typeof v === 'string') {
-      safe[key] = v.slice(0, 120);
+      // 이름이나 주소 같은 자유 문장은 빼고, 화면 이름·상태 같은 짧은 코드값만 남긴다.
+      if (!CODE_VALUE_PATTERN.test(v) || isSensitivePropString(v)) continue;
+      safe[key] = v;
       count += 1;
     } else if (typeof v === 'number' && Number.isFinite(v)) {
       safe[key] = v;
@@ -101,6 +187,10 @@ function sanitizePropsJson(raw) {
   return count > 0 ? JSON.stringify(safe) : null;
 }
 
+/**
+ * @param {any} db
+ * @param {{ userId?: number | string | null; sessionId?: string | null; events?: any[]; platform?: string }} [input]
+ */
 export async function recordProductEvents(
   db,
   { userId = null, sessionId = null, events = [], platform = 'web' } = {}

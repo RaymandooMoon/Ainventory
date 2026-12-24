@@ -571,10 +571,13 @@ describe('Google OAuth 2.0 / OIDC (PKCE + ID Token + Account Linking) API Integr
 
     const state = authUrl.searchParams.get('state') || '';
     const oauthCookie = getCookiePair(extractCookies(startRes), 'ainv_google_oauth');
+    // People API 는 GOOGLE_OAUTH_ENABLE_PEOPLE_SCOPES=1 일 때만 불러요.
+    process.env.GOOGLE_OAUTH_ENABLE_PEOPLE_SCOPES = '1';
     const cbRes = await fetch(
       `${baseUrl}/api/auth/google/callback?code=v2_code&state=${encodeURIComponent(state)}`,
       { redirect: 'manual', headers: { Cookie: oauthCookie } }
     );
+    delete process.env.GOOGLE_OAUTH_ENABLE_PEOPLE_SCOPES;
     assert.equal(cbRes.status, 302);
     const sessionCookie = getCookiePair(extractCookies(cbRes), 'ainventory_token');
 
