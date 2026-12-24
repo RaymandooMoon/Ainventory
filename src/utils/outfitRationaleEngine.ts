@@ -2,6 +2,7 @@ import type {
   SelectedTpoPlace,
   StylingDensityPreference,
 } from '../services/stylingPreferenceStore.ts';
+import { localizeColorName } from './i18n.ts';
 
 export interface OutfitRationaleItem {
   key: 'tpo' | 'weather' | 'density' | 'color';
@@ -160,7 +161,7 @@ export function buildOutfitRationaleNote({
   const colorNames = Array.from(
     new Set(
       equipped
-        .map((g) => String(g.color_name || '').trim())
+        .map((g) => localizeColorName(String(g.color_name || '').trim(), lang))
         .filter(Boolean)
     )
   ).slice(0, 3);

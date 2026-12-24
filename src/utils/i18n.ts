@@ -483,13 +483,13 @@ const MEMO_KO_TO_EN: Readonly<Record<string, string>> = {
   '얇은 화이트 원피스·린넨 슬립 착용 시 속옷선(VPL)과 비침을 최소화하는 레이저컷 심리스':
     'Laser-cut seamless underwear that minimizes visible panty lines and show-through under sheer white dresses and linen slips',
   '밝고 얇은 원피스/실크 스커트 착용 시 비침 및 레이스 라인(VPL) 시뮬레이션 확인용 블랙 레이스 세트':
-    'Black lace set to wear under light, bright dresses and silk skirts',
+    'Black lace set whose color and lace edges can show under light, thin dresses and silk skirts',
   '스니커즈·쇼츠·새깅 스트릿 코디와 매치하는 골지 화이트 스트라이프 크루 삭스':
     'Ribbed white striped crew socks made to pair with sneakers, shorts, and low-slung street looks',
   '로퍼·메리제인·드레스 슈즈에 은은한 시어 텍스처를 더하는 드레스 삭스':
     'Sheer nylon dress socks that add a subtle translucent finish to loafers, Mary Janes, and dress shoes',
   '얇은 화이트 린넨 원단으로 언더웨어 컬러·라인(VPL) 비침 시뮬레이션 테스트에 적합한 썸머 원피스':
-    'Breezy lightweight white linen summer slip dress with a subtly sheer drape',
+    'Thin white linen summer slip dress that can show underwear color and lines',
   '오프숄더·슬립·백리스 원피스 착용 시 어깨끈과 등 밴드 노출을 없애주는 스킨톤 스트랩리스 접착 누브라':
     'Skin-tone strapless silicone adhesive bra for clean, strap-free wear under off-shoulder, slip, and backless dresses',
   '타이트한 스커트·슬립 원피스·레깅스 착용 시 힙 속옷선(VPL)을 완벽히 없애는 레이저컷 T팬티':

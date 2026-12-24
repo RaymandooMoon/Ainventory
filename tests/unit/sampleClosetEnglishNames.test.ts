@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { before, describe, it } from 'node:test';
 import { STARTER_HD_GARMENTS } from '../../src/shared/starterStyleCatalog.js';
-import { buildOutfitExplanation } from '../../src/shared/outfitExplanationBuilder.js';
+import {
+  buildItemSelectionReason,
+  buildOutfitExplanation,
+} from '../../src/shared/outfitExplanationBuilder.js';
+import { buildOutfitRationaleNote } from '../../src/utils/outfitRationaleEngine.ts';
+import { generateResaleListingCopy } from '../../src/utils/resaleListingKit.ts';
 import {
   englishGarmentName,
   hasExactEnglishEntry,
@@ -168,5 +173,74 @@ describe('Sample closet English dictionary coverage', () => {
     const items = data.itemReasons;
     assert.ok(items.length > 0);
     for (const item of items) assert.doesNotMatch(item.nameEn, HANGUL_REGEX);
+  });
+
+  it('localizes garment colors in English outfit rationale while keeping Korean unchanged', () => {
+    const slots = {
+      outer: { id: 1, name: '네이비 버진 울 코트', color_name: '네이비' },
+      top: { id: 2, name: '아이보리 메리노 크루넥 니트', color_name: '아이보리' },
+    };
+    const enColor =
+      buildOutfitRationaleNote({ slots, lang: 'en' }).items.find((item) => item.key === 'color')
+        ?.summary ?? '';
+    const koColor =
+      buildOutfitRationaleNote({ slots, lang: 'ko' }).items.find((item) => item.key === 'color')
+        ?.summary ?? '';
+
+    assert.match(enColor, /\bNavy\b/);
+    assert.match(enColor, /\bIvory\b/);
+    assert.doesNotMatch(enColor, HANGUL_REGEX);
+    assert.match(koColor, /네이비 · 아이보리/);
+  });
+
+  it('localizes garment name and color in English resale listing copy while keeping Korean unchanged', () => {
+    const garment = {
+      name: '네이비 버진 울 코트',
+      brand: 'Ainventory',
+      color_name: '네이비',
+      size: 'L',
+      price: 200000,
+      wear_count: 1,
+    };
+    const enCopy = generateResaleListingCopy(garment, 'danggeun', 'en');
+    const koCopy = generateResaleListingCopy(garment, 'danggeun', 'ko');
+
+    assert.equal(enCopy.title, 'Ainventory Navy Virgin Wool Coat (L)');
+    assert.match(enCopy.body, /- Color: Navy/);
+    assert.doesNotMatch(enCopy.title, HANGUL_REGEX);
+    assert.doesNotMatch(enCopy.body, HANGUL_REGEX);
+    assert.equal(
+      generateResaleListingCopy({ ...garment, name_en: 'My Navy Coat' }, 'danggeun', 'en').title,
+      'Ainventory My Navy Coat (L)'
+    );
+    assert.equal(koCopy.title, 'Ainventory 네이비 버진 울 코트 (L)');
+    assert.match(koCopy.body, /• 색상: 네이비/);
+  });
+
+  it('picks the first listed color for slash-separated color names in English item reasons', () => {
+    const whiteBlack = buildItemSelectionReason({
+      garment: {
+        id: 1,
+        name: '화이트 더블 스트라이프 스트릿 크루 삭스',
+        color_name: '화이트/블랙',
+        category: 'socks',
+      },
+      slotKey: 'socks',
+    });
+    assert.match(whiteBlack.reasonEn, /\bwhite\b/);
+    assert.doesNotMatch(whiteBlack.reasonEn, /\bblack\b/);
+    assert.match(whiteBlack.reasonKo, /화이트\/블랙/);
+
+    const blackWhite = buildItemSelectionReason({
+      garment: { id: 2, name: '블랙 스트라이프 삭스', color_name: '블랙/화이트', category: 'socks' },
+      slotKey: 'socks',
+    });
+    assert.match(blackWhite.reasonEn, /\bblack\b/);
+
+    const single = buildItemSelectionReason({
+      garment: { id: 3, name: '차콜 울 삭스', color_name: '차콜', category: 'socks' },
+      slotKey: 'socks',
+    });
+    assert.match(single.reasonEn, /\bcharcoal\b/);
   });
 });

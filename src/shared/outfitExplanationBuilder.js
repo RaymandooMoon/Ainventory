@@ -109,8 +109,11 @@ function cleanShortColor(garment, isEn) {
     인디고: 'indigo',
     테라코타: 'terracotta',
   };
-  for (const [k, v] of Object.entries(map)) {
-    if (ko.includes(k)) return v;
+  const parts = ko.includes('/') ? ko.split('/') : [ko];
+  for (const part of parts) {
+    for (const [k, v] of Object.entries(map)) {
+      if (part.includes(k)) return v;
+    }
   }
   return isEn ? 'neutral' : ko || '뉴트럴';
 }
