@@ -14,7 +14,7 @@ const [
   { default: express },
   dbMod,
   { ensureScaleGuardTables },
-  { ensureDevHqTables, registerDevHqRoutes },
+  { ensureDevHqTables, registerDevHqRoutes, workflowOutcomeLabel },
 ] = await Promise.all([
   import('express'),
   import('../../server/db.js'),
@@ -369,6 +369,39 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
       (t: { id: string }) => t.id === 'live-stitch-test-01'
     );
     assert.equal(stillActive, undefined);
+  });
+
+  it('stores a failed or skipped loop run as such, never as completed', async () => {
+    const send = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Telemetry-Token': chairmanToken },
+        body: JSON.stringify({ source: 'AUTONOMOUS_LOOP', ...body }),
+      });
+    for (const [action, status] of [
+      ['FAIL', 'FAILED'],
+      ['SKIP', 'SKIPPED'],
+      ['COMPLETE', 'COMPLETED'],
+    ]) {
+      const sessionId = `ops-loop-${action}`;
+      const started = await send({ sessionId, action: 'START', actorIds: ['exec-ceo'], titlePublicKo: '루프' });
+      assert.equal(started.status, 200);
+      const ended = await send({ sessionId, action });
+      assert.equal(ended.status, 200);
+      assert.equal((await ended.json()).status, status);
+      const state = await (await fetch(`${baseUrl}/api/dev-hq/state`)).json();
+      assert.ok(
+        !state.liveOperations.activeTasks.some((t: { id: string }) => t.id === `live-${sessionId}`)
+      );
+    }
+    assert.equal((await send({ sessionId: 'x', action: 'DONE' })).status, 400);
+  });
+
+  it('names a failed workflow as failed', () => {
+    assert.deepEqual(workflowOutcomeLabel('failure'), { ko: '실패', en: 'failed' });
+    assert.deepEqual(workflowOutcomeLabel('timed_out'), { ko: '실패', en: 'failed' });
+    assert.deepEqual(workflowOutcomeLabel('success'), { ko: '완료', en: 'done' });
+    assert.deepEqual(workflowOutcomeLabel(null), { ko: '종료', en: 'ended' });
   });
 
   it('persists AIN Talk messages with @mention replies and enforces CISA dual-tier redaction on private rooms', async () => {

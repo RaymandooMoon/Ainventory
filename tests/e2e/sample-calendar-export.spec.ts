@@ -28,6 +28,12 @@ test.describe('[UPM-CAL-02] sample closet calendar export', () => {
 
     const drawer = page.locator('[data-testid="calendar-slideover-backdrop"]');
     await expect(drawer).toBeVisible({ timeout: 10000 });
+    // A new entry no longer picks clothes on the visitor's behalf: choose one when nothing is worn yet.
+    if ((await drawer.locator('[data-calendar-studio-look-hint]').count()) === 0) {
+      const firstPiece = drawer.locator('.cal-ed-garment-pick-tile').first();
+      await expect(firstPiece).toBeVisible({ timeout: 10000 });
+      await firstPiece.click();
+    }
     await drawer.locator('.cal-ed-save-btn').click();
     // No "Access Denied" sheet for the sample visitor.
     await expect(page.getByText('권한이 없습니다.')).toHaveCount(0);

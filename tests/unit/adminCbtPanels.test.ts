@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { computeCbtAnalyticsReport } from '../../server/productAnalyticsService.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
@@ -172,5 +173,58 @@ describe('Admin CBT Feedback & Gate Panels + App Shell Integration', () => {
     for (const routeToken of expectedRoutes) {
       assert.ok(apiSrc.includes(routeToken), `Expected backend route token missing in server/api.js: ${routeToken}`);
     }
+  });
+
+  it('counts a user who signed up 20 days ago and returned only on day 15 in d7Pct and labels AdminCbtAnalyticsPanel with 7일 이후', async () => {
+    const DAY_MS = 86_400_000;
+    const now = Date.now();
+    const signedUpAt = new Date(now - 20 * DAY_MS).toISOString();
+    const returnedOnDay15At = new Date(now - 5 * DAY_MS).toISOString();
+
+    const stubDb = {
+      async exec() {},
+      prepare(sql: string) {
+        return {
+          async all() {
+            if (sql.includes('FROM users')) {
+              return [
+                {
+                  id: 101,
+                  username: 'day15_returner',
+                  role: 'member',
+                  default_closet: 'closet_101',
+                  onboarding_status: 'completed',
+                  created_at: signedUpAt,
+                  last_active_at: null,
+                },
+              ];
+            }
+            if (sql.includes('FROM product_events')) {
+              return [
+                {
+                  user_id: 101,
+                  event_name: 'app_session_ping',
+                  created_at: returnedOnDay15At,
+                },
+              ];
+            }
+            return [];
+          },
+        };
+      },
+    };
+
+    const report = await computeCbtAnalyticsReport(stubDb);
+    assert.equal(report.cohorts.length, 1);
+    assert.equal(report.cohorts[0].d7Pct, 100);
+    assert.equal(report.kpis.d7RetentionPct, 100);
+    assert.equal(report.cohorts[0].d28Pct, null);
+
+    const panelSrc = readText('src/components/admin/AdminCbtAnalyticsPanel.tsx');
+    assert.ok(panelSrc.includes('7일 이후'));
+    assert.ok(panelSrc.includes('7일 이후 재방문율'));
+    assert.ok(panelSrc.includes('Returned on day 7 or later'));
+    assert.equal(panelSrc.includes('D7 잔존율'), false);
+    assert.equal(panelSrc.includes('D7 Retention'), false);
   });
 });
