@@ -134,8 +134,8 @@ export default function AdminCbtAnalyticsPanel({
           <p style={{ margin: '4px 0 0', fontSize: '0.78rem', opacity: 0.72 }}>
             {tx(
               lang,
-              '7단계 핵심 전환 퍼널과 주간 D1/D7/D28 코호트 잔존율을 한 화면에서 확인합니다.',
-              'Monitor the 7-step activation funnel and weekly D1/D7/D28 cohort retention side by side.'
+              '7단계 핵심 전환 퍼널과 가입 주별 1일/7일/28일 이후 재방문율을 한 화면에서 확인합니다.',
+              'Monitor the 7-step activation funnel and weekly signup cohorts returning after day 1, 7, or 28 side by side.'
             )}
           </p>
         </div>
@@ -189,9 +189,9 @@ export default function AdminCbtAnalyticsPanel({
           },
           {
             key: 'd7',
-            label: tx(lang, 'D7 잔존율', 'D7 Retention'),
+            label: tx(lang, '7일 이후 재방문율', 'Returned on day 7 or later'),
             val: `${kpis.d7RetentionPct}%`,
-            sub: tx(lang, '가입 7일 후 재방문', 'Returned after Day 7'),
+            sub: tx(lang, '가입 7일 이후 재방문', 'Active from day 7 onward'),
           },
           {
             key: 'avgItems',
@@ -303,7 +303,13 @@ export default function AdminCbtAnalyticsPanel({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <strong style={{ fontSize: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <TrendingUp size={15} aria-hidden="true" />
-              <span>{tx(lang, '주간 코호트 잔존율 (D1 / D7 / D28)', 'Weekly Cohort Retention')}</span>
+              <span>
+                {tx(
+                  lang,
+                  '주간 가입자 재방문율 (1일 / 7일 / 28일 이후)',
+                  'Weekly cohorts: returned after day 1 / 7 / 28'
+                )}
+              </span>
             </strong>
             <span style={{ fontSize: '0.72rem', opacity: 0.68 }}>
               <Users size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} aria-hidden="true" />
@@ -324,9 +330,9 @@ export default function AdminCbtAnalyticsPanel({
                   <tr style={{ textAlign: 'left', opacity: 0.68 }}>
                     <th>{tx(lang, '가입 주차', 'Week')}</th>
                     <th style={{ textAlign: 'right' }}>{tx(lang, '인원', 'Users')}</th>
-                    <th style={{ textAlign: 'center' }}>D1</th>
-                    <th style={{ textAlign: 'center' }}>D7</th>
-                    <th style={{ textAlign: 'center' }}>D28</th>
+                    <th style={{ textAlign: 'center' }}>{tx(lang, '1일 이후', 'Day 1+')}</th>
+                    <th style={{ textAlign: 'center' }}>{tx(lang, '7일 이후', 'Day 7+')}</th>
+                    <th style={{ textAlign: 'center' }}>{tx(lang, '28일 이후', 'Day 28+')}</th>
                   </tr>
                 </thead>
                 <tbody>

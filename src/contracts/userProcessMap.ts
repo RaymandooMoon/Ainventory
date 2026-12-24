@@ -1636,7 +1636,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-OPS-02',
     domain: 'ops',
     priority: 'P1',
-    titleKo: '관리자 RBAC 권한 · CBT 초대코드 · D1/D7 코호트 분석 (/admin)',
+    titleKo: '관리자 RBAC 권한 · CBT 초대코드 · 주간 가입자 재방문율 분석 (/admin)',
     titleEn: 'Admin RBAC, CBT Invite Codes & Cohort Analytics',
     actor: 'admin',
     entry: {
@@ -1646,7 +1646,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     steps: [
       '회원·역할별 메뉴/버튼 권한 매트릭스 토글 (PUT /api/admin/roles/:code/permissions)',
-      'CBT 초대코드/허용 이메일 관리 및 퍼널·D1/D7/D28 코호트 분석 조회',
+      'CBT 초대코드/허용 이메일 관리 및 퍼널·가입 주별 1일/7일/28일 이후 재방문율 조회',
     ],
     exit: {
       outcomeKo: '관리자 서브탭 전환 및 권한·CBT 정책 실시간 반영',
@@ -1718,7 +1718,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     steps: [
       'GET /api/admin/cbt-feedback/:id 단건 상세·개선 방안(triagePlan)·7일 HMAC 서명 승인 링크(approvalUrl) 조회 및 POST /api/admin/cbt-feedback/a2ui-triage로 A2UI 1.0 ApprovalActionCard·ChecklistGroup 카드([data-cbt-approval-a2ui="true"]) 생성',
-      'GET /api/admin/cbt-analytics로 7단계 퍼널·D7 잔존율·미승인 건수를 요약한 a2uiDiagnosticBrief([data-analytics-a2ui-brief="true"]) 확인 및 피드백함 바로가기 이동',
+      'GET /api/admin/cbt-analytics로 7단계 퍼널·7일 이후 재방문율·미승인 건수를 요약한 a2uiDiagnosticBrief([data-analytics-a2ui-brief="true"]) 확인 및 피드백함 바로가기 이동',
       '관리자 승인 카드 또는 GET /api/admin/cbt-feedback/:id/approve 읽기 전용 확인 페이지(프리페처 차단·무스크립트 CSP)에서 실행 모드(auto_deploy / pr_only) 또는 보류 선택',
       'POST /api/admin/cbt-feedback/:id/approve 승인·보류 기록 및 중복 실행 방지 후 .github/workflows/cbt-approved-dev-deploy.yml 호출 -> scripts/cbt-approved-dev-runner.mjs 코드 수정·검증·PR/배포 실행',
     ],

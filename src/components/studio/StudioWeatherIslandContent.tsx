@@ -225,8 +225,10 @@ function WeatherCalendarLogButton(props: {
   const { lang, dayTarget, disabled, onClick } = props;
   const calendarLabel = tx(
     lang,
-    dayTarget === 'tomorrow' ? '내일 캘린더에 기록' : '오늘 캘린더에 기록',
-    dayTarget === 'tomorrow' ? 'Log to Tomorrow Calendar' : 'Log to Today Calendar'
+    dayTarget === 'tomorrow' ? '내일 캘린더에 예정으로 추가' : '오늘 캘린더에 예정으로 추가',
+    dayTarget === 'tomorrow'
+      ? "Add to tomorrow's calendar as planned"
+      : "Add to today's calendar as planned"
   );
   return (
     <button
@@ -242,8 +244,8 @@ function WeatherCalendarLogButton(props: {
       <span>
         {tx(
           lang,
-          dayTarget === 'tomorrow' ? '내일 캘린더에 기록' : '오늘 캘린더에 기록',
-          dayTarget === 'tomorrow' ? 'Log Tomorrow' : 'Log Today'
+          dayTarget === 'tomorrow' ? '내일 예정에 추가' : '오늘 예정에 추가',
+          dayTarget === 'tomorrow' ? 'Plan for Tomorrow' : 'Plan for Today'
         )}
       </span>
     </button>

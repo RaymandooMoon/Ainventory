@@ -28,12 +28,14 @@ import { pushBackHandler, triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 import { StackedGarmentPreview } from './CalendarLookbookGrid.jsx';
 import {
+  buildCalendarDrawerInitialState,
   buildCalendarGarmentMap,
   buildCalendarPickerGarments,
   inferWeatherKey,
   parseIsoDateLocal,
   resolveDefaultWeatherFields,
   resolveEntryItems,
+  resolveNewCalendarEntrySelection,
   shiftIsoDate,
 } from './calendarHelpers.js';
 
@@ -74,62 +76,20 @@ function buildInitialDrawerState({
   lang,
   todayStr,
   liveWeather,
+  closetKey,
 }) {
-  let targetEntry = null;
-  if (initialEntryId !== null && initialEntryId !== undefined) {
-    targetEntry = dateEntries.find((e) => Number(e.id) === Number(initialEntryId)) || null;
-  }
-  if (!targetEntry && dateEntries.length > 0) {
-    targetEntry = dateEntries[0];
-  }
-
-  if (targetEntry) {
-    const outId = targetEntry.outfit_id ? String(targetEntry.outfit_id) : '';
-    const resolvedItems = resolveEntryItems(targetEntry, outfits, garmentMap);
-    return {
-      activeEntryKey: String(targetEntry.id),
-      status: targetEntry.status === 'planned' ? 'planned' : 'worn',
-      weatherKey: inferWeatherKey(targetEntry.weather_summary),
-      tempInput:
-        targetEntry.temp_c !== null &&
-        targetEntry.temp_c !== undefined &&
-        targetEntry.temp_c !== ''
-          ? String(Math.round(Number(targetEntry.temp_c)))
-          : '',
-      noteInput: localizeCalendarNote(targetEntry.note || '', lang),
-      selectedOutfitId: outId,
-      selectedItemIds: resolvedItems.map((g) => Number(g.id)),
-      pickerTab: outId || outfits.length > 0 ? 'outfits' : 'pieces',
-    };
-  }
-
-  const defaultWeather = resolveDefaultWeatherFields(liveWeather);
-  const defaultOutfit = outfits[0] || null;
-  if (defaultOutfit) {
-    return {
-      activeEntryKey: 'new',
-      status: selectedDate > todayStr ? 'planned' : 'worn',
-      weatherKey: defaultWeather.weatherKey,
-      tempInput: defaultWeather.tempInput,
-      noteInput: '',
-      selectedOutfitId: String(defaultOutfit.id),
-      selectedItemIds: Array.isArray(defaultOutfit.item_ids)
-        ? defaultOutfit.item_ids.map(Number)
-        : [],
-      pickerTab: 'outfits',
-    };
-  }
-
-  return {
-    activeEntryKey: 'new',
-    status: selectedDate > todayStr ? 'planned' : 'worn',
-    weatherKey: defaultWeather.weatherKey,
-    tempInput: defaultWeather.tempInput,
-    noteInput: '',
-    selectedOutfitId: '',
-    selectedItemIds: garments.slice(0, 2).map((g) => Number(g.id)),
-    pickerTab: 'pieces',
-  };
+  return buildCalendarDrawerInitialState({
+    selectedDate,
+    initialEntryId,
+    dateEntries,
+    outfits,
+    garments,
+    garmentMap,
+    lang,
+    todayStr,
+    liveWeather,
+    closetKey,
+  });
 }
 
 function SlideOverDrawerSession({
@@ -139,6 +99,7 @@ function SlideOverDrawerSession({
   initialEntryId,
   onChangeDate,
   todayStr,
+  activeCloset,
   dateEntries,
   outfits,
   garments,
@@ -149,6 +110,8 @@ function SlideOverDrawerSession({
   onSaveEntry,
   onDeleteEntry,
 }) {
+  const closetKey = activeCloset || 'sample';
+
   const resolvedGarmentMap = useMemo(
     () =>
       buildCalendarGarmentMap({
@@ -177,6 +140,7 @@ function SlideOverDrawerSession({
         lang,
         todayStr,
         liveWeather,
+        closetKey,
       }),
     [
       selectedDate,
@@ -188,6 +152,7 @@ function SlideOverDrawerSession({
       lang,
       todayStr,
       liveWeather,
+      closetKey,
     ]
   );
 
@@ -199,6 +164,9 @@ function SlideOverDrawerSession({
   const [selectedOutfitId, setSelectedOutfitId] = useState(initialState.selectedOutfitId);
   const [selectedItemIds, setSelectedItemIds] = useState(initialState.selectedItemIds);
   const [pickerTab, setPickerTab] = useState(initialState.pickerTab);
+  const [isStudioLookPreselection, setIsStudioLookPreselection] = useState(
+    Boolean(initialState.fromStudioLook)
+  );
 
   const activeEntry = useMemo(() => {
     if (activeEntryKey === 'new') return null;
@@ -220,28 +188,28 @@ function SlideOverDrawerSession({
     setSelectedOutfitId(outId);
     const resolvedItems = resolveEntryItems(entry, outfits, resolvedGarmentMap);
     setSelectedItemIds(resolvedItems.map((g) => Number(g.id)));
+    setIsStudioLookPreselection(false);
   };
 
   const selectNewTab = () => {
     triggerHaptic('selection');
     const defaultWeather = resolveDefaultWeatherFields(liveWeather);
+    const selection = resolveNewCalendarEntrySelection({
+      selectedDate,
+      todayStr,
+      closetKey,
+      activeGarments,
+      outfits,
+    });
     setActiveEntryKey('new');
     setStatus(selectedDate > todayStr ? 'planned' : 'worn');
     setWeatherKey(defaultWeather.weatherKey);
     setTempInput(defaultWeather.tempInput);
     setNoteInput('');
-    const defaultOutfit = outfits[0] || null;
-    if (defaultOutfit) {
-      setSelectedOutfitId(String(defaultOutfit.id));
-      setSelectedItemIds(
-        Array.isArray(defaultOutfit.item_ids) ? defaultOutfit.item_ids.map(Number) : []
-      );
-      setPickerTab('outfits');
-    } else {
-      setSelectedOutfitId('');
-      setSelectedItemIds(activeGarments.slice(0, 2).map((g) => Number(g.id)));
-      setPickerTab('pieces');
-    }
+    setSelectedOutfitId(selection.selectedOutfitId);
+    setSelectedItemIds(selection.selectedItemIds);
+    setPickerTab(selection.pickerTab);
+    setIsStudioLookPreselection(selection.fromStudioLook);
   };
 
   const handleChooseOutfit = (outfit) => {
@@ -249,6 +217,7 @@ function SlideOverDrawerSession({
     setSelectedOutfitId(String(outfit.id));
     const ids = Array.isArray(outfit.item_ids) ? outfit.item_ids.map(Number) : [];
     setSelectedItemIds(ids);
+    setIsStudioLookPreselection(false);
   };
 
   const handleToggleGarmentPiece = (garmentId) => {
@@ -258,6 +227,7 @@ function SlideOverDrawerSession({
     setSelectedItemIds((prev) =>
       prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
     );
+    setIsStudioLookPreselection(false);
   };
 
   const curatedGarments = useMemo(
@@ -393,6 +363,12 @@ function SlideOverDrawerSession({
               {tx(lang, `${curatedGarments.length}개 아이템`, `${curatedGarments.length} PIECES`)}
             </span>
           </div>
+
+          {isStudioLookPreselection && curatedGarments.length > 0 && (
+            <span className="cal-ed-lineup-cat" data-calendar-studio-look-hint="true">
+              {tx(lang, '코디 화면에 입혀 둔 옷이에요', 'From the look shown in Outfits')}
+            </span>
+          )}
 
           <div className="cal-ed-lineup-card">
             {curatedGarments.length > 0 ? (
@@ -705,6 +681,7 @@ export default function CalendarSlideOverDrawer({
   initialEntryId = null,
   onChangeDate,
   todayStr,
+  activeCloset = 'sample',
   logs = [],
   outfits = [],
   garments = [],
@@ -804,7 +781,7 @@ export default function CalendarSlideOverDrawer({
 
   if (!open) return null;
 
-  const sessionKey = `${selectedDate}::${initialEntryId ?? 'auto'}::${dateEntries.map((e) => e.id).join(',')}`;
+  const sessionKey = `${activeCloset || 'sample'}::${selectedDate}::${initialEntryId ?? 'auto'}::${dateEntries.map((e) => e.id).join(',')}`;
 
   const drawerNode = (
     <div
@@ -822,6 +799,7 @@ export default function CalendarSlideOverDrawer({
         initialEntryId={initialEntryId}
         onChangeDate={onChangeDate}
         todayStr={todayStr}
+        activeCloset={activeCloset}
         dateEntries={dateEntries}
         outfits={outfits}
         garments={garments}

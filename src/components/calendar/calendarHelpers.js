@@ -1,4 +1,5 @@
 import { Cloud, CloudRain, CloudSun, Snowflake, Sun } from 'lucide-react';
+import { getCurrentLookItemIds } from '../../services/currentLook.ts';
 import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
 import {
   localizeCalendarNote,
@@ -280,4 +281,174 @@ export function buildCalendarPickerGarments({
   }
 
   return result;
+}
+
+/**
+ * @param {{
+ *   selectedDate?: string,
+ *   todayStr?: string,
+ *   closetKey?: string,
+ *   activeGarments?: Array<Record<string, any>>,
+ *   outfits?: Array<Record<string, any>>,
+ *   currentLookItemIds?: Array<number | string> | null,
+ * }} [options]
+ * @returns {{
+ *   selectedOutfitId: string,
+ *   selectedItemIds: number[],
+ *   pickerTab: 'outfits' | 'pieces',
+ *   fromStudioLook: boolean,
+ * }}
+ */
+export function resolveNewCalendarEntrySelection({
+  selectedDate = '',
+  todayStr = '',
+  closetKey = 'sample',
+  activeGarments = [],
+  outfits = [],
+  currentLookItemIds = null,
+} = {}) {
+  const normalizedSelectedDate = String(selectedDate || '').slice(0, 10);
+  const normalizedTodayStr = String(todayStr || '').slice(0, 10);
+  const isTodayOrLater = Boolean(
+    normalizedSelectedDate && normalizedTodayStr && normalizedSelectedDate >= normalizedTodayStr
+  );
+
+  if (isTodayOrLater) {
+    const activeList = filterActiveClosetGarments(activeGarments);
+    const activeIdSet = new Set(
+      activeList
+        .map((g) => Number(g?.id))
+        .filter((id) => Number.isFinite(id) && id > 0)
+    );
+    const rawLookIds = Array.isArray(currentLookItemIds)
+      ? currentLookItemIds
+      : getCurrentLookItemIds(closetKey);
+    const matchedLookIds = [];
+    const seen = new Set();
+    for (const rawId of rawLookIds) {
+      const id = Number(rawId);
+      if (!Number.isFinite(id) || id <= 0 || seen.has(id) || !activeIdSet.has(id)) continue;
+      seen.add(id);
+      matchedLookIds.push(id);
+    }
+    if (matchedLookIds.length > 0) {
+      return {
+        selectedOutfitId: '',
+        selectedItemIds: matchedLookIds,
+        pickerTab: 'pieces',
+        fromStudioLook: true,
+      };
+    }
+  }
+
+  const defaultOutfit = Array.isArray(outfits) ? outfits[0] || null : null;
+  if (defaultOutfit) {
+    return {
+      selectedOutfitId: String(defaultOutfit.id),
+      selectedItemIds: Array.isArray(defaultOutfit.item_ids)
+        ? defaultOutfit.item_ids.map(Number)
+        : [],
+      pickerTab: 'outfits',
+      fromStudioLook: false,
+    };
+  }
+
+  return {
+    selectedOutfitId: '',
+    selectedItemIds: [],
+    pickerTab: 'pieces',
+    fromStudioLook: false,
+  };
+}
+
+/**
+ * @param {{
+ *   selectedDate?: string,
+ *   initialEntryId?: number | string | null,
+ *   dateEntries?: Array<Record<string, any>>,
+ *   outfits?: Array<Record<string, any>>,
+ *   garments?: Array<Record<string, any>>,
+ *   garmentMap?: Map<number, any> | null,
+ *   lang?: string,
+ *   todayStr?: string,
+ *   liveWeather?: Record<string, any> | null,
+ *   closetKey?: string,
+ * }} [options]
+ * @returns {{
+ *   activeEntryKey: string,
+ *   status: 'planned' | 'worn',
+ *   weatherKey: string,
+ *   tempInput: string,
+ *   noteInput: string,
+ *   selectedOutfitId: string,
+ *   selectedItemIds: number[],
+ *   pickerTab: 'outfits' | 'pieces',
+ *   fromStudioLook: boolean,
+ * }}
+ */
+export function buildCalendarDrawerInitialState({
+  selectedDate = '',
+  initialEntryId = null,
+  dateEntries = [],
+  outfits = [],
+  garments = [],
+  garmentMap = null,
+  lang = 'ko',
+  todayStr = '',
+  liveWeather = null,
+  closetKey = 'sample',
+} = {}) {
+  const safeEntries = Array.isArray(dateEntries) ? dateEntries : [];
+  const safeOutfits = Array.isArray(outfits) ? outfits : [];
+  const resolvedMap = garmentMap instanceof Map ? garmentMap : new Map();
+
+  let targetEntry = null;
+  if (initialEntryId !== null && initialEntryId !== undefined) {
+    targetEntry = safeEntries.find((e) => Number(e.id) === Number(initialEntryId)) || null;
+  }
+  if (!targetEntry && safeEntries.length > 0) {
+    targetEntry = safeEntries[0];
+  }
+
+  if (targetEntry) {
+    const outId = targetEntry.outfit_id ? String(targetEntry.outfit_id) : '';
+    const resolvedItems = resolveEntryItems(targetEntry, safeOutfits, resolvedMap);
+    return {
+      activeEntryKey: String(targetEntry.id),
+      status: targetEntry.status === 'planned' ? 'planned' : 'worn',
+      weatherKey: inferWeatherKey(targetEntry.weather_summary),
+      tempInput:
+        targetEntry.temp_c !== null &&
+        targetEntry.temp_c !== undefined &&
+        targetEntry.temp_c !== ''
+          ? String(Math.round(Number(targetEntry.temp_c)))
+          : '',
+      noteInput: localizeCalendarNote(targetEntry.note || '', lang),
+      selectedOutfitId: outId,
+      selectedItemIds: resolvedItems.map((g) => Number(g.id)),
+      pickerTab: outId || safeOutfits.length > 0 ? 'outfits' : 'pieces',
+      fromStudioLook: false,
+    };
+  }
+
+  const defaultWeather = resolveDefaultWeatherFields(liveWeather);
+  const selection = resolveNewCalendarEntrySelection({
+    selectedDate,
+    todayStr,
+    closetKey,
+    activeGarments: garments,
+    outfits: safeOutfits,
+  });
+
+  return {
+    activeEntryKey: 'new',
+    status: selectedDate > todayStr ? 'planned' : 'worn',
+    weatherKey: defaultWeather.weatherKey,
+    tempInput: defaultWeather.tempInput,
+    noteInput: '',
+    selectedOutfitId: selection.selectedOutfitId,
+    selectedItemIds: selection.selectedItemIds,
+    pickerTab: selection.pickerTab,
+    fromStudioLook: selection.fromStudioLook,
+  };
 }

@@ -796,6 +796,7 @@ export default function CalendarView({
         initialEntryId={drawerEntryId}
         onChangeDate={handleDrawerChangeDate}
         todayStr={todayStr}
+        activeCloset={activeCloset || 'sample'}
         logs={logs}
         outfits={outfits}
         garments={activeGarments}

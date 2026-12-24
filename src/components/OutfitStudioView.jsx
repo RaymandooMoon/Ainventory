@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { applyStudioSlotSwap } from '../services/a2uiDecisionSurfaces.ts';
+import { setCurrentLook } from '../services/currentLook.ts';
 import {
   bridgeLegacyPropsToAvatarSpec,
   useAvatarSpec,
@@ -1047,6 +1048,23 @@ export default function OutfitStudioView({
     return ALL_EQUIPPABLE_SLOT_KEYS.map((k) => slots[k]).filter(Boolean);
   }, [slots]);
 
+  const isStudioSlotsResolved = Boolean(
+    userEditedFromRec ||
+      preEquippedGarment ||
+      (isDemoShowcaseAccount ? garments.length > 0 : initialWeatherResolved)
+  );
+
+  useEffect(() => {
+    if (!isStudioSlotsResolved) return;
+    const itemIds = equippedItems
+      .filter((g) => !g.is_wishlist && Number(g.id) > 0)
+      .map((g) => Number(g.id));
+    setCurrentLook({
+      closet: activeCloset || 'sample',
+      itemIds,
+    });
+  }, [equippedItems, activeCloset, isStudioSlotsResolved]);
+
   const equippedCountByParentTab = useMemo(() => {
     const accCount = ACCESSORY_SUBTREE_SLOTS.filter((s) => Boolean(slots[s.key])).length;
     const jwlCount = JEWELRY_SUBTREE_SLOTS.filter((s) => Boolean(slots[s.key])).length;
@@ -1738,13 +1756,18 @@ export default function OutfitStudioView({
       showToast?.(
         tx(
           lang,
-          dayTarget === 'tomorrow' ? '내일 캘린더에 추가됨' : '오늘 캘린더에 추가됨',
-          dayTarget === 'tomorrow' ? 'Added to tomorrow calendar' : 'Added to today calendar'
+          dayTarget === 'tomorrow'
+            ? '내일 예정에 추가했어요'
+            : '오늘 예정에 추가했어요. 입은 뒤 캘린더에서 착용으로 바꿔 주세요',
+          dayTarget === 'tomorrow'
+            ? 'Planned for tomorrow'
+            : 'Planned for today. Mark it as worn in the calendar after you wear it'
         )
       );
     } catch (err) {
       showToast?.(
-        localizeApiMessage(err?.message, lang) || tx(lang, '기록 실패', 'Failed to log outfit')
+        localizeApiMessage(err?.message, lang) ||
+          tx(lang, '예정에 추가하지 못했어요', 'Could not add to the plan')
       );
     } finally {
       setLoggingTomorrow(false);
