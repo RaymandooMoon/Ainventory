@@ -175,7 +175,7 @@ export function UnwornSleeperCard({
   onOpenResaleKit,
   bentoIndex = 5,
 }) {
-  const { sleepers, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
+  const { sleepers, showsLongUnworn, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
     const garmentById = new Map(garments.map((g) => [Number(g.id), g]));
     // 45일 이상 입지 않은 활성 의류만 목록에 남깁니다.
     const serverMerged = (Array.isArray(sleepingGarments) ? sleepingGarments : [])
@@ -193,16 +193,21 @@ export function UnwornSleeperCard({
           Number(item.daysUnworn) >= SLEEPER_UNWORN_THRESHOLD_DAYS
       );
 
-    const strictlyUnworn = garments.filter((g) => (Number(g.wear_count) || 0) === 0);
+    const strictlyUnworn = garments.filter(
+      (g) => isActiveClosetGarment(g) && (Number(g.wear_count) || 0) === 0
+    );
     // 서버 목록이 비어 있어도 45일 이상 미착용 조건을 동일하게 적용합니다.
     const localFallback = selectSleepingGarments(garments, { limit: 8 });
 
-    const merged = serverMerged.length > 0 ? serverMerged : localFallback;
+    const longUnworn = serverMerged.length > 0 ? serverMerged : localFallback;
+    // 45일이 지난 옷이 없으면 아직 한 번도 입지 않은 옷을 대신 보여 줍니다.
+    const merged = longUnworn.length > 0 ? longUnworn : strictlyUnworn;
     const topSleepers = merged.slice(0, 8);
     const totalPrice = topSleepers.reduce((sum, g) => sum + Math.max(0, Number(g.price) || 0), 0);
 
     return {
       sleepers: topSleepers,
+      showsLongUnworn: longUnworn.length > 0,
       strictlyUnwornCount: strictlyUnworn.length,
       estimatedRecoveryKrw: Math.round((totalPrice * 0.55) / 1000) * 1000,
     };
@@ -229,7 +234,7 @@ export function UnwornSleeperCard({
           <span>
             {garments.length === 0
               ? tx(lang, '스캔 대기', 'STANDBY')
-              : sleepers.length > 0
+              : showsLongUnworn
                 ? tx(lang, `45일+ · 상위 ${sleepers.length}벌`, `45d+ · Top ${sleepers.length}`)
                 : strictlyUnwornCount > 0
                   ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
