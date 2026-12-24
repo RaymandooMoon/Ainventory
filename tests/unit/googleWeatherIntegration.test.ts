@@ -147,7 +147,7 @@ test('normalizeGoogleWeatherResponses normalizes current, forecast, UV, feels-li
   assert.equal(normalized.alerts[0].dataSource?.authorityUri, 'https://www.weather.go.kr/');
   assert.equal(normalized.alerts[0].stylingDirective, 'cold_wind');
   assert.equal(normalized.alerts[1].dataSource?.authorityUri, null);
-  assert.equal(mapGoogleConditionToWmo('HEAVY_RAIN').code, 65);
+  assert.equal(mapGoogleConditionToWmo('HEAVY_RAIN')?.code, 65);
 });
 
 test('buildWeatherRecommendations prioritizes feels-like temp and applies weather alert directives', () => {

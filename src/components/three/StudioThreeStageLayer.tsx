@@ -45,6 +45,7 @@ import { subscribeWeatherSurface } from '../../utils/weatherSurfaceTheme.ts';
 export interface StudioThreeStageLayerProps {
   isOutdoor: boolean;
   weatherMode: string;
+  suppressWeatherEffects?: boolean;
   timeOfDay: 'sunrise' | 'day' | 'sunset' | 'night' | string;
   auraTier: StageTierCode;
   theme: 'light' | 'dark' | string;
@@ -373,6 +374,7 @@ export default function StudioThreeStageLayer({
   bottomRatio = null,
   heightCm = 172,
   mirrorX = false,
+  suppressWeatherEffects = false,
   onWebGlAvailabilityChange,
 }: StudioThreeStageLayerProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -417,6 +419,7 @@ export default function StudioThreeStageLayer({
     stageBackgroundId,
     isOutdoor,
     weatherMode,
+    suppressWeatherEffects,
     timeOfDay,
     auraTier,
     theme,
@@ -435,6 +438,7 @@ export default function StudioThreeStageLayer({
     stageBackgroundId,
     isOutdoor,
     weatherMode,
+    suppressWeatherEffects,
     timeOfDay,
     auraTier,
     theme,
@@ -791,20 +795,25 @@ export default function StudioThreeStageLayer({
         const isDark = p.theme === 'dark';
         const prefersReduced = Boolean(reducedMotionMq?.matches);
 
+        const weatherEffectsOff = Boolean(p.suppressWeatherEffects);
         const liveSurface =
-          typeof document !== 'undefined'
+          !weatherEffectsOff && typeof document !== 'undefined'
             ? document.documentElement?.dataset.weatherSurface || ''
             : '';
         const liveDust =
-          typeof document !== 'undefined'
+          !weatherEffectsOff && typeof document !== 'undefined'
             ? document.documentElement?.dataset.weatherDust || 'none'
             : 'none';
-        const isDisasterTyphoon = p.weatherMode === 'typhoon' || liveSurface === 'typhoon';
-        const isDisasterQuake = p.weatherMode === 'earthquake' || liveSurface === 'earthquake';
+        const isDisasterTyphoon =
+          !weatherEffectsOff && (p.weatherMode === 'typhoon' || liveSurface === 'typhoon');
+        const isDisasterQuake =
+          !weatherEffectsOff && (p.weatherMode === 'earthquake' || liveSurface === 'earthquake');
         const isDryLightning =
-          p.weatherMode === 'dry_lightning' || liveSurface === 'dry_lightning';
+          !weatherEffectsOff &&
+          (p.weatherMode === 'dry_lightning' || liveSurface === 'dry_lightning');
         const isThunder =
-          p.weatherMode === 'thunderstorm' || liveSurface === 'thunderstorm' || isDisasterTyphoon;
+          !weatherEffectsOff &&
+          (p.weatherMode === 'thunderstorm' || liveSurface === 'thunderstorm' || isDisasterTyphoon);
         const hasLightningEvent =
           p.isOutdoor && !isSoftwareGl && !prefersReduced && (isThunder || isDryLightning);
         const lightningFlash = hasLightningEvent ? evalStudioLightningFlash(nowSec) : 0;
@@ -1053,10 +1062,14 @@ export default function StudioThreeStageLayer({
         }
 
         // Wet vs dry floor surface calibration (including Sunshower wet stone specular glint & Typhoon / Sleet!)
-        const isSunshower = lf.opticalRegime === 'sunshower' || liveSurface === 'sunshower';
+        const isSunshower =
+          !weatherEffectsOff && (lf.opticalRegime === 'sunshower' || liveSurface === 'sunshower');
         const isOutdoorSleet =
-          p.isOutdoor && (p.weatherMode === 'sleet' || liveSurface === 'sleet_freezing');
+          !weatherEffectsOff &&
+          p.isOutdoor &&
+          (p.weatherMode === 'sleet' || liveSurface === 'sleet_freezing');
         const isOutdoorRain =
+          !weatherEffectsOff &&
           p.isOutdoor &&
           !isDryLightning &&
           (p.weatherMode === 'rain' ||
@@ -1065,11 +1078,14 @@ export default function StudioThreeStageLayer({
             isDisasterTyphoon ||
             liveSurface === 'thunderstorm');
         const isOutdoorSnow =
+          !weatherEffectsOff &&
           p.isOutdoor &&
           !isOutdoorSleet &&
           (p.weatherMode === 'snow' || lf.opticalRegime === 'snow');
-        const isDustWeather = liveSurface === 'yellow_dust' || liveDust !== 'none';
+        const isDustWeather =
+          !weatherEffectsOff && (liveSurface === 'yellow_dust' || liveDust !== 'none');
         const isOutdoorWind =
+          !weatherEffectsOff &&
           p.isOutdoor &&
           (p.weatherMode === 'wind' ||
             p.weatherMode === 'coldwave' ||

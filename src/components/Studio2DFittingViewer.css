@@ -4412,6 +4412,7 @@ html[data-vibrancy-fallback='solid']
 /* Center Dynamic Island Minimal Weather Pill (signature obsidian capsule across both themes) */
 .atelier-weather-capsule {
   position: relative;
+  box-sizing: border-box;
   height: 32px;
   padding: 0 11px 0 6px;
   border-radius: 999px;
@@ -4492,9 +4493,28 @@ html[data-vibrancy-fallback='solid']
   font-size: 0.71rem;
   font-weight: 740;
   letter-spacing: -0.015em;
+  line-height: 1;
   color: #ffffff;
   white-space: nowrap;
   flex: 0 0 auto;
+}
+
+.atelier-weather-capsule-status {
+  font-family: var(--atelier-font-sans);
+  font-size: 0.62rem;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.76);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* 못 읽은 상태에서는 옆에 코디 번호가 함께 놓입니다. 좁은 화면에서는 아이콘과 "–"만 남기고, 설명은 날씨 창과 읽어 주기 문구에 둡니다. */
+@media (max-width: 480px) {
+  .atelier-weather-capsule-status.is-unavailable {
+    display: none;
+  }
 }
 
 /* Expanded Dynamic Island Weather Card (Press-and-Hold >= 340ms) */

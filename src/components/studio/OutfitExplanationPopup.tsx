@@ -53,10 +53,11 @@ export interface OutfitExplanationData {
 }
 
 export interface OutfitExplanationWeatherContext {
+  reading?: string;
   avgTemp?: number;
   isRainy?: boolean;
   isRaining?: boolean;
-  precipProb?: number;
+  precipProb?: number | null;
 }
 
 interface OutfitExplanationPopupProps {

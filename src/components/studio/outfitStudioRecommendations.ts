@@ -80,6 +80,7 @@ export interface CurateStyledRecommendationsInput {
   readonly rawRecs?: readonly StudioRecommendationLike[] | null;
   readonly garments?: readonly StudioGarmentLike[] | null;
   readonly weather?: StudioWeatherData | null;
+  readonly fallbackAvgTemp?: number;
   readonly lookStyleConfig?: Partial<LookStyleConfig> | null;
   readonly allowOutdoorUmbrella?: boolean;
   readonly isPremium?: boolean;
@@ -216,21 +217,29 @@ export function normalizeServerVariants(
   );
 }
 
-function buildStylingWeatherContext(weather: StudioWeatherData | null | undefined): StylingWeatherContext {
+function buildStylingWeatherContext(
+  weather: StudioWeatherData | null | undefined,
+  fallbackAvgTemp = 13
+): StylingWeatherContext {
+  const isUnknown = weather?.reading === 'pending' || weather?.reading === 'unavailable';
   const avgTemp =
-    typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
+    !isUnknown && typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
       ? weather.avgTemp
-      : typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
+      : !isUnknown &&
+          typeof weather?.tempMin === 'number' &&
+          typeof weather?.tempMax === 'number'
         ? Math.round(weather.tempMin * 0.45 + weather.tempMax * 0.55)
-        : 13;
-  const tempMin = typeof weather?.tempMin === 'number' ? weather.tempMin : avgTemp - 4;
-  const tempMax = typeof weather?.tempMax === 'number' ? weather.tempMax : avgTemp + 4;
+        : fallbackAvgTemp;
+  const tempMin =
+    !isUnknown && typeof weather?.tempMin === 'number' ? weather.tempMin : avgTemp - 4;
+  const tempMax =
+    !isUnknown && typeof weather?.tempMax === 'number' ? weather.tempMax : avgTemp + 4;
   const diurnalSwing = tempMax - tempMin;
-  const isRainy = Boolean(
-    weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool'
-  );
-  const isSnowy = Boolean(weather?.isSnowy || weather?.scenarioKey === 'snowy_winter');
-  const isWindy = Boolean(weather?.isWindy || weather?.scenarioKey === 'windy_gale');
+  const isRainy =
+    !isUnknown &&
+    Boolean(weather?.isRainy || weather?.isRaining || weather?.scenarioKey === 'rainy_cool');
+  const isSnowy = !isUnknown && Boolean(weather?.isSnowy || weather?.scenarioKey === 'snowy_winter');
+  const isWindy = !isUnknown && Boolean(weather?.isWindy || weather?.scenarioKey === 'windy_gale');
   const needOuter =
     (tempMax < 23 && (avgTemp <= 19 || diurnalSwing >= 8)) || isRainy || isWindy || isSnowy;
   const needWarmAcc = avgTemp <= 9 || (isWindy && avgTemp <= 15);
@@ -241,21 +250,22 @@ function buildStylingWeatherContext(weather: StudioWeatherData | null | undefine
     tempMin,
     tempMax,
     diurnalSwing,
-    precipProb: Number(weather?.precipProb ?? (isRainy ? 70 : 10)),
-    windSpeed: Number(weather?.windSpeed ?? (isWindy ? 25 : 8)),
+    precipProb: !isUnknown ? Number(weather?.precipProb ?? (isRainy ? 70 : 10)) : 0,
+    windSpeed: !isUnknown ? Number(weather?.windSpeed ?? (isWindy ? 25 : 8)) : 0,
     cityKey: weather?.cityKey || 'seoul',
     cityName: weather?.cityName || '서울',
-    condition: weather?.condition || '맑음',
+    condition: !isUnknown ? weather?.condition || '' : '',
     isRainy,
     isSnowy,
     isWindy,
     needOuter,
     needWarmAcc,
     hasColdWindAlert:
-      weather?.scenarioKey === 'windy_gale' || weather?.scenarioKey === 'winter_cold',
-    hasRainStormAlert: weather?.scenarioKey === 'rainy_cool',
-    hasSnowIceAlert: weather?.scenarioKey === 'snowy_winter',
-    hasExtremeHeatAlert: weather?.scenarioKey === 'summer_heatwave',
+      !isUnknown &&
+      (weather?.scenarioKey === 'windy_gale' || weather?.scenarioKey === 'winter_cold'),
+    hasRainStormAlert: !isUnknown && weather?.scenarioKey === 'rainy_cool',
+    hasSnowIceAlert: !isUnknown && weather?.scenarioKey === 'snowy_winter',
+    hasExtremeHeatAlert: !isUnknown && weather?.scenarioKey === 'summer_heatwave',
     targetDateStr,
   };
 }
@@ -505,7 +515,7 @@ export function curateStyledRecommendations(
     return buildEmptyClosetRecommendations(safeRaw, lookStyles, isPremium);
   }
 
-  const weatherCtx = buildStylingWeatherContext(input.weather);
+  const weatherCtx = buildStylingWeatherContext(input.weather, input.fallbackAvgTemp);
   const shared = {
     normalizedGender,
     genderWearableCount,

@@ -849,9 +849,9 @@ interface StandaloneScenarioSpec {
   weatherCode: number;
   tempMin: number;
   tempMax: number;
-  windSpeed: number;
-  precipProb: number;
-  humidity: number;
+  windSpeed: number | null;
+  precipProb: number | null;
+  humidity: number | null;
   recommendedMotion: string;
   weatherTip: string;
   isSnowy?: boolean;
@@ -2026,9 +2026,9 @@ export async function handleStandaloneApiFallback(
     const avgTemp =
       directLiveWeather?.avgTemp ?? Math.round(spec.tempMin * 0.45 + spec.tempMax * 0.55);
     const diurnalSwing = spec.tempMax - spec.tempMin;
-    const isRainy = directLiveWeather ? directLiveWeather.isRainy : spec.precipProb >= 45;
+    const isRainy = directLiveWeather ? directLiveWeather.isRainy : (spec.precipProb ?? 0) >= 45;
     const isSnowy = Boolean(spec.isSnowy);
-    const isWindy = directLiveWeather ? directLiveWeather.isWindy : spec.windSpeed >= 22;
+    const isWindy = directLiveWeather ? directLiveWeather.isWindy : (spec.windSpeed ?? 0) >= 22;
     const needOuter =
       (spec.tempMax < 23 && (avgTemp <= 19 || diurnalSwing >= 8)) ||
       isRainy ||

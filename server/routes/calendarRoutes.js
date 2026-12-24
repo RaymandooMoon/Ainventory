@@ -396,7 +396,19 @@ export function registerCalendarRoutes(router, deps) {
       }
     }
 
+    const requestedDate =
+      body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
+        ? String(body.worn_date)
+        : preCheck.worn_date;
     const txResult = await db.transaction(async () => {
+      if (db.dialect === 'postgres') {
+        // 저장(POST)과 같은 잠금을 같은 순서로 잡아, 한 날짜의 '입음' 전환이 서로 엇갈리지 않게 해요.
+        for (const date of Array.from(new Set([preCheck.worn_date, requestedDate])).sort()) {
+          await db
+            .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+            .get(`calendar_worn_once|${preCheck.closet_owner}|${date}`);
+        }
+      }
       await db.prepare('UPDATE wear_logs SET status = status WHERE id = ?').run(id);
       const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
       if (!existing) return null;

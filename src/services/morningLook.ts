@@ -68,6 +68,8 @@ export interface MorningWeatherInput {
   readonly fetchedAt?: number | null;
   readonly receivedAt?: number | null;
   readonly receivedDateKey?: string | null;
+  /** The day the forecast itself is for, as the weather source gave it. */
+  readonly date?: string | null;
   readonly [key: string]: unknown;
 }
 
@@ -551,6 +553,9 @@ function isWeatherReceiptFreshAndToday(
   const receivedDateKey =
     typeof weather.receivedDateKey === 'string' ? weather.receivedDateKey.trim() : '';
   if (!receivedDateKey || receivedDateKey !== todayKey) return false;
+  // 자정 직전에 요청해 자정 뒤에 받은 어제 예보는 오늘 날씨로 보지 않아요.
+  const forecastDate = typeof weather.date === 'string' ? weather.date.trim().slice(0, 10) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(forecastDate) && forecastDate !== todayKey) return false;
 
   let effectiveTimeMs = receivedAtMs;
   if (weather.fetchedAt !== undefined && weather.fetchedAt !== null) {
