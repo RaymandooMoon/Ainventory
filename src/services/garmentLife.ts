@@ -293,11 +293,11 @@ function resolveOwnedDays(
         basis: 'created_at',
         label:
           diff === 0
-            ? tx(lang, '오늘 옷장에 넣음', 'Added today')
+            ? tx(lang, '오늘 앱에 등록', 'Added today')
             : tx(
                 lang,
-                `옷장에 넣은 지 ${diff.toLocaleString('ko-KR')}일`,
-                `In closet ${diff.toLocaleString('en-US')}d`
+                `앱에 등록한 지 ${diff.toLocaleString('ko-KR')}일`,
+                `Added ${diff.toLocaleString('en-US')}d ago`
               ),
       };
     }
