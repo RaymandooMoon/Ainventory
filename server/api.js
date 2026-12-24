@@ -2030,6 +2030,9 @@ export function createApiRouter(options = {}) {
     requirePermission,
     resolveAuthorizedClosets,
     checkDistributedRateLimit,
+    ...(typeof options.getGarmentLifeToday === 'function'
+      ? { getTodayIso: options.getGarmentLifeToday }
+      : {}),
   });
 
   // Admin core routes (overview, users, RBAC, demo reset, newsletter subscribers)

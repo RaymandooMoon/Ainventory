@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   buildGarmentLifeExport,
@@ -423,7 +425,7 @@ it('shows undated wording only when wear_count exceeds logs and keeps days as th
   assert.equal(logsHigherThanWearCount.rows[1].figureText, '3일');
 });
 
-it('omits name and brand in export text when includeNameAndBrand is false', () => {
+it('omits name, brand, color, and material in export text when includeNameAndBrand is false', () => {
   const garment = {
     name: '홍길동 010-1234-5678 주문 ORD-999 캐시미어 니트',
     brand: 'HALVENNE',
@@ -436,22 +438,96 @@ it('omits name and brand in export text when includeNameAndBrand is false', () =
   const view = buildGarmentLifeView({
     garment,
     life: {
-      events: [],
+      events: [
+        {
+          id: 'evt-note-1',
+          kind: 'repair',
+          eventDate: '2026-12-03',
+          note: '절대 내보내지 않을 수선 메모',
+          cost: 35000,
+        },
+      ],
       wear: { days: 4, logs: 4, firstDate: '2026-12-01', lastDate: '2026-12-04' },
       lastWashedDate: null,
     },
     todayKey: '2026-12-24',
     lang: 'ko',
   });
-  const withoutName = buildGarmentLifeExport(view, garment, 'ko', {
+  const withoutDetails = buildGarmentLifeExport(view, garment, 'ko', {
     includeNameAndBrand: false,
   });
-  assert.equal(withoutName.includes('010-1234-5678'), false);
-  assert.equal(withoutName.includes('ORD-999'), false);
-  assert.equal(withoutName.includes('HALVENNE'), false);
-  assert.match(withoutName, /차콜/);
-  assert.match(withoutName, /캐시미어/);
-  assert.match(withoutName, /착용 4일/);
+  assert.equal(withoutDetails.includes('010-1234-5678'), false);
+  assert.equal(withoutDetails.includes('ORD-999'), false);
+  assert.equal(withoutDetails.includes('HALVENNE'), false);
+  assert.equal(withoutDetails.includes('차콜'), false);
+  assert.equal(withoutDetails.includes('캐시미어'), false);
+  assert.equal(withoutDetails.includes('절대 내보내지 않을 수선 메모'), false);
+  assert.equal(withoutDetails.includes('35,000'), false);
+  assert.match(withoutDetails, /2025-11 구매/);
+  assert.match(withoutDetails, /220,000원/);
+  assert.match(withoutDetails, /착용 4일/);
+  assert.match(withoutDetails, /수선 1회/);
+});
+
+it('drops note and cost for mine:false events and keeps honest sharing preview copy', () => {
+  const view = buildGarmentLifeView({
+    garment: { id: 10, name: '울 코트', status: 'active' },
+    life: {
+      events: [
+        {
+          id: 'evt-other-wash',
+          kind: 'wash',
+          eventDate: '2026-12-20',
+          method: 'dry_clean',
+          note: '타인 세탁 메모',
+          cost: 15000,
+          mine: false,
+        },
+        {
+          id: 'evt-other-repair',
+          kind: 'repair',
+          eventDate: '2026-12-21',
+          method: '',
+          note: '타인 수선 메모',
+          cost: 25000,
+          mine: false,
+        },
+      ],
+      wear: { days: 0, firstDate: null, lastDate: null },
+      lastWashedDate: null,
+    },
+    todayKey: '2026-12-24',
+    lang: 'ko',
+  });
+  assert.equal(view.wash.items[0].mine, false);
+  assert.equal(view.wash.items[0].note, '');
+  assert.equal(view.wash.items[0].cost, null);
+  assert.equal(view.wash.items[0].methodLabel, '드라이클리닝');
+  assert.equal(view.repair.items[0].mine, false);
+  assert.equal(view.repair.items[0].note, '');
+  assert.equal(view.repair.items[0].cost, null);
+  assert.equal(view.rows[3].subText.includes('타인 수선 메모'), false);
+  assert.equal(view.rows[3].subText.includes('25,000'), false);
+
+  const root = path.resolve(import.meta.dirname, '..', '..');
+  const sheetSrc = fs.readFileSync(
+    path.join(root, 'src/components/life/GarmentLifeSheet.tsx'),
+    'utf8'
+  );
+  const serviceSrc = fs.readFileSync(path.join(root, 'src/services/garmentLife.ts'), 'utf8');
+  for (const forbidden of [
+    '개인정보 제외',
+    'personal data removed',
+    'Private details excluded',
+    'privacy-stripped',
+  ]) {
+    assert.equal(sheetSrc.includes(forbidden), false, `GarmentLifeSheet leaked: ${forbidden}`);
+    assert.equal(serviceSrc.includes(forbidden), false, `garmentLife.ts leaked: ${forbidden}`);
+  }
+  assert.ok(sheetSrc.includes('이름, 브랜드, 색상, 소재 넣기'));
+  assert.ok(sheetSrc.includes('Include name, brand, color and material'));
+  assert.ok(sheetSrc.includes('구매 가격은 들어가요.'));
+  assert.ok(sheetSrc.includes('Purchase price is included.'));
 });
 
 it('checks repair opening date and builds per-completion wash idempotency keys', () => {

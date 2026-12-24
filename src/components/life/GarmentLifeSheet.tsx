@@ -412,6 +412,7 @@ export default function GarmentLifeSheet({
   };
 
   const handleShareOrCopyExport = async () => {
+    if (!exportOpen) return;
     setExportStatus('');
     if (canUseShare) {
       try {
@@ -1173,7 +1174,7 @@ export default function GarmentLifeSheet({
               <div className="glife-export-head">
                 <Lock size={14} aria-hidden="true" />
                 <span>
-                  {tx(lang, '내보내기 미리보기 · 개인정보 제외', 'Export preview · Private details excluded')}
+                  {tx(lang, '내보내기 미리보기', 'Export preview')}
                 </span>
               </div>
               {exportOpen ? (
@@ -1181,8 +1182,8 @@ export default function GarmentLifeSheet({
                   <p className="glife-export-note" data-life-export-name-warning="true">
                     {tx(
                       lang,
-                      '옷 이름에 연락처나 주문번호를 적어 두었다면 꺼 주세요.',
-                      'Turn this off if the item name includes a phone number or order number.'
+                      '계정, 구매한 곳, 메모, 수선·세탁 비용은 넣지 않아요. 구매 가격은 들어가요. 이름, 브랜드, 색상, 소재는 적어 둔 그대로 들어가요. 보내기 전에 읽어 보세요.',
+                      'Your account, store, notes and wash or repair costs are left out. Purchase price is included. Name, brand, color and material go in exactly as you typed them. Read it before you send it.'
                     )}
                   </p>
                   <button
@@ -1197,7 +1198,7 @@ export default function GarmentLifeSheet({
                     }}
                   >
                     <span className="glife-export-switch-label">
-                      {tx(lang, '옷 이름과 브랜드 넣기', 'Include name and brand')}
+                      {tx(lang, '이름, 브랜드, 색상, 소재 넣기', 'Include name, brand, color and material')}
                     </span>
                     <span
                       className={`glife-switch-track ${includeNameAndBrand ? 'is-on' : ''}`}
@@ -1212,8 +1213,8 @@ export default function GarmentLifeSheet({
                   <p className="glife-export-note">
                     {tx(
                       lang,
-                      '구매처, 주소, 주문번호, 영수증 이미지, 메모, 옷장 이름, 계정 정보와 식별자는 빠집니다. 직접 누르기 전에는 어디에도 전송되지 않아요.',
-                      'Store details, addresses, order numbers, receipt images, notes, closet names, accounts, and IDs are left out. Nothing is sent unless you share it.'
+                      '직접 누르기 전에는 복사하거나 보내지 않아요.',
+                      'Nothing is copied or shared until you tap the button.'
                     )}
                   </p>
                   <div className="glife-export-actions">
@@ -1245,8 +1246,8 @@ export default function GarmentLifeSheet({
                 <p className="glife-export-note">
                   {tx(
                     lang,
-                    '상단 내보내기를 누르면 개인정보가 빠진 공유 문구를 미리 볼 수 있어요.',
-                    'Tap Export at the top to preview privacy-stripped text before sharing.'
+                    '상단 내보내기를 누르면 보낼 문구를 먼저 확인할 수 있어요.',
+                    'Tap Export at the top to read the text before copying or sharing it.'
                   )}
                 </p>
               )}

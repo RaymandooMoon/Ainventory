@@ -43,8 +43,13 @@ export function registerGarmentLifeRoutes(router, deps) {
       return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     }
 
+    const viewerUserId =
+      req.user && !req.isSampleGuest && !req.isSampleDemo && Number(req.user.id) > 0
+        ? Number(req.user.id)
+        : null;
     const snapshot = await getGarmentLifeSnapshot(db, {
       garmentId,
+      viewerUserId,
       checkAccess: (closetOwner) => resolveAuthorizedClosets(req, closetOwner, { mode: 'read' }),
       getWearSummary: getGarmentWearSummary,
       getLastWashedDate: getGarmentLastWashedDate,

@@ -2,25 +2,68 @@ import { getLocalDateKey } from '../utils/tomorrowPromptPolicy.ts';
 export const LAUNDRY_BASKET_EVENT = 'ainventory:laundry-basket-changed';
 const STORAGE_KEY = 'ainventory_laundry_basket_v1';
 
+export interface LaundryCompletion {
+  id: string;
+  washDate: string;
+  garmentIds: number[];
+}
+
 export interface LaundryBasketState {
   garmentIds: number[];
   lastWashedByGarmentId: Record<string, string>;
   version?: number;
   initialized?: boolean;
   updatedAt?: string | null;
+  completions?: LaundryCompletion[];
 }
 
 export interface LaundryPushResult {
   ok: boolean;
   state: LaundryBasketState;
   conflict?: boolean;
+  offlineQueued?: boolean;
   error?: string;
 }
+
+const COMPLETION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const COMPLETION_DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const MAX_COMPLETION_IDS = 200;
 
 const DEFAULT_STATE: LaundryBasketState = {
   garmentIds: [],
   lastWashedByGarmentId: {},
 };
+
+function sanitizeCompletions(raw: unknown): LaundryCompletion[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, LaundryCompletion>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const washDate = typeof obj.washDate === 'string' ? obj.washDate.trim() : '';
+    if (!COMPLETION_ID_RE.test(id) || !COMPLETION_DATE_RE.test(washDate)) continue;
+    if (!Array.isArray(obj.garmentIds)) continue;
+    const garmentIds = Array.from(
+      new Set(
+        obj.garmentIds
+          .map((v) => Number(v))
+          .filter((n) => Number.isSafeInteger(n) && n > 0)
+      )
+    ).slice(0, MAX_COMPLETION_IDS);
+    if (!byId.has(id)) {
+      byId.set(id, { id, washDate, garmentIds });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+function mergeLaundryCompletions(
+  first?: LaundryCompletion[],
+  second?: LaundryCompletion[]
+): LaundryCompletion[] {
+  return sanitizeCompletions([...(first || []), ...(second || [])]);
+}
 
 function sanitizeState(raw: unknown): LaundryBasketState {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_STATE };
@@ -53,12 +96,14 @@ function sanitizeState(raw: unknown): LaundryBasketState {
       : parsedVersion !== undefined
         ? parsedVersion > 0
         : undefined;
+  const completions = sanitizeCompletions(obj.completions);
   return {
     garmentIds: ids,
     lastWashedByGarmentId: lastWashed,
     ...(parsedVersion !== undefined ? { version: parsedVersion } : {}),
     ...(initialized !== undefined ? { initialized } : {}),
     ...(updatedAt !== null ? { updatedAt } : {}),
+    ...(completions.length > 0 ? { completions } : {}),
   };
 }
 
@@ -139,7 +184,10 @@ export function removeFromLaundryBasket(garmentId: number): LaundryBasketState {
   });
 }
 
-export function markLaundryItemsWashed(garmentIds: number[]): LaundryBasketState {
+export function markLaundryItemsWashed(
+  garmentIds: number[],
+  completion?: LaundryCompletion | LaundryCompletion[]
+): LaundryBasketState {
   const current = loadLaundryBasket();
   const removeSet = new Set(garmentIds.map((v) => Number(v)).filter((n) => Number.isFinite(n)));
   // 한국 시간 자정부터 오전 9시 사이에 전날로 적히지 않게 기기의 날짜를 씁니다.
@@ -148,10 +196,23 @@ export function markLaundryItemsWashed(garmentIds: number[]): LaundryBasketState
   for (const id of removeSet) {
     nextWashed[String(id)] = nowIso;
   }
+  const incoming = Array.isArray(completion) ? completion : completion ? [completion] : [];
+  const nextCompletions = mergeLaundryCompletions(current.completions, incoming);
   return persistLaundryBasket({
     ...current,
     garmentIds: current.garmentIds.filter((id) => !removeSet.has(id)),
     lastWashedByGarmentId: nextWashed,
+    completions: nextCompletions.length > 0 ? nextCompletions : undefined,
+  });
+}
+
+export function removePendingLaundryCompletion(ids: string | string[]): LaundryBasketState {
+  const current = loadLaundryBasket();
+  const dropSet = new Set(Array.isArray(ids) ? ids : [ids]);
+  const remaining = (current.completions || []).filter((c) => !dropSet.has(c.id));
+  return persistLaundryBasket({
+    ...current,
+    completions: remaining.length > 0 ? remaining : undefined,
   });
 }
 
@@ -190,18 +251,37 @@ export async function syncLaundryBasketWithServer(
     const res = (await fetcher(
       `/laundry-basket?closet=${encodeURIComponent(cleanKey)}`
     )) as { basket?: Partial<LaundryBasketState> };
+    const latestLocal = loadLaundryBasket();
+    const pending = latestLocal.completions || [];
     const remote = res?.basket ? sanitizeState(res.basket) : null;
     if (isRemoteAuthoritative(remote) && remote) {
+      if (pending.length > 0) {
+        const merged = persistLaundryBasket({ ...remote, completions: pending });
+        const pushed = await pushLaundryBasketToServer(cleanKey, merged, fetcher);
+        return pushed.state;
+      }
       return persistLaundryBasket(remote);
     }
-    if (local.garmentIds.length > 0 || Object.keys(local.lastWashedByGarmentId).length > 0) {
-      const pushed = await pushLaundryBasketToServer(cleanKey, { ...local, version: 0 }, fetcher);
+    if (
+      latestLocal.garmentIds.length > 0 ||
+      Object.keys(latestLocal.lastWashedByGarmentId).length > 0 ||
+      pending.length > 0
+    ) {
+      const pushed = await pushLaundryBasketToServer(
+        cleanKey,
+        {
+          ...latestLocal,
+          version: 0,
+          ...(pending.length > 0 ? { completions: pending } : {}),
+        },
+        fetcher
+      );
       return pushed.state;
     }
   } catch {
     // Offline fallback: retain localStorage state
   }
-  return local;
+  return loadLaundryBasket();
 }
 
 const pendingPushByCloset = new Map<string, Promise<LaundryPushResult>>();
@@ -217,6 +297,7 @@ async function executeLaundryBasketPush(
     (state.version === undefined || latestLocal.version > state.version)
       ? latestLocal.version
       : state.version;
+  const completionsToSend = mergeLaundryCompletions(latestLocal.completions, state.completions);
   try {
     const res = (await fetcher('/laundry-basket', {
       method: 'PUT',
@@ -225,14 +306,38 @@ async function executeLaundryBasketPush(
         garmentIds: state.garmentIds,
         lastWashedByGarmentId: state.lastWashedByGarmentId,
         ...(effectiveVersion !== undefined ? { baseVersion: effectiveVersion } : {}),
+        ...(completionsToSend.length > 0 ? { completions: completionsToSend } : {}),
       }),
-    })) as { ok?: boolean; basket?: Partial<LaundryBasketState> };
-    const persisted = res?.basket ? persistLaundryBasket(sanitizeState(res.basket)) : state;
+    })) as { ok?: boolean; offlineQueued?: boolean; basket?: Partial<LaundryBasketState> };
+    if (res?.offlineQueued || !res?.basket) {
+      const afterLocal = loadLaundryBasket();
+      const kept = mergeLaundryCompletions(afterLocal.completions, completionsToSend);
+      if (kept.length > 0) {
+        persistLaundryBasket({ ...afterLocal, completions: kept });
+      }
+      return {
+        ok: true,
+        offlineQueued: true,
+        state: kept.length > 0 ? { ...state, completions: kept } : state,
+      };
+    }
+    const sentIds = new Set(completionsToSend.map((c) => c.id));
+    const afterLocal = loadLaundryBasket();
+    const remaining = (afterLocal.completions || []).filter((c) => !sentIds.has(c.id));
+    const persisted = persistLaundryBasket({
+      ...sanitizeState(res.basket),
+      ...(remaining.length > 0 ? { completions: remaining } : {}),
+    });
     return { ok: true, state: persisted };
   } catch (err) {
     const apiErr = err as { status?: number; message?: string; data?: { basket?: Partial<LaundryBasketState> } };
     if (apiErr?.status === 409 && apiErr?.data?.basket) {
-      const serverBasket = persistLaundryBasket(sanitizeState(apiErr.data.basket));
+      const afterLocal = loadLaundryBasket();
+      const kept = mergeLaundryCompletions(afterLocal.completions, completionsToSend);
+      const serverBasket = persistLaundryBasket({
+        ...sanitizeState(apiErr.data.basket),
+        ...(kept.length > 0 ? { completions: kept } : {}),
+      });
       return {
         ok: false,
         conflict: true,

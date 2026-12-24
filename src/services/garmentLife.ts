@@ -20,6 +20,7 @@ export interface GarmentLifeEventItem {
   method?: string | null;
   note?: string | null;
   cost?: number | null;
+  mine?: boolean;
   createdAt?: string | null;
 }
 
@@ -80,6 +81,7 @@ export interface GarmentLifeWashEntry {
   methodLabel: string;
   note: string;
   cost: number | null;
+  mine?: boolean;
   deletable: boolean;
 }
 
@@ -90,6 +92,7 @@ export interface GarmentLifeRepairEntry {
   displayDate: string;
   note: string;
   cost: number | null;
+  mine?: boolean;
   deletable: boolean;
 }
 
@@ -591,6 +594,7 @@ export function buildGarmentLifeView({
       if (!iso) continue;
       washEventDates.add(iso);
       const method = normalizeWashMethod(ev.method);
+      const mine = ev.mine !== false;
       mergedWashItems.push({
         id: String(ev.id),
         source: 'event',
@@ -598,11 +602,12 @@ export function buildGarmentLifeView({
         displayDate: formatDisplayDate(iso) || iso,
         method,
         methodLabel: getWashMethodLabel(method, lang),
-        note: typeof ev.note === 'string' ? ev.note.trim() : '',
+        note: mine && typeof ev.note === 'string' ? ev.note.trim() : '',
         cost:
-          typeof ev.cost === 'number' && Number.isFinite(ev.cost) && ev.cost >= 0
+          mine && typeof ev.cost === 'number' && Number.isFinite(ev.cost) && ev.cost >= 0
             ? Math.round(ev.cost)
             : null,
+        mine,
         deletable: Boolean(ev.id),
       });
     }
@@ -704,16 +709,18 @@ export function buildGarmentLifeView({
       .sort(compareEventsNewestFirst);
     const repairItems: GarmentLifeRepairEntry[] = repairEvents.map((ev) => {
       const iso = normalizeIsoDateKey(ev.eventDate)!;
+      const mine = ev.mine !== false;
       return {
         id: String(ev.id),
         source: 'event',
         eventDate: iso,
         displayDate: formatDisplayDate(iso) || iso,
-        note: typeof ev.note === 'string' ? ev.note.trim() : '',
+        note: mine && typeof ev.note === 'string' ? ev.note.trim() : '',
         cost:
-          typeof ev.cost === 'number' && Number.isFinite(ev.cost) && ev.cost >= 0
+          mine && typeof ev.cost === 'number' && Number.isFinite(ev.cost) && ev.cost >= 0
             ? Math.round(ev.cost)
             : null,
+        mine,
         deletable: Boolean(ev.id),
       };
     });
@@ -834,11 +841,11 @@ export interface BuildGarmentLifeExportOptions {
 }
 
 /**
- * Builds plain text for sharing. Includes only garment name and brand (when
- * `includeNameAndBrand` is true, the default), colour, material, purchase month
- * (YYYY-MM), price, wear days, washes, and repairs. Strictly omits store names,
- * addresses, order numbers, receipt images, member notes, closet name, account
- * details, and all identifiers.
+ * Builds plain text for sharing. When `includeNameAndBrand` is true (the
+ * default), includes name, brand, color, and material as stored; when false,
+ * leaves all four out. Also includes purchase month (YYYY-MM), purchase price,
+ * wear days, wash count and methods, and repair count. Omits account details,
+ * store name, notes, and wash or repair costs.
  */
 export function buildGarmentLifeExport(
   view: GarmentLifeView,
@@ -854,8 +861,9 @@ export function buildGarmentLifeExport(
       : localizeGarmentName(g.name || '', lang)
     : '';
   const brand = includeNameAndBrand && g.brand ? localizeBrandName(g.brand, lang) : '';
-  const color = g.color_name ? localizeColorName(g.color_name, lang) : '';
-  const hasFabric = typeof g.fabric === 'string' && g.fabric.trim().length > 0;
+  const color = includeNameAndBrand && g.color_name ? localizeColorName(g.color_name, lang) : '';
+  const hasFabric =
+    includeNameAndBrand && typeof g.fabric === 'string' && g.fabric.trim().length > 0;
   const material = hasFabric ? localizeMaterialLabel(g.fabric, lang) : '';
 
   const lines: string[] = [];

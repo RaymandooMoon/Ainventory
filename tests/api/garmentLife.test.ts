@@ -44,8 +44,9 @@ interface LifeEventDto {
   kind: 'wash' | 'repair';
   eventDate: string;
   method: string;
-  note: string;
-  cost: number | null;
+  note?: string;
+  cost?: number | null;
+  mine?: boolean;
   createdAt: string | null;
 }
 
@@ -713,7 +714,13 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       'moved_to_other_closet',
     ]);
     assert.equal(eventReadOrWriteCount, 0);
-    const forUpdateCount = seenSql.filter((s) => /SELECT id, closet_owner FROM garments WHERE id = \? FOR UPDATE/i.test(s)).length;
+    const forShareCount = seenSql.filter((s) =>
+      /SELECT id, closet_owner FROM garments WHERE id = \? FOR SHARE/i.test(s)
+    ).length;
+    const forUpdateCount = seenSql.filter((s) =>
+      /SELECT id, closet_owner FROM garments WHERE id = \? FOR UPDATE/i.test(s)
+    ).length;
+    assert.equal(forShareCount, 1);
     assert.equal(forUpdateCount, 2);
   });
 
@@ -842,8 +849,19 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     const events = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token)).json
       .events as LifeEventDto[];
     assert.equal(events.length, 2);
-    assert.deepEqual(events.map((e) => e.note).sort(), ['', '남은 사람 메모']);
-    assert.deepEqual(events.map((e) => e.cost ?? 0).sort(), [0, 4000]);
+    const ownerEv = events.find((e) => e.mine === true);
+    const guestEv = events.find((e) => e.mine === false);
+    assert.ok(ownerEv);
+    assert.ok(guestEv);
+    assert.equal(ownerEv.note, '남은 사람 메모');
+    assert.equal(ownerEv.cost, 4000);
+    assert.equal('note' in guestEv, false);
+    assert.equal('cost' in guestEv, false);
+    const guestDbRow = (await db
+      .prepare('SELECT note, cost FROM garment_life_events WHERE id = ?')
+      .get(guestEv.id)) as { note: string; cost: number | null };
+    assert.equal(guestDbRow.note, '');
+    assert.equal(guestDbRow.cost, null);
   });
 
   it('scopes notes and costs across export, shared closet split, and account deletion', async () => {
@@ -906,6 +924,34 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       })
     ).json.event as LifeEventDto;
 
+    // Shared-closet reads return note/cost and mine:true only to the author.
+    const ownerLifeBefore = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
+      .json as unknown as LifeResponseDto;
+    const ownerViewOwn = ownerLifeBefore.events.find((e) => e.id === eOwnerOnOwn.id);
+    const ownerViewGuest = ownerLifeBefore.events.find((e) => e.id === eGuestOnOwner.id);
+    assert.equal(ownerViewOwn?.mine, true);
+    assert.equal(ownerViewOwn?.note, '주인 메모 on 본인옷');
+    assert.equal(ownerViewOwn?.cost, 4000);
+    assert.ok(ownerViewGuest);
+    assert.equal(ownerViewGuest.mine, false);
+    assert.equal('note' in ownerViewGuest, false);
+    assert.equal('cost' in ownerViewGuest, false);
+
+    assert.equal(eOwnerOnOwn.mine, true);
+    assert.equal(eGuestOnOwner.mine, true);
+
+    const guestLifeBefore = (await api('GET', `/garments/${owner.garmentId}/life`, guest.token))
+      .json as unknown as LifeResponseDto;
+    const guestViewOwner = guestLifeBefore.events.find((e) => e.id === eOwnerOnOwn.id);
+    const guestViewOwn = guestLifeBefore.events.find((e) => e.id === eGuestOnOwner.id);
+    assert.ok(guestViewOwner);
+    assert.equal(guestViewOwner.mine, false);
+    assert.equal('note' in guestViewOwner, false);
+    assert.equal('cost' in guestViewOwner, false);
+    assert.equal(guestViewOwn?.mine, true);
+    assert.equal(guestViewOwn?.note, '게스트 메모 on 주인옷');
+    assert.equal(guestViewOwn?.cost, 6000);
+
     // Export covers garments in own closets plus events authored elsewhere;
     // note and cost appear only for the exporter's own authored events.
     const ownerExport = (
@@ -951,23 +997,39 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       .json as unknown as LifeResponseDto;
     const ownerEventAfter = ownerLifeAfter.events.find((e) => e.id === eOwnerOnOwn.id);
     const guestEventOnOwnerAfter = ownerLifeAfter.events.find((e) => e.id === eGuestOnOwner.id);
+    assert.equal(ownerEventAfter?.mine, true);
     assert.equal(ownerEventAfter?.note, '주인 메모 on 본인옷');
     assert.equal(ownerEventAfter?.cost, 4000);
-    assert.equal(guestEventOnOwnerAfter?.note, '');
-    assert.equal(guestEventOnOwnerAfter?.cost, null);
-    assert.equal(guestEventOnOwnerAfter?.method, 'hand');
+    assert.ok(guestEventOnOwnerAfter);
+    assert.equal(guestEventOnOwnerAfter.mine, false);
+    assert.equal('note' in guestEventOnOwnerAfter, false);
+    assert.equal('cost' in guestEventOnOwnerAfter, false);
+    assert.equal(guestEventOnOwnerAfter.method, 'hand');
+    const guestOnOwnerDb = (await db
+      .prepare('SELECT note, cost FROM garment_life_events WHERE id = ?')
+      .get(eGuestOnOwner.id)) as { note: string; cost: number | null };
+    assert.equal(guestOnOwnerDb.note, '');
+    assert.equal(guestOnOwnerDb.cost, null);
 
     const guestLifeAfter = (await api('GET', `/garments/${guestSharedGarmentId}/life`, guest.token))
       .json as unknown as LifeResponseDto;
     const guestEventOnOwnAfter = guestLifeAfter.events.find((e) => e.id === eGuestOnOwn.id);
     const ownerEventOnGuestAfter = guestLifeAfter.events.find((e) => e.id === eOwnerOnGuest.id);
+    assert.equal(guestEventOnOwnAfter?.mine, true);
     assert.equal(guestEventOnOwnAfter?.note, '게스트 메모 on 본인옷');
     assert.equal(guestEventOnOwnAfter?.cost, 7000);
-    assert.equal(ownerEventOnGuestAfter?.note, '');
-    assert.equal(ownerEventOnGuestAfter?.cost, null);
-    assert.equal(ownerEventOnGuestAfter?.method, 'dry_clean');
+    assert.ok(ownerEventOnGuestAfter);
+    assert.equal(ownerEventOnGuestAfter.mine, false);
+    assert.equal('note' in ownerEventOnGuestAfter, false);
+    assert.equal('cost' in ownerEventOnGuestAfter, false);
+    assert.equal(ownerEventOnGuestAfter.method, 'dry_clean');
+    const ownerOnGuestDb = (await db
+      .prepare('SELECT note, cost FROM garment_life_events WHERE id = ?')
+      .get(eOwnerOnGuest.id)) as { note: string; cost: number | null };
+    assert.equal(ownerOnGuestDb.note, '');
+    assert.equal(ownerOnGuestDb.cost, null);
 
-    // Account deletion clears note, cost, and author on events staying in someone else's closet.
+    // Account deletion removes every life event the leaving person wrote, even in another closet.
     const stayUser = await createMember('life_stay_owner');
     const leaveUser = await createMember('life_leave_author');
     const stayRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(stayUser.id);
@@ -980,6 +1042,16 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     assert.equal(delInvite.ok, true);
     const delAccept = await closetServiceMod.acceptClosetInvitation(db, delInvite.rawToken, leaveRow);
     assert.equal(delAccept.ok, true);
+
+    const stayOwnEvent = (
+      await api('POST', `/garments/${stayUser.garmentId}/life`, stayUser.token, {
+        kind: 'wash',
+        eventDate: seoulToday,
+        method: 'home',
+        note: '남은 사람 본인 기록',
+        cost: 2000,
+      })
+    ).json.event as LifeEventDto;
 
     const leaverEvent = (
       await api('POST', `/garments/${stayUser.garmentId}/life`, leaveUser.token, {
@@ -996,15 +1068,137 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     });
     assert.equal(deletedAccount.status, 200);
 
-    const stayingRow = (await db
-      .prepare('SELECT kind, event_date, method, note, cost, created_by_user_id FROM garment_life_events WHERE id = ?')
-      .get(leaverEvent.id)) as Record<string, unknown>;
-    assert.ok(stayingRow);
-    assert.equal(stayingRow.kind, 'wash');
-    assert.equal(stayingRow.event_date, seoulToday);
-    assert.equal(stayingRow.method, 'dry_clean');
-    assert.equal(stayingRow.note, '');
-    assert.equal(stayingRow.cost, null);
-    assert.equal(stayingRow.created_by_user_id, null);
+    const deletedLeaverRow = await db
+      .prepare('SELECT id FROM garment_life_events WHERE id = ?')
+      .get(leaverEvent.id);
+    assert.equal(deletedLeaverRow, undefined);
+
+    const stayingOwnRow = (await db
+      .prepare('SELECT id, note, cost FROM garment_life_events WHERE id = ?')
+      .get(stayOwnEvent.id)) as { id: string; note: string; cost: number } | undefined;
+    assert.ok(stayingOwnRow);
+    assert.equal(stayingOwnRow.note, '남은 사람 본인 기록');
+    assert.equal(stayingOwnRow.cost, 2000);
+  });
+
+  it('saves laundry basket and completion wash events in one transaction with idempotency, conflict guard, closet filter, and validation', async () => {
+    const owner = await createMember('life_basket_owner');
+    const other = await createMember('life_basket_other');
+    const secondOwnerGarment = await createGarmentFor(
+      owner.token,
+      owner.defaultCloset,
+      '바구니 두번째 셔츠'
+    );
+    const washDate = currentLifeToday;
+    const tomorrow = addDaysIso(currentLifeToday, 1);
+    const twoDaysAhead = addDaysIso(currentLifeToday, 2);
+
+    // Invalid completions fail with 400 and leave basket untouched.
+    const invalidCompletions: unknown[] = [
+      { id: 'bad:id', washDate, garmentIds: [owner.garmentId] },
+      { id: 'a'.repeat(65), washDate, garmentIds: [owner.garmentId] },
+      { id: 'comp-bad-date', washDate: '2026-02-30', garmentIds: [owner.garmentId] },
+      { id: 'comp-future', washDate: twoDaysAhead, garmentIds: [owner.garmentId] },
+      {
+        id: 'comp-too-many',
+        washDate,
+        garmentIds: Array.from({ length: 201 }, (_, i) => i + 1),
+      },
+    ];
+    for (const completion of invalidCompletions) {
+      const badRes = await api('PUT', '/laundry-basket', owner.token, {
+        closet_owner: owner.defaultCloset,
+        garmentIds: [owner.garmentId],
+        lastWashedByGarmentId: {},
+        baseVersion: 0,
+        completion,
+      });
+      assert.equal(badRes.status, 400, `expected 400 for ${JSON.stringify(completion)}`);
+    }
+
+    // Seed basket at version 1.
+    const seedRes = await api('PUT', '/laundry-basket', owner.token, {
+      closet_owner: owner.defaultCloset,
+      garmentIds: [owner.garmentId, secondOwnerGarment],
+      lastWashedByGarmentId: {},
+      baseVersion: 0,
+    });
+    assert.equal(seedRes.status, 200);
+    const v1 = Number((seedRes.json.basket as { version: number }).version);
+
+    // Version conflict writes no wash events.
+    const conflictRes = await api('PUT', '/laundry-basket', owner.token, {
+      closet_owner: owner.defaultCloset,
+      garmentIds: [],
+      lastWashedByGarmentId: { [String(owner.garmentId)]: washDate },
+      baseVersion: v1 - 1,
+      completion: {
+        id: 'comp-conflict-1',
+        washDate,
+        garmentIds: [owner.garmentId],
+      },
+    });
+    assert.equal(conflictRes.status, 409);
+    const afterConflict = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(afterConflict.events.length, 0);
+
+    // Valid completion inserts owned garments once and skips foreign and nonexistent ids.
+    const compId = 'comp_tx_001';
+    const saveRes = await api('PUT', '/laundry-basket', owner.token, {
+      closet_owner: owner.defaultCloset,
+      garmentIds: [secondOwnerGarment],
+      lastWashedByGarmentId: { [String(owner.garmentId)]: washDate },
+      baseVersion: v1,
+      completion: {
+        id: compId,
+        washDate,
+        garmentIds: [owner.garmentId, other.garmentId, 999999],
+      },
+    });
+    assert.equal(saveRes.status, 200);
+    const v2 = Number((saveRes.json.basket as { version: number }).version);
+
+    const ownerLife1 = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(ownerLife1.events.length, 1);
+    assert.equal(ownerLife1.events[0].id, `wash:${owner.garmentId}:${washDate}:${compId}`);
+    assert.equal(ownerLife1.events[0].kind, 'wash');
+    assert.equal(ownerLife1.events[0].method, '');
+    assert.equal(ownerLife1.events[0].note, '');
+    assert.equal(ownerLife1.events[0].cost, null);
+    assert.equal(ownerLife1.events[0].mine, true);
+
+    const otherLife = (await api('GET', `/garments/${other.garmentId}/life`, other.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(otherLife.events.length, 0);
+
+    // Re-sending the same completion after the basket was already saved writes no second event.
+    const replayRes = await api('PUT', '/laundry-basket', owner.token, {
+      closet_owner: owner.defaultCloset,
+      garmentIds: [secondOwnerGarment],
+      lastWashedByGarmentId: { [String(owner.garmentId)]: washDate },
+      baseVersion: v2,
+      completions: [{ id: compId, washDate, garmentIds: [owner.garmentId] }],
+    });
+    assert.equal(replayRes.status, 200);
+    const ownerLife2 = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(ownerLife2.events.length, 1);
+
+    // Tomorrow's date is allowed (timezone tolerance).
+    const v3 = Number((replayRes.json.basket as { version: number }).version);
+    const tomorrowRes = await api('PUT', '/laundry-basket', owner.token, {
+      closet_owner: owner.defaultCloset,
+      garmentIds: [],
+      lastWashedByGarmentId: { [String(secondOwnerGarment)]: tomorrow },
+      baseVersion: v3,
+      completions: [{ id: 'comp_tomorrow_1', washDate: tomorrow, garmentIds: [secondOwnerGarment] }],
+    });
+    assert.equal(tomorrowRes.status, 200);
+    const secondLife = (await api('GET', `/garments/${secondOwnerGarment}/life`, owner.token))
+      .json as unknown as LifeResponseDto;
+    assert.equal(secondLife.events.length, 1);
+    assert.equal(secondLife.events[0].eventDate, tomorrow);
   });
 });

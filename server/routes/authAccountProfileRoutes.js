@@ -283,7 +283,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     }
     await deleteOptionalUserTableRow(
       db,
-      "UPDATE garment_life_events SET note = '', cost = NULL, created_by_user_id = NULL WHERE created_by_user_id = ?",
+      'DELETE FROM garment_life_events WHERE created_by_user_id = ?',
       userId
     );
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);

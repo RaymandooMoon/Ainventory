@@ -509,6 +509,23 @@ function isRecordForActiveScope(recordScope: string | undefined, activeScope: st
   );
 }
 
+function collectQueuedLaundryCompletions(
+  body: Record<string, unknown>
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  if (body.completion && typeof body.completion === 'object' && !Array.isArray(body.completion)) {
+    out.push(body.completion as Record<string, unknown>);
+  }
+  if (Array.isArray(body.completions)) {
+    for (const item of body.completions) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        out.push(item as Record<string, unknown>);
+      }
+    }
+  }
+  return out;
+}
+
 function mergeQueuedLaundryBody(
   prevBody: Record<string, unknown>,
   nextBody: Record<string, unknown>
@@ -521,11 +538,27 @@ function mergeQueuedLaundryBody(
     nextBody.lastWashedByGarmentId && typeof nextBody.lastWashedByGarmentId === 'object'
       ? (nextBody.lastWashedByGarmentId as Record<string, unknown>)
       : {};
-  return {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const comp of [
+    ...collectQueuedLaundryCompletions(prevBody),
+    ...collectQueuedLaundryCompletions(nextBody),
+  ]) {
+    const id = typeof comp.id === 'string' ? comp.id.trim() : '';
+    if (id && !byId.has(id)) byId.set(id, comp);
+  }
+  const mergedCompletions = Array.from(byId.values());
+  const merged: Record<string, unknown> = {
     ...nextBody,
     lastWashedByGarmentId: { ...prevWashed, ...nextWashed },
     ...(prevBody.baseVersion !== undefined ? { baseVersion: prevBody.baseVersion } : {}),
   };
+  delete merged.completion;
+  if (mergedCompletions.length > 0) {
+    merged.completions = mergedCompletions;
+  } else {
+    delete merged.completions;
+  }
+  return merged;
 }
 
 async function tryCoalesceLaundryMutation(

@@ -16,12 +16,12 @@ import {
 import {
   LAUNDRY_BASKET_EVENT,
   addManyToLaundryBasket,
-  buildWashIdempotencyKey,
   clearLaundryBasket,
   loadLaundryBasket,
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
   removeFromLaundryBasket,
+  removePendingLaundryCompletion,
   restoreLaundryBasketState,
   syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
@@ -31,7 +31,6 @@ import {
   apiFetch,
   getStoredToken,
   isCookieSessionActive,
-  isEffectivelyOffline,
   isSampleDemoMode,
 } from '../utils/api.ts';
 import { resolveFabricCareGuide } from '../services/garmentCareAndExport.ts';
@@ -59,9 +58,7 @@ export default function SmartLaundryBasketModal({
   const [pickerQuery, setPickerQuery] = useState('');
   const [importingCalendar, setImportingCalendar] = useState(false);
   const [completingBucketKey, setCompletingBucketKey] = useState(null);
-  const [washRecordNotice, setWashRecordNotice] = useState('');
   const completingLockRef = useRef(false);
-  const completionIdBySignatureRef = useRef(new Map());
 
   useEffect(() => {
     const sync = (ev) => {
@@ -79,7 +76,6 @@ export default function SmartLaundryBasketModal({
     if (!open) return undefined;
     let active = true;
     setBasket(loadLaundryBasket());
-    setWashRecordNotice('');
     void syncLaundryBasketWithServer(activeCloset, apiFetch).then((synced) => {
       if (active) setBasket(synced);
     });
@@ -180,29 +176,45 @@ export default function SmartLaundryBasketModal({
   const handleCompleteCourse = useCallback(
     async (bucket) => {
       if (completingLockRef.current || completingBucketKey) return;
-      const ids = bucket.items.map((entry) => Number(entry.garment.id));
-      const completionSignature = `${activeCloset}:${bucket.key}:${[...ids].sort((a, b) => a - b).join(',')}`;
-      const previous = loadLaundryBasket();
-      const next = markLaundryItemsWashed(ids);
-      setBasket(next);
-      setWashRecordNotice('');
-
-      const isSample = isSampleDemoMode() || activeCloset === 'sample';
-      const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
-      let washEventFailures = 0;
-
-      if (!isSample && hasSession && !isEffectivelyOffline()) {
-        completingLockRef.current = true;
-        setCompletingBucketKey(bucket.key);
-        let completionId = completionIdBySignatureRef.current.get(completionSignature);
-        if (!completionId) {
-          completionId = generateClientMutationId();
-          completionIdBySignatureRef.current.set(completionSignature, completionId);
+      completingLockRef.current = true;
+      setCompletingBucketKey(bucket.key);
+      try {
+        const ids = bucket.items.map((entry) => Number(entry.garment.id));
+        const validIds = Array.from(
+          new Set(ids.filter((gid) => Number.isSafeInteger(gid) && gid > 0))
+        );
+        const isSample = isSampleDemoMode() || activeCloset === 'sample';
+        const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
+        const washDate = getLocalDateKey();
+        const newCompletions = [];
+        if (!isSample && hasSession && validIds.length > 0) {
+          for (let i = 0; i < validIds.length; i += 200) {
+            newCompletions.push({
+              id: generateClientMutationId(),
+              washDate,
+              garmentIds: validIds.slice(i, i + 200),
+            });
+          }
         }
-        try {
+        const previous = loadLaundryBasket();
+        const next = markLaundryItemsWashed(
+          ids,
+          newCompletions.length > 0 ? newCompletions : undefined
+        );
+        setBasket(next);
+
+        if (!isSample && hasSession) {
           const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
           if (!result.ok) {
-            setBasket(result.conflict ? result.state : restoreLaundryBasketState(previous));
+            if (result.conflict) {
+              const cleaned =
+                newCompletions.length > 0
+                  ? removePendingLaundryCompletion(newCompletions.map((c) => c.id))
+                  : result.state;
+              setBasket(cleaned);
+            } else {
+              setBasket(restoreLaundryBasketState(previous));
+            }
             showToast?.(
               result.conflict
                 ? tx(
@@ -219,63 +231,20 @@ export default function SmartLaundryBasketModal({
             return;
           }
           setBasket(result.state);
-
-          const fallbackDate = getLocalDateKey();
-          for (const gid of ids) {
-            if (!Number.isSafeInteger(gid) || gid <= 0) continue;
-            const washDate =
-              result.state?.lastWashedByGarmentId?.[String(gid)] ||
-              next.lastWashedByGarmentId?.[String(gid)] ||
-              fallbackDate;
-            try {
-              const lifeRes = await apiFetch(`/garments/${gid}/life`, {
-                method: 'POST',
-                headers: {
-                  'X-Idempotency-Key': buildWashIdempotencyKey(gid, washDate, completionId),
-                },
-                body: JSON.stringify({
-                  kind: 'wash',
-                  eventDate: washDate,
-                  method: '',
-                }),
-              });
-              if (lifeRes?.offlineQueued) {
-                washEventFailures += 1;
-              }
-            } catch {
-              washEventFailures += 1;
-            }
-          }
-          if (washEventFailures === 0) {
-            completionIdBySignatureRef.current.delete(completionSignature);
-          }
-        } finally {
-          completingLockRef.current = false;
-          setCompletingBucketKey(null);
         }
-      } else if (!isSample && hasSession) {
-        void pushLaundryBasketToServer(activeCloset, next, apiFetch);
-      }
 
-      triggerHaptic('medium');
-      if (washEventFailures > 0) {
-        const notice = tx(
-          lang,
-          `세탁 기록 ${washEventFailures}벌은 남기지 못했어요.`,
-          `Could not save wash history for ${washEventFailures} item(s).`
+        triggerHaptic('medium');
+        showToast?.(
+          tx(
+            lang,
+            `${bucket.titleKo} ${ids.length}벌을 세탁 완료 처리했습니다.`,
+            `Marked ${ids.length} item(s) in ${bucket.titleEn} as washed.`
+          )
         );
-        setWashRecordNotice(notice);
-        showToast?.(notice);
-        return;
+      } finally {
+        completingLockRef.current = false;
+        setCompletingBucketKey(null);
       }
-
-      showToast?.(
-        tx(
-          lang,
-          `${bucket.titleKo} ${ids.length}벌을 세탁 완료 처리했습니다.`,
-          `Marked ${ids.length} item(s) in ${bucket.titleEn} as washed.`
-        )
-      );
     },
     [activeCloset, completingBucketKey, lang, showToast]
   );
@@ -293,16 +262,6 @@ export default function SmartLaundryBasketModal({
       maxWidth={620}
     >
       <div className="space-y-4">
-        {washRecordNotice ? (
-          <p
-            role="status"
-            data-laundry-wash-record-notice="true"
-            className="m-0 px-3.5 py-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 text-xs font-medium text-amber-800 dark:text-amber-300"
-          >
-            {washRecordNotice}
-          </p>
-        ) : null}
-
         {/* Top Action Strip: 1-Tap Calendar Import + Manual Picker + Clear */}
         <div className="flex items-center gap-2 flex-wrap">
           <button

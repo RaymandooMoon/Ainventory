@@ -15,6 +15,18 @@ import {
 } from '../../src/services/stylingPreferenceStore.ts';
 import { buildLookTagPins } from '../../src/utils/lookTagPins.ts';
 import { buildOutfitRationaleNote } from '../../src/utils/outfitRationaleEngine.ts';
+import {
+  addManyToLaundryBasket,
+  loadLaundryBasket,
+  markLaundryItemsWashed,
+  pushLaundryBasketToServer,
+  removePendingLaundryCompletion,
+  syncLaundryBasketWithServer,
+} from '../../src/services/laundryBasketStore.ts';
+import {
+  enqueueOfflineMutation,
+  flushOfflineQueue,
+} from '../../src/utils/offlineSync.ts';
 
 describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
   it('infers conservative care profiles for cashmere coats, wool knits, raw denim, and leather goods', () => {
@@ -245,5 +257,161 @@ describe('Styling Density, TPO Inference, 0°/180° Tag Pins, and Outfit Rationa
     assert.ok(note.headline.includes('여의도 IFC몰'));
     assert.ok(note.items.some((r) => r.key === 'tpo' && r.summary.includes('여의도 IFC몰')));
     assert.ok(note.items.some((r) => r.key === 'density' && r.summary.includes('밸런스')));
+  });
+});
+
+describe('Laundry basket pending completions and offline queue coalescing', () => {
+  it('persists pending completions across reload, keeps them on offline queue or conflict, and clears only once accepted', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = globalThis.window;
+    const mockLocalStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    globalThis.window = {
+      localStorage: mockLocalStorage,
+      dispatchEvent: () => true,
+    } as unknown as Window & typeof globalThis;
+
+    try {
+      addManyToLaundryBasket([11, 22, 33]);
+      const c1 = { id: 'comp_reload_1', washDate: '2026-12-24', garmentIds: [11] };
+      const c2 = { id: 'comp_reload_2', washDate: '2026-12-24', garmentIds: [22] };
+      const afterWash1 = markLaundryItemsWashed([11], c1);
+      const offlineRes = await pushLaundryBasketToServer('closet_test', afterWash1, async () => ({
+        ok: true,
+        offlineQueued: true,
+      }));
+      assert.equal(offlineRes.offlineQueued, true);
+
+      markLaundryItemsWashed([22], c2);
+
+      // Simulate reload by reading straight from persisted localStorage.
+      const reloaded = loadLaundryBasket();
+      assert.deepEqual(reloaded.garmentIds, [33]);
+      assert.deepEqual(reloaded.completions, [c1, c2]);
+
+      // Conflict keeps pending completions until the server accepts a save.
+      const conflictRes = await pushLaundryBasketToServer('closet_test', reloaded, async () => {
+        const err = new Error('conflict') as Error & {
+          status?: number;
+          data?: { basket?: Record<string, unknown> };
+        };
+        err.status = 409;
+        err.data = {
+          basket: {
+            garmentIds: [33],
+            lastWashedByGarmentId: { '11': '2026-12-24' },
+            version: 2,
+            initialized: true,
+          },
+        };
+        throw err;
+      });
+      assert.equal(conflictRes.ok, false);
+      assert.equal(conflictRes.conflict, true);
+      assert.deepEqual(loadLaundryBasket().completions, [c1, c2]);
+
+      // Removing a rejected online completion drops only that id.
+      removePendingLaundryCompletion('comp_reload_2');
+      assert.deepEqual(loadLaundryBasket().completions, [c1]);
+      markLaundryItemsWashed([22], c2);
+
+      // Next sync sends pending completions with the remote basket version and clears them on acceptance.
+      const putBodies: Array<Record<string, unknown>> = [];
+      const synced = await syncLaundryBasketWithServer('closet_test', async (reqPath, init) => {
+        if (!init?.method || init.method === 'GET') {
+          return {
+            ok: true,
+            basket: {
+              garmentIds: [33],
+              lastWashedByGarmentId: {},
+              version: 2,
+              initialized: true,
+            },
+          };
+        }
+        assert.equal(reqPath, '/laundry-basket');
+        const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+        putBodies.push(body);
+        return {
+          ok: true,
+          basket: {
+            garmentIds: body.garmentIds,
+            lastWashedByGarmentId: body.lastWashedByGarmentId,
+            version: 3,
+            initialized: true,
+          },
+        };
+      });
+      assert.equal(putBodies.length, 1);
+      assert.equal(putBodies[0].baseVersion, 2);
+      assert.deepEqual(putBodies[0].completions, [c1, c2]);
+      assert.equal(synced.completions, undefined);
+      assert.equal(loadLaundryBasket().completions, undefined);
+    } finally {
+      globalThis.window = prevWindow;
+    }
+  });
+
+  it('preserves and deduplicates laundry completions when offlineSync coalesces PUT /laundry-basket', async () => {
+    const c1 = { id: 'q_comp_1', washDate: '2026-12-24', garmentIds: [1] };
+    const c2 = { id: 'q_comp_2', washDate: '2026-12-24', garmentIds: [2] };
+
+    await enqueueOfflineMutation({
+      path: '/laundry-basket',
+      method: 'PUT',
+      body: {
+        closet_owner: 'closet_offline_coalesce',
+        garmentIds: [2, 3],
+        lastWashedByGarmentId: { '1': '2026-12-24' },
+        baseVersion: 4,
+        completions: [c1],
+      },
+    });
+    // Later toggle without completions must not wipe c1.
+    await enqueueOfflineMutation({
+      path: '/laundry-basket',
+      method: 'PUT',
+      body: {
+        closet_owner: 'closet_offline_coalesce',
+        garmentIds: [2],
+        lastWashedByGarmentId: {},
+        baseVersion: 5,
+      },
+    });
+    // Second completion using legacy single `completion` field merges with c1.
+    await enqueueOfflineMutation({
+      path: '/laundry-basket',
+      method: 'PUT',
+      body: {
+        closet_owner: 'closet_offline_coalesce',
+        garmentIds: [],
+        lastWashedByGarmentId: { '2': '2026-12-24' },
+        completion: c2,
+      },
+    });
+
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const flushed = await flushOfflineQueue(async (reqPath, opts) => {
+      if (reqPath === '/laundry-basket') {
+        sentBodies.push(JSON.parse(String(opts.body || '{}')) as Record<string, unknown>);
+      }
+      return { ok: true };
+    });
+    assert.equal(flushed, 1);
+    assert.equal(sentBodies.length, 1);
+    assert.equal(sentBodies[0].baseVersion, 4);
+    assert.equal('completion' in sentBodies[0], false);
+    assert.deepEqual(sentBodies[0].completions, [c1, c2]);
+    assert.deepEqual(sentBodies[0].lastWashedByGarmentId, {
+      '1': '2026-12-24',
+      '2': '2026-12-24',
+    });
   });
 });

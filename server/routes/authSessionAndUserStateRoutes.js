@@ -7,6 +7,7 @@
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
 import { resolveEffectiveSubscription } from '../billingService.js';
+import { isWishlistClosetKey } from '../closetService.js';
 import db, { storage } from '../db.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
 import {
@@ -342,16 +343,23 @@ async function handleGetLaundryBasket(req, res, resolveAuthorizedClosets) {
   return res.json({ ok: true, basket });
 }
 
-async function handlePutLaundryBasket(req, res, resolveAuthorizedClosets) {
+async function handlePutLaundryBasket(req, res, deps) {
   const closetTarget = req.body?.closet_owner || req.body?.closet || req.user.defaultCloset;
-  const authz = resolveAuthorizedClosets(req, closetTarget, { mode: 'write' });
+  const authz = deps.resolveAuthorizedClosets(req, closetTarget, { mode: 'write' });
   if (!authz.ok) return res.status(authz.status).json({ error: authz.error });
+  const today = typeof deps.getTodayIso === 'function' ? deps.getTodayIso() : undefined;
   try {
     const basket = await replaceClosetLaundryBasket(db, authz.primaryCloset, {
       garmentIds: req.body?.garmentIds || [],
       lastWashedByGarmentId: req.body?.lastWashedByGarmentId || {},
       updatedByUserId: req.user.id,
       baseVersion: req.body?.baseVersion,
+      completion: req.body?.completion,
+      completions: req.body?.completions,
+      today,
+      canWriteCloset: (closetOwner) =>
+        !isWishlistClosetKey(closetOwner) &&
+        deps.resolveAuthorizedClosets(req, closetOwner, { mode: 'write' }).ok,
     });
     return res.json({ ok: true, basket });
   } catch (err) {
@@ -386,6 +394,6 @@ export function registerUserStateAndTelemetryRoutes(router, deps) {
     '/laundry-basket',
     deps.requireStrictUserAuth,
     deps.requirePermission('closet:write', '세탁 바구니를 수정할 권한이 없습니다.'),
-    (req, res) => handlePutLaundryBasket(req, res, deps.resolveAuthorizedClosets)
+    (req, res) => handlePutLaundryBasket(req, res, deps)
   );
 }

@@ -65,7 +65,7 @@ function stripControlChars(input) {
   return out;
 }
 
-function isRealIsoCalendarDate(raw) {
+export function isRealIsoCalendarDate(raw) {
   if (typeof raw !== 'string') return false;
   const match = ISO_DATE_RE.exec(raw);
   if (!match) return false;
@@ -80,7 +80,7 @@ function isRealIsoCalendarDate(raw) {
   );
 }
 
-function addDaysIso(isoDate, deltaDays) {
+export function addDaysIso(isoDate, deltaDays) {
   const match = ISO_DATE_RE.exec(isoDate);
   if (!match) return isoDate;
   const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) + deltaDays * DAY_MS;
@@ -149,21 +149,52 @@ export function ensureGarmentLifeEventTable(db) {
 
 /**
  * Formats a garment_life_events row into a privacy-stripped API/export payload.
+ * When `viewerUserId` is provided (including `null` for guests), `note` and
+ * `cost` are returned only when the viewer authored the row, along with `mine`.
  * @param {Record<string, any> | null | undefined} row
+ * @param {{ viewerUserId?: number | null }} [options]
  * @returns {GarmentLifeEventPayload | null}
  */
-export function toLifeEventPayload(row) {
+export function toLifeEventPayload(row, { viewerUserId } = {}) {
   if (!row) return null;
-  return {
+  const base = {
     id: String(row.id),
     garmentId: Number(row.garment_id),
     kind: /** @type {GarmentLifeEventKind} */ (String(row.kind)),
     eventDate: String(row.event_date),
     method: typeof row.method === 'string' ? row.method : '',
-    note: typeof row.note === 'string' ? row.note : '',
-    cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
     createdAt: row.created_at ? String(row.created_at) : null,
   };
+  if (viewerUserId === undefined) {
+    return {
+      ...base,
+      note: typeof row.note === 'string' ? row.note : '',
+      cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
+    };
+  }
+  const viewerId =
+    viewerUserId !== null &&
+    Number.isSafeInteger(Number(viewerUserId)) &&
+    Number(viewerUserId) > 0
+      ? Number(viewerUserId)
+      : null;
+  const authorId =
+    row.created_by_user_id !== null &&
+    row.created_by_user_id !== undefined &&
+    Number.isSafeInteger(Number(row.created_by_user_id)) &&
+    Number(row.created_by_user_id) > 0
+      ? Number(row.created_by_user_id)
+      : null;
+  const mine = viewerId !== null && authorId !== null && authorId === viewerId;
+  if (!mine) {
+    return /** @type {any} */ ({ ...base, mine: false });
+  }
+  return /** @type {any} */ ({
+    ...base,
+    note: typeof row.note === 'string' ? row.note : '',
+    cost: row.cost === null || row.cost === undefined ? null : Number(row.cost),
+    mine: true,
+  });
 }
 
 /**
@@ -302,6 +333,7 @@ export async function listGarmentLifeEvents(db, garmentId) {
  * @param {any} db
  * @param {{
  *   garmentId: number,
+ *   viewerUserId?: number | null,
  *   checkAccess?: (closetOwner: string) => any,
  *   getWearSummary?: (conn: any, garmentId: number) => Promise<any>,
  *   getLastWashedDate?: (conn: any, closetOwner: string, garmentId: number) => Promise<string | null>,
@@ -313,7 +345,7 @@ export async function listGarmentLifeEvents(db, garmentId) {
  */
 export async function getGarmentLifeSnapshot(
   db,
-  { garmentId, checkAccess, getWearSummary, getLastWashedDate }
+  { garmentId, viewerUserId = null, checkAccess, getWearSummary, getLastWashedDate }
 ) {
   const gid = Number(garmentId);
   if (!db || !Number.isSafeInteger(gid) || gid <= 0) {
@@ -323,9 +355,13 @@ export async function getGarmentLifeSnapshot(
 
   const run = async (tx) => {
     const conn = tx || db;
-    const garmentRow = await conn
-      .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
-      .get(gid);
+    // PostgreSQL에서는 동시 옷장 이동 중 다른 옷장 기록이 섞이지 않도록 읽기 잠금을 건다.
+    const garmentRow =
+      conn.dialect === 'postgres'
+        ? await conn
+            .prepare('SELECT id, closet_owner FROM garments WHERE id = ? FOR SHARE')
+            .get(gid)
+        : await conn.prepare('SELECT id, closet_owner FROM garments WHERE id = ?').get(gid);
     if (!garmentRow) {
       return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
     }
@@ -339,13 +375,15 @@ export async function getGarmentLifeSnapshot(
 
     const rows = await conn
       .prepare(
-        `SELECT id, garment_id, kind, event_date, method, note, cost, created_at
+        `SELECT id, garment_id, kind, event_date, method, note, cost, created_by_user_id, created_at
          FROM garment_life_events
          WHERE garment_id = ?
          ORDER BY event_date DESC, created_at DESC, id DESC`
       )
       .all(gid);
-    const events = (rows || []).map(toLifeEventPayload).filter(Boolean);
+    const events = (rows || [])
+      .map((row) => toLifeEventPayload(row, { viewerUserId }))
+      .filter(Boolean);
     const wear =
       typeof getWearSummary === 'function'
         ? await getWearSummary(conn, gid)
@@ -484,16 +522,29 @@ export async function createGarmentLifeEvent(
 
     return {
       ok: true,
-      event: {
-        id,
-        garmentId: gid,
-        kind: event.kind,
-        eventDate: event.eventDate,
-        method: event.method,
-        note: event.note,
-        cost: event.cost,
-        createdAt,
-      },
+      event: /** @type {any} */ (
+        uid !== null
+          ? {
+              id,
+              garmentId: gid,
+              kind: event.kind,
+              eventDate: event.eventDate,
+              method: event.method,
+              note: event.note,
+              cost: event.cost,
+              mine: true,
+              createdAt,
+            }
+          : {
+              id,
+              garmentId: gid,
+              kind: event.kind,
+              eventDate: event.eventDate,
+              method: event.method,
+              mine: false,
+              createdAt,
+            }
+      ),
     };
   };
 
