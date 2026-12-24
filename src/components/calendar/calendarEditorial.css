@@ -1103,6 +1103,17 @@
   justify-content: center;
 }
 
+.cal-ed-drawer-error {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  font-size: var(--type-label);
+  line-height: 1.45;
+  flex-shrink: 0;
+}
+
 .cal-ed-drawer-footer {
   padding: var(--space-4) var(--space-5) calc(var(--space-4) + var(--safe-bottom));
   border-top: 1px solid var(--card-border);

@@ -7,15 +7,24 @@ import {
   FIRST_GUIDE_SAMPLE_SESSION_KEY,
   FIRST_GUIDE_STORAGE_PREFIX,
   buildFirstGuideMemberStorageKey,
+  buildFirstGuideResultMessage,
+  canCompleteRecordStep,
   clearAllFirstGuideStates,
   computeGuideSaveResult,
+  createDifferentClosetSaveResult,
   createInitialFirstGuideState,
+  doesSaveEventMatchScope,
   getFirstGuidePresentation,
   hasExistingWearActivity,
   loadStoredFirstGuideState,
   saveFirstGuideState,
   transitionFirstGuideState,
 } from '../../src/services/firstGuide.ts';
+import {
+  buildDemoOutfitItemsMap,
+  saveDemoCalendarLog,
+  withDemoWearLogs,
+} from '../../src/services/demoCalendarStore.ts';
 import {
   computeWardrobeUtilization,
   isGarmentWorn,
@@ -108,7 +117,7 @@ test('state machine advances look -> record -> result -> done only on real event
   assert.equal(updatedRecord.step, 'record');
   assert.deepEqual(updatedRecord.selectedItemIds, [15]);
 
-  // Saving advances record -> result.
+  // Saving a new worn entry for today advances record -> result.
   const saveResult = computeGuideSaveResult({
     beforeGarments: [
       { id: 15, wear_count: 0 },
@@ -124,7 +133,13 @@ test('state machine advances look -> record -> result -> done only on real event
   });
   const atResult = transitionFirstGuideState(
     updatedRecord,
-    { type: 'ENTRY_SAVED', result: saveResult },
+    {
+      type: 'ENTRY_SAVED',
+      result: saveResult,
+      isEdit: false,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
+    },
     '2026-12-24T00:02:00.000Z'
   );
   assert.equal(atResult.step, 'result');
@@ -147,7 +162,7 @@ test('state machine advances look -> record -> result -> done only on real event
   );
 });
 
-test('dismiss transitions any active step to dismissed and locks it', () => {
+test('dismiss transitions any active step to dismissed and ignores later events in that state', () => {
   const lookState = createInitialFirstGuideState({ isSample: false });
   const dismissedFromLook = transitionFirstGuideState(lookState, { type: 'DISMISS' });
   assert.equal(dismissedFromLook.step, 'dismissed');
@@ -289,7 +304,7 @@ test('shared utilization helper computes real worn/unworn counts and percentages
   });
 });
 
-test('computeGuideSaveResult handles real wear, already worn, planned, and sample projection honestly', () => {
+test('computeGuideSaveResult handles real wear, already worn, planned, and never estimates without an increased after snapshot', () => {
   const before = [
     { id: 1, wear_count: 2 },
     { id: 2, wear_count: 0 },
@@ -396,7 +411,13 @@ test('computeGuideSaveResult handles real wear, already worn, planned, and sampl
   );
   saveFirstGuideState(
     scope,
-    transitionFirstGuideState(recordState, { type: 'ENTRY_SAVED', result: realOfflineNull }),
+    transitionFirstGuideState(recordState, {
+      type: 'ENTRY_SAVED',
+      result: realOfflineNull,
+      isEdit: false,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
+    }),
     { localStorage: local }
   );
   const reloadedUnconfirmed = loadStoredFirstGuideState(scope, { localStorage: local });
@@ -445,30 +466,52 @@ test('computeGuideSaveResult handles real wear, already worn, planned, and sampl
   assert.equal(planned.computedFromSample, false);
   assert.equal(planned.confirmed, true);
 
-  // Sample mode where wear_count did not go up: project from saved entry's items and flag computedFromSample.
-  const sampleProjected = computeGuideSaveResult({
+  // Sample mode without an increased after snapshot does NOT run a separate estimate path.
+  const sampleNoIncrease = computeGuideSaveResult({
     beforeGarments: before,
     afterGarments: before,
     savedItemIds: [2, 3],
     status: 'worn',
     isSample: true,
   });
-  assert.equal(sampleProjected.beforePct, 25);
-  assert.equal(sampleProjected.afterPct, 75);
-  assert.equal(sampleProjected.beforeWornCount, 1);
-  assert.equal(sampleProjected.afterWornCount, 3);
-  assert.equal(sampleProjected.utilizationChanged, true);
-  assert.equal(sampleProjected.computedFromSample, true);
-  assert.equal(sampleProjected.confirmed, true);
+  assert.equal(sampleNoIncrease.beforePct, 25);
+  assert.equal(sampleNoIncrease.afterPct, 25);
+  assert.equal(sampleNoIncrease.beforeWornCount, 1);
+  assert.equal(sampleNoIncrease.afterWornCount, 1);
+  assert.equal(sampleNoIncrease.utilizationChanged, false);
+  assert.equal(sampleNoIncrease.alreadyWornOnly, false);
+  assert.equal(sampleNoIncrease.computedFromSample, false);
+  assert.equal(sampleNoIncrease.confirmed, false);
 
-  // Sample mode where all saved items were already worn: stays unchanged and still marks computedFromSample.
+  // Sample mode with a real increased after snapshot (e.g. from withDemoWearLogs) confirms accurately.
+  const sampleWithSnapshot = computeGuideSaveResult({
+    beforeGarments: before,
+    afterGarments: [
+      { id: 1, wear_count: 2 },
+      { id: 2, wear_count: 1 },
+      { id: 3, wear_count: 1 },
+      { id: 4, wear_count: 0 },
+    ],
+    savedItemIds: [2, 3],
+    status: 'worn',
+    isSample: true,
+  });
+  assert.equal(sampleWithSnapshot.beforePct, 25);
+  assert.equal(sampleWithSnapshot.afterPct, 75);
+  assert.equal(sampleWithSnapshot.beforeWornCount, 1);
+  assert.equal(sampleWithSnapshot.afterWornCount, 3);
+  assert.equal(sampleWithSnapshot.utilizationChanged, true);
+  assert.equal(sampleWithSnapshot.computedFromSample, false);
+  assert.equal(sampleWithSnapshot.confirmed, true);
+
+  // Sample mode where saved items were already worn and after snapshot wear_count increased.
   const sampleAlreadyWorn = computeGuideSaveResult({
     beforeGarments: [
       { id: 1, wear_count: 2 },
       { id: 2, wear_count: 3 },
     ],
     afterGarments: [
-      { id: 1, wear_count: 2 },
+      { id: 1, wear_count: 3 },
       { id: 2, wear_count: 3 },
     ],
     savedItemIds: [1],
@@ -478,7 +521,7 @@ test('computeGuideSaveResult handles real wear, already worn, planned, and sampl
   assert.equal(sampleAlreadyWorn.beforePct, 100);
   assert.equal(sampleAlreadyWorn.afterPct, 100);
   assert.equal(sampleAlreadyWorn.alreadyWornOnly, true);
-  assert.equal(sampleAlreadyWorn.computedFromSample, true);
+  assert.equal(sampleAlreadyWorn.computedFromSample, false);
   assert.equal(sampleAlreadyWorn.confirmed, true);
 });
 
@@ -588,9 +631,23 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
   ];
 
   for (const result of resultVariants) {
+    if (result.status === 'planned') {
+      const msg = buildFirstGuideResultMessage(result, true);
+      assert.match(msg.ko, /예정/);
+      assert.match(msg.ko, /착용/);
+      assert.match(msg.en, /plan/i);
+      assert.match(msg.en, /worn/i);
+      continue;
+    }
     const view = getFirstGuidePresentation({
-      state: transitionFirstGuideState(recordState, { type: 'ENTRY_SAVED', result }),
-      isSample: result.computedFromSample || result.status === 'planned',
+      state: transitionFirstGuideState(recordState, {
+        type: 'ENTRY_SAVED',
+        result,
+        isEdit: false,
+        wornDate: '2026-12-24',
+        todayDate: '2026-12-24',
+      }),
+      isSample: result.computedFromSample,
       activeTab: 'calendar',
       hasCurrentLook: true,
     });
@@ -606,6 +663,9 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
     state: transitionFirstGuideState(recordState, {
       type: 'ENTRY_SAVED',
       result: resultVariants[1],
+      isEdit: false,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
     }),
     isSample: false,
     activeTab: 'calendar',
@@ -613,39 +673,55 @@ test('both ko and en copy exist for every step, variant, and sample label', () =
   });
   assert.match(unchangedReal?.message.ko ?? '', /이미 입은 적 있는 옷이라 활용률은 그대로예요\. 입은 횟수가 늘었어요\./);
 
-  const sampleComputed = getFirstGuidePresentation({
+  const sampleUnconfirmedView = getFirstGuidePresentation({
     state: transitionFirstGuideState(recordState, {
       type: 'ENTRY_SAVED',
       result: resultVariants[2],
+      isEdit: false,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
     }),
     isSample: true,
     activeTab: 'calendar',
     hasCurrentLook: true,
   });
-  assert.match(sampleComputed?.message.ko ?? '', /샘플에서 계산한 값/);
-  assert.match(sampleComputed?.message.ko ?? '', /계정에는 저장되지 않아요/);
-  assert.match(sampleComputed?.message.en ?? '', /sample/i);
-  assert.match(sampleComputed?.message.en ?? '', /not saved to an account/i);
+  assert.equal(
+    sampleUnconfirmedView?.message.ko,
+    '기록은 저장했어요. 활용률은 아직 다시 확인하지 못했어요.'
+  );
+  assert.equal(/\d/.test(sampleUnconfirmedView?.message.ko ?? ''), false);
 
-  const plannedView = getFirstGuidePresentation({
+  const differentClosetView = getFirstGuidePresentation({
     state: transitionFirstGuideState(recordState, {
       type: 'ENTRY_SAVED',
-      result: resultVariants[4],
+      result: createDifferentClosetSaveResult([1]),
+      isEdit: false,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
     }),
-    isSample: true,
+    isSample: false,
     activeTab: 'calendar',
     hasCurrentLook: true,
   });
-  assert.match(plannedView?.message.ko ?? '', /예정/);
-  assert.match(plannedView?.message.ko ?? '', /착용/);
-  assert.match(plannedView?.message.en ?? '', /plan/i);
-  assert.match(plannedView?.message.en ?? '', /worn/i);
+  assert.equal(
+    differentClosetView?.message.ko,
+    '기록했어요. 활용률은 이 옷장의 통계에서 볼 수 있어요.'
+  );
+  assert.equal(
+    differentClosetView?.message.en,
+    "Logged. You can view utilization in this closet's stats."
+  );
+  assert.equal(/\d/.test(differentClosetView?.message.ko ?? ''), false);
+  assert.equal(/\d/.test(differentClosetView?.message.en ?? ''), false);
 
   for (const unconfirmedResult of [resultVariants[5], resultVariants[6]]) {
     const unconfirmedView = getFirstGuidePresentation({
       state: transitionFirstGuideState(recordState, {
         type: 'ENTRY_SAVED',
         result: unconfirmedResult,
+        isEdit: false,
+        wornDate: '2026-12-24',
+        todayDate: '2026-12-24',
       }),
       isSample: false,
       activeTab: 'calendar',
@@ -735,21 +811,64 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
   assert.ok(unwornIds.has(9111));
   assert.ok(unwornIds.has(9231));
 
-  const sampleResult = computeGuideSaveResult({
-    beforeGarments: STANDALONE_SAMPLE_GARMENTS,
-    afterGarments: STANDALONE_SAMPLE_GARMENTS,
-    savedItemIds: defaultLookItems.map((g) => Number(g.id)),
-    status: 'worn',
-    isSample: true,
+  const memStorage = createMemoryStorage();
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: memStorage,
   });
-  assert.equal(sampleResult.confirmed, true);
-  assert.equal(sampleResult.computedFromSample, true);
-  assert.equal(sampleResult.utilizationChanged, true);
-  assert.equal(
-    sampleResult.afterWornCount,
-    sampleResult.beforeWornCount + unwornInDefaultLook.length
-  );
-  assert.ok(sampleResult.afterPct > sampleResult.beforePct);
+  try {
+    // Seed an older outfit-only row to prove CalendarView and StatsView snapshots stay aligned.
+    saveDemoCalendarLog({
+      closet_owner: 'sample',
+      worn_date: '2026-12-20',
+      outfit_id: 700,
+      status: 'worn',
+      item_ids: [],
+      weather_summary: '',
+      temp_c: null,
+      note: '',
+    });
+    const outfitLookup = buildDemoOutfitItemsMap([{ id: 700, item_ids: [9926] }]);
+    const beforeSnapshot = withDemoWearLogs(STANDALONE_SAMPLE_GARMENTS, 'sample', outfitLookup);
+    const saved = saveDemoCalendarLog({
+      closet_owner: 'sample',
+      worn_date: '2026-12-24',
+      outfit_id: null,
+      status: 'worn',
+      item_ids: defaultLookItems.map((g) => Number(g.id)),
+      weather_summary: '',
+      temp_c: null,
+      note: '',
+    });
+    assert.ok(saved);
+    const afterSnapshot = withDemoWearLogs(STANDALONE_SAMPLE_GARMENTS, 'sample', outfitLookup);
+    const statsSnapshotMetrics = computeWardrobeUtilization(afterSnapshot);
+    const sampleResult = computeGuideSaveResult({
+      beforeGarments: beforeSnapshot,
+      afterGarments: afterSnapshot,
+      savedItemIds: defaultLookItems.map((g) => Number(g.id)),
+      status: 'worn',
+      isSample: true,
+    });
+    assert.equal(sampleResult.confirmed, true);
+    assert.equal(sampleResult.computedFromSample, false);
+    assert.equal(sampleResult.utilizationChanged, true);
+    assert.equal(sampleResult.afterWornCount, statsSnapshotMetrics.wornCount);
+    assert.equal(sampleResult.afterPct, statsSnapshotMetrics.utilizationPct);
+    // Item 9926 was already counted via outfit-only legacy row 700.
+    assert.equal(
+      sampleResult.afterWornCount,
+      sampleResult.beforeWornCount + unwornInDefaultLook.length - 1
+    );
+    assert.ok(sampleResult.afterPct > sampleResult.beforePct);
+  } finally {
+    if (originalLocalStorage) {
+      Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+    } else {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+  }
 
   const analytics = await handleStandaloneApiFallback('/analytics?closet=sample');
   const summary = analytics.summary as { unwornCount: number; utilizationRate: number };
@@ -777,4 +896,246 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
   for (const item of bestValueItems) {
     assert.ok((Number(item.wear_count) || 0) > 0);
   }
+});
+
+test('reviewer point 1: CalendarView shows error toast, keeps drawer open, and skips onEntrySaved when demo save returns null', () => {
+  const storeSrc = fs.readFileSync(path.join(ROOT, 'src/services/demoCalendarStore.ts'), 'utf8');
+  assert.match(storeSrc, /function writeAll\(rows:\s*DemoCalendarLog\[\]\):\s*boolean/);
+  assert.match(storeSrc, /if \(!writeAll\(rows\)\) \{\s*return null;\s*\}/);
+
+  const calendarSrc = fs.readFileSync(path.join(ROOT, 'src/components/CalendarView.jsx'), 'utf8');
+  assert.match(calendarSrc, /const savedRow = saveDemoCalendarLog\(/);
+  assert.match(calendarSrc, /item_ids:\s*resolvedSavedItemIds/);
+  assert.match(
+    calendarSrc,
+    /if \(!savedRow\)[\s\S]*triggerHaptic\('warning'\)[\s\S]*이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.[\s\S]*return;/
+  );
+  assert.match(calendarSrc, /beforeGarmentsSnapshot = withDemoWearLogs\(/);
+  assert.match(calendarSrc, /afterGarmentsSnapshot = withDemoWearLogs\(/);
+});
+
+test('reviewer point 3: scope check ignores mismatched member/closet saves and shared closet omits numbers', () => {
+  const memberScope = { memberId: 101, closet: 'shared_1', isSample: false };
+  assert.equal(
+    doesSaveEventMatchScope({
+      eventMemberId: 101,
+      eventIsSample: false,
+      eventClosetOwner: 'closet_101',
+      currentScope: memberScope,
+      currentCalendarCloset: 'closet_101',
+    }),
+    true
+  );
+  assert.equal(
+    doesSaveEventMatchScope({
+      eventMemberId: 202,
+      eventIsSample: false,
+      eventClosetOwner: 'closet_101',
+      currentScope: memberScope,
+      currentCalendarCloset: 'closet_101',
+    }),
+    false
+  );
+  assert.equal(
+    doesSaveEventMatchScope({
+      eventMemberId: 'sample',
+      eventIsSample: true,
+      eventClosetOwner: 'sample',
+      currentScope: memberScope,
+      currentCalendarCloset: 'sample',
+    }),
+    false
+  );
+  assert.equal(
+    doesSaveEventMatchScope({
+      eventMemberId: 101,
+      eventIsSample: false,
+      eventClosetOwner: 'other_closet',
+      currentScope: memberScope,
+      currentCalendarCloset: 'closet_101',
+    }),
+    false
+  );
+  assert.equal(
+    doesSaveEventMatchScope({
+      eventMemberId: 'sample',
+      eventIsSample: true,
+      eventClosetOwner: 'sample',
+      currentScope: { memberId: 'sample', closet: 'sample', isSample: true },
+      currentCalendarCloset: 'sample',
+    }),
+    true
+  );
+
+  // Storage round-trip keeps differentCloset true and confirmed false.
+  const local = createMemoryStorage();
+  const scope = { memberId: 101, closet: 'shared_1', isSample: false };
+  const recordState = transitionFirstGuideState(
+    createInitialFirstGuideState({ isSample: false }),
+    { type: 'LOOK_CONFIRMED', itemIds: [1] }
+  );
+  const diffState = transitionFirstGuideState(recordState, {
+    type: 'ENTRY_SAVED',
+    result: createDifferentClosetSaveResult([1]),
+    isEdit: false,
+    wornDate: '2026-12-24',
+    todayDate: '2026-12-24',
+  });
+  saveFirstGuideState(scope, diffState, { localStorage: local });
+  const reloaded = loadStoredFirstGuideState(scope, { localStorage: local });
+  assert.equal(reloaded?.step, 'result');
+  assert.equal(reloaded?.result?.differentCloset, true);
+  assert.equal(reloaded?.result?.confirmed, false);
+  assert.equal(reloaded?.result?.alreadyWornOnly, false);
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /doesSaveEventMatchScope\(/);
+  assert.match(appSrc, /createDifferentClosetSaveResult\(/);
+  assert.match(appSrc, /if \(eventClosetOwner !== studioClosetAtSave\)/);
+  assert.match(appSrc, /currentCalendarClosetRef\.current/);
+});
+
+test('reviewer point 4: record step advances only for new worn entry on today; STATS_VIEWED comes from StatsView mount', () => {
+  const recordState = transitionFirstGuideState(
+    createInitialFirstGuideState({ isSample: false }),
+    { type: 'LOOK_CONFIRMED', itemIds: [1] }
+  );
+  const wornResult = computeGuideSaveResult({
+    beforeGarments: [{ id: 1, wear_count: 0 }],
+    afterGarments: [{ id: 1, wear_count: 1 }],
+    savedItemIds: [1],
+    status: 'worn',
+    isSample: false,
+  });
+  const plannedResult = computeGuideSaveResult({
+    beforeGarments: [{ id: 1, wear_count: 0 }],
+    afterGarments: [{ id: 1, wear_count: 0 }],
+    savedItemIds: [1],
+    status: 'planned',
+    isSample: false,
+  });
+
+  assert.equal(
+    canCompleteRecordStep({ status: 'worn', isEdit: false, wornDate: '2026-12-24', todayDate: '2026-12-24' }),
+    true
+  );
+  // Planned stays at record.
+  assert.equal(
+    transitionFirstGuideState(recordState, {
+      type: 'ENTRY_SAVED',
+      result: plannedResult,
+      isEdit: false,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
+    }),
+    recordState
+  );
+  // Different date stays at record.
+  assert.equal(
+    transitionFirstGuideState(recordState, {
+      type: 'ENTRY_SAVED',
+      result: wornResult,
+      isEdit: false,
+      wornDate: '2026-12-23',
+      todayDate: '2026-12-24',
+    }),
+    recordState
+  );
+  // Edit of an older entry stays at record.
+  assert.equal(
+    transitionFirstGuideState(recordState, {
+      type: 'ENTRY_SAVED',
+      result: wornResult,
+      isEdit: true,
+      wornDate: '2026-12-24',
+      todayDate: '2026-12-24',
+    }),
+    recordState
+  );
+  // Missing dates fail closed and stay at record.
+  assert.equal(
+    transitionFirstGuideState(recordState, {
+      type: 'ENTRY_SAVED',
+      result: wornResult,
+      isEdit: false,
+    }),
+    recordState
+  );
+
+  // App.jsx must NOT send STATS_VIEWED on button press; StatsView sends it on mount when permitted.
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+  assert.match(
+    appSrc,
+    /if \(step === 'result'\) \{\s*navigateTab\('stats'\);\s*\}/
+  );
+  assert.match(
+    appSrc,
+    /activeTab === 'stats' && hasUserPermission\(user, 'menu:stats'\)/
+  );
+  assert.match(appSrc, /onStatsViewed=\{handleStatsViewed\}/);
+
+  const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
+  assert.match(statsSrc, /const canViewStats = hasUserPermission\(user, 'menu:stats'\)/);
+  assert.match(statsSrc, /if \(!canViewStats\) return;\s*onStatsViewedRef\.current\?\.\(\);/);
+  assert.match(statsSrc, /buildDemoOutfitItemsMap\(activeOutfits\)/);
+});
+
+test('reviewer point 5: comments describe actual storage lifetime instead of claiming the guide never returns', () => {
+  const firstGuideSrc = fs.readFileSync(path.join(ROOT, 'src/services/firstGuide.ts'), 'utf8');
+  assert.match(firstGuideSrc, /localStorage on this browser\/device/);
+  assert.match(firstGuideSrc, /sessionStorage for the current browser tab session only/);
+  const files = [
+    'src/services/firstGuide.ts',
+    'src/components/onboarding/FirstGuideBar.tsx',
+    'src/App.jsx',
+    'src/components/CalendarView.jsx',
+    'src/components/StatsView.jsx',
+    'src/services/demoCalendarStore.ts',
+  ];
+  for (const rel of files) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.equal(
+      /never returns|never shows again|다시.*나오지 않|영원히/i.test(content),
+      false,
+      rel
+    );
+  }
+});
+
+test('reviewer point 6: sampleWearRule treats only paths starting with /seed/ as sample packshots', () => {
+  const nonSeedCandidates = [
+    '/uploads/garment-a.webp',
+    '/uploads/garment-b.webp',
+    '/uploads/garment-c.webp',
+    '/uploads/garment-d.webp',
+    '/uploads/garment-e.webp',
+    '/uploads/garment-f.webp',
+    '/seedling/item.webp',
+    '/seed',
+    '/app/seed/item.webp',
+    'seed/cyber-black-belted-pleated-skirt.webp',
+    '/seed/../uploads/cyber-black-belted-pleated-skirt.webp',
+    'https://cdn.example.com/uploads/item-1.webp',
+    'https://cdn.example.com/uploads/item-2.webp',
+    'https://cdn.example.com/uploads/item-3.webp',
+    'https://cdn.example.com/uploads/item-4.webp',
+    'data:image/webp;base64,/seed/cyber-black-belted-pleated-skirt.webp',
+    'blob:/seed/cyber-black-belted-pleated-skirt.webp',
+  ];
+  for (const candidate of nonSeedCandidates) {
+    assert.equal(isSampleGarmentUnworn(candidate), false, candidate);
+  }
+
+  assert.equal(
+    isSampleGarmentUnworn('/seed/cyber-black-belted-pleated-skirt.webp'),
+    true
+  );
+  assert.equal(
+    isSampleGarmentUnworn('https://ainvtry.com/seed/cyber-black-belted-pleated-skirt.webp?v=2#top'),
+    true
+  );
+  assert.equal(
+    isSampleGarmentUnworn('//ainvtry.com/seed/cyber-black-belted-pleated-skirt.webp'),
+    true
+  );
 });

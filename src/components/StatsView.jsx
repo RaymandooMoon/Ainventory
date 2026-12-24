@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -10,10 +10,14 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import { countEffectiveCalendarLogs, withDemoWearLogs } from '../services/demoCalendarStore.ts';
+import {
+  buildDemoOutfitItemsMap,
+  countEffectiveCalendarLogs,
+  withDemoWearLogs,
+} from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
-import { apiFetch, formatKRW, isSiteDemoUser } from '../utils/api.ts';
+import { apiFetch, formatKRW, hasUserPermission, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
@@ -52,6 +56,7 @@ export default function StatsView({
   onGarmentUpdated,
   onRequestPremiumFeature,
   showToast,
+  onStatsViewed,
 }) {
   const handleGuardedSelectGarment = (garment) => {
     if (!guardUserPermission(user, 'btn:stats:detail')) return;
@@ -65,7 +70,7 @@ export default function StatsView({
     }
     onSelectGarment?.(garment);
   };
-  const [activeOutfitCount, setActiveOutfitCount] = useState(0);
+  const [outfitsState, setOutfitsState] = useState({ closetOwner: '', list: [] });
   const [wearLogCount, setWearLogCount] = useState(0);
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
@@ -76,9 +81,28 @@ export default function StatsView({
 
   const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
+  const canViewStats = hasUserPermission(user, 'menu:stats');
+  const onStatsViewedRef = useRef(onStatsViewed);
+  useEffect(() => {
+    onStatsViewedRef.current = onStatsViewed;
+  }, [onStatsViewed]);
+  useEffect(() => {
+    if (!canViewStats) return;
+    onStatsViewedRef.current?.();
+  }, [canViewStats]);
+
+  const activeOutfits = outfitsState.closetOwner === closetOwner ? outfitsState.list : [];
+  const activeOutfitCount = activeOutfits.length;
+  const outfitItemsMap = useMemo(
+    () => (isSiteDemo ? buildDemoOutfitItemsMap(activeOutfits) : null),
+    [activeOutfits, isSiteDemo]
+  );
   const garments = useMemo(
-    () => (isSiteDemo ? withDemoWearLogs(closetGarments, closetOwner) : closetGarments),
-    [closetGarments, closetOwner, isSiteDemo]
+    () =>
+      isSiteDemo
+        ? withDemoWearLogs(closetGarments, closetOwner, outfitItemsMap)
+        : closetGarments,
+    [closetGarments, closetOwner, isSiteDemo, outfitItemsMap]
   );
 
   useEffect(() => {
@@ -95,7 +119,10 @@ export default function StatsView({
           apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
-        setActiveOutfitCount(Array.isArray(outRes?.outfits) ? outRes.outfits.length : 0);
+        setOutfitsState({
+          closetOwner,
+          list: Array.isArray(outRes?.outfits) ? outRes.outfits : [],
+        });
         setWearLogCount(
           countEffectiveCalendarLogs({
             isSiteDemo,
@@ -106,11 +133,11 @@ export default function StatsView({
         setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
-          setActiveOutfitCount(0);
+          setOutfitsState({ closetOwner, list: [] });
           setWearLogCount(
             countEffectiveCalendarLogs({
               isSiteDemo,
-                closetOwner,
+              closetOwner,
               serverLogCount: 0,
             })
           );

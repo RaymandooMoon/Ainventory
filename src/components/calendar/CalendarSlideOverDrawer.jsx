@@ -112,6 +112,7 @@ function SlideOverDrawerSession({
   saving,
   onSaveEntry,
   onDeleteEntry,
+  saveError = '',
 }) {
   const closetKey = activeCloset || 'sample';
 
@@ -649,6 +650,12 @@ function SlideOverDrawerSession({
         </div>
       </form>
 
+      {saveError && (
+        <p className="cal-ed-drawer-error" role="alert">
+          {saveError}
+        </p>
+      )}
+
       <footer className="cal-ed-drawer-footer">
         {activeEntry && (
           <button
@@ -698,6 +705,7 @@ export default function CalendarSlideOverDrawer({
   saving = false,
   onSaveEntry,
   onDeleteEntry,
+  saveError = '',
 }) {
   const headingId = useId();
   const onCloseRef = useRef(onClose);
@@ -817,6 +825,7 @@ export default function CalendarSlideOverDrawer({
         saving={saving}
         onSaveEntry={onSaveEntry}
         onDeleteEntry={onDeleteEntry}
+        saveError={saveError}
       />
     </div>
   );

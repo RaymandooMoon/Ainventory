@@ -54,12 +54,19 @@ function hashImagePath(path) {
 }
 
 /**
+ * Only paths that start with `/seed/` are treated as sample packshots; anything else
+ * is never forced to unworn.
+ *
  * @param {string | null | undefined} imageUrl
  * @returns {boolean}
  */
 export function isSampleGarmentUnworn(imageUrl) {
-  const normalizedPath = normalizeSampleImagePath(imageUrl);
-  if (!normalizedPath) return false;
+  if (typeof imageUrl !== 'string') return false;
+  const trimmed = imageUrl.trim();
+  if (!trimmed) return false;
+  if (!trimmed.startsWith('/') && !/^https?:\/\//i.test(trimmed)) return false;
+  const normalizedPath = normalizeSampleImagePath(trimmed);
+  if (!normalizedPath || !normalizedPath.startsWith('/seed/')) return false;
   if (DEFAULT_SAMPLE_LOOK_UNWORN_SET.has(normalizedPath)) return true;
   return hashImagePath(normalizedPath) % 3 === 0;
 }

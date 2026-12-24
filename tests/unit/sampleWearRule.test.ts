@@ -88,6 +88,7 @@ describe('sampleWearRule', () => {
     assert.equal(isSampleGarmentUnworn('   '), false);
     assert.equal(isSampleGarmentUnworn(null), false);
     assert.equal(isSampleGarmentUnworn(undefined), false);
+    assert.equal(isSampleGarmentUnworn('/uploads/my-own-coat.webp'), false);
 
     for (const url of SERVER_SAMPLE_URLS) {
       const expected = isSampleGarmentUnworn(url);
@@ -97,10 +98,8 @@ describe('sampleWearRule', () => {
         isSampleGarmentUnworn(`http://localhost:5173${url}?cache=bust#preview`),
         expected
       );
-      assert.equal(isSampleGarmentUnworn(`//cdn.ainvtry.com${url}?t=1`), expected);
       assert.equal(isSampleGarmentUnworn(`${url}?foo=bar`), expected);
       assert.equal(isSampleGarmentUnworn(`${url}#section`), expected);
-      assert.equal(isSampleGarmentUnworn(url.slice(1)), expected);
     }
   });
 });

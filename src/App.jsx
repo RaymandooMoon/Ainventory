@@ -132,8 +132,11 @@ import FirstGuideBar from './components/onboarding/FirstGuideBar.tsx';
 import DeviceFacePrivacyBanner from './components/common/DeviceFacePrivacyBanner.tsx';
 import { getCurrentLookItemIds } from './services/currentLook.ts';
 import {
+  canCompleteRecordStep,
   computeGuideSaveResult,
+  createDifferentClosetSaveResult,
   createInitialFirstGuideState,
+  doesSaveEventMatchScope,
   hasExistingWearActivity,
   loadStoredFirstGuideState,
   saveFirstGuideState,
@@ -1307,10 +1310,16 @@ export default function App() {
     [isFirstGuideSampleMode, user?.id, firstGuideClosetKey]
   );
   const firstGuideScopeKey = `${firstGuideScope.isSample ? 'sample' : String(firstGuideScope.memberId ?? '')}:${firstGuideScope.closet}`;
+  const firstGuideScopeRef = useRef(firstGuideScope);
   const firstGuideScopeKeyRef = useRef(firstGuideScopeKey);
+  const currentCalendarClosetRef = useRef(personalCalendarCloset || 'sample');
   useEffect(() => {
+    firstGuideScopeRef.current = firstGuideScope;
     firstGuideScopeKeyRef.current = firstGuideScopeKey;
-  }, [firstGuideScopeKey]);
+  }, [firstGuideScope, firstGuideScopeKey]);
+  useEffect(() => {
+    currentCalendarClosetRef.current = personalCalendarCloset || 'sample';
+  }, [personalCalendarCloset]);
 
   const [firstGuideResolved, setFirstGuideResolved] = useState(
     /** @type {{ scopeKey: string, state: import('./services/firstGuide.ts').FirstGuideState | null }} */ ({
@@ -1417,11 +1426,11 @@ export default function App() {
         if (!prev.state || prev.scopeKey !== firstGuideScopeKeyRef.current) return prev;
         const next = transitionFirstGuideState(prev.state, event);
         if (next === prev.state) return prev;
-        saveFirstGuideState(firstGuideScope, next);
+        saveFirstGuideState(firstGuideScopeRef.current, next);
         return { scopeKey: prev.scopeKey, state: next };
       });
     },
-    [firstGuideScope]
+    []
   );
 
   const handleCurrentLookChange = useCallback(({ closet, itemIds }) => {
@@ -1722,7 +1731,6 @@ export default function App() {
     }
     if (step === 'result') {
       navigateTab('stats');
-      applyFirstGuideEvent({ type: 'STATS_VIEWED' });
     }
   }, [
     activeFirstGuideState?.step,
@@ -1732,6 +1740,10 @@ export default function App() {
     navigateTab,
   ]);
 
+  const handleStatsViewed = useCallback(() => {
+    applyFirstGuideEvent({ type: 'STATS_VIEWED' });
+  }, [applyFirstGuideEvent]);
+
   const handleFirstGuideDismiss = useCallback(() => {
     applyFirstGuideEvent({ type: 'DISMISS' });
   }, [applyFirstGuideEvent]);
@@ -1740,16 +1752,58 @@ export default function App() {
     async (payload) => {
       if (activeFirstGuideState?.step !== 'record') return;
       const scopeKeyAtSave = firstGuideScopeKeyRef.current;
-      const targetCloset = payload?.closetOwner || firstGuideClosetKey;
+      const scopeAtSave = firstGuideScopeRef.current;
+      const calendarClosetAtSave = currentCalendarClosetRef.current;
+      if (
+        !doesSaveEventMatchScope({
+          eventMemberId: payload?.memberId,
+          eventIsSample: payload?.isSample,
+          eventClosetOwner: payload?.closetOwner,
+          currentScope: scopeAtSave,
+          currentCalendarCloset: calendarClosetAtSave,
+        })
+      ) {
+        return;
+      }
+      const savedStatus = payload?.status === 'planned' ? 'planned' : 'worn';
+      const savedIsEdit = Boolean(payload?.isEdit);
+      const savedWornDate = payload?.wornDate;
+      const savedTodayDate = payload?.todayDate;
+      if (
+        !canCompleteRecordStep({
+          status: savedStatus,
+          isEdit: savedIsEdit,
+          wornDate: savedWornDate,
+          todayDate: savedTodayDate,
+        })
+      ) {
+        return;
+      }
+      const studioClosetAtSave = String(scopeAtSave.closet || 'sample').trim() || 'sample';
+      const eventClosetOwner = String(payload?.closetOwner || '').trim();
+      if (eventClosetOwner !== studioClosetAtSave) {
+        applyFirstGuideEvent({
+          type: 'ENTRY_SAVED',
+          result: createDifferentClosetSaveResult(payload?.itemIds || []),
+          isEdit: savedIsEdit,
+          wornDate: savedWornDate,
+          todayDate: savedTodayDate,
+        });
+        return;
+      }
       /** @type {import('./utils/wardrobeUtilization.ts').GarmentWearLike[]} */
       const beforeList = /** @type {any[]} */ (
         filterActiveClosetGarments(payload?.garmentsSnapshot ?? activeGarments)
       );
       /** @type {import('./utils/wardrobeUtilization.ts').GarmentWearLike[] | null} */
       let afterList = null;
-      if (!isSiteDemoUser(user)) {
+      if (Array.isArray(payload?.afterGarmentsSnapshot)) {
+        afterList = /** @type {import('./utils/wardrobeUtilization.ts').GarmentWearLike[]} */ (
+          filterActiveClosetGarments(payload.afterGarmentsSnapshot)
+        );
+      } else if (!isSiteDemoUser(user)) {
         try {
-          const res = await apiFetch(`/garments?closet=${encodeURIComponent(targetCloset)}`, {
+          const res = await apiFetch(`/garments?closet=${encodeURIComponent(eventClosetOwner)}`, {
             timeoutMs: 6000,
           });
           if (Array.isArray(res?.garments)) {
@@ -1759,19 +1813,35 @@ export default function App() {
           afterList = null;
         }
       }
-      if (firstGuideScopeKeyRef.current !== scopeKeyAtSave) return;
+      if (
+        firstGuideScopeKeyRef.current !== scopeKeyAtSave ||
+        !doesSaveEventMatchScope({
+          eventMemberId: payload?.memberId,
+          eventIsSample: payload?.isSample,
+          eventClosetOwner: payload?.closetOwner,
+          currentScope: firstGuideScopeRef.current,
+          currentCalendarCloset: currentCalendarClosetRef.current,
+        })
+      ) {
+        return;
+      }
       const result = computeGuideSaveResult({
         beforeGarments: beforeList,
         afterGarments: afterList,
         savedItemIds: payload?.itemIds || [],
-        status: payload?.status === 'planned' ? 'planned' : 'worn',
+        status: savedStatus,
         isSample: isFirstGuideSampleMode,
       });
-      applyFirstGuideEvent({ type: 'ENTRY_SAVED', result });
+      applyFirstGuideEvent({
+        type: 'ENTRY_SAVED',
+        result,
+        isEdit: savedIsEdit,
+        wornDate: savedWornDate,
+        todayDate: savedTodayDate,
+      });
     },
     [
       activeFirstGuideState?.step,
-      firstGuideClosetKey,
       activeGarments,
       user,
       isFirstGuideSampleMode,
@@ -3191,7 +3261,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'stats' && (
+          {activeTab === 'stats' && hasUserPermission(user, 'menu:stats') && (
             <StatsView
               user={user}
               activeCloset={activeCloset}
@@ -3210,6 +3280,7 @@ export default function App() {
               onGarmentUpdated={handleGarmentUpdated}
               onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
+              onStatsViewed={handleStatsViewed}
             />
           )}
 
