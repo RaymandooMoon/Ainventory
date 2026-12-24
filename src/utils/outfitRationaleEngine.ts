@@ -33,6 +33,13 @@ const DENSITY_EN: Record<string, string> = {
 
 const HANGUL = /\p{Script=Hangul}/u;
 
+// 예전에 한글 이름으로 저장된 퍼스널 컬러도 영어로 바꿔요. 모르는 한글 이름은 영어 노트에 쓰지 않아요.
+function englishSeasonLabel(label: string): string {
+  const known = Object.values(PERSONAL_COLOR_CATALOG).find(({ ko }) => ko === label);
+  if (known) return known.en;
+  return HANGUL.test(label) ? 'your personal color' : label.replaceAll('_', ' ');
+}
+
 function englishPlaceName(name: string): string {
   if (!HANGUL.test(name)) return name;
   const normalize = (value: string) => value.replace(/\s*·\s*/g, ' ').trim();
@@ -114,7 +121,7 @@ export function buildOutfitRationaleNote({
   const placeName = lang === 'en' ? englishPlaceName(rawPlace) : rawPlace;
   const tpoText = selectedPlace
     ? lang === 'en'
-      ? `${placeName} (${selectedPlace.tpoLabelEn}) — matched formality & silhouette to the destination.`
+      ? `${placeName} (${(selectedPlace.tpoLabelEn || 'Daily')}) — matched formality & silhouette to the destination.`
       : `${selectedPlace.name} · ${selectedPlace.tpoLabelKo} 분위기에 맞춰 실루엣과 포멀도를 조율했습니다.`
     : lang === 'en'
       ? `${placeName} daily schedule — balanced clean lines for versatile movement.`
@@ -192,7 +199,7 @@ export function buildOutfitRationaleNote({
   ).trim();
   const season = PERSONAL_COLOR_CATALOG[seasonCode as keyof typeof PERSONAL_COLOR_CATALOG];
   const seasonLabel = lang === 'en'
-    ? season?.en ?? seasonCode.replaceAll('_', ' ')
+    ? season?.en ?? englishSeasonLabel(seasonCode)
     : season?.ko ?? seasonCode;
   const colorSummary =
     lang === 'en'
@@ -204,7 +211,7 @@ export function buildOutfitRationaleNote({
         } 얼굴 톤이 또렷해 보이도록 배색했습니다.`;
 
   const shortPlace = selectedPlace
-    ? `${lang === 'en' ? placeName : selectedPlace.name} (${lang === 'en' ? selectedPlace.tpoLabelEn : selectedPlace.tpoLabelKo})`
+    ? `${lang === 'en' ? placeName : selectedPlace.name} (${lang === 'en' ? (selectedPlace.tpoLabelEn || 'Daily') : selectedPlace.tpoLabelKo})`
     : lang === 'en'
       ? 'Daily Look'
       : '데일리 코디';

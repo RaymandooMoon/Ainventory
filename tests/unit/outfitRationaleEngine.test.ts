@@ -36,3 +36,14 @@ test('English handles an unknown place and code and prefers the English alert', 
   assert.match(note.items[1].summary, /High Winds/);
   assert.match(note.items[3].summary, /custom tone/);
 });
+
+test('English handles stored Korean color names and old saved places', () => {
+  const oldPlace = { ...selectedPlace, tpoLabelEn: undefined as unknown as string };
+  for (const { ko, en } of [...Object.values(PERSONAL_COLOR_CATALOG), { ko: '모르는 톤', en: 'your personal color' }]) {
+    const note = buildOutfitRationaleNote({
+      slots: {}, weather, lang: 'en', selectedPlace: oldPlace, skinProfile: { seasonLabel: ko },
+    });
+    assert.ok(note.items[3].summary.includes(en));
+    assert.doesNotMatch(JSON.stringify(note), /[\p{Script=Hangul}]|undefined/u);
+  }
+});
