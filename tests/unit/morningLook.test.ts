@@ -415,6 +415,19 @@ describe('morningLook pure service helpers', () => {
     assert.equal(afterPlaceMidnight.known, false);
     assert.equal(afterPlaceMidnight.matchesRecordDay, false);
 
+    // (b2) The place has just passed midnight while the device day still equals the forecast day
+    const placeJustPassed = describeMorningWeather(
+      {
+        ...baseWeather,
+        date: '2026-12-24',
+        timezone: 'Asia/Seoul',
+      },
+      'ko',
+      laEveningUtc,
+      '2026-12-24'
+    );
+    assert.equal(placeJustPassed.known, false);
+
     // (c) No time zone (or invalid time zone) and other date -> unknown
     const noTimezoneOtherDate = describeMorningWeather(
       { ...baseWeather, date: '2026-12-25' },

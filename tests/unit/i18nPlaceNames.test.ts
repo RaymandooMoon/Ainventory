@@ -5,6 +5,7 @@ import { localizeGarmentName, localizeOutfitTitle } from '../../src/utils/i18n.t
 test('Seoul is never read as wool in English', () => {
   assert.equal(localizeOutfitTitle('서울 · 중구 명동', 'en'), 'Seoul · Myeongdong, Jung-gu');
   assert.equal(localizeOutfitTitle('서울', 'en'), 'Seoul');
+  assert.equal(localizeOutfitTitle('울산 내일 코디', 'en'), 'Ulsan Tomorrow Look');
   assert.equal(localizeGarmentName('겨울 코트', 'en'), 'Winter Coat');
 });
 

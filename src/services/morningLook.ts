@@ -637,19 +637,19 @@ export function describeMorningWeather(
   if (!isWeatherReceiptFreshAndToday(weather, now, todayKey)) {
     return unknownWeatherView(lang);
   }
-  // 날짜가 기기의 오늘과 다를 때는 장소의 시간대로 아직 오늘 예보인지 확인해요.
+  // 장소의 날이 이미 지난 예보는 기기 날짜와 같아도 오늘 날씨가 아니에요.
   const forecastDate = typeof weather.date === 'string' ? weather.date.trim().slice(0, 10) : '';
   const hasForecastDate = /^\d{4}-\d{2}-\d{2}$/.test(forecastDate);
   const matchesRecordDay = !hasForecastDate || forecastDate === todayKey;
-  if (!matchesRecordDay) {
-    const timezone = typeof weather.timezone === 'string' ? weather.timezone.trim() : '';
-    if (
-      !timezone ||
-      !isValidTimeZone(timezone) ||
-      hasPlaceDayPassed({ date: forecastDate, timezone, dayTarget: 'today' }, now)
-    ) {
-      return unknownWeatherView(lang);
-    }
+  const rawTimeZone = typeof weather.timezone === 'string' ? weather.timezone.trim() : '';
+  const timezone = rawTimeZone && isValidTimeZone(rawTimeZone) ? rawTimeZone : '';
+  if (
+    hasForecastDate &&
+    (timezone
+      ? hasPlaceDayPassed({ date: forecastDate, timezone, dayTarget: 'today' }, now)
+      : !matchesRecordDay)
+  ) {
+    return unknownWeatherView(lang);
   }
 
   const currentTemp = toFiniteNumber(weather.currentTemp);
