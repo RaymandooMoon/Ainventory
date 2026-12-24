@@ -25,6 +25,11 @@
     th, td { text-align: left; vertical-align: top; padding: 8px; border-top: 1px solid var(--line); }
     th { font-weight: 600; white-space: nowrap; }
     nav.links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; margin-top: 16px; }
+    .notice { margin: 24px 0 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+    .notice h2 { font-size: 15px; margin: 0 0 8px; }
+    .notice p { margin: 0 0 8px; }
+    .notice ul { margin: 0; padding-left: 20px; }
+    .notice li + li { margin-top: 6px; }
     hr { border: 0; border-top: 1px solid var(--line); margin: 48px 0; }
   </style>
 </head>
@@ -33,6 +38,12 @@
     <h1>iNVTRY 개인정보처리방침</h1>
     <p class="muted">시행일 2026년 12월 22일 · 운영 Ainvtry(대표 Raymond Moon, 대한민국 서울) · 문의 <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
     <p>iNVTRY(앱과 <a href="https://ainvtry.com/app">ainvtry.com/app</a>)는 옷장 관리, AI 코디·가상 피팅, 매장 중복 구매 확인에 필요한 만큼만 개인정보를 처리합니다. 이 방침은 iOS·Android 앱과 웹 앱에 똑같이 적용됩니다.</p>
+
+    <aside class="notice" aria-labelledby="ip-notice-ko">
+      <h2 id="ip-notice-ko">홈페이지 방문자의 접속 IP 주소 전달을 알려 드립니다</h2>
+      <p>2026년 11월 25일부터 12월 24일까지, 홈페이지(ainvtry.com)는 방문자가 있는 대략의 도시를 알아내 날씨를 보여 주려고 외부 서비스 GeoJS(get.geojs.io)에 요청을 보냈습니다. 이때 방문자의 접속 IP 주소가 GeoJS에 전달됐습니다. 이 방침에 적어야 했는데 적지 않았습니다.</p>
+      <p>2026년 12월 24일에 이 요청을 없앴습니다. 지금은 Cloudflare가 접속 IP 주소로 짐작한 대략의 도시를 쓰고, 약 10km 단위로 줄인 좌표를 Open-Meteo(open-meteo.com)에 보내 날씨와 대기질을 받습니다. 이 요청은 방문자의 브라우저가 직접 보내므로 Open-Meteo에도 접속 IP 주소가 전달됩니다. Open-Meteo는 아래 업체 표에 아직 없어 방침을 고칠 때 더하겠습니다.</p>
+    </aside>
 
     <h2>1. 처리하는 개인정보와 목적</h2>
     <div class="table-wrap">
@@ -147,6 +158,12 @@
       <h1>iNVTRY Privacy Policy</h1>
       <p class="muted">Effective December 22, 2026 · Operated by Ainvtry (Raymond Moon, Seoul, South Korea) · Contact <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
       <p>iNVTRY (the iOS and Android apps and the web app at ainvtry.com/app) processes only the personal data it needs for closet management, AI styling and virtual try-on, and in-store duplicate checks. If the Korean and English versions differ, the Korean version applies.</p>
+
+      <aside class="notice" aria-labelledby="ip-notice-en">
+        <h2 id="ip-notice-en">Notice about homepage visitors' IP addresses</h2>
+        <p>From November 25 to December 24, 2026, our homepage (ainvtry.com) sent a request to an outside service, GeoJS (get.geojs.io), to find a visitor's approximate city and show the weather there. GeoJS received the visitor's IP address with that request. This policy should have said so and did not.</p>
+        <p>We removed that request on December 24, 2026. We now use the approximate city that Cloudflare estimates from the IP address, and send coordinates rounded to about 10 km to Open-Meteo (open-meteo.com) for weather and air quality. The visitor's browser sends that request directly, so Open-Meteo also receives the IP address. Open-Meteo is not yet in the list of companies below. We will add it when we update this policy.</p>
+      </aside>
 
       <h2>1. What we collect and why</h2>
       <ul>

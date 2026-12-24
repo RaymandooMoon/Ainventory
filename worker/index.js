@@ -1978,6 +1978,45 @@ function buildNotFoundPlainResponse(body = 'Not Found') {
   });
 }
 
+function readCfCoord(raw, min, max) {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+  if (typeof raw === 'string' && !raw.trim()) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) return null;
+  const rounded = Math.round(value * 10) / 10;
+  return rounded === 0 ? 0 : rounded;
+}
+
+function readCfText(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, 80).trim();
+  return trimmed || null;
+}
+
+function handleSitePlaceRequest(request, env) {
+  if (request.method !== 'GET') {
+    return buildJsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, request, env, {
+      Allow: 'GET',
+    });
+  }
+  const cf = request.cf && typeof request.cf === 'object' ? request.cf : null;
+  const lat = readCfCoord(cf?.latitude, -90, 90);
+  const lon = readCfCoord(cf?.longitude, -180, 180);
+  const hasCoords = lat !== null && lon !== null;
+  return buildJsonResponse(
+    {
+      latitude: hasCoords ? lat : null,
+      longitude: hasCoords ? lon : null,
+      city: readCfText(cf?.city),
+      region: readCfText(cf?.region),
+      country: readCfText(cf?.country),
+    },
+    200,
+    request,
+    env
+  );
+}
+
 export function createWorkerHandler(fetchImpl = fetch) {
   return {
     /**
@@ -2028,6 +2067,10 @@ export function createWorkerHandler(fetchImpl = fetch) {
             resolveSafeHttpsUrl,
             fetchWithTimeout,
           });
+        }
+
+        if (url.pathname === '/api/site/place') {
+          return handleSitePlaceRequest(request, env);
         }
 
         if (url.pathname === '/api/newsletter/health' && request.method === 'GET') {
