@@ -164,6 +164,7 @@ import {
   consumeLaundryCompletionNotice,
   formatLaundryCompletionSkipNotice,
 } from './services/laundryBasketStore.ts';
+import { createAfterStatusCapsule } from './utils/afterStatusCapsule.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
@@ -1197,18 +1198,21 @@ export default function App() {
       triggerHaptic('warning');
       showToast(message);
     };
-    showPendingLaundryNotice();
+    // Wait for the message of the action itself, or it would cover this one
+    const laundryNotice = createAfterStatusCapsule(showPendingLaundryNotice);
+    laundryNotice.schedule();
     const onLaundryChanged = (ev) => {
       if (ev?.type !== 'storage') {
         const detail = ev?.detail;
         if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
         if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
       }
-      showPendingLaundryNotice();
+      laundryNotice.schedule();
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, onLaundryChanged);
     window.addEventListener('storage', onLaundryChanged);
     return () => {
+      laundryNotice.cancel();
       window.removeEventListener(LAUNDRY_BASKET_EVENT, onLaundryChanged);
       window.removeEventListener('storage', onLaundryChanged);
     };
