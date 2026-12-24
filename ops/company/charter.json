@@ -84,7 +84,7 @@
         "quorumNumerator": 2,
         "quorumDenominator": 3,
         "exactRationalRule": "yesWeight * 3 >= eligiblePoolExcludingCeo * 2",
-        "soleDecisionMaker": "CHAIRMAN_RAYMOND_MOON"
+        "soleDecisionMaker": "CHAIRMAN"
       }
     }
   },

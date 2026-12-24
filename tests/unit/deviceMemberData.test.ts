@@ -1288,6 +1288,37 @@ describe('deviceMemberData', () => {
     } finally {
       restoreGlobalProperty('indexedDB', workingIndexedDb);
     }
+
+    // 저장소는 열렸지만 쓰기가 중간에 취소되거나(abort) 오류가 난 경우도 저장 실패다.
+    const firstMeta = getMemorizedFaceMetaSync();
+    for (const outcome of ['onabort', 'onerror'] as const) {
+      const failingDb = {
+        close() {},
+        objectStoreNames: { contains: () => true },
+        transaction() {
+          const tx: Record<string, unknown> = { objectStore: () => ({ put() {} }) };
+          queueMicrotask(() => (tx[outcome] as (() => void) | undefined)?.());
+          return tx;
+        },
+      };
+      const previousIndexedDb = setGlobalProperty('indexedDB', {
+        open() {
+          const req: Record<string, unknown> = { result: failingDb };
+          queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+          return req;
+        },
+      });
+      try {
+        const failed = await saveMemorizedFaceIdentity(
+          { ...base, sourceImageDataUrl: 'data:,THIRD', singleFacePortraitDataUrl: 'data:,THIRD' },
+          { expectedOwnerId: '101' }
+        );
+        assert.equal(failed?.persisted, false, outcome);
+        assert.deepEqual(getMemorizedFaceMetaSync(), firstMeta, outcome);
+      } finally {
+        restoreGlobalProperty('indexedDB', previousIndexedDb);
+      }
+    }
     assert.equal((await loadMemorizedFaceIdentity())?.singleFacePortraitDataUrl, 'data:,FIRST');
   });
 

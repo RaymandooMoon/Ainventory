@@ -410,6 +410,7 @@ function ProfileModalContent({
   const [manualFaceBox, setManualFaceBox] = useState(null);
   const [selectedFaceIndex, setSelectedFaceIndex] = useState(null);
   const [memorizedAt, setMemorizedAt] = useState(null);
+  const [memorizedFaceUrl, setMemorizedFaceUrl] = useState(null);
   const [faceSaveFailed, setFaceSaveFailed] = useState(false);
 
   // Hydrate memorized face identity from IndexedDB so refreshing the page restores my face & analysis
@@ -428,6 +429,7 @@ function ProfileModalContent({
           typeof memory.selectedFaceIndex === 'number' ? memory.selectedFaceIndex : null
         );
         setMemorizedAt(memory.memorizedAt);
+        setMemorizedFaceUrl(memory.singleFacePortraitDataUrl);
         if (memory.analysisSnapshot) {
           setAnalysisResult((prev) => prev || memory.analysisSnapshot);
           setDraftSubType(memory.analysisSnapshot.subTypeLabelKo);
@@ -490,6 +492,11 @@ function ProfileModalContent({
   );
 
   const isFacePhotoActive = Boolean(draftFacePhotoUrl);
+  // 지금 보이는 사진이 기기에 기억된 사진과 같을 때만 '기억됨'으로 알린다.
+  const isShownFaceMemorized =
+    isFacePhotoActive && Boolean(memorizedAt) && draftFacePhotoUrl === memorizedFaceUrl;
+  const isShownFaceNotKept =
+    isFacePhotoActive && !isShownFaceMemorized && (faceSaveFailed || Boolean(memorizedAt));
   const effectiveFaceThumb =
     draftFacePhotoUrl ||
     candidateFaceUrl ||
@@ -764,7 +771,10 @@ function ProfileModalContent({
           setPendingPhotoForRealism(false);
           setDraftStylePref('photorealistic');
         }
-        setMemorizedAt(memorizedRecord?.persisted ? memorizedRecord.memorizedAt : null);
+        if (memorizedRecord?.persisted) {
+          setMemorizedAt(memorizedRecord.memorizedAt);
+          setMemorizedFaceUrl(resolvedFaceUrl);
+        }
         setFaceSaveFailed(Boolean(memorizedRecord && !memorizedRecord.persisted));
       }
 
@@ -954,6 +964,8 @@ function ProfileModalContent({
     setManualFaceBox(null);
     setSelectedFaceIndex(null);
     setMemorizedAt(null);
+    setMemorizedFaceUrl(null);
+    setFaceSaveFailed(false);
     setFaceCorrectionOpen(false);
     setMetricsOpen(false);
     setPendingPhotoForRealism(false);
@@ -2214,7 +2226,7 @@ function ProfileModalContent({
                                 'Portrait Analyzed (Stylized Mode)'
                               )}
                         </strong>
-                        {memorizedAt && isFacePhotoActive && (
+                        {isShownFaceMemorized && (
                           <span
                             className="face-memorized-pill"
                             data-face-memorized-badge="true"
@@ -2225,11 +2237,11 @@ function ProfileModalContent({
                         )}
                       </div>
                       <small>
-                        {isFacePhotoActive && faceSaveFailed
+                        {isShownFaceNotKept
                           ? tx(
                               lang,
-                              '이 기기에 저장하지 못했어요. 지금은 쓸 수 있지만 새로고침하면 사라져요',
-                              'Could not save on this device. It works now but is lost after a refresh'
+                              '이 사진은 기기에 기억되지 않았어요. 새로고침하면 사라지거나 다른 사진으로 바뀔 수 있어요',
+                              'This photo is not memorized on this device. A refresh may remove it or show another photo'
                             )
                           : isFacePhotoActive
                           ? manualFaceBox || analysisResult?.manualFaceBoxUsed
