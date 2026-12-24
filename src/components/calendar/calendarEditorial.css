@@ -91,6 +91,16 @@
   text-overflow: ellipsis;
 }
 
+/* 영어 월 이름이 길면 좁은 폰에서 카드가 화면 밖으로 나갑니다. 제목 쪽을 줄바꿈합니다. */
+.cal-ed-nav-card > :first-child {
+  min-width: 0;
+}
+
+.cal-ed-nav-card > :first-child * {
+  white-space: normal;
+  word-break: keep-all;
+}
+
 .cal-ed-nav-controls {
   display: flex;
   align-items: center;
@@ -1422,17 +1432,38 @@
 }
 
 /* ---------- Google Calendar Quick-Add Link ---------- */
-.cal-ed-gcal-group {
+.cal-ed-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 0 12px;
+}
+
+.cal-ed-export-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line-subtle, rgba(127, 127, 127, 0.28));
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .cal-ed-gcal-details-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 0.72rem;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 0.78rem;
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -1448,12 +1479,3 @@
   cursor: pointer;
 }
 
-.cal-ed-gcal-link {
-  text-decoration: none;
-  touch-action: manipulation;
-  cursor: pointer;
-}
-
-.cal-ed-gcal-link:visited {
-  color: var(--ink-primary);
-}
