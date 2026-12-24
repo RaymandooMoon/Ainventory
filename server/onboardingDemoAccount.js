@@ -157,6 +157,7 @@ async function deleteOptionalDemoRows(sql, param) {
 }
 
 async function resetOnboardingDemoUser(userId) {
+  await deleteOptionalDemoRows('DELETE FROM garment_life_events WHERE closet_owner = ?', ONBOARDING_DEMO_CLOSET);
   await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(ONBOARDING_DEMO_CLOSET);
   await deleteOptionalDemoRows('DELETE FROM pickup_requests WHERE user_id = ?', userId);
   await deleteOptionalDemoRows('DELETE FROM pickup_consent WHERE user_id = ?', userId);

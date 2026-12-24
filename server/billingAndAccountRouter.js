@@ -25,6 +25,7 @@ import {
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
+import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
 import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
   isOnboardingDemoAccount,
@@ -195,9 +196,10 @@ export function registerBillingAndAccountRoutes(
     let outfits = [];
     let wearLogs = [];
     let packingLists = [];
+    let garmentLifeEvents = [];
     if (ownedClosets.length > 0) {
       const inSpec = buildClosetInClause(ownedClosets, 'closet_owner');
-      const [gRows, oRows, wRows, pRows] = await Promise.all([
+      const [gRows, oRows, wRows, pRows, lifeEvents] = await Promise.all([
         db
           .prepare(`SELECT * FROM garments WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
@@ -210,6 +212,7 @@ export function registerBillingAndAccountRoutes(
         db
           .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
+        listGarmentLifeEventsForClosets(db, ownedClosets),
       ]);
       garments = gRows.map((g) => ({
         ...g,
@@ -227,6 +230,7 @@ export function registerBillingAndAccountRoutes(
         ...p,
         items: safeParseJsonArray(p.items_json, []),
       }));
+      garmentLifeEvents = lifeEvents;
     }
     const [notificationPrefs, effectiveSub, childProfiles, pickupData] = await Promise.all([
       getNotificationPrefs(db, userId),
@@ -268,6 +272,7 @@ export function registerBillingAndAccountRoutes(
         outfits,
         wearLogs,
         packingLists,
+        garmentLifeEvents,
         notificationPrefs,
         ...(childProfiles ? { childProfiles } : {}),
         ...(includePickup

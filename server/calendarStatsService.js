@@ -167,6 +167,79 @@ async function applyAtomicTableWearStats(db, { table, deltas, prevSet, prevDate,
 }
 
 /**
+ * Counts distinct `worn_date` entries for a single garment using the same
+ * `wear_logs WHERE status = 'worn'` scan and `parseLogItemIds` helper as
+ * `reconcileCalendarMutationStatsInTx`. When a log's `item_ids` is empty,
+ * falls back to checking whether its `outfit_id` references an outfit that
+ * contains the garment.
+ *
+ * @param {any} db
+ * @param {number} garmentId
+ * @returns {Promise<{ days: number, firstDate: string | null, lastDate: string | null }>}
+ */
+export async function getGarmentWearSummary(db, garmentId) {
+  const gid = Number(garmentId);
+  if (!db || !Number.isSafeInteger(gid) || gid <= 0) {
+    return { days: 0, firstDate: null, lastDate: null };
+  }
+
+  const rows = await db
+    .prepare("SELECT worn_date, outfit_id, item_ids FROM wear_logs WHERE status = 'worn'")
+    .all();
+
+  const wornDates = new Set();
+  const emptyItemOutfitIds = new Set();
+  /** @type {Array<{ dt: string, oid: number }>} */
+  const outfitFallbackRows = [];
+
+  for (const row of rows) {
+    const dt = row.worn_date ? String(row.worn_date).slice(0, 10) : '';
+    if (!dt) continue;
+    const itemIds = parseLogItemIds(row.item_ids);
+    if (itemIds.length > 0) {
+      if (itemIds.includes(gid)) wornDates.add(dt);
+      continue;
+    }
+    const oid = Number(row.outfit_id || 0);
+    if (Number.isSafeInteger(oid) && oid > 0) {
+      emptyItemOutfitIds.add(oid);
+      outfitFallbackRows.push({ dt, oid });
+    }
+  }
+
+  if (emptyItemOutfitIds.size > 0) {
+    const outfitIds = Array.from(emptyItemOutfitIds);
+    const matchingOutfitIds = new Set();
+    const chunkSize = 200;
+    for (let i = 0; i < outfitIds.length; i += chunkSize) {
+      const chunk = outfitIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const outfits = await db
+        .prepare(`SELECT id, item_ids FROM outfits WHERE id IN (${placeholders})`)
+        .all(...chunk);
+      for (const outfit of outfits) {
+        if (parseLogItemIds(outfit.item_ids).includes(gid)) {
+          matchingOutfitIds.add(Number(outfit.id));
+        }
+      }
+    }
+    for (const { dt, oid } of outfitFallbackRows) {
+      if (matchingOutfitIds.has(oid)) wornDates.add(dt);
+    }
+  }
+
+  if (wornDates.size === 0) {
+    return { days: 0, firstDate: null, lastDate: null };
+  }
+  const sortedDates = Array.from(wornDates).sort();
+  return {
+    days: sortedDates.length,
+    firstDate: sortedDates[0],
+    lastDate: sortedDates[sortedDates.length - 1],
+  };
+}
+
+/**
  * Reconciles garment & outfit `wear_count` and `last_worn_date` INSIDE an active
  * `db.transaction` right after the `wear_logs` INSERT/UPDATE/DELETE statement.
  */

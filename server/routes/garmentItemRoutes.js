@@ -20,6 +20,7 @@ import {
   normalizeWishlistPriority,
 } from '../closetService.js';
 import db from '../db.js';
+import { deleteGarmentLifeEventsForGarment } from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 
 /**
@@ -372,7 +373,11 @@ export function registerGarmentItemRoutes(router, deps) {
     const backImageUrl = existing.back_image_url;
     const originalFrontUrl = existing.original_front_url;
     const receiptImageUrl = existing.receipt_image_url;
-    await db.prepare('DELETE FROM garments WHERE id = ?').run(id);
+    await db.transaction(async () => {
+      // SQLite 외래키가 꺼져 있을 수 있어 옷을 지우기 전에 이력을 명시적으로 삭제한다.
+      await deleteGarmentLifeEventsForGarment(db, id);
+      await db.prepare('DELETE FROM garments WHERE id = ?').run(id);
+    });
     await unlinkUploadIfUnreferenced(imageUrl);
     await unlinkUploadIfUnreferenced(backImageUrl);
     await unlinkUploadIfUnreferenced(originalFrontUrl);
