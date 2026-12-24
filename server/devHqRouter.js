@@ -205,22 +205,38 @@ const TELEMETRY_END_STATUS = Object.freeze({
   FAIL: 'FAILED',
   SKIP: 'SKIPPED',
 });
+const TELEMETRY_STATUS_OUTCOME = Object.freeze({
+  COMPLETED: 'success',
+  FAILED: 'failed',
+  SKIPPED: 'skipped',
+  EXPIRED: 'unknown',
+});
 const ALLOWED_TELEMETRY_ACTIONS = new Set([
   'START',
   'HEARTBEAT',
   ...Object.keys(TELEMETRY_END_STATUS),
 ]);
 
-/** @returns {{ ko: string, en: string }} */
+function parseSessionActorIds(actorIdsJson) {
+  try {
+    const parsed = JSON.parse(String(actorIdsJson || '[]'));
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** @returns {{ outcome: 'success' | 'failed' | 'skipped' | 'cancelled' | 'unknown', ko: string, en: string }} */
 export function workflowOutcomeLabel(conclusion) {
   const value = String(conclusion || '').toLowerCase();
-  if (value === 'success') return { ko: '완료', en: 'done' };
+  if (value === 'success') return { outcome: 'success', ko: '완료', en: 'done' };
   if (value === 'failure' || value === 'timed_out' || value === 'startup_failure') {
-    return { ko: '실패', en: 'failed' };
+    return { outcome: 'failed', ko: '실패', en: 'failed' };
   }
-  if (value === 'cancelled') return { ko: '취소', en: 'cancelled' };
-  if (value === 'skipped') return { ko: '건너뜀', en: 'skipped' };
-  return { ko: '종료', en: 'ended' };
+  if (value === 'cancelled') return { outcome: 'cancelled', ko: '취소', en: 'cancelled' };
+  if (value === 'skipped') return { outcome: 'skipped', ko: '건너뜀', en: 'skipped' };
+  // neutral, stale, action_required, null, or unrecognized conclusions have no clear pass/fail outcome.
+  return { outcome: 'unknown', ko: '종료', en: 'ended' };
 }
 
 function scrubTelemetryText(input, maxLen = 96) {
@@ -236,6 +252,8 @@ function scrubTelemetryText(input, maxLen = 96) {
 async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) {
   const nowMs = Date.now();
   const ACTIVE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes real work window
+  const RECENT_ENDED_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours recent ended/expired telemetry window
+  const recentCutoffMs = nowMs - RECENT_ENDED_WINDOW_MS;
   const activeTasks = [];
   const recentCompletedTasks = [];
 
@@ -257,22 +275,70 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         )
         .all(nowMs);
       for (const row of Array.isArray(liveRows) ? liveRows : []) {
-        let actorIds = [];
-        try {
-          const parsed = JSON.parse(String(row.actor_ids_json || '[]'));
-          if (Array.isArray(parsed)) actorIds = parsed.map((x) => String(x)).filter(Boolean);
-        } catch {
-          actorIds = [];
-        }
+        const actorIds = parseSessionActorIds(row.actor_ids_json);
         if (actorIds.length === 0) continue;
         activeTasks.push({
           id: `live-${row.session_id}`,
           source: String(row.source || 'AGENT_TASK'),
           status: 'ACTIVE',
+          outcome: null,
+          // self_reported: an agent or worker posted this status via the telemetry endpoint.
+          evidence: 'self_reported',
           actorIds,
           collaboratorId: row.collaborator_id ? String(row.collaborator_id) : null,
           titleKo: isChairman ? String(row.detail_chairman_ko || row.title_public_ko) : String(row.title_public_ko),
           titleEn: isChairman ? String(row.detail_chairman_en || row.title_public_en) : String(row.title_public_en),
+          timestamp: new Date(Number(row.updated_at_ms || nowMs)).toISOString(),
+        });
+      }
+
+      const endedRows = await db
+        .prepare(
+          `SELECT session_id, actor_ids_json, collaborator_id, source, status,
+                  title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+                  updated_at_ms, expires_at_ms
+           FROM dev_hq_live_sessions
+           WHERE status IN ('COMPLETED', 'FAILED', 'SKIPPED') AND updated_at_ms >= ?
+           ORDER BY updated_at_ms DESC, id DESC
+           LIMIT 3`
+        )
+        .all(recentCutoffMs);
+      const expiredRows = await db
+        .prepare(
+          `SELECT session_id, actor_ids_json, collaborator_id, source, status,
+                  title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+                  updated_at_ms, expires_at_ms
+           FROM dev_hq_live_sessions
+           WHERE status = 'EXPIRED' AND updated_at_ms >= ?
+           ORDER BY updated_at_ms DESC, id DESC
+           LIMIT 3`
+        )
+        .all(recentCutoffMs);
+      for (const row of [
+        ...(Array.isArray(endedRows) ? endedRows : []),
+        ...(Array.isArray(expiredRows) ? expiredRows : []),
+      ]) {
+        const actorIds = parseSessionActorIds(row.actor_ids_json);
+        if (actorIds.length === 0) continue;
+        const rowStatus = String(row.status || '');
+        const isExpired = rowStatus === 'EXPIRED';
+        const baseTitleKo = isChairman
+          ? String(row.detail_chairman_ko || row.title_public_ko)
+          : String(row.title_public_ko);
+        const baseTitleEn = isChairman
+          ? String(row.detail_chairman_en || row.title_public_en)
+          : String(row.title_public_en);
+        recentCompletedTasks.push({
+          id: `live-${row.session_id}`,
+          source: String(row.source || 'AGENT_TASK'),
+          status: 'RECENT_COMPLETED',
+          outcome: TELEMETRY_STATUS_OUTCOME[rowStatus] || 'unknown',
+          // self_reported: status came from the telemetry endpoint (or timed out without an end report).
+          evidence: 'self_reported',
+          actorIds,
+          collaboratorId: row.collaborator_id ? String(row.collaborator_id) : null,
+          titleKo: isExpired ? `끝났는지 모름: ${baseTitleKo}` : baseTitleKo,
+          titleEn: isExpired ? `Ended without a report: ${baseTitleEn}` : baseTitleEn,
           timestamp: new Date(Number(row.updated_at_ms || nowMs)).toISOString(),
         });
       }
@@ -292,18 +358,24 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         id: `gh-run-${run.id}`,
         source: 'GITHUB_ACTIONS',
         status: 'ACTIVE',
+        outcome: null,
+        // measured: read directly from the GitHub Actions API.
+        evidence: 'measured',
         actorIds: ['exec-cto', 'dept-cto-qc', 'dept-cto-backend'],
         collaboratorId: 'exec-cto',
         titleKo: `CI/워크플로 실행 중: ${name}`,
         titleEn: `CI Running: ${name}`,
         timestamp: updatedAt,
       });
-    } else if (recentCompletedTasks.length < 3) {
+    } else {
       const outcome = workflowOutcomeLabel(run?.conclusion);
       recentCompletedTasks.push({
         id: `gh-run-${run.id}`,
         source: 'GITHUB_ACTIONS',
         status: 'RECENT_COMPLETED',
+        outcome: outcome.outcome,
+        // measured: read directly from the GitHub Actions API.
+        evidence: 'measured',
         actorIds: ['dept-cto-qc'],
         collaboratorId: null,
         titleKo: `워크플로 ${outcome.ko}: ${name} (${run?.conclusion || status})`,
@@ -324,17 +396,23 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         id: `git-${shortSha}`,
         source: 'GIT_COMMIT',
         status: 'ACTIVE',
+        outcome: null,
+        // measured: read directly from the GitHub commits API.
+        evidence: 'measured',
         actorIds: mapped.actorIds,
         collaboratorId: mapped.collaboratorId,
         titleKo: `최근 배포 검증 중 (${shortSha}): ${rawMsg}`,
         titleEn: `Verifying deploy (${shortSha}): ${rawMsg}`,
         timestamp: commitDate,
       });
-    } else if (recentCompletedTasks.length < 4 && shortSha) {
+    } else if (shortSha) {
       recentCompletedTasks.push({
         id: `git-${shortSha}`,
         source: 'GIT_COMMIT',
         status: 'RECENT_COMPLETED',
+        outcome: 'success',
+        // measured: read directly from the GitHub commits API.
+        evidence: 'measured',
         actorIds: mapped.actorIds.slice(0, 1),
         collaboratorId: null,
         titleKo: `커밋 반영 (${shortSha}): ${rawMsg}`,
@@ -367,6 +445,9 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
             id: `chair-cmd-${cmd.id}`,
             source: 'CHAIRMAN_DIRECTIVE',
             status: 'ACTIVE',
+            outcome: null,
+            // self_reported: recorded from chairman input, not verified against execution.
+            evidence: 'self_reported',
             actorIds: inferActorIdsFromWing(cmd.target_wing),
             collaboratorId: 'exec-ceo',
             titleKo: isChairman ? `의장 지시: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelKo,
@@ -388,6 +469,9 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
           id: `cbt-p0-${p0Open}`,
           source: 'CBT_FEEDBACK',
           status: 'ACTIVE',
+          outcome: null,
+          // self_reported: counts user-submitted feedback reports from the DB rather than runtime probes.
+          evidence: 'self_reported',
           actorIds: ['dept-cto-client', 'dept-cto-qc'],
           collaboratorId: 'exec-cto',
           titleKo: `긴급 제보(P0) ${p0Open}건 분석 및 대응 중`,
@@ -400,11 +484,13 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
     }
   }
 
+  recentCompletedTasks.sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
+
   return {
     mode: activeTasks.length > 0 ? 'ACTIVE' : 'STANDBY',
     activeTaskCount: activeTasks.length,
     activeTasks,
-    recentCompletedTasks,
+    recentCompletedTasks: recentCompletedTasks.slice(0, 6),
     polledAt: new Date(nowMs).toISOString(),
   };
 }
@@ -1015,14 +1101,28 @@ export function registerDevHqRoutes(
     const nowMs = Date.now();
     const endStatus = TELEMETRY_END_STATUS[action];
     if (endStatus) {
-      await db
+      const updated = await db
         .prepare(
           `UPDATE dev_hq_live_sessions
            SET status = ?, updated_at_ms = ?, expires_at_ms = ?
-           WHERE session_id = ?`
+           WHERE session_id = ? AND status IN ('ACTIVE', 'EXPIRED')`
         )
         .run(endStatus, nowMs, nowMs, sessionId);
-      return res.status(200).json({ ok: true, sessionId, status: endStatus });
+      if (Number(updated?.changes || 0) > 0) {
+        return res.status(200).json({ ok: true, sessionId, status: endStatus });
+      }
+      const existing = await db
+        .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
+        .get(sessionId);
+      if (!existing) {
+        return res.status(200).json({ ok: true, sessionId, status: 'UNKNOWN_SESSION' });
+      }
+      return res.status(200).json({
+        ok: true,
+        sessionId,
+        status: String(existing.status),
+        unchanged: true,
+      });
     }
 
     const rawActors = Array.isArray(req.body?.actorIds) ? req.body.actorIds : [];
@@ -1073,7 +1173,7 @@ export function registerDevHqRoutes(
       });
     }
 
-    await db
+    const startResult = await db
       .prepare(
         `INSERT INTO dev_hq_live_sessions
          (session_id, actor_ids_json, collaborator_id, source, status,
@@ -1090,7 +1190,8 @@ export function registerDevHqRoutes(
            detail_chairman_ko = excluded.detail_chairman_ko,
            detail_chairman_en = excluded.detail_chairman_en,
            updated_at_ms = excluded.updated_at_ms,
-           expires_at_ms = excluded.expires_at_ms`
+           expires_at_ms = excluded.expires_at_ms
+         WHERE dev_hq_live_sessions.status IN ('ACTIVE', 'EXPIRED')`
       )
       .run(
         sessionId,
@@ -1104,6 +1205,10 @@ export function registerDevHqRoutes(
         nowMs,
         expiresAtMs
       );
+    // An ended session (COMPLETED/FAILED/SKIPPED) must not be reopened by a late START.
+    if (!Number(startResult?.changes || 0)) {
+      return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
+    }
 
     // Mirror real-time task start into AIN Talk room stream
     try {

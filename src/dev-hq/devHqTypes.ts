@@ -148,6 +148,8 @@ export interface DevHqLiveTaskDto {
     | 'AGENT_TASK'
     | 'SUBAGENT';
   status: 'ACTIVE' | 'RECENT_COMPLETED';
+  outcome: 'success' | 'failed' | 'skipped' | 'cancelled' | 'unknown' | null;
+  evidence: 'measured' | 'self_reported';
   actorIds: string[];
   collaboratorId?: string | null;
   titleKo: string;
