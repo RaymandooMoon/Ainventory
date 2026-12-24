@@ -288,6 +288,105 @@
   }
 }
 
+/* While the first-guide bar is visible above 520px, yield bottom height equal to
+ * the bottom tab bar top offset plus --first-guide-strip-h so the bar sits cleanly
+ * in its own strip between the studio panel and the tab bar. */
+@media (min-width: 521px) and (max-width: 599px) {
+  .hig-native-shell[data-first-guide-visible='true'] .hig-outfits-screen .studio-25d-canvas,
+  .hig-native-shell[data-first-guide-visible='true']
+    .hig-outfits-screen
+    .studio-25d-canvas.studio-2d-vton-viewer {
+    min-height: 300px;
+    height: clamp(
+      300px,
+      calc(
+        100dvh - 156px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 116px)
+      ),
+      620px
+    );
+  }
+}
+
+@media (min-width: 600px) {
+  .hig-native-shell[data-first-guide-visible='true']
+    .hig-outfits-screen
+    .studio-25d-canvas.studio-2d-vton-viewer {
+    min-height: 300px;
+    height: clamp(
+      300px,
+      calc(
+        100dvh - 158px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 82px)
+      ),
+      740px
+    );
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'] #studio-slot-picker.studio-desktop-picker-col {
+    max-height: clamp(
+      300px,
+      calc(
+        100dvh - 158px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 82px)
+      ),
+      740px
+    );
+  }
+}
+
+@media (min-width: 700px) {
+  .hig-native-shell[data-first-guide-visible='true']
+    .hig-outfits-screen
+    .studio-25d-canvas.studio-2d-vton-viewer {
+    height: clamp(
+      300px,
+      calc(
+        100dvh - 166px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 82px)
+      ),
+      740px
+    );
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'] #studio-slot-picker.studio-desktop-picker-col {
+    max-height: clamp(
+      300px,
+      calc(
+        100dvh - 166px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 82px)
+      ),
+      740px
+    );
+  }
+}
+
+@media (min-width: 1024px) {
+  .hig-native-shell[data-first-guide-visible='true']
+    .hig-outfits-screen
+    .studio-25d-canvas.studio-2d-vton-viewer {
+    height: clamp(
+      300px,
+      calc(
+        100dvh - 176px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 82px)
+      ),
+      740px
+    );
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'] #studio-slot-picker.studio-desktop-picker-col {
+    max-height: clamp(
+      300px,
+      calc(
+        100dvh - 176px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+          var(--first-guide-strip-h, 82px)
+      ),
+      740px
+    );
+  }
+}
+
 /* 3. Mobile Narrow-Viewport Smoked-Glass Wardrobe Sheet (#outfit-mobile-wardrobe-sheet) */
 #outfit-mobile-wardrobe-sheet.ui-sheet-box {
   height: min(64dvh, 560px);
