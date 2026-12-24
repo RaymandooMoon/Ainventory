@@ -405,6 +405,7 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.equal((await send({ sessionId: 'x', action: 'DONE' })).status, 400);
   });
 
+<<<<<<< HEAD
   it('keeps ended sessions ended, handles missing sessions, reports expired as unknown, and redacts chairman details', async () => {
     const send = (body: Record<string, unknown>) =>
       fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
@@ -951,6 +952,13 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
       process.env.NODE_ENV = prevNodeEnv;
       await new Promise<void>((resolve) => ghServer.close(() => resolve()));
     }
+=======
+  it('names a failed workflow as failed', () => {
+    assert.deepEqual(workflowOutcomeLabel('failure'), { ko: '실패', en: 'failed' });
+    assert.deepEqual(workflowOutcomeLabel('timed_out'), { ko: '실패', en: 'failed' });
+    assert.deepEqual(workflowOutcomeLabel('success'), { ko: '완료', en: 'done' });
+    assert.deepEqual(workflowOutcomeLabel(null), { ko: '종료', en: 'ended' });
+>>>>>>> origin/main
   });
 
   it('persists AIN Talk messages with @mention replies and enforces CISA dual-tier redaction on private rooms', async () => {
