@@ -750,48 +750,19 @@ export default function CalendarView({
           >
             <Luggage size={18} />
           </button>
-          {logs.length > 0 && (
-            <>
-              <button
-                type="button"
-                className="hig-circle-icon-btn is-subtle"
-                onClick={() => {
-                  if (onRequestPremiumFeature) {
-                    onRequestPremiumFeature('calendar_export', handleExportIcs);
-                    return;
-                  }
-                  handleExportIcs();
-                }}
-                aria-label={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
-                title={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
-              >
-                <Download size={18} />
-              </button>
-              {primaryCalendarEntry && (
-                <span className="cal-ed-gcal-group">
-                  <button
-                    type="button"
-                    className="hig-circle-icon-btn is-subtle cal-ed-gcal-link"
-                    data-calendar-google-link="true"
-                    onClick={handleGoogleCalendarClick}
-                    aria-label={googleCalendarLabel}
-                    title={googleCalendarLabel}
-                  >
-                    <CalendarPlus size={18} aria-hidden="true" />
-                  </button>
-                  <label className="cal-ed-gcal-details-toggle">
-                    <input
-                      type="checkbox"
-                      data-calendar-google-details-toggle="true"
-                      checked={includeGoogleCalendarDetails}
-                      onChange={(e) => setIncludeGoogleCalendarDetails(e.target.checked)}
-                    />
-                    <span>{googleCalendarDetailsLabel}</span>
-                  </label>
-                </span>
-              )}
-            </>
-          )}
+          <button
+            type="button"
+            className="hig-circle-icon-btn"
+            onClick={() => {
+              if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
+              triggerHaptic('selection');
+              setDrawerEntryId(null);
+              setDrawerOpen(true);
+            }}
+            aria-label={tx(lang, '착용 일정 추가', 'Add Outfit Entry')}
+          >
+            <Plus size={20} strokeWidth={2.2} />
+          </button>
         </div>
         <div className="hig-top-bar-titles">
           <AppHeaderBrand effectiveTheme={theme} lang={lang} />
@@ -802,21 +773,6 @@ export default function CalendarView({
             lang={lang}
             onOpenProfile={onOpenProfile}
             onOpenAccount={onOpenAccount}
-            extraActions={
-              <button
-                type="button"
-                className="hig-circle-icon-btn"
-                onClick={() => {
-                  if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
-                  triggerHaptic('selection');
-                  setDrawerEntryId(null);
-                  setDrawerOpen(true);
-                }}
-                aria-label={tx(lang, '착용 일정 추가', 'Add Outfit Entry')}
-              >
-                <Plus size={20} strokeWidth={2.2} />
-              </button>
-            }
           />
         </div>
       </header>
@@ -827,6 +783,49 @@ export default function CalendarView({
           {tx(lang, `${logs.length}건 기록`, `${logs.length} ENTRIES`)}
         </span>
       </div>
+
+      {logs.length > 0 && (
+        <div className="cal-ed-export-row" data-calendar-export-row="true">
+          <button
+            type="button"
+            className="cal-ed-export-btn"
+            onClick={() => {
+              if (onRequestPremiumFeature) {
+                onRequestPremiumFeature('calendar_export', handleExportIcs);
+                return;
+              }
+              handleExportIcs();
+            }}
+            aria-label={tx(lang, '캘린더 내보내기', 'Export Calendar (.ics)')}
+          >
+            <Download size={16} aria-hidden="true" />
+            <span>{tx(lang, '내보내기', 'Export')}</span>
+          </button>
+          {primaryCalendarEntry && (
+            <>
+              <button
+                type="button"
+                className="cal-ed-export-btn"
+                data-calendar-google-link="true"
+                onClick={handleGoogleCalendarClick}
+                aria-label={googleCalendarLabel}
+              >
+                <CalendarPlus size={16} aria-hidden="true" />
+                <span>{tx(lang, 'Google 캘린더', 'Google Calendar')}</span>
+              </button>
+              <label className="cal-ed-gcal-details-toggle">
+                <input
+                  type="checkbox"
+                  data-calendar-google-details-toggle="true"
+                  checked={includeGoogleCalendarDetails}
+                  onChange={(e) => setIncludeGoogleCalendarDetails(e.target.checked)}
+                />
+                <span>{googleCalendarDetailsLabel}</span>
+              </label>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Daily Attendance Check-In & i Coin Economy Banner */}
       <section

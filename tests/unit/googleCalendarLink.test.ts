@@ -376,6 +376,8 @@ describe('Google Calendar one-tap template link helper', () => {
     assert.match(calSrc, /data-calendar-google-details-toggle="true"/);
     assert.match(calSrc, /코디 정보 포함/);
     assert.match(calSrc, /Include outfit details/);
+    // 좁은 폰에서 로고 밑에 깔리지 않도록 내보내기 줄은 윗줄(header) 밖에 있어야 합니다.
+    assert.match(calSrc, /<\/header>[\s\S]*data-calendar-export-row="true"[\s\S]*data-calendar-google-details-toggle="true"/);
 
     const builderMatch = calSrc.match(
       /const buildPrimaryGoogleCalendarUrl = \(\) => \{[\s\S]*?\n  \};/
