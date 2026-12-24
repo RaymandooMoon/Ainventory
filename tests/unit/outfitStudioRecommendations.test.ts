@@ -409,7 +409,7 @@ describe('outfitStudioRecommendations (pure Look 1/2 curation, paywall & explana
     assert.equal(explanation.isCustomEdited, true);
   });
 
-  it('includes the necklace in a member's own notes and in sample notes', () => {
+  it('includes the necklace in personal notes and in sample notes', () => {
     const input = {
       explanationPopupOpen: true,
       effectiveActiveRec: null,
