@@ -32,6 +32,11 @@ export interface MemorizedFaceIdentity {
   analysisSnapshot: SkinToneAnalysisResult | null;
 }
 
+/** 저장을 시도한 결과. persisted 가 false 면 화면에서는 쓸 수 있지만 새로 고치면 사라진다. */
+export interface SavedFaceIdentity extends MemorizedFaceIdentity {
+  persisted: boolean;
+}
+
 export interface MemorizedFaceMeta {
   ownerId: string;
   memorizedAt: number;
@@ -148,7 +153,7 @@ export async function saveMemorizedFaceIdentity(
     expectedOwnerId?: string;
   },
   options?: SaveMemorizedFaceOptions
-): Promise<MemorizedFaceIdentity | null> {
+): Promise<SavedFaceIdentity | null> {
   if (!record.singleFacePortraitDataUrl && !record.sourceImageDataUrl) {
     return null;
   }
@@ -185,10 +190,6 @@ export async function saveMemorizedFaceIdentity(
     detectedFaceCount: normalized.analysisSnapshot?.detectedFaceCount ?? 1,
     skinToneHex: normalized.analysisSnapshot?.skinToneHex,
   };
-  if (expectedOwnerId === undefined) {
-    writeFaceMemoryMetaSync(meta);
-  }
-
   const db = await openFaceMemoryDb();
   // DB가 열린 뒤에도 현재 탭 회원이 그대로인지 다시 확인한다.
   if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
@@ -202,9 +203,11 @@ export async function saveMemorizedFaceIdentity(
     return null;
   }
 
-  let wrote = true;
+  // 회원이 바뀌면 중단하고, 저장소 오류면 화면에서만 쓰도록 구분한다.
+  let ownerChanged = false;
+  let persisted = false;
   if (db) {
-    wrote = await new Promise<boolean>((resolve) => {
+    persisted = await new Promise<boolean>((resolve) => {
       let settled = false;
       const finish = (didWrite: boolean) => {
         if (settled) return;
@@ -219,29 +222,30 @@ export async function saveMemorizedFaceIdentity(
       try {
         // 실제 put 직전에 현재 탭 회원이 바뀌지 않았는지 다시 확인한다.
         if (!matchesExpectedDeviceOwner(expectedOwnerId)) {
+          ownerChanged = true;
           finish(false);
           return;
         }
         const tx = db.transaction(FACE_MEMORY_STORE_NAME, 'readwrite');
         tx.objectStore(FACE_MEMORY_STORE_NAME).put(normalized, FACE_MEMORY_ACTIVE_KEY);
         tx.oncomplete = () => finish(true);
-        tx.onerror = () => finish(true);
-        tx.onabort = () => finish(true);
+        tx.onerror = () => finish(false);
+        tx.onabort = () => finish(false);
       } catch {
-        finish(true);
+        finish(false);
       }
     });
   }
 
-  if (!wrote || !matchesExpectedDeviceOwner(expectedOwnerId)) {
+  if (ownerChanged || !matchesExpectedDeviceOwner(expectedOwnerId)) {
     return null;
   }
 
-  if (expectedOwnerId !== undefined) {
+  if (persisted) {
     writeFaceMemoryMetaSync(meta);
+    dispatchFaceMemoryEvent();
   }
-  dispatchFaceMemoryEvent();
-  return normalized;
+  return { ...normalized, persisted };
 }
 
 export async function loadMemorizedFaceIdentity(): Promise<MemorizedFaceIdentity | null> {

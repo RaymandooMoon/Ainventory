@@ -410,6 +410,7 @@ function ProfileModalContent({
   const [manualFaceBox, setManualFaceBox] = useState(null);
   const [selectedFaceIndex, setSelectedFaceIndex] = useState(null);
   const [memorizedAt, setMemorizedAt] = useState(null);
+  const [faceSaveFailed, setFaceSaveFailed] = useState(false);
 
   // Hydrate memorized face identity from IndexedDB so refreshing the page restores my face & analysis
   useEffect(() => {
@@ -763,9 +764,8 @@ function ProfileModalContent({
           setPendingPhotoForRealism(false);
           setDraftStylePref('photorealistic');
         }
-        if (memorizedRecord) {
-          setMemorizedAt(memorizedRecord.memorizedAt);
-        }
+        setMemorizedAt(memorizedRecord?.persisted ? memorizedRecord.memorizedAt : null);
+        setFaceSaveFailed(Boolean(memorizedRecord && !memorizedRecord.persisted));
       }
 
       setDraftSpec((prev) =>
@@ -2225,7 +2225,13 @@ function ProfileModalContent({
                         )}
                       </div>
                       <small>
-                        {isFacePhotoActive
+                        {isFacePhotoActive && faceSaveFailed
+                          ? tx(
+                              lang,
+                              '이 기기에 저장하지 못했어요. 지금은 쓸 수 있지만 새로고침하면 사라져요',
+                              'Could not save on this device. It works now but is lost after a refresh'
+                            )
+                          : isFacePhotoActive
                           ? manualFaceBox || analysisResult?.manualFaceBoxUsed
                             ? tx(
                                 lang,

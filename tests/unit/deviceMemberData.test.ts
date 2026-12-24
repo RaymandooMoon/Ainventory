@@ -1263,6 +1263,34 @@ describe('deviceMemberData', () => {
     assert.equal(loadedSkinB.skinToneHex, '#C28E68');
   });
 
+  it('기기에 저장하지 못한 얼굴 사진은 저장했다고 알리지 않고 앞서 저장한 사진을 남긴다', async () => {
+    await claimDeviceForMember(101);
+    const base = {
+      lightingMode: 'auto_d65' as const,
+      manualFaceBox: null,
+      selectedFaceIndex: null,
+      analysisSnapshot: null,
+    };
+    const first = await saveMemorizedFaceIdentity(
+      { ...base, sourceImageDataUrl: 'data:,FIRST', singleFacePortraitDataUrl: 'data:,FIRST' },
+      { expectedOwnerId: '101' }
+    );
+    assert.equal(first?.persisted, true);
+
+    const workingIndexedDb = setGlobalProperty('indexedDB', undefined);
+    try {
+      const failed = await saveMemorizedFaceIdentity(
+        { ...base, sourceImageDataUrl: 'data:,SECOND', singleFacePortraitDataUrl: 'data:,SECOND' },
+        { expectedOwnerId: '101' }
+      );
+      assert.equal(failed?.persisted, false);
+      assert.equal(failed?.singleFacePortraitDataUrl, 'data:,SECOND');
+    } finally {
+      restoreGlobalProperty('indexedDB', workingIndexedDb);
+    }
+    assert.equal((await loadMemorizedFaceIdentity())?.singleFacePortraitDataUrl, 'data:,FIRST');
+  });
+
   it('DB 열기나 이미지 변환 도중 B로 전환되면 expectedOwnerId 재검사로 put 직전에 중단된다', async () => {
     await claimDeviceForMember(101);
     const sliceKey = buildAiVtonCacheKey(SAMPLE_SLICE_PARAMS);

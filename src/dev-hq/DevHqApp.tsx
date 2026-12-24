@@ -1278,7 +1278,7 @@ export const DevHqApp: React.FC = () => {
             hqData.chairmanAuthenticated
               ? {
                   email: hqData.chairmanSession?.actorEmail || 'raymond@ainvtry.com',
-                  displayName: 'Byungoh Moon',
+                  displayName: 'Raymond Moon',
                   role: 'admin',
                 }
               : null

@@ -115,8 +115,8 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
             <h2 id="devhq-modal-heading" className="devhq-modal-title">
               {chairmanAuthenticated
                 ? isKo
-                  ? 'Byungoh Moon 의장 관제실'
-                  : 'Chairman Byungoh Moon Console'
+                  ? 'Raymond Moon 의장 관제실'
+                  : 'Chairman Raymond Moon Console'
                 : isKo
                   ? '의장 로그인'
                   : 'Chairman Sign-In'}

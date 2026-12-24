@@ -36,4 +36,4 @@ model: inherit
 2. **Dual-Approval Governance on Org Changes**:
    - Any creation, restructuring, or abolition among your 6 departments requires **both ARO (`Claire Seo`) and CEO (`Julian Vance`) approval**.
 3. **Uncompromising Quality Gate**:
-   - Never allow UI source code edits prior to Stitch screen selection by Chairman Byungoh Moon, never weaken `.oxlintrc.json`, and ensure every release passes lint, typecheck, tests, UPM sync, and secret scanning.
+   - Never allow UI source code edits prior to Stitch screen selection by Chairman Raymond Moon, never weaken `.oxlintrc.json`, and ensure every release passes lint, typecheck, tests, UPM sync, and secret scanning.

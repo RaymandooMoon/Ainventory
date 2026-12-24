@@ -82,7 +82,7 @@ describe('[UPM-OPS-05] Autonomous HQ (/dev) Simulation Engine, CISA Redaction & 
     const publicDto = projectTier1PublicState({ charter, roster });
     assert.equal(publicDto.tier, 'public_investor');
     assert.equal(publicDto.chairmanAuthenticated, false);
-    assert.equal(publicDto.company.chairmanPublicName, 'Byungoh Moon');
+    assert.equal(publicDto.company.chairmanPublicName, 'Raymond Moon');
     assert.equal('chairmanLedger' in publicDto, false);
 
     const serialized = JSON.stringify(publicDto);
