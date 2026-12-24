@@ -907,10 +907,11 @@ export function buildStudioSwapSuggestions(params: {
   readonly data: OutfitExplanationData;
   readonly garments: ReadonlyArray<GarmentRecord>;
   readonly weather?: {
+    readonly reading?: string;
     readonly avgTemp?: number;
     readonly isRainy?: boolean;
     readonly isRaining?: boolean;
-    readonly precipProb?: number;
+    readonly precipProb?: number | null;
   } | null;
 }): StudioSwapSuggestion[] {
   const { data, garments, weather } = params;
@@ -921,10 +922,17 @@ export function buildStudioSwapSuggestions(params: {
       (!g.status || g.status === 'active')
   );
   const equippedIds = new Set((data.itemReasons || []).map((r) => r.garmentId));
-  const avgTemp = typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp) ? weather.avgTemp : 14;
-  const isRainy = Boolean(
-    weather?.isRainy || weather?.isRaining || (Number(weather?.precipProb) || 0) >= 40
-  );
+  const isWeatherKnown =
+    weather?.reading !== 'pending' && weather?.reading !== 'unavailable';
+  const avgTemp =
+    isWeatherKnown && typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
+      ? weather.avgTemp
+      : null;
+  const isRainy =
+    isWeatherKnown &&
+    Boolean(
+      weather?.isRainy || weather?.isRaining || (Number(weather?.precipProb) || 0) >= 40
+    );
   const suggestions: StudioSwapSuggestion[] = [];
   const usedSlots = new Set<string>();
 
@@ -977,7 +985,7 @@ export function buildStudioSwapSuggestions(params: {
     }
 
     // 2. Cold weather warmth swap
-    if (avgTemp <= 6 && (item.slotKey === 'outer' || item.slotKey === 'top')) {
+    if (avgTemp !== null && avgTemp <= 6 && (item.slotKey === 'outer' || item.slotKey === 'top')) {
       const rep = findReplacement(
         item.slotKey,
         (g) =>
@@ -1004,7 +1012,7 @@ export function buildStudioSwapSuggestions(params: {
     }
 
     // 3. Heat breathability swap
-    if (avgTemp >= 25 && (item.slotKey === 'top' || item.slotKey === 'bottom')) {
+    if (avgTemp !== null && avgTemp >= 25 && (item.slotKey === 'top' || item.slotKey === 'bottom')) {
       if (WARM_FABRIC_RE.test(itemText)) {
         const rep = findReplacement(
           item.slotKey,

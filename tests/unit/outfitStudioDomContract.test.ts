@@ -133,7 +133,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
     assert.match(src, /data-weather-day-target="today"/);
     assert.match(src, /data-weather-day-target="tomorrow"/);
     assert.match(src, /id="log-tomorrow-outfit-btn"/);
-    assert.match(src, /'9°\/17°'/);
+    assert.doesNotMatch(src, /'9°\/17°'/);
     assert.match(src, /data-weather-surface-reason="true"/);
     assert.match(src, /data-weather-source-caption="true"/);
     assert.match(src, /data-weather-scenario="live"/);

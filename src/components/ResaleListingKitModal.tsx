@@ -558,7 +558,7 @@ export default function ResaleListingKitModal({
                 <div className="ootd-preview-top">
                   {showWeather ? (
                     <span className="ootd-weather-pill">
-                      {weatherLabel || tx(lang, '오늘의 날씨 · 맑음', 'Today · Clear')}
+                      {weatherLabel || tx(lang, '오늘의 날씨', 'Today')}
                     </span>
                   ) : (
                     <span />
