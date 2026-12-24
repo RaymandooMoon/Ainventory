@@ -159,6 +159,11 @@ import './styles/inventoryRarity.css';
 import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
 import { clearCachedClosetAiHistory } from './services/closetAiHistoryStore.ts';
+import {
+  LAUNDRY_BASKET_EVENT,
+  consumeLaundryCompletionNotice,
+  formatLaundryCompletionSkipNotice,
+} from './services/laundryBasketStore.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
@@ -1181,6 +1186,33 @@ export default function App() {
   const personalCalendarCloset = user?.defaultCloset || activeCloset;
   const wishlistClosetKey =
     closetsOverview.wishlistCloset?.closetKey || user?.wishlistClosetKey || null;
+
+  useEffect(() => {
+    if (!isAuthenticatedMember || !activeCloset || activeCloset === 'sample') return undefined;
+    const cleanCloset = String(activeCloset).trim();
+    const showPendingLaundryNotice = () => {
+      const notice = consumeLaundryCompletionNotice(cleanCloset);
+      const message = formatLaundryCompletionSkipNotice(notice, langRef.current);
+      if (!message) return;
+      triggerHaptic('warning');
+      showToast(message);
+    };
+    showPendingLaundryNotice();
+    const onLaundryChanged = (ev) => {
+      if (ev?.type !== 'storage') {
+        const detail = ev?.detail;
+        if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+        if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      }
+      showPendingLaundryNotice();
+    };
+    window.addEventListener(LAUNDRY_BASKET_EVENT, onLaundryChanged);
+    window.addEventListener('storage', onLaundryChanged);
+    return () => {
+      window.removeEventListener(LAUNDRY_BASKET_EVENT, onLaundryChanged);
+      window.removeEventListener('storage', onLaundryChanged);
+    };
+  }, [isAuthenticatedMember, activeCloset, showToast]);
 
   // Quietly pre-warm sample garments & active landing chunk during browser idle while user is on Login screen
   useEffect(() => {

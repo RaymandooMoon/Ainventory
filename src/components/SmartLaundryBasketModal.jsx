@@ -17,12 +17,13 @@ import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   addManyToLaundryBasket,
+  buildLaundryCompletionNotice,
   clearLaundryBasket,
+  formatLaundryCompletionSkipNotice,
   loadLaundryBasket,
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
   removeFromLaundryBasket,
-  removePendingLaundryCompletion,
   restoreLaundryBasketState,
   syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
@@ -229,24 +230,22 @@ export default function SmartLaundryBasketModal({
         );
         setBasket(next);
 
-        let fullSkippedCount = 0;
-        let noAccessSkippedCount = 0;
+        let completionNotice = null;
         if (!isSample && hasSession) {
-          const result = await pushLaundryBasketToServer(closetAtSubmit, next, apiFetch);
+          const result = await pushLaundryBasketToServer(
+            closetAtSubmit,
+            next,
+            apiFetch,
+            newCompletions.length > 0
+              ? { dropCompletionIdsOnConflict: newCompletions.map((c) => c.id) }
+              : undefined
+          );
           const sameContext =
             activeClosetRef.current === closetAtSubmit &&
             getCurrentDeviceMemberId() === memberAtSubmit;
           if (!result.ok) {
             if (result.conflict) {
-              const cleaned =
-                newCompletions.length > 0
-                  ? removePendingLaundryCompletion(
-                      newCompletions.map((c) => c.id),
-                      closetAtSubmit,
-                      memberAtSubmit
-                    )
-                  : result.state;
-              if (sameContext) setBasket(cleaned);
+              if (sameContext) setBasket(result.state);
             } else {
               const restored = restoreLaundryBasketState(previous, closetAtSubmit, memberAtSubmit);
               if (sameContext) setBasket(restored);
@@ -270,66 +269,18 @@ export default function SmartLaundryBasketModal({
           }
           if (sameContext) setBasket(result.state);
           const newCompIdSet = new Set(newCompletions.map((c) => c.id));
-          const fullIds = new Set();
-          const noAccessIds = new Set();
-          for (const receipt of result.completions || []) {
-            if (!newCompIdSet.has(receipt.id)) continue;
-            const explicitFull = Array.isArray(receipt.historyFullGarmentIds)
-              ? receipt.historyFullGarmentIds
-              : [];
-            const explicitNoAccess = Array.isArray(receipt.noAccessGarmentIds)
-              ? receipt.noAccessGarmentIds
-              : [];
-            if (explicitFull.length > 0 || explicitNoAccess.length > 0) {
-              for (const gid of explicitFull) fullIds.add(gid);
-              for (const gid of explicitNoAccess) noAccessIds.add(gid);
-              continue;
-            }
-            const skipped = Array.isArray(receipt.skippedGarmentIds)
-              ? receipt.skippedGarmentIds
-              : [];
-            const fallbackIds =
-              skipped.length > 0
-                ? skipped
-                : newCompletions.find((c) => c.id === receipt.id)?.garmentIds || [];
-            if (receipt.reason === 'HISTORY_FULL') {
-              for (const gid of fallbackIds) fullIds.add(gid);
-            } else if (receipt.reason === 'NO_ACCESS') {
-              for (const gid of fallbackIds) noAccessIds.add(gid);
-            }
-          }
-          fullSkippedCount = fullIds.size;
-          noAccessSkippedCount = noAccessIds.size;
+          completionNotice = buildLaundryCompletionNotice(
+            result.completions,
+            newCompletions,
+            newCompIdSet
+          );
           if (!sameContext) return;
         }
 
-        if (fullSkippedCount > 0 || noAccessSkippedCount > 0) {
+        const skipMessage = formatLaundryCompletionSkipNotice(completionNotice, lang);
+        if (skipMessage) {
           triggerHaptic('warning');
-          if (fullSkippedCount > 0 && noAccessSkippedCount > 0) {
-            showToast?.(
-              tx(
-                lang,
-                `세탁 바구니는 저장했어요. 기록이 가득 찬 옷 ${fullSkippedCount}벌, 이 옷장에 없는 옷 ${noAccessSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
-                `Basket saved. ${fullSkippedCount} ${fullSkippedCount === 1 ? 'garment has' : 'garments have'} a full history and ${noAccessSkippedCount} ${noAccessSkippedCount === 1 ? 'garment is' : 'garments are'} no longer in this closet, so their wash was not recorded.`
-              )
-            );
-          } else if (fullSkippedCount > 0) {
-            showToast?.(
-              tx(
-                lang,
-                `세탁 바구니는 저장했어요. 기록이 가득 찬 옷 ${fullSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
-                `Basket saved. ${fullSkippedCount} ${fullSkippedCount === 1 ? 'garment has' : 'garments have'} a full history, so ${fullSkippedCount === 1 ? 'its' : 'their'} wash was not recorded.`
-              )
-            );
-          } else {
-            showToast?.(
-              tx(
-                lang,
-                `세탁 바구니는 저장했어요. 이 옷장에 없는 옷 ${noAccessSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
-                `Basket saved. ${noAccessSkippedCount} ${noAccessSkippedCount === 1 ? 'garment is' : 'garments are'} no longer in this closet, so ${noAccessSkippedCount === 1 ? 'its' : 'their'} wash was not recorded.`
-              )
-            );
-          }
+          showToast?.(skipMessage);
           return;
         }
 

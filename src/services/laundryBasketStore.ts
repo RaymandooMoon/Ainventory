@@ -1,4 +1,5 @@
 import { getLocalDateKey } from '../utils/tomorrowPromptPolicy.ts';
+import { tx } from '../utils/i18n.ts';
 import {
   GUEST_DEVICE_OWNER_ID,
   getCurrentDeviceMemberId,
@@ -24,6 +25,11 @@ export interface LaundryCompletion {
   garmentIds: number[];
 }
 
+export interface LaundryCompletionNotice {
+  historyFullCount: number;
+  noAccessCount: number;
+}
+
 export interface LaundryBasketState {
   garmentIds: number[];
   lastWashedByGarmentId: Record<string, string>;
@@ -31,6 +37,12 @@ export interface LaundryBasketState {
   initialized?: boolean;
   updatedAt?: string | null;
   completions?: LaundryCompletion[];
+  completionNotice?: LaundryCompletionNotice;
+}
+
+export interface LaundryPushOptions {
+  recordCompletionNotice?: boolean;
+  dropCompletionIdsOnConflict?: readonly string[];
 }
 
 export interface LaundryPushResult {
@@ -82,6 +94,118 @@ function mergeLaundryCompletions(
   return sanitizeCompletions([...(first || []), ...(second || [])]);
 }
 
+function sanitizeCompletionNotice(raw: unknown): LaundryCompletionNotice | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawFull = Number(obj.historyFullCount);
+  const rawNoAccess = Number(obj.noAccessCount);
+  const historyFullCount = Number.isSafeInteger(rawFull) && rawFull > 0 ? rawFull : 0;
+  const noAccessCount = Number.isSafeInteger(rawNoAccess) && rawNoAccess > 0 ? rawNoAccess : 0;
+  if (historyFullCount === 0 && noAccessCount === 0) return undefined;
+  return { historyFullCount, noAccessCount };
+}
+
+function mergeLaundryCompletionNotices(
+  first?: LaundryCompletionNotice,
+  second?: LaundryCompletionNotice
+): LaundryCompletionNotice | undefined {
+  const historyFullCount = (first?.historyFullCount || 0) + (second?.historyFullCount || 0);
+  const noAccessCount = (first?.noAccessCount || 0) + (second?.noAccessCount || 0);
+  if (historyFullCount <= 0 && noAccessCount <= 0) return undefined;
+  return { historyFullCount, noAccessCount };
+}
+
+export function buildLaundryCompletionNotice(
+  receipts: readonly LaundryCompletionReceipt[] | undefined,
+  sentCompletions: ReadonlyArray<{ id: string; garmentIds?: readonly number[] }> = [],
+  filterIds?: ReadonlySet<string>
+): LaundryCompletionNotice | undefined {
+  if (!receipts || receipts.length === 0) return undefined;
+  const fullIds = new Set<number>();
+  const noAccessIds = new Set<number>();
+  for (const receipt of receipts) {
+    if (filterIds && !filterIds.has(receipt.id)) continue;
+    const explicitFull = Array.isArray(receipt.historyFullGarmentIds)
+      ? receipt.historyFullGarmentIds
+      : [];
+    const explicitNoAccess = Array.isArray(receipt.noAccessGarmentIds)
+      ? receipt.noAccessGarmentIds
+      : [];
+    if (explicitFull.length > 0 || explicitNoAccess.length > 0) {
+      for (const gid of explicitFull) fullIds.add(gid);
+      for (const gid of explicitNoAccess) noAccessIds.add(gid);
+      continue;
+    }
+    const skipped = Array.isArray(receipt.skippedGarmentIds) ? receipt.skippedGarmentIds : [];
+    const fallbackIds =
+      skipped.length > 0
+        ? skipped
+        : receipt.status === 'rejected'
+          ? sentCompletions.find((c) => c.id === receipt.id)?.garmentIds || []
+          : [];
+    if (receipt.reason === 'HISTORY_FULL') {
+      for (const gid of fallbackIds) fullIds.add(gid);
+    } else if (receipt.reason === 'NO_ACCESS') {
+      for (const gid of fallbackIds) noAccessIds.add(gid);
+    }
+  }
+  if (fullIds.size === 0 && noAccessIds.size === 0) return undefined;
+  return { historyFullCount: fullIds.size, noAccessCount: noAccessIds.size };
+}
+
+export function formatLaundryCompletionSkipNotice(
+  notice: LaundryCompletionNotice | null | undefined,
+  lang: string = 'ko'
+): string | null {
+  const fullSkippedCount = notice?.historyFullCount || 0;
+  const noAccessSkippedCount = notice?.noAccessCount || 0;
+  if (fullSkippedCount <= 0 && noAccessSkippedCount <= 0) return null;
+  if (fullSkippedCount > 0 && noAccessSkippedCount > 0) {
+    return tx(
+      lang,
+      `세탁 바구니는 저장했어요. 기록이 가득 찬 옷 ${fullSkippedCount}벌, 이 옷장에 없는 옷 ${noAccessSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
+      `Basket saved. ${fullSkippedCount} ${fullSkippedCount === 1 ? 'garment has' : 'garments have'} a full history and ${noAccessSkippedCount} ${noAccessSkippedCount === 1 ? 'garment is' : 'garments are'} no longer in this closet, so their wash was not recorded.`
+    );
+  }
+  if (fullSkippedCount > 0) {
+    return tx(
+      lang,
+      `세탁 바구니는 저장했어요. 기록이 가득 찬 옷 ${fullSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
+      `Basket saved. ${fullSkippedCount} ${fullSkippedCount === 1 ? 'garment has' : 'garments have'} a full history, so ${fullSkippedCount === 1 ? 'its' : 'their'} wash was not recorded.`
+    );
+  }
+  return tx(
+    lang,
+    `세탁 바구니는 저장했어요. 이 옷장에 없는 옷 ${noAccessSkippedCount}벌은 세탁 기록에 남기지 못했어요.`,
+    `Basket saved. ${noAccessSkippedCount} ${noAccessSkippedCount === 1 ? 'garment is' : 'garments are'} no longer in this closet, so ${noAccessSkippedCount === 1 ? 'its' : 'their'} wash was not recorded.`
+  );
+}
+
+function mergeRemoteWithPendingCompletions(
+  remote: LaundryBasketState,
+  pending: LaundryCompletion[]
+): LaundryBasketState {
+  if (pending.length === 0) return remote;
+  const removeSet = new Set<number>();
+  const lastWashedByGarmentId = { ...remote.lastWashedByGarmentId };
+  for (const comp of pending) {
+    for (const gid of comp.garmentIds) {
+      removeSet.add(gid);
+      const key = String(gid);
+      const existing = lastWashedByGarmentId[key];
+      if (!existing || comp.washDate > existing) {
+        lastWashedByGarmentId[key] = comp.washDate;
+      }
+    }
+  }
+  return {
+    ...remote,
+    garmentIds: remote.garmentIds.filter((id) => !removeSet.has(id)),
+    lastWashedByGarmentId,
+    completions: pending,
+  };
+}
+
 function sanitizeState(raw: unknown): LaundryBasketState {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_STATE };
   const obj = raw as Record<string, unknown>;
@@ -114,6 +238,7 @@ function sanitizeState(raw: unknown): LaundryBasketState {
         ? parsedVersion > 0
         : undefined;
   const completions = sanitizeCompletions(obj.completions);
+  const completionNotice = sanitizeCompletionNotice(obj.completionNotice);
   return {
     garmentIds: ids,
     lastWashedByGarmentId: lastWashed,
@@ -121,6 +246,7 @@ function sanitizeState(raw: unknown): LaundryBasketState {
     ...(initialized !== undefined ? { initialized } : {}),
     ...(updatedAt !== null ? { updatedAt } : {}),
     ...(completions.length > 0 ? { completions } : {}),
+    ...(completionNotice ? { completionNotice } : {}),
   };
 }
 
@@ -207,6 +333,7 @@ export function loadLaundryBasket(
     if (!raw) return { ...DEFAULT_STATE };
     const legacy = sanitizeState(JSON.parse(raw));
     delete legacy.completions;
+    delete legacy.completionNotice;
     return legacy;
   } catch {
     return { ...DEFAULT_STATE };
@@ -394,17 +521,46 @@ export function clearLaundryBasket(closetKey?: string): LaundryBasketState {
   );
 }
 
+export function consumeLaundryCompletionNotice(
+  closetKey?: string,
+  memberId?: string | number | null
+): LaundryCompletionNotice | null {
+  const cleanCloset = String(closetKey || '').trim();
+  if (!cleanCloset || typeof window === 'undefined') return null;
+  const resolvedMember = resolveMemberStorageId(memberId);
+  const current = loadLaundryBasket(cleanCloset, resolvedMember);
+  const notice = current.completionNotice;
+  if (!notice) return null;
+  const next: LaundryBasketState = { ...current };
+  delete next.completionNotice;
+  const targetKey = buildLaundryBasketStorageKey(cleanCloset, resolvedMember);
+  if (targetKey) {
+    try {
+      window.localStorage.setItem(targetKey, JSON.stringify(next));
+    } catch {
+      // ignore storage quota
+    }
+  }
+  return notice;
+}
+
 export function reconcileLaundryBasketAfterFlush(
   closetKey: string,
   memberId: string | undefined,
   confirmedIds: Set<string>,
-  remoteBasket: unknown
+  remoteBasket: unknown,
+  rawReceipts?: unknown,
+  rawSentCompletions?: unknown
 ): void {
   const cleanKey = String(closetKey || '').trim();
   const resolvedMember = normalizeDeviceMemberId(memberId);
   if (!cleanKey || !resolvedMember || resolvedMember !== getCurrentDeviceMemberId()) return;
   const current = loadLaundryBasket(cleanKey, resolvedMember);
   const remaining = (current.completions || []).filter((c) => !confirmedIds.has(c.id));
+  const receipts = sanitizeLaundryCompletionReceipts(rawReceipts);
+  const sentCompletions = sanitizeCompletions(rawSentCompletions);
+  const newNotice = buildLaundryCompletionNotice(receipts, sentCompletions, confirmedIds);
+  const completionNotice = mergeLaundryCompletionNotices(current.completionNotice, newNotice);
   const remote =
     remoteBasket && typeof remoteBasket === 'object' ? sanitizeState(remoteBasket) : null;
   const useRemote =
@@ -412,11 +568,13 @@ export function reconcileLaundryBasketAfterFlush(
     (remote.version === undefined ||
       current.version === undefined ||
       remote.version >= current.version);
-  const base = useRemote && remote ? remote : current;
+  const base =
+    useRemote && remote ? mergeRemoteWithPendingCompletions(remote, remaining) : current;
   persistLaundryBasket(
     {
       ...base,
       completions: remaining.length > 0 ? remaining : undefined,
+      ...(completionNotice ? { completionNotice } : {}),
     },
     cleanKey,
     resolvedMember
@@ -450,12 +608,21 @@ export async function syncLaundryBasketWithServer(
     const pending = latestLocal.completions || [];
     const remote = res?.basket ? sanitizeState(res.basket) : null;
     if (isRemoteAuthoritative(remote) && remote) {
+      const remoteWithNotice: LaundryBasketState = latestLocal.completionNotice
+        ? { ...remote, completionNotice: latestLocal.completionNotice }
+        : remote;
       if (pending.length > 0) {
-        const merged = persistLaundryBasket({ ...remote, completions: pending }, cleanKey, memberId);
-        const pushed = await pushLaundryBasketToServer(cleanKey, merged, fetcher);
+        const merged = persistLaundryBasket(
+          mergeRemoteWithPendingCompletions(remoteWithNotice, pending),
+          cleanKey,
+          memberId
+        );
+        const pushed = await pushLaundryBasketToServer(cleanKey, merged, fetcher, {
+          recordCompletionNotice: true,
+        });
         return pushed.state;
       }
-      return persistLaundryBasket(remote, cleanKey, memberId);
+      return persistLaundryBasket(remoteWithNotice, cleanKey, memberId);
     }
     if (
       latestLocal.garmentIds.length > 0 ||
@@ -469,7 +636,8 @@ export async function syncLaundryBasketWithServer(
           version: 0,
           ...(pending.length > 0 ? { completions: pending } : {}),
         },
-        fetcher
+        fetcher,
+        { recordCompletionNotice: true }
       );
       return pushed.state;
     }
@@ -485,7 +653,8 @@ async function executeLaundryBasketPush(
   cleanKey: string,
   memberId: string,
   state: LaundryBasketState,
-  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+  fetcher: (path: string, init?: RequestInit) => Promise<unknown>,
+  options?: LaundryPushOptions
 ): Promise<LaundryPushResult> {
   if (getCurrentDeviceMemberId() !== memberId) {
     return {
@@ -534,10 +703,16 @@ async function executeLaundryBasketPush(
     const afterLocal = loadLaundryBasket(cleanKey, memberId);
     const combinedPending = mergeLaundryCompletions(afterLocal.completions, completionsToSend);
     const remaining = combinedPending.filter((c) => !confirmedIds.has(c.id));
+    const newNotice = options?.recordCompletionNotice
+      ? buildLaundryCompletionNotice(receipts, completionsToSend, confirmedIds)
+      : undefined;
+    const completionNotice = mergeLaundryCompletionNotices(afterLocal.completionNotice, newNotice);
+    const mergedRemote = mergeRemoteWithPendingCompletions(sanitizeState(res.basket), remaining);
     const persisted = persistLaundryBasket(
       {
-        ...sanitizeState(res.basket),
+        ...mergedRemote,
         ...(remaining.length > 0 ? { completions: remaining } : {}),
+        ...(completionNotice ? { completionNotice } : {}),
       },
       cleanKey,
       memberId
@@ -551,11 +726,19 @@ async function executeLaundryBasketPush(
     const apiErr = err as { status?: number; message?: string; data?: { basket?: Partial<LaundryBasketState> } };
     if (apiErr?.status === 409 && apiErr?.data?.basket) {
       const afterLocal = loadLaundryBasket(cleanKey, memberId);
-      const kept = mergeLaundryCompletions(afterLocal.completions, completionsToSend);
+      const dropIds = new Set(options?.dropCompletionIdsOnConflict || []);
+      const kept = mergeLaundryCompletions(afterLocal.completions, completionsToSend).filter(
+        (c) => !dropIds.has(c.id)
+      );
+      const mergedConflict = mergeRemoteWithPendingCompletions(
+        sanitizeState(apiErr.data.basket),
+        kept
+      );
       const serverBasket = persistLaundryBasket(
         {
-          ...sanitizeState(apiErr.data.basket),
+          ...mergedConflict,
           ...(kept.length > 0 ? { completions: kept } : {}),
+          ...(afterLocal.completionNotice ? { completionNotice: afterLocal.completionNotice } : {}),
         },
         cleanKey,
         memberId
@@ -578,7 +761,8 @@ async function executeLaundryBasketPush(
 export function pushLaundryBasketToServer(
   closetKey: string,
   state: LaundryBasketState,
-  fetcher: (path: string, init?: RequestInit) => Promise<unknown>
+  fetcher: (path: string, init?: RequestInit) => Promise<unknown>,
+  options?: LaundryPushOptions
 ): Promise<LaundryPushResult> {
   const cleanKey = String(closetKey || '').trim();
   if (!cleanKey) return Promise.resolve({ ok: true, state });
@@ -587,7 +771,7 @@ export function pushLaundryBasketToServer(
   const prior = pendingPushByCloset.get(queueKey) || Promise.resolve(null);
   const nextJob = prior
     .catch(() => null)
-    .then(() => executeLaundryBasketPush(cleanKey, memberId, state, fetcher))
+    .then(() => executeLaundryBasketPush(cleanKey, memberId, state, fetcher, options))
     .finally(() => {
       if (pendingPushByCloset.get(queueKey) === nextJob) {
         pendingPushByCloset.delete(queueKey);

@@ -11,8 +11,11 @@ import {
   setCurrentDeviceMemberId,
 } from '../../src/services/deviceOwner.ts';
 import {
+  LAUNDRY_BASKET_EVENT,
   buildLaundryBasketStorageKey,
   buildWashIdempotencyKey,
+  consumeLaundryCompletionNotice,
+  formatLaundryCompletionSkipNotice,
   loadLaundryBasket,
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
@@ -876,6 +879,314 @@ describe('laundryBasketStore per-member and per-closet completion isolation', ()
       assert.equal(putBodies.length, 1);
       assert.equal(putBodies[0].completions, undefined);
       assert.equal(putBodies[0].baseVersion, 0);
+    })
+  );
+
+  it(
+    'records a HISTORY_FULL notice on queue flush, dispatches change event, shows it once, and leaves no notice when all saved',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      setOfflineUserScope('scope-101');
+      const events: CustomEvent[] = [];
+      const shownToasts: string[] = [];
+      const prevDispatch = window.dispatchEvent;
+      window.dispatchEvent = (ev: Event) => {
+        if (ev.type === LAUNDRY_BASKET_EVENT) {
+          events.push(ev as CustomEvent);
+        }
+        return prevDispatch.call(window, ev);
+      };
+
+      const comp = { id: 'c_full_flush', washDate: '2026-12-24', garmentIds: [11] };
+      markLaundryItemsWashed([11], comp, 'closet_a');
+      await enqueueOfflineMutation({
+        path: '/laundry-basket',
+        method: 'PUT',
+        body: {
+          closet_owner: 'closet_a',
+          garmentIds: [],
+          lastWashedByGarmentId: { '11': '2026-12-24' },
+          baseVersion: 1,
+          completions: [comp],
+        },
+      });
+      events.length = 0;
+
+      const flushed = await flushOfflineQueue(async () => ({
+        ok: true,
+        basket: {
+          garmentIds: [],
+          lastWashedByGarmentId: { '11': '2026-12-24' },
+          version: 2,
+          initialized: true,
+        },
+        completions: [{ id: 'c_full_flush', status: 'rejected', reason: 'HISTORY_FULL', skippedGarmentIds: [11] }],
+      }));
+      assert.equal(flushed, 1);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].detail.closetKey, 'closet_a');
+      assert.equal(events[0].detail.memberId, '101');
+      // Reloading before showing still retains the notice for this member and closet only.
+      assert.deepEqual(loadLaundryBasket('closet_a', 101).completionNotice, {
+        historyFullCount: 1,
+        noAccessCount: 0,
+      });
+      assert.equal(loadLaundryBasket('closet_b', 101).completionNotice, undefined);
+      assert.equal(loadLaundryBasket('closet_a', 202).completionNotice, undefined);
+
+      // Showing once consumes and clears it.
+      const firstNotice = consumeLaundryCompletionNotice('closet_a', 101);
+      const firstMsgKo = formatLaundryCompletionSkipNotice(firstNotice, 'ko');
+      const firstMsgEn = formatLaundryCompletionSkipNotice(firstNotice, 'en');
+      if (firstMsgKo) shownToasts.push(firstMsgKo);
+      assert.deepEqual(shownToasts, [
+        '세탁 바구니는 저장했어요. 기록이 가득 찬 옷 1벌은 세탁 기록에 남기지 못했어요.',
+      ]);
+      assert.equal(
+        firstMsgEn,
+        'Basket saved. 1 garment has a full history, so its wash was not recorded.'
+      );
+      assert.equal(loadLaundryBasket('closet_a', 101).completionNotice, undefined);
+      assert.equal(consumeLaundryCompletionNotice('closet_a', 101), null);
+
+      // When everything is saved, no notice is stored.
+      const savedComp = { id: 'c_all_saved', washDate: '2026-12-24', garmentIds: [12] };
+      markLaundryItemsWashed([12], savedComp, 'closet_a');
+      await enqueueOfflineMutation({
+        path: '/laundry-basket',
+        method: 'PUT',
+        body: {
+          closet_owner: 'closet_a',
+          garmentIds: [],
+          lastWashedByGarmentId: { '12': '2026-12-24' },
+          baseVersion: 2,
+          completions: [savedComp],
+        },
+      });
+      const flushedSaved = await flushOfflineQueue(async () => ({
+        ok: true,
+        basket: {
+          garmentIds: [],
+          lastWashedByGarmentId: { '12': '2026-12-24' },
+          version: 3,
+          initialized: true,
+        },
+        completions: [{ id: 'c_all_saved', status: 'saved' }],
+      }));
+      assert.equal(flushedSaved, 1);
+      assert.equal(loadLaundryBasket('closet_a', 101).completionNotice, undefined);
+    })
+  );
+
+  it(
+    'records the exact skipped count for a partial save on queue flush and reconnect sync',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      setOfflineUserScope('scope-101');
+      const comp = { id: 'c_partial_flush', washDate: '2026-12-24', garmentIds: [1, 2, 3] };
+      markLaundryItemsWashed([1, 2, 3], comp, 'closet_a');
+      await enqueueOfflineMutation({
+        path: '/laundry-basket',
+        method: 'PUT',
+        body: {
+          closet_owner: 'closet_a',
+          garmentIds: [],
+          lastWashedByGarmentId: { '1': '2026-12-24', '2': '2026-12-24', '3': '2026-12-24' },
+          baseVersion: 1,
+          completions: [comp],
+        },
+      });
+
+      await flushOfflineQueue(async () => ({
+        ok: true,
+        basket: {
+          garmentIds: [],
+          lastWashedByGarmentId: { '1': '2026-12-24' },
+          version: 2,
+          initialized: true,
+        },
+        completions: [
+          {
+            id: 'c_partial_flush',
+            status: 'saved',
+            reason: 'HISTORY_FULL',
+            skippedGarmentIds: [2, 3],
+          },
+        ],
+      }));
+      const flushNotice = consumeLaundryCompletionNotice('closet_a', 101);
+      assert.deepEqual(flushNotice, { historyFullCount: 2, noAccessCount: 0 });
+      assert.equal(
+        formatLaundryCompletionSkipNotice(flushNotice, 'ko'),
+        '세탁 바구니는 저장했어요. 기록이 가득 찬 옷 2벌은 세탁 기록에 남기지 못했어요.'
+      );
+      assert.equal(loadLaundryBasket('closet_a', 101).completionNotice, undefined);
+
+      // Reconnect sync with mixed reasons reports both counts accurately.
+      const mixedComp = { id: 'c_partial_sync', washDate: '2026-12-24', garmentIds: [4, 5, 6] };
+      markLaundryItemsWashed([4, 5, 6], mixedComp, 'closet_a');
+      await syncLaundryBasketWithServer('closet_a', async (_reqPath, init) => {
+        if (!init?.method || init.method === 'GET') {
+          return {
+            ok: true,
+            basket: { garmentIds: [4, 5, 6], lastWashedByGarmentId: {}, version: 2, initialized: true },
+          };
+        }
+        return {
+          ok: true,
+          basket: {
+            garmentIds: [],
+            lastWashedByGarmentId: { '4': '2026-12-24', '5': '2026-12-24', '6': '2026-12-24' },
+            version: 3,
+            initialized: true,
+          },
+          completions: [
+            {
+              id: 'c_partial_sync',
+              status: 'saved',
+              reason: 'HISTORY_FULL',
+              skippedGarmentIds: [5, 6],
+              historyFullGarmentIds: [5],
+              noAccessGarmentIds: [6],
+            },
+          ],
+        };
+      });
+      const syncNotice = consumeLaundryCompletionNotice('closet_a', 101);
+      assert.deepEqual(syncNotice, { historyFullCount: 1, noAccessCount: 1 });
+      assert.equal(
+        formatLaundryCompletionSkipNotice(syncNotice, 'ko'),
+        '세탁 바구니는 저장했어요. 기록이 가득 찬 옷 1벌, 이 옷장에 없는 옷 1벌은 세탁 기록에 남기지 못했어요.'
+      );
+      assert.equal(loadLaundryBasket('closet_a', 101).completionNotice, undefined);
+    })
+  );
+
+  it(
+    'applies pending completions onto the remote basket after a version conflict and keeps the later wash date',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      const pendingComp = { id: 'c_conflict_pending', washDate: '2026-12-24', garmentIds: [10, 30] };
+      markLaundryItemsWashed([10, 30], pendingComp, 'closet_a');
+
+      const remoteBasket = {
+        garmentIds: [10, 20, 30],
+        lastWashedByGarmentId: {
+          '10': '2026-12-20',
+          '30': '2026-12-25',
+        },
+        version: 4,
+        initialized: true,
+      };
+      const conflictRes = await pushLaundryBasketToServer(
+        'closet_a',
+        loadLaundryBasket('closet_a'),
+        async () => {
+          const err = new Error('conflict') as Error & {
+            status?: number;
+            data?: { basket?: Record<string, unknown> };
+          };
+          err.status = 409;
+          err.data = { basket: remoteBasket };
+          throw err;
+        }
+      );
+      assert.equal(conflictRes.ok, false);
+      assert.equal(conflictRes.conflict, true);
+      assert.deepEqual(conflictRes.state.garmentIds, [20]);
+      assert.deepEqual(conflictRes.state.lastWashedByGarmentId, {
+        '10': '2026-12-24',
+        '30': '2026-12-25',
+      });
+
+      const putBodies: Array<Record<string, unknown>> = [];
+      const synced = await syncLaundryBasketWithServer('closet_a', async (_reqPath, init) => {
+        if (!init?.method || init.method === 'GET') {
+          return { ok: true, basket: remoteBasket };
+        }
+        const body = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
+        putBodies.push(body);
+        return {
+          ok: true,
+          basket: {
+            garmentIds: body.garmentIds,
+            lastWashedByGarmentId: body.lastWashedByGarmentId,
+            version: 5,
+            initialized: true,
+          },
+          completions: [{ id: pendingComp.id, status: 'saved' }],
+        };
+      });
+      assert.equal(putBodies.length, 1);
+      assert.equal(putBodies[0].baseVersion, 4);
+      assert.deepEqual(putBodies[0].garmentIds, [20]);
+      assert.deepEqual(putBodies[0].lastWashedByGarmentId, {
+        '10': '2026-12-24',
+        '30': '2026-12-25',
+      });
+      assert.equal(synced.completions, undefined);
+      assert.equal(synced.completionNotice, undefined);
+    })
+  );
+
+  it(
+    'does not remove a garment added again once its completion is confirmed',
+    withLaundryGlobals(async () => {
+      setCurrentDeviceMemberId(101);
+      setOfflineUserScope('scope-101');
+      const confirmedComp = { id: 'c_confirmed_readded', washDate: '2026-12-24', garmentIds: [10] };
+      markLaundryItemsWashed([10], confirmedComp, 'closet_a');
+      await enqueueOfflineMutation({
+        path: '/laundry-basket',
+        method: 'PUT',
+        body: {
+          closet_owner: 'closet_a',
+          garmentIds: [],
+          lastWashedByGarmentId: { '10': '2026-12-24' },
+          baseVersion: 1,
+          completions: [confirmedComp],
+        },
+      });
+
+      await flushOfflineQueue(async () => ({
+        ok: true,
+        basket: {
+          garmentIds: [10, 20],
+          lastWashedByGarmentId: { '10': '2026-12-24' },
+          version: 3,
+          initialized: true,
+        },
+        completions: [{ id: 'c_confirmed_readded', status: 'saved' }],
+      }));
+      const afterFlush = loadLaundryBasket('closet_a', 101);
+      assert.deepEqual(afterFlush.garmentIds, [10, 20]);
+      assert.equal(afterFlush.completions, undefined);
+
+      // When one completion is confirmed and another is still pending, only the pending one is applied.
+      const cDone = { id: 'c_done_keep', washDate: '2026-12-24', garmentIds: [10] };
+      const cStillPending = { id: 'c_still_pending', washDate: '2026-12-24', garmentIds: [30] };
+      markLaundryItemsWashed([10, 30], [cDone, cStillPending], 'closet_a');
+      const pushRes = await pushLaundryBasketToServer(
+        'closet_a',
+        loadLaundryBasket('closet_a', 101),
+        async () => ({
+          ok: true,
+          basket: {
+            garmentIds: [10, 20, 30],
+            lastWashedByGarmentId: { '10': '2026-12-24' },
+            version: 4,
+            initialized: true,
+          },
+          completions: [{ id: 'c_done_keep', status: 'saved' }],
+        })
+      );
+      assert.equal(pushRes.ok, true);
+      assert.deepEqual(pushRes.state.garmentIds, [10, 20]);
+      assert.equal(pushRes.state.lastWashedByGarmentId['30'], '2026-12-24');
+      assert.deepEqual(
+        (pushRes.state.completions || []).map((c) => c.id),
+        ['c_still_pending']
+      );
     })
   );
 });

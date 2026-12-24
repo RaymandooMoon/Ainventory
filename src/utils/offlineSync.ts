@@ -545,14 +545,23 @@ async function reconcileLaundryBasketAfterFlush(
   closetOwner: string,
   memberId: string | undefined,
   confirmedIds: Set<string>,
-  remoteBasket: Record<string, unknown> | null
+  remoteBasket: Record<string, unknown> | null,
+  rawReceipts?: unknown,
+  sentCompletions?: Array<Record<string, unknown>>
 ): Promise<void> {
   if (!closetOwner || !memberId) return;
   try {
     const { reconcileLaundryBasketAfterFlush: applyReconcile } = await import(
       '../services/laundryBasketStore.ts'
     );
-    applyReconcile(closetOwner, memberId, confirmedIds, remoteBasket);
+    applyReconcile(
+      closetOwner,
+      memberId,
+      confirmedIds,
+      remoteBasket,
+      rawReceipts,
+      sentCompletions
+    );
   } catch {
     // Next sync will reconcile from the server
   }
@@ -993,7 +1002,9 @@ async function runFlushQueuePass(
               closetOwner,
               item.memberId,
               confirmedIds,
-              responseBasket
+              responseBasket,
+              response?.completions,
+              sentCompletions
             );
           }
           if (remainingCompletions.length > 0 && item.id !== undefined) {
