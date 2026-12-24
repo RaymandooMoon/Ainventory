@@ -73,6 +73,24 @@ function addCalendarDays(dateKey: string, days: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
+/**
+ * True when the place of a stored forecast has moved on to another day.
+ * The device's own midnight is a different moment for a place abroad.
+ */
+export function hasPlaceDayPassed(
+  weather: { readonly date?: unknown; readonly timezone?: unknown; readonly dayTarget?: unknown } | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (typeof weather?.date !== 'string' || typeof weather.timezone !== 'string') return false;
+  if (!DATE_KEY_RE.test(weather.date)) return false;
+  const expected = formatDateKeyInTimeZone(
+    nowMs,
+    weather.timezone,
+    weather.dayTarget === 'tomorrow' ? 'tomorrow' : 'today'
+  );
+  return expected !== null && expected !== weather.date;
+}
+
 function formatDateKeyInTimeZone(
   timestampMs: number,
   timeZone: string,

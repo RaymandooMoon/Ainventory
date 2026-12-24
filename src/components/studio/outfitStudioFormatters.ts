@@ -161,7 +161,9 @@ export function resolveCalendarWeatherRecord(
     weather?.reading !== 'live' ||
     !/^\d{4}-\d{2}-\d{2}$/.test(recordDateKey) ||
     !weatherDate ||
-    weatherDate !== recordDateKey
+    weatherDate !== recordDateKey ||
+    // 오늘 기록에는 오늘 날씨만 붙여요. 자정을 넘긴 '내일 예보'는 날짜가 같아도 쓰지 않아요.
+    (recordDateKey === options.todayKey && weather.dayTarget === 'tomorrow')
   ) {
     return { weather_summary: '', temp_c: null };
   }
