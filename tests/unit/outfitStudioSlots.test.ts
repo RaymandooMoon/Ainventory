@@ -210,12 +210,12 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
         name: '블랙 크롭 레더 모토 라이더 자켓',
         image_url: '/seed/cyber-black-moto-jacket.webp',
       },
-      { id: 2, category: 'top', subcategory: 'knit', name: '블랙 메리노 터틀넥' },
-      { id: 3, category: 'bottom', subcategory: 'skirt', name: '버클 벨티드 플리츠 미니 스커트', image_url: 'cyber-black-belted-pleated-skirt.webp' },
-      { id: 4, category: 'socks', subcategory: 'socks', name: '블랙 시어 싸이하이 스타킹', image_url: 'cyber-black-sheer-stockings.webp' },
-      { id: 5, category: 'shoes', subcategory: 'boots', name: '블랙 레이스업 컴뱃 부츠', image_url: 'cyber-black-combat-boots.webp' },
-      { id: 6, category: 'accessory', subcategory: 'belt', name: '블랙 가죽 벨트' },
-      { id: 7, category: 'jewelry', subcategory: 'necklace', name: '925 실버 레이어드 체인 초커', image_url: 'cyber-silver-chain-choker.webp' },
+      { id: 2, category: 'top', subcategory: 'knit', name: '블랙 메리노 터틀넥', image_url: '/seed/s4-winter-15-black-merino-mockneck.webp' },
+      { id: 3, category: 'bottom', subcategory: 'skirt', name: '버클 벨티드 플리츠 미니 스커트', image_url: '/seed/cyber-black-belted-pleated-skirt.webp' },
+      { id: 4, category: 'socks', subcategory: 'socks', name: '블랙 시어 싸이하이 스타킹', image_url: '/seed/cyber-black-sheer-stockings.webp' },
+      { id: 5, category: 'shoes', subcategory: 'boots', name: '블랙 레이스업 컴뱃 부츠', image_url: '/seed/cyber-black-combat-boots.webp' },
+      { id: 6, category: 'accessory', subcategory: 'belt', name: '블랙 가죽 벨트', image_url: '/seed/s5-31-black-leather-belt.webp' },
+      { id: 7, category: 'jewelry', subcategory: 'necklace', name: '925 실버 레이어드 체인 초커', image_url: '/seed/cyber-silver-chain-choker.webp' },
     ];
     const demoSlots = buildInitialStudioSlots(demoCloset, null, true, null);
     assert.equal(demoSlots.outer?.id, 1);
@@ -241,12 +241,12 @@ describe('outfitStudioSlots (pure slot mapping, caching & transition rules)', ()
       ...demoSlots, top: demoSlots.outer, outer: demoSlots.top,
     }, demoCloset), false);
     assert.equal(doesSlotsMatchDemoShowcase({}, []), false);
-    // 원래 신발이 없어 다른 신발로 채워지면 첫 코디로 보지 않는다.
-    const otherShoes = demoCloset.map((g) =>
-      g.id === demoSlots.shoes?.id ? { ...loafers, id: g.id } : g
+    // 원래 벨트가 없어 다른 벨트로 채워지면 첫 코디로 보지 않는다.
+    const otherBelt = demoCloset.map((g) =>
+      g.id === demoSlots.acc_belt?.id ? { ...g, image_url: '/seed/s5-32-gold-buckle-belt.webp' } : g
     );
     assert.equal(
-      doesSlotsMatchDemoShowcase(buildInitialStudioSlots(otherShoes, null, true), otherShoes),
+      doesSlotsMatchDemoShowcase(buildInitialStudioSlots(otherBelt, null, true), otherBelt),
       false
     );
   });

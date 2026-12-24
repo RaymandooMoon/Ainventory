@@ -51,6 +51,17 @@ const DEMO_SHOWCASE_IGNORED_SLOTS: ReadonlySet<FittingSlotKey> = new Set<Fitting
   'underwear_top',
 ]);
 
+// 데모 사진(/seed/demo-cyber-female-*.webp)에 실제로 찍힌 옷의 이미지 이름.
+const DEMO_SHOWCASE_ASSETS: ReadonlyArray<readonly [FittingSlotKey, string]> = [
+  ['outer', 'cyber-black-moto-jacket'],
+  ['top', 's4-winter-15-black-merino-mockneck'],
+  ['bottom', 'cyber-black-belted-pleated-skirt'],
+  ['socks', 'cyber-black-sheer-stockings'],
+  ['shoes', 'cyber-black-combat-boots'],
+  ['acc_belt', 's5-31-black-leather-belt'],
+  ['jwl_neck', 'cyber-silver-chain-choker'],
+];
+
 function normalizeSlotGarmentId(item: StudioGarmentLike | null | undefined): string | null {
   if (!item || item.id == null) return null;
   const raw = String(item.id).trim();
@@ -72,9 +83,8 @@ export function doesSlotsMatchDemoShowcase(
   if (!Array.isArray(garments) || garments.length === 0) return false;
   const expected = buildInitialStudioSlots(garments, null, true);
   // 원래 옷이 없어 비슷한 옷으로 채워진 코디는 사진과 다르므로 일치로 보지 않는다.
-  for (const slotKey of Object.keys(DEMO_SHOWCASE_SLOT_PATTERNS) as DemoShowcaseSlotKey[]) {
-    const garment = expected[slotKey];
-    if (!garment || !DEMO_SHOWCASE_SLOT_PATTERNS[slotKey][0].test(describeGarment(garment))) return false;
+  for (const [slotKey, asset] of DEMO_SHOWCASE_ASSETS) {
+    if (!String(expected[slotKey]?.image_url || '').includes(`/seed/${asset}.webp`)) return false;
   }
   for (const slotKey of ALL_EQUIPPABLE_SLOT_KEYS) {
     if (DEMO_SHOWCASE_IGNORED_SLOTS.has(slotKey)) continue;
@@ -291,10 +301,6 @@ function findFirstForSlot(
   return wearableList.find((g) => doesGarmentMatchSubSlot(g, slotKey)) || null;
 }
 
-function describeGarment(g: StudioGarmentLike): string {
-  return `${g.name || ''} ${g.name_en || ''} ${g.subcategory || ''} ${g.color_name || ''} ${g.image_url || ''}`;
-}
-
 function findFirstMatchingPattern(
   wearableList: readonly StudioGarmentLike[],
   slotKey: DemoShowcaseSlotKey
@@ -304,7 +310,9 @@ function findFirstMatchingPattern(
     const matched = wearableList.find(
       (g) =>
         doesGarmentMatchSubSlot(g, slotKey) &&
-        pattern.test(describeGarment(g))
+        pattern.test(
+          `${g.name || ''} ${g.name_en || ''} ${g.subcategory || ''} ${g.color_name || ''} ${g.image_url || ''}`
+        )
     );
     if (matched) return matched;
   }

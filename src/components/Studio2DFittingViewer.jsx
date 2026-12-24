@@ -3250,7 +3250,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   }, [hasPinnedHistoryOverride, pinnedHistoryItem, canonicalSliceAngle]);
 
   const pinnedHistoryForceMirrorX = Boolean(
-    stageMode === 'ai-vton' &&
+    !isDemoAccount &&
+      stageMode === 'ai-vton' &&
       hasPinnedHistoryOverride &&
       pinnedHistoryItem &&
       canonicalSliceAngle === 225 &&
