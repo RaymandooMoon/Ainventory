@@ -389,7 +389,7 @@ describe('mergeHqAgentEvents', () => {
       { label: 'from-first', ref: 'r1' },
       { label: 'from-second' },
     ]);
-    assert.deepEqual(stateConflict[0].unknown, ['cause', 'time', 'conflict']);
+    assert.deepEqual(stateConflict[0].unknown, ['cause', 'time', 'conflict', 'next']);
 
     const evidenceConflict = mergeHqAgentEvents([
       makeEvent('e', '2026-01-01T09:00:00Z', 'working', {
@@ -399,12 +399,12 @@ describe('mergeHqAgentEvents', () => {
         evidence: [{ label: 'note', ref: 'r2' }],
       }),
     ]);
-    assert.equal(evidenceConflict[0].state, 'unknown');
+    assert.equal(evidenceConflict[0].state, 'working');
     assert.deepEqual(evidenceConflict[0].evidence, [
       { label: 'note', ref: 'r1' },
       { label: 'note', ref: 'r2' },
     ]);
-    assert.deepEqual(evidenceConflict[0].unknown, ['conflict']);
+    assert.deepEqual(evidenceConflict[0].unknown, ['conflict', 'next']);
 
     const unknownTimeConflict = mergeHqAgentEvents([
       makeEvent('u', 'unknown', 'done', { evidence: [{ label: 'a' }] }),
@@ -429,6 +429,95 @@ describe('mergeHqAgentEvents', () => {
     assert.equal(agreeing[0].next, 'wait');
   });
 
+  it('treats same-key same-time differences in task, next, source.kind, or unknown as conflicts', () => {
+    const taskDiff = mergeHqAgentEvents([
+      makeEvent('t', '2026-01-01T09:00:00Z', 'working', { task: 'build', next: 'wait' }),
+      makeEvent('t', '2026-01-01T09:00:00Z', 'working', { task: 'deploy', next: 'wait' }),
+    ]);
+    assert.equal(taskDiff[0].state, 'working');
+    assert.equal(taskDiff[0].next, 'wait');
+    assert.deepEqual(taskDiff[0].unknown, ['conflict']);
+
+    const nextDiff = mergeHqAgentEvents([
+      makeEvent('n', '2026-01-01T09:00:00Z', 'working', { next: 'wait' }),
+      makeEvent('n', '2026-01-01T09:00:00Z', 'working', { next: 'retry' }),
+    ]);
+    assert.equal(nextDiff[0].state, 'working');
+    assert.equal(nextDiff[0].next, undefined);
+    assert.deepEqual(nextDiff[0].unknown, ['conflict', 'next']);
+
+    const sourceDiff = mergeHqAgentEvents([
+      makeEvent('src', '2026-01-01T09:00:00Z', 'done', {
+        source: { kind: 'measured', name: 'ci' },
+        next: 'none',
+      }),
+      makeEvent('src', '2026-01-01T09:00:00Z', 'done', {
+        source: { kind: 'self_reported', name: 'ci' },
+        next: 'none',
+      }),
+    ]);
+    assert.equal(sourceDiff[0].state, 'done');
+    assert.equal(sourceDiff[0].source.kind, 'self_reported');
+    assert.deepEqual(sourceDiff[0].unknown, ['conflict']);
+
+    const stagedVsSelf = mergeHqAgentEvents([
+      makeEvent('src2', '2026-01-01T09:00:00Z', 'working', {
+        source: { kind: 'self_reported', name: 'ci' },
+        next: 'wait',
+      }),
+      makeEvent('src2', '2026-01-01T09:00:00Z', 'working', {
+        source: { kind: 'staged', name: 'ci' },
+        next: 'wait',
+      }),
+    ]);
+    assert.equal(stagedVsSelf[0].source.kind, 'staged');
+    assert.deepEqual(stagedVsSelf[0].unknown, ['conflict']);
+
+    const unknownDiff = mergeHqAgentEvents([
+      makeEvent('unk', '2026-01-01T09:00:00Z', 'working', {
+        unknown: ['a', 'b'],
+        next: 'wait',
+      }),
+      makeEvent('unk', '2026-01-01T09:00:00Z', 'working', {
+        unknown: ['b', 'c'],
+        next: 'wait',
+      }),
+    ]);
+    assert.equal(unknownDiff[0].state, 'working');
+    assert.deepEqual(unknownDiff[0].unknown, ['a', 'b', 'c', 'conflict']);
+  });
+
+  it('treats unknown or evidence lists made solely of blank strings as wrong type', () => {
+    const blankUnknown = readHqAgentEvent(
+      validEvent({ unknown: ['', '   '], evidence: [{ label: 'ok' }] }),
+      TRUSTED
+    );
+    assert.equal(blankUnknown.ok, true);
+    if (blankUnknown.ok) {
+      assert.deepEqual(blankUnknown.event.unknown, ['unknown_list']);
+    }
+
+    const blankEvidenceStrings = readHqAgentEvent(
+      validEvent({ evidence: ['', '   '], unknown: [] }),
+      TRUSTED
+    );
+    assert.equal(blankEvidenceStrings.ok, true);
+    if (blankEvidenceStrings.ok) {
+      assert.deepEqual(blankEvidenceStrings.event.evidence, []);
+      assert.deepEqual(blankEvidenceStrings.event.unknown, ['evidence']);
+    }
+
+    const blankEvidenceLabels = readHqAgentEvent(
+      validEvent({ evidence: [{ label: '' }, { label: '   ' }], unknown: [] }),
+      TRUSTED
+    );
+    assert.equal(blankEvidenceLabels.ok, true);
+    if (blankEvidenceLabels.ok) {
+      assert.deepEqual(blankEvidenceLabels.event.evidence, []);
+      assert.deepEqual(blankEvidenceLabels.event.unknown, ['evidence']);
+    }
+  });
+
   it('keeps valid timestamps over unknown and lets a strictly newer event replace a conflict cleanly', () => {
     const merged = mergeHqAgentEvents([
       makeEvent('x', '2026-01-01T09:00:00Z', 'failed', { evidence: [{ label: 'real' }] }),
@@ -446,7 +535,7 @@ describe('mergeHqAgentEvents', () => {
       merged.map((e) => [e.id, e.state, e.evidence, e.unknown]),
       [
         ['x', 'failed', [{ label: 'real' }], []],
-        ['z', 'unknown', [{ label: 'z1' }, { label: 'z2' }], ['conflict']],
+        ['z', 'unknown', [{ label: 'z1' }, { label: 'z2' }], ['conflict', 'next']],
         ['w', 'working', [{ label: 'fresh' }], []],
         ['y', 'working', [], []],
       ]

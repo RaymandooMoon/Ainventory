@@ -1,6 +1,7 @@
 // [UPM-OPS-06] Source key mapping, outcome states, bilingual copy, and staged-default rules for /dev.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { BOARD_ACTIVITY_COPY } from '../../src/dev-hq/devHqCopy.ts';
 import type { DevHqLiveTaskDto } from '../../src/dev-hq/devHqTypes.ts';
 import {
@@ -18,14 +19,23 @@ import {
   type DevBoardDto,
 } from '../../src/dev-hq/exec-slice/devLiveBoardModel.ts';
 import {
+  applyBrainDecisionToAgent,
   createInitialExecutiveAgents,
   describeAgentActionLocationKo,
+  recallAllToExecSuite,
+  stepExecutiveAutonomousLife,
+  triggerBoardroomCouncilAll,
+  triggerHuddleAll,
 } from '../../src/dev-hq/exec-slice/execAutonomousLife.ts';
 import {
   buildExecutiveStatusChips,
+  createLatestPollGuard,
+  formatLastCheckedLabel,
   mapActiveLiveTasksToTelemetryChips,
   mapLiveTelemetrySessionsToExecUpdates,
+  markTelemetryChipsStale,
 } from '../../src/dev-hq/exec-slice/execLiveTelemetryBridge.ts';
+import { hasRecentMooncrewSignal } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
 import { resolveChipSource, resolveSpeechSource } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
 
 const now = Date.parse('2026-12-22T01:42:00Z');
@@ -320,4 +330,116 @@ test('[UPM-OPS-06] staged is the default for simulated speech and chips, never c
 
   const office = boardActivityView(null, true, now).office;
   assert.equal(office?.['exec-ceo']?.source, 'not_connected');
+});
+
+test('[UPM-OPS-06] Mooncrew badge shows LIVE only with a real signal from the last 2 minutes', () => {
+  assert.equal(hasRecentMooncrewSignal([], now), false);
+  assert.equal(
+    hasRecentMooncrewSignal(
+      [{ id: 'a1', displayName: 'A', toolKind: 'cursor', reportedStatus: { status: 'working', note: null, updatedAt: ago(121_000) } }],
+      now,
+    ),
+    false,
+  );
+  assert.equal(
+    hasRecentMooncrewSignal(
+      [{ id: 'a1', displayName: 'A', toolKind: 'cursor', reportedStatus: { status: 'working', note: null, updatedAt: '2026-02-30T00:00:00Z' } }],
+      now,
+    ),
+    false,
+  );
+  assert.equal(
+    hasRecentMooncrewSignal(
+      [{ id: 'a1', displayName: 'A', toolKind: 'cursor', reportedStatus: { status: 'working', note: null, updatedAt: ago(60_000) } }],
+      now,
+    ),
+    true,
+  );
+
+  const topBarsSrc = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceTopBarsView.tsx', import.meta.url), 'utf8');
+  assert.match(topBarsSrc, /hasRecentMooncrewSignal/);
+  assert.match(topBarsSrc, /연출 · 내 AI 동료들/);
+  assert.match(topBarsSrc, /<SourceShapeSvg kind="staged"/);
+});
+
+test('[UPM-OPS-06] actor inspector reports worker responsiveness separately from engine connection', () => {
+  const inspectorSrc = readFileSync(
+    new URL('../../src/dev-hq/exec-slice/execSliceActorInspectorView.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(inspectorSrc.includes('작업기 응답함'));
+  assert.ok(inspectorSrc.includes('작업기 응답 없음'));
+  assert.ok(inspectorSrc.includes('확인 안 됨'));
+  assert.equal(inspectorSrc.includes('OAuth 연결됨'), false);
+  assert.equal(inspectorSrc.includes('구독 OAuth 워커 실행'), false);
+});
+
+test('[UPM-OPS-06] autonomous life movement and posture logs read as scene direction, never work', () => {
+  const logs: string[] = [];
+  const pushLog = (_nick: string, reason: string) => logs.push(reason);
+  const agents = createInitialExecutiveAgents(7);
+  const grid = {
+    cols: 10,
+    rows: 10,
+    cells: new Uint8Array(100).fill(1),
+  };
+  const grids = { 'exec-suite': grid, 'boardroom-suite': grid };
+  for (const action of ['WORK_FOCUS', 'RETURN_DESK', 'BOARDROOM', 'ESPRESSO', 'WINDOW_GAZE', 'TIDY_DESK', 'FREE_ROAM', 'REPLY_PEER'] as const) {
+    applyBrainDecisionToAgent(agents[0], agents, grids, { action, thought: '집중 작업 중' }, { pushLog });
+  }
+  triggerHuddleAll(agents, grids, pushLog);
+  triggerBoardroomCouncilAll(agents, grids, pushLog);
+  recallAllToExecSuite(agents, grids, pushLog);
+  const seatedAgents = createInitialExecutiveAgents(8);
+  seatedAgents[0].timer = 0;
+  stepExecutiveAutonomousLife(seatedAgents, grids, 0.1, {
+    weather: 'yellow_dust',
+    solarHour: 14,
+    curtainsClosed: false,
+    setCurtainsClosed: () => {},
+    pushLog,
+  }, () => 0.1);
+
+  assert.ok(logs.length >= 10);
+  for (const line of logs) {
+    assert.ok(line.startsWith('장면: '), `Expected scene prefix: ${line}`);
+    assert.equal(line.includes('작업 중'), false, line);
+    assert.equal(line.includes('근무'), false, line);
+    assert.equal(line.includes('집중'), false, line);
+  }
+});
+
+test('[UPM-OPS-06] failed board polls mark earlier items as last checked HH:MM and ignore stale responses', () => {
+  assert.equal(formatLastCheckedLabel('2026-12-22T01:42:00Z', 'ko'), '마지막 확인 10:42');
+  assert.equal(formatLastCheckedLabel('2026-12-22T01:42:00Z', 'en'), 'Last seen 10:42');
+  assert.equal(formatLastCheckedLabel(null, 'ko'), '마지막 확인 시각 없음');
+
+  const stale = markTelemetryChipsStale(
+    { 'exec-cto': { tone: 'working', text: '배포 확인', source: 'measured' } },
+    '2026-12-22T01:42:00Z',
+    'ko',
+  );
+  assert.deepEqual(stale['exec-cto'], {
+    tone: 'idle',
+    text: '마지막 확인 10:42',
+    source: 'unknown',
+  });
+
+  const guard = createLatestPollGuard();
+  const first = guard.next();
+  const second = guard.next();
+  assert.equal(first.controller.signal.aborted, true);
+  assert.equal(guard.isCurrent(first), false);
+  assert.equal(guard.isCurrent(second), true);
+  guard.cancel();
+  assert.equal(second.controller.signal.aborted, true);
+  assert.equal(guard.isCurrent(second), false);
+
+  const liveEffectsSrc = readFileSync(
+    new URL('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(liveEffectsSrc, /createLatestPollGuard/);
+  assert.match(liveEffectsSrc, /markTelemetryChipsStale/);
+  assert.match(liveEffectsSrc, /signal:\s*token\.controller\.signal/);
 });

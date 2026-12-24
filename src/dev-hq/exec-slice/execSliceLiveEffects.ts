@@ -13,8 +13,10 @@ import type { HqAgentSourceKind } from '../../shared/hqAgentEvent.ts';
 import type { DevHqLiveOperationsDto, DevHqLocale } from '../devHqTypes.ts';
 import {
   buildExecutiveStatusChips,
+  createLatestPollGuard,
   mapActiveLiveTasksToTelemetryChips,
   mapLiveTelemetrySessionsToExecUpdates,
+  markTelemetryChipsStale,
   type LiveTelemetrySessionDto,
 } from './execLiveTelemetryBridge.ts';
 import type { SpatialInteractiveZone } from './execSpatialHotspots.ts';
@@ -149,6 +151,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     enabled: showsDevBoard,
     signedIn: s.chairmanAuthenticated,
     recentEndedTasks: liveOpsTasks.recentCompletedTasks,
+    recentEndedStale: liveOpsTasks.loadError,
+    recentEndedLastCheckedIso: liveOpsTasks.lastCheckedIso,
   });
   const boardOffice = devBoard.activity.office;
   useEffect(() => {
@@ -214,18 +218,34 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       return undefined;
     }
     let cancelled = false;
+    const pollGuard = createLatestPollGuard();
+    let lastCheckedIso: string | null = null;
+    const applyStaleState = (checkedIso: string | null) => {
+      setLiveOpsTasks((prev) => ({
+        ...prev,
+        loadError: true,
+        lastCheckedIso: prev.lastCheckedIso ?? checkedIso,
+      }));
+      setLiveTelemetryChips((prev) => markTelemetryChipsStale(prev, checkedIso, locale));
+    };
     const syncDevHqLiveState = async () => {
+      const token = pollGuard.next();
       try {
-        const res = await fetch('/api/dev-hq/state', { credentials: 'include', cache: 'no-store' });
-        if (!res.ok || cancelled) {
-          if (!cancelled) setLiveOpsTasks((prev) => ({ ...prev, loadError: true }));
+        const res = await fetch('/api/dev-hq/state', {
+          credentials: 'include',
+          cache: 'no-store',
+          signal: token.controller.signal,
+        });
+        if (cancelled || !pollGuard.isCurrent(token)) return;
+        if (!res.ok) {
+          applyStaleState(lastCheckedIso);
           return;
         }
         const data = (await res.json()) as {
           chairmanAuthenticated?: boolean;
           liveOperations?: Partial<DevHqLiveOperationsDto> & { activeSessions?: LiveTelemetrySessionDto[] };
         };
-        if (cancelled) return;
+        if (cancelled || !pollGuard.isCurrent(token)) return;
         const authed = Boolean(data?.chairmanAuthenticated);
         setChairmanAuthenticated(authed);
         if (authed) {
@@ -237,24 +257,36 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         const recentCompletedTasks = Array.isArray(data?.liveOperations?.recentCompletedTasks)
           ? data.liveOperations.recentCompletedTasks
           : [];
-        setLiveOpsTasks({ activeTasks, recentCompletedTasks, loadError: false });
+        const polledAt = data?.liveOperations?.polledAt;
+        const checkedIso =
+          typeof polledAt === 'string' && Number.isFinite(Date.parse(polledAt))
+            ? polledAt
+            : new Date().toISOString();
+        lastCheckedIso = checkedIso;
+        setLiveOpsTasks({ activeTasks, recentCompletedTasks, loadError: false, lastCheckedIso: checkedIso });
         const taskChips = mapActiveLiveTasksToTelemetryChips(activeTasks, locale);
         const mapped = mapLiveTelemetrySessionsToExecUpdates(data?.liveOperations?.activeSessions);
         setLiveTelemetryChips({ ...taskChips, ...mapped.chipsByExec });
         for (const ev of mapped.events) {
           ctrlRef.current?.handlePlatformBridgeEvent(ev);
         }
-      } catch {
-        if (!cancelled) {
-          setChairmanAuthenticated(false);
-          setLiveOpsTasks((prev) => ({ ...prev, loadError: true }));
+      } catch (err) {
+        if (
+          cancelled ||
+          !pollGuard.isCurrent(token) ||
+          (err instanceof Error && err.name === 'AbortError')
+        ) {
+          return;
         }
+        setChairmanAuthenticated(false);
+        applyStaleState(lastCheckedIso);
       }
     };
     void syncDevHqLiveState();
     const timer = window.setInterval(() => void syncDevHqLiveState(), 15_000);
     return () => {
       cancelled = true;
+      pollGuard.cancel();
       window.clearInterval(timer);
     };
   }, [mooncrewMode, locale, setChairmanAuthenticated, setLiveTelemetryChips, setLiveOpsTasks, brainAutoDisabledRef]);

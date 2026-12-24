@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -31,6 +32,8 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
   const sentEmails: Array<{ subject: string; to: string[] }> = [];
   const chairmanToken = ['chairman', 'test', 'emergency', 'token', '2026', 'secure'].join('_');
   const resendTestKey = ['re', 'devhq', 'test', 'key'].join('_');
+  const hashedSessionTaskId = (sessionId: string) =>
+    `live-${crypto.createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 12)}`;
 
   before(async () => {
     await dbMod.initDb();
@@ -321,12 +324,13 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     const startBody = await startRes.json();
     assert.equal(startBody.status, 'ACTIVE');
 
-    // Tier-1 public investor receives sanitized public title only
+    // Tier-1 public investor receives hashed session id and sanitized public title only
     const pubStateRes = await fetch(`${baseUrl}/api/dev-hq/state`);
     const pubState = await pubStateRes.json();
     assert.equal(pubState.liveOperations.mode, 'ACTIVE');
+    assert.equal(JSON.stringify(pubState).includes('stitch-test-01'), false);
     const pubLive = pubState.liveOperations.activeTasks.find(
-      (t: { id: string }) => t.id === 'live-stitch-test-01'
+      (t: { id: string }) => t.id === hashedSessionTaskId('stitch-test-01')
     );
     assert.ok(pubLive);
     assert.equal(pubLive.titleKo, 'Prism · 디자인 에셋 생성 중');
@@ -409,7 +413,7 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
         body: JSON.stringify({ source: 'AUTONOMOUS_LOOP', ...body }),
       });
 
-    // 1. COMPLETE/FAIL/SKIP for a missing session answers UNKNOWN_SESSION, never the end status
+    // 1. COMPLETE/FAIL/SKIP for a missing session answers UNKNOWN_SESSION, and remembers the end persistently
     const missingRes = await send({ sessionId: 'missing-session-never-started', action: 'COMPLETE' });
     assert.equal(missingRes.status, 200);
     assert.deepEqual(await missingRes.json(), {
@@ -418,9 +422,42 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
       status: 'UNKNOWN_SESSION',
     });
     const missingRow = await dbMod.default
-      .prepare('SELECT status FROM dev_hq_live_sessions WHERE session_id = ?')
+      .prepare('SELECT status, actor_ids_json FROM dev_hq_live_sessions WHERE session_id = ?')
       .get('missing-session-never-started');
-    assert.equal(missingRow, undefined);
+    assert.equal(missingRow?.status, 'COMPLETED');
+    assert.equal(missingRow?.actor_ids_json, '[]');
+    const lateStartAfterMissingComplete = await send({
+      sessionId: 'missing-session-never-started',
+      action: 'START',
+      actorIds: ['exec-cto'],
+      titlePublicKo: '늦은 시작 시도',
+    });
+    assert.equal(lateStartAfterMissingComplete.status, 200);
+    assert.deepEqual(await lateStartAfterMissingComplete.json(), {
+      ok: true,
+      sessionId: 'missing-session-never-started',
+      status: 'INACTIVE',
+    });
+
+    const missingFailRes = await send({ sessionId: 'missing-fail-before-start', action: 'FAIL' });
+    assert.equal(missingFailRes.status, 200);
+    assert.deepEqual(await missingFailRes.json(), {
+      ok: true,
+      sessionId: 'missing-fail-before-start',
+      status: 'UNKNOWN_SESSION',
+    });
+    const lateStartAfterMissingFail = await send({
+      sessionId: 'missing-fail-before-start',
+      action: 'START',
+      actorIds: ['exec-cto'],
+      titlePublicKo: '실패 뒤 늦은 시작',
+    });
+    assert.equal(lateStartAfterMissingFail.status, 200);
+    assert.deepEqual(await lateStartAfterMissingFail.json(), {
+      ok: true,
+      sessionId: 'missing-fail-before-start',
+      status: 'INACTIVE',
+    });
 
     // 2. Late START after FAIL must not reopen the session
     const privateDetailKo = '의장님 전용 내부 실패 상세';
@@ -531,24 +568,29 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     for (let i = 1; i < pubRecent.length; i += 1) {
       assert.ok(Date.parse(pubRecent[i - 1].timestamp) >= Date.parse(pubRecent[i].timestamp));
     }
-    assert.equal(pubRecent.some((t) => t.id === 'live-expired-older-than-24h'), false);
+    assert.equal(pubRecent.some((t) => t.id === hashedSessionTaskId('expired-older-than-24h')), false);
+    assert.equal(pubRecent.some((t) => t.id === hashedSessionTaskId('missing-session-never-started')), false);
+    assert.equal(pubRecent.some((t) => t.id === hashedSessionTaskId('missing-fail-before-start')), false);
+    assert.equal(JSON.stringify(pubState).includes('late-start-after-fail'), false);
+    assert.equal(JSON.stringify(pubState).includes('fail-then-complete'), false);
+    assert.equal(JSON.stringify(pubState).includes('expired-no-end'), false);
     assert.equal(JSON.stringify(pubState).includes(privateDetailKo), false);
     assert.equal(JSON.stringify(pubState).includes(privateDetailEn), false);
     assert.equal(JSON.stringify(pubState).includes(expiredPrivateKo), false);
     assert.equal(JSON.stringify(pubState).includes(expiredPrivateEn), false);
 
-    const pubLateFail = pubRecent.find((t) => t.id === 'live-late-start-after-fail');
+    const pubLateFail = pubRecent.find((t) => t.id === hashedSessionTaskId('late-start-after-fail'));
     assert.ok(pubLateFail);
     assert.equal(pubLateFail.outcome, 'failed');
     assert.equal(pubLateFail.evidence, 'self_reported');
     assert.equal(pubLateFail.titleKo, '배포 점검');
 
-    const pubFirstEnd = pubRecent.find((t) => t.id === 'live-fail-then-complete');
+    const pubFirstEnd = pubRecent.find((t) => t.id === hashedSessionTaskId('fail-then-complete'));
     assert.ok(pubFirstEnd);
     assert.equal(pubFirstEnd.outcome, 'failed');
     assert.equal(pubFirstEnd.evidence, 'self_reported');
 
-    const pubExpired = pubRecent.find((t) => t.id === 'live-expired-no-end');
+    const pubExpired = pubRecent.find((t) => t.id === hashedSessionTaskId('expired-no-end'));
     assert.ok(pubExpired);
     assert.equal(pubExpired.status, 'RECENT_COMPLETED');
     assert.equal(pubExpired.outcome, 'unknown');
@@ -577,6 +619,250 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
     assert.ok(chairExpired.titleEn.includes('Ended without a report'));
     assert.ok(chairExpired.titleEn.includes(expiredPrivateEn));
     mockSessionUser = null;
+  });
+
+  it('replaces sensitive public titles entirely on write and read without rewriting older rows', async () => {
+    mockSessionUser = null;
+    const send = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Telemetry-Token': chairmanToken },
+        body: JSON.stringify(body),
+      });
+
+    const cases = [
+      '문의 user@example.com 전달',
+      '연락 010-1234-5678 확인',
+      '대표번호 +82 10 1234 5678',
+      '해외 +1 (415) 555-0199 연락',
+      '콜백 https://ainvtry.com/cb?token=abc',
+      'PAT github_pat_11ABCDEFG12345',
+      'GH ghp_1234567890abcdef',
+      'OpenAI sk-proj-1234567890',
+      'Google AIzaSyDummyKey12345',
+      'Slack xoxb-123456-abcdef',
+      'JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig',
+      'ID abcdefghijkl123456789012',
+    ];
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const sessionId = `sanitize-write-${i}`;
+      const res = await send({
+        sessionId,
+        action: 'START',
+        actorIds: ['dept-cto-stitch'],
+        source: 'STITCH_MCP',
+        titlePublicKo: cases[i],
+        titlePublicEn: cases[i],
+      });
+      assert.equal(res.status, 200, cases[i]);
+      const row = await dbMod.default
+        .prepare('SELECT title_public_ko, title_public_en FROM dev_hq_live_sessions WHERE session_id = ?')
+        .get(sessionId);
+      assert.equal(row?.title_public_ko, '디자인 작업', cases[i]);
+      assert.equal(row?.title_public_en, 'Design task', cases[i]);
+    }
+
+    // Legacy stored row with sensitive data must be sanitized on read without rewriting DB
+    const legacyNow = Date.now();
+    const legacyTitleKo = '구형 고객 user@example.com 전화 010-9876-5432';
+    const legacyTitleEn = 'Legacy https://example.com/a?b=1 sk-abcdef123456';
+    await dbMod.default
+      .prepare(
+        `INSERT INTO dev_hq_live_sessions
+         (session_id, actor_ids_json, collaborator_id, source, status,
+          title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+          updated_at_ms, expires_at_ms)
+         VALUES (?, ?, NULL, 'AGENT_TASK', 'COMPLETED', ?, ?, '내부 상세', 'Internal detail', ?, ?)`
+      )
+      .run('legacy-sensitive-ended', JSON.stringify(['exec-cto']), legacyTitleKo, legacyTitleEn, legacyNow, legacyNow);
+
+    const pubState = await (await fetch(`${baseUrl}/api/dev-hq/state`)).json();
+    const pubLegacy = pubState.liveOperations.recentCompletedTasks.find(
+      (t: { id: string }) => t.id === hashedSessionTaskId('legacy-sensitive-ended')
+    );
+    assert.ok(pubLegacy);
+    assert.equal(pubLegacy.titleKo, '에이전트 작업');
+    assert.equal(pubLegacy.titleEn, 'Agent task');
+
+    const storedAfterRead = await dbMod.default
+      .prepare('SELECT title_public_ko, title_public_en FROM dev_hq_live_sessions WHERE session_id = ?')
+      .get('legacy-sensitive-ended');
+    assert.equal(storedAfterRead?.title_public_ko, legacyTitleKo);
+    assert.equal(storedAfterRead?.title_public_en, legacyTitleEn);
+  });
+
+  it('rejects HEARTBEAT and START for expired sessions with 409 EXPIRED_SESSION and deduplicates repeated active START messages', async () => {
+    const send = (body: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/dev-hq/agent-telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agent-Telemetry-Token': chairmanToken },
+        body: JSON.stringify({ source: 'AGENT_TASK', ...body }),
+      });
+
+    const repeatId = 'repeat-active-start';
+    const firstStart = await send({
+      sessionId: repeatId,
+      action: 'START',
+      actorIds: ['exec-cto'],
+      titlePublicKo: '반복 시작 테스트',
+      ttlSec: 60,
+    });
+    assert.equal(firstStart.status, 200);
+    const beforeRow = await dbMod.default
+      .prepare('SELECT expires_at_ms, updated_at_ms FROM dev_hq_live_sessions WHERE session_id = ?')
+      .get(repeatId);
+    const countBefore = await dbMod.default
+      .prepare(`SELECT COUNT(*) AS cnt FROM dev_hq_ain_talk_messages WHERE body_ko LIKE '반복 시작 테스트%'`)
+      .get();
+    assert.equal(Number(countBefore?.cnt || 0), 1);
+
+    const secondStart = await send({
+      sessionId: repeatId,
+      action: 'START',
+      actorIds: ['exec-cto'],
+      titlePublicKo: '변경되면 안 되는 제목',
+      ttlSec: 240,
+    });
+    assert.equal(secondStart.status, 200);
+    const afterRow = await dbMod.default
+      .prepare('SELECT title_public_ko, expires_at_ms, updated_at_ms FROM dev_hq_live_sessions WHERE session_id = ?')
+      .get(repeatId);
+    assert.equal(afterRow?.title_public_ko, '반복 시작 테스트');
+    assert.equal(Number(afterRow?.updated_at_ms), Number(beforeRow?.updated_at_ms));
+    assert.ok(Number(afterRow?.expires_at_ms) > Number(beforeRow?.expires_at_ms));
+    const countAfter = await dbMod.default
+      .prepare(`SELECT COUNT(*) AS cnt FROM dev_hq_ain_talk_messages WHERE body_ko LIKE '반복 시작 테스트%'`)
+      .get();
+    assert.equal(Number(countAfter?.cnt || 0), 1);
+
+    // Expire the session and verify neither HEARTBEAT nor START revives it
+    await dbMod.default
+      .prepare('UPDATE dev_hq_live_sessions SET expires_at_ms = ? WHERE session_id = ?')
+      .run(Date.now() - 5000, repeatId);
+
+    const hbRes = await send({ sessionId: repeatId, action: 'HEARTBEAT', actorIds: ['exec-cto'] });
+    assert.equal(hbRes.status, 409);
+    const hbBody = await hbRes.json();
+    assert.equal(hbBody.ok, false);
+    assert.equal(hbBody.code, 'EXPIRED_SESSION');
+
+    const startExpiredRes = await send({ sessionId: repeatId, action: 'START', actorIds: ['exec-cto'] });
+    assert.equal(startExpiredRes.status, 409);
+    const startExpiredBody = await startExpiredRes.json();
+    assert.equal(startExpiredBody.ok, false);
+    assert.equal(startExpiredBody.code, 'EXPIRED_SESSION');
+
+    const stillExpired = await dbMod.default
+      .prepare('SELECT status FROM dev_hq_live_sessions WHERE session_id = ?')
+      .get(repeatId);
+    assert.equal(stillExpired?.status, 'EXPIRED');
+  });
+
+  it('shows recent commits as unknown without deploy claims, keeps bad dates null, and marks directives as received', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    const now = Date.now();
+    const ghApp = express();
+    const ghRouter = express.Router();
+    const commitTestDb = {
+      exec: async () => {},
+      prepare: (sql: string) => ({
+        run: async () => ({ changes: 0 }),
+        get: async () => undefined,
+        all: async () => {
+          if (sql.includes('dev_hq_chairman_commands')) {
+            return [
+              {
+                id: 901,
+                command_type: 'STRATEGIC_DIRECTIVE',
+                target_wing: 'CTO_WING',
+                directive: '배포 확인 대기',
+                created_at: new Date(now - 60_000).toISOString(),
+              },
+            ];
+          }
+          return [];
+        },
+      }),
+    };
+    registerDevHqRoutes(ghRouter, {
+      db: commitTestDb,
+      env: {
+        NODE_ENV: 'development',
+        DEV_HQ_DISABLE_GITHUB_POLL: '0',
+        GITHUB_REPOSITORY: 'RaymandooMoon/Ainventory-honest-test',
+      },
+      fetchImpl: (async (url: unknown) => {
+        const target = String(url || '');
+        if (target.includes('/actions/runs')) {
+          return { ok: true, status: 200, json: async () => ({ workflow_runs: [] }) } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              sha: 'cafebabe1234567',
+              commit: { message: 'feat: recent commit check', author: { date: new Date(now - 60_000).toISOString() } },
+            },
+            {
+              sha: '0badcafe1234567',
+              commit: { message: 'fix: missing date commit', author: { date: 'not-a-date' } },
+            },
+            {
+              sha: 'feedface1234567',
+              commit: { message: 'leak user@example.com secret', author: {} },
+            },
+          ],
+        } as Response;
+      }) as typeof fetch,
+    });
+    ghApp.use('/api', ghRouter);
+    const ghServer = http.createServer(ghApp);
+    await new Promise<void>((resolve) => ghServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = ghServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const res = await fetch(`http://127.0.0.1:${port}/api/dev-hq/state`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      const active = body.liveOperations.activeTasks as Array<{ id: string; source: string; titleKo: string }>;
+      const recent = body.liveOperations.recentCompletedTasks as Array<{
+        id: string;
+        outcome: string | null;
+        titleKo: string;
+        timestamp: string | null;
+      }>;
+
+      assert.equal(active.some((t) => t.source === 'GIT_COMMIT'), false);
+      const freshCommit = recent.find((t) => t.id === 'git-cafebab');
+      assert.ok(freshCommit);
+      assert.equal(freshCommit.outcome, 'unknown');
+      assert.ok(freshCommit.titleKo.startsWith('최근 커밋'));
+      assert.equal(freshCommit.titleKo.includes('배포 검증'), false);
+
+      const invalidDateCommit = recent.find((t) => t.id === 'git-0badcaf');
+      assert.ok(invalidDateCommit);
+      assert.equal(invalidDateCommit.timestamp, null);
+      assert.equal(invalidDateCommit.outcome, 'unknown');
+
+      const missingDateCommit = recent.find((t) => t.id === 'git-feedfac');
+      assert.ok(missingDateCommit);
+      assert.equal(missingDateCommit.timestamp, null);
+      assert.equal(missingDateCommit.titleKo.includes('user@example.com'), false);
+      assert.equal(missingDateCommit.titleKo, '최근 커밋 (feedfac)');
+
+      const directiveTasks = active.filter((t) => t.source === 'CHAIRMAN_DIRECTIVE');
+      assert.ok(directiveTasks.length > 0);
+      for (const task of directiveTasks) {
+        assert.ok(task.titleKo.includes('지시 접수됨'));
+        assert.equal(task.titleKo.includes('집행 중'), false);
+      }
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      await new Promise<void>((resolve) => ghServer.close(() => resolve()));
+    }
   });
 
   it('names workflow outcomes accurately and never marks a failed GitHub run as success', async () => {
@@ -659,7 +945,7 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
       assert.equal(neutralEntry.evidence, 'measured');
       const commitEntry = recent.find((t) => t.id === 'git-deadbee');
       assert.ok(commitEntry);
-      assert.equal(commitEntry.outcome, 'success');
+      assert.equal(commitEntry.outcome, 'unknown');
       assert.equal(commitEntry.evidence, 'measured');
     } finally {
       process.env.NODE_ENV = prevNodeEnv;

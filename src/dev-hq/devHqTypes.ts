@@ -154,7 +154,7 @@ export interface DevHqLiveTaskDto {
   collaboratorId?: string | null;
   titleKo: string;
   titleEn: string;
-  timestamp: string;
+  timestamp: string | null;
 }
 
 export interface DevHqLiveOperationsDto {

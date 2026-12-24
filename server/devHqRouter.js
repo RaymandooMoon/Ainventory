@@ -109,7 +109,7 @@ function loadPendingSecretsCountsSafe() {
 }
 
 const LIVE_OPS_CACHE_TTL_MS = 45_000;
-let liveGithubOpsCache = { fetchedAtMs: 0, runs: [], commits: [] };
+const liveGithubOpsCache = new WeakMap();
 
 function inferActorIdsFromCommitMessage(message) {
   const lower = String(message || '').toLowerCase();
@@ -155,11 +155,11 @@ async function fetchGithubLiveSignals({ env = process.env, fetchImpl = fetch } =
     return { runs: [], commits: [] };
   }
   const now = Date.now();
-  if (now - liveGithubOpsCache.fetchedAtMs < LIVE_OPS_CACHE_TTL_MS) {
-    return liveGithubOpsCache;
-  }
-
   const repo = String(env.GITHUB_REPOSITORY || 'RaymandooMoon/Ainventory').trim();
+  const cached = liveGithubOpsCache.get(fetchImpl);
+  if (cached && cached.repo === repo && now - cached.fetchedAtMs < LIVE_OPS_CACHE_TTL_MS) {
+    return cached;
+  }
   const headers = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'ainvtry-dev-hq/1.0',
@@ -189,8 +189,9 @@ async function fetchGithubLiveSignals({ env = process.env, fetchImpl = fetch } =
 
   const runs = Array.isArray(runsJson?.workflow_runs) ? runsJson.workflow_runs : [];
   const commits = Array.isArray(commitsJson) ? commitsJson : [];
-  liveGithubOpsCache = { fetchedAtMs: now, runs, commits };
-  return liveGithubOpsCache;
+  const entry = { fetchedAtMs: now, repo, runs, commits };
+  liveGithubOpsCache.set(fetchImpl, entry);
+  return entry;
 }
 
 const ALLOWED_TELEMETRY_SOURCES = new Set([
@@ -239,11 +240,93 @@ export function workflowOutcomeLabel(conclusion) {
   return { outcome: 'unknown', ko: '종료', en: 'ended' };
 }
 
+const PUBLIC_TITLE_FALLBACK_BY_SOURCE = Object.freeze({
+  STITCH_MCP: Object.freeze({ ko: '디자인 작업', en: 'Design task' }),
+  AGENT_TASK: Object.freeze({ ko: '에이전트 작업', en: 'Agent task' }),
+  SUBAGENT: Object.freeze({ ko: '보조 작업', en: 'Subtask' }),
+  AUTONOMOUS_LOOP: Object.freeze({ ko: '자동화 루프 작업', en: 'Automated loop task' }),
+  CHAIRMAN_DIRECTIVE: Object.freeze({ ko: '의장 지시 작업', en: 'Chairman directive task' }),
+  GITHUB_ACTIONS: Object.freeze({ ko: 'CI 워크플로 작업', en: 'CI workflow task' }),
+  GIT_COMMIT: Object.freeze({ ko: '최근 커밋', en: 'Recent commit' }),
+  CBT_FEEDBACK: Object.freeze({ ko: '제보 확인 작업', en: 'Feedback triage task' }),
+});
+const DEFAULT_PUBLIC_TITLE_FALLBACK = Object.freeze({ ko: '부서 작업', en: 'Department task' });
+
+export function getPublicTitleFallback(source, lang = 'ko') {
+  const key = String(source || '').trim().toUpperCase();
+  const entry = PUBLIC_TITLE_FALLBACK_BY_SOURCE[key] || DEFAULT_PUBLIC_TITLE_FALLBACK;
+  return lang === 'en' ? entry.en : entry.ko;
+}
+
+export function publicSessionTaskId(sessionId) {
+  const hash = crypto
+    .createHash('sha256')
+    .update(String(sessionId || ''), 'utf8')
+    .digest('hex')
+    .slice(0, 12);
+  return `live-${hash}`;
+}
+
+export function hasSensitivePublicTitle(input) {
+  const text = String(input || '').replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
+  if (!text) return false;
+  if (/\[REDACTED\]/i.test(text)) return true;
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(text)) return true;
+  if (/(?<![\dA-Za-z])(?:\(?\+82\)?[\s.-]?(?:\(0\)[\s.-]?)?0?|82[\s.-]?0?|\(0|0)(?:1[016789]|2|[3-6][1-5]|70|80|50\d?)\)?[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\dA-Za-z])/.test(text)) return true;
+  if (/(?<![\dA-Za-z])1[568]\d{2}[-.\s]\d{4}(?![\dA-Za-z])/.test(text)) return true;
+  if (/(?<![\dA-Za-z])\+\d{1,3}[\s.-]?(?:\(\d{1,4}\)[\s.-]?)?(?:\d[\s.-]?){6,12}\d(?![\dA-Za-z])/.test(text)) return true;
+  if (/(?<![\dA-Za-z])\(\d{2,4}\)[\s.-]?\d{3,4}[\s.-]?\d{4}(?![\dA-Za-z])/.test(text)) return true;
+  if (/(?<![\dA-Za-z])\d{3}[-.\s]\d{3}[-.\s]\d{4}(?![\dA-Za-z])/.test(text)) return true;
+  if (/(?:https?:\/\/|www\.)[^\s"'<>]*\?/i.test(text)) return true;
+  if (/(?:^|[\s(])[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\/[^\s"'<>]*)?\?[^\s"'<>]+/i.test(text)) return true;
+  if (/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(text)) return true;
+  if (/github_pat_[A-Za-z0-9_]*/i.test(text)) return true;
+  if (/gh[pousr]_[A-Za-z0-9_]*/i.test(text)) return true;
+  if (/(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]+/i.test(text)) return true;
+  if (/(?<![A-Za-z0-9])(?:sk|pk|re)_[A-Za-z0-9_-]{8,}/i.test(text)) return true;
+  if (/AIza[A-Za-z0-9_-]*/.test(text)) return true;
+  if (/(?<![A-Za-z0-9])xox(?:[a-z]?[-._][A-Za-z0-9._-]*|[A-Za-z0-9]*\d[A-Za-z0-9_-]*)/i.test(text)) return true;
+  if (/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+/.test(text)) return true;
+  if (/(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}/.test(text)) return true;
+  const longRuns = text.match(/[A-Za-z0-9]{24,}/g);
+  if (longRuns && longRuns.some((run) => /[A-Za-z]/.test(run) && /\d/.test(run))) return true;
+  return false;
+}
+
+export function sanitizePublicTitle(input, source, lang = 'ko', maxLen = 64) {
+  const raw = String(input || '').replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
+  if (!raw) return '';
+  if (hasSensitivePublicTitle(raw)) {
+    return getPublicTitleFallback(source, lang);
+  }
+  const scrubbed = scrubTelemetryText(raw, maxLen);
+  if (!scrubbed || hasSensitivePublicTitle(scrubbed)) {
+    return getPublicTitleFallback(source, lang);
+  }
+  return scrubbed;
+}
+
+function parseValidIsoDate(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return { iso: null, ms: NaN };
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(str)) {
+    return { iso: null, ms: NaN };
+  }
+  const ms = Date.parse(str);
+  if (!Number.isFinite(ms)) return { iso: null, ms: NaN };
+  const [y, m, d] = str.slice(0, 10).split('-').map(Number);
+  const cal = new Date(Date.UTC(y, m - 1, d));
+  if (cal.getUTCFullYear() !== y || cal.getUTCMonth() !== m - 1 || cal.getUTCDate() !== d) {
+    return { iso: null, ms: NaN };
+  }
+  return { iso: str, ms };
+}
+
 function scrubTelemetryText(input, maxLen = 96) {
   return String(input || '')
     .replace(/[\r\n\u0000-\u001f]+/g, ' ')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, '[REDACTED]')
-    .replace(/\b(?:sk|pk|re|ghp|gho|ghu|AIza)[A-Za-z0-9_-]{10,}\b/g, '[REDACTED]')
+    .replace(/\b(?:sk|pk|re|ghp|gho|ghu|ghs|ghr|github_pat|AIza|xox[a-z]?)[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
     .replace(/\/(?:home|Users|opt|etc|var)\/[^\s'"]+/g, '[workspace]')
     .trim()
     .slice(0, maxLen);
@@ -278,7 +361,7 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         const actorIds = parseSessionActorIds(row.actor_ids_json);
         if (actorIds.length === 0) continue;
         activeTasks.push({
-          id: `live-${row.session_id}`,
+          id: isChairman ? `live-${row.session_id}` : publicSessionTaskId(row.session_id),
           source: String(row.source || 'AGENT_TASK'),
           status: 'ACTIVE',
           outcome: null,
@@ -286,8 +369,12 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
           evidence: 'self_reported',
           actorIds,
           collaboratorId: row.collaborator_id ? String(row.collaborator_id) : null,
-          titleKo: isChairman ? String(row.detail_chairman_ko || row.title_public_ko) : String(row.title_public_ko),
-          titleEn: isChairman ? String(row.detail_chairman_en || row.title_public_en) : String(row.title_public_en),
+          titleKo: isChairman
+            ? String(row.detail_chairman_ko || row.title_public_ko)
+            : sanitizePublicTitle(row.title_public_ko, row.source, 'ko', 64) || getPublicTitleFallback(row.source, 'ko'),
+          titleEn: isChairman
+            ? String(row.detail_chairman_en || row.title_public_en)
+            : sanitizePublicTitle(row.title_public_en, row.source, 'en', 64) || getPublicTitleFallback(row.source, 'en'),
           timestamp: new Date(Number(row.updated_at_ms || nowMs)).toISOString(),
         });
       }
@@ -324,12 +411,12 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         const isExpired = rowStatus === 'EXPIRED';
         const baseTitleKo = isChairman
           ? String(row.detail_chairman_ko || row.title_public_ko)
-          : String(row.title_public_ko);
+          : sanitizePublicTitle(row.title_public_ko, row.source, 'ko', 64) || getPublicTitleFallback(row.source, 'ko');
         const baseTitleEn = isChairman
           ? String(row.detail_chairman_en || row.title_public_en)
-          : String(row.title_public_en);
+          : sanitizePublicTitle(row.title_public_en, row.source, 'en', 64) || getPublicTitleFallback(row.source, 'en');
         recentCompletedTasks.push({
-          id: `live-${row.session_id}`,
+          id: isChairman ? `live-${row.session_id}` : publicSessionTaskId(row.session_id),
           source: String(row.source || 'AGENT_TASK'),
           status: 'RECENT_COMPLETED',
           outcome: TELEMETRY_STATUS_OUTCOME[rowStatus] || 'unknown',
@@ -351,8 +438,9 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
   const gh = await fetchGithubLiveSignals({ env, fetchImpl });
   for (const run of gh.runs.slice(0, 4)) {
     const status = String(run?.status || '').toLowerCase();
-    const name = String(run?.name || 'CI Workflow').slice(0, 64);
-    const updatedAt = String(run?.updated_at || run?.created_at || new Date().toISOString());
+    const rawName = String(run?.name || 'CI Workflow').slice(0, 64);
+    const safeName = !isChairman && hasSensitivePublicTitle(rawName) ? '' : rawName;
+    const updatedAt = parseValidIsoDate(run?.updated_at).iso || parseValidIsoDate(run?.created_at).iso || null;
     if (status === 'in_progress' || status === 'queued' || status === 'requested') {
       activeTasks.push({
         id: `gh-run-${run.id}`,
@@ -363,8 +451,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         evidence: 'measured',
         actorIds: ['exec-cto', 'dept-cto-qc', 'dept-cto-backend'],
         collaboratorId: 'exec-cto',
-        titleKo: `CI/워크플로 실행 중: ${name}`,
-        titleEn: `CI Running: ${name}`,
+        titleKo: safeName ? `CI/워크플로 실행 중: ${safeName}` : getPublicTitleFallback('GITHUB_ACTIONS', 'ko'),
+        titleEn: safeName ? `CI Running: ${safeName}` : getPublicTitleFallback('GITHUB_ACTIONS', 'en'),
         timestamp: updatedAt,
       });
     } else {
@@ -378,8 +466,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         evidence: 'measured',
         actorIds: ['dept-cto-qc'],
         collaboratorId: null,
-        titleKo: `워크플로 ${outcome.ko}: ${name} (${run?.conclusion || status})`,
-        titleEn: `Workflow ${outcome.en}: ${name} (${run?.conclusion || status})`,
+        titleKo: safeName ? `워크플로 ${outcome.ko}: ${safeName} (${run?.conclusion || status})` : getPublicTitleFallback('GITHUB_ACTIONS', 'ko'),
+        titleEn: safeName ? `Workflow ${outcome.en}: ${safeName} (${run?.conclusion || status})` : getPublicTitleFallback('GITHUB_ACTIONS', 'en'),
         timestamp: updatedAt,
       });
     }
@@ -387,39 +475,27 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
 
   for (const commit of gh.commits.slice(0, 3)) {
     const rawMsg = String(commit?.commit?.message || '').split('\n')[0].trim().slice(0, 72);
-    const commitDate = String(commit?.commit?.author?.date || commit?.commit?.committer?.date || '');
-    const commitMs = commitDate ? Date.parse(commitDate) : 0;
+    const authorDate = parseValidIsoDate(commit?.commit?.author?.date);
+    const committerDate = parseValidIsoDate(commit?.commit?.committer?.date);
+    const commitIso = authorDate.iso || committerDate.iso || null;
     const mapped = inferActorIdsFromCommitMessage(rawMsg);
     const shortSha = String(commit?.sha || '').slice(0, 7);
-    if (commitMs > 0 && nowMs - commitMs <= ACTIVE_WINDOW_MS) {
-      activeTasks.push({
-        id: `git-${shortSha}`,
-        source: 'GIT_COMMIT',
-        status: 'ACTIVE',
-        outcome: null,
-        // measured: read directly from the GitHub commits API.
-        evidence: 'measured',
-        actorIds: mapped.actorIds,
-        collaboratorId: mapped.collaboratorId,
-        titleKo: `최근 배포 검증 중 (${shortSha}): ${rawMsg}`,
-        titleEn: `Verifying deploy (${shortSha}): ${rawMsg}`,
-        timestamp: commitDate,
-      });
-    } else if (shortSha) {
-      recentCompletedTasks.push({
-        id: `git-${shortSha}`,
-        source: 'GIT_COMMIT',
-        status: 'RECENT_COMPLETED',
-        outcome: 'success',
-        // measured: read directly from the GitHub commits API.
-        evidence: 'measured',
-        actorIds: mapped.actorIds.slice(0, 1),
-        collaboratorId: null,
-        titleKo: `커밋 반영 (${shortSha}): ${rawMsg}`,
-        titleEn: `Committed (${shortSha}): ${rawMsg}`,
-        timestamp: commitDate || new Date().toISOString(),
-      });
-    }
+    if (!shortSha) continue;
+    const safeMsg = !isChairman && hasSensitivePublicTitle(rawMsg) ? '' : rawMsg;
+    // A commit only proves the commit exists; never label it as deploy verification or success.
+    recentCompletedTasks.push({
+      id: `git-${shortSha}`,
+      source: 'GIT_COMMIT',
+      status: 'RECENT_COMPLETED',
+      outcome: 'unknown',
+      // measured: read directly from the GitHub commits API.
+      evidence: 'measured',
+      actorIds: mapped.actorIds.slice(0, 1),
+      collaboratorId: null,
+      titleKo: safeMsg ? `최근 커밋 (${shortSha}): ${safeMsg}` : `최근 커밋 (${shortSha})`,
+      titleEn: safeMsg ? `Recent commit (${shortSha}): ${safeMsg}` : `Recent commit (${shortSha})`,
+      timestamp: commitIso,
+    });
   }
 
   // 2. Real Chairman Directives from DB (active if issued within last 15 min)
@@ -434,13 +510,13 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
         )
         .all();
       for (const cmd of Array.isArray(latestCommands) ? latestCommands : []) {
-        const createdIso = String(cmd.created_at || '').includes('T')
+        const createdIsoRaw = String(cmd.created_at || '').includes('T')
           ? String(cmd.created_at)
           : `${String(cmd.created_at || '').replace(' ', 'T')}Z`;
-        const createdMs = Date.parse(createdIso);
+        const { iso: createdIso, ms: createdMs } = parseValidIsoDate(createdIsoRaw);
         if (Number.isFinite(createdMs) && nowMs - createdMs <= ACTIVE_WINDOW_MS) {
-          const publicLabelKo = `의장 지시 집행 중 (${cmd.target_wing})`;
-          const publicLabelEn = `Executing Chairman Directive (${cmd.target_wing})`;
+          const publicLabelKo = `의장 지시 접수됨 (${cmd.target_wing})`;
+          const publicLabelEn = `Chairman directive received (${cmd.target_wing})`;
           activeTasks.push({
             id: `chair-cmd-${cmd.id}`,
             source: 'CHAIRMAN_DIRECTIVE',
@@ -450,8 +526,8 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
             evidence: 'self_reported',
             actorIds: inferActorIdsFromWing(cmd.target_wing),
             collaboratorId: 'exec-ceo',
-            titleKo: isChairman ? `의장 지시: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelKo,
-            titleEn: isChairman ? `Directive: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelEn,
+            titleKo: isChairman ? `의장 지시 접수됨: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelKo,
+            titleEn: isChairman ? `Directive received: ${String(cmd.directive || '').slice(0, 56)}` : publicLabelEn,
             timestamp: createdIso,
           });
         }
@@ -484,7 +560,7 @@ async function collectRealCompanyOperations({ db, env, fetchImpl, isChairman }) 
     }
   }
 
-  recentCompletedTasks.sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
+  recentCompletedTasks.sort((a, b) => (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0));
 
   return {
     mode: activeTasks.length > 0 ? 'ACTIVE' : 'STANDBY',
@@ -1099,6 +1175,10 @@ export function registerDevHqRoutes(
     }
 
     const nowMs = Date.now();
+    await db
+      .prepare(`UPDATE dev_hq_live_sessions SET status = 'EXPIRED' WHERE status = 'ACTIVE' AND expires_at_ms <= ?`)
+      .run(nowMs);
+
     const endStatus = TELEMETRY_END_STATUS[action];
     if (endStatus) {
       const updated = await db
@@ -1115,13 +1195,59 @@ export function registerDevHqRoutes(
         .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
         .get(sessionId);
       if (!existing) {
-        return res.status(200).json({ ok: true, sessionId, status: 'UNKNOWN_SESSION' });
+        const fallbackKo = getPublicTitleFallback(source, 'ko');
+        const fallbackEn = getPublicTitleFallback(source, 'en');
+        const tombstone = await db
+          .prepare(
+            `INSERT INTO dev_hq_live_sessions
+             (session_id, actor_ids_json, collaborator_id, source, status,
+              title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
+              updated_at_ms, expires_at_ms)
+             VALUES (?, '[]', NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(session_id) DO NOTHING`
+          )
+          .run(sessionId, source, endStatus, fallbackKo, fallbackEn, fallbackKo, fallbackEn, nowMs, nowMs);
+        if (Number(tombstone?.changes || 0) > 0) {
+          return res.status(200).json({ ok: true, sessionId, status: 'UNKNOWN_SESSION' });
+        }
+        const raced = await db
+          .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
+          .get(sessionId);
+        if (raced && (String(raced.status) === 'ACTIVE' || String(raced.status) === 'EXPIRED')) {
+          await db
+            .prepare(
+              `UPDATE dev_hq_live_sessions
+               SET status = ?, updated_at_ms = ?, expires_at_ms = ?
+               WHERE session_id = ? AND status IN ('ACTIVE', 'EXPIRED')`
+            )
+            .run(endStatus, nowMs, nowMs, sessionId);
+          return res.status(200).json({ ok: true, sessionId, status: endStatus });
+        }
+        return res.status(200).json({
+          ok: true,
+          sessionId,
+          status: String(raced?.status || 'UNKNOWN_SESSION'),
+          ...(raced ? { unchanged: true } : {}),
+        });
       }
       return res.status(200).json({
         ok: true,
         sessionId,
         status: String(existing.status),
         unchanged: true,
+      });
+    }
+
+    const existingBeforeValidation = await db
+      .prepare(`SELECT status, actor_ids_json FROM dev_hq_live_sessions WHERE session_id = ?`)
+      .get(sessionId);
+    if (existingBeforeValidation && String(existingBeforeValidation.status) === 'EXPIRED') {
+      return res.status(409).json({
+        ok: false,
+        code: 'EXPIRED_SESSION',
+        sessionId,
+        status: 'EXPIRED',
+        error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
       });
     }
 
@@ -1145,32 +1271,86 @@ export function registerDevHqRoutes(
     const expiresAtMs = nowMs + ttlSec * 1000;
 
     const titlePublicKo =
-      scrubTelemetryText(req.body?.titlePublicKo, 64) || '부서 실무 자동화 작업 수행 중';
+      sanitizePublicTitle(req.body?.titlePublicKo, source, 'ko', 64) ||
+      '부서 실무 자동화 작업 수행 중';
     const titlePublicEn =
-      scrubTelemetryText(req.body?.titlePublicEn, 64) || 'Department live task in progress';
+      sanitizePublicTitle(req.body?.titlePublicEn, source, 'en', 64) ||
+      'Department live task in progress';
     const detailChairmanKo =
       scrubTelemetryText(req.body?.detailKo || req.body?.titlePublicKo, 120) || titlePublicKo;
     const detailChairmanEn =
       scrubTelemetryText(req.body?.detailEn || req.body?.titlePublicEn, 120) || titlePublicEn;
 
-    // A delayed heartbeat must never reopen a completed session or announce a new start.
+    // A delayed heartbeat must never reopen an ended or expired session.
     if (action === 'HEARTBEAT') {
       const result = await db.prepare(
         `UPDATE dev_hq_live_sessions
          SET updated_at_ms = ?, expires_at_ms = ?,
              detail_chairman_ko = COALESCE(?, detail_chairman_ko),
              detail_chairman_en = COALESCE(?, detail_chairman_en)
-         WHERE session_id = ? AND status = 'ACTIVE'`
+         WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`
       ).run(
         nowMs, expiresAtMs,
         req.body?.detailKo ? detailChairmanKo : null,
         req.body?.detailEn ? detailChairmanEn : null,
-        sessionId
+        sessionId,
+        nowMs
       );
-      if (!result.changes) return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
+      if (!Number(result?.changes || 0)) {
+        const afterHeartbeat = await db
+          .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
+          .get(sessionId);
+        if (afterHeartbeat && String(afterHeartbeat.status) === 'EXPIRED') {
+          return res.status(409).json({
+            ok: false,
+            code: 'EXPIRED_SESSION',
+            sessionId,
+            status: 'EXPIRED',
+            error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
+          });
+        }
+        return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
+      }
       return res.status(200).json({
         ok: true, sessionId, status: 'ACTIVE', actorIds, expiresAt: new Date(expiresAtMs).toISOString(),
       });
+    }
+
+    if (existingBeforeValidation) {
+      const existingStatus = String(existingBeforeValidation.status || '');
+      if (existingStatus === 'ACTIVE') {
+        const refreshResult = await db
+          .prepare(
+            `UPDATE dev_hq_live_sessions
+             SET expires_at_ms = ?
+             WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`
+          )
+          .run(expiresAtMs, sessionId, nowMs);
+        if (!Number(refreshResult?.changes || 0)) {
+          const recheck = await db
+            .prepare(`SELECT status FROM dev_hq_live_sessions WHERE session_id = ?`)
+            .get(sessionId);
+          if (recheck && String(recheck.status) === 'EXPIRED') {
+            return res.status(409).json({
+              ok: false,
+              code: 'EXPIRED_SESSION',
+              sessionId,
+              status: 'EXPIRED',
+              error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
+            });
+          }
+          return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
+        }
+        return res.status(200).json({
+          ok: true,
+          sessionId,
+          status: 'ACTIVE',
+          actorIds: parseSessionActorIds(existingBeforeValidation.actor_ids_json),
+          expiresAt: new Date(expiresAtMs).toISOString(),
+        });
+      }
+      // Ended session (COMPLETED/FAILED/SKIPPED) or end-before-START tombstone
+      return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
     }
 
     const startResult = await db
@@ -1180,18 +1360,7 @@ export function registerDevHqRoutes(
           title_public_ko, title_public_en, detail_chairman_ko, detail_chairman_en,
           updated_at_ms, expires_at_ms)
          VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET
-           actor_ids_json = excluded.actor_ids_json,
-           collaborator_id = excluded.collaborator_id,
-           source = excluded.source,
-           status = 'ACTIVE',
-           title_public_ko = excluded.title_public_ko,
-           title_public_en = excluded.title_public_en,
-           detail_chairman_ko = excluded.detail_chairman_ko,
-           detail_chairman_en = excluded.detail_chairman_en,
-           updated_at_ms = excluded.updated_at_ms,
-           expires_at_ms = excluded.expires_at_ms
-         WHERE dev_hq_live_sessions.status IN ('ACTIVE', 'EXPIRED')`
+         ON CONFLICT(session_id) DO NOTHING`
       )
       .run(
         sessionId,
@@ -1205,8 +1374,37 @@ export function registerDevHqRoutes(
         nowMs,
         expiresAtMs
       );
-    // An ended session (COMPLETED/FAILED/SKIPPED) must not be reopened by a late START.
+    // An ended, expired, or concurrently started session must not insert a duplicate start message.
     if (!Number(startResult?.changes || 0)) {
+      const raced = await db
+        .prepare(`SELECT status, actor_ids_json FROM dev_hq_live_sessions WHERE session_id = ?`)
+        .get(sessionId);
+      const racedStatus = String(raced?.status || '');
+      if (racedStatus === 'EXPIRED') {
+        return res.status(409).json({
+          ok: false,
+          code: 'EXPIRED_SESSION',
+          sessionId,
+          status: 'EXPIRED',
+          error: '만료된 세션입니다. 새 sessionId로 다시 시작해 주세요.',
+        });
+      }
+      if (racedStatus === 'ACTIVE') {
+        await db
+          .prepare(
+            `UPDATE dev_hq_live_sessions
+             SET expires_at_ms = ?
+             WHERE session_id = ? AND status = 'ACTIVE' AND expires_at_ms > ?`
+          )
+          .run(expiresAtMs, sessionId, nowMs);
+        return res.status(200).json({
+          ok: true,
+          sessionId,
+          status: 'ACTIVE',
+          actorIds: parseSessionActorIds(raced.actor_ids_json),
+          expiresAt: new Date(expiresAtMs).toISOString(),
+        });
+      }
       return res.status(200).json({ ok: true, sessionId, status: 'INACTIVE' });
     }
 
@@ -1604,8 +1802,8 @@ export function registerDevHqRoutes(
         .run(
           sessionId,
           JSON.stringify([responder.id]),
-          'AIN Talk 의장님 지시 처리 중',
-          'Handling Chairman message via AIN Talk',
+          'AIN Talk 의장님 지시 접수됨',
+          'Received Chairman message via AIN Talk',
           rawBody.slice(0, 120),
           rawBody.slice(0, 120),
           nowMs,

@@ -81,7 +81,8 @@ export function useSliceCoreState() {
     readonly activeTasks: readonly DevHqLiveTaskDto[];
     readonly recentCompletedTasks: readonly DevHqLiveTaskDto[];
     readonly loadError: boolean;
-  }>({ activeTasks: [], recentCompletedTasks: [], loadError: false });
+    readonly lastCheckedIso: string | null;
+  }>({ activeTasks: [], recentCompletedTasks: [], loadError: false, lastCheckedIso: null });
   const [sourceKeyOpen, setSourceKeyOpen] = useState<boolean>(false);
   const [spatialToast, setSpatialToast] = useState<string | null>(null);
   const [projectSnapshot, setProjectSnapshot] = useState<RealProjectSnapshotDto | null>(null);

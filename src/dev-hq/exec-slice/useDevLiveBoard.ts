@@ -30,6 +30,8 @@ export interface DevLiveBoardState {
   readonly activity: BoardActivityView;
   readonly activityEntries: BoardActivityEntries;
   readonly recentEndedTasks: readonly DevHqLiveTaskDto[];
+  readonly recentEndedStale: boolean;
+  readonly recentEndedLastCheckedIso: string | null;
   readonly speech: BoardSpeech;
   readonly copy: typeof BOARD_ACTIVITY_COPY.ko;
   readonly refreshing: boolean;
@@ -46,10 +48,14 @@ export function useDevLiveBoard({
   enabled,
   signedIn,
   recentEndedTasks = [],
+  recentEndedStale = false,
+  recentEndedLastCheckedIso = null,
 }: {
   enabled: boolean;
   signedIn: boolean;
   recentEndedTasks?: readonly DevHqLiveTaskDto[];
+  recentEndedStale?: boolean;
+  recentEndedLastCheckedIso?: string | null;
 }): DevLiveBoardState {
   const [now, setNow] = useState(Date.now);
   // Advance server time with a monotonic clock, independent of the device's wall clock.
@@ -62,8 +68,10 @@ export function useDevLiveBoard({
   const awaitingSession = useRef<boolean>(cameBack);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef<number>(0);
 
   const load = useCallback(async (force: boolean) => {
+    const seq = ++requestSeqRef.current;
     abortRef.current?.abort();
     const abort = new AbortController();
     abortRef.current = abort;
@@ -77,7 +85,7 @@ export function useDevLiveBoard({
       });
       const refused = res.status === 401 || res.status === 403;
       const data: unknown = res.ok || refused ? await res.json().catch(() => null) : null;
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || seq !== requestSeqRef.current) return;
       if (refused) {
         setBoard(null);
         const next = readBoardLock(data, awaitingSession.current);
@@ -96,9 +104,9 @@ export function useDevLiveBoard({
         setStatus('error');
       }
     } catch {
-      if (!abort.signal.aborted) setStatus('error');
+      if (!abort.signal.aborted && seq === requestSeqRef.current) setStatus('error');
     } finally {
-      if (!abort.signal.aborted) setRefreshing(false);
+      if (!abort.signal.aborted && seq === requestSeqRef.current) setRefreshing(false);
     }
   }, []);
 
@@ -161,5 +169,5 @@ export function useDevLiveBoard({
     const timer = window.setTimeout(() => setNow(serverNow()), Math.max(0, Math.ceil(delay)));
     return () => window.clearTimeout(timer);
   }, [snapshot, lines, unlocked, now]);
-  return { status, board, lock, refreshing, refresh, locale, activity, activityEntries, recentEndedTasks, speech, now, copy: BOARD_ACTIVITY_COPY[locale] };
+  return { status, board, lock, refreshing, refresh, locale, activity, activityEntries, recentEndedTasks, recentEndedStale, recentEndedLastCheckedIso, speech, now, copy: BOARD_ACTIVITY_COPY[locale] };
 }

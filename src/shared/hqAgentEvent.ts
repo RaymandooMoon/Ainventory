@@ -322,6 +322,7 @@ function readEvidence(raw: unknown, unknown: string[]): HqAgentEvidence[] {
 function readUnknownList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return ['unknown_list'];
   const list: string[] = [];
+  let sawBlankString = false;
   for (const item of raw) {
     if (typeof item !== 'string') {
       addUnique(list, 'unknown_list');
@@ -329,6 +330,10 @@ function readUnknownList(raw: unknown): string[] {
     }
     const cleaned = readTrimmedString(item);
     if (cleaned) addUnique(list, cleaned);
+    else sawBlankString = true;
+  }
+  if (raw.length > 0 && list.length === 0 && sawBlankString) {
+    addUnique(list, 'unknown_list');
   }
   return list;
 }
@@ -456,6 +461,28 @@ function compareEventTime(prev: HqAgentEvent, curr: HqAgentEvent): 'newer' | 'ol
   return 'tie';
 }
 
+const SOURCE_TRUST_RANK: Readonly<Record<HqAgentSourceKind, number>> = Object.freeze({
+  unknown: 0,
+  not_connected: 1,
+  staged: 2,
+  self_reported: 3,
+  measured: 4,
+});
+
+function lessTrustedSourceKind(a: HqAgentSourceKind, b: HqAgentSourceKind): HqAgentSourceKind {
+  return SOURCE_TRUST_RANK[a] <= SOURCE_TRUST_RANK[b] ? a : b;
+}
+
+function hasSameStringSet(a: readonly string[], b: readonly string[]): boolean {
+  const aSet = new Set(a);
+  const bSet = new Set(b);
+  if (aSet.size !== bSet.size) return false;
+  for (const entry of aSet) {
+    if (!bSet.has(entry)) return false;
+  }
+  return true;
+}
+
 function mergeConflict(prev: HqAgentEvent, curr: HqAgentEvent): HqAgentEvent {
   const unknown: string[] = [];
   for (const key of prev.unknown) addUnique(unknown, key);
@@ -466,14 +493,19 @@ function mergeConflict(prev: HqAgentEvent, curr: HqAgentEvent): HqAgentEvent {
     v: 1,
     id: curr.id,
     at: curr.at,
-    source: { kind: curr.source.kind, name: curr.source.name },
+    source: {
+      kind: lessTrustedSourceKind(prev.source.kind, curr.source.kind),
+      name: curr.source.name,
+    },
     task: curr.task,
-    state: 'unknown',
+    state: prev.state === curr.state ? prev.state : 'unknown',
     evidence: mergeEvidence(prev.evidence, curr.evidence),
     unknown,
   };
   if (prev.next !== undefined && prev.next === curr.next) {
     merged.next = curr.next;
+  } else {
+    addUnique(unknown, 'next');
   }
   return merged;
 }
@@ -481,9 +513,12 @@ function mergeConflict(prev: HqAgentEvent, curr: HqAgentEvent): HqAgentEvent {
 /**
  * Merges events keyed by `hqAgentEventKey` (source name + id).
  * A strictly newer valid timestamp wins without inheriting older evidence.
- * When two events share the same key and time and disagree on state or evidence,
- * both facts are kept: `state` becomes `'unknown'`, `evidence` is merged without
- * duplicates, and `'conflict'` is added to `unknown`.
+ * When two events share the same key and time and disagree on state, evidence,
+ * task, next, source.kind, or unknown list, both facts are kept: `state` becomes
+ * `'unknown'` only when states differ, the less trusted `source.kind` wins
+ * (`unknown < not_connected < staged < self_reported < measured`), `evidence`
+ * and `unknown` are merged without duplicates, `'conflict'` is always added,
+ * and a missing or disagreeing `next` is omitted with `'next'` added to `unknown`.
  * Returns a new array sorted ascending by time, with `'unknown'` timestamps last.
  */
 export function mergeHqAgentEvents(list: readonly HqAgentEvent[]): HqAgentEvent[] {
@@ -502,7 +537,12 @@ export function mergeHqAgentEvents(list: readonly HqAgentEvent[]): HqAgentEvent[
       const conflicts =
         prev.state !== item.state ||
         !hasSameEvidence(prev.evidence, item.evidence) ||
-        prev.unknown.includes('conflict');
+        prev.task !== item.task ||
+        prev.next !== item.next ||
+        prev.source.kind !== item.source.kind ||
+        !hasSameStringSet(prev.unknown, item.unknown) ||
+        prev.unknown.includes('conflict') ||
+        item.unknown.includes('conflict');
       byKey.set(key, conflicts ? mergeConflict(prev, item) : cloneEvent(item));
     }
   }

@@ -3,6 +3,7 @@ import './execSuiteSlice.css';
 import './devLiveBoard.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { RecentEndedList, SourceKey } from './DevLiveBoard.tsx';
+import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
@@ -30,6 +31,11 @@ export function renderMissionStrip(
           onToggle={() => setSourceKeyOpen((prev) => !prev)}
           testId="public-source-key"
         />
+        {liveOpsTasks.loadError && (liveOpsTasks.activeTasks.length > 0 || liveOpsTasks.recentCompletedTasks.length > 0) && (
+          <span className="dev-board-note" data-testid="public-source-last-checked">
+            {formatLastCheckedLabel(liveOpsTasks.lastCheckedIso, locale)}
+          </span>
+        )}
         {sourceKeyOpen && liveOpsTasks.recentCompletedTasks.length > 0 && (
           <RecentEndedList
             tasks={liveOpsTasks.recentCompletedTasks}
@@ -38,6 +44,8 @@ export function renderMissionStrip(
             now={nowMs}
             isNoir={isNoir}
             limit={4}
+            stale={liveOpsTasks.loadError}
+            lastCheckedIso={liveOpsTasks.lastCheckedIso}
           />
         )}
       </section>

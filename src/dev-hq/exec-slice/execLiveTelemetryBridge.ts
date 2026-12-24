@@ -155,3 +155,69 @@ export function buildExecutiveStatusChips(input: {
   }
   return out;
 }
+
+const LAST_CHECKED_CLOCK = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Seoul',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Formats an earlier successful poll timestamp as `"마지막 확인 HH:MM"` (or English `"Last seen HH:MM"`). */
+export function formatLastCheckedLabel(
+  iso: string | null | undefined,
+  locale: DevHqLocale = 'ko',
+): string {
+  const copy = BOARD_ACTIVITY_COPY[locale];
+  const ms = Date.parse(iso || '');
+  if (!Number.isFinite(ms)) return `${copy.seen} ${copy.timeKinds.missing}`;
+  return `${copy.seen} ${LAST_CHECKED_CLOCK.format(ms)}`;
+}
+
+/** Marks earlier live chips as stale (`"마지막 확인 HH:MM"`) when a board poll fails. */
+export function markTelemetryChipsStale(
+  chips: Readonly<Record<string, ActorStatusChip>>,
+  lastCheckedIso: string | null | undefined,
+  locale: DevHqLocale = 'ko',
+): Readonly<Record<string, ActorStatusChip>> {
+  const keys = Object.keys(chips);
+  if (keys.length === 0) return chips;
+  const label = formatLastCheckedLabel(lastCheckedIso, locale);
+  const stale: Record<string, ActorStatusChip> = {};
+  for (const key of keys) {
+    stale[key] = {
+      tone: 'idle',
+      text: label,
+      source: 'unknown',
+    };
+  }
+  return stale;
+}
+
+export interface PollGuardToken {
+  readonly seq: number;
+  readonly controller: AbortController;
+}
+
+/** Sequence + AbortController guard so older poll responses never overwrite newer ones. */
+export function createLatestPollGuard() {
+  let seq = 0;
+  let active: AbortController | null = null;
+  return {
+    next(): PollGuardToken {
+      seq += 1;
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      return { seq, controller };
+    },
+    isCurrent(token: PollGuardToken): boolean {
+      return token.seq === seq && !token.controller.signal.aborted;
+    },
+    cancel(): void {
+      seq += 1;
+      active?.abort();
+      active = null;
+    },
+  };
+}

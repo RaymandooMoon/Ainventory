@@ -486,6 +486,8 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 copy={boardCopy}
                 now={devBoard.now}
                 isNoir={isNoir}
+                stale={devBoard.recentEndedStale}
+                lastCheckedIso={devBoard.recentEndedLastCheckedIso}
               />
             </div>
           )}

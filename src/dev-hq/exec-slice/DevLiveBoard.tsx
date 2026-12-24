@@ -4,6 +4,7 @@ import type { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { DevHqLiveTaskDto, DevHqLocale } from '../devHqTypes.ts';
 import './devLiveBoard.css';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
+import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
 import {
   CHECK_STATE_KO,
   NO_CLAUDE,
@@ -146,9 +147,12 @@ export const RecentEndedList: React.FC<{
   readonly isNoir: boolean;
   readonly limit?: number;
   readonly showHeading?: boolean;
-}> = ({ tasks, locale, copy, now, isNoir, limit, showHeading = true }) => {
+  readonly stale?: boolean;
+  readonly lastCheckedIso?: string | null;
+}> = ({ tasks, locale, copy, now, isNoir, limit, showHeading = true, stale = false, lastCheckedIso = null }) => {
   const cutout = symbolCutout(isNoir);
   const shown = typeof limit === 'number' ? tasks.slice(0, limit) : tasks;
+  const staleLabel = stale ? formatLastCheckedLabel(lastCheckedIso, locale) : null;
   if (shown.length === 0) {
     return showHeading ? (
       <section className="dev-board-section" data-testid="dev-board-recent-ended">
@@ -159,14 +163,22 @@ export const RecentEndedList: React.FC<{
   }
   return (
     <section className="dev-board-section" data-testid="dev-board-recent-ended" aria-label={copy.recentEndedTitle}>
-      {showHeading && <h3>{copy.recentEndedTitle}</h3>}
+      {showHeading && (
+        <h3>
+          {copy.recentEndedTitle}
+          {staleLabel ? <small> · {staleLabel}</small> : null}
+        </h3>
+      )}
+      {!showHeading && staleLabel && (
+        <p className="dev-board-note" data-testid="dev-board-recent-stale">{staleLabel}</p>
+      )}
       <ul className="dev-board-recent">
         {shown.map((task) => {
           const item = mapLiveTaskToDisplay(task, locale, now);
           const state = item.outcomeState ?? 'unknown';
           const tone = state === 'failed' ? 'bad' : state === 'unknown' ? 'ask' : undefined;
           return (
-            <li key={item.id} data-outcome={state} data-source={item.source.kind}>
+            <li key={item.id} data-outcome={state} data-source={item.source.kind} data-stale={stale ? 'true' : undefined}>
               <span className="dev-board-recent-main">
                 <SourceTag info={item.source} isNoir={isNoir} />
                 <span>{item.title}</span>
@@ -176,7 +188,7 @@ export const RecentEndedList: React.FC<{
                   <StateShapeSvg state={state} size={13} cutoutColor={cutout} />
                   <span>{item.outcomeLabel}</span>
                 </span>
-                <span>{item.timeText}</span>
+                <span>{staleLabel ?? item.timeText}</span>
               </span>
             </li>
           );
@@ -427,7 +439,16 @@ export const DevLiveBoardStrip: React.FC<StripProps> = ({ state, isNoir, collaps
                 )
               )}
               {recentEndedTasks.length > 0 && (
-                <RecentEndedList tasks={recentEndedTasks} locale={locale} copy={copy} now={now} isNoir={isNoir} limit={3} />
+                <RecentEndedList
+                  tasks={recentEndedTasks}
+                  locale={locale}
+                  copy={copy}
+                  now={now}
+                  isNoir={isNoir}
+                  limit={3}
+                  stale={state.recentEndedStale}
+                  lastCheckedIso={state.recentEndedLastCheckedIso}
+                />
               )}
               <p className="dev-board-foot">
                 {live.length > 0 && (
@@ -736,7 +757,15 @@ export const DevLiveBoardPanel: React.FC<{ state: DevLiveBoardState; isNoir: boo
         <>
           <Activity state={state} isNoir={isNoir} />
           <Counts board={board} locale={locale} now={now} isNoir={isNoir} />
-          <RecentEndedList tasks={recentEndedTasks} locale={locale} copy={copy} now={now} isNoir={isNoir} />
+          <RecentEndedList
+            tasks={recentEndedTasks}
+            locale={locale}
+            copy={copy}
+            now={now}
+            isNoir={isNoir}
+            stale={state.recentEndedStale}
+            lastCheckedIso={state.recentEndedLastCheckedIso}
+          />
           <Section title="내 확인이 필요한 것" when={claude.status === 'ok' ? written : undefined}>
             {claude.status !== 'ok' && (
               <p className="dev-board-note">
