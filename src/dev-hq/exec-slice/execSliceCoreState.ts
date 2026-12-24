@@ -26,7 +26,7 @@ import { getOfficeSkin, OFFICE_SKIN_STORAGE_KEY, type OfficeSkinId } from './off
 import { type ExecutiveActivityRecord, type RealProjectSnapshotDto } from './LiveProjectMonitorDrawer.tsx';
 import { shouldDisableAutoBrainPolling } from './execBrainGuard.ts';
 import { readOfficeReadToken } from './officeReadToken.ts';
-import type { ReadState } from './sourcedCount.ts';
+import { countRealPending, type ReadState } from './sourcedCount.ts';
 import {
   EXEC_CASTING_STORAGE_KEY,
   applyExecutiveCastingToPack,
@@ -49,6 +49,7 @@ import {
 export function useSliceCoreState() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctrlRef = useRef<ExecSuiteController | null>(null);
+  const tenantGenerationRef = useRef<number>(0);
 
   // `?source=mooncrew`: a Mooncrew customer's workspace replaces the iNVTRY executives (see useMooncrewOfficeSource).
   const [mooncrewMode] = useState<boolean>(() => isMooncrewOfficeSource(window.location.search));
@@ -297,8 +298,12 @@ export function useSliceCoreState() {
   // Dynamic <title> synchronization with active brandName + pending approval badge `(N)`!
   useEffect(() => {
     const baseTitle = `${pack.tenant.brandName} · ${pack.tenant.taglineKo}`;
-    document.title = approvals.length > 0 ? `(${approvals.length}) ${baseTitle}` : baseTitle;
-  }, [pack.tenant.brandName, pack.tenant.taglineKo, approvals.length]);
+    const realPending = countRealPending(approvals);
+    document.title =
+      (officeStateRead === 'read' || officeStateRead === 'stale') && realPending > 0
+        ? `(${realPending}) ${baseTitle}`
+        : baseTitle;
+  }, [pack.tenant.brandName, pack.tenant.taglineKo, approvals, officeStateRead]);
 
   // Keyboard shortcut `H` toggles clean HUD Hide / Wallpaper Mode (ignored while typing in form inputs)
   useEffect(() => {
@@ -504,5 +509,5 @@ export function useSliceCoreState() {
   );
 
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler
-  return { canvasRef, ctrlRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, castingStudioOpen, setCastingStudioOpen, handleApplyExecutiveCasting, handleResetExecutiveCasting, chairmanAuthenticated, setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks, sourceKeyOpen, setSourceKeyOpen, spatialToast, setSpatialToast, projectSnapshot, setProjectSnapshot, projectRefreshing, setProjectRefreshing, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, officeStateRead, setOfficeStateRead, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, integrationsRead, setIntegrationsRead, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, workerStatus, setWorkerStatus, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, triggerAgentBrainThink, handleUpdateAgentBrain };
+  return { canvasRef, ctrlRef, tenantGenerationRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, castingStudioOpen, setCastingStudioOpen, handleApplyExecutiveCasting, handleResetExecutiveCasting, chairmanAuthenticated, setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks, sourceKeyOpen, setSourceKeyOpen, spatialToast, setSpatialToast, projectSnapshot, setProjectSnapshot, projectRefreshing, setProjectRefreshing, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, officeStateRead, setOfficeStateRead, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, integrationsRead, setIntegrationsRead, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, workerStatus, setWorkerStatus, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, triggerAgentBrainThink, handleUpdateAgentBrain };
 }

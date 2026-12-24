@@ -2,7 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { resolveReadCount } from '../../src/dev-hq/exec-slice/sourcedCount.ts';
+import {
+  STALE_READ_LABEL,
+  countRealPending,
+  readMarkLabel,
+  resolveReadCount,
+} from '../../src/dev-hq/exec-slice/sourcedCount.ts';
 import {
   buildAinTalkMessagesByRoom,
   countUnreadMessages,
@@ -11,13 +16,36 @@ import {
 import type { SimDialogueEntry } from '../../src/dev-hq/devHqTypes.ts';
 
 describe('resolveReadCount', () => {
-  it('returns measured count when read, en dash with not_connected when unread, ellipsis without mark when pending', () => {
+  it('returns measured count when read, unknown with stale label when stale, en dash with not_connected when unread, ellipsis without mark when pending', () => {
     assert.deepEqual(resolveReadCount('read', 0), { text: '0', kind: 'measured' });
     assert.deepEqual(resolveReadCount('read', 4), { text: '4', kind: 'measured' });
+    assert.deepEqual(resolveReadCount('stale', 0), { text: '0', kind: 'unknown' });
+    assert.deepEqual(resolveReadCount('stale', 3), { text: '3', kind: 'unknown' });
+    assert.equal(STALE_READ_LABEL, '마지막으로 읽은 값');
+    assert.equal(
+      readMarkLabel('stale', { measured: '측정됨', not_connected: '연결 안 됨', unknown: '출처 불명' }),
+      '마지막으로 읽은 값'
+    );
     assert.deepEqual(resolveReadCount('unread', 0), { text: '–', kind: 'not_connected' });
     assert.deepEqual(resolveReadCount('unread', 7), { text: '–', kind: 'not_connected' });
     assert.deepEqual(resolveReadCount('pending', 0), { text: '…', kind: null });
     assert.deepEqual(resolveReadCount('pending', 3), { text: '…', kind: null });
+  });
+});
+
+describe('countRealPending', () => {
+  it('excludes simulated, approved, and rejected items', () => {
+    assert.equal(countRealPending([]), 0);
+    assert.equal(
+      countRealPending([
+        { status: 'pending' },
+        { status: 'pending', isSimulated: true },
+        { status: 'approved' },
+        { status: 'rejected' },
+        { status: 'pending' },
+      ]),
+      2
+    );
   });
 });
 
@@ -60,6 +88,15 @@ describe('AIN Talk unread counting', () => {
     });
 
     assert.ok(stagedOnly['all-hands'].some((m) => m.isStaged === true));
+    for (const roomMessages of Object.values(stagedOnly)) {
+      for (const msg of roomMessages) {
+        if (msg.key.startsWith('seed-')) {
+          assert.equal(msg.isStaged, true);
+          assert.equal(msg.timeLabel, '');
+          assert.notEqual(msg.timeLabel, 'LIVE');
+        }
+      }
+    }
     assert.equal(countUnreadMessages(stagedOnly['all-hands'], 0), 0);
     assert.equal(countUnreadMessages(stagedOnly.product, 0), 0);
 
@@ -133,7 +170,7 @@ describe('execSliceTopBarsView inbox source mark', () => {
       new URL('../../src/dev-hq/exec-slice/execSliceTopBarsView.tsx', import.meta.url),
       'utf8'
     );
-    assert.match(src, /resolveReadCount\(officeStateRead,\s*approvals\.length\)/);
+    assert.match(src, /resolveReadCount\(officeStateRead,\s*countRealPending\(approvals\)\)/);
     assert.match(src, /인박스 \(\{inboxCount\.text\}\)/);
     assert.ok(!src.includes('인박스 ({approvals.length})'));
   });
@@ -143,8 +180,24 @@ it('the meeting-room wall never prints an unread value as zero, and the door cou
   const wall = readFileSync(new URL('../../src/dev-hq/exec-slice/officeCanvasOverlays.ts', import.meta.url), 'utf8');
   assert.match(wall, /pendingApprovals \?\? '–'/);
   assert.match(wall, /telemetry\.integrationsRead \? item\?\.metric : '–'/);
+  assert.match(wall, /일부만 읽음/);
+  assert.match(wall, /마지막으로 읽은 값/);
   const effects = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts', import.meta.url), 'utf8');
-  assert.match(effects, /pendingApprovals: officeStateRead === 'read' \? approvals\.length : null/);
+  assert.match(effects, /pendingApprovals:\s*officeStateRead === 'read' \|\| officeStateRead === 'stale' \? countRealPending\(approvals\) : null/);
   const draw = readFileSync(new URL('../../src/dev-hq/exec-slice/execSuiteDraw.ts', import.meta.url), 'utf8');
   assert.match(draw, /대회의실 이동 →\$\{targetCount > 0 \? ` △ \$\{targetCount\}`/);
+});
+
+it('default integrations in execSliceShared have no digits in metric for the local queue', () => {
+  const shared = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceShared.ts', import.meta.url), 'utf8');
+  const start = shared.indexOf('export function createTenantDefaultIntegrations');
+  assert.ok(start >= 0);
+  const block = shared.slice(start, shared.indexOf('\n}', start));
+  const metrics = [...block.matchAll(/metric:\s*'([^']*)'/g)].map((m) => m[1]);
+  assert.equal(metrics.length, 6);
+  for (const metric of metrics) {
+    assert.equal(metric, '–');
+    assert.ok(!/\d/.test(metric));
+  }
+  assert.match(block, /antigravity:[\s\S]*?summary:\s*'읽지 못함'[\s\S]*?metric:\s*'–'/);
 });

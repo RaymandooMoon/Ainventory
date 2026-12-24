@@ -2,7 +2,7 @@ import '../devHq.css';
 import './execSuiteSlice.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { SourceMark } from './SourcedCount.tsx';
-import { resolveReadCount } from './sourcedCount.ts';
+import { countRealPending, readMarkLabel, resolveReadCount } from './sourcedCount.ts';
 import { hasRecentMooncrewSignal } from './mooncrewOfficeBridge.ts';
 import type { RoomId } from './boardroomSceneData.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
@@ -203,11 +203,11 @@ export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrations, integrationsRead, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, officeStateRead, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations, boardCopy } = v;
-  const inboxCount = resolveReadCount(officeStateRead, approvals.length);
-  const inboxHasPending = officeStateRead === 'read' && approvals.length > 0;
+  const inboxCount = resolveReadCount(officeStateRead, countRealPending(approvals));
+  const inboxHasPending = (officeStateRead === 'read' || officeStateRead === 'stale') && countRealPending(approvals) > 0;
   const integrationTotal = Object.keys(integrations).length;
   const integrationText =
-    integrationsRead === 'read'
+    integrationsRead === 'read' || integrationsRead === 'stale'
       ? `${healthyIntegrations}/${integrationTotal}`
       : integrationsRead === 'unread'
         ? '–'
@@ -215,9 +215,11 @@ export function renderControlBar(
   const integrationKind =
     integrationsRead === 'read'
       ? 'measured'
-      : integrationsRead === 'unread'
-        ? 'not_connected'
-        : null;
+      : integrationsRead === 'stale'
+        ? 'unknown'
+        : integrationsRead === 'unread'
+          ? 'not_connected'
+          : null;
   return (
 !hudHidden && !publicViewMode && (
         <header
@@ -431,7 +433,7 @@ export function renderControlBar(
                     kind={inboxCount.kind}
                     isNoir={isNoir}
                     onLight={rightDrawer === 'inbox' ? true : !isNoir}
-                    label={boardCopy.sourceKey.labels[inboxCount.kind]}
+                    label={readMarkLabel(officeStateRead, boardCopy.sourceKey.labels)}
                   />
                 ) : null}
               </button>
@@ -642,7 +644,7 @@ export function renderControlBar(
                     kind={integrationKind}
                     isNoir={isNoir}
                     onLight={rightDrawer === 'integrations' ? true : !isNoir}
-                    label={boardCopy.sourceKey.labels[integrationKind]}
+                    label={readMarkLabel(integrationsRead, boardCopy.sourceKey.labels)}
                   />
                 ) : null}
               </button>

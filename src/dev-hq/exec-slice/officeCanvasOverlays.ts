@@ -30,6 +30,8 @@ export interface OledWarRoomTelemetry {
   readonly pendingCommands: number | null;
   /** 연동 점검 결과를 실제로 읽었는지. 읽지 못했으면 벽에도 값을 적지 않습니다. */
   readonly integrationsRead: boolean;
+  readonly stateStale?: boolean;
+  readonly integrationsStale?: boolean;
   readonly latestHeadline: string;
   readonly integrations: Record<string, LiveIntegrationStatus>;
 }
@@ -128,12 +130,27 @@ export function renderBoardroomLiveOledWall(
   octx.font = '700 13px Inter, -apple-system, sans-serif';
   octx.textAlign = 'left';
   octx.textBaseline = 'middle';
-  octx.fillText(telemetry.integrationsRead || telemetry.pendingApprovals !== null
+  const hasState = telemetry.pendingApprovals !== null;
+  const hasIntegrations = telemetry.integrationsRead;
+  const anyStale = Boolean(telemetry.stateStale || telemetry.integrationsStale);
+  const headerLabel = anyStale
+    ? `${telemetry.brandName} · 마지막으로 읽은 값`
+    : hasState && hasIntegrations
       ? `${telemetry.brandName} · LIVE OPS WAR ROOM`
-      : `${telemetry.brandName} · 연결 안 됨`, 30, 18);
+      : hasState || hasIntegrations
+        ? `${telemetry.brandName} · 일부만 읽음`
+        : `${telemetry.brandName} · 연결 안 됨`;
+  octx.fillText(headerLabel, 30, 18);
 
   const badgeText = `결재 ${telemetry.pendingApprovals ?? '–'} · 명령 ${telemetry.pendingCommands ?? '–'}`;
-  octx.fillStyle = telemetry.pendingApprovals === null ? '#A1A1AA' : telemetry.pendingApprovals > 0 ? '#FBBF24' : '#4ADE80';
+  octx.fillStyle =
+    telemetry.pendingApprovals === null
+      ? '#A1A1AA'
+      : telemetry.pendingApprovals > 0
+        ? '#FBBF24'
+        : telemetry.stateStale
+          ? '#A1A1AA'
+          : '#4ADE80';
   octx.font = '700 12px Inter, -apple-system, sans-serif';
   octx.textAlign = 'right';
   octx.fillText(badgeText, W - 16, 18);
@@ -195,7 +212,7 @@ export function renderBoardroomLiveOledWall(
   octx.fillStyle = 'rgba(255,255,255,0.06)';
   octx.fillRect(0, H - 32, W, 32);
   const pulse = 0.55 + Math.sin(now * 0.004) * 0.35;
-  octx.fillStyle = telemetry.integrationsRead ? `rgba(74, 222, 128, ${pulse})` : '#A1A1AA';
+  octx.fillStyle = telemetry.integrationsRead && !telemetry.integrationsStale ? `rgba(74, 222, 128, ${pulse})` : '#A1A1AA';
   octx.beginPath();
   octx.arc(16, H - 16, 3.5, 0, Math.PI * 2);
   octx.fill();

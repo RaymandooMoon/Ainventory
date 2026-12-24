@@ -15,6 +15,7 @@ export function createSliceCommandActions(
 ) {
   const {
     ctrlRef,
+    tenantGenerationRef,
     pack,
     setPack,
     setActivePackKey,
@@ -208,6 +209,7 @@ export function createSliceCommandActions(
 
   const handleSyncLiveApprovals = async () => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const gen = tenantGenerationRef.current;
     setSyncingApprovals(true);
     setSyncNotice(null);
     try {
@@ -220,6 +222,7 @@ export function createSliceCommandActions(
           body: JSON.stringify({ githubRepo: pack.tenant.githubRepo || undefined }),
         }
       );
+      if (gen !== tenantGenerationRef.current) return;
       if (!res.ok) {
         setSyncNotice(res.status === 401 || res.status === 503 ? '운영자 세션 또는 API 키 인증이 필요합니다.' : '실데이터 동기화 요청에 실패했습니다.');
         return;
@@ -230,6 +233,7 @@ export function createSliceCommandActions(
         totalScanned?: number;
         approvals?: PendingApprovalItem[];
       };
+      if (gen !== tenantGenerationRef.current) return;
       if (Array.isArray(data.approvals)) {
         setAllApprovals(data.approvals);
       }
@@ -239,14 +243,26 @@ export function createSliceCommandActions(
           : `최신 상태입니다 (열린 PR · CBT ${data.totalScanned ?? 0}건 스캔됨)`
       );
     } catch {
+      if (gen !== tenantGenerationRef.current) return;
       setSyncNotice('네트워크 연결을 확인해 주세요.');
     } finally {
-      setSyncingApprovals(false);
-      window.setTimeout(() => setSyncNotice(null), 4000);
+      if (gen === tenantGenerationRef.current) {
+        setSyncingApprovals(false);
+        window.setTimeout(() => {
+          if (gen === tenantGenerationRef.current) setSyncNotice(null);
+        }, 4000);
+      }
     }
   };
 
   const handleExecuteApproval = async (item: PendingApprovalItem, note?: string) => {
+    if (item.isSimulated) {
+      setAllApprovals((prev) =>
+        prev.map((a) => (a.id === item.id ? { ...a, status: 'approved', executionStatus: 'executed' } : a))
+      );
+      ctrlRef.current?.playSoundCue('approved');
+      return { ok: true, summary: '연출 항목을 로컬에서만 승인 처리했습니다.' };
+    }
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     try {
       const res = await fetch(
@@ -401,6 +417,7 @@ export function createSliceCommandActions(
         summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
         externalUrl: 'https://github.com/RaymandooMoon/Ainventory/pulls',
         status: 'pending',
+        isSimulated: true,
       };
       setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
       ctrlRef.current?.handlePlatformBridgeEvent({
@@ -421,6 +438,17 @@ export function createSliceCommandActions(
       prev.map((a) => (a.id === item.id ? { ...a, status: kind === 'approve' ? 'approved' : 'rejected' } : a))
     );
     ctrlRef.current?.playSoundCue(kind === 'approve' ? 'approved' : 'rejected');
+    if (item.isSimulated) {
+      ctrlRef.current?.handlePlatformBridgeEvent({
+        agentId: item.agentId,
+        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
+        sourceApp: 'human-command',
+        sourceKind: 'staged',
+        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
+        deskProps: { documents: false },
+      });
+      return;
+    }
     try {
       await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
         method: 'POST',

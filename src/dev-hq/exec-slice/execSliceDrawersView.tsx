@@ -6,7 +6,7 @@ import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
 import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
 import { SourceMark } from './SourcedCount.tsx';
-import { resolveReadCount } from './sourcedCount.ts';
+import { countRealPending, readMarkLabel, resolveReadCount } from './sourcedCount.ts';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 import { WEATHER_OPTIONS, WEATHER_LEVEL_OPTIONS, TIME_PRESETS, APP_EVENTS, weatherHasLevels } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
@@ -19,7 +19,7 @@ export function renderDrawers(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
   devBoard: DevLiveBoardState | null,
 ) {
-  const { ctrlRef, pack, rightDrawer, setRightDrawer, inboxInitialTab, hudHidden, projectSnapshot, projectRefreshing, activityLog, publicViewMode, setPublicViewMode, officeSkinId, setSelected, snapshot, allApprovals, commands, integrations, probing, syncingApprovals, syncNotice, brainThinkingAgentId, handleSelectOfficeSkin, triggerAgentBrainThink, handleRunLiveProbe, loadRealProjectSnapshot, handleQuickWorkspaceApply, handleSendOnboardingTestSignal, handleSyncLiveApprovals, handleExecuteApproval, handleTriggerAdapterSample, handleApprovalDecision, isNoir, handleFocusActorFromAinTalk } = v;
+  const { ctrlRef, pack, rightDrawer, setRightDrawer, inboxInitialTab, hudHidden, projectSnapshot, projectRefreshing, activityLog, publicViewMode, setPublicViewMode, officeSkinId, setSelected, snapshot, allApprovals, officeStateRead, commands, integrations, integrationsRead, probing, syncingApprovals, syncNotice, brainThinkingAgentId, handleSelectOfficeSkin, triggerAgentBrainThink, handleRunLiveProbe, loadRealProjectSnapshot, handleQuickWorkspaceApply, handleSendOnboardingTestSignal, handleSyncLiveApprovals, handleExecuteApproval, handleTriggerAdapterSample, handleApprovalDecision, isNoir, handleFocusActorFromAinTalk } = v;
   return (
 <>
         {/* SaaS Stage 1 & 3 Onboarding, Privacy-Masked Share & Office Skins Drawer */}
@@ -74,6 +74,8 @@ export function renderDrawers(
             brandName={pack.tenant.brandName}
             integrations={integrations}
             commands={commands}
+            officeStateRead={officeStateRead}
+            integrationsRead={integrationsRead}
             probing={probing}
             onRunLiveProbe={() => void handleRunLiveProbe()}
             onTriggerSampleSignal={(src) => void handleTriggerAdapterSample(src)}
@@ -87,6 +89,7 @@ export function renderDrawers(
             isNoir={isNoir}
             brandName={pack.tenant.brandName}
             initialTab={inboxInitialTab}
+            officeStateRead={officeStateRead}
             approvals={allApprovals}
             commands={commands}
             syncingApprovals={syncingApprovals}
@@ -158,12 +161,13 @@ export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount, boardCopy } = v;
-  const approvalCountView = resolveReadCount(officeStateRead, approvals.length);
+  const realPendingCount = countRealPending(approvals);
+  const approvalCountView = resolveReadCount(officeStateRead, realPendingCount);
   const commandCountView = resolveReadCount(officeStateRead, pendingCommandCount);
-  const inboxHasPending = officeStateRead === 'read' && approvals.length > 0;
+  const inboxHasPending = (officeStateRead === 'read' || officeStateRead === 'stale') && realPendingCount > 0;
   const integrationTotal = Object.keys(integrations).length;
   const integrationStatusText =
-    integrationsRead === 'read'
+    integrationsRead === 'read' || integrationsRead === 'stale'
       ? `연동 ${integrationTotal}곳 중 ${healthyIntegrations}곳 응답`
       : integrationsRead === 'unread'
         ? '연동 읽지 못함'
@@ -171,9 +175,11 @@ export function renderBottomDock(
   const integrationKind =
     integrationsRead === 'read'
       ? 'measured'
-      : integrationsRead === 'unread'
-        ? 'not_connected'
-        : null;
+      : integrationsRead === 'stale'
+        ? 'unknown'
+        : integrationsRead === 'unread'
+          ? 'not_connected'
+          : null;
   return (
 !hudHidden && !publicViewMode && (
         <footer
@@ -311,7 +317,7 @@ export function renderBottomDock(
                   <SourceMark
                     kind={approvalCountView.kind}
                     isNoir={isNoir}
-                    label={boardCopy.sourceKey.labels[approvalCountView.kind]}
+                    label={readMarkLabel(officeStateRead, boardCopy.sourceKey.labels)}
                   />
                 ) : null}
                 <span>
@@ -333,7 +339,7 @@ export function renderBottomDock(
                   <SourceMark
                     kind={integrationKind}
                     isNoir={isNoir}
-                    label={boardCopy.sourceKey.labels[integrationKind]}
+                    label={readMarkLabel(integrationsRead, boardCopy.sourceKey.labels)}
                   />
                 ) : null}
                 <span>

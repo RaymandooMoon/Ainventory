@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
+import { SourceMark } from './SourcedCount.tsx';
+import { STALE_READ_LABEL, type ReadState } from './sourcedCount.ts';
 
 export interface QueuedCommandItem {
   readonly id: string;
@@ -31,6 +33,8 @@ interface OfficeIntegrationsDrawerProps {
   readonly brandName: string;
   readonly integrations: Record<string, LiveIntegrationStatus>;
   readonly commands: readonly QueuedCommandItem[];
+  readonly officeStateRead: ReadState;
+  readonly integrationsRead: ReadState;
   readonly probing: boolean;
   readonly onRunLiveProbe: () => void;
   readonly onTriggerSampleSignal: (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => void;
@@ -53,6 +57,8 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
   brandName,
   integrations,
   commands,
+  officeStateRead,
+  integrationsRead,
   probing,
   onRunLiveProbe,
   onTriggerSampleSignal,
@@ -101,6 +107,10 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
   };
 
   const pendingCmds = commands.filter((c) => c.status === 'pending');
+  const integrationsReadable = integrationsRead === 'read' || integrationsRead === 'stale';
+  const stateReadable = officeStateRead === 'read' || officeStateRead === 'stale';
+  const pendingCmdText = stateReadable ? `${pendingCmds.length}건` : '–';
+  const totalCmdText = stateReadable ? `${commands.length}건` : '–';
 
   return (
     <aside
@@ -129,8 +139,17 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div>
-          <div style={{ fontSize: 12.5, fontWeight: 700 }}>{brandName} · 6대 실전 연동 허브</div>
-          <div style={{ fontSize: 10.5, opacity: 0.65 }}>GitHub · Antigravity · Stitch · Browser · CF · GCP</div>
+          <div style={{ fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span>{brandName} · 6대 실전 연동 허브</span>
+            {integrationsRead === 'stale' && (
+              <SourceMark kind="unknown" isNoir={isNoir} label={STALE_READ_LABEL} />
+            )}
+          </div>
+          <div style={{ fontSize: 10.5, opacity: 0.65 }}>
+            {integrationsRead === 'stale'
+              ? STALE_READ_LABEL
+              : 'GitHub · Antigravity · Stitch · Browser · CF · GCP'}
+          </div>
         </div>
         <button
           type="button"
@@ -164,15 +183,18 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
       {/* 6-System Real-Time Status Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 }}>
         {ORDER.map((id) => {
-          const item = integrations[id] || {
+          const rawItem = integrations[id] || {
             id,
             labelKo: id,
             status: 'idle',
-            summary: '대기 중',
-            metric: '—',
+            summary: '읽지 못함',
+            metric: '–',
             updatedAtIso: null,
             externalUrl: null,
           };
+          const item = integrationsReadable
+            ? rawItem
+            : { ...rawItem, status: 'idle', metric: '–', summary: '읽지 못함' };
           const dot = DOT_COLORS[item.status] || '#71717A';
           return (
             <div
@@ -293,12 +315,17 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
 
       {/* Pull Command Queue Status (Local AI Bi-Directional Bridge) */}
       <div>
-        <div style={{ fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5, fontVariantNumeric: 'tabular-nums' }}>
-          로컬 AI Pull 명령 큐 (대기 {pendingCmds.length}건 · 최근 {commands.length}건)
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, fontWeight: 700, opacity: 0.65, marginBottom: 5, fontVariantNumeric: 'tabular-nums' }}>
+          <span>로컬 AI Pull 명령 큐 (대기 {pendingCmdText} · 최근 {totalCmdText})</span>
+          {officeStateRead === 'stale' && (
+            <SourceMark kind="unknown" isNoir={isNoir} label={STALE_READ_LABEL} />
+          )}
         </div>
         {commands.length === 0 ? (
           <div style={{ fontSize: 10.5, opacity: 0.6, padding: '6px 8px', borderRadius: 8, background: isNoir ? 'rgba(255,255,255,0.04)' : 'rgba(24,24,27,0.04)' }}>
-            임원을 클릭해 직접 지시를 보내면 로컬 AI(Antigravity · Claude Code)가 `office_poll_commands`로 즉시 수신합니다.
+            {stateReadable
+              ? '임원을 클릭해 직접 지시를 보내면 로컬 AI(Antigravity · Claude Code)가 `office_poll_commands`로 즉시 수신합니다.'
+              : '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

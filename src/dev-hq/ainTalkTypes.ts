@@ -311,10 +311,11 @@ export function buildAinTalkMessagesByRoom(params: {
       senderName: room.seedSender,
       senderRoleKo: room.seedRoleKo,
       isMe: false,
+      isStaged: true,
       bodyKo: room.seedKo,
       bodyEn: room.seedEn,
       a2uiMessages: buildSeedRoomA2uiMessages(room.id, locale, chairmanAuthenticated),
-      timeLabel: 'LIVE',
+      timeLabel: '',
       sortMs: 1,
     });
   }
@@ -327,9 +328,10 @@ export function buildAinTalkMessagesByRoom(params: {
       senderName: 'Forge',
       senderRoleKo: 'CTO',
       isMe: false,
+      isStaged: true,
       bodyKo: '프로덕트 6개 부서 스튜디오·API 빌드와 실시간 텔레메트리 정상 가동 중입니다.',
       bodyEn: 'All 6 CTO product teams are online with live telemetry and green builds.',
-      timeLabel: 'LIVE',
+      timeLabel: '',
       sortMs: 2,
     },
     {
@@ -339,9 +341,10 @@ export function buildAinTalkMessagesByRoom(params: {
       senderName: 'Prism',
       senderRoleKo: '디자인',
       isMe: false,
+      isStaged: true,
       bodyKo: '디자인 스튜디오에서 Apple HIG 다크모드·투명도 UI 가독성 점검을 완료했습니다.',
       bodyEn: 'Design Studio wrapped the Apple HIG dark mode and opacity contrast polish.',
-      timeLabel: 'LIVE',
+      timeLabel: '',
       sortMs: 3,
     },
     {
@@ -351,9 +354,10 @@ export function buildAinTalkMessagesByRoom(params: {
       senderName: 'Mirror',
       senderRoleKo: 'ARO',
       isMe: false,
+      isStaged: true,
       bodyKo: '인사·감찰실은 전 부서 품질 감사와 CISA 이중 보안 정책을 상시 모니터링합니다.',
       bodyEn: 'ARO Audit is continuously monitoring quality gates and CISA dual-tier access.',
-      timeLabel: 'LIVE',
+      timeLabel: '',
       sortMs: 4,
     }
   );

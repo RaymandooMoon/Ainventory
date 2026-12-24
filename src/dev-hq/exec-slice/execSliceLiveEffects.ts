@@ -3,7 +3,7 @@ import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
 import { openOfficeEventStream, type OfficeEventStream } from './officeEventStream.ts';
 import { openOfficeLiveStream } from './officeLiveStream.ts';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import '../devHq.css';
 import './execSuiteSlice.css';
 import { fetchDirectOpenMeteoWeather } from '../../utils/liveWeatherClient.ts';
@@ -32,6 +32,7 @@ import {
   formatLiveWeatherBadge,
   resolveSliceWeather,
 } from './execSliceShared.ts';
+import { countRealPending, type ReadState } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 
 /** Renderer mount, live bridge, probes and project-snapshot effects. */
@@ -39,6 +40,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const {
     canvasRef,
     ctrlRef,
+    tenantGenerationRef,
     pack,
     activeRoomId,
     setActiveRoomId,
@@ -83,6 +85,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     latestHeadline,
     setLatestHeadline,
     setProbing,
+    setSyncingApprovals,
     setBrainModels,
     setAgentBrainProfiles,
     setWorkerStatus,
@@ -98,6 +101,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     mooncrewBasePack,
     setPack,
   } = s;
+
+  const probeSeqRef = useRef<number>(0);
 
   const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
   useEffect(() => {
@@ -301,6 +306,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     const pendingByActor: Record<string, number> = {};
     const approvalSourceByActor: Record<string, HqAgentSourceKind> = {};
     for (const ap of approvals) {
+      if (ap.isSimulated) continue;
       pendingByActor[ap.agentId] = (pendingByActor[ap.agentId] || 0) + 1;
       const isLocalMock = ap.id.startsWith('apr_local_');
       if (!isLocalMock || !approvalSourceByActor[ap.agentId]) {
@@ -394,14 +400,18 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     ctrlRef.current?.setOledTelemetry({
       brandName: pack.tenant.brandName,
       accentHex: pack.tenant.accentHex || '#D6B889',
-      pendingApprovals: officeStateRead === 'read' ? approvals.length : null,
+      pendingApprovals: officeStateRead === 'read' || officeStateRead === 'stale' ? countRealPending(approvals) : null,
       pendingCommands:
-        officeStateRead === 'read' ? commands.filter((c) => c.status === 'pending').length : null,
-      integrationsRead: integrationsRead === 'read',
+        officeStateRead === 'read' || officeStateRead === 'stale'
+          ? commands.filter((c) => c.status === 'pending').length
+          : null,
+      integrationsRead: integrationsRead === 'read' || integrationsRead === 'stale',
+      stateStale: officeStateRead === 'stale',
+      integrationsStale: integrationsRead === 'stale',
       latestHeadline,
       integrations,
     });
-  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals.length, commands, latestHeadline, integrations, officeStateRead, integrationsRead]);
+  }, [pack.tenant.brandName, pack.tenant.accentHex, approvals, commands, latestHeadline, integrations, officeStateRead, integrationsRead]);
 
   // 1:1 Live Weather Sync driven by tenant's `OfficePackManifest` lat/lon
   useEffect(() => {
@@ -452,6 +462,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const readTok =
       readOfficeReadToken();
+    const gen = tenantGenerationRef.current;
+    const seq = ++probeSeqRef.current;
     setProbing(true);
     let readOk = false;
     try {
@@ -466,11 +478,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           probeUrl: pack.tenant.probeUrl || undefined,
         }),
       });
+      if (gen !== tenantGenerationRef.current || seq !== probeSeqRef.current) return;
       if (res.ok) {
         const data = (await res.json()) as {
           ok?: boolean;
           integrations?: Record<string, LiveIntegrationStatus>;
         } | null;
+        if (gen !== tenantGenerationRef.current || seq !== probeSeqRef.current) return;
         if (data?.ok && data.integrations) {
           readOk = true;
           setIntegrations(data.integrations);
@@ -483,16 +497,18 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     } catch {
       // ignore offline probe error
     } finally {
-      if (!readOk) {
-        setIntegrationsRead((prev) => (prev === 'read' ? prev : 'unread'));
-        setLatestHeadline((prev) =>
-          prev === '연동 상태를 읽는 중' ? '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.' : prev
-        );
+      if (gen === tenantGenerationRef.current && seq === probeSeqRef.current) {
+        if (!readOk) {
+          setIntegrationsRead((prev) => (prev === 'read' || prev === 'stale' ? 'stale' : 'unread'));
+          setLatestHeadline((prev) =>
+            prev === '연동 상태를 읽는 중' ? '연동 상태를 읽지 못했어요. 의장 로그인 뒤에 보여요.' : prev
+          );
+        }
+        setProbing(false);
+        setInitialProbeDone(true);
       }
-      setProbing(false);
-      setInitialProbeDone(true);
     }
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, tenantGenerationRef]);
 
   const loadRealProjectSnapshot = useCallback(
     async (forceRefresh = false) => {
@@ -500,6 +516,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       const tenantId = pack.tenant.tenantId || 'invtry-hq';
       const readTok =
         readOfficeReadToken();
+      const gen = tenantGenerationRef.current;
       setProjectRefreshing(true);
       try {
         const res = await fetch(
@@ -509,12 +526,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             headers: readTok ? { 'x-office-read-token': readTok } : undefined,
           }
         );
+        if (gen !== tenantGenerationRef.current) return;
         if (!res.ok) return;
         const data = (await res.json()) as {
           ok?: boolean;
           snapshot?: RealProjectSnapshotDto;
           activityLog?: ExecutiveActivityRecord[];
         };
+        if (gen !== tenantGenerationRef.current) return;
         if (data.ok) {
           if (data.snapshot) setProjectSnapshot(data.snapshot);
           if (Array.isArray(data.activityLog)) setActivityLog(data.activityLog);
@@ -522,18 +541,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       } catch {
         // Keep last project snapshot if offline
       } finally {
-        setProjectRefreshing(false);
+        if (gen === tenantGenerationRef.current) {
+          setProjectRefreshing(false);
+        }
       }
     },
-    [pack.tenant.tenantId, publicViewMode]
+    [pack.tenant.tenantId, publicViewMode, tenantGenerationRef]
   );
-
-  useEffect(() => {
-    if (publicViewMode) return;
-    void loadRealProjectSnapshot(false);
-    const timer = window.setInterval(() => void loadRealProjectSnapshot(false), 30_000);
-    return () => window.clearInterval(timer);
-  }, [publicViewMode, loadRealProjectSnapshot]);
 
   // Universal External Agent & App Bridge — Real-Time SSE Subscription + Tenant-Isolated State Hydration
   useEffect(() => {
@@ -542,6 +556,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     const readTok =
       readOfficeReadToken();
     let closed = false;
+    tenantGenerationRef.current += 1;
+    let stateReadStatus: ReadState = 'pending';
 
     // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
     setInitialProbeDone(false);
@@ -550,6 +566,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setAllApprovals([]);
     setCommands([]);
     setActivityLog([]);
+    setProbing(false);
+    setProjectRefreshing(false);
+    setSyncingApprovals(false);
     setIntegrations(
       createTenantDefaultIntegrations(
         pack.tenant.githubRepo || (tenantId === 'invtry-hq' ? 'RaymandooMoon/Ainventory' : `${tenantId}/workspace`),
@@ -578,9 +597,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           ) => {
             if (closed) return;
             if (!data?.ok) {
-              setOfficeStateRead((prev) => (prev === 'read' ? prev : 'unread'));
+              stateReadStatus = stateReadStatus === 'read' || stateReadStatus === 'stale' ? 'stale' : 'unread';
+              setOfficeStateRead((prev) => (prev === 'read' || prev === 'stale' ? 'stale' : 'unread'));
               return;
             }
+            stateReadStatus = 'read';
             setOfficeStateRead('read');
             if (initial && data.realtime === true) switchToRoom();
             if (Array.isArray(data.approvals)) {
@@ -603,7 +624,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         )
         .catch(() => {
           if (closed) return;
-          setOfficeStateRead((prev) => (prev === 'read' ? prev : 'unread'));
+          stateReadStatus = stateReadStatus === 'read' || stateReadStatus === 'stale' ? 'stale' : 'unread';
+          setOfficeStateRead((prev) => (prev === 'read' || prev === 'stale' ? 'stale' : 'unread'));
         });
     };
     hydrateState(true);
@@ -618,6 +640,9 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       stream.addEventListener('connected', (msg) => {
         if (closed) return;
         setBridgeConnected(true);
+        if (stateReadStatus === 'stale') {
+          hydrateState(false);
+        }
         try {
           const payload = JSON.parse(msg.data) as {
             integrations?: Record<string, LiveIntegrationStatus>;
@@ -694,7 +719,12 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.onerror = () => {
-        if (!closed) setBridgeConnected(false);
+        if (closed) return;
+        setBridgeConnected(false);
+        if (stateReadStatus === 'read' || stateReadStatus === 'stale') {
+          stateReadStatus = 'stale';
+        }
+        setOfficeStateRead((prev) => (prev === 'read' ? 'stale' : prev));
       };
     };
 
@@ -719,7 +749,14 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       closed = true;
       es?.close();
     };
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode, tenantGenerationRef]);
+
+  useEffect(() => {
+    if (publicViewMode) return;
+    void loadRealProjectSnapshot(false);
+    const timer = window.setInterval(() => void loadRealProjectSnapshot(false), 30_000);
+    return () => window.clearInterval(timer);
+  }, [publicViewMode, loadRealProjectSnapshot]);
 
   return { handleRunLiveProbe, loadRealProjectSnapshot, mooncrew, showsDevBoard, devBoard };
 }
