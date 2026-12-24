@@ -66,7 +66,6 @@ describe('Step 3 stats calendar count, 45d+ sleepers, and color spectrum swatche
     assert.equal(
       countEffectiveCalendarLogs({
         isSiteDemo: true,
-        isSampleDemo: false,
         closetOwner: 'sample',
         serverLogCount: 0,
       }),
@@ -75,16 +74,14 @@ describe('Step 3 stats calendar count, 45d+ sleepers, and color spectrum swatche
     assert.equal(
       countEffectiveCalendarLogs({
         isSiteDemo: false,
-        isSampleDemo: true,
         closetOwner: 'sample',
         serverLogCount: 1,
       }),
-      3
+      1
     );
     assert.equal(
       countEffectiveCalendarLogs({
         isSiteDemo: false,
-        isSampleDemo: false,
         closetOwner: 'member_1',
         serverLogCount: 5,
       }),

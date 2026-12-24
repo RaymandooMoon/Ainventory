@@ -75,7 +75,6 @@ export default function StatsView({
 
   const closetOwner = activeCloset || garments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
-  const isSampleDemo = Boolean(user?.isSampleDemo);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +94,6 @@ export default function StatsView({
         setWearLogCount(
           countEffectiveCalendarLogs({
             isSiteDemo,
-            isSampleDemo,
             closetOwner,
             serverLogCount: Array.isArray(calRes?.logs) ? calRes.logs.length : 0,
           })
@@ -107,8 +105,7 @@ export default function StatsView({
           setWearLogCount(
             countEffectiveCalendarLogs({
               isSiteDemo,
-              isSampleDemo,
-              closetOwner,
+                closetOwner,
               serverLogCount: 0,
             })
           );
@@ -119,7 +116,7 @@ export default function StatsView({
     return () => {
       cancelled = true;
     };
-  }, [closetOwner, garments.length, isSiteDemo, isSampleDemo]);
+  }, [closetOwner, garments.length, isSiteDemo]);
 
   const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
   const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);

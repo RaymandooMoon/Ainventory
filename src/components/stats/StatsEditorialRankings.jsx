@@ -230,7 +230,7 @@ export function UnwornSleeperCard({
             {garments.length === 0
               ? tx(lang, '스캔 대기', 'STANDBY')
               : sleepers.length > 0
-                ? tx(lang, `45일+ · ${sleepers.length}벌`, `45d+ · ${sleepers.length}`)
+                ? tx(lang, `45일+ · 상위 ${sleepers.length}벌`, `45d+ · Top ${sleepers.length}`)
                 : strictlyUnwornCount > 0
                   ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
                   : tx(lang, '순환 양호', 'ACTIVE')}

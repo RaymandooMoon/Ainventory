@@ -97,6 +97,20 @@ export function matchesExpectedDeviceOwner(
 }
 
 /**
+ * 회원이 쓰던 기기에서 샘플·비로그인 상태인지 확인한다.
+ * 이때 샘플에서 바꾼 값은 화면에만 쓰고 회원의 저장값을 덮어쓰지 않는다.
+ */
+export function isGuestOnMemberDevice(): boolean {
+  if (getCurrentDeviceMemberId() !== GUEST_DEVICE_OWNER_ID) return false;
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return Boolean(normalizeDeviceMemberId(localStorage.getItem(DEVICE_OWNER_STORAGE_KEY)));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 저장된 기록이 현재 탭 회원에게 속하는지 판정한다.
  * 소유자 표식이 없는 기존 기록은 부팅 시 이 기기를 귀속한 회원에게만 허용한다.
  */

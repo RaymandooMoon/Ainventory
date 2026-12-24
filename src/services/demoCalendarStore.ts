@@ -83,21 +83,16 @@ export function deleteDemoCalendarLog(id: number): void {
 // 샘플 계정에서는 브라우저에 저장된 캘린더 기록까지 반영해 캘린더 화면과 건수를 맞춥니다.
 export function countEffectiveCalendarLogs({
   isSiteDemo,
-  isSampleDemo,
   closetOwner,
   serverLogCount,
 }: {
   isSiteDemo: boolean;
-  isSampleDemo: boolean;
   closetOwner: string;
   serverLogCount: number;
 }): number {
   const safeServerCount = Math.max(0, Number(serverLogCount) || 0);
   if (isSiteDemo) {
     return listDemoCalendarLogs(closetOwner).length;
-  }
-  if (isSampleDemo) {
-    return safeServerCount + listDemoCalendarLogs(closetOwner).length;
   }
   return safeServerCount;
 }

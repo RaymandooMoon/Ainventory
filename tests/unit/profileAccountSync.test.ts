@@ -17,6 +17,8 @@ import {
   getStoredBodySpec,
   saveStoredBodySpec,
 } from '../../src/services/parametricAvatar3D.ts';
+import { AVATAR_SPEC_STORAGE_KEY, patchAvatarSpec } from '../../src/services/avatarSpecStore.ts';
+import { DEVICE_OWNER_STORAGE_KEY, setCurrentDeviceMemberId } from '../../src/services/deviceOwner.ts';
 import { buildOutfitRationaleNote } from '../../src/utils/outfitRationaleEngine.ts';
 
 function createMemoryStorage() {
@@ -264,4 +266,32 @@ test('App syncAccountToAvatar patches full avatar spec and keeps sample sync non
 
   assert.match(avatarStoreSource, /isTransientInMemoryOverride/);
   assert.match(avatarStoreSource, /options\?:\s*PatchAvatarSpecOptions/);
+});
+
+test('회원이 쓰던 기기의 샘플 화면에서 저장해도 회원의 저장값이 그대로 남는다', () => {
+  withMockLocalStorage((storage) => {
+    setCurrentDeviceMemberId(101);
+    storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+    saveStoredSkinProfile({ skinToneHex: '#C28E68', personalColor: 'autumn_warm', gender: 'male' });
+    saveStoredBodySpec({ ...getDefaultBodySpec('male'), heightCm: 181, weightKg: 77 });
+    patchAvatarSpec({ anthropometrics: { heightCm: 181, weightKg: 77 } });
+    const before = ['ainventory_skin_profile_v1', AVATAR_SPEC_STORAGE_KEY].map((k) => storage.getItem(k));
+
+    setCurrentDeviceMemberId(null);
+    const shown = saveStoredSkinProfile({ skinToneHex: '#F2DFD3', personalColor: 'winter_cool', gender: 'female' });
+    saveStoredBodySpec({ ...getDefaultBodySpec('female'), heightCm: 170, weightKg: 52 });
+    patchAvatarSpec({ framePreset: 'feminine', anthropometrics: { heightCm: 170, weightKg: 52 } });
+    assert.equal(shown?.personalColor, 'winter_cool');
+    assert.deepEqual(
+      ['ainventory_skin_profile_v1', AVATAR_SPEC_STORAGE_KEY].map((k) => storage.getItem(k)),
+      before
+    );
+    assert.equal(getStoredBodySpec().heightCm, 181);
+
+    // 같은 회원이 다시 로그인하면 샘플 값이 섞이지 않는다.
+    setCurrentDeviceMemberId(101);
+    const back = patchAvatarSpec({ dominantHand: 'left' });
+    assert.equal(back.anthropometrics.heightCm, 181);
+    setCurrentDeviceMemberId(null);
+  });
 });

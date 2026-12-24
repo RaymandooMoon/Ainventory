@@ -1,5 +1,5 @@
 import { hexToRgb, rgbToCieLab } from '../shared/colorMath.js';
-import { matchesExpectedDeviceOwner } from './deviceOwner.ts';
+import { isGuestOnMemberDevice, matchesExpectedDeviceOwner } from './deviceOwner.ts';
 import {
   type MstLevel,
   type MstUndertone,
@@ -515,6 +515,11 @@ export function saveStoredSkinProfile(
   // 비동기 작업 시작 시점의 회원과 다르면 피부 프로필을 저장하지 않는다.
   if (!matchesExpectedDeviceOwner(options?.expectedOwnerId)) {
     return null;
+  }
+
+  // 회원이 쓰던 기기의 샘플 화면에서는 값만 계산하고 저장하지 않는다.
+  if (isGuestOnMemberDevice()) {
+    return resolveSkinProfile(profile, DEFAULT_SKIN_PROFILE);
   }
 
   const merged = resolveSkinProfile(profile, getStoredSkinProfile());

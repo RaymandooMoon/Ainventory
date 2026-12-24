@@ -15,7 +15,6 @@ import {
   clearMemorizedFaceIdentity,
 } from './faceMemoryStore.ts';
 import { clearAllGarmentDrafts } from './garmentDraftStore.ts';
-import { saveStoredSkinProfile } from './skinProfileStore.ts';
 import { clearCharacterIdentityAnchors } from './vton2d/characterAnchor.ts';
 import { clearAllCachedAiVtonSlices } from './vton2d/sliceCache.ts';
 
@@ -37,9 +36,14 @@ const ACTIVE_VTON_JOB_SESSION_KEY = 'ainventory_active_vton_job_v1';
 function clearStoredSkinProfilePortrait(): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    if (!localStorage.getItem(SKIN_PROFILE_STORAGE_KEY)) return;
+    const raw = localStorage.getItem(SKIN_PROFILE_STORAGE_KEY);
+    if (!raw) return;
     // 저장된 피부 프로필의 얼굴 사진만 비우고 나머지 설정은 유지한다.
-    saveStoredSkinProfile({ portraitDataUrl: null });
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    localStorage.setItem(
+      SKIN_PROFILE_STORAGE_KEY,
+      JSON.stringify({ ...parsed, portraitDataUrl: null })
+    );
   } catch {
     // 스토리지 접근 오류는 무시한다.
   }

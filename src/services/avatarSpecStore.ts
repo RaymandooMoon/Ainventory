@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { isGuestOnMemberDevice } from './deviceOwner.ts';
 import {
   type MstLevel,
   type MstUndertone,
@@ -1967,7 +1968,8 @@ function persistAndPublishSpec(
   options?: { throwOnStorageError?: boolean; persist?: boolean }
 ): AvatarSpec {
   const nextHash = computeAvatarConfigHash(nextCleanSpec);
-  const shouldPersist = options?.persist !== false;
+  // 회원이 쓰던 기기의 샘플 화면에서는 저장하지 않는다.
+  const shouldPersist = options?.persist !== false && !isGuestOnMemberDevice();
 
   if (shouldPersist) {
     isTransientInMemoryOverride = false;
@@ -2012,6 +2014,8 @@ function bindCrossTabStorageListener(): void {
   storageEventBound = true;
   window.addEventListener('storage', (event: StorageEvent) => {
     if (event.key !== AVATAR_SPEC_STORAGE_KEY) return;
+    // 샘플 화면은 다른 탭에서 저장한 회원 아바타로 바뀌지 않게 한다.
+    if (isTransientInMemoryOverride) return;
     try {
       if (event.newValue) {
         const parsed = sanitizeAvatarSpec(JSON.parse(event.newValue) as unknown);
@@ -2142,7 +2146,7 @@ export function patchAvatarSpec(
   patchOrUpdater: AvatarSpecPatch | ((prev: AvatarSpec) => AvatarSpec | AvatarSpecPatch),
   options?: PatchAvatarSpecOptions
 ): AvatarSpec {
-  const shouldPersist = options?.persist !== false;
+  const shouldPersist = options?.persist !== false && !isGuestOnMemberDevice();
   // 실제 회원이 다시 로그인하면 샘플 임시 값 대신 저장된 아바타를 기준으로 합칩니다.
   const prev = options?.baseSpec
     ? sanitizeAvatarSpec(options.baseSpec)
