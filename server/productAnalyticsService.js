@@ -116,6 +116,8 @@ async function ensureLazy(db) {
   await ensureProductAnalyticsTables(db);
 }
 
+const CODE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,59}$/;
+
 function sanitizeEventName(raw) {
   const clean = String(raw || '').trim().toLowerCase().slice(0, 64);
   return ALLOWED_EVENT_SET.has(clean) ? clean : null;
@@ -170,8 +172,9 @@ export function sanitizePropsJson(raw) {
     // 허용 목록에 등록된 속성 키만 남긴다.
     if (!key || !ALLOWED_PROP_SET.has(key)) continue;
     if (typeof v === 'string') {
-      if (isSensitivePropString(v)) continue;
-      safe[key] = v.slice(0, 120);
+      // 이름이나 주소 같은 자유 문장은 빼고, 화면 이름·상태 같은 짧은 코드값만 남긴다.
+      if (!CODE_VALUE_PATTERN.test(v) || isSensitivePropString(v)) continue;
+      safe[key] = v;
       count += 1;
     } else if (typeof v === 'number' && Number.isFinite(v)) {
       safe[key] = v;
