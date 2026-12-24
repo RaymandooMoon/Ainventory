@@ -4,6 +4,7 @@ import './devLiveBoard.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { RecentEndedList, SourceKey } from './DevLiveBoard.tsx';
 import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
+import { countRealPending } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
@@ -246,7 +247,9 @@ export function renderZoomControls(
 export function renderHudRestore(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { hudHidden, setHudHidden, publicViewMode, approvals, toggleRightDrawer } = v;
+  const { hudHidden, setHudHidden, publicViewMode, officeStateRead, approvals, toggleRightDrawer } = v;
+  const realPendingCount = countRealPending(approvals);
+  const showPendingBadge = (officeStateRead === 'read' || officeStateRead === 'stale') && realPendingCount > 0;
   return (
 hudHidden && (
           <div
@@ -260,7 +263,7 @@ hudHidden && (
               zIndex: 25,
             }}
           >
-            {!publicViewMode && approvals.length > 0 && (
+            {!publicViewMode && showPendingBadge && (
               <button
                 type="button"
                 data-testid="slice-hud-quick-approval"
@@ -282,7 +285,7 @@ hudHidden && (
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                ● 결재 대기 {approvals.length}건 바로 확인
+                ● 결재 대기 {realPendingCount}건 바로 확인
               </button>
             )}
             <button
@@ -313,17 +316,23 @@ hudHidden && (
 export function renderApprovalCard(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { rightDrawer, hudHidden, publicViewMode, approvalHighlight, approvals, toggleRightDrawer, handleApprovalDecision, isNoir } = v;
+  const { rightDrawer, ainTalkOpen, hudHidden, publicViewMode, officeStateRead, approvalHighlight, approvals, toggleRightDrawer, handleApprovalDecision, isNoir, selectedLive } = v;
+  const topApproval = approvals[0];
+  const decisionLocked = Boolean(topApproval && officeStateRead !== 'read' && !topApproval.isSimulated);
   return (
-!hudHidden && !publicViewMode && approvals.length > 0 && rightDrawer !== 'inbox' && (
+!hudHidden && !publicViewMode && topApproval && rightDrawer !== 'inbox' && !ainTalkOpen && !selectedLive && (
           <aside
             data-testid="slice-approval-card"
             style={{
               position: 'absolute',
-              bottom: 16,
+              // AIN Talk 버튼이 반려 버튼을 가리지 않도록 그 위에 둡니다.
+              bottom: 80,
               right: 16,
               width: 304,
               maxWidth: 'calc(100vw - 32px)',
+              maxHeight: 'min(46dvh, 320px)',
+              overflowY: 'auto',
+              boxSizing: 'border-box',
               padding: 13,
               borderRadius: 14,
               background: isNoir ? 'rgba(18, 20, 25, 0.95)' : 'rgba(255, 255, 255, 0.96)',
@@ -338,11 +347,17 @@ export function renderApprovalCard(
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
               <span style={{ fontSize: 10.5, fontWeight: 700, color: '#D6B889' }}>
-                ● 외부 AI 승인 요청 ({approvals[0].sourceApp})
+                {topApproval.isSimulated ? (
+                  <>
+                    <span data-source="staged">△ 연출</span> · 외부 AI 승인 요청 ({topApproval.sourceApp})
+                  </>
+                ) : (
+                  `● 외부 AI 승인 요청 (${topApproval.sourceApp})`
+                )}
               </span>
-              {approvals[0].externalUrl && (
+              {topApproval.externalUrl && (
                 <a
-                  href={approvals[0].externalUrl}
+                  href={topApproval.externalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="slice-approval-external-link"
@@ -352,20 +367,21 @@ export function renderApprovalCard(
                 </a>
               )}
             </div>
-            <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35 }}>{approvals[0].title}</div>
-            {approvals[0].summary && (
-              <div style={{ fontSize: 11.5, opacity: 0.78, marginTop: 5, lineHeight: 1.4 }}>{approvals[0].summary}</div>
+            <div style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.35 }}>{topApproval.title}</div>
+            {topApproval.summary && (
+              <div style={{ fontSize: 11.5, opacity: 0.78, marginTop: 5, lineHeight: 1.4 }}>{topApproval.summary}</div>
             )}
             <div style={{ display: 'flex', gap: 7, marginTop: 11 }}>
               <button
                 type="button"
                 data-testid="slice-approve-btn"
+                disabled={decisionLocked}
                 onClick={() => {
-                  const act = approvals[0].actionType;
+                  const act = topApproval.actionType;
                   if (act === 'github_merge' || act === 'github_workflow' || act === 'cbt_approve') {
                     toggleRightDrawer('inbox', 'approvals');
                   } else {
-                    void handleApprovalDecision(approvals[0], 'approve');
+                    void handleApprovalDecision(topApproval, 'approve');
                   }
                 }}
                 style={{
@@ -377,17 +393,19 @@ export function renderApprovalCard(
                   color: '#0E0F12',
                   fontSize: 12,
                   fontWeight: 700,
-                  cursor: 'pointer',
+                  opacity: decisionLocked ? 0.45 : 1,
+                  cursor: decisionLocked ? 'not-allowed' : 'pointer',
                 }}
               >
-                {approvals[0].actionType && approvals[0].actionType !== 'standard'
+                {topApproval.actionType && topApproval.actionType !== 'standard'
                   ? '2단계 안전 확인 →'
                   : '승인 · 즉시 실행'}
               </button>
               <button
                 type="button"
                 data-testid="slice-reject-btn"
-                onClick={() => void handleApprovalDecision(approvals[0], 'reject')}
+                disabled={decisionLocked}
+                onClick={() => void handleApprovalDecision(topApproval, 'reject')}
                 style={{
                   padding: '6.5px 12px',
                   borderRadius: 9,
@@ -396,12 +414,18 @@ export function renderApprovalCard(
                   color: 'inherit',
                   fontSize: 12,
                   fontWeight: 600,
-                  cursor: 'pointer',
+                  opacity: decisionLocked ? 0.45 : 1,
+                  cursor: decisionLocked ? 'not-allowed' : 'pointer',
                 }}
               >
                 반려
               </button>
             </div>
+            {decisionLocked && (
+              <div style={{ fontSize: 10.5, opacity: 0.78, marginTop: 8, lineHeight: 1.4 }}>
+                연결을 다시 확인하는 중이라 지금은 결재할 수 없어요.
+              </div>
+            )}
           </aside>
         )
   );

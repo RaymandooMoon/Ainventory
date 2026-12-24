@@ -13,6 +13,7 @@ import {
   LAST_READ_STORAGE_KEY,
   QUICK_MENTIONS,
   buildAinTalkMessagesByRoom,
+  countUnreadMessages,
   formatUnreadBadge,
   readInitialLastReadMap,
   type AinTalkRoomId,
@@ -56,6 +57,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [view, setView] = useState<'list' | 'chat'>('list');
   const [activeRoomId, setActiveRoomId] = useState<AinTalkRoomId>('all-hands');
   const [serverMessages, setServerMessages] = useState<AinTalkServerMessage[]>([]);
+  const [serverReadOk, setServerReadOk] = useState<boolean>(false);
   const [lastReadMap, setLastReadMap] = useState<Partial<Record<AinTalkRoomId, number>>>(
     readInitialLastReadMap
   );
@@ -82,10 +84,20 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     lastDeltaY: number;
   } | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const fetchScopeRef = useRef<number>(0);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const normalizedApiBase = apiBasePath.replace(/\/+$/, '');
 
+  useEffect(() => {
+    fetchScopeRef.current += 1;
+    streamAbortRef.current?.abort();
+    setServerMessages([]);
+    setServerReadOk(false);
+  }, [normalizedApiBase, chairmanToken]);
+
   const loadMessages = useCallback(async () => {
+    const scope = fetchScopeRef.current;
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
       if (chairmanToken) headers['X-Chairman-Token'] = chairmanToken;
@@ -93,13 +105,26 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         credentials: 'include',
         headers,
       });
-      if (!res.ok) return;
+      if (scope !== fetchScopeRef.current) {
+        void res.body?.cancel();
+        return;
+      }
+      if (!res.ok) {
+        setServerReadOk(false);
+        return;
+      }
       const data = (await res.json()) as { ok?: boolean; messages?: AinTalkServerMessage[] };
+      if (scope !== fetchScopeRef.current) return;
       if (data.ok && Array.isArray(data.messages)) {
         setServerMessages(data.messages);
+        setServerReadOk(true);
+      } else {
+        setServerReadOk(false);
       }
     } catch {
-      // Keep local sim messages if offline
+      if (scope === fetchScopeRef.current) {
+        setServerReadOk(false);
+      }
     }
   }, [chairmanToken, normalizedApiBase]);
 
@@ -159,9 +184,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       if (room.isPrivate && !chairmanAuthenticated) continue;
       const lastRead = lastReadMap[room.id] || 0;
       const msgs = messagesByRoom[room.id] || [];
-      counts[room.id] = msgs.filter(
-        (m) => !m.key.startsWith('seed-') && !m.isMe && m.sortMs > lastRead
-      ).length;
+      counts[room.id] = countUnreadMessages(msgs, lastRead);
     }
     return counts;
   }, [messagesByRoom, lastReadMap, chairmanAuthenticated]);
@@ -177,8 +200,6 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [open, view, activeRoomId, activeMessages.length, streamingText, markRoomRead]);
-
-  const streamAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
@@ -377,7 +398,11 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         }
         onClick={onOpen}
       >
-        <span className="devhq-aintalk-fab-dot" aria-hidden="true" />
+        {/* 초록 점은 서버에서 실제 메시지를 정상적으로 읽었을 때만 켭니다. */}
+        <span
+          className={`devhq-aintalk-fab-dot${serverReadOk && serverMessages.length > 0 ? '' : ' is-idle'}`}
+          aria-hidden="true"
+        />
         <svg
           className="devhq-aintalk-fab-icon"
           viewBox="0 0 24 24"

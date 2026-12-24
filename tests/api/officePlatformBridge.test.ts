@@ -370,6 +370,55 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     const rejJson = (await rejRes.json()) as { approval: { status: string } };
     assert.equal(rejJson.approval.status, 'rejected');
 
+    // 이미 결정한 결재는 두 번 바꿀 수 없고, 명령도 다시 쌓이지 않습니다.
+    const againRes = await fetch(`${url1}/tenants/invtry-hq/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      body: JSON.stringify({ kind: 'approve', approvalId: ghJson.approval.id }),
+    });
+    assert.equal(againRes.status, 409);
+    const againJson = (await againRes.json()) as { error: string; approval: { status: string } };
+    assert.equal(againJson.error, 'APPROVAL_ALREADY_DECIDED');
+    assert.equal(againJson.approval.status, 'rejected');
+
+    // 처리 도중 서버가 꺼져 표시만 남은 결재는 2분이 지나면 다시 정할 수 있고, 외부 실행 표시는 자동으로 풀리지 않습니다.
+    for (const [index, claimStatus, ageMs, expected] of [
+      [1, 'deciding', 5 * 60_000, 200],
+      [2, 'deciding', 10_000, 409],
+      [3, 'executing', 5 * 60_000, 409],
+    ] as const) {
+      const body = JSON.stringify({
+        action: 'opened',
+        repository: { full_name: 'RaymandooMoon/Ainventory' },
+        pull_request: { number: 500 + index, title: `Stale claim ${index}`, html_url: `https://github.com/RaymandooMoon/Ainventory/pull/${500 + index}`, user: { login: 'RaymandooMoon' } },
+      });
+      const opened = await fetch(`${url1}/tenants/invtry-hq/adapters/github`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-github-event': 'pull_request',
+          'x-hub-signature-256': `sha256=${crypto.createHmac('sha256', ghSecret).update(body).digest('hex')}`,
+        },
+        body,
+      });
+      const staleId = ((await opened.json()) as { approval?: { id: string } }).approval?.id;
+      assert.ok(staleId);
+      await db
+        .prepare('INSERT INTO office_platform_approval_claims (approval_id, tenant_id, status, claimed_at) VALUES (?, ?, ?, ?)')
+        .run(staleId, 'invtry-hq', claimStatus, new Date(Date.now() - ageMs).toISOString());
+      const decided = await fetch(`${url1}/tenants/invtry-hq/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+        body: JSON.stringify({ kind: 'reject', approvalId: staleId }),
+      });
+      assert.equal(decided.status, expected);
+      if (expected === 409) {
+        const json = (await decided.json()) as { error: string; approval: { status: string } };
+        assert.equal(json.error, 'APPROVAL_IN_PROGRESS');
+        assert.equal(json.approval.status, 'pending');
+      }
+    }
+
     // 2. Cloudflare Notification Webhook
     const cfRes = await fetch(`${url1}/tenants/invtry-hq/adapters/cloudflare`, {
       method: 'POST',
