@@ -409,7 +409,7 @@ describe('outfitStudioRecommendations (pure Look 1/2 curation, paywall & explana
     assert.equal(explanation.isCustomEdited, true);
   });
 
-  it('includes the showcase necklace only in sample notes', () => {
+  it('includes the necklace in a member's own notes and in sample notes', () => {
     const input = {
       explanationPopupOpen: true,
       effectiveActiveRec: null,
@@ -424,7 +424,7 @@ describe('outfitStudioRecommendations (pure Look 1/2 curation, paywall & explana
       isActiveVariantCustomEdited: true,
       originalVariantItemIds: new Set<number>(),
     };
-    assert.equal(buildStudioOutfitExplanation(input)?.itemReasons.length, 0);
+    assert.equal(buildStudioOutfitExplanation(input)?.itemReasons[0]?.name, '실버 초커');
     const notes = buildStudioOutfitExplanation({ ...input, isDemoShowcaseOutfitEquipped: true });
     assert.equal(notes?.itemReasons[0]?.name, '실버 초커');
     assert.equal(notes?.isCustomEdited, false);
