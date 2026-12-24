@@ -201,3 +201,51 @@ it('default integrations in execSliceShared have no digits in metric for the loc
   }
   assert.match(block, /antigravity:[\s\S]*?summary:\s*'읽지 못함'[\s\S]*?metric:\s*'–'/);
 });
+
+it('guards /state hydration sequence and skips polling after 401/403 refusal', () => {
+  const effects = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceLiveEffects.ts', import.meta.url), 'utf8');
+  assert.match(effects, /let hydrateSeq = 0;/);
+  assert.match(effects, /const seq = \+\+hydrateSeq;/);
+  assert.ok((effects.match(/seq !== hydrateSeq/g) ?? []).length >= 2);
+  assert.match(effects, /let lastReadRefused = false;/);
+  assert.match(effects, /r\.status === 401 \|\| r\.status === 403/);
+  assert.match(effects, /lastReadRefused = refused;/);
+  assert.match(effects, /!lastReadRefused/);
+  assert.match(effects, /stateReadStatus === 'read' \|\| stateReadStatus === 'stale' \|\| stateReadStatus === 'unread'/);
+  assert.ok((effects.match(/shouldRetryStateRead\(\)/g) ?? []).length >= 3);
+});
+
+it('rehydrates approvals through /state on sync and keeps the MCP approval button strictly simulated', () => {
+  const actions = readFileSync(new URL('../../src/dev-hq/exec-slice/execSliceCommandActions.ts', import.meta.url), 'utf8');
+  const syncStart = actions.indexOf('const handleSyncLiveApprovals =');
+  const syncEnd = actions.indexOf('const handleExecuteApproval =', syncStart);
+  assert.ok(syncStart >= 0 && syncEnd > syncStart);
+  const syncBlock = actions.slice(syncStart, syncEnd);
+  assert.ok(!syncBlock.includes('setAllApprovals(data.approvals)'));
+  assert.match(syncBlock, /rehydrateStateRef\.current\?\.\(\)/);
+
+  assert.ok(!actions.includes('/mcp'));
+  assert.ok(!actions.includes('136건'));
+  const mcpStart = actions.indexOf('const handleTriggerLiveMcpApproval =');
+  const mcpEnd = actions.indexOf('const handleApprovalDecision =', mcpStart);
+  assert.ok(mcpStart >= 0 && mcpEnd > mcpStart);
+  const mcpBlock = actions.slice(mcpStart, mcpEnd);
+  assert.ok(!mcpBlock.includes('fetch('));
+  assert.ok(!mcpBlock.includes('externalUrl'));
+  assert.match(mcpBlock, /isSimulated:\s*true/);
+  assert.match(mcpBlock, /title:\s*'연습용 결재 \(연출\)'/);
+  assert.match(mcpBlock, /summary:\s*'화면 반응을 보는 연습입니다\. 승인해도 아무것도 실행되지 않아요\.'/);
+  assert.match(mcpBlock, /sourceKind:\s*'staged'/);
+});
+
+it('re-checks the approval item in current approvals before executing in the confirm modal', () => {
+  const inbox = readFileSync(new URL('../../src/dev-hq/exec-slice/ApprovalCommandInboxDrawer.tsx', import.meta.url), 'utf8');
+  const confirmStart = inbox.indexOf('const handleConfirmExecute =');
+  const confirmEnd = inbox.indexOf('return (', confirmStart);
+  assert.ok(confirmStart >= 0 && confirmEnd > confirmStart);
+  const confirmBlock = inbox.slice(confirmStart, confirmEnd);
+  assert.match(confirmBlock, /approvals\.find\(\(a\) => a\.id === confirmItem\.id\)/);
+  assert.match(confirmBlock, /!current \|\| current\.status !== 'pending'/);
+  assert.match(confirmBlock, /이미 처리된 결재예요\. 목록을 다시 확인해 주세요\./);
+  assert.match(inbox, /disabled=\{executing \|\| confirmLocked \|\| confirmStaleOrMissing\}/);
+});

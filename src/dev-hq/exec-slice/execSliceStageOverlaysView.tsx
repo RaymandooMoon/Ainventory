@@ -316,11 +316,11 @@ hudHidden && (
 export function renderApprovalCard(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { rightDrawer, ainTalkOpen, hudHidden, publicViewMode, officeStateRead, approvalHighlight, approvals, toggleRightDrawer, handleApprovalDecision, isNoir } = v;
+  const { rightDrawer, ainTalkOpen, hudHidden, publicViewMode, officeStateRead, approvalHighlight, approvals, toggleRightDrawer, handleApprovalDecision, isNoir, selectedLive } = v;
   const topApproval = approvals[0];
   const decisionLocked = Boolean(topApproval && officeStateRead !== 'read' && !topApproval.isSimulated);
   return (
-!hudHidden && !publicViewMode && topApproval && rightDrawer === 'none' && !ainTalkOpen && (
+!hudHidden && !publicViewMode && topApproval && rightDrawer !== 'inbox' && !ainTalkOpen && !selectedLive && (
           <aside
             data-testid="slice-approval-card"
             style={{

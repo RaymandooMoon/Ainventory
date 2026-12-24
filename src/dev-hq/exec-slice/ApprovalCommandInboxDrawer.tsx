@@ -103,6 +103,8 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
   const approvalCountText = stateReadable ? approvalCountView.text : '–';
   const commandCountText = stateReadable ? commandCountView.text : '–';
   const stateMarkLabel = readMarkLabel(officeStateRead, BOARD_ACTIVITY_COPY.ko.sourceKey.labels);
+  const confirmCurrent = confirmItem ? approvals.find((a) => a.id === confirmItem.id) : undefined;
+  const confirmStaleOrMissing = Boolean(confirmItem && (!confirmCurrent || confirmCurrent.status !== 'pending'));
   const confirmLocked = Boolean(confirmItem && !confirmItem.isSimulated && officeStateRead !== 'read');
 
   const openConfirmFor = (item: PendingApprovalItem) => {
@@ -113,10 +115,18 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
 
   const handleConfirmExecute = async () => {
     if (!confirmItem || executing) return;
+    const current = approvals.find((a) => a.id === confirmItem.id);
+    if (!current || current.status !== 'pending') {
+      setExecFeedback({
+        ok: false,
+        message: '이미 처리된 결재예요. 목록을 다시 확인해 주세요.',
+      });
+      return;
+    }
     setExecuting(true);
     setExecFeedback(null);
     try {
-      const res = await onExecuteApproval(confirmItem, confirmNote.trim() || undefined);
+      const res = await onExecuteApproval(current, confirmNote.trim() || undefined);
       if (res.ok) {
         setExecFeedback({ ok: true, message: res.summary || '2단계 안전 확인 후 실행을 완료했습니다.' });
         window.setTimeout(() => {
@@ -127,7 +137,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
         setExecFeedback({
           ok: false,
           message: res.error || '실행 권한 또는 외부 API 응답을 확인해 주세요.',
-          manualUrl: res.manualUrl || confirmItem.externalUrl || null,
+          manualUrl: res.manualUrl || current.externalUrl || null,
         });
       }
     } finally {
@@ -693,6 +703,12 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               </div>
             )}
 
+            {confirmStaleOrMissing && !execFeedback && (
+              <div style={{ fontSize: 10.5, opacity: 0.78, lineHeight: 1.4 }}>
+                이미 처리된 결재예요. 목록을 다시 확인해 주세요.
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
               <button
                 type="button"
@@ -716,7 +732,7 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
               <button
                 type="button"
                 data-testid="inbox-confirm-execute-btn"
-                disabled={executing || confirmLocked}
+                disabled={executing || confirmLocked || confirmStaleOrMissing}
                 onClick={() => void handleConfirmExecute()}
                 style={{
                   flex: 1.4,
@@ -727,8 +743,8 @@ export const ApprovalCommandInboxDrawer: React.FC<ApprovalCommandInboxDrawerProp
                   color: '#0E0F12',
                   fontSize: 12,
                   fontWeight: 800,
-                  opacity: confirmLocked ? 0.45 : 1,
-                  cursor: executing ? 'wait' : confirmLocked ? 'not-allowed' : 'pointer',
+                  opacity: confirmLocked || confirmStaleOrMissing ? 0.45 : 1,
+                  cursor: executing ? 'wait' : confirmLocked || confirmStaleOrMissing ? 'not-allowed' : 'pointer',
                 }}
               >
                 {executing ? '실행 중...' : '최종 실행 확인'}

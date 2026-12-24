@@ -105,7 +105,10 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
         credentials: 'include',
         headers,
       });
-      if (scope !== fetchScopeRef.current) return;
+      if (scope !== fetchScopeRef.current) {
+        void res.body?.cancel();
+        return;
+      }
       if (!res.ok) {
         setServerReadOk(false);
         return;

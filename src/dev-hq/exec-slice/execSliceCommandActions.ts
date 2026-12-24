@@ -16,6 +16,7 @@ export function createSliceCommandActions(
   const {
     ctrlRef,
     tenantGenerationRef,
+    rehydrateStateRef,
     pack,
     setPack,
     setActivePackKey,
@@ -231,12 +232,9 @@ export function createSliceCommandActions(
         ok?: boolean;
         addedCount?: number;
         totalScanned?: number;
-        approvals?: PendingApprovalItem[];
       };
       if (gen !== tenantGenerationRef.current) return;
-      if (Array.isArray(data.approvals)) {
-        setAllApprovals(data.approvals);
-      }
+      rehydrateStateRef.current?.();
       setSyncNotice(
         data.addedCount && data.addedCount > 0
           ? `신규 결재 ${data.addedCount}건 동기화 완료 (총 스캔 ${data.totalScanned ?? data.addedCount}건)`
@@ -382,54 +380,26 @@ export function createSliceCommandActions(
     }
   };
 
-  const handleTriggerLiveMcpApproval = async () => {
-    const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    const payload = {
-      jsonrpc: '2.0',
-      id: Date.now(),
-      method: 'tools/call',
-      params: {
-        name: 'office_request_approval',
-        arguments: {
-          agentId: 'exec-cto',
-          sourceApp: 'github',
-          title: 'PR #128 프로덕션 배포 승인 요청',
-          summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
-          externalUrl: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
-        },
-      },
+  const handleTriggerLiveMcpApproval = () => {
+    const localItem: PendingApprovalItem = {
+      id: `apr_local_${Date.now()}`,
+      agentId: 'exec-cto',
+      sourceApp: 'github',
+      actionType: 'standard',
+      title: '연습용 결재 (연출)',
+      summary: '화면 반응을 보는 연습입니다. 승인해도 아무것도 실행되지 않아요.',
+      status: 'pending',
+      isSimulated: true,
     };
-    try {
-      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/mcp`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error('offline');
-    } catch {
-      const localItem: PendingApprovalItem = {
-        id: `apr_local_${Date.now()}`,
-        agentId: 'exec-cto',
-        sourceApp: 'github',
-        actionType: 'standard',
-        title: 'PR #128 프로덕션 배포 승인 요청',
-        summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
-        externalUrl: 'https://github.com/RaymandooMoon/Ainventory/pulls',
-        status: 'pending',
-        isSimulated: true,
-      };
-      setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
-      ctrlRef.current?.handlePlatformBridgeEvent({
-        agentId: 'exec-cto',
-        action: 'APPROVAL_REQUEST',
-        sourceApp: 'github',
-        sourceKind: 'staged',
-        title: localItem.title,
-        externalUrl: localItem.externalUrl,
-        deskProps: { documents: true },
-      });
-    }
+    setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
+    ctrlRef.current?.handlePlatformBridgeEvent({
+      agentId: 'exec-cto',
+      action: 'APPROVAL_REQUEST',
+      sourceApp: 'github',
+      sourceKind: 'staged',
+      title: localItem.title,
+      deskProps: { documents: true },
+    });
   };
 
   const handleApprovalDecision = async (item: PendingApprovalItem, kind: 'approve' | 'reject') => {
