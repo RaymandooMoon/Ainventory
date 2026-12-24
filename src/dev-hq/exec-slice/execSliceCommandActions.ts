@@ -15,6 +15,10 @@ export function createSliceCommandActions(
 ) {
   const {
     ctrlRef,
+    tenantGenerationRef,
+    rehydrateStateRef,
+    setSpatialToast,
+    decidingApprovalRef,
     pack,
     setPack,
     setActivePackKey,
@@ -198,16 +202,17 @@ export function createSliceCommandActions(
         action: 'WORKING',
         sourceApp: 'onboarding-test',
         sourceKind: 'staged',
-        title: `${pack.tenant.brandName} 30초 연동 테스트 신호 수신 완료`,
+        title: '[연습] 신호를 서버에 보내지 못해 화면 반응만 보여요',
         deskProps: { notebook: true, tablet: true },
       });
-      ctrlRef.current?.playSoundCue('approved');
-      return { ok: true, message: '로컬 무대 테스트 신호 반응 확인됨' };
+      ctrlRef.current?.playSoundCue('alert');
+      return { ok: false, message: '서버에 신호를 보내지 못했어요. 의장 로그인을 확인해 주세요.' };
     }
   };
 
   const handleSyncLiveApprovals = async () => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const gen = tenantGenerationRef.current;
     setSyncingApprovals(true);
     setSyncNotice(null);
     try {
@@ -220,6 +225,7 @@ export function createSliceCommandActions(
           body: JSON.stringify({ githubRepo: pack.tenant.githubRepo || undefined }),
         }
       );
+      if (gen !== tenantGenerationRef.current) return;
       if (!res.ok) {
         setSyncNotice(res.status === 401 || res.status === 503 ? '운영자 세션 또는 API 키 인증이 필요합니다.' : '실데이터 동기화 요청에 실패했습니다.');
         return;
@@ -228,26 +234,37 @@ export function createSliceCommandActions(
         ok?: boolean;
         addedCount?: number;
         totalScanned?: number;
-        approvals?: PendingApprovalItem[];
       };
-      if (Array.isArray(data.approvals)) {
-        setAllApprovals(data.approvals);
-      }
+      if (gen !== tenantGenerationRef.current) return;
+      rehydrateStateRef.current?.();
       setSyncNotice(
         data.addedCount && data.addedCount > 0
           ? `신규 결재 ${data.addedCount}건 동기화 완료 (총 스캔 ${data.totalScanned ?? data.addedCount}건)`
           : `최신 상태입니다 (열린 PR · CBT ${data.totalScanned ?? 0}건 스캔됨)`
       );
     } catch {
+      if (gen !== tenantGenerationRef.current) return;
       setSyncNotice('네트워크 연결을 확인해 주세요.');
     } finally {
-      setSyncingApprovals(false);
-      window.setTimeout(() => setSyncNotice(null), 4000);
+      if (gen === tenantGenerationRef.current) {
+        setSyncingApprovals(false);
+        window.setTimeout(() => {
+          if (gen === tenantGenerationRef.current) setSyncNotice(null);
+        }, 4000);
+      }
     }
   };
 
   const handleExecuteApproval = async (item: PendingApprovalItem, note?: string) => {
+    if (item.isSimulated) {
+      setAllApprovals((prev) =>
+        prev.map((a) => (a.id === item.id ? { ...a, status: 'approved', executionStatus: 'executed' } : a))
+      );
+      ctrlRef.current?.playSoundCue('approved');
+      return { ok: true, summary: '연출 항목을 로컬에서만 승인 처리했습니다.' };
+    }
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
+    const gen = tenantGenerationRef.current;
     try {
       const res = await fetch(
         `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/approvals/${encodeURIComponent(item.id)}/execute`,
@@ -270,7 +287,8 @@ export function createSliceCommandActions(
         approval?: PendingApprovalItem;
         execution?: { summary?: string; error?: string; manualUrl?: string | null };
       };
-      if (data.approval) {
+      // 답이 오는 사이 다른 회사로 바꿨으면 그 회사 목록에 넣지 않습니다.
+      if (data.approval && gen === tenantGenerationRef.current) {
         setAllApprovals((prev) => [data.approval!, ...prev.filter((a) => a.id !== data.approval!.id)].slice(0, 25));
       }
       if (res.ok && data.ok) {
@@ -288,155 +306,111 @@ export function createSliceCommandActions(
     }
   };
 
-  const handleTriggerAdapterSample = async (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => {
-    const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    const endpoint =
-      source === 'github'
-        ? `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/github`
-        : source === 'cloudflare'
-          ? `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/cloudflare`
-          : source === 'gcp'
-            ? `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/gcp`
-            : `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/adapters/agent-tool`;
-
-    const payload =
-      source === 'github'
-        ? {
-            event: 'pull_request',
-            action: 'opened',
-            repository: { full_name: pack.tenant.githubRepo || 'RaymandooMoon/Ainventory' },
-            pull_request: {
-              number: 142,
-              title: 'Spatial AI HQ 실전 브리지 · OLED 워룸 연동',
-              html_url: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
-              user: { login: 'RaymandooMoon' },
-            },
-          }
-        : source === 'cloudflare'
-          ? {
-              alert_type: 'pages_deployment',
-              severity: 'info',
-              text: 'ainvtry.com Pages 프로덕션 배포 완료 (Edge 38ms)',
-              url: pack.tenant.probeUrl || 'https://ainvtry.com/dev-slice/',
-            }
-          : source === 'gcp'
-            ? {
-                incident: {
-                  state: 'closed',
-                  policy_name: 'Cloud Run Latency SLO',
-                  summary: 'ainventory-api 응답 지연 정상화 (p95 84ms)',
-                  url: 'https://console.cloud.google.com/run',
-                },
-              }
-            : source === 'stitch'
-              ? {
-                  source: 'stitch',
-                  phase: 'START',
-                  agentId: 'exec-ceo',
-                  screenName: 'WarRoom-HUD-v2',
-                  title: 'Google Stitch 시안 B 디자인 토큰 동기화 중',
-                  externalUrl: 'https://stitch.withgoogle.com/',
-                }
-              : {
-                  source: 'gemini-browser',
-                  phase: 'COMPLETE',
-                  agentId: 'exec-aro',
-                  title: 'Gemini 가상 브라우저 모바일 390px Visual QC PASS',
-                  externalUrl: pack.tenant.probeUrl || 'https://ainvtry.com/dev-slice/',
-                };
-
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error('offline');
-    } catch {
-      // Static preview fallback
-      ctrlRef.current?.handlePlatformBridgeEvent({
-        agentId: source === 'gemini-browser' ? 'exec-aro' : source === 'stitch' ? 'exec-ceo' : 'exec-cto',
-        action: source === 'github' ? 'APPROVAL_REQUEST' : 'WORKING',
-        sourceApp: source,
-        sourceKind: 'staged',
-        title: `${source} 실전 신호 수신 (로컬 프리뷰)`,
-        deskProps: source === 'github' ? { documents: true, tablet: true } : { tablet: true },
-      });
-    }
-  };
-
-  const handleTriggerLiveMcpApproval = async () => {
-    const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    const payload = {
-      jsonrpc: '2.0',
-      id: Date.now(),
-      method: 'tools/call',
-      params: {
-        name: 'office_request_approval',
-        arguments: {
-          agentId: 'exec-cto',
-          sourceApp: 'github',
-          title: 'PR #128 프로덕션 배포 승인 요청',
-          summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
-          externalUrl: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
-        },
-      },
-    };
-    try {
-      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/mcp`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error('offline');
-    } catch {
-      const localItem: PendingApprovalItem = {
+  /** 연습 신호는 서버로 보내지 않습니다. 실제 결재함과 연동 상태에 지어낸 값이 섞이지 않게 합니다. */
+  const handleTriggerAdapterSample = (source: 'github' | 'stitch' | 'gemini-browser' | 'cloudflare' | 'gcp') => {
+    if (source === 'github') {
+      const sample: PendingApprovalItem = {
         id: `apr_local_${Date.now()}`,
         agentId: 'exec-cto',
         sourceApp: 'github',
         actionType: 'standard',
-        title: 'PR #128 프로덕션 배포 승인 요청',
-        summary: 'E2E 136건 통과 · 번들 크기 -4% 확인됨. 승인 시 자동 머지 실행.',
-        externalUrl: 'https://github.com/RaymandooMoon/Ainventory/pulls',
+        title: '[연습] GitHub 결재가 오면 이렇게 보여요',
+        summary: '승인해도 아무것도 실행되지 않아요.',
+        externalUrl: `https://github.com/${pack.tenant.githubRepo || 'RaymandooMoon/Ainventory'}/pulls`,
         status: 'pending',
+        isSimulated: true,
       };
-      setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
-      ctrlRef.current?.handlePlatformBridgeEvent({
-        agentId: 'exec-cto',
-        action: 'APPROVAL_REQUEST',
-        sourceApp: 'github',
-        sourceKind: 'staged',
-        title: localItem.title,
-        externalUrl: localItem.externalUrl,
-        deskProps: { documents: true },
-      });
+      setAllApprovals((prev) => [sample, ...prev].slice(0, 25));
     }
+    ctrlRef.current?.handlePlatformBridgeEvent({
+      agentId: source === 'gemini-browser' ? 'exec-aro' : source === 'stitch' ? 'exec-ceo' : 'exec-cto',
+      action: source === 'github' ? 'APPROVAL_REQUEST' : 'WORKING',
+      sourceApp: source,
+      sourceKind: 'staged',
+      title: `[연습] ${source} 신호가 오면 이렇게 움직여요`,
+      deskProps: source === 'github' ? { documents: true, tablet: true } : { tablet: true },
+    });
+  };
+
+  const handleTriggerLiveMcpApproval = () => {
+    const localItem: PendingApprovalItem = {
+      id: `apr_local_${Date.now()}`,
+      agentId: 'exec-cto',
+      sourceApp: 'github',
+      actionType: 'standard',
+      title: '연습용 결재 (연출)',
+      summary: '화면 반응을 보는 연습입니다. 승인해도 아무것도 실행되지 않아요.',
+      status: 'pending',
+      isSimulated: true,
+    };
+    setAllApprovals((prev) => [localItem, ...prev].slice(0, 25));
+    ctrlRef.current?.handlePlatformBridgeEvent({
+      agentId: 'exec-cto',
+      action: 'APPROVAL_REQUEST',
+      sourceApp: 'github',
+      sourceKind: 'staged',
+      title: localItem.title,
+      deskProps: { documents: true },
+    });
   };
 
   const handleApprovalDecision = async (item: PendingApprovalItem, kind: 'approve' | 'reject') => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    setAllApprovals((prev) =>
-      prev.map((a) => (a.id === item.id ? { ...a, status: kind === 'approve' ? 'approved' : 'rejected' } : a))
-    );
-    ctrlRef.current?.playSoundCue(kind === 'approve' ? 'approved' : 'rejected');
+    const gen = tenantGenerationRef.current;
+    const markDecided = () => {
+      setAllApprovals((prev) =>
+        prev.map((a) => (a.id === item.id ? { ...a, status: kind === 'approve' ? 'approved' : 'rejected' } : a))
+      );
+      ctrlRef.current?.playSoundCue(kind === 'approve' ? 'approved' : 'rejected');
+    };
+    if (item.isSimulated) {
+      markDecided();
+      ctrlRef.current?.handlePlatformBridgeEvent({
+        agentId: item.agentId,
+        action: 'COMPLETE',
+        sourceApp: 'human-command',
+        sourceKind: 'staged',
+        title: kind === 'approve' ? '연습용 승인을 눌렀어요. 실행된 것은 없어요.' : '연습용 반려를 눌렀어요.',
+        deskProps: { documents: false },
+      });
+      return;
+    }
+    if (decidingApprovalRef.current) return;
+    decidingApprovalRef.current = item.id;
+    // 서버가 받았다고 답한 뒤에만 처리된 것으로 바꿉니다. 실패하면 결재는 그대로 남고 이유를 알립니다.
+    const failed = (reason: string) => {
+      if (gen !== tenantGenerationRef.current) return;
+      ctrlRef.current?.playSoundCue('alert');
+      setSpatialToast(`${kind === 'approve' ? '승인' : '반려'}하지 못했어요. ${reason}`);
+      window.setTimeout(() => setSpatialToast(null), 5000);
+      rehydrateStateRef.current?.();
+    };
     try {
-      await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
+      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/commands`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind, approvalId: item.id, agentId: item.agentId }),
       });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (gen !== tenantGenerationRef.current) return;
+      if (!res.ok || data?.ok === false) {
+        failed(
+          data?.error === 'APPROVAL_IN_PROGRESS'
+            ? '다른 곳에서 처리하는 중이에요. 2분 뒤에도 남아 있으면 다시 눌러 주세요.'
+            : res.status === 409
+            ? '이미 처리된 결재예요.'
+            : res.status === 401 || res.status === 403
+              ? '의장 로그인을 다시 해 주세요.'
+              : '잠시 뒤 다시 눌러 주세요.'
+        );
+        return;
+      }
+      markDecided();
     } catch {
-      ctrlRef.current?.handlePlatformBridgeEvent({
-        agentId: item.agentId,
-        action: kind === 'approve' ? 'WORKING' : 'COMPLETE',
-        sourceApp: 'human-command',
-        sourceKind: 'staged',
-        title: kind === 'approve' ? `승인 확인! "${item.title}" 즉시 실행합니다.` : `"${item.title}" 반려 확인했습니다.`,
-        deskProps: { documents: false },
-      });
+      failed('연결을 확인해 주세요.');
+    } finally {
+      decidingApprovalRef.current = null;
     }
   };
 
