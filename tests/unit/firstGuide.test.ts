@@ -1062,11 +1062,11 @@ test('reviewer point 4: record step advances only for new worn entry on today; S
     recordState
   );
 
-  // App.jsx must NOT send STATS_VIEWED on button press; StatsView sends it on mount when permitted.
+  // App.jsx counts STATS_VIEWED on result action only when stats is already shown; otherwise StatsView sends it on mount when permitted.
   const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
   assert.match(
     appSrc,
-    /if \(step === 'result'\) \{\s*navigateTab\('stats'\);\s*\}/
+    /if \(step === 'result'\) \{\s*if \(isStatsScreenShown\) \{\s*applyFirstGuideEvent\(\{ type: 'STATS_VIEWED' \}\);\s*return;\s*\}\s*navigateTab\('stats'\);\s*\}/
   );
   assert.match(
     appSrc,
@@ -1138,4 +1138,154 @@ test('reviewer point 6: sampleWearRule treats only paths starting with /seed/ as
     isSampleGarmentUnworn('//ainvtry.com/seed/cyber-black-belted-pleated-skirt.webp'),
     true
   );
+});
+
+test('final reviewer point 1: blocked demo delete shows in-drawer error, keeps drawer open, and stops before success path', () => {
+  const storeSrc = fs.readFileSync(path.join(ROOT, 'src/services/demoCalendarStore.ts'), 'utf8');
+  assert.match(
+    storeSrc,
+    /export function deleteDemoCalendarLog\(id:\s*number\):\s*boolean \{\s*return writeAll\(/
+  );
+
+  const calendarSrc = fs.readFileSync(path.join(ROOT, 'src/components/CalendarView.jsx'), 'utf8');
+  assert.match(
+    calendarSrc,
+    /const deleted = deleteDemoCalendarLog\(logId\);\s*if \(!deleted\) \{\s*triggerHaptic\('warning'\);\s*setDrawerError\(\s*tx\(\s*lang,\s*'이 브라우저에 저장하지 못했어요\. 저장 공간이나 사생활 보호 설정을 확인해 주세요\.',\s*'Could not save in this browser\. Check storage space or privacy settings\.'\s*\)\s*\);\s*return;\s*\}/
+  );
+});
+
+test('final reviewer point 2: openTodayDrawerNonce only grows and is never reset to 0', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+  assert.equal(/setOpenTodayDrawerNonce\(\s*0\s*\)/.test(appSrc), false);
+  assert.match(appSrc, /setOpenTodayDrawerNonce\(\(n\) => n \+ 1\)/);
+  assert.match(appSrc, /consumedOpenTodayDrawerNonce=\{consumedOpenTodayDrawerNonce\}/);
+  assert.match(
+    appSrc,
+    /setConsumedOpenTodayDrawerNonce\(\(prev\) => \(nextId > prev \? nextId : prev\)\)/
+  );
+
+  const calendarSrc = fs.readFileSync(path.join(ROOT, 'src/components/CalendarView.jsx'), 'utf8');
+  assert.match(calendarSrc, /openTodayDrawerNonce <= 0/);
+  assert.match(calendarSrc, /openTodayDrawerNonce <= consumedOpenTodayDrawerNonce/);
+  assert.match(calendarSrc, /openTodayDrawerNonce <= lastHandledOpenTodayNonceRef\.current/);
+  assert.match(calendarSrc, /onConsumedOpenTodayDrawer\?\.\(openTodayDrawerNonce\)/);
+});
+
+test('final reviewer point 3: App.jsx counts STATS_VIEWED when entering result or clicking result while stats is shown, never when hidden', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+  assert.match(
+    appSrc,
+    /const isStatsScreenShown = Boolean\(\s*authReady &&\s*user &&\s*!showAuthScreen &&\s*!onboardingOpen &&\s*!pendingInviteToken &&\s*!loginPortal &&\s*activeTab === 'stats' &&\s*hasUserPermission\(user, 'menu:stats'\)\s*\);/
+  );
+  assert.match(
+    appSrc,
+    /if \(currentStep === 'result' && prevStep !== 'result' && isStatsScreenShown\) \{\s*applyFirstGuideEvent\(\{ type: 'STATS_VIEWED' \}\);\s*\}/
+  );
+  assert.match(
+    appSrc,
+    /if \(step === 'result'\) \{\s*if \(isStatsScreenShown\) \{\s*applyFirstGuideEvent\(\{ type: 'STATS_VIEWED' \}\);\s*return;\s*\}\s*navigateTab\('stats'\);\s*\}/
+  );
+});
+
+test('final reviewer point 4: StatsView shows dash placeholder while outfits load for legacy outfit-only demo logs', () => {
+  const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
+  assert.match(statsSrc, /hasDemoOutfitOnlyWearLogs\(closetOwner\)/);
+  assert.match(statsSrc, /const outfitsLoading = outfitsState\.closetOwner !== closetOwner;/);
+  assert.match(
+    statsSrc,
+    /const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;/
+  );
+  assert.match(statsSrc, /utilizationLoading \? '–' : `\$\{utilizationPct\}%`/);
+  assert.match(statsSrc, /utilizationLoading=\{utilizationLoading\}/);
+
+  const widgetsSrc = fs.readFileSync(
+    path.join(ROOT, 'src/components/stats/StatsSvgWidgets.jsx'),
+    'utf8'
+  );
+  assert.match(widgetsSrc, /utilizationLoading = false/);
+  assert.match(widgetsSrc, /utilizationLoading \? '–' : `\$\{metrics\.utilizationPct\}%`/);
+  assert.match(widgetsSrc, /!utilizationLoading && metrics\.utilizationPct > 0/);
+});
+
+test('final reviewer point 5: computeGuideSaveResult compares before and after only when garment id sets match', () => {
+  const baseBefore = [
+    { id: 1, wear_count: 0 },
+    { id: 2, wear_count: 0 },
+  ];
+
+  // Same ids in a different order and mixed numeric/string representations compare cleanly.
+  const sameDifferentOrder = computeGuideSaveResult({
+    beforeGarments: baseBefore,
+    afterGarments: [
+      { id: '2', wear_count: 0 },
+      { id: 1, wear_count: 1 },
+    ],
+    savedItemIds: [1],
+    status: 'worn',
+    isSample: false,
+  });
+  assert.equal(sameDifferentOrder.confirmed, true);
+  assert.equal(sameDifferentOrder.differentCloset, false);
+  assert.equal(sameDifferentOrder.beforePct, 0);
+  assert.equal(sameDifferentOrder.afterPct, 50);
+
+  const mismatchedCases = [
+    // Added garment.
+    [
+      { id: 1, wear_count: 1 },
+      { id: 2, wear_count: 0 },
+      { id: 3, wear_count: 0 },
+    ],
+    // Removed garment.
+    [{ id: 1, wear_count: 1 }],
+    // Swapped id with same length.
+    [
+      { id: 1, wear_count: 1 },
+      { id: 9, wear_count: 0 },
+    ],
+    // Duplicate id in after snapshot.
+    [
+      { id: 1, wear_count: 1 },
+      { id: 1, wear_count: 0 },
+    ],
+    // Invalid / missing id in after snapshot.
+    [
+      { id: 1, wear_count: 1 },
+      { id: 0, wear_count: 0 },
+    ],
+  ];
+
+  for (const afterGarments of mismatchedCases) {
+    const result = computeGuideSaveResult({
+      beforeGarments: baseBefore,
+      afterGarments,
+      savedItemIds: [1],
+      status: 'worn',
+      isSample: false,
+    });
+    assert.equal(result.differentCloset, true);
+    assert.equal(result.confirmed, false);
+    assert.equal(result.utilizationChanged, false);
+    assert.equal(result.alreadyWornOnly, false);
+
+    const msg = buildFirstGuideResultMessage(result, false);
+    assert.equal(msg.ko, '기록했어요. 활용률은 이 옷장의 통계에서 볼 수 있어요.');
+    assert.equal(msg.en, "Logged. You can view utilization in this closet's stats.");
+    assert.equal(/\d/.test(msg.ko), false);
+    assert.equal(/\d/.test(msg.en), false);
+  }
+
+  // Same ids with unchanged wear count still report unconfirmed (not differentCloset).
+  const unchangedSameIds = computeGuideSaveResult({
+    beforeGarments: baseBefore,
+    afterGarments: [
+      { id: 2, wear_count: 0 },
+      { id: 1, wear_count: 0 },
+    ],
+    savedItemIds: [1],
+    status: 'worn',
+    isSample: false,
+  });
+  assert.equal(unchangedSameIds.differentCloset, false);
+  assert.equal(unchangedSameIds.confirmed, false);
 });

@@ -36,6 +36,7 @@ export function WardrobeHeroSummaryCard({
   wearLogCount = 0,
   lang = 'ko',
   bentoIndex = 0,
+  utilizationLoading = false,
 }) {
   const metrics = useMemo(() => {
     const {
@@ -75,8 +76,9 @@ export function WardrobeHeroSummaryCard({
   const clampedRatio = Math.max(0, Math.min(1, metrics.utilizationPct / 100));
   const strokeDashoffset = circumference * (1 - clampedRatio);
 
-  const statusBadge =
-    metrics.totalItems === 0
+  const statusBadge = utilizationLoading
+    ? tx(lang, '착용 기록 확인 중', 'CHECKING WEAR LOGS')
+    : metrics.totalItems === 0
       ? tx(lang, '첫 아이템 등록 대기', 'AWAITING FIRST PIECE')
       : metrics.utilizationPct >= 70
         ? tx(lang, '우수 캡슐 순환율', 'HIGH ROTATION')
@@ -88,6 +90,7 @@ export function WardrobeHeroSummaryCard({
     <article
       className="stats-bento-card stats-span-7"
       style={{ '--bento-idx': bentoIndex }}
+      aria-busy={utilizationLoading || undefined}
     >
       <div className="stats-card-head">
         <div className="stats-title-stack">
@@ -108,11 +111,15 @@ export function WardrobeHeroSummaryCard({
         <div
           className="stats-gauge-wrap"
           role="img"
-          aria-label={tx(
-            lang,
-            `옷장 활용률 ${metrics.utilizationPct}%`,
-            `Wardrobe utilization ${metrics.utilizationPct}%`
-          )}
+          aria-label={
+            utilizationLoading
+              ? tx(lang, '옷장 활용률 불러오는 중', 'Loading wardrobe utilization')
+              : tx(
+                  lang,
+                  `옷장 활용률 ${metrics.utilizationPct}%`,
+                  `Wardrobe utilization ${metrics.utilizationPct}%`
+                )
+          }
         >
           <svg className="stats-gauge-svg" viewBox="0 0 164 164">
             {/* Subtle outer dial ticks */}
@@ -138,7 +145,7 @@ export function WardrobeHeroSummaryCard({
 
             <circle className="stats-gauge-track" cx="82" cy="82" r={radius} />
 
-            {metrics.utilizationPct > 0 ? (
+            {!utilizationLoading && metrics.utilizationPct > 0 ? (
               <circle
                 className="stats-gauge-arc"
                 cx="82"
@@ -162,7 +169,9 @@ export function WardrobeHeroSummaryCard({
           </svg>
 
           <div className="stats-gauge-center">
-            <strong className="stats-gauge-pct">{metrics.utilizationPct}%</strong>
+            <strong className="stats-gauge-pct">
+              {utilizationLoading ? '–' : `${metrics.utilizationPct}%`}
+            </strong>
             <span className="stats-gauge-caption">
               {tx(lang, '옷장 활용률', 'UTILIZATION')}
             </span>
@@ -176,11 +185,13 @@ export function WardrobeHeroSummaryCard({
             </span>
             <strong className="stats-kpi-value">{metrics.totalItems}</strong>
             <span className="stats-kpi-note">
-              {tx(
-                lang,
-                `${metrics.wornItems}벌 착용`,
-                `${metrics.wornItems} pieces worn`
-              )}
+              {utilizationLoading
+                ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                : tx(
+                    lang,
+                    `${metrics.wornItems}벌 착용`,
+                    `${metrics.wornItems} pieces worn`
+                  )}
             </span>
           </div>
 
@@ -202,13 +213,17 @@ export function WardrobeHeroSummaryCard({
             <span className="stats-kpi-label">
               {tx(lang, '누적 착용 횟수', 'Total Wears')}
             </span>
-            <strong className="stats-kpi-value">{metrics.totalWears}</strong>
+            <strong className="stats-kpi-value">
+              {utilizationLoading ? '–' : metrics.totalWears}
+            </strong>
             <span className="stats-kpi-note">
-              {tx(
-                lang,
-                `아이템당 평균 ${metrics.avgWearPerItem}회`,
-                `Avg ${metrics.avgWearPerItem} / piece`
-              )}
+              {utilizationLoading
+                ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                : tx(
+                    lang,
+                    `아이템당 평균 ${metrics.avgWearPerItem}회`,
+                    `Avg ${metrics.avgWearPerItem} / piece`
+                  )}
             </span>
           </div>
 
@@ -217,12 +232,18 @@ export function WardrobeHeroSummaryCard({
               {tx(lang, '평균 착용 단가', 'Avg. Cost / Wear')}
             </span>
             <strong className="stats-kpi-value">
-              {metrics.avgCpw > 0 ? formatKRW(metrics.avgCpw) : '—'}
+              {utilizationLoading
+                ? '–'
+                : metrics.avgCpw > 0
+                  ? formatKRW(metrics.avgCpw)
+                  : '—'}
             </strong>
             <span className="stats-kpi-note">
-              {metrics.avgCpw > 0
-                ? tx(lang, '1회 착용 기준 효율', 'Active CPW efficiency')
-                : tx(lang, '착용 기록 시 자동 산출', 'Unlocks on wear log')}
+              {utilizationLoading
+                ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                : metrics.avgCpw > 0
+                  ? tx(lang, '1회 착용 기준 효율', 'Active CPW efficiency')
+                  : tx(lang, '착용 기록 시 자동 산출', 'Unlocks on wear log')}
             </span>
           </div>
         </div>

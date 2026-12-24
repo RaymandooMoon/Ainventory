@@ -86,8 +86,8 @@ export function saveDemoCalendarLog(
   return row;
 }
 
-export function deleteDemoCalendarLog(id: number): void {
-  writeAll(readAll().filter((row) => Number(row.id) !== Number(id)));
+export function deleteDemoCalendarLog(id: number): boolean {
+  return writeAll(readAll().filter((row) => Number(row.id) !== Number(id)));
 }
 
 // 샘플 계정에서는 브라우저에 저장된 캘린더 기록까지 반영해 캘린더 화면과 건수를 맞춥니다.
@@ -167,6 +167,20 @@ function lookupOutfitItemIds(
   return Array.isArray(found) ? found : [];
 }
 
+function getPositiveNumericIds(ids: unknown): number[] {
+  if (!Array.isArray(ids)) return [];
+  return ids.map(Number).filter((id) => Number.isFinite(id) && id > 0);
+}
+
+export function hasDemoOutfitOnlyWearLogs(closetOwner: string): boolean {
+  return listDemoCalendarLogs(closetOwner).some((log) => {
+    if (log.status !== 'worn') return false;
+    if (getPositiveNumericIds(log.item_ids).length > 0) return false;
+    const outfitId = Number(log.outfit_id);
+    return Number.isFinite(outfitId) && outfitId > 0;
+  });
+}
+
 /**
  * 샘플 계정에서 "착용"으로 기록한 옷은 서버가 아니라 이 브라우저에만 남습니다.
  * 통계 화면도 같은 기록을 세어, 안내가 말한 활용률과 화면의 숫자가 같게 합니다.
@@ -182,15 +196,11 @@ export function withDemoWearLogs<
   const wornTimes = new Map<number, number>();
   for (const log of listDemoCalendarLogs(closetOwner)) {
     if (log.status !== 'worn') continue;
-    const directIds = Array.isArray(log.item_ids)
-      ? log.item_ids.map(Number).filter((id) => Number.isFinite(id) && id > 0)
-      : [];
+    const directIds = getPositiveNumericIds(log.item_ids);
     const resolvedIds =
       directIds.length > 0
         ? directIds
-        : lookupOutfitItemIds(log.outfit_id, outfitItemsById)
-            .map(Number)
-            .filter((id) => Number.isFinite(id) && id > 0);
+        : getPositiveNumericIds(lookupOutfitItemIds(log.outfit_id, outfitItemsById));
     for (const id of new Set(resolvedIds)) {
       wornTimes.set(id, (wornTimes.get(id) || 0) + 1);
     }

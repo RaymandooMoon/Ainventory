@@ -1336,6 +1336,7 @@ export default function App() {
     })
   );
   const [openTodayDrawerNonce, setOpenTodayDrawerNonce] = useState(0);
+  const [consumedOpenTodayDrawerNonce, setConsumedOpenTodayDrawerNonce] = useState(0);
 
   useEffect(() => {
     if (!authReady || showAuthScreen || !user || garmentsLoading) return undefined;
@@ -1458,8 +1459,10 @@ export default function App() {
     [firstGuideClosetKey, applyFirstGuideEvent]
   );
 
-  const handleConsumedOpenTodayDrawer = useCallback(() => {
-    setOpenTodayDrawerNonce(0);
+  const handleConsumedOpenTodayDrawer = useCallback((handledNonce) => {
+    const nextId = Number(handledNonce);
+    if (!Number.isFinite(nextId) || nextId <= 0) return;
+    setConsumedOpenTodayDrawerNonce((prev) => (nextId > prev ? nextId : prev));
   }, []);
 
   const selectedGarment = useMemo(() => {
@@ -1712,6 +1715,17 @@ export default function App() {
     [appBasePath, isEmbedMode, user, visibleTabs]
   );
 
+  const isStatsScreenShown = Boolean(
+    authReady &&
+      user &&
+      !showAuthScreen &&
+      !onboardingOpen &&
+      !pendingInviteToken &&
+      !loginPortal &&
+      activeTab === 'stats' &&
+      hasUserPermission(user, 'menu:stats')
+  );
+
   const handleFirstGuideAction = useCallback(() => {
     const step = activeFirstGuideState?.step;
     if (step === 'look') {
@@ -1730,6 +1744,10 @@ export default function App() {
       return;
     }
     if (step === 'result') {
+      if (isStatsScreenShown) {
+        applyFirstGuideEvent({ type: 'STATS_VIEWED' });
+        return;
+      }
       navigateTab('stats');
     }
   }, [
@@ -1737,12 +1755,23 @@ export default function App() {
     activeTab,
     activeLookItemIds,
     applyFirstGuideEvent,
+    isStatsScreenShown,
     navigateTab,
   ]);
 
   const handleStatsViewed = useCallback(() => {
     applyFirstGuideEvent({ type: 'STATS_VIEWED' });
   }, [applyFirstGuideEvent]);
+
+  const prevFirstGuideStepRef = useRef(null);
+  useEffect(() => {
+    const currentStep = activeFirstGuideState?.step ?? null;
+    const prevStep = prevFirstGuideStepRef.current;
+    prevFirstGuideStepRef.current = currentStep;
+    if (currentStep === 'result' && prevStep !== 'result' && isStatsScreenShown) {
+      applyFirstGuideEvent({ type: 'STATS_VIEWED' });
+    }
+  }, [activeFirstGuideState?.step, isStatsScreenShown, applyFirstGuideEvent]);
 
   const handleFirstGuideDismiss = useCallback(() => {
     applyFirstGuideEvent({ type: 'DISMISS' });
@@ -3251,6 +3280,7 @@ export default function App() {
               onRequestPremiumFeature={handleRequestPremiumFeature}
               showToast={showToast}
               openTodayDrawerNonce={openTodayDrawerNonce}
+              consumedOpenTodayDrawerNonce={consumedOpenTodayDrawerNonce}
               onConsumedOpenTodayDrawer={handleConsumedOpenTodayDrawer}
               onEntrySaved={handleCalendarEntrySaved}
               preferredLookItemIds={

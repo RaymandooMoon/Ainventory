@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
   buildDemoOutfitItemsMap,
+  deleteDemoCalendarLog,
+  hasDemoOutfitOnlyWearLogs,
   saveDemoCalendarLog,
   withDemoWearLogs,
 } from '../../src/services/demoCalendarStore.ts';
@@ -157,4 +159,99 @@ test('withDemoWearLogs counts outfit-only legacy logs when an outfit lookup is p
     withDemoWearLogs(garments, 'sample', { 101: [1, 4], 102: [3] }).map((g) => g.wear_count),
     [2, 1, 0, 1]
   );
+});
+
+test('deleteDemoCalendarLog returns true on success and false when storage cannot write or is unavailable', () => {
+  const saved = entry('worn', 'sample', [1, 2]);
+  assert.ok(saved);
+  assert.equal(deleteDemoCalendarLog(saved.id), true);
+  assert.deepEqual(
+    withDemoWearLogs(
+      [
+        { id: 1, wear_count: 0 },
+        { id: 2, wear_count: 0 },
+      ],
+      'sample'
+    ).map((g) => g.wear_count),
+    [0, 0]
+  );
+
+  const kept = entry('worn', 'sample', [1]);
+  assert.ok(kept);
+  const previousRaw = store.get('ainventory_demo_calendar_v1') ?? null;
+
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: () => previousRaw,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    },
+  });
+  assert.equal(deleteDemoCalendarLog(kept.id), false);
+
+  delete (globalThis as { localStorage?: unknown }).localStorage;
+  assert.equal(deleteDemoCalendarLog(kept.id), false);
+});
+
+test('hasDemoOutfitOnlyWearLogs detects legacy worn outfit-only logs per closet', () => {
+  assert.equal(hasDemoOutfitOnlyWearLogs('sample'), false);
+
+  // Planned outfit-only log does not affect wear utilization.
+  saveDemoCalendarLog({
+    closet_owner: 'sample',
+    worn_date: '2026-12-20',
+    outfit_id: 101,
+    status: 'planned',
+    item_ids: [],
+    weather_summary: '',
+    temp_c: null,
+    note: '',
+  });
+  assert.equal(hasDemoOutfitOnlyWearLogs('sample'), false);
+
+  // Worn log with direct item_ids does not depend on outfits lookup.
+  saveDemoCalendarLog({
+    closet_owner: 'sample',
+    worn_date: '2026-12-21',
+    outfit_id: 101,
+    status: 'worn',
+    item_ids: [1, 2],
+    weather_summary: '',
+    temp_c: null,
+    note: '',
+  });
+  assert.equal(hasDemoOutfitOnlyWearLogs('sample'), false);
+
+  // Worn outfit-only log in another closet does not affect 'sample'.
+  saveDemoCalendarLog({
+    closet_owner: 'other',
+    worn_date: '2026-12-22',
+    outfit_id: 102,
+    status: 'worn',
+    item_ids: [],
+    weather_summary: '',
+    temp_c: null,
+    note: '',
+  });
+  assert.equal(hasDemoOutfitOnlyWearLogs('sample'), false);
+  assert.equal(hasDemoOutfitOnlyWearLogs('other'), true);
+
+  // Worn log with only invalid item_ids (0) and a positive outfit_id counts as outfit-only.
+  saveDemoCalendarLog({
+    closet_owner: 'sample',
+    worn_date: '2026-12-23',
+    outfit_id: 103,
+    status: 'worn',
+    item_ids: [0],
+    weather_summary: '',
+    temp_c: null,
+    note: '',
+  });
+  assert.equal(hasDemoOutfitOnlyWearLogs('sample'), true);
+
+  // Unavailable storage fails closed to false.
+  delete (globalThis as { localStorage?: unknown }).localStorage;
+  assert.equal(hasDemoOutfitOnlyWearLogs('sample'), false);
 });

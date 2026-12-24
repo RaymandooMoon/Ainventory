@@ -109,6 +109,7 @@ export default function CalendarView({
   onRequestPremiumFeature,
   showToast,
   openTodayDrawerNonce = 0,
+  consumedOpenTodayDrawerNonce = 0,
   onConsumedOpenTodayDrawer,
   onEntrySaved,
   preferredLookItemIds = null,
@@ -142,8 +143,9 @@ export default function CalendarView({
 
   useEffect(() => {
     if (
-      !openTodayDrawerNonce ||
-      openTodayDrawerNonce === lastHandledOpenTodayNonceRef.current
+      openTodayDrawerNonce <= 0 ||
+      openTodayDrawerNonce <= consumedOpenTodayDrawerNonce ||
+      openTodayDrawerNonce <= lastHandledOpenTodayNonceRef.current
     ) {
       return;
     }
@@ -152,8 +154,13 @@ export default function CalendarView({
     setSelectedDate(todayStr);
     setDrawerEntryId('new');
     setDrawerOpen(true);
-    onConsumedOpenTodayDrawer?.();
-  }, [openTodayDrawerNonce, todayStr, onConsumedOpenTodayDrawer]);
+    onConsumedOpenTodayDrawer?.(openTodayDrawerNonce);
+  }, [
+    openTodayDrawerNonce,
+    consumedOpenTodayDrawerNonce,
+    todayStr,
+    onConsumedOpenTodayDrawer,
+  ]);
   const isMemberAccount = Boolean(
     user &&
       Number(user.id) > 0 &&
@@ -627,7 +634,18 @@ export default function CalendarView({
     setDrawerError('');
     try {
       if (browserOnlyCalendar) {
-        deleteDemoCalendarLog(logId);
+        const deleted = deleteDemoCalendarLog(logId);
+        if (!deleted) {
+          triggerHaptic('warning');
+          setDrawerError(
+            tx(
+              lang,
+              '이 브라우저에 저장하지 못했어요. 저장 공간이나 사생활 보호 설정을 확인해 주세요.',
+              'Could not save in this browser. Check storage space or privacy settings.'
+            )
+          );
+          return;
+        }
       } else {
         await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
       }

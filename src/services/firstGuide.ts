@@ -409,9 +409,51 @@ export function transitionFirstGuideState(
   return state;
 }
 
+function extractComparableGarmentIdSet(
+  garments: readonly GarmentWearLike[]
+): Set<string> | null {
+  const ids = new Set<string>();
+  for (const garment of garments) {
+    const rawId = garment.id;
+    let key: string | null = null;
+    if (typeof rawId === 'number') {
+      if (Number.isFinite(rawId) && rawId > 0) key = String(rawId);
+    } else if (typeof rawId === 'string') {
+      const trimmed = rawId.trim();
+      if (trimmed) {
+        const numeric = Number(trimmed);
+        if (Number.isFinite(numeric)) {
+          if (numeric > 0) key = String(numeric);
+        } else {
+          key = trimmed;
+        }
+      }
+    }
+    if (!key || ids.has(key)) return null;
+    ids.add(key);
+  }
+  return ids;
+}
+
+function haveSameGarmentIds(
+  beforeList: readonly GarmentWearLike[],
+  afterList: readonly GarmentWearLike[]
+): boolean {
+  if (beforeList.length !== afterList.length) return false;
+  const beforeIds = extractComparableGarmentIdSet(beforeList);
+  const afterIds = extractComparableGarmentIdSet(afterList);
+  if (!beforeIds || !afterIds || beforeIds.size !== afterIds.size) return false;
+  for (const id of beforeIds) {
+    if (!afterIds.has(id)) return false;
+  }
+  return true;
+}
+
 /**
  * Computes before/after utilization numbers from real garment snapshots
  * (server garments for members, or withDemoWearLogs snapshots for sample visitors).
+ * Compares before and after only when both lists hold the same garment ids;
+ * when they differ, returns the numberless different-closet result.
  * When wear counts did not increase or afterGarments is unavailable, marks confirmed = false
  * instead of estimating.
  */
@@ -446,30 +488,35 @@ export function computeGuideSaveResult(input: {
     };
   }
 
-  const hasAfterSnapshot = Array.isArray(input.afterGarments);
-  const beforeTotalWears = sumGarmentWearCounts(beforeList);
-  const afterTotalWears = hasAfterSnapshot ? sumGarmentWearCounts(input.afterGarments) : beforeTotalWears;
-  const wearCountIncreased = hasAfterSnapshot && afterTotalWears > beforeTotalWears;
-
-  if (wearCountIncreased) {
-    const afterMetrics = computeWardrobeUtilization(input.afterGarments);
-    const utilizationChanged =
-      afterMetrics.utilizationPct !== beforeMetrics.utilizationPct ||
-      afterMetrics.wornCount !== beforeMetrics.wornCount;
-    return {
-      beforePct: beforeMetrics.utilizationPct,
-      afterPct: afterMetrics.utilizationPct,
-      beforeWornCount: beforeMetrics.wornCount,
-      afterWornCount: afterMetrics.wornCount,
-      totalCount: afterMetrics.totalCount,
-      status: 'worn',
-      utilizationChanged,
-      alreadyWornOnly: beforeMetrics.totalCount > 0 && !utilizationChanged,
-      computedFromSample: false,
-      confirmed: true,
-      differentCloset: false,
-      savedItemIds,
-    };
+  const afterList = Array.isArray(input.afterGarments)
+    ? input.afterGarments.filter((g): g is GarmentWearLike => Boolean(g && typeof g === 'object'))
+    : null;
+  if (afterList) {
+    if (!haveSameGarmentIds(beforeList, afterList)) {
+      return createDifferentClosetSaveResult(savedItemIds);
+    }
+    const beforeTotalWears = sumGarmentWearCounts(beforeList);
+    const afterTotalWears = sumGarmentWearCounts(afterList);
+    if (afterTotalWears > beforeTotalWears) {
+      const afterMetrics = computeWardrobeUtilization(afterList);
+      const utilizationChanged =
+        afterMetrics.utilizationPct !== beforeMetrics.utilizationPct ||
+        afterMetrics.wornCount !== beforeMetrics.wornCount;
+      return {
+        beforePct: beforeMetrics.utilizationPct,
+        afterPct: afterMetrics.utilizationPct,
+        beforeWornCount: beforeMetrics.wornCount,
+        afterWornCount: afterMetrics.wornCount,
+        totalCount: afterMetrics.totalCount,
+        status: 'worn',
+        utilizationChanged,
+        alreadyWornOnly: beforeMetrics.totalCount > 0 && !utilizationChanged,
+        computedFromSample: false,
+        confirmed: true,
+        differentCloset: false,
+        savedItemIds,
+      };
+    }
   }
 
   return {

@@ -13,6 +13,7 @@ import {
 import {
   buildDemoOutfitItemsMap,
   countEffectiveCalendarLogs,
+  hasDemoOutfitOnlyWearLogs,
   withDemoWearLogs,
 } from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
@@ -91,8 +92,14 @@ export default function StatsView({
     onStatsViewedRef.current?.();
   }, [canViewStats]);
 
-  const activeOutfits = outfitsState.closetOwner === closetOwner ? outfitsState.list : [];
+  const outfitsLoading = outfitsState.closetOwner !== closetOwner;
+  const activeOutfits = outfitsLoading ? [] : outfitsState.list;
   const activeOutfitCount = activeOutfits.length;
+  const hasOutfitOnlyWearLogs = useMemo(
+    () => (isSiteDemo && outfitsLoading ? hasDemoOutfitOnlyWearLogs(closetOwner) : false),
+    [isSiteDemo, outfitsLoading, closetOwner]
+  );
+  const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;
   const outfitItemsMap = useMemo(
     () => (isSiteDemo ? buildDemoOutfitItemsMap(activeOutfits) : null),
     [activeOutfits, isSiteDemo]
@@ -288,7 +295,11 @@ export default function StatsView({
               </span>
             </article>
 
-            <article className="stats-mindful-card" data-stats-utilization-card="true">
+            <article
+              className="stats-mindful-card"
+              data-stats-utilization-card="true"
+              aria-busy={utilizationLoading || undefined}
+            >
               <span className="stats-mindful-label">
                 {tx(lang, '옷장 활용률', 'Closet Utilization')}
               </span>
@@ -302,26 +313,32 @@ export default function StatsView({
                     stroke="var(--bg-tertiary)"
                     strokeWidth="7"
                   />
-                  <circle
-                    cx="42"
-                    cy="42"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--ink-primary)"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringDashOffset}
-                  />
+                  {!utilizationLoading && (
+                    <circle
+                      cx="42"
+                      cy="42"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="var(--ink-primary)"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringDashOffset}
+                    />
+                  )}
                 </svg>
-                <strong className="stats-mini-ring-pct">{utilizationPct}%</strong>
+                <strong className="stats-mini-ring-pct">
+                  {utilizationLoading ? '–' : `${utilizationPct}%`}
+                </strong>
               </div>
               <span className="stats-mindful-note" style={{ justifyContent: 'center' }}>
-                {tx(
-                  lang,
-                  `${wornItemsCount} / ${garments.length}벌 착용 완료`,
-                  `${wornItemsCount} / ${garments.length} worn`
-                )}
+                {utilizationLoading
+                  ? tx(lang, '착용 기록 확인 중', 'Checking wear logs')
+                  : tx(
+                      lang,
+                      `${wornItemsCount} / ${garments.length}벌 착용 완료`,
+                      `${wornItemsCount} / ${garments.length} worn`
+                    )}
               </span>
             </article>
           </div>
@@ -419,6 +436,7 @@ export default function StatsView({
           wearLogCount={wearLogCount}
           lang={lang}
           bentoIndex={0}
+          utilizationLoading={utilizationLoading}
         />
 
         {/* 2. Personal Palette & Body Profile Card (Span 5 — preserves .hig-stats-skin-card contract) */}
