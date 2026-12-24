@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronRight,
   ExternalLink,
   Layers,
   Loader2,
@@ -26,6 +27,7 @@ import {
 } from '../contracts/carbonDesignContract.ts';
 import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
@@ -79,8 +81,11 @@ import NearbyCareMapModal from './NearbyCareMapModal.jsx';
 import PickupRequestSheet from './PickupRequestSheet.tsx';
 import ResaleListingKitModal from './ResaleListingKitModal.tsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
+import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
 import '../styles/garmentAcquisition.css';
 import './StoreQuickCheckModal.css';
+
+const GarmentLifeSheet = lazyWithChunkRetry(() => import('./life/GarmentLifeSheet.tsx'));
 
 function resolveAssetUrl(rawUrl, category = 'top', subcategory = 'knit') {
   const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
@@ -184,6 +189,7 @@ function ItemDetailContent({
   onDeleted,
   onPromotedToCloset,
   onTryInOutfits,
+  onOpenCalendar,
   onRequestPremiumFeature,
   onXpAwarded,
   onProgressionUpdated,
@@ -269,11 +275,13 @@ function ItemDetailContent({
   const promoteReceiptInputRef = useRef(null);
   const [promoting, setPromoting] = useState(false);
   const [careMapOpen, setCareMapOpen] = useState(false);
+  const [lifeSheetOpen, setLifeSheetOpen] = useState(false);
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
   const [pickupConfig, setPickupConfig] = useState({ enabled: false, preview: false });
   const [pickupSheetOpen, setPickupSheetOpen] = useState(false);
+  const laundryClosetKey = garment.closet_owner || activeRealClosetKey || 'sample';
   const [inLaundryBasket, setInLaundryBasket] = useState(() =>
-    loadLaundryBasket().garmentIds.includes(Number(garment.id))
+    loadLaundryBasket(laundryClosetKey).garmentIds.includes(Number(garment.id))
   );
   const [memo, setMemo] = useState(() => initialDisplayMemo);
   const [hasStrap, setHasStrap] = useState(() => Boolean(initialBagSpec.has_strap));
@@ -285,13 +293,17 @@ function ItemDetailContent({
   const [refiningStudio, setRefiningStudio] = useState(false);
 
   useEffect(() => {
+    const cleanCloset = String(laundryClosetKey || '').trim();
     const syncBasket = (ev) => {
-      const next = ev?.detail || loadLaundryBasket();
+      const detail = ev?.detail;
+      if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+      if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      const next = loadLaundryBasket(laundryClosetKey);
       setInLaundryBasket(next.garmentIds.includes(Number(garment.id)));
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
     return () => window.removeEventListener(LAUNDRY_BASKET_EVENT, syncBasket);
-  }, [garment.id]);
+  }, [garment.id, laundryClosetKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -809,6 +821,48 @@ function ItemDetailContent({
           </span>
         </div>
       </div>
+
+      {/* Garment Life Entry ("이 옷의 시작과 끝") - owned items only */}
+      {!isWishlistItem && (
+        <button
+          type="button"
+          data-open-garment-life-btn="true"
+          onClick={() => {
+            triggerHaptic('selection');
+            setLifeSheetOpen(true);
+          }}
+          style={{
+            width: '100%',
+            minHeight: 52,
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-md, 14px)',
+            border: '1px solid var(--card-border)',
+            background: 'var(--bg-surface)',
+            color: 'var(--ink-primary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            textAlign: 'left',
+            cursor: 'pointer',
+            touchAction: 'manipulation',
+          }}
+        >
+          <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: '-0.015em' }}>
+              {tx(lang, '이 옷의 시작과 끝', 'Garment Life')}
+            </span>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+              {tx(
+                lang,
+                '구매 · 착용 · 세탁 · 수선 · 넘겨주기',
+                'Purchase · Wear · Wash · Repair · Hand-over'
+              )}
+            </span>
+          </span>
+          <ChevronRight size={18} aria-hidden="true" style={{ flexShrink: 0, color: 'var(--ink-muted)' }} />
+        </button>
+      )}
 
       {/* Variant A Inventory Rarity & Live Physical Possession Verification */}
       {!isWishlistItem && (
@@ -2097,13 +2151,12 @@ function ItemDetailContent({
                 onClick={() => {
                   if (!guardUserPermission(user, 'btn:closet:laundry')) return;
                   triggerHaptic('selection');
-                  const { state, added } = toggleLaundryBasketItem(Number(garment.id));
-                  setInLaundryBasket(added);
-                  void pushLaundryBasketToServer(
-                    garment.closet_owner || activeRealClosetKey || 'sample',
-                    state,
-                    apiFetch
+                  const { state, added } = toggleLaundryBasketItem(
+                    Number(garment.id),
+                    laundryClosetKey
                   );
+                  setInLaundryBasket(added);
+                  void pushLaundryBasketToServer(laundryClosetKey, state, apiFetch);
                   showToast?.(
                     added
                       ? tx(lang, '스마트 세탁 바구니에 담았습니다.', 'Added to Smart Laundry Basket.')
@@ -2261,6 +2314,28 @@ function ItemDetailContent({
         lang={lang}
         showToast={showToast}
       />
+
+      {!isWishlistItem && lifeSheetOpen && (
+        <Suspense fallback={null}>
+          <GarmentLifeSheet
+            open={lifeSheetOpen}
+            onClose={() => setLifeSheetOpen(false)}
+            user={user}
+            garment={garment}
+            closetGarments={closetGarments}
+            realClosets={realClosets}
+            lang={lang}
+            onOpenCalendar={() => {
+              setLifeSheetOpen(false);
+              onOpenCalendar?.();
+            }}
+            onGarmentsUpdated={(updatedList) => {
+              updatedList.forEach((item) => onUpdated?.(item));
+            }}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
@@ -2278,6 +2353,7 @@ export default function ItemDetailSheet({
   onDeleted,
   onPromotedToCloset,
   onTryInOutfits,
+  onOpenCalendar,
   onRequestPremiumFeature,
   onXpAwarded,
   onProgressionUpdated,
@@ -2311,6 +2387,7 @@ export default function ItemDetailSheet({
         onDeleted={onDeleted}
         onPromotedToCloset={onPromotedToCloset}
         onTryInOutfits={onTryInOutfits}
+        onOpenCalendar={onOpenCalendar}
         onRequestPremiumFeature={onRequestPremiumFeature}
         onXpAwarded={onXpAwarded}
         onProgressionUpdated={onProgressionUpdated}

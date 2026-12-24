@@ -159,6 +159,12 @@ import './styles/inventoryRarity.css';
 import './styles/alwaysOnAi.css';
 import { fetchProgressionSnapshot } from './services/possessionCaptureService.ts';
 import { clearCachedClosetAiHistory } from './services/closetAiHistoryStore.ts';
+import {
+  LAUNDRY_BASKET_EVENT,
+  consumeLaundryCompletionNotice,
+  formatLaundryCompletionSkipNotice,
+} from './services/laundryBasketStore.ts';
+import { createAfterStatusCapsule } from './utils/afterStatusCapsule.ts';
 import LevelUpToast from './components/progression/LevelUpToast.tsx';
 import WeatherGlassThreeHost from './components/ui/WeatherGlassThreeHost.tsx';
 import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
@@ -1181,6 +1187,36 @@ export default function App() {
   const personalCalendarCloset = user?.defaultCloset || activeCloset;
   const wishlistClosetKey =
     closetsOverview.wishlistCloset?.closetKey || user?.wishlistClosetKey || null;
+
+  useEffect(() => {
+    if (!isAuthenticatedMember || !activeCloset || activeCloset === 'sample') return undefined;
+    const cleanCloset = String(activeCloset).trim();
+    const showPendingLaundryNotice = () => {
+      const notice = consumeLaundryCompletionNotice(cleanCloset);
+      const message = formatLaundryCompletionSkipNotice(notice, langRef.current);
+      if (!message) return;
+      triggerHaptic('warning');
+      showToast(message);
+    };
+    // Wait for the message of the action itself, or it would cover this one
+    const laundryNotice = createAfterStatusCapsule(showPendingLaundryNotice);
+    laundryNotice.schedule();
+    const onLaundryChanged = (ev) => {
+      if (ev?.type !== 'storage') {
+        const detail = ev?.detail;
+        if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+        if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      }
+      laundryNotice.schedule();
+    };
+    window.addEventListener(LAUNDRY_BASKET_EVENT, onLaundryChanged);
+    window.addEventListener('storage', onLaundryChanged);
+    return () => {
+      laundryNotice.cancel();
+      window.removeEventListener(LAUNDRY_BASKET_EVENT, onLaundryChanged);
+      window.removeEventListener('storage', onLaundryChanged);
+    };
+  }, [isAuthenticatedMember, activeCloset, showToast]);
 
   // Quietly pre-warm sample garments & active landing chunk during browser idle while user is on Login screen
   useEffect(() => {
@@ -3405,6 +3441,10 @@ export default function App() {
             onDeleted={handleGarmentDeleted}
             onPromotedToCloset={handleGarmentPromotedToCloset}
             onTryInOutfits={handleTryInOutfits}
+            onOpenCalendar={() => {
+              setSelectedItemId(null);
+              navigateTab('calendar');
+            }}
             onRequestPremiumFeature={handleRequestPremiumFeature}
             onXpAwarded={(award) => setRecentXpAward(award)}
             onProgressionUpdated={(nextProg) => setProgression(nextProg)}

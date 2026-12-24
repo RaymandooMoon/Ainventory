@@ -115,6 +115,7 @@ import { registerMapsRoutes } from './routes/mapsRoutes.js';
 import { registerGarmentIngestRoutes } from './routes/garmentIngestRoutes.js';
 import { registerGarmentCrudRoutes } from './routes/garmentCrudRoutes.js';
 import { registerGarmentItemRoutes } from './routes/garmentItemRoutes.js';
+import { registerGarmentLifeRoutes } from './routes/garmentLifeRoutes.js';
 import { registerShoppingRoutes } from './routes/shoppingRoutes.js';
 import { registerOutfitRoutes } from './routes/outfitRoutes.js';
 import { registerCalendarRoutes } from './routes/calendarRoutes.js';
@@ -159,6 +160,7 @@ import {
   ensureScaleGuardTables,
 } from './rateLimitStore.js';
 import { ensureClosetAiHistoryTables } from './closetAiHistoryRepository.js';
+import { ensureGarmentLifeEventTable } from './garmentLifeEventService.js';
 import { ensureIdempotencyTable } from './idempotencyStore.js';
 import { ensurePickupTables, isPickupRequestsEnabled } from './pickupService.js';
 import { hashSessionToken, sessionTokenLookupKeys } from './sessionTokenStore.js';
@@ -186,6 +188,7 @@ await ensureMcpOAuthTables(db);
 await ensureAuthenticityTables(db);
 await ensureMinigameLeaderboardTable(db);
 await ensurePickupTables(db);
+await ensureGarmentLifeEventTable(db);
 
 // Curated 4-Season + Multi-Part Accessories & Jewelry Capsule Catalog
 export const SAMPLE_CAPSULE_CATALOG = [
@@ -1950,6 +1953,15 @@ export function createApiRouter(options = {}) {
     saveDataUrlImage,
     unlinkUploadIfUnreferenced,
   });
+  registerGarmentLifeRoutes(router, {
+    requireStrictUserAuth,
+    requirePermission,
+    resolveAuthorizedClosets,
+    canWriteClosetOwner,
+    ...(typeof options.getGarmentLifeToday === 'function'
+      ? { getTodayIso: options.getGarmentLifeToday }
+      : {}),
+  });
 
   registerShoppingRoutes(router, {
     requireStrictUserAuth,
@@ -2018,6 +2030,9 @@ export function createApiRouter(options = {}) {
     requirePermission,
     resolveAuthorizedClosets,
     checkDistributedRateLimit,
+    ...(typeof options.getGarmentLifeToday === 'function'
+      ? { getTodayIso: options.getGarmentLifeToday }
+      : {}),
   });
 
   // Admin core routes (overview, users, RBAC, demo reset, newsletter subscribers)

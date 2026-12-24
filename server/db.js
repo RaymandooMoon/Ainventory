@@ -21,6 +21,10 @@ import {
   ensureRbacSchemaAndSeeds,
 } from './rbac.js';
 import { ensureClosetSchemaAndBackfill } from './closetService.js';
+import {
+  deleteGarmentLifeEventsForClosets,
+  ensureGarmentLifeEventTable,
+} from './garmentLifeEventService.js';
 import { ensurePickupTables } from './pickupService.js';
 import { createStorageAdapter } from './storageAdapter.js';
 import {
@@ -1625,6 +1629,7 @@ export async function initDb() {
         // Non-fatal if advisory lock is unavailable
       }
     }
+    await ensureGarmentLifeEventTable(targetDb);
     await targetDb.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY,
@@ -1638,6 +1643,7 @@ export async function initDb() {
       ['20261201_003_wave3_vton_billing', 'Wave 3 vton_jobs, subscriptions & payment_events'],
       ['20261201_004_wave4_push_scale', 'Wave 4 push_subscriptions, notification_prefs & rate_limit_buckets'],
       ['20261222_005_pickup_requests', 'Doorstep pickup requests & consent tables'],
+      ['20261224_006_garment_life_events', 'Garment wash and repair life event history'],
     ];
     const nowIso = new Date().toISOString();
     const recordMigration = targetDb.prepare(
@@ -1765,6 +1771,7 @@ export async function seedIfEmpty(forceReset = false) {
   await db.transaction(async () => {
     if (forceReset) {
       // Never wipe real users' personal closets; only reset demo/sample closets!
+      await deleteGarmentLifeEventsForClosets(db, ['husband', 'wife', 'sample']);
       await db.exec(`
         DELETE FROM shopping_checks WHERE closet_owner IN ('husband', 'wife', 'sample');
         DELETE FROM wear_logs WHERE closet_owner IN ('husband', 'wife', 'sample');

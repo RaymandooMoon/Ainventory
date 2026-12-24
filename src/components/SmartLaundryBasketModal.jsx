@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getLocalDateKey } from '../utils/tomorrowPromptPolicy.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -12,10 +13,13 @@ import {
   WashingMachine,
   X,
 } from 'lucide-react';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
   addManyToLaundryBasket,
+  buildLaundryCompletionNotice,
   clearLaundryBasket,
+  formatLaundryCompletionSkipNotice,
   loadLaundryBasket,
   markLaundryItemsWashed,
   pushLaundryBasketToServer,
@@ -24,11 +28,11 @@ import {
   syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import {
   apiFetch,
   getStoredToken,
   isCookieSessionActive,
-  isEffectivelyOffline,
   isSampleDemoMode,
 } from '../utils/api.ts';
 import { resolveFabricCareGuide } from '../services/garmentCareAndExport.ts';
@@ -51,14 +55,29 @@ export default function SmartLaundryBasketModal({
   onOpenCareArchive,
   showToast,
 }) {
-  const [basket, setBasket] = useState(() => loadLaundryBasket());
+  const [basket, setBasket] = useState(() => loadLaundryBasket(activeCloset));
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState('');
   const [importingCalendar, setImportingCalendar] = useState(false);
+  const [completingBucketKey, setCompletingBucketKey] = useState(null);
+  const completingLockRef = useRef(false);
+  const activeClosetRef = useRef(activeCloset);
 
   useEffect(() => {
+    activeClosetRef.current = activeCloset;
+  }, [activeCloset]);
+
+  useEffect(() => {
+    const cleanCloset = String(activeCloset || '').trim();
     const sync = (ev) => {
-      setBasket(ev?.detail || loadLaundryBasket());
+      if (ev?.type === 'storage') {
+        setBasket(loadLaundryBasket(activeCloset));
+        return;
+      }
+      const detail = ev?.detail;
+      if (detail?.closetKey && detail.closetKey !== cleanCloset) return;
+      if (detail?.memberId && detail.memberId !== getCurrentDeviceMemberId()) return;
+      setBasket(loadLaundryBasket(activeCloset));
     };
     window.addEventListener(LAUNDRY_BASKET_EVENT, sync);
     window.addEventListener('storage', sync);
@@ -66,14 +85,18 @@ export default function SmartLaundryBasketModal({
       window.removeEventListener(LAUNDRY_BASKET_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [activeCloset]);
 
   useEffect(() => {
     if (!open) return undefined;
     let active = true;
-    setBasket(loadLaundryBasket());
-    void syncLaundryBasketWithServer(activeCloset, apiFetch).then((synced) => {
-      if (active) setBasket(synced);
+    const closetAtOpen = activeCloset;
+    const memberAtOpen = getCurrentDeviceMemberId();
+    setBasket(loadLaundryBasket(closetAtOpen, memberAtOpen));
+    void syncLaundryBasketWithServer(closetAtOpen, apiFetch).then((synced) => {
+      if (active && getCurrentDeviceMemberId() === memberAtOpen) {
+        setBasket(synced);
+      }
     });
     return () => {
       active = false;
@@ -116,12 +139,17 @@ export default function SmartLaundryBasketModal({
   const handleImportRecentWorn = useCallback(async () => {
     triggerHaptic('selection');
     setImportingCalendar(true);
+    const closetAtStart = activeCloset;
+    const memberAtStart = getCurrentDeviceMemberId();
     try {
-      const q = encodeURIComponent(activeCloset || 'sample');
+      const q = encodeURIComponent(closetAtStart || 'sample');
       const [calRes, outRes] = await Promise.all([
         apiFetch(`/calendar?closet=${q}`),
         apiFetch(`/outfits?closet=${q}`),
       ]);
+      if (activeClosetRef.current !== closetAtStart || getCurrentDeviceMemberId() !== memberAtStart) {
+        return;
+      }
       const recentIds = extractRecentCalendarGarmentIds(
         calRes?.logs || [],
         outRes?.outfits || [],
@@ -139,9 +167,9 @@ export default function SmartLaundryBasketModal({
         setPickerOpen(true);
         return;
       }
-      const { state, addedCount } = addManyToLaundryBasket(validIds);
+      const { state, addedCount } = addManyToLaundryBasket(validIds, closetAtStart);
       setBasket(state);
-      void pushLaundryBasketToServer(activeCloset, state, apiFetch);
+      void pushLaundryBasketToServer(closetAtStart, state, apiFetch);
       triggerHaptic('medium');
       showToast?.(
         addedCount > 0
@@ -171,47 +199,111 @@ export default function SmartLaundryBasketModal({
 
   const handleCompleteCourse = useCallback(
     async (bucket) => {
-      const ids = bucket.items.map((entry) => Number(entry.garment.id));
-      const previous = loadLaundryBasket();
-      const next = markLaundryItemsWashed(ids);
-      setBasket(next);
+      if (completingLockRef.current || completingBucketKey) return;
+      completingLockRef.current = true;
+      setCompletingBucketKey(bucket.key);
+      const closetAtSubmit = activeCloset;
+      const memberAtSubmit = getCurrentDeviceMemberId();
+      try {
+        const ids = bucket.items.map((entry) => Number(entry.garment.id));
+        const validIds = Array.from(
+          new Set(ids.filter((gid) => Number.isSafeInteger(gid) && gid > 0))
+        );
+        const isSample = isSampleDemoMode() || closetAtSubmit === 'sample';
+        const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
+        const washDate = getLocalDateKey();
+        const newCompletions = [];
+        if (!isSample && hasSession && validIds.length > 0) {
+          for (let i = 0; i < validIds.length; i += 200) {
+            newCompletions.push({
+              id: generateClientMutationId(),
+              washDate,
+              garmentIds: validIds.slice(i, i + 200),
+            });
+          }
+        }
+        const previous = loadLaundryBasket(closetAtSubmit, memberAtSubmit);
+        const next = markLaundryItemsWashed(
+          ids,
+          newCompletions.length > 0 ? newCompletions : undefined,
+          closetAtSubmit
+        );
+        setBasket(next);
 
-      const isSample = isSampleDemoMode() || activeCloset === 'sample';
-      const hasSession = Boolean(getStoredToken() || isCookieSessionActive());
-      if (!isSample && hasSession && !isEffectivelyOffline()) {
-        const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
-        if (!result.ok) {
-          setBasket(result.conflict ? result.state : restoreLaundryBasketState(previous));
-          showToast?.(
-            result.conflict
-              ? tx(
-                  lang,
-                  '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
-                  'Your laundry basket changed on another device and was refreshed. Please try again.'
-                )
-              : tx(
-                  lang,
-                  result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
-                  'Could not save wash completion to the server. Please try again.'
-                )
+        let completionNotice = null;
+        if (!isSample && hasSession) {
+          const isSameContext = () =>
+            activeClosetRef.current === closetAtSubmit &&
+            getCurrentDeviceMemberId() === memberAtSubmit;
+          const newCompIds = newCompletions.map((c) => c.id);
+          const result = await pushLaundryBasketToServer(
+            closetAtSubmit,
+            next,
+            apiFetch,
+            newCompIds.length > 0
+              ? {
+                  dropCompletionIdsOnConflict: newCompIds,
+                  handledCompletionIds: newCompIds,
+                  isCallerContextActive: isSameContext,
+                }
+              : undefined
           );
+          const sameContext = isSameContext();
+          if (!result.ok) {
+            if (result.conflict) {
+              if (sameContext) setBasket(result.state);
+            } else {
+              const restored = restoreLaundryBasketState(previous, closetAtSubmit, memberAtSubmit);
+              if (sameContext) setBasket(restored);
+            }
+            if (sameContext) {
+              showToast?.(
+                result.conflict
+                  ? tx(
+                      lang,
+                      '다른 기기에서 세탁 바구니가 변경되어 최신 상태로 맞췄습니다. 다시 확인해 주세요.',
+                      'Your laundry basket changed on another device and was refreshed. Please try again.'
+                    )
+                  : tx(
+                      lang,
+                      result.error || '세탁 완료 기록을 서버에 저장하지 못했습니다. 다시 시도해 주세요.',
+                      'Could not save wash completion to the server. Please try again.'
+                    )
+              );
+            }
+            return;
+          }
+          if (sameContext) setBasket(result.state);
+          const newCompIdSet = new Set(newCompletions.map((c) => c.id));
+          completionNotice = buildLaundryCompletionNotice(
+            result.completions,
+            newCompletions,
+            newCompIdSet
+          );
+          if (!sameContext) return;
+        }
+
+        const skipMessage = formatLaundryCompletionSkipNotice(completionNotice, lang);
+        if (skipMessage) {
+          triggerHaptic('warning');
+          showToast?.(skipMessage);
           return;
         }
-        setBasket(result.state);
-      } else if (!isSample && hasSession) {
-        void pushLaundryBasketToServer(activeCloset, next, apiFetch);
-      }
 
-      triggerHaptic('medium');
-      showToast?.(
-        tx(
-          lang,
-          `${bucket.titleKo} ${ids.length}벌을 세탁 완료 처리했습니다.`,
-          `Marked ${ids.length} item(s) in ${bucket.titleEn} as washed.`
-        )
-      );
+        triggerHaptic('medium');
+        showToast?.(
+          tx(
+            lang,
+            `${bucket.titleKo} ${ids.length}벌을 세탁 완료 처리했습니다.`,
+            `Marked ${ids.length} item(s) in ${bucket.titleEn} as washed.`
+          )
+        );
+      } finally {
+        completingLockRef.current = false;
+        setCompletingBucketKey(null);
+      }
     },
-    [activeCloset, lang, showToast]
+    [activeCloset, completingBucketKey, lang, showToast]
   );
 
   return (
@@ -282,7 +374,7 @@ export default function SmartLaundryBasketModal({
               type="button"
               onClick={() => {
                 triggerHaptic('warning');
-                const cleared = clearLaundryBasket();
+                const cleared = clearLaundryBasket(activeCloset);
                 setBasket(cleared);
                 void pushLaundryBasketToServer(activeCloset, cleared, apiFetch);
               }}
@@ -313,7 +405,7 @@ export default function SmartLaundryBasketModal({
                     type="button"
                     onClick={() => {
                       triggerHaptic('selection');
-                      const { state } = toggleLaundryBasketItem(Number(item.id));
+                      const { state } = toggleLaundryBasketItem(Number(item.id), activeCloset);
                       setBasket(state);
                       void pushLaundryBasketToServer(activeCloset, state, apiFetch);
                     }}
@@ -452,10 +544,15 @@ export default function SmartLaundryBasketModal({
                       )}
                       <button
                         type="button"
+                        disabled={Boolean(completingBucketKey)}
                         onClick={() => handleCompleteCourse(bucket)}
-                        className="min-h-[36px] px-2.5 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                        className="min-h-[44px] px-3 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-60"
                       >
-                        <CheckCircle2 size={12} />
+                        {completingBucketKey === bucket.key ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <CheckCircle2 size={12} />
+                        )}
                         <span>{tx(lang, '세탁 완료', 'Done')}</span>
                       </button>
                     </div>
@@ -512,7 +609,7 @@ export default function SmartLaundryBasketModal({
                             aria-label={tx(lang, '바구니에서 제외', 'Remove from basket')}
                             onClick={() => {
                               triggerHaptic('selection');
-                              const next = removeFromLaundryBasket(Number(garment.id));
+                              const next = removeFromLaundryBasket(Number(garment.id), activeCloset);
                               setBasket(next);
                               void pushLaundryBasketToServer(activeCloset, next, apiFetch);
                             }}

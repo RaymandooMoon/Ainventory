@@ -12,6 +12,7 @@ import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
 } from '../shared/garmentTaxonomy.js';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
 const DB_NAME = 'ainventory_offline_v1';
@@ -94,6 +95,7 @@ interface QueuedMutationRecord {
   tempId?: number;
   retryCount?: number;
   userScope: string;
+  memberId?: string;
   createdAt: number;
 }
 
@@ -509,6 +511,79 @@ function isRecordForActiveScope(recordScope: string | undefined, activeScope: st
   );
 }
 
+function isQueueRecordEligibleForActiveSession(
+  item: QueuedMutationRecord,
+  activeScope: string,
+  activeMemberId: string
+): boolean {
+  if (!isRecordForActiveScope(item.userScope, activeScope)) return false;
+  if (item.method === 'PUT' && item.path === '/laundry-basket') {
+    if (item.memberId !== undefined) {
+      return item.memberId === activeMemberId;
+    }
+    return Boolean(item.userScope && item.userScope !== 'default' && item.userScope === activeScope);
+  }
+  return true;
+}
+
+function extractConfirmedLaundryCompletionIds(raw: Record<string, unknown> | null | undefined): Set<string> {
+  const confirmed = new Set<string>();
+  const list = raw?.completions;
+  if (!Array.isArray(list)) return confirmed;
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    if (id && (obj.status === 'saved' || obj.status === 'rejected')) {
+      confirmed.add(id);
+    }
+  }
+  return confirmed;
+}
+
+async function reconcileLaundryBasketAfterFlush(
+  closetOwner: string,
+  memberId: string | undefined,
+  confirmedIds: Set<string>,
+  remoteBasket: Record<string, unknown> | null,
+  rawReceipts?: unknown,
+  sentCompletions?: Array<Record<string, unknown>>
+): Promise<void> {
+  if (!closetOwner || !memberId) return;
+  try {
+    const { reconcileLaundryBasketAfterFlush: applyReconcile } = await import(
+      '../services/laundryBasketStore.ts'
+    );
+    applyReconcile(
+      closetOwner,
+      memberId,
+      confirmedIds,
+      remoteBasket,
+      rawReceipts,
+      sentCompletions
+    );
+  } catch {
+    // Next sync will reconcile from the server
+  }
+}
+
+function collectQueuedLaundryCompletions(
+  body: Record<string, unknown>
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  if (body.completion && typeof body.completion === 'object' && !Array.isArray(body.completion)) {
+    out.push(body.completion as Record<string, unknown>);
+  }
+  if (Array.isArray(body.completions)) {
+    for (const item of body.completions) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        out.push(item as Record<string, unknown>);
+      }
+    }
+  }
+  return out;
+}
+
 function mergeQueuedLaundryBody(
   prevBody: Record<string, unknown>,
   nextBody: Record<string, unknown>
@@ -521,11 +596,27 @@ function mergeQueuedLaundryBody(
     nextBody.lastWashedByGarmentId && typeof nextBody.lastWashedByGarmentId === 'object'
       ? (nextBody.lastWashedByGarmentId as Record<string, unknown>)
       : {};
-  return {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const comp of [
+    ...collectQueuedLaundryCompletions(prevBody),
+    ...collectQueuedLaundryCompletions(nextBody),
+  ]) {
+    const id = typeof comp.id === 'string' ? comp.id.trim() : '';
+    if (id && !byId.has(id)) byId.set(id, comp);
+  }
+  const mergedCompletions = Array.from(byId.values());
+  const merged: Record<string, unknown> = {
     ...nextBody,
     lastWashedByGarmentId: { ...prevWashed, ...nextWashed },
     ...(prevBody.baseVersion !== undefined ? { baseVersion: prevBody.baseVersion } : {}),
   };
+  delete merged.completion;
+  if (mergedCompletions.length > 0) {
+    merged.completions = mergedCompletions;
+  } else {
+    delete merged.completions;
+  }
+  return merged;
 }
 
 async function tryCoalesceLaundryMutation(
@@ -543,6 +634,7 @@ async function tryCoalesceLaundryMutation(
       item.method === 'PUT' &&
       item.path === '/laundry-basket' &&
       item.userScope === record.userScope &&
+      (item.memberId ?? '') === (record.memberId ?? '') &&
       String(item.body?.closet_owner || '').trim() === closet
   );
   if (!match || match.id === undefined) return false;
@@ -598,6 +690,7 @@ export async function enqueueOfflineMutation(entry: {
     typeof entry.mutationId === 'string' && entry.mutationId.trim()
       ? entry.mutationId.trim()
       : generateClientMutationId();
+  const isLaundryPut = entry.method.toUpperCase() === 'PUT' && entry.path === '/laundry-basket';
   const record: QueuedMutationRecord = {
     mutationId,
     path: entry.path,
@@ -606,6 +699,7 @@ export async function enqueueOfflineMutation(entry: {
     tempId: entry.tempId,
     retryCount: 0,
     userScope: getOfflineUserScope(),
+    ...(isLaundryPut ? { memberId: getCurrentDeviceMemberId() } : {}),
     createdAt: Date.now(),
   };
 
@@ -628,16 +722,19 @@ export async function enqueueOfflineMutation(entry: {
 
 export async function getQueuedMutationCount(): Promise<number> {
   const activeScope = getOfflineUserScope();
+  const activeMemberId = getCurrentDeviceMemberId();
   const idb = await openOfflineDb();
   if (!idb) {
     let count = 0;
     for (const item of memoryQueueStore.values()) {
-      if (isRecordForActiveScope(item.userScope, activeScope)) count += 1;
+      if (isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)) count += 1;
     }
     return count;
   }
   const rows = await readAllQueueRecords(idb);
-  return rows.filter((item) => isRecordForActiveScope(item.userScope, activeScope)).length;
+  return rows.filter((item) =>
+    isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)
+  ).length;
 }
 
 function rewritePathWithIdMap(path: string, idMap: Map<number, number>): string {
@@ -884,6 +981,7 @@ async function runFlushQueuePass(
   let deadLettered = 0;
   const idMap = new Map<number, number>();
   const activeScope = getOfflineUserScope();
+  const activeMemberId = getCurrentDeviceMemberId();
   const deferredIds = new Set<number>();
 
   for (let pass = 0; pass < MAX_FLUSH_DRAIN_PASSES; pass += 1) {
@@ -893,7 +991,7 @@ async function runFlushQueuePass(
     const eligible = items.filter(
       (item) =>
         !(item.id !== undefined && deferredIds.has(item.id)) &&
-        isRecordForActiveScope(item.userScope, activeScope)
+        isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)
     );
     if (eligible.length === 0) break;
 
@@ -902,9 +1000,56 @@ async function runFlushQueuePass(
       if (gen !== purgeGeneration) return flushed;
       const resolvedPath = rewritePathWithIdMap(item.path, idMap);
       const resolvedBody = rewriteBodyWithIdMap(item.body, idMap);
+      if (item.method === 'PUT' && item.path === '/laundry-basket') {
+        const sentCloset = String((resolvedBody || item.body)?.closet_owner || '').trim();
+        const sentCompletions = collectQueuedLaundryCompletions(resolvedBody || item.body);
+        if (!sentCloset && sentCompletions.length > 0) {
+          if (item.id !== undefined) deferredIds.add(item.id);
+          continue;
+        }
+      }
       try {
         const response = await sendFn(resolvedPath, buildFlushSendPayload(item, resolvedBody));
         if (gen !== purgeGeneration) return flushed;
+        if (item.method === 'PUT' && item.path === '/laundry-basket') {
+          const sentCompletions = collectQueuedLaundryCompletions(resolvedBody || item.body);
+          const confirmedIds = extractConfirmedLaundryCompletionIds(response);
+          const remainingCompletions = sentCompletions.filter((comp) => {
+            const cid = typeof comp.id === 'string' ? comp.id.trim() : '';
+            return Boolean(cid) && !confirmedIds.has(cid);
+          });
+          const closetOwner = String((resolvedBody || item.body)?.closet_owner || '').trim();
+          const responseBasket =
+            response?.basket && typeof response.basket === 'object'
+              ? (response.basket as Record<string, unknown>)
+              : null;
+          if (closetOwner && (confirmedIds.size > 0 || responseBasket)) {
+            await reconcileLaundryBasketAfterFlush(
+              closetOwner,
+              item.memberId,
+              confirmedIds,
+              responseBasket,
+              response?.completions,
+              sentCompletions
+            );
+          }
+          if (remainingCompletions.length > 0 && item.id !== undefined) {
+            const nextBody: Record<string, unknown> = {
+              ...(resolvedBody || item.body),
+              completions: remainingCompletions,
+              ...(responseBasket?.version !== undefined
+                ? { baseVersion: responseBasket.version }
+                : {}),
+            };
+            delete nextBody.completion;
+            await putQueueRecord(idb, {
+              ...item,
+              body: nextBody,
+            });
+            deferredIds.add(item.id);
+            continue;
+          }
+        }
         const serverId = extractCreatedServerId(response);
         if (item.tempId !== undefined && serverId !== null) idMap.set(Number(item.tempId), serverId);
         if (item.id !== undefined) await deleteQueueRecord(idb, item.id);
@@ -995,6 +1140,10 @@ export async function applyOptimisticLocalMutation(
   shouldQueue = true,
   mutationId?: string
 ): Promise<Record<string, unknown>> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (/^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedPath)) {
+    throw new Error('연결된 뒤에 기록할 수 있어요.');
+  }
   const upperMethod = String(method || 'POST').toUpperCase();
   const body = parseBodyRecord(rawBody);
   if (isOnlineOnlyCalendarRequest(path, upperMethod, body)) {

@@ -694,6 +694,17 @@ export async function apiFetch<T = Record<string, unknown>>(
     }
     return coerceApiPayload<T>(await rawNetworkFetch(path, options));
   }
+  const normalizedApiPath = path.startsWith('/') ? path : `/${path}`;
+  const isGarmentLifeEndpoint = /^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedApiPath);
+  if (isGarmentLifeEndpoint) {
+    if (isEffectivelyOffline()) {
+      throw new ApiError('연결된 뒤에 기록할 수 있어요.', {
+        status: 0,
+        isBackendUnavailable: true,
+      });
+    }
+    return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+  }
   const sampleDemo = isSampleDemoMode();
   const isAuthEndpoint = path.startsWith('/auth/');
   const isProfileConfigEndpoint = path.startsWith('/profile/config');

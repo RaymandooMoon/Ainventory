@@ -25,6 +25,7 @@ import {
 } from './pushNotificationService.js';
 import { getUserAiQuotaSnapshot } from './aiQuotaService.js';
 import { isChildProfilesEnabled, listChildProfiles } from './childProfileService.js';
+import { listGarmentLifeEventsForClosets } from './garmentLifeEventService.js';
 import { getPickupDataForAccountExport, isPickupRequestsEnabled } from './pickupService.js';
 import {
   isOnboardingDemoAccount,
@@ -228,12 +229,14 @@ export function registerBillingAndAccountRoutes(
         items: safeParseJsonArray(p.items_json, []),
       }));
     }
-    const [notificationPrefs, effectiveSub, childProfiles, pickupData] = await Promise.all([
-      getNotificationPrefs(db, userId),
-      resolveEffectiveSubscription(db, userRow),
-      isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
-      getPickupDataForAccountExport(db, userId),
-    ]);
+    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
+      await Promise.all([
+        listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
+        getNotificationPrefs(db, userId),
+        resolveEffectiveSubscription(db, userRow),
+        isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
+        getPickupDataForAccountExport(db, userId),
+      ]);
     const includePickup =
       isPickupRequestsEnabled() ||
       pickupData.pickupRequests.length > 0 ||
@@ -268,6 +271,7 @@ export function registerBillingAndAccountRoutes(
         outfits,
         wearLogs,
         packingLists,
+        garmentLifeEvents,
         notificationPrefs,
         ...(childProfiles ? { childProfiles } : {}),
         ...(includePickup

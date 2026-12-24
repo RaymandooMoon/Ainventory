@@ -39,6 +39,7 @@ import {
 } from '../onboardingDemoAccount.js';
 import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
 import { ensureChildProfilesTable } from '../childProfileService.js';
+import { deleteGarmentLifeEventsForClosets } from '../garmentLifeEventService.js';
 import {
   collectUserVtonCacheKeys,
   purgeInvitationsAddressedToUser,
@@ -271,6 +272,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     const closetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
     const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
 
+    await deleteGarmentLifeEventsForClosets(db, closetsToPurge);
     for (const purgeKey of closetsToPurge) {
       for (const table of CLOSET_PURGE_TABLES) {
         await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(purgeKey);
@@ -279,6 +281,11 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       await deleteOptionalUserTableRow(db, 'DELETE FROM closet_laundry_meta WHERE closet_owner = ?', purgeKey);
       await deleteOptionalUserTableRow(db, 'DELETE FROM daily_outfit_director_cache WHERE closet_owner = ?', purgeKey);
     }
+    await deleteOptionalUserTableRow(
+      db,
+      'DELETE FROM garment_life_events WHERE created_by_user_id = ?',
+      userId
+    );
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
     await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
     await purgeInvitationsAddressedToUser(userId, userEmail);
@@ -539,6 +546,7 @@ async function resetSharedOnboardingDemoOnDelete(req, res, deps, userRow) {
   const storageKeysToDelete = await db.transaction(async () => {
     const uploadUrlsToCleanup = await collectClosetUploadUrls([closetKey]);
     const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
+    await deleteGarmentLifeEventsForClosets(db, [closetKey]);
     for (const table of CLOSET_PURGE_TABLES) {
       await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(closetKey);
     }
@@ -763,6 +771,7 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
       for (const g of priorGarments) {
         if (g.image_url) ownedUploadsToRemove.push(g.image_url);
       }
+      await deleteGarmentLifeEventsForClosets(db, [closetKey]);
       await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(closetKey);
       generated = await generateStatisticalWardrobeForUser(db, closetKey, userAfter);
     }

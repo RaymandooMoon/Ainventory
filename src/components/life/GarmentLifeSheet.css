@@ -1,0 +1,923 @@
+/* ==========================================================================
+   GarmentLifeSheet - Vertical Timeline ("이 옷의 시작과 끝")
+   Matches .mock/lifecycle-a.html layout & spacing using app CSS variables.
+   Supports light & dark modes automatically, touch targets >= 44px.
+   ========================================================================== */
+
+.glife-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1240;
+  background: var(--scrim-bg, rgba(15, 18, 26, 0.36));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+@media (min-width: 640px) {
+  .glife-backdrop {
+    align-items: center;
+    padding: 20px;
+  }
+}
+
+.glife-sheet {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: none;
+}
+
+@media (min-width: 640px) {
+  .glife-sheet {
+    max-width: 500px;
+    height: min(92dvh, 844px);
+    max-height: min(92dvh, 844px);
+    border-radius: var(--radius-lg, 26px);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--elevation-lg);
+  }
+}
+
+/* Navigation Header */
+.glife-nav-bar {
+  min-height: calc(52px + var(--safe-top, 0px));
+  padding: var(--safe-top, 0px) 12px 0 8px;
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--card-border);
+  background-color: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.glife-nav-back-btn {
+  min-width: 44px;
+  min-height: 44px;
+  justify-self: start;
+  border-radius: var(--radius-pill, 9999px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-primary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-nav-back-btn:hover {
+  background-color: var(--accent-soft-bg);
+}
+
+.glife-nav-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  color: var(--ink-primary);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.glife-nav-export-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  justify-self: end;
+  border-radius: var(--radius-pill, 9999px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 660;
+  color: var(--ink-primary);
+  background: transparent;
+  border: none;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-nav-export-btn:hover {
+  background-color: var(--accent-soft-bg);
+}
+
+.glife-nav-export-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.glife-nav-back-btn:focus-visible,
+.glife-nav-export-btn:focus-visible,
+.glife-add-step-btn:focus-visible,
+.glife-icon-btn:focus-visible,
+.glife-method-chip:focus-visible,
+.glife-primary-cta-btn:focus-visible,
+.glife-secondary-btn:focus-visible,
+.glife-danger-btn:focus-visible,
+.glife-save-btn:focus-visible,
+.glife-export-switch-row:focus-visible,
+.glife-input:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+/* Scrollable Body */
+.glife-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 20px calc(24px + var(--safe-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Compact Garment Header */
+.glife-garment-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-squircle, 22px);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--squircle-border, var(--card-border));
+}
+
+.glife-garment-thumb {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md, 14px);
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+[data-theme='dark'] .glife-garment-thumb {
+  background-color: #48484a;
+}
+
+.glife-garment-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.glife-garment-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.glife-garment-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  line-height: 1.28;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.glife-garment-meta {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink-secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.glife-color-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-pill, 9999px);
+  border: 1px solid var(--squircle-border-hover, var(--card-border));
+  flex-shrink: 0;
+}
+
+/* Status Notice Banners (Sample / Failed / Read-only) */
+.glife-notice-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md, 14px);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.glife-notice-card.is-error {
+  border-color: var(--danger-border);
+  background-color: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.glife-notice-text {
+  margin: 0;
+  flex: 1 1 180px;
+  line-height: 1.4;
+}
+
+/* Section Heading */
+.glife-section-heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.glife-section-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+}
+
+.glife-section-ref-date {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* Vertical Timeline */
+.glife-timeline-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.glife-timeline-list {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.glife-timeline-list::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 22px;
+  bottom: 22px;
+  width: 1px;
+  background-color: var(--squircle-border-hover, var(--card-border));
+}
+
+.glife-timeline-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.glife-timeline-node {
+  position: relative;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  margin-top: 23px;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.glife-timeline-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--bg-canvas);
+  border: 1.5px solid var(--ink-muted);
+}
+
+.glife-timeline-item.is-recorded .glife-timeline-dot {
+  background-color: var(--ink-primary);
+  border-color: var(--ink-primary);
+}
+
+.glife-timeline-item.is-current .glife-timeline-dot {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--ink-primary);
+  background-color: var(--bg-canvas);
+}
+
+.glife-timeline-item.is-failed .glife-timeline-dot {
+  border-color: var(--danger-ink);
+  background-color: var(--bg-canvas);
+}
+
+/* Timeline Card */
+.glife-timeline-card {
+  min-height: 66px;
+  padding: 11px 14px;
+  border-radius: var(--radius-md, 14px);
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--elevation-xs);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.glife-timeline-item.is-missing .glife-timeline-card,
+.glife-timeline-item.is-failed .glife-timeline-card {
+  background-color: var(--bg-surface);
+  border: 1px dashed var(--squircle-border-hover, var(--card-border));
+  box-shadow: none;
+}
+
+.glife-timeline-item.is-current .glife-timeline-card {
+  background-color: var(--bg-surface);
+  border-color: var(--card-border);
+  box-shadow: none;
+}
+
+.glife-missing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.glife-missing-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.glife-missing-status {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink-muted);
+}
+
+.glife-timeline-item.is-failed .glife-missing-status {
+  color: var(--danger-ink);
+}
+
+.glife-timeline-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.glife-timeline-stage-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.glife-timeline-stage {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.glife-timeline-date {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.glife-timeline-figure {
+  font-size: 15px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.glife-timeline-sub {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.glife-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.glife-add-step-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--squircle-border-hover, var(--card-border));
+  font-size: 13px;
+  font-weight: 660;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-add-step-btn:hover {
+  background-color: var(--accent-soft-bg);
+}
+
+/* Event Lines (Wash / Repair) */
+.glife-event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.glife-event-line {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--card-border);
+}
+
+.glife-event-line-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.glife-event-line-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.glife-event-line-title {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ink-primary);
+  word-break: keep-all;
+}
+
+.glife-event-line-meta {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  word-break: keep-all;
+}
+
+.glife-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-pill, 9999px);
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-icon-btn:hover {
+  background-color: var(--accent-soft-bg);
+  color: var(--ink-primary);
+}
+
+.glife-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 10px);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  flex-wrap: wrap;
+}
+
+.glife-confirm-label {
+  font-size: 13px;
+  font-weight: 640;
+  color: var(--ink-primary);
+}
+
+.glife-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Inline Add Form */
+.glife-inline-form {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: var(--radius-sm, 10px);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.glife-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.glife-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.glife-field-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+
+.glife-field-count {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--ink-muted);
+}
+
+.glife-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 10px);
+  border: 1px solid var(--squircle-border-hover, var(--card-border));
+  background-color: var(--card-bg);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.glife-textarea {
+  resize: vertical;
+  min-height: 68px;
+  line-height: 1.45;
+}
+
+.glife-method-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.glife-method-chip {
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 10px);
+  border: 1px solid var(--squircle-border-hover, var(--card-border));
+  background-color: var(--card-bg);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 640;
+  cursor: pointer;
+  touch-action: manipulation;
+  word-break: keep-all;
+}
+
+.glife-method-chip.is-active {
+  background-color: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  border-color: var(--accent-mono);
+}
+
+.glife-form-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 10px);
+  background-color: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-ink);
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.glife-form-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.glife-secondary-btn,
+.glife-danger-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill, 9999px);
+  font-size: 13px;
+  font-weight: 660;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.glife-secondary-btn {
+  background-color: var(--card-bg);
+  color: var(--ink-primary);
+  border: 1px solid var(--squircle-border-hover, var(--card-border));
+}
+
+.glife-secondary-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.glife-danger-btn {
+  background-color: var(--danger-bg);
+  color: var(--danger-ink);
+  border: 1px solid var(--danger-border);
+}
+
+.glife-danger-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.glife-save-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill, 9999px);
+  border: none;
+  background-color: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  font-size: 13px;
+  font-weight: 680;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.glife-save-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Export Preview Card */
+.glife-export-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md, 14px);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.glife-export-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.glife-export-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 10px);
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.glife-export-note {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.glife-export-switch-row {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm, 10px);
+  border: 1px solid var(--card-border);
+  background-color: var(--card-bg);
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 620;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-export-switch-label {
+  min-width: 0;
+  word-break: keep-all;
+}
+
+.glife-switch-track {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--squircle-border-hover, var(--card-border));
+  transition: background-color 160ms ease;
+}
+
+.glife-switch-track.is-on {
+  background-color: var(--accent-mono);
+}
+
+.glife-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--bg-canvas);
+  transition: transform 160ms ease;
+}
+
+.glife-switch-track.is-on .glife-switch-thumb {
+  transform: translateX(18px);
+}
+
+.glife-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.glife-export-feedback {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--ink-primary);
+}
+
+/* Loading Skeleton (No numbers) */
+@keyframes glifeShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.glife-skel-bar {
+  height: 12px;
+  border-radius: var(--radius-pill, 9999px);
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base, var(--bg-surface)) 25%,
+    var(--shimmer-highlight, var(--bg-tertiary)) 50%,
+    var(--shimmer-base, var(--bg-surface)) 75%
+  );
+  background-size: 200% 100%;
+  animation: glifeShimmer 1.4s ease-in-out infinite;
+}
+
+.glife-skel-bar.is-short {
+  width: 34%;
+}
+
+.glife-skel-bar.is-mid {
+  width: 58%;
+}
+
+.glife-skel-bar.is-long {
+  width: 82%;
+}
+
+/* Fixed Bottom Primary Action Bar */
+.glife-bottom-bar {
+  flex-shrink: 0;
+  padding: 12px 20px calc(16px + var(--safe-bottom, 0px));
+  border-top: 1px solid var(--card-border);
+  background-color: var(--bg-canvas);
+}
+
+.glife-primary-cta-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill, 9999px);
+  border: none;
+  background-color: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  box-shadow: var(--elevation-sm);
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-primary-cta-btn:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glife-skel-bar {
+    animation: none;
+  }
+
+  .glife-switch-track,
+  .glife-switch-thumb {
+    transition: none;
+  }
+}

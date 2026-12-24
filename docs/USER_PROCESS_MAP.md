@@ -7,9 +7,9 @@
 
 | 지표 | 현황 | 비고 |
 | :--- | :---: | :--- |
-| **전체 유저 여정** | **49개** | 8개 서비스 도메인 |
-| **Playwright 브라우저 E2E 커버리지** | **48 / 49 (98%)** | P0 핵심 여정 15/15 E2E 완료 |
-| **API · 단위 테스트 커버리지** | **49 / 49 (100%)** | 전 도메인 계약 검증 |
+| **전체 유저 여정** | **50개** | 8개 서비스 도메인 |
+| **Playwright 브라우저 E2E 커버리지** | **49 / 50 (98%)** | P0 핵심 여정 15/15 E2E 완료 |
+| **API · 단위 테스트 커버리지** | **50 / 50 (100%)** | 전 도메인 계약 검증 |
 | **E2E 추가 보강 후보** | **1개** | `UPM-ACCT-06` |
 
 ## 2. 전체 서비스 유저 프로세스 다이어그램
@@ -25,7 +25,7 @@ flowchart TD
         UPM_AUTH_04["UPM-AUTH-04 [E2E] 신규 회원 4단계 초기 온보딩 위자드"]
         UPM_AUTH_05["UPM-AUTH-05 [E2E] 공유 옷장 초대 링크 수락 (/invite/:token)"]
     end
-    subgraph DOM_B["B. 내 옷장 · 의류 수집 (10개)"]
+    subgraph DOM_B["B. 내 옷장 · 의류 수집 (11개)"]
         UPM_CLOSET_01["UPM-CLOSET-01 [E2E] 앞·뒤 2장 촬영 AI 의류 등록 및 배경 정리"]
         UPM_CLOSET_02["UPM-CLOSET-02 [E2E] 일괄 다중 의류 업로드 (기존 사진 최대 10벌 큐)"]
         UPM_CLOSET_03["UPM-CLOSET-03 [E2E] 공식 상품 URL · 바코드 · 스크린샷 조회 (위시리스트 기본 · 옷장 저장 시 실물/영수증 확인)"]
@@ -36,6 +36,7 @@ flowchart TD
         UPM_CLOSET_08["UPM-CLOSET-08 [E2E] 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리"]
         UPM_AI_01["UPM-AI-01 [E2E] Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결"]
         UPM_AUTHGUARD_01["UPM-AUTHGUARD-01 [E2E] 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영)"]
+        UPM_CLOSET_09["UPM-CLOSET-09 [E2E] 이 옷의 시작과 끝 (구매 · 착용 · 세탁 · 수선 · 넘겨주기 기록)"]
     end
     subgraph DOM_C["C. AI 피팅 스튜디오 (6개)"]
         UPM_STUDIO_01["UPM-STUDIO-01 [E2E] 평면 룩북(Flat-Lay) 다중 레이어 조합 · 코디 저장"]
@@ -107,7 +108,7 @@ flowchart TD
 | `UPM-AUTH-04` | **P1** | 신규 회원 4단계 초기 온보딩 위자드 | `/`<br/>최초 가입 직후 온보딩 게이트 자동 오픈<br/>`[data-onboarding-gate="true"]` | onboardingCompleted=true 저장 후 온보딩 모달 종료 및 맞춤형 스튜디오 안착 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `profileHandednessVton.test.ts`, `onboardingStarterCapsule.test.ts` |
 | `UPM-AUTH-05` | **P1** | 공유 옷장 초대 링크 수락 (/invite/:token) | `/invite/:token`<br/>가족·파트너가 보낸 초대 링크 진입 (비로그인 시 이메일 가입 후 수락)<br/>`[data-invite-accept-btn="true"]` | 공동 옷장 멤버 합류 완료 및 초대 오버레이 종료 후 옷장 스위처 반영 | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `sharedClosetAndWishlist.test.ts`, `appRouter.test.ts` |
 
-### B. 내 옷장 · 의류 수집 (10/10 E2E)
+### B. 내 옷장 · 의류 수집 (11/11 E2E)
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
@@ -121,6 +122,7 @@ flowchart TD
 | `UPM-CLOSET-08` | **P1** | 아틀리에 마스터리 레벨업(Lv.1–99) · 3계열 스킬트리 | `/closet`<br/>내 옷장 상단 [Lv.X · SP] 마스터리 배지 또는 레벨업 토스트 [스킬트리] 버튼 탭<br/>`[data-atelier-mastery-trigger="true"]` | 아틀리에 마스터리 시트에서 스킬 해금·칭호 변경·초기화가 서버와 실시간 동기화됨<br/>`[data-atelier-mastery-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase1PossessionAndProgression.test.ts`, `inventoryRarityAndProgression.test.ts` |
 | `UPM-AI-01` | **P1** | Always-On 옷장 AI 채팅 & OpenRouter 1클릭 PKCE 연결 | `/closet`<br/>하단 탭바 Stats 오른쪽 [AI] 버튼([data-bottom-ai-chat-btn="true"]) 또는 내 옷장 상단 [옷장 AI] 버튼 탭<br/>`[data-closet-ai-trigger="true"]` | 하단 독 [AI] 버튼으로 옷장 AI를 열어 POST /api/ai/closet-chat/stream A2UI 1.0 선언형 서피스(Polished Variant A 2x2 AtelierOutfitCard 퀵스왑 ⇄·스튜디오 멀티 피팅 equipOutfitInStudio·코디 저장·착용 기록, DuplicateVerdictCard, 고정 보정 칩 [data-closet-ai-refinement-rail="true"])를 스트리밍하고, a2ui_messages_json 세션 저장·복원 및 OpenRouter PKCE 대화가 가능<br/>`[data-closet-ai-sheet="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase2AlwaysOnAiAndMcp.test.ts`, `a2uiWave1StreamAndPersistence.test.ts` |
 | `UPM-AUTHGUARD-01` | **P1** | 정가품 검사 신청 & 정품 인증서 발급 (LegitGrails 글로벌 + 국내 제휴 선택형 · 라이브 다각도 촬영) | `/closet`<br/>내 옷장 보유 의류 상세 시트(/item/:id)에서 [정가품 검사 신청] 버튼 탭<br/>`[data-open-authenticity-guard-btn="true"]` | 정가품 검사 신청 모달([data-authenticity-guard-modal="true"])에서 라이브 4컷 촬영·결제·접수가 완료되고, 정품 인증서 시트([data-authenticity-certificate-sheet="true"])에서 디지털 인증서·추가 촬영·희귀도 승격·각인까지 확인됨<br/>`[data-authenticity-guard-modal="true"]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `phase3AuthenticityGuard.test.ts`, `phase3AuthenticityGuard.test.ts` |
+| `UPM-CLOSET-09` | **P1** | 이 옷의 시작과 끝 (구매 · 착용 · 세탁 · 수선 · 넘겨주기 기록) | `/item/:id`<br/>보유 의류 상세 시트 상단 [이 옷의 시작과 끝] 행 탭<br/>`[data-open-garment-life-btn="true"]` | 옷별 기록 타임라인 조회·추가·삭제 및 개인정보 없는 내보내기 미리보기가 동작함<br/>`[data-garment-life-sheet="true"]` | **E2E**: `garment-life.spec.ts`<br/>API/Unit: `garmentLife.test.ts` |
 
 ### C. AI 피팅 스튜디오 (6/6 E2E)
 
