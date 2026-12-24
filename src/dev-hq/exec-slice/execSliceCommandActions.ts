@@ -392,11 +392,13 @@ export function createSliceCommandActions(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind, approvalId: item.id, agentId: item.agentId }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
       if (gen !== tenantGenerationRef.current) return;
       if (!res.ok || data?.ok === false) {
         failed(
-          res.status === 409
+          data?.error === 'APPROVAL_IN_PROGRESS'
+            ? '다른 곳에서 처리하는 중이에요. 2분 뒤에도 남아 있으면 다시 눌러 주세요.'
+            : res.status === 409
             ? '이미 처리된 결재예요.'
             : res.status === 401 || res.status === 403
               ? '의장 로그인을 다시 해 주세요.'
