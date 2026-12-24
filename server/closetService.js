@@ -10,6 +10,7 @@
  */
 
 import crypto from 'node:crypto';
+import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 
 export const INVITATION_TTL_DAYS = 7;
@@ -740,6 +741,7 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
     let mergedInviterCount = 0;
     let mergedAcceptorCount = 0;
 
+    const movedGarmentIds = [];
     if (inv.mode === 'merge') {
       if (inv.closet_type === 'shared') {
         // Target is already a shared closet: join it and merge acceptor's personal garments in
@@ -765,6 +767,10 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
           .run(finalClosetId, inviterId, inviterDisplayName);
 
         // Move inviter's personal real garments into the new shared closet with owner & source preserved
+        const inviterGarmentRows = await db
+          .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+          .all(inv.closet_key);
+        for (const r of inviterGarmentRows) movedGarmentIds.push(Number(r.id));
         const moveInviter = await db
           .prepare(
             `UPDATE garments
@@ -792,6 +798,10 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
         !isWishlistClosetKey(acceptorPersonalKey) &&
         acceptorPersonalKey !== finalClosetKey
       ) {
+        const acceptorGarmentRows = await db
+          .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+          .all(acceptorPersonalKey);
+        for (const r of acceptorGarmentRows) movedGarmentIds.push(Number(r.id));
         const moveAcceptor = await db
           .prepare(
             `UPDATE garments
@@ -802,6 +812,12 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
           )
           .run(acceptorId, finalClosetKey, acceptorPersonalKey);
         mergedAcceptorCount = Number(moveAcceptor.changes || 0);
+      }
+
+      if (movedGarmentIds.length > 0) {
+        await clearNonMemberLifeEventDetails(db, movedGarmentIds, finalClosetKey, {
+          fallbackMemberIds: [inviterId, acceptorId],
+        });
       }
     } else {
       // 'invite' mode: promote target closet to 'shared' and stamp owner_user_id on legacy untagged items
@@ -930,6 +946,15 @@ export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedIt
       personalKey !== closet.closet_key &&
       !isWishlistClosetKey(personalKey)
     ) {
+      const movedRows = await db
+        .prepare(
+          `SELECT id FROM garments
+           WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'shared'`
+        )
+        .all(closet.closet_key, userId);
+      const movedIds = movedRows
+        .map((r) => Number(r.id))
+        .filter((n) => Number.isSafeInteger(n) && n > 0);
       const moveRes = await db
         .prepare(
           `UPDATE garments
@@ -938,11 +963,25 @@ export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedIt
         )
         .run(personalKey, closet.closet_key, userId);
       reclaimed = Number(moveRes.changes || 0);
+      if (movedIds.length > 0) {
+        await clearNonMemberLifeEventDetails(db, movedIds, personalKey, {
+          fallbackMemberIds: [userId],
+        });
+      }
     }
 
     await db
       .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
       .run(closet.id, userId);
+
+    // 나간 사람이 적은 메모와 비용은 남은 사람에게 남기지 않아요. 날짜와 방법만 옷에 남아요.
+    await db
+      .prepare(
+        `UPDATE garment_life_events SET note = '', cost = NULL
+         WHERE created_by_user_id = ?
+           AND garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)`
+      )
+      .run(userId, closet.closet_key);
 
     // Promote oldest remaining member to owner if no owner remains
     const remainingMembers = await db
@@ -1002,6 +1041,17 @@ export async function removeClosetMember(db, actorRow, closetKey, targetUserId) 
     await db
       .prepare("UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?")
       .run(actorMembership.id);
+    const stayingRows = await db
+      .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+      .all(closetKey);
+    const stayingIds = stayingRows
+      .map((r) => Number(r.id))
+      .filter((n) => Number.isSafeInteger(n) && n > 0);
+    if (stayingIds.length > 0) {
+      await clearNonMemberLifeEventDetails(db, stayingIds, closetKey, {
+        fallbackMemberIds: [actorId],
+      });
+    }
   }
 
   return { ok: true, reclaimedCount: res.reclaimedCount };
@@ -1108,6 +1158,10 @@ export async function promoteWishlistGarmentToCloset(
         nextInventoryGrade,
         garment.id
       );
+
+    await clearNonMemberLifeEventDetails(db, [Number(garment.id)], resolvedTarget, {
+      fallbackMemberIds: [userId],
+    });
 
     // Recompute includes_wishlist on any saved outfits referencing this item
     const candidateOutfits = await db

@@ -167,27 +167,35 @@ async function applyAtomicTableWearStats(db, { table, deltas, prevSet, prevDate,
 }
 
 /**
- * Counts distinct `worn_date` entries for a single garment using the same
- * `wear_logs WHERE status = 'worn'` scan and `parseLogItemIds` helper as
- * `reconcileCalendarMutationStatsInTx`. When a log's `item_ids` is empty,
- * falls back to checking whether its `outfit_id` references an outfit that
- * contains the garment.
+ * Counts distinct `worn_date` entries and total dated worn log rows for a
+ * single garment. Filters `wear_logs` in SQL by `item_ids LIKE` or matching
+ * `outfit_id`, then checks exact membership in code with `parseLogItemIds`.
  *
  * @param {any} db
  * @param {number} garmentId
- * @returns {Promise<{ days: number, firstDate: string | null, lastDate: string | null }>}
+ * @returns {Promise<{ days: number, logs: number, firstDate: string | null, lastDate: string | null }>}
  */
 export async function getGarmentWearSummary(db, garmentId) {
   const gid = Number(garmentId);
   if (!db || !Number.isSafeInteger(gid) || gid <= 0) {
-    return { days: 0, firstDate: null, lastDate: null };
+    return { days: 0, logs: 0, firstDate: null, lastDate: null };
   }
 
+  const idPattern = `%${gid}%`;
   const rows = await db
-    .prepare("SELECT worn_date, outfit_id, item_ids FROM wear_logs WHERE status = 'worn'")
-    .all();
+    .prepare(
+      `SELECT worn_date, outfit_id, item_ids
+       FROM wear_logs
+       WHERE status = 'worn'
+         AND (
+           item_ids LIKE ?
+           OR outfit_id IN (SELECT id FROM outfits WHERE item_ids LIKE ?)
+         )`
+    )
+    .all(idPattern, idPattern);
 
   const wornDates = new Set();
+  let logs = 0;
   const emptyItemOutfitIds = new Set();
   /** @type {Array<{ dt: string, oid: number }>} */
   const outfitFallbackRows = [];
@@ -197,7 +205,10 @@ export async function getGarmentWearSummary(db, garmentId) {
     if (!dt) continue;
     const itemIds = parseLogItemIds(row.item_ids);
     if (itemIds.length > 0) {
-      if (itemIds.includes(gid)) wornDates.add(dt);
+      if (itemIds.includes(gid)) {
+        wornDates.add(dt);
+        logs += 1;
+      }
       continue;
     }
     const oid = Number(row.outfit_id || 0);
@@ -224,16 +235,20 @@ export async function getGarmentWearSummary(db, garmentId) {
       }
     }
     for (const { dt, oid } of outfitFallbackRows) {
-      if (matchingOutfitIds.has(oid)) wornDates.add(dt);
+      if (matchingOutfitIds.has(oid)) {
+        wornDates.add(dt);
+        logs += 1;
+      }
     }
   }
 
   if (wornDates.size === 0) {
-    return { days: 0, firstDate: null, lastDate: null };
+    return { days: 0, logs: 0, firstDate: null, lastDate: null };
   }
   const sortedDates = Array.from(wornDates).sort();
   return {
     days: sortedDates.length,
+    logs,
     firstDate: sortedDates[0],
     lastDate: sortedDates[sortedDates.length - 1],
   };

@@ -5,6 +5,13 @@
  * Compatible with SQLite (`node:sqlite` / `sql.js`) and PostgreSQL (`pg`).
  */
 import crypto from 'node:crypto';
+import {
+  GARMENT_REPAIR_OPENS_ON,
+  getSeoulTodayIso,
+  isGarmentRepairOpen,
+} from '../src/shared/garmentLifePolicy.js';
+
+export { GARMENT_REPAIR_OPENS_ON, getSeoulTodayIso, isGarmentRepairOpen };
 
 export const GARMENT_LIFE_EVENT_KINDS = Object.freeze(['wash', 'repair']);
 export const GARMENT_WASH_METHODS = Object.freeze(['home', 'dry_clean', 'hand', 'other', '']);
@@ -13,7 +20,6 @@ export const MAX_LIFE_EVENT_NOTE_LENGTH = 200;
 export const MAX_LIFE_EVENT_COST = 100_000_000;
 
 const DAY_MS = 86_400_000;
-const SEOUL_OFFSET_MS = 9 * 3_600_000;
 const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const VALID_KIND_SET = new Set(GARMENT_LIFE_EVENT_KINDS);
 const VALID_METHODS_BY_KIND = Object.freeze({
@@ -82,12 +88,24 @@ function addDaysIso(isoDate, deltaDays) {
 }
 
 /**
- * Returns today's YYYY-MM-DD in Asia/Seoul (fixed UTC+9, no DST).
- * @param {number} [nowMs]
- * @returns {string}
+ * Evaluates a caller-supplied closet access predicate inside a transaction.
+ * Accepts either a boolean or `{ ok, status, error }`.
+ * @param {((closetOwner: string) => any) | undefined} checkAccess
+ * @param {string} closetOwner
+ * @param {string} fallbackError
+ * @returns {Promise<{ ok: true } | { ok: false, status: number, error: string }>}
  */
-export function getSeoulTodayIso(nowMs = Date.now()) {
-  return new Date(nowMs + SEOUL_OFFSET_MS).toISOString().slice(0, 10);
+async function runAccessCheck(checkAccess, closetOwner, fallbackError) {
+  if (typeof checkAccess !== 'function') return { ok: true };
+  const verdict = await checkAccess(closetOwner);
+  if (verdict === true) return { ok: true };
+  if (verdict === false) return { ok: false, status: 403, error: fallbackError };
+  if (verdict && verdict.ok) return { ok: true };
+  return {
+    ok: false,
+    status: Number(verdict?.status) || 403,
+    error: verdict?.error || fallbackError,
+  };
 }
 
 const readyByDb = new WeakMap();
@@ -154,16 +172,28 @@ export function toLifeEventPayload(row) {
  *
  * @param {any} input
  * @param {{ today?: string }} [options]
- * @returns {{ ok: true, value: NormalizedLifeEvent } | { ok: false, error: string }}
+ * @returns {{ ok: true, value: NormalizedLifeEvent } | { ok: false, status?: number, code?: string, error: string }}
  */
 export function normalizeLifeEvent(input, { today } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: '요청 본문이 올바르지 않습니다.' };
   }
 
+  const trimmedToday = typeof today === 'string' ? today.trim() : '';
+  const baselineToday = isRealIsoCalendarDate(trimmedToday) ? trimmedToday : getSeoulTodayIso();
+  const repairOpen = isGarmentRepairOpen(baselineToday);
+
   const kind = typeof input.kind === 'string' ? input.kind.trim() : '';
   if (!VALID_KIND_SET.has(kind)) {
     return { ok: false, error: '기록 종류는 wash 또는 repair여야 합니다.' };
+  }
+  if (kind === 'repair' && !repairOpen) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'NOT_OPEN_YET',
+      error: '수선 기록은 2027년 1월 25일부터 남길 수 있어요.',
+    };
   }
 
   const rawDate = Object.prototype.hasOwnProperty.call(input, 'eventDate')
@@ -177,8 +207,6 @@ export function normalizeLifeEvent(input, { today } = {}) {
     return { ok: false, error: '존재하지 않는 날짜이거나 YYYY-MM-DD 형식이 아닙니다.' };
   }
 
-  const trimmedToday = typeof today === 'string' ? today.trim() : '';
-  const baselineToday = isRealIsoCalendarDate(trimmedToday) ? trimmedToday : getSeoulTodayIso();
   const maxAllowedDate = addDaysIso(baselineToday, 1);
   if (eventDate > maxAllowedDate) {
     return { ok: false, error: '미래 날짜는 기록할 수 없습니다.' };
@@ -224,6 +252,15 @@ export function normalizeLifeEvent(input, { today } = {}) {
     cost = input.cost === 0 ? 0 : input.cost;
   }
 
+  if (!repairOpen && (note.length > 0 || cost !== null)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'NOT_OPEN_YET',
+      error: '메모와 비용은 2027년 1월 25일부터 남길 수 있어요.',
+    };
+  }
+
   return {
     ok: true,
     value: {
@@ -258,14 +295,94 @@ export async function listGarmentLifeEvents(db, garmentId) {
 }
 
 /**
- * Creates a life event, enforcing the 500-event-per-garment limit inside a transaction.
+ * Reads a garment's current closet, verifies access, and loads events, wear
+ * summary, and last washed date inside the same transaction so a concurrent
+ * closet move cannot leak another closet's records.
+ *
  * @param {any} db
  * @param {{
  *   garmentId: number,
- *   closetOwner: string,
+ *   checkAccess?: (closetOwner: string) => any,
+ *   getWearSummary?: (conn: any, garmentId: number) => Promise<any>,
+ *   getLastWashedDate?: (conn: any, closetOwner: string, garmentId: number) => Promise<string | null>,
+ * }} params
+ * @returns {Promise<
+ *   | { ok: true, garmentId: number, closetOwner: string, events: GarmentLifeEventPayload[], wear: any, lastWashedDate: string | null }
+ *   | { ok: false, status: number, error: string }
+ * >}
+ */
+export async function getGarmentLifeSnapshot(
+  db,
+  { garmentId, checkAccess, getWearSummary, getLastWashedDate }
+) {
+  const gid = Number(garmentId);
+  if (!db || !Number.isSafeInteger(gid) || gid <= 0) {
+    return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
+  }
+  await ensureGarmentLifeEventTable(db);
+
+  const run = async (tx) => {
+    const conn = tx || db;
+    const garmentRow = await conn
+      .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
+      .get(gid);
+    if (!garmentRow) {
+      return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
+    }
+    const currentClosetOwner = String(garmentRow.closet_owner || '').trim();
+    const access = await runAccessCheck(
+      checkAccess,
+      currentClosetOwner,
+      '다른 사용자의 옷장 아이템 기록은 볼 수 없습니다.'
+    );
+    if (!access.ok) return access;
+
+    const rows = await conn
+      .prepare(
+        `SELECT id, garment_id, kind, event_date, method, note, cost, created_at
+         FROM garment_life_events
+         WHERE garment_id = ?
+         ORDER BY event_date DESC, created_at DESC, id DESC`
+      )
+      .all(gid);
+    const events = (rows || []).map(toLifeEventPayload).filter(Boolean);
+    const wear =
+      typeof getWearSummary === 'function'
+        ? await getWearSummary(conn, gid)
+        : { days: 0, logs: 0, firstDate: null, lastDate: null };
+    const lastWashedDate =
+      typeof getLastWashedDate === 'function'
+        ? await getLastWashedDate(conn, currentClosetOwner, gid)
+        : await getGarmentLastWashedDate(conn, currentClosetOwner, gid);
+
+    return {
+      ok: true,
+      garmentId: gid,
+      closetOwner: currentClosetOwner,
+      events,
+      wear,
+      lastWashedDate,
+    };
+  };
+
+  return /** @type {any} */ (
+    typeof db.transaction === 'function' ? await db.transaction(run) : await run(db)
+  );
+}
+
+/**
+ * Creates a life event, verifying current closet access (with FOR UPDATE on
+ * PostgreSQL) and enforcing the opening date and 500-event limit inside the
+ * same transaction.
+ * @param {any} db
+ * @param {{
+ *   garmentId: number,
+ *   closetOwner?: string,
  *   event: NormalizedLifeEvent,
  *   createdByUserId?: number | null,
  *   nowMs?: number,
+ *   today?: string,
+ *   checkAccess?: (closetOwner: string) => any,
  * }} params
  * @returns {Promise<
  *   | { ok: true, event: GarmentLifeEventPayload }
@@ -274,11 +391,11 @@ export async function listGarmentLifeEvents(db, garmentId) {
  */
 export async function createGarmentLifeEvent(
   db,
-  { garmentId, closetOwner, event, createdByUserId = null, nowMs = Date.now() }
+  { garmentId, closetOwner = '', event, createdByUserId = null, nowMs = Date.now(), today, checkAccess }
 ) {
   await ensureGarmentLifeEventTable(db);
   const gid = Number(garmentId);
-  const owner = String(closetOwner || '').trim();
+  const fallbackOwner = String(closetOwner || '').trim();
   const uid =
     createdByUserId !== null &&
     createdByUserId !== undefined &&
@@ -286,19 +403,54 @@ export async function createGarmentLifeEvent(
     Number(createdByUserId) > 0
       ? Number(createdByUserId)
       : null;
+  const trimmedToday = typeof today === 'string' ? today.trim() : '';
+  const baselineToday = isRealIsoCalendarDate(trimmedToday)
+    ? trimmedToday
+    : getSeoulTodayIso(nowMs);
   const id = crypto.randomUUID();
   const createdAt = new Date(nowMs).toISOString();
 
   const run = async (tx) => {
     const conn = tx || db;
-    // PostgreSQL에서는 동시 등록 시 500건 제한이 깨지지 않도록 옷 행을 먼저 잠근다.
+    // PostgreSQL에서는 동시 이동·등록 시 권한 검사와 500건 제한이 깨지지 않도록 옷 행을 먼저 잠근다.
     const garmentRow =
       conn.dialect === 'postgres'
-        ? await conn.prepare('SELECT id FROM garments WHERE id = ? FOR UPDATE').get(gid)
-        : await conn.prepare('SELECT id FROM garments WHERE id = ?').get(gid);
+        ? await conn
+            .prepare('SELECT id, closet_owner FROM garments WHERE id = ? FOR UPDATE')
+            .get(gid)
+        : await conn.prepare('SELECT id, closet_owner FROM garments WHERE id = ?').get(gid);
     if (!garmentRow) {
       return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
     }
+    const currentClosetOwner = String(garmentRow.closet_owner || '').trim();
+    const access = await runAccessCheck(
+      checkAccess,
+      currentClosetOwner,
+      '다른 사용자의 옷장 아이템은 기록할 수 없습니다.'
+    );
+    if (!access.ok) return access;
+
+    if (!isGarmentRepairOpen(baselineToday)) {
+      if (event.kind === 'repair') {
+        return {
+          ok: false,
+          status: 403,
+          code: 'NOT_OPEN_YET',
+          error: '수선 기록은 2027년 1월 25일부터 남길 수 있어요.',
+        };
+      }
+      const hasNote = typeof event.note === 'string' && event.note.trim().length > 0;
+      const hasCost = event.cost !== null && event.cost !== undefined;
+      if (hasNote || hasCost) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'NOT_OPEN_YET',
+          error: '메모와 비용은 2027년 1월 25일부터 남길 수 있어요.',
+        };
+      }
+    }
+
     const countRow = await conn
       .prepare('SELECT COUNT(*) AS cnt FROM garment_life_events WHERE garment_id = ?')
       .get(gid);
@@ -320,7 +472,7 @@ export async function createGarmentLifeEvent(
       .run(
         id,
         gid,
-        owner,
+        currentClosetOwner || fallbackOwner,
         event.kind,
         event.eventDate,
         event.method,
@@ -351,30 +503,158 @@ export async function createGarmentLifeEvent(
 }
 
 /**
- * Deletes one life event scoped strictly to the given garment.
+ * Deletes one life event scoped strictly to the given garment, verifying
+ * current closet access (with FOR UPDATE on PostgreSQL) in the same transaction.
  * @param {any} db
  * @param {number} garmentId
  * @param {string} eventId
- * @returns {Promise<boolean>}
+ * @param {{ checkAccess?: (closetOwner: string) => any }} [options]
+ * @returns {Promise<{ ok: true } | { ok: false, status: number, error: string }>}
  */
-export async function removeGarmentLifeEvent(db, garmentId, eventId) {
+export async function removeGarmentLifeEvent(db, garmentId, eventId, { checkAccess } = {}) {
   const gid = Number(garmentId);
   const cleanEventId = typeof eventId === 'string' ? eventId.trim() : '';
-  if (!db || !Number.isSafeInteger(gid) || gid <= 0 || !cleanEventId) return false;
+  if (!db || !Number.isSafeInteger(gid) || gid <= 0 || !cleanEventId) {
+    return { ok: false, status: 404, error: '세탁·수선 기록을 찾을 수 없습니다.' };
+  }
   await ensureGarmentLifeEventTable(db);
-  const result = await db
-    .prepare('DELETE FROM garment_life_events WHERE id = ? AND garment_id = ?')
-    .run(cleanEventId, gid);
-  return Number(result?.changes || 0) > 0;
+
+  const run = async (tx) => {
+    const conn = tx || db;
+    const garmentRow =
+      conn.dialect === 'postgres'
+        ? await conn
+            .prepare('SELECT id, closet_owner FROM garments WHERE id = ? FOR UPDATE')
+            .get(gid)
+        : await conn.prepare('SELECT id, closet_owner FROM garments WHERE id = ?').get(gid);
+    if (!garmentRow) {
+      return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
+    }
+    const currentClosetOwner = String(garmentRow.closet_owner || '').trim();
+    const access = await runAccessCheck(
+      checkAccess,
+      currentClosetOwner,
+      '다른 사용자의 옷장 아이템 기록은 삭제할 수 없습니다.'
+    );
+    if (!access.ok) return access;
+
+    const result = await conn
+      .prepare('DELETE FROM garment_life_events WHERE id = ? AND garment_id = ?')
+      .run(cleanEventId, gid);
+    if (Number(result?.changes || 0) === 0) {
+      return { ok: false, status: 404, error: '세탁·수선 기록을 찾을 수 없습니다.' };
+    }
+    return { ok: true };
+  };
+
+  return /** @type {any} */ (
+    typeof db.transaction === 'function' ? await db.transaction(run) : await run(db)
+  );
 }
 
 /**
- * Returns privacy-stripped life events for account backup export.
+ * Clears note and cost on events belonging to the given garments when the
+ * author is not a current member of `newClosetKey`. Date, kind, and method
+ * travel with the garment and are preserved.
+ * Uses a nested transaction (PostgreSQL SAVEPOINT) so a missing table never aborts the caller.
+ *
+ * @param {any} db
+ * @param {number[]} garmentIds
+ * @param {string} newClosetKey
+ * @param {{ fallbackMemberIds?: number[] }} [options]
+ * @returns {Promise<number>}
+ */
+export async function clearNonMemberLifeEventDetails(
+  db,
+  garmentIds,
+  newClosetKey,
+  { fallbackMemberIds = [] } = {}
+) {
+  const ids = Array.from(
+    new Set(
+      (Array.isArray(garmentIds) ? garmentIds : [])
+        .map((v) => Number(v))
+        .filter((n) => Number.isSafeInteger(n) && n > 0)
+    )
+  );
+  const cleanKey = String(newClosetKey || '').trim();
+  if (!db || ids.length === 0 || !cleanKey) return 0;
+
+  try {
+    const run = async (tx) => {
+      const conn = tx || db;
+      const memberRows = await conn
+        .prepare(
+          `SELECT cm.user_id
+           FROM closet_members cm
+           JOIN closets c ON c.id = cm.closet_id
+           WHERE c.closet_key = ?`
+        )
+        .all(cleanKey);
+      const sourceIds =
+        memberRows && memberRows.length > 0
+          ? memberRows.map((r) => Number(r.user_id))
+          : fallbackMemberIds.map((v) => Number(v));
+      const memberIds = Array.from(
+        new Set(sourceIds.filter((n) => Number.isSafeInteger(n) && n > 0))
+      );
+
+      let changed = 0;
+      const chunkSize = 200;
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const garmentPlaceholders = chunk.map(() => '?').join(', ');
+        if (memberIds.length === 0) {
+          const res = await conn
+            .prepare(
+              `UPDATE garment_life_events
+               SET note = '', cost = NULL
+               WHERE garment_id IN (${garmentPlaceholders})
+                 AND (note != '' OR cost IS NOT NULL)`
+            )
+            .run(...chunk);
+          changed += Number(res?.changes || 0);
+        } else {
+          const memberPlaceholders = memberIds.map(() => '?').join(', ');
+          const res = await conn
+            .prepare(
+              `UPDATE garment_life_events
+               SET note = '', cost = NULL
+               WHERE garment_id IN (${garmentPlaceholders})
+                 AND created_by_user_id IS NOT NULL
+                 AND created_by_user_id NOT IN (${memberPlaceholders})
+                 AND (note != '' OR cost IS NOT NULL)`
+            )
+            .run(...chunk, ...memberIds);
+          changed += Number(res?.changes || 0);
+        }
+      }
+      return changed;
+    };
+
+    return typeof db.transaction === 'function' ? await db.transaction(run) : await run(db);
+  } catch (err) {
+    if (isMissingTableError(err)) return 0;
+    throw err;
+  }
+}
+
+/**
+ * Returns privacy-stripped life events for account backup export:
+ * garments now in `closetOwners`, plus every event written by `authorUserId`.
+ * `note` and `cost` are included only on events written by `authorUserId`;
+ * for other authors' events, `note` and `cost` are omitted.
+ *
  * @param {any} db
  * @param {string[]} closetOwners
- * @returns {Promise<GarmentLifeEventPayload[]>}
+ * @param {{ authorUserId?: number | null }} [options]
+ * @returns {Promise<Array<Record<string, any>>>}
  */
-export async function listGarmentLifeEventsForClosets(db, closetOwners) {
+export async function listGarmentLifeEventsForClosets(
+  db,
+  closetOwners,
+  { authorUserId = null } = {}
+) {
   const cleanClosets = Array.from(
     new Set(
       (Array.isArray(closetOwners) ? closetOwners : [])
@@ -382,18 +662,52 @@ export async function listGarmentLifeEventsForClosets(db, closetOwners) {
         .filter(Boolean)
     )
   );
-  if (!db || cleanClosets.length === 0) return [];
-  const placeholders = cleanClosets.map(() => '?').join(', ');
+  const uid =
+    authorUserId !== null &&
+    authorUserId !== undefined &&
+    Number.isSafeInteger(Number(authorUserId)) &&
+    Number(authorUserId) > 0
+      ? Number(authorUserId)
+      : null;
+  if (!db || (cleanClosets.length === 0 && uid === null)) return [];
+
+  const conditions = [];
+  const params = [];
+  if (cleanClosets.length > 0) {
+    const placeholders = cleanClosets.map(() => '?').join(', ');
+    conditions.push(
+      `garment_id IN (SELECT id FROM garments WHERE closet_owner IN (${placeholders}))`
+    );
+    params.push(...cleanClosets);
+  }
+  if (uid !== null) {
+    conditions.push('created_by_user_id = ?');
+    params.push(uid);
+  }
+
   try {
     const rows = await db
       .prepare(
-        `SELECT id, garment_id, kind, event_date, method, note, cost, created_at
+        `SELECT id, garment_id, kind, event_date, method, note, cost, created_by_user_id, created_at
          FROM garment_life_events
-         WHERE garment_id IN (SELECT id FROM garments WHERE closet_owner IN (${placeholders}))
+         WHERE ${conditions.join(' OR ')}
          ORDER BY event_date DESC, created_at DESC, id DESC`
       )
-      .all(...cleanClosets);
-    return (rows || []).map(toLifeEventPayload).filter(Boolean);
+      .all(...params);
+    return (rows || [])
+      .map((row) => {
+        const isAuthor = uid !== null && Number(row.created_by_user_id) === uid;
+        if (isAuthor) return toLifeEventPayload(row);
+        return {
+          id: String(row.id),
+          garmentId: Number(row.garment_id),
+          kind: /** @type {GarmentLifeEventKind} */ (String(row.kind)),
+          eventDate: String(row.event_date),
+          method: typeof row.method === 'string' ? row.method : '',
+          createdAt: row.created_at ? String(row.created_at) : null,
+        };
+      })
+      .filter(Boolean);
   } catch (err) {
     if (isMissingTableError(err)) return [];
     throw err;

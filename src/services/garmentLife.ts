@@ -25,6 +25,7 @@ export interface GarmentLifeEventItem {
 
 export interface GarmentLifeWearSummary {
   days: number;
+  logs?: number;
   firstDate: string | null;
   lastDate: string | null;
 }
@@ -119,6 +120,7 @@ export interface GarmentLifeView {
   wear: {
     status: GarmentLifeViewStatus;
     days: number | null;
+    logs: number | null;
     wearCount: number;
     undatedCountHigher: boolean;
     effectiveCountForCpw: number | null;
@@ -383,6 +385,7 @@ export function buildGarmentLifeView({
     wearSection = {
       status: 'failed',
       days: null,
+      logs: null,
       wearCount: garmentWearCount,
       undatedCountHigher: false,
       effectiveCountForCpw: null,
@@ -422,6 +425,7 @@ export function buildGarmentLifeView({
     wearSection = {
       status: 'sample',
       days: null,
+      logs: null,
       wearCount: garmentWearCount,
       undatedCountHigher: false,
       effectiveCountForCpw: hasSampleWear ? garmentWearCount : null,
@@ -450,10 +454,15 @@ export function buildGarmentLifeView({
     };
   } else {
     const wearDays = safeNonNegativeInt(life?.wear?.days);
+    const rawWearLogs =
+      typeof life?.wear?.logs === 'number' && Number.isFinite(life.wear.logs)
+        ? safeNonNegativeInt(life.wear.logs)
+        : wearDays;
+    const wearLogs = Math.max(wearDays, rawWearLogs);
     const lastDate = wearDays > 0 ? normalizeIsoDateKey(life?.wear?.lastDate) : null;
     const displayLastDate = formatDisplayDate(lastDate);
-    const undatedCountHigher = garmentWearCount > wearDays;
-    const maxWearCount = Math.max(wearDays, garmentWearCount);
+    const undatedCountHigher = garmentWearCount > wearLogs;
+    const maxWearCount = Math.max(garmentWearCount, wearLogs);
     const effectiveCountForCpw = maxWearCount > 0 ? maxWearCount : null;
     const costPerWear =
       price !== null && effectiveCountForCpw !== null && effectiveCountForCpw > 0
@@ -500,6 +509,7 @@ export function buildGarmentLifeView({
     wearSection = {
       status: 'ready',
       days: wearDays,
+      logs: wearLogs,
       wearCount: garmentWearCount,
       undatedCountHigher,
       effectiveCountForCpw,
@@ -819,23 +829,31 @@ export function buildGarmentLifeView({
   };
 }
 
+export interface BuildGarmentLifeExportOptions {
+  includeNameAndBrand?: boolean;
+}
+
 /**
- * Builds plain text for sharing. Includes only garment name, brand, colour, material,
- * purchase month (YYYY-MM), price, wear days, washes, and repairs. Strictly omits
- * store names/addresses, order numbers, receipt images, member notes, closet name,
- * account details, and all identifiers.
+ * Builds plain text for sharing. Includes only garment name and brand (when
+ * `includeNameAndBrand` is true, the default), colour, material, purchase month
+ * (YYYY-MM), price, wear days, washes, and repairs. Strictly omits store names,
+ * addresses, order numbers, receipt images, member notes, closet name, account
+ * details, and all identifiers.
  */
 export function buildGarmentLifeExport(
   view: GarmentLifeView,
   garment: GarmentLifeGarmentInput | null | undefined,
-  lang: string = 'ko'
+  lang: string = 'ko',
+  options: BuildGarmentLifeExportOptions = {}
 ): string {
+  const { includeNameAndBrand = true } = options;
   const g = garment ?? {};
-  const displayName =
-    lang === 'en' && typeof g.name_en === 'string' && g.name_en.trim()
+  const displayName = includeNameAndBrand
+    ? lang === 'en' && typeof g.name_en === 'string' && g.name_en.trim()
       ? g.name_en.trim()
-      : localizeGarmentName(g.name || '', lang);
-  const brand = g.brand ? localizeBrandName(g.brand, lang) : '';
+      : localizeGarmentName(g.name || '', lang)
+    : '';
+  const brand = includeNameAndBrand && g.brand ? localizeBrandName(g.brand, lang) : '';
   const color = g.color_name ? localizeColorName(g.color_name, lang) : '';
   const hasFabric = typeof g.fabric === 'string' && g.fabric.trim().length > 0;
   const material = hasFabric ? localizeMaterialLabel(g.fabric, lang) : '';

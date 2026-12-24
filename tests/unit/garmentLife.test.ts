@@ -4,6 +4,11 @@ import {
   buildGarmentLifeExport,
   buildGarmentLifeView,
 } from '../../src/services/garmentLife.ts';
+import { buildWashIdempotencyKey } from '../../src/services/laundryBasketStore.ts';
+import {
+  GARMENT_REPAIR_OPENS_ON,
+  isGarmentRepairOpen,
+} from '../../src/shared/garmentLifePolicy.js';
 
 describe('[UPM-CLOSET-09] garmentLife view builder and privacy-stripped export', () => {
   it('builds all five rows with complete data, owned days, receipt note, and cost per wear', () => {
@@ -364,4 +369,102 @@ it('says dates are missing instead of zero days when only a count exists', () =>
   assert.match(text, /14회 · 날짜는 기록되지 않았어요/);
   assert.match(text, /1회당 100,000원/);
   assert.doesNotMatch(JSON.stringify(view), /0일/);
+});
+
+it('shows undated wording only when wear_count exceeds logs and keeps days as the main number', () => {
+  const sameAsLogs = buildGarmentLifeView({
+    garment: { price: 100000, wear_count: 5, status: 'active' },
+    life: {
+      events: [],
+      wear: { days: 3, logs: 5, firstDate: '2026-12-01', lastDate: '2026-12-03' },
+      lastWashedDate: null,
+    },
+    todayKey: '2026-12-24',
+    lang: 'ko',
+  });
+  assert.equal(sameAsLogs.wear.days, 3);
+  assert.equal(sameAsLogs.wear.logs, 5);
+  assert.equal(sameAsLogs.wear.undatedCountHigher, false);
+  assert.equal(sameAsLogs.wear.effectiveCountForCpw, 5);
+  assert.equal(sameAsLogs.wear.costPerWear, 20000);
+  assert.equal(sameAsLogs.rows[1].figureText, '3일');
+  assert.deepEqual(sameAsLogs.rows[1].extraLines, []);
+  assert.doesNotMatch(sameAsLogs.rows[1].subText, /날짜 없는 기록 포함/);
+
+  const higherThanLogs = buildGarmentLifeView({
+    garment: { price: 140000, wear_count: 7, status: 'active' },
+    life: {
+      events: [],
+      wear: { days: 3, logs: 5, firstDate: '2026-12-01', lastDate: '2026-12-03' },
+      lastWashedDate: null,
+    },
+    todayKey: '2026-12-24',
+    lang: 'ko',
+  });
+  assert.equal(higherThanLogs.wear.undatedCountHigher, true);
+  assert.equal(higherThanLogs.wear.effectiveCountForCpw, 7);
+  assert.equal(higherThanLogs.wear.costPerWear, 20000);
+  assert.equal(higherThanLogs.rows[1].figureText, '3일');
+  assert.ok(higherThanLogs.rows[1].extraLines.includes('날짜 없는 기록 포함 7회'));
+
+  const logsHigherThanWearCount = buildGarmentLifeView({
+    garment: { price: 120000, wear_count: 2, status: 'active' },
+    life: {
+      events: [],
+      wear: { days: 3, logs: 6, firstDate: '2026-12-01', lastDate: '2026-12-03' },
+      lastWashedDate: null,
+    },
+    todayKey: '2026-12-24',
+    lang: 'ko',
+  });
+  assert.equal(logsHigherThanWearCount.wear.undatedCountHigher, false);
+  assert.equal(logsHigherThanWearCount.wear.effectiveCountForCpw, 6);
+  assert.equal(logsHigherThanWearCount.wear.costPerWear, 20000);
+  assert.equal(logsHigherThanWearCount.rows[1].figureText, '3일');
+});
+
+it('omits name and brand in export text when includeNameAndBrand is false', () => {
+  const garment = {
+    name: '홍길동 010-1234-5678 주문 ORD-999 캐시미어 니트',
+    brand: 'HALVENNE',
+    color_name: '차콜',
+    fabric: 'Cashmere',
+    price: 220000,
+    purchase_date: '2025-11-19',
+    status: 'active',
+  };
+  const view = buildGarmentLifeView({
+    garment,
+    life: {
+      events: [],
+      wear: { days: 4, logs: 4, firstDate: '2026-12-01', lastDate: '2026-12-04' },
+      lastWashedDate: null,
+    },
+    todayKey: '2026-12-24',
+    lang: 'ko',
+  });
+  const withoutName = buildGarmentLifeExport(view, garment, 'ko', {
+    includeNameAndBrand: false,
+  });
+  assert.equal(withoutName.includes('010-1234-5678'), false);
+  assert.equal(withoutName.includes('ORD-999'), false);
+  assert.equal(withoutName.includes('HALVENNE'), false);
+  assert.match(withoutName, /차콜/);
+  assert.match(withoutName, /캐시미어/);
+  assert.match(withoutName, /착용 4일/);
+});
+
+it('checks repair opening date and builds per-completion wash idempotency keys', () => {
+  assert.equal(GARMENT_REPAIR_OPENS_ON, '2027-01-25');
+  assert.equal(isGarmentRepairOpen('2027-01-24'), false);
+  assert.equal(isGarmentRepairOpen('2027-01-25'), true);
+  assert.equal(isGarmentRepairOpen('2027-01-26'), true);
+
+  const keyA = buildWashIdempotencyKey(12, '2026-12-24', 'mut_completion_one');
+  const keyARetry = buildWashIdempotencyKey(12, '2026-12-24', 'mut_completion_one');
+  const keyB = buildWashIdempotencyKey(12, '2026-12-24', 'mut_completion_two');
+  assert.equal(keyA, 'wash:12:2026-12-24:mut_completion_one');
+  assert.equal(keyA, keyARetry);
+  assert.notEqual(keyA, keyB);
+  assert.match(keyA, /^[A-Za-z0-9_.:-]{8,128}$/);
 });

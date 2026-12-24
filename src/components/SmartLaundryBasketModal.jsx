@@ -1,5 +1,5 @@
 import { getLocalDateKey } from '../utils/tomorrowPromptPolicy.ts';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -16,6 +16,7 @@ import {
 import {
   LAUNDRY_BASKET_EVENT,
   addManyToLaundryBasket,
+  buildWashIdempotencyKey,
   clearLaundryBasket,
   loadLaundryBasket,
   markLaundryItemsWashed,
@@ -25,6 +26,7 @@ import {
   syncLaundryBasketWithServer,
   toggleLaundryBasketItem,
 } from '../services/laundryBasketStore.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import {
   apiFetch,
   getStoredToken,
@@ -58,6 +60,8 @@ export default function SmartLaundryBasketModal({
   const [importingCalendar, setImportingCalendar] = useState(false);
   const [completingBucketKey, setCompletingBucketKey] = useState(null);
   const [washRecordNotice, setWashRecordNotice] = useState('');
+  const completingLockRef = useRef(false);
+  const completionIdBySignatureRef = useRef(new Map());
 
   useEffect(() => {
     const sync = (ev) => {
@@ -175,8 +179,9 @@ export default function SmartLaundryBasketModal({
 
   const handleCompleteCourse = useCallback(
     async (bucket) => {
-      if (completingBucketKey) return;
+      if (completingLockRef.current || completingBucketKey) return;
       const ids = bucket.items.map((entry) => Number(entry.garment.id));
+      const completionSignature = `${activeCloset}:${bucket.key}:${[...ids].sort((a, b) => a - b).join(',')}`;
       const previous = loadLaundryBasket();
       const next = markLaundryItemsWashed(ids);
       setBasket(next);
@@ -187,7 +192,13 @@ export default function SmartLaundryBasketModal({
       let washEventFailures = 0;
 
       if (!isSample && hasSession && !isEffectivelyOffline()) {
+        completingLockRef.current = true;
         setCompletingBucketKey(bucket.key);
+        let completionId = completionIdBySignatureRef.current.get(completionSignature);
+        if (!completionId) {
+          completionId = generateClientMutationId();
+          completionIdBySignatureRef.current.set(completionSignature, completionId);
+        }
         try {
           const result = await pushLaundryBasketToServer(activeCloset, next, apiFetch);
           if (!result.ok) {
@@ -219,7 +230,9 @@ export default function SmartLaundryBasketModal({
             try {
               const lifeRes = await apiFetch(`/garments/${gid}/life`, {
                 method: 'POST',
-                headers: { 'X-Idempotency-Key': `wash:${gid}:${washDate}` },
+                headers: {
+                  'X-Idempotency-Key': buildWashIdempotencyKey(gid, washDate, completionId),
+                },
                 body: JSON.stringify({
                   kind: 'wash',
                   eventDate: washDate,
@@ -233,7 +246,11 @@ export default function SmartLaundryBasketModal({
               washEventFailures += 1;
             }
           }
+          if (washEventFailures === 0) {
+            completionIdBySignatureRef.current.delete(completionSignature);
+          }
         } finally {
+          completingLockRef.current = false;
           setCompletingBucketKey(null);
         }
       } else if (!isSample && hasSession) {

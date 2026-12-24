@@ -1619,7 +1619,6 @@ export async function initDb() {
   await ensureRbacSchemaAndSeeds(db);
   await ensureClosetSchemaAndBackfill(db);
   await ensurePickupTables(db);
-  await ensureGarmentLifeEventTable(db);
 
   // Wave 4: Multi-instance safe schema migration ledger (guarded by pg_advisory_xact_lock inside transaction)
   const recordBaselineMigrations = async (targetDb) => {
@@ -1630,6 +1629,7 @@ export async function initDb() {
         // Non-fatal if advisory lock is unavailable
       }
     }
+    await ensureGarmentLifeEventTable(targetDb);
     await targetDb.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version TEXT PRIMARY KEY,

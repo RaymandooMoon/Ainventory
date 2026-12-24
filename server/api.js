@@ -1958,6 +1958,9 @@ export function createApiRouter(options = {}) {
     requirePermission,
     resolveAuthorizedClosets,
     canWriteClosetOwner,
+    ...(typeof options.getGarmentLifeToday === 'function'
+      ? { getTodayIso: options.getGarmentLifeToday }
+      : {}),
   });
 
   registerShoppingRoutes(router, {

@@ -27,6 +27,7 @@ import {
   getLocalTodayKey,
   isValidGarmentLifeResponse,
 } from '../../services/garmentLife.ts';
+import { getSeoulTodayIso, isGarmentRepairOpen } from '../../shared/garmentLifePolicy.js';
 import {
   apiFetch,
   hasUserPermission,
@@ -59,6 +60,7 @@ export interface GarmentLifeSheetProps {
   closetGarments?: GarmentRecord[];
   realClosets?: RealClosetSummary[];
   lang?: 'ko' | 'en' | string;
+  today?: string;
   onOpenCalendar?: () => void;
   onGarmentsUpdated?: (garments: GarmentRecord[]) => void;
   showToast?: (message: string) => void;
@@ -97,6 +99,7 @@ export default function GarmentLifeSheet({
   closetGarments = [],
   realClosets = [],
   lang = 'ko',
+  today,
   onOpenCalendar,
   onGarmentsUpdated,
   showToast,
@@ -117,7 +120,11 @@ export default function GarmentLifeSheet({
       String(garment?.closet_owner || '').trim() === 'sample'
   );
 
-  const [todayKey] = useState(() => getLocalTodayKey());
+  const [localTodayKey] = useState(() => getLocalTodayKey());
+  const normalizedTodayProp =
+    typeof today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(today.trim()) ? today.trim() : '';
+  const todayKey = normalizedTodayProp || localTodayKey;
+  const repairOpen = isGarmentRepairOpen(normalizedTodayProp || getSeoulTodayIso());
   const [loadState, setLoadState] = useState<SheetLoadState>(() =>
     isSampleMode ? 'sample' : 'loading'
   );
@@ -136,6 +143,7 @@ export default function GarmentLifeSheet({
   const [deleteErrorEventId, setDeleteErrorEventId] = useState<string | null>(null);
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [includeNameAndBrand, setIncludeNameAndBrand] = useState(true);
   const [exportStatus, setExportStatus] = useState('');
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
 
@@ -180,6 +188,7 @@ export default function GarmentLifeSheet({
     setDeleteError('');
     setDeleteErrorEventId(null);
     setExportOpen(false);
+    setIncludeNameAndBrand(true);
     setExportStatus('');
     setResaleKitOpen(false);
     void loadLife();
@@ -230,14 +239,15 @@ export default function GarmentLifeSheet({
   );
 
   const exportText = useMemo(
-    () => buildGarmentLifeExport(view, garment, lang),
-    [view, garment, lang]
+    () => buildGarmentLifeExport(view, garment, lang, { includeNameAndBrand }),
+    [view, garment, lang, includeNameAndBrand]
   );
 
   const canUseShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const openInlineForm = (kind: 'wash' | 'repair') => {
+    if (kind === 'repair' && !repairOpen) return;
     triggerHaptic('selection');
     setFormError('');
     setFormDate(todayKey);
@@ -971,14 +981,23 @@ export default function GarmentLifeSheet({
                           <span className="glife-missing-status">{repairRow.subText}</span>
                         </div>
                         {showWriteControls ? (
-                          <button
-                            type="button"
-                            className="glife-add-step-btn"
-                            data-life-add-repair-btn="true"
-                            onClick={() => openInlineForm('repair')}
-                          >
-                            {tx(lang, '수선 기록하기', 'Log repair')}
-                          </button>
+                          repairOpen ? (
+                            <button
+                              type="button"
+                              className="glife-add-step-btn"
+                              data-life-add-repair-btn="true"
+                              onClick={() => openInlineForm('repair')}
+                            >
+                              {tx(lang, '수선 기록하기', 'Log repair')}
+                            </button>
+                          ) : (
+                            <span
+                              className="glife-missing-status"
+                              data-life-repair-opens-notice="true"
+                            >
+                              {tx(lang, '1월 25일부터 남길 수 있어요', 'Opens January 25')}
+                            </span>
+                          )
                         ) : null}
                       </div>
                     ) : (
@@ -1087,20 +1106,29 @@ export default function GarmentLifeSheet({
 
                         {showWriteControls ? (
                           <div className="glife-row-actions">
-                            <button
-                              type="button"
-                              className="glife-add-step-btn"
-                              data-life-add-repair-btn="true"
-                              onClick={() => openInlineForm('repair')}
-                            >
-                              <Plus size={14} aria-hidden="true" />
-                              <span>{tx(lang, '수선 기록하기', 'Log repair')}</span>
-                            </button>
+                            {repairOpen ? (
+                              <button
+                                type="button"
+                                className="glife-add-step-btn"
+                                data-life-add-repair-btn="true"
+                                onClick={() => openInlineForm('repair')}
+                              >
+                                <Plus size={14} aria-hidden="true" />
+                                <span>{tx(lang, '수선 기록하기', 'Log repair')}</span>
+                              </button>
+                            ) : (
+                              <span
+                                className="glife-missing-status"
+                                data-life-repair-opens-notice="true"
+                              >
+                                {tx(lang, '1월 25일부터 남길 수 있어요', 'Opens January 25')}
+                              </span>
+                            )}
                           </div>
                         ) : null}
                       </>
                     )}
-                    {showWriteControls && activeForm === 'repair'
+                    {showWriteControls && repairOpen && activeForm === 'repair'
                       ? renderInlineForm('repair')
                       : null}
                   </div>
@@ -1150,6 +1178,34 @@ export default function GarmentLifeSheet({
               </div>
               {exportOpen ? (
                 <>
+                  <p className="glife-export-note" data-life-export-name-warning="true">
+                    {tx(
+                      lang,
+                      '옷 이름에 연락처나 주문번호를 적어 두었다면 꺼 주세요.',
+                      'Turn this off if the item name includes a phone number or order number.'
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={includeNameAndBrand}
+                    data-life-export-include-name-switch="true"
+                    className="glife-export-switch-row"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setIncludeNameAndBrand((prev) => !prev);
+                    }}
+                  >
+                    <span className="glife-export-switch-label">
+                      {tx(lang, '옷 이름과 브랜드 넣기', 'Include name and brand')}
+                    </span>
+                    <span
+                      className={`glife-switch-track ${includeNameAndBrand ? 'is-on' : ''}`}
+                      aria-hidden="true"
+                    >
+                      <span className="glife-switch-thumb" />
+                    </span>
+                  </button>
                   <pre className="glife-export-preview tabular-nums" data-life-export-text="true">
                     {exportText}
                   </pre>

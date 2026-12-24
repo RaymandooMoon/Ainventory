@@ -11,7 +11,8 @@ import db from '../db.js';
 import {
   createGarmentLifeEvent,
   getGarmentLastWashedDate,
-  listGarmentLifeEvents,
+  getGarmentLifeSnapshot,
+  getSeoulTodayIso,
   normalizeLifeEvent,
   removeGarmentLifeEvent,
 } from '../garmentLifeEventService.js';
@@ -32,6 +33,7 @@ export function registerGarmentLifeRoutes(router, deps) {
     requirePermission,
     resolveAuthorizedClosets,
     canWriteClosetOwner,
+    getTodayIso = getSeoulTodayIso,
   } = deps;
 
   router.get('/garments/:id/life', async (req, res) => {
@@ -40,24 +42,23 @@ export function registerGarmentLifeRoutes(router, deps) {
     if (!garmentId) {
       return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     }
-    const existing = await db
-      .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
-      .get(garmentId);
-    if (!existing) {
-      return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
-    }
-    const authz = resolveAuthorizedClosets(req, existing.closet_owner, { mode: 'read' });
-    if (!authz.ok) {
-      return res.status(authz.status).json({ error: authz.error });
+
+    const snapshot = await getGarmentLifeSnapshot(db, {
+      garmentId,
+      checkAccess: (closetOwner) => resolveAuthorizedClosets(req, closetOwner, { mode: 'read' }),
+      getWearSummary: getGarmentWearSummary,
+      getLastWashedDate: getGarmentLastWashedDate,
+    });
+    if (snapshot.ok === false) {
+      return res.status(snapshot.status).json({ error: snapshot.error });
     }
 
-    const [events, wear, lastWashedDate] = await Promise.all([
-      listGarmentLifeEvents(db, garmentId),
-      getGarmentWearSummary(db, garmentId),
-      getGarmentLastWashedDate(db, existing.closet_owner, garmentId),
-    ]);
-
-    return res.json({ garmentId, events, wear, lastWashedDate });
+    return res.json({
+      garmentId: snapshot.garmentId,
+      events: snapshot.events,
+      wear: snapshot.wear,
+      lastWashedDate: snapshot.lastWashedDate,
+    });
   });
 
   router.post(
@@ -73,29 +74,39 @@ export function registerGarmentLifeRoutes(router, deps) {
       if (!garmentId) {
         return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
       }
-      const existing = await db
-        .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
-        .get(garmentId);
-      if (!existing) {
-        return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
-      }
-      if (!canWriteClosetOwner(req, existing.closet_owner)) {
-        return res.status(403).json({ error: '다른 사용자의 옷장 아이템은 기록할 수 없습니다.' });
-      }
-      if (isWishlistClosetKey(existing.closet_owner)) {
-        return res.status(400).json({ error: '사고 싶은 옷에는 세탁·수선 기록을 남길 수 없습니다.' });
-      }
 
-      const normalized = normalizeLifeEvent(req.body);
+      const today = typeof getTodayIso === 'function' ? getTodayIso() : getSeoulTodayIso();
+      const normalized = normalizeLifeEvent(req.body, { today });
       if (normalized.ok === false) {
-        return res.status(400).json({ ok: false, error: normalized.error });
+        return res.status(normalized.status || 400).json({
+          ok: false,
+          ...(normalized.code ? { code: normalized.code } : {}),
+          error: normalized.error,
+        });
       }
 
       const created = await createGarmentLifeEvent(db, {
         garmentId,
-        closetOwner: String(existing.closet_owner),
         event: normalized.value,
         createdByUserId: req.user?.id ?? null,
+        today,
+        checkAccess: (closetOwner) => {
+          if (!canWriteClosetOwner(req, closetOwner)) {
+            return {
+              ok: false,
+              status: 403,
+              error: '다른 사용자의 옷장 아이템은 기록할 수 없습니다.',
+            };
+          }
+          if (isWishlistClosetKey(closetOwner)) {
+            return {
+              ok: false,
+              status: 400,
+              error: '사고 싶은 옷에는 세탁·수선 기록을 남길 수 없습니다.',
+            };
+          }
+          return { ok: true };
+        },
       });
       if (created.ok === false) {
         return res.status(created.status).json({
@@ -118,19 +129,19 @@ export function registerGarmentLifeRoutes(router, deps) {
       if (!garmentId) {
         return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
       }
-      const existing = await db
-        .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
-        .get(garmentId);
-      if (!existing) {
-        return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
-      }
-      if (!canWriteClosetOwner(req, existing.closet_owner)) {
-        return res.status(403).json({ error: '다른 사용자의 옷장 아이템 기록은 삭제할 수 없습니다.' });
-      }
 
-      const deleted = await removeGarmentLifeEvent(db, garmentId, String(req.params.eventId || ''));
-      if (!deleted) {
-        return res.status(404).json({ error: '세탁·수선 기록을 찾을 수 없습니다.' });
+      const removed = await removeGarmentLifeEvent(db, garmentId, String(req.params.eventId || ''), {
+        checkAccess: (closetOwner) =>
+          canWriteClosetOwner(req, closetOwner)
+            ? { ok: true }
+            : {
+                ok: false,
+                status: 403,
+                error: '다른 사용자의 옷장 아이템 기록은 삭제할 수 없습니다.',
+              },
+      });
+      if (removed.ok === false) {
+        return res.status(removed.status).json({ error: removed.error });
       }
 
       return res.json({ ok: true });

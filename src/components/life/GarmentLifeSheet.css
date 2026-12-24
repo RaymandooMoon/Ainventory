@@ -127,6 +127,8 @@
 .glife-primary-cta-btn:focus-visible,
 .glife-secondary-btn:focus-visible,
 .glife-danger-btn:focus-visible,
+.glife-save-btn:focus-visible,
+.glife-export-switch-row:focus-visible,
 .glife-input:focus-visible {
   outline: 2px solid var(--ink-primary);
   outline-offset: 2px;
@@ -773,6 +775,60 @@
   word-break: keep-all;
 }
 
+.glife-export-switch-row {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm, 10px);
+  border: 1px solid var(--card-border);
+  background-color: var(--card-bg);
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 620;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.glife-export-switch-label {
+  min-width: 0;
+  word-break: keep-all;
+}
+
+.glife-switch-track {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--squircle-border-hover, var(--card-border));
+  transition: background-color 160ms ease;
+}
+
+.glife-switch-track.is-on {
+  background-color: var(--accent-mono);
+}
+
+.glife-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill, 9999px);
+  background-color: var(--bg-canvas);
+  transition: transform 160ms ease;
+}
+
+.glife-switch-track.is-on .glife-switch-thumb {
+  transform: translateX(18px);
+}
+
 .glife-export-actions {
   display: flex;
   align-items: center;
@@ -858,5 +914,10 @@
 @media (prefers-reduced-motion: reduce) {
   .glife-skel-bar {
     animation: none;
+  }
+
+  .glife-switch-track,
+  .glife-switch-thumb {
+    transition: none;
   }
 }

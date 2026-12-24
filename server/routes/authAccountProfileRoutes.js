@@ -281,7 +281,11 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       await deleteOptionalUserTableRow(db, 'DELETE FROM closet_laundry_meta WHERE closet_owner = ?', purgeKey);
       await deleteOptionalUserTableRow(db, 'DELETE FROM daily_outfit_director_cache WHERE closet_owner = ?', purgeKey);
     }
-    await deleteOptionalUserTableRow(db, 'UPDATE garment_life_events SET created_by_user_id = NULL WHERE created_by_user_id = ?', userId);
+    await deleteOptionalUserTableRow(
+      db,
+      "UPDATE garment_life_events SET note = '', cost = NULL, created_by_user_id = NULL WHERE created_by_user_id = ?",
+      userId
+    );
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
     await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
     await purgeInvitationsAddressedToUser(userId, userEmail);

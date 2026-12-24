@@ -18,12 +18,16 @@ const [
   dbMod,
   dbAdapterMod,
   lifeServiceMod,
+  closetServiceMod,
+  calendarStatsMod,
 ] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
   import('../../server/dbAdapter.js'),
   import('../../server/garmentLifeEventService.js'),
+  import('../../server/closetService.js'),
+  import('../../server/calendarStatsService.js'),
 ]);
 
 interface MemberCtx {
@@ -50,6 +54,7 @@ interface LifeResponseDto {
   events: LifeEventDto[];
   wear: {
     days: number;
+    logs: number;
     firstDate: string | null;
     lastDate: string | null;
   };
@@ -82,6 +87,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
   let memberB!: MemberCtx;
   let sampleGarmentId = 0;
   let siteDemoToken = '';
+  let currentLifeToday = '2027-01-25';
 
   async function api(
     method: string,
@@ -148,7 +154,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
   before(async () => {
     const app = express();
     app.disable('x-powered-by');
-    app.use('/api', createApiRouter());
+    app.use('/api', createApiRouter({ getGarmentLifeToday: () => currentLifeToday }));
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
         const addr = server?.address() as AddressInfo;
@@ -345,7 +351,7 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
   });
 
   it('refuses future dates, invalid dates, bad kind/method, oversized notes, and invalid costs', async () => {
-    const seoulToday = lifeServiceMod.getSeoulTodayIso();
+    const seoulToday = currentLifeToday;
     const tomorrow = addDaysIso(seoulToday, 1);
     const twoDaysAhead = addDaysIso(seoulToday, 2);
 
@@ -584,8 +590,382 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
     const life = lifeRes.json as unknown as LifeResponseDto;
     assert.deepEqual(life.wear, {
       days: 3,
+      logs: 5,
       firstDate: d1,
       lastDate: d3,
     });
+  });
+
+  it('filters wear_logs in SQL by id pattern and rejects substring id matches', async () => {
+    const member = await createMember('life_wear_sql_filter');
+    const seoulToday = lifeServiceMod.getSeoulTodayIso();
+    const substringId = Number(`${member.garmentId}1`);
+    await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, status)
+         VALUES (?, ?, NULL, ?, 'worn')`
+      )
+      .run(member.defaultCloset, seoulToday, JSON.stringify([substringId]));
+
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const spyDb = {
+      prepare(sql: string) {
+        const stmt = db.prepare(sql);
+        return {
+          get: (...params: unknown[]) => {
+            queries.push({ sql, params });
+            return stmt.get(...params);
+          },
+          all: (...params: unknown[]) => {
+            queries.push({ sql, params });
+            return stmt.all(...params);
+          },
+          run: (...params: unknown[]) => {
+            queries.push({ sql, params });
+            return stmt.run(...params);
+          },
+        };
+      },
+    };
+
+    const summary = await calendarStatsMod.getGarmentWearSummary(spyDb, member.garmentId);
+    assert.deepEqual(summary, {
+      days: 0,
+      logs: 0,
+      firstDate: null,
+      lastDate: null,
+    });
+    assert.ok(queries.length >= 1);
+    assert.match(queries[0].sql, /LIKE\s+\?/i);
+    assert.match(queries[0].sql, /outfits/i);
+    assert.deepEqual(queries[0].params, [`%${member.garmentId}%`, `%${member.garmentId}%`]);
+  });
+
+  it('checks closet access inside the transaction and uses FOR UPDATE on postgres writes', async () => {
+    const seenSql: string[] = [];
+    let eventReadOrWriteCount = 0;
+    const makeMockPgDb = (closetOwner: string) => ({
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        seenSql.push(sql);
+        return {
+          async get() {
+            if (/FROM garments/i.test(sql)) {
+              return { id: 77, closet_owner: closetOwner };
+            }
+            eventReadOrWriteCount += 1;
+            return { cnt: 0 };
+          },
+          async all() {
+            eventReadOrWriteCount += 1;
+            return [];
+          },
+          async run() {
+            eventReadOrWriteCount += 1;
+            return { changes: 1, lastInsertRowid: 0 };
+          },
+        };
+      },
+      async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+        return fn(this);
+      },
+    });
+
+    const mockDb = makeMockPgDb('moved_to_other_closet');
+    const seenOwners: string[] = [];
+    const denyMoved = (owner: string) => {
+      seenOwners.push(owner);
+      return owner === 'original_closet';
+    };
+
+    const readDenied = await lifeServiceMod.getGarmentLifeSnapshot(mockDb, {
+      garmentId: 77,
+      checkAccess: denyMoved,
+    });
+    assert.equal(readDenied.ok, false);
+    if (!readDenied.ok) assert.equal(readDenied.status, 403);
+
+    const createDenied = await lifeServiceMod.createGarmentLifeEvent(mockDb, {
+      garmentId: 77,
+      event: {
+        kind: 'wash',
+        eventDate: '2027-01-25',
+        method: 'home',
+        note: '',
+        cost: null,
+      },
+      today: '2027-01-25',
+      checkAccess: denyMoved,
+    });
+    assert.equal(createDenied.ok, false);
+    if (!createDenied.ok) assert.equal(createDenied.status, 403);
+
+    const deleteDenied = await lifeServiceMod.removeGarmentLifeEvent(mockDb, 77, 'evt-1', {
+      checkAccess: denyMoved,
+    });
+    assert.equal(deleteDenied.ok, false);
+    if (!deleteDenied.ok) assert.equal(deleteDenied.status, 403);
+
+    assert.deepEqual(seenOwners, [
+      'moved_to_other_closet',
+      'moved_to_other_closet',
+      'moved_to_other_closet',
+    ]);
+    assert.equal(eventReadOrWriteCount, 0);
+    const forUpdateCount = seenSql.filter((s) => /SELECT id, closet_owner FROM garments WHERE id = \? FOR UPDATE/i.test(s)).length;
+    assert.equal(forUpdateCount, 2);
+  });
+
+  it('refuses repairs, notes, and costs before GARMENT_REPAIR_OPENS_ON and allows them from that date', async () => {
+    const member = await createMember('life_opening_gate');
+    assert.equal(lifeServiceMod.GARMENT_REPAIR_OPENS_ON, '2027-01-25');
+
+    try {
+      currentLifeToday = '2027-01-24';
+
+      const repairBlocked = await api('POST', `/garments/${member.garmentId}/life`, member.token, {
+        kind: 'repair',
+        eventDate: '2027-01-24',
+        note: '단추 수선',
+        cost: 5000,
+      });
+      assert.equal(repairBlocked.status, 403);
+      assert.equal(repairBlocked.json.code, 'NOT_OPEN_YET');
+
+      const washNoteBlocked = await api('POST', `/garments/${member.garmentId}/life`, member.token, {
+        kind: 'wash',
+        eventDate: '2027-01-24',
+        method: 'home',
+        note: '세탁 메모',
+      });
+      assert.equal(washNoteBlocked.status, 403);
+      assert.equal(washNoteBlocked.json.code, 'NOT_OPEN_YET');
+
+      const washCostBlocked = await api('POST', `/garments/${member.garmentId}/life`, member.token, {
+        kind: 'wash',
+        eventDate: '2027-01-24',
+        method: 'home',
+        cost: 4000,
+      });
+      assert.equal(washCostBlocked.status, 403);
+      assert.equal(washCostBlocked.json.code, 'NOT_OPEN_YET');
+
+      const washZeroCostBlocked = await api(
+        'POST',
+        `/garments/${member.garmentId}/life`,
+        member.token,
+        { kind: 'wash', eventDate: '2027-01-24', method: 'home', cost: 0 }
+      );
+      assert.equal(washZeroCostBlocked.status, 403);
+      assert.equal(washZeroCostBlocked.json.code, 'NOT_OPEN_YET');
+
+      const plainWash = await api('POST', `/garments/${member.garmentId}/life`, member.token, {
+        kind: 'wash',
+        eventDate: '2027-01-24',
+        method: 'dry_clean',
+        note: '',
+      });
+      assert.equal(plainWash.status, 201);
+
+      const directRepairBlocked = await lifeServiceMod.createGarmentLifeEvent(db, {
+        garmentId: member.garmentId,
+        event: {
+          kind: 'repair',
+          eventDate: '2027-01-24',
+          method: '',
+          note: '',
+          cost: null,
+        },
+        today: '2027-01-24',
+      });
+      assert.equal(directRepairBlocked.ok, false);
+      if (!directRepairBlocked.ok) {
+        assert.equal(directRepairBlocked.status, 403);
+        assert.equal(directRepairBlocked.code, 'NOT_OPEN_YET');
+      }
+
+      currentLifeToday = '2027-01-25';
+      const repairOpen = await api('POST', `/garments/${member.garmentId}/life`, member.token, {
+        kind: 'repair',
+        eventDate: '2027-01-25',
+        note: '소매 수선',
+        cost: 9000,
+      });
+      assert.equal(repairOpen.status, 201);
+
+      const washWithNoteOpen = await api('POST', `/garments/${member.garmentId}/life`, member.token, {
+        kind: 'wash',
+        eventDate: '2027-01-25',
+        method: 'hand',
+        note: '찬물 손세탁',
+        cost: 3000,
+      });
+      assert.equal(washWithNoteOpen.status, 201);
+    } finally {
+      currentLifeToday = '2027-01-25';
+    }
+  });
+
+  it('scopes notes and costs across export, shared closet split, and account deletion', async () => {
+    const owner = await createMember('life_owner_u1');
+    const guest = await createMember('life_guest_u2');
+    const seoulToday = lifeServiceMod.getSeoulTodayIso();
+
+    const ownerRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(owner.id);
+    const guestRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(guest.id);
+    const invite = await closetServiceMod.createClosetInvitation(db, ownerRow, {
+      closetKey: owner.defaultCloset,
+      mode: 'invite',
+      channel: 'link',
+    });
+    assert.equal(invite.ok, true);
+    const accepted = await closetServiceMod.acceptClosetInvitation(db, invite.rawToken, guestRow);
+    assert.equal(accepted.ok, true);
+
+    const guestSharedGarmentId = await createGarmentFor(
+      guest.token,
+      owner.defaultCloset,
+      '게스트 공유 셔츠',
+      { ownership_scope: 'personal' }
+    );
+
+    const eOwnerOnOwn = (
+      await api('POST', `/garments/${owner.garmentId}/life`, owner.token, {
+        kind: 'wash',
+        eventDate: seoulToday,
+        method: 'home',
+        note: '주인 메모 on 본인옷',
+        cost: 4000,
+      })
+    ).json.event as LifeEventDto;
+    const eOwnerOnGuest = (
+      await api('POST', `/garments/${guestSharedGarmentId}/life`, owner.token, {
+        kind: 'wash',
+        eventDate: seoulToday,
+        method: 'dry_clean',
+        note: '주인 메모 on 게스트옷',
+        cost: 5000,
+      })
+    ).json.event as LifeEventDto;
+    const eGuestOnOwner = (
+      await api('POST', `/garments/${owner.garmentId}/life`, guest.token, {
+        kind: 'wash',
+        eventDate: seoulToday,
+        method: 'hand',
+        note: '게스트 메모 on 주인옷',
+        cost: 6000,
+      })
+    ).json.event as LifeEventDto;
+    const eGuestOnOwn = (
+      await api('POST', `/garments/${guestSharedGarmentId}/life`, guest.token, {
+        kind: 'wash',
+        eventDate: seoulToday,
+        method: 'other',
+        note: '게스트 메모 on 본인옷',
+        cost: 7000,
+      })
+    ).json.event as LifeEventDto;
+
+    // Export covers garments in own closets plus events authored elsewhere;
+    // note and cost appear only for the exporter's own authored events.
+    const ownerExport = (
+      (await api('GET', '/account/export', owner.token)).json.backup as {
+        garmentLifeEvents: Array<Record<string, unknown>>;
+      }
+    ).garmentLifeEvents;
+    const ownerOwnEntry = ownerExport.find((e) => e.id === eOwnerOnOwn.id);
+    const ownerGuestEntry = ownerExport.find((e) => e.id === eGuestOnOwner.id);
+    const ownerElsewhereEntry = ownerExport.find((e) => e.id === eOwnerOnGuest.id);
+    assert.equal(ownerOwnEntry?.note, '주인 메모 on 본인옷');
+    assert.equal(ownerOwnEntry?.cost, 4000);
+    assert.ok(ownerGuestEntry);
+    assert.equal('note' in ownerGuestEntry, false);
+    assert.equal('cost' in ownerGuestEntry, false);
+    assert.equal(ownerElsewhereEntry?.note, '주인 메모 on 게스트옷');
+    assert.equal(ownerElsewhereEntry?.cost, 5000);
+
+    const guestExport = (
+      (await api('GET', '/account/export', guest.token)).json.backup as {
+        garmentLifeEvents: Array<Record<string, unknown>>;
+      }
+    ).garmentLifeEvents;
+    const guestElsewhereEntry = guestExport.find((e) => e.id === eGuestOnOwner.id);
+    assert.equal(guestElsewhereEntry?.note, '게스트 메모 on 주인옷');
+    assert.equal(guestElsewhereEntry?.cost, 6000);
+    assert.equal(
+      guestExport.some((e) => e.id === eOwnerOnOwn.id),
+      false
+    );
+
+    // Removing guest reclaims guest's garment to guest's personal closet and converts
+    // owner's closet back to personal: non-member authors' notes and costs are cleared.
+    const removed = await closetServiceMod.removeClosetMember(
+      db,
+      ownerRow,
+      owner.defaultCloset,
+      guest.id
+    );
+    assert.equal(removed.ok, true);
+
+    const ownerLifeAfter = (await api('GET', `/garments/${owner.garmentId}/life`, owner.token))
+      .json as unknown as LifeResponseDto;
+    const ownerEventAfter = ownerLifeAfter.events.find((e) => e.id === eOwnerOnOwn.id);
+    const guestEventOnOwnerAfter = ownerLifeAfter.events.find((e) => e.id === eGuestOnOwner.id);
+    assert.equal(ownerEventAfter?.note, '주인 메모 on 본인옷');
+    assert.equal(ownerEventAfter?.cost, 4000);
+    assert.equal(guestEventOnOwnerAfter?.note, '');
+    assert.equal(guestEventOnOwnerAfter?.cost, null);
+    assert.equal(guestEventOnOwnerAfter?.method, 'hand');
+
+    const guestLifeAfter = (await api('GET', `/garments/${guestSharedGarmentId}/life`, guest.token))
+      .json as unknown as LifeResponseDto;
+    const guestEventOnOwnAfter = guestLifeAfter.events.find((e) => e.id === eGuestOnOwn.id);
+    const ownerEventOnGuestAfter = guestLifeAfter.events.find((e) => e.id === eOwnerOnGuest.id);
+    assert.equal(guestEventOnOwnAfter?.note, '게스트 메모 on 본인옷');
+    assert.equal(guestEventOnOwnAfter?.cost, 7000);
+    assert.equal(ownerEventOnGuestAfter?.note, '');
+    assert.equal(ownerEventOnGuestAfter?.cost, null);
+    assert.equal(ownerEventOnGuestAfter?.method, 'dry_clean');
+
+    // Account deletion clears note, cost, and author on events staying in someone else's closet.
+    const stayUser = await createMember('life_stay_owner');
+    const leaveUser = await createMember('life_leave_author');
+    const stayRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(stayUser.id);
+    const leaveRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(leaveUser.id);
+    const delInvite = await closetServiceMod.createClosetInvitation(db, stayRow, {
+      closetKey: stayUser.defaultCloset,
+      mode: 'invite',
+      channel: 'link',
+    });
+    assert.equal(delInvite.ok, true);
+    const delAccept = await closetServiceMod.acceptClosetInvitation(db, delInvite.rawToken, leaveRow);
+    assert.equal(delAccept.ok, true);
+
+    const leaverEvent = (
+      await api('POST', `/garments/${stayUser.garmentId}/life`, leaveUser.token, {
+        kind: 'wash',
+        eventDate: seoulToday,
+        method: 'dry_clean',
+        note: '탈퇴자 개인 메모',
+        cost: 12000,
+      })
+    ).json.event as LifeEventDto;
+
+    const deletedAccount = await api('DELETE', '/auth/account', leaveUser.token, {
+      confirmPermanentDelete: true,
+    });
+    assert.equal(deletedAccount.status, 200);
+
+    const stayingRow = (await db
+      .prepare('SELECT kind, event_date, method, note, cost, created_by_user_id FROM garment_life_events WHERE id = ?')
+      .get(leaverEvent.id)) as Record<string, unknown>;
+    assert.ok(stayingRow);
+    assert.equal(stayingRow.kind, 'wash');
+    assert.equal(stayingRow.event_date, seoulToday);
+    assert.equal(stayingRow.method, 'dry_clean');
+    assert.equal(stayingRow.note, '');
+    assert.equal(stayingRow.cost, null);
+    assert.equal(stayingRow.created_by_user_id, null);
   });
 });

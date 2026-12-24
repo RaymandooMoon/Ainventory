@@ -196,10 +196,9 @@ export function registerBillingAndAccountRoutes(
     let outfits = [];
     let wearLogs = [];
     let packingLists = [];
-    let garmentLifeEvents = [];
     if (ownedClosets.length > 0) {
       const inSpec = buildClosetInClause(ownedClosets, 'closet_owner');
-      const [gRows, oRows, wRows, pRows, lifeEvents] = await Promise.all([
+      const [gRows, oRows, wRows, pRows] = await Promise.all([
         db
           .prepare(`SELECT * FROM garments WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
@@ -212,7 +211,6 @@ export function registerBillingAndAccountRoutes(
         db
           .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC`)
           .all(...inSpec.params),
-        listGarmentLifeEventsForClosets(db, ownedClosets),
       ]);
       garments = gRows.map((g) => ({
         ...g,
@@ -230,14 +228,15 @@ export function registerBillingAndAccountRoutes(
         ...p,
         items: safeParseJsonArray(p.items_json, []),
       }));
-      garmentLifeEvents = lifeEvents;
     }
-    const [notificationPrefs, effectiveSub, childProfiles, pickupData] = await Promise.all([
-      getNotificationPrefs(db, userId),
-      resolveEffectiveSubscription(db, userRow),
-      isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
-      getPickupDataForAccountExport(db, userId),
-    ]);
+    const [garmentLifeEvents, notificationPrefs, effectiveSub, childProfiles, pickupData] =
+      await Promise.all([
+        listGarmentLifeEventsForClosets(db, ownedClosets, { authorUserId: userId }),
+        getNotificationPrefs(db, userId),
+        resolveEffectiveSubscription(db, userRow),
+        isChildProfilesEnabled() ? listChildProfiles(db, userId) : Promise.resolve(null),
+        getPickupDataForAccountExport(db, userId),
+      ]);
     const includePickup =
       isPickupRequestsEnabled() ||
       pickupData.pickupRequests.length > 0 ||

@@ -155,6 +155,14 @@ export function markLaundryItemsWashed(garmentIds: number[]): LaundryBasketState
   });
 }
 
+export function buildWashIdempotencyKey(
+  garmentId: number,
+  washDate: string,
+  completionId: string
+): string {
+  return `wash:${garmentId}:${washDate}:${completionId}`;
+}
+
 export function clearLaundryBasket(): LaundryBasketState {
   const current = loadLaundryBasket();
   return persistLaundryBasket({
