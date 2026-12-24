@@ -1,0 +1,831 @@
+/* ==========================================================================
+   MorningLookSheet ("오늘 아침")
+   Monochrome Apple HIG · Light/Dark via app CSS variables · 44px+ targets
+   Matches .mock/morning-a.html layout & spacing (no phone frame/status/tabs)
+   ========================================================================== */
+
+.morning-look-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10150;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  background: var(--scrim-bg, rgba(15, 18, 26, 0.36));
+  animation: morningBackdropIn 180ms ease-out both;
+}
+
+.morning-look-sheet {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  outline: none;
+  animation: morningSheetIn 260ms var(--spring-ease, cubic-bezier(0.32, 0.72, 0, 1)) both;
+}
+
+@media (min-width: 600px) {
+  .morning-look-sheet {
+    border-left: 1px solid var(--card-border);
+    border-right: 1px solid var(--card-border);
+    box-shadow: var(--elevation-md);
+  }
+}
+
+/* Header */
+.morning-look-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(var(--safe-top, 0px) + 12px) 16px 8px 20px;
+}
+
+.morning-look-header-titles {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.morning-look-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 760;
+  letter-spacing: -0.032em;
+  line-height: 1.15;
+  color: var(--ink-primary);
+}
+
+.morning-look-date {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.morning-look-close-btn {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.morning-look-close-btn:hover {
+  background: var(--bg-tertiary);
+}
+
+.morning-look-close-btn:active {
+  transform: scale(0.95);
+}
+
+.morning-look-close-btn:focus-visible,
+.morning-look-arrow-btn:focus-visible,
+.morning-look-dot-btn:focus-visible,
+.morning-look-link-btn:focus-visible,
+.morning-look-calendar-btn:focus-visible,
+.morning-look-primary-btn:focus-visible,
+.morning-look-undo-btn:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+/* Scrollable body */
+.morning-look-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Single-line weather strip */
+.morning-weather-wrap {
+  padding: 0 20px;
+  margin-bottom: 16px;
+}
+
+.morning-weather-line {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--squircle-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.morning-weather-line.is-unknown {
+  justify-content: flex-start;
+  border-radius: var(--radius-md);
+}
+
+.morning-weather-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.morning-weather-left-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.morning-weather-unknown-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.morning-weather-sep {
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.morning-weather-right {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Inline notices */
+.morning-inline-notice {
+  margin: 0 20px 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+.morning-inline-notice.is-flush {
+  margin: 0;
+}
+
+.morning-inline-notice.is-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+/* Swipeable card carousel */
+.morning-look-carousel {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 2px 20px 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.morning-look-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.morning-look-card {
+  flex: 0 0 calc(100% - 24px);
+  scroll-snap-align: center;
+  border-radius: var(--radius-squircle);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--elevation-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  transition: opacity 180ms ease, border-color 180ms ease;
+}
+
+.morning-look-carousel.is-single .morning-look-card {
+  flex: 1 0 100%;
+}
+
+.morning-look-card.is-active {
+  border-color: color-mix(in srgb, var(--ink-primary) 18%, transparent);
+}
+
+.morning-look-card.is-peek {
+  background: var(--bg-surface);
+  opacity: 0.78;
+}
+
+.morning-look-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.morning-look-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.morning-look-card-kicker {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.morning-look-card-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 740;
+  letter-spacing: -0.025em;
+  line-height: 1.24;
+  color: var(--ink-primary);
+  word-break: keep-all;
+}
+
+.morning-look-temp-pill {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 2x2 Garment grid */
+.morning-garment-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.morning-garment-tile {
+  border-radius: 16px;
+  background: var(--squircle-bg-color);
+  border: 1px solid var(--squircle-border);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.morning-garment-media {
+  height: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* 어두운 화면에서 검은 옷이 배경에 묻히지 않게 사진 자리만 밝힙니다. */
+[data-theme='dark'] .morning-garment-media,
+[data-theme='dark'] .morning-recorded-thumb {
+  background: #48484a;
+  border-radius: 12px;
+}
+
+.morning-garment-media .studio-garment-image {
+  width: 100%;
+  height: 100%;
+}
+
+.morning-garment-media img {
+  max-height: 100%;
+  max-width: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.morning-garment-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 0 2px;
+}
+
+.morning-garment-cat {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  line-height: 1.25;
+}
+
+.morning-garment-name {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-primary);
+  line-height: 1.28;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.morning-look-more-line {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+/* Pager & studio link */
+.morning-pager-section {
+  margin-top: 10px;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.morning-pager-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.morning-look-arrow-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.morning-look-arrow-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+}
+
+.morning-look-arrow-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.morning-pager-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.morning-look-dot-btn {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.morning-pager-dot-pill {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-tertiary);
+  transition: width 180ms ease, background-color 180ms ease;
+}
+
+.morning-look-dot-btn.is-active .morning-pager-dot-pill {
+  width: 20px;
+  background: var(--ink-primary);
+}
+
+.morning-pager-count {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.morning-look-link-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.morning-look-link-label {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--ink-secondary) 45%, transparent);
+}
+
+/* After / Recorded state */
+.morning-recorded-wrap {
+  padding: 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.morning-recorded-card {
+  border-radius: var(--radius-squircle);
+  background: var(--card-bg);
+  border: 1.5px solid var(--ink-primary);
+  box-shadow: var(--elevation-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.morning-recorded-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.morning-recorded-check {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.morning-recorded-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.morning-recorded-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 740;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  word-break: keep-all;
+}
+
+.morning-recorded-meta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.morning-recorded-status-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 16%, transparent);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.morning-recorded-divider {
+  height: 1px;
+  background: var(--card-border);
+}
+
+.morning-recorded-look-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.morning-recorded-look-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.morning-recorded-look-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.morning-recorded-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.morning-recorded-item-row {
+  min-height: 52px;
+  padding: 4px 10px 4px 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--squircle-border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.morning-recorded-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--card-border);
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.morning-recorded-thumb .studio-garment-image {
+  width: 100%;
+  height: 100%;
+}
+
+.morning-recorded-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.morning-recorded-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.morning-recorded-item-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.morning-recorded-item-brand {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.morning-recorded-item-cat {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.morning-look-calendar-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--card-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 680;
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.morning-look-calendar-btn:hover {
+  background: var(--bg-tertiary);
+}
+
+.morning-look-calendar-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.morning-browser-only-note {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  text-align: center;
+  word-break: keep-all;
+}
+
+/* Empty state */
+.morning-empty-card {
+  margin: 0 20px;
+  padding: 32px 20px;
+  border-radius: var(--radius-squircle);
+  background: var(--bg-surface);
+  border: 1px solid var(--squircle-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.morning-empty-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  word-break: keep-all;
+}
+
+/* Sticky bottom footer */
+.morning-look-footer {
+  flex: 0 0 auto;
+  padding: 12px 20px calc(var(--safe-bottom, 0px) + 16px);
+  background: var(--bg-canvas);
+  border-top: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.morning-footer-error {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 620;
+  line-height: 1.35;
+  color: var(--danger-ink);
+  text-align: center;
+  word-break: keep-all;
+}
+
+.morning-look-primary-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-mono);
+  color: var(--accent-mono-ink);
+  box-shadow: var(--elevation-sm);
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 120ms ease;
+}
+
+.morning-look-primary-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.morning-look-primary-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.morning-look-undo-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.morning-look-undo-btn:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+}
+
+.morning-look-undo-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@keyframes morningBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes morningSheetIn {
+  from {
+    opacity: 0.6;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .morning-look-backdrop,
+  .morning-look-sheet {
+    animation: none !important;
+  }
+  .morning-look-card,
+  .morning-look-close-btn,
+  .morning-look-arrow-btn,
+  .morning-pager-dot-pill,
+  .morning-look-calendar-btn,
+  .morning-look-primary-btn,
+  .morning-look-undo-btn {
+    transition: none !important;
+  }
+}

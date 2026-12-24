@@ -29,8 +29,9 @@ import {
   evaluateUnderwearOuterInteraction,
   isSaggingEligibleBottom,
 } from '../shared/underwearStylingEngine.js';
-import { CITY_COORDS, apiFetch, isDemoVtonAccount } from '../utils/api.ts';
+import { CITY_COORDS, apiFetch, isDemoVtonAccount, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
+import { lazyWithChunkRetry } from '../utils/lazyWithChunkRetry.ts';
 import { fetchDirectOpenMeteoWeather } from '../utils/liveWeatherClient.ts';
 import {
   getCurrentWeatherSurfaceState,
@@ -105,7 +106,16 @@ import {
 } from './studio/outfitStudioRecommendations.ts';
 import { matchesGarmentSearchQuery } from '../shared/garmentColorSearch.js';
 
+import {
+  buildMorningLooks,
+  describeMorningWeather,
+  readMorningShownDate,
+  shouldAutoOpenMorning,
+  writeMorningShownDate,
+} from '../services/morningLook.ts';
+
 const AddGarmentModal = lazy(() => import('./AddGarmentModal.jsx'));
+const MorningLookSheet = lazyWithChunkRetry(() => import('./morning/MorningLookSheet.tsx'));
 import {
   TOP_TUCK_MODES,
   isTopTuckEligible,
@@ -150,6 +160,7 @@ export default function OutfitStudioView({
   showToast,
   onCurrentLookChange,
   onUserChangedLook,
+  morningAutoOpenAllowed = false,
 }) {
   const [addGarmentModalOpen, setAddGarmentModalOpen] = useState(false);
   const handleOpenAddGarment = useCallback(() => {
@@ -236,6 +247,8 @@ export default function OutfitStudioView({
   );
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [weatherPopupOpen, setWeatherPopupOpen] = useState(false);
+  const [morningLookOpen, setMorningLookOpen] = useState(false);
+  const morningAutoCheckedKeyRef = useRef('');
   const [weatherAnchorRect, setWeatherAnchorRect] = useState(null);
   const [weatherOpenTrigger, setWeatherOpenTrigger] = useState('tap');
   const handleCloseWeatherPopup = useCallback(() => {
@@ -2170,6 +2183,144 @@ export default function OutfitStudioView({
     );
   };
 
+  const handleOpenMorningLook = useCallback(() => {
+    setWeatherPopupOpen(false);
+    setMorningLookOpen(true);
+  }, []);
+
+  const handleUseMorningLook = useCallback(
+    (look) => {
+      setMorningLookOpen(false);
+      if (!look) return;
+      const matchedRec =
+        recommendations.find((r) => r.id === look.recId) || recommendations[0] || null;
+      if (matchedRec) {
+        handleApplyRecommendation(matchedRec, look.variantIndex);
+      }
+    },
+    [recommendations, handleApplyRecommendation]
+  );
+
+  const handleMorningOpenCalendar = useCallback(() => {
+    setMorningLookOpen(false);
+    onNavigateTab?.('calendar');
+  }, [onNavigateTab]);
+
+  const handleMorningOpenCloset = useCallback(() => {
+    setMorningLookOpen(false);
+    onNavigateTab?.('closet');
+  }, [onNavigateTab]);
+
+  const todayKey = getLocalDateKey();
+  const isMorningMember = Boolean(
+    user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
+  );
+  const isMorningBrowserOnly = !isMorningMember;
+  // 캘린더는 내 기본 옷장의 기록만 보여 줍니다. 공유 옷장을 볼 때 여기서 기록하면 내 캘린더에 나타나지 않습니다.
+  const isMorningClosetMine =
+    !isMorningMember || (activeCloset || 'sample') === (user.defaultCloset || activeCloset || 'sample');
+  const morningLooks = useMemo(() => buildMorningLooks(recommendations, 3), [recommendations]);
+  const morningWeatherSource =
+    scenarioKey === 'live' && dayTarget === 'today' ? weatherPayload?.weather ?? null : null;
+  const morningWeatherView = useMemo(
+    () => describeMorningWeather(morningWeatherSource, lang),
+    [morningWeatherSource, lang]
+  );
+  const morningAutoBlocked = Boolean(
+    !morningAutoOpenAllowed ||
+      weatherPopupOpen ||
+      mobileSheetOpen ||
+      bgPickerOpen ||
+      storeOpen ||
+      ootdShareOpen ||
+      explanationPopupOpen ||
+      addGarmentModalOpen ||
+      showTomorrowPrompt ||
+      underwearSimModalOpen ||
+      Boolean(calendarSavedModal) ||
+      Boolean(streetSaggingPrompt && isBottomSaggingEligible)
+  );
+  const morningAutoBlockedRef = useRef(morningAutoBlocked);
+  useEffect(() => {
+    morningAutoBlockedRef.current = morningAutoBlocked;
+  }, [morningAutoBlocked]);
+
+  useEffect(() => {
+    if (!isMorningMember || !isMorningClosetMine || morningLookOpen) return undefined;
+    if (scenarioKey !== 'live' ||
+      dayTarget !== 'today' ||
+      weatherPayload === null ||
+      morningLooks.length === 0 || garments.length === 0) {
+      return undefined;
+    }
+    const autoKey = `${user.id}:${activeCloset || 'sample'}:${todayKey}`;
+    if (morningAutoCheckedKeyRef.current === autoKey) return undefined;
+
+    const canCheck = shouldAutoOpenMorning({
+      now: new Date(),
+      closetHasGarments: garments.length > 0,
+      isMember: isMorningMember,
+      blocked: morningAutoBlocked,
+      todayLogged: false,
+      lastShownDate: readMorningShownDate(user.id),
+      todayKey,
+    });
+    if (!canCheck) return undefined;
+
+    morningAutoCheckedKeyRef.current = autoKey;
+    let cancelled = false;
+    let settled = false;
+    apiFetch(`/calendar?closet=${encodeURIComponent(activeCloset || 'sample')}`)
+      .then((res) => {
+        settled = true;
+        if (cancelled) return;
+        const rows = Array.isArray(res?.logs) ? res.logs : [];
+        const todayLogged = rows.some(
+          (row) =>
+            row &&
+            String(row.worn_date || '').slice(0, 10) === todayKey &&
+            row.status === 'worn'
+        );
+        const shouldOpenNow = shouldAutoOpenMorning({
+          now: new Date(),
+          closetHasGarments: garments.length > 0,
+          isMember: isMorningMember,
+          blocked: morningAutoBlockedRef.current,
+          todayLogged,
+          lastShownDate: readMorningShownDate(user.id),
+          todayKey,
+        });
+        if (shouldOpenNow) {
+          writeMorningShownDate(user.id, todayKey);
+          setMorningLookOpen(true);
+        }
+      })
+      .catch(() => {
+        settled = true;
+        // Fail closed when today's log status cannot be confirmed.
+      });
+
+    return () => {
+      cancelled = true;
+      if (!settled && morningAutoCheckedKeyRef.current === autoKey) {
+        morningAutoCheckedKeyRef.current = '';
+      }
+    };
+  }, [
+    isMorningMember,
+    isMorningClosetMine,
+    morningLookOpen,
+    weatherPayload,
+    morningLooks.length,
+    garments.length,
+    user,
+    activeCloset,
+    todayKey,
+    morningAutoBlocked,
+    scenarioKey,
+    dayTarget,
+  ]);
+
   const resolvedOotdTitle =
     outfitTitle.trim() ||
     localizeOutfitTitle(activeRecommendation?.title, lang) ||
@@ -2445,6 +2596,11 @@ export default function OutfitStudioView({
           onChangeLookStyle={handleChangeLookStyle}
           onApplyRecommendation={handleApplyRecommendation}
           onSelectLookVariant={handleSelectLookVariant}
+          onOpenMorningLook={
+            isMorningClosetMine && scenarioKey === 'live' && weatherPayload !== null
+              ? handleOpenMorningLook
+              : undefined
+          }
         />
       </WeatherDynamicIslandModal>
 
@@ -2522,6 +2678,27 @@ export default function OutfitStudioView({
         onSelectBackground={handleSelectStageBackground}
         onGoCalendar={() => onNavigateTab?.('calendar')}
       />
+
+      {morningLookOpen && (
+        <Suspense fallback={null}>
+          <MorningLookSheet
+            lang={lang}
+            open={morningLookOpen}
+            onClose={() => setMorningLookOpen(false)}
+            looks={morningLooks}
+            weatherView={morningWeatherView}
+            closetOwner={activeCloset || 'sample'}
+            isBrowserOnly={isMorningBrowserOnly}
+            todayKey={todayKey}
+            garments={garments}
+            onUseLook={handleUseMorningLook}
+            onOpenCalendar={handleMorningOpenCalendar}
+            onOpenCloset={handleMorningOpenCloset}
+            onSaved={() => onClosetUpdated?.()}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {addGarmentModalOpen && (
         <Suspense fallback={null}>
