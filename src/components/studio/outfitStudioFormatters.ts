@@ -145,10 +145,24 @@ export function buildStudioWeatherRequestKey(input: StudioWeatherRequestKeyInput
   return `${input.scenarioKey}|${input.dayTarget}|${input.localDateKey}|${placePart}`;
 }
 
+export interface CalendarWeatherRecordOptions {
+  readonly recordDateKey: string;
+  readonly todayKey: string;
+}
+
 export function resolveCalendarWeatherRecord(
-  weather: StudioWeatherData | null | undefined
+  weather: StudioWeatherData | null | undefined,
+  options: CalendarWeatherRecordOptions
 ): { readonly weather_summary: string; readonly temp_c: number | null } {
-  if (weather?.reading !== 'live') {
+  const recordDateKey =
+    typeof options?.recordDateKey === 'string' ? options.recordDateKey.trim() : '';
+  const weatherDate = typeof weather?.date === 'string' ? weather.date.trim() : '';
+  if (
+    weather?.reading !== 'live' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(recordDateKey) ||
+    !weatherDate ||
+    weatherDate !== recordDateKey
+  ) {
     return { weather_summary: '', temp_c: null };
   }
   const knownTemps = getKnownStudioTemps(weather);

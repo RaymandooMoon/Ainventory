@@ -1892,13 +1892,18 @@ export default function OutfitStudioView({
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     const ownedEquipped = equippedItems.filter((g) => !g.is_wishlist && Number(g.id) > 0);
     if (ownedEquipped.length === 0) return;
+    const clickDate = new Date();
+    const todayKey = getLocalDateKey(clickDate);
+    if (todayKey !== localDateKey) {
+      setLocalDateKey(todayKey);
+    }
+    const targetDateObj = new Date(clickDate.getTime());
+    if (dayTarget === 'tomorrow') {
+      targetDateObj.setDate(targetDateObj.getDate() + 1);
+    }
+    const targetDate = getLocalDateKey(targetDateObj);
     setLoggingTomorrow(true);
     try {
-      const targetDateObj = new Date();
-      if (dayTarget === 'tomorrow') {
-        targetDateObj.setDate(targetDateObj.getDate() + 1);
-      }
-      const targetDate = getLocalDateKey(targetDateObj);
       const labelTitle =
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
         tx(
@@ -1908,9 +1913,13 @@ export default function OutfitStudioView({
             : `${weather?.cityName || '서울'} 오늘 코디`,
           dayTarget === 'tomorrow' ? 'Tomorrow Weather Look' : 'Today Weather Look'
         );
+      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather, {
+        recordDateKey: targetDate,
+        todayKey,
+      });
       const knownTemps = getKnownStudioTemps(weather);
       const tempRangeSuffix =
-        weather?.reading === 'live' && knownTemps.min !== null && knownTemps.max !== null
+        (weather_summary || temp_c !== null) && knownTemps.min !== null && knownTemps.max !== null
           ? ` (${knownTemps.min}°/${knownTemps.max}°)`
           : '';
       await apiFetch('/calendar', {
@@ -1992,6 +2001,16 @@ export default function OutfitStudioView({
     if (!guardUserPermission(user, 'btn:outfits:save')) return;
     const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
     if (ownedEquipped.length === 0) return;
+    const clickDate = new Date();
+    const todayKey = getLocalDateKey(clickDate);
+    if (todayKey !== localDateKey) {
+      setLocalDateKey(todayKey);
+    }
+    const targetDateObj = new Date(clickDate.getTime());
+    if (dayTarget === 'tomorrow') {
+      targetDateObj.setDate(targetDateObj.getDate() + 1);
+    }
+    const targetDate = getLocalDateKey(targetDateObj);
     setSavingOutfit(true);
     try {
       const title =
@@ -2012,14 +2031,11 @@ export default function OutfitStudioView({
         }),
       });
 
-      const targetDateObj = new Date();
-      if (dayTarget === 'tomorrow') {
-        targetDateObj.setDate(targetDateObj.getDate() + 1);
-      }
-      const targetDate = getLocalDateKey(targetDateObj);
-
-      // 기록에는 실제로 읽은 날씨만 남깁니다. 골라 본 연출 날씨는 그날의 날씨가 아닙니다.
-      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather);
+      // 기록에는 실제로 읽은 그날의 날씨만 남깁니다. 연출 날씨나 다른 날의 예보는 남기지 않습니다.
+      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather, {
+        recordDateKey: targetDate,
+        todayKey,
+      });
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({
@@ -2048,8 +2064,8 @@ export default function OutfitStudioView({
       const [, mPart, dPart] = targetDate.split('-');
       setCalendarSavedModal({
         dateStr: targetDate,
-        monthNum: Number(mPart) || new Date().getMonth() + 1,
-        dayNum: Number(dPart) || new Date().getDate(),
+        monthNum: Number(mPart) || targetDateObj.getMonth() + 1,
+        dayNum: Number(dPart) || targetDateObj.getDate(),
         title,
       });
     } catch (err) {
@@ -2065,9 +2081,13 @@ export default function OutfitStudioView({
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
     const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
     if (ownedEquipped.length === 0 || loggingWornToday) return;
+    const clickDate = new Date();
+    const todayKey = getLocalDateKey(clickDate);
+    if (todayKey !== localDateKey) {
+      setLocalDateKey(todayKey);
+    }
     setLoggingWornToday(true);
     try {
-      const todayKey = getLocalDateKey(new Date());
       const title =
         outfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
@@ -2075,8 +2095,11 @@ export default function OutfitStudioView({
           .slice(0, 2)
           .map((g) => resolveGarmentDisplayName(g, lang))
           .join(' · ');
-      // 기록에는 실제로 읽은 날씨만 남깁니다. 골라 본 연출 날씨는 그날의 날씨가 아닙니다.
-      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather);
+      // 기록에는 실제로 읽은 그날의 날씨만 남깁니다. 연출 날씨나 다른 날의 예보는 남기지 않습니다.
+      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather, {
+        recordDateKey: todayKey,
+        todayKey,
+      });
       await apiFetch('/calendar', {
         method: 'POST',
         body: JSON.stringify({

@@ -506,27 +506,121 @@ describe('studio weather reading state', () => {
     assert.equal(minMaxOnly.reading, 'live');
   });
 
-  it('records no weather fields when saving while pending, unavailable, or scenario', () => {
-    assert.deepEqual(resolveCalendarWeatherRecord({ reading: 'pending', condition: '맑음', avgTemp: 14 }), {
-      weather_summary: '',
-      temp_c: null,
-    });
+  it('records no weather fields when saving while pending, unavailable, scenario, or mismatched date', () => {
+    const todayRef = { recordDateKey: '2026-12-24', todayKey: '2026-12-24' };
     assert.deepEqual(
-      resolveCalendarWeatherRecord({ reading: 'unavailable', condition: '비', avgTemp: 11 }),
+      resolveCalendarWeatherRecord(
+        { reading: 'pending', date: '2026-12-24', condition: '맑음', avgTemp: 14 },
+        todayRef
+      ),
       { weather_summary: '', temp_c: null }
     );
     assert.deepEqual(
-      resolveCalendarWeatherRecord({ reading: 'scenario', condition: '한파', avgTemp: -7 }),
+      resolveCalendarWeatherRecord(
+        { reading: 'unavailable', date: '2026-12-24', condition: '비', avgTemp: 11 },
+        todayRef
+      ),
       { weather_summary: '', temp_c: null }
     );
     assert.deepEqual(
-      resolveCalendarWeatherRecord({ reading: 'live', condition: '맑음', avgTemp: 15.4 }),
+      resolveCalendarWeatherRecord(
+        { reading: 'scenario', date: '2026-12-24', condition: '한파', avgTemp: -7 },
+        todayRef
+      ),
+      { weather_summary: '', temp_c: null }
+    );
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(
+        { reading: 'live', date: '2026-12-24', condition: '맑음', avgTemp: 15.4 },
+        todayRef
+      ),
       { weather_summary: '맑음', temp_c: 15 }
     );
     assert.deepEqual(
-      resolveCalendarWeatherRecord({ reading: 'live', currentTemp: 12 }),
+      resolveCalendarWeatherRecord({ reading: 'live', date: '2026-12-24', currentTemp: 12 }, todayRef),
       { weather_summary: '', temp_c: null }
     );
+    // Missing weather.date counts as unknown: save no weather
+    assert.deepEqual(
+      resolveCalendarWeatherRecord({ reading: 'live', condition: '맑음', avgTemp: 15.4 }, todayRef),
+      { weather_summary: '', temp_c: null }
+    );
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(
+        { reading: 'live', date: '', condition: '맑음', avgTemp: 15.4 },
+        todayRef
+      ),
+      { weather_summary: '', temp_c: null }
+    );
+    // Tomorrow's forecast with a worn today record saves no weather
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(
+        { reading: 'live', date: '2026-12-25', dayTarget: 'tomorrow', condition: '비', avgTemp: 9 },
+        todayRef
+      ),
+      { weather_summary: '', temp_c: null }
+    );
+    // Tomorrow's forecast with a planned tomorrow record saves weather
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(
+        { reading: 'live', date: '2026-12-25', dayTarget: 'tomorrow', condition: '비', avgTemp: 9 },
+        { recordDateKey: '2026-12-25', todayKey: '2026-12-24' }
+      ),
+      { weather_summary: '비', temp_c: 9 }
+    );
+    // Today's forecast with a planned tomorrow record saves no weather
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(
+        { reading: 'live', date: '2026-12-24', dayTarget: 'today', condition: '맑음', avgTemp: 12 },
+        { recordDateKey: '2026-12-25', todayKey: '2026-12-24' }
+      ),
+      { weather_summary: '', temp_c: null }
+    );
+  });
+
+  it('saves no weather on a click just after midnight and marks yesterday reading pending after date sync', () => {
+    const preMidnightKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-24',
+      cityKey: 'seoul',
+    });
+    const postMidnightKey = buildStudioWeatherRequestKey({
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      localDateKey: '2026-12-25',
+      cityKey: 'seoul',
+    });
+    const yesterdayWeather: StudioWeatherData = {
+      reading: 'live',
+      scenarioKey: 'live',
+      dayTarget: 'today',
+      requestKey: preMidnightKey,
+      date: '2026-12-24',
+      cityName: '서울',
+      condition: '맑음',
+      currentTemp: 11,
+      tempMin: 6,
+      tempMax: 14,
+      avgTemp: 10,
+    };
+
+    assert.deepEqual(
+      resolveCalendarWeatherRecord(yesterdayWeather, {
+        recordDateKey: '2026-12-25',
+        todayKey: '2026-12-25',
+      }),
+      { weather_summary: '', temp_c: null }
+    );
+
+    const afterSync = resolveEffectiveStudioWeather(
+      yesterdayWeather,
+      'live',
+      'today',
+      postMidnightKey
+    );
+    assert.equal(afterSync.reading, 'pending');
+    assertNoForecastFields(afterSync);
   });
 
   it('leaves temperature out in weatherPromptBuilder when unknown (no 16° or 0°/0°)', () => {

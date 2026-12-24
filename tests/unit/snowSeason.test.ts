@@ -153,7 +153,13 @@ describe('snowSeason', () => {
     const current = normalizeGoogleWeatherResponses({
       currentPayload: { weatherCondition: { type: 'SNOW' }, temperature: { degrees: -2 } },
       dailyPayload: {
-        forecastDays: [{ minTemperature: { degrees: -4 }, maxTemperature: { degrees: 1 } }],
+        forecastDays: [
+          {
+            displayDate: { year: 2027, month: 1, day: 2 },
+            minTemperature: { degrees: -4 },
+            maxTemperature: { degrees: 1 },
+          },
+        ],
       },
       alertsPayload: null,
       cityKey: 'seoul',
