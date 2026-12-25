@@ -32,7 +32,7 @@ import {
   formatLiveWeatherBadge,
   resolveSliceWeather,
 } from './execSliceShared.ts';
-import { countRealPending, type ReadState } from './sourcedCount.ts';
+import { countCheckedOkIntegrations, countRealPending, formatWaitingWorkItems, type ReadState } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 
 /** Renderer mount, live bridge, probes and project-snapshot effects. */
@@ -497,8 +497,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           setIntegrations(data.integrations);
           setIntegrationsRead('read');
           const checked = Object.values(data.integrations);
-          const answered = checked.filter((i) => i.status === 'ok' || i.status === 'active').length;
-          setLatestHeadline(`${pack.tenant.brandName} · 연동 ${checked.length}곳을 점검해 ${answered}곳이 응답했어요`);
+          const okCount = countCheckedOkIntegrations(checked);
+          const waitingText = formatWaitingWorkItems(data.integrations, locale).join(' · ');
+          setLatestHeadline(
+            waitingText
+              ? `${pack.tenant.brandName} · 연결 확인 ${checked.length}곳 중 ${okCount}곳 정상 · 대기 작업: ${waitingText}`
+              : `${pack.tenant.brandName} · 연결 확인 ${checked.length}곳 중 ${okCount}곳 정상`
+          );
         }
       }
     } catch {
@@ -515,7 +520,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         setInitialProbeDone(true);
       }
     }
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, tenantGenerationRef]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, tenantGenerationRef, locale]);
 
   const loadRealProjectSnapshot = useCallback(
     async (forceRefresh = false) => {

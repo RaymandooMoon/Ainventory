@@ -36,6 +36,10 @@ function safeHttpUrl(raw) {
   return /^https?:\/\//i.test(trimmed) ? trimmed.slice(0, 320) : null;
 }
 
+function hasNextPageLink(linkHeader) {
+  return typeof linkHeader === 'string' && /<[^>]+>;\s*rel="?next"?(?:\s|,|$)/i.test(linkHeader);
+}
+
 function formatHostLabel(rawUrl, fallback = 'ainvtry.com') {
   try {
     const parsed = new URL(String(rawUrl || ''));
@@ -52,6 +56,11 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'github',
       labelKo: 'GitHub PR/CI',
       status: 'idle',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: `${repo} 대기 중`,
       metric: 'PR — · CI —',
       updatedAtIso: null,
@@ -61,6 +70,11 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'antigravity',
       labelKo: 'Antigravity 세션',
       status: 'idle',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: '에이전트 펄스 · MCP 명령 대기',
       metric: '명령 큐 0건',
       updatedAtIso: null,
@@ -70,6 +84,11 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'stitch',
       labelKo: 'Google Stitch',
       status: 'idle',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: 'UI 시안 · DESIGN.md 연동 대기',
       metric: '스크린 —',
       updatedAtIso: null,
@@ -79,6 +98,11 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'gemini-browser',
       labelKo: 'Gemini 가상 브라우저',
       status: 'idle',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: '라이브 브라우저 QA 대기',
       metric: 'QC —',
       updatedAtIso: null,
@@ -88,6 +112,11 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'cloudflare',
       labelKo: 'Cloudflare Edge',
       status: 'idle',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: `${hostLabel} Edge · Pages 대기`,
       metric: 'TTFB —',
       updatedAtIso: null,
@@ -97,6 +126,11 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       id: 'gcp',
       labelKo: 'GCP 서버',
       status: 'unknown',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: '확인 전 / Not checked',
       metric: '–',
       updatedAtIso: null,
@@ -422,6 +456,11 @@ async function probeStitchIntegration({
           id: 'stitch',
           labelKo: 'Google Stitch',
           status: 'ok',
+          connection: 'ok',
+          connectionCheckedAtIso: nowIso,
+          waitingCount: null,
+          waitingTruncated: false,
+          waitingLabel: null,
           summary: `${title} · DESIGN.md ${hasDesignMd ? 'OK' : '확인'}`,
           metric: `스크린 ${screenCount}개`,
           updatedAtIso: nowIso,
@@ -452,6 +491,11 @@ async function probeStitchIntegration({
         id: 'stitch',
         labelKo: 'Google Stitch',
         status: 'ok',
+        connection: 'ok',
+        connectionCheckedAtIso: nowIso,
+        waitingCount: null,
+        waitingTruncated: false,
+        waitingLabel: null,
         summary: `${title} · DESIGN.md 연동`,
         metric: `스크린 ${screenCount}개`,
         updatedAtIso: nowIso,
@@ -464,6 +508,11 @@ async function probeStitchIntegration({
     id: 'stitch',
     labelKo: 'Google Stitch',
     status: 'idle',
+    connection: 'unknown',
+    connectionCheckedAtIso: null,
+    waitingCount: null,
+    waitingTruncated: false,
+    waitingLabel: null,
     summary: `${githubRepo} Stitch 메타 대기`,
     metric: '스크린 —',
     updatedAtIso: nowIso,
@@ -513,11 +562,17 @@ export async function runLiveInfrastructureProbe({
   const isPrimaryTenant = tenantId === 'invtry-hq' && githubRepo === 'RaymandooMoon/Ainventory';
   const hostLabel = formatHostLabel(cloudflareProbeUrl, 'ainvtry.com');
 
+  /** @type {Record<string, any>} */
   const updates = {
     gcp: {
       id: 'gcp',
       labelKo: 'GCP 서버',
       status: memMb > 1400 ? 'warn' : 'ok',
+      connection: memMb > 1400 ? 'unknown' : 'ok',
+      connectionCheckedAtIso: nowIso,
+      waitingCount: null,
+      waitingTruncated: false,
+      waitingLabel: null,
       summary: `${serviceName} · ${dialectLabel} · SSE ${connectedViewers}`,
       metric: `RSS ${memMb}MB · Up ${uptimeMin}m`,
       updatedAtIso: nowIso,
@@ -526,12 +581,17 @@ export async function runLiveInfrastructureProbe({
     antigravity: {
       id: 'antigravity',
       labelKo: 'Antigravity 세션',
-      status: pendingCommands > 0 ? 'active' : 'unknown',
+      status: 'unknown',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: pendingCommands,
+      waitingTruncated: false,
+      waitingLabel: pendingCommands > 0 ? `Pull 명령 ${pendingCommands}건 대기` : null,
       summary:
         pendingCommands > 0
-          ? `Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
+          ? `연결은 확인 전 · Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
           : `명령 없음 · 연결은 확인 전 · 결재 ${pendingApprovals}건`,
-      metric: `명령 큐 ${pendingCommands}건`,
+      metric: '확인 전',
       updatedAtIso: nowIso,
       externalUrl: null,
     },
@@ -548,6 +608,28 @@ export async function runLiveInfrastructureProbe({
           const res = await activeFetch(url, { headers, signal: ctrl.signal });
           if (!res?.ok) return null;
           return await res.json();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    : null;
+
+  const fetchPullsTimeout = activeFetch
+    ? async (url, headers = {}, timeoutMs = 2400) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const res = await activeFetch(url, { headers, signal: ctrl.signal });
+          if (!res?.ok) return null;
+          const data = await res.json();
+          if (!Array.isArray(data)) return null;
+          const linkHeader = res?.headers?.get?.('link') || '';
+          return {
+            items: data,
+            truncated: data.length >= 100 || hasNextPageLink(linkHeader),
+          };
         } catch {
           return null;
         } finally {
@@ -588,14 +670,17 @@ export async function runLiveInfrastructureProbe({
 
   // 1. Live GitHub PR / Actions probe (strictly tenant repo scoped)
   if (REPO_SLUG_RE.test(githubRepo)) {
-    const [pulls, runsPayload] = await Promise.all([
-      fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/pulls?state=open&per_page=5`, ghHeaders),
+    const [pullsResult, runsPayload] = await Promise.all([
+      fetchPullsTimeout(`https://api.github.com/repos/${githubRepo}/pulls?state=open&per_page=100`, ghHeaders),
       fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/actions/runs?per_page=3`, ghHeaders),
     ]);
+    const pulls = pullsResult ? pullsResult.items : null;
+    const pullsTruncated = Boolean(pullsResult?.truncated);
+    const runsRead = Array.isArray(runsPayload?.workflow_runs);
 
-    if (Array.isArray(pulls) || Array.isArray(runsPayload?.workflow_runs)) {
+    if (Array.isArray(pulls) || runsRead) {
       const openPrs = Array.isArray(pulls) ? pulls.length : null;
-      const runsList = Array.isArray(runsPayload?.workflow_runs) ? runsPayload.workflow_runs : [];
+      const runsList = runsRead ? runsPayload.workflow_runs : [];
       const latestRun = runsList.length > 0 ? runsList[0] : null;
       const latestConclusion = latestRun
         ? String(latestRun.conclusion || latestRun.status || '').toLowerCase()
@@ -611,14 +696,34 @@ export async function runLiveInfrastructureProbe({
         latestConclusion === 'pending' ||
         latestConclusion === 'requested';
       const ciPassed = latestConclusion === 'success';
-      const prMetric = openPrs !== null ? `PR ${openPrs}` : 'PR –';
-      const prSummary = openPrs !== null ? `PR ${openPrs}건` : 'PR 확인 전';
+      const prMetric =
+        openPrs !== null ? (pullsTruncated ? `PR ${openPrs}개 이상` : `PR ${openPrs}`) : 'PR –';
+      const prSummary =
+        openPrs !== null
+          ? pullsTruncated
+            ? `PR ${openPrs}개 이상`
+            : `PR ${openPrs}건`
+          : 'PR 확인 전';
       const ciMetric = ciFail ? 'CI FAIL' : ciRunning ? 'CI RUN' : ciPassed ? 'CI OK' : 'CI 확인 전';
       const ciKnown = ciFail || ciRunning || ciPassed;
+      const githubStatus = ciFail ? 'error' : ciPassed ? 'ok' : 'unknown';
+      const githubConnection = ciFail ? 'failed' : ciPassed ? 'ok' : 'unknown';
+      const githubCheckedAtIso = runsRead ? nowIso : null;
+      const waitingLabel =
+        openPrs !== null && openPrs > 0
+          ? pullsTruncated
+            ? `열린 PR ${openPrs}개 이상`
+            : `열린 PR ${openPrs}건`
+          : null;
       updates.github = {
         id: 'github',
         labelKo: 'GitHub PR/CI',
-        status: ciFail ? 'error' : ciRunning || (openPrs ?? 0) > 0 ? 'active' : ciPassed ? 'ok' : 'unknown',
+        status: githubStatus,
+        connection: githubConnection,
+        connectionCheckedAtIso: githubCheckedAtIso,
+        waitingCount: openPrs,
+        waitingTruncated: pullsTruncated,
+        waitingLabel,
         summary: latestRun?.name
           ? ciKnown
             ? `${githubRepo.split('/').pop()} · ${prSummary} · ${clean(latestRun.name, 36)} (${latestConclusion})`
@@ -633,6 +738,11 @@ export async function runLiveInfrastructureProbe({
         id: 'github',
         labelKo: 'GitHub PR/CI',
         status: 'unknown',
+        connection: 'unknown',
+        connectionCheckedAtIso: null,
+        waitingCount: null,
+        waitingTruncated: false,
+        waitingLabel: null,
         summary: isPrimaryTenant
           ? `${githubRepo} · PR 확인 전 · CI 확인 전`
           : `${githubRepo} Webhook 연동 대기 · CI 확인 전`,
@@ -663,6 +773,11 @@ export async function runLiveInfrastructureProbe({
         id: 'cloudflare',
         labelKo: 'Cloudflare Edge',
         status: ok ? (ttfbMs > 1200 ? 'warn' : 'ok') : 'error',
+        connection: ok ? (ttfbMs > 1200 ? 'unknown' : 'ok') : 'failed',
+        connectionCheckedAtIso: nowIso,
+        waitingCount: null,
+        waitingTruncated: false,
+        waitingLabel: null,
         summary: `${hostLabel} · HTTP ${cfRes?.status ?? 0}${cfRay ? ` · ${cfRay}` : ''}`,
         metric: `HTTP ${cfRes?.status ?? 0} · ${ttfbMs}ms`,
         updatedAtIso: nowIso,
@@ -673,6 +788,11 @@ export async function runLiveInfrastructureProbe({
         id: 'cloudflare',
         labelKo: 'Cloudflare Edge',
         status: isPrimaryTenant ? 'warn' : 'idle',
+        connection: 'failed',
+        connectionCheckedAtIso: nowIso,
+        waitingCount: null,
+        waitingTruncated: false,
+        waitingLabel: null,
         summary: isPrimaryTenant ? `${hostLabel} 에지 프로브 타임아웃` : `${hostLabel} 프로브 대기`,
         metric: isPrimaryTenant ? 'TIMEOUT' : '대기',
         updatedAtIso: nowIso,
@@ -719,6 +839,11 @@ export async function runLiveInfrastructureProbe({
         id: 'gemini-browser',
         labelKo: 'Gemini 가상 브라우저',
         status: ok ? 'unknown' : 'warn',
+        connection: 'unknown',
+        connectionCheckedAtIso: null,
+        waitingCount: null,
+        waitingTruncated: false,
+        waitingLabel: null,
         summary: responseLabel,
         metric: responseLabel,
         updatedAtIso: nowIso,
@@ -729,6 +854,11 @@ export async function runLiveInfrastructureProbe({
         id: 'gemini-browser',
         labelKo: 'Gemini 가상 브라우저',
         status: isPrimaryTenant ? 'warn' : 'idle',
+        connection: 'failed',
+        connectionCheckedAtIso: nowIso,
+        waitingCount: null,
+        waitingTruncated: false,
+        waitingLabel: null,
         summary: isPrimaryTenant ? `${hostLabel} 라이브 QA 타임아웃` : `${hostLabel} QA 대기`,
         metric: isPrimaryTenant ? 'QA 지연' : 'QC —',
         updatedAtIso: nowIso,

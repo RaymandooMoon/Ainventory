@@ -208,7 +208,7 @@ export function renderControlBar(
   const integrationTotal = Object.keys(integrations).length;
   const integrationText =
     integrationsRead === 'read' || integrationsRead === 'stale'
-      ? `${healthyIntegrations}/${integrationTotal}`
+      ? `정상 ${healthyIntegrations}/${integrationTotal}`
       : integrationsRead === 'unread'
         ? '–'
         : '측정 중';

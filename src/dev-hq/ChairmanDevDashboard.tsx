@@ -52,6 +52,9 @@ interface DevMonitorResponse {
     runningWorkflows: number | null;
     failedWorkflows: number | null;
     openPrs: number | null;
+    openPrsTruncated?: boolean;
+    openPrsLabelKo?: string | null;
+    openPrsLabelEn?: string | null;
     runsSampleSize?: number | null;
   };
   workflowRuns: DevMonitorWorkflowRun[];
@@ -160,9 +163,29 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
     prsOk && data !== null && typeof data.summary.openPrs === 'number'
       ? data.summary.openPrs
       : null;
+  const openPrsTruncated = Boolean(
+    prsOk && data !== null && data.summary.openPrsTruncated === true
+  );
   const runningLabel = runningCount !== null ? String(runningCount) : '–';
   const pendingLabel = pendingCount !== null ? String(pendingCount) : '–';
-  const openPrsLabel = openPrsCount !== null ? String(openPrsCount) : '–';
+  const openPrsLabel =
+    openPrsCount !== null
+      ? openPrsTruncated
+        ? isKo
+          ? `${openPrsCount}개 이상`
+          : `${openPrsCount} or more`
+        : String(openPrsCount)
+      : '–';
+  const openPrsCountWithUnit =
+    openPrsCount !== null
+      ? openPrsTruncated
+        ? isKo
+          ? `${openPrsCount}개 이상`
+          : `${openPrsCount} or more`
+        : isKo
+          ? `${openPrsCount}건`
+          : String(openPrsCount)
+      : '–';
   const anySourceUnavailable = !canShowCounts || !runsOk || !prsOk || !commitsOk;
 
   if (!open) {
@@ -433,6 +456,13 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
                   {isKo ? '확인 전' : 'Not checked'}
                 </div>
               )}
+            {prsOk && openPrsCount !== null && (openPrsTruncated || openPrsCount > (data?.openPrs || []).length) && (
+              <div className="devhq-devmon-empty">
+                {isKo
+                  ? `열린 PR ${openPrsCountWithUnit} 중 ${(data?.openPrs || []).length}건 표시`
+                  : `Showing ${(data?.openPrs || []).length} of ${openPrsCountWithUnit} open PRs`}
+              </div>
+            )}
             {(data?.openPrs || []).map((pr) => (
               <a
                 key={`pr-${pr.number}`}

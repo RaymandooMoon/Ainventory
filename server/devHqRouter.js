@@ -3147,6 +3147,8 @@ export function registerDevHqRoutes(
 
     let workflowRuns = [];
     let openPrs = [];
+    let openPrsTotal = null;
+    let openPrsTruncated = false;
     let recentCommits = [];
     const sourceStatus = {
       runs: isTestEnv ? 'skipped' : 'error',
@@ -3173,10 +3175,26 @@ export function registerDevHqRoutes(
           clearTimeout(timer);
         }
       };
+      const fetchJsonWithMetaSafe = async (url) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          const r = await fetchImpl(url, { headers: ghHeaders, signal: controller.signal });
+          if (!r.ok) return null;
+          return {
+            data: await r.json(),
+            link: String(r?.headers?.get?.('link') || ''),
+          };
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
 
-      const [runsJson, prsJson, commitsJson] = await Promise.all([
+      const [runsJson, prsRes, commitsJson] = await Promise.all([
         fetchJsonSafe(`https://api.github.com/repos/${repoSlug}/actions/runs?per_page=8`),
-        fetchJsonSafe(`https://api.github.com/repos/${repoSlug}/pulls?state=open&per_page=6`),
+        fetchJsonWithMetaSafe(`https://api.github.com/repos/${repoSlug}/pulls?state=open&per_page=100`),
         fetchJsonSafe(`https://api.github.com/repos/${repoSlug}/commits?sha=main&per_page=6`),
       ]);
 
@@ -3192,9 +3210,12 @@ export function registerDevHqRoutes(
           createdAt: String(r.created_at || ''),
         }));
       }
-      if (Array.isArray(prsJson)) {
+      if (Array.isArray(prsRes?.data)) {
         sourceStatus.prs = 'ok';
-        openPrs = prsJson.slice(0, 6).map((p) => ({
+        openPrsTotal = prsRes.data.length;
+        openPrsTruncated =
+          prsRes.data.length >= 100 || /<[^>]+>;\s*rel="?next"?(?:\s|,|$)/i.test(prsRes.link);
+        openPrs = prsRes.data.slice(0, 6).map((p) => ({
           number: Number(p.number),
           title: String(p.title || ''),
           url: String(p.html_url || ''),
@@ -3269,7 +3290,20 @@ export function registerDevHqRoutes(
           sourceStatus.runs === 'ok'
             ? workflowRuns.filter((r) => r.status === 'completed' && r.conclusion === 'failure').length
             : null,
-        openPrs: sourceStatus.prs === 'ok' ? openPrs.length : null,
+        openPrs: sourceStatus.prs === 'ok' ? openPrsTotal : null,
+        openPrsTruncated: sourceStatus.prs === 'ok' ? openPrsTruncated : false,
+        openPrsLabelKo:
+          sourceStatus.prs === 'ok'
+            ? openPrsTruncated
+              ? `${openPrsTotal}개 이상`
+              : String(openPrsTotal)
+            : null,
+        openPrsLabelEn:
+          sourceStatus.prs === 'ok'
+            ? openPrsTruncated
+              ? `${openPrsTotal} or more`
+              : String(openPrsTotal)
+            : null,
         runsSampleSize: sourceStatus.runs === 'ok' ? workflowRuns.length : null,
       },
       workflowRuns,

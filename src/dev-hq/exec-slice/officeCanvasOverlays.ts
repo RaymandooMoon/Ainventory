@@ -11,6 +11,7 @@ import {
 } from './execSuiteSceneData.ts';
 
 export type IntegrationHealthStatus = 'ok' | 'active' | 'warn' | 'error' | 'idle' | 'unknown';
+export type IntegrationConnectionState = 'ok' | 'unknown' | 'failed';
 
 export interface LiveIntegrationStatus {
   readonly id: string;
@@ -20,6 +21,11 @@ export interface LiveIntegrationStatus {
   readonly metric: string;
   readonly updatedAtIso: string | null;
   readonly externalUrl: string | null;
+  readonly connection?: IntegrationConnectionState;
+  readonly connectionCheckedAtIso?: string | null;
+  readonly waitingCount?: number | null;
+  readonly waitingTruncated?: boolean;
+  readonly waitingLabel?: string | null;
 }
 
 export interface OledWarRoomTelemetry {

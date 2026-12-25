@@ -448,7 +448,26 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     // 5. Run Live Infrastructure Probe & verify GET /integrations endpoint
     const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, { method: 'POST' });
     assert.equal(probeRes.status, 200);
-    const probeJson = (await probeRes.json()) as { integrations: Record<string, { status: string; metric: string }> };
+    const probeJson = (await probeRes.json()) as {
+      integrations: Record<
+        string,
+        {
+          status: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          waitingCount?: number | null;
+          waitingTruncated?: boolean;
+          waitingLabel?: string | null;
+          metric: string;
+        }
+      >;
+    };
+    assert.equal(probeJson.integrations.github.status, 'ok');
+    assert.equal(probeJson.integrations.github.connection, 'ok');
+    assert.ok(Boolean(probeJson.integrations.github.connectionCheckedAtIso));
+    assert.equal(probeJson.integrations.github.waitingCount, 1);
+    assert.equal(probeJson.integrations.github.waitingTruncated, false);
+    assert.equal(probeJson.integrations.github.waitingLabel, '열린 PR 1건');
     assert.equal(probeJson.integrations.github.metric, 'PR 1 · CI OK');
     assert.ok(probeJson.integrations.cloudflare.metric.startsWith('HTTP 200'));
     assert.ok(probeJson.integrations.gcp.metric.includes('RSS '));
@@ -909,7 +928,7 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
     });
     assert.equal(probeRes.status, 200);
     const probeJson = (await probeRes.json()) as {
-      integrations: Record<string, { status: string; metric: string; summary: string }>;
+      integrations: Record<string, { status: string; metric: string; summary: string; connection?: string; connectionCheckedAtIso?: string | null; waitingCount?: number }>;
     };
     for (const id of ['github', 'stitch', 'cloudflare', 'gcp']) {
       assert.ok(
@@ -918,6 +937,9 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
       );
     }
     assert.equal(probeJson.integrations.antigravity.status, 'unknown');
+    assert.equal(probeJson.integrations.antigravity.connection, 'unknown');
+    assert.equal(probeJson.integrations.antigravity.connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations.antigravity.waitingCount, 0);
     assert.ok(probeJson.integrations.antigravity.summary.includes('명령 없음 · 연결은 확인 전'));
     assert.ok(probeJson.integrations.stitch.metric.includes('스크린'));
     assert.equal(probeJson.integrations['gemini-browser'].status, 'unknown');
@@ -1018,6 +1040,130 @@ test('[UPM-OPS-06] Wave 2: Concurrent execution race lock (409), rejected-approv
     const text = new TextDecoder().decode(firstChunk.value);
     assert.ok(text.includes('event: connected'), `Expected connected SSE frame, got: ${text.slice(0, 120)}`);
     sseCtrl.abort();
+  } finally {
+    server.close();
+  }
+});
+
+test('[UPM-OPS-06] Live probe keeps connection separate from waiting work and counts up to 100 PRs', async () => {
+  const apiKey = crypto.randomBytes(12).toString('hex');
+  let pullsMode: 'ten' | 'hundred' | 'link_next' = 'ten';
+  let runsMode: 'fail_conclusion' | 'read_error' | 'success' = 'fail_conclusion';
+  const requestedPullUrls: string[] = [];
+
+  const mockFetch = async (url: string) => {
+    if (url.includes('/pulls')) {
+      requestedPullUrls.push(url);
+      const count = pullsMode === 'hundred' ? 100 : pullsMode === 'link_next' ? 2 : 12;
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (k: string) =>
+            k.toLowerCase() === 'link' && pullsMode === 'link_next'
+              ? '<https://api.github.com/repos/RaymandooMoon/Ainventory/pulls?state=open&per_page=100&page=2>; rel="next"'
+              : null,
+        },
+        json: async () =>
+          Array.from({ length: count }, (_, i) => ({
+            number: i + 1,
+            html_url: `https://github.com/RaymandooMoon/Ainventory/pull/${i + 1}`,
+          })),
+      };
+    }
+    if (url.includes('/actions/runs')) {
+      if (runsMode === 'read_error') return { ok: false, status: 500, json: async () => null };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          workflow_runs: [
+            {
+              name: 'CI Build',
+              status: 'completed',
+              conclusion: runsMode === 'fail_conclusion' ? 'failure' : 'success',
+              html_url: 'https://github.com/RaymandooMoon/Ainventory/actions',
+            },
+          ],
+        }),
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, body: { cancel: async () => {} } };
+  };
+
+  const { server, baseUrl } = await startTestServer({ apiKey, fetchImpl: mockFetch });
+  try {
+    for (const note of ['대기 명령 1', '대기 명령 2']) {
+      const cmdRes = await fetch(`${baseUrl}/tenants/invtry-hq/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+        body: JSON.stringify({ kind: 'message', agentId: 'exec-cto', note }),
+      });
+      assert.equal(cmdRes.status, 200);
+    }
+
+    const probeOnce = async () => {
+      const res = await fetch(`${baseUrl}/tenants/invtry-hq/telemetry/live-probe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      });
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        integrations: Record<
+          string,
+          {
+            status: string;
+            connection?: string;
+            connectionCheckedAtIso?: string | null;
+            waitingCount?: number | null;
+            waitingTruncated?: boolean;
+            waitingLabel?: string | null;
+            metric: string;
+            summary: string;
+          }
+        >;
+      };
+    };
+
+    pullsMode = 'hundred';
+    runsMode = 'fail_conclusion';
+    const failProbe = await probeOnce();
+    assert.equal(failProbe.integrations.antigravity.status, 'unknown');
+    assert.equal(failProbe.integrations.antigravity.connection, 'unknown');
+    assert.equal(failProbe.integrations.antigravity.connectionCheckedAtIso, null);
+    assert.equal(failProbe.integrations.antigravity.waitingCount, 2);
+    assert.equal(failProbe.integrations.antigravity.waitingLabel, 'Pull 명령 2건 대기');
+    assert.equal(failProbe.integrations.github.status, 'error');
+    assert.equal(failProbe.integrations.github.connection, 'failed');
+    assert.equal(failProbe.integrations.github.waitingCount, 100);
+    assert.equal(failProbe.integrations.github.waitingTruncated, true);
+    assert.equal(failProbe.integrations.github.metric, 'PR 100개 이상 · CI FAIL');
+
+    pullsMode = 'ten';
+    runsMode = 'read_error';
+    const readErrProbe = await probeOnce();
+    assert.equal(readErrProbe.integrations.github.status, 'unknown');
+    assert.equal(readErrProbe.integrations.github.connection, 'unknown');
+    assert.equal(readErrProbe.integrations.github.connectionCheckedAtIso, null);
+    assert.equal(readErrProbe.integrations.github.waitingCount, 12);
+    assert.equal(readErrProbe.integrations.github.waitingTruncated, false);
+    assert.equal(readErrProbe.integrations.github.metric, 'PR 12 · CI 확인 전');
+
+    pullsMode = 'link_next';
+    runsMode = 'success';
+    const nextLinkProbe = await probeOnce();
+    assert.equal(nextLinkProbe.integrations.github.status, 'ok');
+    assert.equal(nextLinkProbe.integrations.github.connection, 'ok');
+    assert.ok(Boolean(nextLinkProbe.integrations.github.connectionCheckedAtIso));
+    assert.equal(nextLinkProbe.integrations.github.waitingCount, 2);
+    assert.equal(nextLinkProbe.integrations.github.waitingTruncated, true);
+    assert.equal(nextLinkProbe.integrations.github.metric, 'PR 2개 이상 · CI OK');
+
+    assert.equal(requestedPullUrls.length, 3);
+    for (const reqUrl of requestedPullUrls) {
+      assert.ok(reqUrl.includes('per_page=100'), reqUrl);
+      assert.equal(reqUrl.includes('per_page=5'), false, reqUrl);
+    }
   } finally {
     server.close();
   }

@@ -519,14 +519,146 @@ describe('devHqRouter honest replies (C4/C5)', () => {
     assert.equal(runs.get(2)?.evidence, '');
   });
 
-  it('(1) returns per-source read state and nullable summary counts in dev-monitor (table)', async () => {
-    const cases = [
-      { name: 'all_ok', runsOk: true, prsOk: true, commitsOk: true, running: 1, failed: 1, prs: 2, sample: 2 },
-      { name: 'runs_fail', runsOk: false, prsOk: true, commitsOk: true, running: null, failed: null, prs: 2, sample: null },
-      { name: 'prs_fail', runsOk: true, prsOk: false, commitsOk: true, running: 1, failed: 1, prs: null, sample: 2 },
-      { name: 'commits_fail', runsOk: true, prsOk: true, commitsOk: false, running: 1, failed: 1, prs: 2, sample: 2 },
-      { name: 'all_fail', runsOk: false, prsOk: false, commitsOk: false, running: null, failed: null, prs: null, sample: null },
-    ] as const;
+  it('(1) returns per-source read state and honest PR counts (per_page=100 / or more) in dev-monitor (table)', async () => {
+    interface DevMonitorCase {
+      readonly name: string;
+      readonly runsOk: boolean;
+      readonly prsOk: boolean;
+      readonly commitsOk: boolean;
+      readonly prCount: number;
+      readonly pullsLink?: string;
+      readonly running: number | null;
+      readonly failed: number | null;
+      readonly prs: number | null;
+      readonly prsListed: number;
+      readonly prsTruncated: boolean;
+      readonly prsLabelKo: string | null;
+      readonly prsLabelEn: string | null;
+      readonly sample: number | null;
+    }
+    const cases: ReadonlyArray<DevMonitorCase> = [
+      {
+        name: 'all_ok',
+        runsOk: true,
+        prsOk: true,
+        commitsOk: true,
+        prCount: 2,
+        running: 1,
+        failed: 1,
+        prs: 2,
+        prsListed: 2,
+        prsTruncated: false,
+        prsLabelKo: '2',
+        prsLabelEn: '2',
+        sample: 2,
+      },
+      {
+        name: 'prs_12_lists_6_counts_12',
+        runsOk: true,
+        prsOk: true,
+        commitsOk: true,
+        prCount: 12,
+        running: 1,
+        failed: 1,
+        prs: 12,
+        prsListed: 6,
+        prsTruncated: false,
+        prsLabelKo: '12',
+        prsLabelEn: '12',
+        sample: 2,
+      },
+      {
+        name: 'prs_100_marks_or_more',
+        runsOk: true,
+        prsOk: true,
+        commitsOk: true,
+        prCount: 100,
+        running: 1,
+        failed: 1,
+        prs: 100,
+        prsListed: 6,
+        prsTruncated: true,
+        prsLabelKo: '100개 이상',
+        prsLabelEn: '100 or more',
+        sample: 2,
+      },
+      {
+        name: 'prs_link_next_marks_or_more',
+        runsOk: true,
+        prsOk: true,
+        commitsOk: true,
+        prCount: 3,
+        pullsLink: '<https://api.github.com/repos/o/r/pulls?state=open&per_page=100&page=2>; rel="next"',
+        running: 1,
+        failed: 1,
+        prs: 3,
+        prsListed: 3,
+        prsTruncated: true,
+        prsLabelKo: '3개 이상',
+        prsLabelEn: '3 or more',
+        sample: 2,
+      },
+      {
+        name: 'runs_fail',
+        runsOk: false,
+        prsOk: true,
+        commitsOk: true,
+        prCount: 2,
+        running: null,
+        failed: null,
+        prs: 2,
+        prsListed: 2,
+        prsTruncated: false,
+        prsLabelKo: '2',
+        prsLabelEn: '2',
+        sample: null,
+      },
+      {
+        name: 'prs_fail',
+        runsOk: true,
+        prsOk: false,
+        commitsOk: true,
+        prCount: 0,
+        running: 1,
+        failed: 1,
+        prs: null,
+        prsListed: 0,
+        prsTruncated: false,
+        prsLabelKo: null,
+        prsLabelEn: null,
+        sample: 2,
+      },
+      {
+        name: 'commits_fail',
+        runsOk: true,
+        prsOk: true,
+        commitsOk: false,
+        prCount: 2,
+        running: 1,
+        failed: 1,
+        prs: 2,
+        prsListed: 2,
+        prsTruncated: false,
+        prsLabelKo: '2',
+        prsLabelEn: '2',
+        sample: 2,
+      },
+      {
+        name: 'all_fail',
+        runsOk: false,
+        prsOk: false,
+        commitsOk: false,
+        prCount: 0,
+        running: null,
+        failed: null,
+        prs: null,
+        prsListed: 0,
+        prsTruncated: false,
+        prsLabelKo: null,
+        prsLabelEn: null,
+        sample: null,
+      },
+    ];
 
     const testMonRes = await fetch(`${baseUrl}/api/dev-hq/dev-monitor`, {
       headers: { 'X-Chairman-Token': chairmanToken },
@@ -541,8 +673,12 @@ describe('devHqRouter honest replies (C4/C5)', () => {
     assert.equal(testMonJson.summary.runningWorkflows, null);
     assert.equal(testMonJson.summary.failedWorkflows, null);
     assert.equal(testMonJson.summary.openPrs, null);
+    assert.equal(testMonJson.summary.openPrsTruncated, false);
+    assert.equal(testMonJson.summary.openPrsLabelKo, null);
+    assert.equal(testMonJson.summary.openPrsLabelEn, null);
 
-    let activeCase: (typeof cases)[number] = cases[0];
+    let activeCase: DevMonitorCase = cases[0];
+    const requestedPullUrls: string[] = [];
     const ghApp = express();
     const ghRouter = express.Router();
     registerDevHqRoutes(ghRouter, {
@@ -568,14 +704,20 @@ describe('devHqRouter honest replies (C4/C5)', () => {
           } as Response;
         }
         if (target.includes('/pulls')) {
+          requestedPullUrls.push(target);
           if (!activeCase.prsOk) return { ok: false, status: 500 } as Response;
           return {
             ok: true,
             status: 200,
-            json: async () => [
-              { number: 11, title: 'PR 11', html_url: 'https://github.com/o/r/pull/11' },
-              { number: 12, title: 'PR 12', html_url: 'https://github.com/o/r/pull/12' },
-            ],
+            headers: {
+              get: (k: string) => (k.toLowerCase() === 'link' ? activeCase.pullsLink || null : null),
+            },
+            json: async () =>
+              Array.from({ length: activeCase.prCount }, (_, i) => ({
+                number: 11 + i,
+                title: `PR ${11 + i}`,
+                html_url: `https://github.com/o/r/pull/${11 + i}`,
+              })),
           } as Response;
         }
         if (!activeCase.commitsOk) return { ok: false, status: 503 } as Response;
@@ -608,10 +750,19 @@ describe('devHqRouter honest replies (C4/C5)', () => {
           },
           row.name
         );
+        assert.equal(body.openPrs.length, row.prsListed, row.name);
         assert.equal(body.summary.runningWorkflows, row.running, row.name);
         assert.equal(body.summary.failedWorkflows, row.failed, row.name);
         assert.equal(body.summary.openPrs, row.prs, row.name);
+        assert.equal(body.summary.openPrsTruncated, row.prsTruncated, row.name);
+        assert.equal(body.summary.openPrsLabelKo, row.prsLabelKo, row.name);
+        assert.equal(body.summary.openPrsLabelEn, row.prsLabelEn, row.name);
         assert.equal(body.summary.runsSampleSize, row.sample, row.name);
+      }
+      assert.equal(requestedPullUrls.length, cases.length);
+      for (const reqUrl of requestedPullUrls) {
+        assert.ok(reqUrl.includes('per_page=100'), reqUrl);
+        assert.equal(reqUrl.includes('per_page=6'), false, reqUrl);
       }
     } finally {
       await new Promise<void>((resolve) => ghServer.close(() => resolve()));

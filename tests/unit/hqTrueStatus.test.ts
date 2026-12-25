@@ -12,6 +12,12 @@ import { FALLBACK_PUBLIC_HQ_STATE, normalizeUnifiedLeaders } from '../../src/dev
 import { createInitialOfficeSimState } from '../../src/dev-hq/officeSimEngine.ts';
 import { mooncrewStatusKo, mooncrewStatusText } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
 import {
+  countCheckedOkIntegrations,
+  formatWaitingWorkItems,
+  isCheckedOkIntegration,
+  resolveIntegrationConnection,
+} from '../../src/dev-hq/exec-slice/sourcedCount.ts';
+import {
   DEMO_ESTIMATED_SECONDS,
   DEMO_STEP_COUNT,
   getDemoVisibleUnknowns,
@@ -231,30 +237,71 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
   });
 
   it('covers review table cases for adapters, mail acceptance wording, bridge guards, minutes, and schema readiness (1-4)', async () => {
-    // (1) runLiveInfrastructureProbe table: antigravity, github CI, gemini-browser GET
-    const probeCases = [
+    // (1) runLiveInfrastructureProbe table: antigravity, github CI, PR count/truncation, gemini-browser GET
+    interface ProbeCase {
+      readonly name: string;
+      readonly pendingCommands: number;
+      readonly pulls: Array<Record<string, unknown>> | null;
+      readonly pullsLink?: string;
+      readonly runs: Array<Record<string, unknown>> | null;
+      readonly browserStatus: number;
+      readonly expectAntigravityStatus: string;
+      readonly expectAntigravityConnection: string;
+      readonly expectAntigravityCheckedAtNull: boolean;
+      readonly expectAntigravityWaitingCount: number;
+      readonly expectAntigravityWaitingLabel: string | null;
+      readonly expectAntigravitySummary: string;
+      readonly expectGithubStatus: string;
+      readonly expectGithubConnection: string;
+      readonly expectGithubCheckedAtNull: boolean;
+      readonly expectGithubWaitingCount: number | null;
+      readonly expectGithubWaitingTruncated: boolean;
+      readonly expectGithubWaitingLabel: string | null;
+      readonly expectGithubMetric: string;
+      readonly expectBrowserStatus: string;
+      readonly expectBrowserText: string;
+    }
+    const probeCases: ReadonlyArray<ProbeCase> = [
       {
         name: 'zero_cmds_and_ci_cancelled',
         pendingCommands: 0,
-        pulls: [] as Array<Record<string, unknown>> | null,
-        runs: [{ name: 'CI', status: 'completed', conclusion: 'cancelled' }] as Array<Record<string, unknown>> | null,
+        pulls: [],
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'cancelled' }],
         browserStatus: 200,
         expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
         expectGithubStatus: 'unknown',
+        expectGithubConnection: 'unknown',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 0,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: null,
         expectGithubMetric: 'PR 0 · CI 확인 전',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
       {
-        name: 'ci_skipped',
+        name: 'pending_cmds_keep_antigravity_unknown_and_ci_skipped',
         pendingCommands: 2,
         pulls: [],
         runs: [{ name: 'CI', status: 'completed', conclusion: 'skipped' }],
         browserStatus: 200,
-        expectAntigravityStatus: 'active',
-        expectAntigravitySummary: 'Pull 명령 2건 대기',
+        expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 2,
+        expectAntigravityWaitingLabel: 'Pull 명령 2건 대기',
+        expectAntigravitySummary: '연결은 확인 전 · Pull 명령 2건 대기',
         expectGithubStatus: 'unknown',
+        expectGithubConnection: 'unknown',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 0,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: null,
         expectGithubMetric: 'PR 0 · CI 확인 전',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
@@ -266,21 +313,39 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         runs: [],
         browserStatus: 503,
         expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
         expectGithubStatus: 'unknown',
+        expectGithubConnection: 'unknown',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 0,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: null,
         expectGithubMetric: 'PR 0 · CI 확인 전',
         expectBrowserStatus: 'warn',
         expectBrowserText: '페이지 응답 503 (내용은 확인 안 함)',
       },
       {
-        name: 'ci_read_failed',
+        name: 'ci_read_failed_with_open_pr_stays_unknown',
         pendingCommands: 0,
         pulls: [{ number: 1, html_url: 'https://github.com/o/r/pull/1' }],
         runs: null,
         browserStatus: 200,
         expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
-        expectGithubStatus: 'active',
+        expectGithubStatus: 'unknown',
+        expectGithubConnection: 'unknown',
+        expectGithubCheckedAtNull: true,
+        expectGithubWaitingCount: 1,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: '열린 PR 1건',
         expectGithubMetric: 'PR 1 · CI 확인 전',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
@@ -292,39 +357,120 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         runs: null,
         browserStatus: 200,
         expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
         expectGithubStatus: 'unknown',
+        expectGithubConnection: 'unknown',
+        expectGithubCheckedAtNull: true,
+        expectGithubWaitingCount: null,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: null,
         expectGithubMetric: 'PR – · CI 확인 전',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
       {
-        name: 'ci_success',
+        name: 'ci_success_with_open_prs_is_ok_not_active',
         pendingCommands: 0,
-        pulls: [],
+        pulls: [
+          { number: 1, html_url: 'https://github.com/o/r/pull/1' },
+          { number: 2, html_url: 'https://github.com/o/r/pull/2' },
+        ],
         runs: [{ name: 'CI', status: 'completed', conclusion: 'success' }],
         browserStatus: 200,
         expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
         expectGithubStatus: 'ok',
-        expectGithubMetric: 'PR 0 · CI OK',
+        expectGithubConnection: 'ok',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 2,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: '열린 PR 2건',
+        expectGithubMetric: 'PR 2 · CI OK',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
       {
-        name: 'ci_failure',
+        name: 'ci_failure_with_open_pr_is_error_failed',
         pendingCommands: 0,
-        pulls: [],
+        pulls: [{ number: 1, html_url: 'https://github.com/o/r/pull/1' }],
         runs: [{ name: 'CI', status: 'completed', conclusion: 'failure' }],
         browserStatus: 200,
         expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
         expectGithubStatus: 'error',
-        expectGithubMetric: 'PR 0 · CI FAIL',
+        expectGithubConnection: 'failed',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 1,
+        expectGithubWaitingTruncated: false,
+        expectGithubWaitingLabel: '열린 PR 1건',
+        expectGithubMetric: 'PR 1 · CI FAIL',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
-    ] as const;
+      {
+        name: 'pulls_100_marks_or_more',
+        pendingCommands: 0,
+        pulls: Array.from({ length: 100 }, (_, i) => ({
+          number: i + 1,
+          html_url: `https://github.com/o/r/pull/${i + 1}`,
+        })),
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'success' }],
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'ok',
+        expectGithubConnection: 'ok',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 100,
+        expectGithubWaitingTruncated: true,
+        expectGithubWaitingLabel: '열린 PR 100개 이상',
+        expectGithubMetric: 'PR 100개 이상 · CI OK',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+      {
+        name: 'pulls_link_next_marks_or_more',
+        pendingCommands: 0,
+        pulls: [
+          { number: 1, html_url: 'https://github.com/o/r/pull/1' },
+          { number: 2, html_url: 'https://github.com/o/r/pull/2' },
+        ],
+        pullsLink: '<https://api.github.com/repos/o/r/pulls?state=open&per_page=100&page=2>; rel="next"',
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'success' }],
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravityConnection: 'unknown',
+        expectAntigravityCheckedAtNull: true,
+        expectAntigravityWaitingCount: 0,
+        expectAntigravityWaitingLabel: null,
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'ok',
+        expectGithubConnection: 'ok',
+        expectGithubCheckedAtNull: false,
+        expectGithubWaitingCount: 2,
+        expectGithubWaitingTruncated: true,
+        expectGithubWaitingLabel: '열린 PR 2개 이상',
+        expectGithubMetric: 'PR 2개 이상 · CI OK',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+    ];
 
     for (const row of probeCases) {
       const updates = (await runLiveInfrastructureProbe({
@@ -334,9 +480,14 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         fetchImpl: (async (url: unknown) => {
           const target = String(url || '');
           if (target.includes('/pulls')) {
+            assert.ok(target.includes('per_page=100'), `${row.name}: expected per_page=100`);
+            assert.equal(target.includes('per_page=5'), false, `${row.name}: must not use per_page=5`);
             return {
               ok: row.pulls !== null,
               status: row.pulls !== null ? 200 : 500,
+              headers: {
+                get: (k: string) => (k.toLowerCase() === 'link' ? row.pullsLink || null : null),
+              },
               json: async () => row.pulls,
             } as Response;
           }
@@ -364,10 +515,39 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
             body: { cancel: async () => {} },
           } as Response;
         }) as typeof fetch,
-      })) as Record<string, { status: string; summary: string; metric: string }>;
+      })) as Record<
+        string,
+        {
+          status: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          waitingCount?: number | null;
+          waitingTruncated?: boolean;
+          waitingLabel?: string | null;
+          summary: string;
+          metric: string;
+        }
+      >;
       assert.equal(updates.antigravity.status, row.expectAntigravityStatus, row.name);
+      assert.equal(updates.antigravity.connection, row.expectAntigravityConnection, row.name);
+      assert.equal(
+        updates.antigravity.connectionCheckedAtIso === null,
+        row.expectAntigravityCheckedAtNull,
+        row.name
+      );
+      assert.equal(updates.antigravity.waitingCount, row.expectAntigravityWaitingCount, row.name);
+      assert.equal(updates.antigravity.waitingLabel, row.expectAntigravityWaitingLabel, row.name);
       assert.ok(updates.antigravity.summary.includes(row.expectAntigravitySummary), row.name);
       assert.equal(updates.github.status, row.expectGithubStatus, row.name);
+      assert.equal(updates.github.connection, row.expectGithubConnection, row.name);
+      assert.equal(
+        updates.github.connectionCheckedAtIso === null,
+        row.expectGithubCheckedAtNull,
+        row.name
+      );
+      assert.equal(updates.github.waitingCount, row.expectGithubWaitingCount, row.name);
+      assert.equal(updates.github.waitingTruncated, row.expectGithubWaitingTruncated, row.name);
+      assert.equal(updates.github.waitingLabel, row.expectGithubWaitingLabel, row.name);
       assert.equal(updates.github.metric, row.expectGithubMetric, row.name);
       assert.equal(updates['gemini-browser'].status, row.expectBrowserStatus, row.name);
       assert.equal(updates['gemini-browser'].summary, row.expectBrowserText, row.name);
@@ -377,8 +557,67 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
       }
     }
 
+    // Only really checked-as-ok connections count; waiting work is formatted separately
+    const sampleIntegrations = {
+      github: {
+        id: 'github',
+        status: 'ok',
+        connection: 'ok' as const,
+        connectionCheckedAtIso: '2026-12-25T10:00:00.000Z',
+        waitingCount: 100,
+        waitingTruncated: true,
+      },
+      antigravity: {
+        id: 'antigravity',
+        status: 'active',
+        updatedAtIso: '2026-12-25T10:00:00.000Z',
+        waitingCount: 3,
+      },
+      stitch: {
+        id: 'stitch',
+        status: 'ok',
+        updatedAtIso: null,
+      },
+      cloudflare: {
+        id: 'cloudflare',
+        status: 'ok',
+        connection: 'ok' as const,
+        connectionCheckedAtIso: null,
+        updatedAtIso: '2026-12-25T10:00:00.000Z',
+      },
+      gcp: {
+        id: 'gcp',
+        status: 'error',
+        connection: 'failed' as const,
+        connectionCheckedAtIso: '2026-12-25T10:00:00.000Z',
+      },
+    };
+    assert.equal(resolveIntegrationConnection(sampleIntegrations.github), 'ok');
+    assert.equal(isCheckedOkIntegration(sampleIntegrations.antigravity), false);
+    assert.equal(isCheckedOkIntegration(sampleIntegrations.stitch), false);
+    assert.equal(isCheckedOkIntegration(sampleIntegrations.cloudflare), false);
+    assert.equal(resolveIntegrationConnection(sampleIntegrations.gcp), 'failed');
+    assert.equal(countCheckedOkIntegrations(sampleIntegrations), 1);
+    assert.deepEqual(formatWaitingWorkItems(sampleIntegrations, 'ko'), [
+      '열린 PR 100개 이상',
+      '명령 대기 3건',
+    ]);
+    assert.deepEqual(formatWaitingWorkItems(sampleIntegrations, 'en'), [
+      'Open PRs 100 or more',
+      'Commands waiting 3',
+    ]);
+
+    const viewModelSrc = readSrc('src/dev-hq/exec-slice/execSliceViewModel.ts');
+    assert.ok(viewModelSrc.includes('countCheckedOkIntegrations'));
+    assert.ok(viewModelSrc.includes('formatWaitingWorkItems'));
+    assert.equal(viewModelSrc.includes("i.status === 'ok' || i.status === 'active'"), false);
+
+    const liveEffectsSrc = readSrc('src/dev-hq/exec-slice/execSliceLiveEffects.ts');
+    assert.ok(liveEffectsSrc.includes('countCheckedOkIntegrations'));
+    assert.equal(liveEffectsSrc.includes("i.status === 'ok' || i.status === 'active'"), false);
+
     const dashSrc = readSrc('src/dev-hq/ChairmanDevDashboard.tsx');
-    for (const token of ['최근 8건 중', 'latest 8', 'sourceStatus', 'is-muted']) {
+    for (const token of ['최근 8건 중', 'latest 8', 'sourceStatus', 'is-muted', 'openPrsTruncated', '개 이상', 'or more']) {
       assert.ok(dashSrc.includes(token), `ChairmanDevDashboard missing ${token}`);
     }
 
@@ -436,6 +675,8 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
 
     const routerSrc = readSrc('server/devHqRouter.js');
     assert.equal(routerSrc.includes("email_status TEXT NOT NULL DEFAULT 'not_requested'"), false);
+    assert.ok(routerSrc.includes('/pulls?state=open&per_page=100'));
+    assert.equal(routerSrc.includes('/pulls?state=open&per_page=6'), false);
 
     const schemaTable = [
       { name: 'sqlite_all_present', dialect: 'sqlite', omit: '', expectCached: true },

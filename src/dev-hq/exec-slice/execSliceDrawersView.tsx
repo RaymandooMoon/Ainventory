@@ -161,7 +161,7 @@ export function renderDrawers(
 export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, pendingCommandCount, boardCopy } = v;
+  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, waitingWorkText, pendingCommandCount, boardCopy } = v;
   const realPendingCount = countRealPending(approvals);
   const approvalCountView = resolveReadCount(officeStateRead, realPendingCount);
   const commandCountView = resolveReadCount(officeStateRead, pendingCommandCount);
@@ -169,7 +169,7 @@ export function renderBottomDock(
   const integrationTotal = Object.keys(integrations).length;
   const integrationStatusText =
     integrationsRead === 'read' || integrationsRead === 'stale'
-      ? `연동 ${integrationTotal}곳 중 ${healthyIntegrations}곳 응답`
+      ? `연결 확인 ${integrationTotal}곳 중 ${healthyIntegrations}곳 정상`
       : integrationsRead === 'unread'
         ? '연동 읽지 못함'
         : '연동 측정 중';
@@ -347,6 +347,14 @@ export function renderBottomDock(
                   {integrationStatusText} · 연출 캐릭터 {pack.agents.length}명
                 </span>
               </span>
+              {(integrationsRead === 'read' || integrationsRead === 'stale') && waitingWorkText && (
+                <span
+                  data-testid="slice-waiting-work-text"
+                  style={{ opacity: 0.78, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
+                >
+                  · 대기 작업: {waitingWorkText}
+                </span>
+              )}
               <span
                 className="exec-slice-headline"
                 style={{
