@@ -4,6 +4,7 @@ import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { ExecLiveActorState } from './execSuiteRenderer.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 import { DevLiveBoardPanel, RecentEndedList } from './DevLiveBoard.tsx';
+import type { ReadState } from './sourcedCount.ts';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 
 export interface RealProjectRecentFile {
@@ -108,6 +109,7 @@ interface LiveProjectMonitorDrawerProps {
   readonly projectSnapshot: RealProjectSnapshotDto | null;
   readonly activityLog: readonly ExecutiveActivityRecord[];
   readonly integrations: Record<string, LiveIntegrationStatus>;
+  readonly integrationsRead?: ReadState;
   readonly refreshing: boolean;
   readonly thinkingAgentId: string | null;
   readonly onRefreshProject: () => void;
@@ -180,6 +182,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   projectSnapshot,
   activityLog,
   integrations,
+  integrationsRead,
   refreshing,
   thinkingAgentId,
   onRefreshProject,
@@ -248,6 +251,10 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   const boardLocale = devBoard?.locale ?? 'ko';
   const boardCopy = devBoard?.copy ?? BOARD_ACTIVITY_COPY.ko;
   const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
+  const gcpOk =
+    (integrationsRead === undefined || integrationsRead === 'read') &&
+    integrations.gcp?.status === 'ok';
+  const notCheckedLabel = boardLocale === 'en' ? 'Not checked' : '확인 전';
 
   return (
     <aside
@@ -285,12 +292,13 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 width: 7,
                 height: 7,
                 borderRadius: '50%',
-                background: '#4ADE80',
+                background: gcpOk ? '#4ADE80' : '#71717A',
                 flexShrink: 0,
               }}
             />
             <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: '-0.01em' }}>
               {brandName} · {devBoard ? '개발 현황판' : '실 프로젝트 동작 모니터'}
+              {!gcpOk ? ` · ${notCheckedLabel}` : ''}
             </span>
           </div>
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
@@ -889,7 +897,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     결재 {projectSnapshot.liveOps.pendingApprovalsCount} · 큐 {projectSnapshot.liveOps.pendingCommandsCount}
                   </div>
                   <div style={{ fontSize: 10, color: mutedText, marginTop: 2 }}>
-                    CBT 오픈 {projectSnapshot.cbt.openCount}건 · {integrations.gcp?.metric || 'GCP OK'}
+                    CBT 오픈 {projectSnapshot.cbt.openCount}건 · {gcpOk ? integrations.gcp?.metric || 'GCP OK' : notCheckedLabel}
                   </div>
                 </div>
               </div>

@@ -53,6 +53,7 @@ export function renderDrawers(
             projectSnapshot={projectSnapshot}
             activityLog={activityLog}
             integrations={integrations}
+            integrationsRead={integrationsRead}
             refreshing={projectRefreshing}
             thinkingAgentId={brainThinkingAgentId}
             onRefreshProject={() => {

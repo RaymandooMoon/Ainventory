@@ -311,7 +311,7 @@ export function createInitialOfficeSimState(
     rngSeed: seed,
     elapsedSec: 0,
     speedMultiplier: 1,
-    pointsTech: 909,
+    pointsTech: null,
     pointsDesign: 142,
     pointsBiz: 118,
     pointsAudit: 98,
@@ -1014,8 +1014,8 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
             logs,
             nextLogId,
             elapsedSec,
-            `[전사 회의 의결] 만장일치 통과 (감사 확인 완료)`,
-            `[Minutes Passed] Unanimous approval (ARO Attested)`,
+            `[전사 회의 시연] 의결 연출 종료 (감사 확인 전)`,
+            `[Demo Meeting] Vote animation ended (not audited yet)`,
             'COUNCIL'
           );
           logs = logRes.logs;

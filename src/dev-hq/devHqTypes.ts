@@ -198,8 +198,8 @@ export interface DevHqStateResponseDto {
     uniqueVerifiedCount: number;
   };
   publicMetrics: {
-    automatedChecksPass: number;
-    testSuiteCount: number;
+    automatedChecksPass: number | null;
+    testSuiteCount: number | null;
     garmentCompressionPct: string;
     onDeviceBiometricUploadBytes: number;
     stageMaxFps: number;
@@ -342,7 +342,7 @@ export interface OfficeSimState {
   rngSeed: number;
   elapsedSec: number;
   speedMultiplier: 0 | 1 | 2 | 4;
-  pointsTech: number;
+  pointsTech: number | null;
   pointsDesign: number;
   pointsBiz: number;
   pointsAudit: number;

@@ -58,6 +58,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
   const [activeRoomId, setActiveRoomId] = useState<AinTalkRoomId>('all-hands');
   const [serverMessages, setServerMessages] = useState<AinTalkServerMessage[]>([]);
   const [serverReadOk, setServerReadOk] = useState<boolean>(false);
+  const [readError, setReadError] = useState<boolean>(false);
   const [lastReadMap, setLastReadMap] = useState<Partial<Record<AinTalkRoomId, number>>>(
     readInitialLastReadMap
   );
@@ -94,6 +95,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
     streamAbortRef.current?.abort();
     setServerMessages([]);
     setServerReadOk(false);
+    setReadError(false);
   }, [normalizedApiBase, chairmanToken]);
 
   const loadMessages = useCallback(async () => {
@@ -111,6 +113,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       }
       if (!res.ok) {
         setServerReadOk(false);
+        setReadError(true);
         return;
       }
       const data = (await res.json()) as { ok?: boolean; messages?: AinTalkServerMessage[] };
@@ -118,12 +121,15 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
       if (data.ok && Array.isArray(data.messages)) {
         setServerMessages(data.messages);
         setServerReadOk(true);
+        setReadError(false);
       } else {
         setServerReadOk(false);
+        setReadError(true);
       }
     } catch {
       if (scope === fetchScopeRef.current) {
         setServerReadOk(false);
+        setReadError(true);
       }
     }
   }, [chairmanToken, normalizedApiBase]);
@@ -516,11 +522,11 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             <span className="devhq-aintalk-sub">
               {view === 'list'
                 ? isKo
-                  ? '16명 접속 중'
-                  : '16 online'
+                  ? '직원 16명 (연출)'
+                  : '16 staff (staged)'
                 : isKo
-                  ? `${activeRoomMeta.membersCount}명`
-                  : `${activeRoomMeta.membersCount} members`}
+                  ? `구성 ${activeRoomMeta.membersCount}명 (연출)`
+                  : `${activeRoomMeta.membersCount} roster (staged)`}
             </span>
           </div>
           <span
@@ -567,6 +573,12 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           </button>
         </div>
       </div>
+
+      {readError && (
+        <div className="devhq-aintalk-error" role="alert" data-devhq-aintalk-read-error="true">
+          {isKo ? '불러오지 못했어요.' : "Couldn't load."}
+        </div>
+      )}
 
       {/* Screen 1: Room List */}
       {view === 'list' ? (

@@ -1959,6 +1959,10 @@
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
 }
 
+.devhq-devmon-dot.is-muted {
+  background: #a1a1aa;
+}
+
 .devhq-devmon-pill-count {
   padding: 1px 6px;
   border-radius: 9999px;

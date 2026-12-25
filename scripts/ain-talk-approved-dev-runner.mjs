@@ -99,11 +99,12 @@ try {
 }
 
 const headSha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+const outcome = verifyPassed ? 'completed' : 'failed';
 const summaryKo = [
-  `의장님, 이메일 승인(#${directiveId} · 모드: ${approvalMode})이 정상 접수되어 GitHub Actions 자율 개발 파이프라인이 가동되었습니다.`,
+  `의장님, 이메일 승인(#${directiveId} · 모드: ${approvalMode})이 접수되었습니다.`,
   `지시 내용: "${String(directive.bodyKo || '').slice(0, 120)}"`,
   ...(chairmanNote ? [`추가 메모: "${chairmanNote.slice(0, 120)}"`] : []),
-  `기준 브랜치 검증(verify:quick): ${verifyPassed ? 'PASS' : '점검 필요'} (${headSha}) · 승인 이슈(ain-talk-approved) 등록 완료.`,
+  `기준 브랜치 검증(verify:quick): ${verifyPassed ? 'PASS (자가 보고)' : '실패'} (${headSha})`,
 ].join('\n');
 
 execFileSync(
@@ -113,6 +114,8 @@ execFileSync(
     'reply',
     '--room',
     directive.roomId || 'ceo-dm',
+    '--outcome',
+    outcome,
     '--directive-ids',
     String(directiveId),
     '--commit',
@@ -127,7 +130,9 @@ execFileSync(
     summaryKo,
     '--email',
     '--email-subject',
-    `AIN Talk 승인 지시 #${directiveId} 파이프라인 실행 완료 보고`,
+    verifyPassed
+      ? `AIN Talk 승인 지시 #${directiveId} 검증 통과 (자가 보고)`
+      : `AIN Talk 승인 지시 #${directiveId} 검증 실패`,
   ],
   { stdio: 'inherit' }
 );

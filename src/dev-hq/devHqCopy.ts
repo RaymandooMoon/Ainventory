@@ -239,8 +239,8 @@ export const FALLBACK_PUBLIC_HQ_STATE: DevHqStateResponseDto = {
     uniqueVerifiedCount: 16,
   },
   publicMetrics: {
-    automatedChecksPass: 908,
-    testSuiteCount: 135,
+    automatedChecksPass: null,
+    testSuiteCount: null,
     garmentCompressionPct: '-96%',
     onDeviceBiometricUploadBytes: 0,
     stageMaxFps: 120,

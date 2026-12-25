@@ -49,6 +49,7 @@ const DOT_COLORS: Record<string, string> = {
   warn: '#FBBF24',
   error: '#F87171',
   idle: '#71717A',
+  unknown: '#71717A',
 };
 
 export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> = ({

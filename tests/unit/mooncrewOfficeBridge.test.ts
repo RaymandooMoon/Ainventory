@@ -74,10 +74,10 @@ describe('mooncrewStatusKo', () => {
   it('shows a fresh report with its note', () => {
     assert.equal(mooncrewStatusKo(agent('a', { reportedStatus: fresh('blocked', 'CI 실패') }), NOW), '막힘 · CI 실패');
   });
-  it('falls back to waiting when the report is stale or missing', () => {
+  it('falls back to not connected when the report is stale or missing', () => {
     const stale = { status: 'working' as const, note: null, updatedAt: '2026-12-12T08:00:00.000Z' };
-    assert.equal(mooncrewStatusKo(agent('a', { reportedStatus: stale }), NOW), '연결됨 · 대기 중');
-    assert.equal(mooncrewStatusKo(agent('a'), NOW), '연결됨 · 대기 중');
+    assert.equal(mooncrewStatusKo(agent('a', { reportedStatus: stale }), NOW), '연결 안 됨');
+    assert.equal(mooncrewStatusKo(agent('a'), NOW), '연결 안 됨');
   });
 });
 
@@ -197,7 +197,7 @@ describe('mooncrewStatusChips', () => {
     assert.deepEqual(chips, {
       'mc-a': { tone: 'approval', text: '승인 요청 1건' },
       'mc-b': { tone: 'blocked', text: 'CI 실패' },
-      'mc-c': { tone: 'idle', text: '대기 중' },
+      'mc-c': { tone: 'idle', text: '연결 안 됨' },
     });
   });
 

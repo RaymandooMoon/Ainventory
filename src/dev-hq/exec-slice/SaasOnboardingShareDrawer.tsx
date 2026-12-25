@@ -589,8 +589,8 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
             <div style={{ fontSize: 10.5, lineHeight: 1.45, fontVariantNumeric: 'tabular-nums' }}>
               <div>
                 <strong>공개:</strong> {publicStatus?.brandName || brandName} ·{' '}
-                {publicStatus ? `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동` : '3/3명 활동'} ·{' '}
-                {publicStatus?.activityCategory || 'Active Build'}
+                {publicStatus ? `${publicStatus.activeAgents}/${publicStatus.totalAgents}명 활동` : '확인 전 / Not checked'} ·{' '}
+                {publicStatus?.activityCategory || '확인 전 / Not checked'}
               </div>
               <div style={{ opacity: 0.68, marginTop: 3 }}>
                 <strong>차단됨:</strong> 커밋 메시지, PR 제목·URL, 결재 내역, 내부 명령, API 키는 공개 API에서 원천 제외됩니다.

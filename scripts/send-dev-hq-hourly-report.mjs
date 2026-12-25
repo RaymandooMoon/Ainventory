@@ -135,28 +135,42 @@ export async function buildHourlyCeoReportPayload({
     fetchCbtFeedbackSummary(env, fetchImpl),
   ]);
 
-  const irDeck = readJsonSafe('docs/ir-deck/ir-deck.data.json', {});
-  const upmSummary = readJsonSafe('docs/user-process-map.summary.json', {});
-  const secretsList = readJsonSafe('docs/PRODUCTION_SECRETS_CHECKLIST.json', { items: [] });
-  const roster = readJsonSafe('ops/company/roster.json', { executives: [], departments: [] });
+  const irDeck = readJsonSafe('docs/ir-deck/ir-deck.data.json', null);
+  const upmSummary = readJsonSafe('docs/user-process-map.summary.json', null);
+  const secretsList = readJsonSafe('docs/PRODUCTION_SECRETS_CHECKLIST.json', null);
+  const roster = readJsonSafe('ops/company/roster.json', null);
 
-  const checksPass = Number(irDeck?.tests?.caseCount) || 909;
-  const suitesCount = Number(irDeck?.tests?.suiteCount) || 135;
-  const upmTotal = Number(upmSummary?.totalJourneys) || 39;
-  const upmE2e = Number(upmSummary?.e2eCoveredJourneys) || 39;
+  const rawChecks = Number(irDeck?.tests?.caseCount);
+  const rawSuites = Number(irDeck?.tests?.suiteCount);
+  const checksPass = Number.isFinite(rawChecks) && rawChecks > 0 ? rawChecks : null;
+  const suitesCount = Number.isFinite(rawSuites) && rawSuites > 0 ? rawSuites : null;
 
-  const secretItems = Array.isArray(secretsList?.items) ? secretsList.items : [];
-  const registeredSecrets = secretItems.filter((i) => i.status === 'registered').length;
-  const pendingSecrets = secretItems.filter((i) => i.status !== 'registered').length;
+  const rawUpmTotal = Number(upmSummary?.total ?? upmSummary?.totalJourneys);
+  const rawUpmE2e = Number(upmSummary?.e2eCovered ?? upmSummary?.e2eCoveredJourneys);
+  const upmTotal = Number.isFinite(rawUpmTotal) && rawUpmTotal > 0 ? rawUpmTotal : null;
+  const upmE2e = Number.isFinite(rawUpmE2e) && rawUpmE2e >= 0 ? rawUpmE2e : null;
 
-  const lastHourCommits = Array.isArray(recentCommitsApi) ? recentCommitsApi : [];
+  const hasSecrets = Array.isArray(secretsList?.items);
+  const secretItems = hasSecrets ? secretsList.items : [];
+  const registeredSecrets = hasSecrets
+    ? secretItems.filter((i) => i.status === 'registered').length
+    : null;
+  const pendingSecrets = hasSecrets
+    ? secretItems.filter((i) => i.status !== 'registered').length
+    : null;
+
+  const commitsLoaded = Array.isArray(recentCommitsApi);
+  const lastHourCommits = commitsLoaded ? recentCommitsApi : [];
   const localCommits = collectLocalRecentCommits();
-  const latestCommitLine =
-    lastHourCommits.length > 0
+  const latestCommitLine = !commitsLoaded
+    ? localCommits.length > 0
+      ? `최근 1시간 원격 커밋 확인 전 · 로컬 최신: ${localCommits[0].sha} "${localCommits[0].message}"`
+      : '최근 1시간 신규 커밋: 확인 전'
+    : lastHourCommits.length > 0
       ? `최근 1시간 신규 커밋 ${lastHourCommits.length}건 — 최신: ${String(lastHourCommits[0]?.sha || '').slice(0, 7)} "${String(lastHourCommits[0]?.commit?.message || '').split('\n')[0]}"`
       : localCommits.length > 0
-        ? `최근 1시간 신규 커밋 0건 (안정 운영 유지 중 · 최신 main: ${localCommits[0].sha} "${localCommits[0].message}")`
-        : '최근 1시간 신규 커밋 0건 (안정 운영 유지 중)';
+        ? `최근 1시간 신규 커밋 0건 · 로컬 최신: ${localCommits[0].sha} "${localCommits[0].message}"`
+        : '최근 1시간 신규 커밋 0건';
 
   const workflowRuns = Array.isArray(runsApi?.workflow_runs) ? runsApi.workflow_runs : [];
   const failedRuns = workflowRuns.filter((r) => r.conclusion === 'failure').length;
@@ -164,24 +178,37 @@ export async function buildHourlyCeoReportPayload({
   const ciLine =
     workflowRuns.length > 0
       ? `CI · 배포 파이프라인: 최근 ${workflowRuns.length}건 중 진행 중 ${inProgressRuns}건 · 실패 ${failedRuns}건`
-      : 'CI · 배포 파이프라인: 정상 대기 중';
+      : 'CI · 배포 파이프라인: 확인 전';
 
-  const openPrCount = Array.isArray(openPrsApi) ? openPrsApi.length : 0;
+  const openPrCount = Array.isArray(openPrsApi) ? openPrsApi.length : null;
   const cbtLine = cbtHealth
     ? `제보 구름(CBT 피드백): 미처리 ${Number(cbtHealth.openCount ?? cbtHealth.totalOpen ?? 0)}건 · P0 긴급 ${Number(cbtHealth.p0OpenCount ?? cbtHealth.criticalOpen ?? 0)}건`
-    : '제보 구름(CBT 피드백): /app 및 /dev 양쪽에서 실시간 제보 수집 중';
+    : '제보 구름(CBT 피드백): 확인 전';
 
-  const leaderCount =
-    (Array.isArray(roster?.executives) ? roster.executives.length : 3) +
-    (Array.isArray(roster?.departments) ? roster.departments.length : 13);
+  const hasRoster = Array.isArray(roster?.executives) && Array.isArray(roster?.departments);
+  const leaderCount = hasRoster
+    ? roster.executives.length + roster.departments.length
+    : null;
+
+  const checksText =
+    suitesCount !== null && checksPass !== null
+      ? `${suitesCount}개 묶음(${checksPass}개 항목)`
+      : '–';
+  const upmText = upmE2e !== null && upmTotal !== null ? `${upmE2e}/${upmTotal}` : '확인 전';
+  const secretsText =
+    registeredSecrets !== null && pendingSecrets !== null
+      ? `${registeredSecrets}건 등록 / ${pendingSecrets}건 대기`
+      : '확인 전';
+  const leaderText = leaderCount !== null ? `${leaderCount}인` : '–';
+  const prText = openPrCount !== null ? `${openPrCount}건` : '확인 전';
 
   const summaryLines = [
     `[전사 코드 · 배포 현황] ${latestCommitLine}`,
-    `[자동화 파이프라인] ${ciLine} · 오픈 PR ${openPrCount}건`,
+    `[자동화 파이프라인] ${ciLine} · 오픈 PR ${prText}`,
     `[제보 구름 접수 현황] ${cbtLine}`,
-    `[CTO 6부서 (Marcus "Forge" Han)] 자동 품질 검증 ${suitesCount}개 묶음(${checksPass}개 항목) · UPM ${upmE2e}/${upmTotal}(100%) · /dev 듀얼 스킨 사옥(34종 스티치 WebP 에셋) 모니터링`,
-    `[ARO 3부서 (Claire "Mirror" Seo)] 임직원 ${leaderCount}인 품질 평가 · 칭찬(Kudos) 순회 감찰 · 직무분리(SoD) 준수 확인`,
-    `[CEO 4부서 (Julian "Anchor" Vance)] USCPA 공헌이익 65%+ 방어선 관리 · 운영 시크릿 ${registeredSecrets}건 등록 / ${pendingSecrets}건 대기 · 다음 닉네임 지명일 2027-01-01`,
+    `[CTO 6부서 (Marcus "Forge" Han)] 기록된 자동 품질 검증 ${checksText} · UPM ${upmText}`,
+    `[ARO 3부서 (Claire "Mirror" Seo)] 임직원 정원 ${leaderText} · 감사 확인 전 (초안)`,
+    `[CEO 4부서 (Julian "Anchor" Vance)] 운영 시크릿 ${secretsText} · 다음 닉네임 지명일 2027-01-01`,
     '실시간 가상 사옥 및 의장 관제실: https://ainvtry.com/dev',
   ];
 
@@ -189,7 +216,7 @@ export async function buildHourlyCeoReportPayload({
     channel: 'CEO_DIRECT_REPORT',
     headline: `매시 정각 전사 진행 상황 보고 (${kstLabel})`,
     summaryLines,
-    quorumSummary: '18.0x / 18.0x (삼권분립 정상 가동)',
+    quorumSummary: null,
     aroAuditAttestation: null,
   };
 }

@@ -79,8 +79,8 @@ export const AIN_TALK_ROOMS: ReadonlyArray<AinTalkRoomMeta> = [
     titleEn: 'All-Hands Lounge',
     membersCount: 16,
     isPrivate: false,
-    seedKo: '안녕하세요, 전 임직원 16명 접속 중입니다. 새 업무나 배포가 시작되면 이곳에 바로 공유됩니다.',
-    seedEn: 'All 16 staff are online. Live deploys, reviews, and cross-team syncs appear here.',
+    seedKo: '직원 16명 (연출) 명단입니다. 기록된 업무나 배포가 있으면 이곳에 표시됩니다.',
+    seedEn: 'Roster of 16 staff (staged). Recorded work and deploys appear here when available.',
     seedSender: 'Anchor',
     seedSenderId: 'exec-ceo',
     seedRoleKo: 'CEO',
@@ -92,8 +92,8 @@ export const AIN_TALK_ROOMS: ReadonlyArray<AinTalkRoomMeta> = [
     titleEn: 'Product & Eng',
     membersCount: 6,
     isPrivate: false,
-    seedKo: '3D 피팅 스튜디오, API, CI/CD 배포 현황을 실시간으로 조율하는 방입니다.',
-    seedEn: 'Live sync room for 3D fitting studio, backend APIs, and CI/CD.',
+    seedKo: '3D 피팅 스튜디오, API, CI/CD 작업을 모아 보는 방입니다.',
+    seedEn: 'Room for 3D fitting studio, backend APIs, and CI/CD notes.',
     seedSender: 'Forge',
     seedSenderId: 'exec-cto',
     seedRoleKo: 'CTO',
@@ -167,11 +167,12 @@ export function mapSimDialogueToRoom(entry: SimDialogueEntry): AinTalkRoomId {
 export function formatClock(ms: number): string {
   try {
     const d = new Date(ms);
+    if (!Number.isFinite(d.getTime())) return '–';
     const h = String(d.getHours()).padStart(2, '0');
     const m = String(d.getMinutes()).padStart(2, '0');
     return `${h}:${m}`;
   } catch {
-    return 'LIVE';
+    return '–';
   }
 }
 
@@ -225,8 +226,7 @@ export function buildSeedRoomA2uiMessages(
           catalogId: ATELIER_CATALOG_ID,
           sendDataModel: false,
           components: [
-            { id: 'root', component: 'Column', gap: 'sm', children: ['metrics', 'focus_btn'] },
-            { id: 'metrics', component: 'AtelierMetricStrip', metrics: { '@path': '/metrics' } },
+            { id: 'root', component: 'Column', gap: 'sm', children: ['focus_btn'] },
             {
               id: 'focus_btn',
               component: 'Button',
@@ -236,13 +236,7 @@ export function buildSeedRoomA2uiMessages(
               payload: { actorId: 'exec-ceo', actorName: 'Anchor' },
             },
           ],
-          dataModel: {
-            metrics: [
-              { label: isKo ? '접속 인원' : 'Online Staff', value: isKo ? '16명' : '16' },
-              { label: isKo ? '이사회 의결' : 'Board Weight', value: '18.0x' },
-              { label: isKo ? '보안 계층' : 'Access Tier', value: chairmanAuthenticated ? 'Tier-2' : 'Tier-1' },
-            ],
-          },
+          dataModel: {},
         },
       },
     ];
@@ -257,8 +251,7 @@ export function buildSeedRoomA2uiMessages(
           catalogId: ATELIER_CATALOG_ID,
           sendDataModel: false,
           components: [
-            { id: 'root', component: 'Column', gap: 'sm', children: ['metrics', 'focus_btn'] },
-            { id: 'metrics', component: 'AtelierMetricStrip', metrics: { '@path': '/metrics' } },
+            { id: 'root', component: 'Column', gap: 'sm', children: ['focus_btn'] },
             {
               id: 'focus_btn',
               component: 'Button',
@@ -268,13 +261,7 @@ export function buildSeedRoomA2uiMessages(
               payload: { actorId: 'dept-ceo-finance', actorName: 'Ledger' },
             },
           ],
-          dataModel: {
-            metrics: [
-              { label: isKo ? '총마진 방어선' : 'Margin Guard', value: '65.0%+' },
-              { label: isKo ? '목표 마진율' : 'Target Margin', value: '68.4%', tone: 'low' },
-              { label: isKo ? '목표 대비' : 'vs Guard', value: '+3.4%p', tone: 'low' },
-            ],
-          },
+          dataModel: {},
         },
       },
     ];
@@ -329,8 +316,8 @@ export function buildAinTalkMessagesByRoom(params: {
       senderRoleKo: 'CTO',
       isMe: false,
       isStaged: true,
-      bodyKo: '프로덕트 6개 부서 스튜디오·API 빌드와 실시간 텔레메트리 정상 가동 중입니다.',
-      bodyEn: 'All 6 CTO product teams are online with live telemetry and green builds.',
+      bodyKo: '프로덕트 6개 부서의 시연용 기본 채널입니다. 실제 빌드 상태는 개발 모니터에서 확인해 주세요.',
+      bodyEn: 'Sample channel for the 6 CTO product teams. Check the dev monitor for real build status.',
       timeLabel: '',
       sortMs: 2,
     },
@@ -342,8 +329,8 @@ export function buildAinTalkMessagesByRoom(params: {
       senderRoleKo: '디자인',
       isMe: false,
       isStaged: true,
-      bodyKo: '디자인 스튜디오에서 Apple HIG 다크모드·투명도 UI 가독성 점검을 완료했습니다.',
-      bodyEn: 'Design Studio wrapped the Apple HIG dark mode and opacity contrast polish.',
+      bodyKo: '디자인 스튜디오의 시연용 안내 메시지입니다. 실제 시안 작업 기록은 아직 연결되지 않았어요.',
+      bodyEn: 'Sample message for Design Studio. Real design task logs are not connected here yet.',
       timeLabel: '',
       sortMs: 3,
     },
@@ -355,8 +342,8 @@ export function buildAinTalkMessagesByRoom(params: {
       senderRoleKo: 'ARO',
       isMe: false,
       isStaged: true,
-      bodyKo: '인사·감찰실은 전 부서 품질 감사와 CISA 이중 보안 정책을 상시 모니터링합니다.',
-      bodyEn: 'ARO Audit is continuously monitoring quality gates and CISA dual-tier access.',
+      bodyKo: '인사·감찰실의 시연용 안내 메시지입니다. 감사 기록이 확인되기 전까지는 초안으로 표시해요.',
+      bodyEn: 'Sample message for ARO Audit. Until an audit record is verified, items show as drafts.',
       timeLabel: '',
       sortMs: 4,
     }

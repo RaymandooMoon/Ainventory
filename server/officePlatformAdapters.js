@@ -96,9 +96,9 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
     gcp: {
       id: 'gcp',
       labelKo: 'GCP 서버',
-      status: 'ok',
-      summary: 'Cloud Run 런타임 정상 가동',
-      metric: '메모리 측정 대기',
+      status: 'unknown',
+      summary: '확인 전 / Not checked',
+      metric: '–',
       updatedAtIso: null,
       externalUrl: null,
     },

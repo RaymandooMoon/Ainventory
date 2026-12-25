@@ -642,6 +642,7 @@ export async function ensureDevHqTables(db) {
       report_channel TEXT NOT NULL,
       issued_by_email TEXT NOT NULL,
       email_dispatched INTEGER NOT NULL DEFAULT 0,
+      email_status TEXT NOT NULL DEFAULT 'not_requested',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS dev_hq_live_sessions (
@@ -682,10 +683,29 @@ export async function ensureDevHqTables(db) {
       status TEXT NOT NULL DEFAULT 'completed',
       summary_ko TEXT NOT NULL DEFAULT '',
       commit_sha TEXT NOT NULL DEFAULT '',
+      evidence TEXT NOT NULL DEFAULT '',
       processed_at_ms BIGINT NOT NULL,
       processed_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  try {
+    await db.exec("ALTER TABLE dev_hq_chairman_commands ADD COLUMN IF NOT EXISTS email_status TEXT NOT NULL DEFAULT 'not_requested'");
+  } catch {
+    try {
+      await db.exec("ALTER TABLE dev_hq_chairman_commands ADD COLUMN email_status TEXT NOT NULL DEFAULT 'not_requested'");
+    } catch {
+      // Column already exists
+    }
+  }
+  try {
+    await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN IF NOT EXISTS evidence TEXT NOT NULL DEFAULT ''");
+  } catch {
+    try {
+      await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN evidence TEXT NOT NULL DEFAULT ''");
+    } catch {
+      // Column already exists
+    }
+  }
   for (const col of [
     'attachment_url TEXT',
     'attachment_name TEXT',
@@ -765,8 +785,10 @@ export function projectTier1PublicState({ charter, roster }) {
     departments.reduce((acc, d) => acc + Number(d.kudosCount || 0), 0);
 
   const irDeckData = readJsonFileSafe(IR_DECK_DATA_PATH, null);
-  const liveChecksPass = Number(irDeckData?.tests?.caseCount) || 908;
-  const liveSuiteCount = Number(irDeckData?.tests?.suiteCount) || 135;
+  const rawChecksPass = Number(irDeckData?.tests?.caseCount);
+  const rawSuiteCount = Number(irDeckData?.tests?.suiteCount);
+  const liveChecksPass = Number.isFinite(rawChecksPass) && rawChecksPass > 0 ? rawChecksPass : null;
+  const liveSuiteCount = Number.isFinite(rawSuiteCount) && rawSuiteCount > 0 ? rawSuiteCount : null;
 
   return {
     ok: true,
@@ -1110,72 +1132,129 @@ export function registerDevHqRoutes(
       });
     }
 
+    const isDraftMinutes = reportChannel === 'ALL_HANDS_MINUTES_REPORT';
     const reportCheck = validateDualChannelReportPayload({
       channel: reportChannel,
-      headline: `의장 하달 지시 접수 (${targetWing})`,
-      summaryLines: [directive],
-      aroAuditAttestation:
-        reportChannel === 'ALL_HANDS_MINUTES_REPORT'
-          ? { auditor: 'Claire "Mirror" Seo (ARO · 1.5x)', sodCompliance: true }
-          : null,
+      headline: isDraftMinutes
+        ? `의장 하달 지시 접수 (${targetWing}) · 감사 확인 전 (초안)`
+        : `의장 하달 지시 접수 (${targetWing})`,
+      summaryLines: [
+        directive,
+        ...(isDraftMinutes ? ['감사 확인 전 (초안) / Not audited yet (draft)'] : []),
+      ],
+      aroAuditAttestation: null,
     });
     if (!reportCheck.ok) {
       return res.status(400).json(reportCheck);
     }
 
+    if (!db || typeof db.prepare !== 'function') {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_UNAVAILABLE',
+        emailStatus: 'not_sent',
+        error: '저장소에 연결하지 못했어요. 메일은 보내지 않았어요.',
+      });
+    }
+
+    let inserted = null;
+    try {
+      inserted = await db
+        .prepare(
+          `INSERT INTO dev_hq_chairman_commands
+           (command_type, target_wing, directive, report_channel, issued_by_email, email_dispatched, email_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          commandType,
+          targetWing,
+          directive,
+          reportChannel,
+          access.actorEmail,
+          0,
+          sendEmailNow ? 'pending' : 'not_requested'
+        );
+    } catch {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_SAVE_FAILED',
+        emailStatus: 'not_sent',
+        error: '지시를 저장하지 못했어요. 메일은 보내지 않았어요.',
+      });
+    }
+
+    const commandId = Number(inserted?.lastInsertRowid || 0);
+    const insertedChanges = Number(inserted?.changes || 0);
+    if (commandId <= 0 && insertedChanges <= 0) {
+      return res.status(500).json({
+        ok: false,
+        code: 'DB_SAVE_FAILED',
+        emailStatus: 'not_sent',
+        error: '지시를 저장하지 못했어요. 메일은 보내지 않았어요.',
+      });
+    }
+
     let emailResult = null;
+    let emailStatus = 'not_requested';
+    let emailStatusRecorded = true;
     if (sendEmailNow) {
       try {
         emailResult = await dispatchDualChannelReportEmail(
           {
             channel: reportChannel,
-            headline: `의장 지시 집행 착수 보고 (${targetWing})`,
+            headline: isDraftMinutes
+              ? `의장 지시 접수 보고 (${targetWing}) · 감사 확인 전 (초안)`
+              : `의장 지시 접수 보고 (${targetWing})`,
             summaryLines: [
               `전달 지시: ${directive}`,
               `집행 구분: ${commandType}`,
-              '전 임직원 시뮬레이션 보드 및 회의록 원장에 즉시 반영되었습니다.',
+              `지시 기록 번호: #${commandId} (원장 저장 완료)`,
+              ...(isDraftMinutes ? ['감사 확인 전 (초안) / Not audited yet (draft)'] : []),
             ],
-            quorumSummary: '18.0x / 18.0x',
-            aroAuditAttestation:
-              reportChannel === 'ALL_HANDS_MINUTES_REPORT'
-                ? { auditor: 'Claire "Mirror" Seo (ARO · 1.5x)', sodCompliance: true }
-                : null,
+            quorumSummary: null,
+            aroAuditAttestation: null,
           },
           { env, fetchImpl }
         );
       } catch {
         emailResult = {
-          ok: true,
+          ok: false,
           delivered: false,
           dryRun: false,
           reason: 'DELIVERY_FAILED',
           channel: reportChannel,
         };
       }
-    }
 
-    const inserted = await db
-      .prepare(
-        `INSERT INTO dev_hq_chairman_commands
-         (command_type, target_wing, directive, report_channel, issued_by_email, email_dispatched)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        commandType,
-        targetWing,
-        directive,
-        reportChannel,
-        access.actorEmail,
-        emailResult?.delivered ? 1 : 0
-      );
+      emailStatus = emailResult?.delivered
+        ? 'sent'
+        : emailResult?.reason === 'RESEND_API_KEY_NOT_CONFIGURED'
+          ? 'not_configured'
+          : 'failed';
+      emailResult = { ...emailResult, status: emailStatus };
+
+      try {
+        await db
+          .prepare(
+            `UPDATE dev_hq_chairman_commands
+             SET email_dispatched = ?, email_status = ?
+             WHERE id = ?`
+          )
+          .run(emailResult.delivered ? 1 : 0, emailStatus, commandId);
+      } catch {
+        emailStatusRecorded = false;
+      }
+    }
 
     return res.status(201).json({
       ok: true,
-      commandId: Number(inserted?.lastInsertRowid || 0),
+      commandId,
       commandType,
       targetWing,
       directive,
       reportChannel,
+      emailStatus,
+      emailStatusRecorded,
       emailResult,
     });
   });
@@ -1599,54 +1678,64 @@ export function registerDevHqRoutes(
       });
     }
 
+    if (!db || typeof db.prepare !== 'function') {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_UNAVAILABLE',
+        error: '불러오지 못했어요.',
+      });
+    }
+
     let rows = [];
     /** @type {Map<string, string>} */
     const directiveStatusMap = new Map();
-    if (db && typeof db.prepare === 'function') {
-      try {
-        if (roomFilter) {
-          rows = await db
-            .prepare(
-              access.authenticated
-                ? `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
-                   FROM dev_hq_ain_talk_messages
-                   WHERE room_id = ?
-                   ORDER BY created_at_ms DESC, id DESC
-                   LIMIT 80`
-                : `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
-                   FROM dev_hq_ain_talk_messages
-                   WHERE room_id = ? AND is_private = 0 AND sender_kind != 'chairman' AND room_id NOT IN ('finance', 'audit', 'ceo-dm')
-                   ORDER BY created_at_ms DESC, id DESC
-                   LIMIT 80`
-            )
-            .all(roomFilter);
-        } else {
-          rows = await db
-            .prepare(
-              access.authenticated
-                ? `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
-                   FROM dev_hq_ain_talk_messages
-                   ORDER BY created_at_ms DESC, id DESC
-                   LIMIT 120`
-                : `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
-                   FROM dev_hq_ain_talk_messages
-                   WHERE is_private = 0 AND sender_kind != 'chairman' AND room_id NOT IN ('finance', 'audit', 'ceo-dm')
-                   ORDER BY created_at_ms DESC, id DESC
-                   LIMIT 120`
-            )
-            .all();
-        }
-        if (access.authenticated) {
-          const runRows = await db
-            .prepare('SELECT message_id, status FROM dev_hq_ain_talk_directive_runs ORDER BY processed_at_ms DESC LIMIT 120')
-            .all();
-          for (const rr of runRows) {
-            directiveStatusMap.set(String(rr.message_id), String(rr.status || 'completed'));
-          }
-        }
-      } catch {
-        rows = [];
+    try {
+      if (roomFilter) {
+        rows = await db
+          .prepare(
+            access.authenticated
+              ? `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                 FROM dev_hq_ain_talk_messages
+                 WHERE room_id = ?
+                 ORDER BY created_at_ms DESC, id DESC
+                 LIMIT 80`
+              : `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                 FROM dev_hq_ain_talk_messages
+                 WHERE room_id = ? AND is_private = 0 AND sender_kind != 'chairman' AND room_id NOT IN ('finance', 'audit', 'ceo-dm')
+                 ORDER BY created_at_ms DESC, id DESC
+                 LIMIT 80`
+          )
+          .all(roomFilter);
+      } else {
+        rows = await db
+          .prepare(
+            access.authenticated
+              ? `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                 FROM dev_hq_ain_talk_messages
+                 ORDER BY created_at_ms DESC, id DESC
+                 LIMIT 120`
+              : `SELECT id, room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, attachment_url, attachment_name, attachment_mime, a2ui_messages_json, created_at_ms, created_at
+                 FROM dev_hq_ain_talk_messages
+                 WHERE is_private = 0 AND sender_kind != 'chairman' AND room_id NOT IN ('finance', 'audit', 'ceo-dm')
+                 ORDER BY created_at_ms DESC, id DESC
+                 LIMIT 120`
+          )
+          .all();
       }
+      if (access.authenticated) {
+        const runRows = await db
+          .prepare('SELECT message_id, status FROM dev_hq_ain_talk_directive_runs ORDER BY processed_at_ms DESC LIMIT 120')
+          .all();
+        for (const rr of runRows) {
+          directiveStatusMap.set(String(rr.message_id), String(rr.status || 'reported'));
+        }
+      }
+    } catch {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_READ_FAILED',
+        error: '불러오지 못했어요.',
+      });
     }
 
     return res.json({
@@ -2187,20 +2276,28 @@ export function registerDevHqRoutes(
       });
     }
 
+    if (!db || typeof db.prepare !== 'function') {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_UNAVAILABLE',
+        error: '불러오지 못했어요.',
+      });
+    }
+
     const statusFilter = String(req.query?.status || 'pending').trim().toLowerCase();
     let rows = [];
     try {
       const sql =
         statusFilter === 'all'
           ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
-                    r.status AS run_status, r.commit_sha, r.processed_at_ms
+                    r.status AS run_status, r.commit_sha, r.evidence, r.processed_at_ms
              FROM dev_hq_ain_talk_messages m
              LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
              WHERE m.sender_kind = 'chairman'
              ORDER BY m.created_at_ms ASC, m.id ASC
              LIMIT 100`
           : `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
-                    r.status AS run_status, r.commit_sha, r.processed_at_ms
+                    r.status AS run_status, r.commit_sha, r.evidence, r.processed_at_ms
              FROM dev_hq_ain_talk_messages m
              LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
              WHERE m.sender_kind = 'chairman' AND r.message_id IS NULL
@@ -2208,7 +2305,11 @@ export function registerDevHqRoutes(
              LIMIT 100`;
       rows = await db.prepare(sql).all();
     } catch {
-      rows = [];
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_READ_FAILED',
+        error: '불러오지 못했어요.',
+      });
     }
 
     return res.json({
@@ -2225,11 +2326,12 @@ export function registerDevHqRoutes(
         createdAt: r.created_at,
         status: r.run_status || 'pending',
         commitSha: r.commit_sha || '',
+        evidence: r.evidence || '',
       })),
     });
   });
 
-  // Autonomous Agent Bridge: post completion reply into AIN Talk, mark directives done, and optionally email Chairman
+  // Autonomous Agent Bridge: post outcome reply into AIN Talk, verify directives exist, and optionally email Chairman
   router.post('/dev-hq/ain-talk/agent-reply', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     await ensureDevHqTables(db);
@@ -2245,26 +2347,106 @@ export function registerDevHqRoutes(
     if (!AIN_TALK_ALLOWED_ROOMS.has(roomId)) {
       return res.status(400).json({ ok: false, code: 'INVALID_ROOM_ID', error: '유효하지 않은 대화방입니다.' });
     }
+    const rawOutcome = String(req.body?.outcome || '').trim().toLowerCase();
+    if (rawOutcome !== 'completed' && rawOutcome !== 'failed') {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_OUTCOME',
+        error: "결과(outcome)는 'completed' 또는 'failed'로 보내 주세요.",
+      });
+    }
     const bodyKo = scrubTelemetryText(req.body?.bodyKo, 1500);
     const bodyEn = scrubTelemetryText(req.body?.bodyEn || bodyKo, 1500);
     if (!bodyKo) {
       return res.status(400).json({ ok: false, code: 'EMPTY_MESSAGE', error: '회신 내용이 비어 있습니다.' });
     }
 
+    const rawIds = Array.isArray(req.body?.directiveMessageIds)
+      ? req.body.directiveMessageIds
+      : req.body?.directiveMessageId !== undefined && req.body?.directiveMessageId !== null
+        ? [req.body.directiveMessageId]
+        : [];
+    const directiveIds = [];
+    for (const v of rawIds) {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n <= 0) {
+        return res.status(400).json({
+          ok: false,
+          code: 'INVALID_DIRECTIVE_ID',
+          error: '유효한 지시 번호가 아닙니다.',
+        });
+      }
+      if (!directiveIds.includes(n)) directiveIds.push(n);
+    }
+
+    if (!db || typeof db.prepare !== 'function') {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_UNAVAILABLE',
+        error: '저장소에 연결하지 못했어요.',
+      });
+    }
+
+    if (directiveIds.length > 0) {
+      try {
+        const placeholders = directiveIds.map(() => '?').join(',');
+        const foundRows = await db
+          .prepare(
+            `SELECT id FROM dev_hq_ain_talk_messages WHERE sender_kind = 'chairman' AND id IN (${placeholders})`
+          )
+          .all(...directiveIds);
+        const foundSet = new Set(
+          (Array.isArray(foundRows) ? foundRows : []).map((r) => Number(r.id))
+        );
+        const missingDirectiveIds = directiveIds.filter((id) => !foundSet.has(id));
+        if (missingDirectiveIds.length > 0) {
+          return res.status(404).json({
+            ok: false,
+            code: 'DIRECTIVE_NOT_FOUND',
+            missingDirectiveIds,
+            error: '찾을 수 없는 지시 번호입니다. 아무것도 바꾸지 않았어요.',
+          });
+        }
+      } catch {
+        return res.status(503).json({
+          ok: false,
+          code: 'DB_READ_FAILED',
+          error: '불러오지 못했어요.',
+        });
+      }
+    }
+
     const senderId = String(req.body?.senderId || 'exec-ceo').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'exec-ceo';
     const senderName = scrubTelemetryText(req.body?.senderName || 'Anchor', 32) || 'Anchor';
     const senderRoleKo = scrubTelemetryText(req.body?.senderRoleKo || 'CEO', 32) || 'CEO';
     const commitSha = String(req.body?.commitSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
-    // Directive completion reports are always addressed to Chairman and must never expose internal commits/summaries to Tier-1 (HIGH-1)
+    const hasEvidence = Boolean(commitSha);
+    const storedStatus =
+      rawOutcome === 'failed' ? 'failed' : hasEvidence ? 'completed' : 'reported';
+    const evidenceSource =
+      rawOutcome === 'failed'
+        ? hasEvidence
+          ? 'self_reported'
+          : 'unverified'
+        : hasEvidence
+          ? 'self_reported'
+          : 'unverified';
+    const statusLabelKo =
+      storedStatus === 'completed'
+        ? '자가 보고'
+        : storedStatus === 'reported'
+          ? '보고됨, 확인 전'
+          : '실패 (자가 보고)';
+    const statusLabelEn =
+      storedStatus === 'completed'
+        ? 'Self-reported'
+        : storedStatus === 'reported'
+          ? 'Reported, not checked'
+          : 'Failed (self-reported)';
+
+    // Directive reports are always addressed to Chairman and must never expose internal commits/summaries to Tier-1 (HIGH-1)
     const isPrivate = 1;
     const nowMs = Date.now();
-
-    const rawIds = Array.isArray(req.body?.directiveMessageIds)
-      ? req.body.directiveMessageIds
-      : req.body?.directiveMessageId
-        ? [req.body.directiveMessageId]
-        : [];
-    const directiveIds = rawIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0);
 
     const inserted = await db
       .prepare(
@@ -2277,26 +2459,30 @@ export function registerDevHqRoutes(
     for (const msgId of directiveIds) {
       await db
         .prepare(
-          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, processed_at_ms)
-           VALUES (?, 'completed', ?, ?, ?)
+          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, evidence, processed_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT(message_id) DO UPDATE SET
-             status = 'completed',
+             status = excluded.status,
              summary_ko = excluded.summary_ko,
              commit_sha = excluded.commit_sha,
+             evidence = excluded.evidence,
              processed_at_ms = excluded.processed_at_ms`
         )
-        .run(msgId, bodyKo.slice(0, 300), commitSha, nowMs);
+        .run(msgId, storedStatus, bodyKo.slice(0, 300), commitSha, evidenceSource, nowMs);
     }
 
     let emailDispatched = false;
+    let emailStatus = 'not_requested';
     let emailError = null;
     if (req.body?.sendEmail === true) {
       try {
         const subjectTitle =
-          scrubTelemetryText(req.body?.emailSubject, 120) || 'AIN Talk 의장님 지시 처리 및 배포 완료 보고';
+          scrubTelemetryText(req.body?.emailSubject, 120) ||
+          `AIN Talk 의장님 지시 보고 (${statusLabelKo})`;
         const summaryLines = [
           `처리 채널: AIN Talk (${roomId})`,
-          ...(commitSha ? [`배포 커밋: ${commitSha}`] : []),
+          `보고 상태: ${statusLabelKo} / ${statusLabelEn}`,
+          ...(commitSha ? [`커밋(자가 보고): ${commitSha}`] : []),
           ...bodyKo
             .split(/\r?\n/)
             .map((line) => line.trim())
@@ -2312,8 +2498,14 @@ export function registerDevHqRoutes(
           { env, fetchImpl }
         );
         emailDispatched = Boolean(delivery?.delivered);
+        emailStatus = emailDispatched
+          ? 'sent'
+          : delivery?.reason === 'RESEND_API_KEY_NOT_CONFIGURED'
+            ? 'not_configured'
+            : 'failed';
         if (!emailDispatched) emailError = delivery?.reason || 'SKIPPED';
       } catch (err) {
+        emailStatus = 'failed';
         emailError = err instanceof Error ? err.message : 'EMAIL_DISPATCH_FAILED';
       }
     }
@@ -2322,7 +2514,12 @@ export function registerDevHqRoutes(
       ok: true,
       messageId: Number(inserted?.lastInsertRowid || 0),
       markedDirectiveIds: directiveIds,
+      outcome: storedStatus,
+      evidenceSource,
+      statusLabelKo,
+      statusLabelEn,
       emailDispatched,
+      emailStatus,
       emailError,
     });
   });
@@ -2893,12 +3090,20 @@ export function registerDevHqRoutes(
       }
     }
 
+    if (!db || typeof db.prepare !== 'function') {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_UNAVAILABLE',
+        error: '불러오지 못했어요.',
+      });
+    }
+
     let directives = [];
     let pendingCount = 0;
     try {
       const rows = await db
         .prepare(
-          `SELECT m.id, m.room_id, m.body_ko, m.created_at, r.status AS run_status, r.commit_sha
+          `SELECT m.id, m.room_id, m.body_ko, m.created_at, r.status AS run_status, r.commit_sha, r.evidence
            FROM dev_hq_ain_talk_messages m
            LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
            WHERE m.sender_kind = 'chairman'
@@ -2914,11 +3119,16 @@ export function registerDevHqRoutes(
           bodyKo: String(r.body_ko || ''),
           status: String(r.run_status || 'pending'),
           commitSha: String(r.commit_sha || ''),
+          evidence: String(r.evidence || ''),
           createdAt: String(r.created_at || ''),
         }));
       }
     } catch {
-      directives = [];
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_READ_FAILED',
+        error: '불러오지 못했어요.',
+      });
     }
 
     return res.json({

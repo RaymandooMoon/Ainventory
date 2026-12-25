@@ -13,8 +13,11 @@ import {
 import type { HqAgentEvent } from '../shared/hqAgentEvent.ts';
 
 export type DemoDecision = 'pending' | 'approved' | 'declined';
-export type DemoStepNumber = 1 | 2 | 3 | 4;
-export type DemoStepKey = 'started' | 'failed' | 'approval' | 'pending' | 'done' | 'declined';
+export type DemoStepNumber = 1 | 2 | 3 | 4 | 5;
+export type DemoStepKey = 'started' | 'failed' | 'retrying' | 'approval' | 'pending' | 'done' | 'declined';
+
+export const DEMO_STEP_COUNT = 5;
+export const DEMO_ESTIMATED_SECONDS = 90;
 
 function buildDemoUnknownLabels(
   lang: HqLang,
@@ -48,7 +51,7 @@ export interface DemoCopy {
   readonly stepTitles: Readonly<Record<DemoStepKey, string>>;
   readonly actionSentences: Readonly<Record<DemoStepKey, string>>;
   readonly unknownLabels: Readonly<Record<string, string>>;
-  readonly evidenceNotes: Readonly<Record<'failed' | 'approval' | 'done' | 'declined', string>>;
+  readonly evidenceNotes: Readonly<Record<'failed' | 'retryChange' | 'retryBasis' | 'approval' | 'done' | 'declined', string>>;
   readonly progressAria: string;
   readonly unreachedLabel: string;
   readonly demoSymbolAria: string;
@@ -81,6 +84,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     stepTitles: Object.freeze({
       started: 'Started',
       failed: 'Failed',
+      retrying: 'Retrying (demo)',
       approval: 'Waiting for approval',
       pending: 'Waiting for a choice',
       done: 'Done',
@@ -88,23 +92,27 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     }),
     actionSentences: Object.freeze({
       started: 'You can wait here or move to the next step.',
-      failed: 'Check for missing notes before retrying, or move to the next step.',
+      failed: 'Check for missing notes before moving to the demo retry step.',
+      retrying: 'Review who retried, what changed, and what it is based on (all demo), then move on.',
       approval: 'Press Approve or Decline to pick the ending. Nothing is sent anywhere.',
-      pending: 'Go back to step 3 and press Approve or Decline.',
+      pending: 'Go back to step 4 and press Approve or Decline.',
       done: 'This walkthrough is complete. Move to the connect page when ready.',
       declined: 'You declined, so the task stopped. Go back to change your choice or visit the connect page.',
     }),
     unknownLabels: buildDemoUnknownLabels('en', {
       progress: 'How far along the draft is',
       cause: 'The exact reason the step stopped',
+      retry_result: 'Whether the retried draft matches what was intended',
       external_impact: 'How the final message looks to readers',
       decision: 'Whether Approve or Decline was chosen',
       after_stop: 'Whether this task will be tried again later',
     }),
     evidenceNotes: Object.freeze({
       failed: 'Sample note: reference file name missing',
+      retryChange: 'Demo change (Sample Helper): added the missing reference file name and re-drafted the outline',
+      retryBasis: 'Demo evidence: retried based on the step 2 note (missing reference file name)',
       approval: 'Sample note: revised outline ready for review',
-      done: 'Sample note: Approve was pressed in this demo',
+      done: 'Demo evidence: Approve was pressed in this demo',
       declined: 'Sample note: stopped after Decline was pressed',
     }),
     progressAria: 'Demo progress',
@@ -137,6 +145,7 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     stepTitles: Object.freeze({
       started: '시작함',
       failed: '실패함',
+      retrying: '다시 시도함 (시연)',
       approval: '승인 대기',
       pending: '선택 대기',
       done: '끝남',
@@ -144,23 +153,27 @@ export const DEMO_COPY: Readonly<Record<HqLang, DemoCopy>> = Object.freeze({
     }),
     actionSentences: Object.freeze({
       started: '잠시 기다리거나 다음 단계로 넘어갈 수 있습니다.',
-      failed: '다시 시도하기 전에 빠진 자료가 있는지 살피고 다음 단계로 가 보세요.',
+      failed: '빠진 자료가 있는지 살핀 뒤 시연용 다시 시도 단계로 가 보세요.',
+      retrying: '누가 무엇을 바꿨고 어떤 근거를 썼는지(모두 시연용) 확인한 뒤 다음으로 넘어가세요.',
       approval: '승인이나 거절을 눌러 결과를 확인하세요. 아무 곳에도 전송되지 않습니다.',
-      pending: '3단계로 돌아가 승인이나 거절을 눌러 주세요.',
+      pending: '4단계로 돌아가 승인이나 거절을 눌러 주세요.',
       done: '시연을 모두 살펴보았습니다. 준비되면 AI 연결 화면으로 이동할 수 있습니다.',
       declined: '요청을 거절해 작업이 멈췄습니다. 이전으로 돌아가 바꾸거나 연결 화면으로 이동할 수 있습니다.',
     }),
     unknownLabels: buildDemoUnknownLabels('ko', {
       progress: '초안이 얼마나 진행되었는지',
       cause: '실패한 정확한 원인',
+      retry_result: '다시 시도한 결과가 의도한 내용과 맞는지',
       external_impact: '받는 사람 화면에서 어떻게 보일지',
       decision: '승인과 거절 중 무엇을 골랐는지',
       after_stop: '멈춘 뒤 다시 시도할지 여부',
     }),
     evidenceNotes: Object.freeze({
       failed: '예시 메모: 참고 파일 이름 빠짐',
+      retryChange: '시연용 변경 (샘플 도우미): 빠진 참고 파일 이름을 넣고 초안을 다시 정리함',
+      retryBasis: '시연용 근거: 2단계 메모(참고 파일 이름 빠짐)를 바탕으로 다시 시도함',
       approval: '예시 메모: 수정된 초안 확인 대기',
-      done: '예시 메모: 이 시연에서 승인 버튼 눌림',
+      done: '시연용 근거: 이 시연에서 승인 버튼 눌림',
       declined: '예시 메모: 이 시연에서 거절 버튼을 눌러 멈춤',
     }),
     progressAria: '시연 진행 단계',
@@ -202,7 +215,7 @@ export function buildDemoRawEvent(step: DemoStepNumber, decision: DemoDecision, 
     return {
       ...base,
       id: 'demo-step-2',
-      at: '2026-01-01T09:01:00Z',
+      at: '2026-01-01T09:00:25Z',
       state: 'failed',
       evidence: [{ label: t.evidenceNotes.failed }],
       unknown: ['cause'],
@@ -213,7 +226,21 @@ export function buildDemoRawEvent(step: DemoStepNumber, decision: DemoDecision, 
     return {
       ...base,
       id: 'demo-step-3',
-      at: '2026-01-01T09:02:00Z',
+      at: '2026-01-01T09:00:50Z',
+      state: 'working',
+      evidence: [
+        { label: t.evidenceNotes.retryChange },
+        { label: t.evidenceNotes.retryBasis },
+      ],
+      unknown: ['retry_result'],
+      next: 'wait',
+    };
+  }
+  if (step === 4) {
+    return {
+      ...base,
+      id: 'demo-step-4',
+      at: '2026-01-01T09:01:10Z',
       state: 'needs_approval',
       evidence: [{ label: t.evidenceNotes.approval }],
       unknown: ['external_impact'],
@@ -223,7 +250,7 @@ export function buildDemoRawEvent(step: DemoStepNumber, decision: DemoDecision, 
   if (decision === 'pending') {
     return {
       ...base,
-      id: 'demo-step-4-pending',
+      id: 'demo-step-5-pending',
       at: 'unknown',
       state: 'unknown',
       evidence: [],
@@ -234,8 +261,8 @@ export function buildDemoRawEvent(step: DemoStepNumber, decision: DemoDecision, 
   if (decision === 'declined') {
     return {
       ...base,
-      id: 'demo-step-4-declined',
-      at: '2026-01-01T09:03:00Z',
+      id: 'demo-step-5-declined',
+      at: '2026-01-01T09:01:30Z',
       state: 'stopped',
       evidence: [{ label: t.evidenceNotes.declined }],
       unknown: ['after_stop'],
@@ -244,13 +271,24 @@ export function buildDemoRawEvent(step: DemoStepNumber, decision: DemoDecision, 
   }
   return {
     ...base,
-    id: 'demo-step-4-done',
-    at: '2026-01-01T09:03:00Z',
+    id: 'demo-step-5-done',
+    at: '2026-01-01T09:01:30Z',
     state: 'done',
     evidence: [{ label: t.evidenceNotes.done }],
     unknown: [],
     next: 'none',
   };
+}
+
+/**
+ * Keeps the parser invariant intact while avoiding showing both demo evidence
+ * ("시연용 근거") and "근거" under "아직 모르는 것" on the approved demo screen.
+ */
+export function getDemoVisibleUnknowns(event: HqAgentEvent): string[] {
+  if (event.source.kind === 'staged' && event.state === 'done' && event.evidence.length > 0) {
+    return event.unknown.filter((key) => key !== 'evidence');
+  }
+  return [...event.unknown];
 }
 
 export function resolveDemoStep(step: DemoStepNumber, decision: DemoDecision, lang: HqLang): DemoStepRecord {
@@ -265,12 +303,14 @@ export function resolveDemoStep(step: DemoStepNumber, decision: DemoDecision, la
       : step === 2
         ? 'failed'
         : step === 3
-          ? 'approval'
-          : decision === 'pending'
-            ? 'pending'
-            : decision === 'declined'
-              ? 'declined'
-              : 'done';
+          ? 'retrying'
+          : step === 4
+            ? 'approval'
+            : decision === 'pending'
+              ? 'pending'
+              : decision === 'declined'
+                ? 'declined'
+                : 'done';
   return { number: step, key, raw, event: parsed.event };
 }
 

@@ -14,7 +14,7 @@ import {
   readHqAgentEvent,
 } from '../../src/shared/hqAgentEvent.ts';
 import type { HqAgentEvent } from '../../src/shared/hqAgentEvent.ts';
-import { DEMO_COPY, formatDemoTime, resolveDemoStep } from '../../src/hq/demoData.ts';
+import { DEMO_COPY, DEMO_ESTIMATED_SECONDS, DEMO_STEP_COUNT, formatDemoTime, getDemoVisibleUnknowns, resolveDemoStep } from '../../src/hq/demoData.ts';
 
 const TRUSTED = { trustedMeasuredSources: ['check-runner', 'runner'] } as const;
 
@@ -590,28 +590,41 @@ describe('HQ_AGENT_SYMBOLS', () => {
 });
 
 describe('demoData', () => {
-  it('passes every demo step through readHqAgentEvent as staged and keeps step 4 unknown before a choice', () => {
+  it('passes every demo step through readHqAgentEvent as staged, includes a retry step, and keeps total near 90 seconds', () => {
+    assert.equal(DEMO_STEP_COUNT, 5);
+    assert.equal(DEMO_ESTIMATED_SECONDS, 90);
     for (const lang of ['en', 'ko'] as const) {
       const s1 = resolveDemoStep(1, 'pending', lang);
       const s2 = resolveDemoStep(2, 'pending', lang);
-      const s3 = resolveDemoStep(3, 'pending', lang);
-      const s4Pending = resolveDemoStep(4, 'pending', lang);
-      const s4Done = resolveDemoStep(4, 'approved', lang);
-      const s4Declined = resolveDemoStep(4, 'declined', lang);
-      for (const rec of [s1, s2, s3, s4Pending, s4Done, s4Declined]) {
+      const s3Retry = resolveDemoStep(3, 'pending', lang);
+      const s4Approval = resolveDemoStep(4, 'pending', lang);
+      const s5Pending = resolveDemoStep(5, 'pending', lang);
+      const s5Done = resolveDemoStep(5, 'approved', lang);
+      const s5Declined = resolveDemoStep(5, 'declined', lang);
+      for (const rec of [s1, s2, s3Retry, s4Approval, s5Pending, s5Done, s5Declined]) {
         assert.equal(rec.event.source.kind, 'staged');
       }
       assert.equal(s1.event.state, 'started');
       assert.equal(s2.event.state, 'failed');
-      assert.equal(s3.event.state, 'needs_approval');
-      assert.equal(s4Pending.event.state, 'unknown');
-      assert.equal(s4Pending.event.at, 'unknown');
-      assert.ok(s4Pending.event.unknown.includes('time'));
-      assert.ok(s4Pending.event.unknown.includes('decision'));
-      assert.equal(s4Done.event.state, 'done');
-      assert.ok(s4Done.event.unknown.includes('evidence'));
-      assert.equal(s4Declined.event.state, 'stopped');
-      assert.ok(s4Declined.event.unknown.includes('after_stop'));
+      assert.equal(s3Retry.key, 'retrying');
+      assert.equal(s3Retry.event.state, 'working');
+      assert.equal(s3Retry.event.evidence.length, 2);
+      assert.equal(s4Approval.event.state, 'needs_approval');
+      assert.equal(s5Pending.event.state, 'unknown');
+      assert.equal(s5Pending.event.at, 'unknown');
+      assert.ok(s5Pending.event.unknown.includes('time'));
+      assert.ok(s5Pending.event.unknown.includes('decision'));
+      assert.equal(s5Done.event.state, 'done');
+      assert.ok(s5Done.event.unknown.includes('evidence'));
+      assert.deepEqual(getDemoVisibleUnknowns(s5Done.event), []);
+      assert.equal(
+        s5Done.event.evidence[0]?.label.includes(lang === 'ko' ? '시연용 근거' : 'Demo evidence'),
+        true
+      );
+      assert.equal(s5Declined.event.state, 'stopped');
+      assert.ok(s5Declined.event.unknown.includes('after_stop'));
+      const elapsedSec = (Date.parse(s5Done.event.at) - Date.parse(s1.event.at)) / 1000;
+      assert.equal(elapsedSec, 90);
       assert.equal(formatDemoTime(s1.event.at), '09:00');
       assert.equal(formatDemoTime('2026-01-01T18:00:00+09:00'), '18:00');
       for (const bad of ['unknown', '', 'bad', '2026-01-01', '2026-02-30T00:00:00Z', '2026-01-01T25:00:00Z', 'not-a-real-timeTxx:yy']) {

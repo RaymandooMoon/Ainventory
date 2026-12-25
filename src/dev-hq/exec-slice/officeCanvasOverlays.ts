@@ -10,7 +10,7 @@ import {
   type WalkmaskNavGrid,
 } from './execSuiteSceneData.ts';
 
-export type IntegrationHealthStatus = 'ok' | 'active' | 'warn' | 'error' | 'idle';
+export type IntegrationHealthStatus = 'ok' | 'active' | 'warn' | 'error' | 'idle' | 'unknown';
 
 export interface LiveIntegrationStatus {
   readonly id: string;
@@ -52,6 +52,7 @@ const STATUS_DOT_COLOR: Record<IntegrationHealthStatus, string> = {
   warn: '#FBBF24',
   error: '#F87171',
   idle: '#71717A',
+  unknown: '#71717A',
 };
 
 let oledCanvas: HTMLCanvasElement | null = null;

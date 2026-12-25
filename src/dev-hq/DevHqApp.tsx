@@ -531,6 +531,7 @@ export const DevHqApp: React.FC = () => {
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
+        emailStatus?: 'sent' | 'failed' | 'not_configured' | 'not_requested';
         emailResult?: { delivered?: boolean };
       };
       if (!res.ok || !data.ok) {
@@ -542,11 +543,29 @@ export const DevHqApp: React.FC = () => {
       simRef.current = injectChairmanDirective(simRef.current, payload.directive);
       setUiSnapshot(simRef.current);
       await fetchHqState();
+      const emailStatus =
+        data.emailStatus ?? (data.emailResult?.delivered ? 'sent' : 'not_requested');
+      const statusLabelKo =
+        emailStatus === 'sent'
+          ? '이메일 발송됨'
+          : emailStatus === 'failed'
+            ? '저장됨 · 이메일 발송 실패'
+            : emailStatus === 'not_configured'
+              ? '저장됨 · 이메일 설정 전'
+              : '사옥 원장 저장됨';
+      const statusLabelEn =
+        emailStatus === 'sent'
+          ? 'email sent'
+          : emailStatus === 'failed'
+            ? 'saved · email failed'
+            : emailStatus === 'not_configured'
+              ? 'saved · email not configured'
+              : 'saved to ledger';
       return {
         ok: true,
         message: isKo
-          ? `지시 전달 완료 (${data.emailResult?.delivered ? '이메일 발송됨' : '사옥 원장 기록됨'})`
-          : 'Directive dispatched into live simulation & ledger.',
+          ? `지시 저장 완료 (${statusLabelKo})`
+          : `Directive saved (${statusLabelEn}).`,
       };
     } catch {
       return {
@@ -638,7 +657,7 @@ export const DevHqApp: React.FC = () => {
           </span>
           <div className="devhq-metrics-pill">
             <span>
-              {copy.hudTech} <strong>{uiSnapshot.pointsTech}</strong>
+              {copy.hudTech} <strong>{uiSnapshot.pointsTech ?? '–'}</strong>
             </span>
             <span>
               {copy.hudAudit} <strong>{uiSnapshot.pointsAudit}</strong>

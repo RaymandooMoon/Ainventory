@@ -14,7 +14,8 @@ import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 export function renderMissionStrip(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, mooncrewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk, locale, boardCopy, publicKeyCounts, sourceKeyOpen, setSourceKeyOpen, liveOpsTasks, nowMs } = v;
+  const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, mooncrewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk, locale, boardCopy, publicKeyCounts, sourceKeyOpen, setSourceKeyOpen, liveOpsTasks, nowMs, integrations, integrationsRead } = v;
+  const gcpOk = integrationsRead === 'read' && integrations.gcp?.status === 'ok';
   const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
   if (!hudHidden && !selected && publicViewMode && !mooncrewMode) {
     return (
@@ -98,10 +99,11 @@ export function renderMissionStrip(
                   cursor: 'pointer',
                 }}
               >
-                <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: '#4ADE80' }} />
+                <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: gcpOk ? '#4ADE80' : '#71717A' }} />
                 <span>
                   실 프로젝트 동작 모니터
                   {projectSnapshot ? ` · P0 ${projectSnapshot.secrets.pendingP0Count}건` : ''}
+                  {!gcpOk ? (locale === 'en' ? ' · Not checked' : ' · 확인 전') : ''}
                 </span>
                 <span style={{ opacity: 0.6, fontSize: 10 }}>{missionStripCollapsed ? '▾' : '▴'}</span>
               </button>
