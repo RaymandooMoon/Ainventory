@@ -202,13 +202,14 @@ export function renderPublicTopBar(
 export function renderControlBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrations, integrationsRead, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, officeStateRead, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, healthyIntegrations, boardCopy } = v;
+  const { ctrlRef, pack, activePackKey, activeRoomId, liveWeatherBadge, curtainsClosed, lightsMode, preset, rightDrawer, setRightDrawer, hudHidden, integrationsRead, setHudHidden, ainTalkOpen, setAinTalkOpen, setCastingStudioOpen, chairmanAuthenticated, publicViewMode, setPublicViewMode, notificationsEnabled, setSelected, snapshot, bridgeConnected, officeStateRead, approvals, activeSkin, toggleRightDrawer, handleToggleNotifications, isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, integrationChecks, boardCopy } = v;
   const inboxCount = resolveReadCount(officeStateRead, countRealPending(approvals));
   const inboxHasPending = (officeStateRead === 'read' || officeStateRead === 'stale') && countRealPending(approvals) > 0;
-  const integrationTotal = Object.keys(integrations).length;
   const integrationText =
     integrationsRead === 'read' || integrationsRead === 'stale'
-      ? `정상 ${healthyIntegrations}/${integrationTotal}`
+      ? integrationChecks.checked > 0
+        ? `확인 ${integrationChecks.checked} · 정상 ${integrationChecks.ok}${integrationChecks.failed > 0 ? ` · 실패 ${integrationChecks.failed}` : ''}${integrationChecks.unchecked > 0 ? ` · 미확인 ${integrationChecks.unchecked}` : ''}`
+        : `확인 0 · 미확인 ${integrationChecks.unchecked}`
       : integrationsRead === 'unread'
         ? '–'
         : '측정 중';

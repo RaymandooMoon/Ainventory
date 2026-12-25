@@ -7,7 +7,7 @@ import { type AinTalkRoomId } from '../AinTalkWidget.tsx';
 import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { DevHqLocale, SimDialogueEntry } from '../devHqTypes.ts';
 import { computePublicKeyCounts } from './devLiveBoardModel.ts';
-import { countCheckedOkIntegrations, formatWaitingWorkItems } from './sourcedCount.ts';
+import { formatWaitingWorkItems, summarizeIntegrationChecks } from './sourcedCount.ts';
 import { PACK_PRESETS, BOARDROOM_PRESETS } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
@@ -205,7 +205,11 @@ export function useSliceViewModel(
   const hourDisplay = formatHqClock(nowMs, pack.tenant.cityKey);
   const locale: DevHqLocale = new URLSearchParams(window.location.search).get('lang') === 'en' ? 'en' : 'ko';
   const selectedLive = selected ? snapshot?.actors.find((a) => a.id === selected.id) ?? selected : null;
-  const healthyIntegrations = countCheckedOkIntegrations(integrations);
+  const integrationChecks = useMemo(
+    () => summarizeIntegrationChecks(integrations),
+    [integrations],
+  );
+  const healthyIntegrations = integrationChecks.ok;
   const waitingWorkItems = useMemo(
     () => formatWaitingWorkItems(integrations, locale),
     [integrations, locale],
@@ -226,5 +230,5 @@ export function useSliceViewModel(
     [s.liveOpsTasks, locale, nowMs],
   );
 
-  return { isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, ainTalkApiBasePath, ainTalkSimDialogues, handleFocusActorFromAinTalk, handleAinTalkMessageSent, handleToggleFollow, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, selectedLive, healthyIntegrations, waitingWorkItems, waitingWorkText, pendingCommandCount, locale, boardCopy, publicKeyCounts, nowMs };
+  return { isNoir, activePresets, execCount, boardroomCount, handleSwitchRoom, handlePreset, ainTalkApiBasePath, ainTalkSimDialogues, handleFocusActorFromAinTalk, handleAinTalkMessageSent, handleToggleFollow, handleToggleCurtains, handleCycleLights, handleSwitchWhiteLabelPack, hourDisplay, selectedLive, healthyIntegrations, integrationChecks, waitingWorkItems, waitingWorkText, pendingCommandCount, locale, boardCopy, publicKeyCounts, nowMs };
 }

@@ -207,12 +207,22 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
           const checkedAtIso =
             'connectionCheckedAtIso' in item ? item.connectionCheckedAtIso : item.updatedAtIso;
           const checkedClock =
-            checkedAtIso && Number.isFinite(Date.parse(checkedAtIso))
+            (connState === 'ok' || connState === 'failed') &&
+            checkedAtIso &&
+            Number.isFinite(Date.parse(checkedAtIso))
               ? new Date(checkedAtIso).toLocaleTimeString('ko-KR', {
                   hour12: false,
                   hour: '2-digit',
                   minute: '2-digit',
                 })
+              : null;
+          const ciStatusText =
+            integrationsReadable && id === 'github'
+              ? item.ciStatus === 'passed'
+                ? '통과'
+                : item.ciStatus === 'failed'
+                  ? '실패'
+                  : '확인 전'
               : null;
           const waitingText =
             integrationsReadable && typeof item.waitingCount === 'number' && item.waitingCount > 0
@@ -302,6 +312,29 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
               >
                 {item.metric}
               </div>
+              {ciStatusText && (
+                <div
+                  data-testid="integration-ci-github"
+                  style={{
+                    fontSize: 9.8,
+                    fontWeight: 600,
+                    color:
+                      item.ciStatus === 'passed'
+                        ? '#4ADE80'
+                        : item.ciStatus === 'failed'
+                          ? '#FBBF24'
+                          : isNoir
+                            ? '#A1A1AA'
+                            : '#52525B',
+                    fontVariantNumeric: 'tabular-nums',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  CI 결과: {ciStatusText}
+                </div>
+              )}
               {waitingText && (
                 <div
                   data-testid={`integration-waiting-${id}`}

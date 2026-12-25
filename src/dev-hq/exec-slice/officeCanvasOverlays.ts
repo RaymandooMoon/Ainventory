@@ -23,6 +23,9 @@ export interface LiveIntegrationStatus {
   readonly externalUrl: string | null;
   readonly connection?: IntegrationConnectionState;
   readonly connectionCheckedAtIso?: string | null;
+  readonly ciStatus?: 'passed' | 'failed' | 'unknown';
+  readonly metaFileSource?: 'local' | 'github' | null;
+  readonly metaFileDate?: string | null;
   readonly waitingCount?: number | null;
   readonly waitingTruncated?: boolean;
   readonly waitingLabel?: string | null;

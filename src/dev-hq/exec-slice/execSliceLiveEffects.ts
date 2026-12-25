@@ -32,7 +32,13 @@ import {
   formatLiveWeatherBadge,
   resolveSliceWeather,
 } from './execSliceShared.ts';
-import { countCheckedOkIntegrations, countRealPending, formatWaitingWorkItems, type ReadState } from './sourcedCount.ts';
+import {
+  countRealPending,
+  formatIntegrationCheckSummary,
+  formatWaitingWorkItems,
+  summarizeIntegrationChecks,
+  type ReadState,
+} from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 
 /** Renderer mount, live bridge, probes and project-snapshot effects. */
@@ -496,13 +502,13 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
           readOk = true;
           setIntegrations(data.integrations);
           setIntegrationsRead('read');
-          const checked = Object.values(data.integrations);
-          const okCount = countCheckedOkIntegrations(checked);
+          const checkSummary = summarizeIntegrationChecks(data.integrations);
+          const checkText = formatIntegrationCheckSummary(checkSummary, locale);
           const waitingText = formatWaitingWorkItems(data.integrations, locale).join(' · ');
           setLatestHeadline(
             waitingText
-              ? `${pack.tenant.brandName} · 연결 확인 ${checked.length}곳 중 ${okCount}곳 정상 · 대기 작업: ${waitingText}`
-              : `${pack.tenant.brandName} · 연결 확인 ${checked.length}곳 중 ${okCount}곳 정상`
+              ? `${pack.tenant.brandName} · ${checkText} · 대기 작업: ${waitingText}`
+              : `${pack.tenant.brandName} · ${checkText}`
           );
         }
       }

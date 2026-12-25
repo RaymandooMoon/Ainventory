@@ -40,6 +40,29 @@ function hasNextPageLink(linkHeader) {
   return typeof linkHeader === 'string' && /<[^>]+>;\s*rel="?next"?(?:\s|,|$)/i.test(linkHeader);
 }
 
+function extractIsoDate(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function extractMetadataDate(meta, fallbackIso = null) {
+  return (
+    extractIsoDate(meta?.lastSyncTime) ||
+    extractIsoDate(meta?.updateTime) ||
+    extractIsoDate(meta?.updatedAt) ||
+    extractIsoDate(meta?.syncedAt) ||
+    extractIsoDate(fallbackIso)
+  );
+}
+
+function formatCiResultKo(ciStatus) {
+  if (ciStatus === 'passed') return '통과';
+  if (ciStatus === 'failed') return '실패';
+  return '확인 전';
+}
+
 function formatHostLabel(rawUrl, fallback = 'ainvtry.com') {
   try {
     const parsed = new URL(String(rawUrl || ''));
@@ -58,11 +81,12 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
+      ciStatus: 'unknown',
       waitingCount: null,
       waitingTruncated: false,
       waitingLabel: null,
       summary: `${repo} 대기 중`,
-      metric: 'PR — · CI —',
+      metric: 'PR — · CI 확인 전',
       updatedAtIso: null,
       externalUrl: `https://github.com/${repo}`,
     },
@@ -89,6 +113,8 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
       waitingCount: null,
       waitingTruncated: false,
       waitingLabel: null,
+      metaFileSource: null,
+      metaFileDate: null,
       summary: 'UI 시안 · DESIGN.md 연동 대기',
       metric: '스크린 —',
       updatedAtIso: null,
@@ -159,6 +185,8 @@ export function mapGithubWebhookToOfficeEvent(eventName, body = {}) {
   const kind = String(eventName || body.event || 'push').toLowerCase();
   const repoName = clean(body?.repository?.full_name || body?.repo || 'RaymandooMoon/Ainventory', 96);
 
+  const nowIso = new Date().toISOString();
+
   if (kind === 'pull_request') {
     const pr = body.pull_request || {};
     const prAction = String(body.action || 'opened').toLowerCase();
@@ -180,6 +208,8 @@ export function mapGithubWebhookToOfficeEvent(eventName, body = {}) {
         integration: {
           id: 'github',
           status: 'ok',
+          connection: 'ok',
+          connectionCheckedAtIso: nowIso,
           summary: `PR #${prNumber} 머지 완료 (${repoName})`,
           metric: `PR #${prNumber} Merged`,
           externalUrl: prUrl,
@@ -202,6 +232,8 @@ export function mapGithubWebhookToOfficeEvent(eventName, body = {}) {
       integration: {
         id: 'github',
         status: needsReview ? 'active' : 'ok',
+        connection: 'ok',
+        connectionCheckedAtIso: nowIso,
         summary: `PR #${prNumber} ${prAction}: ${prTitle}`,
         metric: `PR #${prNumber} ${prAction}`,
         externalUrl: prUrl,
@@ -215,7 +247,8 @@ export function mapGithubWebhookToOfficeEvent(eventName, body = {}) {
     const status = String(run.status || body.status || 'in_progress').toLowerCase();
     const conclusion = String(run.conclusion || body.conclusion || '').toLowerCase();
     const runUrl = safeHttpUrl(run.html_url || body.externalUrl);
-    const failed = conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'cancelled';
+    const failed =
+      conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'startup_failure';
 
     if (failed) {
       return {
@@ -232,30 +265,61 @@ export function mapGithubWebhookToOfficeEvent(eventName, body = {}) {
         },
         integration: {
           id: 'github',
-          status: 'error',
+          status: 'warn',
+          connection: 'ok',
+          connectionCheckedAtIso: nowIso,
+          ciStatus: 'failed',
           summary: `CI 실패: ${wfName}`,
-          metric: 'CI FAIL',
+          metric: 'CI 실패',
           externalUrl: runUrl,
         },
       };
     }
 
     const active = status === 'in_progress' || status === 'queued';
+    if (active) {
+      return {
+        event: {
+          agentId: 'exec-cto',
+          action: 'WORKING',
+          sourceApp: 'github',
+          title: `CI 실행 중: ${wfName}`,
+          externalUrl: runUrl,
+          workIntensity: 92,
+          deskProps: { headphones: true, documents: false },
+        },
+        integration: {
+          id: 'github',
+          status: 'active',
+          connection: 'ok',
+          connectionCheckedAtIso: nowIso,
+          ciStatus: 'unknown',
+          summary: `CI 실행 중 (${wfName})`,
+          metric: 'CI 확인 전',
+          externalUrl: runUrl,
+        },
+      };
+    }
+
+    const passed = conclusion === 'success';
     return {
       event: {
         agentId: 'exec-cto',
-        action: active ? 'WORKING' : 'COMPLETE',
+        action: 'COMPLETE',
         sourceApp: 'github',
-        title: active ? `CI 실행 중: ${wfName}` : `CI 통과: ${wfName}`,
+        title: passed ? `CI 통과: ${wfName}` : `CI 종료 (${conclusion || 'unknown'}): ${wfName}`,
         externalUrl: runUrl,
-        workIntensity: active ? 92 : 76,
-        deskProps: { headphones: active, documents: false },
+        workIntensity: 76,
+        deskProps: { headphones: false, documents: false },
       },
       integration: {
         id: 'github',
-        status: active ? 'active' : 'ok',
-        summary: active ? `CI 실행 중 (${wfName})` : `CI 통과 (${wfName})`,
-        metric: active ? 'CI Running' : 'CI PASS',
+        status: passed ? 'ok' : 'unknown',
+        connection: 'ok',
+        connectionCheckedAtIso: nowIso,
+        ciStatus: passed ? 'passed' : 'unknown',
+        summary: passed ? `CI 통과 (${wfName})` : `CI 확인 전 (${wfName}: ${conclusion || 'unknown'})`,
+        metric: passed ? 'CI 통과' : 'CI 확인 전',
         externalUrl: runUrl,
       },
     };
@@ -284,6 +348,8 @@ export function mapGithubWebhookToOfficeEvent(eventName, body = {}) {
     integration: {
       id: 'github',
       status: 'ok',
+      connection: 'ok',
+      connectionCheckedAtIso: nowIso,
       summary: msg,
       metric: `Push · ${repoName.split('/').pop() || 'repo'}`,
       externalUrl: url,
@@ -316,6 +382,8 @@ export function mapCloudflareWebhookToOfficeEvent(body = {}) {
     integration: {
       id: 'cloudflare',
       status: isAlert ? 'error' : 'ok',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
       summary: text,
       metric: isAlert ? `ALERT · ${alertType}` : `Edge OK · ${alertType}`,
       externalUrl: url,
@@ -349,6 +417,8 @@ export function mapGcpWebhookToOfficeEvent(body = {}) {
     integration: {
       id: 'gcp',
       status: isOpenIncident ? 'error' : 'ok',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
       summary,
       metric: isOpenIncident ? 'ALERT OPEN' : 'Cloud Run OK',
       externalUrl: url,
@@ -418,6 +488,8 @@ export function mapAgentToolToOfficeEvent(body = {}) {
     integration: {
       id: source,
       status: isError ? 'error' : isComplete ? 'ok' : 'active',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
       summary: title,
       metric,
       externalUrl: url,
@@ -427,12 +499,13 @@ export function mapAgentToolToOfficeEvent(body = {}) {
 
 /**
  * Reads local `.stitch/metadata.json` & `.stitch/DESIGN.md` (primary tenant) or remote GitHub
- * `.stitch/metadata.json` (external tenant) for live Google Stitch telemetry.
+ * `.stitch/metadata.json` (external tenant). Reading a file is NOT a connection check to Stitch.
  */
 async function probeStitchIntegration({
   stitchDir,
   isPrimaryTenant,
   githubRepo,
+  fetchJsonWithMetaTimeout,
   fetchJsonTimeout,
   ghHeaders,
   nowIso,
@@ -443,6 +516,13 @@ async function probeStitchIntegration({
       const designPath = path.join(stitchDir, 'DESIGN.md');
       if (fs.existsSync(metaPath)) {
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        let fileMtimeIso = null;
+        try {
+          fileMtimeIso = fs.statSync(metaPath).mtime.toISOString();
+        } catch {
+          fileMtimeIso = null;
+        }
+        const dateLabel = extractMetadataDate(meta, fileMtimeIso);
         const screenCount =
           Number(meta?.screenCount) ||
           (Array.isArray(meta?.screens)
@@ -455,14 +535,16 @@ async function probeStitchIntegration({
         return {
           id: 'stitch',
           labelKo: 'Google Stitch',
-          status: 'ok',
-          connection: 'ok',
-          connectionCheckedAtIso: nowIso,
+          status: 'unknown',
+          connection: 'unknown',
+          connectionCheckedAtIso: null,
           waitingCount: null,
           waitingTruncated: false,
           waitingLabel: null,
-          summary: `${title} · DESIGN.md ${hasDesignMd ? 'OK' : '확인'}`,
-          metric: `스크린 ${screenCount}개`,
+          metaFileSource: 'local',
+          metaFileDate: dateLabel,
+          summary: `로컬 파일 발견 (${dateLabel || '날짜 미확인'}) · ${title} · DESIGN.md ${hasDesignMd ? '있음' : '없음'}`,
+          metric: `스크린 ${screenCount}개 (파일)`,
           updatedAtIso: nowIso,
           externalUrl: 'https://stitch.withgoogle.com/',
         };
@@ -472,13 +554,22 @@ async function probeStitchIntegration({
     }
   }
 
-  if (fetchJsonTimeout && REPO_SLUG_RE.test(githubRepo)) {
-    const remoteMeta = await fetchJsonTimeout(
+  const readRemote = fetchJsonWithMetaTimeout || (fetchJsonTimeout
+    ? async (url, headers, timeoutMs) => {
+        const data = await fetchJsonTimeout(url, headers, timeoutMs);
+        return data ? { data, lastModified: null } : null;
+      }
+    : null);
+
+  if (readRemote && REPO_SLUG_RE.test(githubRepo)) {
+    const remoteRes = await readRemote(
       `https://raw.githubusercontent.com/${githubRepo}/main/.stitch/metadata.json`,
       ghHeaders,
       2000
     );
+    const remoteMeta = remoteRes?.data;
     if (remoteMeta && typeof remoteMeta === 'object') {
+      const dateLabel = extractMetadataDate(remoteMeta, remoteRes?.lastModified || null);
       const screenCount =
         Number(remoteMeta?.screenCount) ||
         (Array.isArray(remoteMeta?.screens)
@@ -490,14 +581,16 @@ async function probeStitchIntegration({
       return {
         id: 'stitch',
         labelKo: 'Google Stitch',
-        status: 'ok',
-        connection: 'ok',
-        connectionCheckedAtIso: nowIso,
+        status: 'unknown',
+        connection: 'unknown',
+        connectionCheckedAtIso: null,
         waitingCount: null,
         waitingTruncated: false,
         waitingLabel: null,
-        summary: `${title} · DESIGN.md 연동`,
-        metric: `스크린 ${screenCount}개`,
+        metaFileSource: 'github',
+        metaFileDate: dateLabel,
+        summary: `GitHub 저장 파일 발견 (${dateLabel || '날짜 미확인'}) · ${title}`,
+        metric: `스크린 ${screenCount}개 (파일)`,
         updatedAtIso: nowIso,
         externalUrl: `https://github.com/${githubRepo}/tree/main/.stitch`,
       };
@@ -507,14 +600,16 @@ async function probeStitchIntegration({
   return {
     id: 'stitch',
     labelKo: 'Google Stitch',
-    status: 'idle',
+    status: 'unknown',
     connection: 'unknown',
     connectionCheckedAtIso: null,
     waitingCount: null,
     waitingTruncated: false,
     waitingLabel: null,
-    summary: `${githubRepo} Stitch 메타 대기`,
-    metric: '스크린 —',
+    metaFileSource: null,
+    metaFileDate: null,
+    summary: `연결 확인 전 · ${githubRepo} Stitch 파일 없음`,
+    metric: '–',
     updatedAtIso: nowIso,
     externalUrl: null,
   };
@@ -567,13 +662,13 @@ export async function runLiveInfrastructureProbe({
     gcp: {
       id: 'gcp',
       labelKo: 'GCP 서버',
-      status: memMb > 1400 ? 'warn' : 'ok',
-      connection: memMb > 1400 ? 'unknown' : 'ok',
-      connectionCheckedAtIso: nowIso,
+      status: memMb > 1400 ? 'warn' : 'unknown',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
       waitingCount: null,
       waitingTruncated: false,
       waitingLabel: null,
-      summary: `${serviceName} · ${dialectLabel} · SSE ${connectedViewers}`,
+      summary: `${env.K_SERVICE ? '이 컨테이너 기준' : '로컬 프로세스 기준'} · ${serviceName} · ${dialectLabel} · SSE ${connectedViewers}`,
       metric: `RSS ${memMb}MB · Up ${uptimeMin}m`,
       updatedAtIso: nowIso,
       externalUrl: null,
@@ -599,6 +694,25 @@ export async function runLiveInfrastructureProbe({
 
   const isTestEnv = env.NODE_ENV === 'test' || Boolean(env.VITEST) || env.OFFICE_PLATFORM_DISABLE_LIVE_PROBE === '1';
   const activeFetch = fetchImpl || (!isTestEnv ? fetch : null);
+
+  const fetchJsonWithMetaTimeout = activeFetch
+    ? async (url, headers = {}, timeoutMs = 2400) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const res = await activeFetch(url, { headers, signal: ctrl.signal });
+          if (!res?.ok) return null;
+          return {
+            data: await res.json(),
+            lastModified: res?.headers?.get?.('last-modified') || null,
+          };
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    : null;
 
   const fetchJsonTimeout = activeFetch
     ? async (url, headers = {}, timeoutMs = 2400) => {
@@ -645,11 +759,12 @@ export async function runLiveInfrastructureProbe({
     ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
   };
 
-  // 3. Google Stitch live workspace probe (0ms local for primary tenant, isolated remote check for B2B tenants)
+  // 3. Google Stitch file check (0ms local for primary tenant, remote GitHub file for B2B tenants — never a live Stitch connection)
   const stitchUpdate = await probeStitchIntegration({
     stitchDir,
     isPrimaryTenant,
     githubRepo,
+    fetchJsonWithMetaTimeout,
     fetchJsonTimeout,
     ghHeaders,
     nowIso,
@@ -675,12 +790,16 @@ export async function runLiveInfrastructureProbe({
       fetchJsonTimeout(`https://api.github.com/repos/${githubRepo}/actions/runs?per_page=3`, ghHeaders),
     ]);
     const pulls = pullsResult ? pullsResult.items : null;
+    const pullsOk = Array.isArray(pulls);
     const pullsTruncated = Boolean(pullsResult?.truncated);
-    const runsRead = Array.isArray(runsPayload?.workflow_runs);
+    const runsOk = Array.isArray(runsPayload?.workflow_runs);
 
-    if (Array.isArray(pulls) || runsRead) {
-      const openPrs = Array.isArray(pulls) ? pulls.length : null;
-      const runsList = runsRead ? runsPayload.workflow_runs : [];
+    const githubConnection = pullsOk && runsOk ? 'ok' : !pullsOk && !runsOk ? 'failed' : 'unknown';
+    const githubCheckedAtIso = githubConnection === 'unknown' ? null : nowIso;
+
+    if (pullsOk || runsOk) {
+      const openPrs = pullsOk ? pulls.length : null;
+      const runsList = runsOk ? runsPayload.workflow_runs : [];
       const latestRun = runsList.length > 0 ? runsList[0] : null;
       const latestConclusion = latestRun
         ? String(latestRun.conclusion || latestRun.status || '').toLowerCase()
@@ -696,6 +815,8 @@ export async function runLiveInfrastructureProbe({
         latestConclusion === 'pending' ||
         latestConclusion === 'requested';
       const ciPassed = latestConclusion === 'success';
+      const ciStatus = ciFail ? 'failed' : ciPassed ? 'passed' : 'unknown';
+      const ciResultKo = formatCiResultKo(ciStatus);
       const prMetric =
         openPrs !== null ? (pullsTruncated ? `PR ${openPrs}개 이상` : `PR ${openPrs}`) : 'PR –';
       const prSummary =
@@ -703,12 +824,27 @@ export async function runLiveInfrastructureProbe({
           ? pullsTruncated
             ? `PR ${openPrs}개 이상`
             : `PR ${openPrs}건`
-          : 'PR 확인 전';
-      const ciMetric = ciFail ? 'CI FAIL' : ciRunning ? 'CI RUN' : ciPassed ? 'CI OK' : 'CI 확인 전';
-      const ciKnown = ciFail || ciRunning || ciPassed;
-      const githubStatus = ciFail ? 'error' : ciPassed ? 'ok' : 'unknown';
-      const githubConnection = ciFail ? 'failed' : ciPassed ? 'ok' : 'unknown';
-      const githubCheckedAtIso = runsRead ? nowIso : null;
+          : 'PR API 응답 실패';
+      const ciDetail = !runsOk
+        ? 'CI 확인 전 (Actions API 응답 실패)'
+        : latestRun
+          ? ciFail
+            ? latestRun.name
+              ? `CI 실패 (${clean(latestRun.name, 36)}: ${latestConclusion})`
+              : `CI 실패 (${latestConclusion})`
+            : ciPassed
+              ? latestRun.name
+                ? `CI 통과 (${clean(latestRun.name, 36)})`
+                : 'CI 통과'
+              : ciRunning
+                ? latestRun.name
+                  ? `CI 확인 전 (${clean(latestRun.name, 36)}: 실행 중)`
+                  : 'CI 확인 전 (실행 중)'
+                : latestRun.name
+                  ? `CI 확인 전 (${clean(latestRun.name, 36)}: ${latestConclusion || 'unknown'})`
+                  : `CI 확인 전 (${latestConclusion || 'unknown'})`
+          : 'CI 확인 전';
+      const githubStatus = ciFail ? 'warn' : githubConnection === 'ok' ? 'ok' : 'unknown';
       const waitingLabel =
         openPrs !== null && openPrs > 0
           ? pullsTruncated
@@ -721,15 +857,12 @@ export async function runLiveInfrastructureProbe({
         status: githubStatus,
         connection: githubConnection,
         connectionCheckedAtIso: githubCheckedAtIso,
+        ciStatus,
         waitingCount: openPrs,
         waitingTruncated: pullsTruncated,
         waitingLabel,
-        summary: latestRun?.name
-          ? ciKnown
-            ? `${githubRepo.split('/').pop()} · ${prSummary} · ${clean(latestRun.name, 36)} (${latestConclusion})`
-            : `${githubRepo.split('/').pop()} · ${prSummary} · CI 확인 전 (${clean(latestRun.name, 36)}: ${latestConclusion || 'unknown'})`
-          : `${githubRepo} · ${prSummary} · CI 확인 전`,
-        metric: `${prMetric} · ${ciMetric}`,
+        summary: `${githubRepo.split('/').pop()} · ${prSummary} · ${ciDetail}`,
+        metric: `${prMetric} · CI ${ciResultKo}`,
         updatedAtIso: nowIso,
         externalUrl: safeHttpUrl(latestRun?.html_url || pulls?.[0]?.html_url || `https://github.com/${githubRepo}`),
       };
@@ -737,15 +870,14 @@ export async function runLiveInfrastructureProbe({
       updates.github = {
         id: 'github',
         labelKo: 'GitHub PR/CI',
-        status: 'unknown',
-        connection: 'unknown',
-        connectionCheckedAtIso: null,
+        status: 'error',
+        connection: 'failed',
+        connectionCheckedAtIso: nowIso,
+        ciStatus: 'unknown',
         waitingCount: null,
         waitingTruncated: false,
         waitingLabel: null,
-        summary: isPrimaryTenant
-          ? `${githubRepo} · PR 확인 전 · CI 확인 전`
-          : `${githubRepo} Webhook 연동 대기 · CI 확인 전`,
+        summary: `${githubRepo} · GitHub API 응답 실패 · CI 확인 전`,
         metric: 'PR – · CI 확인 전',
         updatedAtIso: nowIso,
         externalUrl: `https://github.com/${githubRepo}`,
@@ -768,18 +900,19 @@ export async function runLiveInfrastructureProbe({
       });
       const ttfbMs = Math.max(1, Date.now() - t0);
       const cfRay = clean(cfRes?.headers?.get?.('cf-ray') || '', 16);
-      const ok = Boolean(cfRes?.ok || (cfRes?.status >= 200 && cfRes?.status < 400));
+      const status = Number(cfRes?.status ?? 0);
+      const ok = Boolean(cfRes?.ok || (status >= 200 && status < 400));
       updates.cloudflare = {
         id: 'cloudflare',
         labelKo: 'Cloudflare Edge',
         status: ok ? (ttfbMs > 1200 ? 'warn' : 'ok') : 'error',
-        connection: ok ? (ttfbMs > 1200 ? 'unknown' : 'ok') : 'failed',
+        connection: ok ? 'ok' : 'failed',
         connectionCheckedAtIso: nowIso,
         waitingCount: null,
         waitingTruncated: false,
         waitingLabel: null,
-        summary: `${hostLabel} · HTTP ${cfRes?.status ?? 0}${cfRay ? ` · ${cfRay}` : ''}`,
-        metric: `HTTP ${cfRes?.status ?? 0} · ${ttfbMs}ms`,
+        summary: `${hostLabel} · HTTP ${status}${cfRay ? ` · ${cfRay}` : ' · cf-ray 없음'}`,
+        metric: `HTTP ${status} · ${ttfbMs}ms`,
         updatedAtIso: nowIso,
         externalUrl: safeProbeUrl,
       };
@@ -787,14 +920,14 @@ export async function runLiveInfrastructureProbe({
       updates.cloudflare = {
         id: 'cloudflare',
         labelKo: 'Cloudflare Edge',
-        status: isPrimaryTenant ? 'warn' : 'idle',
+        status: 'error',
         connection: 'failed',
         connectionCheckedAtIso: nowIso,
         waitingCount: null,
         waitingTruncated: false,
         waitingLabel: null,
-        summary: isPrimaryTenant ? `${hostLabel} 에지 프로브 타임아웃` : `${hostLabel} 프로브 대기`,
-        metric: isPrimaryTenant ? 'TIMEOUT' : '대기',
+        summary: `${hostLabel} 응답 실패 (타임아웃·네트워크 오류)`,
+        metric: '응답 실패',
         updatedAtIso: nowIso,
         externalUrl: safeProbeUrl,
       };
@@ -850,17 +983,18 @@ export async function runLiveInfrastructureProbe({
         externalUrl: resolvedBrowserUrl,
       };
     } catch {
+      const noResponseLabel = '페이지 응답 없음 (내용은 확인 안 함)';
       updates['gemini-browser'] = {
         id: 'gemini-browser',
         labelKo: 'Gemini 가상 브라우저',
-        status: isPrimaryTenant ? 'warn' : 'idle',
-        connection: 'failed',
-        connectionCheckedAtIso: nowIso,
+        status: 'warn',
+        connection: 'unknown',
+        connectionCheckedAtIso: null,
         waitingCount: null,
         waitingTruncated: false,
         waitingLabel: null,
-        summary: isPrimaryTenant ? `${hostLabel} 라이브 QA 타임아웃` : `${hostLabel} QA 대기`,
-        metric: isPrimaryTenant ? 'QA 지연' : 'QC —',
+        summary: '페이지 응답 없음 (내용·브라우저 연결 확인 안 함)',
+        metric: noResponseLabel,
         updatedAtIso: nowIso,
         externalUrl: resolvedBrowserUrl,
       };

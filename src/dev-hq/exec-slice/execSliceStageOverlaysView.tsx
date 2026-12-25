@@ -4,7 +4,7 @@ import './devLiveBoard.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { RecentEndedList, SourceKey } from './DevLiveBoard.tsx';
 import { formatLastCheckedLabel } from './execLiveTelemetryBridge.ts';
-import { countRealPending } from './sourcedCount.ts';
+import { countRealPending, isCheckedOkIntegration } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
@@ -15,7 +15,7 @@ export function renderMissionStrip(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
   const { hudHidden, projectSnapshot, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, mooncrewMode, selected, snapshot, brainThinkingAgentId, toggleRightDrawer, isNoir, handleFocusActorFromAinTalk, locale, boardCopy, publicKeyCounts, sourceKeyOpen, setSourceKeyOpen, liveOpsTasks, nowMs, integrations, integrationsRead } = v;
-  const gcpOk = integrationsRead === 'read' && integrations.gcp?.status === 'ok';
+  const gcpOk = integrationsRead === 'read' && isCheckedOkIntegration(integrations.gcp);
   const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
   if (!hudHidden && !selected && publicViewMode && !mooncrewMode) {
     return (

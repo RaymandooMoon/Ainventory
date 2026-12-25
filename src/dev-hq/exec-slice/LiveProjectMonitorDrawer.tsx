@@ -4,7 +4,7 @@ import { BOARD_ACTIVITY_COPY } from '../devHqCopy.ts';
 import type { ExecLiveActorState } from './execSuiteRenderer.ts';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 import { DevLiveBoardPanel, RecentEndedList } from './DevLiveBoard.tsx';
-import type { ReadState } from './sourcedCount.ts';
+import { isCheckedOkIntegration, type ReadState } from './sourcedCount.ts';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 
 export interface RealProjectRecentFile {
@@ -253,7 +253,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   const cutout = isNoir ? '#0E0F12' : '#FFFFFF';
   const gcpOk =
     (integrationsRead === undefined || integrationsRead === 'read') &&
-    integrations.gcp?.status === 'ok';
+    isCheckedOkIntegration(integrations.gcp);
   const notCheckedLabel = boardLocale === 'en' ? 'Not checked' : '확인 전';
 
   return (

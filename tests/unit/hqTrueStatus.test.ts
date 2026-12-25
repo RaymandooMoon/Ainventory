@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
@@ -13,9 +15,12 @@ import { createInitialOfficeSimState } from '../../src/dev-hq/officeSimEngine.ts
 import { mooncrewStatusKo, mooncrewStatusText } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
 import {
   countCheckedOkIntegrations,
+  formatIntegrationCheckSummary,
   formatWaitingWorkItems,
+  isCheckedIntegration,
   isCheckedOkIntegration,
   resolveIntegrationConnection,
+  summarizeIntegrationChecks,
 } from '../../src/dev-hq/exec-slice/sourcedCount.ts';
 import {
   DEMO_ESTIMATED_SECONDS,
@@ -32,6 +37,10 @@ import {
 import { ensureDevHqTables, projectTier1PublicMinutes } from '../../server/devHqRouter.js';
 import {
   createDefaultIntegrations,
+  mapAgentToolToOfficeEvent,
+  mapCloudflareWebhookToOfficeEvent,
+  mapGcpWebhookToOfficeEvent,
+  mapGithubWebhookToOfficeEvent,
   runLiveInfrastructureProbe,
 } from '../../server/officePlatformAdapters.js';
 import { buildHourlyCeoReportPayload } from '../../scripts/send-dev-hq-hourly-report.mjs';
@@ -254,6 +263,7 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
       readonly expectGithubStatus: string;
       readonly expectGithubConnection: string;
       readonly expectGithubCheckedAtNull: boolean;
+      readonly expectGithubCiStatus: string;
       readonly expectGithubWaitingCount: number | null;
       readonly expectGithubWaitingTruncated: boolean;
       readonly expectGithubWaitingLabel: string | null;
@@ -274,9 +284,10 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectAntigravityWaitingCount: 0,
         expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
-        expectGithubStatus: 'unknown',
-        expectGithubConnection: 'unknown',
+        expectGithubStatus: 'ok',
+        expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'unknown',
         expectGithubWaitingCount: 0,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: null,
@@ -296,9 +307,10 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectAntigravityWaitingCount: 2,
         expectAntigravityWaitingLabel: 'Pull 명령 2건 대기',
         expectAntigravitySummary: '연결은 확인 전 · Pull 명령 2건 대기',
-        expectGithubStatus: 'unknown',
-        expectGithubConnection: 'unknown',
+        expectGithubStatus: 'ok',
+        expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'unknown',
         expectGithubWaitingCount: 0,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: null,
@@ -318,9 +330,10 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectAntigravityWaitingCount: 0,
         expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
-        expectGithubStatus: 'unknown',
-        expectGithubConnection: 'unknown',
+        expectGithubStatus: 'ok',
+        expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'unknown',
         expectGithubWaitingCount: 0,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: null,
@@ -343,6 +356,7 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectGithubStatus: 'unknown',
         expectGithubConnection: 'unknown',
         expectGithubCheckedAtNull: true,
+        expectGithubCiStatus: 'unknown',
         expectGithubWaitingCount: 1,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: '열린 PR 1건',
@@ -362,9 +376,10 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectAntigravityWaitingCount: 0,
         expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
-        expectGithubStatus: 'unknown',
-        expectGithubConnection: 'unknown',
-        expectGithubCheckedAtNull: true,
+        expectGithubStatus: 'error',
+        expectGithubConnection: 'failed',
+        expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'unknown',
         expectGithubWaitingCount: null,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: null,
@@ -390,15 +405,16 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectGithubStatus: 'ok',
         expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'passed',
         expectGithubWaitingCount: 2,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: '열린 PR 2건',
-        expectGithubMetric: 'PR 2 · CI OK',
+        expectGithubMetric: 'PR 2 · CI 통과',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
       {
-        name: 'ci_failure_with_open_pr_is_error_failed',
+        name: 'ci_failure_with_open_pr_keeps_github_connection_ok',
         pendingCommands: 0,
         pulls: [{ number: 1, html_url: 'https://github.com/o/r/pull/1' }],
         runs: [{ name: 'CI', status: 'completed', conclusion: 'failure' }],
@@ -409,13 +425,14 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectAntigravityWaitingCount: 0,
         expectAntigravityWaitingLabel: null,
         expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
-        expectGithubStatus: 'error',
-        expectGithubConnection: 'failed',
+        expectGithubStatus: 'warn',
+        expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'failed',
         expectGithubWaitingCount: 1,
         expectGithubWaitingTruncated: false,
         expectGithubWaitingLabel: '열린 PR 1건',
-        expectGithubMetric: 'PR 1 · CI FAIL',
+        expectGithubMetric: 'PR 1 · CI 실패',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
@@ -437,10 +454,11 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectGithubStatus: 'ok',
         expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'passed',
         expectGithubWaitingCount: 100,
         expectGithubWaitingTruncated: true,
         expectGithubWaitingLabel: '열린 PR 100개 이상',
-        expectGithubMetric: 'PR 100개 이상 · CI OK',
+        expectGithubMetric: 'PR 100개 이상 · CI 통과',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
@@ -463,10 +481,11 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         expectGithubStatus: 'ok',
         expectGithubConnection: 'ok',
         expectGithubCheckedAtNull: false,
+        expectGithubCiStatus: 'passed',
         expectGithubWaitingCount: 2,
         expectGithubWaitingTruncated: true,
         expectGithubWaitingLabel: '열린 PR 2개 이상',
-        expectGithubMetric: 'PR 2개 이상 · CI OK',
+        expectGithubMetric: 'PR 2개 이상 · CI 통과',
         expectBrowserStatus: 'unknown',
         expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
       },
@@ -521,6 +540,9 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
           status: string;
           connection?: string;
           connectionCheckedAtIso?: string | null;
+          ciStatus?: string;
+          metaFileSource?: string | null;
+          metaFileDate?: string | null;
           waitingCount?: number | null;
           waitingTruncated?: boolean;
           waitingLabel?: string | null;
@@ -545,13 +567,28 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         row.expectGithubCheckedAtNull,
         row.name
       );
+      assert.equal(updates.github.ciStatus, row.expectGithubCiStatus, row.name);
       assert.equal(updates.github.waitingCount, row.expectGithubWaitingCount, row.name);
       assert.equal(updates.github.waitingTruncated, row.expectGithubWaitingTruncated, row.name);
       assert.equal(updates.github.waitingLabel, row.expectGithubWaitingLabel, row.name);
       assert.equal(updates.github.metric, row.expectGithubMetric, row.name);
+      assert.equal(updates.gcp.status, 'unknown', row.name);
+      assert.equal(updates.gcp.connection, 'unknown', row.name);
+      assert.equal(updates.gcp.connectionCheckedAtIso, null, row.name);
+      assert.equal(updates.stitch.status, 'unknown', row.name);
+      assert.equal(updates.stitch.connection, 'unknown', row.name);
+      assert.equal(updates.stitch.connectionCheckedAtIso, null, row.name);
       assert.equal(updates['gemini-browser'].status, row.expectBrowserStatus, row.name);
+      assert.equal(updates['gemini-browser'].connection, 'unknown', row.name);
+      assert.equal(updates['gemini-browser'].connectionCheckedAtIso, null, row.name);
       assert.equal(updates['gemini-browser'].summary, row.expectBrowserText, row.name);
       assert.equal(updates['gemini-browser'].metric, row.expectBrowserText, row.name);
+      assert.equal(updates.cloudflare.connection, row.browserStatus < 400 ? 'ok' : 'failed', row.name);
+      assert.equal(updates.cloudflare.status, row.browserStatus < 400 ? 'ok' : 'error', row.name);
+      assert.ok(Boolean(updates.cloudflare.connectionCheckedAtIso), row.name);
+      if (row.browserStatus < 400) {
+        assert.ok(updates.cloudflare.summary.includes('cf-ray 없음'), row.name);
+      }
       for (const forbidden of ['DOM', 'CSP OK', 'HTML OK', 'HSTS']) {
         assert.equal(updates['gemini-browser'].summary.includes(forbidden), false, row.name);
       }
@@ -591,13 +628,52 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
         connection: 'failed' as const,
         connectionCheckedAtIso: '2026-12-25T10:00:00.000Z',
       },
+      'gemini-browser': {
+        id: 'gemini-browser',
+        status: 'error',
+        connection: 'failed' as const,
+        connectionCheckedAtIso: null,
+      },
     };
     assert.equal(resolveIntegrationConnection(sampleIntegrations.github), 'ok');
     assert.equal(isCheckedOkIntegration(sampleIntegrations.antigravity), false);
     assert.equal(isCheckedOkIntegration(sampleIntegrations.stitch), false);
     assert.equal(isCheckedOkIntegration(sampleIntegrations.cloudflare), false);
     assert.equal(resolveIntegrationConnection(sampleIntegrations.gcp), 'failed');
+    assert.equal(resolveIntegrationConnection(sampleIntegrations['gemini-browser']), 'unknown');
+    assert.equal(isCheckedIntegration(sampleIntegrations['gemini-browser']), false);
     assert.equal(countCheckedOkIntegrations(sampleIntegrations), 1);
+    assert.deepEqual(summarizeIntegrationChecks(sampleIntegrations), {
+      checked: 2,
+      ok: 1,
+      failed: 1,
+      unchecked: 4,
+      total: 6,
+    });
+    assert.equal(
+      formatIntegrationCheckSummary(summarizeIntegrationChecks(sampleIntegrations), 'ko'),
+      '연결 확인 2곳 중 1곳 정상 · 실패 1곳 · 미확인 4곳'
+    );
+    assert.equal(
+      formatIntegrationCheckSummary(summarizeIntegrationChecks(sampleIntegrations), 'en'),
+      '1 of 2 checked OK · 1 failed · 4 not checked'
+    );
+    assert.equal(
+      formatIntegrationCheckSummary({ checked: 0, ok: 0, failed: 0, unchecked: 2, total: 2 }, 'ko'),
+      '연결 확인 0곳 · 미확인 2곳'
+    );
+    assert.equal(
+      formatIntegrationCheckSummary({ checked: 0, ok: 0, failed: 0, unchecked: 2, total: 2 }, 'en'),
+      '0 checked · 2 not checked'
+    );
+    assert.equal(
+      formatIntegrationCheckSummary({ checked: 2, ok: 2, failed: 0, unchecked: 4, total: 6 }, 'ko'),
+      '연결 확인 2곳 중 2곳 정상 · 미확인 4곳'
+    );
+    assert.equal(
+      formatIntegrationCheckSummary({ checked: 2, ok: 2, failed: 0, unchecked: 4, total: 6 }, 'en'),
+      '2 of 2 checked OK · 4 not checked'
+    );
     assert.deepEqual(formatWaitingWorkItems(sampleIntegrations, 'ko'), [
       '열린 PR 100개 이상',
       '명령 대기 3건',
@@ -608,13 +684,23 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
     ]);
 
     const viewModelSrc = readSrc('src/dev-hq/exec-slice/execSliceViewModel.ts');
-    assert.ok(viewModelSrc.includes('countCheckedOkIntegrations'));
-    assert.ok(viewModelSrc.includes('formatWaitingWorkItems'));
+    assert.ok(viewModelSrc.includes('summarizeIntegrationChecks'));
     assert.equal(viewModelSrc.includes("i.status === 'ok' || i.status === 'active'"), false);
 
     const liveEffectsSrc = readSrc('src/dev-hq/exec-slice/execSliceLiveEffects.ts');
-    assert.ok(liveEffectsSrc.includes('countCheckedOkIntegrations'));
+    assert.ok(liveEffectsSrc.includes('summarizeIntegrationChecks'));
+    assert.ok(liveEffectsSrc.includes('formatIntegrationCheckSummary'));
+    assert.equal(liveEffectsSrc.includes('checked.length'), false);
     assert.equal(liveEffectsSrc.includes("i.status === 'ok' || i.status === 'active'"), false);
+
+    const drawersSrc = readSrc('src/dev-hq/exec-slice/execSliceDrawersView.tsx');
+    assert.ok(drawersSrc.includes('formatIntegrationCheckSummary'));
+    assert.equal(drawersSrc.includes('Object.keys(integrations).length'), false);
+
+    const topBarsSrc = readSrc('src/dev-hq/exec-slice/execSliceTopBarsView.tsx');
+    assert.ok(topBarsSrc.includes('integrationChecks.checked'));
+    assert.ok(topBarsSrc.includes('미확인'));
+    assert.equal(topBarsSrc.includes('Object.keys(integrations).length'), false);
 
     const dashSrc = readSrc('src/dev-hq/ChairmanDevDashboard.tsx');
     for (const token of ['최근 8건 중', 'latest 8', 'sourceStatus', 'is-muted', 'openPrsTruncated', '개 이상', 'or more']) {
@@ -746,5 +832,218 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
 
     const durationSec = (Date.parse(s5Ko.event.at) - Date.parse(s1.event.at)) / 1000;
     assert.equal(durationSec, 90);
+  });
+
+  it('keeps file reads, webhooks, GCP process stats, Cloudflare timeouts, and browser GET failures separate from real connections', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stitch-truth-'));
+    try {
+      const withDateDir = path.join(tmpDir, 'with-date');
+      const noDateDir = path.join(tmpDir, 'no-date');
+      fs.mkdirSync(withDateDir, { recursive: true });
+      fs.mkdirSync(noDateDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(withDateDir, 'metadata.json'),
+        JSON.stringify({
+          title: 'Local Test',
+          lastSyncTime: '2026-12-12T05:30:00.000Z',
+          screens: { s1: {} },
+        })
+      );
+      fs.writeFileSync(path.join(withDateDir, 'DESIGN.md'), '# Design');
+      fs.writeFileSync(
+        path.join(noDateDir, 'metadata.json'),
+        JSON.stringify({ title: 'No Date Local', screens: [{}, {}] })
+      );
+
+      type ProbeIntegration = {
+        status: string;
+        connection: string;
+        connectionCheckedAtIso: string | null;
+        ciStatus?: string;
+        metaFileSource?: string | null;
+        metaFileDate?: string | null;
+        summary: string;
+        metric: string;
+      };
+
+      const localWithDate = (await runLiveInfrastructureProbe({
+        env: { NODE_ENV: 'test' },
+        stitchDir: withDateDir,
+      })) as Record<string, ProbeIntegration>;
+      assert.equal(localWithDate.stitch.status, 'unknown');
+      assert.equal(localWithDate.stitch.connection, 'unknown');
+      assert.equal(localWithDate.stitch.connectionCheckedAtIso, null);
+      assert.equal(localWithDate.stitch.metaFileSource, 'local');
+      assert.equal(localWithDate.stitch.metaFileDate, '2026-12-12');
+      assert.ok(localWithDate.stitch.summary.includes('로컬 파일 발견 (2026-12-12)'));
+      assert.equal(localWithDate.stitch.metric, '스크린 1개 (파일)');
+      assert.equal(localWithDate.gcp.status, 'unknown');
+      assert.equal(localWithDate.gcp.connection, 'unknown');
+      assert.equal(localWithDate.gcp.connectionCheckedAtIso, null);
+      assert.ok(localWithDate.gcp.summary.includes('로컬 프로세스 기준'));
+      assert.ok(localWithDate.gcp.metric.includes('RSS '));
+
+      const localNoDate = (await runLiveInfrastructureProbe({
+        env: { NODE_ENV: 'test' },
+        stitchDir: noDateDir,
+      })) as Record<string, ProbeIntegration>;
+      assert.equal(localNoDate.stitch.connection, 'unknown');
+      assert.equal(localNoDate.stitch.connectionCheckedAtIso, null);
+      assert.match(String(localNoDate.stitch.metaFileDate || ''), /^\d{4}-\d{2}-\d{2}$/);
+      assert.ok(localNoDate.stitch.summary.includes(`로컬 파일 발견 (${localNoDate.stitch.metaFileDate})`));
+      assert.equal(localNoDate.stitch.metric, '스크린 2개 (파일)');
+
+      const remoteCases: ReadonlyArray<{
+        name: string;
+        payload: Record<string, unknown>;
+        lastModified: string | null;
+        expectDate: string | null;
+        expectDateLabel: string;
+      }> = [
+        {
+          name: 'json_date',
+          payload: { title: 'Remote A', lastSyncTime: '2026-12-10T01:02:03.000Z', screens: { a: {}, b: {} } },
+          lastModified: null,
+          expectDate: '2026-12-10',
+          expectDateLabel: '2026-12-10',
+        },
+        {
+          name: 'header_last_modified',
+          payload: { title: 'Remote B', screens: { a: {}, b: {} } },
+          lastModified: 'Wed, 09 Dec 2026 08:00:00 GMT',
+          expectDate: '2026-12-09',
+          expectDateLabel: '2026-12-09',
+        },
+        {
+          name: 'no_date',
+          payload: { title: 'Remote C', screens: { a: {}, b: {} } },
+          lastModified: null,
+          expectDate: null,
+          expectDateLabel: '날짜 미확인',
+        },
+      ];
+      for (const row of remoteCases) {
+        const res = (await runLiveInfrastructureProbe({
+          env: { NODE_ENV: 'development' },
+          tenantId: 'other-co',
+          githubRepo: 'other/repo',
+          cloudflareProbeUrl: 'https://other.example/',
+          stitchDir: '',
+          fetchImpl: (async (url: unknown) => {
+            const target = String(url || '');
+            if (target.includes('raw.githubusercontent.com')) {
+              return {
+                ok: true,
+                status: 200,
+                headers: {
+                  get: (k: string) => (k.toLowerCase() === 'last-modified' ? row.lastModified : null),
+                },
+                json: async () => row.payload,
+              } as Response;
+            }
+            throw new Error('simulated network failure');
+          }) as typeof fetch,
+        })) as Record<string, ProbeIntegration>;
+        assert.equal(res.stitch.status, 'unknown', row.name);
+        assert.equal(res.stitch.connection, 'unknown', row.name);
+        assert.equal(res.stitch.connectionCheckedAtIso, null, row.name);
+        assert.equal(res.stitch.metaFileSource, 'github', row.name);
+        assert.equal(res.stitch.metaFileDate, row.expectDate, row.name);
+        assert.ok(res.stitch.summary.includes(`GitHub 저장 파일 발견 (${row.expectDateLabel})`), row.name);
+        assert.equal(res.stitch.metric, '스크린 2개 (파일)', row.name);
+        assert.equal(res.github.status, 'error', row.name);
+        assert.equal(res.github.connection, 'failed', row.name);
+        assert.ok(Boolean(res.github.connectionCheckedAtIso), row.name);
+        assert.equal(res.github.ciStatus, 'unknown', row.name);
+        assert.equal(res.cloudflare.status, 'error', row.name);
+        assert.equal(res.cloudflare.connection, 'failed', row.name);
+        assert.ok(Boolean(res.cloudflare.connectionCheckedAtIso), row.name);
+        assert.ok(res.cloudflare.summary.includes('응답 실패'), row.name);
+        assert.equal(res.cloudflare.metric, '응답 실패', row.name);
+        assert.equal(res['gemini-browser'].status, 'warn', row.name);
+        assert.equal(res['gemini-browser'].connection, 'unknown', row.name);
+        assert.equal(res['gemini-browser'].connectionCheckedAtIso, null, row.name);
+        assert.ok(res['gemini-browser'].summary.includes('페이지 응답 없음'), row.name);
+        assert.equal(res['gemini-browser'].metric, '페이지 응답 없음 (내용은 확인 안 함)', row.name);
+      }
+
+      const realNow = Date.now;
+      let tick = 1_700_000_000_000;
+      Date.now = () => {
+        tick += 1500;
+        return tick;
+      };
+      try {
+        const slowCf = (await runLiveInfrastructureProbe({
+          env: { NODE_ENV: 'development' },
+          stitchDir: '',
+          fetchImpl: (async () => ({
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => [],
+            body: { cancel: async () => {} },
+          })) as unknown as typeof fetch,
+        })) as Record<string, ProbeIntegration>;
+        assert.equal(slowCf.cloudflare.status, 'warn');
+        assert.equal(slowCf.cloudflare.connection, 'ok');
+        assert.ok(Boolean(slowCf.cloudflare.connectionCheckedAtIso));
+        assert.ok(slowCf.cloudflare.summary.includes('cf-ray 없음'));
+      } finally {
+        Date.now = realNow;
+      }
+
+      type WebhookIntegration = {
+        status: string;
+        connection: string;
+        connectionCheckedAtIso: string | null;
+        ciStatus?: string;
+        metric: string;
+      };
+      const ghFail = mapGithubWebhookToOfficeEvent('workflow_run', {
+        workflow_run: { name: 'CI', status: 'completed', conclusion: 'failure' },
+      }) as { integration: WebhookIntegration };
+      assert.equal(ghFail.integration.status, 'warn');
+      assert.equal(ghFail.integration.connection, 'ok');
+      assert.ok(Boolean(ghFail.integration.connectionCheckedAtIso));
+      assert.equal(ghFail.integration.ciStatus, 'failed');
+      assert.equal(ghFail.integration.metric, 'CI 실패');
+
+      const ghPass = mapGithubWebhookToOfficeEvent('workflow_run', {
+        workflow_run: { name: 'CI', status: 'completed', conclusion: 'success' },
+      }) as { integration: WebhookIntegration };
+      assert.equal(ghPass.integration.status, 'ok');
+      assert.equal(ghPass.integration.connection, 'ok');
+      assert.equal(ghPass.integration.ciStatus, 'passed');
+      assert.equal(ghPass.integration.metric, 'CI 통과');
+
+      const ghCancelled = mapGithubWebhookToOfficeEvent('workflow_run', {
+        workflow_run: { name: 'CI', status: 'completed', conclusion: 'cancelled' },
+      }) as { integration: WebhookIntegration };
+      assert.equal(ghCancelled.integration.status, 'unknown');
+      assert.equal(ghCancelled.integration.connection, 'ok');
+      assert.equal(ghCancelled.integration.ciStatus, 'unknown');
+      assert.equal(ghCancelled.integration.metric, 'CI 확인 전');
+
+      const cfHook = mapCloudflareWebhookToOfficeEvent({ alert_type: 'waf', severity: 'critical' }) as {
+        integration: WebhookIntegration;
+      };
+      assert.equal(cfHook.integration.connection, 'unknown');
+      assert.equal(cfHook.integration.connectionCheckedAtIso, null);
+
+      const gcpHook = mapGcpWebhookToOfficeEvent({ incident: { state: 'open' } }) as {
+        integration: WebhookIntegration;
+      };
+      assert.equal(gcpHook.integration.connection, 'unknown');
+      assert.equal(gcpHook.integration.connectionCheckedAtIso, null);
+
+      const toolHook = mapAgentToolToOfficeEvent({ source: 'gemini-browser', phase: 'ERROR', title: 'QA issue' }) as {
+        integration: WebhookIntegration;
+      };
+      assert.equal(toolHook.integration.connection, 'unknown');
+      assert.equal(toolHook.integration.connectionCheckedAtIso, null);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

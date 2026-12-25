@@ -6,7 +6,12 @@ import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
 import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
 import { SourceMark } from './SourcedCount.tsx';
-import { countRealPending, readMarkLabel, resolveReadCount } from './sourcedCount.ts';
+import {
+  countRealPending,
+  formatIntegrationCheckSummary,
+  readMarkLabel,
+  resolveReadCount,
+} from './sourcedCount.ts';
 import type { DevLiveBoardState } from './useDevLiveBoard.ts';
 import { WEATHER_OPTIONS, WEATHER_LEVEL_OPTIONS, TIME_PRESETS, APP_EVENTS, weatherHasLevels } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
@@ -161,15 +166,14 @@ export function renderDrawers(
 export function renderBottomDock(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrations, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, healthyIntegrations, waitingWorkText, pendingCommandCount, boardCopy } = v;
+  const { ctrlRef, pack, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, showWalkmask, setShowWalkmask, hudHidden, integrationsRead, publicViewMode, sandboxMode, setSandboxMode, snapshot, bridgeConnected, officeStateRead, latestHeadline, commandSending, globalCommandInput, setGlobalCommandInput, globalCommandNotice, brainThinkingAgentId, lastBrainBanner, approvals, activeSkin, toggleRightDrawer, handleSendGlobalSlashCommand, handleTriggerLiveMcpApproval, isNoir, boardroomCount, integrationChecks, waitingWorkText, pendingCommandCount, boardCopy } = v;
   const realPendingCount = countRealPending(approvals);
   const approvalCountView = resolveReadCount(officeStateRead, realPendingCount);
   const commandCountView = resolveReadCount(officeStateRead, pendingCommandCount);
   const inboxHasPending = (officeStateRead === 'read' || officeStateRead === 'stale') && realPendingCount > 0;
-  const integrationTotal = Object.keys(integrations).length;
   const integrationStatusText =
     integrationsRead === 'read' || integrationsRead === 'stale'
-      ? `연결 확인 ${integrationTotal}곳 중 ${healthyIntegrations}곳 정상`
+      ? formatIntegrationCheckSummary(integrationChecks, 'ko')
       : integrationsRead === 'unread'
         ? '연동 읽지 못함'
         : '연동 측정 중';

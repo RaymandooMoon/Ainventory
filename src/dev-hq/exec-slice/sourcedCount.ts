@@ -44,31 +44,68 @@ export interface IntegrationCheckLike {
   readonly waitingLabel?: string | null;
 }
 
+export interface IntegrationCheckSummary {
+  readonly checked: number;
+  readonly ok: number;
+  readonly failed: number;
+  readonly unchecked: number;
+  readonly total: number;
+}
+
+function hasValidTimestamp(raw: string | null | undefined): boolean {
+  return Boolean(raw && Number.isFinite(Date.parse(raw)));
+}
+
 export function resolveIntegrationConnection(
   item: IntegrationCheckLike | null | undefined,
 ): IntegrationConnectionState {
   if (!item) return 'unknown';
-  if (item.connection === 'ok' || item.connection === 'unknown' || item.connection === 'failed') {
-    if (item.connection === 'ok') {
-      const checkedAt =
-        'connectionCheckedAtIso' in item ? item.connectionCheckedAtIso : item.updatedAtIso;
-      if (!checkedAt || !Number.isFinite(Date.parse(checkedAt))) {
-        return 'unknown';
-      }
-    }
-    return item.connection;
+  const checkedAt =
+    'connectionCheckedAtIso' in item ? item.connectionCheckedAtIso : item.updatedAtIso;
+  if (item.connection === 'ok' || item.connection === 'failed') {
+    return hasValidTimestamp(checkedAt) ? item.connection : 'unknown';
   }
-  if (item.status === 'error') return 'failed';
+  if (item.connection === 'unknown') return 'unknown';
+  if (item.status === 'error') {
+    return hasValidTimestamp(checkedAt) ? 'failed' : 'unknown';
+  }
   if (item.status === 'ok') {
-    const checkedAt =
-      'connectionCheckedAtIso' in item ? item.connectionCheckedAtIso : item.updatedAtIso;
-    return checkedAt && Number.isFinite(Date.parse(checkedAt)) ? 'ok' : 'unknown';
+    return hasValidTimestamp(checkedAt) ? 'ok' : 'unknown';
   }
   return 'unknown';
 }
 
+export function isCheckedIntegration(item: IntegrationCheckLike | null | undefined): boolean {
+  const state = resolveIntegrationConnection(item);
+  return state === 'ok' || state === 'failed';
+}
+
 export function isCheckedOkIntegration(item: IntegrationCheckLike | null | undefined): boolean {
   return resolveIntegrationConnection(item) === 'ok';
+}
+
+export function summarizeIntegrationChecks(
+  integrations:
+    | Readonly<Record<string, IntegrationCheckLike | null | undefined>>
+    | readonly (IntegrationCheckLike | null | undefined)[],
+): IntegrationCheckSummary {
+  const values = Array.isArray(integrations) ? integrations : Object.values(integrations);
+  let ok = 0;
+  let failed = 0;
+  let unchecked = 0;
+  for (const item of values) {
+    const state = resolveIntegrationConnection(item);
+    if (state === 'ok') ok += 1;
+    else if (state === 'failed') failed += 1;
+    else unchecked += 1;
+  }
+  return {
+    checked: ok + failed,
+    ok,
+    failed,
+    unchecked,
+    total: ok + failed + unchecked,
+  };
 }
 
 export function countCheckedOkIntegrations(
@@ -76,8 +113,27 @@ export function countCheckedOkIntegrations(
     | Readonly<Record<string, IntegrationCheckLike | null | undefined>>
     | readonly (IntegrationCheckLike | null | undefined)[],
 ): number {
-  const values = Array.isArray(integrations) ? integrations : Object.values(integrations);
-  return values.filter((item) => isCheckedOkIntegration(item)).length;
+  return summarizeIntegrationChecks(integrations).ok;
+}
+
+export function formatIntegrationCheckSummary(
+  summary: IntegrationCheckSummary,
+  locale: 'ko' | 'en' = 'ko',
+): string {
+  if (locale === 'en') {
+    if (summary.checked === 0) {
+      return `0 checked · ${summary.unchecked} not checked`;
+    }
+    const failedPart = summary.failed > 0 ? ` · ${summary.failed} failed` : '';
+    const uncheckedPart = summary.unchecked > 0 ? ` · ${summary.unchecked} not checked` : '';
+    return `${summary.ok} of ${summary.checked} checked OK${failedPart}${uncheckedPart}`;
+  }
+  if (summary.checked === 0) {
+    return `연결 확인 0곳 · 미확인 ${summary.unchecked}곳`;
+  }
+  const failedPart = summary.failed > 0 ? ` · 실패 ${summary.failed}곳` : '';
+  const uncheckedPart = summary.unchecked > 0 ? ` · 미확인 ${summary.unchecked}곳` : '';
+  return `연결 확인 ${summary.checked}곳 중 ${summary.ok}곳 정상${failedPart}${uncheckedPart}`;
 }
 
 export function formatWaitingWorkItems(
