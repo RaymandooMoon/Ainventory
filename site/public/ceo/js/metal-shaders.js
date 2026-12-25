@@ -15,7 +15,7 @@ vec3 env(vec3 d){float y=d.y;float sky=mix(1.,.42,pow(max(y,0.),.6)),gr=mix(.10,
  c+=1.7*box(a,vec2(-1.05,.6),vec2(.5,.4),.09);c+=.9*box(a,vec2(1.55,.3),vec2(.2,.7),.09);c+=1.2*box(a,vec2(.3,1.05),vec2(.7,.12),.08);
  c*=1.-.72*box(a,vec2(.72,.34),vec2(.13,.4),.09);c*=1.-.6*box(a,vec2(-2.1,.1),vec2(.35,.8),.12);
  return vec3(c)*mix(vec3(.95,.98,1.04),vec3(1.03,1.,.96),smoothstep(-.6,.8,y));}
-vec3 silk(vec2 p){vec3 s=textureLod(S,vec2(p.x/size.x,1.-p.y/size.y),0.).rgb;return s*s;}
+vec3 silk(vec2 p){vec3 s=textureLod(S,vec2(p.x/size.x,1.-(p.y-pad[0].x)/pad[0].y),0.).rgb;return s*s;}
 /* the room, coloured by the silk that hangs behind the page */
 vec3 world(vec2 p,vec3 d){vec3 s=silk(p+d.xy*size.xx*vec2(.42,.34));float l=dot(s,vec3(.33));vec3 t=s/(l+.03);return env(d)*mix(vec3(1.),t,.62*smoothstep(.01,.14,l))+s*mix(.12,.55,size.z);}
 vec3 tone(vec3 c){c*=.92;return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);}
@@ -94,7 +94,7 @@ fn env(d:vec3f)->vec3f{let y=d.y;let sky=mix(1.,.42,pow(max(y,0.),.6));let gr=mi
  c+=1.7*box(a,vec2f(-1.05,.6),vec2f(.5,.4),.09);c+=.9*box(a,vec2f(1.55,.3),vec2f(.2,.7),.09);c+=1.2*box(a,vec2f(.3,1.05),vec2f(.7,.12),.08);
  c*=1.-.72*box(a,vec2f(.72,.34),vec2f(.13,.4),.09);c*=1.-.6*box(a,vec2f(-2.1,.1),vec2f(.35,.8),.12);
  return vec3f(c)*mix(vec3f(.95,.98,1.04),vec3f(1.03,1.,.96),smoothstep(-.6,.8,y));}
-fn silk(p:vec2f)->vec3f{let s=textureSampleLevel(S,sp,vec2f(p.x/F.size.x,1.-p.y/F.size.y),0.).rgb;return s*s;}
+fn silk(p:vec2f)->vec3f{let s=textureSampleLevel(S,sp,vec2f(p.x/F.size.x,1.-(p.y-F.pad[0].x)/F.pad[0].y),0.).rgb;return s*s;}
 fn world(p:vec2f,d:vec3f)->vec3f{let s=silk(p+d.xy*F.size.xx*vec2f(.42,.34));let l=dot(s,vec3f(.33));let t=s/(l+.03);return env(d)*mix(vec3f(1.),t,.62*smoothstep(.01,.14,l))+s*mix(.12,.55,F.size.z);}
 fn tone(c0:vec3f)->vec3f{let c=c0*.92;return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),vec3f(0.),vec3f(1.));}
 fn grain(p:vec2f)->f32{return(fract(sin(dot(p,vec2f(12.9898,78.233)))*43758.5453)-.5)/255.;}

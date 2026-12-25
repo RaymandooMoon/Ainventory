@@ -76,11 +76,11 @@ const GPU=async late=>{
  return{name:'webgpu',lost:dv.lost,check:async()=>{dv.pushErrorScope('validation');try{frame(0)}finally{var er=dv.popErrorScope();er.catch(()=>{})}await dv.queue.onSubmittedWorkDone();return!await er},
   field(i,a){const h=new Uint16Array(Z*Z);for(let k=0;k<h.length;k++)h[k]=half(a[k]);dv.queue.writeTexture({texture:ft,origin:[0,0,i]},h,{bytesPerRow:Z*2},[Z,Z,1])},
   silk(c){try{dv.queue.copyExternalImageToTexture({source:c},{texture:st},[SW,SH])}catch(e){dv.queue.writeTexture({texture:st},s2.getImageData(0,0,SW,SH).data,{bytesPerRow:SW*4},[SW,SH])}},
-  draw(fr,metals,beads,nb,top){
+  draw(fr,metals,beads,nb,bot){
    if(!dt||dt.width!==cv.width||dt.height!==cv.height){dt?.destroy();dt=dv.createTexture({size:[cv.width,cv.height],format:'depth24plus',usage:X.RENDER_ATTACHMENT})}
    fr.forEach((u,i)=>dv.queue.writeBuffer(ub,i*ST,u));if(nb)dv.queue.writeBuffer(sb,0,beads);
    const en=dv.createCommandEncoder(),ps0=en.beginRenderPass({colorAttachments:[{view:cx.getCurrentTexture().createView(),clearValue:[0,0,0,0],loadOp:'clear',storeOp:'store'}],depthStencilAttachment:{view:dt.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'}});
-   if(nb&&top<cv.height){ps0.setScissorRect(0,top,cv.width,cv.height-top);ps0.setBindGroup(0,bg,[0]);ps0.setPipeline(ps);ps0.draw(6,nb);ps0.setPipeline(pb);ps0.draw(6,nb)}
+   if(nb&&bot>0){ps0.setScissorRect(0,0,cv.width,Math.min(bot,cv.height));ps0.setBindGroup(0,bg,[0]);ps0.setPipeline(ps);ps0.draw(6,nb);ps0.setPipeline(pb);ps0.draw(6,nb)}
    metals.forEach((m,i)=>{const[x,y,w,h]=m;ps0.setPipeline(pm);ps0.setBindGroup(0,bg,[(i+1)*ST]);ps0.setScissorRect(x,y,w,h);ps0.draw(3)});
    ps0.end();dv.queue.submit([en.finish()])}}};
 const GL=()=>{
@@ -98,9 +98,9 @@ const GL=()=>{
  return{name:'webgl2',lost:new Promise(r=>cv.addEventListener('webglcontextlost',r)),
   field(i,a){gl.activeTexture(gl.TEXTURE0);gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,i,Z,Z,1,gl.RED,gl.FLOAT,a)},
   silk(c){gl.activeTexture(gl.TEXTURE1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c)},
-  draw(fr,metals,beads,nb,top){gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.SCISSOR_TEST);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  draw(fr,metals,beads,nb,bot){gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.SCISSOR_TEST);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
    fr.forEach((u,i)=>{gl.bindBuffer(gl.UNIFORM_BUFFER,ub[i]);gl.bufferSubData(gl.UNIFORM_BUFFER,0,u)});
-   if(nb){gl.enable(gl.SCISSOR_TEST);gl.scissor(0,0,cv.width,Math.max(0,cv.height-top));gl.bindBuffer(gl.UNIFORM_BUFFER,sb);gl.bufferSubData(gl.UNIFORM_BUFFER,0,beads);gl.bindBufferBase(gl.UNIFORM_BUFFER,0,ub[0]);gl.disable(gl.DEPTH_TEST);gl.useProgram(ps);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb);gl.enable(gl.DEPTH_TEST);gl.useProgram(pb);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb)}
+   if(nb){gl.enable(gl.SCISSOR_TEST);gl.scissor(0,Math.max(0,cv.height-bot),cv.width,cv.height);gl.bindBuffer(gl.UNIFORM_BUFFER,sb);gl.bufferSubData(gl.UNIFORM_BUFFER,0,beads);gl.bindBufferBase(gl.UNIFORM_BUFFER,0,ub[0]);gl.disable(gl.DEPTH_TEST);gl.useProgram(ps);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb);gl.enable(gl.DEPTH_TEST);gl.useProgram(pb);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb)}
    gl.disable(gl.DEPTH_TEST);gl.enable(gl.SCISSOR_TEST);
    metals.forEach((m,i)=>{const[x,y,w,h]=m;gl.useProgram(pm);gl.bindBufferBase(gl.UNIFORM_BUFFER,0,ub[i+1]);gl.scissor(x,cv.height-y-h,w,h);gl.drawArrays(gl.TRIANGLES,0,3)})}}};
 
@@ -118,7 +118,7 @@ let stillNo=0,silkAt=0;const still=()=>{const no=++stillNo,im=new Image(),u=getC
 window.__onSilk=c=>{const now=performance.now();silkAt=now;if(!silkLive||now-silkPaint>=(coarse?100:50)*copyMul){silkLive=true;silkPaint=now;paint(c,c.width,c.height)}};
 
 /* ---- where everything is on the page ---- */
-const slot=$('.slot'),bar=$('.bar'),pin=$('.pin'),stack=$('.stack'),marks=[...document.querySelectorAll('.stack li')],sl=[...document.querySelectorAll('[data-f]')],sheet=$('.both>.wrap'),trail=$('.trail>.wrap'),stops=[...document.querySelectorAll('.stop')],pre=$('.pre'),forge=$('.hang'),tray=$('.tray'),well=$('.well');
+const slot=$('.slot'),bar=$('.bar'),pin=$('.pin'),stack=$('.stack'),marks=[...document.querySelectorAll('.stack li')],sl=[...document.querySelectorAll('[data-f]')],sheet=$('.both>.wrap'),trail=$('.trail>.wrap'),stops=[...document.querySelectorAll('.stop')],pre=$('.pre'),forge=$('.hang'),tray=$('.tray'),well=$('.well'),box=$('.gl'),mainEl=$('main');
 const pc=document.createElement('canvas');pin.append(pc);const p2=pc.getContext('2d');
 let G=null,started=false;
 /* the tallest the window gets, so nothing jumps when a phone folds its address bar */
@@ -126,6 +126,7 @@ const tall=document.createElement('div');tall.style.cssText='position:fixed;left
 const VH=()=>Math.max(tall.offsetHeight||0,innerHeight);
 const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBoundingClientRect(),d=c.width/D.rows[0],r=d/2,rows=D.rows.length;
  G={hx:h.left+h.width/2,hy:h.top+y0+h.height/2,hw:h.width,hh:h.height,u:Math.min(h.height*.235,h.width*.235),px:c.left+c.width/2,pb:c.bottom+y0,r,bh:bar.offsetHeight,ph:c.height,sec:sl.map(s=>[s.getBoundingClientRect().top+y0,+s.dataset.f])};
+ {const m=mainEl.getBoundingClientRect();G.m0=m.top+y0;G.mh=m.height}
  G.slots=R.map(b=>{const off=b.n===D.rows[0]||b.n===D.rows[1]?0:(b.row%2?-.25:.25);return[G.px+(b.col-(b.n-1)/2+off)*d,G.pb-r-b.row*d*.8661]});
  const vh=VH();G.s0=8;G.s1=G.s0+vh*.075;G.s2=Math.max(G.pb-vh*(wide()?.62:.54),G.s1+vh*.3);
  /* the career line: rows of beads at each company */
@@ -140,24 +141,32 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
  const f=forge.getBoundingClientRect(),fy=f.top+y0;G.fu=Math.min(f.height*.31,f.width*.225);G.fx=f.left+f.width/2;G.fy=fy+f.height/2+G.fu*.31;G.fb=[Math.min(f.left,G.fx-G.fu*2.8),fy,Math.max(f.right,G.fx+G.fu*2.9),fy+f.height+(big?60:38)];
  /* where each part of the show starts; on a very tall window the page may end first */
  G.y2=Math.min(G.tb-vh*.84,G.t0-60);G.c0=Math.min(fy-vh*.62,root.scrollHeight-vh-8);
- G.s2=G.pb-vh*.6;if(started)replace()};
+ G.s2=G.pb-vh*.6;T=-1;if(started)replace()};
 
 /* ---- state ---- */
 const st={from:0,to:0,m:0,rest:0},ez=t=>t*t*(3-2*t);
-let W=0,H=0,K=0,q=1,lvl=lvl0,ph=scrollY,need=true,run=0,rx=0,ry=0,mxp=0,mxs=0,ptr=null,okF=[],pinFrom=0,pinTo=0,pinM=0,vs=0,lastY=scrollY,gate=1,barAt=0,barSig='',barHad=false;
+let W=0,H=0,K=0,q=1,lvl=lvl0,ph=scrollY,need=true,run=0,rx=0,ry=0,mxp=0,mxs=0,ptr=null,okF=[],pinFrom=0,pinTo=0,pinM=0,vs=0,lastY=scrollY,gate=1,barAt=0,barSig='',barHad=false,T=-1,CH=0,CT=0,SCR=0,Mg=0,moves=0,yv=0,mvN=0,mvFlip=true;
+const mvTest=/[?&]mv=1/.test(location.search);
 const pos=new Float32Array(N*8),NB=new Float32Array(36);
-const poke=(x,y)=>{ptr=[x,y,performance.now()]};
+const poke=(x,y)=>{if(!/[?&]poke=0/.test(location.search))ptr=[x,y,performance.now()]};
 addEventListener('pointermove',e=>{mxp=e.pointerType==='mouse'?e.clientX/innerWidth-.5:0;poke(e.clientX,e.clientY)},{passive:true});
 /* passive, so a finger that pushes the beads still scrolls the page */
 for(const e of['touchstart','touchmove'])addEventListener(e,v=>{const t=v.touches[0];if(t)poke(t.clientX,t.clientY)},{passive:true});
 for(const e of['touchend','touchcancel','pointerleave'])addEventListener(e,()=>{ptr=null},{passive:true});
 const UN=[0,1,2,3].map(()=>new Float32Array(76));
 /* layout of the 304 bytes: size(4) look(4) place(4) form(4) gold(4) round beads(9x4) spare */
-const fill=(i,o)=>{const u=UN[i];u.set([cv.width,cv.height,dark()?1:0,lvl,rx,ry,K,run,o.x*K,(H-o.y)*K,o.u*K,o.m,o.a,o.b,o.ra,o.rb,...o.g,o.br,o.gold,RP,0],0);u.set(o.n||NB,24);return u};
+const fill=(i,o)=>{const u=UN[i];u.set([cv.width,cv.height,dark()?1:0,lvl,rx,ry,K,run,o.x*K,(CT-o.y)*K,o.u*K,o.m,o.a,o.b,o.ra,o.rb,...o.g,o.br,o.gold,RP,0],0);u.set(o.n||NB,24);u[60]=o.vb??cv.height-(yv-T+H)*K;u[61]=H*K;return u};
 const metal=(x,y,u,A,B,m,br)=>{const a=F[A],b=F[B],t=ez(m),hop=Math.sin(m*Math.PI),n=new Float32Array(36);
  for(let k=0;k<9;k++){const g=k*2.4+m*2.6+k*k*.31,Q=k?(.75+(k%3)*.34)*Math.max(0,hop)**.7:0,w=k?.13+((k*7)%5)*.045:.5,h=Math.min(1,hop*1.5);n.set([Math.cos(g)*Q,Math.sin(g)*Q*.92,k?Math.sin(g*1.7+k)*.45*hop:0,m>0?w*h-.35*(1-h):-1],k*4)}
  return{x,y,u,m,a:A,b:br>0?PL[A]:B,ra:a.r,rb:b.r,g:[0,1,2,3].map(k=>a.g[k]+(b.g[k]-a.g[k])*t+(k===2?hop*1.25:k===1?hop*.25:0)),br,gold:1,n}};
 const rect=(l,t,r,b)=>{const x0=clamp(Math.floor(l*K),0,cv.width),x1=clamp(Math.ceil(r*K),0,cv.width),y0=clamp(Math.floor(t*K),0,cv.height),y1=clamp(Math.ceil(b*K),0,cv.height);return x1>x0&&y1>y0?[x0,y0,x1-x0,y1-y0]:null};
+/* the canvas lies in the page; it is moved only when the window nears its leading edge */
+const place=(y,vh)=>{const lo=G.m0,hi=Math.max(lo,G.m0+G.mh-CH);
+ if(mvTest&&T>=0&&Math.abs(vs)<1&&++mvN%30===0){const t=clamp(T+(mvFlip?40:-40),lo,hi);mvFlip=!mvFlip;if(t!==T){T=t;box.style.transform=`translate3d(0,${T-G.m0}px,0)`;moves++;return}}
+ const top=y-T,bot=T+CH-(y+vh),need=Mg*.3+Math.min(Mg,Math.abs(vs)*.06);
+ if(T<0||(vs>=0?bot<need&&T<hi:top<need&&T>lo)||top<8&&T>lo||bot<8&&T<hi){
+  const t=clamp(Math.round(y-Mg+clamp(vs*.1,-Mg*.8,Mg*.8)),lo,hi);
+  if(t!==T){T=t;box.style.transform=`translate3d(0,${T-G.m0}px,0)`;moves++}}};
 /* a bead of the letters, on the page, with the sway of the metal */
 const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx),Y=cx*b-sx*z0,z1=sx*b+cx*z0,X=cy*a+sy*z1,z=-sy*a+cy*z1,s=9/(9-z);return[x+X*s*u,y-Y*s*u,z*u,(i===N-1?F[f].g[3]:RP)*s*u]};
 
@@ -238,9 +247,11 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
 addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[k];for(let i=0;i<N;i++){const on=set?set[i]==='1':false;GT[i]=set?on?1:-1:0;if(on&&zone===2&&B.S[i]===KEEP)B.toss(i,B.TX[i],B.TY[i],G.td*(.8+rnd(i+910)*2.6))}need=true});
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
 
-const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,k=q*Math.min(2,devicePixelRatio||1,maxPx/cw,maxPx/vh,Math.sqrt(maxA/(cw*vh)));let busy=false;
- if(cw!==W||vh!==H||k!==K){if(cw!==W)capped=0;W=cw;H=vh;K=k;cv.width=Math.round(W*K);cv.height=Math.round(H*K);cv.style.width=W+'px';cv.style.height=H+'px';barHad=false;barSig='';measure()}
- const y=scrollY;vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;
+const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,mg=Math.round(vh*.2),ch=Math.max(1,Math.min(vh+2*mg,Math.floor(G.mh))),scr=Math.ceil(pin.offsetHeight)+2,ct=ch+scr,
+ k=q*Math.min(2,devicePixelRatio||1,maxPx/cw,maxPx/ct,Math.sqrt(maxA/(cw*vh)));let busy=false;
+ if(cw!==W||vh!==H||k!==K||ch!==CH||scr!==SCR){if(cw!==W)capped=0;W=cw;H=vh;K=k;Mg=mg;CH=ch;SCR=scr;CT=ct;
+  cv.width=Math.round(W*K);cv.height=Math.round(CT*K);cv.style.width=W+'px';cv.style.height=CT+'px';box.style.height=CH+'px';barHad=false;barSig='';measure()}
+ const y=scrollY;vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;place(y,vh);const oy=T;
  if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));if(Math.abs(y-ph)<.3)ph=y;else busy=true;
  mxs+=(mxp-mxs)*Math.min(1,dt*3);rx=.07+Math.sin(run*.43)*.06;ry=Math.sin(run*.5)*.3+mxs*.5;
  const cuts=[],us=[UN[0]];const put=(o,c)=>{if(!c||us.length>3)return;us.push(fill(us.length,o));cuts.push(c)};
@@ -255,13 +266,13 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
  const P=mix(Math.min(ph,G.s0),ph,sm(gate)),bw=plain?clamp((P-G.s0)/(G.s1-G.s0),0,1):0,gone=G.hy-y+G.hh/2<G.bh;
  if(zone>0||homing)hb=1;else if(gone)hb=1;else if(hb!==bw){hb+=clamp(bw-hb,-dt*2.2,dt*2.2);busy=true}if(!plain&&!gone&&zone===0&&!homing)hb=0;const b=hb;
  const hx=G.hx,hy=G.hy-y,heroOn=hy+G.hh/2>G.bh&&zone===0&&!homing;
- if(heroOn)put(metal(hx,hy,G.u,st.from,st.to,st.to===st.from?0:st.m,b),rect(hx-G.hw/2,Math.max(G.bh,hy-G.hh/2),hx+G.hw/2,hy+G.hh/2));
+ if(heroOn)put(metal(hx,G.hy-oy,G.u,st.from,st.to,st.to===st.from?0:st.m,b),rect(hx-G.hw/2,G.hy-oy-G.hh/2,hx+G.hw/2,Math.min(CH,G.hy-oy+G.hh/2)));
  /* 2 to 6. the beads: see direct() */
  let nb=0,forgeOn=false;
  if(direct(dt,y,vh))busy=true;
- if(zone===4&&hp>=4&&G.fb[3]-y>G.bh&&G.fb[1]-y<H){forgeOn=true;put(metal(G.fx,G.fy-y,G.fu,5,5,0,hm),rect(G.fb[0],Math.max(G.bh,G.fb[1]-y),G.fb[2],G.fb[3]-y))}
- else if(zone>0||homing){const z=[];for(let i=0;i<N;i++)if(B.S[i]){const Y=B.Y[i]-y;if(Y>G.bh-60&&Y<H+60)z.push(i)}
-  if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,0],n*8);n++}for(const i of z){pos.set([B.X[i]*K,(H-B.Y[i]+y)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],0,0],n*8);n++}}}
+ if(zone===4&&hp>=4&&G.fb[3]-y>G.bh&&G.fb[1]-oy<CH){forgeOn=true;put(metal(G.fx,G.fy-oy,G.fu,5,5,0,hm),rect(G.fb[0],G.fb[1]-oy,G.fb[2],Math.min(CH,G.fb[3]-oy)))}
+ else if(zone>0||homing){const z=[];for(let i=0;i<N;i++)if(B.S[i]){const Y=B.Y[i]-oy;if(Y>-60&&Y<CH+60)z.push(i)}
+  if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,0],n*8);n++}for(const i of z){pos.set([B.X[i]*K,(CT-B.Y[i]+oy)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],0,0],n*8);n++}}}
  /* the small one in the bar: drawn under the bar, then copied into its place */
  const go=clamp((ph-G.s1)/(vh*.3),0,1),q0=pin.getBoundingClientRect(),pw=Math.round(q0.width*K),ph0=Math.round(q0.height*K);
  if(pc.width!==pw||pc.height!==ph0){pc.width=pw;pc.height=ph0;barHad=false;barSig=''}
@@ -271,12 +282,14 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
  const now=performance.now(),bm=pinTo===pinFrom?0:pinM,u=go>0&&q0.width>=40?Math.min(q0.height*.285,q0.width*.232)*sm(go):0;
  const bs=u?`${pinFrom},${pinTo},${bm},${u},${rx},${ry},${dark()?1:0},${lvl},${silkVer},${q0.left|0},${q0.top|0},${pw},${ph0}`:'';
  const doBar=!!u&&(!barHad||now-barAt>=33*copyMul&&bs!==barSig);
- let pr=null;if(doBar){pr=rect(q0.left,q0.top,q0.right,q0.bottom);if(pr)put(metal(q0.left+q0.width/2,q0.top+q0.height/2,u,pinFrom,pinTo,bm,0),pr)}
+ let pr=null;if(doBar){const s0=CH+1,cy=s0+q0.height/2;pr=rect(q0.left,s0,q0.right,s0+q0.height);
+  if(pr){const o=metal(q0.left+q0.width/2,cy,u,pinFrom,pinTo,bm,0);o.vb=(CT-cy)*K-(H-q0.top-q0.height/2)*K;put(o,pr)}}
  fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});
  if(dry)return{busy,big:true};
- be.draw(us,cuts,pos,nb,Math.ceil(G.bh*K));
+ be.draw(us,cuts,pos,nb,Math.round(CH*K));
  if(pr){p2.clearRect(0,0,pc.width,pc.height);try{p2.drawImage(cv,pr[0],pr[1],pr[2],pr[3],0,0,pc.width,pc.height)}catch(e){}barAt=now;barSig=bs;barHad=true}
  else if(!u&&barHad){p2.clearRect(0,0,pc.width,pc.height);barSig='';barHad=false}
+ window.__metalDraw={y,T,CH,vh,moves,n:(window.__metalDraw?.n||0)+1};
  return{busy,big:heroOn||nb>0||forgeOn}};
 
 /* ---- start ---- */
