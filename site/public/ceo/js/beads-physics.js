@@ -2,9 +2,9 @@
 window.BEAD_PHYSICS=N=>{
 const F=()=>new Float32Array(N),I=()=>new Uint8Array(N);
 /* what a ball is doing */
-const HID=0,AIR=1,DROP=2,KEEP=3,TUBE=4,PULL=5;
-const o={N,HID,AIR,DROP,KEEP,TUBE,PULL,X:F(),Y:F(),Z:F(),VX:F(),VY:F(),VZ:F(),R:F(),RT:F(),S:I(),T:F(),C:F(),TF:F(),TX:F(),TY:F(),TZ:F(),UP:I(),
- g:1800,floor:1e9,wl:-1e9,wr:1e9,lx:0,tw:10,vt:800,pk:90,pc:12,hit:1,box:null,ptr:null,gate:null,steps:0,pairs:0,ms:0};
+const HID=0,AIR=1,DROP=2,KEEP=3,TUBE=4,PULL=5,FLOW=6;
+const o={N,HID,AIR,DROP,KEEP,TUBE,PULL,FLOW,X:F(),Y:F(),Z:F(),VX:F(),VY:F(),VZ:F(),R:F(),RT:F(),S:I(),T:F(),C:F(),TF:F(),TX:F(),TY:F(),TZ:F(),UP:I(),
+ g:1800,floor:1e9,wl:-1e9,wr:1e9,lx:0,tw:10,vt:800,pk:90,pc:12,hit:1,fv:520,fs:0,fw:10,box:null,ptr:null,gate:null,steps:0,pairs:0,ms:0};
 const{X,Y,Z,VX,VY,VZ,R,RT,S,T,C,TF,TX,TY,TZ,UP}=o,ord=Array.from({length:N},(_,i)=>i),E=.52,sq=Math.sqrt,ab=Math.abs;
 /* throw ball i so that it comes down on its place; lift is how far above the higher end it flies */
 o.toss=(i,tx,ty,lift,v0)=>{TX[i]=tx;TY[i]=ty;S[i]=DROP;T[i]=0;C[i]=0;const g=o.g,up=Math.max(0,Y[i]-ty)+lift;VY[i]=lift>0?-sq(2*g*up):v0||0;
@@ -22,6 +22,7 @@ const sub=h=>{const g=o.g*h,n=ord.length;let live=0;
     const far=dx*dx+dy*dy>R[i]*R[i]*.5;if(!far)T[i]=0;const zt=far&&T[i]>.35?R[i]*2.6:0;VZ[i]+=((zt-Z[i])*300-VZ[i]*26)*h}}
   else if(s===TUBE){live=1;const d=UP[i]?-1:1,w=Math.sin(T[i]*9+i*2.4)*o.tw*.6;VY[i]+=d*2400*h;if(VY[i]*d>o.vt)VY[i]+=(d*o.vt-VY[i])*Math.min(1,8*h);VX[i]+=((o.lx+w-X[i])*240-VX[i]*20)*h;VZ[i]+=((R[i]*3-Z[i])*120-VZ[i]*20)*h;if((Y[i]-TY[i])*d>=0)o.gate&&o.gate(i)}
   else if(s===PULL){live=1;const a=Math.min(1,T[i]/.7),k=o.pk*(.12+.88*a);VX[i]+=((TX[i]-X[i])*k-VX[i]*o.pc)*h;VY[i]+=((TY[i]-Y[i])*k-VY[i]*o.pc)*h;VZ[i]+=((TZ[i]-Z[i])*k-VZ[i]*o.pc)*h}
+  else if(s===FLOW){live=1;const v=o.fv*(.75+.5*((i*.618)%1))+o.fs,w=Math.sin(T[i]*2.3+i*1.9)*o.fw;VY[i]+=(v-VY[i])*Math.min(1,6*h);VX[i]+=((TX[i]+w-X[i])*60-VX[i]*10)*h;VZ[i]+=((R[i]*1.5-Z[i])*80-VZ[i]*14)*h}
   if(!sleep){const v=sq(VX[i]*VX[i]+VY[i]*VY[i]),m=2600;if(v>m){VX[i]*=m/v;VY[i]*=m/v}X[i]+=VX[i]*h;Y[i]+=VY[i]*h;Z[i]+=VZ[i]*h}
   const p=o.ptr;if(p&&s!==HID&&s!==PULL||p&&s===PULL&&o.hit){const dx=X[i]-p[0],dy=Y[i]-p[1],l=sq(dx*dx+dy*dy)+.01;if(l<p[2]){live=1;const f=(1-l/p[2])*p[3]*h;VX[i]+=dx/l*f;VY[i]+=dy/l*f-f*.35;if(s===KEEP&&sleep){X[i]+=VX[i]*h;Y[i]+=VY[i]*h}}}
   /* floor and walls */
