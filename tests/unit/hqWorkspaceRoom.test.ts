@@ -1,7 +1,9 @@
 // [UPM-HQ-03] WorkspaceRoom Durable Object + hq-realtime worker router (no deploy; runtime faked)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signHqRealtimeEvent, signHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { signHqRealtimeEvent, signHqRealtimeTicket, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { createOfficeRealtimeBridge, officeRoomId, toOfficeRealtimeEvent } from '../../server/officeRealtimeBridge.js';
+import { openOfficeLiveStream, roomFrameToSse } from '../../src/dev-hq/exec-slice/officeLiveStream.ts';
 import { handleRealtimeRequest } from '../../workers/hq-realtime/src/router.js';
 import { FakeSocket, fakeNamespace, installFakeRuntime } from './hqRealtimeFakes.ts';
 
@@ -241,4 +243,149 @@ test('[UPM-HQ-03] client message size is measured in bytes', async () => {
   const server = servers.at(-1)!;
   await ns.rooms.get('ws1')!.room.webSocketMessage(server as any, '한'.repeat(400));
   assert.equal(server.closed?.code, 1009, '400 Hangul characters are 1200 bytes');
+});
+
+test('[UPM-HQ-03] office SSE names map to room types; unknown, private or oversized payloads become content-free nudges', () => {
+  assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'approval_update', { id: 'a1' }), {
+    roomId: 'office_invtry-hq',
+    type: 'office.approval',
+    data: { id: 'a1' },
+  });
+  assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'ain_talk_message', { body: 'private room text' }), {
+    roomId: 'office_invtry-hq',
+    type: 'office.nudge',
+    data: { kind: 'ain_talk_message' },
+  });
+  const big = toOfficeRealtimeEvent('invtry-hq', 'office_event', { title: 'x'.repeat(5000) });
+  assert.deepEqual(big, {
+    roomId: 'office_invtry-hq',
+    type: 'office.nudge',
+    data: { kind: 'office_event', tooLarge: true },
+  });
+  assert.equal(toOfficeRealtimeEvent('../evil', 'office_event', {}), null);
+  assert.equal(officeRoomId('acme'), 'office_acme');
+});
+
+test('[UPM-HQ-03] the office bridge is a no-op when realtime is off and signs viewer tickets for the office room when on', async () => {
+  const sent: unknown[] = [];
+  const publisher = async (workspaceId: string, type: string, data: object) => {
+    sent.push([workspaceId, type, data]);
+    return true;
+  };
+  const off = createOfficeRealtimeBridge({ env: {}, publisher });
+  assert.equal(off.isConfigured(), false);
+  assert.equal(await off.publish('invtry-hq', 'office_event', { id: 'e' }), false);
+  assert.equal(await off.issueTicket('invtry-hq'), null);
+  assert.equal(sent.length, 0);
+
+  const on = createOfficeRealtimeBridge({
+    env: { HQ_DO_INTERNAL_SIGNING_KEY: KEY, HQ_REALTIME_ORIGIN: 'https://rt.example' },
+    publisher,
+  });
+  assert.equal(await on.publish('invtry-hq', 'command_update', { id: 'c1' }), true);
+  assert.deepEqual(sent[0], ['office_invtry-hq', 'office.command', { id: 'c1' }]);
+  const issued = await on.issueTicket('invtry-hq');
+  assert.ok(issued);
+  assert.equal(issued.url, 'wss://rt.example/ws');
+  assert.equal(issued.protocols[0], 'hq.v1');
+  const verdict = await verifyHqRealtimeTicket(KEY, issued.ticket);
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.claims?.workspaceId, 'office_invtry-hq');
+  assert.equal(verdict.claims?.role, 'viewer');
+});
+
+test('[UPM-HQ-03] roomFrameToSse skips hello replays, pings, junk and HQ workspace events', () => {
+  assert.deepEqual(roomFrameToSse('{"kind":"hello","events":[{"type":"office.event","data":{}}]}'), []);
+  assert.deepEqual(roomFrameToSse('{"kind":"pong"}'), []);
+  assert.deepEqual(roomFrameToSse('not json'), []);
+  assert.deepEqual(
+    roomFrameToSse('{"kind":"event","event":{"type":"approval.created","data":{}}}'),
+    [],
+    'HQ workspace types are not office events'
+  );
+  assert.deepEqual(
+    roomFrameToSse('{"kind":"event","event":{"type":"office.nudge","data":{"kind":"x"}}}'),
+    [['office_nudge', '{"kind":"x"}']]
+  );
+});
+
+class FakeWs {
+  static last: FakeWs | null = null;
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
+  sent: string[] = [];
+  url: string;
+  protocols: string[];
+  constructor(url: string, protocols: string[]) {
+    this.url = url;
+    this.protocols = protocols;
+    FakeWs.last = this;
+    setTimeout(() => this.onopen?.(), 1);
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {}
+}
+
+test('[UPM-HQ-03] the page uses the room when a ticket is issued (ticket never in URL) and falls back to SSE when realtime is off', async () => {
+  const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+  const ticketOn = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), headers: init?.headers as Record<string, string> });
+    return new Response(
+      JSON.stringify({ ok: true, realtime: true, url: 'wss://rt.example/ws', protocols: ['hq.v1', 'ticket.t'] }),
+      { status: 201 }
+    );
+  }) as typeof fetch;
+  const got: string[] = [];
+  const live = openOfficeLiveStream(
+    'invtry-hq',
+    { 'x-office-read-token': 'r' },
+    { fetchImpl: ticketOn, WebSocketImpl: FakeWs as never, retryMs: [60_000] }
+  );
+  live.addEventListener('connected', () => got.push('connected'));
+  live.addEventListener('approval_update', (m) => got.push(`approval:${m.data}`));
+  await new Promise((r) => setTimeout(r, 20));
+  FakeWs.last!.onmessage?.({
+    data: JSON.stringify({ kind: 'event', event: { type: 'office.approval', data: { id: 'a9' } } }),
+  });
+  live.close();
+  assert.deepEqual(got, ['connected', 'approval:{"id":"a9"}']);
+  assert.equal(calls[0].url, '/api/office-platform/v1/tenants/invtry-hq/ws-ticket');
+  assert.equal(calls[0].headers['x-office-read-token'], 'r');
+  assert.deepEqual(FakeWs.last!.protocols, ['hq.v1', 'ticket.t']);
+  assert.equal(FakeWs.last!.url.includes('ticket'), false, 'the ticket is not in the socket URL');
+
+  const seen: string[] = [];
+  const offFetch = (async (url: string | URL | Request) => {
+    const target = String(url);
+    seen.push(target);
+    if (target.endsWith('/ws-ticket')) {
+      return new Response(JSON.stringify({ ok: true, realtime: false }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, ticket: 'st1' }), { status: 200 });
+  }) as typeof fetch;
+  const sources: string[] = [];
+  class Src {
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(url: string) {
+      sources.push(url);
+    }
+    addEventListener() {}
+    close() {}
+  }
+  const fallback = openOfficeLiveStream(
+    'invtry-hq',
+    { 'x-office-read-token': 'r' },
+    { fetchImpl: offFetch, WebSocketImpl: FakeWs as never, EventSourceImpl: Src as never, retryMs: [60_000] }
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  fallback.close();
+  assert.deepEqual(seen, [
+    '/api/office-platform/v1/tenants/invtry-hq/ws-ticket',
+    '/api/office-platform/v1/tenants/invtry-hq/stream-ticket',
+  ]);
+  assert.deepEqual(sources, ['/api/office-platform/v1/tenants/invtry-hq/stream?ticket=st1']);
 });
