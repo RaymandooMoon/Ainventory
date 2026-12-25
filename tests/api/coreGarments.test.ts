@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import {
+  type CoreApiContext,
+  type TestUser,
+  LIVE_FRAME_B,
+  MAX_IMAGE_BYTES,
+  MAX_RECEIPT_BYTES,
+  OFFICIAL_TOKEN_TTL_MS,
+  TINY_PNG_DATA_URL,
+  baseGarment,
+  makeImageDataUrl,
+  makeOfficialSnapshot,
+  startCoreApiServer,
+} from '../helpers/coreApi.ts';
+
+const GENERAL_VISION_ERR = 'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+const FAKE_KEY = 'fake-gemini-key-for-core-tests';
+
+function assertFields(actual: Record<string, any>, expected: Record<string, unknown>, label: string) {
+  for (const [key, value] of Object.entries(expected)) {
+    assert.deepEqual(actual[key], value, `${label}.${key}`);
+  }
+}
+
+describe('core garment registration flows', () => {
+  let ctx: CoreApiContext;
+  let alice: TestUser;
+  let bob: TestUser;
+  let siteDemoToken = '';
+
+  before(async () => {
+    ctx = await startCoreApiServer();
+    alice = await ctx.registerUser('core-alice@example.com', 'Alice');
+    bob = await ctx.registerUser('core-bob@example.com', 'Bob');
+    siteDemoToken = await ctx.loginSiteDemo();
+  });
+
+  after(async () => {
+    await ctx.close();
+  });
+
+  it('2. validates name, category, status, price, wear_count, and memo on POST /garments', async () => {
+    const cases: Array<{
+      name: string;
+      closet?: string;
+      body: Record<string, unknown>;
+      status: number;
+      code?: string;
+      expect?: Record<string, unknown>;
+    }> = [
+      { name: 'blank name', body: { name: '' }, status: 400 },
+      { name: 'whitespace name', body: { name: '   ' }, status: 400 },
+      { name: 'null name', body: { name: null }, status: 400 },
+      { name: 'missing name', body: { name: undefined }, status: 400 },
+      { name: 'zero name', body: { name: 0 }, status: 400 },
+      { name: 'name 120 chars', body: { name: 'a'.repeat(120) }, status: 201, expect: { name: 'a'.repeat(120) } },
+      { name: 'name 121 chars', body: { name: 'a'.repeat(121) }, status: 201, expect: { name: 'a'.repeat(120) } },
+      { name: 'blank category', body: { category: '' }, status: 400, code: 'CATEGORY_REQUIRED' },
+      { name: 'whitespace category', body: { category: '   ' }, status: 400, code: 'CATEGORY_REQUIRED' },
+      { name: 'status active', body: { status: 'active' }, status: 201, expect: { status: 'active' } },
+      { name: 'status trimmed case', body: { status: '  Donated  ' }, status: 201, expect: { status: 'donated' } },
+      { name: 'status sold', body: { status: 'sold' }, status: 201, expect: { status: 'sold' } },
+      { name: 'status archived', body: { status: 'archived' }, status: 201, expect: { status: 'archived' } },
+      { name: 'status blank', body: { status: '' }, status: 400, code: 'INVALID_GARMENT_STATUS' },
+      { name: 'status unknown', body: { status: 'pending' }, status: 400, code: 'INVALID_GARMENT_STATUS' },
+      { name: 'status null', body: { status: null }, status: 400, code: 'INVALID_GARMENT_STATUS' },
+      { name: 'status number', body: { status: 1 }, status: 400, code: 'INVALID_GARMENT_STATUS' },
+      { name: 'wishlist overrides status and wear', closet: alice.wishlistClosetKey, body: { status: 'bad', wear_count: 5 }, status: 201, expect: { status: 'wishlist', wear_count: 0 } },
+      { name: 'negative price clamps to 0', body: { price: -1 }, status: 201, expect: { price: 0 } },
+      { name: 'string price clamps to 0', body: { price: 'abc' }, status: 201, expect: { price: 0 } },
+      { name: 'zero price kept', body: { price: 0 }, status: 201, expect: { price: 0 } },
+      { name: 'positive price kept', body: { price: 1 }, status: 201, expect: { price: 1 } },
+      { name: 'negative wear_count clamps to 0', body: { wear_count: -1 }, status: 201, expect: { wear_count: 0 } },
+      { name: 'string wear_count clamps to 0', body: { wear_count: 'abc' }, status: 201, expect: { wear_count: 0 } },
+      { name: 'positive wear_count kept', body: { wear_count: 3 }, status: 201, expect: { wear_count: 3 } },
+      { name: 'memo 500 chars', body: { memo: 'm'.repeat(500) }, status: 201, expect: { memo: 'm'.repeat(500) } },
+      { name: 'memo 501 chars truncated', body: { memo: 'm'.repeat(501) }, status: 201, expect: { memo: 'm'.repeat(500) } },
+      { name: 'empty memo overrides notes', body: { memo: '', notes: 'keep' }, status: 201, expect: { notes: '' } },
+      { name: 'notes fallback truncated', body: { notes: '  ' + 'n'.repeat(501) }, status: 201, expect: { notes: 'n'.repeat(500) } },
+    ];
+    for (const tc of cases) {
+      const res = await ctx.request('POST', '/api/garments', {
+        token: alice.token,
+        body: baseGarment(tc.closet ?? alice.defaultCloset, tc.body),
+      });
+      assert.equal(res.status, tc.status, tc.name);
+      if (tc.code) assert.equal(res.body.code, tc.code, tc.name);
+      if (tc.expect) assertFields(res.body.garment, tc.expect, tc.name);
+    }
+  });
+
+  it('3. enforces official_lookup_token ownership, expiry boundary, size, and field locking', async () => {
+    const t0 = Date.now();
+    const aliceToken = await ctx.withFixedNow(t0, async () =>
+      ctx.official.issueOfficialSnapshotToken(alice.id, makeOfficialSnapshot())
+    );
+    const cases: Array<{
+      name: string;
+      actor: string;
+      now?: number;
+      body: Record<string, unknown>;
+      status: number;
+      code?: string;
+      expect?: Record<string, unknown>;
+    }> = [
+      { name: 'forged token', actor: alice.token, body: { official_lookup_token: 'off_forged', size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
+      { name: 'wrong type token', actor: alice.token, body: { official_lookup_token: 123, size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
+      { name: 'another member token', actor: bob.token, body: { official_lookup_token: aliceToken, size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
+      { name: 'blank size', actor: alice.token, now: t0, body: { official_lookup_token: aliceToken, size: '' }, status: 400 },
+      { name: 'null size', actor: alice.token, now: t0, body: { official_lookup_token: aliceToken, size: null }, status: 400 },
+      { name: 'disallowed size', actor: alice.token, now: t0, body: { official_lookup_token: aliceToken, size: 'XXXL' }, status: 400 },
+      {
+        name: 'valid 1ms before expiry overrides tamper',
+        actor: alice.token,
+        now: t0 + OFFICIAL_TOKEN_TTL_MS - 1,
+        body: { closet_owner: alice.defaultCloset, official_lookup_token: aliceToken, size: 'M', name: 'TAMPER', brand: 'FAKE', official_locked: 0 },
+        status: 201,
+        expect: { closet_owner: alice.wishlistClosetKey, official_locked: true, name: '메리노 울 니트', brand: 'COS', ownership_proof_method: 'none' },
+      },
+      { name: 'expired at TTL', actor: alice.token, now: t0 + OFFICIAL_TOKEN_TTL_MS, body: { official_lookup_token: aliceToken, size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
+      {
+        name: 'whitespace token falls back to unlocked existing',
+        actor: alice.token,
+        body: { closet_owner: alice.defaultCloset, name: '일반 셔츠', category: 'top', official_lookup_token: '   ', official_locked: 1 },
+        status: 201,
+        expect: { official_locked: false, acquisition_type: 'existing' },
+      },
+    ];
+    for (const tc of cases) {
+      const run = () => ctx.request('POST', '/api/garments', { token: tc.actor, body: tc.body });
+      const res = tc.now !== undefined ? await ctx.withFixedNow(tc.now, run) : await run();
+      assert.equal(res.status, tc.status, tc.name);
+      if (tc.code) assert.equal(res.body.code, tc.code, tc.name);
+      if (tc.expect) assertFields(res.body.garment, tc.expect, tc.name);
+    }
+  });
+
+  it('4. enforces ownership proof, replay blocking, and receipt limits for official closet saves', async () => {
+    const snap = () => ctx.official.issueOfficialSnapshotToken(alice.id, makeOfficialSnapshot());
+    const aliceProof = await ctx.mintCaptureProof(alice.token);
+    const bobProof = await ctx.mintCaptureProof(bob.token);
+    const storeCheckProof = await ctx.mintCaptureProof(alice.token, 'store_check');
+    const fakeMagic = `data:image/png;base64,${Buffer.alloc(40, 0).toString('base64')}`;
+
+    const cases: Array<{
+      name: string;
+      body: Record<string, unknown>;
+      status: number;
+      code?: string;
+      expect?: Record<string, unknown>;
+    }> = [
+      { name: 'closet save without proof', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M' }, status: 403, code: 'OWNERSHIP_PROOF_REQUIRED' },
+      { name: 'whitespace proof tokens', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: '  ', receipt_image_data: '  ' }, status: 403, code: 'OWNERSHIP_PROOF_REQUIRED' },
+      { name: 'missing proof image', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: aliceProof.token }, status: 422, code: 'POSSESSION_PROOF_IMAGE_REQUIRED' },
+      { name: 'forged proof token', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: 'pop1.bad.sig', original_front_data: aliceProof.frameA }, status: 422, code: 'POSSESSION_PROOF_INVALID' },
+      { name: 'wrong user proof token', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: bobProof.token, original_front_data: bobProof.frameA }, status: 403, code: 'POSSESSION_PROOF_USER_MISMATCH' },
+      { name: 'wrong purpose proof token', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: storeCheckProof.token, original_front_data: storeCheckProof.frameA }, status: 422, code: 'POSSESSION_PROOF_PURPOSE_MISMATCH' },
+      { name: 'mismatched proof image hash', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: aliceProof.token, original_front_data: LIVE_FRAME_B }, status: 422, code: 'POSSESSION_PROOF_HASH_MISMATCH' },
+      { name: 'valid live camera proof', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: aliceProof.token, original_front_data: aliceProof.frameA }, status: 201, expect: { ownership_proof_method: 'live_camera' } },
+      { name: 'reused live camera proof', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: aliceProof.token, original_front_data: aliceProof.frameA }, status: 409, code: 'POSSESSION_PROOF_REPLAYED' },
+      { name: 'receipt invalid text', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: 'not-an-image' }, status: 400, code: 'INVALID_RECEIPT_IMAGE' },
+      { name: 'receipt invalid magic', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: fakeMagic }, status: 400, code: 'INVALID_RECEIPT_IMAGE' },
+      { name: 'receipt too short (<32B)', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', 20) }, status: 400, code: 'INVALID_RECEIPT_IMAGE' },
+      { name: 'receipt exactly 4MB', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', MAX_RECEIPT_BYTES) }, status: 201, expect: { ownership_proof_method: 'receipt' } },
+      { name: 'receipt 4MB + 1 byte', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', receipt_image_data: makeImageDataUrl('png', MAX_RECEIPT_BYTES + 1) }, status: 413, code: 'RECEIPT_IMAGE_TOO_LARGE' },
+    ];
+    for (const tc of cases) {
+      const res = await ctx.request('POST', '/api/garments', { token: alice.token, body: tc.body });
+      assert.equal(res.status, tc.status, tc.name);
+      if (tc.code) assert.equal(res.body.code, tc.code, tc.name);
+      if (tc.expect) assertFields(res.body.garment, tc.expect, tc.name);
+    }
+  });
+
+  it('5. isolates member closets, sample account, and foreign upload attachments', async () => {
+    const bobUpload = await ctx.request('POST', '/api/garments', {
+      token: bob.token,
+      body: baseGarment(bob.defaultCloset, { image_data: TINY_PNG_DATA_URL }),
+    });
+    assert.equal(bobUpload.status, 201);
+    const bobUrl = String(bobUpload.body.garment.image_url);
+    const bobFile = path.basename(bobUrl);
+
+    const cases: Array<{
+      name: string;
+      method: string;
+      url: string;
+      token?: string;
+      headers?: Record<string, string>;
+      body?: Record<string, unknown>;
+      status: number;
+      code?: string;
+    }> = [
+      { name: 'anon POST /garments', method: 'POST', url: '/api/garments', body: baseGarment(alice.defaultCloset), status: 401 },
+      { name: 'sample guest POST /garments', method: 'POST', url: '/api/garments', headers: { 'X-Demo-Mode': 'sample' }, body: baseGarment('sample'), status: 401 },
+      { name: 'site_demo POST /garments', method: 'POST', url: '/api/garments', token: siteDemoToken, body: baseGarment('sample'), status: 403, code: 'PERMISSION_DENIED' },
+      { name: 'site_demo GET sample', method: 'GET', url: '/api/garments?closet=sample', token: siteDemoToken, status: 200 },
+      { name: 'site_demo GET member closet', method: 'GET', url: `/api/garments?closet=${alice.defaultCloset}`, token: siteDemoToken, status: 403 },
+      { name: 'anon POST vision-analyze', method: 'POST', url: '/api/garments/vision-analyze', body: { front_image: TINY_PNG_DATA_URL }, status: 401 },
+      { name: 'site_demo POST vision-analyze', method: 'POST', url: '/api/garments/vision-analyze', token: siteDemoToken, body: { front_image: TINY_PNG_DATA_URL }, status: 403, code: 'PERMISSION_DENIED' },
+      { name: 'alice POST bob closet', method: 'POST', url: '/api/garments', token: alice.token, body: baseGarment(bob.defaultCloset), status: 403 },
+      { name: 'alice POST bob wishlist', method: 'POST', url: '/api/garments', token: alice.token, body: baseGarment(bob.wishlistClosetKey), status: 403 },
+      { name: 'alice POST sample', method: 'POST', url: '/api/garments', token: alice.token, body: baseGarment('sample'), status: 403 },
+      { name: 'alice GET bob closet', method: 'GET', url: `/api/garments?closet=${bob.defaultCloset}`, token: alice.token, status: 403 },
+      { name: 'alice GET bob wishlist', method: 'GET', url: `/api/garments?closet=${bob.wishlistClosetKey}`, token: alice.token, status: 403 },
+      { name: 'alice uses bob image_url', method: 'POST', url: '/api/garments', token: alice.token, body: baseGarment(alice.defaultCloset, { image_url: bobUrl }), status: 403 },
+      { name: 'alice uses bob back_image_url', method: 'POST', url: '/api/garments', token: alice.token, body: baseGarment(alice.defaultCloset, { back_image_url: bobUrl }), status: 403 },
+      { name: 'alice signed-url bob file', method: 'GET', url: `/api/uploads/signed-url/${bobFile}`, token: alice.token, status: 404 },
+      { name: 'site_demo signed-url bob file', method: 'GET', url: `/api/uploads/signed-url/${bobFile}`, token: siteDemoToken, status: 403 },
+      { name: 'bob signed-url own file', method: 'GET', url: `/api/uploads/signed-url/${bobFile}`, token: bob.token, status: 200 },
+    ];
+    for (const tc of cases) {
+      const res = await ctx.request(tc.method, tc.url, { token: tc.token, headers: tc.headers, body: tc.body });
+      assert.equal(res.status, tc.status, tc.name);
+      if (tc.code) assert.equal(res.body.code, tc.code, tc.name);
+    }
+  });
+
+  it('7. validates image data URL limits/types and resolveOwnedUploadUrl ownership', async () => {
+    const decodeCases: Array<{ name: string; input: unknown; ok: boolean; status?: number; ext?: string }> = [
+      { name: 'PNG exact 5MB', input: makeImageDataUrl('png', MAX_IMAGE_BYTES), ok: true, ext: 'png' },
+      { name: 'PNG 5MB + 1B', input: makeImageDataUrl('png', MAX_IMAGE_BYTES + 1), ok: false, status: 413 },
+      { name: 'JPEG exact 5MB', input: makeImageDataUrl('jpeg', MAX_IMAGE_BYTES), ok: true, ext: 'jpg' },
+      { name: 'JPEG 5MB + 1B', input: makeImageDataUrl('jpeg', MAX_IMAGE_BYTES + 1), ok: false, status: 413 },
+      { name: 'WebP exact 5MB', input: makeImageDataUrl('webp', MAX_IMAGE_BYTES), ok: true, ext: 'webp' },
+      { name: 'WebP 5MB + 1B', input: makeImageDataUrl('webp', MAX_IMAGE_BYTES + 1), ok: false, status: 413 },
+      { name: 'image/jpg mime alias', input: makeImageDataUrl('jpeg', 64, 0x42, 'image/jpg'), ok: true, ext: 'jpg' },
+      { name: 'svg mime rejected', input: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', ok: false, status: 400 },
+      { name: 'gif mime rejected', input: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', ok: false, status: 400 },
+      { name: 'non-image mime', input: 'data:text/plain;base64,aGVsbG8=', ok: false, status: 400 },
+      { name: 'empty string', input: '', ok: false, status: 400 },
+      { name: 'null input', input: null, ok: false, status: 400 },
+      { name: 'number input', input: 42, ok: false, status: 400 },
+      { name: 'corrupt base64 chars', input: 'data:image/png;base64,!!!invalid!!!', ok: false, status: 400 },
+      { name: 'empty base64 payload', input: 'data:image/png;base64,', ok: false, status: 400 },
+      { name: 'bad magic bytes', input: 'data:image/png;base64,AAAA', ok: false, status: 400 },
+      { name: 'truncated PNG header', input: 'data:image/png;base64,iVBORw==', ok: false, status: 400 },
+    ];
+    for (const tc of decodeCases) {
+      const res = ctx.media.validateAndDecodeDataUrl(tc.input);
+      assert.equal(res.ok, tc.ok, tc.name);
+      if (tc.ok) assert.equal(res.ext, tc.ext, tc.name);
+      else assert.equal(res.status, tc.status, tc.name);
+    }
+
+    await ctx.db
+      .prepare('INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, receipt_image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(alice.defaultCloset, 'Receipt', 'top', 'shirt', '백', '#FFFFFF', '/seed/white-shirt.jpg', '/uploads/receipt-owned-a.png');
+    await ctx.db
+      .prepare('INSERT INTO shopping_checks (closet_owner, image_url, candidate_name, category, subcategory, color_name, color_hex, verdict) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(alice.defaultCloset, '/uploads/check-owned-a.webp', 'Check', 'top', 'shirt', '백', '#FFFFFF', 'buy');
+
+    const ownUuid = `/uploads/${alice.defaultCloset}-11111111-1111-4111-8111-111111111111.png`;
+    const bobUuid = `/uploads/${bob.defaultCloset}-22222222-2222-4222-8222-222222222222.png`;
+    const urlCases: Array<{ name: string; url: string; owner: string; ok: boolean; status?: number }> = [
+      { name: 'traversal blocked', url: '/uploads/../secret.png', owner: alice.defaultCloset, ok: false, status: 400 },
+      { name: 'nested path blocked', url: '/uploads/sub/file.png', owner: alice.defaultCloset, ok: false, status: 400 },
+      { name: 'bad ext svg', url: '/uploads/file.svg', owner: alice.defaultCloset, ok: false, status: 400 },
+      { name: 'jpeg ext rejected', url: '/uploads/file.jpeg', owner: alice.defaultCloset, ok: false, status: 400 },
+      { name: 'own UUID prefix', url: ownUuid, owner: alice.defaultCloset, ok: true },
+      { name: 'other UUID prefix', url: bobUuid, owner: alice.defaultCloset, ok: false, status: 403 },
+      { name: 'own garments receipt ref', url: '/uploads/receipt-owned-a.png', owner: alice.defaultCloset, ok: true },
+      { name: 'other garments receipt ref', url: '/uploads/receipt-owned-a.png', owner: bob.defaultCloset, ok: false, status: 403 },
+      { name: 'own shopping_checks ref', url: '/uploads/check-owned-a.webp', owner: alice.defaultCloset, ok: true },
+      { name: 'other shopping_checks ref', url: '/uploads/check-owned-a.webp', owner: bob.defaultCloset, ok: false, status: 403 },
+      { name: 'unowned upload ref', url: '/uploads/unknown-owner.png', owner: alice.defaultCloset, ok: false, status: 403 },
+    ];
+    for (const tc of urlCases) {
+      const res = await ctx.media.saveDataUrlImage(tc.url, tc.owner, '');
+      assert.equal(res.ok, tc.ok, tc.name);
+      if (tc.ok) assert.equal(res.url, tc.url, tc.name);
+      else assert.equal(res.status, tc.status, tc.name);
+    }
+  });
+
+  it.todo('8. cleans up saved front/receipt files and keeps proof unused when back photo or DB fails (see CHANGES1.md Looks wrong)');
+
+  it('9. checks API key first and validates photo requirements, 3-tag cap, and 5 MB limits in analyzeGarmentPhotos', async () => {
+    await ctx.withGeminiMock(null, null, async () => {
+      await assert.rejects(() => ctx.vision.analyzeGarmentPhotos({}), (err: Error & { status?: number }) => err.status === 503);
+      const res = await ctx.request('POST', '/api/garments/vision-analyze', { token: alice.token, body: {} });
+      assert.equal(res.status, 503);
+      assert.equal(res.body.error, GENERAL_VISION_ERR);
+    });
+
+    const png5mb = makeImageDataUrl('png', MAX_IMAGE_BYTES);
+    const png5mbPlus1 = makeImageDataUrl('png', MAX_IMAGE_BYTES + 1);
+    const reply = JSON.stringify({ name_ko: '니트', category: 'top', subcategory: 'knit', color_name: '흑', color_hex: '#111111', material: 'Wool', seasons: ['겨울'] });
+    const cases: Array<{ name: string; input: Record<string, unknown>; status?: number; parts?: number; hasTag?: boolean; hasBack?: boolean }> = [
+      { name: 'empty input', input: {}, status: 400 },
+      { name: 'back only', input: { backImage: TINY_PNG_DATA_URL }, status: 400 },
+      { name: 'bad front string', input: { frontImage: 'bad' }, status: 400 },
+      { name: 'front 5MB + 1B', input: { frontImage: png5mbPlus1 }, status: 400 },
+      { name: 'tag 5MB + 1B alone', input: { tagImages: [png5mbPlus1] }, status: 400 },
+      { name: 'tagImages wrong type', input: { tagImages: 'not-array' }, status: 400 },
+      { name: 'tag only succeeds', input: { tagImages: [TINY_PNG_DATA_URL] }, parts: 1, hasTag: true, hasBack: false },
+      { name: 'front exact 5MB', input: { frontImage: png5mb }, parts: 1, hasTag: false, hasBack: false },
+      { name: 'tag exact 5MB', input: { tagImages: [png5mb] }, parts: 1, hasTag: true, hasBack: false },
+      { name: 'front + 3 tags', input: { frontImage: TINY_PNG_DATA_URL, tagImages: Array(3).fill(TINY_PNG_DATA_URL) }, parts: 4, hasTag: true, hasBack: false },
+      { name: 'front + 4 tags capped at 3', input: { frontImage: TINY_PNG_DATA_URL, tagImages: Array(4).fill(TINY_PNG_DATA_URL) }, parts: 4, hasTag: true, hasBack: false },
+      { name: 'front + back + 4 tags', input: { frontImage: TINY_PNG_DATA_URL, backImage: TINY_PNG_DATA_URL, tagImages: Array(4).fill(TINY_PNG_DATA_URL) }, parts: 5, hasTag: true, hasBack: true },
+    ];
+    for (const tc of cases) {
+      let seenParts = 0;
+      await ctx.withGeminiMock(FAKE_KEY, async (req) => {
+        seenParts = req.contents.parts.filter((p: Record<string, unknown>) => 'inlineData' in p).length;
+        return { text: reply };
+      }, async () => {
+        if (tc.status === 400) {
+          await assert.rejects(() => ctx.vision.analyzeGarmentPhotos(tc.input), (err: Error & { status?: number }) => err.status === 400, tc.name);
+        } else {
+          const out = await ctx.vision.analyzeGarmentPhotos(tc.input);
+          assert.equal(seenParts, tc.parts, tc.name);
+          assert.equal(out.has_tag_images, tc.hasTag, tc.name);
+          assert.equal(out.has_back_image, tc.hasBack, tc.name);
+        }
+      });
+    }
+  });
+
+  it('10. cleans vision enums/numbers, returns 502 on broken JSON, and scrubs secret names on 4xx', async () => {
+    for (const rawText of ['not json {{{', '', 'null', '123', '"str"']) {
+      await ctx.withGeminiMock(FAKE_KEY, async () => ({ text: rawText }), async () => {
+        await assert.rejects(
+          () => ctx.vision.analyzeGarmentPhotos({ frontImage: TINY_PNG_DATA_URL }),
+          (err: Error & { status?: number }) => err.status === 502,
+          `direct:${rawText}`
+        );
+        const res = await ctx.request('POST', '/api/garments/vision-analyze', {
+          token: alice.token,
+          body: { front_image: TINY_PNG_DATA_URL },
+        });
+        assert.equal(res.status, 502, `route:${rawText}`);
+        assert.equal(res.body.error, GENERAL_VISION_ERR, `msg:${rawText}`);
+      });
+    }
+
+    const cleanCases: Array<{ name: string; input: Record<string, unknown>; rawText: string; expect: Record<string, unknown>; extra?: (o: Record<string, any>) => void }> = [
+      {
+        name: 'invalid enums, low clamps, bad care_profile',
+        input: { frontImage: TINY_PNG_DATA_URL },
+        rawText: JSON.stringify({ name_ko: '  ', name_en: '', category: 'spaceship', subcategory: '', color_name: ' ', color_hex: '#12345', material: 'Unobtanium', seasons: ['화성'], thickness: 'ultra', fit: 'baggy', texture_feel: 'rough', style_mood: 'goth', formality: 'blacktie', min_temp: -50, max_temp: -50, brand: 'A', product_code: 'AB', care_profile: { wash_method: 'boil', water_temp_c: 45, tumble_dry: 'lava', bleach: 'acid', iron: 'torch', color_bleed_risk: 'high2', color_group: 'rainbow', needs_laundry_net: 'yes' } }),
+        expect: { name_ko: '새 아이템', name_en: 'New Garment', category: null, color_hex: '', material: '', missing_fields: ['category', 'subcategory', 'color_name', 'color_hex', 'material', 'seasons'], thickness: 'medium', fit: 'regular', texture_feel: 'soft', style_mood: 'minimal', formality: 'smart', min_temp: -20, max_temp: -10, care_profile: null, has_identifiable_product: false },
+      },
+      {
+        name: 'fenced JSON, upper clamps, normalization, care_label_scan',
+        input: { frontImage: TINY_PNG_DATA_URL, tagImages: [TINY_PNG_DATA_URL] },
+        rawText: '```json\n' + JSON.stringify({ name_ko: '가'.repeat(125), name_en: 'e'.repeat(125), category: 'BOTTOM', subcategory: 'Trousers', color_name: '올리브', color_hex: '#abc', material: '코듀로이 면', material_composition: '면 98%', seasons: ['화성', '봄', '봄', '여름'], min_temp: 99, max_temp: 99, brand: 'CO', garment_details: { waist_type: 'elastic' }, care_profile: { wash_method: 'hand_wash', water_temp_c: 0, needs_laundry_net: true } }) + '\n```',
+        expect: { name_ko: '가'.repeat(120), name_en: 'e'.repeat(120), category: 'bottom', subcategory: 'trousers', color_hex: '#AABBCC', material: 'Corduroy', seasons: ['봄', '여름'], missing_fields: [], min_temp: 35, max_temp: 42, care_profile: { washMethod: 'hand_wash', waterTempC: 0, needsLaundryNet: true, source: 'care_label_scan' }, has_identifiable_product: true },
+        extra: (o) => assert.equal(o.garment_details.belt_compatible, false),
+      },
+      {
+        name: 'non-numeric temps fallback and inferred care source',
+        input: { frontImage: TINY_PNG_DATA_URL },
+        rawText: JSON.stringify({ category: 'top', subcategory: 'knit', color_name: '흑', color_hex: '#111111', material: 'Wool', seasons: ['겨울'], min_temp: 'bad', max_temp: 'bad', care_profile: { wash_method: 'wool_delicate', water_temp_c: true } }),
+        expect: { min_temp: 8, max_temp: 22, care_profile: { washMethod: 'wool_delicate', source: 'inferred' } },
+        extra: (o) => assert.equal('belt_compatible' in o.garment_details, false),
+      },
+    ];
+    for (const tc of cleanCases) {
+      await ctx.withGeminiMock(FAKE_KEY, async () => ({ text: tc.rawText }), async () => {
+        const out = await ctx.vision.analyzeGarmentPhotos(tc.input);
+        assertFields(out, tc.expect, tc.name);
+        if (tc.extra) tc.extra(out);
+      });
+    }
+
+    const secretCases = [
+      { message: 'Invalid GEMINI_API_KEY value', expected: GENERAL_VISION_ERR },
+      { message: 'Bad MY_AUTH_TOKEN leaked', expected: GENERAL_VISION_ERR },
+      { message: 'Exposed OAUTH_SECRET here', expected: GENERAL_VISION_ERR },
+      { message: '사진 해상도가 낮아요.', expected: '사진 해상도가 낮아요.' },
+    ];
+    for (const tc of secretCases) {
+      await ctx.withGeminiMock(FAKE_KEY, async () => {
+        throw Object.assign(new Error(tc.message), { status: 400 });
+      }, async () => {
+        const res = await ctx.request('POST', '/api/garments/vision-analyze', {
+          token: alice.token,
+          body: { front_image: TINY_PNG_DATA_URL },
+        });
+        assert.equal(res.status, 400, tc.message);
+        assert.equal(res.body.error, tc.expected, tc.message);
+      });
+    }
+  });
+});
