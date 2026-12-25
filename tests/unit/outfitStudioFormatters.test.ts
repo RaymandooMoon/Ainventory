@@ -7,6 +7,7 @@ import {
   parseSeasons,
   resolveBagCarryBadge,
   resolveEffectiveStudioWeather,
+  weatherForDressing,
   resolveGarmentDisplayName,
   resolveGarmentInspectorSpecs,
   resolveInspectorMaterialLabel,
@@ -141,6 +142,18 @@ describe('outfitStudioFormatters (pure studio formatting & weather resolution)',
       carryStyle: 'hand_only',
       label: '끈 없음 · 핸드캐리',
     });
+  });
+
+  it('dresses every look with one stand-in temperature when the weather could not be read', () => {
+    const unread = resolveEffectiveStudioWeather(
+      { scenarioKey: 'live', weatherUnavailable: true },
+      'live',
+      'today'
+    );
+    assert.equal(unread.reading, 'unavailable');
+    assert.equal(weatherForDressing(unread).avgTemp, 13);
+    const read = { reading: 'live', avgTemp: -4 };
+    assert.equal(weatherForDressing(read), read);
   });
 
   it('resolves effective studio weather across all 8 scenario overrides and live fallback', () => {

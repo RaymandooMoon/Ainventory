@@ -1,3 +1,12 @@
+import { HOURLY_FORECAST_PARAM, pickHourlyForecastSlots } from '../shared/hourlyForecast.js';
+
+export interface HourlyForecastSlot {
+  readonly hour: 8 | 14 | 19;
+  readonly tempC: number;
+  readonly feelsLikeC?: number;
+  readonly precipProb?: number;
+}
+
 export interface DirectOpenMeteoOptions {
   readonly cityKey: string;
   readonly cityName: string;
@@ -38,6 +47,7 @@ export interface DirectOpenMeteoWeather {
   readonly humidity: number | null;
   readonly sunrise: string | null;
   readonly sunset: string | null;
+  readonly hourlySlots?: readonly HourlyForecastSlot[];
   readonly shortwaveRadiationSum?: number;
   readonly cloudCover?: number;
   readonly visibilityM?: number;
@@ -160,6 +170,7 @@ export function buildOpenMeteoForecastUrl(lat: number, lon: number): string {
     `https://api.open-meteo.com/v1/forecast?latitude=${safeLat}&longitude=${safeLon}` +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset,shortwave_radiation_sum' +
     '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,snowfall,direct_radiation,diffuse_radiation' +
+    `&hourly=${HOURLY_FORECAST_PARAM}` +
     '&timezone=auto&forecast_days=3'
   );
 }
@@ -234,6 +245,12 @@ interface RawOpenMeteoPayload {
     direct_radiation?: number | null;
     diffuse_radiation?: number | null;
   };
+  hourly?: {
+    time?: (string | null)[];
+    temperature_2m?: (number | null)[];
+    apparent_temperature?: (number | null)[];
+    precipitation_probability?: (number | null)[];
+  };
 }
 
 export function parseOpenMeteoForecastPayload(
@@ -299,6 +316,10 @@ export function parseOpenMeteoForecastPayload(
   const currentSnowfallNum = cur ? toFiniteOrNull(cur.snowfall) : null;
   const currentSnowfallVal = currentSnowfallNum !== null ? currentSnowfallNum : undefined;
   const shortwaveNum = toFiniteOrNull(daily.shortwave_radiation_sum?.[idx]);
+  const hourlySlots: HourlyForecastSlot[] = pickHourlyForecastSlots(json.hourly, {
+    date: forecastDate,
+    timezone: responseTimezone,
+  });
   const cloudCoverNum = cur ? toFiniteOrNull(cur.cloud_cover) : null;
   const visibilityNum = cur ? toFiniteOrNull(cur.visibility) : null;
   const directRadNum = cur ? toFiniteOrNull(cur.direct_radiation) : null;
@@ -353,6 +374,7 @@ export function parseOpenMeteoForecastPayload(
     humidity,
     sunrise: typeof daily.sunrise?.[idx] === 'string' ? daily.sunrise[idx] : null,
     sunset: typeof daily.sunset?.[idx] === 'string' ? daily.sunset[idx] : null,
+    ...(hourlySlots.length > 0 ? { hourlySlots } : {}),
     shortwaveRadiationSum: shortwaveNum !== null ? shortwaveNum : undefined,
     cloudCover: cloudCoverNum !== null ? Math.round(cloudCoverNum) : undefined,
     visibilityM: visibilityNum !== null ? Math.round(visibilityNum) : undefined,

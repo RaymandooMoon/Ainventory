@@ -8,14 +8,45 @@
  */
 
 import { getServerGoogleMapsApiKey } from './mapsProxyService.js';
+import { consumeDistributedRateLimit } from './rateLimitStore.js';
 
 const WEATHER_API_BASE = 'https://weather.googleapis.com/v1';
 const MAPS_SOLUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 const REQUEST_TIMEOUT_MS = 6500;
-const WEATHER_TTL_MS = 20 * 60 * 1000; // 20 minutes
+// Google bills each call past 10,000 a month. One hour for the weather and 30 minutes for official
+// alerts keeps one busy place near 96 calls a day.
+const WEATHER_TTL_MS = 60 * 60 * 1000;
 const ALERTS_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MAX_CACHE_ENTRIES = 80;
+// Google gives 10,000 free calls a month and bills the rest. One refresh is at most 3 calls, so
+// 96 refreshes a day is at most 288 calls a day and 8,928 in a 31-day month, for all places and servers.
+export const GOOGLE_WEATHER_REFRESHES_PER_DAY = 96;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Counts one refresh in the shared database, before Google is asked. With no count there is no call:
+ * an unreachable database means the free source, never an uncounted bill.
+ */
+export async function takeGoogleWeatherRefresh(database, nowMs = Date.now()) {
+  try {
+    // Google's free month is counted on Pacific time, so the days are too.
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(nowMs));
+    const used = await consumeDistributedRateLimit(database, `google-weather:${day}`, {
+      maxCount: GOOGLE_WEATHER_REFRESHES_PER_DAY,
+      windowMs: 48 * 60 * 60 * 1000,
+      nowMs,
+    });
+    return used.allowed === true;
+  } catch (err) {
+    console.warn('[Weather] Google call not counted, so not made:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+/** Tests replace `take`; the database is loaded only when a call is really about to be made. */
+export const googleWeatherBudget = {
+  take: async () => takeGoogleWeatherRefresh((await import('./db.js')).default),
+};
 
 const weatherCache = new Map();
 const alertsCache = new Map();
@@ -545,6 +576,11 @@ export async function fetchGoogleWeatherSnapshot({
   if (cachedAlerts && now - cachedAlerts.fetchedAt >= ALERTS_TTL_MS) {
     alertsCache.delete(weatherCacheKey);
     cachedAlerts = null;
+  }
+
+  if (!(cachedWeather && cachedAlerts) && !(await googleWeatherBudget.take())) {
+    // Our own cap, not Google's refusal: the "quota reached" banner for the app owner must not open.
+    return { weather: null, quotaExceeded: false, reason: 'daily_call_cap' };
   }
 
   try {

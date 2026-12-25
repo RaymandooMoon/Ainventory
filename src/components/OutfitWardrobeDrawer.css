@@ -1558,6 +1558,90 @@ html[data-theme='dark'] #weather-recommend-panel .weather-popup-source-caption {
   color: #aeaeb2;
 }
 
+#weather-recommend-panel .weather-popup-hourly-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1, 4px);
+  padding-top: var(--space-2, 8px);
+  border-top: 1px solid rgba(28, 28, 30, 0.08);
+}
+
+html[data-theme='dark'] #weather-recommend-panel .weather-popup-hourly-wrap {
+  border-top-color: rgba(245, 245, 247, 0.12);
+}
+
+#weather-recommend-panel .weather-popup-hourly-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1, 4px);
+}
+
+#weather-recommend-panel .weather-popup-hourly-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--type-micro, 0.6875rem);
+  line-height: 1.35;
+  color: var(--ink-secondary, #515154);
+  overflow-wrap: break-word;
+}
+
+#weather-recommend-panel .weather-popup-hourly-col:not(:first-child) {
+  padding-left: var(--space-1, 4px);
+  border-left: 1px solid rgba(28, 28, 30, 0.08);
+}
+
+html[data-theme='dark'] #weather-recommend-panel .weather-popup-hourly-col {
+  color: var(--ink-secondary, #aeaeb2);
+}
+
+html[data-theme='dark'] #weather-recommend-panel .weather-popup-hourly-col:not(:first-child) {
+  border-left-color: rgba(245, 245, 247, 0.12);
+}
+
+#weather-recommend-panel .weather-popup-hourly-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-1, 4px);
+  color: var(--ink-primary, #1d1d1f);
+}
+
+html[data-theme='dark'] #weather-recommend-panel .weather-popup-hourly-head {
+  color: var(--ink-primary, #f5f5f7);
+}
+
+#weather-recommend-panel .weather-popup-hourly-time {
+  font-weight: 600;
+}
+
+#weather-recommend-panel .weather-popup-hourly-temp {
+  font-weight: 700;
+}
+
+#weather-recommend-panel .weather-popup-hourly-meta {
+  display: flex;
+  flex-direction: column;
+  row-gap: 1px;
+  font-weight: 500;
+}
+
+#weather-recommend-panel .weather-popup-hourly-source {
+  margin: 0;
+  font-size: var(--type-micro, 0.6875rem);
+  font-weight: 500;
+  line-height: 1.3;
+  color: #6e6e73;
+}
+
+html[data-theme='dark'] #weather-recommend-panel .weather-popup-hourly-source {
+  color: #aeaeb2;
+}
+
 /* 1-Row Weather Selector: [예보 / Live] Button + Compact Simulation Dropdown */
 #weather-recommend-panel .weather-popup-scenario-row {
   display: flex;

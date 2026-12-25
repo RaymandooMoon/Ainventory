@@ -4510,8 +4510,8 @@ html[data-vibrancy-fallback='solid']
   flex: 0 0 auto;
 }
 
-/* 못 읽은 상태에서는 옆에 코디 번호가 함께 놓입니다. 좁은 화면에서는 아이콘과 "–"만 남기고, 설명은 날씨 창과 읽어 주기 문구에 둡니다. */
-@media (max-width: 480px) {
+/* 못 읽은 상태에서는 옆에 코디 번호가 함께 놓입니다. 휴대폰과 접는 폰에서는(글이 L1 버튼을 덮어 누를 수 없었습니다) 아이콘과 "–"만 남기고, 설명은 날씨 창과 읽어 주기 문구에 둡니다. */
+@media (max-width: 1060px) {
   .atelier-weather-capsule-status.is-unavailable {
     display: none;
   }

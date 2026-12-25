@@ -40,6 +40,10 @@ import {
 import { getWeatherStageBadgeMeta, normalizeRawWeatherToContext } from '../../src/services/weatherPromptBuilder.ts';
 import { buildItemSelectionReason, buildOutfitExplanation } from '../../src/shared/outfitExplanationBuilder.js';
 import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed, parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
+import { googleWeatherBudget } from '../../server/googleWeatherService.js';
+
+// The daily cap has its own test (tests/api/googleWeatherCap.test.ts); here every call may go out.
+googleWeatherBudget.take = async () => true;
 
 type FetchFn = (input: string | URL | Request) => Promise<Response>;
 const PANO = 'rZ9KeTyhA11i0VppYNzsSg';

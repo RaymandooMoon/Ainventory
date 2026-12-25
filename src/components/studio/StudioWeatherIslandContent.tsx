@@ -13,7 +13,8 @@ import {
   Sunrise,
   Wind,
 } from 'lucide-react';
-import { localizeOutfitTitle, tx } from '../../utils/i18n.ts';
+import { readHourlyForecastSlots } from '../../shared/hourlyForecast.js';
+import { localizeOutfitTitle, tr, tx } from '../../utils/i18n.ts';
 import {
   classifyUvLevelClient,
   formatUvLevelLabel,
@@ -315,6 +316,70 @@ function WeatherSummaryTopRow(props: StudioWeatherIslandContentProps & { readonl
   );
 }
 
+function WeatherHourlyRow(props: {
+  readonly lang: string;
+  readonly weather: StudioWeatherData | null;
+}) {
+  const { lang, weather } = props;
+  if (weather?.reading !== 'live') return null;
+  const slots = readHourlyForecastSlots(weather);
+  if (slots.length === 0) return null;
+
+  const hourSuffix = tr(lang, 'hourlyHourSuffix');
+  const feelsLabel = tr(lang, 'hourlyFeelsLike');
+  const rainLabel = tr(lang, 'hourlyRain');
+  const hourlySourceNote =
+    weather.source &&
+    weather.hourlySource === 'open-meteo' &&
+    weather.hourlySource !== weather.source
+      ? tr(lang, 'hourlySourceOpenMeteo')
+      : null;
+
+  return (
+    <div className="weather-popup-hourly-wrap">
+      <ul
+        className="weather-popup-hourly-row"
+        data-weather-hourly-row="true"
+        aria-label={tr(lang, 'hourlyForecastAria')}
+      >
+        {slots.map((slot) => {
+          const hourText = `${slot.hour}${hourSuffix}`;
+          const tempText = `${slot.tempC}°`;
+          const feelsText =
+            typeof slot.feelsLikeC === 'number' ? `${feelsLabel} ${slot.feelsLikeC}°` : null;
+          const rainText =
+            typeof slot.precipProb === 'number' ? `${rainLabel} ${slot.precipProb}%` : null;
+          const srPhrase = [hourText, tempText, feelsText, rainText].filter(Boolean).join(' ');
+          return (
+            <li
+              key={slot.hour}
+              className="weather-popup-hourly-col tabular-nums"
+              data-weather-hourly-slot={String(slot.hour)}
+            >
+              <span className="sr-only">{srPhrase}</span>
+              <span className="weather-popup-hourly-head" aria-hidden="true">
+                <span className="weather-popup-hourly-time">{hourText}</span>
+                <strong className="weather-popup-hourly-temp">{tempText}</strong>
+              </span>
+              {(feelsText || rainText) && (
+                <span className="weather-popup-hourly-meta" aria-hidden="true">
+                  {feelsText && <span>{feelsText}</span>}
+                  {rainText && <span>{rainText}</span>}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {hourlySourceNote && (
+        <p className="weather-popup-hourly-source" data-weather-hourly-source="true">
+          {hourlySourceNote}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { readonly resolvedLang: string }) {
   const { resolvedLang: lang, weather, weatherSurfaceState, scenarioKey, dayTarget } = props;
   if (weather?.reading === 'pending') {
@@ -347,7 +412,11 @@ function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { reado
       : weather?.source === 'google'
         ? tx(lang, '기상 정보 출처: Google Weather', 'Weather source: Google Weather')
         : weather?.source === 'open-meteo'
-          ? tx(lang, '기상 정보 출처: Open-Meteo 예보 API', 'Weather source: Open-Meteo Forecast API')
+          ? tx(
+              lang,
+              '기상 정보 출처: Open-Meteo 예보 API (공식 특보는 들어 있지 않아요)',
+              'Weather source: Open-Meteo Forecast API (official alerts not included)'
+            )
           : null;
   return (
     <>
@@ -654,6 +723,7 @@ export default function StudioWeatherIslandContent(props: StudioWeatherIslandCon
       <div className="weather-popup-section">
         <div className="weather-popup-summary-card">
           <WeatherSummaryTopRow {...props} resolvedLang={resolvedLang} />
+          <WeatherHourlyRow lang={resolvedLang} weather={props.weather} />
           <WeatherSummaryCaptions {...props} resolvedLang={resolvedLang} />
         </div>
         <WeatherScenarioControls
