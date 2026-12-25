@@ -339,12 +339,10 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   const baseHip = (isFemale ? 92.0 : 95.5) * heightRatio + bmiDelta * 1.55;
   const baseHead = (isFemale ? 55.2 : 57.6) * (0.7 + 0.3 * heightRatio) + bmiDelta * 0.12;
 
-  // Avoid double-counting BMI on male chest and female waist when shape was inferred from BMI alone
-  // (7th/8th Korean national body survey, ages 20-39). Keep gender 'unspecified' on the previous chest formula.
-  const chestPresetMultiplier =
-    isMale && !hasShapeEvidence ? 1 : 0.65 + 0.35 * shapeInfo.morph.chestScale;
-  const waistPresetMultiplier =
-    isFemale && !hasShapeEvidence ? 1 : 0.62 + 0.38 * shapeInfo.morph.waistScale;
+  // Avoid double-counting BMI on default girths when the shape preset was inferred from BMI alone.
+  const chestPresetMultiplier = hasShapeEvidence ? 0.65 + 0.35 * shapeInfo.morph.chestScale : 1;
+  const waistPresetMultiplier = hasShapeEvidence ? 0.62 + 0.38 * shapeInfo.morph.waistScale : 1;
+  const hipPresetMultiplier = hasShapeEvidence ? 0.65 + 0.35 * shapeInfo.morph.hipScale : 1;
 
   const defaultChestCm = Number(
     Math.max(68, Math.min(138, baseChest * chestPresetMultiplier)).toFixed(1)
@@ -353,7 +351,7 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     Math.max(54, Math.min(130, baseWaist * waistPresetMultiplier)).toFixed(1)
   );
   const defaultHipCm = Number(
-    Math.max(74, Math.min(138, baseHip * (0.65 + 0.35 * shapeInfo.morph.hipScale))).toFixed(1)
+    Math.max(74, Math.min(138, baseHip * hipPresetMultiplier)).toFixed(1)
   );
   const defaultHeadCm = Number(Math.max(51, Math.min(64, baseHead)).toFixed(1));
   const defaultBodyFatPct = Number(
