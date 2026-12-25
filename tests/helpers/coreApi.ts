@@ -107,6 +107,16 @@ interface DbLike {
   };
 }
 
+export async function withFixedNow<T>(timestampMs: number, fn: () => Promise<T>): Promise<T> {
+  const realNow = Date.now;
+  Date.now = () => timestampMs;
+  try {
+    return await fn();
+  } finally {
+    Date.now = realNow;
+  }
+}
+
 export interface CoreApiContext {
   baseUrl: string;
   db: DbLike;
@@ -135,7 +145,13 @@ export interface CoreApiContext {
     urlPath: string,
     opts?: { token?: string; body?: unknown; headers?: Record<string, string> }
   ): Promise<ApiResponse<T>>;
+  rawRequest<T = Record<string, any>>(
+    method: string,
+    urlPath: string,
+    opts?: { token?: string; rawBody?: string; headers?: Record<string, string> }
+  ): Promise<ApiResponse<T>>;
   registerUser(email: string, displayName: string, password?: string): Promise<TestUser>;
+  grantAiConsent(token: string): Promise<void>;
   loginSiteDemo(): Promise<string>;
   mintCaptureProof(
     token: string,
@@ -150,7 +166,13 @@ export interface CoreApiContext {
   close(): Promise<void>;
 }
 
-export async function startCoreApiServer(): Promise<CoreApiContext> {
+export interface StartCoreApiOptions {
+  vtonRouterOptions?: Record<string, unknown>;
+}
+
+export async function startCoreApiServer(
+  options: StartCoreApiOptions = {}
+): Promise<CoreApiContext> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-core-api-'));
   process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'core.db');
   process.env.FORCE_SQLJS = '1';
@@ -183,6 +205,16 @@ export async function startCoreApiServer(): Promise<CoreApiContext> {
 
   const app = expressMod.default();
   app.disable('x-powered-by');
+  if (options.vtonRouterOptions) {
+    const vtonRouterMod = await import('../../server/vtonRouter.js');
+    app.use(
+      '/api/vton',
+      vtonRouterMod.createVtonRouter({
+        db: dbMod.default,
+        ...options.vtonRouterOptions,
+      })
+    );
+  }
   app.use('/api', apiMod.createApiRouter());
 
   let server: Server | null = null;
@@ -195,10 +227,10 @@ export async function startCoreApiServer(): Promise<CoreApiContext> {
     });
   });
 
-  const request: CoreApiContext['request'] = async <T = Record<string, any>>(
+  const rawRequest: CoreApiContext['rawRequest'] = async <T = Record<string, any>>(
     method: string,
     urlPath: string,
-    opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {}
+    opts: { token?: string; rawBody?: string; headers?: Record<string, string> } = {}
   ) => {
     const res = await fetch(`${baseUrl}${urlPath}`, {
       method,
@@ -207,11 +239,37 @@ export async function startCoreApiServer(): Promise<CoreApiContext> {
         ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
         ...(opts.headers ?? {}),
       },
-      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      ...(opts.rawBody !== undefined ? { body: opts.rawBody } : {}),
     });
     const text = await res.text();
-    const body = (text ? JSON.parse(text) : {}) as T;
+    let body = {} as T;
+    if (text) {
+      try {
+        body = JSON.parse(text) as T;
+      } catch {
+        body = {} as T;
+      }
+    }
     return { status: res.status, body };
+  };
+
+  const request: CoreApiContext['request'] = async <T = Record<string, any>>(
+    method: string,
+    urlPath: string,
+    opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {}
+  ) =>
+    rawRequest<T>(method, urlPath, {
+      token: opts.token,
+      headers: opts.headers,
+      ...(opts.body !== undefined ? { rawBody: JSON.stringify(opts.body) } : {}),
+    });
+
+  const grantAiConsent: CoreApiContext['grantAiConsent'] = async (token) => {
+    const res = await request('POST', '/api/auth/ai-consent', {
+      token,
+      body: { granted: true },
+    });
+    assert.equal(res.status, 200);
   };
 
   const registerUser: CoreApiContext['registerUser'] = async (
@@ -311,16 +369,6 @@ export async function startCoreApiServer(): Promise<CoreApiContext> {
     }
   };
 
-  const withFixedNow: CoreApiContext['withFixedNow'] = async (timestampMs, fn) => {
-    const realNow = Date.now;
-    Date.now = () => timestampMs;
-    try {
-      return await fn();
-    } finally {
-      Date.now = realNow;
-    }
-  };
-
   const close: CoreApiContext['close'] = async () => {
     officialMod.clearOfficialSnapshotStoreForTests();
     storageObj.putUpload = originalPutUpload;
@@ -342,7 +390,9 @@ export async function startCoreApiServer(): Promise<CoreApiContext> {
     vision: visionMod as unknown as CoreApiContext['vision'],
     official: officialMod as unknown as CoreApiContext['official'],
     request,
+    rawRequest,
     registerUser,
+    grantAiConsent,
     loginSiteDemo,
     mintCaptureProof,
     withGeminiMock,

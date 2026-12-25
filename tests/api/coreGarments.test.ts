@@ -18,6 +18,9 @@ import {
 const GENERAL_VISION_ERR = 'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
 const FAKE_KEY = 'fake-gemini-key-for-core-tests';
 
+type PostCase = { name: string; actor?: string; closet?: string; now?: number; body: Record<string, unknown>; status: number; code?: string; expect?: Record<string, unknown> };
+type HttpCase = { name: string; method: string; url: string; token?: string; headers?: Record<string, string>; body?: Record<string, unknown>; status: number; code?: string };
+
 function assertFields(actual: Record<string, any>, expected: Record<string, unknown>, label: string) {
   for (const [key, value] of Object.entries(expected)) {
     assert.deepEqual(actual[key], value, `${label}.${key}`);
@@ -42,14 +45,7 @@ describe('core garment registration flows', () => {
   });
 
   it('2. validates name, category, status, price, wear_count, and memo on POST /garments', async () => {
-    const cases: Array<{
-      name: string;
-      closet?: string;
-      body: Record<string, unknown>;
-      status: number;
-      code?: string;
-      expect?: Record<string, unknown>;
-    }> = [
+    const cases: PostCase[] = [
       { name: 'blank name', body: { name: '' }, status: 400 },
       { name: 'whitespace name', body: { name: '   ' }, status: 400 },
       { name: 'null name', body: { name: null }, status: 400 },
@@ -96,15 +92,7 @@ describe('core garment registration flows', () => {
     const aliceToken = await ctx.withFixedNow(t0, async () =>
       ctx.official.issueOfficialSnapshotToken(alice.id, makeOfficialSnapshot())
     );
-    const cases: Array<{
-      name: string;
-      actor: string;
-      now?: number;
-      body: Record<string, unknown>;
-      status: number;
-      code?: string;
-      expect?: Record<string, unknown>;
-    }> = [
+    const cases: PostCase[] = [
       { name: 'forged token', actor: alice.token, body: { official_lookup_token: 'off_forged', size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
       { name: 'wrong type token', actor: alice.token, body: { official_lookup_token: 123, size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
       { name: 'another member token', actor: bob.token, body: { official_lookup_token: aliceToken, size: 'M' }, status: 400, code: 'OFFICIAL_TOKEN_EXPIRED' },
@@ -144,13 +132,7 @@ describe('core garment registration flows', () => {
     const storeCheckProof = await ctx.mintCaptureProof(alice.token, 'store_check');
     const fakeMagic = `data:image/png;base64,${Buffer.alloc(40, 0).toString('base64')}`;
 
-    const cases: Array<{
-      name: string;
-      body: Record<string, unknown>;
-      status: number;
-      code?: string;
-      expect?: Record<string, unknown>;
-    }> = [
+    const cases: PostCase[] = [
       { name: 'closet save without proof', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M' }, status: 403, code: 'OWNERSHIP_PROOF_REQUIRED' },
       { name: 'whitespace proof tokens', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: '  ', receipt_image_data: '  ' }, status: 403, code: 'OWNERSHIP_PROOF_REQUIRED' },
       { name: 'missing proof image', body: { save_target: 'closet', official_lookup_token: snap(), size: 'M', captureProofToken: aliceProof.token }, status: 422, code: 'POSSESSION_PROOF_IMAGE_REQUIRED' },
@@ -183,16 +165,7 @@ describe('core garment registration flows', () => {
     const bobUrl = String(bobUpload.body.garment.image_url);
     const bobFile = path.basename(bobUrl);
 
-    const cases: Array<{
-      name: string;
-      method: string;
-      url: string;
-      token?: string;
-      headers?: Record<string, string>;
-      body?: Record<string, unknown>;
-      status: number;
-      code?: string;
-    }> = [
+    const cases: HttpCase[] = [
       { name: 'anon POST /garments', method: 'POST', url: '/api/garments', body: baseGarment(alice.defaultCloset), status: 401 },
       { name: 'sample guest POST /garments', method: 'POST', url: '/api/garments', headers: { 'X-Demo-Mode': 'sample' }, body: baseGarment('sample'), status: 401 },
       { name: 'site_demo POST /garments', method: 'POST', url: '/api/garments', token: siteDemoToken, body: baseGarment('sample'), status: 403, code: 'PERMISSION_DENIED' },
