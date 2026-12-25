@@ -85,13 +85,14 @@ describe('Resume page at /ceo/', () => {
     const run = new Function(
       'frameMs',
       'seconds',
-      `let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upCount=0,t=0;
-       const QMAX=7,window={},root={classList:{remove(){}}},applyStep=s=>{qStep=s};${steps};
+      `let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upWait=20000,upAt=0,t=0;
+       const QMAX=6,window={},root={classList:{remove(){}}},applyStep=s=>{qStep=s};${steps};
        while(t<seconds*1000&&!dead){const d=frameMs(qStep,t);t+=d;stepQ(t,d)}return {qStep,dead};`
     ) as (frameMs: (step: number, t: number) => number, seconds: number) => { qStep: number; dead: boolean };
     assert.deepEqual(run(() => 16.7, 30), { qStep: 0, dead: false });
     assert.deepEqual(run(() => 33.3, 30), { qStep: 0, dead: false }, 'Low Power Mode keeps the full picture');
     assert.deepEqual(run((step) => (step < 3 ? 33.3 : 16.7), 15), { qStep: 3, dead: false });
+    assert.deepEqual(run((step) => (step < 5 ? 33.3 : 16.7), 20), { qStep: 5, dead: false }, 'a late step still counts');
     assert.equal(run(() => 400, 200).dead, true, 'the still picture takes over when no step helps');
   });
 });

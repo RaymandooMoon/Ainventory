@@ -106,9 +106,9 @@ const GL=()=>{
 
 /* ---- the silk behind, as a small picture the metal can reflect and the glass can bend ---- */
 const SW=128,SH=192,sc=document.createElement('canvas');sc.width=SW;sc.height=SH;const s2=sc.getContext('2d',{alpha:false});let silkNew=false,silkLive=false,silkPaint=0,silkVer=0;
-const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=7,QS=[1,1,1,.85,.72,.6,.5,.5],QKEY='ceo:qstep',lvl0=innerWidth>899?2:1;
+const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=[1,1,1,.85,.72,.6,.5,.5],QKEY='ceo:qstep',lvl0=innerWidth>899?2:1;
 let qStep=0;try{const v=+sessionStorage.getItem(QKEY);if(v>0&&v<=QMAX)qStep=v|0}catch(e){}
-let copyMul=qStep>=1?2:1,upCount=0,qMed=0,qLong=0;
+let copyMul=qStep>=1?2:1,capped=0,qMed=0,qLong=0;
 const applyStep=(s,save=true)=>{const prev=qStep;qStep=clamp(s|0,0,QMAX);copyMul=qStep>=1?2:1;lvl=qStep>=7?0:qStep>=2?Math.max(0,lvl0-1):lvl0;q=QS[qStep];
  if(save)try{sessionStorage.setItem(QKEY,String(qStep))}catch(e){}
  window.__quality={step:qStep,median:qMed,long:qLong};
@@ -238,8 +238,8 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
 addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[k];for(let i=0;i<N;i++){const on=set?set[i]==='1':false;GT[i]=set?on?1:-1:0;if(on&&zone===2&&B.S[i]===KEEP)B.toss(i,B.TX[i],B.TY[i],G.td*(.8+rnd(i+910)*2.6))}need=true});
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
 
-const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,k=Math.min(Math.min(2,devicePixelRatio||1)*q,maxPx/cw,maxPx/vh,Math.sqrt(maxA/(cw*vh)));let busy=false;
- if(cw!==W||vh!==H||k!==K){W=cw;H=vh;K=k;cv.width=Math.round(W*K);cv.height=Math.round(H*K);cv.style.width=W+'px';cv.style.height=H+'px';barHad=false;barSig='';measure()}
+const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,k=q*Math.min(2,devicePixelRatio||1,maxPx/cw,maxPx/vh,Math.sqrt(maxA/(cw*vh)));let busy=false;
+ if(cw!==W||vh!==H||k!==K){if(cw!==W)capped=0;W=cw;H=vh;K=k;cv.width=Math.round(W*K);cv.height=Math.round(H*K);cv.style.width=W+'px';cv.style.height=H+'px';barHad=false;barSig='';measure()}
  const y=scrollY;vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;
  if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));if(Math.abs(y-ph)<.3)ph=y;else busy=true;
  mxs+=(mxp-mxs)*Math.min(1,dt*3);rx=.07+Math.sin(run*.43)*.06;ry=Math.sin(run*.5)*.3+mxs*.5;
@@ -294,22 +294,26 @@ load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fil
 if(be.check&&!await be.check().catch(()=>false)){fresh();be=null;try{be=GL()}catch(e){}if(!be)return;W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
 watch(be);frame(0);root.classList.add('live');root.dataset.metal=be.name;
 let jobs=[1,2,3,4,5,7];const rest=()=>{if(jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
-let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,capped=0,goodSince=0;
+let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
 const stepQ=(n,raw)=>{
  iv.push(raw);if(iv.length>45)iv.shift();
  const{med,lg}=stats();qMed=med;qLong=lg;window.__quality={step:qStep,median:med,long:lg};
  if(iv.length<45)return;
- /* a slower page tries one step at a time. When four steps in a row change nothing, the device itself caps the rate (Low Power Mode): go back and leave it alone until the rate moves. */
+ /* A slower page tries one step at a time, each with fewer pixels or reflections. When none down to the last one helps, the device itself caps the rate (Low Power Mode): go back and leave it alone until the rate moves. */
  const go=(p,s)=>{probe=p;applyStep(s);iv.length=0;goodSince=0};
- if(probe){if(med>probe.med*.88&&med>19){if(qStep<Math.min(QMAX,probe.from+4))return go(probe,qStep+1);capped=med;return go(null,probe.from)}probe=null}
+ if(probe){if(med>probe.med*.88&&med>19){if(qStep<QMAX)return go(probe,qStep+1);capped=med;if(med<=90)return go(null,probe.from)}probe=null}
  if(capped&&Math.abs(med-capped)>capped*.25)capped=0;
- if(!capped&&med>19&&qStep<QMAX)return go({from:qStep,med},qStep+1);
  if(med>90&&(capped||qStep===QMAX)){dead=true;root.classList.remove('live');return}
- if(!probe&&med<17.5&&qStep>0&&upCount<2){if(!goodSince)goodSince=n;else if(n-goodSince>=20000){upCount++;applyStep(qStep-1);iv.length=0;goodSince=0}}
+ if(!capped&&med>19&&qStep<QMAX){if(upAt&&n-upAt<5000)upWait*=3;upAt=0;return go({from:qStep,med},qStep+1)}
+ /* a while without a slow frame: one step back up. Each time that fails, the next try waits three times as long. */
+ if(med<17.5&&qStep>0){if(!goodSince)goodSince=n;else if(n-goodSince>=upWait){upAt=n;go(null,qStep-1)}}
  else goodSince=0};
-const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){last=0;goodSince=0;return}
- const hasLast=last>0,wasBig=info.big,gap=wasBig?13:scrollY!==sy||info.busy||need?13:33;
+/* About 60 a second: every frame of a 60 or 90 Hz screen, every second one at 120. `per` is the screen's own interval, `rAt` the last callback. */
+let rAt=0;
+const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){last=rAt=0;goodSince=0;return}
+ if(rAt)per=Math.min(per*1.02,Math.max(4,n-rAt));rAt=n;
+ const hasLast=last>0,wasBig=info.big,each=Math.max(1,Math.floor(17.5/per))*per-per/2,gap=wasBig||scrollY!==sy||info.busy||need?each:Math.max(each,33);
  if(hasLast&&n-last<gap)return;
  const raw=hasLast?n-last:16,dt=Math.min(.05,raw/1000);
  last=n;sy=scrollY;run+=Math.min(.1,raw/1000);need=false;info=frame(dt);
@@ -317,5 +321,5 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
 requestAnimationFrame(loop);
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 new MutationObserver(()=>{if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={be,frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+window.__metal={get be(){return be},get stopped(){return dead},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();
