@@ -157,17 +157,18 @@ export function formatWeatherCapsuleDateTime(
     weekdayIdx = targetDate.getDay();
   }
 
-  const timeText = `${hh}:${mm}`;
+  // The clock belongs to today, so tomorrow's label carries the date alone.
+  const timeText = dayTarget === 'tomorrow' ? '' : ` ${hh}:${mm}`;
 
   if (lang === 'en') {
     const weekday = EN_WEEKDAYS[weekdayIdx] || 'Mon';
     const prefix = dayTarget === 'tomorrow' ? 'Tmrw ' : '';
-    return `${prefix}${month}/${day}(${weekday}) ${timeText}`;
+    return `${prefix}${month}/${day}(${weekday})${timeText}`;
   }
 
   const weekday = KO_WEEKDAYS[weekdayIdx] || '월';
   const prefix = dayTarget === 'tomorrow' ? '내일 ' : '오늘 ';
-  return `${prefix}${month}.${day}(${weekday}) ${timeText}`;
+  return `${prefix}${month}.${day}(${weekday})${timeText}`;
 }
 
 export interface TomorrowOutfitPromptCheckInput {

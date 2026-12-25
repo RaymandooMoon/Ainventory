@@ -42,7 +42,6 @@ const HEAD_SUBS = new Set(['headwear', 'cap', 'hat', 'beanie', 'beret', 'bucket_
 const NECK_SUBS = new Set(['neckwear', 'scarf', 'muffler', 'tie', 'necktie']);
 const GLOVE_SUBS = new Set(['gloves', 'leather_gloves', 'mittens']);
 const MID_OUTER_SUBS = new Set(['blazer', 'jacket', 'denim_jacket', 'leather_jacket', 'field_jacket']);
-const SHEER_LEGWEAR_RE = /스타킹|stocking|tights/i;
 
 function isUmbrellaItem(g) {
   return String(g?.subcategory || '') === 'umbrella' || /우산|양산|umbrella|parasol/i.test(`${g?.name || ''} ${g?.name_en || ''}`);
@@ -57,9 +56,7 @@ function isBeltItem(g) {
 }
 
 function isSheerLegwearTooCold(g, avgTemp) {
-  const sub = String(g?.subcategory || '').trim().toLowerCase();
-  const text = `${g?.name || ''} ${g?.name_en || ''}`;
-  if (sub !== 'sheer_socks' && !SHEER_LEGWEAR_RE.test(text)) return false;
+  if (String(g?.subcategory || '').trim().toLowerCase() !== 'sheer_socks') return false;
   const rawMin = g?.min_temp;
   if (rawMin === null || rawMin === undefined || rawMin === '' || typeof rawMin === 'boolean') {
     return false;

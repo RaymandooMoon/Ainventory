@@ -8,7 +8,7 @@ import { formatWeatherCapsuleDateTime } from '../../src/utils/tomorrowPromptPoli
 
 test('the day mean comes from the low and the high, not from the feels-like figure', () => {
   assert.equal(getDayMeanTemp({ reading: 'live', avgTemp: -16, tempMin: -13, tempMax: -7 }), -10);
-  assert.equal(getDayMeanTemp({ reading: 'live', avgTemp: -16 }), -16);
+  assert.equal(getDayMeanTemp({ reading: 'live', avgTemp: -16 }), null);
   assert.equal(getDayMeanTemp({ reading: 'unavailable', tempMin: -13, tempMax: -7 }), null);
 });
 
@@ -53,7 +53,7 @@ test('formatWeatherCapsuleDateTime formats in the requested timeZone and falls b
   );
   assert.equal(
     formatWeatherCapsuleDateTime(moment, 'tomorrow', 'ko', 'Asia/Seoul'),
-    '내일 12.27(일) 07:01'
+    '내일 12.27(일)'
   );
   assert.equal(
     formatWeatherCapsuleDateTime(moment, 'today', 'en', 'Asia/Seoul'),
@@ -61,11 +61,11 @@ test('formatWeatherCapsuleDateTime formats in the requested timeZone and falls b
   );
   assert.equal(
     formatWeatherCapsuleDateTime(moment, 'tomorrow', 'en', 'Asia/Seoul'),
-    'Tmrw 12/27(Sun) 07:01'
+    'Tmrw 12/27(Sun)'
   );
   assert.equal(
     formatWeatherCapsuleDateTime(new Date('2026-11-01T04:30:00Z'), 'tomorrow', 'en', 'America/New_York'),
-    'Tmrw 11/2(Mon) 00:30'
+    'Tmrw 11/2(Mon)'
   );
   assert.doesNotThrow(() => formatWeatherCapsuleDateTime(moment, 'today', 'ko', 'Invalid/Zone'));
   assert.equal(
@@ -107,6 +107,17 @@ test('buildOutfitRationaleNote warns when a worn garment is listed 5C or more ab
   });
   const warmWeatherKo = warmNoteKo.items.find((item) => item.key === 'weather')?.summary ?? '';
   assert.match(warmWeatherKo, /기준에 맞춰 .*챙겼습니다\.$/);
+
+  const weatherLine = (slots: Record<string, unknown>, weather: Record<string, unknown>) =>
+    buildOutfitRationaleNote({ slots, weather: { reading: 'live', ...weather }, lang: 'ko' }).items.find(
+      (item) => item.key === 'weather'
+    )?.summary ?? '';
+  // Tomorrow has no current reading: the middle of -13/-7 counts, not the feels-like -16.
+  const tomorrow = { tempMin: -13, tempMax: -7, avgTemp: -16, feelsLikeTemp: -16 };
+  const lightTrousers = { ...trousers, min_temp: -8 };
+  assert.match(weatherLine({ outer: coat, top: knit, bottom: lightTrousers }, tomorrow), /^-10°C.*챙겼습니다/);
+  assert.match(weatherLine({ top: knit, bottom: trousers }, tomorrow), /겉옷이 빠져 있어요/);
+  assert.match(weatherLine({ outer: { id: 9, name: '코트' } }, tomorrow), /확인하지 못했어요/);
 });
 
 test('generateStyledLookCandidates omits sheer legwear whose min_temp is above avgTemp', () => {
@@ -187,6 +198,14 @@ test('generateStyledLookCandidates omits sheer legwear whose min_temp is above a
     presetKey: 'business_casual',
   });
   assert.equal(coldWithRegular.candidates[0].loadoutBySlot.socks?.id, 6);
+
+  const fleeceTights = { ...regularSocks, id: 7, name: '기모 스타킹', name_en: 'Fleece Tights', min_temp: 0 };
+  const coldWithTights = generateStyledLookCandidates({
+    weatherCtx: { avgTemp: -13, needOuter: true },
+    garments: [...core, fleeceTights],
+    presetKey: 'business_casual',
+  });
+  assert.equal(coldWithTights.candidates[0].loadoutBySlot.socks?.id, 7);
 
   const mildSheerOnly = generateStyledLookCandidates({
     weatherCtx: { avgTemp: 10, needOuter: false },

@@ -32,7 +32,6 @@ import {
   type StudioScenarioOption,
 } from './outfitStudioConstants.ts';
 import {
-  getDayMeanTemp,
   getKnownStudioTemps,
   sanitizeZeroHangulEn,
   type StudioWeatherData,
@@ -104,7 +103,6 @@ function formatWeatherEnvMetaText(
     return tx(lang, '날씨를 읽지 못했어요', 'Weather unavailable');
   }
   const knownTemps = getKnownStudioTemps(weather);
-  const dayMean = getDayMeanTemp(weather);
   const feelsC = getEffectiveFeelsLikeTemp(weather);
   const uvVal = Number(weather?.uvIndex);
   const parts: string[] = [];
@@ -114,10 +112,6 @@ function formatWeatherEnvMetaText(
   if (scenarioKey === 'live' && dayTarget !== 'tomorrow' && knownTemps.current !== null) {
     parts.push(
       tx(lang, `현재 ${knownTemps.current}°C${feelsText}`, `Now ${knownTemps.current}°C${feelsText}`)
-    );
-  } else if (dayMean !== null) {
-    parts.push(
-      tx(lang, `평균 ${dayMean}°C${feelsText}`, `Avg ${dayMean}°C${feelsText}`)
     );
   } else if (feelsC !== null) {
     parts.push(tx(lang, `체감 ${feelsC}°C`, `Feels ${feelsC}°C`));
@@ -746,8 +740,8 @@ export default function StudioWeatherIslandContent(props: StudioWeatherIslandCon
         <p className="weather-popup-tip" data-sample-outfit-note="true">
           {tx(
             resolvedLang,
-            '지금 입은 옷은 날씨와 관계없이 보여 주는 샘플 코디예요. 날씨에 맞춘 코디는 2번과 3번이에요.',
-            'This is a sample outfit shown in any weather. Options 2 and 3 are picked for the weather.'
+            '지금 입은 옷은 날씨와 관계없이 보여 주는 샘플 코디예요.',
+            'This is a sample outfit, shown in any weather.'
           )}
         </p>
       )}
