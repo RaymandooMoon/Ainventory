@@ -15,7 +15,7 @@ vec3 env(vec3 d){float y=d.y;float sky=mix(1.,.42,pow(max(y,0.),.6)),gr=mix(.10,
  c+=1.7*box(a,vec2(-1.05,.6),vec2(.5,.4),.09);c+=.9*box(a,vec2(1.55,.3),vec2(.2,.7),.09);c+=1.2*box(a,vec2(.3,1.05),vec2(.7,.12),.08);
  c*=1.-.72*box(a,vec2(.72,.34),vec2(.13,.4),.09);c*=1.-.6*box(a,vec2(-2.1,.1),vec2(.35,.8),.12);
  return vec3(c)*mix(vec3(.95,.98,1.04),vec3(1.03,1.,.96),smoothstep(-.6,.8,y));}
-vec3 silk(vec2 p){vec3 s=textureLod(S,vec2(p.x/size.x,1.-p.y/size.y),0.).rgb;return s*s;}
+vec3 silk(vec2 p){vec3 s=textureLod(S,vec2(p.x/size.x,1.-(p.y-pad[0].x)/pad[0].y),0.).rgb;return s*s;}
 /* the room, coloured by the silk that hangs behind the page */
 vec3 world(vec2 p,vec3 d){vec3 s=silk(p+d.xy*size.xx*vec2(.42,.34));float l=dot(s,vec3(.33));vec3 t=s/(l+.03);return env(d)*mix(vec3(1.),t,.62*smoothstep(.01,.14,l))+s*mix(.12,.55,size.z);}
 vec3 tone(vec3 c){c*=.92;return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);}
@@ -59,8 +59,8 @@ void main(){vec2 fc=gl_FragCoord.xy,v=(fc-place.xy)/place.z;float dk=size.z;vec3
 const quad=`const vec2 Q[6]=vec2[6](vec2(-1.,-1.),vec2(1.,-1.),vec2(1.,1.),vec2(-1.,-1.),vec2(1.,1.),vec2(-1.,1.));
 layout(std140) uniform Beads{vec4 B[246];};
 `;
-G.glslShadowV=quad+`out vec2 q;void main(){vec4 b=B[gl_InstanceID*2];q=Q[gl_VertexID];vec2 p=b.xy+vec2(.32,-.46)*b.w+q*b.w*2.;gl_Position=vec4(p/size.xy*2.-1.,0.,1.);}`;
-G.glslShadowF=`in vec2 q;out vec4 O;void main(){float l=length(q);float a=1.-smoothstep(.2,1.,l);O=vec4(0.,0.,0.,a*a*mix(.30,.5,size.z));}`;
+G.glslShadowV=quad+`out vec2 q;out float k;void main(){vec4 b=B[gl_InstanceID*2];vec4 m=B[gl_InstanceID*2+1];k=m.w-m.z;q=Q[gl_VertexID];vec2 p=b.xy+vec2(.32,-.46)*b.w+q*b.w*2.;gl_Position=vec4(p/size.xy*2.-1.,0.,1.);}`;
+G.glslShadowF=`in vec2 q;in float k;out vec4 O;void main(){float l=length(q);float a=1.-smoothstep(.2,1.,l);O=vec4(0.,0.,0.,a*a*mix(.30,.5,size.z)*k*k);}`;
 G.glslBeadV=quad+`flat out int id;out vec2 q;void main(){vec4 b=B[gl_InstanceID*2];id=gl_InstanceID;float k=(b.w+1.5)/b.w;q=Q[gl_VertexID]*k;gl_Position=vec4((b.xy+q*b.w)/size.xy*2.-1.,0.,1.);}`;
 G.glslBeadF=quad.slice(quad.indexOf('layout'))+`flat in int id;in vec2 q;out vec4 O;
 vec3 tint(float m){return m>1.5?vec3(1.,.64,.2):m>.5?vec3(.62,.7,.74):vec3(.88,.89,.92);}
@@ -77,7 +77,7 @@ void main(){vec4 b=B[id*2];float m=B[id*2+1].x,l=length(q),cov=clamp((1.-l)*b.w+
   g*=mix(vec3(.40,.43,.48),vec3(1.),size.z);g*=mix(mix(.55,1.,smoothstep(.0,.55,n.z)),1.,size.z);
   vec3 h=normalize(vec3(-.45,.62,.64));g+=vec3(1.)*smoothstep(.965,.992,dot(n,h))*.9+vec3(1.,.9,.75)*pow(max(0.,dot(normalize(vec3(.5,-.62,.6)),n)),9.)*.35;
   c=mix(c,clamp(g,0.,1.),clamp(m,0.,1.));}
- gl_FragDepth=clamp(.5-P.z/(size.x*4.),0.,1.);float g=B[id*2+1].y;c=mix(c,(c*.85+.2)*vec3(1.,.74,.3)+vec3(1.,.62,.15)*.5*pow(1.-n.z,1.6),max(g,0.)*.85);cov*=1.+.72*min(g,0.);c+=grain(gl_FragCoord.xy);O=vec4(clamp(c,0.,1.)*cov,cov);}`;
+ gl_FragDepth=clamp(.5-P.z/(size.x*4.),0.,1.);float g=B[id*2+1].y;c=mix(c,(c*.85+.2)*vec3(1.,.74,.3)+vec3(1.,.62,.15)*.5*pow(1.-n.z,1.6),max(g,0.)*.85);cov*=1.+.72*min(g,0.);vec2 lm=B[id*2+1].zw;c=lm.x+(lm.y-lm.x)*clamp(c,0.,1.);c+=grain(gl_FragCoord.xy);O=vec4(clamp(c,0.,1.)*cov,cov);}`;
 
 G.wgslCommon=`
 struct Frame{size:vec4f,look:vec4f,place:vec4f,form:vec4f,gold:vec4f,misc:vec4f,N:array<vec4f,9>,pad:array<vec4f,4>};
@@ -94,7 +94,7 @@ fn env(d:vec3f)->vec3f{let y=d.y;let sky=mix(1.,.42,pow(max(y,0.),.6));let gr=mi
  c+=1.7*box(a,vec2f(-1.05,.6),vec2f(.5,.4),.09);c+=.9*box(a,vec2f(1.55,.3),vec2f(.2,.7),.09);c+=1.2*box(a,vec2f(.3,1.05),vec2f(.7,.12),.08);
  c*=1.-.72*box(a,vec2f(.72,.34),vec2f(.13,.4),.09);c*=1.-.6*box(a,vec2f(-2.1,.1),vec2f(.35,.8),.12);
  return vec3f(c)*mix(vec3f(.95,.98,1.04),vec3f(1.03,1.,.96),smoothstep(-.6,.8,y));}
-fn silk(p:vec2f)->vec3f{let s=textureSampleLevel(S,sp,vec2f(p.x/F.size.x,1.-p.y/F.size.y),0.).rgb;return s*s;}
+fn silk(p:vec2f)->vec3f{let s=textureSampleLevel(S,sp,vec2f(p.x/F.size.x,1.-(p.y-F.pad[0].x)/F.pad[0].y),0.).rgb;return s*s;}
 fn world(p:vec2f,d:vec3f)->vec3f{let s=silk(p+d.xy*F.size.xx*vec2f(.42,.34));let l=dot(s,vec3f(.33));let t=s/(l+.03);return env(d)*mix(vec3f(1.),t,.62*smoothstep(.01,.14,l))+s*mix(.12,.55,F.size.z);}
 fn tone(c0:vec3f)->vec3f{let c=c0*.92;return clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),vec3f(0.),vec3f(1.));}
 fn grain(p:vec2f)->f32{return(fract(sin(dot(p,vec2f(12.9898,78.233)))*43758.5453)-.5)/255.;}
@@ -138,7 +138,7 @@ G.wgslBeads=`
 const Q=array<vec2f,6>(vec2f(-1.,-1.),vec2f(1.,-1.),vec2f(1.,1.),vec2f(-1.,-1.),vec2f(1.,1.),vec2f(-1.,1.));
 struct V{@builtin(position) p:vec4f,@location(0) q:vec2f,@location(1) @interpolate(flat) id:i32};
 @vertex fn vshadow(@builtin(vertex_index) i:u32,@builtin(instance_index) k:u32)->V{let b=B[k].b;var qs=Q;let q=qs[i];let p=b.xy+vec2f(.32,-.46)*b.w+q*b.w*2.;return V(vec4f(p/F.size.xy*2.-1.,0.,1.),q,i32(k));}
-@fragment fn fshadow(v:V)->@location(0) vec4f{let a=1.-smoothstep(.2,1.,length(v.q));return vec4f(0.,0.,0.,a*a*mix(.30,.5,F.size.z));}
+@fragment fn fshadow(v:V)->@location(0) vec4f{let a=1.-smoothstep(.2,1.,length(v.q));let m=B[v.id].m;let k=m.w-m.z;return vec4f(0.,0.,0.,a*a*mix(.30,.5,F.size.z)*k*k);}
 @vertex fn vbead(@builtin(vertex_index) i:u32,@builtin(instance_index) k:u32)->V{let b=B[k].b;var qs=Q;let q=qs[i]*(b.w+1.5)/b.w;return V(vec4f((b.xy+q*b.w)/F.size.xy*2.-1.,0.,1.),q,i32(k));}
 fn tint(m:f32)->vec3f{if(m>1.5){return vec3f(1.,.64,.2);}if(m>.5){return vec3f(.62,.7,.74);}return vec3f(.88,.89,.92);}
 struct H{t:f32,id:i32};
@@ -156,6 +156,6 @@ struct O{@location(0) c:vec4f,@builtin(frag_depth) z:f32};
   g*=mix(vec3f(.40,.43,.48),vec3f(1.),F.size.z);g*=mix(mix(.55,1.,smoothstep(.0,.55,n.z)),1.,F.size.z);
   g+=vec3f(1.)*smoothstep(.965,.992,dot(n,normalize(vec3f(-.45,.62,.64))))*.9+vec3f(1.,.9,.75)*pow(max(0.,dot(normalize(vec3f(.5,-.62,.6)),n)),9.)*.35;
   c=mix(c,clamp(g,vec3f(0.),vec3f(1.)),clamp(m,0.,1.));}
- let gl=B[id].m.y;c=mix(c,(c*.85+.2)*vec3f(1.,.74,.3)+vec3f(1.,.62,.15)*.5*pow(1.-n.z,1.6),max(gl,0.)*.85);cov*=1.+.72*min(gl,0.);c+=grain(v.p.xy);return O(vec4f(clamp(c,vec3f(0.),vec3f(1.))*cov,cov),clamp(.5-P.z/(F.size.x*4.),0.,1.));}`;
+ let gl=B[id].m.y;c=mix(c,(c*.85+.2)*vec3f(1.,.74,.3)+vec3f(1.,.62,.15)*.5*pow(1.-n.z,1.6),max(gl,0.)*.85);cov*=1.+.72*min(gl,0.);let lm=B[id].m.zw;c=vec3f(lm.x)+(lm.y-lm.x)*clamp(c,vec3f(0.),vec3f(1.));c+=grain(v.p.xy);return O(vec4f(clamp(c,vec3f(0.),vec3f(1.))*cov,cov),clamp(.5-P.z/(F.size.x*4.),0.,1.));}`;
 window.METAL_SHADERS=G;
 })();

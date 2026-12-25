@@ -113,4 +113,16 @@ describe('Resume page at /ceo/', () => {
     assert.equal(run((step, t) => (t > 20000 && step >= 3 ? 16.7 : 33.3), 40).qStep, 3, 'a new scene is tested again');
     assert.equal(run(() => 400, 200).dead, true, 'the still picture takes over when no step helps');
   });
+
+  it('keeps the tall canvas flags and shader guards wired across the 3D files', () => {
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
+    assert.ok(source.includes('.world .gl{position:absolute'));
+    assert.ok(source.includes('window.WORLD='));
+    assert.ok(metal.includes('if(cv.width!==w)cv.width=w'));
+    assert.ok(!metal.includes('style.transform'));
+    assert.ok(!metal.includes('will-change'));
+    assert.equal(shaders.match(/pad\[0\]\.x/g)?.length, 2);
+    assert.equal(shaders.match(/(?:vec3f\(lm\.x\)|lm\.x)\+\(lm\.y-lm\.x\)/g)?.length, 2);
+  });
 });

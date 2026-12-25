@@ -73,14 +73,14 @@ const GPU=async late=>{
  const st=dv.createTexture({size:[SW,SH],format:'rgba8unorm',usage:X.TEXTURE_BINDING|X.COPY_DST|X.RENDER_ATTACHMENT});
  const sp=dv.createSampler({magFilter:'linear',minFilter:'linear'});let dt=null;
  const bg=dv.createBindGroup({layout:lay,entries:[{binding:0,resource:{buffer:ub,size:304}},{binding:1,resource:{buffer:sb}},{binding:2,resource:ft.createView({dimension:'2d-array'})},{binding:3,resource:st.createView()},{binding:4,resource:sp}]});
- return{name:'webgpu',lost:dv.lost,check:async()=>{dv.pushErrorScope('validation');try{frame(0)}finally{var er=dv.popErrorScope();er.catch(()=>{})}await dv.queue.onSubmittedWorkDone();return!await er},
+ return{name:'webgpu',lost:dv.lost,check:async()=>{dv.pushErrorScope('out-of-memory');dv.pushErrorScope('validation');try{frame(0)}finally{var er=dv.popErrorScope(),om=dv.popErrorScope();er.catch(()=>{});om.catch(()=>{})}await dv.queue.onSubmittedWorkDone();return!await er&&!await om},
   field(i,a){const h=new Uint16Array(Z*Z);for(let k=0;k<h.length;k++)h[k]=half(a[k]);dv.queue.writeTexture({texture:ft,origin:[0,0,i]},h,{bytesPerRow:Z*2},[Z,Z,1])},
   silk(c){try{dv.queue.copyExternalImageToTexture({source:c},{texture:st},[SW,SH])}catch(e){dv.queue.writeTexture({texture:st},s2.getImageData(0,0,SW,SH).data,{bytesPerRow:SW*4},[SW,SH])}},
-  draw(fr,metals,beads,nb,top){
+  draw(fr,metals,beads,nb,top,bot){
    if(!dt||dt.width!==cv.width||dt.height!==cv.height){dt?.destroy();dt=dv.createTexture({size:[cv.width,cv.height],format:'depth24plus',usage:X.RENDER_ATTACHMENT})}
    fr.forEach((u,i)=>dv.queue.writeBuffer(ub,i*ST,u));if(nb)dv.queue.writeBuffer(sb,0,beads);
    const en=dv.createCommandEncoder(),ps0=en.beginRenderPass({colorAttachments:[{view:cx.getCurrentTexture().createView(),clearValue:[0,0,0,0],loadOp:'clear',storeOp:'store'}],depthStencilAttachment:{view:dt.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'}});
-   if(nb&&top<cv.height){ps0.setScissorRect(0,top,cv.width,cv.height-top);ps0.setBindGroup(0,bg,[0]);ps0.setPipeline(ps);ps0.draw(6,nb);ps0.setPipeline(pb);ps0.draw(6,nb)}
+   if(nb&&bot>top){ps0.setScissorRect(0,top,cv.width,bot-top);ps0.setBindGroup(0,bg,[0]);ps0.setPipeline(ps);ps0.draw(6,nb);ps0.setPipeline(pb);ps0.draw(6,nb)}
    metals.forEach((m,i)=>{const[x,y,w,h]=m;ps0.setPipeline(pm);ps0.setBindGroup(0,bg,[(i+1)*ST]);ps0.setScissorRect(x,y,w,h);ps0.draw(3)});
    ps0.end();dv.queue.submit([en.finish()])}}};
 const GL=()=>{
@@ -95,18 +95,19 @@ const GL=()=>{
  tex(0,gl.TEXTURE_2D_ARRAY);gl.texStorage3D(gl.TEXTURE_2D_ARRAY,1,gl.R16F,Z,Z,LAY);tex(1,gl.TEXTURE_2D);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,SW,SH,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.depthFunc(gl.LEQUAL);
  maxPx=Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),gl.getParameter(gl.MAX_TEXTURE_SIZE));
- return{name:'webgl2',lost:new Promise(r=>cv.addEventListener('webglcontextlost',r)),
+ return{name:'webgl2',short:()=>gl.drawingBufferWidth<cv.width||gl.drawingBufferHeight<cv.height||gl.getError()!==0,lost:new Promise(r=>cv.addEventListener('webglcontextlost',r)),
   field(i,a){gl.activeTexture(gl.TEXTURE0);gl.texSubImage3D(gl.TEXTURE_2D_ARRAY,0,0,0,i,Z,Z,1,gl.RED,gl.FLOAT,a)},
   silk(c){gl.activeTexture(gl.TEXTURE1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c)},
-  draw(fr,metals,beads,nb,top){gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.SCISSOR_TEST);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  draw(fr,metals,beads,nb,top,bot){gl.viewport(0,0,cv.width,cv.height);gl.disable(gl.SCISSOR_TEST);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
    fr.forEach((u,i)=>{gl.bindBuffer(gl.UNIFORM_BUFFER,ub[i]);gl.bufferSubData(gl.UNIFORM_BUFFER,0,u)});
-   if(nb){gl.enable(gl.SCISSOR_TEST);gl.scissor(0,0,cv.width,Math.max(0,cv.height-top));gl.bindBuffer(gl.UNIFORM_BUFFER,sb);gl.bufferSubData(gl.UNIFORM_BUFFER,0,beads);gl.bindBufferBase(gl.UNIFORM_BUFFER,0,ub[0]);gl.disable(gl.DEPTH_TEST);gl.useProgram(ps);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb);gl.enable(gl.DEPTH_TEST);gl.useProgram(pb);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb)}
+   if(nb&&bot>top){gl.enable(gl.SCISSOR_TEST);gl.scissor(0,cv.height-bot,cv.width,bot-top);gl.bindBuffer(gl.UNIFORM_BUFFER,sb);gl.bufferSubData(gl.UNIFORM_BUFFER,0,beads);gl.bindBufferBase(gl.UNIFORM_BUFFER,0,ub[0]);gl.disable(gl.DEPTH_TEST);gl.useProgram(ps);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb);gl.enable(gl.DEPTH_TEST);gl.useProgram(pb);gl.drawArraysInstanced(gl.TRIANGLES,0,6,nb)}
    gl.disable(gl.DEPTH_TEST);gl.enable(gl.SCISSOR_TEST);
    metals.forEach((m,i)=>{const[x,y,w,h]=m;gl.useProgram(pm);gl.bindBufferBase(gl.UNIFORM_BUFFER,0,ub[i+1]);gl.scissor(x,cv.height-y-h,w,h);gl.drawArrays(gl.TRIANGLES,0,3)})}}};
 
 /* ---- the silk behind, as a small picture the metal can reflect and the glass can bend ---- */
 const SW=128,SH=192,sc=document.createElement('canvas');sc.width=SW;sc.height=SH;const s2=sc.getContext('2d',{alpha:false});let silkNew=false,silkLive=false,silkPaint=0,silkVer=0;
-const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=[1,1,1,.85,.72,.6,.5,.5],QKEY='ceo:qstep',lvl0=innerWidth>899?2:1;
+const WORLD=!!window.WORLD,WA=5.8e6,KQ=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2;
+const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=[1,1,1,.85,.72,.6,.5,.5],QKEY=WORLD?'ceo:qstep3d':'ceo:qstep',lvl0=innerWidth>899?2:1;
 let qStep=0;try{const v=+sessionStorage.getItem(QKEY);if(v>0&&v<=QMAX)qStep=v|0}catch(e){}
 let copyMul=qStep>=1?2:1,capped=0,qMed=0,qLong=0;
 const applyStep=(s,save=true)=>{const prev=qStep;qStep=clamp(s|0,0,QMAX);copyMul=qStep>=1?2:1;lvl=qStep>=7?0:qStep>=2?Math.max(0,lvl0-1):lvl0;q=QS[qStep];
@@ -118,14 +119,17 @@ let stillNo=0,silkAt=0;const still=()=>{const no=++stillNo,im=new Image(),u=getC
 window.__onSilk=c=>{const now=performance.now();silkAt=now;if(!silkLive||now-silkPaint>=(coarse?100:50)*copyMul){silkLive=true;silkPaint=now;paint(c,c.width,c.height)}};
 
 /* ---- where everything is on the page ---- */
-const slot=$('.slot'),bar=$('.bar'),pin=$('.pin'),stack=$('.stack'),marks=[...document.querySelectorAll('.stack li')],sl=[...document.querySelectorAll('[data-f]')],sheet=$('.both>.wrap'),trail=$('.trail>.wrap'),stops=[...document.querySelectorAll('.stop')],pre=$('.pre'),forge=$('.hang'),tray=$('.tray'),well=$('.well');
+const slot=$('.slot'),bar=$('.bar'),pin=$('.pin'),stack=$('.stack'),marks=[...document.querySelectorAll('.stack li')],sl=[...document.querySelectorAll('[data-f]')],sheet=$('.both>.wrap'),trail=$('.trail>.wrap'),stops=[...document.querySelectorAll('.stop')],pre=$('.pre'),forge=$('.hang'),tray=$('.tray'),well=$('.well'),box=$('.gl'),mainEl=$('main');
 const pc=document.createElement('canvas');pin.append(pc);const p2=pc.getContext('2d');
 let G=null,started=false;
 /* the tallest the window gets, so nothing jumps when a phone folds its address bar */
 const tall=document.createElement('div');tall.style.cssText='position:fixed;left:0;top:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none';document.body.append(tall);
 const VH=()=>Math.max(tall.offsetHeight||0,innerHeight);
+/* the lines of text a bead can pass behind; also asked again when the table is moved sideways or the words change */
+const veils=()=>{const y0=scrollY;G.veil=[];{const g=document.createRange();for(const[q,k]of VSEL)if(LIM[k])for(const e of document.querySelectorAll(q)){const w=document.createTreeWalker(e,4);while(w.nextNode()){if(!w.currentNode.data.trim())continue;g.selectNodeContents(w.currentNode);
+ for(const c of g.getClientRects()){if(c.width<2)continue;const v=[c.left,c.top+y0,c.right,c.bottom+y0,k];for(let j=Math.floor((v[1]-64)/64);j<=(v[3]+64)/64;j++)(G.veil[j]??=[]).push(v)}}}}};
 const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBoundingClientRect(),d=c.width/D.rows[0],r=d/2,rows=D.rows.length;
- G={hx:h.left+h.width/2,hy:h.top+y0+h.height/2,hw:h.width,hh:h.height,u:Math.min(h.height*.235,h.width*.235),px:c.left+c.width/2,pb:c.bottom+y0,r,bh:bar.offsetHeight,ph:c.height,sec:sl.map(s=>[s.getBoundingClientRect().top+y0,+s.dataset.f])};
+ G={hx:h.left+h.width/2,hy:h.top+y0+h.height/2,hw:h.width,hh:h.height,u:Math.min(h.height*.235,h.width*.235),px:c.left+c.width/2,pb:c.bottom+y0,r,bh:bar.offsetHeight,ph:c.height,sec:sl.map(s=>[s.getBoundingClientRect().top+y0,+s.dataset.f])};{const m=mainEl.getBoundingClientRect();G.m0=m.top+y0;G.mh=m.height}
  G.slots=R.map(b=>{const off=b.n===D.rows[0]||b.n===D.rows[1]?0:(b.row%2?-.25:.25);return[G.px+(b.col-(b.n-1)/2+off)*d,G.pb-r-b.row*d*.8661]});
  const vh=VH();G.s0=8;G.s1=G.s0+vh*.075;G.s2=Math.max(G.pb-vh*(wide()?.62:.54),G.s1+vh*.3);
  /* the career line: rows of beads at each company */
@@ -133,18 +137,18 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
  G.lx=n0.left+n0.width/2;const w=well.getBoundingClientRect(),td=w.width/D.units;G.tb=w.bottom+y0;G.tt=tray.getBoundingClientRect().top+y0;G.wl=w.left;G.wr=w.right;G.td=td;
  G.side={};for(const s of['a','b'])G.side[s]=D.side[s].place.map(([u,row,col])=>[w.left+(u+.5+col+(row%2)*.5)*td,G.tb-td/2-row*td*.8661]);
  G.top=sheet.getBoundingClientRect().bottom+y0;G.end=trail.getBoundingClientRect().bottom+y0;G.hb=$('.ht').getBoundingClientRect().bottom+y0;G.tr=e/2;G.cr=big?7.4:5.4;
- G.t0=Math.max(G.top-vh,G.tb-G.bh);
+ G.t0=Math.max(G.top-vh,G.tb-G.bh);G.p0=NEW?Math.min(G.t0,G.tb-vh*.3):G.t0;
  G.at=SPL.map((n,g)=>{const w=g===5,q=w?G.cr*2:e,c=w?10:per,ny=w?dt.top+y0+dt.height/2:nodes[g].top+y0+18,x0=w?big?dt.left+q/2:pr.right-q*(c+.5)+q/2:big?G.lx-36-q*(c+.5)+q/2:G.lx-q*(c+.5)/2+q/2,ty=w?big?dt.bottom+y0+q/2+3:ny-q*.43:ny+18+(big?10:9)+q/2,rows=Math.ceil(n/c);
   if(!w)stops[g].style.setProperty('--bh',Math.round(rows*q*.8661+16)+'px');
   return{ny,n,s:Array.from({length:n},(_,k)=>{const r=Math.floor(k/c);return[x0+(k%c)*q+(r%2)*q/2,ty+r*q*.8661]})}});
  const f=forge.getBoundingClientRect(),fy=f.top+y0;G.fu=Math.min(f.height*.31,f.width*.225);G.fx=f.left+f.width/2;G.fy=fy+f.height/2+G.fu*.31;G.fb=[Math.min(f.left,G.fx-G.fu*2.8),fy,Math.max(f.right,G.fx+G.fu*2.9),fy+f.height+(big?60:38)];
  /* where each part of the show starts; on a very tall window the page may end first */
  G.y2=Math.min(G.tb-vh*.84,G.t0-60);G.c0=Math.min(fy-vh*.62,root.scrollHeight-vh-8);
- G.s2=G.pb-vh*.6;if(started)replace()};
+ G.s2=G.pb-vh*.6;veils();if(started)replace()};
 
 /* ---- state ---- */
 const st={from:0,to:0,m:0,rest:0},ez=t=>t*t*(3-2*t);
-let W=0,H=0,K=0,q=1,lvl=lvl0,ph=scrollY,need=true,run=0,rx=0,ry=0,mxp=0,mxs=0,ptr=null,okF=[],pinFrom=0,pinTo=0,pinM=0,vs=0,lastY=scrollY,gate=1,barAt=0,barSig='',barHad=false;
+let W=0,H=0,K=0,CH=0,CT=0,SCR=0,OY=0,yv=0,movedAt=0,downAt=-1e9,flowAt=-1e9,flowOn=false,q=1,lvl=lvl0,ph=scrollY,need=true,run=0,rx=0,ry=0,mxp=0,mxs=0,ptr=null,okF=[],pinFrom=0,pinTo=0,pinM=0,vs=0,lastY=scrollY,gate=1,barAt=0,barSig='',barHad=false;
 const pos=new Float32Array(N*8),NB=new Float32Array(36);
 const poke=(x,y)=>{ptr=[x,y,performance.now()]};
 addEventListener('pointermove',e=>{mxp=e.pointerType==='mouse'?e.clientX/innerWidth-.5:0;poke(e.clientX,e.clientY)},{passive:true});
@@ -153,7 +157,7 @@ for(const e of['touchstart','touchmove'])addEventListener(e,v=>{const t=v.touche
 for(const e of['touchend','touchcancel','pointerleave'])addEventListener(e,()=>{ptr=null},{passive:true});
 const UN=[0,1,2,3].map(()=>new Float32Array(76));
 /* layout of the 304 bytes: size(4) look(4) place(4) form(4) gold(4) round beads(9x4) spare */
-const fill=(i,o)=>{const u=UN[i];u.set([cv.width,cv.height,dark()?1:0,lvl,rx,ry,K,run,o.x*K,(H-o.y)*K,o.u*K,o.m,o.a,o.b,o.ra,o.rb,...o.g,o.br,o.gold,RP,0],0);u.set(o.n||NB,24);return u};
+const fill=(i,o)=>{const u=UN[i];u.set([cv.width,cv.height,dark()?1:0,lvl,rx,ry,K,run,o.x*K,(CT-o.y)*K,o.u*K,o.m,o.a,o.b,o.ra,o.rb,...o.g,o.br,o.gold,RP,0],0);u.set(o.n||NB,24);u[60]=o.vb??cv.height-(yv+H-OY)*K;u[61]=H*K;return u};
 const metal=(x,y,u,A,B,m,br)=>{const a=F[A],b=F[B],t=ez(m),hop=Math.sin(m*Math.PI),n=new Float32Array(36);
  for(let k=0;k<9;k++){const g=k*2.4+m*2.6+k*k*.31,Q=k?(.75+(k%3)*.34)*Math.max(0,hop)**.7:0,w=k?.13+((k*7)%5)*.045:.5,h=Math.min(1,hop*1.5);n.set([Math.cos(g)*Q,Math.sin(g)*Q*.92,k?Math.sin(g*1.7+k)*.45*hop:0,m>0?w*h-.35*(1-h):-1],k*4)}
  return{x,y,u,m,a:A,b:br>0?PL[A]:B,ra:a.r,rb:b.r,g:[0,1,2,3].map(k=>a.g[k]+(b.g[k]-a.g[k])*t+(k===2?hop*1.25:k===1?hop*.25:0)),br,gold:1,n}};
@@ -162,12 +166,21 @@ const rect=(l,t,r,b)=>{const x0=clamp(Math.floor(l*K),0,cv.width),x1=clamp(Math.
 const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx),Y=cx*b-sx*z0,z1=sx*b+cx*z0,X=cy*a+sy*z1,z=-sy*a+cy*z1,s=9/(9-z);return[x+X*s*u,y-Y*s*u,z*u,(i===N-1?F[f].g[3]:RP)*s*u]};
 
 /* ---- the show: who sends the balls where. The scroll only starts each part; after that they fall in their own time ---- */
-const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
+const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL,FLOW}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
+/* [selector, kind]; LIM[kind]=[lowest bead brightness in light, highest in dark]; kinds 1 and 2 have a solid plate without ?card */
+const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3]],NEW=WORLD||!!CARD/* the rain and the dimming; the plain computer page stays as it was */,
+ LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.35,.72],2:[.62,.46],3:[.74,.30]}:WORLD?{3:[.87,.22]}:{},lo=new Float32Array(N),hi=new Float32Array(N).fill(1);
+/* only where letters are: a bead beside or between the lines keeps its full light */
+const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,dk=dark(),near=B.S[i]===KEEP||B.S[i]===DROP?0:12;
+ for(const v of G.veil[Math.floor(y/64)]||[]){const m=LIM[v[4]],dx=Math.max(v[0]-x,x-v[2],0),dy=Math.max(v[1]-y,y-v[3],0);
+  if(dx<r+near&&dy<r+near){if(dk)th=Math.min(th,m[1]);else tl=Math.max(tl,m[0]);if(dx<r&&dy<r)hard=true}}
+ const k=hard?1:Math.min(1,dt*10);lo[i]+=(tl-lo[i])*k;hi[i]+=(th-hi[i])*k};
 const todo=new Uint8Array(N),wait=new Float32Array(N),dest=new Uint8Array(N);
 let zone=-1,hb=0,homing=false,ht=0,tr=0,tt=0,side='a',hold=0,flipped=false,hp=0,hm=1,picked=null;started=true;
 const grp=SPL.map(()=>0);
 const kick=(i,x,y)=>{B.VX[i]+=x;B.VY[i]+=y};
 const inView=(i,y,vh)=>B.S[i]!==HID&&B.Y[i]-y>G.bh-B.R[i]*2&&B.Y[i]-y<vh+B.R[i]*2;
+const lane=i=>mix(G.wl+10,G.wr-10,rnd(i+950));
 const allKeep=()=>{for(let i=0;i<N;i++)if(B.S[i]!==KEEP)return false;return true};
 const put1=(i,p,r)=>B.keep(i,p[0],p[1],r),later=(i,t,s)=>{todo[i]=t;wait[i]=s};
 const settle=k=>{todo.fill(0);for(let i=0;i<N;i++)k===1?put1(i,G.slots[i],G.r):k===2?put1(i,G.side[side][i],G.td/2):put1(i,G.at[R[i].g].s[R[i].k],R[i].g===5?G.cr:G.tr)};
@@ -186,22 +199,23 @@ const burst=()=>{for(let i=0;i<N;i++){const A=letter(order[i],0,G.hx,G.hy,G.u),d
 const begin=(i,y,vh)=>{const c=todo[i],top=y+G.bh;todo[i]=0;
  if(c===1){const p=G.slots[i];if(!inView(i,y,vh))spawn(i,p[0]+(rnd(i+700)-.5)*G.r*9,Math.max(wide()?0:G.hb-50,top-G.r*2)-rnd(i+710)*G.r*5,G.r*.9);B.RT[i]=G.r;B.Z[i]*=.3;const d=p[1]-B.Y[i];B.toss(i,p[0],p[1],d<G.r*3?G.r*(3+rnd(i+720)*5):0,wide()?380:300)}
  else if(c===2){const p=G.side[side][i],r=G.td/2,far=!inView(i,y,vh);if(far)spawn(i,p[0]+(rnd(i+730)-.5)*G.td*7,Math.max(top-r*2,G.tb-vh*.8)-rnd(i+740)*r*8,r);B.RT[i]=r;B.Z[i]=r*2.4;B.toss(i,p[0],p[1],far?0:G.td*(1+rnd(i+750)*2.4),300)}
- else if(c===3){if(!inView(i,y,vh))spawn(i,G.lx+(rnd(i+760)-.5)*8,Math.max(G.top-46,top-30),R[i].g===5?G.cr:G.tr);roll(i,y,0,false)}
+ else if(c===3){if(!inView(i,y,vh))spawn(i,G.lx+(rnd(i+760)-.5)*8,Math.max(G.top-46,top-30),R[i].g===5?G.cr:G.tr);if(NEW)B.RT[i]=R[i].g===5?G.cr:G.tr;roll(i,y,0,false)}
  else if(c===4){if(!inView(i,y,vh)){if(G.end-y<G.bh){spawn(i,G.lx+rnd(i+770)*G.fu*2,top-30,G.tr);B.S[i]=TUBE;B.gate((dest[i]=1,i));B.VY[i]=500;return}spawn(i,G.lx+(rnd(i+780)-.5)*8,Math.max(G.top-46,top-30),G.tr)}roll(i,y,1,false)}
+ else if(c===6){const r=G.td/2;if(!inView(i,y,vh))spawn(i,lane(i),Math.max(top-r-rnd(i+940)*40,G.tb+r),r);B.TX[i]=lane(i);B.RT[i]=r;B.S[i]=FLOW;B.T[i]=0;B.C[i]=0;B.VY[i]=Math.max(B.VY[i],120)}
  else if(c===5)roll(i,y,0,true)};
 const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
  if(z!==2&&picked)window.__pick?.(null);
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
- else if(z===2){hold=0;if(from>2||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,.7,1.7],len=[.55,.85,1.3],c=[0,0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
+ else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,.7,1.7],len=[.55,.85,1.3],c=[0,0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
  else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
-  else{B.S.fill(HID);grp.fill(0)}}
+  else{grp.fill(0);if(NEW&&from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
  else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};
 /* one step of the show; true while anything still moves */
 const direct=(dt,y,vh)=>{let ts=1,go=false;
  const plain=st.from===0&&st.to===0&&okF[6],up=zone>0?1:0,gone=G.hy-y+G.hh/2<G.bh;
- let z=hb<1&&!gone||up&&ph<(G.s0+G.s1)/2?0:ph<G.y2-(zone===2?60:0)?1:ph<G.t0?2:ph<G.c0-(zone===4?60:0)?3:4;
+ let z=hb<1&&!gone||up&&ph<(G.s0+G.s1)/2?0:ph<G.y2-(zone===2?60:0)?1:ph<G.p0-(NEW&&zone===3?60:0)?2:ph<G.c0-(zone===4?60:0)?3:4;
  if(!okF[7]&&z===4)z=3;if(!plain&&z===1&&zone<=0&&!gone)z=0;
  /* the pile finishes before it pours on, as long as the reader can still see it */
  if(zone===1&&z===2&&G.pb-y>vh*.2&&!(tr>=D.rows.length&&allKeep())){z=1;ts=1.5}
@@ -214,6 +228,11 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
  else marks.forEach(m=>m.classList.toggle('on',zone>1));
  if(zone===2){B.floor=G.tb;B.wl=-1e9;B.wr=1e9;if(!flipped&&allKeep()){go=true;if((hold+=dt)>1.9){flipped=true;window.__side?.('b')}}}
  if(zone===3){B.floor=1e9;B.wl=-1e9;B.wr=1e9;
+  /* on the way: beads not yet called rain past the reader while the page moves down, then wait below the window */
+  const pour=performance.now()-downAt<400;B.fs=Math.max(0,vs);
+  if(NEW)for(let i=0;i<N;i++){if(grp[R[i].g])continue;const s=B.S[i],Y=B.Y[i]-y;
+   if(s===FLOW&&(Y>vh+40||Y<G.bh-140||B.Y[i]>G.end-30))B.S[i]=HID;
+   else if(s===HID&&!todo[i]&&pour&&y+G.bh>G.tb-40&&y+vh*.5<G.end)later(i,6,rnd(i+960+(run*7|0))*.9)}
   G.at.forEach((a,g)=>{const low=a.s[a.n-1][1]+20-y,sl=a.ny-y;
    if(!grp[g]&&sl<vh*(g===5?.86:.8)){grp[g]=1;const h=low<G.bh;for(let i=0;i<N;i++)if(R[i].g===g){if(h)put1(i,a.s[R[i].k],g===5?G.cr:G.tr);else later(i,3,(a.n-1-R[i].k)*(wide()?.034:.042)+rnd(i+860)*.03)}}
    else if(grp[g]===1&&(low<G.bh||sl>vh*1.1)){const back=sl>vh;grp[g]=back?0:2;for(let i=0;i<N;i++)if(R[i].g===g){todo[i]=0;if(back)B.S[i]=HID;else put1(i,a.s[R[i].k],g===5?G.cr:G.tr)}}})}
@@ -238,9 +257,15 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
 addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[k];for(let i=0;i<N;i++){const on=set?set[i]==='1':false;GT[i]=set?on?1:-1:0;if(on&&zone===2&&B.S[i]===KEEP)B.toss(i,B.TX[i],B.TY[i],G.td*(.8+rnd(i+910)*2.6))}need=true});
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
 
-const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,k=q*Math.min(2,devicePixelRatio||1,maxPx/cw,maxPx/vh,Math.sqrt(maxA/(cw*vh)));let busy=false;
- if(cw!==W||vh!==H||k!==K){if(cw!==W)capped=0;W=cw;H=vh;K=k;cv.width=Math.round(W*K);cv.height=Math.round(H*K);cv.style.width=W+'px';cv.style.height=H+'px';barHad=false;barSig='';measure()}
- const y=scrollY;vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;
+const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,y=scrollY;let scr=WORLD?Math.ceil(pin.offsetHeight)+6:0,ch=WORLD?Math.max(1,Math.ceil(Math.min(G.mh,G.fb[3]-G.m0+8))):vh,ct=ch+scr,
+ k=q*Math.min(KQ,2,devicePixelRatio||1,maxPx/cw,maxPx/ct,Math.sqrt(maxA/(cw*vh)),WORLD?Math.sqrt(WA/(cw*ct)):9),busy=false;
+/* in the page the picture changes size only while the page stands still; a turned phone (another width) is the one exception */
+if(y!==lastY)movedAt=performance.now();if(y>lastY+.5)downAt=movedAt;
+if(WORLD&&K&&cw===W&&performance.now()-movedAt<400){k=K;ch=CH;scr=SCR;ct=CT}
+if(cw!==W||vh!==H||k!==K||ch!==CH||scr!==SCR){if(cw!==W)capped=0;W=cw;H=vh;K=k;CH=ch;SCR=scr;CT=ct;
+ const w=Math.round(W*K),h=Math.round(CT*K);if(cv.width!==w)cv.width=w;if(cv.height!==h)cv.height=h;/* setting the same size again would clear it */
+ cv.style.width=W+'px';cv.style.height=CT+'px';if(WORLD)box.style.height=CH+'px';barHad=false;barSig='';measure()}
+vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m0:y;
  if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));if(Math.abs(y-ph)<.3)ph=y;else busy=true;
  mxs+=(mxp-mxs)*Math.min(1,dt*3);rx=.07+Math.sin(run*.43)*.06;ry=Math.sin(run*.5)*.3+mxs*.5;
  const cuts=[],us=[UN[0]];const put=(o,c)=>{if(!c||us.length>3)return;us.push(fill(us.length,o));cuts.push(c)};
@@ -255,13 +280,15 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
  const P=mix(Math.min(ph,G.s0),ph,sm(gate)),bw=plain?clamp((P-G.s0)/(G.s1-G.s0),0,1):0,gone=G.hy-y+G.hh/2<G.bh;
  if(zone>0||homing)hb=1;else if(gone)hb=1;else if(hb!==bw){hb+=clamp(bw-hb,-dt*2.2,dt*2.2);busy=true}if(!plain&&!gone&&zone===0&&!homing)hb=0;const b=hb;
  const hx=G.hx,hy=G.hy-y,heroOn=hy+G.hh/2>G.bh&&zone===0&&!homing;
- if(heroOn)put(metal(hx,hy,G.u,st.from,st.to,st.to===st.from?0:st.m,b),rect(hx-G.hw/2,Math.max(G.bh,hy-G.hh/2),hx+G.hw/2,hy+G.hh/2));
+ if(heroOn)put(metal(hx,G.hy-OY,G.u,st.from,st.to,st.to===st.from?0:st.m,b),rect(hx-G.hw/2,WORLD?G.hy-OY-G.hh/2:Math.max(G.bh,hy-G.hh/2),hx+G.hw/2,G.hy-OY+G.hh/2));
  /* 2 to 6. the beads: see direct() */
  let nb=0,forgeOn=false;
  if(direct(dt,y,vh))busy=true;
- if(zone===4&&hp>=4&&G.fb[3]-y>G.bh&&G.fb[1]-y<H){forgeOn=true;put(metal(G.fx,G.fy-y,G.fu,5,5,0,hm),rect(G.fb[0],Math.max(G.bh,G.fb[1]-y),G.fb[2],G.fb[3]-y))}
- else if(zone>0||homing){const z=[];for(let i=0;i<N;i++)if(B.S[i]){const Y=B.Y[i]-y;if(Y>G.bh-60&&Y<H+60)z.push(i)}
-  if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,0],n*8);n++}for(const i of z){pos.set([B.X[i]*K,(H-B.Y[i]+y)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],0,0],n*8);n++}}}
+ /* ?card=b: the plates thin out while beads are on their way in the window; one class, written only when it changes */
+ if(CARD==='b'){let mv=false;for(let i=0;i<N&&!mv;i++){const s=B.S[i];mv=s!==HID&&s!==KEEP&&inView(i,y,vh)}const t=performance.now();if(mv)flowAt=t;const on=t-flowAt<400;if(on!==flowOn){flowOn=on;root.classList.toggle('flow',on)}}
+ if(zone===4&&hp>=4&&G.fb[3]-y>G.bh&&G.fb[1]-y<H){forgeOn=true;put(metal(G.fx,G.fy-OY,G.fu,5,5,0,hm),rect(G.fb[0],WORLD?G.fb[1]-OY:Math.max(G.bh,G.fb[1]-y),G.fb[2],G.fb[3]-OY))}
+ else if(zone>0||homing){const z=[];for(let i=0;i<N;i++)if(B.S[i]){const Y=B.Y[i]-OY;if(WORLD?Y>-60&&Y<CH+60:Y>G.bh-60&&Y<H+60)z.push(i)}
+  if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,1],n*8);n++}for(const i of z){tame(i,dt);pos.set([B.X[i]*K,(CT-B.Y[i]+OY)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i]],n*8);n++}}}
  /* the small one in the bar: drawn under the bar, then copied into its place */
  const go=clamp((ph-G.s1)/(vh*.3),0,1),q0=pin.getBoundingClientRect(),pw=Math.round(q0.width*K),ph0=Math.round(q0.height*K);
  if(pc.width!==pw||pc.height!==ph0){pc.width=pw;pc.height=ph0;barHad=false;barSig=''}
@@ -271,10 +298,11 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
  const now=performance.now(),bm=pinTo===pinFrom?0:pinM,u=go>0&&q0.width>=40?Math.min(q0.height*.285,q0.width*.232)*sm(go):0;
  const bs=u?`${pinFrom},${pinTo},${bm},${u},${rx},${ry},${dark()?1:0},${lvl},${silkVer},${q0.left|0},${q0.top|0},${pw},${ph0}`:'';
  const doBar=!!u&&(!barHad||now-barAt>=33*copyMul&&bs!==barSig);
- let pr=null;if(doBar){pr=rect(q0.left,q0.top,q0.right,q0.bottom);if(pr)put(metal(q0.left+q0.width/2,q0.top+q0.height/2,u,pinFrom,pinTo,bm,0),pr)}
+ let pr=null;if(doBar){const s0=WORLD?(Math.round(CH*K)+1)/K:q0.top,cy=s0+q0.height/2;pr=rect(q0.left,s0,q0.right,s0+q0.height);
+  if(pr){const o=metal(q0.left+q0.width/2,cy,u,pinFrom,pinTo,bm,0);if(WORLD)o.vb=(CT-cy)*K-(H-q0.top-q0.height/2)*K;put(o,pr)}}
  fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});
  if(dry)return{busy,big:true};
- be.draw(us,cuts,pos,nb,Math.ceil(G.bh*K));
+ be.draw(us,cuts,pos,nb,WORLD?0:Math.ceil(G.bh*K),WORLD?Math.round(CH*K):cv.height);
  if(pr){p2.clearRect(0,0,pc.width,pc.height);try{p2.drawImage(cv,pr[0],pr[1],pr[2],pr[3],0,0,pc.width,pc.height)}catch(e){}barAt=now;barSig=bs;barHad=true}
  else if(!u&&barHad){p2.clearRect(0,0,pc.width,pc.height);barSig='';barHad=false}
  return{busy,big:heroOn||nb>0||forgeOn}};
@@ -291,8 +319,9 @@ const watch=b=>b.lost.then(()=>{if(b!==be)return;let n=null;if(b.name==='webgpu'
  if(!n){dead=true;root.classList.remove('live');return}be=n;root.dataset.metal=n.name;FD.forEach((a,i)=>a&&n.field(i,a));silkNew=true;W=0;need=true;watch(n)});
 const load=i=>{if(!okF[i]){be.field(i,FD[i]=i<6?field(F[i].p):dots(PT[i===6?0:5]));okF[i]=true;need=true}};
 load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fillRect(0,0,SW,SH);silkNew=true;
+if(WORLD){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offsetHeight+6;if(!/[?&]3d=2/.test(location.search)&&Math.min(maxPx/w,maxPx/h,Math.sqrt(WA/(w*h)))<1.1)return}/* too tall for this device: the still pictures stay */
 if(be.check&&!await be.check().catch(()=>false)){fresh();be=null;try{be=GL()}catch(e){}if(!be)return;W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
-watch(be);frame(0);root.classList.add('live');root.dataset.metal=be.name;
+watch(be);frame(0);if(WORLD&&be.short?.()){dead=true;return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;
 let jobs=[1,2,3,4,5,7];const rest=()=>{if(jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
 let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
@@ -322,6 +351,7 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
  if(hasLast&&wasBig&&info.big)stepQ(n,raw);else goodSince=0};
 requestAnimationFrame(loop);
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
-new MutationObserver(()=>{if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={get be(){return be},get stopped(){return dead},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+const reveil=()=>{if(NEW&&G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
+new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
+window.__metal={get be(){return be},get stopped(){return dead},frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G,CH,CT,OY,world:WORLD,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();
