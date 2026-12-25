@@ -112,12 +112,6 @@ export function resolveOAuthStateSecret() {
   if (clientSecret.length >= 12) {
     return crypto.createHash('sha256').update(`ainvtry-oauth-state:${clientSecret}`).digest('hex');
   }
-  const clientId = String(
-    process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || ''
-  ).trim();
-  if (clientId) {
-    return crypto.createHash('sha256').update(`ainvtry-oauth-dev:${clientId}`).digest('hex');
-  }
   return '';
 }
 

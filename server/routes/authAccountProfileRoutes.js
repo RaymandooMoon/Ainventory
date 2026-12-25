@@ -50,6 +50,7 @@ import {
   ensurePendingStorageDeletionsTable,
   processPendingStorageDeletionKeys,
 } from '../pendingStorageDeletionService.js';
+import { resolveVtonCacheOwnerPrefix } from '../vtonService.js';
 
 const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
 
@@ -305,12 +306,14 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await deleteOptionalUserTableRow(db, 'DELETE FROM child_profiles WHERE parent_user_id = ?', userId);
     const vtonCacheKeysToCleanup = await collectUserVtonCacheKeys(userId);
     const feedbackFileKeysToCleanup = await purgeExtendedComplianceTables(userId, userEmail);
+    const userVtonOwnerPrefix = resolveVtonCacheOwnerPrefix(userId);
     // DB 커밋과 같은 트랜잭션에 삭제할 저장소 키만 기록해 파일 정리가 유실되지 않게 한다.
     const storageKeysToDelete = buildPendingStorageKeys({
       uploadUrls: uploadUrlsToCleanup,
       feedbackFileKeys: feedbackFileKeysToCleanup,
       vtonCacheKeys: vtonCacheKeysToCleanup,
       vtonOwnerPrefix: dedicated ? sanitizeOwnerPrefix(closetKey) : null,
+      vtonOwnerPrefixes: userVtonOwnerPrefix ? [userVtonOwnerPrefix] : [],
     });
     await enqueuePendingStorageDeletions(db, storageKeysToDelete, new Date().toISOString());
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
@@ -557,9 +560,11 @@ async function resetSharedOnboardingDemoOnDelete(req, res, deps, userRow) {
       await deleteOptionalUserTableRow(db, `DELETE FROM ${table} WHERE user_id = ?`, userId);
     }
     await deleteOptionalUserTableRow(db, 'DELETE FROM child_profiles WHERE parent_user_id = ?', userId);
+    const userVtonOwnerPrefix = resolveVtonCacheOwnerPrefix(userId);
     const keys = buildPendingStorageKeys({
       uploadUrls: uploadUrlsToCleanup,
       vtonCacheKeys: vtonCacheKeysToCleanup,
+      vtonOwnerPrefixes: userVtonOwnerPrefix ? [userVtonOwnerPrefix] : [],
     });
     await enqueuePendingStorageDeletions(db, keys, new Date().toISOString());
     return keys;

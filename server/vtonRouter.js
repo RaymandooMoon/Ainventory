@@ -19,12 +19,20 @@ import {
   hasPermission,
 } from './rbac.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
-import { checkAndConsumeAiQuota, refundAiQuotaUnit } from './aiQuotaService.js';
+import {
+  MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY,
+  checkAndConsumeAiQuota,
+  isPreCallVtonRefusalReason,
+  refundAiQuotaUnit,
+} from './aiQuotaService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
 import {
+  createVtonProviderCallTracker,
   enqueueVtonJob,
   ensureVtonJobsTable,
   getVtonJobById,
+  isNoPictureVtonResult,
+  resolveConsentWithdrawalRefund,
   subscribeVtonJobUpdates,
 } from './vtonJobService.js';
 import {
@@ -282,7 +290,21 @@ export function createVtonRouter(options = {}) {
   const targetDb = options.db || db;
   const requireVtonSessionOrSample = createRequireVtonSessionOrSample(targetDb);
   const vtonJsonParser = express.json({ limit: '15mb' });
-  const synthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
+  const rawSynthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
+  const synthesizeLook = async (params) => {
+    const result = await rawSynthesizeLook(params);
+    if (
+      typeof params?.onProviderCall === 'function' &&
+      result &&
+      typeof result === 'object' &&
+      !result.cached &&
+      result.geminiUsed === true &&
+      result.provider !== 'flatlay-fallback'
+    ) {
+      params.onProviderCall();
+    }
+    return result;
+  };
   const invalidateCache = options.invalidateVtonCacheImpl || invalidateVtonCacheEntry;
   const vtonQualityControlMiddleware = createVtonQcMiddleware({
     synthesizeLook,
@@ -468,6 +490,8 @@ export function createVtonRouter(options = {}) {
           }
         }
       : undefined;
+    const providerCallTracker = createVtonProviderCallTracker();
+    req.vtonProviderCallTracker = providerCallTracker;
 
     req.vtonSynthesisParams = {
       mode: modeResult.mode,
@@ -500,19 +524,29 @@ export function createVtonRouter(options = {}) {
             payload.master_anchor_data_url ??
             rawClientProfile.masterAnchorDataUrl
         );
+        const explicitSingleAngleRepair =
+          payload.angleRepair === true ||
+          payload.singleAngleRepair === true ||
+          payload.repairSingleAngle === true;
         const isTargetedAngleRepair =
-          explicitTurnaround === false && (resolvedAngleDeg !== 0 || hasMasterAnchor);
+          explicitTurnaround === false &&
+          (resolvedAngleDeg !== 0 ||
+            hasMasterAnchor ||
+            explicitSingleAngleRepair ||
+            Boolean(sanitizedCorrectionHint) ||
+            requestedSkipVisionQc);
         // Single-front 0° fitting mode is retired: all standard VTON syntheses generate the full
         // 8-angle 4x2 turnaround sheet in one shot, keeping single-angle strictly for targeted repairs.
         const turnaroundSheet = !isTargetedAngleRepair;
         const upgradedFromLegacyFrontOnly = explicitTurnaround !== true && turnaroundSheet;
         return {
           turnaroundSheet,
-          turnaroundLayout:
-            payload.turnaroundLayout ??
-            payload.turnaround_layout ??
-            rawClientProfile.turnaroundLayout ??
-            (upgradedFromLegacyFrontOnly ? 'turnaround_4x2' : null),
+          turnaroundLayout: isTargetedAngleRepair
+            ? null
+            : (payload.turnaroundLayout ??
+              payload.turnaround_layout ??
+              rawClientProfile.turnaroundLayout ??
+              (upgradedFromLegacyFrontOnly ? 'turnaround_4x2' : null)),
         };
       })(),
       portraitDataUrl:
@@ -575,6 +609,7 @@ export function createVtonRouter(options = {}) {
       authorizedClosets: req.vtonAuth.authorizedClosets,
       isSampleGuest: req.vtonAuth.isSampleGuest,
       isAuthenticated: req.vtonAuth.isAuthenticated,
+      onProviderCall: providerCallTracker.markCalled,
       ...(assertLiveConsent ? { assertLiveConsent } : {}),
     };
 
@@ -684,7 +719,9 @@ export function createVtonRouter(options = {}) {
       req.vtonQuotaUserId = quotaUserId;
       req.vtonQuotaTier = quotaTier;
       req.vtonQuotaRequestId = quotaRequestId;
+      req.vtonQuotaRefundAttempted = false;
       req.vtonQuotaRefunded = false;
+      req.vtonQuotaRefundSkippedReason = null;
       return next();
     } catch (err) {
       return next(err);
@@ -692,13 +729,21 @@ export function createVtonRouter(options = {}) {
   }
 
   // 이 요청에서 차감한 VTON 할당량을 최대 한 번만 환불한다.
-  async function refundConsumedVtonQuota(req, reason) {
-    if (!req || req.vtonQuotaRefunded) return false;
+  async function refundConsumedVtonQuota(req, reason, { exemptFromRefundCap = false } = {}) {
+    if (!req || req.vtonQuotaRefundAttempted) {
+      return {
+        refunded: Boolean(req?.vtonQuotaRefunded),
+        skippedReason: req?.vtonQuotaRefundSkippedReason || null,
+      };
+    }
     const quotaUserId = req.vtonQuotaUserId;
     const consumedUnits = Number(req.vtonQuotaUnitsConsumed || 0);
-    if (!quotaUserId || !(consumedUnits > 0)) return false;
-    req.vtonQuotaRefunded = true;
+    if (!quotaUserId || !(consumedUnits > 0)) {
+      return { refunded: false, skippedReason: null };
+    }
+    req.vtonQuotaRefundAttempted = true;
     try {
+      const isExempt = exemptFromRefundCap || isPreCallVtonRefusalReason(reason);
       const refundRes = await refundAiQuotaUnit(targetDb, {
         userId: quotaUserId,
         feature: 'vton_synthesize',
@@ -706,10 +751,19 @@ export function createVtonRouter(options = {}) {
         subscriptionTier: req.vtonQuotaTier || null,
         requestId: req.vtonQuotaRequestId || null,
         reason,
+        countsTowardRefundCap: !isExempt,
+        ...(isExempt ? {} : { maxRefundsPerDay: MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY }),
       });
-      return Boolean(refundRes?.refunded);
+      req.vtonQuotaRefunded = Boolean(refundRes?.refunded);
+      req.vtonQuotaRefundSkippedReason = refundRes?.skippedReason || null;
+      return {
+        refunded: req.vtonQuotaRefunded,
+        skippedReason: req.vtonQuotaRefundSkippedReason,
+      };
     } catch {
-      return false;
+      req.vtonQuotaRefunded = false;
+      req.vtonQuotaRefundSkippedReason = 'refund_error';
+      return { refunded: false, skippedReason: 'refund_error' };
     }
   }
 
@@ -724,8 +778,28 @@ export function createVtonRouter(options = {}) {
     prepareVtonSynthesisParams,
     enforceVtonDailyQuota,
     vtonQualityControlMiddleware,
-    (req, res) => {
+    async (req, res) => {
       const result = res.locals.vtonResult || {};
+      // 이미지가 없는 flatlay-fallback 응답이면 일일 환불 한도 안에서 한 번만 돌려준다.
+      const isNoPictureFallback = isNoPictureVtonResult(result);
+      const refundOutcome = isNoPictureFallback
+        ? await refundConsumedVtonQuota(
+            req,
+            String(result.fallbackReason || result.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
+          )
+        : null;
+      const responsePayload = refundOutcome
+        ? {
+            ...result,
+            quotaRefunded: refundOutcome.refunded,
+            ...(refundOutcome.skippedReason
+              ? { quotaRefundSkippedReason: refundOutcome.skippedReason }
+              : {}),
+            stageLabel: refundOutcome.refunded
+              ? '피팅 이미지를 만들지 못해 AI 횟수를 자동 환불했어요'
+              : '피팅 이미지를 만들지 못해 기본 착장으로 전환했어요',
+          }
+        : result;
       void recordVtonTelemetryEvent(targetDb, {
         userId: req.vtonAuth?.userRow?.id ?? 0,
         feature: VTON_TELEMETRY_FEATURES.finalize,
@@ -736,7 +810,7 @@ export function createVtonRouter(options = {}) {
         fallbackReason: result.fallbackReason || null,
       });
       res.setHeader('Cache-Control', 'private, no-store');
-      return res.status(200).json(result);
+      return res.status(200).json(responsePayload);
     }
   );
 
@@ -786,7 +860,7 @@ export function createVtonRouter(options = {}) {
       // The fitting was charged before the job was accepted: give it back when no job starts
       // (duplicate rejected, or queueing failed). Matters more now that demo visitors share one pool.
       const refundUnqueued = async (reason) => {
-        await refundConsumedVtonQuota(req, reason);
+        return refundConsumedVtonQuota(req, reason, { exemptFromRefundCap: true });
       };
 
       let lockAcquired = false;
@@ -797,10 +871,11 @@ export function createVtonRouter(options = {}) {
           ttlMs: 90_000,
         });
         if (!lockResult?.acquired) {
-          await refundUnqueued('vton_job_duplicate');
+          const refundOutcome = await refundUnqueued('vton_job_duplicate');
           return res.status(409).json({
             ok: false,
             code: 'VTON_JOB_ALREADY_RUNNING',
+            quotaRefunded: refundOutcome.refunded,
             error: '같은 코디를 이미 생성하고 있어요. 잠시만 기다려 주세요.',
           });
         }
@@ -811,6 +886,9 @@ export function createVtonRouter(options = {}) {
           params: synthParams,
           quotaUnits: consumedUnits,
           quotaUserId,
+          quotaTier: /** @type {any} */ (req).vtonQuotaTier || null,
+          quotaRequestId: /** @type {any} */ (req).vtonQuotaRequestId || null,
+          providerCallTracker: /** @type {any} */ (req).vtonProviderCallTracker || null,
           executor: async (reportProgress) => {
             const startedAt = Date.now();
             try {
@@ -991,9 +1069,17 @@ export function createVtonRouter(options = {}) {
   });
 
   router.use(async (err, req, res, _next) => {
-    // 동기 합성 중 동의가 철회되면 차감한 할당량을 한 번만 환불하고 428로 응답한다.
+    // 동기 합성 중 동의가 철회되면 즉시 멈추고 428로 응답한다. 첫 호출 전 철회만 한도 밖에서 환불한다.
     if (isAiConsentRequiredError(err)) {
-      await refundConsumedVtonQuota(req, 'ai_consent_withdrawn');
+      const tracker = /** @type {{ wasCalled?: () => boolean } | null} */ (
+        req?.vtonProviderCallTracker
+      );
+      const refundSpec = resolveConsentWithdrawalRefund(
+        Boolean(typeof tracker?.wasCalled === 'function' && tracker.wasCalled())
+      );
+      await refundConsumedVtonQuota(req, refundSpec.reason, {
+        exemptFromRefundCap: refundSpec.exemptFromRefundCap,
+      });
       res.setHeader('Cache-Control', 'no-store');
       return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
     }
@@ -1007,8 +1093,15 @@ export function createVtonRouter(options = {}) {
         error: '유효하지 않은 JSON 형식입니다.',
       });
     }
+    const refundOutcome = await refundConsumedVtonQuota(req, 'vton_direct_failed');
     return res.status(500).json({
-      error: 'VTON 요청 처리 중 오류가 발생했습니다.',
+      error: refundOutcome.refunded
+        ? 'VTON 요청 처리 중 오류가 발생해 AI 횟수를 자동 환불했어요.'
+        : 'VTON 요청 처리 중 오류가 발생했습니다.',
+      quotaRefunded: refundOutcome.refunded,
+      ...(refundOutcome.skippedReason
+        ? { quotaRefundSkippedReason: refundOutcome.skippedReason }
+        : {}),
     });
   });
 

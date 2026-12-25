@@ -345,18 +345,17 @@ describe('P0 #3 — server/vtonRouter.js Sample Spend Hole Closure & Daily Quota
     let synthSpyCalls = 0;
     const mockSynthesize = async (params: Record<string, unknown>) => {
       synthSpyCalls += 1;
-      return {
+      const base = {
         ok: true,
         cached: false,
         mode: '2d-vton',
-        provider: 'flatlay-fallback',
-        model: null,
-        geminiUsed: false,
         layout: params.turnaroundSheet ? 'turnaround_4x2' : 'single',
         viewAngleDeg: 0,
-        compositeImageUrl: null,
-        fallbackReason: 'mock_stub',
       };
+      // A run without an AI picture gives the try back, so only members' runs return one here.
+      return params.isSampleGuest
+        ? { ...base, provider: 'flatlay-fallback', model: null, geminiUsed: false, compositeImageUrl: null, fallbackReason: 'mock_stub' }
+        : { ...base, provider: 'gemini-vton', model: 'test', geminiUsed: true, compositeImageUrl: 'data:image/png;base64,invalid' };
     };
 
     // Provision a regular member, a premium member, and an admin in isolated default DB

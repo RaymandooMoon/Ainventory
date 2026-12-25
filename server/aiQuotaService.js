@@ -51,6 +51,30 @@ export const DEMO_TIER_DAILY_LIMITS = Object.freeze({
   onboarding_vision: 10,
 });
 
+// Maximum no-picture or post-call-failure VTON runs refunded per member per day (rolling 24h).
+export const MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY = 3;
+
+const PRE_CALL_VTON_REFUSAL_REASONS = new Set([
+  'ai_consent_withdrawn',
+  'AI_CONSENT_REQUIRED',
+  'empty_outfit',
+  'vton_job_duplicate',
+  'vton_job_not_queued',
+  'auth_required_for_vton',
+  'gemini_api_key_not_configured',
+  'gemini_model_not_configured',
+]);
+
+/**
+ * Returns true for VTON refusal reasons produced before any provider call is made.
+ * Such refusals are always refunded and never count toward the daily refund cap.
+ * @param {string | null | undefined} reason
+ * @returns {boolean}
+ */
+export function isPreCallVtonRefusalReason(reason) {
+  return PRE_CALL_VTON_REFUSAL_REASONS.has(String(reason || '').trim());
+}
+
 const FEATURE_ENV_KEYS = Object.freeze({
   vton_synthesize: 'CBT_DAILY_VTON_LIMIT',
   garment_vision: 'CBT_DAILY_VISION_LIMIT',
@@ -445,6 +469,42 @@ export async function checkAndConsumeAiQuota(
   return runInTransaction(db, runWork);
 }
 
+function doesRefundRowCountTowardCap(rawMetaJson) {
+  if (typeof rawMetaJson !== 'string' || !rawMetaJson.trim()) return true;
+  try {
+    const parsed = JSON.parse(rawMetaJson);
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.countsTowardRefundCap === false) return false;
+      if (parsed.countsTowardRefundCap === true) return true;
+      if (isPreCallVtonRefusalReason(parsed.reason)) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function countDailyCappedRefunds(txDb, userId, feature, currentMs) {
+  const refundSinceIso = new Date(currentMs - QUOTA_WINDOW_MS).toISOString();
+  const rows = await txDb
+    .prepare(
+      `SELECT meta_json
+       FROM ai_usage_logs
+       WHERE user_id = ?
+         AND feature = ?
+         AND status = 'refunded'
+         AND created_at >= ?`
+    )
+    .all(userId, feature, refundSinceIso);
+  let counted = 0;
+  for (const row of rows || []) {
+    if (doesRefundRowCountTowardCap(row?.meta_json)) {
+      counted += 1;
+    }
+  }
+  return counted;
+}
+
 /**
  * Refunds consumed AI quota units when an upstream AI generation job fails,
  * ensuring failed syntheses never permanently consume the user's quota.
@@ -453,6 +513,10 @@ export async function checkAndConsumeAiQuota(
  *   (conditional `UPDATE ... WHERE status = 'consumed'`); repeats are no-ops.
  * - Without `requestId` (legacy): refund is capped to the net units currently
  *   consumed in the window so refunds can never drive usage negative.
+ * - When `maxRefundsPerDay` is set and `countsTowardRefundCap` is not `false`,
+ *   counts refunded `ai_usage_logs` rows for this user and feature within the
+ *   rolling 24h window (`QUOTA_WINDOW_MS`) inside the same DB transaction so
+ *   multiple server instances share the cap.
  * - Invalid input throws instead of silently reporting `{ refunded: false }`.
  *
  * @param {any} db
@@ -464,6 +528,8 @@ export async function checkAndConsumeAiQuota(
  *   meta?: Record<string, unknown> | null;
  *   requestId?: string | null;
  *   subscriptionTier?: string | null;
+ *   countsTowardRefundCap?: boolean;
+ *   maxRefundsPerDay?: number | null;
  *   nowMs?: number;
  * }} params
  * @returns {Promise<{ refunded: boolean; units: number; refundedAtIso?: string; skippedReason?: string }>}
@@ -478,6 +544,8 @@ export async function refundAiQuotaUnit(
     meta = null,
     requestId = null,
     subscriptionTier = null,
+    countsTowardRefundCap,
+    maxRefundsPerDay = null,
     nowMs = Date.now(),
   }
 ) {
@@ -494,31 +562,39 @@ export async function refundAiQuotaUnit(
   const { windowMs } = resolveTierQuotaPolicy(normalizedFeature, subscriptionTier);
   // Use the widest window so a monthly (Pro) reservation is never under-counted.
   const sinceIso = new Date(currentMs - Math.max(windowMs, MONTHLY_QUOTA_WINDOW_MS)).toISOString();
+  const hasRefundCapFlag = typeof countsTowardRefundCap === 'boolean';
+  const normalizedCap =
+    maxRefundsPerDay !== undefined &&
+    maxRefundsPerDay !== null &&
+    Number.isFinite(Number(maxRefundsPerDay))
+      ? Math.max(0, Math.floor(Number(maxRefundsPerDay)))
+      : null;
+  const shouldCountTowardCap = hasRefundCapFlag
+    ? countsTowardRefundCap
+    : normalizedCap !== null;
   const metaJson = serializeMeta({
     ...(meta && typeof meta === 'object' ? meta : {}),
     reason,
     ...(normalizedRequestId ? { requestId: normalizedRequestId } : {}),
+    ...(shouldCountTowardCap || hasRefundCapFlag
+      ? { countsTowardRefundCap: shouldCountTowardCap }
+      : {}),
   });
 
   return runInTransaction(db, async (txDb) => {
     await lockUserFeature(txDb, normalizedUserId, normalizedFeature);
 
     let refundUnits = requestedUnits;
+    let requestKey = null;
     if (normalizedRequestId) {
-      const requestKey = buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId);
+      requestKey = buildRequestKey(normalizedUserId, normalizedFeature, normalizedRequestId);
       const reservation = await txDb
         .prepare('SELECT units, status FROM ai_quota_reservations WHERE request_key = ?')
         .get(requestKey);
       if (!reservation) {
         return { refunded: false, units: 0, skippedReason: 'unknown_request' };
       }
-      const flip = await txDb
-        .prepare(
-          `UPDATE ai_quota_reservations SET status = 'refunded', updated_at = ?
-           WHERE request_key = ? AND status = 'consumed'`
-        )
-        .run(nowIso, requestKey);
-      if (Number(flip?.changes ?? 0) === 0) {
+      if (reservation.status !== 'consumed') {
         return { refunded: false, units: 0, skippedReason: 'already_refunded' };
       }
       refundUnits = Math.max(1, Math.floor(Number(reservation.units) || 1));
@@ -528,6 +604,30 @@ export async function refundAiQuotaUnit(
       refundUnits = Math.min(requestedUnits, netUsed);
       if (refundUnits <= 0) {
         return { refunded: false, units: 0, skippedReason: 'nothing_to_refund' };
+      }
+    }
+
+    if (shouldCountTowardCap && normalizedCap !== null) {
+      const countedRefunds = await countDailyCappedRefunds(
+        txDb,
+        normalizedUserId,
+        normalizedFeature,
+        currentMs
+      );
+      if (countedRefunds >= normalizedCap) {
+        return { refunded: false, units: 0, skippedReason: 'daily_refund_limit_exceeded' };
+      }
+    }
+
+    if (requestKey) {
+      const flip = await txDb
+        .prepare(
+          `UPDATE ai_quota_reservations SET status = 'refunded', updated_at = ?
+           WHERE request_key = ? AND status = 'consumed'`
+        )
+        .run(nowIso, requestKey);
+      if (Number(flip?.changes ?? 0) === 0) {
+        return { refunded: false, units: 0, skippedReason: 'already_refunded' };
       }
     }
 

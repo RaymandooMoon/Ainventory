@@ -17,12 +17,28 @@ delete process.env.CBT_INVITE_GATE_ENABLED;
 delete process.env.GCS_SCRATCH_BUCKET;
 delete process.env.RESEND_API_KEY;
 
-const [{ default: express }, { createApiRouter }, dbMod, telemetryMod] = await Promise.all([
+const [
+  { default: express },
+  { createApiRouter },
+  dbMod,
+  telemetryMod,
+  storageAdapterMod,
+  pendingDeletionMod,
+  erasureHelpersMod,
+  vtonCacheMod,
+] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
   import('../../server/vtonTelemetryService.js'),
+  import('../../server/storageAdapter.js'),
+  import('../../server/pendingStorageDeletionService.js'),
+  import('../../server/accountErasureHelpers.js'),
+  import('../../server/vton/cache.js'),
 ]);
+
+const TINY_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 interface MemberCtx {
   id: number;
@@ -92,7 +108,7 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
   });
 
   after(async () => {
-    for (const file of cacheFilesToCleanup) fs.rmSync(file, { force: true });
+    for (const target of cacheFilesToCleanup) fs.rmSync(target, { recursive: true, force: true });
     if (server) await new Promise<void>((resolve) => server?.close(() => resolve()));
     if (typeof dbMod.closeAndFlushDatabase === 'function') dbMod.closeAndFlushDatabase();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -177,5 +193,265 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
 
     assert.equal(telemetryMod.forgetVtonTelemetryUser(member.id), 0, 'in-memory telemetry for the user is gone');
     assert.equal(telemetryMod.forgetVtonTelemetryUser(inviter.id), 1, 'other users keep their telemetry');
+  });
+
+  it('erases owner-scoped u-<id> VTON caches (direct and jobs routes, disk and RAM) on account deletion while keeping sibling prefixes', async () => {
+    const member = await registerMember('erasure_scoped_owner@example.com', 'ScopedOwner');
+    const nowIso = new Date().toISOString();
+    const cacheDir = path.join(dbMod.DATA_DIR, 'vton-cache');
+    const ownerPrefix = vtonCacheMod.resolveVtonCacheOwnerPrefix(member.id);
+    assert.ok(ownerPrefix, 'owner prefix resolves for signed-in member');
+    assert.equal(ownerPrefix, `u-${member.id}`);
+
+    const siblingPrefixes = [`${ownerPrefix}2`, `${ownerPrefix}-extra`];
+    if (ownerPrefix !== 'u-12') siblingPrefixes.push('u-12');
+
+    const writeScopedFixture = (prefix: string, kind: 'combo' | 'base', hashHex: string) => {
+      const cacheKey = vtonCacheMod.buildOwnerVtonCacheKey(prefix, `${kind}-${hashHex}`);
+      const dirPath = path.join(cacheDir, prefix);
+      const filePath = path.join(dirPath, `${kind}-${hashHex}.json`);
+      fs.mkdirSync(dirPath, { recursive: true });
+      cacheFilesToCleanup.push(dirPath);
+      vtonCacheMod.setCacheEntry(cacheKey, {
+        kind,
+        model: 'mock-model',
+        dataUrl: TINY_PNG_DATA_URL,
+      });
+      // Ensure the fixture exists on disk even if disk cache directory was lazily created.
+      fs.writeFileSync(
+        filePath,
+        JSON.stringify({
+          cacheKey,
+          kind,
+          model: 'mock-model',
+          createdAt: Date.now(),
+          dataUrl: TINY_PNG_DATA_URL,
+        })
+      );
+      return { cacheKey, filePath };
+    };
+
+    const jobComboHash = crypto.randomBytes(32).toString('hex');
+    const jobBaseHash = crypto.randomBytes(32).toString('hex');
+    const directComboHash = crypto.randomBytes(32).toString('hex');
+    const foreignComboHash = crypto.randomBytes(32).toString('hex');
+
+    const memberJobCombo = writeScopedFixture(ownerPrefix, 'combo', jobComboHash);
+    const memberJobBase = writeScopedFixture(ownerPrefix, 'base', jobBaseHash);
+    const memberDirectCombo = writeScopedFixture(ownerPrefix, 'combo', directComboHash);
+    const siblingFixtures = siblingPrefixes.map((prefix) => ({
+      prefix,
+      ...writeScopedFixture(prefix, 'combo', crypto.randomBytes(32).toString('hex')),
+    }));
+    const foreignKey = vtonCacheMod.buildOwnerVtonCacheKey(
+      siblingPrefixes[0],
+      `combo-${foreignComboHash}`
+    );
+
+    await db
+      .prepare(
+        `INSERT INTO vton_jobs (id, user_id, status, payload_hash, result_json, created_at, updated_at)
+         VALUES (?, ?, 'completed', 'hash_scoped', ?, ?, ?)`
+      )
+      .run(
+        `vton_job_scoped_${member.id}`,
+        member.id,
+        JSON.stringify({
+          ok: true,
+          cacheKey: memberJobCombo.cacheKey,
+          baseHash: jobBaseHash,
+          otherCacheKey: foreignKey,
+        }),
+        nowIso,
+        nowIso
+      );
+
+    const collected = await erasureHelpersMod.collectUserVtonCacheKeys(member.id);
+    assert.ok(collected.includes(memberJobCombo.cacheKey), 'collects own u-<id>/combo key');
+    assert.ok(collected.includes(memberJobBase.cacheKey), 'collects own u-<id>/base key from baseHash');
+    assert.equal(collected.includes(foreignKey), false, 'never collects another member scoped key');
+
+    const delRes = await deleteAccount(member.token);
+    assert.equal(delRes.status, 200);
+
+    try {
+      for (const target of [memberJobCombo, memberJobBase, memberDirectCombo]) {
+        assert.equal(fs.existsSync(target.filePath), false, `${target.cacheKey} deleted from disk`);
+        assert.equal(
+          await vtonCacheMod.getCacheEntryAsync(target.cacheKey),
+          null,
+          `${target.cacheKey} evicted from memory`
+        );
+      }
+      for (const sibling of siblingFixtures) {
+        assert.equal(fs.existsSync(sibling.filePath), true, `${sibling.prefix} kept on disk`);
+        assert.ok(
+          // These ids are invented, so say that they exist: only the sweep is tested here.
+          await vtonCacheMod.getCacheEntryAsync(sibling.cacheKey, { memberExists: async () => true }),
+          `${sibling.prefix} kept in memory`
+        );
+      }
+    } finally {
+      for (const prefix of siblingPrefixes) {
+        vtonCacheMod.invalidateVtonCacheByOwnerPrefix(prefix);
+      }
+    }
+  });
+
+  it('allows only u-<id>/(combo|base)-<64hex>.json slashes in the deletion queue and keeps refusing traversal, backslash, and absolute paths', async () => {
+    const hash = crypto.randomBytes(32).toString('hex');
+    const cases: Array<{ name: string; rawKey: string; expected: string[] }> = [
+      { name: 'flat combo key', rawKey: `combo-${hash}`, expected: [`vton-cache/combo-${hash}.json`] },
+      {
+        name: 'owner-scoped combo key without .json',
+        rawKey: `u-1/combo-${hash}`,
+        expected: [`vton-cache/u-1/combo-${hash}.json`],
+      },
+      {
+        name: 'owner-scoped base key with .json',
+        rawKey: `u-1/base-${hash}.json`,
+        expected: [`vton-cache/u-1/base-${hash}.json`],
+      },
+      { name: 'dot-dot traversal', rawKey: `u-1/../u-12/combo-${hash}`, expected: [] },
+      { name: 'backslash separator', rawKey: `u-1\\combo-${hash}`, expected: [] },
+      { name: 'leading slash absolute path', rawKey: `/u-1/combo-${hash}`, expected: [] },
+      { name: 'non-owner folder', rawKey: `closet_1/combo-${hash}`, expected: [] },
+      { name: 'nested extra segment', rawKey: `u-1/combo-${hash}/extra`, expected: [] },
+      { name: 'wrong filename shape', rawKey: 'u-1/other.json', expected: [] },
+    ];
+
+    for (const tc of cases) {
+      const actual = pendingDeletionMod.buildPendingStorageKeys({ vtonCacheKeys: [tc.rawKey] });
+      assert.deepEqual(actual, tc.expected, tc.name);
+    }
+
+    const deletedCalls: string[] = [];
+    const mockStorage = {
+      deleteVtonCacheKey: async (key: string) => {
+        deletedCalls.push(key);
+      },
+    };
+    const directKeys = [
+      `vton-cache/u-1/combo-${hash}.json`,
+      `vton-cache/u-1/../u-12/combo-${hash}.json`,
+      `vton-cache/u-1\\combo-${hash}.json`,
+      `vton-cache//u-1/combo-${hash}.json`,
+      `vton-cache/closet_1/combo-${hash}.json`,
+    ];
+    await pendingDeletionMod.processPendingStorageDeletionKeys(db, directKeys, {
+      storage: mockStorage,
+    });
+    assert.deepEqual(deletedCalls, [`u-1/combo-${hash}.json`]);
+  });
+
+  it('prefix sweep removes u-1 caches in local folder, cloud bucket, and RAM while keeping u-12 and u-1-extra', async () => {
+    const localCacheDir = path.join(tmpDir, 'prefix-sweep-cache');
+    const h1 = crypto.randomBytes(32).toString('hex');
+    const h2 = crypto.randomBytes(32).toString('hex');
+    const h12 = crypto.randomBytes(32).toString('hex');
+    const hExtra = crypto.randomBytes(32).toString('hex');
+
+    const entries = [
+      { prefix: 'u-1', kind: 'combo' as const, hash: h1, expectDeleted: true },
+      { prefix: 'u-1', kind: 'base' as const, hash: h2, expectDeleted: true },
+      { prefix: 'u-12', kind: 'combo' as const, hash: h12, expectDeleted: false },
+      { prefix: 'u-1-extra', kind: 'combo' as const, hash: hExtra, expectDeleted: false },
+    ];
+
+    const cloudObjects = new Map<string, string>();
+    const listPrefixes: string[] = [];
+    const fakeStorageClient = {
+      bucket: () => ({
+        getFiles: async ({ prefix }: { prefix: string }) => {
+          listPrefixes.push(prefix);
+          return [
+            Array.from(cloudObjects.keys())
+              .filter((name) => name.startsWith(prefix))
+              .map((name) => ({
+                name,
+                delete: async () => {
+                  cloudObjects.delete(name);
+                },
+              })),
+          ];
+        },
+        file: (name: string) => ({
+          delete: async () => {
+            cloudObjects.delete(name);
+          },
+        }),
+      }),
+    };
+
+    const adapter = storageAdapterMod.createStorageAdapter({
+      vtonCacheDir: localCacheDir,
+      scratchBucket: 'test-scratch-bucket',
+      storageClient: fakeStorageClient,
+    });
+
+    // A member-scoped picture is kept only while that member exists.
+    for (const id of [1, 12]) {
+      await db
+        .prepare(
+          `INSERT INTO users (id, username, email, password_hash, display_name, role, default_closet)
+           VALUES (?, ?, ?, 'x', 'Sweep', 'member', 'sweep') ON CONFLICT DO NOTHING`
+        )
+        .run(id, `sweep_${id}`, `sweep_${id}@example.com`);
+    }
+
+    for (const item of entries) {
+      const cacheKey = `${item.prefix}/${item.kind}-${item.hash}`;
+      const localPath = path.join(localCacheDir, item.prefix, `${item.kind}-${item.hash}.json`);
+      fs.mkdirSync(path.dirname(localPath), { recursive: true });
+      fs.writeFileSync(localPath, '{}');
+      cloudObjects.set(`vton-cache/${cacheKey}.json`, '{}');
+      await vtonCacheMod.setCacheEntry(cacheKey, {
+        kind: item.kind,
+        model: 'mock-model',
+        dataUrl: TINY_PNG_DATA_URL,
+      });
+      // Remove the mirror copy written to the shared DATA_DIR cache so memory assertions test memCache directly.
+      const defaultDirPath = path.join(dbMod.DATA_DIR, 'vton-cache', item.prefix);
+      cacheFilesToCleanup.push(defaultDirPath);
+      fs.rmSync(path.join(defaultDirPath, `${item.kind}-${item.hash}.json`), { force: true });
+    }
+
+    assert.ok(
+      await vtonCacheMod.getCacheEntryAsync(`u-1/combo-${h1}`),
+      'u-1 combo cache entry is warm in memory before sweep'
+    );
+
+    const keys = pendingDeletionMod.buildPendingStorageKeys({
+      vtonOwnerPrefixes: [vtonCacheMod.resolveVtonCacheOwnerPrefix(1)],
+    });
+    assert.deepEqual(keys, ['vton-cache-prefix/u-1']);
+
+    try {
+      await pendingDeletionMod.processPendingStorageDeletionKeys(db, keys, { storage: adapter });
+      assert.deepEqual(listPrefixes, ['vton-cache/u-1/']);
+
+      for (const item of entries) {
+        const cacheKey = `${item.prefix}/${item.kind}-${item.hash}`;
+        const localPath = path.join(localCacheDir, item.prefix, `${item.kind}-${item.hash}.json`);
+        assert.equal(
+          fs.existsSync(localPath),
+          !item.expectDeleted,
+          `local ${cacheKey} deleted=${item.expectDeleted}`
+        );
+        assert.equal(
+          cloudObjects.has(`vton-cache/${cacheKey}.json`),
+          !item.expectDeleted,
+          `cloud ${cacheKey} deleted=${item.expectDeleted}`
+        );
+        assert.equal(
+          Boolean(await vtonCacheMod.getCacheEntryAsync(cacheKey)),
+          item.prefix === 'u-12', // 'u-1-extra' is no member, so it is never kept in memory
+          `memory ${cacheKey} deleted=${item.expectDeleted}`
+        );
+      }
+    } finally {
+      vtonCacheMod.invalidateVtonCacheByOwnerPrefix('u-12');
+      vtonCacheMod.invalidateVtonCacheByOwnerPrefix('u-1-extra');
+    }
   });
 });

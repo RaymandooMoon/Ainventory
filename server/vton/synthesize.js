@@ -23,11 +23,14 @@ import {
   VTON_STYLE_PRESET,
 } from './constants.js';
 import {
+  buildOwnerVtonCacheKey,
   computeVtonHashes,
   countTotalCacheEntries,
   getCacheEntryAsync,
+  resolveVtonCacheOwnerPrefix,
   setCacheEntry,
 } from './cache.js';
+import { sha256Hex } from './utils.js';
 import { normalizeVtonProfile } from './profile.js';
 import { resolveEquippedVtonSlots } from './slots.js';
 import { generateWithGeminiModelChain, isFatalCredentialReason } from './gemini.js';
@@ -36,6 +39,118 @@ import { buildCompositeLookParts } from './compositeLook.js';
 
 /** @type {Map<string, Promise<object>>} */
 const inFlightSyntheses = new Map();
+
+function hasNonEmptyValue(value) {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim() !== '';
+  return true;
+}
+
+const RAW_BODY_VALUE_KEYS = Object.freeze([
+  'heightCm',
+  'height_cm',
+  'weightKg',
+  'weight_kg',
+  'bodyFatPct',
+  'body_fat_pct',
+  'inbodyType',
+  'inbody_type',
+  'bodyShape',
+  'body_shape',
+  'shoulderScale',
+  'shoulder_scale',
+  'waistScale',
+  'waist_scale',
+  'hipScale',
+  'hip_scale',
+  'chestScale',
+  'abdomenScale',
+  'gluteScale',
+  'armMassScale',
+  'legMassScale',
+  'legLengthScale',
+  'muscleDefinition',
+  'skinToneHex',
+  'skin_tone_hex',
+  'personalColor',
+  'personal_color',
+  'gender',
+  'avatarConfigHash',
+  'avatar_config_hash',
+  'avatarSpec',
+  'morph',
+]);
+
+function hasExplicitRawBodyValues(rawProfile, params) {
+  return RAW_BODY_VALUE_KEYS.some(
+    (key) => hasNonEmptyValue(rawProfile?.[key]) || hasNonEmptyValue(params?.[key])
+  );
+}
+
+function isNonStandardModelProfile(p) {
+  return Boolean(
+    p.avatarConfigHash ||
+      p.bodyFatPct !== null ||
+      p.inbodyType !== null ||
+      p.heightCm !== 172 ||
+      p.weightKg !== 64 ||
+      p.bodyShape !== 'standard_balanced' ||
+      p.gender !== 'unisex' ||
+      p.framePreset !== 'androgynous' ||
+      p.archetypePreset !== 'rectangle' ||
+      p.dominantHand !== 'right' ||
+      p.chestForm !== 'flat' ||
+      p.skinToneHex !== '#DFBA9B' ||
+      p.personalColor !== 'autumn_warm' ||
+      p.shoulderScale !== 1 ||
+      p.waistScale !== 1 ||
+      p.hipScale !== 1 ||
+      p.chestScale !== 1 ||
+      p.abdomenScale !== 1 ||
+      p.gluteScale !== 1 ||
+      p.armMassScale !== 1 ||
+      p.legMassScale !== 1 ||
+      p.legLengthScale !== 1 ||
+      p.muscleDefinition !== 0.3 ||
+      p.faceSoftnessBias !== 0 ||
+      p.neckThicknessBias !== 0 ||
+      p.torsoSoftnessBias !== 0 ||
+      p.limbSoftnessBias !== 0 ||
+      p.extremityPlumpnessBias !== 0 ||
+      p.headShape !== 'oval' ||
+      p.eyeShape !== 'almond' ||
+      p.eyeSizeScale !== 1 ||
+      p.noseWidthScale !== 1 ||
+      p.lipFullnessScale !== 1 ||
+      p.browStrength !== 1 ||
+      p.hairStyle !== 'soft_wavy' ||
+      p.hairColorHex !== '#2B211B' ||
+      p.facialHair !== 'none'
+  );
+}
+
+// 얼굴 사진, 체형 값, 비샘플(업로드/인라인/커스텀) 의류가 하나라도 있으면 회원별 캐시 키를 쓴다.
+function hasOwnerScopedVtonInput({ params, rawProfile, normalizedProfile, resolvedSlots }) {
+  const hasPortraitOrAnchor = Boolean(
+    normalizedProfile.portraitHash ||
+      normalizedProfile.characterAnchorPart ||
+      normalizedProfile.masterAnchorPart ||
+      normalizedProfile.secondaryAnchorPart ||
+      hasNonEmptyValue(params?.portraitDataUrl) ||
+      hasNonEmptyValue(params?.faceDataUrl) ||
+      hasNonEmptyValue(rawProfile?.portraitDataUrl) ||
+      hasNonEmptyValue(rawProfile?.faceDataUrl) ||
+      hasNonEmptyValue(rawProfile?.avatarFaceDataUrl) ||
+      hasNonEmptyValue(rawProfile?.avatarSpec?.appearance?.facePhotoUrl) ||
+      hasNonEmptyValue(params?.avatarSpec?.appearance?.facePhotoUrl)
+  );
+  if (hasPortraitOrAnchor) return true;
+  if (hasExplicitRawBodyValues(rawProfile, params)) return true;
+  if (isNonStandardModelProfile(normalizedProfile)) return true;
+  return Object.values(resolvedSlots || {}).some(
+    (item) => !String(item?.imageDigest || '').startsWith('seed:')
+  );
+}
 
 export function getVtonServiceStatus() {
   const apiKey = resolveGeminiApiKey();
@@ -80,6 +195,8 @@ export async function synthesizeVtonLook(params = {}) {
         }
       }
     : undefined;
+  const onProviderCall =
+    typeof params.onProviderCall === 'function' ? params.onProviderCall : undefined;
   const rawProfile =
     params.profile ?? params.bodyProfile ?? params.userProfile ?? params;
 
@@ -175,8 +292,20 @@ export async function synthesizeVtonLook(params = {}) {
     })
   );
 
-  const comboCacheKey = isBaseOnlyLook ? `base-${baseHash}` : `combo-${comboHash}`;
-  const baseCacheKey = `base-${baseHash}`;
+  const ownerPrefix = resolveVtonCacheOwnerPrefix(params.userId);
+  const isOwnerScoped = hasOwnerScopedVtonInput({
+    params,
+    rawProfile,
+    normalizedProfile,
+    resolvedSlots,
+  });
+  const toCacheKey = (rawKey) => {
+    if (!isOwnerScoped) return rawKey;
+    if (!ownerPrefix) return null;
+    return buildOwnerVtonCacheKey(ownerPrefix, rawKey);
+  };
+  const comboCacheKey = toCacheKey(isBaseOnlyLook ? `base-${baseHash}` : `combo-${comboHash}`);
+  const baseCacheKey = toCacheKey(`base-${baseHash}`);
 
   const buildFallbackResult = (fallbackReason, actualLayout = layout) => ({
     ok: true,
@@ -212,9 +341,10 @@ export async function synthesizeVtonLook(params = {}) {
   }
 
   // 1. Server Cache Lookup (L1 RAM -> L2 Local Disk -> L3 GCS Scratch Bucket)
-  if (!forceRefresh) {
+  if (!forceRefresh && comboCacheKey) {
     const cachedCombo = await getCacheEntryAsync(comboCacheKey);
-    const cachedBase = includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
+    const cachedBase =
+      includeBaseModel && baseCacheKey ? await getCacheEntryAsync(baseCacheKey) : null;
 
     if (cachedCombo && (!includeBaseModel || cachedBase)) {
       const cachedNativeAlpha = Boolean(cachedCombo.nativeAlpha);
@@ -278,13 +408,20 @@ export async function synthesizeVtonLook(params = {}) {
     return buildFallbackResult('gemini_model_not_configured');
   }
 
-  // 3. Coalesce concurrent identical synthesis requests (scoped by key fingerprint so invalid/guest keys never poison valid concurrent requests)
+  // 3. Coalesce concurrent identical synthesis requests (scoped by key fingerprint, userId, correction hint, and cache write flag)
   const keyFingerprint = apiKey
     ? crypto.createHash('sha256').update(String(apiKey)).digest('hex').slice(0, 8)
     : 'srv';
-  const userScope = params.userId !== undefined && params.userId !== null ? String(params.userId) : 'anon';
-  const flightKey = `${userScope}:${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${forceRefresh ? 1 : 0}:${keyFingerprint}`;
-  if (!forceRefresh && inFlightSyntheses.has(flightKey)) {
+  const rawFlightUserId =
+    params.userId !== undefined && params.userId !== null ? String(params.userId).trim() : '';
+  const canCoalesce = !forceRefresh && Boolean(rawFlightUserId) && rawFlightUserId !== '0';
+  const hintFingerprint = normalizedProfile.qcCorrectionHint
+    ? sha256Hex(normalizedProfile.qcCorrectionHint).slice(0, 12)
+    : 'nohint';
+  const flightKey = canCoalesce
+    ? `${rawFlightUserId}:${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${skipCacheWrite ? 1 : 0}:${hintFingerprint}:${keyFingerprint}`
+    : '';
+  if (canCoalesce && inFlightSyntheses.has(flightKey)) {
     // 진행 중인 합성에 합류하기 전에도 실시간 동의를 확인한다.
     if (assertLiveConsent) {
       await assertLiveConsent();
@@ -297,9 +434,12 @@ export async function synthesizeVtonLook(params = {}) {
 
   const runTask = (async () => {
     try {
-      const existingCombo = !forceRefresh ? await getCacheEntryAsync(comboCacheKey) : null;
+      const existingCombo =
+        !forceRefresh && comboCacheKey ? await getCacheEntryAsync(comboCacheKey) : null;
       const existingBase =
-        !forceRefresh && includeBaseModel ? await getCacheEntryAsync(baseCacheKey) : null;
+        !forceRefresh && includeBaseModel && baseCacheKey
+          ? await getCacheEntryAsync(baseCacheKey)
+          : null;
 
       if (isBaseOnlyLook) {
         let baseGen = existingCombo
@@ -320,6 +460,7 @@ export async function synthesizeVtonLook(params = {}) {
                 turnaroundSheet: normalizedProfile.turnaroundSheet,
                 turnaroundLayout: normalizedProfile.turnaroundLayout,
                 assertLiveConsent,
+                onProviderCall,
               }
             );
         let finalLayout = layout;
@@ -332,8 +473,9 @@ export async function synthesizeVtonLook(params = {}) {
         ) {
           const singleProfile = { ...normalizedProfile, turnaroundSheet: false };
           const singleHashes = computeVtonHashes(singleProfile, resolvedSlots);
-          finalBaseCacheKey = `base-${singleHashes.baseHash}`;
-          const cachedSingle = !forceRefresh ? await getCacheEntryAsync(finalBaseCacheKey) : null;
+          finalBaseCacheKey = toCacheKey(`base-${singleHashes.baseHash}`);
+          const cachedSingle =
+            !forceRefresh && finalBaseCacheKey ? await getCacheEntryAsync(finalBaseCacheKey) : null;
           baseGen = cachedSingle
             ? {
                 ok: true,
@@ -348,7 +490,7 @@ export async function synthesizeVtonLook(params = {}) {
                 apiKey,
                 modelChain,
                 vertexCfg,
-                { turnaroundSheet: false, assertLiveConsent }
+                { turnaroundSheet: false, assertLiveConsent, onProviderCall }
               );
           if (baseGen.ok && baseGen.dataUrl) {
             finalLayout = 'single';
@@ -360,8 +502,8 @@ export async function synthesizeVtonLook(params = {}) {
         }
 
         const baseNativeAlpha = Boolean(baseGen.nativeAlpha);
-        if (!baseGen.cached && !skipCacheWrite) {
-          setCacheEntry(finalBaseCacheKey, {
+        if (!baseGen.cached && !skipCacheWrite && finalBaseCacheKey) {
+          await setCacheEntry(finalBaseCacheKey, {
             kind: 'base',
             model: baseGen.model,
             dataUrl: baseGen.dataUrl,
@@ -417,6 +559,7 @@ export async function synthesizeVtonLook(params = {}) {
               turnaroundSheet: normalizedProfile.turnaroundSheet,
               turnaroundLayout: normalizedProfile.turnaroundLayout,
               assertLiveConsent,
+              onProviderCall,
             }
           );
 
@@ -440,6 +583,7 @@ export async function synthesizeVtonLook(params = {}) {
                 turnaroundSheet: normalizedProfile.turnaroundSheet,
                 turnaroundLayout: normalizedProfile.turnaroundLayout,
                 assertLiveConsent,
+                onProviderCall,
               }
             );
 
@@ -461,8 +605,9 @@ export async function synthesizeVtonLook(params = {}) {
           safeCatalogRetry: isSafetyBlock,
         };
         const singleHashes = computeVtonHashes(singleProfile, resolvedSlots);
-        const singleKey = `combo-${singleHashes.comboHash}`;
-        const cachedSingle = !forceRefresh ? await getCacheEntryAsync(singleKey) : null;
+        const singleKey = toCacheKey(`combo-${singleHashes.comboHash}`);
+        const cachedSingle =
+          !forceRefresh && singleKey ? await getCacheEntryAsync(singleKey) : null;
         if (cachedSingle) {
           comboRes = {
             ok: true,
@@ -480,7 +625,7 @@ export async function synthesizeVtonLook(params = {}) {
             apiKey,
             modelChain,
             vertexCfg,
-            { turnaroundSheet: false, assertLiveConsent }
+            { turnaroundSheet: false, assertLiveConsent, onProviderCall }
           );
           if (retrySingle?.ok && retrySingle.dataUrl) {
             comboRes = retrySingle;
@@ -514,7 +659,7 @@ export async function synthesizeVtonLook(params = {}) {
           apiKey,
           modelChain,
           vertexCfg,
-          { turnaroundSheet: false, assertLiveConsent }
+          { turnaroundSheet: false, assertLiveConsent, onProviderCall }
         );
         if (safeRetryRes?.ok && safeRetryRes.dataUrl) {
           comboRes = safeRetryRes;
@@ -526,8 +671,8 @@ export async function synthesizeVtonLook(params = {}) {
       }
 
       const comboNativeAlpha = Boolean(comboRes.nativeAlpha);
-      if (!comboRes.fromCache && !skipCacheWrite) {
-        setCacheEntry(finalComboCacheKey, {
+      if (!comboRes.fromCache && !skipCacheWrite && finalComboCacheKey) {
+        await setCacheEntry(finalComboCacheKey, {
           kind: 'combo',
           model: comboRes.model,
           dataUrl: comboRes.dataUrl,
@@ -538,8 +683,8 @@ export async function synthesizeVtonLook(params = {}) {
       let resolvedBaseUrl = null;
       if (includeBaseModel && baseRes?.ok && baseRes.dataUrl) {
         resolvedBaseUrl = baseRes.dataUrl;
-        if (!baseRes.fromCache && !skipCacheWrite) {
-          setCacheEntry(baseCacheKey, {
+        if (!baseRes.fromCache && !skipCacheWrite && baseCacheKey) {
+          await setCacheEntry(baseCacheKey, {
             kind: 'base',
             model: baseRes.model,
             dataUrl: baseRes.dataUrl,
@@ -586,11 +731,13 @@ export async function synthesizeVtonLook(params = {}) {
       }
       return buildFallbackResult('gemini_unexpected_error');
     } finally {
-      inFlightSyntheses.delete(flightKey);
+      if (canCoalesce && inFlightSyntheses.get(flightKey) === runTask) {
+        inFlightSyntheses.delete(flightKey);
+      }
     }
   })();
 
-  if (!forceRefresh) {
+  if (canCoalesce) {
     inFlightSyntheses.set(flightKey, runTask);
   }
   return runTask;

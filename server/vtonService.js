@@ -42,6 +42,8 @@ export {
   computeVtonHashes,
   sweepLocalVtonDiskCache,
   invalidateVtonCacheEntry,
+  invalidateVtonCacheByOwnerPrefix,
+  resolveVtonCacheOwnerPrefix,
 } from './vton/cache.js';
 export {
   resolveGarmentNeckline,

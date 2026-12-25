@@ -25,19 +25,16 @@ function extractInlineImagePayloadFromGeminiResponse(payload) {
         continue;
       }
       const detectedMime = detectImageMimeType(buf);
-      const declaredMime = String(inline?.mimeType || inline?.mime_type || '').toLowerCase();
-      const finalMime =
-        detectedMime ||
-        (declaredMime.startsWith('image/') ? declaredMime : null);
-      if (!finalMime || buf.length === 0) continue;
+      // 매직 바이트가 실제 이미지 형식과 맞지 않으면 응답 MIME 선언과 무관하게 제외한다.
+      if (!detectedMime || buf.length === 0) continue;
       const nativeAlpha =
-        finalMime === 'image/png'
+        detectedMime === 'image/png'
           ? Boolean(inspectPngNativeTransparency(buf).isNativeAlphaCutout)
           : false;
       return {
         buffer: buf,
-        mimeType: finalMime,
-        dataUrl: `data:${finalMime};base64,${cleanB64}`,
+        mimeType: detectedMime,
+        dataUrl: `data:${detectedMime};base64,${cleanB64}`,
         nativeAlpha,
       };
     }
@@ -305,7 +302,7 @@ function isFatalCredentialReason(reason) {
  * @param {string} apiKey
  * @param {string[]} modelChain
  * @param {any} [vertexCfg]
- * @param {{ turnaroundSheet?: boolean; turnaroundLayout?: string | null; assertLiveConsent?: (() => unknown) | null }} [options]
+ * @param {{ turnaroundSheet?: boolean; turnaroundLayout?: string | null; assertLiveConsent?: (() => unknown) | null; onProviderCall?: (() => void) | null }} [options]
  */
 async function generateWithGeminiModelChain(
   partsOrBuilder,
@@ -395,6 +392,9 @@ async function generateWithGeminiModelChain(
         let json = null;
 
         if (geminiClient) {
+          if (typeof options?.onProviderCall === 'function') {
+            options.onProviderCall();
+          }
           json = await geminiClient.models.generateContent({
             model,
             contents: [{ role: 'user', parts }],
@@ -411,6 +411,9 @@ async function generateWithGeminiModelChain(
             },
           });
         } else if (vertexTarget) {
+          if (typeof options?.onProviderCall === 'function') {
+            options.onProviderCall();
+          }
           const res = await fetch(vertexTarget.url, {
             method: 'POST',
             headers: vertexTarget.headers,
@@ -539,6 +542,7 @@ async function generateWithGeminiModelChain(
 
 // Internal to the VTON modules (not re-exported by server/vtonService.js).
 export {
+  extractInlineImagePayloadFromGeminiResponse,
   generateWithGeminiModelChain,
   isFatalCredentialReason,
 };

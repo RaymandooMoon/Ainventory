@@ -2,7 +2,8 @@
  * server/vtonPreviewRoutes.js
  * ---------------------------------------------------------------------------
  * Modular route registrar for Phase 0/2 MeanFlow endpoints:
- *   - POST /api/vton/preview  (auth/RBAC + IP & daily rate-limit BEFORE 512kb JSON parse,
+ *   - POST /api/vton/preview  (auth/RBAC + IP rate-limit BEFORE 512kb JSON parse,
+ *     daily preview cap AFTER body/closet/consent validation,
  *     PII-stripped allowlisted GPU payload, VESFlow modesty lock & fallback chain)
  *   - GET  /api/vton/metrics  (strictly admin-only Phase 0 Go/No-Go telemetry)
  */
@@ -160,7 +161,7 @@ function createPreviewAuthGuard(options, requireVtonSynthesizePermission) {
   };
 }
 
-function createPreviewRateLimiter(deps, checkDailyCap) {
+function createPreviewRateLimiter(deps) {
   const { checkVtonRateLimit, resolveClientIp, maxSynthesesPerWindow } = deps;
   return async function enforcePreviewRateLimit(req, res, next) {
     const ipRate = await checkVtonRateLimit(
@@ -175,23 +176,11 @@ function createPreviewRateLimiter(deps, checkDailyCap) {
         retryAfterSec: ipRate.retryAfterSec,
       });
     }
-    const userKey = req.vtonAuth?.userRow?.id
-      ? `user:${req.vtonAuth.userRow.id}`
-      : `guest:${resolveClientIp(req)}`;
-    const daily = checkDailyCap(userKey);
-    if (!daily.allowed) {
-      res.setHeader('Retry-After', String(daily.retryAfterSec));
-      return res.status(429).json({
-        error: '오늘 빠른 프리뷰 이용 한도에 도달했습니다.',
-        code: 'DAILY_PREVIEW_QUOTA_EXCEEDED',
-        retryAfterSec: daily.retryAfterSec,
-      });
-    }
     return next();
   };
 }
 
-function createPreviewPostHandler(deps) {
+function createPreviewPostHandler(deps, checkDailyCap) {
   const { targetDb, options, resolveClientIp, validateRequestedClosetScope } = deps;
   return async function handlePreviewPost(req, res) {
     const body = req.body;
@@ -219,6 +208,17 @@ function createPreviewPostHandler(deps) {
     if (!(await checkLiveConsent())) {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+    }
+
+    // 본문·옷장 권한·실시간 동의 검증을 통과한 뒤에만 일일 프리뷰 횟수를 차감한다.
+    const daily = checkDailyCap(userKey);
+    if (!daily.allowed) {
+      res.setHeader('Retry-After', String(daily.retryAfterSec));
+      return res.status(429).json({
+        error: '오늘 빠른 프리뷰 이용 한도에 도달했습니다.',
+        code: 'DAILY_PREVIEW_QUOTA_EXCEEDED',
+        retryAfterSec: daily.retryAfterSec,
+      });
     }
 
     let consentWithdrawn = false;
@@ -320,8 +320,8 @@ export function createVtonPreviewRouteHandlers(deps) {
   const previewJsonParser = express.json({ limit: '512kb' });
   const checkDailyCap = createDailyPreviewLimiter(options.maxDailyPreviewsPerUser);
   const enforcePreviewAuth = createPreviewAuthGuard(options, requireVtonSynthesizePermission);
-  const enforcePreviewRateLimit = createPreviewRateLimiter(deps, checkDailyCap);
-  const handlePreviewPost = createPreviewPostHandler(deps);
+  const enforcePreviewRateLimit = createPreviewRateLimiter(deps);
+  const handlePreviewPost = createPreviewPostHandler(deps, checkDailyCap);
   const handleMetricsGet = createMetricsGetHandler(deps);
 
   return {

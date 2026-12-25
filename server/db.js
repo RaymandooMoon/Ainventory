@@ -1385,6 +1385,7 @@ export async function initDb() {
     'ALTER TABLE users ADD COLUMN verify_fail_count INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE users ADD COLUMN subscription_tier TEXT NOT NULL DEFAULT 'free'",
     'ALTER TABLE users ADD COLUMN subscription_source TEXT DEFAULT NULL',
+    'ALTER TABLE users ADD COLUMN subscription_expires_at TEXT DEFAULT NULL',
     'ALTER TABLE users ADD COLUMN premium_upgraded_at TEXT DEFAULT NULL',
     'ALTER TABLE users ADD COLUMN ai_processing_consent_at TEXT DEFAULT NULL',
     'ALTER TABLE user_identities ADD COLUMN refresh_token_enc TEXT DEFAULT NULL',

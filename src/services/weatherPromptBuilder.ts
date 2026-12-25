@@ -3,24 +3,26 @@ import { classifyInBodyType } from '../shared/inbodyBodyType.js';
 import { getKnownStudioTemps } from '../utils/studioKnownTemps.ts';
 import { resolveBagCarryAnatomy, type DominantHand } from './vtonQualityControl.ts';
 
-export type WeatherMode =
-  | 'realtime'
-  | 'clear'
-  | 'cloudy'
-  | 'rain'
-  | 'sunshower'
-  | 'thunderstorm'
-  | 'dry_lightning'
-  | 'mud_rain'
-  | 'sleet'
-  | 'snow'
-  | 'wind'
-  | 'heatwave'
-  | 'coldwave'
-  | 'typhoon'
-  | 'earthquake';
+export const EFFECTIVE_WEATHER_MODES = [
+  'clear',
+  'cloudy',
+  'rain',
+  'sunshower',
+  'thunderstorm',
+  'dry_lightning',
+  'mud_rain',
+  'sleet',
+  'snow',
+  'wind',
+  'heatwave',
+  'coldwave',
+  'typhoon',
+  'earthquake',
+] as const;
 
-export type EffectiveWeatherMode = Exclude<WeatherMode, 'realtime'>;
+export type EffectiveWeatherMode = (typeof EFFECTIVE_WEATHER_MODES)[number];
+
+export type WeatherMode = 'realtime' | EffectiveWeatherMode;
 
 export interface WeatherContextInput {
   mode?: WeatherMode;

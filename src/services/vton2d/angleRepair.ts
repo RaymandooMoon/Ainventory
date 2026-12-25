@@ -63,6 +63,9 @@ export async function repairSingleVtonAngle(
     model: null,
     reason: 'aborted',
   });
+  if (request.signal?.aborted) {
+    return buildAbortedRepair();
+  }
   const mode = normalizeViewerMode(request.legacyMode ?? request.mode);
   const serverProfileConfig = await fetchServerProfileConfig(
     normalizeHandedness(
@@ -145,6 +148,11 @@ export async function repairSingleVtonAngle(
   const timeoutId = setTimeout(() => controller.abort(), 55_000);
   const onParentAbort = () => controller.abort();
   request.signal?.addEventListener('abort', onParentAbort, { once: true });
+  if (request.signal?.aborted) {
+    clearTimeout(timeoutId);
+    request.signal?.removeEventListener('abort', onParentAbort);
+    return buildAbortedRepair();
+  }
 
   try {
     const json = await apiFetch<VtonServerResponse>('/vton/synthesize', {
@@ -156,6 +164,7 @@ export async function repairSingleVtonAngle(
         styleMode,
         viewAngleDeg: targetAngle,
         turnaroundSheet: false,
+        angleRepair: true,
         skipVisionQc: true,
         weather: serializedWeatherPayload,
         saggingFit: Boolean(request.saggingFit),
