@@ -62,4 +62,19 @@ describe('Resume page at /ceo/', () => {
     const wrangler = fs.readFileSync(path.join(ROOT, 'wrangler.jsonc'), 'utf8');
     for (const route of ['"/ceo"', '"/ceo/"', '"/ceo/index.html"']) assert.ok(wrangler.includes(route));
   });
+
+  it('defaults to dark mode with a theme switch and no system-setting rules', () => {
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    assert.match(source, /<html lang="en" data-lang="en" data-theme="dark">/);
+    const metaThemeAt = source.indexOf('<meta name="theme-color" content="#08080b">');
+    const themeScriptAt = source.indexOf('invtry-site-theme');
+    const firstStylesheetAt = source.search(/<link\b[^>]*rel="stylesheet"|<style\b/);
+    assert.ok(metaThemeAt > 0 && themeScriptAt > metaThemeAt, 'theme-color meta must precede theme script');
+    assert.ok(firstStylesheetAt > themeScriptAt, 'theme script must precede the first stylesheet');
+    assert.doesNotMatch(source, /prefers-color-scheme/);
+    assert.doesNotMatch(metal, /prefers-color-scheme/);
+    const bar = source.match(/<nav class="bar"><div class="wrap">([\s\S]*?)<\/div><\/nav>/)?.[1] ?? '';
+    assert.ok(bar.startsWith('<button type="button" class="mode" id="mode">'), 'mode switch must be first in bar');
+    assert.match(bar, /<span class="seg" role="group" aria-label="Language"><button[^>]*>한국어<\/button><button[^>]*>EN<\/button><\/span>$/);
+  });
 });

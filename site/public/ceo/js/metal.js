@@ -7,7 +7,7 @@ const $=s=>document.querySelector(s),root=document.documentElement,D=window.BEAD
 if(!D||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
 const N=123,Z=192,EXT=2.2,LAY=8;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t,sm=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
-const mq=matchMedia('(prefers-color-scheme:dark)'),dark=()=>{const t=root.dataset.theme;return t?t==='dark':mq.matches},wide=()=>innerWidth>899;
+const dark=()=>root.dataset.theme!=='light',wide=()=>innerWidth>899;
 
 /* ---- the six forms, as centre lines ---- */
 const ln=(...p)=>{const o=[];for(let i=0;i<p.length;i+=2)o.push([p[i],p[i+1]]);return o};
@@ -232,8 +232,7 @@ addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
 
 const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,k=Math.min(Math.min(2,devicePixelRatio||1)*q,maxPx/cw,maxPx/vh,Math.sqrt(5e6/(cw*vh)));let busy=false;
- if(cw!==W||vh!==H||k!==K){W=cw;H=vh;K=k;cv.width=Math.round(W*K);cv.height=Math.round(H*K);cv.style.width=W+'px';cv.style.height=H+'px';measure();
-  const b=pin.getBoundingClientRect();pc.width=Math.round(b.width*K);pc.height=Math.round(b.height*K)}
+ if(cw!==W||vh!==H||k!==K){W=cw;H=vh;K=k;cv.width=Math.round(W*K);cv.height=Math.round(H*K);cv.style.width=W+'px';cv.style.height=H+'px';measure()}
  const y=scrollY;vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;
  if(Math.abs(y-ph)>vh*2)ph=y;ph+=(y-ph)*(1-Math.exp(-dt*9));if(Math.abs(y-ph)<.3)ph=y;else busy=true;
  mxs+=(mxp-mxs)*Math.min(1,dt*3);rx=.07+Math.sin(run*.43)*.06;ry=Math.sin(run*.5)*.3+mxs*.5;
@@ -257,9 +256,11 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
  else if(zone>0||homing){const z=[];for(let i=0;i<N;i++)if(B.S[i]){const Y=B.Y[i]-y;if(Y>G.bh-60&&Y<H+60)z.push(i)}
   if(z.length){nb=N;const seen=new Set(z);z.sort((a,b)=>B.Z[a]-B.Z[b]);let n=0;for(let i=0;i<N;i++)if(!seen.has(i)){pos.set([-9e3,-9e3-n*99,0,1,0,0,0,0],n*8);n++}for(const i of z){pos.set([B.X[i]*K,(H-B.Y[i]+y)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],0,0],n*8);n++}}}
  /* the small one in the bar: drawn under the bar, then copied into its place */
- const go=clamp((ph-G.s1)/(vh*.3),0,1),q0=pin.getBoundingClientRect();let at=0;G.sec.forEach((s,i)=>{if(s[0]-y<vh*.5)at=i});if(y+innerHeight>root.scrollHeight-4)at=G.sec.length-1;const wantP=G.sec[at][1];
+ const go=clamp((ph-G.s1)/(vh*.3),0,1),q0=pin.getBoundingClientRect(),pw=Math.round(q0.width*K),ph0=Math.round(q0.height*K);
+ if(pc.width!==pw||pc.height!==ph0){pc.width=pw;pc.height=ph0}
+ let at=0;G.sec.forEach((s,i)=>{if(s[0]-y<vh*.5)at=i});if(y+innerHeight>root.scrollHeight-4)at=G.sec.length-1;const wantP=G.sec[at][1];
  if(pinTo!==pinFrom){pinM+=dt/1.35*(pinTo!==wantP?1.9:1);busy=true;if(pinM>=1){pinFrom=pinTo;pinM=0}}else if(wantP!==pinFrom&&okF[wantP]){pinTo=wantP;pinM=0;busy=true}
- let pr=null;if(go>0){const u=Math.min(q0.height*.285,q0.width*.232)*sm(go);pr=rect(q0.left,q0.top,q0.right,q0.bottom);put(metal(q0.left+q0.width/2,q0.top+q0.height/2,u,pinFrom,pinTo,pinTo===pinFrom?0:pinM,0),pr)}
+ let pr=null;if(go>0&&q0.width>=40){const u=Math.min(q0.height*.285,q0.width*.232)*sm(go);pr=rect(q0.left,q0.top,q0.right,q0.bottom);put(metal(q0.left+q0.width/2,q0.top+q0.height/2,u,pinFrom,pinTo,pinTo===pinFrom?0:pinM,0),pr)}
  if(silkNew){be.silk(sc);silkNew=false}
  fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});
  if(dry)return{busy,big:true};
@@ -289,6 +290,6 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
  if(info.busy){slow+=(Math.min(raw,300)-slow)*.06;if(++fr>30&&slow>26){if(lvl>1)lvl--;else if(q>.5)q=Math.max(.5,q*.84);else if(lvl)lvl--;else if(slow>90){dead=true;root.classList.remove('live');return}fr=0;slow=16}}};
 requestAnimationFrame(loop);
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
-new MutationObserver(()=>{if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});mq.addEventListener('change',()=>{silkLive=false;still();need=true});
+new MutationObserver(()=>{if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
 window.__metal={be,frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();
