@@ -262,7 +262,7 @@ test('withDemoWearLogs marks garments unresolved when outfit-only worn logs lack
   const cases: Array<{
     name: string;
     logs: Array<{ status: string; outfit_id: number | null; item_ids: number[] }>;
-    lookup: Map<number, number[]> | null | undefined;
+    lookup: Map<number, number[]> | Record<number, number[]> | null | undefined;
     expectedUnresolved: boolean;
     expectedWears: number[];
   }> = [
@@ -284,9 +284,33 @@ test('withDemoWearLogs marks garments unresolved when outfit-only worn logs lack
       expectedWears: [1, 2],
     },
     {
-      name: 'outfit-only worn log with fresh empty outfit map is resolved',
+      name: 'outfit-only worn log with empty outfit map marks counts unresolved',
       logs: [{ status: 'worn', outfit_id: 101, item_ids: [] }],
       lookup: new Map(),
+      expectedUnresolved: true,
+      expectedWears: [0, 2],
+    },
+    {
+      name: 'outfit-only worn log referencing a deleted outfit marks counts unresolved',
+      logs: [
+        { status: 'worn', outfit_id: 101, item_ids: [] },
+        { status: 'worn', outfit_id: 999, item_ids: [] },
+      ],
+      lookup: new Map([[101, [1]]]),
+      expectedUnresolved: true,
+      expectedWears: [1, 2],
+    },
+    {
+      name: 'outfit-only worn log with deleted outfit in object lookup marks counts unresolved',
+      logs: [{ status: 'worn', outfit_id: 999, item_ids: [] }],
+      lookup: { 101: [1] },
+      expectedUnresolved: true,
+      expectedWears: [0, 2],
+    },
+    {
+      name: 'outfit-only worn log for existing outfit with empty item list stays resolved',
+      logs: [{ status: 'worn', outfit_id: 101, item_ids: [] }],
+      lookup: new Map([[101, []]]),
       expectedUnresolved: false,
       expectedWears: [0, 2],
     },

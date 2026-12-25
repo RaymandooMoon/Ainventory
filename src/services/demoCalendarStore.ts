@@ -284,17 +284,17 @@ export function buildDemoOutfitItemsMap(
 function lookupOutfitItemIds(
   outfitId: number | null | undefined,
   outfitItemsById?: DemoOutfitItemIdsLookup | null
-): readonly (number | string)[] {
-  if (!outfitItemsById || outfitId == null) return [];
+): readonly (number | string)[] | null {
+  if (!outfitItemsById || outfitId == null) return null;
   const numId = Number(outfitId);
-  if (!Number.isFinite(numId) || numId <= 0) return [];
+  if (!Number.isFinite(numId) || numId <= 0) return null;
   if (outfitItemsById instanceof Map) {
     const map = outfitItemsById as ReadonlyMap<
       number | string,
       readonly (number | string)[] | null | undefined
     >;
     const found = map.get(numId) ?? map.get(String(numId));
-    return Array.isArray(found) ? found : [];
+    return Array.isArray(found) ? found : null;
   }
   const record = outfitItemsById as Readonly<
     Record<string | number, readonly (number | string)[] | null | undefined>
@@ -304,7 +304,7 @@ function lookupOutfitItemIds(
     : Object.prototype.hasOwnProperty.call(record, String(numId))
       ? record[String(numId)]
       : undefined;
-  return Array.isArray(found) ? found : [];
+  return Array.isArray(found) ? found : null;
 }
 
 function getPositiveNumericIds(ids: unknown): number[] {
@@ -339,7 +339,7 @@ const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
  * 샘플 계정에서 "착용"으로 기록한 옷은 서버가 아니라 이 브라우저에만 남습니다.
  * 통계 화면도 같은 기록을 세어, 안내가 말한 활용률과 화면의 숫자가 같게 합니다.
  * item_ids가 비어 있고 outfit_id만 있는 예전 기록은 outfitItemsById가 주어졌을 때 함께 셉니다.
- * outfitItemsById가 없을 때 그런 기록이 남아 있으면 각 옷에 wearCountUnresolved를 표시합니다.
+ * outfitItemsById가 없거나 기록의 outfit_id가 목록에 없어(삭제됨) 옷을 알 수 없으면 wearCountUnresolved를 표시합니다.
  */
 export function withDemoWearLogs<
   T extends {
@@ -362,16 +362,22 @@ export function withDemoWearLogs<
   for (const log of listDemoCalendarLogs(closetOwner)) {
     if (log.status !== 'worn') continue;
     const directIds = getPositiveNumericIds(log.item_ids);
-    if (directIds.length === 0 && outfitItemsById == null) {
+    let resolvedIds: number[];
+    if (directIds.length > 0) {
+      resolvedIds = directIds;
+    } else {
       const outfitId = Number(log.outfit_id);
-      if (Number.isFinite(outfitId) && outfitId > 0) {
+      const hasOutfitId = Number.isFinite(outfitId) && outfitId > 0;
+      const outfitItemIds = hasOutfitId
+        ? lookupOutfitItemIds(log.outfit_id, outfitItemsById)
+        : [];
+      if (outfitItemIds === null) {
         unresolvedOutfitOnly = true;
+        resolvedIds = [];
+      } else {
+        resolvedIds = getPositiveNumericIds(outfitItemIds);
       }
     }
-    const resolvedIds =
-      directIds.length > 0
-        ? directIds
-        : getPositiveNumericIds(lookupOutfitItemIds(log.outfit_id, outfitItemsById));
     const rawDate = String(log.worn_date ?? '').trim().slice(0, 10);
     const validDate = ISO_DATE_KEY_RE.test(rawDate) ? rawDate : '';
     for (const id of new Set(resolvedIds)) {

@@ -74,7 +74,12 @@ import {
 import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
-import { formatCareSummaryTokens } from '../utils/garmentCareEngine.ts';
+import {
+  formatCareSummaryTokens,
+  getCareFieldLabel,
+  getCareFieldState,
+  getNextTumbleDryPolicy,
+} from '../utils/garmentCareEngine.ts';
 import {
   buildGarmentFitSummaryTokens,
   sanitizeAnalysisErrorMessage,
@@ -2731,55 +2736,52 @@ function AddGarmentForm({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      markDirty('careProfile');
-                      triggerHaptic('selection');
-                      const isNoTumble =
-                        careProfileOverride?.tumbleDry === 'no_tumble_flat' ||
-                        careProfileOverride?.tumbleDry === 'no_tumble_hang';
-                      setCareProfileOverride({
-                        ...(careProfileOverride || {}),
-                        tumbleDry: isNoTumble ? 'low_heat' : 'no_tumble_flat',
-                        source: 'user_edited',
-                      });
-                    }}
-                    className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
-                      careProfileOverride?.tumbleDry === 'no_tumble_flat' ||
-                      careProfileOverride?.tumbleDry === 'no_tumble_hang'
-                        ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
-                        : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
-                    }`}
-                  >
-                    {careProfileOverride?.tumbleDry === 'no_tumble_flat' ||
-                    careProfileOverride?.tumbleDry === 'no_tumble_hang'
-                      ? tx(lang, '건조기 금지', 'No Tumble Dry ON')
-                      : tx(lang, '건조기 가능', 'Tumble Dry OK')}
-                  </button>
-
-                  <button
-                    type="button"
+                    data-care-toggle="tumbleDry"
+                    data-care-state={getCareFieldState(careProfileOverride, 'tumbleDry')}
                     onClick={() => {
                       markDirty('careProfile');
                       triggerHaptic('selection');
                       setCareProfileOverride({
                         ...(careProfileOverride || {}),
-                        needsLaundryNet: !careProfileOverride?.needsLaundryNet,
+                        tumbleDry: getNextTumbleDryPolicy(careProfileOverride?.tumbleDry),
                         source: 'user_edited',
                       });
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
-                      careProfileOverride?.needsLaundryNet
+                      getCareFieldState(careProfileOverride, 'tumbleDry') === 'no_tumble'
                         ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
                         : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
                     }`}
                   >
-                    {careProfileOverride?.needsLaundryNet
-                      ? tx(lang, '세탁망 권장', 'Mesh Bag ON')
-                      : tx(lang, '세탁망 불필요', 'No Mesh Bag')}
+                    {getCareFieldLabel(careProfileOverride, 'tumbleDry', lang)}
                   </button>
 
                   <button
                     type="button"
+                    data-care-toggle="needsLaundryNet"
+                    data-care-state={getCareFieldState(careProfileOverride, 'needsLaundryNet')}
+                    onClick={() => {
+                      markDirty('careProfile');
+                      triggerHaptic('selection');
+                      setCareProfileOverride({
+                        ...(careProfileOverride || {}),
+                        needsLaundryNet: careProfileOverride?.needsLaundryNet !== true,
+                        source: 'user_edited',
+                      });
+                    }}
+                    className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
+                      getCareFieldState(careProfileOverride, 'needsLaundryNet') === 'needed'
+                        ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
+                        : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
+                    }`}
+                  >
+                    {getCareFieldLabel(careProfileOverride, 'needsLaundryNet', lang)}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-care-toggle="colorBleedRisk"
+                    data-care-state={getCareFieldState(careProfileOverride, 'colorBleedRisk')}
                     onClick={() => {
                       markDirty('careProfile');
                       triggerHaptic('selection');
@@ -2791,14 +2793,12 @@ function AddGarmentForm({
                       });
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
-                      careProfileOverride?.colorBleedRisk === 'high'
+                      getCareFieldState(careProfileOverride, 'colorBleedRisk') === 'high'
                         ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
                         : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
                     }`}
                   >
-                    {careProfileOverride?.colorBleedRisk === 'high'
-                      ? tx(lang, '이염 주의', 'Color Bleed Risk ON')
-                      : tx(lang, '이염 위험 낮음', 'Low Bleed Risk')}
+                    {getCareFieldLabel(careProfileOverride, 'colorBleedRisk', lang)}
                   </button>
                 </div>
               </div>

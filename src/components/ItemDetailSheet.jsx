@@ -2050,7 +2050,12 @@ function ItemDetailContent({
 
           <div className="rounded-xl border border-black/10 dark:border-white/12 p-3 space-y-2.5 bg-black/[0.02] dark:bg-white/[0.03] mb-2">
             <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200 tabular-nums">
-              {formatCareSummaryTokens(careProfile, lang).join(' · ')}
+              {[
+                ...formatCareSummaryTokens(careProfile, lang),
+                ...(!careProfile.tumbleDry
+                  ? [tx(lang, '건조기: 확인 안 됨', 'Dryer: Not checked')]
+                  : []),
+              ].join(' · ') || tx(lang, '세탁 정보 확인 전', 'Care info not set')}
             </div>
 
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tx(lang, '세탁 방식', 'Wash Method')}>

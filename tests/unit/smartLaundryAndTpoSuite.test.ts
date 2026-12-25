@@ -4,9 +4,13 @@ import assert from 'node:assert/strict';
 import {
   extractRecentCalendarGarmentIds,
   formatCareSummaryTokens,
+  getCareFieldLabel,
+  getCareFieldState,
+  getNextTumbleDryPolicy,
   inferDefaultCareServiceType,
   inferGarmentCareProfile,
   resolveGarmentCareProfile,
+  sanitizeGarmentCareProfile,
   sortLaundryBasket,
 } from '../../src/utils/garmentCareEngine.ts';
 import {
@@ -154,6 +158,78 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
       inferDefaultCareServiceType({ name: '캐시미어 코트', category: 'outer', fabric: 'Cashmere' }),
       'dry_clean'
     );
+  });
+
+  it('keeps unread care values unknown and never turns empty tumbleDry into allowed', () => {
+    for (const emptyProfile of [null, undefined, {}, { washMethod: 'machine_normal' }]) {
+      assert.equal(getCareFieldState(emptyProfile, 'tumbleDry'), 'unknown');
+      assert.equal(getCareFieldState(emptyProfile, 'needsLaundryNet'), 'unknown');
+      assert.equal(getCareFieldState(emptyProfile, 'colorBleedRisk'), 'unknown');
+
+      assert.equal(getCareFieldLabel(emptyProfile, 'tumbleDry', 'ko'), '건조기: 확인 안 됨');
+      assert.equal(getCareFieldLabel(emptyProfile, 'tumbleDry', 'en'), 'Dryer: Not checked');
+      assert.equal(getCareFieldLabel(emptyProfile, 'needsLaundryNet', 'ko'), '세탁망: 확인 안 됨');
+      assert.equal(getCareFieldLabel(emptyProfile, 'needsLaundryNet', 'en'), 'Mesh bag: Not checked');
+      assert.equal(getCareFieldLabel(emptyProfile, 'colorBleedRisk', 'ko'), '이염: 확인 안 됨');
+      assert.equal(getCareFieldLabel(emptyProfile, 'colorBleedRisk', 'en'), 'Color bleed: Not checked');
+    }
+
+    assert.equal(getCareFieldLabel({ tumbleDry: 'low_heat' }, 'tumbleDry', 'ko'), '저온 건조');
+    assert.equal(getCareFieldLabel({ tumbleDry: 'allowed' }, 'tumbleDry', 'en'), 'Tumble Dry OK');
+    assert.equal(getCareFieldLabel({ needsLaundryNet: false }, 'needsLaundryNet', 'ko'), '세탁망 불필요');
+    assert.equal(getCareFieldLabel({ colorBleedRisk: 'medium' }, 'colorBleedRisk', 'en'), 'Medium Bleed Risk');
+    assert.equal(getCareFieldLabel({ colorBleedRisk: 'low' }, 'colorBleedRisk', 'ko'), '이염 위험 낮음');
+
+    assert.equal(getNextTumbleDryPolicy(undefined), 'no_tumble_flat');
+    assert.equal(getNextTumbleDryPolicy('no_tumble_flat'), 'low_heat');
+    assert.equal(getNextTumbleDryPolicy('no_tumble_hang'), 'low_heat');
+    assert.equal(getNextTumbleDryPolicy('low_heat'), 'allowed');
+    assert.equal(getNextTumbleDryPolicy('allowed'), 'no_tumble_flat');
+
+    const inferredEmpty = inferGarmentCareProfile({});
+    assert.equal(inferredEmpty.tumbleDry, undefined);
+    const inferredCotton = inferGarmentCareProfile({ id: 20, name: '코튼 셔츠', category: 'top', fabric: 'Cotton' });
+    assert.equal(inferredCotton.tumbleDry, undefined);
+
+    const unresolvedWithEmptyStored = resolveGarmentCareProfile({
+      id: 21,
+      name: '코튼 셔츠',
+      category: 'top',
+      fabric: 'Cotton',
+      garment_details: {
+        care_profile: { washMethod: 'machine_normal', tumbleDry: '', source: 'user_edited' },
+      },
+    });
+    assert.equal(unresolvedWithEmptyStored.tumbleDry, undefined);
+
+    const sanitizedNoFallbackPermission = sanitizeGarmentCareProfile(
+      { washMethod: 'machine_normal' },
+      { ...inferredCotton, tumbleDry: 'allowed' }
+    );
+    assert.equal(sanitizedNoFallbackPermission.tumbleDry, undefined);
+
+    const sanitizedMissingRaw = sanitizeGarmentCareProfile(null, {
+      ...inferredCotton,
+      tumbleDry: 'allowed',
+    });
+    assert.equal(sanitizedMissingRaw.tumbleDry, undefined);
+
+    const explicitAllowed = resolveGarmentCareProfile({
+      id: 22,
+      name: '코튼 셔츠',
+      category: 'top',
+      fabric: 'Cotton',
+      garment_details: {
+        care_profile: { washMethod: 'machine_normal', tumbleDry: 'allowed', source: 'care_label_scan' },
+      },
+    });
+    assert.equal(explicitAllowed.tumbleDry, 'allowed');
+
+    const inferredUnderwear = inferGarmentCareProfile({ id: 23, name: '면 양말', category: 'accessory' });
+    assert.equal(inferredUnderwear.tumbleDry, 'low_heat');
+
+    assert.deepEqual(formatCareSummaryTokens({ washMethod: 'machine_normal' }, 'ko'), ['일반 물세탁']);
+    assert.deepEqual(formatCareSummaryTokens({ tumbleDry: '' as never }, 'en'), []);
   });
 });
 
