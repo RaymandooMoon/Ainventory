@@ -247,7 +247,8 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
 addEventListener('beads:pick',e=>{const k=e.detail;picked=k;const set=k&&D.pick[k];for(let i=0;i<N;i++){const on=set?set[i]==='1':false;GT[i]=set?on?1:-1:0;if(on&&zone===2&&B.S[i]===KEEP)B.toss(i,B.TX[i],B.TY[i],G.td*(.8+rnd(i+910)*2.6))}need=true});
 addEventListener('beads:side',e=>{const s=e.detail;if(s===side)return;side=s;flipped=true;if(zone!==2)return;const c={};for(let i=0;i<N;i++){const b=D.side[s].bin[i];c[b]=(c[b]||0)+1;later(i,2,(b?.35:0)+c[b]/D.side[s].count[b]*(b?1.1:.5))}need=true});
 
-const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,mg=Math.round(vh*.2),ch=Math.max(1,Math.min(vh+2*mg,Math.floor(G.mh))),scr=Math.ceil(pin.offsetHeight)+2,ct=ch+scr,
+const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};const vh=VH(),cw=root.clientWidth,mg=Math.round(vh*.2),ch=Math.max(1,Math.min(vh+2*mg,Math.floor(G.mh))),scr=Math.ceil(pin.offsetHeight)+6,ct=ch+scr,
+ /* maxA counts the window, not the margins: the margins are only cleared, and stepQ lowers q if the phone is slow */
  k=q*Math.min(2,devicePixelRatio||1,maxPx/cw,maxPx/ct,Math.sqrt(maxA/(cw*vh)));let busy=false;
  if(cw!==W||vh!==H||k!==K||ch!==CH||scr!==SCR){if(cw!==W)capped=0;W=cw;H=vh;K=k;Mg=mg;CH=ch;SCR=scr;CT=ct;
   cv.width=Math.round(W*K);cv.height=Math.round(CT*K);cv.style.width=W+'px';cv.style.height=CT+'px';box.style.height=CH+'px';barHad=false;barSig='';measure()}
@@ -282,14 +283,14 @@ const frame=(dt,dry)=>{if(!root.clientWidth||!VH())return{busy:true,big:true};co
  const now=performance.now(),bm=pinTo===pinFrom?0:pinM,u=go>0&&q0.width>=40?Math.min(q0.height*.285,q0.width*.232)*sm(go):0;
  const bs=u?`${pinFrom},${pinTo},${bm},${u},${rx},${ry},${dark()?1:0},${lvl},${silkVer},${q0.left|0},${q0.top|0},${pw},${ph0}`:'';
  const doBar=!!u&&(!barHad||now-barAt>=33*copyMul&&bs!==barSig);
- let pr=null;if(doBar){const s0=CH+1,cy=s0+q0.height/2;pr=rect(q0.left,s0,q0.right,s0+q0.height);
+ let pr=null;if(doBar){const s0=(Math.round(CH*K)+1)/K,cy=s0+q0.height/2;pr=rect(q0.left,s0,q0.right,s0+q0.height);
   if(pr){const o=metal(q0.left+q0.width/2,cy,u,pinFrom,pinTo,bm,0);o.vb=(CT-cy)*K-(H-q0.top-q0.height/2)*K;put(o,pr)}}
  fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});
  if(dry)return{busy,big:true};
  be.draw(us,cuts,pos,nb,Math.round(CH*K));
  if(pr){p2.clearRect(0,0,pc.width,pc.height);try{p2.drawImage(cv,pr[0],pr[1],pr[2],pr[3],0,0,pc.width,pc.height)}catch(e){}barAt=now;barSig=bs;barHad=true}
  else if(!u&&barHad){p2.clearRect(0,0,pc.width,pc.height);barSig='';barHad=false}
- window.__metalDraw={y,T,CH,vh,moves,n:(window.__metalDraw?.n||0)+1};
+ window.__metalDraw={y,T,CH,lo:Math.max(G.m0,y+G.bh),hi:Math.min(G.m0+G.mh,y+innerHeight),moves,n:(window.__metalDraw?.n||0)+1};
  return{busy,big:heroOn||nb>0||forgeOn}};
 
 /* ---- start ---- */
