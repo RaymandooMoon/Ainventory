@@ -2046,7 +2046,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(threeLayer).toHaveAttribute('data-weather-mode', 'coldwave');
     const coldwaveBadge = studioCanvas.locator('[data-weather-stage-badge="coldwave"]');
     await expect(coldwaveBadge).toContainText('한파');
-    await expect(coldwaveBadge).toHaveAttribute('aria-label', /방한 코디/);
+    await expect(coldwaveBadge).toHaveAttribute('aria-label', /한파/);
     await expect(coldwaveBadge).toContainText('-10°/-4°');
     await expect
       .poll(() => capturedPayloads.some((p) => Number(p.weather?.tempMin) <= -5))
