@@ -12,11 +12,10 @@
  * Security invariants:
  *   - Recipient is hard-locked to `env.CHAIRMAN_EMAIL || 'raymond@ainvtry.com'`.
  *   - Never prints, logs, or embeds raw API keys or secret values.
- *   - Prints an ARO audit signature line ONLY when a complete attestation record
- *     with auditor, timestamp, evidenceId, and sodCompliance === true is passed.
- *   - Blocks minutes explicitly marked `sodCompliance === false` (`ARO_ATTESTATION_REQUIRED`);
- *     minutes without a complete attestation record may go out only labeled as
- *     `감사 확인 전 (초안) / Not audited yet (draft)`.
+ *   - Strings alone are NOT proof of an ARO audit. No caller today looks up
+ *     an audit evidence record in the database, so `ALL_HANDS_MINUTES_REPORT`
+ *     always prints `감사 확인 전 (초안) / Not audited yet (draft)`.
+ *   - Blocks minutes explicitly marked `sodCompliance === false` (`ARO_ATTESTATION_REQUIRED`).
  */
 
 import { deliverResendEmail, getKstNowParts } from '../scripts/send-founder-briefing-email.mjs';
@@ -37,14 +36,14 @@ export const PERMITTED_REPORT_CHANNELS = Object.freeze({
   }),
 });
 
-export function hasVerifiedAuditAttestation(attestation) {
-  if (!attestation || typeof attestation !== 'object') return false;
-  if (attestation.sodCompliance !== true) return false;
-  const stripCtl = (val) => String(val || '').replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
-  const auditor = stripCtl(attestation.auditor);
-  const attestedAt = stripCtl(attestation.attestedAt || attestation.time);
-  const evidenceId = stripCtl(attestation.evidenceId);
-  return Boolean(auditor && attestedAt && evidenceId);
+/**
+ * Strings alone are not proof of an ARO audit. The verified attestation print
+ * path is removed until a caller looks up an evidence id in the database and
+ * supplies the DB-verified record; no caller does that today, so this always
+ * returns false and minutes always go out with the draft line.
+ */
+export function hasVerifiedAuditAttestation(_attestation) {
+  return false;
 }
 
 function escapeHtml(value) {
@@ -108,14 +107,8 @@ export function validateDualChannelReportPayload(payload = {}) {
       error: '직무분리(SoD) 감찰 미적합 회의록은 발송할 수 없습니다.',
     };
   }
-  const verifiedAttestation = hasVerifiedAuditAttestation(rawAttestation)
-    ? {
-        auditor: stripCtl(rawAttestation.auditor).slice(0, 120),
-        attestedAt: stripCtl(rawAttestation.attestedAt || rawAttestation.time).slice(0, 64),
-        evidenceId: stripCtl(rawAttestation.evidenceId).slice(0, 80),
-        sodCompliance: true,
-      }
-    : null;
+  // No caller performs a DB evidence lookup today, so never trust string attestation fields.
+  const verifiedAttestation = null;
 
   return {
     ok: true,
@@ -138,16 +131,16 @@ export function buildDualChannelReportEmail(payload, { now = new Date(), env = p
     throw err;
   }
 
-  const { channel, headline, summaryLines, minutesId, quorumSummary, aroAuditAttestation } =
+  const { channel, headline, summaryLines, minutesId, quorumSummary } =
     checked.normalized;
   const spec = PERMITTED_REPORT_CHANNELS[channel];
   const kst = getKstNowParts(now);
   const dateLabel = kst.dateStr || now.toISOString().slice(0, 10);
   const recipient = resolveChairmanRecipient(env);
 
-  const hasAttestation = hasVerifiedAuditAttestation(aroAuditAttestation);
+  // No caller verifies audit evidence in the DB today, so minutes always print the draft line.
   const draftSuffix =
-    channel === 'ALL_HANDS_MINUTES_REPORT' && !hasAttestation && !headline.includes('감사 확인 전')
+    channel === 'ALL_HANDS_MINUTES_REPORT' && !headline.includes('감사 확인 전')
       ? ' · 감사 확인 전 (초안)'
       : '';
   const subjectTag =
@@ -164,17 +157,7 @@ export function buildDualChannelReportEmail(payload, { now = new Date(), env = p
 
   const auditBlockHtml =
     channel === 'ALL_HANDS_MINUTES_REPORT'
-      ? hasAttestation
-        ? `<div style="margin-top:16px;padding:12px 14px;border-radius:12px;background:#f5f5f7;border:1px solid #e5e5ea;font-size:12px;color:#515154;">
-             <strong style="color:#1d1d1f;">ARO 내부통제 감찰 서명:</strong> ${escapeHtml(
-               aroAuditAttestation.auditor
-             )} · 시각 ${escapeHtml(aroAuditAttestation.attestedAt)} · 근거 ${escapeHtml(
-               aroAuditAttestation.evidenceId
-             )} · 직무분리(SoD) 적합${
-               quorumSummary ? ` · 의결 정족수 ${escapeHtml(quorumSummary)}` : ''
-             }
-           </div>`
-        : `<div style="margin-top:16px;padding:12px 14px;border-radius:12px;background:#f5f5f7;border:1px solid #e5e5ea;font-size:12px;color:#515154;">
+      ? `<div style="margin-top:16px;padding:12px 14px;border-radius:12px;background:#f5f5f7;border:1px solid #e5e5ea;font-size:12px;color:#515154;">
              감사 확인 전 (초안) / Not audited yet (draft)
            </div>`
       : '';
@@ -210,9 +193,7 @@ export function buildDualChannelReportEmail(payload, { now = new Date(), env = p
     '',
     ...summaryLines.map((line, i) => `${i + 1}. ${line}`),
     channel === 'ALL_HANDS_MINUTES_REPORT'
-      ? hasAttestation
-        ? `\nARO 내부통제 감찰 서명: ${aroAuditAttestation.auditor} · 시각 ${aroAuditAttestation.attestedAt} · 근거 ${aroAuditAttestation.evidenceId} · 직무분리(SoD) 적합`
-        : '\n감사 확인 전 (초안) / Not audited yet (draft)'
+      ? '\n감사 확인 전 (초안) / Not audited yet (draft)'
       : '',
     quorumSummary ? `\n정족수: ${quorumSummary}` : '',
     '\n사옥 관제: https://ainvtry.com/dev-office',
@@ -269,12 +250,16 @@ export async function dispatchDualChannelReportEmail(
       text: built.text,
       fetchImpl,
     });
+    // Provider 2xx confirms acceptance by the mail service, not confirmed inbox delivery.
     const sent = Boolean(delivery?.sent);
     return {
       ok: sent,
+      accepted: sent,
       delivered: sent,
       dryRun: false,
-      ...(sent ? {} : { reason: delivery?.reason || 'DELIVERY_FAILED' }),
+      ...(sent
+        ? { statusText: '메일 서비스가 접수함 / accepted by the mail service' }
+        : { reason: delivery?.reason || 'DELIVERY_FAILED' }),
       messageId: delivery?.messageId || delivery?.id || null,
       channel: built.channel,
       subject: built.subject,

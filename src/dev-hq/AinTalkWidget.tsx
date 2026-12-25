@@ -261,7 +261,11 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
           setPendingAttachment(null);
           setMentionOpen(false);
           if (outcome.approvalEmailSent) {
-            showNotice(isKo ? '✓ 1클릭 승인 이메일 발송 완료' : '✓ 1-click approval email sent');
+            showNotice(
+              isKo
+                ? '✓ 1클릭 승인 메일 서비스가 접수함'
+                : '✓ 1-click approval email accepted by the mail service'
+            );
           }
           const appended: AinTalkServerMessage[] = [];
           if (outcome.message) appended.push(outcome.message);

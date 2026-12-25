@@ -452,6 +452,8 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     assert.equal(probeJson.integrations.github.metric, 'PR 1 · CI OK');
     assert.ok(probeJson.integrations.cloudflare.metric.startsWith('HTTP 200'));
     assert.ok(probeJson.integrations.gcp.metric.includes('RSS '));
+    assert.equal(probeJson.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(probeJson.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
 
     const intRes = await fetch(`${url1}/tenants/invtry-hq/integrations`);
     assert.equal(intRes.status, 200);
@@ -485,17 +487,19 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     const stateRes = await fetch(`${url2}/tenants/invtry-hq/state`);
     assert.equal(stateRes.status, 200);
     const state = (await stateRes.json()) as {
-      events: unknown[];
+      events: { title?: string }[];
       approvals: unknown[];
       commands: { note: string; status: string }[];
-      integrations: Record<string, { status: string }>;
+      integrations: Record<string, { status: string; metric?: string }>;
     };
     assert.ok(state.events.length >= 5, 'Expected persisted events after server restart');
+    assert.ok(state.events.some((e) => e.title === 'gemini-browser verified'));
     assert.ok(state.approvals.length >= 2, 'Expected persisted approvals after server restart');
     assert.equal(state.commands[0]?.note, '재기동 생존 명령 테스트');
     assert.equal(state.commands[0]?.status, 'completed');
     assert.equal(state.integrations.stitch.status, 'ok');
-    assert.equal(state.integrations['gemini-browser'].status, 'ok');
+    assert.equal(state.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(state.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
   } finally {
     s2.close();
     closeAndFlush();
@@ -888,11 +892,15 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
     });
     assert.equal(extProbeRes.status, 200);
     const extProbeJson = (await extProbeRes.json()) as {
-      integrations: Record<string, { status: string; metric: string; summary: string }>;
+      integrations: Record<string, { status: string; metric: string; summary: string; externalUrl?: string | null }>;
     };
     assert.equal(extProbeJson.integrations.stitch.metric, '스크린 2개');
     assert.ok(extProbeJson.integrations.cloudflare.summary.includes('nebula-ops.example'));
-    assert.ok(extProbeJson.integrations['gemini-browser'].metric.includes('DOM'));
+    assert.equal(extProbeJson.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(extProbeJson.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(extProbeJson.integrations['gemini-browser'].summary, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(extProbeJson.integrations['gemini-browser'].metric.includes('DOM'), false);
+    assert.equal(extProbeJson.integrations['gemini-browser'].externalUrl, 'https://nebula-ops.example/');
 
     // Primary tenant 6/6 Live Infrastructure Probe (uses local .stitch/metadata.json + mockFetch)
     const probeRes = await fetch(`${url2}/tenants/invtry-hq/telemetry/live-probe`, {
@@ -903,14 +911,19 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
     const probeJson = (await probeRes.json()) as {
       integrations: Record<string, { status: string; metric: string; summary: string }>;
     };
-    for (const id of ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp']) {
+    for (const id of ['github', 'stitch', 'cloudflare', 'gcp']) {
       assert.ok(
         probeJson.integrations[id]?.status === 'ok' || probeJson.integrations[id]?.status === 'active',
         `Expected ${id} to be live (ok/active), got ${probeJson.integrations[id]?.status}`
       );
     }
+    assert.equal(probeJson.integrations.antigravity.status, 'unknown');
+    assert.ok(probeJson.integrations.antigravity.summary.includes('명령 없음 · 연결은 확인 전'));
     assert.ok(probeJson.integrations.stitch.metric.includes('스크린'));
-    assert.ok(probeJson.integrations['gemini-browser'].metric.includes('DOM'));
+    assert.equal(probeJson.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(probeJson.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(probeJson.integrations['gemini-browser'].summary, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(probeJson.integrations['gemini-browser'].metric.includes('DOM'), false);
   } finally {
     s2.close();
     closeAndFlush();

@@ -21,8 +21,13 @@ import { buildAinTalkA2uiMessages } from '../../server/a2uiOpsBuilder.js';
 import {
   buildDualChannelReportEmail,
   dispatchDualChannelReportEmail,
+  hasVerifiedAuditAttestation,
 } from '../../server/devHqReportMailer.js';
-import { createDefaultIntegrations } from '../../server/officePlatformAdapters.js';
+import { ensureDevHqTables, projectTier1PublicMinutes } from '../../server/devHqRouter.js';
+import {
+  createDefaultIntegrations,
+  runLiveInfrastructureProbe,
+} from '../../server/officePlatformAdapters.js';
 import { buildHourlyCeoReportPayload } from '../../scripts/send-dev-hq-hourly-report.mjs';
 
 const readSrc = (relPath: string) =>
@@ -76,6 +81,9 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
     );
     const sim = createInitialOfficeSimState(leaders);
     assert.equal(sim.pointsTech, null);
+    assert.equal(sim.pointsAudit, null);
+    assert.equal(sim.moralePct, null);
+    assert.equal(sim.logs[0].timeLabel, '연출 / staged');
 
     const tier1 = buildAinTalkA2uiMessages({ accessTier: 'public_investor', lang: 'ko' });
     assert.equal(tier1[0].createSurface.dataModel.publicMetrics[0].value, '–');
@@ -150,50 +158,53 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
   });
 
   it('prints an audit signature only with auditor, time, and evidence id, and skips fetch on dryRun', async () => {
-    const draft = buildDualChannelReportEmail(
+    const attestationCases = [
+      { name: 'omitted', value: undefined },
+      { name: 'null', value: null },
+      { name: 'partial', value: { auditor: 'Claire Seo', sodCompliance: true } },
       {
-        channel: 'ALL_HANDS_MINUTES_REPORT',
-        headline: '테스트 회의록',
-        summaryLines: ['본문 1줄'],
-      },
-      { now: new Date('2026-12-25T10:00:00Z'), env: { CHAIRMAN_EMAIL: 'raymond@ainvtry.com' } }
-    );
-    assert.equal(draft.html.includes('ARO 내부통제 감찰 서명'), false);
-    assert.equal(draft.html.includes('직무분리(SoD) 적합'), false);
-    assert.equal(draft.html.includes('Attested by ARO'), false);
-    assert.ok(draft.html.includes('감사 확인 전 (초안) / Not audited yet (draft)'));
-    assert.ok(draft.text.includes('감사 확인 전 (초안) / Not audited yet (draft)'));
-
-    const partial = buildDualChannelReportEmail(
-      {
-        channel: 'ALL_HANDS_MINUTES_REPORT',
-        headline: '부분 서명 테스트',
-        summaryLines: ['본문'],
-        aroAuditAttestation: { auditor: 'Claire Seo', sodCompliance: true },
-      },
-      { now: new Date('2026-12-25T10:00:00Z'), env: { CHAIRMAN_EMAIL: 'raymond@ainvtry.com' } }
-    );
-    assert.equal(partial.html.includes('ARO 내부통제 감찰 서명'), false);
-    assert.ok(partial.html.includes('감사 확인 전 (초안) / Not audited yet (draft)'));
-
-    const attested = buildDualChannelReportEmail(
-      {
-        channel: 'ALL_HANDS_MINUTES_REPORT',
-        headline: '서명 확인 회의록',
-        summaryLines: ['본문'],
-        aroAuditAttestation: {
+        name: 'strings_with_evidence_id_not_verified_from_db',
+        value: {
           auditor: 'Claire Seo',
           attestedAt: '2026-12-25T10:00:00Z',
           evidenceId: 'aud-ev-101',
           sodCompliance: true,
         },
       },
-      { now: new Date('2026-12-25T10:00:00Z'), env: { CHAIRMAN_EMAIL: 'raymond@ainvtry.com' } }
+    ] as const;
+
+    for (const row of attestationCases) {
+      assert.equal(hasVerifiedAuditAttestation(row.value), false, row.name);
+      const email = buildDualChannelReportEmail(
+        {
+          channel: 'ALL_HANDS_MINUTES_REPORT',
+          headline: `회의록 (${row.name})`,
+          summaryLines: ['본문 1줄'],
+          ...(row.value !== undefined ? { aroAuditAttestation: row.value } : {}),
+        },
+        { now: new Date('2026-12-25T10:00:00Z'), env: { CHAIRMAN_EMAIL: 'raymond@ainvtry.com' } }
+      );
+      assert.equal(email.html.includes('ARO 내부통제 감찰 서명'), false, row.name);
+      assert.equal(email.html.includes('직무분리(SoD) 적합'), false, row.name);
+      assert.equal(email.html.includes('Attested by ARO'), false, row.name);
+      assert.ok(email.html.includes('감사 확인 전 (초안) / Not audited yet (draft)'), row.name);
+      assert.ok(email.text.includes('감사 확인 전 (초안) / Not audited yet (draft)'), row.name);
+    }
+
+    assert.throws(
+      () =>
+        buildDualChannelReportEmail(
+          {
+            channel: 'ALL_HANDS_MINUTES_REPORT',
+            headline: '부적합 회의록',
+            summaryLines: ['본문'],
+            aroAuditAttestation: { sodCompliance: false },
+          },
+          { now: new Date('2026-12-25T10:00:00Z'), env: { CHAIRMAN_EMAIL: 'raymond@ainvtry.com' } }
+        ),
+      (err: unknown) =>
+        Boolean(err && typeof err === 'object' && 'code' in err && err.code === 'ARO_ATTESTATION_REQUIRED')
     );
-    assert.ok(attested.html.includes('ARO 내부통제 감찰 서명'));
-    assert.ok(attested.html.includes('Claire Seo'));
-    assert.ok(attested.html.includes('2026-12-25T10:00:00Z'));
-    assert.ok(attested.html.includes('aud-ev-101'));
 
     let fetchCalls = 0;
     const dryRunKey = ['re', 'fake', 'dry', 'run', 'key'].join('_');
@@ -217,6 +228,255 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
     assert.equal(dryRes.dryRun, true);
     assert.equal(dryRes.delivered, false);
     assert.equal(dryRes.reason, 'DRY_RUN');
+  });
+
+  it('covers review table cases for adapters, mail acceptance wording, bridge guards, minutes, and schema readiness (1-4)', async () => {
+    // (1) runLiveInfrastructureProbe table: antigravity, github CI, gemini-browser GET
+    const probeCases = [
+      {
+        name: 'zero_cmds_and_ci_cancelled',
+        pendingCommands: 0,
+        pulls: [] as Array<Record<string, unknown>> | null,
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'cancelled' }] as Array<Record<string, unknown>> | null,
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'unknown',
+        expectGithubMetric: 'PR 0 · CI 확인 전',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+      {
+        name: 'ci_skipped',
+        pendingCommands: 2,
+        pulls: [],
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'skipped' }],
+        browserStatus: 200,
+        expectAntigravityStatus: 'active',
+        expectAntigravitySummary: 'Pull 명령 2건 대기',
+        expectGithubStatus: 'unknown',
+        expectGithubMetric: 'PR 0 · CI 확인 전',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+      {
+        name: 'ci_empty',
+        pendingCommands: 0,
+        pulls: [],
+        runs: [],
+        browserStatus: 503,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'unknown',
+        expectGithubMetric: 'PR 0 · CI 확인 전',
+        expectBrowserStatus: 'warn',
+        expectBrowserText: '페이지 응답 503 (내용은 확인 안 함)',
+      },
+      {
+        name: 'ci_read_failed',
+        pendingCommands: 0,
+        pulls: [{ number: 1, html_url: 'https://github.com/o/r/pull/1' }],
+        runs: null,
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'active',
+        expectGithubMetric: 'PR 1 · CI 확인 전',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+      {
+        name: 'pulls_and_ci_failed',
+        pendingCommands: 0,
+        pulls: null,
+        runs: null,
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'unknown',
+        expectGithubMetric: 'PR – · CI 확인 전',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+      {
+        name: 'ci_success',
+        pendingCommands: 0,
+        pulls: [],
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'success' }],
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'ok',
+        expectGithubMetric: 'PR 0 · CI OK',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+      {
+        name: 'ci_failure',
+        pendingCommands: 0,
+        pulls: [],
+        runs: [{ name: 'CI', status: 'completed', conclusion: 'failure' }],
+        browserStatus: 200,
+        expectAntigravityStatus: 'unknown',
+        expectAntigravitySummary: '명령 없음 · 연결은 확인 전',
+        expectGithubStatus: 'error',
+        expectGithubMetric: 'PR 0 · CI FAIL',
+        expectBrowserStatus: 'unknown',
+        expectBrowserText: '페이지 응답 200 (내용은 확인 안 함)',
+      },
+    ] as const;
+
+    for (const row of probeCases) {
+      const updates = (await runLiveInfrastructureProbe({
+        env: { NODE_ENV: 'development' },
+        stitchDir: '',
+        pendingCommands: row.pendingCommands,
+        fetchImpl: (async (url: unknown) => {
+          const target = String(url || '');
+          if (target.includes('/pulls')) {
+            return {
+              ok: row.pulls !== null,
+              status: row.pulls !== null ? 200 : 500,
+              json: async () => row.pulls,
+            } as Response;
+          }
+          if (target.includes('/actions/runs')) {
+            return {
+              ok: row.runs !== null,
+              status: row.runs !== null ? 200 : 500,
+              json: async () => (row.runs !== null ? { workflow_runs: row.runs } : null),
+            } as Response;
+          }
+          if (target.includes('raw.githubusercontent.com')) {
+            return { ok: false, status: 404, json: async () => null } as Response;
+          }
+          return {
+            ok: row.browserStatus >= 200 && row.browserStatus < 300,
+            status: row.browserStatus,
+            headers: {
+              get: (k: string) =>
+                k.toLowerCase() === 'content-security-policy'
+                  ? "default-src 'self'"
+                  : k.toLowerCase() === 'strict-transport-security'
+                    ? 'max-age=31536000'
+                    : null,
+            },
+            body: { cancel: async () => {} },
+          } as Response;
+        }) as typeof fetch,
+      })) as Record<string, { status: string; summary: string; metric: string }>;
+      assert.equal(updates.antigravity.status, row.expectAntigravityStatus, row.name);
+      assert.ok(updates.antigravity.summary.includes(row.expectAntigravitySummary), row.name);
+      assert.equal(updates.github.status, row.expectGithubStatus, row.name);
+      assert.equal(updates.github.metric, row.expectGithubMetric, row.name);
+      assert.equal(updates['gemini-browser'].status, row.expectBrowserStatus, row.name);
+      assert.equal(updates['gemini-browser'].summary, row.expectBrowserText, row.name);
+      assert.equal(updates['gemini-browser'].metric, row.expectBrowserText, row.name);
+      for (const forbidden of ['DOM', 'CSP OK', 'HTML OK', 'HSTS']) {
+        assert.equal(updates['gemini-browser'].summary.includes(forbidden), false, row.name);
+      }
+    }
+
+    const dashSrc = readSrc('src/dev-hq/ChairmanDevDashboard.tsx');
+    for (const token of ['최근 8건 중', 'latest 8', 'sourceStatus', 'is-muted']) {
+      assert.ok(dashSrc.includes(token), `ChairmanDevDashboard missing ${token}`);
+    }
+
+    // (2) mail acceptance wording & emailStatusRecorded handling
+    const devHqAppSrc = readSrc('src/dev-hq/DevHqApp.tsx');
+    assert.ok(devHqAppSrc.includes('메일 결과를 기록하지 못했어요'));
+    assert.ok(devHqAppSrc.includes('메일 서비스가 접수함'));
+    assert.ok(devHqAppSrc.includes('accepted by the mail service'));
+    assert.equal(devHqAppSrc.includes('이메일 발송됨'), false);
+    assert.equal(devHqAppSrc.includes("'email sent'"), false);
+    assert.ok(devHqAppSrc.includes('uiSnapshot.pointsAudit ??'));
+    assert.ok(devHqAppSrc.includes('uiSnapshot.moralePct !== null'));
+
+    const ainTalkSrc = readSrc('src/dev-hq/AinTalkWidget.tsx');
+    assert.ok(ainTalkSrc.includes('메일 서비스가 접수함'));
+    assert.ok(ainTalkSrc.includes('accepted by the mail service'));
+    assert.equal(ainTalkSrc.includes('이메일 발송 완료'), false);
+
+    const fakeKey = ['re', 'fake', 'accept', 'key'].join('_');
+    const acceptRes = await dispatchDualChannelReportEmail(
+      {
+        channel: 'CEO_DIRECT_REPORT',
+        headline: '접수 문구 확인',
+        summaryLines: ['본문'],
+      },
+      {
+        env: { RESEND_API_KEY: fakeKey, CHAIRMAN_EMAIL: 'raymond@ainvtry.com' },
+        fetchImpl: (async () =>
+          ({ ok: true, status: 200, json: async () => ({ id: 'em_ok' }) }) as Response) as typeof fetch,
+      }
+    );
+    assert.equal('accepted' in acceptRes && acceptRes.accepted, true);
+    assert.equal(
+      'statusText' in acceptRes ? acceptRes.statusText : undefined,
+      '메일 서비스가 접수함 / accepted by the mail service'
+    );
+
+    // (3) ain-talk-bridge strict directive id guard
+    const bridgeSrc = readSrc('scripts/ain-talk-bridge.mjs');
+    assert.ok(bridgeSrc.includes('rawDirectiveTokens.length === 0'));
+    assert.ok(bridgeSrc.includes('/^\\d+$/'));
+    assert.equal(bridgeSrc.includes('.filter((n) => Number.isFinite(n) && n > 0)'), false);
+
+    // (4) public minutes ignore legacy sodCompliance=true & ensureDevHqTables verifies columns on SQLite/PG
+    const projected = projectTier1PublicMinutes([
+      {
+        minutesId: 'MINUTES-LEGACY',
+        aroAuditAttestation: { sodCompliance: true, auditor: 'Claire Seo', evidenceId: 'ev-1' },
+      },
+    ]);
+    assert.equal(projected[0].sodCompliance, null);
+    assert.equal(projected[0].auditStatus, 'unverified');
+    assert.equal(projected[0].auditStatusKo, '감사 확인 전');
+    assert.equal(projected[0].auditStatusEn, 'Not audited yet');
+
+    const routerSrc = readSrc('server/devHqRouter.js');
+    assert.equal(routerSrc.includes("email_status TEXT NOT NULL DEFAULT 'not_requested'"), false);
+
+    const schemaTable = [
+      { name: 'sqlite_all_present', dialect: 'sqlite', omit: '', expectCached: true },
+      { name: 'sqlite_missing_email_status', dialect: 'sqlite', omit: 'email_status', expectCached: false },
+      { name: 'pg_all_present', dialect: 'postgres', omit: '', expectCached: true },
+      { name: 'pg_missing_evidence', dialect: 'postgres', omit: 'evidence', expectCached: false },
+    ] as const;
+    for (const row of schemaTable) {
+      let execCalls = 0;
+      let createCalls = 0;
+      const fakeDb = {
+        dialect: row.dialect,
+        exec: async (sql: string) => {
+          execCalls += 1;
+          if (sql.includes('CREATE TABLE')) createCalls += 1;
+        },
+        prepare: (sql: string) => ({
+          all: async (tableName?: string) => {
+            const target = tableName || sql;
+            const cols = target.includes('dev_hq_chairman_commands')
+              ? ['email_status']
+              : target.includes('dev_hq_ain_talk_directive_runs')
+                ? ['evidence']
+                : target.includes('dev_hq_ain_talk_messages')
+                  ? ['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']
+                  : [];
+            return cols
+              .filter((c) => c !== row.omit)
+              .map((col) => (row.dialect === 'postgres' ? { column_name: col } : { name: col }));
+          },
+        }),
+      };
+      await ensureDevHqTables(fakeDb);
+      const firstPassExecs = execCalls;
+      assert.ok(firstPassExecs >= 1, row.name);
+      assert.equal(createCalls, 1, row.name);
+      execCalls = 0;
+      await ensureDevHqTables(fakeDb);
+      assert.equal(execCalls, row.expectCached ? 0 : firstPassExecs, row.name);
+      assert.equal(createCalls, row.expectCached ? 1 : 2, row.name);
+    }
   });
 
   it('has a demo retry step between failed and needs_approval and avoids listing evidence as unknown on approved', () => {

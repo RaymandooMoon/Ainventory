@@ -114,10 +114,34 @@ async function runReply(flags) {
     console.error('--body-ko is required');
     process.exit(1);
   }
-  const directiveMessageIds = String(flags['directive-ids'] || '')
+  const rawDirectiveArg = typeof flags['directive-ids'] === 'string' ? flags['directive-ids'] : '';
+  const rawDirectiveTokens = rawDirectiveArg
     .split(',')
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n > 0);
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rawDirectiveTokens.length === 0) {
+    console.error('--directive-ids <id[,id...]> is required (at least one positive integer)');
+    process.exit(1);
+  }
+  const directiveMessageIds = [];
+  for (const token of rawDirectiveTokens) {
+    if (!/^\d+$/.test(token)) {
+      console.error(`Invalid directive id "${token}": expected a positive integer`);
+      process.exit(1);
+    }
+    const id = Number(token);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      console.error(`Invalid directive id "${token}": expected a positive integer`);
+      process.exit(1);
+    }
+    if (!directiveMessageIds.includes(id)) {
+      directiveMessageIds.push(id);
+    }
+  }
+  if (directiveMessageIds.length === 0) {
+    console.error('--directive-ids must contain at least one valid positive integer');
+    process.exit(1);
+  }
 
   const payload = {
     roomId,

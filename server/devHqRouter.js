@@ -631,6 +631,37 @@ async function collectRealCompanyOperations({
   };
 }
 
+const REQUIRED_HQ_COLUMNS = Object.freeze([
+  Object.freeze(['dev_hq_chairman_commands', Object.freeze(['email_status'])]),
+  Object.freeze(['dev_hq_ain_talk_directive_runs', Object.freeze(['evidence'])]),
+  Object.freeze([
+    'dev_hq_ain_talk_messages',
+    Object.freeze(['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']),
+  ]),
+]);
+
+async function tableHasColumns(db, tableName, requiredColumns) {
+  if (!db || typeof db.prepare !== 'function') return false;
+  try {
+    const rows =
+      db.dialect === 'postgres'
+        ? await db
+            .prepare(
+              `SELECT column_name AS name
+               FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = ?`
+            )
+            .all(tableName)
+        : await db.prepare(`PRAGMA table_info(${tableName})`).all();
+    const existing = new Set(
+      (Array.isArray(rows) ? rows : []).map((r) => String(r?.name ?? r?.column_name ?? '').toLowerCase())
+    );
+    return requiredColumns.every((col) => existing.has(col.toLowerCase()));
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureDevHqTables(db) {
   if (!db || typeof db.exec !== 'function' || initializedHqDbs.has(db)) return;
   await db.exec(`
@@ -642,7 +673,7 @@ export async function ensureDevHqTables(db) {
       report_channel TEXT NOT NULL,
       issued_by_email TEXT NOT NULL,
       email_dispatched INTEGER NOT NULL DEFAULT 0,
-      email_status TEXT NOT NULL DEFAULT 'not_requested',
+      email_status TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS dev_hq_live_sessions (
@@ -689,12 +720,12 @@ export async function ensureDevHqTables(db) {
     );
   `);
   try {
-    await db.exec("ALTER TABLE dev_hq_chairman_commands ADD COLUMN IF NOT EXISTS email_status TEXT NOT NULL DEFAULT 'not_requested'");
+    await db.exec('ALTER TABLE dev_hq_chairman_commands ADD COLUMN IF NOT EXISTS email_status TEXT');
   } catch {
     try {
-      await db.exec("ALTER TABLE dev_hq_chairman_commands ADD COLUMN email_status TEXT NOT NULL DEFAULT 'not_requested'");
+      await db.exec('ALTER TABLE dev_hq_chairman_commands ADD COLUMN email_status TEXT');
     } catch {
-      // Column already exists
+      // Column may already exist; checked below before marking schema ready
     }
   }
   try {
@@ -703,7 +734,7 @@ export async function ensureDevHqTables(db) {
     try {
       await db.exec("ALTER TABLE dev_hq_ain_talk_directive_runs ADD COLUMN evidence TEXT NOT NULL DEFAULT ''");
     } catch {
-      // Column already exists
+      // Column may already exist; checked below before marking schema ready
     }
   }
   for (const col of [
@@ -718,7 +749,7 @@ export async function ensureDevHqTables(db) {
       try {
         await db.exec(`ALTER TABLE dev_hq_ain_talk_messages ADD COLUMN ${col}`);
       } catch {
-        // Column already exists
+        // Column may already exist; checked below before marking schema ready
       }
     }
   }
@@ -734,7 +765,17 @@ export async function ensureDevHqTables(db) {
   } catch {
     // SQLite ignores/rejects ALTER COLUMN TYPE and already uses 64-bit integers
   }
-  initializedHqDbs.add(db);
+  let schemaVerified = true;
+  for (const [tableName, columns] of REQUIRED_HQ_COLUMNS) {
+    const ok = await tableHasColumns(db, tableName, columns);
+    if (!ok) {
+      schemaVerified = false;
+      break;
+    }
+  }
+  if (schemaVerified) {
+    initializedHqDbs.add(db);
+  }
 }
 
 /**
@@ -853,7 +894,11 @@ export function projectTier1PublicMinutes(rawMinutesList = []) {
     publicSummaryKo: m.publicSummaryKo || '',
     publicSummaryEn: m.publicSummaryEn || '',
     resolutionCount: Array.isArray(m.resolutions) ? m.resolutions.length : 0,
-    sodCompliance: Boolean(m.aroAuditAttestation?.sodCompliance),
+    // Old records may carry sodCompliance=true without DB-backed evidence; always show draft status until verified.
+    sodCompliance: null,
+    auditStatus: 'unverified',
+    auditStatusKo: '감사 확인 전',
+    auditStatusEn: 'Not audited yet',
     redactedForPublic: true,
   }));
 }
@@ -1008,14 +1053,24 @@ export function registerDevHqRoutes(
 
     let recentCommands = [];
     try {
-      recentCommands = await db
+      const rawCommands = await db
         .prepare(
-          `SELECT id, command_type, target_wing, directive, report_channel, issued_by_email, email_dispatched, created_at
+          `SELECT id, command_type, target_wing, directive, report_channel, issued_by_email, email_dispatched, email_status, created_at
            FROM dev_hq_chairman_commands
            ORDER BY id DESC
            LIMIT 10`
         )
         .all();
+      recentCommands = (Array.isArray(rawCommands) ? rawCommands : []).map((row) => ({
+        ...row,
+        email_status: row.email_status ?? null,
+        email_status_label:
+          row.email_status === null || row.email_status === undefined
+            ? '기록 없음 / Not recorded'
+            : row.email_status === 'sent'
+              ? '메일 서비스가 접수함 / accepted by the mail service'
+              : String(row.email_status),
+      }));
     } catch {
       recentCommands = [];
     }
@@ -1046,10 +1101,17 @@ export function registerDevHqRoutes(
         proTierMonthlyVtonCap: 60,
         cbtFeedbackSummary: cbtStats
           ? {
+              status: 'ok',
               totalOpen: Number(cbtStats.openCount ?? cbtStats.totalOpen ?? 0),
               p0Open: Number(cbtStats.p0OpenCount ?? cbtStats.criticalOpen ?? 0),
             }
-          : { totalOpen: 0, p0Open: 0 },
+          : {
+              status: 'not_checked',
+              totalOpen: null,
+              p0Open: null,
+              labelKo: '확인 전',
+              labelEn: 'Not checked',
+            },
         secretsReadiness: secretsSummary,
         geminiSpend,
         recentChairmanCommands: recentCommands,
@@ -1185,7 +1247,7 @@ export function registerDevHqRoutes(
 
     const commandId = Number(inserted?.lastInsertRowid || 0);
     const insertedChanges = Number(inserted?.changes || 0);
-    if (commandId <= 0 && insertedChanges <= 0) {
+    if (!Number.isInteger(commandId) || commandId <= 0 || insertedChanges <= 0) {
       return res.status(500).json({
         ok: false,
         code: 'DB_SAVE_FAILED',
@@ -1234,17 +1296,25 @@ export function registerDevHqRoutes(
       emailResult = { ...emailResult, status: emailStatus };
 
       try {
-        await db
+        const updated = await db
           .prepare(
             `UPDATE dev_hq_chairman_commands
              SET email_dispatched = ?, email_status = ?
              WHERE id = ?`
           )
           .run(emailResult.delivered ? 1 : 0, emailStatus, commandId);
+        if (Number(updated?.changes || 0) !== 1) {
+          emailStatusRecorded = false;
+        }
       } catch {
         emailStatusRecorded = false;
       }
     }
+
+    const emailStatusLabelKo =
+      emailStatus === 'sent' ? '메일 서비스가 접수함' : null;
+    const emailStatusLabelEn =
+      emailStatus === 'sent' ? 'accepted by the mail service' : null;
 
     return res.status(201).json({
       ok: true,
@@ -1254,6 +1324,7 @@ export function registerDevHqRoutes(
       directive,
       reportChannel,
       emailStatus,
+      ...(emailStatusLabelKo ? { emailStatusLabelKo, emailStatusLabelEn } : {}),
       emailStatusRecorded,
       emailResult,
     });
@@ -2368,7 +2439,9 @@ export function registerDevHqRoutes(
         : [];
     const directiveIds = [];
     for (const v of rawIds) {
-      const n = Number(v);
+      const validType =
+        typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v.trim()));
+      const n = validType ? Number(v) : Number.NaN;
       if (!Number.isInteger(n) || n <= 0) {
         return res.status(400).json({
           ok: false,
@@ -2377,6 +2450,14 @@ export function registerDevHqRoutes(
         });
       }
       if (!directiveIds.includes(n)) directiveIds.push(n);
+    }
+
+    if (directiveIds.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        code: 'DIRECTIVE_REQUIRED',
+        error: '최소 1개 이상의 유효한 지시 번호가 필요합니다.',
+      });
     }
 
     if (!db || typeof db.prepare !== 'function') {
@@ -2419,8 +2500,16 @@ export function registerDevHqRoutes(
     const senderId = String(req.body?.senderId || 'exec-ceo').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'exec-ceo';
     const senderName = scrubTelemetryText(req.body?.senderName || 'Anchor', 32) || 'Anchor';
     const senderRoleKo = scrubTelemetryText(req.body?.senderRoleKo || 'CEO', 32) || 'CEO';
-    const commitSha = String(req.body?.commitSha || '').replace(/[^a-fA-F0-9]/g, '').slice(0, 40);
-    const hasEvidence = Boolean(commitSha);
+    const rawCommitSha = String(req.body?.commitSha || '').trim();
+    if (rawCommitSha && !/^[a-fA-F0-9]{7,40}$/.test(rawCommitSha)) {
+      return res.status(400).json({
+        ok: false,
+        code: 'INVALID_COMMIT_SHA',
+        error: '커밋 SHA는 7~40자리 16진수여야 합니다.',
+      });
+    }
+    const commitSha = rawCommitSha.toLowerCase();
+    const hasEvidence = commitSha.length >= 7 && commitSha.length <= 40;
     const storedStatus =
       rawOutcome === 'failed' ? 'failed' : hasEvidence ? 'completed' : 'reported';
     const evidenceSource =
@@ -2448,27 +2537,47 @@ export function registerDevHqRoutes(
     const isPrivate = 1;
     const nowMs = Date.now();
 
-    const inserted = await db
-      .prepare(
-        `INSERT INTO dev_hq_ain_talk_messages
-         (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
-         VALUES (?, ?, ?, ?, 'employee', 'chairman', ?, ?, ?, ?)`
-      )
-      .run(roomId, senderId, senderName, senderRoleKo, bodyKo, bodyEn, isPrivate, nowMs);
+    if (typeof db.transaction !== 'function') {
+      return res.status(503).json({
+        ok: false,
+        code: 'TRANSACTION_UNAVAILABLE',
+        error: '트랜잭션을 지원하지 않는 저장소라 회신을 저장하지 않았어요.',
+      });
+    }
 
-    for (const msgId of directiveIds) {
-      await db
-        .prepare(
-          `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, evidence, processed_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(message_id) DO UPDATE SET
-             status = excluded.status,
-             summary_ko = excluded.summary_ko,
-             commit_sha = excluded.commit_sha,
-             evidence = excluded.evidence,
-             processed_at_ms = excluded.processed_at_ms`
-        )
-        .run(msgId, storedStatus, bodyKo.slice(0, 300), commitSha, evidenceSource, nowMs);
+    let inserted;
+    try {
+      inserted = await db.transaction(async (txDb) => {
+        const replyRow = await txDb
+          .prepare(
+            `INSERT INTO dev_hq_ain_talk_messages
+             (room_id, sender_id, sender_name, sender_role_ko, sender_kind, recipient_id, body_ko, body_en, is_private, created_at_ms)
+             VALUES (?, ?, ?, ?, 'employee', 'chairman', ?, ?, ?, ?)`
+          )
+          .run(roomId, senderId, senderName, senderRoleKo, bodyKo, bodyEn, isPrivate, nowMs);
+
+        for (const msgId of directiveIds) {
+          await txDb
+            .prepare(
+              `INSERT INTO dev_hq_ain_talk_directive_runs (message_id, status, summary_ko, commit_sha, evidence, processed_at_ms)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(message_id) DO UPDATE SET
+                 status = excluded.status,
+                 summary_ko = excluded.summary_ko,
+                 commit_sha = excluded.commit_sha,
+                 evidence = excluded.evidence,
+                 processed_at_ms = excluded.processed_at_ms`
+            )
+            .run(msgId, storedStatus, bodyKo.slice(0, 300), commitSha, evidenceSource, nowMs);
+        }
+        return replyRow;
+      });
+    } catch {
+      return res.status(503).json({
+        ok: false,
+        code: 'DB_SAVE_FAILED',
+        error: '회신과 지시 상태를 저장하지 못했어요. 아무것도 바꾸지 않았어요.',
+      });
     }
 
     let emailDispatched = false;
@@ -2520,6 +2629,12 @@ export function registerDevHqRoutes(
       statusLabelEn,
       emailDispatched,
       emailStatus,
+      ...(emailStatus === 'sent'
+        ? {
+            emailStatusLabelKo: '메일 서비스가 접수함',
+            emailStatusLabelEn: 'accepted by the mail service',
+          }
+        : {}),
       emailError,
     });
   });
@@ -3033,6 +3148,11 @@ export function registerDevHqRoutes(
     let workflowRuns = [];
     let openPrs = [];
     let recentCommits = [];
+    const sourceStatus = {
+      runs: isTestEnv ? 'skipped' : 'error',
+      prs: isTestEnv ? 'skipped' : 'error',
+      commits: isTestEnv ? 'skipped' : 'error',
+    };
 
     if (!isTestEnv) {
       const ghHeaders = {
@@ -3061,6 +3181,7 @@ export function registerDevHqRoutes(
       ]);
 
       if (Array.isArray(runsJson?.workflow_runs)) {
+        sourceStatus.runs = 'ok';
         workflowRuns = runsJson.workflow_runs.slice(0, 8).map((r) => ({
           id: Number(r.id),
           name: String(r.name || 'Workflow'),
@@ -3072,6 +3193,7 @@ export function registerDevHqRoutes(
         }));
       }
       if (Array.isArray(prsJson)) {
+        sourceStatus.prs = 'ok';
         openPrs = prsJson.slice(0, 6).map((p) => ({
           number: Number(p.number),
           title: String(p.title || ''),
@@ -3080,6 +3202,7 @@ export function registerDevHqRoutes(
         }));
       }
       if (Array.isArray(commitsJson)) {
+        sourceStatus.commits = 'ok';
         recentCommits = commitsJson.slice(0, 6).map((c) => ({
           sha: String(c.sha || ''),
           message: String(c.commit?.message || '').split('\n')[0].slice(0, 100),
@@ -3135,11 +3258,19 @@ export function registerDevHqRoutes(
       ok: true,
       chairmanAuthenticated: Boolean(access.authenticated),
       polledAt: new Date().toISOString(),
+      sourceStatus,
       summary: {
         pendingDirectives: pendingCount,
-        runningWorkflows: workflowRuns.filter((r) => r.status !== 'completed').length,
-        failedWorkflows: workflowRuns.filter((r) => r.status === 'completed' && r.conclusion === 'failure').length,
-        openPrs: openPrs.length,
+        runningWorkflows:
+          sourceStatus.runs === 'ok'
+            ? workflowRuns.filter((r) => r.status !== 'completed').length
+            : null,
+        failedWorkflows:
+          sourceStatus.runs === 'ok'
+            ? workflowRuns.filter((r) => r.status === 'completed' && r.conclusion === 'failure').length
+            : null,
+        openPrs: sourceStatus.prs === 'ok' ? openPrs.length : null,
+        runsSampleSize: sourceStatus.runs === 'ok' ? workflowRuns.length : null,
       },
       workflowRuns,
       openPrs,

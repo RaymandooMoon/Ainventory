@@ -532,6 +532,7 @@ export const DevHqApp: React.FC = () => {
         ok?: boolean;
         error?: string;
         emailStatus?: 'sent' | 'failed' | 'not_configured' | 'not_requested';
+        emailStatusRecorded?: boolean;
         emailResult?: { delivered?: boolean };
       };
       if (!res.ok || !data.ok) {
@@ -545,22 +546,30 @@ export const DevHqApp: React.FC = () => {
       await fetchHqState();
       const emailStatus =
         data.emailStatus ?? (data.emailResult?.delivered ? 'sent' : 'not_requested');
-      const statusLabelKo =
+      const baseLabelKo =
         emailStatus === 'sent'
-          ? '이메일 발송됨'
+          ? '메일 서비스가 접수함'
           : emailStatus === 'failed'
             ? '저장됨 · 이메일 발송 실패'
             : emailStatus === 'not_configured'
               ? '저장됨 · 이메일 설정 전'
               : '사옥 원장 저장됨';
-      const statusLabelEn =
+      const baseLabelEn =
         emailStatus === 'sent'
-          ? 'email sent'
+          ? 'accepted by the mail service'
           : emailStatus === 'failed'
             ? 'saved · email failed'
             : emailStatus === 'not_configured'
               ? 'saved · email not configured'
               : 'saved to ledger';
+      const statusLabelKo =
+        data.emailStatusRecorded === false
+          ? `${baseLabelKo} · 메일 결과를 기록하지 못했어요`
+          : baseLabelKo;
+      const statusLabelEn =
+        data.emailStatusRecorded === false
+          ? `${baseLabelEn} · couldn't record email result`
+          : baseLabelEn;
       return {
         ok: true,
         message: isKo
@@ -660,13 +669,14 @@ export const DevHqApp: React.FC = () => {
               {copy.hudTech} <strong>{uiSnapshot.pointsTech ?? '–'}</strong>
             </span>
             <span>
-              {copy.hudAudit} <strong>{uiSnapshot.pointsAudit}</strong>
+              {copy.hudAudit} <strong>{uiSnapshot.pointsAudit ?? '–'}</strong>
             </span>
             <span>
               {copy.hudQuorum} <strong>{isKo ? '16명' : '16'}</strong>
             </span>
             <span>
-              {copy.hudMorale} <strong>{uiSnapshot.moralePct}%</strong>
+              {copy.hudMorale}{' '}
+              <strong>{uiSnapshot.moralePct !== null ? `${uiSnapshot.moralePct}%` : '–'}</strong>
             </span>
           </div>
         </div>
@@ -1174,7 +1184,9 @@ export const DevHqApp: React.FC = () => {
             <div className="devhq-log-lines">
               {uiSnapshot.logs.slice(-3).map((entry) => (
                 <div key={entry.id} className="devhq-log-line">
-                  <strong>[{entry.timeLabel}]</strong>{' '}
+                  <strong>
+                    [{entry.timeLabel === 'LIVE' ? '연출 / staged' : entry.timeLabel}]
+                  </strong>{' '}
                   {isKo ? entry.textKo : entry.textEn}
                 </div>
               ))}

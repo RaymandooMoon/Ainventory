@@ -270,6 +270,8 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
       }),
     });
     assert.equal(finRes.status, 201);
+    const finMsg = ((await finRes.json()) as { message: { id: number } }).message;
+    assert.ok(finMsg.id > 0);
 
     // 3) Unauthenticated POST /approve MUST fail with 403 APPROVAL_AUTH_REQUIRED
     const unauthApprove = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${doneMsg.id}/approve`, {
@@ -380,6 +382,7 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
       body: JSON.stringify({
         roomId: 'all-hands',
         outcome: 'completed',
+        directiveMessageIds: [finMsg.id],
         bodyKo: '기밀 배포 요약 secret-deploy-marker-991',
         commitSha: 'deadbeef1234',
       }),

@@ -473,8 +473,23 @@ async function probeStitchIntegration({
 
 /**
  * Executes a fast, non-blocking 6/6 live probe across GCP, Antigravity, Google Stitch,
- * Gemini Virtual Browser (DOM/CSP/HSTS check), GitHub PR/CI, and Cloudflare Edge.
+ * Gemini Virtual Browser (plain HTTP GET reachability check), GitHub PR/CI, and Cloudflare Edge.
  * Strictly guards against external network calls during unit tests unless a custom `fetchImpl` is injected.
+ *
+ * @param {{
+ *   fetchImpl?: typeof fetch | null,
+ *   env?: Record<string, string | undefined>,
+ *   tenantId?: string,
+ *   githubRepo?: string,
+ *   cloudflareProbeUrl?: string,
+ *   browserProbeUrl?: string,
+ *   stitchDir?: string,
+ *   dbDialect?: string,
+ *   connectedViewers?: number,
+ *   pendingApprovals?: number,
+ *   pendingCommands?: number,
+ *   existingIntegrations?: Record<string, any> | null
+ * }} [options]
  */
 export async function runLiveInfrastructureProbe({
   fetchImpl = null,
@@ -511,11 +526,11 @@ export async function runLiveInfrastructureProbe({
     antigravity: {
       id: 'antigravity',
       labelKo: 'Antigravity 세션',
-      status: pendingCommands > 0 ? 'active' : 'ok',
+      status: pendingCommands > 0 ? 'active' : 'unknown',
       summary:
         pendingCommands > 0
           ? `Pull 명령 ${pendingCommands}건 대기 · 결재 ${pendingApprovals}건`
-          : `MCP 양방향 브리지 정상 · 결재 ${pendingApprovals}건`,
+          : `명령 없음 · 연결은 확인 전 · 결재 ${pendingApprovals}건`,
       metric: `명령 큐 ${pendingCommands}건`,
       updatedAtIso: nowIso,
       externalUrl: null,
@@ -579,29 +594,49 @@ export async function runLiveInfrastructureProbe({
     ]);
 
     if (Array.isArray(pulls) || Array.isArray(runsPayload?.workflow_runs)) {
-      const openPrs = Array.isArray(pulls) ? pulls.length : 0;
-      const latestRun = Array.isArray(runsPayload?.workflow_runs) ? runsPayload.workflow_runs[0] : null;
-      const latestConclusion = String(latestRun?.conclusion || latestRun?.status || 'idle').toLowerCase();
-      const ciFail = latestConclusion === 'failure' || latestConclusion === 'timed_out';
-      const ciRunning = latestConclusion === 'in_progress' || latestConclusion === 'queued';
+      const openPrs = Array.isArray(pulls) ? pulls.length : null;
+      const runsList = Array.isArray(runsPayload?.workflow_runs) ? runsPayload.workflow_runs : [];
+      const latestRun = runsList.length > 0 ? runsList[0] : null;
+      const latestConclusion = latestRun
+        ? String(latestRun.conclusion || latestRun.status || '').toLowerCase()
+        : '';
+      const ciFail =
+        latestConclusion === 'failure' ||
+        latestConclusion === 'timed_out' ||
+        latestConclusion === 'startup_failure';
+      const ciRunning =
+        latestConclusion === 'in_progress' ||
+        latestConclusion === 'queued' ||
+        latestConclusion === 'waiting' ||
+        latestConclusion === 'pending' ||
+        latestConclusion === 'requested';
+      const ciPassed = latestConclusion === 'success';
+      const prMetric = openPrs !== null ? `PR ${openPrs}` : 'PR –';
+      const prSummary = openPrs !== null ? `PR ${openPrs}건` : 'PR 확인 전';
+      const ciMetric = ciFail ? 'CI FAIL' : ciRunning ? 'CI RUN' : ciPassed ? 'CI OK' : 'CI 확인 전';
+      const ciKnown = ciFail || ciRunning || ciPassed;
       updates.github = {
         id: 'github',
         labelKo: 'GitHub PR/CI',
-        status: ciFail ? 'error' : ciRunning || openPrs > 0 ? 'active' : 'ok',
+        status: ciFail ? 'error' : ciRunning || (openPrs ?? 0) > 0 ? 'active' : ciPassed ? 'ok' : 'unknown',
         summary: latestRun?.name
-          ? `${githubRepo.split('/').pop()} · PR ${openPrs}건 · ${clean(latestRun.name, 36)} (${latestConclusion})`
-          : `${githubRepo} · 오픈 PR ${openPrs}건`,
-        metric: `PR ${openPrs} · CI ${ciFail ? 'FAIL' : ciRunning ? 'RUN' : 'OK'}`,
+          ? ciKnown
+            ? `${githubRepo.split('/').pop()} · ${prSummary} · ${clean(latestRun.name, 36)} (${latestConclusion})`
+            : `${githubRepo.split('/').pop()} · ${prSummary} · CI 확인 전 (${clean(latestRun.name, 36)}: ${latestConclusion || 'unknown'})`
+          : `${githubRepo} · ${prSummary} · CI 확인 전`,
+        metric: `${prMetric} · ${ciMetric}`,
         updatedAtIso: nowIso,
         externalUrl: safeHttpUrl(latestRun?.html_url || pulls?.[0]?.html_url || `https://github.com/${githubRepo}`),
       };
-    } else if (!isPrimaryTenant) {
+    } else {
       updates.github = {
         id: 'github',
         labelKo: 'GitHub PR/CI',
-        status: 'idle',
-        summary: `${githubRepo} Webhook 연동 대기`,
-        metric: 'PR — · CI —',
+        status: 'unknown',
+        summary: isPrimaryTenant
+          ? `${githubRepo} · PR 확인 전 · CI 확인 전`
+          : `${githubRepo} Webhook 연동 대기 · CI 확인 전`,
+        metric: 'PR – · CI 확인 전',
         updatedAtIso: nowIso,
         externalUrl: `https://github.com/${githubRepo}`,
       };
@@ -648,7 +683,7 @@ export async function runLiveInfrastructureProbe({
     }
   }
 
-  // 4. Live Gemini Virtual Browser Synthetic QA Probe (DOM / CSP / HSTS check)
+  // 4. Plain HTTP GET reachability check (does not inspect DOM, CSP, HSTS, or page content)
   const prevBrowser = existingIntegrations?.['gemini-browser'];
   const prevBrowserRecent =
     prevBrowser?.status === 'active' &&
@@ -661,7 +696,6 @@ export async function runLiveInfrastructureProbe({
       (isPrimaryTenant ? new URL('/dev-slice/', safeProbeUrl).toString() : safeProbeUrl);
     const brCtrl = new AbortController();
     const brTimer = setTimeout(() => brCtrl.abort(), 2400);
-    const brT0 = Date.now();
     try {
       const brRes = await activeFetch(resolvedBrowserUrl, {
         method: 'GET',
@@ -672,23 +706,21 @@ export async function runLiveInfrastructureProbe({
         },
         signal: brCtrl.signal,
       });
-      const brMs = Math.max(1, Date.now() - brT0);
       const status = Number(brRes?.status ?? 0);
       const ok = Boolean(brRes?.ok || (status >= 200 && status < 400));
-      const hasCsp = Boolean(brRes?.headers?.get?.('content-security-policy'));
-      const hasHsts = Boolean(brRes?.headers?.get?.('strict-transport-security'));
       // Drain/cancel body cleanly so sockets are not leaked
       try {
         await brRes?.body?.cancel?.();
       } catch {
         // ignore cancel error
       }
+      const responseLabel = `페이지 응답 ${status} (내용은 확인 안 함)`;
       updates['gemini-browser'] = {
         id: 'gemini-browser',
         labelKo: 'Gemini 가상 브라우저',
-        status: ok ? 'ok' : 'warn',
-        summary: `${hostLabel} DOM ${status} · ${hasCsp ? 'CSP OK' : 'HTML OK'}${hasHsts ? ' · HSTS' : ''}`,
-        metric: `DOM ${status} · ${brMs}ms`,
+        status: ok ? 'unknown' : 'warn',
+        summary: responseLabel,
+        metric: responseLabel,
         updatedAtIso: nowIso,
         externalUrl: resolvedBrowserUrl,
       };

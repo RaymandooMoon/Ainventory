@@ -283,7 +283,7 @@ export function createInitialOfficeSimState(
   const initialLogs: SimLogEntry[] = [
     {
       id: 1,
-      timeLabel: 'LIVE',
+      timeLabel: '연출 / staged',
       textKo: '업무 대기 중입니다. 새 배포나 지시가 들어오면 담당 부서가 바로 움직입니다.',
       textEn: 'Standing by. Teams move as soon as a new build, commit, or directive arrives.',
       kind: 'COUNCIL',
@@ -314,8 +314,8 @@ export function createInitialOfficeSimState(
     pointsTech: null,
     pointsDesign: 142,
     pointsBiz: 118,
-    pointsAudit: 98,
-    moralePct: 100,
+    pointsAudit: null,
+    moralePct: null,
     actors,
     popups: [],
     logs: initialLogs,

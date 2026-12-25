@@ -11,6 +11,18 @@ interface RecordedEmail {
   text: string;
 }
 
+interface MockStatement {
+  run: (...params: unknown[]) => Promise<{ changes: number; lastInsertRowid?: number }>;
+  get: (...params: unknown[]) => Promise<unknown>;
+  all: (...params: unknown[]) => Promise<unknown[]>;
+}
+
+interface MockDb {
+  exec: (sql?: string) => Promise<void>;
+  transaction: <T>(fn: (txDb: MockDb) => Promise<T>) => Promise<T>;
+  prepare: (sql: string) => MockStatement;
+}
+
 describe('devHqRouter honest replies (C4/C5)', () => {
   const chairmanToken = ['honest', 'chairman', 'test', 'token', '2026', 'abcde'].join('_');
   const resendTestKey = ['re', 'honest', 'test', 'key'].join('_');
@@ -23,20 +35,57 @@ describe('devHqRouter honest replies (C4/C5)', () => {
   let envResendKey = resendTestKey;
   let operations: string[] = [];
 
-  let failCommandInsert: 'none' | 'throw' | 'zero' = 'none';
+  let failCommandInsert:
+    | 'none'
+    | 'throw'
+    | 'zero'
+    | 'zero_id_one_row'
+    | 'neg_id_one_row'
+    | 'valid_id_zero_row' = 'none';
+  let failCommandUpdate: 'none' | 'zero' | 'two' | 'throw' = 'none';
+  let failDirectiveUpsertAt: number | null = null;
+  let directiveUpsertCalls = 0;
   let failReadMessages = false;
   let failReadInbox = false;
   let failReadMonitor = false;
+  let failReadCbt = false;
   let writeCount = 0;
-  let nextCmdId = 1;
+  let txCalls = 0;
+  let nextCmdId = 2;
   let nextMsgId = 10;
 
-  const commands = new Map<number, { id: number; email_dispatched: number; email_status: string; directive: string }>();
+  const commands = new Map<
+    number,
+    { id: number; email_dispatched: number; email_status: string | null; directive: string }
+  >();
   const messages = new Map<number, { id: number; room_id: string; sender_kind: string; body_ko: string; body_en: string; is_private: number; created_at_ms: number; created_at: string }>();
   const runs = new Map<number, { message_id: number; status: string; summary_ko: string; commit_sha: string; evidence: string; processed_at_ms: number }>();
 
-  const mockDb = {
+  const mockDb: MockDb = {
     exec: async () => {},
+    async transaction<T>(fn: (txDb: MockDb) => Promise<T>): Promise<T> {
+      txCalls += 1;
+      const savedCommands = new Map(Array.from(commands.entries()).map(([k, v]) => [k, { ...v }]));
+      const savedMessages = new Map(Array.from(messages.entries()).map(([k, v]) => [k, { ...v }]));
+      const savedRuns = new Map(Array.from(runs.entries()).map(([k, v]) => [k, { ...v }]));
+      const savedNextCmdId = nextCmdId;
+      const savedNextMsgId = nextMsgId;
+      const savedWriteCount = writeCount;
+      try {
+        return await fn(mockDb);
+      } catch (err) {
+        commands.clear();
+        for (const [k, v] of savedCommands) commands.set(k, v);
+        messages.clear();
+        for (const [k, v] of savedMessages) messages.set(k, v);
+        runs.clear();
+        for (const [k, v] of savedRuns) runs.set(k, v);
+        nextCmdId = savedNextCmdId;
+        nextMsgId = savedNextMsgId;
+        writeCount = savedWriteCount;
+        throw err;
+      }
+    },
     prepare(sql: string) {
       const cleanSql = sql.replace(/\s+/g, ' ').trim();
       return {
@@ -48,18 +97,23 @@ describe('devHqRouter honest replies (C4/C5)', () => {
             operations.push('insert_command');
             if (failCommandInsert === 'throw') throw new Error('DB_WRITE_BOOM');
             if (failCommandInsert === 'zero') return { changes: 0, lastInsertRowid: 0 };
+            if (failCommandInsert === 'zero_id_one_row') return { changes: 1, lastInsertRowid: 0 };
+            if (failCommandInsert === 'neg_id_one_row') return { changes: 1, lastInsertRowid: -1 };
+            if (failCommandInsert === 'valid_id_zero_row') return { changes: 0, lastInsertRowid: 77 };
             const id = nextCmdId++;
             commands.set(id, {
               id,
               directive: String(params[2] || ''),
               email_dispatched: Number(params[5] || 0),
-              email_status: String(params[6] || 'not_requested'),
+              email_status: params[6] === null || params[6] === undefined ? null : String(params[6]),
             });
             writeCount += 1;
             return { changes: 1, lastInsertRowid: id };
           }
           if (cleanSql.includes('UPDATE dev_hq_chairman_commands')) {
             operations.push('update_command');
+            if (failCommandUpdate === 'throw') throw new Error('DB_UPDATE_BOOM');
+            if (failCommandUpdate === 'zero') return { changes: 0 };
             const id = Number(params[2]);
             const row = commands.get(id);
             if (row) {
@@ -67,6 +121,7 @@ describe('devHqRouter honest replies (C4/C5)', () => {
               row.email_status = String(params[1] || '');
             }
             writeCount += 1;
+            if (failCommandUpdate === 'two') return { changes: 2 };
             return { changes: row ? 1 : 0 };
           }
           if (cleanSql.includes('INSERT INTO dev_hq_ain_talk_messages')) {
@@ -85,6 +140,10 @@ describe('devHqRouter honest replies (C4/C5)', () => {
             return { changes: 1, lastInsertRowid: id };
           }
           if (cleanSql.includes('INSERT INTO dev_hq_ain_talk_directive_runs')) {
+            directiveUpsertCalls += 1;
+            if (failDirectiveUpsertAt !== null && directiveUpsertCalls === failDirectiveUpsertAt) {
+              throw new Error('DIRECTIVE_UPSERT_BOOM');
+            }
             const msgId = Number(params[0]);
             runs.set(msgId, {
               message_id: msgId,
@@ -106,9 +165,34 @@ describe('devHqRouter honest replies (C4/C5)', () => {
           if (cleanSql.includes('FROM dev_hq_ain_talk_messages WHERE id = ?')) {
             return messages.get(Number(params[0]));
           }
+          if (cleanSql.includes('FROM cbt_feedback_reports')) {
+            if (failReadCbt) throw new Error('CBT_READ_BOOM');
+            return { cnt: 0 };
+          }
           return undefined;
         },
         async all(...params: unknown[]) {
+          if (cleanSql.startsWith('PRAGMA table_info(dev_hq_chairman_commands)')) {
+            return [{ name: 'email_status' }];
+          }
+          if (cleanSql.startsWith('PRAGMA table_info(dev_hq_ain_talk_directive_runs)')) {
+            return [{ name: 'evidence' }];
+          }
+          if (cleanSql.startsWith('PRAGMA table_info(dev_hq_ain_talk_messages)')) {
+            return [
+              { name: 'attachment_url' },
+              { name: 'attachment_name' },
+              { name: 'attachment_mime' },
+              { name: 'a2ui_messages_json' },
+            ];
+          }
+          if (cleanSql.includes('FROM cbt_feedback_reports')) {
+            if (failReadCbt) throw new Error('CBT_READ_BOOM');
+            return [];
+          }
+          if (cleanSql.includes('FROM dev_hq_chairman_commands')) {
+            return Array.from(commands.values()).sort((a, b) => b.id - a.id);
+          }
           if (cleanSql.includes('FROM dev_hq_ain_talk_messages WHERE sender_kind = \'chairman\' AND id IN')) {
             return params
               .map((p) => messages.get(Number(p)))
@@ -145,7 +229,13 @@ describe('devHqRouter honest replies (C4/C5)', () => {
   };
 
   before(async () => {
-    // Seed one chairman directive and one legacy completed row (without commit_sha or evidence)
+    commands.set(1, {
+      id: 1,
+      directive: '과거 NULL 메일 상태 지시',
+      email_dispatched: 0,
+      email_status: null,
+    });
+    // Seed chairman directives and one legacy completed row (without commit_sha or evidence)
     messages.set(1, {
       id: 1,
       room_id: 'ceo-dm',
@@ -164,6 +254,16 @@ describe('devHqRouter honest replies (C4/C5)', () => {
       body_en: 'Legacy directive',
       is_private: 1,
       created_at_ms: Date.now() - 5000,
+      created_at: new Date().toISOString(),
+    });
+    messages.set(3, {
+      id: 3,
+      room_id: 'ceo-dm',
+      sender_kind: 'chairman',
+      body_ko: '지시 3',
+      body_en: 'Directive 3',
+      is_private: 1,
+      created_at_ms: Date.now() - 1000,
       created_at: new Date().toISOString(),
     });
     runs.set(2, {
@@ -221,9 +321,19 @@ describe('devHqRouter honest replies (C4/C5)', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('sends no mail when saving a chairman command fails (throw or 0 rows)', async () => {
-    for (const mode of ['throw', 'zero'] as const) {
-      failCommandInsert = mode;
+  it('sends no mail when saving a chairman command fails or lacks a real id', async () => {
+    const cases: ReadonlyArray<{
+      mode: typeof failCommandInsert;
+      expectStatus: number;
+    }> = [
+      { mode: 'throw', expectStatus: 503 },
+      { mode: 'zero', expectStatus: 500 },
+      { mode: 'zero_id_one_row', expectStatus: 500 },
+      { mode: 'neg_id_one_row', expectStatus: 500 },
+      { mode: 'valid_id_zero_row', expectStatus: 500 },
+    ];
+    for (const row of cases) {
+      failCommandInsert = row.mode;
       fetchCalls = 0;
       sentEmails = [];
       const res = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
@@ -231,17 +341,17 @@ describe('devHqRouter honest replies (C4/C5)', () => {
         headers: { 'Content-Type': 'application/json', 'X-Chairman-Token': chairmanToken },
         body: JSON.stringify({
           targetWing: 'ALL_WINGS',
-          directive: `Save failure check (${mode})`,
+          directive: `Save failure check (${row.mode})`,
           reportChannel: 'ALL_HANDS_MINUTES_REPORT',
           sendEmailNow: true,
         }),
       });
-      assert.equal(res.status >= 500, true);
+      assert.equal(res.status, row.expectStatus, row.mode);
       const body = await res.json();
-      assert.equal(body.ok, false);
-      assert.equal(body.emailStatus, 'not_sent');
-      assert.equal(fetchCalls, 0);
-      assert.equal(sentEmails.length, 0);
+      assert.equal(body.ok, false, row.mode);
+      assert.equal(body.emailStatus, 'not_sent', row.mode);
+      assert.equal(fetchCalls, 0, row.mode);
+      assert.equal(sentEmails.length, 0, row.mode);
     }
     failCommandInsert = 'none';
   });
@@ -407,5 +517,389 @@ describe('devHqRouter honest replies (C4/C5)', () => {
     assert.equal(runs.get(2)?.status, 'completed');
     assert.equal(runs.get(2)?.commit_sha, '');
     assert.equal(runs.get(2)?.evidence, '');
+  });
+
+  it('(1) returns per-source read state and nullable summary counts in dev-monitor (table)', async () => {
+    const cases = [
+      { name: 'all_ok', runsOk: true, prsOk: true, commitsOk: true, running: 1, failed: 1, prs: 2, sample: 2 },
+      { name: 'runs_fail', runsOk: false, prsOk: true, commitsOk: true, running: null, failed: null, prs: 2, sample: null },
+      { name: 'prs_fail', runsOk: true, prsOk: false, commitsOk: true, running: 1, failed: 1, prs: null, sample: 2 },
+      { name: 'commits_fail', runsOk: true, prsOk: true, commitsOk: false, running: 1, failed: 1, prs: 2, sample: 2 },
+      { name: 'all_fail', runsOk: false, prsOk: false, commitsOk: false, running: null, failed: null, prs: null, sample: null },
+    ] as const;
+
+    const testMonRes = await fetch(`${baseUrl}/api/dev-hq/dev-monitor`, {
+      headers: { 'X-Chairman-Token': chairmanToken },
+    });
+    assert.equal(testMonRes.status, 200);
+    const testMonJson = await testMonRes.json();
+    assert.deepEqual(testMonJson.sourceStatus, {
+      runs: 'skipped',
+      prs: 'skipped',
+      commits: 'skipped',
+    });
+    assert.equal(testMonJson.summary.runningWorkflows, null);
+    assert.equal(testMonJson.summary.failedWorkflows, null);
+    assert.equal(testMonJson.summary.openPrs, null);
+
+    let activeCase: (typeof cases)[number] = cases[0];
+    const ghApp = express();
+    const ghRouter = express.Router();
+    registerDevHqRoutes(ghRouter, {
+      db: mockDb,
+      env: {
+        NODE_ENV: 'development',
+        DEV_HQ_CHAIRMAN_TOKEN: chairmanToken,
+        GITHUB_REPOSITORY: 'RaymandooMoon/Ainventory',
+      },
+      fetchImpl: (async (url: unknown) => {
+        const target = String(url || '');
+        if (target.includes('/actions/runs')) {
+          if (!activeCase.runsOk) return { ok: false, status: 502 } as Response;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              workflow_runs: [
+                { id: 1, name: 'CI A', status: 'in_progress', conclusion: null, html_url: 'https://github.com/o/r/actions/runs/1' },
+                { id: 2, name: 'CI B', status: 'completed', conclusion: 'failure', html_url: 'https://github.com/o/r/actions/runs/2' },
+              ],
+            }),
+          } as Response;
+        }
+        if (target.includes('/pulls')) {
+          if (!activeCase.prsOk) return { ok: false, status: 500 } as Response;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [
+              { number: 11, title: 'PR 11', html_url: 'https://github.com/o/r/pull/11' },
+              { number: 12, title: 'PR 12', html_url: 'https://github.com/o/r/pull/12' },
+            ],
+          } as Response;
+        }
+        if (!activeCase.commitsOk) return { ok: false, status: 503 } as Response;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ sha: 'abcdef1234567', commit: { message: 'fix: monitor' } }],
+        } as Response;
+      }) as typeof fetch,
+    });
+    ghApp.use('/api', ghRouter);
+    const ghServer = http.createServer(ghApp);
+    await new Promise<void>((resolve) => ghServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = ghServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      for (const row of cases) {
+        activeCase = row;
+        const res = await fetch(`http://127.0.0.1:${port}/api/dev-hq/dev-monitor`, {
+          headers: { 'X-Chairman-Token': chairmanToken },
+        });
+        assert.equal(res.status, 200, row.name);
+        const body = await res.json();
+        assert.deepEqual(
+          body.sourceStatus,
+          {
+            runs: row.runsOk ? 'ok' : 'error',
+            prs: row.prsOk ? 'ok' : 'error',
+            commits: row.commitsOk ? 'ok' : 'error',
+          },
+          row.name
+        );
+        assert.equal(body.summary.runningWorkflows, row.running, row.name);
+        assert.equal(body.summary.failedWorkflows, row.failed, row.name);
+        assert.equal(body.summary.openPrs, row.prs, row.name);
+        assert.equal(body.summary.runsSampleSize, row.sample, row.name);
+      }
+    } finally {
+      await new Promise<void>((resolve) => ghServer.close(() => resolve()));
+    }
+  });
+
+  it('(2) checks email_status UPDATE row count, returns email_status in history, and reports failed CBT as not checked (table)', async () => {
+    const updateCases: ReadonlyArray<{
+      mode: typeof failCommandUpdate;
+      recorded: boolean;
+    }> = [
+      { mode: 'none', recorded: true },
+      { mode: 'zero', recorded: false },
+      { mode: 'two', recorded: false },
+      { mode: 'throw', recorded: false },
+    ];
+    resendStatus = 200;
+    envResendKey = resendTestKey;
+    try {
+      for (const row of updateCases) {
+        failCommandUpdate = row.mode;
+        const res = await fetch(`${baseUrl}/api/dev-hq/chairman-command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Chairman-Token': chairmanToken },
+          body: JSON.stringify({
+            targetWing: 'CTO_WING',
+            directive: `Update check (${row.mode})`,
+            reportChannel: 'CEO_DIRECT_REPORT',
+            sendEmailNow: true,
+          }),
+        });
+        assert.equal(res.status, 201, row.mode);
+        const body = await res.json();
+        assert.equal(body.emailStatus, 'sent', row.mode);
+        assert.equal(body.emailStatusRecorded, row.recorded, row.mode);
+        assert.equal(body.emailStatusLabelKo, '메일 서비스가 접수함', row.mode);
+        assert.equal(body.emailStatusLabelEn, 'accepted by the mail service', row.mode);
+      }
+    } finally {
+      failCommandUpdate = 'none';
+    }
+
+    failReadCbt = true;
+    try {
+      const stateRes = await fetch(`${baseUrl}/api/dev-hq/state`, {
+        headers: { 'X-Chairman-Token': chairmanToken },
+      });
+      assert.equal(stateRes.status, 200);
+      const stateJson = await stateRes.json();
+      assert.deepEqual(stateJson.chairmanLedger.cbtFeedbackSummary, {
+        status: 'not_checked',
+        totalOpen: null,
+        p0Open: null,
+        labelKo: '확인 전',
+        labelEn: 'Not checked',
+      });
+      const history = stateJson.chairmanLedger.recentChairmanCommands as Array<{
+        id: number;
+        email_status: string | null;
+        email_status_label: string;
+      }>;
+      const legacyCmd = history.find((c) => c.id === 1);
+      assert.ok(legacyCmd);
+      assert.equal(legacyCmd.email_status, null);
+      assert.equal(legacyCmd.email_status_label, '기록 없음 / Not recorded');
+      assert.equal(commands.get(1)?.email_status, null);
+      const sentCmd = history.find((c) => c.email_status === 'sent');
+      assert.ok(sentCmd);
+      assert.equal(sentCmd.email_status_label, '메일 서비스가 접수함 / accepted by the mail service');
+    } finally {
+      failReadCbt = false;
+    }
+  });
+
+  it('(3) enforces directive id, commit sha, and atomic transaction rollback on agent-reply (table)', async () => {
+    const cases: ReadonlyArray<{
+      name: string;
+      payload: Record<string, unknown>;
+      status: number;
+      code?: string;
+      outcome?: string;
+      storedSha?: string;
+    }> = [
+      {
+        name: 'missing_ids',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', bodyKo: 'no ids' },
+        status: 400,
+        code: 'DIRECTIVE_REQUIRED',
+      },
+      {
+        name: 'empty_ids',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [], bodyKo: 'empty' },
+        status: 400,
+        code: 'DIRECTIVE_REQUIRED',
+      },
+      {
+        name: 'boolean_id',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [true], bodyKo: 'bool' },
+        status: 400,
+        code: 'INVALID_DIRECTIVE_ID',
+      },
+      {
+        name: 'zero_id',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [0], bodyKo: 'zero' },
+        status: 400,
+        code: 'INVALID_DIRECTIVE_ID',
+      },
+      {
+        name: 'short_sha_6',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'short', commitSha: 'abc123' },
+        status: 400,
+        code: 'INVALID_COMMIT_SHA',
+      },
+      {
+        name: 'non_hex_sha',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'bad hex', commitSha: 'abc123g' },
+        status: 400,
+        code: 'INVALID_COMMIT_SHA',
+      },
+      {
+        name: 'stripped_fake_sha',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'fake', commitSha: 'xyz1' },
+        status: 400,
+        code: 'INVALID_COMMIT_SHA',
+      },
+      {
+        name: 'too_long_sha_41',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'long', commitSha: 'a'.repeat(41) },
+        status: 400,
+        code: 'INVALID_COMMIT_SHA',
+      },
+      {
+        name: 'valid_sha_7_upper',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'ok7', commitSha: 'ABC1234' },
+        status: 201,
+        outcome: 'completed',
+        storedSha: 'abc1234',
+      },
+      {
+        name: 'valid_sha_40',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'ok40', commitSha: 'b'.repeat(40) },
+        status: 201,
+        outcome: 'completed',
+        storedSha: 'b'.repeat(40),
+      },
+      {
+        name: 'empty_sha_reported',
+        payload: { roomId: 'ceo-dm', outcome: 'completed', directiveMessageIds: [1], bodyKo: 'empty sha', commitSha: '' },
+        status: 201,
+        outcome: 'reported',
+        storedSha: '',
+      },
+    ];
+
+    for (const row of cases) {
+      const writesBefore = writeCount;
+      const res = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chairmanToken}` },
+        body: JSON.stringify(row.payload),
+      });
+      assert.equal(res.status, row.status, row.name);
+      const body = await res.json();
+      if (row.code) {
+        assert.equal(body.code, row.code, row.name);
+        assert.equal(writeCount, writesBefore, row.name);
+      } else {
+        assert.equal(body.outcome, row.outcome, row.name);
+        assert.equal(runs.get(1)?.commit_sha, row.storedSha, row.name);
+      }
+    }
+
+    // Rollback test: fail on 2nd directive state update -> reply and 1st update both rolled back, no mail sent
+    const prevMessagesSize = messages.size;
+    const prevRun1 = runs.get(1) ? { ...runs.get(1)! } : undefined;
+    const prevRun3 = runs.get(3);
+    const txBefore = txCalls;
+    fetchCalls = 0;
+    directiveUpsertCalls = 0;
+    failDirectiveUpsertAt = 2;
+    try {
+      const rollbackRes = await fetch(`${baseUrl}/api/dev-hq/ain-talk/agent-reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chairmanToken}` },
+        body: JSON.stringify({
+          roomId: 'ceo-dm',
+          outcome: 'completed',
+          directiveMessageIds: [1, 3],
+          bodyKo: '롤백 검증',
+          commitSha: 'deadbeef',
+          sendEmail: true,
+        }),
+      });
+      assert.equal(rollbackRes.status, 503);
+      assert.equal((await rollbackRes.json()).code, 'DB_SAVE_FAILED');
+      assert.equal(txCalls, txBefore + 1);
+      assert.equal(messages.size, prevMessagesSize);
+      assert.deepEqual(runs.get(1), prevRun1);
+      assert.equal(runs.get(3), prevRun3);
+      assert.equal(fetchCalls, 0);
+    } finally {
+      failDirectiveUpsertAt = null;
+    }
+
+    // Missing db.transaction -> 503 TRANSACTION_UNAVAILABLE
+    const noTxApp = express();
+    noTxApp.use(express.json());
+    const noTxRouter = express.Router();
+    const dbWithoutTx = { exec: mockDb.exec, prepare: mockDb.prepare };
+    registerDevHqRoutes(noTxRouter, {
+      db: dbWithoutTx,
+      env: { NODE_ENV: 'test', DEV_HQ_CHAIRMAN_TOKEN: chairmanToken },
+    });
+    noTxApp.use('/api', noTxRouter);
+    const noTxServer = http.createServer(noTxApp);
+    await new Promise<void>((resolve) => noTxServer.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = noTxServer.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const writesBefore = writeCount;
+      const res = await fetch(`http://127.0.0.1:${port}/api/dev-hq/ain-talk/agent-reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chairmanToken}` },
+        body: JSON.stringify({
+          roomId: 'ceo-dm',
+          outcome: 'completed',
+          directiveMessageIds: [1],
+          bodyKo: 'no tx',
+          commitSha: 'abcdef1',
+        }),
+      });
+      assert.equal(res.status, 503);
+      assert.equal((await res.json()).code, 'TRANSACTION_UNAVAILABLE');
+      assert.equal(writeCount, writesBefore);
+    } finally {
+      await new Promise<void>((resolve) => noTxServer.close(() => resolve()));
+    }
+  });
+
+  it('(4) serves public minutes as unaudited and skips caching schema when any required column is missing (table)', async () => {
+    const minRes = await fetch(`${baseUrl}/api/dev-hq/minutes`);
+    assert.equal(minRes.status, 200);
+    const minJson = await minRes.json();
+    assert.ok(Array.isArray(minJson.minutes) && minJson.minutes.length > 0);
+    for (const m of minJson.minutes) {
+      assert.equal(m.sodCompliance, null);
+      assert.equal(m.auditStatus, 'unverified');
+      assert.equal(m.auditStatusKo, '감사 확인 전');
+      assert.equal(m.auditStatusEn, 'Not audited yet');
+    }
+
+    const schemaCases = [
+      { name: 'all_present', omit: '', expectCached: true },
+      { name: 'missing_email_status', omit: 'email_status', expectCached: false },
+      { name: 'missing_evidence', omit: 'evidence', expectCached: false },
+      { name: 'missing_attachment_url', omit: 'attachment_url', expectCached: false },
+      { name: 'missing_a2ui_messages_json', omit: 'a2ui_messages_json', expectCached: false },
+    ] as const;
+
+    for (const row of schemaCases) {
+      let execCalls = 0;
+      let createCalls = 0;
+      const schemaDb = {
+        exec: async (sql: string) => {
+          execCalls += 1;
+          if (sql.includes('CREATE TABLE')) createCalls += 1;
+        },
+        prepare: (sql: string) => ({
+          all: async () => {
+            const cols = sql.includes('dev_hq_chairman_commands')
+              ? ['email_status']
+              : sql.includes('dev_hq_ain_talk_directive_runs')
+                ? ['evidence']
+                : sql.includes('dev_hq_ain_talk_messages')
+                  ? ['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']
+                  : [];
+            return cols.filter((c) => c !== row.omit).map((name) => ({ name }));
+          },
+        }),
+      };
+      await ensureDevHqTables(schemaDb);
+      const firstPassExecs = execCalls;
+      assert.ok(firstPassExecs >= 1, row.name);
+      assert.equal(createCalls, 1, row.name);
+      execCalls = 0;
+      await ensureDevHqTables(schemaDb);
+      assert.equal(execCalls, row.expectCached ? 0 : firstPassExecs, row.name);
+      assert.equal(createCalls, row.expectCached ? 1 : 2, row.name);
+    }
   });
 });

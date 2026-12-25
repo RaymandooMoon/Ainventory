@@ -36,15 +36,23 @@ interface DevMonitorDirective {
   createdAt: string;
 }
 
+interface DevMonitorSourceStatus {
+  runs: 'ok' | 'error' | 'skipped';
+  prs: 'ok' | 'error' | 'skipped';
+  commits: 'ok' | 'error' | 'skipped';
+}
+
 interface DevMonitorResponse {
   ok: boolean;
   chairmanAuthenticated: boolean;
   polledAt: string;
+  sourceStatus?: DevMonitorSourceStatus;
   summary: {
     pendingDirectives: number;
-    runningWorkflows: number;
-    failedWorkflows: number;
-    openPrs: number;
+    runningWorkflows: number | null;
+    failedWorkflows: number | null;
+    openPrs: number | null;
+    runsSampleSize?: number | null;
   };
   workflowRuns: DevMonitorWorkflowRun[];
   openPrs: DevMonitorPr[];
@@ -127,16 +135,38 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
   }, [open, chairmanAuthenticated, chairmanToken]);
 
   const canShowCounts = chairmanAuthenticated && !readFailed && data !== null;
-  const runningCount = canShowCounts ? data.summary.runningWorkflows : null;
-  const failedCount = canShowCounts ? data.summary.failedWorkflows : null;
-  const pendingCount = canShowCounts ? data.summary.pendingDirectives : null;
-  const openPrsCount = canShowCounts ? data.summary.openPrs : null;
+  const runsOk =
+    canShowCounts &&
+    data !== null &&
+    (data.sourceStatus ? data.sourceStatus.runs === 'ok' : data.summary.runningWorkflows !== null);
+  const prsOk =
+    canShowCounts &&
+    data !== null &&
+    (data.sourceStatus ? data.sourceStatus.prs === 'ok' : data.summary.openPrs !== null);
+  const commitsOk =
+    canShowCounts &&
+    data !== null &&
+    (data.sourceStatus ? data.sourceStatus.commits === 'ok' : true);
+  const runningCount =
+    runsOk && data !== null && typeof data.summary.runningWorkflows === 'number'
+      ? data.summary.runningWorkflows
+      : null;
+  const failedCount =
+    runsOk && data !== null && typeof data.summary.failedWorkflows === 'number'
+      ? data.summary.failedWorkflows
+      : null;
+  const pendingCount = canShowCounts && data !== null ? data.summary.pendingDirectives : null;
+  const openPrsCount =
+    prsOk && data !== null && typeof data.summary.openPrs === 'number'
+      ? data.summary.openPrs
+      : null;
   const runningLabel = runningCount !== null ? String(runningCount) : '–';
   const pendingLabel = pendingCount !== null ? String(pendingCount) : '–';
   const openPrsLabel = openPrsCount !== null ? String(openPrsCount) : '–';
+  const anySourceUnavailable = !canShowCounts || !runsOk || !prsOk || !commitsOk;
 
   if (!open) {
-    const dotClass = !canShowCounts
+    const dotClass = anySourceUnavailable
       ? 'devhq-devmon-dot is-muted'
       : runningCount !== null && runningCount > 0
         ? 'devhq-devmon-dot is-running'
@@ -187,8 +217,8 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
           </span>
           <span className="devhq-aintalk-sub">
             {isKo
-              ? `진행 ${runningLabel} · 대기 지시 ${pendingLabel} · PR ${openPrsLabel}`
-              : `Running ${runningLabel} · Pending ${pendingLabel} · PRs ${openPrsLabel}`}
+              ? `${runningCount !== null ? `최근 8건 중 진행 ${runningLabel}` : `진행 ${runningLabel}`} · 대기 지시 ${pendingLabel} · PR ${openPrsLabel}`
+              : `${runningCount !== null ? `Running ${runningLabel} (latest 8)` : `Running ${runningLabel}`} · Pending ${pendingLabel} · PRs ${openPrsLabel}`}
           </span>
         </div>
         <div className="devhq-aintalk-head-actions">
@@ -256,13 +286,17 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
       <div className="devhq-devmon-body">
         {activeTab === 'runs' && (
           <div className="devhq-devmon-list">
-            {readFailed ? (
+            {readFailed || data?.sourceStatus?.runs === 'error' ? (
               <div className="devhq-devmon-empty" role="alert">
                 {isKo ? '불러오지 못했어요.' : "Couldn't load."}
               </div>
             ) : !data ? (
               <div className="devhq-devmon-empty">
                 {isKo ? '최근 실행 내역을 불러오는 중입니다.' : 'Loading recent workflow runs...'}
+              </div>
+            ) : data.sourceStatus?.runs === 'skipped' ? (
+              <div className="devhq-devmon-empty">
+                {isKo ? '확인 전' : 'Not checked'}
               </div>
             ) : (data.workflowRuns || []).length === 0 ? (
               <div className="devhq-devmon-empty">
@@ -385,11 +419,20 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
 
         {activeTab === 'commits' && (
           <div className="devhq-devmon-list">
-            {readFailed && (
+            {(readFailed ||
+              data?.sourceStatus?.prs === 'error' ||
+              data?.sourceStatus?.commits === 'error') && (
               <div className="devhq-devmon-empty" role="alert">
                 {isKo ? '불러오지 못했어요.' : "Couldn't load."}
               </div>
             )}
+            {!readFailed &&
+              data?.sourceStatus?.prs === 'skipped' &&
+              data?.sourceStatus?.commits === 'skipped' && (
+                <div className="devhq-devmon-empty">
+                  {isKo ? '확인 전' : 'Not checked'}
+                </div>
+              )}
             {(data?.openPrs || []).map((pr) => (
               <a
                 key={`pr-${pr.number}`}
