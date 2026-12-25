@@ -321,16 +321,6 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   const rawShape = normalizeBodyShapeKey(
     rawProfile.body_shape ?? rawProfile.bodyShape ?? rawProfile.body_type ?? rawProfile.bodyType
   );
-  const recommendedShape = suggestBodyShapeFromMetrics({
-    heightCm,
-    weightKg,
-    gender,
-    bodyFatPct: rawProfile.body_fat_pct ?? rawProfile.bodyFatPct,
-    chestCm: rawProfile.chest_cm ?? rawProfile.chestCm,
-    waistCm: rawProfile.waist_cm ?? rawProfile.waistCm,
-    hipCm: rawProfile.hip_cm ?? rawProfile.hipCm,
-  });
-
   const parseUserNum = (val, min, max) => {
     if (val === null || val === undefined || val === '') return null;
     const n = Number(val);
@@ -339,6 +329,16 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   };
 
   const userBodyFat = parseUserNum(rawProfile.body_fat_pct ?? rawProfile.bodyFatPct, 4, 55);
+  const recommendedShape = suggestBodyShapeFromMetrics({
+    heightCm,
+    weightKg,
+    gender,
+    bodyFatPct: userBodyFat,
+    chestCm: rawProfile.chest_cm ?? rawProfile.chestCm,
+    waistCm: rawProfile.waist_cm ?? rawProfile.waistCm,
+    hipCm: rawProfile.hip_cm ?? rawProfile.hipCm,
+  });
+
   const hasExplicitShape = Boolean(rawShape && hasOwnShapeKey(rawShape));
   const bmiOnlyShape = suggestBodyShapeFromMetrics({ heightCm, weightKg, gender });
   let shapeWeight = recommendedShape !== bmiOnlyShape ? 1 : 0;

@@ -333,6 +333,16 @@ describe('default girth calibration (7th/8th Korean national body survey, ages 2
     }
   });
 
+  it('treats an empty or zero body fat as not entered', () => {
+    const base = { gender: 'male', heightCm: 175, weightKg: 67.4 };
+    for (const body_fat_pct of [0, '', null]) {
+      const profile = resolveAnatomicalProfile({ ...base, body_fat_pct });
+      const plain = resolveAnatomicalProfile(base);
+      assert.equal(profile.recommendedShape, plain.recommendedShape);
+      assert.equal(profile.waistCm, plain.waistCm);
+    }
+  });
+
   it('still applies shape preset multipliers to hip when shape has evidence', () => {
     const maleBase = resolveAnatomicalProfile({ gender: 'male', heightCm: 174.5, weightKg: 73 });
     const maleLowerChosen = resolveAnatomicalProfile({
