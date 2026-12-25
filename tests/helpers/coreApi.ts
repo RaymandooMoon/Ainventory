@@ -90,6 +90,21 @@ export interface ApiResponse<T = Record<string, any>> {
   body: T;
 }
 
+export interface ApiFullResponse<T = Record<string, any>> extends ApiResponse<T> {
+  headers: Headers;
+}
+
+export function extractCookiePair(headers: Headers, name: string): string {
+  const cookies =
+    typeof headers.getSetCookie === 'function'
+      ? headers.getSetCookie()
+      : headers.get('set-cookie')
+        ? [String(headers.get('set-cookie'))]
+        : [];
+  const found = cookies.find((c) => c.startsWith(`${name}=`));
+  return found ? found.split(';')[0] : '';
+}
+
 export interface MediaResult {
   ok: boolean;
   status?: number;
@@ -145,6 +160,16 @@ export interface CoreApiContext {
     urlPath: string,
     opts?: { token?: string; body?: unknown; headers?: Record<string, string> }
   ): Promise<ApiResponse<T>>;
+  requestFull<T = Record<string, any>>(
+    method: string,
+    urlPath: string,
+    opts?: {
+      token?: string;
+      body?: unknown;
+      headers?: Record<string, string>;
+      redirect?: RequestRedirect;
+    }
+  ): Promise<ApiFullResponse<T>>;
   rawRequest<T = Record<string, any>>(
     method: string,
     urlPath: string,
@@ -168,6 +193,8 @@ export interface CoreApiContext {
 
 export interface StartCoreApiOptions {
   vtonRouterOptions?: Record<string, unknown>;
+  apiRouterOptions?: Record<string, unknown>;
+  trustProxy?: boolean | number | string;
 }
 
 export async function startCoreApiServer(
@@ -205,6 +232,9 @@ export async function startCoreApiServer(
 
   const app = expressMod.default();
   app.disable('x-powered-by');
+  if (options.trustProxy !== undefined) {
+    app.set('trust proxy', options.trustProxy);
+  }
   if (options.vtonRouterOptions) {
     const vtonRouterMod = await import('../../server/vtonRouter.js');
     app.use(
@@ -215,7 +245,13 @@ export async function startCoreApiServer(
       })
     );
   }
-  app.use('/api', apiMod.createApiRouter());
+  app.use(
+    '/api',
+    apiMod.createApiRouter({
+      outboxDir: path.join(tmpDir, 'outbox'),
+      ...(options.apiRouterOptions ?? {}),
+    })
+  );
 
   let server: Server | null = null;
   let baseUrl = '';
@@ -227,11 +263,16 @@ export async function startCoreApiServer(
     });
   });
 
-  const rawRequest: CoreApiContext['rawRequest'] = async <T = Record<string, any>>(
+  const sendRaw = async <T = Record<string, any>>(
     method: string,
     urlPath: string,
-    opts: { token?: string; rawBody?: string; headers?: Record<string, string> } = {}
-  ) => {
+    opts: {
+      token?: string;
+      rawBody?: string;
+      headers?: Record<string, string>;
+      redirect?: RequestRedirect;
+    } = {}
+  ): Promise<ApiFullResponse<T>> => {
     const res = await fetch(`${baseUrl}${urlPath}`, {
       method,
       headers: {
@@ -239,6 +280,7 @@ export async function startCoreApiServer(
         ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
         ...(opts.headers ?? {}),
       },
+      ...(opts.redirect ? { redirect: opts.redirect } : {}),
       ...(opts.rawBody !== undefined ? { body: opts.rawBody } : {}),
     });
     const text = await res.text();
@@ -250,8 +292,34 @@ export async function startCoreApiServer(
         body = {} as T;
       }
     }
-    return { status: res.status, body };
+    return { status: res.status, body, headers: res.headers };
   };
+
+  const rawRequest: CoreApiContext['rawRequest'] = async <T = Record<string, any>>(
+    method: string,
+    urlPath: string,
+    opts: { token?: string; rawBody?: string; headers?: Record<string, string> } = {}
+  ) => {
+    const { status, body } = await sendRaw<T>(method, urlPath, opts);
+    return { status, body };
+  };
+
+  const requestFull: CoreApiContext['requestFull'] = async <T = Record<string, any>>(
+    method: string,
+    urlPath: string,
+    opts: {
+      token?: string;
+      body?: unknown;
+      headers?: Record<string, string>;
+      redirect?: RequestRedirect;
+    } = {}
+  ) =>
+    sendRaw<T>(method, urlPath, {
+      token: opts.token,
+      headers: opts.headers,
+      redirect: opts.redirect,
+      ...(opts.body !== undefined ? { rawBody: JSON.stringify(opts.body) } : {}),
+    });
 
   const request: CoreApiContext['request'] = async <T = Record<string, any>>(
     method: string,
@@ -390,6 +458,7 @@ export async function startCoreApiServer(
     vision: visionMod as unknown as CoreApiContext['vision'],
     official: officialMod as unknown as CoreApiContext['official'],
     request,
+    requestFull,
     rawRequest,
     registerUser,
     grantAiConsent,
