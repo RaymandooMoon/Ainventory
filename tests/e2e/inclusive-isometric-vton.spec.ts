@@ -2016,7 +2016,7 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     await expect(studioCanvas.locator('[data-wet-mirror-reflection="true"]')).toHaveCount(0);
     const rainBadge = studioCanvas.locator('[data-weather-stage-badge="rain"]');
     await expect(rainBadge).toContainText('비');
-    await expect(rainBadge).toHaveAttribute('aria-label', /우산 코디/);
+    await expect(rainBadge).toHaveAttribute('aria-label', /, 비\./);
 
     // Switch to open-sky A+ outdoor stage (`a_sunset_rooftop`) -> outdoor sky lighting & Three.js rain run!
     await page.evaluate(() => {
