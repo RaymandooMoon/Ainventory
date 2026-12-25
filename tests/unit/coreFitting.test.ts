@@ -13,6 +13,7 @@ import {
   readCachedAiVtonSlice,
 } from '../../src/services/vton2d/sliceCache.ts';
 import { TINY_PNG_DATA_URL, withFixedNow } from '../helpers/coreApi.ts';
+import type { SynthesizeVtonResult } from '../helpers/coreFitting.ts';
 import {
   ALL_ANGLES,
   HOUR_24_MS,
@@ -40,6 +41,7 @@ const CLEARED_ENV = [
   'GEMINI_VTON_MODEL',
   'VTON_LOCAL_CACHE_TTL_MS',
   'VTON_ALLOW_MOCK_SAMPLE',
+  'VTON_CACHE_DIR',
 ] as const;
 const savedEnv = new Map<string, string | undefined>();
 for (const key of CLEARED_ENV) {
@@ -47,6 +49,7 @@ for (const key of CLEARED_ENV) {
   delete process.env[key];
 }
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'core-fitting.db');
+process.env.VTON_CACHE_DIR = path.join(tmpDir, 'vton-cache');
 process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 
@@ -209,21 +212,24 @@ describe('core fitting unit flows', () => {
 
   it('17. server cache enforces 24h TTL edge, 32 RAM LRU, and 120 disk sweep cap', async () => {
     const keys: string[] = [];
-    const realNow = Date.now();
+    const edgeMarginMs = 5_000;
+    const realNow = Math.floor(Date.now() / 1000) * 1000;
     const hitKey = makeSha256CacheKey('combo', 'ttl-hit');
     const expKey = makeSha256CacheKey('combo', 'ttl-exp');
+    const hitTime = realNow - HOUR_24_MS + edgeMarginMs;
+    const expTime = realNow - HOUR_24_MS - edgeMarginMs;
     keys.push(hitKey, expKey);
     const sweepDir = fs.mkdtempSync(path.join(tmpDir, 'sweep-'));
 
     try {
-      await withFixedNow(realNow - HOUR_24_MS, async () => {
+      await withFixedNow(hitTime, async () => {
         cacheMod.setCacheEntry(hitKey, { kind: 'combo', model: 'm', dataUrl: TINY_PNG_DATA_URL });
       });
-      await withFixedNow(realNow - HOUR_24_MS - 1, async () => {
+      await withFixedNow(expTime, async () => {
         cacheMod.setCacheEntry(expKey, { kind: 'combo', model: 'm', dataUrl: TINY_PNG_DATA_URL });
       });
-      fs.utimesSync(path.join(constantsMod.VTON_CACHE_DIR, `${hitKey}.json`), new Date(realNow - HOUR_24_MS), new Date(realNow - HOUR_24_MS));
-      fs.utimesSync(path.join(constantsMod.VTON_CACHE_DIR, `${expKey}.json`), new Date(realNow - HOUR_24_MS - 1), new Date(realNow - HOUR_24_MS - 1));
+      fs.utimesSync(path.join(constantsMod.VTON_CACHE_DIR, `${hitKey}.json`), new Date(hitTime), new Date(hitTime));
+      fs.utimesSync(path.join(constantsMod.VTON_CACHE_DIR, `${expKey}.json`), new Date(expTime), new Date(expTime));
       await withFixedNow(realNow, async () => {
         assert.ok(await cacheMod.getCacheEntryAsync(hitKey));
         assert.equal(await cacheMod.getCacheEntryAsync(expKey), null);
@@ -243,24 +249,36 @@ describe('core fitting unit flows', () => {
       assert.equal(await cacheMod.getCacheEntryAsync(ramKeys[1]), null);
       assert.ok(await cacheMod.getCacheEntryAsync(ramKeys[32]));
 
-      const t0 = realNow - 10_000;
+      const t0 = realNow - 150_000;
       const diskKeys = Array.from({ length: 120 }, (_, i) => makeSha256CacheKey('combo', `disk-${i}`));
       for (let i = 0; i < 120; i += 1) {
+        const mtimeMs = t0 + i * 1_000;
         const fp = path.join(sweepDir, `${diskKeys[i]}.json`);
-        fs.writeFileSync(fp, JSON.stringify({ dataUrl: TINY_PNG_DATA_URL, createdAt: t0 + i }), 'utf8');
-        fs.utimesSync(fp, new Date(t0 + i), new Date(t0 + i));
+        fs.writeFileSync(fp, JSON.stringify({ dataUrl: TINY_PNG_DATA_URL, createdAt: mtimeMs }), 'utf8');
+        fs.utimesSync(fp, new Date(mtimeMs), new Date(mtimeMs));
       }
-      assert.deepEqual(cacheMod.sweepLocalVtonDiskCache({ cacheDir: sweepDir, ttlMs: HOUR_24_MS, nowMs: t0 + HOUR_24_MS }), { removedExpired: 0, removedOverflow: 0, remaining: 120 });
+      assert.deepEqual(
+        cacheMod.sweepLocalVtonDiskCache({ cacheDir: sweepDir, ttlMs: HOUR_24_MS, nowMs: t0 + HOUR_24_MS - edgeMarginMs }),
+        { removedExpired: 0, removedOverflow: 0, remaining: 120 }
+      );
       const extraKey = makeSha256CacheKey('combo', 'disk-120');
       const extraPath = path.join(sweepDir, `${extraKey}.json`);
-      fs.writeFileSync(extraPath, JSON.stringify({ dataUrl: TINY_PNG_DATA_URL, createdAt: t0 + 120 }), 'utf8');
-      fs.utimesSync(extraPath, new Date(t0 + 120), new Date(t0 + 120));
-      assert.deepEqual(cacheMod.sweepLocalVtonDiskCache({ cacheDir: sweepDir, ttlMs: HOUR_24_MS, nowMs: t0 + 121 }), { removedExpired: 0, removedOverflow: 1, remaining: 120 });
+      const extraMtimeMs = t0 + 120_000;
+      fs.writeFileSync(extraPath, JSON.stringify({ dataUrl: TINY_PNG_DATA_URL, createdAt: extraMtimeMs }), 'utf8');
+      fs.utimesSync(extraPath, new Date(extraMtimeMs), new Date(extraMtimeMs));
+      assert.deepEqual(
+        cacheMod.sweepLocalVtonDiskCache({ cacheDir: sweepDir, ttlMs: HOUR_24_MS, nowMs: extraMtimeMs + 1_000 }),
+        { removedExpired: 0, removedOverflow: 1, remaining: 120 }
+      );
       assert.equal(fs.existsSync(path.join(sweepDir, `${diskKeys[0]}.json`)), false);
       assert.equal(fs.existsSync(extraPath), true);
-      assert.equal(cacheMod.sweepLocalVtonDiskCache({ cacheDir: sweepDir, ttlMs: HOUR_24_MS, nowMs: t0 + 120 + HOUR_24_MS + 1 }).removedExpired, 120);
+      assert.equal(
+        cacheMod.sweepLocalVtonDiskCache({ cacheDir: sweepDir, ttlMs: HOUR_24_MS, nowMs: extraMtimeMs + HOUR_24_MS + edgeMarginMs }).removedExpired,
+        120
+      );
     } finally {
       for (const k of keys) cacheMod.invalidateVtonCacheEntry(k);
+      fs.rmSync(sweepDir, { recursive: true, force: true });
     }
   });
 
@@ -301,7 +319,7 @@ describe('core fitting unit flows', () => {
     ];
     for (const tc of cases) {
       await withGeminiMock(tc.apiKey, tc.gen ?? null, async () => {
-        const res = await synthMod.synthesizeVtonLook(tc.params);
+        const res = (await synthMod.synthesizeVtonLook(tc.params)) as SynthesizeVtonResult;
         assert.equal(res.ok, true, tc.name);
         assert.equal(res.provider, 'flatlay-fallback', tc.name);
         assert.equal(res.geminiUsed, false, tc.name);
@@ -348,7 +366,7 @@ describe('core fitting unit flows', () => {
       gate.resolve();
       const results = await Promise.all([p1, p2, pOtherMember, pForced]);
       assert.equal(calls, 3);
-      for (const r of results) assert.equal(r.provider, 'gemini-vton');
+      for (const r of results) assert.equal((r as SynthesizeVtonResult).provider, 'gemini-vton');
     });
 
     let attempt = 0;
@@ -357,10 +375,10 @@ describe('core fitting unit flows', () => {
       if (attempt === 1) throw Object.assign(new Error('auth'), { status: 401 });
       return GEMINI_IMG_REPLY;
     }, async () => {
-      const first = await synthMod.synthesizeVtonLook({ slots: SYNTH_SLOTS, userId: 103, skipCacheWrite: true });
+      const first = (await synthMod.synthesizeVtonLook({ slots: SYNTH_SLOTS, userId: 103, skipCacheWrite: true })) as SynthesizeVtonResult;
       assert.equal(first.provider, 'flatlay-fallback');
       assert.equal(first.fallbackReason, 'gemini_http_401');
-      const second = await synthMod.synthesizeVtonLook({ slots: SYNTH_SLOTS, userId: 103, skipCacheWrite: true });
+      const second = (await synthMod.synthesizeVtonLook({ slots: SYNTH_SLOTS, userId: 103, skipCacheWrite: true })) as SynthesizeVtonResult;
       assert.equal(attempt, 2);
       assert.equal(second.provider, 'gemini-vton');
       assert.equal(second.geminiUsed, true);

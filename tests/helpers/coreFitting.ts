@@ -10,6 +10,14 @@ export const ALL_ANGLES: readonly TurnaroundAngleDeg[] = [0, 45, 90, 135, 180, 2
 
 export const HOUR_24_MS = 24 * 60 * 60 * 1000;
 
+export interface SynthesizeVtonResult {
+  ok: boolean;
+  provider: string;
+  geminiUsed: boolean;
+  compositeImageUrl: string | null;
+  fallbackReason: string | null;
+}
+
 export function makeSha256CacheKey(kind: 'combo' | 'base', seed: string | number): string {
   const hex = crypto.createHash('sha256').update(String(seed)).digest('hex');
   return `${kind}-${hex}`;
