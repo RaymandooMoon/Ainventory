@@ -32,6 +32,7 @@ import {
   isJsBundleAssetPath,
   resetInvestorShieldForTests,
 } from './investorShield.js';
+import { handleCeoPage, isCeoPagePath } from './ceoPage.js';
 import { ingestActivity } from './devBoardActivity.js';
 import { addDevBoardTasks, DEV_BOARD_PATH } from './devBoardTasks.js';
 
@@ -2281,6 +2282,8 @@ export function createWorkerHandler(fetchImpl = fetch) {
             headers,
           });
         }
+
+        if (isCeoPagePath(url.pathname)) return handleCeoPage(request, url, env);
 
         // `/dev` is the executive suite; the former 16-person office lives on at `/dev-office`.
         const devHqEntry = /^\/(dev|dev-office)(?:\/|\/index\.html)?$/.exec(url.pathname);
