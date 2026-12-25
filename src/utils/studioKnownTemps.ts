@@ -31,3 +31,9 @@ export function getKnownStudioTemps(
     max: toFiniteRoundedTemp(weather.tempMax),
   };
 }
+
+/** The day's mean air temperature. The server's avgTemp is a feels-like figure, so it is only the fallback. */
+export function getDayMeanTemp(weather: StudioTempSource | null | undefined): number | null {
+  const { avg, min, max } = getKnownStudioTemps(weather);
+  return min !== null && max !== null ? Math.round((min + max) / 2) : avg;
+}

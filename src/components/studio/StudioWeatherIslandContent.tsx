@@ -32,6 +32,7 @@ import {
   type StudioScenarioOption,
 } from './outfitStudioConstants.ts';
 import {
+  getDayMeanTemp,
   getKnownStudioTemps,
   sanitizeZeroHangulEn,
   type StudioWeatherData,
@@ -102,6 +103,7 @@ function formatWeatherEnvMetaText(
     return tx(lang, '날씨를 읽지 못했어요', 'Weather unavailable');
   }
   const knownTemps = getKnownStudioTemps(weather);
+  const dayMean = getDayMeanTemp(weather);
   const feelsC = getEffectiveFeelsLikeTemp(weather);
   const uvVal = Number(weather?.uvIndex);
   const parts: string[] = [];
@@ -112,9 +114,9 @@ function formatWeatherEnvMetaText(
     parts.push(
       tx(lang, `현재 ${knownTemps.current}°C${feelsText}`, `Now ${knownTemps.current}°C${feelsText}`)
     );
-  } else if (knownTemps.avg !== null) {
+  } else if (dayMean !== null) {
     parts.push(
-      tx(lang, `평균 ${knownTemps.avg}°C${feelsText}`, `Avg ${knownTemps.avg}°C${feelsText}`)
+      tx(lang, `평균 ${dayMean}°C${feelsText}`, `Avg ${dayMean}°C${feelsText}`)
     );
   } else if (feelsC !== null) {
     parts.push(tx(lang, `체감 ${feelsC}°C`, `Feels ${feelsC}°C`));
