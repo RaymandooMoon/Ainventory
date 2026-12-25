@@ -9,9 +9,420 @@
  *  - Wishlist garment promotion into a real personal or shared closet
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+
+export const CLOSET_ACCESS_REVOKED_CODE = 'CLOSET_ACCESS_REVOKED';
+export const CLOSET_ACCESS_REVOKED_MESSAGE_KO =
+  '공유 옷장에서 나갔거나 권한이 바뀌어 저장하지 못했습니다.';
+export const CLOSET_ACCESS_REVOKED_MESSAGE_EN =
+  'Not saved: you are no longer in this shared closet, or your role changed.';
+export const GARMENT_WRITE_CONFLICT_CODE = 'GARMENT_MOVED_CONFLICT';
+export const GARMENT_WRITE_CONFLICT_MESSAGE_KO =
+  '옷이 다른 옷장으로 옮겨져 저장하지 못했습니다. 다시 시도해 주세요.';
+export const GARMENT_WRITE_CONFLICT_MESSAGE_EN =
+  'Not saved: this item was moved to another closet. Please try again.';
+export const WISHLIST_PROMOTE_CONFLICT_CODE = 'WISHLIST_PROMOTE_CONFLICT';
+export const WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO =
+  '이미 구매 완료로 이동된 아이템입니다.';
+
+const CLOSET_ROLE_RANK = Object.freeze({
+  viewer: 1,
+  editor: 2,
+  owner: 3,
+});
+
+const closetWriteTxStore = new AsyncLocalStorage();
+
+class GarmentMovedRetryError extends Error {
+  /** @param {string | null} [nextClosetKey] */
+  constructor(nextClosetKey = null) {
+    super('GARMENT_MOVED_RETRY');
+    this.name = 'GarmentMovedRetryError';
+    this.nextClosetKey = nextClosetKey;
+  }
+}
+
+class InviteAcceptConflictError extends Error {
+  constructor() {
+    super('INVITE_ACCEPT_CONFLICT');
+    this.name = 'InviteAcceptConflictError';
+  }
+}
+
+/**
+ * @param {string} [message]
+ * @returns {Error & { status: number; code: string; errorEn: string }}
+ */
+export function createGarmentWriteConflictError(message) {
+  return Object.assign(new Error(message || GARMENT_WRITE_CONFLICT_MESSAGE_KO), {
+    status: 409,
+    code: GARMENT_WRITE_CONFLICT_CODE,
+    errorEn: GARMENT_WRITE_CONFLICT_MESSAGE_EN,
+  });
+}
+
+/**
+ * @param {any} err
+ * @returns {boolean}
+ */
+export function isGarmentWriteConflictError(err) {
+  return Boolean(err && err.code === GARMENT_WRITE_CONFLICT_CODE);
+}
+
+/**
+ * @param {string | null} [nextClosetKey]
+ * @returns {Error}
+ */
+export function createGarmentMovedRetryError(nextClosetKey = null) {
+  return new GarmentMovedRetryError(nextClosetKey);
+}
+
+function requiredClosetRoleRank(need) {
+  const key = String(need || 'editor').trim().toLowerCase();
+  if (key === 'owner') return CLOSET_ROLE_RANK.owner;
+  if (key === 'viewer' || key === 'read') return CLOSET_ROLE_RANK.viewer;
+  return CLOSET_ROLE_RANK.editor;
+}
+
+/**
+ * @param {string} [message]
+ * @returns {Error & { status: number; code: string; errorEn: string }}
+ */
+export function createClosetAccessRevokedError(message) {
+  return Object.assign(new Error(message || CLOSET_ACCESS_REVOKED_MESSAGE_KO), {
+    status: 403,
+    code: CLOSET_ACCESS_REVOKED_CODE,
+    errorEn: CLOSET_ACCESS_REVOKED_MESSAGE_EN,
+  });
+}
+
+/**
+ * @param {any} err
+ * @returns {boolean}
+ */
+export function isClosetAccessRevokedError(err) {
+  return Boolean(err && err.code === CLOSET_ACCESS_REVOKED_CODE);
+}
+
+/**
+ * Returns true when `closetKey` belongs strictly to `user` as an unshared personal
+ * or private wishlist closet, so `withClosetWrite` can skip the membership query.
+ * @param {any} user
+ * @param {any} userClosetAuth
+ * @param {string | null | undefined} closetKey
+ * @returns {boolean}
+ */
+export function isOwnedPersonalCloset(user, userClosetAuth, closetKey) {
+  const cleanCloset = String(closetKey || '').trim();
+  const uid = Number(user?.id || 0);
+  if (!cleanCloset || !Number.isInteger(uid) || uid <= 0) return false;
+  if (cleanCloset === 'sample' || isSharedClosetKey(cleanCloset)) return false;
+  if (isWishlistClosetKey(cleanCloset)) {
+    return cleanCloset === buildWishlistClosetKey(uid);
+  }
+  const defaultCloset = String(user?.defaultCloset || user?.default_closet || '').trim();
+  if (defaultCloset && cleanCloset === defaultCloset) {
+    if (
+      Array.isArray(userClosetAuth?.sharedClosets) &&
+      userClosetAuth.sharedClosets.includes(cleanCloset)
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * @param {any} req
+ * @param {string | null | undefined} closetKey
+ * @param {string} [need]
+ * @param {Record<string, any>} [extra]
+ */
+export function buildClosetWriteOptions(req, closetKey, need = 'editor', extra = {}) {
+  return {
+    userId: req?.user?.id,
+    closetKey,
+    need,
+    role: req?.user?.role || null,
+    defaultCloset: req?.user?.defaultCloset || null,
+    skipMembershipCheck: isOwnedPersonalCloset(req?.user, req?.userClosetAuth, closetKey),
+    ...extra,
+  };
+}
+
+// Lock order in this file: closets -> closet_invitations -> closet_members -> garments.
+// withClosetWrite and withGarmentWrite keep member before garment and need no closet lock.
+async function verifyClosetMembershipForWrite(
+  conn,
+  { userId, closetKey, neededRank, role, defaultCloset }
+) {
+  const lockClause = conn?.dialect === 'postgres' ? ' FOR SHARE OF cm' : '';
+  const memberRow = await conn
+    .prepare(
+      `SELECT cm.closet_id, cm.user_id, cm.role, c.closet_type, c.created_by_user_id
+       FROM closet_members cm
+       JOIN closets c ON c.id = cm.closet_id
+       WHERE c.closet_key = ? AND cm.user_id = ?${lockClause}`
+    )
+    .get(closetKey, userId);
+
+  if (memberRow) {
+    if (
+      memberRow.closet_type === 'personal' &&
+      Number(memberRow.created_by_user_id) === userId
+    ) {
+      return CLOSET_ROLE_RANK.owner;
+    }
+    const actualRank =
+      CLOSET_ROLE_RANK[String(memberRow.role || '').trim().toLowerCase()] || 0;
+    if (actualRank < neededRank) {
+      throw createClosetAccessRevokedError();
+    }
+    return actualRank;
+  }
+
+  const closetRow = await conn
+    .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
+    .get(closetKey);
+
+  if (closetRow) {
+    if (closetRow.closet_type === 'shared') {
+      throw createClosetAccessRevokedError();
+    }
+    if (
+      closetRow.closet_type === 'personal' &&
+      Number(closetRow.created_by_user_id) === userId
+    ) {
+      return CLOSET_ROLE_RANK.owner;
+    }
+  }
+
+  // Backward-compatible access for unshared demo couple closets ('husband' / 'wife') and admin.
+  if (closetKey === 'husband' || closetKey === 'wife') {
+    let effectiveRole = role ? String(role).trim() : null;
+    let effectiveDefault = defaultCloset ? String(defaultCloset).trim() : null;
+    if (!effectiveRole && !effectiveDefault) {
+      const uRow = await conn
+        .prepare('SELECT role, default_closet FROM users WHERE id = ?')
+        .get(userId);
+      effectiveRole = uRow?.role ? String(uRow.role).trim() : null;
+      effectiveDefault = uRow?.default_closet ? String(uRow.default_closet).trim() : null;
+    }
+    if (
+      effectiveRole === 'admin' ||
+      effectiveDefault === 'husband' ||
+      effectiveDefault === 'wife'
+    ) {
+      return CLOSET_ROLE_RANK.editor;
+    }
+  }
+
+  if (!closetRow && !isSharedClosetKey(closetKey) && closetKey !== 'sample') {
+    let effectiveDefault = defaultCloset ? String(defaultCloset).trim() : null;
+    if (!effectiveDefault) {
+      const uRow = await conn
+        .prepare('SELECT default_closet FROM users WHERE id = ?')
+        .get(userId);
+      effectiveDefault = uRow?.default_closet ? String(uRow.default_closet).trim() : null;
+    }
+    if (effectiveDefault && effectiveDefault === closetKey) {
+      return CLOSET_ROLE_RANK.owner;
+    }
+  }
+
+  throw createClosetAccessRevokedError();
+}
+
+/**
+ * Re-verifies write permission inside a DB transaction before executing `run(tx)`.
+ *  - PostgreSQL: acquires `FOR SHARE OF cm` on `closet_members` first.
+ *  - SQLite: `db.transaction` begins with `BEGIN IMMEDIATE;` (write lock first).
+ *  - Reuses an active `withClosetWrite` transaction (or explicit `tx`) without nesting.
+ *  - Skips the membership query when `closetKey` is the user's own wishlist or `skipMembershipCheck` is true.
+ *
+ * @param {any} db
+ * @param {{
+ *   userId: number | string | null | undefined;
+ *   closetKey: string | null | undefined;
+ *   need?: string;
+ *   tx?: any;
+ *   role?: string | null;
+ *   defaultCloset?: string | null;
+ *   skipMembershipCheck?: boolean;
+ * }} options
+ * @param {(tx: any) => Promise<any> | any} run
+ */
+export async function withClosetWrite(db, options, run) {
+  if (typeof run !== 'function') {
+    throw new TypeError('withClosetWrite requires a run callback function');
+  }
+  const {
+    userId,
+    closetKey,
+    need = 'editor',
+    tx = undefined,
+    role = null,
+    defaultCloset = null,
+    skipMembershipCheck = false,
+  } = options || {};
+  const cleanCloset = String(closetKey || '').trim();
+  const uid = Number(userId);
+  const neededRank = requiredClosetRoleRank(need);
+  const verifyKey = `${uid}:${cleanCloset}`;
+
+  const executeWithConn = async (conn, state) => {
+    if (!cleanCloset || !Number.isInteger(uid) || uid <= 0) {
+      throw createClosetAccessRevokedError();
+    }
+    if (isWishlistClosetKey(cleanCloset)) {
+      if (cleanCloset !== buildWishlistClosetKey(uid)) {
+        throw createClosetAccessRevokedError();
+      }
+      return run(conn);
+    }
+    if (skipMembershipCheck) {
+      return run(conn);
+    }
+    const cachedRank = state?.checkedRanks?.get(verifyKey);
+    if (cachedRank !== undefined && cachedRank >= neededRank) {
+      return run(conn);
+    }
+    const verifiedRank = await verifyClosetMembershipForWrite(conn, {
+      userId: uid,
+      closetKey: cleanCloset,
+      neededRank,
+      role,
+      defaultCloset,
+    });
+    if (state?.checkedRanks) {
+      state.checkedRanks.set(verifyKey, Math.max(cachedRank || 0, verifiedRank));
+    }
+    return run(conn);
+  };
+
+  if (tx) {
+    const active = closetWriteTxStore.getStore();
+    return executeWithConn(tx, active && active.db === db ? active : null);
+  }
+
+  const active = closetWriteTxStore.getStore();
+  if (active && active.db === db) {
+    return executeWithConn(active.tx, active);
+  }
+
+  const runTx =
+    typeof db?.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+
+  return runTx(async (conn) => {
+    const txConn = conn || db;
+    const nextState = { db, tx: txConn, checkedRanks: new Map() };
+    return closetWriteTxStore.run(nextState, () => executeWithConn(txConn, nextState));
+  });
+}
+
+/**
+ * Runs a write targeting an existing garment with deadlock-free lock ordering:
+ *  1) Reads `garments.closet_owner` without a lock inside the transaction.
+ *  2) Locks that closet's membership row first (member before garment; no closet lock needed).
+ *  3) Locks the garment row (`FOR UPDATE` on PostgreSQL; SQLite transactions are already serial).
+ *  4) If the garment moved or disappeared between steps 1 and 3 (or `task` signals a 0-row write
+ *     via `createGarmentMovedRetryError()`), rolls back and restarts with the new closet
+ *     up to 3 times before throwing 409 `GARMENT_MOVED_CONFLICT`; unauthorized new closets throw 403.
+ *
+ * @param {any} db
+ * @param {{ user?: any; userClosetAuth?: any }} reqOrCtx
+ * @param {number | string} garmentId
+ * @param {(conn: any, garment: Record<string, any>, closetOwner: string) => Promise<any> | any} task
+ * @param {{
+ *   need?: string;
+ *   beforeGarmentLock?: ((conn: any, closetOwner: string) => Promise<void>) | null;
+ * }} [options]
+ * @returns {Promise<{ notFound: true } | { notFound: false; closetOwner: string; value: any }>}
+ */
+export async function withGarmentWrite(db, reqOrCtx, garmentId, task, options = {}) {
+  if (typeof task !== 'function') {
+    throw new TypeError('withGarmentWrite requires a task callback function');
+  }
+  const gid = Number(garmentId);
+  const user = reqOrCtx?.user || null;
+  const userClosetAuth = reqOrCtx?.userClosetAuth || null;
+  const need = options?.need || 'editor';
+  const beforeGarmentLock =
+    typeof options?.beforeGarmentLock === 'function' ? options.beforeGarmentLock : null;
+  const maxAttempts = 3;
+
+  const runTx =
+    typeof db?.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await runTx(async (tx) => {
+        const conn = tx || db;
+        // 1. Read the garment's closet without a lock.
+        const unlocked = await conn
+          .prepare('SELECT closet_owner FROM garments WHERE id = ?')
+          .get(gid);
+        if (!unlocked) {
+          return { notFound: true };
+        }
+        const unlockedCloset = String(unlocked.closet_owner || '').trim();
+
+        // 2. Lock the membership row of that closet first (member before garment; no closet lock needed).
+        await withClosetWrite(
+          db,
+          {
+            userId: user?.id,
+            closetKey: unlockedCloset,
+            need,
+            tx: conn,
+            role: user?.role || null,
+            defaultCloset: user?.defaultCloset || user?.default_closet || null,
+            skipMembershipCheck: userClosetAuth
+              ? isOwnedPersonalCloset(user, userClosetAuth, unlockedCloset)
+              : false,
+          },
+          () => undefined
+        );
+
+        if (beforeGarmentLock) {
+          await beforeGarmentLock(conn, unlockedCloset);
+        }
+
+        // 3. Lock the garment row (PostgreSQL only; SQLite transactions are already serial).
+        const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+        const lockedGarment = await conn
+          .prepare(`SELECT * FROM garments WHERE id = ?${lockClause}`)
+          .get(gid);
+
+        // 4. If the row is gone or moved since step 1, roll back and restart.
+        if (!lockedGarment) {
+          throw new GarmentMovedRetryError(null);
+        }
+        const lockedCloset = String(lockedGarment.closet_owner || '').trim();
+        if (lockedCloset !== unlockedCloset) {
+          throw new GarmentMovedRetryError(lockedCloset);
+        }
+
+        // 5. Run the write with the locked garment row and verified closet owner.
+        const value = await task(conn, lockedGarment, lockedCloset);
+        return { notFound: false, closetOwner: lockedCloset, value };
+      });
+    } catch (err) {
+      if (err instanceof GarmentMovedRetryError) {
+        if (attempt < maxAttempts) {
+          continue;
+        }
+        throw createGarmentWriteConflictError();
+      }
+      throw err;
+    }
+  }
+  throw createGarmentWriteConflictError();
+}
 
 export const INVITATION_TTL_DAYS = 7;
 export const INVITATION_TTL_MS = INVITATION_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -241,6 +652,9 @@ export async function ensureUserPersonalAndWishlistClosets(db, userRow) {
  *  - `site_demo`: read-only `sample` only
  *  - Real users: own `personal` + joined `shared` closets + ONLY their own `wishlist_u<id>`
  *  - Demo couple (`husband` / `wife`) & `admin` backward-compatible rules preserved
+ * @param {any} db
+ * @param {any} userRow
+ * @param {unknown} [resolvedRoleCode]
  */
 export async function getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode = null) {
   if (!userRow) {
@@ -311,7 +725,11 @@ export async function getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode 
       continue;
     }
     realSet.add(key);
-    writableSet.add(key);
+    const memberRank =
+      CLOSET_ROLE_RANK[String(row.member_role || 'editor').trim().toLowerCase()] || 0;
+    if (memberRank >= CLOSET_ROLE_RANK.editor) {
+      writableSet.add(key);
+    }
     if (row.closet_type === 'shared') {
       sharedSet.add(key);
     }
@@ -482,31 +900,62 @@ export async function renameClosetForMember(db, userId, closetKey, nextName) {
   if (!cleanName) {
     return { ok: false, status: 400, error: '옷장 이름을 입력해 주세요.' };
   }
-  const closet = await db
-    .prepare(
-      `SELECT c.* FROM closets c
-       JOIN closet_members cm ON cm.closet_id = c.id
-       WHERE c.closet_key = ? AND cm.user_id = ?`
-    )
-    .get(closetKey, Number(userId));
-
-  if (!closet) {
+  const cleanKey = String(closetKey || '').trim();
+  const uid = Number(userId);
+  const preCloset = await db
+    .prepare('SELECT id, closet_type FROM closets WHERE closet_key = ?')
+    .get(cleanKey);
+  if (!preCloset) {
     return { ok: false, status: 404, error: '옷장을 찾을 수 없거나 수정 권한이 없습니다.' };
   }
-  if (closet.closet_type === 'wishlist') {
+  if (preCloset.closet_type === 'wishlist') {
     return { ok: false, status: 400, error: '위시 옷장 이름은 변경할 수 없습니다.' };
   }
 
-  await db
-    .prepare("UPDATE closets SET name = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(cleanName, closet.id);
-
-  return { ok: true, closet: { ...closet, name: cleanName } };
+  try {
+    return await db.transaction(async (tx) => {
+      const conn = tx || db;
+      const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+      const closet = await conn
+        .prepare(`SELECT * FROM closets WHERE closet_key = ?${closetLockClause}`)
+        .get(cleanKey);
+      return withClosetWrite(
+        db,
+        { userId: uid, closetKey: cleanKey, need: 'editor', tx: conn },
+        async (txConn) => {
+          if (!closet) {
+            return { ok: false, status: 404, error: '옷장을 찾을 수 없거나 수정 권한이 없습니다.' };
+          }
+          if (closet.closet_type === 'wishlist') {
+            return { ok: false, status: 400, error: '위시 옷장 이름은 변경할 수 없습니다.' };
+          }
+          await txConn
+            .prepare("UPDATE closets SET name = ?, updated_at = datetime('now') WHERE id = ?")
+            .run(cleanName, closet.id);
+          return { ok: true, closet: { ...closet, name: cleanName } };
+        }
+      );
+    });
+  } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
+    }
+    throw err;
+  }
 }
 
 /**
  * Issues a single-use invitation link (token hash persisted; raw token returned once).
  * Rejects inviting into a private wishlist closet.
+ * @param {any} db
+ * @param {any} inviterRow
+ * @param {{
+ *   closetKey?: string | null;
+ *   mode?: string;
+ *   channel?: string;
+ *   inviteeEmail?: string | null;
+ *   sharedClosetName?: string | null;
+ * }} options
  */
 export async function createClosetInvitation(
   db,
@@ -540,69 +989,94 @@ export async function createClosetInvitation(
     }
   }
 
-  const closet = await db
-    .prepare(
-      `SELECT c.* FROM closets c
-       JOIN closet_members cm ON cm.closet_id = c.id
-       WHERE c.closet_key = ? AND cm.user_id = ?`
-    )
-    .get(targetKey, inviterId);
-
-  if (!closet) {
-    return { ok: false, status: 403, error: '해당 옷장에 초대할 권한이 없습니다.' };
-  }
-  if (closet.closet_type === 'wishlist') {
-    return { ok: false, status: 400, error: '개인 위시 옷장은 공유할 수 없습니다.' };
-  }
-
   const { rawToken, tokenHash } = generateInviteToken();
   const expiresAt = new Date(Date.now() + INVITATION_TTL_MS).toISOString();
-  const cleanSharedName =
-    cleanMode === 'merge'
-      ? sanitizeClosetName(
-          sharedClosetName || (closet.closet_type === 'shared' ? closet.name : '우리 옷장'),
-          '우리 옷장'
-        )
-      : closet.name;
 
-  const insertRes = await db
-    .prepare(
-      `INSERT INTO closet_invitations (
-         token_hash, closet_id, inviter_user_id, mode, channel, invitee_email,
-         shared_closet_name, status, expires_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-    )
-    .run(
-      tokenHash,
-      closet.id,
-      inviterId,
-      cleanMode,
-      cleanChannel,
-      cleanEmail,
-      cleanSharedName,
-      expiresAt
-    );
+  try {
+    return await db.transaction(async (tx) => {
+      const conn = tx || db;
+      const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+      const closet = await conn
+        .prepare(`SELECT * FROM closets WHERE closet_key = ?${closetLockClause}`)
+        .get(targetKey);
 
-  return {
-    ok: true,
-    rawToken,
-    invitation: {
-      id: Number(insertRes.lastInsertRowid),
-      closetId: Number(closet.id),
-      closetKey: closet.closet_key,
-      closetName: cleanSharedName,
-      mode: cleanMode,
-      channel: cleanChannel,
-      inviteeEmail: cleanEmail,
-      expiresAt,
-      status: 'pending',
-    },
-  };
+      return withClosetWrite(
+        db,
+        {
+          userId: inviterId,
+          closetKey: targetKey,
+          need: 'editor',
+          tx: conn,
+          role: inviterRow.role || null,
+          defaultCloset: inviterRow.default_closet || null,
+          skipMembershipCheck: isOwnedPersonalCloset(inviterRow, null, targetKey),
+        },
+        async (txConn) => {
+          if (!closet) {
+            return { ok: false, status: 403, error: '해당 옷장에 초대할 권한이 없습니다.' };
+          }
+          if (closet.closet_type === 'wishlist') {
+            return { ok: false, status: 400, error: '개인 위시 옷장은 공유할 수 없습니다.' };
+          }
+
+          const cleanSharedName =
+            cleanMode === 'merge'
+              ? sanitizeClosetName(
+                  sharedClosetName || (closet.closet_type === 'shared' ? closet.name : '우리 옷장'),
+                  '우리 옷장'
+                )
+              : closet.name;
+
+          const insertRes = await txConn
+            .prepare(
+              `INSERT INTO closet_invitations (
+                 token_hash, closet_id, inviter_user_id, mode, channel, invitee_email,
+                 shared_closet_name, status, expires_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+            )
+            .run(
+              tokenHash,
+              closet.id,
+              inviterId,
+              cleanMode,
+              cleanChannel,
+              cleanEmail,
+              cleanSharedName,
+              expiresAt
+            );
+
+          return {
+            ok: true,
+            rawToken,
+            invitation: {
+              id: Number(insertRes.lastInsertRowid),
+              closetId: Number(closet.id),
+              closetKey: closet.closet_key,
+              closetName: cleanSharedName,
+              mode: cleanMode,
+              channel: cleanChannel,
+              inviteeEmail: cleanEmail,
+              expiresAt,
+              status: 'pending',
+            },
+          };
+        }
+      );
+    });
+  } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
+    }
+    throw err;
+  }
 }
 
 /**
  * Public (unauthenticated-safe) invitation preview for `/app/invite/:token`.
  * Never exposes invitee email, private tokens, or garment contents.
+ * @param {any} db
+ * @param {string} rawToken
+ * @param {any} [currentUserRow]
  */
 export async function getInvitationPreviewByToken(db, rawToken, currentUserRow = null) {
   const tokenStr = String(rawToken || '').trim();
@@ -711,7 +1185,7 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
     return { ok: false, status: 409, error: '이미 사용되었거나 취소된 초대 링크입니다.' };
   }
   if (inv.expires_at <= new Date().toISOString()) {
-    await db.prepare("UPDATE closet_invitations SET status = 'expired' WHERE id = ?").run(inv.id);
+    await db.prepare("UPDATE closet_invitations SET status = 'expired' WHERE id = ? AND status = 'pending'").run(inv.id);
     return { ok: false, status: 410, error: '만료된 초대 링크입니다. 새 초대를 요청해 주세요.' };
   }
 
@@ -724,181 +1198,375 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
   const acceptorDisplayName = String(acceptorRow.display_name || acceptorRow.username || 'Member').trim();
   const inviterDisplayName = String(inv.inviter_display_name || inv.inviter_username || 'Member').trim();
   const acceptorPersonalKey = String(acceptorRow.default_closet || '').trim();
-  const nowIso = new Date().toISOString();
 
-  const txResult = await db.transaction(async () => {
-    // Re-check status inside transaction to prevent double-accept races
-    const freshInv = await db
-      .prepare('SELECT status FROM closet_invitations WHERE id = ?')
-      .get(inv.id);
-    if (!freshInv || freshInv.status !== 'pending') {
-      return { conflict: true };
-    }
+  let txResult;
+  try {
+    txResult = await db.transaction(async (tx) => {
+      const conn = tx || db;
+      // Canonical lock order: closets -> closet_invitations -> closet_members -> garments.
+      const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+      const lockedCloset = await conn
+        .prepare(
+          `SELECT id, closet_key, closet_type, name
+           FROM closets
+           WHERE id = ?${closetLockClause}`
+        )
+        .get(inv.closet_id);
+      if (!lockedCloset) {
+        return { notFound: true };
+      }
 
-    let finalClosetId = Number(inv.closet_id);
-    let finalClosetKey = inv.closet_key;
-    let finalClosetName = inv.shared_closet_name || inv.closet_name || '우리 옷장';
-    let mergedInviterCount = 0;
-    let mergedAcceptorCount = 0;
+      const invLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE OF inv' : '';
+      const freshInv = await conn
+        .prepare(
+          `SELECT inv.id, inv.status, inv.expires_at, inv.closet_id, inv.inviter_user_id,
+                  inv.mode, inv.shared_closet_name,
+                  c.closet_key, c.closet_type, c.name AS closet_name,
+                  u.role AS inviter_role, u.default_closet AS inviter_default_closet,
+                  u.display_name AS inviter_display_name, u.username AS inviter_username
+           FROM closet_invitations inv
+           JOIN closets c ON c.id = inv.closet_id
+           JOIN users u ON u.id = inv.inviter_user_id
+           WHERE inv.id = ? AND inv.closet_id = ?${invLockClause}`
+        )
+        .get(inv.id, lockedCloset.id);
+      if (!freshInv || freshInv.status !== 'pending') {
+        return { conflict: true };
+      }
+      const txNowIso = new Date().toISOString();
+      if (freshInv.expires_at && freshInv.expires_at <= txNowIso) {
+        await conn
+          .prepare("UPDATE closet_invitations SET status = 'expired' WHERE id = ? AND status = 'pending'")
+          .run(freshInv.id);
+        return { expired: true };
+      }
+      if (
+        lockedCloset.closet_type === 'wishlist' ||
+        freshInv.closet_type === 'wishlist' ||
+        freshInv.inviter_role === SITE_DEMO_ROLE_CODE
+      ) {
+        return { expired: true };
+      }
+      if (Number(freshInv.inviter_user_id) === acceptorId) {
+        return { selfAccept: true };
+      }
 
-    const movedGarmentIds = [];
-    if (inv.mode === 'merge') {
-      if (inv.closet_type === 'shared') {
-        // Target is already a shared closet: join it and merge acceptor's personal garments in
-        finalClosetId = Number(inv.closet_id);
-        finalClosetKey = inv.closet_key;
-        finalClosetName = inv.closet_name;
-      } else {
-        // Merging two personal closets -> create a dedicated shared closet so personal slots remain intact
-        finalClosetKey = `shared_${crypto.randomBytes(6).toString('hex')}`;
-        const createdShared = await db
-          .prepare(
-            `INSERT INTO closets (closet_key, closet_type, name, created_by_user_id)
-             VALUES (?, 'shared', ?, ?)`
-          )
-          .run(finalClosetKey, finalClosetName, inviterId);
-        finalClosetId = Number(createdShared.lastInsertRowid);
+      const freshInviterId = Number(freshInv.inviter_user_id);
+      const freshInviterDisplayName = String(
+        freshInv.inviter_display_name || freshInv.inviter_username || inviterDisplayName
+      ).trim();
 
-        await db
+      // Verify the inviter may still invite (editor/owner); keep the pending row untouched if not.
+      try {
+        await verifyClosetMembershipForWrite(conn, {
+          userId: freshInviterId,
+          closetKey: lockedCloset.closet_key,
+          neededRank: CLOSET_ROLE_RANK.editor,
+          role: freshInv.inviter_role || null,
+          defaultCloset: freshInv.inviter_default_closet || null,
+        });
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return { expired: true };
+        }
+        throw err;
+      }
+
+      let finalClosetId = Number(lockedCloset.id);
+      let finalClosetKey = lockedCloset.closet_key;
+      let finalClosetName = freshInv.shared_closet_name || lockedCloset.name || '우리 옷장';
+      let mergedInviterCount = 0;
+      let mergedAcceptorCount = 0;
+
+      const movedGarmentIds = [];
+      if (freshInv.mode === 'merge') {
+        const mergingIntoExistingShared = lockedCloset.closet_type === 'shared';
+        if (mergingIntoExistingShared) {
+          // Target is already a shared closet: join it and merge acceptor's personal garments in
+          finalClosetId = Number(lockedCloset.id);
+          finalClosetKey = lockedCloset.closet_key;
+          finalClosetName = lockedCloset.name;
+        } else {
+          // Merging two personal closets -> create a dedicated shared closet so personal slots remain intact
+          finalClosetKey = `shared_${crypto.randomBytes(6).toString('hex')}`;
+          const createdShared = await conn
+            .prepare(
+              `INSERT INTO closets (closet_key, closet_type, name, created_by_user_id)
+               VALUES (?, 'shared', ?, ?)`
+            )
+            .run(finalClosetKey, finalClosetName, freshInviterId);
+          finalClosetId = Number(createdShared.lastInsertRowid);
+
+          await conn
+            .prepare(
+              `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
+               VALUES (?, ?, 'owner', ?)`
+            )
+            .run(finalClosetId, freshInviterId, freshInviterDisplayName);
+        }
+
+        // Add acceptor before garment updates to keep member -> garment lock order.
+        await conn
           .prepare(
             `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
-             VALUES (?, ?, 'owner', ?)`
+             VALUES (?, ?, 'editor', ?)`
           )
-          .run(finalClosetId, inviterId, inviterDisplayName);
+          .run(finalClosetId, acceptorId, acceptorDisplayName);
 
-        // Move inviter's personal real garments into the new shared closet with owner & source preserved
-        const inviterGarmentRows = await db
-          .prepare('SELECT id FROM garments WHERE closet_owner = ?')
-          .all(inv.closet_key);
-        for (const r of inviterGarmentRows) movedGarmentIds.push(Number(r.id));
-        const moveInviter = await db
+        if (!mergingIntoExistingShared) {
+          // Move inviter's personal real garments into the new shared closet with owner & source preserved
+          const inviterGarmentRows = await conn
+            .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+            .all(lockedCloset.closet_key);
+          for (const r of inviterGarmentRows) movedGarmentIds.push(Number(r.id));
+          const moveInviter = await conn
+            .prepare(
+              `UPDATE garments
+               SET owner_user_id = COALESCE(owner_user_id, ?),
+                   source_closet_key = COALESCE(source_closet_key, closet_owner),
+                   closet_owner = ?
+               WHERE closet_owner = ?`
+            )
+            .run(freshInviterId, finalClosetKey, lockedCloset.closet_key);
+          mergedInviterCount = Number(moveInviter.changes || 0);
+        }
+
+        // Move acceptor's personal real garments into the shared closet (never touch wishlist_u*)
+        if (
+          acceptorPersonalKey &&
+          acceptorPersonalKey !== 'sample' &&
+          !isWishlistClosetKey(acceptorPersonalKey) &&
+          acceptorPersonalKey !== finalClosetKey
+        ) {
+          const acceptorGarmentRows = await conn
+            .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+            .all(acceptorPersonalKey);
+          for (const r of acceptorGarmentRows) movedGarmentIds.push(Number(r.id));
+          const moveAcceptor = await conn
+            .prepare(
+              `UPDATE garments
+               SET owner_user_id = COALESCE(owner_user_id, ?),
+                   source_closet_key = COALESCE(source_closet_key, closet_owner),
+                   closet_owner = ?
+               WHERE closet_owner = ?`
+            )
+            .run(acceptorId, finalClosetKey, acceptorPersonalKey);
+          mergedAcceptorCount = Number(moveAcceptor.changes || 0);
+        }
+
+        if (movedGarmentIds.length > 0) {
+          await clearNonMemberLifeEventDetails(conn, movedGarmentIds, finalClosetKey, {
+            fallbackMemberIds: [freshInviterId, acceptorId],
+          });
+        }
+      } else {
+        // 'invite' mode: promote target closet to 'shared' and stamp owner_user_id on legacy untagged items
+        if (lockedCloset.closet_type !== 'shared') {
+          await conn
+            .prepare(
+              `UPDATE closets
+               SET closet_type = 'shared', updated_at = datetime('now')
+               WHERE id = ?`
+            )
+            .run(finalClosetId);
+        }
+
+        await conn
+          .prepare(
+            `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
+             VALUES (?, ?, 'editor', ?)`
+          )
+          .run(finalClosetId, acceptorId, acceptorDisplayName);
+
+        await conn
           .prepare(
             `UPDATE garments
              SET owner_user_id = COALESCE(owner_user_id, ?),
-                 source_closet_key = COALESCE(source_closet_key, closet_owner),
-                 closet_owner = ?
-             WHERE closet_owner = ?`
+                 source_closet_key = COALESCE(source_closet_key, closet_owner)
+             WHERE closet_owner = ? AND owner_user_id IS NULL`
           )
-          .run(inviterId, finalClosetKey, inv.closet_key);
-        mergedInviterCount = Number(moveInviter.changes || 0);
+          .run(freshInviterId, finalClosetKey);
       }
 
-      // Add acceptor as editor member
-      await db
+      const acceptRes = await conn
         .prepare(
-          `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
-           VALUES (?, ?, 'editor', ?)`
+          `UPDATE closet_invitations
+           SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
+           WHERE id = ? AND status = 'pending'`
         )
-        .run(finalClosetId, acceptorId, acceptorDisplayName);
-
-      // Move acceptor's personal real garments into the shared closet (never touch wishlist_u*)
-      if (
-        acceptorPersonalKey &&
-        acceptorPersonalKey !== 'sample' &&
-        !isWishlistClosetKey(acceptorPersonalKey) &&
-        acceptorPersonalKey !== finalClosetKey
-      ) {
-        const acceptorGarmentRows = await db
-          .prepare('SELECT id FROM garments WHERE closet_owner = ?')
-          .all(acceptorPersonalKey);
-        for (const r of acceptorGarmentRows) movedGarmentIds.push(Number(r.id));
-        const moveAcceptor = await db
-          .prepare(
-            `UPDATE garments
-             SET owner_user_id = COALESCE(owner_user_id, ?),
-                 source_closet_key = COALESCE(source_closet_key, closet_owner),
-                 closet_owner = ?
-             WHERE closet_owner = ?`
-          )
-          .run(acceptorId, finalClosetKey, acceptorPersonalKey);
-        mergedAcceptorCount = Number(moveAcceptor.changes || 0);
+        .run(acceptorId, txNowIso, freshInv.id);
+      if (Number(acceptRes?.changes || 0) === 0) {
+        throw new InviteAcceptConflictError();
       }
 
-      if (movedGarmentIds.length > 0) {
-        await clearNonMemberLifeEventDetails(db, movedGarmentIds, finalClosetKey, {
-          fallbackMemberIds: [inviterId, acceptorId],
-        });
-      }
-    } else {
-      // 'invite' mode: promote target closet to 'shared' and stamp owner_user_id on legacy untagged items
-      if (inv.closet_type !== 'shared') {
-        await db
-          .prepare(
-            `UPDATE closets
-             SET closet_type = 'shared', updated_at = datetime('now')
-             WHERE id = ?`
-          )
-          .run(finalClosetId);
-      }
-      await db
-        .prepare(
-          `UPDATE garments
-           SET owner_user_id = COALESCE(owner_user_id, ?),
-               source_closet_key = COALESCE(source_closet_key, closet_owner)
-           WHERE closet_owner = ? AND owner_user_id IS NULL`
-        )
-        .run(inviterId, finalClosetKey);
-
-      await db
-        .prepare(
-          `INSERT OR IGNORE INTO closet_members (closet_id, user_id, role, display_label)
-           VALUES (?, ?, 'editor', ?)`
-        )
-        .run(finalClosetId, acceptorId, acceptorDisplayName);
+      return {
+        notFound: false,
+        conflict: false,
+        expired: false,
+        selfAccept: false,
+        mode: freshInv.mode,
+        closet: {
+          id: finalClosetId,
+          closetKey: finalClosetKey,
+          closetType: 'shared',
+          name: finalClosetName,
+        },
+        mergedCount: mergedInviterCount + mergedAcceptorCount,
+        mergedInviterCount,
+        mergedAcceptorCount,
+      };
+    });
+  } catch (err) {
+    if (err instanceof InviteAcceptConflictError) {
+      return { ok: false, status: 409, error: '이미 처리된 초대 링크입니다.' };
     }
+    throw err;
+  }
 
-    await db
-      .prepare(
-        `UPDATE closet_invitations
-         SET status = 'accepted', accepted_by_user_id = ?, accepted_at = ?
-         WHERE id = ?`
-      )
-      .run(acceptorId, nowIso, inv.id);
-
-    return {
-      conflict: false,
-      closet: {
-        id: finalClosetId,
-        closetKey: finalClosetKey,
-        closetType: 'shared',
-        name: finalClosetName,
-      },
-      mergedCount: mergedInviterCount + mergedAcceptorCount,
-      mergedInviterCount,
-      mergedAcceptorCount,
-    };
-  });
-
+  if (txResult.notFound) {
+    return { ok: false, status: 404, error: '초대 링크를 찾을 수 없습니다.' };
+  }
   if (txResult.conflict) {
     return { ok: false, status: 409, error: '이미 처리된 초대 링크입니다.' };
+  }
+  if (txResult.expired) {
+    return { ok: false, status: 410, error: '만료된 초대 링크입니다. 새 초대를 요청해 주세요.' };
+  }
+  if (txResult.selfAccept) {
+    return { ok: false, status: 400, error: '본인이 만든 초대는 수락할 수 없습니다.' };
   }
 
   return {
     ok: true,
-    mode: inv.mode,
     ...txResult,
   };
 }
 
 export async function revokeClosetInvitation(db, userId, invitationId) {
-  const inv = await db
-    .prepare(
-      `SELECT inv.id, inv.inviter_user_id, inv.closet_id
-       FROM closet_invitations inv
-       JOIN closet_members cm ON cm.closet_id = inv.closet_id AND cm.user_id = ?
-       WHERE inv.id = ? AND inv.status = 'pending'`
-    )
-    .get(Number(userId), Number(invitationId));
-
-  if (!inv) {
+  const invId = Number(invitationId);
+  const invLookup = await db
+    .prepare("SELECT id, closet_id, status FROM closet_invitations WHERE id = ? AND status = 'pending'")
+    .get(invId);
+  if (!invLookup) {
     return { ok: false, status: 404, error: '취소할 대기 초대를 찾을 수 없습니다.' };
   }
 
-  await db
-    .prepare("UPDATE closet_invitations SET status = 'revoked' WHERE id = ?")
-    .run(inv.id);
+  try {
+    return await db.transaction(async (tx) => {
+      const conn = tx || db;
+      // Canonical lock order: closets -> closet_invitations -> closet_members.
+      const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+      const lockedCloset = await conn
+        .prepare(`SELECT id, closet_key FROM closets WHERE id = ?${closetLockClause}`)
+        .get(invLookup.closet_id);
+      if (!lockedCloset) {
+        return { ok: false, status: 404, error: '취소할 대기 초대를 찾을 수 없습니다.' };
+      }
 
-  return { ok: true };
+      const invLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE OF inv' : '';
+      const freshInv = await conn
+        .prepare(
+          `SELECT inv.id, inv.closet_id, inv.status
+           FROM closet_invitations inv
+           WHERE inv.id = ? AND inv.closet_id = ? AND inv.status = 'pending'${invLockClause}`
+        )
+        .get(invId, lockedCloset.id);
+
+      if (!freshInv) {
+        return { ok: false, status: 404, error: '취소할 대기 초대를 찾을 수 없습니다.' };
+      }
+
+      return withClosetWrite(
+        db,
+        { userId: Number(userId), closetKey: lockedCloset.closet_key, need: 'editor', tx: conn },
+        async (txConn) => {
+          const res = await txConn
+            .prepare("UPDATE closet_invitations SET status = 'revoked' WHERE id = ? AND status = 'pending'")
+            .run(freshInv.id);
+          if (Number(res?.changes || 0) === 0) {
+            return { ok: false, status: 404, error: '취소할 대기 초대를 찾을 수 없습니다.' };
+          }
+          return { ok: true };
+        }
+      );
+    });
+  } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
+    }
+    throw err;
+  }
+}
+
+async function performMemberDepartureInTx(
+  conn,
+  { closet, departingUserRow, reclaimOwnedItems = true }
+) {
+  const userId = Number(departingUserRow.id);
+  const personalKey = String(departingUserRow.default_closet || '').trim();
+
+  // Member mutations happen before garment updates (closets row is already locked FOR UPDATE).
+  await conn
+    .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
+    .run(closet.id, userId);
+
+  // Promote oldest remaining member to owner if no owner remains
+  const remainingMembers = await conn
+    .prepare('SELECT user_id, role FROM closet_members WHERE closet_id = ? ORDER BY joined_at ASC')
+    .all(closet.id);
+
+  if (remainingMembers.length > 0 && !remainingMembers.some((m) => m.role === 'owner')) {
+    await conn
+      .prepare("UPDATE closet_members SET role = 'owner' WHERE closet_id = ? AND user_id = ?")
+      .run(closet.id, remainingMembers[0].user_id);
+  }
+
+  let reclaimed = 0;
+  if (
+    reclaimOwnedItems &&
+    personalKey &&
+    personalKey !== 'sample' &&
+    personalKey !== closet.closet_key &&
+    !isWishlistClosetKey(personalKey)
+  ) {
+    const movedRows = await conn
+      .prepare(
+        `SELECT id FROM garments
+         WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'shared'`
+      )
+      .all(closet.closet_key, userId);
+    const movedIds = movedRows
+      .map((r) => Number(r.id))
+      .filter((n) => Number.isSafeInteger(n) && n > 0);
+    const moveRes = await conn
+      .prepare(
+        `UPDATE garments
+         SET closet_owner = ?
+         WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'shared'`
+      )
+      .run(personalKey, closet.closet_key, userId);
+    reclaimed = Number(moveRes.changes || 0);
+    if (movedIds.length > 0) {
+      await clearNonMemberLifeEventDetails(conn, movedIds, personalKey, {
+        fallbackMemberIds: [userId],
+      });
+    }
+  }
+
+  // 나간 사람이 적은 메모와 비용은 남은 사람에게 남기지 않아요. 날짜와 방법만 옷에 남아요.
+  await conn
+    .prepare(
+      `UPDATE garment_life_events SET note = '', cost = NULL
+       WHERE created_by_user_id = ?
+         AND garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)`
+    )
+    .run(userId, closet.closet_key);
+
+  if (remainingMembers.length === 0) {
+    await conn.prepare('DELETE FROM closets WHERE id = ?').run(closet.id);
+  }
+
+  return { reclaimedCount: reclaimed, remainingCount: remainingMembers.length };
 }
 
 /**
@@ -908,158 +1576,161 @@ export async function revokeClosetInvitation(db, userId, invitationId) {
  */
 export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedItems = true } = {}) {
   const userId = Number(userRow.id);
-  const closet = await db
-    .prepare(
-      `SELECT c.*, cm.role AS my_role
-       FROM closets c
-       JOIN closet_members cm ON cm.closet_id = c.id
-       WHERE c.closet_key = ? AND cm.user_id = ?`
-    )
-    .get(closetKey, userId);
+  const cleanKey = String(closetKey || '').trim();
 
-  if (!closet) {
-    return { ok: false, status: 404, error: '참여 중인 공유 옷장을 찾을 수 없습니다.' };
-  }
-  if (closet.closet_type !== 'shared') {
-    return { ok: false, status: 400, error: '개인 옷장이나 위시 옷장은 나갈 수 없습니다.' };
-  }
-  if (closet.closet_key === userRow.default_closet) {
-    const otherMembers = await db
-      .prepare('SELECT user_id FROM closet_members WHERE closet_id = ? AND user_id != ?')
-      .all(closet.id, userId);
-    if (otherMembers.length > 0) {
-      return {
-        ok: false,
-        status: 400,
-        error: '본인의 기본 옷장을 공유 중입니다. 다른 멤버를 먼저 내보낸 뒤 개인 옷장으로 되돌려 주세요.',
-      };
+  return db.transaction(async (tx) => {
+    const conn = tx || db;
+    // Canonical lock order: closets -> closet_members -> garments.
+    const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const closet = await conn
+      .prepare(`SELECT * FROM closets WHERE closet_key = ?${closetLockClause}`)
+      .get(cleanKey);
+
+    if (!closet) {
+      return { ok: false, status: 404, error: '참여 중인 공유 옷장을 찾을 수 없습니다.' };
     }
-  }
 
-  const personalKey = String(userRow.default_closet || '').trim();
-  const reclaimedCount = await db.transaction(async () => {
-    let reclaimed = 0;
-    if (
-      reclaimOwnedItems &&
-      personalKey &&
-      personalKey !== 'sample' &&
-      personalKey !== closet.closet_key &&
-      !isWishlistClosetKey(personalKey)
-    ) {
-      const movedRows = await db
-        .prepare(
-          `SELECT id FROM garments
-           WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'shared'`
-        )
-        .all(closet.closet_key, userId);
-      const movedIds = movedRows
-        .map((r) => Number(r.id))
-        .filter((n) => Number.isSafeInteger(n) && n > 0);
-      const moveRes = await db
-        .prepare(
-          `UPDATE garments
-           SET closet_owner = ?
-           WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'shared'`
-        )
-        .run(personalKey, closet.closet_key, userId);
-      reclaimed = Number(moveRes.changes || 0);
-      if (movedIds.length > 0) {
-        await clearNonMemberLifeEventDetails(db, movedIds, personalKey, {
-          fallbackMemberIds: [userId],
-        });
+    const memberLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const membership = await conn
+      .prepare(
+        `SELECT closet_id, user_id, role
+         FROM closet_members
+         WHERE closet_id = ? AND user_id = ?${memberLockClause}`
+      )
+      .get(closet.id, userId);
+
+    if (!membership) {
+      return { ok: false, status: 404, error: '참여 중인 공유 옷장을 찾을 수 없습니다.' };
+    }
+    if (closet.closet_type !== 'shared') {
+      return { ok: false, status: 400, error: '개인 옷장이나 위시 옷장은 나갈 수 없습니다.' };
+    }
+    if (closet.closet_key === userRow.default_closet) {
+      const otherMembers = await conn
+        .prepare('SELECT user_id FROM closet_members WHERE closet_id = ? AND user_id != ?')
+        .all(closet.id, userId);
+      if (otherMembers.length > 0) {
+        return {
+          ok: false,
+          status: 400,
+          error: '본인의 기본 옷장을 공유 중입니다. 다른 멤버를 먼저 내보낸 뒤 개인 옷장으로 되돌려 주세요.',
+        };
       }
     }
 
-    await db
-      .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
-      .run(closet.id, userId);
-
-    // 나간 사람이 적은 메모와 비용은 남은 사람에게 남기지 않아요. 날짜와 방법만 옷에 남아요.
-    await db
-      .prepare(
-        `UPDATE garment_life_events SET note = '', cost = NULL
-         WHERE created_by_user_id = ?
-           AND garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)`
-      )
-      .run(userId, closet.closet_key);
-
-    // Promote oldest remaining member to owner if no owner remains
-    const remainingMembers = await db
-      .prepare('SELECT user_id, role FROM closet_members WHERE closet_id = ? ORDER BY joined_at ASC')
-      .all(closet.id);
-
-    if (remainingMembers.length === 0) {
-      await db.prepare('DELETE FROM closets WHERE id = ?').run(closet.id);
-    } else if (!remainingMembers.some((m) => m.role === 'owner')) {
-      await db
-        .prepare("UPDATE closet_members SET role = 'owner' WHERE closet_id = ? AND user_id = ?")
-        .run(closet.id, remainingMembers[0].user_id);
-    }
-
-    return reclaimed;
+    const { reclaimedCount } = await performMemberDepartureInTx(conn, {
+      closet,
+      departingUserRow: userRow,
+      reclaimOwnedItems,
+    });
+    return { ok: true, reclaimedCount };
   });
-
-  return { ok: true, reclaimedCount };
 }
 
 export async function removeClosetMember(db, actorRow, closetKey, targetUserId) {
   const actorId = Number(actorRow.id);
   const victimId = Number(targetUserId);
+  const cleanKey = String(closetKey || '').trim();
   if (actorId === victimId) {
     return { ok: false, status: 400, error: '본인을 내보내려면 나가기를 이용해 주세요.' };
   }
 
-  const actorMembership = await db
-    .prepare(
-      `SELECT c.id, c.closet_type, cm.role
-       FROM closets c
-       JOIN closet_members cm ON cm.closet_id = c.id
-       WHERE c.closet_key = ? AND cm.user_id = ?`
-    )
-    .get(closetKey, actorId);
+  return db.transaction(async (tx) => {
+    const conn = tx || db;
+    // Canonical lock order: closets -> closet_members (ascending user_id) -> garments.
+    const closetLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const freshCloset = await conn
+      .prepare(`SELECT * FROM closets WHERE closet_key = ?${closetLockClause}`)
+      .get(cleanKey);
 
-  if (!actorMembership || actorMembership.closet_type !== 'shared') {
-    return { ok: false, status: 404, error: '공유 옷장을 찾을 수 없습니다.' };
-  }
-  if (actorMembership.role !== 'owner') {
-    return { ok: false, status: 403, error: '옷장 관리자만 멤버를 내보낼 수 있습니다.' };
-  }
-
-  const victimRow = await db.prepare('SELECT * FROM users WHERE id = ?').get(victimId);
-  if (!victimRow) {
-    return { ok: false, status: 404, error: '대상 사용자를 찾을 수 없습니다.' };
-  }
-
-  const res = await leaveSharedCloset(db, victimRow, closetKey, { reclaimOwnedItems: true });
-  if (!res.ok) return res;
-
-  // If actor's default_closet is now solo again, convert back to personal
-  const remainingCount = await db
-    .prepare('SELECT COUNT(*) AS cnt FROM closet_members WHERE closet_id = ?')
-    .get(actorMembership.id);
-  if (Number(remainingCount?.cnt || 0) <= 1 && closetKey === actorRow.default_closet) {
-    await db
-      .prepare("UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?")
-      .run(actorMembership.id);
-    const stayingRows = await db
-      .prepare('SELECT id FROM garments WHERE closet_owner = ?')
-      .all(closetKey);
-    const stayingIds = stayingRows
-      .map((r) => Number(r.id))
-      .filter((n) => Number.isSafeInteger(n) && n > 0);
-    if (stayingIds.length > 0) {
-      await clearNonMemberLifeEventDetails(db, stayingIds, closetKey, {
-        fallbackMemberIds: [actorId],
-      });
+    if (!freshCloset || freshCloset.closet_type !== 'shared') {
+      return { ok: false, status: 404, error: '공유 옷장을 찾을 수 없습니다.' };
     }
-  }
 
-  return { ok: true, reclaimedCount: res.reclaimedCount };
+    // Lock actor and victim closet_members rows in ascending user_id order.
+    const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE OF cm' : '';
+    const orderedIds = [actorId, victimId].sort((a, b) => a - b);
+    const lockedByUserId = new Map();
+    for (const uid of orderedIds) {
+      const row = await conn
+        .prepare(
+          `SELECT cm.closet_id, cm.user_id, cm.role
+           FROM closet_members cm
+           WHERE cm.closet_id = ? AND cm.user_id = ?${lockClause}`
+        )
+        .get(freshCloset.id, uid);
+      if (row) lockedByUserId.set(uid, row);
+    }
+
+    const actorMembership = lockedByUserId.get(actorId);
+    if (!actorMembership) {
+      return { ok: false, status: 404, error: '공유 옷장을 찾을 수 없습니다.' };
+    }
+    if (actorMembership.role !== 'owner') {
+      return { ok: false, status: 403, error: '옷장 관리자만 멤버를 내보낼 수 있습니다.' };
+    }
+
+    const victimRow = await conn.prepare('SELECT * FROM users WHERE id = ?').get(victimId);
+    if (!victimRow) {
+      return { ok: false, status: 404, error: '대상 사용자를 찾을 수 없습니다.' };
+    }
+    if (!lockedByUserId.has(victimId)) {
+      return { ok: false, status: 404, error: '참여 중인 공유 옷장을 찾을 수 없습니다.' };
+    }
+    if (freshCloset.closet_key === victimRow.default_closet) {
+      const otherMembers = await conn
+        .prepare('SELECT user_id FROM closet_members WHERE closet_id = ? AND user_id != ?')
+        .all(freshCloset.id, victimId);
+      if (otherMembers.length > 0) {
+        return {
+          ok: false,
+          status: 400,
+          error: '본인의 기본 옷장을 공유 중입니다. 다른 멤버를 먼저 내보낸 뒤 개인 옷장으로 되돌려 주세요.',
+        };
+      }
+    }
+
+    const { reclaimedCount, remainingCount } = await performMemberDepartureInTx(conn, {
+      closet: freshCloset,
+      departingUserRow: victimRow,
+      reclaimOwnedItems: true,
+    });
+
+    // If actor's default_closet is now solo again, convert back to personal
+    if (remainingCount <= 1 && cleanKey === actorRow.default_closet) {
+      await conn
+        .prepare("UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?")
+        .run(freshCloset.id);
+      const stayingRows = await conn
+        .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+        .all(cleanKey);
+      const stayingIds = stayingRows
+        .map((r) => Number(r.id))
+        .filter((n) => Number.isSafeInteger(n) && n > 0);
+      if (stayingIds.length > 0) {
+        await clearNonMemberLifeEventDetails(conn, stayingIds, cleanKey, {
+          fallbackMemberIds: [actorId],
+        });
+      }
+    }
+
+    return { ok: true, reclaimedCount };
+  });
 }
 
 /**
  * Promotes a garment from the user's private wishlist closet into one of their
  * authorized real closets (`personal` or `shared`), setting owner metadata.
+ * @param {any} db
+ * @param {any} userRow
+ * @param {number | string} garmentId
+ * @param {{
+ *   targetClosetKey?: string | null;
+ *   ownershipScope?: string;
+ *   purchaseDate?: string;
+ *   purchaseStore?: string;
+ *   ownershipProof?: any;
+ * }} options
  */
 export async function promoteWishlistGarmentToCloset(
   db,
@@ -1118,79 +1789,127 @@ export async function promoteWishlistGarmentToCloset(
     ownershipProof?.originalFrontUrl || garment.original_front_url || null;
   const nextInventoryGrade = ownershipProof?.inventoryGrade || garment.inventory_grade || 'normal';
 
-  await db.transaction(async () => {
-    await db
-      .prepare(
-        `UPDATE garments
-         SET closet_owner = ?,
-             owner_user_id = ?,
-             ownership_scope = ?,
-             source_closet_key = ?,
-             purchase_date = ?,
-             purchase_store = ?,
-             possession_verified = ?,
-             possession_proof_id = ?,
-             possession_verified_at = ?,
-             ownership_proof_method = ?,
-             receipt_image_url = ?,
-             receipt_verified_at = ?,
-             receipt_meta_json = ?,
-             original_front_url = ?,
-             inventory_grade = ?,
-             status = 'active'
-         WHERE id = ?`
-      )
-      .run(
-        resolvedTarget,
+  let promoted;
+  try {
+    promoted = await withClosetWrite(
+      db,
+      {
         userId,
-        cleanScope,
-        userRow.default_closet || resolvedTarget,
-        cleanDate,
-        cleanStore,
-        possessionVerified,
-        possessionProofId,
-        possessionVerifiedAt,
-        proofMethod,
-        receiptImageUrl,
-        receiptVerifiedAt,
-        receiptMetaJson,
-        nextOriginalFrontUrl,
-        nextInventoryGrade,
-        garment.id
-      );
+        closetKey: resolvedTarget,
+        need: 'editor',
+        role: userRow.role || null,
+        defaultCloset: userRow.default_closet || null,
+        skipMembershipCheck: isOwnedPersonalCloset(userRow, auth, resolvedTarget),
+      },
+      async (conn) => {
+        const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+        const freshGarment = await conn
+          .prepare(`SELECT id, closet_owner FROM garments WHERE id = ?${lockClause}`)
+          .get(garment.id);
+        if (!freshGarment) {
+          return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
+        }
+        if (freshGarment.closet_owner !== myWishlistKey) {
+          return {
+            ok: false,
+            status: 409,
+            code: WISHLIST_PROMOTE_CONFLICT_CODE,
+            error: WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO,
+          };
+        }
 
-    await clearNonMemberLifeEventDetails(db, [Number(garment.id)], resolvedTarget, {
-      fallbackMemberIds: [userId],
-    });
+        const moveRes = await conn
+          .prepare(
+            `UPDATE garments
+             SET closet_owner = ?,
+                 owner_user_id = ?,
+                 ownership_scope = ?,
+                 source_closet_key = ?,
+                 purchase_date = ?,
+                 purchase_store = ?,
+                 possession_verified = ?,
+                 possession_proof_id = ?,
+                 possession_verified_at = ?,
+                 ownership_proof_method = ?,
+                 receipt_image_url = ?,
+                 receipt_verified_at = ?,
+                 receipt_meta_json = ?,
+                 original_front_url = ?,
+                 inventory_grade = ?,
+                 status = 'active'
+             WHERE id = ? AND closet_owner = ?`
+          )
+          .run(
+            resolvedTarget,
+            userId,
+            cleanScope,
+            userRow.default_closet || resolvedTarget,
+            cleanDate,
+            cleanStore,
+            possessionVerified,
+            possessionProofId,
+            possessionVerifiedAt,
+            proofMethod,
+            receiptImageUrl,
+            receiptVerifiedAt,
+            receiptMetaJson,
+            nextOriginalFrontUrl,
+            nextInventoryGrade,
+            garment.id,
+            myWishlistKey
+          );
+        if (Number(moveRes?.changes || 0) === 0) {
+          return {
+            ok: false,
+            status: 409,
+            code: WISHLIST_PROMOTE_CONFLICT_CODE,
+            error: WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO,
+          };
+        }
 
-    // Recompute includes_wishlist on any saved outfits referencing this item
-    const candidateOutfits = await db
-      .prepare('SELECT id, item_ids FROM outfits WHERE closet_owner = ? AND includes_wishlist = 1')
-      .all(myWishlistKey);
+        await clearNonMemberLifeEventDetails(conn, [Number(garment.id)], resolvedTarget, {
+          fallbackMemberIds: [userId],
+        });
 
-    for (const outfit of candidateOutfits) {
-      let ids = [];
-      try {
-        ids = JSON.parse(outfit.item_ids || '[]').map(Number).filter(Boolean);
-      } catch {
-        ids = [];
+        // Recompute includes_wishlist on any saved outfits referencing this item
+        const candidateOutfits = await conn
+          .prepare('SELECT id, item_ids FROM outfits WHERE closet_owner = ? AND includes_wishlist = 1')
+          .all(myWishlistKey);
+
+        for (const outfit of candidateOutfits) {
+          let ids = [];
+          try {
+            ids = JSON.parse(outfit.item_ids || '[]').map(Number).filter(Boolean);
+          } catch {
+            ids = [];
+          }
+          if (!ids.includes(Number(garment.id))) continue;
+          const placeholders = ids.map(() => '?').join(', ');
+          const remainingWish = await conn
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM garments
+               WHERE id IN (${placeholders}) AND closet_owner = ?`
+            )
+            .get(...ids, myWishlistKey);
+          if (Number(remainingWish?.cnt || 0) === 0) {
+            await conn
+              .prepare(
+                'UPDATE outfits SET includes_wishlist = 0, closet_owner = ? WHERE id = ? AND closet_owner = ?'
+              )
+              .run(resolvedTarget, outfit.id, myWishlistKey);
+          }
+        }
+        const updated = await conn
+          .prepare('SELECT * FROM garments WHERE id = ? AND closet_owner = ?')
+          .get(garment.id, resolvedTarget);
+        return { ok: true, garment: updated };
       }
-      if (!ids.includes(Number(garment.id))) continue;
-      const placeholders = ids.map(() => '?').join(', ');
-      const remainingWish = await db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM garments
-           WHERE id IN (${placeholders}) AND closet_owner = ?`
-        )
-        .get(...ids, myWishlistKey);
-      if (Number(remainingWish?.cnt || 0) === 0) {
-        await db
-          .prepare('UPDATE outfits SET includes_wishlist = 0, closet_owner = ? WHERE id = ?')
-          .run(resolvedTarget, outfit.id);
-      }
+    );
+  } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
     }
-  });
-
-  const updated = await db.prepare('SELECT * FROM garments WHERE id = ?').get(garment.id);
-  return { ok: true, garment: updated };
+    throw err;
+  }
+  return promoted;
 }

@@ -16,10 +16,16 @@ import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
 } from '../../src/shared/garmentTaxonomy.js';
-import { isWishlistClosetKey } from '../closetService.js';
+import {
+  buildClosetWriteOptions,
+  isClosetAccessRevokedError,
+  isWishlistClosetKey,
+  withClosetWrite,
+} from '../closetService.js';
 import { buildShoppingDecisionA2uiSurface } from '../a2uiDecisionBuilder.js';
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
+import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
 
@@ -89,8 +95,9 @@ export function registerShoppingRoutes(router, deps) {
       image_url,
     } = req.body || {};
 
+    const imageSource = image_data || image_url;
     const uploadRes = await saveDataUrlImage(
-      image_data || image_url,
+      imageSource,
       closetOwner,
       '/seed/store-navy-sweater.jpg',
       { persistToDisk: shouldPersistHistory }
@@ -99,134 +106,163 @@ export function registerShoppingRoutes(router, deps) {
       return res.status(uploadRes.status).json({ error: uploadRes.error });
     }
     const savedUrl = uploadRes.url;
+    const newlyUploadedUrl =
+      shouldPersistHistory &&
+      typeof imageSource === 'string' &&
+      imageSource.trim().startsWith('data:') &&
+      savedUrl.startsWith('/uploads/')
+        ? savedUrl
+        : null;
 
-    /** @type {any[]} */
-    const closetItems = filterActiveClosetGarments(
-      (
-        await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
-      ).map(parseGarmentRow)
-    );
+    let cleanName = '매장 촬영 새 옷';
+    let cleanCategory = 'top';
+    let cleanSubcategory = '';
+    let cleanColorName = '';
+    let cleanColorHex = '';
+    let cleanPrice = 0;
+    let analysis;
+    let checkId = null;
 
-    // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
-    let partnerItems = [];
-    if (!isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')) {
-      const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
-      partnerItems = filterActiveClosetGarments(
+    try {
+      /** @type {any[]} */
+      const closetItems = filterActiveClosetGarments(
         (
-          await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
+          await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
         ).map(parseGarmentRow)
       );
-    } else if (!isSampleGuestMode && req.user?.id) {
-      const callerUid = Number(req.user.id);
-      const partnerGarmentMap = new Map();
 
-      // 1) Inside a shared closet, items owned by co-members count as partner items
-      for (const item of closetItems) {
-        if (
-          item.owner_user_id !== null &&
-          item.owner_user_id !== undefined &&
-          Number(item.owner_user_id) > 0 &&
-          Number(item.owner_user_id) !== callerUid
-        ) {
-          partnerGarmentMap.set(Number(item.id), item);
-        }
-      }
-
-      // 2) Also check co-members' personal/shared closets linked via shared closet_members
-      try {
-        const partnerUserRows = await db
-          .prepare(`
-            SELECT DISTINCT cm2.user_id, u.default_closet
-            FROM closet_members cm1
-            JOIN closets c ON c.id = cm1.closet_id AND c.closet_type = 'shared'
-            JOIN closet_members cm2 ON cm2.closet_id = cm1.closet_id AND cm2.user_id != cm1.user_id
-            JOIN users u ON u.id = cm2.user_id
-            WHERE cm1.user_id = ?
-          `)
-          .all(callerUid);
-
-        const partnerClosetKeys = Array.from(
-          new Set(
-            partnerUserRows
-              .map((r) => String(r.default_closet || '').trim())
-              .filter((k) => k && k !== closetOwner && !isWishlistClosetKey(k))
-          )
+      // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
+      let partnerItems = [];
+      if (!isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')) {
+        const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
+        partnerItems = filterActiveClosetGarments(
+          (
+            await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
+          ).map(parseGarmentRow)
         );
-        if (partnerClosetKeys.length > 0) {
-          const pIn = buildClosetInClause(partnerClosetKeys, 'closet_owner');
-          const pRows = await db
-            .prepare(`SELECT * FROM garments WHERE ${pIn.clause}`)
-            .all(...pIn.params);
-          for (const row of pRows) {
-            const parsed = parseGarmentRow(row);
-            if (!partnerGarmentMap.has(Number(parsed.id))) {
-              partnerGarmentMap.set(Number(parsed.id), parsed);
-            }
+      } else if (!isSampleGuestMode && req.user?.id) {
+        const callerUid = Number(req.user.id);
+        const partnerGarmentMap = new Map();
+
+        // 1) Inside a shared closet, items owned by co-members count as partner items
+        for (const item of closetItems) {
+          if (
+            item.owner_user_id !== null &&
+            item.owner_user_id !== undefined &&
+            Number(item.owner_user_id) > 0 &&
+            Number(item.owner_user_id) !== callerUid
+          ) {
+            partnerGarmentMap.set(Number(item.id), item);
           }
         }
-      } catch {
-        // Non-fatal if shared closet tables are unavailable in minimal DB setups
+
+        // 2) Also check co-members' personal/shared closets linked via shared closet_members
+        try {
+          const partnerUserRows = await db
+            .prepare(`
+              SELECT DISTINCT cm2.user_id, u.default_closet
+              FROM closet_members cm1
+              JOIN closets c ON c.id = cm1.closet_id AND c.closet_type = 'shared'
+              JOIN closet_members cm2 ON cm2.closet_id = cm1.closet_id AND cm2.user_id != cm1.user_id
+              JOIN users u ON u.id = cm2.user_id
+              WHERE cm1.user_id = ?
+            `)
+            .all(callerUid);
+
+          const partnerClosetKeys = Array.from(
+            new Set(
+              partnerUserRows
+                .map((r) => String(r.default_closet || '').trim())
+                .filter((k) => k && k !== closetOwner && !isWishlistClosetKey(k))
+            )
+          );
+          if (partnerClosetKeys.length > 0) {
+            const pIn = buildClosetInClause(partnerClosetKeys, 'closet_owner');
+            const pRows = await db
+              .prepare(`SELECT * FROM garments WHERE ${pIn.clause}`)
+              .all(...pIn.params);
+            for (const row of pRows) {
+              const parsed = parseGarmentRow(row);
+              if (!partnerGarmentMap.has(Number(parsed.id))) {
+                partnerGarmentMap.set(Number(parsed.id), parsed);
+              }
+            }
+          }
+        } catch {
+          // Non-fatal if shared closet tables are unavailable in minimal DB setups
+        }
+
+        partnerItems = filterActiveClosetGarments(Array.from(partnerGarmentMap.values()));
       }
 
-      partnerItems = filterActiveClosetGarments(Array.from(partnerGarmentMap.values()));
-    }
+      const stripCtrl = (raw) => {
+        const s = String(raw || '');
+        let out = '';
+        for (let i = 0; i < s.length; i += 1) {
+          const c = s.charCodeAt(i);
+          if (c > 0x1f && c !== 0x7f) out += s[i];
+        }
+        return out.trim();
+      };
+      cleanName = stripCtrl(candidate_name).slice(0, 120) || '매장 촬영 새 옷';
+      cleanCategory = stripCtrl(category).slice(0, 40) || 'top';
+      cleanSubcategory = stripCtrl(subcategory).slice(0, 40);
+      cleanColorName = stripCtrl(color_name).slice(0, 40);
+      const rawHex = String(color_hex || '').trim();
+      cleanColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawHex) ? rawHex : '';
+      const rawPriceNum = Number(price);
+      cleanPrice = Number.isFinite(rawPriceNum)
+        ? Math.min(100_000_000, Math.max(0, Math.round(rawPriceNum)))
+        : 0;
 
-    const stripCtrl = (raw) => {
-      const s = String(raw || '');
-      let out = '';
-      for (let i = 0; i < s.length; i += 1) {
-        const c = s.charCodeAt(i);
-        if (c > 0x1f && c !== 0x7f) out += s[i];
-      }
-      return out.trim();
-    };
-    const cleanName = stripCtrl(candidate_name).slice(0, 120) || '매장 촬영 새 옷';
-    const cleanCategory = stripCtrl(category).slice(0, 40) || 'top';
-    const cleanSubcategory = stripCtrl(subcategory).slice(0, 40);
-    const cleanColorName = stripCtrl(color_name).slice(0, 40);
-    const rawHex = String(color_hex || '').trim();
-    const cleanColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawHex) ? rawHex : '';
-    const rawPriceNum = Number(price);
-    const cleanPrice = Number.isFinite(rawPriceNum)
-      ? Math.min(100_000_000, Math.max(0, Math.round(rawPriceNum)))
-      : 0;
+      analysis = analyzeShoppingCandidate(
+        {
+          name: cleanName,
+          category: cleanCategory,
+          subcategory: cleanSubcategory,
+          color_name: cleanColorName,
+          color_hex: cleanColorHex,
+          price: cleanPrice,
+        },
+        closetItems,
+        partnerItems
+      );
 
-    const analysis = analyzeShoppingCandidate(
-      {
-        name: cleanName,
-        category: cleanCategory,
-        subcategory: cleanSubcategory,
-        color_name: cleanColorName,
-        color_hex: cleanColorHex,
-        price: cleanPrice,
-      },
-      closetItems,
-      partnerItems
-    );
-
-    let checkId = null;
-    if (shouldPersistHistory) {
-      const insert = await db
-        .prepare(`
-          INSERT INTO shopping_checks (
-            closet_owner, image_url, candidate_name, category, subcategory,
-            color_name, color_hex, price, verdict, similar_count, max_similarity, decision
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided')
-        `)
-        .run(
-          closetOwner,
-          savedUrl,
-          cleanName,
-          cleanCategory,
-          cleanSubcategory,
-          cleanColorName,
-          cleanColorHex,
-          cleanPrice,
-          analysis.verdict,
-          analysis.similarCount,
-          analysis.maxSimilarity
+      if (shouldPersistHistory) {
+        checkId = await withClosetWrite(
+          db,
+          buildClosetWriteOptions(req, closetOwner, 'editor'),
+          async (conn) => {
+            const insert = await conn
+              .prepare(`
+                INSERT INTO shopping_checks (
+                  closet_owner, image_url, candidate_name, category, subcategory,
+                  color_name, color_hex, price, verdict, similar_count, max_similarity, decision
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided')
+              `)
+              .run(
+                closetOwner,
+                savedUrl,
+                cleanName,
+                cleanCategory,
+                cleanSubcategory,
+                cleanColorName,
+                cleanColorHex,
+                cleanPrice,
+                analysis.verdict,
+                analysis.similarCount,
+                analysis.maxSimilarity
+              );
+            return insert.lastInsertRowid;
+          }
         );
-      checkId = insert.lastInsertRowid;
+      }
+    } catch (err) {
+      await enqueuePendingUploadUrls(db, [newlyUploadedUrl]);
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      throw err;
     }
 
     const candidatePayload = {
@@ -283,52 +319,81 @@ export function registerShoppingRoutes(router, deps) {
 
     const safeDecision = String(decision || 'undecided').trim().slice(0, 32);
 
-    const createdGarment = await db.transaction(async () => {
-      await db.prepare('UPDATE shopping_checks SET decision = ? WHERE id = ?').run(
-        safeDecision,
-        check.id
+    let decisionOutcome;
+    try {
+      decisionOutcome = await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, check.closet_owner, 'editor'),
+        async (conn) => {
+          const freshCheck = await conn
+            .prepare('SELECT * FROM shopping_checks WHERE id = ?')
+            .get(check.id);
+          if (!freshCheck) return { notFound: true, createdGarment: null };
+          if (freshCheck.closet_owner !== check.closet_owner) {
+            await withClosetWrite(
+              db,
+              buildClosetWriteOptions(req, freshCheck.closet_owner, 'editor', { tx: conn }),
+              () => {}
+            );
+          }
+
+          await conn.prepare('UPDATE shopping_checks SET decision = ? WHERE id = ?').run(
+            safeDecision,
+            freshCheck.id
+          );
+
+          if (!addToCloset) return { notFound: false, createdGarment: null };
+
+          const closetImageUrl =
+            freshCheck.image_url === '/seed/store-terracotta-cardigan.jpg' ||
+            freshCheck.image_url === '/seed/store-navy-sweater.jpg'
+              ? getStudioSeedImageForGarment(freshCheck.category, freshCheck.subcategory)
+              : freshCheck.image_url;
+
+          const spec = resolveManifestSlotAndGlb(freshCheck.category, freshCheck.subcategory);
+          const insert = await conn
+            .prepare(`
+              INSERT INTO garments (
+                closet_owner, name, category, subcategory, color_name, color_hex,
+                seasons, min_temp, max_temp, water_resistant, formality,
+                brand, price, wear_count, status, image_url, notes,
+                fabric, slot_key, base_glb, physics_preset, custom_texture
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, '오프라인 쇼핑 판독 후 구매 등록', 'cotton', ?, ?, ?, ?)
+            `)
+            .run(
+              freshCheck.closet_owner,
+              freshCheck.candidate_name,
+              freshCheck.category,
+              freshCheck.subcategory,
+              freshCheck.color_name,
+              freshCheck.color_hex,
+              JSON.stringify(['봄', '가을']),
+              8,
+              20,
+              String(brand || '').trim().slice(0, 80),
+              freshCheck.price,
+              closetImageUrl,
+              spec.slotKey,
+              spec.baseGlb,
+              spec.physicsPreset,
+              closetImageUrl.startsWith('/uploads/') ? 1 : 0
+            );
+          const createdGarment = parseGarmentRow(
+            await conn.prepare('SELECT * FROM garments WHERE id = ?').get(insert.lastInsertRowid)
+          );
+          return { notFound: false, createdGarment };
+        }
       );
-
-      if (!addToCloset) return null;
-
-      const closetImageUrl =
-        check.image_url === '/seed/store-terracotta-cardigan.jpg' ||
-        check.image_url === '/seed/store-navy-sweater.jpg'
-          ? getStudioSeedImageForGarment(check.category, check.subcategory)
-          : check.image_url;
-
-      const spec = resolveManifestSlotAndGlb(check.category, check.subcategory);
-      const insert = await db
-        .prepare(`
-          INSERT INTO garments (
-            closet_owner, name, category, subcategory, color_name, color_hex,
-            seasons, min_temp, max_temp, water_resistant, formality,
-            brand, price, wear_count, status, image_url, notes,
-            fabric, slot_key, base_glb, physics_preset, custom_texture
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'smart', ?, ?, 0, 'active', ?, '오프라인 쇼핑 판독 후 구매 등록', 'cotton', ?, ?, ?, ?)
-        `)
-        .run(
-          check.closet_owner,
-          check.candidate_name,
-          check.category,
-          check.subcategory,
-          check.color_name,
-          check.color_hex,
-          JSON.stringify(['봄', '가을']),
-          8,
-          20,
-          String(brand || '').trim().slice(0, 80),
-          check.price,
-          closetImageUrl,
-          spec.slotKey,
-          spec.baseGlb,
-          spec.physicsPreset,
-          closetImageUrl.startsWith('/uploads/') ? 1 : 0
-        );
-      return parseGarmentRow(
-        await db.prepare('SELECT * FROM garments WHERE id = ?').get(insert.lastInsertRowid)
-      );
-    });
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+    if (decisionOutcome.notFound) {
+      return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
+    }
+    const createdGarment = decisionOutcome.createdGarment;
 
     let xpAward = null;
     const normalizedDecision = safeDecision.toLowerCase();

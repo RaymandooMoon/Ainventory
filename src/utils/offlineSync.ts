@@ -803,7 +803,8 @@ function extractCreatedServerId(res: Record<string, unknown> | null | undefined)
 async function appendDeadLetterMutation(
   item: QueuedMutationRecord,
   status: number,
-  errorMessage: string
+  errorMessage: string,
+  errorCode = ''
 ): Promise<void> {
   const existing = await readCachedResponse<{ items?: unknown[] }>(DEAD_LETTER_KEY);
   const prevItems = Array.isArray(existing?.items) ? existing.items : [];
@@ -817,9 +818,63 @@ async function appendDeadLetterMutation(
       status,
       retryCount: item.retryCount ?? 0,
       error: errorMessage,
+      ...(errorCode ? { code: errorCode } : {}),
     },
   ];
   await writeCachedResponse(DEAD_LETTER_KEY, { items: nextItems });
+}
+
+function isCalendarMutationPath(path: string): boolean {
+  const pathname = String(path || '').split('?')[0].split('#')[0];
+  return pathname === '/calendar' || pathname.startsWith('/calendar/');
+}
+
+function readStoredLangForSync(): 'ko' | 'en' {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('ainventory_lang') === 'en') {
+      return 'en';
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return 'ko';
+}
+
+function resolveDeadLetterStatusMessage(
+  resolvedPath: string,
+  status: number,
+  errorCode: string,
+  errorMessage: string
+): string {
+  const isEn = readStoredLangForSync() === 'en';
+  if (isCalendarMutationPath(resolvedPath)) {
+    if (
+      status === 400 &&
+      (errorCode === 'WISHLIST' || errorMessage.includes('사고 싶은 옷'))
+    ) {
+      return isEn
+        ? 'Removed an outdated offline calendar entry because it included a wishlist item.'
+        : '위시리스트 옷이 포함된 이전 캘린더 기록은 저장할 수 없어 대기열에서 정리했습니다.';
+    }
+    if (status === 403) {
+      if (errorCode === 'CLOSET_ACCESS_REVOKED') {
+        return isEn
+          ? 'Removed a queued calendar entry because your access to this shared closet changed.'
+          : '공유 옷장 권한이 바뀌어 저장하지 못한 캘린더 기록을 대기열에서 정리했습니다.';
+      }
+      if (errorMessage.includes('다른 사용자의 옷')) {
+        return isEn
+          ? "Removed an outdated offline calendar entry because it included someone else's garment."
+          : '다른 사용자의 옷이 포함된 이전 캘린더 기록은 저장할 수 없어 대기열에서 정리했습니다.';
+      }
+      return isEn
+        ? 'Removed an outdated offline calendar entry due to permission limits.'
+        : '권한이 없어 저장할 수 없는 이전 캘린더 기록을 대기열에서 정리했습니다.';
+    }
+  }
+  return isEn
+    ? 'Some offline changes could not sync and were restored to server state.'
+    : '일부 오프라인 변경사항을 동기화하지 못해 서버 상태로 복구했습니다.';
 }
 
 async function deleteQueueRecord(idb: IDBDatabase | null, recordId: number): Promise<void> {
@@ -938,14 +993,19 @@ async function handleFlushItemError(
 
   if ((isPermanentClientError || exceededRetryCap) && item.id !== undefined) {
     const message = err instanceof Error ? err.message : String(err);
-    await appendDeadLetterMutation({ ...item, retryCount: nextRetryCount }, status, message);
+    await appendDeadLetterMutation(
+      { ...item, retryCount: nextRetryCount },
+      status,
+      message,
+      errorCode
+    );
     if (gen !== purgeGeneration) return 'aborted';
     await deleteQueueRecord(idb, item.id);
     await invalidateOptimisticCacheForPath(resolvedPath);
     emitStatusCapsule({
       icon: 'alert',
       haptic: 'warning',
-      message: '일부 오프라인 변경사항을 동기화하지 못해 서버 상태로 복구했습니다.',
+      message: resolveDeadLetterStatusMessage(resolvedPath, status, errorCode, message),
     });
     return 'dead_lettered';
   }

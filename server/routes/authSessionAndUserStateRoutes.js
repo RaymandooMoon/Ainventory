@@ -7,7 +7,11 @@
  * Autonomous runner policy: BLOCKED (^server/routes/(?:auth|admin|maps|newsletter)[A-Za-z0-9_-]*\.js$).
  */
 import { resolveEffectiveSubscription } from '../billingService.js';
-import { isWishlistClosetKey } from '../closetService.js';
+import {
+  buildClosetWriteOptions,
+  isClosetAccessRevokedError,
+  isWishlistClosetKey,
+} from '../closetService.js';
 import db, { storage } from '../db.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
 import {
@@ -357,6 +361,7 @@ async function handlePutLaundryBasket(req, res, deps) {
       completion: req.body?.completion,
       completions: req.body?.completions,
       today,
+      closetWriteOptions: buildClosetWriteOptions(req, authz.primaryCloset, 'editor'),
       canWriteCloset: (closetOwner) =>
         !isWishlistClosetKey(closetOwner) &&
         deps.resolveAuthorizedClosets(req, closetOwner, { mode: 'write' }).ok,
@@ -364,7 +369,7 @@ async function handlePutLaundryBasket(req, res, deps) {
     const { completions: completionResults = [], ...basket } = result;
     return res.json({ ok: true, basket, completions: completionResults });
   } catch (err) {
-    if (err?.status === 400 || err?.status === 409) {
+    if (err?.status === 400 || err?.status === 409 || isClosetAccessRevokedError(err)) {
       return res.status(err.status).json({
         ok: false,
         error: err.message,

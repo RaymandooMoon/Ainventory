@@ -643,9 +643,10 @@ export async function inspectGarmentTagAndLookup({
   const cleanManualQuery = String(manualQuery || '').trim().slice(0, 160);
 
   if (validTagParts.length === 0 && !cleanBarcode && !cleanManualQuery) {
-    const err = new Error('상품 택·바코드 사진이나 품번을 입력해 주세요.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('상품 택·바코드 사진이나 품번을 입력해 주세요.'), {
+      status: 400,
+      clientSafe: true,
+    });
   }
 
   // Step 1: Precision OCR on tag/barcode photo(s)
@@ -864,13 +865,14 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
   const rawUrl = String(url || '').trim();
   const safeUrl = await validateSafePublicHttpsUrl(rawUrl);
   if (!safeUrl) {
-    const err = new Error(
-      lang === 'en'
-        ? 'Please enter a valid public https:// shopping product URL.'
-        : '올바른 공개 https:// 쇼핑몰 상품 링크를 입력해 주세요.'
+    throw Object.assign(
+      new Error(
+        lang === 'en'
+          ? 'Please enter a valid public https:// shopping product URL.'
+          : '올바른 공개 https:// 쇼핑몰 상품 링크를 입력해 주세요.'
+      ),
+      { status: 400, clientSafe: true }
     );
-    err.status = 400;
-    throw err;
   }
 
   const fetched = await fetchStorefrontPageSafe(safeUrl, 3);
@@ -1033,9 +1035,10 @@ export async function ingestOnlineScreenshots({
   }
 
   if (validParts.length === 0) {
-    const err = new Error('유효한 쇼핑몰 캡처 이미지(JPEG/PNG/WebP, 5MB 이하)를 1장 이상 올려주세요.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(
+      new Error('유효한 쇼핑몰 캡처 이미지(JPEG/PNG/WebP, 5MB 이하)를 1장 이상 올려주세요.'),
+      { status: 400, clientSafe: true }
+    );
   }
 
   const safeSourceUrl = sourceUrl ? (await validateSafePublicHttpsUrl(sourceUrl)) || '' : '';

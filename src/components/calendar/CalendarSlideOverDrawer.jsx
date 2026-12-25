@@ -38,6 +38,7 @@ import {
   resolveEntryItems,
   resolveNewCalendarEntrySelection,
   shiftIsoDate,
+  splitOutfitWishlistItemIds,
 } from './calendarHelpers.js';
 
 const WEATHER_PRESETS = [
@@ -242,6 +243,7 @@ function SlideOverDrawerSession({
       closetKey,
       activeGarments,
       outfits,
+      garmentMap: resolvedGarmentMap,
       currentLookItemIds: preferredLookItemIds,
     });
     setActiveEntryKey('new');
@@ -258,10 +260,18 @@ function SlideOverDrawerSession({
   const handleChooseOutfit = (outfit) => {
     triggerHaptic('selection');
     setSelectedOutfitId(String(outfit.id));
-    const ids = Array.isArray(outfit.item_ids) ? outfit.item_ids.map(Number) : [];
-    setSelectedItemIds(ids);
+    const { ownedIds } = splitOutfitWishlistItemIds(outfit, resolvedGarmentMap);
+    setSelectedItemIds(ownedIds);
     setIsStudioLookPreselection(false);
   };
+
+  const selectedOutfitWishlistInfo = useMemo(() => {
+    if (!selectedOutfitId) return { ownedCount: 0, wishlistCount: 0 };
+    const matched = outfits.find((o) => String(o.id) === String(selectedOutfitId));
+    if (!matched) return { ownedCount: 0, wishlistCount: 0 };
+    const { ownedIds, wishlistIds } = splitOutfitWishlistItemIds(matched, resolvedGarmentMap);
+    return { ownedCount: ownedIds.length, wishlistCount: wishlistIds.length };
+  }, [outfits, resolvedGarmentMap, selectedOutfitId]);
 
   const handleToggleGarmentPiece = (garmentId) => {
     triggerHaptic('selection');
@@ -410,6 +420,21 @@ function SlideOverDrawerSession({
           {isStudioLookPreselection && curatedGarments.length > 0 && (
             <span className="cal-ed-lineup-cat" data-calendar-studio-look-hint="true">
               {tx(lang, '코디 화면에 입혀 둔 옷이에요', 'From the look shown in Outfits')}
+            </span>
+          )}
+          {selectedOutfitWishlistInfo.wishlistCount > 0 && (
+            <span className="cal-ed-future-hint" data-calendar-wishlist-excluded-hint="true">
+              {selectedOutfitWishlistInfo.ownedCount > 0
+                ? tx(
+                    lang,
+                    `위시리스트 옷 ${selectedOutfitWishlistInfo.wishlistCount}벌은 캘린더 기록에서 제외했어요.`,
+                    `Excluded ${selectedOutfitWishlistInfo.wishlistCount} wishlist item(s) from the calendar entry.`
+                  )
+                : tx(
+                    lang,
+                    '위시리스트 옷만 있는 코디는 캘린더에 기록할 수 없어요.',
+                    "Outfits with only wishlist items can't be logged on your wear calendar."
+                  )}
             </span>
           )}
 

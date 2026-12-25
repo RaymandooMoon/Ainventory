@@ -15,10 +15,15 @@ import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcq
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
+  createGarmentMovedRetryError,
+  isClosetAccessRevokedError,
+  isGarmentWriteConflictError,
   isWishlistClosetKey,
   normalizeOwnershipScope,
   normalizeWishlistPriority,
+  withGarmentWrite,
 } from '../closetService.js';
+import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import db from '../db.js';
 import { deleteGarmentLifeEventsForGarment } from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
@@ -132,14 +137,15 @@ export function registerGarmentItemRoutes(router, deps) {
       Array.isArray(body.seasons) && body.seasons.length > 0
         ? JSON.stringify(body.seasons)
         : existing.seasons;
-    const nextMinTemp =
-      body.min_temp !== undefined && Number.isFinite(Number(body.min_temp))
-        ? Number(body.min_temp)
-        : existing.min_temp;
-    const nextMaxTemp =
-      body.max_temp !== undefined && Number.isFinite(Number(body.max_temp))
-        ? Number(body.max_temp)
-        : existing.max_temp;
+    const resolvePatchedTemp = (raw, fallback) => {
+      // Empty is not 0 degrees: keep the saved value.
+      if (raw === undefined || raw === null || typeof raw === 'boolean' || Array.isArray(raw)) return fallback;
+      if (typeof raw === 'string' && !raw.trim()) return fallback;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const nextMinTemp = resolvePatchedTemp(body.min_temp, existing.min_temp);
+    const nextMaxTemp = resolvePatchedTemp(body.max_temp, existing.max_temp);
     const nextFormality =
       body.formality !== undefined ? String(body.formality).trim().slice(0, 24) : existing.formality;
     const nextFit =
@@ -208,6 +214,7 @@ export function registerGarmentItemRoutes(router, deps) {
     let nextCutoutSource = existing.cutout_source || 'local';
     let nextCustomTexture = existing.custom_texture;
     let replacedOldImageUrl = null;
+    let newlyUploadedUrl = null;
 
     if (typeof body.image_data === 'string' && body.image_data.trim()) {
       if (typeof saveDataUrlImage !== 'function') {
@@ -218,6 +225,9 @@ export function registerGarmentItemRoutes(router, deps) {
         return res.status(uploadRes.status || 400).json({
           error: uploadRes.error || '보정된 이미지를 저장하지 못했습니다.',
         });
+      }
+      if (body.image_data.trim().startsWith('data:') && uploadRes.url.startsWith('/uploads/')) {
+        newlyUploadedUrl = uploadRes.url;
       }
       if (!nextOriginalFrontUrl && existing.image_url && String(existing.image_url).startsWith('/uploads/')) {
         nextOriginalFrontUrl = existing.image_url;
@@ -233,93 +243,124 @@ export function registerGarmentItemRoutes(router, deps) {
       nextCutoutSource = String(body.cutout_source).trim().slice(0, 32);
     }
 
-    const nextBagSpec = isOfficialLocked
-      ? {
-          isBag: existing.has_strap !== null || existing.bag_carry_style !== null,
-          has_strap: Boolean(existing.has_strap),
-          bag_carry_style: existing.bag_carry_style || null,
-        }
-      : inferBagCarrySpec({
-          name: nextName,
-          category: nextCategory,
-          subcategory: nextSubcategory,
-          notes: nextNotes,
-          has_strap: body.has_strap !== undefined ? body.has_strap : existing.has_strap,
-          bag_carry_style:
-            body.bag_carry_style !== undefined ? body.bag_carry_style : existing.bag_carry_style,
-        });
+    let patchOutcome;
+    try {
+      const nextBagSpec = isOfficialLocked
+        ? {
+            isBag: existing.has_strap !== null || existing.bag_carry_style !== null,
+            has_strap: Boolean(existing.has_strap),
+            bag_carry_style: existing.bag_carry_style || null,
+          }
+        : inferBagCarrySpec({
+            name: nextName,
+            category: nextCategory,
+            subcategory: nextSubcategory,
+            notes: nextNotes,
+            has_strap: body.has_strap !== undefined ? body.has_strap : existing.has_strap,
+            bag_carry_style:
+              body.bag_carry_style !== undefined ? body.bag_carry_style : existing.bag_carry_style,
+          });
 
-    await db
-      .prepare(`
-        UPDATE garments
-        SET name = ?, category = ?, subcategory = ?, slot_key = ?, status = ?, is_favorite = ?,
-            price = ?, brand = ?, size = ?, notes = ?, wear_count = ?,
-            has_strap = ?, bag_carry_style = ?,
-            color_name = ?, color_hex = ?, fabric = ?, seasons = ?, min_temp = ?, max_temp = ?,
-            formality = ?, fit = ?, texture_feel = ?, material_composition = ?, thickness = ?,
-            style_mood = ?, purchase_date = ?, purchase_store = ?, product_code = ?,
-            care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?,
-            ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?, custom_rune_note = ?,
-            image_url = ?, original_front_url = ?, cutout_source = ?, custom_texture = ?
-        WHERE id = ?
-      `)
-      .run(
-        nextName,
-        nextCategory,
-        nextSubcategory,
-        nextSlotKey,
-        nextStatus,
-        nextFav,
-        nextPrice,
-        nextBrand,
-        nextSize,
-        nextNotes,
-        nextWearCount,
-        nextBagSpec.isBag ? (nextBagSpec.has_strap ? 1 : 0) : null,
-        nextBagSpec.isBag ? nextBagSpec.bag_carry_style : null,
-        nextColorName,
-        nextColorHex,
-        nextFabric,
-        nextSeasons,
-        nextMinTemp,
-        nextMaxTemp,
-        nextFormality,
-        nextFit,
-        nextTextureFeel,
-        nextComposition,
-        nextThickness,
-        nextStyleMood,
-        nextPurchaseDate,
-        nextPurchaseStore,
-        nextProductCode,
-        nextCareTip,
-        nextFitNote,
-        nextDetailsJson,
-        nextOfficialUrl,
-        nextOwnershipScope,
-        nextWishlistUrl,
-        nextWishlistPriority,
-        nextCustomRuneNote,
-        nextImageUrl,
-        nextOriginalFrontUrl,
-        nextCutoutSource,
-        nextCustomTexture,
-        id
+      patchOutcome = await withGarmentWrite(
+        db,
+        req,
+        id,
+        async (conn, _fresh, closetOwner) => {
+          const updateRes = await conn
+            .prepare(`
+              UPDATE garments
+              SET name = ?, category = ?, subcategory = ?, slot_key = ?, status = ?, is_favorite = ?,
+                  price = ?, brand = ?, size = ?, notes = ?, wear_count = ?,
+                  has_strap = ?, bag_carry_style = ?,
+                  color_name = ?, color_hex = ?, fabric = ?, seasons = ?, min_temp = ?, max_temp = ?,
+                  formality = ?, fit = ?, texture_feel = ?, material_composition = ?, thickness = ?,
+                  style_mood = ?, purchase_date = ?, purchase_store = ?, product_code = ?,
+                  care_tip = ?, fit_note = ?, garment_details_json = ?, official_source_url = ?,
+                  ownership_scope = ?, wishlist_url = ?, wishlist_priority = ?, custom_rune_note = ?,
+                  image_url = ?, original_front_url = ?, cutout_source = ?, custom_texture = ?
+              WHERE id = ? AND closet_owner = ?
+            `)
+            .run(
+              nextName,
+              nextCategory,
+              nextSubcategory,
+              nextSlotKey,
+              nextStatus,
+              nextFav,
+              nextPrice,
+              nextBrand,
+              nextSize,
+              nextNotes,
+              nextWearCount,
+              nextBagSpec.isBag ? (nextBagSpec.has_strap ? 1 : 0) : null,
+              nextBagSpec.isBag ? nextBagSpec.bag_carry_style : null,
+              nextColorName,
+              nextColorHex,
+              nextFabric,
+              nextSeasons,
+              nextMinTemp,
+              nextMaxTemp,
+              nextFormality,
+              nextFit,
+              nextTextureFeel,
+              nextComposition,
+              nextThickness,
+              nextStyleMood,
+              nextPurchaseDate,
+              nextPurchaseStore,
+              nextProductCode,
+              nextCareTip,
+              nextFitNote,
+              nextDetailsJson,
+              nextOfficialUrl,
+              nextOwnershipScope,
+              nextWishlistUrl,
+              nextWishlistPriority,
+              nextCustomRuneNote,
+              nextImageUrl,
+              nextOriginalFrontUrl,
+              nextCutoutSource,
+              nextCustomTexture,
+              id,
+              closetOwner
+            );
+          if (Number(updateRes?.changes || 0) === 0) {
+            throw createGarmentMovedRetryError();
+          }
+
+          const updated = await conn
+            .prepare(
+              `SELECT g.*, u.display_name AS owner_display_name
+               FROM garments g
+               LEFT JOIN users u ON u.id = g.owner_user_id
+               WHERE g.id = ? AND g.closet_owner = ?`
+            )
+            .get(id, closetOwner);
+          return updated;
+        },
+        { need: 'editor' }
       );
+    } catch (err) {
+      await enqueuePendingUploadUrls(db, [newlyUploadedUrl]);
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      if (isGarmentWriteConflictError(err)) {
+        return res.status(409).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+
+    if (patchOutcome.notFound) {
+      await enqueuePendingUploadUrls(db, [newlyUploadedUrl]);
+      return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    }
 
     if (replacedOldImageUrl && typeof unlinkUploadIfUnreferenced === 'function') {
       await unlinkUploadIfUnreferenced(replacedOldImageUrl).catch(() => {});
     }
 
-    const updated = await db
-      .prepare(
-        `SELECT g.*, u.display_name AS owner_display_name
-         FROM garments g
-         LEFT JOIN users u ON u.id = g.owner_user_id
-         WHERE g.id = ?`
-      )
-      .get(id);
-    res.json({ garment: parseGarmentRow(updated) });
+    res.json({ garment: parseGarmentRow(patchOutcome.value) });
   });
 
   router.post(
@@ -339,20 +380,53 @@ export function registerGarmentItemRoutes(router, deps) {
     }
 
     const todayStr = new Date().toISOString().slice(0, 10);
-    await db
-      .prepare(`
-        UPDATE garments
-        SET wear_count = wear_count + 1,
-            last_worn_date = CASE
-              WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
-              ELSE last_worn_date
-            END
-        WHERE id = ?
-      `)
-      .run(todayStr, todayStr, id);
-
-    const updated = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
-    res.json({ garment: parseGarmentRow(updated) });
+    let wearOutcome;
+    try {
+      wearOutcome = await withGarmentWrite(
+        db,
+        req,
+        id,
+        async (conn, _fresh, closetOwner) => {
+          if (isWishlistClosetKey(closetOwner)) {
+            return { status: 'wishlist' };
+          }
+          const wearRes = await conn
+            .prepare(`
+              UPDATE garments
+              SET wear_count = wear_count + 1,
+                  last_worn_date = CASE
+                    WHEN last_worn_date IS NULL OR last_worn_date < ? THEN ?
+                    ELSE last_worn_date
+                  END
+              WHERE id = ? AND closet_owner = ?
+            `)
+            .run(todayStr, todayStr, id, closetOwner);
+          if (Number(wearRes?.changes || 0) === 0) {
+            throw createGarmentMovedRetryError();
+          }
+          const updated = await conn
+            .prepare('SELECT * FROM garments WHERE id = ? AND closet_owner = ?')
+            .get(id, closetOwner);
+          return { status: 'ok', updated };
+        },
+        { need: 'editor' }
+      );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      if (isGarmentWriteConflictError(err)) {
+        return res.status(409).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+    if (wearOutcome.notFound) {
+      return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    }
+    if (wearOutcome.value.status === 'wishlist') {
+      return res.status(400).json({ error: '사고 싶은 옷은 구매 완료 후 착용을 기록할 수 있습니다.' });
+    }
+    res.json({ garment: parseGarmentRow(wearOutcome.value.updated) });
   });
 
   router.delete(
@@ -369,19 +443,41 @@ export function registerGarmentItemRoutes(router, deps) {
       return res.status(403).json({ error: '다른 사용자의 옷장 아이템은 삭제할 수 없습니다.' });
     }
 
-    const imageUrl = existing.image_url;
-    const backImageUrl = existing.back_image_url;
-    const originalFrontUrl = existing.original_front_url;
-    const receiptImageUrl = existing.receipt_image_url;
-    await db.transaction(async () => {
-      // SQLite 외래키가 꺼져 있을 수 있어 옷을 지우기 전에 이력을 명시적으로 삭제한다.
-      await deleteGarmentLifeEventsForGarment(db, id);
-      await db.prepare('DELETE FROM garments WHERE id = ?').run(id);
-    });
-    await unlinkUploadIfUnreferenced(imageUrl);
-    await unlinkUploadIfUnreferenced(backImageUrl);
-    await unlinkUploadIfUnreferenced(originalFrontUrl);
-    await unlinkUploadIfUnreferenced(receiptImageUrl);
+    let deleteOutcome;
+    try {
+      deleteOutcome = await withGarmentWrite(
+        db,
+        req,
+        id,
+        async (conn, fresh, closetOwner) => {
+          // SQLite 외래키가 꺼져 있을 수 있어 옷을 지우기 전에 이력을 명시적으로 삭제한다.
+          await deleteGarmentLifeEventsForGarment(conn, id);
+          const delRes = await conn
+            .prepare('DELETE FROM garments WHERE id = ? AND closet_owner = ?')
+            .run(id, closetOwner);
+          if (Number(delRes?.changes || 0) === 0) {
+            throw createGarmentMovedRetryError();
+          }
+          return fresh;
+        },
+        { need: 'editor' }
+      );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      if (isGarmentWriteConflictError(err)) {
+        return res.status(409).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+    if (deleteOutcome.notFound) {
+      return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    }
+    await unlinkUploadIfUnreferenced(deleteOutcome.value.image_url);
+    await unlinkUploadIfUnreferenced(deleteOutcome.value.back_image_url);
+    await unlinkUploadIfUnreferenced(deleteOutcome.value.original_front_url);
+    await unlinkUploadIfUnreferenced(deleteOutcome.value.receipt_image_url);
     res.json({ ok: true });
   });
 }

@@ -163,14 +163,33 @@ export async function executeClosetAiA2uiAction(
     case 'logWearToday': {
       const ids = resolveAuthorizedIds(event.payload.garmentIds, garmentMap);
       if (ids.length === 0) return false;
+      const ownedIds = ids.filter((id) => !garmentMap.get(id)?.is_wishlist);
+      if (ownedIds.length === 0) {
+        showToast?.(
+          tx(
+            lang,
+            '위시리스트 옷은 입은 옷으로 기록할 수 없어요.',
+            "A wishlist item can't be logged as worn."
+          )
+        );
+        return false;
+      }
       await logWearImpl({
         closetOwner: closetKey,
-        itemIds: ids,
+        itemIds: ownedIds,
         weatherSummary: weather?.condition || '',
         tempC: typeof weather?.tempC === 'number' ? weather.tempC : null,
       });
       onClosetUpdated?.();
-      showToast?.(tx(lang, '오늘 착용 캘린더에 기록했어요.', 'Logged today’s outfit on your calendar.'));
+      showToast?.(
+        ownedIds.length < ids.length
+          ? tx(
+              lang,
+              '위시리스트 옷은 빼고 보유한 옷만 오늘 착용으로 기록했어요.',
+              'Logged only owned items as worn today (wishlist items excluded).'
+            )
+          : tx(lang, '오늘 착용 캘린더에 기록했어요.', 'Logged today’s outfit on your calendar.')
+      );
       return true;
     }
 

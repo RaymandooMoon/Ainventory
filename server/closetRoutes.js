@@ -16,6 +16,7 @@ import {
   getAuthorizedClosetsForUser,
   getUserClosetOverview,
   getInvitationPreviewByToken,
+  isClosetAccessRevokedError,
   isWishlistClosetKey,
   leaveSharedCloset,
   promoteWishlistGarmentToCloset,
@@ -25,6 +26,7 @@ import {
   sanitizeInviteBasePath,
 } from './closetService.js';
 import { resolvePublicOrigin } from './googleOAuthService.js';
+import { enqueuePendingUploadUrls } from './pendingStorageDeletionService.js';
 import { validateAndInspectReceipt } from './possessionAntiSpoofService.js';
 import {
   computeBufferSha256,
@@ -100,7 +102,9 @@ export function mountClosetRoutes(router, deps) {
         req.body?.name
       );
       if (!result.ok) {
-        return res.status(result.status).json({ error: result.error });
+        return res
+          .status(result.status)
+          .json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
       }
       const overview = await getUserClosetOverview(db, req.userRow);
       res.json({ ok: true, closet: result.closet, ...overview });
@@ -181,7 +185,9 @@ export function mountClosetRoutes(router, deps) {
         sharedClosetName,
       });
       if (!created.ok) {
-        return res.status(created.status).json({ error: created.error });
+        return res
+          .status(created.status)
+          .json({ error: created.error, ...(created.code ? { code: created.code } : {}) });
       }
 
       const origin = resolvePublicOrigin(req);
@@ -280,7 +286,9 @@ export function mountClosetRoutes(router, deps) {
     async (req, res) => {
       const result = await revokeClosetInvitation(db, req.user.id, Number(req.params.id));
       if (!result.ok) {
-        return res.status(result.status).json({ error: result.error });
+        return res
+          .status(result.status)
+          .json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
       }
       const overview = await getUserClosetOverview(db, req.userRow);
       res.json({ ok: true, ...overview });
@@ -340,120 +348,140 @@ export function mountClosetRoutes(router, deps) {
       let resolvedPurchaseDate = String(req.body?.purchaseDate || req.body?.purchase_date || '').trim();
       let resolvedPurchaseStore = String(req.body?.purchaseStore || req.body?.purchase_store || '').trim();
       let xpAward = null;
+      /** @type {string[]} */
+      const newlyUploadedUrls = [];
+      let result;
 
-      if (captureProofToken) {
-        let expectedImageSha256 = null;
-        if (rawOriginalFront && rawOriginalFront.startsWith('data:image/')) {
-          const decoded = decodeImageDataUrl(rawOriginalFront);
-          if (!decoded) {
-            return res.status(422).json({
-              ok: false,
-              code: 'POSSESSION_PROOF_IMAGE_REQUIRED',
-              error: '라이브 카메라 원본 이미지 형식이 올바르지 않습니다.',
-            });
+      try {
+        if (captureProofToken) {
+          let expectedImageSha256 = null;
+          if (rawOriginalFront && rawOriginalFront.startsWith('data:image/')) {
+            const decoded = decodeImageDataUrl(rawOriginalFront);
+            if (!decoded) {
+              return res.status(422).json({
+                ok: false,
+                code: 'POSSESSION_PROOF_IMAGE_REQUIRED',
+                error: '라이브 카메라 원본 이미지 형식이 올바르지 않습니다.',
+              });
+            }
+            expectedImageSha256 = computeBufferSha256(decoded.buffer);
           }
-          expectedImageSha256 = computeBufferSha256(decoded.buffer);
-        }
 
-        // Accept either garment-bound `possession_verify` or fresh `closet_register` live proof
-        let proof = await verifyAndConsumePossessionProof(db, {
-          token: captureProofToken,
-          userId: req.user.id,
-          expectedPurpose: 'possession_verify',
-          expectedGarmentId: garmentId,
-          expectedImageSha256,
-        });
-        if (!proof.ok && proof.code === 'POSSESSION_PROOF_PURPOSE_MISMATCH') {
-          proof = await verifyAndConsumePossessionProof(db, {
+          // Accept either garment-bound `possession_verify` or fresh `closet_register` live proof
+          let proof = await verifyAndConsumePossessionProof(db, {
             token: captureProofToken,
             userId: req.user.id,
-            expectedPurpose: 'closet_register',
+            expectedPurpose: 'possession_verify',
+            expectedGarmentId: garmentId,
             expectedImageSha256,
           });
-        }
-        if (!proof.ok) {
-          return res.status(proof.status || 422).json(proof);
-        }
-
-        let originalFrontUrl = null;
-        if (rawOriginalFront && typeof saveDataUrlImage === 'function') {
-          const savedOrig = await saveDataUrlImage(rawOriginalFront, resolvedTarget, '');
-          if (savedOrig.ok && savedOrig.url) {
-            originalFrontUrl = savedOrig.url;
+          if (!proof.ok && proof.code === 'POSSESSION_PROOF_PURPOSE_MISMATCH') {
+            proof = await verifyAndConsumePossessionProof(db, {
+              token: captureProofToken,
+              userId: req.user.id,
+              expectedPurpose: 'closet_register',
+              expectedImageSha256,
+            });
           }
+          if (!proof.ok) {
+            return res.status(proof.status || 422).json(proof);
+          }
+
+          let originalFrontUrl = null;
+          if (rawOriginalFront && typeof saveDataUrlImage === 'function') {
+            const savedOrig = await saveDataUrlImage(rawOriginalFront, resolvedTarget, '');
+            if (savedOrig.ok && savedOrig.url) {
+              originalFrontUrl = savedOrig.url;
+              if (rawOriginalFront.startsWith('data:') && savedOrig.url.startsWith('/uploads/')) {
+                newlyUploadedUrls.push(savedOrig.url);
+              }
+            }
+          }
+
+          const verifiedAt = new Date().toISOString();
+          const closetGarments = await db
+            .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+            .all(resolvedTarget);
+          const benchmarks = await getCategoryPriceBenchmarks(db);
+          const progression = await getProgressionSnapshot(db, req.user.id).catch(() => null);
+          const grade = computeGarmentInventoryGrade(
+            {
+              ...existingGarment,
+              possession_verified: 1,
+              possession_proof_id: proof.challengeId,
+              possession_verified_at: verifiedAt,
+            },
+            closetGarments,
+            { benchmarks, activePerks: progression?.activePerks || {} }
+          );
+
+          ownershipProof = {
+            method: 'live_camera',
+            proofId: proof.challengeId,
+            verifiedAt,
+            originalFrontUrl,
+            inventoryGrade: grade.tier,
+          };
+        } else {
+          const receiptOutcome = await validateAndInspectReceipt({
+            receiptImageData: rawReceiptData,
+            purchaseStore: resolvedPurchaseStore,
+            purchaseDate: resolvedPurchaseDate,
+          });
+          if (!receiptOutcome.ok) {
+            return res.status(receiptOutcome.status || 400).json(receiptOutcome);
+          }
+          let receiptUrl = null;
+          if (typeof saveDataUrlImage === 'function') {
+            const savedReceipt = await saveDataUrlImage(rawReceiptData, resolvedTarget, '');
+            if (!savedReceipt.ok || !savedReceipt.url) {
+              return res
+                .status(savedReceipt.status || 400)
+                .json({ ok: false, error: savedReceipt.error || '영수증 이미지를 저장하지 못했습니다.' });
+            }
+            receiptUrl = savedReceipt.url;
+            if (rawReceiptData.startsWith('data:') && savedReceipt.url.startsWith('/uploads/')) {
+              newlyUploadedUrls.push(savedReceipt.url);
+            }
+          }
+          if (!resolvedPurchaseStore && receiptOutcome.purchaseStore) {
+            resolvedPurchaseStore = receiptOutcome.purchaseStore;
+          }
+          if (!resolvedPurchaseDate && receiptOutcome.purchaseDate) {
+            resolvedPurchaseDate = receiptOutcome.purchaseDate;
+          }
+          ownershipProof = {
+            method: 'receipt',
+            verifiedAt: new Date().toISOString(),
+            receiptUrl,
+            receiptMeta: receiptOutcome.meta,
+          };
         }
 
-        const verifiedAt = new Date().toISOString();
-        const closetGarments = await db
-          .prepare('SELECT * FROM garments WHERE closet_owner = ?')
-          .all(resolvedTarget);
-        const benchmarks = await getCategoryPriceBenchmarks(db);
-        const progression = await getProgressionSnapshot(db, req.user.id).catch(() => null);
-        const grade = computeGarmentInventoryGrade(
+        result = await promoteWishlistGarmentToCloset(
+          db,
+          req.userRow,
+          garmentId,
           {
-            ...existingGarment,
-            possession_verified: 1,
-            possession_proof_id: proof.challengeId,
-            possession_verified_at: verifiedAt,
-          },
-          closetGarments,
-          { benchmarks, activePerks: progression?.activePerks || {} }
-        );
-
-        ownershipProof = {
-          method: 'live_camera',
-          proofId: proof.challengeId,
-          verifiedAt,
-          originalFrontUrl,
-          inventoryGrade: grade.tier,
-        };
-      } else {
-        const receiptOutcome = await validateAndInspectReceipt({
-          receiptImageData: rawReceiptData,
-          purchaseStore: resolvedPurchaseStore,
-          purchaseDate: resolvedPurchaseDate,
-        });
-        if (!receiptOutcome.ok) {
-          return res.status(receiptOutcome.status || 400).json(receiptOutcome);
-        }
-        let receiptUrl = null;
-        if (typeof saveDataUrlImage === 'function') {
-          const savedReceipt = await saveDataUrlImage(rawReceiptData, resolvedTarget, '');
-          if (!savedReceipt.ok || !savedReceipt.url) {
-            return res
-              .status(savedReceipt.status || 400)
-              .json({ ok: false, error: savedReceipt.error || '영수증 이미지를 저장하지 못했습니다.' });
+            targetClosetKey: resolvedTarget,
+            ownershipScope: req.body?.ownershipScope || req.body?.ownership_scope || 'personal',
+            purchaseDate: resolvedPurchaseDate,
+            purchaseStore: resolvedPurchaseStore,
+            ownershipProof,
           }
-          receiptUrl = savedReceipt.url;
+        );
+      } catch (err) {
+        await enqueuePendingUploadUrls(db, newlyUploadedUrls);
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ error: err.message, code: err.code });
         }
-        if (!resolvedPurchaseStore && receiptOutcome.purchaseStore) {
-          resolvedPurchaseStore = receiptOutcome.purchaseStore;
-        }
-        if (!resolvedPurchaseDate && receiptOutcome.purchaseDate) {
-          resolvedPurchaseDate = receiptOutcome.purchaseDate;
-        }
-        ownershipProof = {
-          method: 'receipt',
-          verifiedAt: new Date().toISOString(),
-          receiptUrl,
-          receiptMeta: receiptOutcome.meta,
-        };
+        throw err;
       }
-
-      const result = await promoteWishlistGarmentToCloset(
-        db,
-        req.userRow,
-        garmentId,
-        {
-          targetClosetKey: resolvedTarget,
-          ownershipScope: req.body?.ownershipScope || req.body?.ownership_scope || 'personal',
-          purchaseDate: resolvedPurchaseDate,
-          purchaseStore: resolvedPurchaseStore,
-          ownershipProof,
-        }
-      );
       if (!result.ok) {
-        return res.status(result.status).json({ error: result.error });
+        await enqueuePendingUploadUrls(db, newlyUploadedUrls);
+        return res
+          .status(result.status)
+          .json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
       }
 
       if (ownershipProof?.method === 'live_camera') {

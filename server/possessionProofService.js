@@ -490,6 +490,7 @@ export async function verifyAndConsumePossessionProof(
     expectedPurpose = null,
     expectedGarmentId = null,
     expectedImageSha256 = null,
+    consume = true,
     env = process.env,
     nowMs = Date.now(),
   }
@@ -523,6 +524,16 @@ export async function verifyAndConsumePossessionProof(
     .get(claims.challengeId);
   if (!row || Number(row.user_id) !== Number(userId) || row.status !== 'verified') {
     return { ok: false, status: 409, code: 'POSSESSION_PROOF_REPLAYED', error: '이미 사용된 실물 인증 토큰입니다. 새로 촬영해 주세요.' };
+  }
+
+  if (!consume) {
+    return {
+      ok: true,
+      challengeId: claims.challengeId,
+      imageSha256: claims.imageSha256,
+      purpose: claims.purpose,
+      consumedAt: null,
+    };
   }
 
   const consumedAt = new Date(nowMs).toISOString();

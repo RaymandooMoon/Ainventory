@@ -22,7 +22,13 @@ import {
   getBillingProviderAdapter,
   getBillingProviderConfig,
 } from '../billingService.js';
-import { isWishlistClosetKey } from '../closetService.js';
+import {
+  createGarmentMovedRetryError,
+  isClosetAccessRevokedError,
+  isGarmentWriteConflictError,
+  isWishlistClosetKey,
+  withGarmentWrite,
+} from '../closetService.js';
 import { ensurePaymentOrderRetentionColumns } from './paymentOrderRetention.js';
 import {
   computeBufferSha256,
@@ -337,6 +343,7 @@ export async function createAuthenticityCheckoutOrder(
   {
     user,
     authorizedClosets,
+    userClosetAuth = null,
     garmentId,
     partnerId = 'legitgrails',
     turnaroundTier = 'standard',
@@ -498,6 +505,7 @@ export async function createAuthenticityCheckoutOrder(
  * @param {{
  *   user: any;
  *   authorizedClosets: string[];
+ *   userClosetAuth?: any;
  *   garmentId: number;
  *   partnerId?: string;
  *   turnaroundTier?: string;
@@ -518,6 +526,7 @@ export async function createAuthenticitySubmission(
   {
     user,
     authorizedClosets,
+    userClosetAuth = null,
     garmentId,
     partnerId = 'legitgrails',
     turnaroundTier = 'standard',
@@ -831,22 +840,21 @@ export async function createAuthenticitySubmission(
     }
   }
 
-  const runTx =
-    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
-
   let txResult;
   try {
-    txResult = await runTx(async (tx) => {
-      const conn = tx || db;
-      // Deterministic lock ordering (users -> garments) prevents deadlocks & races on PostgreSQL
-      if (conn.dialect === 'postgres') {
-        await conn.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid);
-        await conn.prepare('SELECT id, authenticity_status FROM garments WHERE id = ? FOR UPDATE').get(gid);
+    const gOutcome = await withGarmentWrite(
+      db,
+      { user, userClosetAuth },
+      gid,
+      async (conn, freshGarment, freshCloset) => {
+      if (isWishlistClosetKey(freshCloset)) {
+        throw new RollbackOutcomeError({
+          ok: false,
+          status: 400,
+          code: 'WISHLIST_NOT_VERIFIABLE',
+          error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
+        });
       }
-
-      const freshGarment = await conn
-        .prepare('SELECT authenticity_status FROM garments WHERE id = ?')
-        .get(gid);
       if (String(freshGarment?.authenticity_status || '').toLowerCase() === 'authentic') {
         throw new RollbackOutcomeError({
           ok: false,
@@ -1008,7 +1016,7 @@ export async function createAuthenticitySubmission(
           submissionUid,
           uid,
           gid,
-          garmentCloset,
+          freshCloset,
           adapter.meta.id,
           adapter.meta.mode,
           cleanTier,
@@ -1042,7 +1050,7 @@ export async function createAuthenticitySubmission(
           .run(uid, periodYm, submissionId, nowIso);
       }
 
-      await conn
+      const gUpd = await conn
         .prepare(
           `UPDATE garments
            SET authenticity_status = 'pending',
@@ -1050,9 +1058,12 @@ export async function createAuthenticitySubmission(
                authenticity_submission_id = ?,
                possession_verified = 1,
                possession_verified_at = COALESCE(possession_verified_at, ?)
-           WHERE id = ?`
+           WHERE id = ? AND closet_owner = ?`
         )
-        .run(adapter.meta.id, submissionId, nowIso, gid);
+        .run(adapter.meta.id, submissionId, nowIso, gid, freshCloset);
+      if (Number(gUpd?.changes ?? 0) === 0) {
+        throw createGarmentMovedRetryError();
+      }
 
       return {
         ok: true,
@@ -1066,8 +1077,28 @@ export async function createAuthenticitySubmission(
             ? Math.max(0, proCreditsRemaining - 1)
             : proCreditsRemaining,
       };
-    });
+    },
+    {
+      need: 'editor',
+      beforeGarmentLock: async (conn) => {
+        // Deterministic lock ordering (closet_members -> users -> garments) prevents deadlocks on PostgreSQL
+        if (conn.dialect === 'postgres') {
+          await conn.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid);
+        }
+      },
+    }
+    );
+    if (!('value' in gOutcome)) {
+      return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
+    }
+    txResult = gOutcome.value;
   } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
+    }
+    if (isGarmentWriteConflictError(err)) {
+      return { ok: false, status: 409, code: err.code, error: err.message };
+    }
     if (err instanceof RollbackOutcomeError) {
       return err.payload;
     }
@@ -1094,6 +1125,9 @@ export async function createAuthenticitySubmission(
     callbackUrl: webhookCallbackUrl,
     fetchImpl,
   });
+
+  const runTx =
+    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
 
   if (!dispatch.ok) {
     // Transactional rollback of submission state + Pro credit refund + PG refund-pending ledger
@@ -1601,6 +1635,7 @@ export async function syncAuthenticitySubmissionStatus(
  * @param {any} db
  * @param {{
  *   user: any;
+ *   userClosetAuth?: any;
  *   submissionId: number;
  *   capturedAngles?: Array<{ angleKey?: string; labelKo?: string; imageDataUrl: string; possessionProofToken?: string; captureProofToken?: string }>;
  *   fetchImpl?: typeof globalThis.fetch;
@@ -1610,7 +1645,7 @@ export async function syncAuthenticitySubmissionStatus(
  */
 export async function submitAdditionalAuthenticityPhotos(
   db,
-  { user, submissionId, capturedAngles = [], fetchImpl = globalThis.fetch, env = process.env, nowMs = Date.now() }
+  { user, userClosetAuth = null, submissionId, capturedAngles = [], fetchImpl = globalThis.fetch, env = process.env, nowMs = Date.now() }
 ) {
   await ensureLazy(db);
   const uid = parsePositiveInt(user?.id);
@@ -1751,12 +1786,21 @@ export async function submitAdditionalAuthenticityPhotos(
     existingProofIds = [];
   }
 
-  const runTx =
-    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
-
+  let gOutcome;
   try {
-    await runTx(async (tx) => {
-      const conn = tx || db;
+    gOutcome = await withGarmentWrite(
+      db,
+      { user, userClosetAuth },
+      gid,
+      async (conn, _freshGarment, freshCloset) => {
+      if (isWishlistClosetKey(freshCloset)) {
+        throw new RollbackOutcomeError({
+          ok: false,
+          status: 400,
+          code: 'WISHLIST_NOT_VERIFIABLE',
+          error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
+        });
+      }
       const consumedIds = [];
       for (const frame of validatedFrames) {
         const proofCheck = await verifyAndConsumePossessionProof(conn, {
@@ -1810,13 +1854,30 @@ export async function submitAdditionalAuthenticityPhotos(
         });
       }
 
-      await conn
-        .prepare("UPDATE garments SET authenticity_status = 'pending' WHERE id = ? AND authenticity_submission_id = ?")
-        .run(gid, sid);
-    });
+      const gUpd = await conn
+        .prepare(
+          "UPDATE garments SET authenticity_status = 'pending' WHERE id = ? AND authenticity_submission_id = ? AND closet_owner = ?"
+        )
+        .run(gid, sid, freshCloset);
+      if (Number(gUpd?.changes ?? 0) === 0) {
+        throw createGarmentMovedRetryError();
+      }
+      return { ok: true };
+    },
+    { need: 'editor' }
+    );
   } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
+    }
+    if (isGarmentWriteConflictError(err)) {
+      return { ok: false, status: 409, code: err.code, error: err.message };
+    }
     if (err instanceof RollbackOutcomeError) return err.payload;
     throw err;
+  }
+  if (!('value' in gOutcome)) {
+    return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
   }
 
   const dispatch = await adapter.submitAdditionalPhotos({
@@ -1824,6 +1885,9 @@ export async function submitAdditionalAuthenticityPhotos(
     angles: validatedFrames,
     fetchImpl,
   });
+
+  const runTx =
+    typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
 
   if (!dispatch.ok) {
     // Revert submission back to additional_photos_needed so user can retry with fresh photos
@@ -1858,7 +1922,7 @@ export async function submitAdditionalAuthenticityPhotos(
  */
 export async function updateGarmentRunewordInscription(
   db,
-  { userId, authorizedClosets, garmentId, inscription }
+  { userId, authorizedClosets, user = null, userClosetAuth = null, garmentId, inscription }
 ) {
   await ensureLazy(db);
   const uid = parsePositiveInt(userId);
@@ -1901,9 +1965,49 @@ export async function updateGarmentRunewordInscription(
     .trim()
     .slice(0, 80);
 
-  await db
-    .prepare('UPDATE garments SET custom_rune_note = ? WHERE id = ?')
-    .run(cleanNote || null, gid);
-
-  return { ok: true, garmentId: gid, customRuneNote: cleanNote || null };
+  try {
+    const outcome = await withGarmentWrite(
+      db,
+      { user: user || { id: uid }, userClosetAuth },
+      gid,
+      async (conn, freshGarment, freshCloset) => {
+        if (isWishlistClosetKey(freshCloset)) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'WISHLIST_NOT_VERIFIABLE',
+            error: '보유 의류에만 각인할 수 있습니다.',
+          };
+        }
+        if (String(freshGarment.authenticity_status || '').toLowerCase() !== 'authentic') {
+          return {
+            ok: false,
+            status: 400,
+            code: 'AUTHENTICITY_REQUIRED',
+            error: '정품 인증이 완료된 의류에만 아카이브 각인을 새길 수 있습니다.',
+          };
+        }
+        const updRes = await conn
+          .prepare('UPDATE garments SET custom_rune_note = ? WHERE id = ? AND closet_owner = ?')
+          .run(cleanNote || null, gid, freshCloset);
+        if (Number(updRes?.changes || 0) === 0) {
+          throw createGarmentMovedRetryError();
+        }
+        return { ok: true, garmentId: gid, customRuneNote: cleanNote || null };
+      },
+      { need: 'editor' }
+    );
+    if (!('value' in outcome)) {
+      return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
+    }
+    return outcome.value;
+  } catch (err) {
+    if (isClosetAccessRevokedError(err)) {
+      return { ok: false, status: 403, code: err.code, error: err.message };
+    }
+    if (isGarmentWriteConflictError(err)) {
+      return { ok: false, status: 409, code: err.code, error: err.message };
+    }
+    throw err;
+  }
 }

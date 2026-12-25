@@ -18,7 +18,7 @@ import {
 const GENERAL_VISION_ERR = 'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
 const FAKE_KEY = 'fake-gemini-key-for-core-tests';
 
-type PostCase = { name: string; actor?: string; closet?: string; now?: number; body: Record<string, unknown>; status: number; code?: string; expect?: Record<string, unknown> };
+type PostCase = { name: string; actor?: string; closet?: string; now?: number; body: Record<string, unknown>; status: number; code?: string; error?: string; expect?: Record<string, unknown> };
 type HttpCase = { name: string; method: string; url: string; token?: string; headers?: Record<string, string>; body?: Record<string, unknown>; status: number; code?: string };
 
 function assertFields(actual: Record<string, any>, expected: Record<string, unknown>, label: string) {
@@ -65,25 +65,35 @@ describe('core garment registration flows', () => {
       { name: 'status number', body: { status: 1 }, status: 400, code: 'INVALID_GARMENT_STATUS' },
       { name: 'wishlist overrides status and wear', closet: alice.wishlistClosetKey, body: { status: 'bad', wear_count: 5 }, status: 201, expect: { status: 'wishlist', wear_count: 0 } },
       { name: 'negative price clamps to 0', body: { price: -1 }, status: 201, expect: { price: 0 } },
-      { name: 'string price clamps to 0', body: { price: 'abc' }, status: 201, expect: { price: 0 } },
+      { name: 'string price rejected', body: { price: 'abc' }, status: 400, error: '가격은 유한한 숫자여야 합니다.' },
       { name: 'zero price kept', body: { price: 0 }, status: 201, expect: { price: 0 } },
       { name: 'positive price kept', body: { price: 1 }, status: 201, expect: { price: 1 } },
       { name: 'negative wear_count clamps to 0', body: { wear_count: -1 }, status: 201, expect: { wear_count: 0 } },
-      { name: 'string wear_count clamps to 0', body: { wear_count: 'abc' }, status: 201, expect: { wear_count: 0 } },
+      { name: 'string wear_count rejected', body: { wear_count: 'abc' }, status: 400, error: '착용 횟수는 정수여야 합니다.' },
       { name: 'positive wear_count kept', body: { wear_count: 3 }, status: 201, expect: { wear_count: 3 } },
       { name: 'memo 500 chars', body: { memo: 'm'.repeat(500) }, status: 201, expect: { memo: 'm'.repeat(500) } },
       { name: 'memo 501 chars truncated', body: { memo: 'm'.repeat(501) }, status: 201, expect: { memo: 'm'.repeat(500) } },
       { name: 'empty memo overrides notes', body: { memo: '', notes: 'keep' }, status: 201, expect: { notes: '' } },
       { name: 'notes fallback truncated', body: { notes: '  ' + 'n'.repeat(501) }, status: 201, expect: { notes: 'n'.repeat(500) } },
     ];
+    const countGarments = async (closetOwner: string) => {
+      const row = await ctx.db
+        .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
+        .get(closetOwner);
+      return Number(row?.cnt ?? 0);
+    };
     for (const tc of cases) {
+      const targetCloset = tc.closet ?? alice.defaultCloset;
+      const beforeCount = tc.status === 400 ? await countGarments(targetCloset) : 0;
       const res = await ctx.request('POST', '/api/garments', {
         token: alice.token,
-        body: baseGarment(tc.closet ?? alice.defaultCloset, tc.body),
+        body: baseGarment(targetCloset, tc.body),
       });
       assert.equal(res.status, tc.status, tc.name);
       if (tc.code) assert.equal(res.body.code, tc.code, tc.name);
+      if (tc.error) assert.equal(res.body.error, tc.error, tc.name);
       if (tc.expect) assertFields(res.body.garment, tc.expect, tc.name);
+      if (tc.status === 400) assert.equal(await countGarments(targetCloset), beforeCount, `${tc.name} saved nothing`);
     }
   });
 
@@ -248,7 +258,100 @@ describe('core garment registration flows', () => {
     }
   });
 
-  it.todo('8. cleans up saved front/receipt files and keeps proof unused when back photo or DB fails (see CHANGES1.md Looks wrong)');
+  it('8. cleans up saved receipt and front files when back photo or DB insert fails', async () => {
+    const origPutUpload = ctx.storage.putUpload;
+    const origDeleteUpload = ctx.storage.deleteUpload;
+    const savedUrls: string[] = [];
+    const deletedFiles = new Set<string>();
+    const dbExec = (ctx.db as unknown as { exec: (sql: string) => Promise<void> }).exec.bind(ctx.db);
+    const countBobGarments = async () => {
+      const row = await ctx.db
+        .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
+        .get(bob.defaultCloset);
+      return Number(row?.cnt ?? 0);
+    };
+    const assertCleaned = async (urls: string[], label: string) => {
+      assert.equal(urls.length, 2, `${label}: expected receipt + front uploads`);
+      for (const url of urls) {
+        const filename = path.basename(url);
+        assert.equal(deletedFiles.has(filename), true, `${label}: ${filename} not deleted`);
+        const queued = await ctx.db
+          .prepare('SELECT storage_key FROM pending_storage_deletions WHERE storage_key = ?')
+          .get(`uploads/${filename}`);
+        assert.equal(queued, undefined, `${label}: ${filename} should not be queued`);
+      }
+    };
+    const receiptData = makeImageDataUrl('png', 64);
+    const frontData = makeImageDataUrl('png', 64, 0x42);
+
+    ctx.storage.putUpload = async (filename, buffer, contentType) => {
+      const stored = await origPutUpload(filename, buffer, contentType);
+      savedUrls.push(stored.url);
+      return stored;
+    };
+    ctx.storage.deleteUpload = async (filename) => {
+      deletedFiles.add(filename);
+      return origDeleteUpload(filename);
+    };
+    try {
+      const beforeBackFail = await countBobGarments();
+      savedUrls.length = 0;
+      deletedFiles.clear();
+      const badBackToken = ctx.official.issueOfficialSnapshotToken(
+        bob.id,
+        makeOfficialSnapshot({
+          front_image_data: frontData,
+          back_image_data: 'https://evil.example/bad-back.png',
+        })
+      );
+      const backFailRes = await ctx.request('POST', '/api/garments', {
+        token: bob.token,
+        body: {
+          save_target: 'closet',
+          official_lookup_token: badBackToken,
+          size: 'M',
+          receipt_image_data: receiptData,
+        },
+      });
+      assert.equal(backFailRes.status, 400);
+      assert.equal(await countBobGarments(), beforeBackFail);
+      await assertCleaned(savedUrls, 'bad back photo');
+
+      const beforeDbFail = await countBobGarments();
+      savedUrls.length = 0;
+      deletedFiles.clear();
+      await dbExec(
+        `CREATE TRIGGER trg_fail_core_garment_insert
+         BEFORE INSERT ON garments
+         BEGIN
+           SELECT RAISE(ABORT, 'forced insert failure');
+         END;`
+      );
+      try {
+        const dbFailToken = ctx.official.issueOfficialSnapshotToken(
+          bob.id,
+          makeOfficialSnapshot({ front_image_data: frontData })
+        );
+        const dbFailRes = await ctx.request('POST', '/api/garments', {
+          token: bob.token,
+          body: {
+            save_target: 'closet',
+            official_lookup_token: dbFailToken,
+            size: 'M',
+            receipt_image_data: receiptData,
+          },
+        });
+        assert.equal(dbFailRes.status, 500);
+        assert.equal(await countBobGarments(), beforeDbFail);
+        await assertCleaned(savedUrls, 'DB insert failure');
+      } finally {
+        await dbExec('DROP TRIGGER IF EXISTS trg_fail_core_garment_insert;');
+      }
+    } finally {
+      ctx.storage.putUpload = origPutUpload;
+      ctx.storage.deleteUpload = origDeleteUpload;
+    }
+  });
 
   it('9. checks API key first and validates photo requirements, 3-tag cap, and 5 MB limits in analyzeGarmentPhotos', async () => {
     await ctx.withGeminiMock(null, null, async () => {
@@ -328,7 +431,7 @@ describe('core garment registration flows', () => {
         name: 'non-numeric temps fallback and inferred care source',
         input: { frontImage: TINY_PNG_DATA_URL },
         rawText: JSON.stringify({ category: 'top', subcategory: 'knit', color_name: '흑', color_hex: '#111111', material: 'Wool', seasons: ['겨울'], min_temp: 'bad', max_temp: 'bad', care_profile: { wash_method: 'wool_delicate', water_temp_c: true } }),
-        expect: { min_temp: 8, max_temp: 22, care_profile: { washMethod: 'wool_delicate', source: 'inferred' } },
+        expect: { min_temp: null, max_temp: null, care_profile: { washMethod: 'wool_delicate', source: 'inferred' } },
         extra: (o) => assert.equal('belt_compatible' in o.garment_details, false),
       },
     ];
@@ -356,27 +459,54 @@ describe('core garment registration flows', () => {
       assert.equal(serialized.includes('generativelanguage.googleapis.com'), false, `${label}: provider URL leaked`);
     };
 
-    const secretCases = [
-      { status: 400, message: `Invalid GEMINI_API_KEY=${FAKE_KEY}`, expected: GENERAL_VISION_ERR },
-      { status: 400, message: `Bad MY_AUTH_TOKEN leaked (${fakeAuth})`, expected: GENERAL_VISION_ERR },
-      { status: 400, message: `Exposed OAUTH_SECRET at ${fakeProviderUrl}`, expected: GENERAL_VISION_ERR },
-      { status: 500, message: `Upstream error key=${FAKE_KEY} ${fakeAuth} url=${fakeProviderUrl}`, expected: GENERAL_VISION_ERR },
-      { status: 400, message: '사진 해상도가 낮아요.', expected: '사진 해상도가 낮아요.' },
+    const secretCases: Array<{ name: string; status: number; message: string; clientSafe?: boolean; expected: string }> = [
+      { name: 'GEMINI_API_KEY 400', status: 400, message: `Invalid GEMINI_API_KEY=${FAKE_KEY}`, expected: GENERAL_VISION_ERR },
+      { name: 'MY_AUTH_TOKEN 400', status: 400, message: `Bad MY_AUTH_TOKEN leaked (${fakeAuth})`, expected: GENERAL_VISION_ERR },
+      { name: 'OAUTH_SECRET 400', status: 400, message: `Exposed OAUTH_SECRET at ${fakeProviderUrl}`, expected: GENERAL_VISION_ERR },
+      { name: 'upstream 500', status: 500, message: `Upstream error key=${FAKE_KEY} ${fakeAuth} url=${fakeProviderUrl}`, expected: GENERAL_VISION_ERR },
+      { name: 'unmarked 400 scrubbed', status: 400, message: '사진 해상도가 낮아요.', expected: GENERAL_VISION_ERR },
+      { name: 'clientSafe 400 passed through', status: 400, message: '사진 해상도가 낮아요.', clientSafe: true, expected: '사진 해상도가 낮아요.' },
     ];
     for (const tc of secretCases) {
       await ctx.withGeminiMock(FAKE_KEY, async () => {
-        throw Object.assign(new Error(tc.message), { status: tc.status });
+        throw Object.assign(new Error(tc.message), {
+          status: tc.status,
+          ...(tc.clientSafe ? { clientSafe: true } : {}),
+        });
       }, async () => {
         const res = await ctx.requestFull('POST', '/api/garments/vision-analyze', {
           token: alice.token,
           body: { front_image: TINY_PNG_DATA_URL },
         });
-        assert.equal(res.status, tc.status, tc.message);
-        assert.equal(res.body.error, tc.expected, tc.message);
-        assertNoLeak(res, tc.message);
+        assert.equal(res.status, tc.status, tc.name);
+        assert.equal(res.body.error, tc.expected, tc.name);
+        assertNoLeak(res, tc.name);
       });
     }
   });
 
-  it.todo('10. scrubs fake key value, Authorization header, and provider URL on 4xx errors without *_KEY/*_TOKEN/*_SECRET (see CHANGES9.md Looks wrong)');
+  it('10. scrubs fake key value, Authorization header, and provider URL on 4xx errors without *_KEY/*_TOKEN/*_SECRET', async () => {
+    const fakeBearer = 'fake-provider-bearer-token';
+    const fakeProviderUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent';
+    const msg = `Upstream rejected request (${FAKE_KEY}, Authorization: Bearer ${fakeBearer}, ${fakeProviderUrl})`;
+    for (const status of [400, 403, 429]) {
+      await ctx.withGeminiMock(FAKE_KEY, async () => {
+        throw Object.assign(new Error(msg), { status });
+      }, async () => {
+        const res = await ctx.requestFull('POST', '/api/garments/vision-analyze', {
+          token: alice.token,
+          body: { front_image: TINY_PNG_DATA_URL },
+        });
+        assert.equal(res.status, status, `status ${status}`);
+        assert.equal(res.body.error, GENERAL_VISION_ERR, `msg ${status}`);
+        const headerLines: string[] = [];
+        res.headers.forEach((value, key) => headerLines.push(`${key}: ${value}`));
+        const serialized = `${res.status}\n${headerLines.join('\n')}\n${JSON.stringify(res.body)}`;
+        assert.equal(serialized.includes(FAKE_KEY), false, `${status}: key value leaked`);
+        assert.equal(serialized.includes(fakeBearer), false, `${status}: bearer value leaked`);
+        assert.equal(/authorization/i.test(serialized), false, `${status}: Authorization header leaked`);
+        assert.equal(serialized.includes('generativelanguage.googleapis.com'), false, `${status}: provider URL leaked`);
+      });
+    }
+  });
 });

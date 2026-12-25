@@ -15,6 +15,11 @@
  */
 
 import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
+import {
+  buildClosetWriteOptions,
+  isClosetAccessRevokedError,
+  withClosetWrite,
+} from '../closetService.js';
 import db from '../db.js';
 import { buildTripPackingList } from '../engine.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
@@ -287,22 +292,35 @@ export function registerPackingListRoutes(router, deps) {
         stripControlChars(String(title || `${cleanDestination} 패킹 리스트`))
           .trim()
           .slice(0, 120) || `${cleanDestination} 패킹 리스트`;
-      const r = await db
-        .prepare(`
-          INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          targetCloset,
-          cleanTitle,
-          cleanDestination,
-          String(start_date).slice(0, 10),
-          String(end_date).slice(0, 10),
-          safeClimate,
-          JSON.stringify(finalItems)
+      let created;
+      try {
+        created = await withClosetWrite(
+          db,
+          buildClosetWriteOptions(req, targetCloset, 'editor'),
+          async (conn) => {
+            const r = await conn
+              .prepare(`
+                INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+              `)
+              .run(
+                targetCloset,
+                cleanTitle,
+                cleanDestination,
+                String(start_date).slice(0, 10),
+                String(end_date).slice(0, 10),
+                safeClimate,
+                JSON.stringify(finalItems)
+              );
+            return conn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(r.lastInsertRowid);
+          }
         );
-
-      const created = await db.prepare('SELECT * FROM packing_lists WHERE id = ?').get(r.lastInsertRowid);
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
       const listObj = {
         ...created,
         climate: safeClimate,
@@ -339,35 +357,62 @@ export function registerPackingListRoutes(router, deps) {
       }
 
       const ctx = await loadClosetContextForPacking(existing.closet_owner);
-      let items = normalizePackingItems(
-        safeParseJsonArray(existing.items_json, []),
-        ctx.ownedMap
-      );
+      let patchOutcome;
+      try {
+        patchOutcome = await withClosetWrite(
+          db,
+          buildClosetWriteOptions(req, existing.closet_owner, 'editor'),
+          async (conn) => {
+            const fresh = await conn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
+            if (!fresh) return { notFound: true };
+            if (fresh.closet_owner !== existing.closet_owner) {
+              await withClosetWrite(
+                db,
+                buildClosetWriteOptions(req, fresh.closet_owner, 'editor', { tx: conn }),
+                () => {}
+              );
+            }
+            let items = normalizePackingItems(
+              safeParseJsonArray(fresh.items_json, []),
+              ctx.ownedMap
+            );
 
-      if (Array.isArray(req.body?.items)) {
-        items = normalizePackingItems(req.body.items, ctx.ownedMap);
-      } else if (req.body?.toggleKey) {
-        const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
-        if (toggleKey) {
-          items = items.map((it) => {
-            if (it.key !== toggleKey) return it;
-            const nextChecked = !(it.checked ?? it.packed);
-            return { ...it, checked: nextChecked, packed: nextChecked };
-          });
+            if (Array.isArray(req.body?.items)) {
+              items = normalizePackingItems(req.body.items, ctx.ownedMap);
+            } else if (req.body?.toggleKey) {
+              const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
+              if (toggleKey) {
+                items = items.map((it) => {
+                  if (it.key !== toggleKey) return it;
+                  const nextChecked = !(it.checked ?? it.packed);
+                  return { ...it, checked: nextChecked, packed: nextChecked };
+                });
+              }
+            }
+
+            await conn
+              .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
+              .run(JSON.stringify(items), id);
+            return { notFound: false, fresh, items };
+          }
+        );
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ error: err.message, code: err.code });
         }
+        throw err;
+      }
+      if (patchOutcome.notFound) {
+        return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
       }
 
-      await db
-        .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
-        .run(JSON.stringify(items), id);
-
-      const safeClimate = sanitizeSafeClimate(existing.climate);
+      const safeClimate = sanitizeSafeClimate(patchOutcome.fresh.climate);
       const reqLang = String(req.body?.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
       res.json({
         ok: true,
-        items,
+        items: patchOutcome.items,
         a2uiMessages: buildTravelPackingA2uiSurface({
-          list: { ...existing, climate: safeClimate, items },
+          list: { ...patchOutcome.fresh, climate: safeClimate, items: patchOutcome.items },
           garments: ctx.garments,
           unwashedGarmentIds: ctx.unwashedGarmentIds,
           lang: reqLang,
@@ -390,7 +435,34 @@ export function registerPackingListRoutes(router, deps) {
       if (!canWriteClosetOwner(req, existing.closet_owner)) {
         return res.status(403).json({ error: '다른 사용자의 패킹 리스트는 삭제할 수 없습니다.' });
       }
-      await db.prepare('DELETE FROM packing_lists WHERE id = ?').run(id);
+      let deleteOutcome;
+      try {
+        deleteOutcome = await withClosetWrite(
+          db,
+          buildClosetWriteOptions(req, existing.closet_owner, 'editor'),
+          async (conn) => {
+            const fresh = await conn.prepare('SELECT closet_owner FROM packing_lists WHERE id = ?').get(id);
+            if (!fresh) return { notFound: true };
+            if (fresh.closet_owner !== existing.closet_owner) {
+              await withClosetWrite(
+                db,
+                buildClosetWriteOptions(req, fresh.closet_owner, 'editor', { tx: conn }),
+                () => {}
+              );
+            }
+            await conn.prepare('DELETE FROM packing_lists WHERE id = ?').run(id);
+            return { notFound: false };
+          }
+        );
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
+      if (deleteOutcome.notFound) {
+        return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
+      }
       res.json({ ok: true });
     }
   );

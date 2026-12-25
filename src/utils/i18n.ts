@@ -1203,6 +1203,8 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
   '본인의 기본 옷장을 공유 중입니다. 다른 멤버를 먼저 내보낸 뒤 개인 옷장으로 되돌려 주세요.':
     'Remove other members first before returning your default closet to personal.',
   '옷장 관리자만 멤버를 내보낼 수 있습니다.': 'Only the closet owner can remove members.',
+  '공유 옷장에서 나갔거나 권한이 바뀌어 저장하지 못했습니다.':
+    'Not saved: you are no longer in this shared closet, or your role changed.',
   '사고 싶은 옷에 담긴 아이템만 구매 완료로 옮길 수 있습니다.':
     'Only items from your private wishlist can be moved as purchased.',
   '선택한 옷장에 옮길 권한이 없습니다.': 'You do not have permission to move items to that closet.',
@@ -1210,6 +1212,8 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
     'Mark wishlist items as purchased before logging wears.',
   '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.':
     'Wishlist items cannot be logged on your wear calendar.',
+  '다른 사용자의 옷은 착용 캘린더에 기록할 수 없습니다.':
+    "Other users' garments cannot be logged on your wear calendar.",
   '미래 날짜는 예정으로만 기록할 수 있어요.': 'Future dates can only be saved as planned.',
   '선택한 옷이나 코디를 사용할 수 없어요.': 'None of the selected items or outfit can be used.',
   '착용한 옷이나 코디를 1개 이상 선택해 주세요.': 'Please select at least one item or outfit.',

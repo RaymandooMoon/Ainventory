@@ -13,7 +13,12 @@
 
 import { resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import { resolveQuotaUserIdForUser } from '../onboardingDemoAccount.js';
-import { isWishlistClosetKey } from '../closetService.js';
+import {
+  buildClosetWriteOptions,
+  isClosetAccessRevokedError,
+  isWishlistClosetKey,
+  withClosetWrite,
+} from '../closetService.js';
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
 import {
@@ -30,8 +35,9 @@ import {
 function toSafeIngestErrorMessage(err, status, fallback) {
   return status >= 400 &&
     status < 500 &&
+    err?.clientSafe === true &&
     typeof err?.message === 'string' &&
-    !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
+    err.message.trim()
     ? err.message
     : fallback;
 }
@@ -85,44 +91,57 @@ export function registerGarmentIngestRoutes(router, deps) {
         ? SAMPLE_CAPSULE_CATALOG.filter((s) => normalizedKeySet.has(s.key))
         : SAMPLE_CAPSULE_CATALOG;
 
-    const imported = await db.transaction(async () => {
-      const insertStmt = db.prepare(`
-        INSERT INTO garments (
-          closet_owner, name, category, subcategory, color_name, color_hex,
-          seasons, min_temp, max_temp, water_resistant, formality,
-          brand, price, wear_count, status, image_url, notes,
-          fabric, slot_key, base_glb, physics_preset, custom_texture
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, '샘플 캡슐에서 가져온 아이템', ?, ?, ?, ?, 0)
-      `);
+    let imported;
+    try {
+      imported = await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetOwner, 'editor'),
+        async (txDb) => {
+          const conn = txDb || db;
+          const insertStmt = conn.prepare(`
+            INSERT INTO garments (
+              closet_owner, name, category, subcategory, color_name, color_hex,
+              seasons, min_temp, max_temp, water_resistant, formality,
+              brand, price, wear_count, status, image_url, notes,
+              fabric, slot_key, base_glb, physics_preset, custom_texture
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, '샘플 캡슐에서 가져온 아이템', ?, ?, ?, ?, 0)
+          `);
 
-      const rows = [];
-      for (const item of selected) {
-        const spec = resolveManifestSlotAndGlb(item.category, item.subcategory);
-        const r = await insertStmt.run(
-          closetOwner,
-          item.name,
-          item.category,
-          item.subcategory,
-          item.color_name,
-          item.color_hex,
-          JSON.stringify(item.seasons),
-          item.min_temp,
-          item.max_temp,
-          item.water_resistant ? 1 : 0,
-          item.formality,
-          item.brand,
-          item.price,
-          item.image_url,
-          item.fabric || 'cotton',
-          spec.slotKey,
-          spec.baseGlb,
-          spec.physicsPreset
-        );
-        const row = await db.prepare('SELECT * FROM garments WHERE id = ?').get(r.lastInsertRowid);
-        if (row) rows.push(parseGarmentRow(row));
+          const rows = [];
+          for (const item of selected) {
+            const spec = resolveManifestSlotAndGlb(item.category, item.subcategory);
+            const r = await insertStmt.run(
+              closetOwner,
+              item.name,
+              item.category,
+              item.subcategory,
+              item.color_name,
+              item.color_hex,
+              JSON.stringify(item.seasons),
+              item.min_temp,
+              item.max_temp,
+              item.water_resistant ? 1 : 0,
+              item.formality,
+              item.brand,
+              item.price,
+              item.image_url,
+              item.fabric || 'cotton',
+              spec.slotKey,
+              spec.baseGlb,
+              spec.physicsPreset
+            );
+            const row = await conn.prepare('SELECT * FROM garments WHERE id = ?').get(r.lastInsertRowid);
+            if (row) rows.push(parseGarmentRow(row));
+          }
+          return rows;
+        }
+      );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
       }
-      return rows;
-    });
+      throw err;
+    }
 
     res.status(201).json({ ok: true, count: imported.length, garments: imported });
   });
@@ -182,15 +201,12 @@ export function registerGarmentIngestRoutes(router, deps) {
       });
     } catch (err) {
       const status = Number(err?.status) || 500;
-      const safeClientMsg =
-        status >= 400 &&
-        status < 500 &&
-        typeof err?.message === 'string' &&
-        !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
-          ? err.message
-          : 'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
       res.status(status).json({
-        error: safeClientMsg,
+        error: toSafeIngestErrorMessage(
+          err,
+          status,
+          'AI 의류 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+        ),
       });
     }
   });
@@ -275,15 +291,12 @@ export function registerGarmentIngestRoutes(router, deps) {
       res.json({ ok: true, ...result });
     } catch (err) {
       const status = Number(err?.status) || 500;
-      const safeClientMsg =
-        status >= 400 &&
-        status < 500 &&
-        typeof err?.message === 'string' &&
-        !/[A-Z0-9_]{4,}_(?:KEY|TOKEN|SECRET)/.test(err.message)
-          ? err.message
-          : 'AI 스튜디오 배경 제거 보정 중 일시적인 오류가 발생했습니다.';
       res.status(status).json({
-        error: safeClientMsg,
+        error: toSafeIngestErrorMessage(
+          err,
+          status,
+          'AI 스튜디오 배경 제거 보정 중 일시적인 오류가 발생했습니다.'
+        ),
       });
     }
   });
