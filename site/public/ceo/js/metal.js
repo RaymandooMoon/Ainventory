@@ -294,9 +294,11 @@ load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fil
 if(be.check&&!await be.check().catch(()=>false)){fresh();be=null;try{be=GL()}catch(e){}if(!be)return;W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
 watch(be);frame(0);root.classList.add('live');root.dataset.metal=be.name;
 let jobs=[1,2,3,4,5,7];const rest=()=>{if(jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
-let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7;
+let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
 const stepQ=(n,raw)=>{
+ /* another scene costs something else: measure afresh, and test a capped device again, twice at most */
+ if(zone!==scene){scene=zone;iv.length=0;probe=null;goodSince=0;if(capped&&again>0){again--;capped=0}}
  iv.push(raw);if(iv.length>45)iv.shift();
  const{med,lg}=stats();qMed=med;qLong=lg;window.__quality={step:qStep,median:med,long:lg};
  if(iv.length<45)return;
