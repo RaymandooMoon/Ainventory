@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { faceLibraryLogOff } from './scripts/viteFaceLibraryLogOff.mjs';
 import {
   defineConfig,
   loadEnv,
@@ -259,7 +260,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [tailwindcss(), react(), ainventoryBackendPlugin()],
+    plugins: [faceLibraryLogOff(), tailwindcss(), react(), ainventoryBackendPlugin()],
     optimizeDeps: {
       exclude: ['@imgly/background-removal', 'onnxruntime-web'],
     },

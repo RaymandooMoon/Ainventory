@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { faceLibraryLogOff } from './scripts/viteFaceLibraryLogOff.mjs';
 import {
   defineConfig,
   loadEnv,
@@ -168,6 +169,7 @@ export default defineConfig(({ mode }) => {
     root: rootDir,
     publicDir: path.resolve(rootDir, 'public'),
     plugins: [
+      faceLibraryLogOff(),
       tailwindcss(),
       react(),
       ainventoryBackendPlugin(),
