@@ -88,6 +88,7 @@ export interface StudioWeatherIslandContentProps {
   ) => void;
   readonly onSelectLookVariant: (lookIndex: number, variantIdx: number) => void;
   readonly onOpenMorningLook?: () => void;
+  readonly isSampleOutfitWorn?: boolean;
 }
 
 function formatWeatherEnvMetaText(
@@ -412,7 +413,13 @@ function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { reado
     weather?.reading === 'scenario'
       ? tx(lang, '연출한 날씨예요. 실제 예보가 아니에요.', 'Simulated weather, not a forecast.')
       : weather?.source === 'google'
-        ? tx(lang, '기상 정보 출처: Google Weather', 'Weather source: Google Weather')
+        ? weather.hourlySource === 'open-meteo'
+          ? tx(
+              lang,
+              '기상 정보 출처: Google Weather, Open-Meteo(시간별)',
+              'Weather source: Google Weather, Open-Meteo (hourly)'
+            )
+          : tx(lang, '기상 정보 출처: Google Weather', 'Weather source: Google Weather')
         : weather?.source === 'open-meteo'
           ? tx(
               lang,
@@ -735,6 +742,15 @@ export default function StudioWeatherIslandContent(props: StudioWeatherIslandCon
           onSelectScenario={props.onSelectScenario}
         />
       </div>
+      {props.isSampleOutfitWorn && (
+        <p className="weather-popup-tip" data-sample-outfit-note="true">
+          {tx(
+            resolvedLang,
+            '지금 입은 옷은 날씨와 관계없이 보여 주는 샘플 코디예요. 날씨에 맞춘 코디는 2번과 3번이에요.',
+            'This is a sample outfit shown in any weather. Options 2 and 3 are picked for the weather.'
+          )}
+        </p>
+      )}
       <WeatherLooksSection {...props} resolvedLang={resolvedLang} />
     </div>
   );

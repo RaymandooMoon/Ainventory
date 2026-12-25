@@ -70,10 +70,58 @@ export function resolveEffectiveClientTimeOfDay(date: Date = new Date()): TimeOf
   return readExplicitClientTodOverride() ?? resolveTimeOfDayPhase(date);
 }
 
+interface ZonedDateParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+}
+
+function readZonedDateParts(date: Date, timeZone?: string | null): ZonedDateParts | null {
+  const trimmed = typeof timeZone === 'string' ? timeZone.trim() : '';
+  if (!trimmed) return null;
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: trimmed,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    const parts: Record<string, string> = {};
+    for (const part of formatter.formatToParts(date)) {
+      parts[part.type] = part.value;
+    }
+    if (!parts.year || !parts.month || !parts.day || !parts.hour || !parts.minute) return null;
+    const year = Number(parts.year);
+    const month = Number(parts.month);
+    const day = Number(parts.day);
+    const rawHour = Number(parts.hour);
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const minute = Number(parts.minute);
+    if (
+      !Number.isInteger(year) ||
+      !Number.isInteger(month) ||
+      !Number.isInteger(day) ||
+      !Number.isInteger(hour) ||
+      !Number.isInteger(minute)
+    ) {
+      return null;
+    }
+    return { year, month, day, hour, minute };
+  } catch {
+    return null;
+  }
+}
+
 export function formatWeatherCapsuleDateTime(
   dateInput: Date | number = new Date(),
   dayTarget: WeatherDayTarget = 'today',
-  lang: 'ko' | 'en' = 'ko'
+  lang: 'ko' | 'en' = 'ko',
+  timeZone?: string | null
 ): string {
   const baseDate =
     typeof dateInput === 'number'
@@ -82,18 +130,34 @@ export function formatWeatherCapsuleDateTime(
         ? new Date()
         : new Date(dateInput.getTime());
 
-  const hh = String(baseDate.getHours()).padStart(2, '0');
-  const mm = String(baseDate.getMinutes()).padStart(2, '0');
-  const timeText = `${hh}:${mm}`;
+  const zoned = readZonedDateParts(baseDate, timeZone);
+  let month: number;
+  let day: number;
+  let weekdayIdx: number;
+  let hh: string;
+  let mm: string;
 
-  const targetDate = new Date(baseDate.getTime());
-  if (dayTarget === 'tomorrow') {
-    targetDate.setDate(targetDate.getDate() + 1);
+  if (zoned) {
+    const dayOffset = dayTarget === 'tomorrow' ? 1 : 0;
+    const targetUtc = new Date(Date.UTC(zoned.year, zoned.month - 1, zoned.day + dayOffset));
+    month = targetUtc.getUTCMonth() + 1;
+    day = targetUtc.getUTCDate();
+    weekdayIdx = targetUtc.getUTCDay();
+    hh = String(zoned.hour).padStart(2, '0');
+    mm = String(zoned.minute).padStart(2, '0');
+  } else {
+    hh = String(baseDate.getHours()).padStart(2, '0');
+    mm = String(baseDate.getMinutes()).padStart(2, '0');
+    const targetDate = new Date(baseDate.getTime());
+    if (dayTarget === 'tomorrow') {
+      targetDate.setDate(targetDate.getDate() + 1);
+    }
+    month = targetDate.getMonth() + 1;
+    day = targetDate.getDate();
+    weekdayIdx = targetDate.getDay();
   }
 
-  const month = targetDate.getMonth() + 1;
-  const day = targetDate.getDate();
-  const weekdayIdx = targetDate.getDay();
+  const timeText = `${hh}:${mm}`;
 
   if (lang === 'en') {
     const weekday = EN_WEEKDAYS[weekdayIdx] || 'Mon';

@@ -2871,6 +2871,7 @@ export default function OutfitStudioView({
           onChangeLookStyle={handleChangeLookStyle}
           onApplyRecommendation={handleApplyRecommendation}
           onSelectLookVariant={handleSelectLookVariant}
+          isSampleOutfitWorn={isDemoShowcaseOutfitEquipped}
           onOpenMorningLook={
             isMorningClosetMine &&
             scenarioKey === 'live' &&

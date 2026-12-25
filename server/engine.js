@@ -3,6 +3,7 @@ import {
   HOURLY_FORECAST_PARAM,
   hasSameClockTimeZonesForDate,
   pickHourlyForecastSlots,
+  widenRangeToHours,
 } from '../src/shared/hourlyForecast.js';
 import {
   COLOR_PALETTE,
@@ -1170,8 +1171,13 @@ async function fetchTomorrowWeatherWithRetry(
                 sourceTimezone: hourlyTz,
               })
             : [];
+        const widenedRange =
+          hourlySlots.length > 0
+            ? widenRangeToHours({ ...googleRes.weather, dayTarget: resolvedDayTarget }, hourlySlots)
+            : {};
         const gData = {
           ...googleRes.weather,
+          ...widenedRange,
           source: 'google',
           ...(hourlySlots.length > 0 ? { hourlySlots, hourlySource: 'open-meteo' } : {}),
           ...(airQuality ? { airQuality } : {}),
