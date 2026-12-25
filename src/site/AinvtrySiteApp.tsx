@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -185,6 +185,8 @@ const DEFAULT_UI_ALPHA = 0.5;
 const SITE_MOTION_OVERRIDE_KEY = 'ainvtry_site_3d_motion_override';
 const SITE_VISUAL_STYLE_KEY = 'ainvtry_site_visual';
 const SITE_LANG_KEY = 'ainvtry_site_lang';
+/** Same key as the resume page (/ceo), so both pages open in the mode that was picked last. */
+const SITE_THEME_KEY = 'invtry-site-theme';
 
 function readStoredVisualStyle(): SiteVisualStyle {
   if (typeof window === 'undefined') return 'real';
@@ -219,6 +221,25 @@ function writeStoredSiteLang(lang: SiteLang): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(SITE_LANG_KEY, lang);
+  } catch {
+    // Ignore storage quota/private-mode errors
+  }
+}
+
+function readStoredSiteTheme(): SiteTheme | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.localStorage.getItem(SITE_THEME_KEY);
+    return saved === 'light' || saved === 'dark' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSiteTheme(theme: SiteTheme): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SITE_THEME_KEY, theme);
   } catch {
     // Ignore storage quota/private-mode errors
   }
@@ -328,7 +349,12 @@ function readInitialCoverEmbedConfig(): {
       : 'en';
   return {
     isIrCoverEmbed,
-    theme: rawTheme === 'light' || rawTheme === 'dark' ? rawTheme : 'dark',
+    theme:
+      rawTheme === 'light' || rawTheme === 'dark'
+        ? rawTheme
+        : isIrCoverEmbed
+          ? 'dark'
+          : (readStoredSiteTheme() ?? 'dark'),
     lang:
       rawLang === 'ko' || rawLang === 'en'
         ? rawLang
@@ -688,7 +714,8 @@ export default function AinvtrySiteApp() {
     setUiAlpha(clamped);
   }, []);
 
-  useEffect(() => {
+  // Before the first paint, so a remembered light page does not open dark for a moment.
+  useLayoutEffect(() => {
     document.documentElement.dataset.siteTheme = theme;
     document.documentElement.dataset.siteVisual = visualStyle;
     document.documentElement.lang = lang;
@@ -1074,8 +1101,12 @@ export default function AinvtrySiteApp() {
 
   const handleToggleTheme = useCallback(() => {
     triggerHaptic('selection');
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+    setTheme((prev) => {
+      const next: SiteTheme = prev === 'dark' ? 'light' : 'dark';
+      if (!isIrCoverEmbed) writeStoredSiteTheme(next);
+      return next;
+    });
+  }, [isIrCoverEmbed]);
 
   const handleToggleLang = useCallback(() => {
     triggerHaptic('selection');

@@ -383,7 +383,7 @@ components:
 - 앱 아키텍처/DOM 계약: `src/contracts/carbonDesignContract.ts`
 - 앱 전역 토큰·모션: `src/index.css` (`--bg-*`, `--ink-*`, `--space-*`, `--radius-*`, `--type-*`, `--spring-ease`)
 - 앱 스튜디오 스코프 토큰: `src/styles/atelierTokens.css` (`--atelier-*`)
-- 앱 UI 프리미티브: `src/components/ui/uiPrimitives.css`, `navigation.css`
+- 앱 UI 내비게이션: `src/components/ui/navigation.css` (쓰이지 않던 `uiPrimitives.css`와 그 부품은 2026-12-26에 지움)
 - 공식 사이트(`ainvtry.com`) 토큰·셸·HUD·모달·반응형: `src/site/styles/tokensAndShell.css`, `stageHud.css`, `modalsAndAnalytics.css`, `responsive.css`
 - 공식 사이트 헌장·사이트맵·로드맵: `.stitch/SITE.md`
 - 사전 감사: `.stitch/UX_AUDIT.md`
@@ -644,7 +644,7 @@ components:
   - **Full-Bleed Bottombar Tray**: 저작권, `raymond@ainvtry.com`, 뉴스레터 모달, 개인정보/약관 모달, 세션 분석 차트 모달, 수직 드래그 `Glass %` 슬라이더.
 - **Responsive Breakpoints & Fallbacks**: `<= 1080px`(컴팩트 데스크톱 HUD) · `<= 859px`(태블릿/폴더블 분할 드로어) · `<= 520px`(About 바텀시트) · `<= 359px`(폴드 커버 320px), 전 컨트롤 최소 `44px` 터치 타깃, `html[data-vibrancy-fallback='solid']` 및 `prefers-reduced-transparency` / `prefers-reduced-motion` 완전 지원.
 - **현행 사이트 감사 메모 (차기 Stitch 개선 대상)**:
-  1. Hero에 1차 제품 진입 CTA(`Launch Live Studio`)가 제거되어 `Contact Founder` 보조 버튼만 노출 중이며, 미사용 `HeroVisualProofCard.tsx`(226줄) 및 `.site-hero-proof-*` CSS(~350줄)가 잔존 → `.stitch/next-prompt.md`의 2종 시안으로 정리 예정.
+  1. Hero에 1차 제품 진입 CTA(`Launch Live Studio`)가 제거되어 `Contact Founder` 보조 버튼만 노출 중이며, `.site-hero-proof-*` CSS(~350줄)가 잔존(쓰이지 않던 `HeroVisualProofCard.tsx`는 2026-12-26에 지움) → `.stitch/next-prompt.md`의 2종 시안으로 정리 예정.
   2. `/ir/` IR 사업계획서 링크가 `About -> Model` 최하단에만 위치 → 상단/푸터 발견성 검토.
   3. `SiteStageAnalytics.tsx` 모달에 키보드 `Tab` 포커스 트랩 보강 필요(`SiteNewsletterModal.tsx` 수준과 통일).
 

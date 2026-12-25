@@ -63,7 +63,7 @@ domain: ainvtry.com
 
 ### High Priority (P0)
 - [ ] **Hero Redesign (2 Stitch Variants):** Restore a clear primary conversion CTA (`Launch Live Studio` / `라이브 스튜디오 체험`) on Hero, upgrade the generic editorial italic serif (`Georgia, 'Times New Roman'`) to a modern couture editorial serif (`Instrument Serif` / `Cormorant Garamond` for Latin, Pretendard for Korean), and compare **Variant A (Ultra-Minimal Runway Focus)** vs **Variant B (Asymmetric Editorial Split with live 2D VTON / EXIF -96% proof)**.
-- [ ] **Dead Code & CSS Hygiene:** After user selects Hero Variant A or B, either cleanly remove orphaned `src/site/HeroVisualProofCard.tsx` + ~350 lines of unused `.site-hero-proof-*` CSS (Variant A) or re-architect it to match the approved Variant B Stitch screen.
+- [ ] **Dead Code & CSS Hygiene:** After user selects Hero Variant A or B, either cleanly remove the ~350 lines of unused `.site-hero-proof-*` CSS (Variant A; `HeroVisualProofCard.tsx` was removed 2026-12-26) or re-architect it to match the approved Variant B Stitch screen.
 - [ ] **Stitch Design System Sync:** Upload the updated `.stitch/DESIGN.md` (now covering both App v5 and Official Site Spatial Editorial Noir) to Stitch project `11505180160165595336` via `upload-to-stitch` + `manage-design-system` (non-destructive versioned asset) and populate `.stitch/metadata.json` via `get_project`.
 
 ### Medium Priority (P1)
