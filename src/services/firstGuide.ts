@@ -75,6 +75,21 @@ export interface BilingualText {
   en: string;
 }
 
+export interface CalendarEntryWearLike {
+  status?: string | null;
+  item_ids?: readonly (number | string)[] | null;
+  outfit_id?: number | string | null;
+}
+
+export type FirstGuideActionKind =
+  | 'add_clothes'
+  | 'go_outfits'
+  | 'confirm_look'
+  | 'open_today_record'
+  | 'complete_stats'
+  | 'go_stats'
+  | 'noop';
+
 export interface FirstGuidePresentation {
   step: 'look' | 'record' | 'result';
   progress: { current: number; total: number };
@@ -83,6 +98,7 @@ export interface FirstGuidePresentation {
   message: BilingualText;
   cta: BilingualText;
   ctaDisabled: boolean;
+  ctaAction?: FirstGuideActionKind;
   skipLabel: BilingualText;
   regionLabel: BilingualText;
 }
@@ -165,12 +181,51 @@ function getDefaultSessionStorage(): FirstGuideStorageLike | null {
   }
 }
 
+export function isEmptyClosetCount(garmentCount?: number | null): boolean {
+  return typeof garmentCount === 'number' && Number.isFinite(garmentCount) && garmentCount <= 0;
+}
+
+export function isWornCalendarEntryWithActivity(
+  entry: CalendarEntryWearLike | null | undefined
+): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  if (String(entry.status ?? '').trim().toLowerCase() !== 'worn') return false;
+  const hasGarment = sanitizeGuideItemIds(entry.item_ids).length > 0;
+  const rawOutfitId = entry.outfit_id;
+  const outfitId =
+    rawOutfitId === null ||
+    rawOutfitId === undefined ||
+    (typeof rawOutfitId === 'string' && rawOutfitId.trim() === '')
+      ? NaN
+      : Number(rawOutfitId);
+  const hasOutfit = Number.isFinite(outfitId) && outfitId > 0;
+  return hasGarment || hasOutfit;
+}
+
+export function countWornCalendarEntriesWithActivity(
+  entries: readonly (CalendarEntryWearLike | null | undefined)[] | null | undefined
+): number {
+  if (!Array.isArray(entries)) return 0;
+  let count = 0;
+  for (const entry of entries) {
+    if (isWornCalendarEntryWithActivity(entry)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function hasExistingWearActivity(input: {
   garments?: readonly (GarmentWearLike | null | undefined)[] | null;
+  calendarEntries?: readonly (CalendarEntryWearLike | null | undefined)[] | null;
   calendarEntryCount?: number | null;
 }): boolean {
-  const entryCount = Number(input.calendarEntryCount ?? 0);
-  if (Number.isFinite(entryCount) && entryCount > 0) return true;
+  if (Array.isArray(input.calendarEntries)) {
+    if (countWornCalendarEntriesWithActivity(input.calendarEntries) > 0) return true;
+  } else {
+    const entryCount = Number(input.calendarEntryCount ?? 0);
+    if (Number.isFinite(entryCount) && entryCount > 0) return true;
+  }
   const list = Array.isArray(input.garments) ? input.garments : [];
   return list.some((g) => isGarmentWorn(g));
 }
@@ -180,6 +235,7 @@ export function createInitialFirstGuideState(options: {
   hasExistingWearRecord?: boolean;
   hasExistingCalendarEntry?: boolean;
   garments?: readonly (GarmentWearLike | null | undefined)[] | null;
+  calendarEntries?: readonly (CalendarEntryWearLike | null | undefined)[] | null;
   calendarEntryCount?: number | null;
   now?: string;
 } = {}): FirstGuideState {
@@ -190,6 +246,7 @@ export function createInitialFirstGuideState(options: {
         options.hasExistingCalendarEntry ||
         hasExistingWearActivity({
           garments: options.garments,
+          calendarEntries: options.calendarEntries,
           calendarEntryCount: options.calendarEntryCount,
         })
     );
@@ -727,13 +784,32 @@ export function buildFirstGuideResultMessage(
   };
 }
 
+export function resolveFirstGuideAction(input: {
+  step: FirstGuideStep | null | undefined;
+  activeTab: string;
+  hasCurrentLook: boolean;
+  garmentCount?: number | null;
+  isStatsScreenShown?: boolean;
+}): FirstGuideActionKind {
+  const { step, activeTab, hasCurrentLook, garmentCount, isStatsScreenShown } = input;
+  if (step === 'look') {
+    if (isEmptyClosetCount(garmentCount)) return 'add_clothes';
+    if (activeTab !== 'outfits') return 'go_outfits';
+    return hasCurrentLook ? 'confirm_look' : 'noop';
+  }
+  if (step === 'record') return 'open_today_record';
+  if (step === 'result') return isStatsScreenShown ? 'complete_stats' : 'go_stats';
+  return 'noop';
+}
+
 export function getFirstGuidePresentation(input: {
   state: FirstGuideState;
   isSample: boolean;
   activeTab: string;
   hasCurrentLook: boolean;
+  garmentCount?: number;
 }): FirstGuidePresentation | null {
-  const { state, isSample, activeTab, hasCurrentLook } = input;
+  const { state, isSample, activeTab, hasCurrentLook, garmentCount } = input;
   const progress = resolveFirstGuideProgress(state.step);
   if (!progress || state.step === 'done' || state.step === 'dismissed') {
     return null;
@@ -747,6 +823,24 @@ export function getFirstGuidePresentation(input: {
   const progressLabel = `${progress.current}/${progress.total}`;
 
   if (state.step === 'look') {
+    if (isEmptyClosetCount(garmentCount)) {
+      return {
+        step: 'look',
+        progress,
+        progressLabel,
+        sampleLabel,
+        message: {
+          ko: '마음에 드는 코디를 입혀 보세요',
+          en: 'Put together a look you like',
+        },
+        cta: { ko: '옷 추가하기', en: 'Add clothes' },
+        ctaDisabled: false,
+        ctaAction: 'add_clothes',
+        skipLabel,
+        regionLabel,
+      };
+    }
+
     const isOnOutfits = activeTab === 'outfits';
     const cta: BilingualText = !isOnOutfits
       ? { ko: '코디 화면 보기', en: 'Go to Outfits' }
@@ -765,6 +859,7 @@ export function getFirstGuidePresentation(input: {
       },
       cta,
       ctaDisabled: isOnOutfits && !hasCurrentLook,
+      ctaAction: !isOnOutfits ? 'go_outfits' : hasCurrentLook ? 'confirm_look' : 'noop',
       skipLabel,
       regionLabel,
     };
@@ -782,6 +877,7 @@ export function getFirstGuidePresentation(input: {
       },
       cta: { ko: '오늘 기록하기', en: 'Log today' },
       ctaDisabled: false,
+      ctaAction: 'open_today_record',
       skipLabel,
       regionLabel,
     };
@@ -795,6 +891,7 @@ export function getFirstGuidePresentation(input: {
     message: buildFirstGuideResultMessage(state.result, isSample),
     cta: { ko: '내 통계 보기', en: 'View stats' },
     ctaDisabled: false,
+    ctaAction: 'go_stats',
     skipLabel,
     regionLabel,
   };

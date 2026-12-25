@@ -144,6 +144,7 @@ import {
   doesSaveEventMatchScope,
   hasExistingWearActivity,
   loadStoredFirstGuideState,
+  resolveFirstGuideAction,
   saveFirstGuideState,
   transitionFirstGuideState,
 } from './services/firstGuide.ts';
@@ -176,6 +177,7 @@ import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
 
 const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.jsx'));
+const AddGarmentModal = lazyWithChunkRetry(() => import('./components/AddGarmentModal.jsx'));
 const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.jsx'));
 const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.jsx'));
 const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.jsx'));
@@ -483,6 +485,7 @@ export default function App() {
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
+  const [firstGuideAddModalOpen, setFirstGuideAddModalOpen] = useState(false);
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
   const [premiumCbtUpgradeModalMounted, setPremiumCbtUpgradeModalMounted] = useState(false);
@@ -1473,7 +1476,7 @@ export default function App() {
             : [];
         const initial = createInitialFirstGuideState({
           isSample: false,
-          calendarEntryCount: entryList.length,
+          calendarEntries: entryList,
         });
         if (initial.step === 'done') {
           saveFirstGuideState(firstGuideScope, initial);
@@ -1825,11 +1828,23 @@ export default function App() {
   const handleFirstGuideAction = useCallback(() => {
     const step = activeFirstGuideState?.step;
     if (step === 'look') {
-      if (activeTab !== 'outfits') {
+      const action = resolveFirstGuideAction({
+        step,
+        activeTab,
+        hasCurrentLook: activeLookItemIds.length > 0,
+        garmentCount: activeGarments.length,
+        isStatsScreenShown,
+      });
+      if (action === 'add_clothes') {
+        if (!guardUserPermission(user, 'btn:closet:add')) return;
+        setFirstGuideAddModalOpen(true);
+        return;
+      }
+      if (action === 'go_outfits') {
         navigateTab('outfits');
         return;
       }
-      if (activeLookItemIds.length > 0) {
+      if (action === 'confirm_look') {
         applyFirstGuideEvent({ type: 'LOOK_CONFIRMED', itemIds: activeLookItemIds });
       }
       return;
@@ -1850,9 +1865,11 @@ export default function App() {
     activeFirstGuideState?.step,
     activeTab,
     activeLookItemIds,
+    activeGarments.length,
     applyFirstGuideEvent,
     isStatsScreenShown,
     navigateTab,
+    user,
   ]);
 
   const handleStatsViewed = useCallback(() => {
@@ -2385,6 +2402,7 @@ export default function App() {
       accountSheetOpen ||
       megascansLabOpen ||
       sampleImportOpen ||
+      firstGuideAddModalOpen ||
       sharedClosetModalOpen ||
       Boolean(pendingInviteToken) ||
       permissionDeniedDetail !== null
@@ -2685,6 +2703,7 @@ export default function App() {
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
     setClosetAiSheetOpen(false);
+    setFirstGuideAddModalOpen(false);
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
     clearCachedClosetAiHistory(user?.id);
@@ -2726,6 +2745,7 @@ export default function App() {
     setClosetAiSheetOpen(false);
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
+    setFirstGuideAddModalOpen(false);
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
     setStoredToken(null);
@@ -3071,6 +3091,7 @@ export default function App() {
       accountSheetOpen ||
       megascansLabOpen ||
       sampleImportOpen ||
+      firstGuideAddModalOpen ||
       sharedClosetModalOpen ||
       closetAiSheetOpen ||
       proSubscriptionModalOpen ||
@@ -3445,6 +3466,7 @@ export default function App() {
           lang={lang}
           activeTab={activeTab}
           hasCurrentLook={activeLookItemIds.length > 0}
+          garmentCount={activeGarments.length}
           onPrimaryAction={handleFirstGuideAction}
           onDismiss={handleFirstGuideDismiss}
         />
@@ -3602,6 +3624,24 @@ export default function App() {
         targetOwner={activeCloset}
         onImported={handleClosetUpdated}
       />
+
+      {firstGuideAddModalOpen && (
+        <Suspense fallback={null}>
+          <AddGarmentModal
+            open={firstGuideAddModalOpen}
+            activeCloset={activeCloset}
+            realClosetKey={activeCloset}
+            isWishlistMode={false}
+            isSharedCloset={activeRealClosetMeta?.closetType === 'shared'}
+            lang={lang}
+            onClose={() => setFirstGuideAddModalOpen(false)}
+            onRegistered={(created, _savedToWishlist, xpAwards) => {
+              handleGarmentRegistered(created, false, xpAwards);
+            }}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
 
       <PermissionDeniedModal
         open={Boolean(permissionDeniedDetail)}

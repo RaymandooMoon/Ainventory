@@ -14,6 +14,7 @@ interface FirstGuideBarProps {
   lang?: string;
   activeTab: string;
   hasCurrentLook: boolean;
+  garmentCount?: number;
   onPrimaryAction: () => void;
   onDismiss: () => void;
 }
@@ -24,6 +25,7 @@ export default function FirstGuideBar({
   lang = 'ko',
   activeTab,
   hasCurrentLook,
+  garmentCount,
   onPrimaryAction,
   onDismiss,
 }: FirstGuideBarProps) {
@@ -32,6 +34,7 @@ export default function FirstGuideBar({
     isSample,
     activeTab,
     hasCurrentLook,
+    garmentCount,
   });
 
   const step = presentation?.step ?? null;

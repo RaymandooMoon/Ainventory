@@ -1,0 +1,300 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BATCH_CATEGORY_OPTIONS,
+  BATCH_NEEDS_REVIEW_MESSAGE,
+  applyBatchRowCategorySelection,
+  applyVisionAnalysisResult,
+  buildBatchGarmentPayload,
+  buildBatchRowMutationId,
+  createEmptyBatchRow,
+  getBatchRowCounts,
+  getSubmittableBatchRows,
+  isBatchRowSubmittable,
+  markBatchRowReadFailed,
+  markBatchRowSaveFailed,
+  markBatchRowSaved,
+  nextBatchCategoryInCycle,
+  parseVisionCategory,
+  shouldCloseBatchSheetAfterSubmit,
+} from '../../src/services/batchUploadRows.ts';
+import { WARDROBE_CATEGORY_OPTIONS } from '../../src/contracts/carbonDesignContract.ts';
+
+test('parseVisionCategory maps known categories and returns null instead of guessing', () => {
+  assert.equal(parseVisionCategory('outer'), 'outer');
+  assert.equal(parseVisionCategory('Outerwear'), 'outer');
+  assert.equal(parseVisionCategory('top'), 'top');
+  assert.equal(parseVisionCategory('dress'), 'top');
+  assert.equal(parseVisionCategory('bottoms'), 'bottom');
+  assert.equal(parseVisionCategory('footwear'), 'shoes');
+  assert.equal(parseVisionCategory('accessories'), 'accessory');
+  assert.equal(parseVisionCategory('jewelry'), 'accessory');
+
+  assert.equal(parseVisionCategory(''), null);
+  assert.equal(parseVisionCategory('   '), null);
+  assert.equal(parseVisionCategory(null), null);
+  assert.equal(parseVisionCategory(undefined), null);
+  assert.equal(parseVisionCategory('unknown-type'), null);
+});
+
+test('BATCH_CATEGORY_OPTIONS reuses the app category keys', () => {
+  assert.deepEqual(
+    BATCH_CATEGORY_OPTIONS.map((c) => c.key),
+    WARDROBE_CATEGORY_OPTIONS.map((c) => c.key)
+  );
+});
+
+test('createEmptyBatchRow starts with no invented attributes', () => {
+  const row = createEmptyBatchRow({
+    id: 'batch-1',
+    fileName: 'coat.jpg',
+    preparingLabel: 'Preparing',
+  });
+  assert.equal(row.status, 'processing');
+  assert.equal(row.category, null);
+  assert.equal(row.subcategory, '');
+  assert.equal(row.colorName, '');
+  assert.equal(row.colorHex, '');
+  assert.equal(row.fabric, '');
+  assert.deepEqual(row.seasons, []);
+  assert.equal(row.name, '');
+  assert.equal(row.brand, '');
+});
+
+test('failed or empty vision analysis marks row needs_review with empty attributes and exact copy', () => {
+  const base = createEmptyBatchRow({
+    id: 'row-fail',
+    fileName: 'photo.jpg',
+    preparingLabel: 'Preparing',
+  });
+
+  for (const analysis of [null, undefined, {}, { category: '  ', color_name: '   ' }, { category: 'mystery' }]) {
+    const koRow = applyVisionAnalysisResult(base, {
+      cutoutUrl: 'data:image/webp;base64,abc',
+      analysis,
+      lang: 'ko',
+    });
+    assert.equal(koRow.status, 'needs_review');
+    assert.equal(koRow.failureKind, 'analysis');
+    assert.equal(koRow.errorMessage, BATCH_NEEDS_REVIEW_MESSAGE.ko);
+    assert.equal(koRow.category, null);
+    assert.equal(koRow.subcategory, '');
+    assert.equal(koRow.colorName, '');
+    assert.equal(koRow.colorHex, '');
+    assert.equal(koRow.fabric, '');
+    assert.deepEqual(koRow.seasons, []);
+    assert.equal(koRow.name, '');
+
+    const enRow = applyVisionAnalysisResult(base, {
+      cutoutUrl: 'data:image/webp;base64,abc',
+      analysis,
+      lang: 'en',
+    });
+    assert.equal(enRow.status, 'needs_review');
+    assert.equal(enRow.errorMessage, BATCH_NEEDS_REVIEW_MESSAGE.en);
+  }
+});
+
+test('partial vision analysis leaves missing fields empty and requires category before ready', () => {
+  const base = createEmptyBatchRow({
+    id: 'row-partial',
+    fileName: 'jacket.jpg',
+    preparingLabel: 'Preparing',
+  });
+
+  const missingCategory = applyVisionAnalysisResult(base, {
+    cutoutUrl: 'data:image/webp;base64,abc',
+    analysis: { color_name: '네이비', brand: 'Studio' },
+    lang: 'ko',
+  });
+  assert.equal(missingCategory.status, 'needs_review');
+  assert.equal(missingCategory.category, null);
+  assert.equal(missingCategory.colorName, '네이비');
+  assert.equal(missingCategory.brand, 'Studio');
+  assert.equal(missingCategory.colorHex, '');
+  assert.equal(missingCategory.fabric, '');
+  assert.deepEqual(missingCategory.seasons, []);
+
+  const hasCategoryOnly = applyVisionAnalysisResult(base, {
+    cutoutUrl: 'data:image/webp;base64,abc',
+    analysis: { category: 'outer', name_ko: '트렌치 코트' },
+    lang: 'ko',
+  });
+  assert.equal(hasCategoryOnly.status, 'ready');
+  assert.equal(hasCategoryOnly.category, 'outer');
+  assert.equal(hasCategoryOnly.name, '트렌치 코트');
+  assert.equal(hasCategoryOnly.subcategory, '');
+  assert.equal(hasCategoryOnly.colorName, '');
+  assert.equal(hasCategoryOnly.colorHex, '');
+  assert.equal(hasCategoryOnly.fabric, '');
+  assert.deepEqual(hasCategoryOnly.seasons, []);
+});
+
+test('picking a category makes needs_review ready without inventing colour, material, or season', () => {
+  const reviewRow = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'r1', fileName: 'a.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,aaa', analysis: null, lang: 'en' }
+  );
+  assert.equal(getBatchRowCounts([reviewRow]).submitCount, 0);
+  assert.equal(isBatchRowSubmittable(reviewRow), false);
+
+  const selected = applyBatchRowCategorySelection(reviewRow, 'bottom', 'en');
+  assert.equal(selected.status, 'ready');
+  assert.equal(selected.category, 'bottom');
+  assert.equal(selected.subcategory, '');
+  assert.equal(selected.colorName, '');
+  assert.equal(selected.colorHex, '');
+  assert.equal(selected.fabric, '');
+  assert.deepEqual(selected.seasons, []);
+  assert.equal(selected.errorMessage, undefined);
+  assert.equal(getBatchRowCounts([selected]).submitCount, 1);
+
+  // Switching category on a ready row with an analyzed subcategory clears the mismatched subcategory.
+  const withSub = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'r2', fileName: 'b.jpg', preparingLabel: 'Preparing' }),
+    {
+      cutoutUrl: 'data:image/webp;base64,bbb',
+      analysis: { category: 'outer', subcategory: 'coat' },
+      lang: 'ko',
+    }
+  );
+  const switched = applyBatchRowCategorySelection(withSub, 'shoes', 'ko');
+  assert.equal(switched.category, 'shoes');
+  assert.equal(switched.subcategory, '');
+  assert.equal(nextBatchCategoryInCycle(null), BATCH_CATEGORY_OPTIONS[0].key);
+  assert.equal(nextBatchCategoryInCycle('accessory'), BATCH_CATEGORY_OPTIONS[0].key);
+
+  // Changing category on a save-failed row keeps its save-error status so it remains retryable.
+  const saveFailed = markBatchRowSaveFailed(selected, 'Server error', 'en');
+  const recategorized = applyBatchRowCategorySelection(saveFailed, 'outer', 'en');
+  assert.equal(recategorized.status, 'error');
+  assert.equal(recategorized.failureKind, 'save');
+  assert.equal(recategorized.errorMessage, 'Server error');
+});
+
+test('counts and submit list include ready plus save-failed rows and exclude saved, in-flight, review, processing, and read-failed rows', () => {
+  const ready = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'ready', fileName: '1.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,1', analysis: { category: 'top' }, lang: 'ko' }
+  );
+  const saveFailed = markBatchRowSaveFailed(
+    applyVisionAnalysisResult(
+      createEmptyBatchRow({ id: 'save_err', fileName: '2.jpg', preparingLabel: 'Preparing' }),
+      { cutoutUrl: 'data:image/webp;base64,2', analysis: { category: 'bottom' }, lang: 'ko' }
+    ),
+    '일시적 오류',
+    'ko'
+  );
+  const saved = markBatchRowSaved(
+    applyVisionAnalysisResult(
+      createEmptyBatchRow({ id: 'saved', fileName: '3.jpg', preparingLabel: 'Preparing' }),
+      { cutoutUrl: 'data:image/webp;base64,3', analysis: { category: 'shoes' }, lang: 'ko' }
+    ),
+    'ko'
+  );
+  const needsReview = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'review', fileName: '4.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,4', analysis: null, lang: 'ko' }
+  );
+  const processing = createEmptyBatchRow({
+    id: 'proc',
+    fileName: '5.jpg',
+    preparingLabel: 'Preparing',
+  });
+  const readFailed = markBatchRowReadFailed(
+    createEmptyBatchRow({ id: 'read_err', fileName: '6.jpg', preparingLabel: 'Preparing' }),
+    '사진을 읽지 못했어요.',
+    'ko'
+  );
+
+  const all = [ready, saveFailed, saved, needsReview, processing, readFailed];
+  const counts = getBatchRowCounts(all);
+  assert.equal(counts.total, 6);
+  assert.equal(counts.readyCount, 1);
+  assert.equal(counts.failedSaveCount, 1);
+  assert.equal(counts.submitCount, 2);
+  assert.equal(counts.needsReviewCount, 1);
+  assert.equal(counts.processingCount, 1);
+  assert.equal(counts.savedCount, 1);
+  assert.equal(counts.readFailedCount, 1);
+
+  assert.deepEqual(
+    getSubmittableBatchRows(all).map((r) => r.id),
+    ['ready', 'save_err']
+  );
+
+  // Double-press guard: ids in savedIds or inFlightIds are never resubmitted.
+  assert.deepEqual(
+    getSubmittableBatchRows(all, new Set(['ready']), new Set(['save_err'])).map((r) => r.id),
+    []
+  );
+
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved], 0), true);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved, saveFailed], 1), false);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved, needsReview], 0), false);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved, readFailed], 0), false);
+});
+
+test('buildBatchGarmentPayload omits empty subcategory, sends empty colour/material/season, and never defaults category', () => {
+  const needsReview = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'no_cat', fileName: 'x.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,x', analysis: null, lang: 'en' }
+  );
+  assert.equal(
+    buildBatchGarmentPayload({
+      item: needsReview,
+      targetOwner: 'closet_1',
+      isWishlist: false,
+      lang: 'en',
+    }),
+    null
+  );
+
+  const pickedOuter = applyBatchRowCategorySelection(needsReview, 'outer', 'en');
+  const emptyPayload = buildBatchGarmentPayload({
+    item: pickedOuter,
+    targetOwner: 'closet_1',
+    isWishlist: false,
+    lang: 'en',
+  });
+  assert.ok(emptyPayload);
+  assert.equal(emptyPayload.category, 'outer');
+  assert.equal(emptyPayload.name, 'Outer');
+  assert.equal('subcategory' in emptyPayload, false);
+  assert.equal(emptyPayload.color_name, '');
+  assert.equal(emptyPayload.color_hex, '');
+  assert.equal(emptyPayload.fabric, '');
+  assert.deepEqual(emptyPayload.seasons, []);
+  assert.equal('wishlist_priority' in emptyPayload, false);
+
+  const partialRow = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'partial', fileName: 'y.jpg', preparingLabel: 'Preparing' }),
+    {
+      cutoutUrl: 'data:image/webp;base64,y',
+      analysis: {
+        category: 'top',
+        color_name: '아이보리',
+        seasons: ['여름', ' '],
+      },
+      lang: 'ko',
+    }
+  );
+  const partialPayload = buildBatchGarmentPayload({
+    item: partialRow,
+    targetOwner: 'wish_1',
+    isWishlist: true,
+    lang: 'ko',
+  });
+  assert.ok(partialPayload);
+  assert.equal(partialPayload.name, '아이보리 상의');
+  assert.equal(partialPayload.color_name, '아이보리');
+  assert.equal(partialPayload.color_hex, '');
+  assert.equal(partialPayload.fabric, '');
+  assert.deepEqual(partialPayload.seasons, ['여름']);
+  assert.equal(partialPayload.wishlist_priority, 'medium');
+  assert.match(buildBatchRowMutationId('batch-123'), /^[A-Za-z0-9_.:-]{8,128}$/);
+  assert.equal(
+    buildBatchRowMutationId('batch-123'),
+    buildBatchRowMutationId('batch-123')
+  );
+});
