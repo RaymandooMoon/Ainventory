@@ -4,7 +4,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { storage } from '../db.js';
+import db, { storage } from '../db.js';
+import {
+  buildPendingStorageKeys,
+  enqueuePendingStorageDeletions,
+  ensurePendingStorageDeletionsTable,
+} from '../pendingStorageDeletionService.js';
 import { selectOptimalStudioKeyHex } from '../../src/services/weatherPromptBuilder.ts';
 import { resolveEffectiveTopTuckMode } from '../../src/shared/topTuckMode.js';
 import {
@@ -29,10 +34,90 @@ function resolveLocalVtonCacheTtlMs(overrideTtlMs) {
   return LOCAL_VTON_CACHE_TTL_MS;
 }
 
-const SAFE_CACHE_KEY_RE = /^(combo|base)-[0-9a-f]{64}$/;
+const FLAT_CACHE_KEY_RE = /^(combo|base)-[0-9a-f]{64}$/;
+const SAFE_OWNER_DIR_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+const SAFE_RAW_OWNER_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const SAFE_CACHE_KEY_RE = /^(?:[a-zA-Z0-9_-]{1,80}\/)?(combo|base)-[0-9a-f]{64}$/;
+const MEMBER_SCOPED_CACHE_KEY_RE = /^(u-[a-zA-Z0-9_-]{1,64})\/(?:combo|base)-[0-9a-f]{64}$/;
+
+function extractMemberCacheOwnerPrefix(cacheKey) {
+  const match = MEMBER_SCOPED_CACHE_KEY_RE.exec(String(cacheKey || ''));
+  return match ? match[1] : null;
+}
+
+// Same value as ONBOARDING_DEMO_USERNAME; importing that module here would pull in login code.
+const SHARED_DEMO_USERNAME = 'onboarding_demo';
+
+/**
+ * Checks whether the member owning a `u-<id>/...` cache key still exists in the DB.
+ * The shared demo account counts as absent: it is emptied but its row stays, so a fitting that
+ * started before the reset could otherwise leave the previous visitor's picture behind.
+ * Fails closed (returns false) when the id is invalid or the lookup fails.
+ * @param {string} ownerPrefix
+ * @param {any} [targetDb]
+ * @returns {Promise<boolean>}
+ */
+async function memberCacheOwnerExists(ownerPrefix, targetDb = db) {
+  try {
+    if (!ownerPrefix || !ownerPrefix.startsWith('u-')) return false;
+    const rawId = ownerPrefix.slice(2);
+    if (!/^\d+$/.test(rawId)) return false;
+    const numericId = Number(rawId);
+    if (!Number.isSafeInteger(numericId) || numericId <= 0) return false;
+    if (!targetDb || typeof targetDb.prepare !== 'function') return false;
+    const row = await targetDb
+      .prepare('SELECT 1 AS ok FROM users WHERE id = ? AND username <> ?')
+      .get(numericId, SHARED_DEMO_USERNAME);
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Computes the owner-scoped VTON cache directory prefix (`u-<id>`) for a member id.
+ * Shared by cache writes and account deletion so both always address the exact same prefix.
+ */
+export function resolveVtonCacheOwnerPrefix(userId) {
+  if (userId === undefined || userId === null) return null;
+  const raw = String(userId).trim();
+  if (!raw || raw === '0') return null;
+  if (SAFE_RAW_OWNER_ID_RE.test(raw)) return `u-${raw}`;
+  return `u-${sha256Hex(raw).slice(0, 24)}`;
+}
+
+export function buildOwnerVtonCacheKey(ownerPrefix, cacheKey) {
+  if (!FLAT_CACHE_KEY_RE.test(String(cacheKey || ''))) {
+    throw new Error('Invalid VTON cache key');
+  }
+  const cleanPrefix = String(ownerPrefix || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!SAFE_OWNER_DIR_RE.test(cleanPrefix)) {
+    throw new Error('Invalid VTON cache owner prefix');
+  }
+  if (typeof storage?.buildOwnerVtonCacheKey === 'function') {
+    return storage.buildOwnerVtonCacheKey(cleanPrefix, cacheKey);
+  }
+  return `${cleanPrefix}/${cacheKey}`;
+}
 
 /** @type {Map<string, { cacheKey: string, kind: 'combo' | 'base', model: string, dataUrl: string, createdAt: number, lastAccessedAt: number }>} */
 const memCache = new Map();
+
+const MAX_DELETED_OWNER_PREFIXES = 1024;
+/** @type {Set<string>} */
+const deletedOwnerPrefixes = new Set();
+
+function recordDeletedOwnerPrefix(ownerPrefix) {
+  if (deletedOwnerPrefixes.has(ownerPrefix)) {
+    deletedOwnerPrefixes.delete(ownerPrefix);
+  }
+  while (deletedOwnerPrefixes.size >= MAX_DELETED_OWNER_PREFIXES) {
+    const oldest = deletedOwnerPrefixes.values().next().value;
+    if (oldest === undefined) break;
+    deletedOwnerPrefixes.delete(oldest);
+  }
+  deletedOwnerPrefixes.add(ownerPrefix);
+}
 
 let diskCacheReady = false;
 
@@ -198,6 +283,11 @@ function maybeSweepDiskCacheOnRead(nowMs, ttlMs) {
 
 function getCacheEntry(cacheKey) {
   if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return null;
+  const ownerPrefix = extractMemberCacheOwnerPrefix(cacheKey);
+  if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
+    memCache.delete(cacheKey);
+    return null;
+  }
 
   const now = Date.now();
   const ttlMs = resolveLocalVtonCacheTtlMs();
@@ -240,7 +330,8 @@ function getCacheEntry(cacheKey) {
     if (
       !parsed ||
       typeof parsed.dataUrl !== 'string' ||
-      !parsed.dataUrl.startsWith('data:image/')
+      !parsed.dataUrl.startsWith('data:image/') ||
+      (parsed.cacheKey !== undefined && parsed.cacheKey !== cacheKey)
     ) {
       return null;
     }
@@ -269,28 +360,74 @@ function getCacheEntry(cacheKey) {
       createdAt: parsedCreatedAt,
       lastAccessedAt: now,
     };
-    setMemCacheEntry(cacheKey, entry);
+    if (!setMemCacheEntry(cacheKey, entry)) {
+      return null;
+    }
     return entry;
   } catch {
     return null;
   }
 }
 
-async function getCacheEntryAsync(cacheKey) {
-  const localHit = getCacheEntry(cacheKey);
-  if (localHit) return localHit;
+/**
+ * Looks up a VTON cache entry in RAM, local disk, then shared cloud storage.
+ * Member-prefixed keys (`u-<id>/...`) are re-verified after the cloud read and
+ * guarded by `deletedOwnerPrefixes` so a read racing with account deletion
+ * cannot repopulate memory or return deleted data.
+ * @param {string} cacheKey
+ * @param {{ db?: any, storage?: any, memberExists?: (ownerPrefix: string) => Promise<boolean> }} [deps]
+ */
+async function getCacheEntryAsync(cacheKey, deps = {}) {
   if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return null;
-  if (!storage?.scratchBucket || typeof storage.getVtonCache !== 'function') {
+  const ownerPrefix = extractMemberCacheOwnerPrefix(cacheKey);
+  if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
+    memCache.delete(cacheKey);
+    return null;
+  }
+
+  const targetDb = deps.db ?? db;
+  const localHit = getCacheEntry(cacheKey);
+  if (localHit) {
+    // The account may have been deleted through another server, whose memory this one does not share.
+    const gone =
+      ownerPrefix &&
+      (!(await buildMemberExistsChecker(targetDb, deps.memberExists)(ownerPrefix)) ||
+        deletedOwnerPrefixes.has(ownerPrefix));
+    if (gone) {
+      invalidateVtonCacheEntry(cacheKey);
+      return null;
+    }
+    return localHit;
+  }
+
+  const targetStorage = deps.storage ?? storage;
+  if (!targetStorage?.scratchBucket || typeof targetStorage.getVtonCache !== 'function') {
     return null;
   }
   try {
-    const rawBuf = await storage.getVtonCache(`${cacheKey}.json`);
+    const rawBuf = await targetStorage.getVtonCache(`${cacheKey}.json`);
     if (!rawBuf || rawBuf.length === 0) return null;
+    if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
+      memCache.delete(cacheKey);
+      return null;
+    }
     const parsed = JSON.parse(rawBuf.toString('utf8'));
     if (
       !parsed ||
       typeof parsed.dataUrl !== 'string' ||
-      !parsed.dataUrl.startsWith('data:image/')
+      !parsed.dataUrl.startsWith('data:image/') ||
+      (parsed.cacheKey !== undefined && parsed.cacheKey !== cacheKey)
+    ) {
+      return null;
+    }
+    const now = Date.now();
+    const ttlMs = resolveLocalVtonCacheTtlMs();
+    const parsedCreatedAt = Number(parsed.createdAt);
+    // 공유 저장소 응답도 생성 시각과 24시간 만료 기준을 통과해야 반환한다.
+    if (
+      !Number.isFinite(parsedCreatedAt) ||
+      parsedCreatedAt <= 0 ||
+      now - parsedCreatedAt > ttlMs
     ) {
       return null;
     }
@@ -300,10 +437,20 @@ async function getCacheEntryAsync(cacheKey) {
       model: String(parsed.model || DEFAULT_GEMINI_VTON_MODEL),
       nativeAlpha: Boolean(parsed.nativeAlpha),
       dataUrl: parsed.dataUrl,
-      createdAt: Number(parsed.createdAt) || Date.now(),
-      lastAccessedAt: Date.now(),
+      createdAt: parsedCreatedAt,
+      lastAccessedAt: now,
     };
-    setMemCacheEntry(cacheKey, entry);
+    if (ownerPrefix) {
+      const checkMember = buildMemberExistsChecker(targetDb, deps.memberExists);
+      const memberStillExists = await checkMember(ownerPrefix);
+      if (!memberStillExists || deletedOwnerPrefixes.has(ownerPrefix)) {
+        memCache.delete(cacheKey);
+        return null;
+      }
+    }
+    if (!setMemCacheEntry(cacheKey, entry)) {
+      return null;
+    }
     return entry;
   } catch {
     return null;
@@ -311,6 +458,11 @@ async function getCacheEntryAsync(cacheKey) {
 }
 
 function setMemCacheEntry(cacheKey, entry) {
+  const ownerPrefix = extractMemberCacheOwnerPrefix(cacheKey);
+  if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
+    memCache.delete(cacheKey);
+    return false;
+  }
   if (memCache.has(cacheKey)) {
     memCache.delete(cacheKey);
   }
@@ -320,6 +472,7 @@ function setMemCacheEntry(cacheKey, entry) {
     memCache.delete(oldestKey);
   }
   memCache.set(cacheKey, entry);
+  return true;
 }
 
 /**
@@ -340,49 +493,65 @@ export function sweepLocalVtonDiskCache({
   const effectiveMaxEntries = Math.max(1, Math.floor(Number(maxEntries) || MAX_DISK_CACHE));
 
   try {
-    const names = fs.readdirSync(cacheRoot);
     const jsonFiles = [];
+    const scanDirs = [{ dirPath: cacheRoot, keyPrefix: '' }];
 
-    for (const name of names) {
-      const fullPath = path.resolve(cacheRoot, name);
-      if (!fullPath.startsWith(`${cacheRoot}${path.sep}`)) continue;
-
-      if (name.endsWith('.tmp')) {
-        try {
-          const st = fs.statSync(fullPath);
-          if (nowMs - st.mtimeMs > 5 * 60 * 1000) {
-            fs.unlinkSync(fullPath);
-          }
-        } catch {
-          // ignore transient tmp cleanup error
-        }
-        continue;
-      }
-
-      if (!name.endsWith('.json')) continue;
-      const baseKey = name.slice(0, -5);
-      if (!SAFE_CACHE_KEY_RE.test(baseKey)) continue;
-
+    for (const topName of fs.readdirSync(cacheRoot)) {
+      if (!SAFE_OWNER_DIR_RE.test(topName)) continue;
+      const subPath = path.resolve(cacheRoot, topName);
+      if (!subPath.startsWith(`${cacheRoot}${path.sep}`)) continue;
       try {
-        const st = fs.statSync(fullPath);
-        if (!st.isFile()) continue;
+        if (fs.statSync(subPath).isDirectory()) {
+          scanDirs.push({ dirPath: subPath, keyPrefix: `${topName}/` });
+        }
+      } catch {
+        // ignore stat race
+      }
+    }
 
-        if (nowMs - st.mtimeMs > effectiveTtlMs) {
+    for (const { dirPath, keyPrefix } of scanDirs) {
+      const names = fs.readdirSync(dirPath);
+      for (const name of names) {
+        const fullPath = path.resolve(dirPath, name);
+        if (!fullPath.startsWith(`${cacheRoot}${path.sep}`)) continue;
+
+        if (name.endsWith('.tmp')) {
           try {
-            fs.unlinkSync(fullPath);
-            summary.removedExpired += 1;
+            const st = fs.statSync(fullPath);
+            if (nowMs - st.mtimeMs > 5 * 60 * 1000) {
+              fs.unlinkSync(fullPath);
+            }
           } catch {
-            // ignore unlink race
-          }
-          if (cacheRoot === path.resolve(VTON_CACHE_DIR)) {
-            memCache.delete(baseKey);
+            // ignore transient tmp cleanup error
           }
           continue;
         }
 
-        jsonFiles.push({ fullPath, baseKey, mtimeMs: st.mtimeMs });
-      } catch {
-        // ignore stat race
+        if (!name.endsWith('.json')) continue;
+        const baseKey = `${keyPrefix}${name.slice(0, -5)}`;
+        if (!SAFE_CACHE_KEY_RE.test(baseKey)) continue;
+
+        try {
+          const st = fs.statSync(fullPath);
+          if (!st.isFile()) continue;
+
+          if (nowMs - st.mtimeMs > effectiveTtlMs) {
+            try {
+              fs.unlinkSync(fullPath);
+              summary.removedExpired += 1;
+            } catch {
+              // ignore unlink race
+            }
+            if (cacheRoot === path.resolve(VTON_CACHE_DIR)) {
+              memCache.delete(baseKey);
+            }
+            continue;
+          }
+
+          jsonFiles.push({ fullPath, baseKey, mtimeMs: st.mtimeMs });
+        } catch {
+          // ignore stat race
+        }
       }
     }
 
@@ -420,22 +589,19 @@ function sweepDiskCache() {
   });
 }
 
-function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }) {
-  if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return;
-  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return;
-
+function buildCachePayload(cacheKey, { kind, model, dataUrl, nativeAlpha = false }) {
   const now = Date.now();
+  /** @type {'combo' | 'base'} */
+  const entryKind = kind === 'base' ? 'base' : 'combo';
   const entry = {
     cacheKey,
-    kind: kind === 'base' ? 'base' : 'combo',
+    kind: entryKind,
     model: String(model || DEFAULT_GEMINI_VTON_MODEL),
     nativeAlpha: Boolean(nativeAlpha),
     dataUrl,
     createdAt: now,
     lastAccessedAt: now,
   };
-  setMemCacheEntry(cacheKey, entry);
-
   const payload = JSON.stringify({
     cacheKey,
     kind: entry.kind,
@@ -444,37 +610,205 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }) 
     createdAt: entry.createdAt,
     dataUrl: entry.dataUrl,
   });
+  return { entry, payload };
+}
 
-  if (storage?.scratchBucket && typeof storage.putVtonCache === 'function') {
-    void storage
-      .putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
-      .catch(() => {
-        // Best-effort GCS scratch write; RAM/disk cache still active
-      });
+function writeLocalDiskCache(cacheKey, payload, cacheDir = VTON_CACHE_DIR, { sweep = true } = {}) {
+  const isDefaultDir = path.resolve(cacheDir) === path.resolve(VTON_CACHE_DIR);
+  if (isDefaultDir && !ensureDiskCacheDir()) return false;
+  if (!isDefaultDir) {
+    try {
+      fs.mkdirSync(cacheDir, { recursive: true });
+    } catch {
+      return false;
+    }
   }
-
-  if (!ensureDiskCacheDir()) return;
-  const cacheRoot = path.resolve(VTON_CACHE_DIR);
+  const cacheRoot = path.resolve(cacheDir);
   const targetPath = path.resolve(cacheRoot, `${cacheKey}.json`);
-  if (!targetPath.startsWith(`${cacheRoot}${path.sep}`)) return;
+  if (!targetPath.startsWith(`${cacheRoot}${path.sep}`)) return false;
 
   const tmpPath = path.resolve(
     cacheRoot,
     `${cacheKey}.${process.pid}.${crypto.randomUUID()}.tmp`
   );
-  if (!tmpPath.startsWith(`${cacheRoot}${path.sep}`)) return;
+  if (!tmpPath.startsWith(`${cacheRoot}${path.sep}`)) return false;
 
   try {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(tmpPath, payload, 'utf8');
     fs.renameSync(tmpPath, targetPath);
-    sweepDiskCache();
+    if (sweep && isDefaultDir) sweepDiskCache();
+    return true;
   } catch {
     try {
       if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
     } catch {
       // ignore tmp cleanup failure
     }
+    return false;
   }
+}
+
+function removeLocalDiskCacheEntry(cacheKey, cacheDir = VTON_CACHE_DIR) {
+  const cacheRoot = path.resolve(cacheDir);
+  const targetPath = path.resolve(cacheRoot, `${cacheKey}.json`);
+  if (!targetPath.startsWith(`${cacheRoot}${path.sep}`)) return;
+  try {
+    if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+  } catch {
+    // ignore unlink race
+  }
+  const parentDir = path.dirname(targetPath);
+  if (parentDir !== cacheRoot && parentDir.startsWith(`${cacheRoot}${path.sep}`)) {
+    try {
+      fs.rmdirSync(parentDir);
+    } catch {
+      // ignore non-empty or already-removed directory
+    }
+  }
+}
+
+function buildMemberExistsChecker(targetDb, customCheck) {
+  if (typeof customCheck === 'function') {
+    return async (prefix) => {
+      try {
+        return Boolean(await customCheck(prefix));
+      } catch {
+        return false;
+      }
+    };
+  }
+  return (prefix) => memberCacheOwnerExists(prefix, targetDb);
+}
+
+async function enqueueFailedMemberCacheDeletion(targetDb, cloudKey) {
+  await ensurePendingStorageDeletionsTable(targetDb);
+  const storageKeys = buildPendingStorageKeys({ vtonCacheKeys: [cloudKey] });
+  if (storageKeys.length === 0) {
+    throw new Error(`Invalid VTON cache storage key for deletion queue: ${cloudKey}`);
+  }
+  const queued = await enqueuePendingStorageDeletions(targetDb, storageKeys);
+  if (queued === 0) {
+    throw new Error(`Failed to enqueue VTON cache deletion: ${cloudKey}`);
+  }
+}
+
+async function rollbackMemberScopedCacheWrite(
+  cacheKey,
+  cloudKey,
+  cacheDir,
+  hasCloudWrite,
+  targetStorage,
+  targetDb
+) {
+  memCache.delete(cacheKey);
+  removeLocalDiskCacheEntry(cacheKey, cacheDir);
+  if (!hasCloudWrite) return;
+  try {
+    if (typeof targetStorage.deleteVtonCacheKey !== 'function') {
+      throw new Error('Storage adapter does not implement deleteVtonCacheKey');
+    }
+    await targetStorage.deleteVtonCacheKey(cloudKey);
+  } catch (deleteErr) {
+    try {
+      await enqueueFailedMemberCacheDeletion(targetDb, cloudKey);
+    } catch (queueErr) {
+      console.warn(
+        '[VTON Cache] Failed to remove or enqueue deleted member cache object:',
+        deleteErr?.message || deleteErr,
+        queueErr?.message || queueErr
+      );
+    }
+  }
+}
+
+/**
+ * Writes a member-scoped (`u-<id>/...`) VTON cache entry only while the member exists:
+ * checks before writing, writes locally and awaits cloud write, checks again, and rolls
+ * back RAM/local/cloud (queueing failed cloud deletes) if the member is gone or the
+ * prefix was invalidated in this process. Fails closed when the existence check throws.
+ * @param {string} cacheKey
+ * @param {string} ownerPrefix
+ * @param {{ cacheKey: string, kind: 'combo' | 'base', model: string, nativeAlpha: boolean, dataUrl: string, createdAt: number, lastAccessedAt: number }} entry
+ * @param {string} payload
+ * @param {{ db?: any, storage?: any, cacheDir?: string, memberExists?: (ownerPrefix: string) => Promise<boolean> }} [deps]
+ * @returns {Promise<boolean>}
+ */
+async function writeMemberScopedCacheEntry(cacheKey, ownerPrefix, entry, payload, deps = {}) {
+  const targetDb = deps.db ?? db;
+  const targetStorage = deps.storage ?? storage;
+  const cacheDir = deps.cacheDir ?? VTON_CACHE_DIR;
+  const checkMember = buildMemberExistsChecker(targetDb, deps.memberExists);
+
+  if (!(await checkMember(ownerPrefix))) return false;
+  // If the member leaves from here on, the second check below still removes this write.
+  deletedOwnerPrefixes.delete(ownerPrefix);
+
+  const cloudKey = `${cacheKey}.json`;
+  const hasCloudWrite =
+    Boolean(targetStorage?.scratchBucket) && typeof targetStorage.putVtonCache === 'function';
+  const wroteLocal = writeLocalDiskCache(cacheKey, payload, cacheDir, { sweep: false });
+
+  if (hasCloudWrite) {
+    try {
+      await targetStorage.putVtonCache(cloudKey, Buffer.from(payload, 'utf8'), 'application/json');
+    } catch {
+      // Best-effort GCS scratch write; still re-check member existence below
+    }
+  }
+
+  const memberStillExists = await checkMember(ownerPrefix);
+  if (!memberStillExists || deletedOwnerPrefixes.has(ownerPrefix)) {
+    await rollbackMemberScopedCacheWrite(
+      cacheKey,
+      cloudKey,
+      cacheDir,
+      hasCloudWrite,
+      targetStorage,
+      targetDb
+    );
+    return false;
+  }
+
+  if (wroteLocal && path.resolve(cacheDir) === path.resolve(VTON_CACHE_DIR)) {
+    sweepDiskCache();
+  }
+  return setMemCacheEntry(cacheKey, entry);
+}
+
+/**
+ * Writes a VTON cache entry. Member-prefixed keys (`u-<id>/...`) are gated by
+ * `writeMemberScopedCacheEntry` and return a Promise; shared keys write synchronously.
+ * @param {string} cacheKey
+ * @param {{ kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }} entryData
+ * @param {{ db?: any, storage?: any, cacheDir?: string, memberExists?: (ownerPrefix: string) => Promise<boolean> }} [deps]
+ * @returns {boolean | Promise<boolean>}
+ */
+function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, deps = {}) {
+  if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return false;
+
+  const { entry, payload } = buildCachePayload(cacheKey, { kind, model, dataUrl, nativeAlpha });
+  const ownerPrefix = extractMemberCacheOwnerPrefix(cacheKey);
+  if (ownerPrefix) {
+    return writeMemberScopedCacheEntry(cacheKey, ownerPrefix, entry, payload, deps);
+  }
+
+  const targetStorage = deps.storage ?? storage;
+  const cacheDir = deps.cacheDir ?? VTON_CACHE_DIR;
+
+  setMemCacheEntry(cacheKey, entry);
+
+  if (targetStorage?.scratchBucket && typeof targetStorage.putVtonCache === 'function') {
+    void targetStorage
+      .putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+      .catch(() => {
+        // Best-effort GCS scratch write; RAM/disk cache still active
+      });
+  }
+
+  writeLocalDiskCache(cacheKey, payload, cacheDir, { sweep: true });
+  return true;
 }
 
 export function invalidateVtonCacheEntry(cacheKey) {
@@ -495,16 +829,52 @@ export function invalidateVtonCacheEntry(cacheKey) {
   return removed;
 }
 
+/**
+ * Removes all in-memory VTON cache entries belonging strictly to `ownerPrefix/`
+ * so sibling prefixes (e.g. `u-1` vs `u-12`) are never affected.
+ */
+export function invalidateVtonCacheByOwnerPrefix(ownerPrefix) {
+  const cleanPrefix = typeof ownerPrefix === 'string' ? ownerPrefix.trim() : '';
+  if (!SAFE_OWNER_DIR_RE.test(cleanPrefix)) return 0;
+  recordDeletedOwnerPrefix(cleanPrefix);
+  const dirPrefix = `${cleanPrefix}/`;
+  let removed = 0;
+  for (const key of Array.from(memCache.keys())) {
+    if (key.startsWith(dirPrefix)) {
+      memCache.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 function countTotalCacheEntries() {
   const keys = new Set(memCache.keys());
   if (ensureDiskCacheDir()) {
+    const cacheRoot = path.resolve(VTON_CACHE_DIR);
     try {
-      for (const name of fs.readdirSync(VTON_CACHE_DIR)) {
+      for (const name of fs.readdirSync(cacheRoot)) {
         if (name.endsWith('.json')) {
           const baseKey = name.slice(0, -5);
           if (SAFE_CACHE_KEY_RE.test(baseKey)) {
             keys.add(baseKey);
           }
+          continue;
+        }
+        if (!SAFE_OWNER_DIR_RE.test(name)) continue;
+        const subPath = path.resolve(cacheRoot, name);
+        if (!subPath.startsWith(`${cacheRoot}${path.sep}`)) continue;
+        try {
+          if (!fs.statSync(subPath).isDirectory()) continue;
+          for (const subName of fs.readdirSync(subPath)) {
+            if (!subName.endsWith('.json')) continue;
+            const scopedKey = `${name}/${subName.slice(0, -5)}`;
+            if (SAFE_CACHE_KEY_RE.test(scopedKey)) {
+              keys.add(scopedKey);
+            }
+          }
+        } catch {
+          // ignore subdir read failure
         }
       }
     } catch {

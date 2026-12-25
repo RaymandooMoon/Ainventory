@@ -1091,6 +1091,7 @@ function buildCombinedAbortSignal(timeoutMs, callerSignal = null) {
  * @param {number} [options.timeoutMs]
  * @param {number} [options.retryTimeoutMs]
  * @param {(() => Promise<unknown> | unknown) | null} [options.assertLiveConsent]
+ * @param {(() => void) | null} [options.onProviderCall]
  * @returns {Promise<{ ok: boolean; skipped: boolean; reasons: string[]; verdict?: any; timedOut?: boolean; aborted?: boolean }>}
  */
 export async function runGeminiVisionAngleQc({
@@ -1108,6 +1109,7 @@ export async function runGeminiVisionAngleQc({
   timeoutMs = VISION_QC_TIMEOUT_MS,
   retryTimeoutMs = VISION_QC_RETRY_TIMEOUT_MS,
   assertLiveConsent = null,
+  onProviderCall = null,
 }) {
   if (signal?.aborted) {
     return { ok: true, skipped: true, aborted: true, reasons: [] };
@@ -1327,6 +1329,9 @@ export async function runGeminiVisionAngleQc({
           throw err;
         }
       }
+      if (typeof onProviderCall === 'function') {
+        onProviderCall();
+      }
       const response = await invokeVisionQc(anchor, callTimeoutMs);
       recordGeminiUsage({ feature: 'vton_vision_qc', model: VISION_QC_MODEL, response });
       const rawText = String(response?.text || '').trim();
@@ -1498,6 +1503,10 @@ export function createVtonQcMiddleware({
         typeof baseParams.assertLiveConsent === 'function'
           ? baseParams.assertLiveConsent
           : null;
+      const onProviderCall =
+        typeof baseParams.onProviderCall === 'function'
+          ? baseParams.onProviderCall
+          : null;
 
       const isSingleNonZeroAngle =
         !baseParams.turnaroundSheet &&
@@ -1645,6 +1654,7 @@ export function createVtonQcMiddleware({
             bagCarryStyle: result.bagCarryStyle ?? null,
             signal: requestAbortController.signal,
             ...(assertLiveConsent ? { assertLiveConsent } : {}),
+            ...(onProviderCall ? { onProviderCall } : {}),
           });
           if (requestAbortController.signal.aborted) {
             return undefined;

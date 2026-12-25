@@ -17,6 +17,7 @@ import {
   consumeEmailOtp,
   createEmailOtp,
   getEmailOtpRecord,
+  hashGateCode,
   normalizeGateEmail,
   redeemCbtInviteCode,
   validateCbtAccess,
@@ -177,7 +178,6 @@ async function handleSendVerification(req, res, deps) {
     payload: { token: verifyToken },
     ttlMs: limits.OTP_TTL_MS,
   });
-  rateBuckets.delete(`preotpfail:${cleanEmail}`);
 
   const lang = String(req.body?.lang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
   const mailResult = await sendVerificationOtpEmail(
@@ -185,6 +185,7 @@ async function handleSendVerification(req, res, deps) {
     mailerOptions
   );
   if (mailResult.provider === 'missing_key') {
+    await consumeEmailOtp(db, cleanEmail, hashGateCode('register', cleanEmail, created.code), 'register');
     console.error('[Auth Mailer] RESEND_API_KEY is missing in production (send-verification)');
     return res.status(503).json({
       ok: false,
@@ -192,11 +193,29 @@ async function handleSendVerification(req, res, deps) {
       code: 'RESEND_API_KEY_NOT_CONFIGURED',
     });
   }
+  if (!mailResult.delivered && mailResult.provider !== 'outbox') {
+    await consumeEmailOtp(db, cleanEmail, hashGateCode('register', cleanEmail, created.code), 'register');
+    console.error('[Auth Mailer] Verification email send failed:', mailResult.error || mailResult.provider);
+    return res.status(502).json({
+      ok: false,
+      error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.',
+      code: 'EMAIL_SEND_FAILED',
+    });
+  }
+  rateBuckets.delete(`preotpfail:${cleanEmail}`);
   return res.json(buildSendVerificationResponse(created, guard.rate, mailResult, deps));
 }
 
 async function handleVerifyEmailCode(req, res, deps) {
-  const { checkRateLimit, peekRateLimitBlocked, limits } = deps;
+  const { checkDistributedRateLimit, checkRateLimit, peekRateLimitBlocked, limits } = deps;
+  const ipRate = await checkDistributedRateLimit(`preotpverifyip:${req.ip || 'local'}`, 30);
+  if (!ipRate.allowed) {
+    return res.status(429).json({
+      error: `인증 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후 다시 시도해 주세요.`,
+      code: 'RATE_LIMITED',
+      retryAfterSec: ipRate.retryAfterSec,
+    });
+  }
   const cleanEmail = normalizeGateEmail(req.body?.email || '');
   const code = String(req.body?.code || '').trim();
   if (!cleanEmail || !code) {
@@ -289,8 +308,9 @@ async function validateRegisterEmailPreconditions(req, deps) {
   const otpResult = await verifyPreRegisterOtp(cleanEmail, codeStr, deps);
   if (!otpResult.ok) return otpResult;
 
-  const pwStr = typeof body.password === 'string' ? body.password : String(body.password ?? '');
+  const pwStr = typeof body.password === 'string' ? body.password : null;
   if (
+    pwStr === null ||
     pwStr.length < deps.limits.MIN_PASSWORD_LEN ||
     pwStr.length > deps.limits.MAX_PASSWORD_LEN
   ) {
@@ -368,7 +388,7 @@ async function createEmailMemberTx(params) {
 }
 
 async function handleRegisterEmail(req, res, deps) {
-  const ipRate = deps.checkRateLimit(`regemail:${req.ip || 'local'}`, 12);
+  const ipRate = await deps.checkDistributedRateLimit(`regemail:${req.ip || 'local'}`, 12);
   if (!ipRate.allowed) {
     return res.status(429).json({
       error: `가입 요청이 너무 많습니다. ${ipRate.retryAfterSec}초 후에 다시 시도해 주세요.`,

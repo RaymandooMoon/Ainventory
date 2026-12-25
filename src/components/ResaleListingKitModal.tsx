@@ -238,6 +238,7 @@ export default function ResaleListingKitModal({
       const mode = await shareOrDownloadCardBlob(blob, `invtry-spec-${targetGarment.id || 'item'}.png`, {
         title: generated.title,
       });
+      if (mode === 'cancelled') return;
       triggerHaptic('medium');
       trackProductEvent('resale_kit_exported', { action: mode, platform });
       showToast?.(
@@ -274,6 +275,7 @@ export default function ResaleListingKitModal({
           title: outfitTitle || 'iNVTRY OOTD',
           text: garmentTags.join(' · '),
         });
+        if (mode === 'cancelled') return;
         trackProductEvent('ootd_card_shared', { ratio, mode });
         showToast?.(
           mode === 'shared'

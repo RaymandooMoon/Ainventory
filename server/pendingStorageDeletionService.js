@@ -6,7 +6,14 @@
  */
 import path from 'node:path';
 import { storage as defaultStorage } from './db.js';
-import { invalidateVtonCacheEntry } from './vtonService.js';
+import {
+  invalidateVtonCacheByOwnerPrefix,
+  invalidateVtonCacheEntry,
+} from './vtonService.js';
+
+const SAFE_VTON_OWNER_PREFIX_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+// Exact owner-scoped VTON cache file shape produced by buildOwnerVtonCacheKey().
+const SAFE_VTON_SCOPED_CACHE_FILE_RE = /^u-[a-zA-Z0-9_-]{1,64}\/(?:combo|base)-[0-9a-f]{64}\.json$/;
 
 export const PENDING_STORAGE_DELETION_BATCH_LIMIT = 20;
 export const STORAGE_DELETION_BASE_BACKOFF_MS = 15 * 60 * 1000;
@@ -67,17 +74,27 @@ function normalizeUploadStorageKey(raw) {
 function normalizeVtonCacheStorageKey(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
+  if (
+    !trimmed ||
+    trimmed.includes('..') ||
+    trimmed.includes('\\') ||
+    trimmed.startsWith('/') ||
+    path.isAbsolute(trimmed)
+  ) {
     return null;
   }
   const fileName = trimmed.endsWith('.json') ? trimmed : `${trimmed}.json`;
+  if (fileName.includes('/') && !SAFE_VTON_SCOPED_CACHE_FILE_RE.test(fileName)) {
+    return null;
+  }
   return `vton-cache/${fileName}`;
 }
 
 function normalizeVtonPrefixStorageKey(raw) {
-  const clean = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  if (!clean) return null;
-  return `vton-cache-prefix/${clean}`;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !SAFE_VTON_OWNER_PREFIX_RE.test(trimmed)) return null;
+  return `vton-cache-prefix/${trimmed}`;
 }
 
 // 계정 삭제 대상 파일 경로들을 중복 없는 저장소 키 목록으로 정리한다.
@@ -87,6 +104,7 @@ function normalizeVtonPrefixStorageKey(raw) {
  *   feedbackFileKeys?: string[];
  *   vtonCacheKeys?: string[];
  *   vtonOwnerPrefix?: string | null;
+ *   vtonOwnerPrefixes?: Array<string | null | undefined>;
  * }} [input]
  */
 export function buildPendingStorageKeys({
@@ -94,6 +112,7 @@ export function buildPendingStorageKeys({
   feedbackFileKeys = [],
   vtonCacheKeys = [],
   vtonOwnerPrefix = null,
+  vtonOwnerPrefixes = [],
 } = {}) {
   const keys = new Set();
   for (const url of uploadUrls || []) {
@@ -108,8 +127,9 @@ export function buildPendingStorageKeys({
     const normalized = normalizeVtonCacheStorageKey(cacheKey);
     if (normalized) keys.add(normalized);
   }
-  if (vtonOwnerPrefix) {
-    const normalized = normalizeVtonPrefixStorageKey(vtonOwnerPrefix);
+  for (const prefix of [vtonOwnerPrefix, ...(vtonOwnerPrefixes || [])]) {
+    if (!prefix) continue;
+    const normalized = normalizeVtonPrefixStorageKey(prefix);
     if (normalized) keys.add(normalized);
   }
   return Array.from(keys);
@@ -170,7 +190,18 @@ async function deleteStorageKeyOnce(db, targetStorage, storageKey) {
 
   if (key.startsWith('vton-cache/')) {
     const cacheFile = key.slice('vton-cache/'.length);
-    if (!cacheFile || cacheFile.includes('..') || cacheFile.includes('/')) return;
+    if (
+      !cacheFile ||
+      cacheFile.includes('..') ||
+      cacheFile.includes('\\') ||
+      cacheFile.startsWith('/') ||
+      path.isAbsolute(cacheFile)
+    ) {
+      return;
+    }
+    if (cacheFile.includes('/') && !SAFE_VTON_SCOPED_CACHE_FILE_RE.test(cacheFile)) {
+      return;
+    }
     invalidateVtonCacheEntry(cacheFile.replace(/\.json$/i, ''));
     try {
       await targetStorage.deleteVtonCacheKey?.(cacheFile);
@@ -182,7 +213,8 @@ async function deleteStorageKeyOnce(db, targetStorage, storageKey) {
 
   if (key.startsWith('vton-cache-prefix/')) {
     const prefix = key.slice('vton-cache-prefix/'.length);
-    if (!prefix) return;
+    if (!prefix || !SAFE_VTON_OWNER_PREFIX_RE.test(prefix)) return;
+    invalidateVtonCacheByOwnerPrefix(prefix);
     try {
       await targetStorage.deleteVtonCacheByOwnerPrefix?.(prefix);
     } catch (err) {

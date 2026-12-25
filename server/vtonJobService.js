@@ -7,7 +7,12 @@
 
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { refundAiQuotaUnit } from './aiQuotaService.js';
+import {
+  MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY,
+  isPreCallVtonRefusalReason,
+  refundAiQuotaUnit,
+} from './aiQuotaService.js';
+import { isAiConsentRequiredError } from './aiProcessingConsent.js';
 
 const initializedDbs = new WeakSet();
 const jobBus = new EventEmitter();
@@ -280,13 +285,64 @@ export function subscribeVtonJobUpdates(jobId, listener) {
 }
 
 /**
+ * Returns true when a VTON synthesis result fell back without a usable picture
+ * (`flatlay-fallback`, Gemini not used, or empty `compositeImageUrl`).
+ * @param {any} result
+ * @returns {boolean}
+ */
+export function isNoPictureVtonResult(result) {
+  if (!result || typeof result !== 'object') return true;
+  const composite =
+    typeof result.compositeImageUrl === 'string' ? result.compositeImageUrl.trim() : '';
+  return !result.geminiUsed || result.provider === 'flatlay-fallback' || !composite;
+}
+
+/**
+ * Tracks whether a VTON request has already invoked an external AI provider.
+ * Shared across `/synthesize` and `/jobs` so refund-cap rules stay in one place.
+ */
+export function createVtonProviderCallTracker() {
+  let called = false;
+  return {
+    markCalled() {
+      called = true;
+    },
+    wasCalled() {
+      return called;
+    },
+  };
+}
+
+/**
+ * Resolves quota refund reason and cap exemption for a consent withdrawal.
+ * Only withdrawals before the first provider call stay outside the daily cap.
+ * @param {boolean} providerCalled
+ */
+export function resolveConsentWithdrawalRefund(providerCalled) {
+  if (providerCalled) {
+    return { reason: 'ai_consent_withdrawn_after_call', exemptFromRefundCap: false };
+  }
+  return { reason: 'ai_consent_withdrawn', exemptFromRefundCap: true };
+}
+
+/**
  * Enqueues a non-blocking VTON synthesis job and executes `executor` in the
- * background. On failure, automatically refunds consumed AI quota units so
- * failed generations never burn the user's allowance.
+ * background. On failure or no-picture `flatlay-fallback` completion, refunds
+ * consumed AI quota units exactly once so unusable runs never burn the user's
+ * allowance.
  */
 export async function enqueueVtonJob(
   db,
-  { userId = null, params = {}, quotaUnits = 0, quotaUserId = null, executor }
+  {
+    userId = null,
+    params = {},
+    quotaUnits = 0,
+    quotaUserId = null,
+    quotaTier = null,
+    quotaRequestId = null,
+    providerCallTracker = null,
+    executor,
+  }
 ) {
   await ensureLazy(db);
   if (typeof executor !== 'function') {
@@ -312,6 +368,33 @@ export async function enqueueVtonJob(
 
   // Fire-and-forget asynchronous runner
   setImmediate(async () => {
+    let refundAttempted = false;
+    let quotaRefunded = false;
+    const refundJobQuotaOnce = async (reason, { exemptFromRefundCap = false } = {}) => {
+      if (refundAttempted) return quotaRefunded;
+      refundAttempted = true;
+      if (refundSubject && cleanQuotaUnits > 0) {
+        try {
+          const isExempt = exemptFromRefundCap || isPreCallVtonRefusalReason(reason);
+          const refundRes = await refundAiQuotaUnit(db, {
+            userId: refundSubject,
+            feature: 'vton_synthesize',
+            units: cleanQuotaUnits,
+            subscriptionTier: quotaTier || null,
+            requestId: quotaRequestId || null,
+            reason,
+            meta: { jobId },
+            countsTowardRefundCap: !isExempt,
+            ...(isExempt ? {} : { maxRefundsPerDay: MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY }),
+          });
+          quotaRefunded = Boolean(refundRes?.refunded);
+        } catch {
+          quotaRefunded = false;
+        }
+      }
+      return quotaRefunded;
+    };
+
     try {
       await updateVtonJobState(db, jobId, {
         status: 'running',
@@ -331,29 +414,39 @@ export async function enqueueVtonJob(
         throw new Error(String(result?.error || '가상 피팅 이미지를 생성하지 못했어요.'));
       }
 
+      const noPictureFallback = isNoPictureVtonResult(result);
+      let refunded = false;
+      if (noPictureFallback) {
+        refunded = await refundJobQuotaOnce(
+          String(result.fallbackReason || result.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
+        );
+      }
+
       await updateVtonJobState(db, jobId, {
         status: 'completed',
         progressPct: 100,
-        stageLabel: '가상 피팅이 완료되었어요',
+        stageLabel: noPictureFallback
+          ? refunded
+            ? '피팅 이미지를 만들지 못해 AI 횟수를 자동 환불했어요'
+            : '피팅 이미지를 만들지 못해 기본 착장으로 전환했어요'
+          : '가상 피팅이 완료되었어요',
         result,
         errorMessage: null,
+        quotaRefunded: refunded,
       });
     } catch (err) {
-      let refunded = false;
-      if (refundSubject && cleanQuotaUnits > 0) {
-        try {
-          const refundRes = await refundAiQuotaUnit(db, {
-            userId: refundSubject,
-            feature: 'vton_synthesize',
-            units: cleanQuotaUnits,
-            reason: 'vton_job_failed',
-            meta: { jobId },
-          });
-          refunded = Boolean(refundRes?.refunded);
-        } catch {
-          refunded = false;
-        }
-      }
+      const isConsentRefusal = isAiConsentRequiredError(err);
+      const tracker = /** @type {{ wasCalled?: () => boolean } | null} */ (providerCallTracker);
+      const providerCalled = Boolean(
+        typeof tracker?.wasCalled === 'function' && tracker.wasCalled()
+      );
+      const consentRefund = isConsentRefusal
+        ? resolveConsentWithdrawalRefund(providerCalled)
+        : null;
+      const refunded = await refundJobQuotaOnce(
+        consentRefund ? consentRefund.reason : 'vton_job_failed',
+        { exemptFromRefundCap: Boolean(consentRefund?.exemptFromRefundCap) }
+      );
       await updateVtonJobState(db, jobId, {
         status: 'failed',
         progressPct: 100,

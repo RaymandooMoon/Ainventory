@@ -27,6 +27,7 @@ import { isClosetKeyTaken } from '../closetService.js';
 import { SITE_DEMO_ROLE_CODE, assignUserRole } from '../rbac.js';
 import { isCbtGateEnabled, redeemCbtInviteCode, validateCbtAccess } from '../cbtGateService.js';
 import { getVapidConfig } from '../pushNotificationService.js';
+import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import { sessionTokenLookupKeys, storedSessionTokenDigest } from '../sessionTokenStore.js';
 import { storeAppleRefreshTokenFromCode } from '../appleTokenRevocation.js';
 
@@ -601,6 +602,18 @@ async function validateGoogleCallbackState(req, cfg, deps) {
   }
   if (oauthState.linkUserId && !(await validateGoogleLinkCallbackSession(req, oauthState, deps))) {
     return { ok: false, redirect: buildAuthRedirectUrl(errorBasePath, 'auth_error', 'link_session_invalid') };
+  }
+  const remainingTtlMs = Math.max(
+    1000,
+    Math.min(10 * 60 * 1000, Number(oauthState.exp) - Date.now())
+  );
+  const stateUse = await consumeDistributedRateLimit(
+    db,
+    `oauth-state-used:${sha256Hex(oauthState.state)}`,
+    { maxCount: 1, windowMs: remainingTtlMs }
+  );
+  if (!stateUse.allowed) {
+    return { ok: false, redirect: buildAuthRedirectUrl(errorBasePath, 'auth_error', 'oauth_state_invalid') };
   }
   return { ok: true, oauthState, returnTo, errorBasePath, authCode };
 }

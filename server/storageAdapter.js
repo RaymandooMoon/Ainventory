@@ -3,6 +3,8 @@ import path from 'node:path';
 
 const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9_.-]+\.(jpg|jpeg|png|webp)$/;
 const SAFE_CACHE_KEY_RE = /^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/;
+const SAFE_OWNER_PREFIX_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+const USER_SCOPED_OWNER_PREFIX_RE = /^u-[a-zA-Z0-9_-]{1,64}$/;
 const MAX_SIGNED_URL_TTL_SEC = 15 * 60; // 15 minutes max per ARCHITECTURE_SECURITY.md
 
 export function isValidUploadFilename(filename) {
@@ -264,8 +266,11 @@ export function createStorageAdapter({
     },
 
     async deleteVtonCacheByOwnerPrefix(ownerPrefix) {
-      const cleanPrefix = String(ownerPrefix || '').replace(/[^a-zA-Z0-9_-]/g, '');
-      if (!cleanPrefix) return 0;
+      const cleanPrefix = typeof ownerPrefix === 'string' ? ownerPrefix.trim() : '';
+      if (!SAFE_OWNER_PREFIX_RE.test(cleanPrefix)) return 0;
+      const isUserScopedPrefix = USER_SCOPED_OWNER_PREFIX_RE.test(cleanPrefix);
+      const scopedCloudPrefix = `vton-cache/${cleanPrefix}/`;
+      const legacyCloudPrefix = `vton-cache/${cleanPrefix}-`;
 
       let deletedCount = 0;
 
@@ -273,18 +278,22 @@ export function createStorageAdapter({
         const client = await getStorageClient();
         const bucket = client.bucket(cleanScratchBucket);
         // Prefix-scoped lookup avoids full-bucket scans across all users
-        const [scopedFiles] = await bucket.getFiles({ prefix: `vton-cache/${cleanPrefix}/` });
+        const [scopedFiles] = await bucket.getFiles({ prefix: scopedCloudPrefix });
         for (const file of scopedFiles || []) {
+          if (!String(file?.name || '').startsWith(scopedCloudPrefix)) continue;
           await file.delete({ ignoreNotFound: true });
           deletedCount += 1;
         }
-        // Backwards-compatible flat-prefix sweep restricted strictly to exact or hyphen-delimited keys
-        const [legacyFiles] = await bucket.getFiles({ prefix: `vton-cache/${cleanPrefix}-` });
-        for (const file of legacyFiles || []) {
-          if (file.name.startsWith(`vton-cache/${cleanPrefix}/`)) continue;
-          if (!file.name.startsWith(`vton-cache/${cleanPrefix}-`)) continue;
-          await file.delete({ ignoreNotFound: true });
-          deletedCount += 1;
+        // Backwards-compatible flat-prefix sweep applies only to legacy closet prefixes, never `u-<id>`
+        if (!isUserScopedPrefix) {
+          const [legacyFiles] = await bucket.getFiles({ prefix: legacyCloudPrefix });
+          for (const file of legacyFiles || []) {
+            const fileName = String(file?.name || '');
+            if (fileName.startsWith(scopedCloudPrefix)) continue;
+            if (!fileName.startsWith(legacyCloudPrefix)) continue;
+            await file.delete({ ignoreNotFound: true });
+            deletedCount += 1;
+          }
         }
       }
 
@@ -293,7 +302,10 @@ export function createStorageAdapter({
         const lowerPrefix = cleanPrefix.toLowerCase();
         for (const entry of fs.readdirSync(cacheRoot)) {
           const lowerEntry = entry.toLowerCase();
-          if (lowerEntry !== lowerPrefix && !lowerEntry.startsWith(`${lowerPrefix}-`)) continue;
+          const matchesEntry = isUserScopedPrefix
+            ? entry === cleanPrefix
+            : lowerEntry === lowerPrefix || lowerEntry.startsWith(`${lowerPrefix}-`);
+          if (!matchesEntry) continue;
           const target = path.resolve(cacheRoot, entry);
           if (target.startsWith(`${cacheRoot}${path.sep}`)) {
             fs.rmSync(target, { recursive: true, force: true });

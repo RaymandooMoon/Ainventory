@@ -84,8 +84,8 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
   }
 
   // Top weather pill + monochrome monogram badge
-  if (options.showWeather !== false && options.weatherLabel) {
-    const weatherText = options.weatherLabel.slice(0, 32);
+  const weatherText = String(options.weatherLabel ?? '').trim().slice(0, 32);
+  if (options.showWeather !== false && weatherText) {
     ctx.font = '600 26px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath();
@@ -147,7 +147,7 @@ export async function shareOrDownloadCardBlob(
   blob: Blob,
   filename: string,
   { title = 'iNVTRY Look', text = '' }: { title?: string; text?: string } = {}
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     try {
       const file = new File([blob], filename, { type: 'image/png' });
@@ -158,8 +158,11 @@ export async function shareOrDownloadCardBlob(
         await navigator.share({ title, text, files: [file] });
         return 'shared';
       }
-    } catch {
-      // Fall through to download when user cancels or browser restricts file share
+    } catch (err) {
+      if (err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError') {
+        return 'cancelled';
+      }
+      // Fall through to download when browser restricts file share
     }
   }
 

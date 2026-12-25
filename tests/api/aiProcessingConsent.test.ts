@@ -815,9 +815,13 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
     const user = await registerUser('consent-sync-refund-once@example.com');
     assert.equal((await postConsent(user.token, { granted: true })).status, 200);
 
-    // 먼저 정상 합성을 1회 완료해 기존 차감 1회가 남아 있는 상태를 만든다.
-    const firstOk = await postVton('synthesize', user.token);
-    assert.equal(firstOk.status, 200);
+    // 그림을 만들어 이미 쓴 1회가 남아 있는 상태에서 시작한다.
+    const { checkAndConsumeAiQuota } = await import('../../server/aiQuotaService.js');
+    const prior = await checkAndConsumeAiQuota(dbMod.default, {
+      userId: String(user.id),
+      feature: 'vton_synthesize',
+    });
+    assert.equal(prior.allowed, true);
 
     let syncAttempts = 0;
     const syncApp = express();
