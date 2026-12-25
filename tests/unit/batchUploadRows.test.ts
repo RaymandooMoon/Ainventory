@@ -531,3 +531,80 @@ test('offline queued garment responses become queued waiting-to-save rows and ar
     if (tc.mustExclude) assert.equal(String(msg).includes(tc.mustExclude), false);
   }
 });
+
+test('partial batch failure retry sends only the failed rows and preserves mutationId', async () => {
+  const makeReadyRow = (id: string) =>
+    applyVisionAnalysisResult(
+      createEmptyBatchRow({ id, fileName: `${id}.jpg`, preparingLabel: 'Preparing' }),
+      {
+        cutoutUrl: `data:image/webp;base64,${id}`,
+        analysis: { category: 'top', name_ko: id },
+        lang: 'ko',
+      }
+    );
+
+  let items = [makeReadyRow('row-1'), makeReadyRow('row-2'), makeReadyRow('row-3')];
+  const savedIds = new Set<string>();
+  const inFlightIds = new Set<string>();
+  const queuedIds = new Set<string>();
+  const store = createBatchRowAttemptStore();
+  const sentCalls: Array<{ itemId: string; mutationId: string }> = [];
+
+  const runBatchPass = async (failOnceIds: ReadonlySet<string>) => {
+    const passSent: string[] = [];
+    const rowsToSubmit = getSubmittableBatchRows(items, savedIds, inFlightIds, queuedIds);
+    for (const item of rowsToSubmit) {
+      const payload = buildBatchGarmentPayload({
+        item,
+        targetOwner: 'closet_1',
+        isWishlist: false,
+        lang: 'ko',
+      });
+      assert.ok(payload, item.id);
+      inFlightIds.add(item.id);
+      try {
+        const result = await executeBatchRowSaveAttempt({
+          itemId: item.id,
+          editedPayload: payload,
+          targetOwner: 'closet_1',
+          isWishlist: false,
+          store,
+          send: async ({ mutationId }) => {
+            sentCalls.push({ itemId: item.id, mutationId });
+            passSent.push(item.id);
+            if (failOnceIds.has(item.id)) {
+              throw Object.assign(new Error('temporary server error'), { status: 500 });
+            }
+            return { garment: { id: Number(item.id.slice(-1)) } };
+          },
+        });
+        if (result.status === 'saved') {
+          savedIds.add(item.id);
+          items = items.map((it) => (it.id === item.id ? markBatchRowSaved(it, 'ko') : it));
+        } else if (result.status === 'error') {
+          items = items.map((it) =>
+            it.id === item.id ? markBatchRowSaveFailed(it, '저장 실패', 'ko') : it
+          );
+        }
+      } finally {
+        inFlightIds.delete(item.id);
+      }
+    }
+    return passSent;
+  };
+
+  const firstPass = await runBatchPass(new Set(['row-2']));
+  assert.deepEqual(firstPass, ['row-1', 'row-2', 'row-3']);
+  assert.equal(sentCalls.length, 3);
+  assert.deepEqual(items.map((it) => it.status), ['saved', 'error', 'saved']);
+
+  const retryPass = await runBatchPass(new Set());
+  assert.deepEqual(retryPass, ['row-2']);
+  assert.equal(sentCalls.length, 4);
+  assert.equal(sentCalls[3].mutationId, sentCalls[1].mutationId);
+  assert.deepEqual(items.map((it) => it.status), ['saved', 'saved', 'saved']);
+
+  const thirdPass = await runBatchPass(new Set());
+  assert.deepEqual(thirdPass, []);
+  assert.equal(sentCalls.length, 4);
+});

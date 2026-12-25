@@ -248,12 +248,13 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
 
     await ctx.withFixedNow(Date.parse('2026-06-15T10:00:00.000Z'), async () => {
       assert.equal(getLatestLocalToday(), '2026-06-16');
+      // Default status rule when a request omits status (the app always sends it).
       for (const [date, status, code, outStatus] of [
         ['2026-06-14', undefined, 201, 'worn'],    // UTC-12 today
         ['2026-06-16', undefined, 201, 'worn'],    // UTC+14 today
         ['2026-06-16', 'worn', 201, 'worn'],
         ['2026-06-17', 'worn', 400, undefined],    // one day past UTC+14
-        ['2026-06-17', undefined, 201, 'planned'],
+        ['2026-06-17', undefined, 201, 'planned'], // one day past UTC+14 without status
       ] as Array<[string, string | undefined, number, string | undefined]>) {
         const res = await ctx.request('POST', '/api/calendar', { token: alice.token, body: { closet_owner: alice.defaultCloset, worn_date: date, item_ids: [g1], ...(status ? { status } : {}) } });
         assert.equal(res.status, code, `${date} ${String(status)}`);

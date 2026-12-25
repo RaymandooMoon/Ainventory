@@ -53,6 +53,7 @@ async function runWithShareEnv(
     loadedSrcs: [], shareCalls: [], downloads: [], revoked: [],
   };
   const noop = () => {};
+  // Stub canvas records dimensions, requested MIME type, fillText strings, and drawImage counts (no pixel drawing).
   const ctx = {
     fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: 'left',
     createLinearGradient: () => ({ addColorStop: noop }),
@@ -123,8 +124,8 @@ async function runWithShareEnv(
   return log;
 }
 
-describe('core OOTD share card rendering and sharing', () => {
-  it('27. renders 1080x1920 and 1080x1350 PNGs and hides weather or tags when requested', async () => {
+describe('core OOTD share card options, Blob type, and share hand-over (stub canvas)', () => {
+  it('27. sets 1080x1920/1080x1350 canvas size, requests image/png Blob, and passes weather/tag strings (not pixel drawing)', async () => {
     const cases: Array<{
       name: string; ratio?: OotdCardRatio; showWeather?: boolean; showTags?: boolean;
       weatherLabel?: string; garmentTags?: string[]; width: number; height: number;
@@ -154,7 +155,7 @@ describe('core OOTD share card rendering and sharing', () => {
     });
   });
 
-  it('27. completes the card when snapshot or garment pictures fail and caps collage at 4', async () => {
+  it('27. returns a Blob and counts image loads/drawImage hand-offs when pictures fail and caps collage at 4 (not pixel drawing)', async () => {
     const cases: Array<{ name: string; snapshotUrl?: string; garmentImages?: string[]; draws: number; loads: number }> = [
       { name: 'failed snapshot only', snapshotUrl: 'https://img/fail.png', draws: 0, loads: 1 },
       { name: 'failed snapshot falls back to collage', snapshotUrl: 'https://img/fail.png', garmentImages: ['https://img/ok1.png', 'https://img/fail2.png'], draws: 1, loads: 3 },

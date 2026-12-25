@@ -293,7 +293,7 @@ describe('core garment registration flows', () => {
     }
   });
 
-  it('10. cleans vision enums/numbers, returns 502 on broken JSON, and scrubs secret names on 4xx', async () => {
+  it('10. cleans vision enums/numbers, returns 502 on broken JSON, and scrubs secret names on 4xx and key/header/URL values on 5xx', async () => {
     for (const rawText of ['not json {{{', '', 'null', '123', '"str"']) {
       await ctx.withGeminiMock(FAKE_KEY, async () => ({ text: rawText }), async () => {
         await assert.rejects(
@@ -340,23 +340,43 @@ describe('core garment registration flows', () => {
       });
     }
 
+    const fakeBearer = 'fake-provider-bearer-token';
+    const fakeAuth = `Authorization: Bearer ${fakeBearer}`;
+    const fakeProviderUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent';
+    const assertNoLeak = (
+      res: { status: number; body: Record<string, any>; headers: Headers },
+      label: string
+    ) => {
+      const headerLines: string[] = [];
+      res.headers.forEach((value, key) => headerLines.push(`${key}: ${value}`));
+      const serialized = `${res.status}\n${headerLines.join('\n')}\n${JSON.stringify(res.body)}`;
+      assert.equal(serialized.includes(FAKE_KEY), false, `${label}: key value leaked`);
+      assert.equal(serialized.includes(fakeBearer), false, `${label}: bearer value leaked`);
+      assert.equal(/authorization/i.test(serialized), false, `${label}: Authorization header leaked`);
+      assert.equal(serialized.includes('generativelanguage.googleapis.com'), false, `${label}: provider URL leaked`);
+    };
+
     const secretCases = [
-      { message: 'Invalid GEMINI_API_KEY value', expected: GENERAL_VISION_ERR },
-      { message: 'Bad MY_AUTH_TOKEN leaked', expected: GENERAL_VISION_ERR },
-      { message: 'Exposed OAUTH_SECRET here', expected: GENERAL_VISION_ERR },
-      { message: '사진 해상도가 낮아요.', expected: '사진 해상도가 낮아요.' },
+      { status: 400, message: `Invalid GEMINI_API_KEY=${FAKE_KEY}`, expected: GENERAL_VISION_ERR },
+      { status: 400, message: `Bad MY_AUTH_TOKEN leaked (${fakeAuth})`, expected: GENERAL_VISION_ERR },
+      { status: 400, message: `Exposed OAUTH_SECRET at ${fakeProviderUrl}`, expected: GENERAL_VISION_ERR },
+      { status: 500, message: `Upstream error key=${FAKE_KEY} ${fakeAuth} url=${fakeProviderUrl}`, expected: GENERAL_VISION_ERR },
+      { status: 400, message: '사진 해상도가 낮아요.', expected: '사진 해상도가 낮아요.' },
     ];
     for (const tc of secretCases) {
       await ctx.withGeminiMock(FAKE_KEY, async () => {
-        throw Object.assign(new Error(tc.message), { status: 400 });
+        throw Object.assign(new Error(tc.message), { status: tc.status });
       }, async () => {
-        const res = await ctx.request('POST', '/api/garments/vision-analyze', {
+        const res = await ctx.requestFull('POST', '/api/garments/vision-analyze', {
           token: alice.token,
           body: { front_image: TINY_PNG_DATA_URL },
         });
-        assert.equal(res.status, 400, tc.message);
+        assert.equal(res.status, tc.status, tc.message);
         assert.equal(res.body.error, tc.expected, tc.message);
+        assertNoLeak(res, tc.message);
       });
     }
   });
+
+  it.todo('10. scrubs fake key value, Authorization header, and provider URL on 4xx errors without *_KEY/*_TOKEN/*_SECRET (see CHANGES9.md Looks wrong)');
 });
