@@ -60,7 +60,7 @@ test.describe('Autonomous AI Headquarters Simulation (/dev-office)', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('[UPM-OPS-05] opens AIN Talk drawer, gates locked finance room, renders Tier-1 A2UI AtelierMetricStrip with zero Tier-2 leakage, and switches inspector actor via A2UI Button', async ({
+  test('[UPM-OPS-05] opens AIN Talk drawer, gates locked finance room, shows no invented numbers and no Tier-2 cards, and switches inspector actor via A2UI Button', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -91,14 +91,12 @@ test.describe('Autonomous AI Headquarters Simulation (/dev-office)', () => {
     await page.keyboard.press('Escape');
     await expect(chairmanModal).toBeHidden();
 
-    // Enter public All-Hands Lounge and verify inline A2UI 1.0 AtelierMetricStrip renders real values
+    // The public lounge shows its welcome card without invented numbers
     await drawer.locator('[data-devhq-aintalk-room="all-hands"]').click();
     const a2uiWrap = drawer.locator('[data-devhq-aintalk-a2ui="true"]').first();
     await expect(a2uiWrap).toBeVisible();
-    const metricStrip = a2uiWrap.locator('[data-a2ui-component="AtelierMetricStrip"]');
-    await expect(metricStrip).toBeVisible();
-    await expect(metricStrip).toContainText('18.0x');
-    await expect(metricStrip).toContainText('Tier-1');
+    await expect(a2uiWrap.locator('[data-a2ui-component="AtelierMetricStrip"]')).toHaveCount(0);
+    await expect(drawer).not.toContainText('18.0x');
 
     // CISA Tier-1 invariant: zero ApprovalActionCard or ChoicePicker rendered for unauthenticated visitors
     await expect(drawer.locator('[data-a2ui-component="ApprovalActionCard"]')).toHaveCount(0);
