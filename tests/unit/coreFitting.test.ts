@@ -390,7 +390,7 @@ describe('core fitting unit flows', () => {
     try {
       await clearAllCachedAiVtonSlices();
       const req = { slots: SYNTH_SLOTS, styleMode: 'photorealistic' as const, weather: { effectiveWeather: 'clear', mood: 'clear' } };
-      const profile = normalizeGenderNeutralProfile(req);
+      const profile = normalizeGenderNeutralProfile({});
       const { outfitComboId } = computeOutfitComboId(req.slots, profile.dominantHand);
       const seedUrl = (angle: number) => `data:image/png;base64,ANGLE${angle}`;
       await persistAiVtonSlices(

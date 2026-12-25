@@ -16,7 +16,10 @@ export const TURNAROUND_ANGLES = Object.freeze([0, 45, 90, 135, 180, 225, 270, 3
 
 const LEGACY_SHEET_6_ANGLES = Object.freeze([0, 45, 90, 135, 180, 225]);
 
-export const VTON_CACHE_DIR = path.join(DATA_DIR, 'vton-cache');
+const rawVtonCacheDir = process.env.VTON_CACHE_DIR ? process.env.VTON_CACHE_DIR.trim() : '';
+export const VTON_CACHE_DIR = rawVtonCacheDir
+  ? path.resolve(rawVtonCacheDir)
+  : path.join(DATA_DIR, 'vton-cache');
 
 export const SEED_DIR = path.join(ROOT_DIR, 'public', 'seed');
 
