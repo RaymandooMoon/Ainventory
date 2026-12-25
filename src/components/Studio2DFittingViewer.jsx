@@ -179,6 +179,38 @@ import './weather/WeatherDynamicIsland.css';
 
 const StudioThreeStageLayer = lazy(() => import('./three/StudioThreeStageLayer.tsx'));
 
+const STAGE_POPOVER_MIN_HEIGHT_PX = 120;
+
+// 말풍선은 단추 위로 열려요. 스테이지가 낮으면 위가 잘리므로 남은 높이까지만 키우고 안에서 스크롤해요.
+// 남은 높이가 너무 작으면 모자란 만큼 아래로 내려요. 열려 있는 동안 크기나 단추 위치가 바뀌면 다시 재요.
+/** @param {HTMLElement | null} popover */
+function fitPopoverToStage(popover) {
+  const stage = popover?.closest('.studio-2d-vton-viewer');
+  const anchor = popover?.offsetParent;
+  if (!popover || !stage || !anchor) return undefined;
+  const fit = () => {
+    const popoverGap = 8;
+    const room = Math.floor(anchor.getBoundingClientRect().top - popoverGap - stage.getBoundingClientRect().top - 8);
+    const height = Math.max(STAGE_POPOVER_MIN_HEIGHT_PX, room);
+    popover.style.setProperty('--stage-popover-room', `${height}px`);
+    popover.style.setProperty('translate', `0 ${height - room}px`);
+  };
+  fit();
+  const observer = new ResizeObserver(fit);
+  // 상태 캡슐이나 각도 막대가 나타나면 크기는 그대로인 채 단추 줄만 위로 옮겨가요.
+  const moveObserver = new MutationObserver(fit);
+  for (let node = anchor; node && node !== stage.parentElement; node = node.parentElement) {
+    observer.observe(node);
+    moveObserver.observe(node, { attributes: true });
+  }
+  stage.addEventListener('transitionend', fit);
+  return () => {
+    observer.disconnect();
+    moveObserver.disconnect();
+    stage.removeEventListener('transitionend', fit);
+  };
+}
+
 const AUTOGEN_STORAGE_KEY = 'ainventory_vton_autogen_v1';
 
 function readStoredAutoGenEnabled() {
@@ -5421,6 +5453,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
                 {densityMenuOpen && (
                   <div
+                    ref={fitPopoverToStage}
                     className="studio-stage-glass-popover is-density-popover"
                     data-studio-density-bar="true"
                     role="dialog"
@@ -5519,6 +5552,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
                   {rationaleOpen && (
                     <div
+                      ref={fitPopoverToStage}
                       className="studio-stage-glass-popover is-rationale-popover"
                       data-outfit-rationale-card="true"
                       role="dialog"

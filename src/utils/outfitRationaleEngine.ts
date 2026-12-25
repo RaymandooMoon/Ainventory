@@ -288,8 +288,8 @@ export function buildOutfitRationaleNote({
         ? `${weatherPrefixEn} — ${describeWarmth(warmthInput)}`
         : `${weatherPrefixKo} ${describeWarmth(warmthInput)}`
       : lang === 'en'
-        ? 'Adjusted fabric weight and coverage for comfortable indoor-outdoor transitions.'
-        : '실내외 온도 차이를 고려해 쾌적한 두께감으로 조합했습니다.';
+        ? 'The weather is not available, so warmth is not checked.'
+        : '날씨를 읽지 못해 따뜻한 정도는 확인하지 못했어요.';
 
   // 3. Density & Accessories rationale
   const bagNote = hasEquippedBag
