@@ -302,7 +302,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/sharedClosetAndWishlist.test.ts'],
-      unit: ['tests/unit/appRouter.test.ts'],
+      unit: ['tests/unit/uiCoreAndRouting.test.ts'],
     },
   },
 
@@ -455,7 +455,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       unit: [
         'tests/unit/storeQuickCheck.test.ts',
         'tests/unit/wave1CoreFixes.test.ts',
-        'tests/unit/a2uiWave3DecisionSurfaces.test.ts',
+        'tests/unit/a2uiCoreAndSurfaces.test.ts',
       ],
     },
   },
@@ -676,9 +676,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'tests/api/a2uiWave1StreamAndPersistence.test.ts',
       ],
       unit: [
-        'tests/unit/phase2AlwaysOnAiAndMcp.test.ts',
-        'tests/unit/closetAiChatHistoryAndDock.test.ts',
-        'tests/unit/a2uiWave1ClosetSurface.test.ts',
+        'tests/unit/a2uiCoreAndSurfaces.test.ts',
       ],
     },
   },
@@ -731,7 +729,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts'],
       api: ['tests/api/phase3AuthenticityGuard.test.ts'],
-      unit: ['tests/unit/phase3AuthenticityGuard.test.ts'],
+      unit: ['tests/unit/a2uiCoreAndSurfaces.test.ts'],
     },
   },
   {
@@ -928,7 +926,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'tests/unit/weatherLightingAndSky.test.ts',
         'tests/unit/weatherReadingAndBackdrop.test.ts',
         'tests/unit/outfitStylingAndRationale.test.ts',
-        'tests/unit/a2uiWave3DecisionSurfaces.test.ts',
+        'tests/unit/a2uiCoreAndSurfaces.test.ts',
       ],
     },
   },
@@ -1023,7 +1021,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/minigame-apple-3d.spec.ts'],
       api: [],
-      unit: ['tests/unit/fruitBoxEngine.test.ts', 'tests/unit/fruitBoxStorage.test.ts'],
+      unit: ['tests/unit/uiCoreAndRouting.test.ts'],
     },
   },
   {
@@ -1177,7 +1175,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/user-process-map-journeys.spec.ts', 'tests/e2e/a2ui-wave3-decision-sheets.spec.ts'],
       api: ['tests/api/wave2GrowthAndSync.test.ts', 'tests/api/a2uiWave3DecisionApi.test.ts'],
-      unit: ['tests/unit/wave2ResaleOotdPacking.test.ts', 'tests/unit/a2uiWave3DecisionSurfaces.test.ts'],
+      unit: ['tests/unit/wave2ResaleOotdPacking.test.ts', 'tests/unit/a2uiCoreAndSurfaces.test.ts'],
     },
   },
 
@@ -1212,7 +1210,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/wave-commercial-flows.spec.ts', 'tests/e2e/a2ui-wave3-decision-sheets.spec.ts'],
       api: ['tests/api/wave1RetentionCore.test.ts', 'tests/api/wardrobeInsights.test.ts'],
-      unit: ['tests/unit/wave3GapEngineAndProUi.test.ts', 'tests/unit/a2uiWave3DecisionSurfaces.test.ts'],
+      unit: ['tests/unit/wave3GapEngineAndProUi.test.ts', 'tests/unit/a2uiCoreAndSurfaces.test.ts'],
     },
   },
   {
@@ -1255,7 +1253,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       api: ['tests/api/wave6AccountExport.test.ts'],
       unit: [
         'tests/unit/wave6CareAffiliateAndBackup.test.ts',
-        'tests/unit/a2uiWave3DecisionSurfaces.test.ts',
+        'tests/unit/a2uiCoreAndSurfaces.test.ts',
       ],
     },
   },
@@ -1673,7 +1671,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'tests/api/phase2AlwaysOnAiAndMcp.test.ts',
         'tests/api/a2uiWave4McpA2ui.test.ts',
       ],
-      unit: ['tests/unit/phase2AlwaysOnAiAndMcp.test.ts'],
+      unit: ['tests/unit/a2uiCoreAndSurfaces.test.ts'],
     },
   },
 
@@ -2008,9 +2006,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/officePlatform.spec.ts', 'tests/e2e/dev-exec-suite.spec.ts', 'tests/e2e/dev-live-board.spec.ts'],
       api: ['tests/api/officePlatformBridge.test.ts', 'tests/api/officeWorkerBridge.test.ts', 'tests/api/devBoardAccess.test.ts'],
       unit: [
-        'tests/unit/officePackSchema.test.ts',
-        'tests/unit/execSuiteSlice.test.ts',
-        'tests/unit/stageCameraMathMobile.test.ts',
+        'tests/unit/devHqScenesAndNav.test.ts',
         'tests/unit/devHqBoardAndSim.test.ts',
       ],
     },
@@ -2074,7 +2070,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/hq-accounts.spec.ts'],
       api: ['tests/api/hqAccounts.test.ts', 'tests/api/hqAbuseRetention.test.ts'],
-      unit: ['tests/unit/hqEntitlements.test.ts', 'tests/unit/hqAbuseGuard.test.ts'],
+      unit: ['tests/unit/hqClientAndAvatar.test.ts'],
     },
   },  {
     id: 'UPM-HQ-02',
@@ -2135,7 +2131,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/hq-connect-quest.spec.ts'],
       api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAgentStatus.test.ts'],
-      unit: ['tests/unit/hqConnectQuest.test.ts', 'tests/unit/hqUsageCollectors.test.ts', 'tests/unit/hqAvatarCatalog.test.ts', 'tests/unit/devHqBoardAndSim.test.ts', 'tests/unit/hqConnectSnippets.test.ts', 'tests/unit/hqAvatarCompositor.test.ts'],
+      unit: ['tests/unit/hqClientAndAvatar.test.ts', 'tests/unit/devHqBoardAndSim.test.ts'],
     },
   },
   {
@@ -2171,7 +2167,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/hq-realtime-ticket.spec.ts'],
       api: ['tests/api/hqRealtime.test.ts'],
-      unit: ['tests/unit/hqRealtimeTicket.test.ts', 'tests/unit/hqWorkspaceRoom.test.ts'],
+      unit: ['tests/unit/hqClientAndAvatar.test.ts'],
     },
   },
   {
@@ -2236,11 +2232,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       e2e: ['tests/e2e/hq-charm-flag.spec.ts'],
       api: ['tests/api/hqConnect.test.ts', 'tests/api/hqAccounts.test.ts', 'tests/api/hqAgentProgress.test.ts'],
       unit: [
-        'tests/unit/hqCharmModel.test.ts',
-        'tests/unit/hqView.test.ts',
-        'tests/unit/hqPixelAvatar.test.ts',
-        'tests/unit/hqPixelAvatarPack.test.ts',
-        'tests/unit/hqPixelAvatarPackCache.test.ts',
+        'tests/unit/hqClientAndAvatar.test.ts',
       ],
     },
   },
@@ -2279,7 +2271,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/hq-legal.spec.ts'],
       api: [],
-      unit: ['tests/unit/hqLegal.test.ts', 'tests/unit/hqView.test.ts'],
+      unit: ['tests/unit/hqClientAndAvatar.test.ts'],
     },
   },
   {
@@ -2334,7 +2326,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     coverage: {
       e2e: ['tests/e2e/hq-mooncrew-office.spec.ts'],
       api: ['tests/api/hqAgentCharacter.test.ts'],
-      unit: ['tests/unit/mooncrewOfficeBridge.test.ts'],
+      unit: ['tests/unit/devHqScenesAndNav.test.ts'],
     },
   },
 ]);
