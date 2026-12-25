@@ -92,7 +92,7 @@ export function createDefaultIntegrations(repo = 'RaymandooMoon/Ainventory', sit
     },
     antigravity: {
       id: 'antigravity',
-      labelKo: 'Antigravity 세션',
+      labelKo: '에이전트 작업 브리지',
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
@@ -675,7 +675,7 @@ export async function runLiveInfrastructureProbe({
     },
     antigravity: {
       id: 'antigravity',
-      labelKo: 'Antigravity 세션',
+      labelKo: '에이전트 작업 브리지',
       status: 'unknown',
       connection: 'unknown',
       connectionCheckedAtIso: null,

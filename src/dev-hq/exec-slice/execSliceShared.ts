@@ -129,7 +129,7 @@ export function createTenantDefaultIntegrations(
     },
     antigravity: {
       id: 'antigravity',
-      labelKo: 'Antigravity 세션',
+      labelKo: '에이전트 작업 브리지',
       status: 'idle',
       connection: 'unknown',
       connectionCheckedAtIso: null,
