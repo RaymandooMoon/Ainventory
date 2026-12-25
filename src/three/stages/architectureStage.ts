@@ -159,7 +159,7 @@ const TIER_SPECS: readonly TierSpecEntry[] = [
     label: '06 Data · Hardware',
     subtext: 'SQL · Cache · GPU · Vault',
     mvpTechIcons: [
-      { icon: 'database', label: 'SQLite WASM', tag: 'ATOMIC DB' },
+      { icon: 'database', label: 'SQLite WASM', tag: 'SNAPSHOT' },
       { icon: 'bolt', label: 'TTL Cache', tag: '20M TTL' },
       { icon: 'gpu', label: 'Vertex · Env', tag: 'ZERO-LEAK' },
     ],
@@ -175,7 +175,7 @@ const TIER_SPECS: readonly TierSpecEntry[] = [
     mvpTechIcons: [
       { icon: 'activity', label: 'Audit Gate', tag: 'PII · HOOK' },
       { icon: 'shieldCheck', label: 'RBAC · IDOR', tag: 'MENU/BTN' },
-      { icon: 'gitBranch', label: 'CI · E2E', tag: '460+ QA' },
+      { icon: 'gitBranch', label: 'CI · E2E', tag: 'AUTO QA' },
     ],
     prodTechIcons: [
       { icon: 'activity', label: 'WORM Audit', tag: 'SIEM · SOC' },

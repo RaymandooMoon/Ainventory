@@ -307,6 +307,7 @@ export async function submitLeaderboardScore(
     readonly maxCombo: number;
     readonly allClear: boolean;
     readonly clearTimeMs: number | null;
+    readonly lang?: 'ko' | 'en';
   },
   fetchImpl: typeof fetch | undefined = typeof fetch === 'function' ? fetch : undefined
 ): Promise<{
@@ -316,6 +317,7 @@ export async function submitLeaderboardScore(
   readonly snapshot: LeaderboardSnapshot;
   readonly error?: string;
 }> {
+  const isEn = params.lang === 'en';
   const cleanName = sanitizePlayerName(params.playerName);
   const score = Math.floor(params.score);
   if (!cleanName) {
@@ -324,7 +326,7 @@ export async function submitLeaderboardScore(
       online: false,
       rank: null,
       snapshot: readLocalLeaderboard(),
-      error: '닉네임을 입력해 주세요.',
+      error: isEn ? 'Please enter a nickname.' : '닉네임을 입력해 주세요.',
     };
   }
   if (score < LEADERBOARD_MIN_SCORE) {
@@ -333,7 +335,9 @@ export async function submitLeaderboardScore(
       online: false,
       rank: null,
       snapshot: readLocalLeaderboard(),
-      error: '100점 초과(101점 이상)만 등록할 수 있습니다.',
+      error: isEn
+        ? `Only scores of ${LEADERBOARD_MIN_SCORE} or higher can be submitted.`
+        : '100점 초과(101점 이상)만 등록할 수 있습니다.',
     };
   }
 

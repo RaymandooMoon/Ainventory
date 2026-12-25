@@ -9,7 +9,7 @@ test.describe('APPLE 10 Neon 3D / Paper 2D minigame (/minigame)', () => {
       pageErrors.push(err.message);
     });
 
-    await page.goto('/minigame', { waitUntil: 'domcontentloaded' });
+    await page.goto('/minigame?lang=ko', { waitUntil: 'domcontentloaded' });
 
     const root = page.getByTestId('fruitbox-minigame-root');
     await expect(root).toBeVisible();

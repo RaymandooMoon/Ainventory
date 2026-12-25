@@ -5,6 +5,7 @@ import {
   normalizeVisualStyle,
   sanitizePlayerName,
   sortAndTrimLeaderboard,
+  submitLeaderboardScore,
   type LeaderboardEntry,
 } from '../../src/minigame/fruitBoxStorage.ts';
 
@@ -42,5 +43,42 @@ describe('APPLE 10 minigame preferences & Hall of Fame storage', () => {
       ['2', '3', '1', '4', '5']
     );
     assert.equal(top5[0].allClear, true);
+  });
+
+  it('localizes leaderboard validation error messages for EN and KO', async () => {
+    const emptyEn = await submitLeaderboardScore({
+      mode: 'classic',
+      playerName: '   ',
+      score: 150,
+      maxCombo: 2,
+      allClear: false,
+      clearTimeMs: null,
+      lang: 'en',
+    });
+    assert.equal(emptyEn.ok, false);
+    assert.equal(emptyEn.error, 'Please enter a nickname.');
+
+    const lowEn = await submitLeaderboardScore({
+      mode: 'classic',
+      playerName: 'Alice',
+      score: 80,
+      maxCombo: 2,
+      allClear: false,
+      clearTimeMs: null,
+      lang: 'en',
+    });
+    assert.equal(lowEn.ok, false);
+    assert.equal(lowEn.error, 'Only scores of 101 or higher can be submitted.');
+
+    const lowKo = await submitLeaderboardScore({
+      mode: 'classic',
+      playerName: 'Alice',
+      score: 80,
+      maxCombo: 2,
+      allClear: false,
+      clearTimeMs: null,
+    });
+    assert.equal(lowKo.ok, false);
+    assert.equal(lowKo.error, '100점 초과(101점 이상)만 등록할 수 있습니다.');
   });
 });

@@ -6,7 +6,7 @@
  *
  * Lazy-loaded inside `StudioArchitectureHud.tsx` when user opens the
  * `02 Architecture -> Live Demo` subtab so initial Hero FCP/LCP incurs 0 KB.
- * Runs 100% locally with deterministic data (₩0 LLM cost, 0ms edge latency).
+ * Runs 100% locally with deterministic example data (₩0 LLM cost).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -144,8 +144,8 @@ export default function SiteArchA2uiLiveDemo({
         </h3>
         <p className="site-a2ui-subtitle">
           {isEn
-            ? 'Wardrobe cards rendered in 0ms with zero remote code execution'
-            : '원격 코드 없이 0ms 만에 바로 열리는 옷장 카드'}
+            ? 'Example wardrobe cards rendered locally with zero remote code execution'
+            : '원격 코드 없이 로컬에서 바로 열리는 예시 옷장 카드'}
         </p>
       </header>
 

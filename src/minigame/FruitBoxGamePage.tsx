@@ -76,11 +76,43 @@ interface FloatingCallout {
   readonly isGolden: boolean;
 }
 
+export type MinigameLang = 'ko' | 'en';
+
 export interface FruitBoxGamePageProps {
   /** When provided, renders as an instant full-screen overlay inside the parent app instead of navigating away. */
   readonly onExit?: () => void;
   /** Optional initial start flag (e.g., auto-starting when launched from offline popup). */
   readonly autoStart?: boolean;
+  /** Optional UI language override (falls back to ?lang=, localStorage, then browser language). */
+  readonly lang?: MinigameLang;
+}
+
+const SITE_LANG_STORAGE_KEY = 'ainvtry_site_lang';
+
+function resolveInitialMinigameLang(propLang?: MinigameLang): MinigameLang {
+  if (propLang === 'ko' || propLang === 'en') return propLang;
+  if (typeof window !== 'undefined') {
+    try {
+      const qLang = new URLSearchParams(window.location.search).get('lang');
+      if (qLang === 'ko' || qLang === 'en') return qLang;
+    } catch {
+      // Ignore invalid search strings
+    }
+    try {
+      const stored = window.localStorage.getItem(SITE_LANG_STORAGE_KEY);
+      if (stored === 'ko' || stored === 'en') return stored;
+    } catch {
+      // Ignore blocked storage
+    }
+  }
+  if (typeof navigator !== 'undefined') {
+    const primary =
+      (Array.isArray(navigator.languages) &&
+        navigator.languages.find((entry) => typeof entry === 'string' && entry.trim().length > 0)) ||
+      (typeof navigator.language === 'string' ? navigator.language : '');
+    return /^ko(?:[-_]|$)/i.test(primary.trim()) ? 'ko' : 'en';
+  }
+  return 'en';
 }
 
 function triggerMiniHaptic(kind: 'selection' | 'light' | 'success'): void {
@@ -108,7 +140,10 @@ function readReducedMotion(): boolean {
 export default function FruitBoxGamePage({
   onExit,
   autoStart = false,
+  lang: propLang,
 }: FruitBoxGamePageProps = {}) {
+  const activeLang = useMemo(() => resolveInitialMinigameLang(propLang), [propLang]);
+  const isEn = activeLang === 'en';
   const [prefs, setPrefs] = useState<FruitBoxPreferences>(() => readFruitBoxPreferences());
   const [records, setRecords] = useState<FruitBoxRecords>(() => readFruitBoxRecords());
   const [phase, setPhase] = useState<GamePhase>(autoStart ? 'playing' : 'title');
@@ -202,18 +237,21 @@ export default function FruitBoxGamePage({
         maxCombo: gameStateRef.current.maxCombo,
         allClear: gameStateRef.current.hasAllClear || isAllClearResult,
         clearTimeMs: gameStateRef.current.clearTimeMs,
+        lang: activeLang,
       });
       setLeaderboard(res.snapshot);
       if (res.ok) {
         setScoreSubmittedInfo({ rank: res.rank, online: res.online });
         setLeaderboardTab(gameStateRef.current.mode);
       } else {
-        setLeaderboardError(res.error || '등록하지 못했습니다.');
+        setLeaderboardError(
+          res.error || (isEn ? 'Could not submit score.' : '등록하지 못했습니다.')
+        );
       }
     } finally {
       setSubmittingScore(false);
     }
-  }, [isAllClearResult, playerName, scoreSubmittedInfo, submittingScore]);
+  }, [activeLang, isAllClearResult, isEn, playerName, scoreSubmittedInfo, submittingScore]);
 
   const triggerHitFlash = useCallback((kind: 'burst' | 'golden') => {
     const el = hitFlashRef.current;
@@ -286,6 +324,12 @@ export default function FruitBoxGamePage({
   useEffect(() => {
     gameStateRef.current = gameState;
   }, [gameState]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = activeLang;
+    }
+  }, [activeLang]);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -700,7 +744,13 @@ export default function FruitBoxGamePage({
       hintCenterCol,
       hintCenterRow,
       `-${HINT_PENALTY_POINTS}`,
-      penalty.comboLost > 0 ? '힌트 · 콤보 초기화' : '힌트 패널티',
+      penalty.comboLost > 0
+        ? isEn
+          ? 'Hint · Combo reset'
+          : '힌트 · 콤보 초기화'
+        : isEn
+          ? 'Hint penalty'
+          : '힌트 패널티',
       false
     );
 
@@ -711,7 +761,7 @@ export default function FruitBoxGamePage({
       stageCtrlRef.current?.setHintIds([]);
       hintTimerRef.current = null;
     }, 2400);
-  }, [spawnFloatingCallout]);
+  }, [isEn, spawnFloatingCallout]);
 
   // Keyboard shortcuts without hijacking interactive controls (`button`, `a`, `[role="radio"]`)
   useEffect(() => {
@@ -1102,7 +1152,9 @@ export default function FruitBoxGamePage({
       } ${gameState.isFeverActive && phase === 'playing' ? 'is-fever' : ''}`}
       role={shellActsAsDialog ? 'dialog' : undefined}
       aria-modal={shellActsAsDialog ? 'true' : undefined}
-      aria-label={shellActsAsDialog ? 'APPLE 10 미니게임' : undefined}
+      aria-label={
+        shellActsAsDialog ? (isEn ? 'APPLE 10 minigame' : 'APPLE 10 미니게임') : undefined
+      }
       data-testid="fruitbox-minigame-root"
     >
       {/* Top HUD */}
@@ -1113,13 +1165,17 @@ export default function FruitBoxGamePage({
               type="button"
               className="mg-home-link"
               onClick={onExit}
-              aria-label="사이트로 돌아가기"
+              aria-label={isEn ? 'Return to site' : '사이트로 돌아가기'}
             >
               <ArrowLeft size={16} aria-hidden="true" />
-              <span>닫기</span>
+              <span>{isEn ? 'Close' : '닫기'}</span>
             </button>
           ) : (
-            <a href="/" className="mg-home-link" aria-label="Ainvtry 메인으로 돌아가기">
+            <a
+              href={`/?lang=${activeLang}`}
+              className="mg-home-link"
+              aria-label={isEn ? 'Back to Ainvtry home' : 'Ainvtry 메인으로 돌아가기'}
+            >
               <ArrowLeft size={16} aria-hidden="true" />
               <span>Ainvtry</span>
             </a>
@@ -1155,8 +1211,14 @@ export default function FruitBoxGamePage({
           style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}
         >
           {phase === 'gameover'
-            ? `게임 종료 · ${gameState.score}점`
-            : phase === 'playing' && gameState.isFeverActive ? '피버 시작' : ''}
+            ? isEn
+              ? `Game over · ${gameState.score} pts`
+              : `게임 종료 · ${gameState.score}점`
+            : phase === 'playing' && gameState.isFeverActive
+              ? isEn
+                ? 'Fever started'
+                : '피버 시작'
+              : ''}
         </span>
         <div className="mg-hud-metrics">
           <div className="mg-stat-chip is-score">
@@ -1180,8 +1242,24 @@ export default function FruitBoxGamePage({
             type="button"
             className={`mg-icon-btn ${isPaper2D ? 'is-active' : ''}`}
             onClick={() => switchVisualStyle(isPaper2D ? 'neon3d' : 'paper2d')}
-            title={isPaper2D ? '3D 네온 전환' : '2D 페이퍼 전환'}
-            aria-label={isPaper2D ? '3D 네온 전환' : '2D 페이퍼 전환'}
+            title={
+              isPaper2D
+                ? isEn
+                  ? 'Switch to 3D Neon'
+                  : '3D 네온 전환'
+                : isEn
+                  ? 'Switch to 2D Paper'
+                  : '2D 페이퍼 전환'
+            }
+            aria-label={
+              isPaper2D
+                ? isEn
+                  ? 'Switch to 3D Neon'
+                  : '3D 네온 전환'
+                : isEn
+                  ? 'Switch to 2D Paper'
+                  : '2D 페이퍼 전환'
+            }
             aria-pressed={isPaper2D}
           >
             <span>{isPaper2D ? '3D' : '2D'}</span>
@@ -1192,31 +1270,39 @@ export default function FruitBoxGamePage({
             className="mg-icon-btn"
             onClick={handleHint}
             disabled={phase !== 'playing'}
-            title={`힌트 보기 (-${HINT_PENALTY_POINTS}점 · 콤보 초기화 · H)`}
-            aria-label={`힌트 보기 (-${HINT_PENALTY_POINTS}점, 콤보 초기화)`}
+            title={
+              isEn
+                ? `Show hint (-${HINT_PENALTY_POINTS} pts · resets combo · H)`
+                : `힌트 보기 (-${HINT_PENALTY_POINTS}점 · 콤보 초기화 · H)`
+            }
+            aria-label={
+              isEn
+                ? `Show hint (-${HINT_PENALTY_POINTS} pts, resets combo)`
+                : `힌트 보기 (-${HINT_PENALTY_POINTS}점, 콤보 초기화)`
+            }
           >
             <Lightbulb size={16} aria-hidden="true" />
-            <span className="mg-icon-btn-text">힌트 -10</span>
+            <span className="mg-icon-btn-text">{isEn ? 'Hint -10' : '힌트 -10'}</span>
           </button>
 
           <button
             type="button"
             className={`mg-icon-btn ${prefs.softColors ? 'is-soft' : ''}`}
             onClick={() => setPrefs((p) => ({ ...p, softColors: !p.softColors }))}
-            title="연한 색 모드 (눈이 편안한 톤)"
-            aria-label="연한 색 모드 전환"
+            title={isEn ? 'Soft color mode (gentler palette)' : '연한 색 모드 (눈이 편안한 톤)'}
+            aria-label={isEn ? 'Toggle soft colors' : '연한 색 모드 전환'}
             aria-pressed={prefs.softColors}
           >
             <Palette size={16} aria-hidden="true" />
-            <span className="mg-icon-btn-text">연한색</span>
+            <span className="mg-icon-btn-text">{isEn ? 'Soft' : '연한색'}</span>
           </button>
 
           <button
             type="button"
             className={`mg-icon-btn ${prefs.bgmEnabled ? 'is-active' : ''}`}
             onClick={() => setPrefs((p) => ({ ...p, bgmEnabled: !p.bgmEnabled }))}
-            title="배경음악 켜기/끄기"
-            aria-label="배경음악 켜기/끄기"
+            title={isEn ? 'Toggle music' : '배경음악 켜기/끄기'}
+            aria-label={isEn ? 'Toggle music' : '배경음악 켜기/끄기'}
             aria-pressed={prefs.bgmEnabled}
           >
             <Music size={16} aria-hidden="true" />
@@ -1226,8 +1312,8 @@ export default function FruitBoxGamePage({
             type="button"
             className={`mg-icon-btn ${prefs.sfxEnabled ? 'is-active' : ''}`}
             onClick={() => setPrefs((p) => ({ ...p, sfxEnabled: !p.sfxEnabled }))}
-            title="효과음 켜기/끄기 (M)"
-            aria-label="효과음 켜기/끄기"
+            title={isEn ? 'Toggle sound effects (M)' : '효과음 켜기/끄기 (M)'}
+            aria-label={isEn ? 'Toggle sound effects' : '효과음 켜기/끄기'}
             aria-pressed={prefs.sfxEnabled}
           >
             {prefs.sfxEnabled ? (
@@ -1241,11 +1327,11 @@ export default function FruitBoxGamePage({
             type="button"
             className="mg-icon-btn"
             onClick={() => startNewGame()}
-            title="새 판 시작 (R)"
-            aria-label="새 판 시작"
+            title={isEn ? 'Start new game (R)' : '새 판 시작 (R)'}
+            aria-label={isEn ? 'Start new game' : '새 판 시작'}
           >
             <RotateCcw size={16} aria-hidden="true" />
-            <span className="mg-icon-btn-text">리셋</span>
+            <span className="mg-icon-btn-text">{isEn ? 'Reset' : '리셋'}</span>
           </button>
         </div>
       </header>
@@ -1268,7 +1354,11 @@ export default function FruitBoxGamePage({
           key={canvasKey}
           ref={canvasRef}
           className="mg-stage-canvas"
-          aria-label="APPLE 10 보드 — 마우스나 터치로 드래그해 합이 10인 사과를 묶으세요"
+          aria-label={
+            isEn
+              ? 'APPLE 10 board — drag to select apples summing to 10'
+              : 'APPLE 10 보드 — 마우스나 터치로 드래그해 합이 10인 사과를 묶으세요'
+          }
         />
 
         {/* Floating live drag sum badge near cursor (imperatively positioned via GPU translate3d) */}
@@ -1322,27 +1412,33 @@ export default function FruitBoxGamePage({
         {/* Classic Mode Zero-Moves Notification Banner */}
         {noMoreMoves && phase === 'playing' && (
           <div className="mg-deadlock-banner" role="alert">
-            <span>남은 조합 없음</span>
+            <span>{isEn ? 'No moves left' : '남은 조합 없음'}</span>
             <button
               type="button"
               className="mg-deadlock-btn is-primary"
               onClick={() => finishGame(gameStateRef.current, false)}
             >
-              종료
+              {isEn ? 'Finish' : '종료'}
             </button>
             <button
               type="button"
               className="mg-deadlock-btn"
               onClick={() => startNewGame()}
             >
-              새 판
+              {isEn ? 'New' : '새 판'}
             </button>
           </div>
         )}
 
         <div className="mg-renderer-pill" aria-hidden="true">
-          {isPaper2D ? '페이퍼 2D' : rendererKind === 'three' ? '3D' : '2D'} · {gameState.cols}×
-          {gameState.rows} · BEST {activeBest}
+          {isPaper2D
+            ? isEn
+              ? 'Paper 2D'
+              : '페이퍼 2D'
+            : rendererKind === 'three'
+              ? '3D'
+              : '2D'}{' '}
+          · {gameState.cols}×{gameState.rows} · BEST {activeBest}
         </div>
       </main>
 
@@ -1376,11 +1472,19 @@ export default function FruitBoxGamePage({
                 {isPaper2D ? 'APPLE 10 · 2D' : 'APPLE 10 · 3D'}
               </h1>
               <p className="mg-hero-desc">
-                드래그로 합 <strong>10</strong> 만들기 · <strong>120초</strong>
+                {isEn ? (
+                  <>
+                    Drag to make <strong>10</strong> · <strong>120s</strong>
+                  </>
+                ) : (
+                  <>
+                    드래그로 합 <strong>10</strong> 만들기 · <strong>120초</strong>
+                  </>
+                )}
               </p>
             </div>
 
-            <div className="mg-style-switch" role="radiogroup" aria-label="버전 선택">
+            <div className="mg-style-switch" role="radiogroup" aria-label={isEn ? 'Visual style' : '버전 선택'}>
               <button
                 type="button"
                 role="radio"
@@ -1389,7 +1493,7 @@ export default function FruitBoxGamePage({
                 onClick={() => switchVisualStyle('neon3d')}
               >
                 <Sparkles size={14} aria-hidden="true" />
-                <span>네온 3D</span>
+                <span>{isEn ? 'Neon 3D' : '네온 3D'}</span>
               </button>
               <button
                 type="button"
@@ -1398,11 +1502,11 @@ export default function FruitBoxGamePage({
                 className={`mg-style-tab ${isPaper2D ? 'is-selected' : ''}`}
                 onClick={() => switchVisualStyle('paper2d')}
               >
-                <span>페이퍼 2D</span>
+                <span>{isEn ? 'Paper 2D' : '페이퍼 2D'}</span>
               </button>
             </div>
 
-            <div className="mg-mode-grid" role="radiogroup" aria-label="게임 모드 선택">
+            <div className="mg-mode-grid" role="radiogroup" aria-label={isEn ? 'Game mode' : '게임 모드 선택'}>
               <button
                 type="button"
                 role="radio"
@@ -1412,9 +1516,9 @@ export default function FruitBoxGamePage({
               >
                 <span className="mg-mode-name">
                   <Trophy size={15} aria-hidden="true" />
-                  <span>클래식</span>
+                  <span>{isEn ? 'Classic' : '클래식'}</span>
                 </span>
-                <span className="mg-mode-sub">17×10 · 기본 규칙</span>
+                <span className="mg-mode-sub">{isEn ? '17×10 · Classic rules' : '17×10 · 기본 규칙'}</span>
               </button>
 
               <button
@@ -1426,9 +1530,9 @@ export default function FruitBoxGamePage({
               >
                 <span className="mg-mode-name">
                   <Zap size={15} aria-hidden="true" />
-                  <span>{isPaper2D ? '피버' : '피버 3D'}</span>
+                  <span>{isPaper2D ? (isEn ? 'Fever' : '피버') : isEn ? 'Fever 3D' : '피버 3D'}</span>
                 </span>
-                <span className="mg-mode-sub">골든 +4 · 콤보 ×3</span>
+                <span className="mg-mode-sub">{isEn ? 'Golden +4 · Combo ×3' : '골든 +4 · 콤보 ×3'}</span>
               </button>
             </div>
 
@@ -1448,13 +1552,21 @@ export default function FruitBoxGamePage({
             </div>
 
             {/* Hall of Fame Top 5 (Classic & Fever separately) */}
-            <section className="mg-hof-card" aria-label="명예의 전당 TOP 5" data-testid="mg-hof-title">
+            <section
+              className="mg-hof-card"
+              aria-label={isEn ? 'Hall of Fame TOP 5' : '명예의 전당 TOP 5'}
+              data-testid="mg-hof-title"
+            >
               <div className="mg-hof-head">
                 <span className="mg-hof-title">
                   <Crown size={14} aria-hidden="true" />
-                  <span>명예의 전당 TOP 5</span>
+                  <span>{isEn ? 'Hall of Fame TOP 5' : '명예의 전당 TOP 5'}</span>
                 </span>
-                <div className="mg-hof-tabs" role="tablist" aria-label="명예의 전당 모드 선택">
+                <div
+                  className="mg-hof-tabs"
+                  role="tablist"
+                  aria-label={isEn ? 'Hall of Fame mode' : '명예의 전당 모드 선택'}
+                >
                   <button
                     type="button"
                     role="tab"
@@ -1462,7 +1574,7 @@ export default function FruitBoxGamePage({
                     className={`mg-hof-tab ${leaderboardTab === 'classic' ? 'is-active' : ''}`}
                     onClick={() => setLeaderboardTab('classic')}
                   >
-                    클래식
+                    {isEn ? 'Classic' : '클래식'}
                   </button>
                   <button
                     type="button"
@@ -1471,13 +1583,15 @@ export default function FruitBoxGamePage({
                     className={`mg-hof-tab ${leaderboardTab === 'fever' ? 'is-active' : ''}`}
                     onClick={() => setLeaderboardTab('fever')}
                   >
-                    피버
+                    {isEn ? 'Fever' : '피버'}
                   </button>
                 </div>
               </div>
               {(leaderboardTab === 'fever' ? leaderboard.fever : leaderboard.classic).length === 0 ? (
                 <p className="mg-hof-empty">
-                  {LEADERBOARD_MIN_SCORE}점 이상 달성 시 첫 기록을 남길 수 있어요
+                  {isEn
+                    ? `Score ${LEADERBOARD_MIN_SCORE}+ to claim the first spot`
+                    : `${LEADERBOARD_MIN_SCORE}점 이상 달성 시 첫 기록을 남길 수 있어요`}
                 </p>
               ) : (
                 <ol className="mg-hof-list">
@@ -1490,7 +1604,7 @@ export default function FruitBoxGamePage({
                             <Crown
                               size={13}
                               className="mg-hof-crown"
-                              aria-label="올클리어 왕관"
+                              aria-label={isEn ? 'All-clear crown' : '올클리어 왕관'}
                             />
                           )}
                           <span>{entry.playerName}</span>
@@ -1542,14 +1656,30 @@ export default function FruitBoxGamePage({
                   className="mg-hero-title"
                   style={{ marginTop: isNewBest || isAllClearResult || gameState.hasAllClear ? 6 : 0 }}
                 >
-                  {isAllClearResult ? `ALL CLEAR · ${gameState.score}점` : `${gameState.score}점`}
+                  {isAllClearResult
+                    ? isEn
+                      ? `ALL CLEAR · ${gameState.score} pts`
+                      : `ALL CLEAR · ${gameState.score}점`
+                    : isEn
+                      ? `${gameState.score} pts`
+                      : `${gameState.score}점`}
                 </h2>
                 <p className="mg-hero-desc">
-                  {gameState.mode === 'classic' ? '클래식' : '피버 3D'}
-                  {gameState.bonusTimeSec > 0 ? ` · 보너스 +${gameState.bonusTimeSec.toFixed(1)}s` : ''}
+                  {gameState.mode === 'classic'
+                    ? isEn
+                      ? 'Classic'
+                      : '클래식'
+                    : isEn
+                      ? 'Fever 3D'
+                      : '피버 3D'}
+                  {gameState.bonusTimeSec > 0
+                    ? isEn
+                      ? ` · Bonus +${gameState.bonusTimeSec.toFixed(1)}s`
+                      : ` · 보너스 +${gameState.bonusTimeSec.toFixed(1)}s`
+                    : ''}
                 </p>
               </div>
-              <div className="mg-rank-badge" aria-label={`등급 ${rank}`}>
+              <div className="mg-rank-badge" aria-label={isEn ? `Rank ${rank}` : `등급 ${rank}`}>
                 {rank}
               </div>
             </div>
@@ -1578,16 +1708,28 @@ export default function FruitBoxGamePage({
             </div>
 
             {/* Hall of Fame Inscription (>100 pts) + Top 5 */}
-            <section className="mg-hof-card" aria-label="명예의 전당 등록 및 순위" data-testid="mg-hof-result">
+            <section
+              className="mg-hof-card"
+              aria-label={isEn ? 'Hall of Fame submission and rankings' : '명예의 전당 등록 및 순위'}
+              data-testid="mg-hof-result"
+            >
               {isLeaderboardEligible(gameState.score) ? (
                 scoreSubmittedInfo ? (
                   <p className="mg-hof-confirm" data-testid="mg-hof-confirmed">
                     <Crown size={14} aria-hidden="true" />
                     <span>
                       {scoreSubmittedInfo.rank
-                        ? `명예의 전당 #${scoreSubmittedInfo.rank} 등재 완료!`
-                        : '기록 저장 완료!'}
-                      {!scoreSubmittedInfo.online ? ' (오프라인 기기 저장)' : ''}
+                        ? isEn
+                          ? `Added to Hall of Fame #${scoreSubmittedInfo.rank}!`
+                          : `명예의 전당 #${scoreSubmittedInfo.rank} 등재 완료!`
+                        : isEn
+                          ? 'Score saved!'
+                          : '기록 저장 완료!'}
+                      {!scoreSubmittedInfo.online
+                        ? isEn
+                          ? ' (saved on this device)'
+                          : ' (오프라인 기기 저장)'
+                        : ''}
                     </span>
                   </p>
                 ) : (
@@ -1605,8 +1747,8 @@ export default function FruitBoxGamePage({
                       value={playerName}
                       onChange={(e) => setPlayerName(e.target.value)}
                       maxLength={16}
-                      placeholder="닉네임 입력 (최대 16자)"
-                      aria-label="명예의 전당 닉네임"
+                      placeholder={isEn ? 'Nickname (max 16 chars)' : '닉네임 입력 (최대 16자)'}
+                      aria-label={isEn ? 'Hall of Fame nickname' : '명예의 전당 닉네임'}
                     />
                     <button
                       type="submit"
@@ -1614,13 +1756,21 @@ export default function FruitBoxGamePage({
                       data-testid="mg-hof-submit-btn"
                       disabled={submittingScore || playerName.trim().length === 0}
                     >
-                      {submittingScore ? '등록 중…' : 'TOP 5 등록'}
+                      {submittingScore
+                        ? isEn
+                          ? 'Saving…'
+                          : '등록 중…'
+                        : isEn
+                          ? 'Join TOP 5'
+                          : 'TOP 5 등록'}
                     </button>
                   </form>
                 )
               ) : (
                 <p className="mg-hof-empty">
-                  {LEADERBOARD_MIN_SCORE}점 이상 달성 시 명예의 전당 TOP 5에 이름을 올릴 수 있어요
+                  {isEn
+                    ? `Score ${LEADERBOARD_MIN_SCORE}+ to join the Hall of Fame TOP 5`
+                    : `${LEADERBOARD_MIN_SCORE}점 이상 달성 시 명예의 전당 TOP 5에 이름을 올릴 수 있어요`}
                 </p>
               )}
 
@@ -1629,11 +1779,21 @@ export default function FruitBoxGamePage({
               <div className="mg-hof-head" style={{ marginTop: 8 }}>
                 <span className="mg-hof-title">
                   <Crown size={14} aria-hidden="true" />
-                  <span>{gameState.mode === 'fever' ? '피버 TOP 5' : '클래식 TOP 5'}</span>
+                  <span>
+                    {gameState.mode === 'fever'
+                      ? isEn
+                        ? 'Fever TOP 5'
+                        : '피버 TOP 5'
+                      : isEn
+                        ? 'Classic TOP 5'
+                        : '클래식 TOP 5'}
+                  </span>
                 </span>
               </div>
               {(gameState.mode === 'fever' ? leaderboard.fever : leaderboard.classic).length === 0 ? (
-                <p className="mg-hof-empty">아직 등록된 기록이 없습니다</p>
+                <p className="mg-hof-empty">
+                  {isEn ? 'No scores recorded yet' : '아직 등록된 기록이 없습니다'}
+                </p>
               ) : (
                 <ol className="mg-hof-list">
                   {(gameState.mode === 'fever' ? leaderboard.fever : leaderboard.classic).map(
@@ -1645,7 +1805,7 @@ export default function FruitBoxGamePage({
                             <Crown
                               size={13}
                               className="mg-hof-crown"
-                              aria-label="올클리어 왕관"
+                              aria-label={isEn ? 'All-clear crown' : '올클리어 왕관'}
                             />
                           )}
                           <span>{entry.playerName}</span>
@@ -1666,7 +1826,7 @@ export default function FruitBoxGamePage({
               onClick={() => startNewGame()}
             >
               <RotateCcw size={18} aria-hidden="true" />
-              <span>다시하기</span>
+              <span>{isEn ? 'Play Again' : '다시하기'}</span>
             </button>
 
             <div className="mg-cta-row">
@@ -1680,17 +1840,25 @@ export default function FruitBoxGamePage({
                 }}
               >
                 <Zap size={15} aria-hidden="true" />
-                <span>{gameState.mode === 'classic' ? '피버 3D' : '클래식'}</span>
+                <span>
+                  {gameState.mode === 'classic'
+                    ? isEn
+                      ? 'Fever 3D'
+                      : '피버 3D'
+                    : isEn
+                      ? 'Classic'
+                      : '클래식'}
+                </span>
               </button>
               {onExit ? (
                 <button type="button" className="mg-cta-secondary" onClick={onExit}>
                   <ArrowLeft size={15} aria-hidden="true" />
-                  <span>닫기</span>
+                  <span>{isEn ? 'Close' : '닫기'}</span>
                 </button>
               ) : (
-                <a href="/" className="mg-cta-secondary">
+                <a href={`/?lang=${activeLang}`} className="mg-cta-secondary">
                   <ArrowLeft size={15} aria-hidden="true" />
-                  <span>메인</span>
+                  <span>{isEn ? 'Home' : '메인'}</span>
                 </a>
               )}
             </div>

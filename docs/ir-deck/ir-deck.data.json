@@ -31,10 +31,10 @@
   },
   "performance": {
     "maxFps": 120,
-    "fpsLabel": "120 FPS",
-    "fpsCompact": "120FPS",
-    "fpsThreeChip": "Three.js 3D · 120FPS",
-    "fpsMorphChip": "120 FPS · Three.js 3D 무대"
+    "fpsLabel": "120 FPS 목표",
+    "fpsCompact": "120FPS 목표",
+    "fpsThreeChip": "Three.js 3D · 120FPS 목표",
+    "fpsMorphChip": "120 FPS 목표 · Three.js 3D 무대"
   },
   "versions": {
     "react": "19.3.1",
@@ -51,7 +51,7 @@
     "threeMinor": "0.187",
     "threeBadge": "Three.js 0.187",
     "threeVtonTag": "Three.js 0.187 · 다각도 AI 가상 피팅",
-    "stackShort": "React 19 · Vite 8 · Express 5 · Capacitor 8 (Web·Android 우선, iOS 예정)",
+    "stackShort": "React 19 · Vite 8 · Express 5 · Capacitor 8 (웹 사용 가능, Android 테스트 중, iOS 준비 중)",
     "clientEdge": "React 19 · Capacitor 8 · Three.js 0.187 · MediaPipe WASM(기기 내 피부톤) · IndexedDB"
   },
   "tests": {
@@ -59,10 +59,10 @@
     "unitSuites": 241,
     "apiSuites": 77,
     "e2eSuites": 26,
-    "caseCount": 2307,
+    "caseCount": 2309,
     "roundedPlus": "2300+",
-    "summaryShort": "344개 묶음 · 2307개 검증 통과",
-    "summaryLine": "자동 품질 검증 344개 묶음(2307개 항목) · 웹·앱"
+    "summaryShort": "344개 파일 · 작성한 자동 시험 항목 2309개",
+    "summaryLine": "작성한 자동 시험 항목 2309개(344개 파일) · 웹 · Android"
   },
   "garment": {
     "beforeBytes": 582332,
@@ -71,12 +71,12 @@
     "afterKb": 24,
     "compressionPct": "-96%",
     "pairShort": "582KB → 24KB WebP",
-    "beforeTitle": "582 KB · 위치정보·방 배경 포함",
-    "afterTitle": "24 KB · 위치정보 삭제 · 옷만 분리",
-    "costOldBar": "장당 582 KB (위치정보·배경 포함)",
+    "beforeTitle": "예시 1장 582 KB · 위치정보·방 배경 포함",
+    "afterTitle": "예시 1장 24 KB · 위치정보 삭제 · 옷만 분리",
+    "costOldBar": "예시 1장 582 KB (위치정보·배경 포함)",
     "costNewBar": "24 KB",
     "costNewNote": "-96% 압축 · 내 폰에 안전 보관",
-    "costHeadSaved": "-96% 용량 절감"
+    "costHeadSaved": "예시 1장 -96%"
   },
   "journey": {
     "buy": {
