@@ -160,7 +160,7 @@ describe('core fitting unit flows', () => {
     const idb = installFakeIndexedDb();
     try {
       await clearAllCachedAiVtonSlices();
-      const base = { avatarConfigHash: 'av1', outfitComboId: 'out1', styleMode: 'photorealistic' as const, angleDeg: 0, effectiveWeather: 'clear' as const };
+      const base = { avatarConfigHash: 'av1', outfitComboId: 'out1', styleMode: 'photorealistic' as const, angleDeg: 0 as const, effectiveWeather: 'clear' as const };
       const baseKey = buildAiVtonCacheKey(base);
       const keyCases: Array<[string, Parameters<typeof buildAiVtonCacheKey>[0], boolean]> = [
         ['weather', { ...base, effectiveWeather: 'rain' }, true],
@@ -180,7 +180,7 @@ describe('core fitting unit flows', () => {
       assert.equal(await persistAiVtonSlices([]), null);
       assert.equal(await persistAiVtonSlices([makeVtonSlice({ cacheKey: 'wrong-owner' })], { expectedOwnerId: 'member_9' }), null);
 
-      const l1Params = (i: number) => ({ avatarConfigHash: 'l1', outfitComboId: `o${i}`, styleMode: 'photorealistic' as const, angleDeg: 0, effectiveWeather: 'clear' as const });
+      const l1Params = (i: number) => ({ avatarConfigHash: 'l1', outfitComboId: `o${i}`, styleMode: 'photorealistic' as const, angleDeg: 0 as const, effectiveWeather: 'clear' as const });
       for (let i = 0; i < 36; i += 1) {
         await persistAiVtonSlices([makeVtonSlice({ ...l1Params(i), cacheKey: buildAiVtonCacheKey(l1Params(i)), updatedAt: i + 1 })]);
       }
