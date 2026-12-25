@@ -45,3 +45,205 @@ describe('bodyAnthropometrics profile & morph target resolution', () => {
     assert.ok(getBodyShapeStylingAdvice(profile.bodyShape).length > 0);
   });
 });
+
+describe('default girth calibration (7th/8th Korean national body survey, ages 20-39)', () => {
+  // [gender, heightCm, weightKg, chestCm, waistCm, hipCm]
+  const SURVEY_GROUPS: ReadonlyArray<readonly ['female' | 'male', number, number, number, number, number]> = [
+    ['female', 161.1, 55.6, 86.6, 72.3, 93.6],
+    ['female', 161.9, 57.7, 87.7, 74.8, 94.5],
+    ['female', 161.0, 55.2, 84.9, 71.2, 92.8],
+    ['female', 160.3, 57.3, 86.5, 75.5, 93.6],
+    ['male', 174.5, 73.0, 99.9, 82.2, 96.9],
+    ['male', 174.6, 77.8, 102.6, 86.9, 98.8],
+    ['male', 173.9, 71.8, 95.6, 80.6, 95.8],
+    ['male', 173.2, 75.6, 98.6, 85.5, 97.3],
+  ];
+
+  it('matches female waist and male chest survey means within 1.0 cm and each group within 3.5 cm', () => {
+    const femaleWaistErrors: number[] = [];
+    const maleChestErrors: number[] = [];
+
+    for (const [gender, heightCm, weightKg, chest, waist] of SURVEY_GROUPS) {
+      const profile = resolveAnatomicalProfile({ gender, heightCm, weightKg });
+      if (gender === 'female') {
+        const err = profile.waistCm - waist;
+        femaleWaistErrors.push(err);
+        assert.ok(
+          Math.abs(err) <= 3.5,
+          `female ${heightCm}/${weightKg}: waist error ${err.toFixed(2)} cm exceeds 3.5 cm`
+        );
+      } else {
+        const err = profile.chestCm - chest;
+        maleChestErrors.push(err);
+        assert.ok(
+          Math.abs(err) <= 3.5,
+          `male ${heightCm}/${weightKg}: chest error ${err.toFixed(2)} cm exceeds 3.5 cm`
+        );
+      }
+    }
+
+    const femaleMeanErr =
+      femaleWaistErrors.reduce((sum, e) => sum + e, 0) / femaleWaistErrors.length;
+    const maleMeanErr = maleChestErrors.reduce((sum, e) => sum + e, 0) / maleChestErrors.length;
+
+    assert.ok(
+      Math.abs(femaleMeanErr) <= 1.0,
+      `female waist mean signed error ${femaleMeanErr.toFixed(3)} cm exceeds 1.0 cm`
+    );
+    assert.ok(
+      Math.abs(maleMeanErr) <= 1.0,
+      `male chest mean signed error ${maleMeanErr.toFixed(3)} cm exceeds 1.0 cm`
+    );
+  });
+
+  it('stays monotonic, bounded, and keeps female waist below hip across heights 150-190 and BMI 17.5-32', () => {
+    for (let heightCm = 150; heightCm <= 190; heightCm += 5) {
+      let prevFemaleWaist = -Infinity;
+      let prevMaleChest = -Infinity;
+
+      for (let bmiTenths = 175; bmiTenths <= 320; bmiTenths += 1) {
+        const bmi = bmiTenths / 10;
+        const weightKg = bmi * (heightCm / 100) ** 2;
+
+        const female = resolveAnatomicalProfile({ gender: 'female', heightCm, weightKg });
+        assert.ok(
+          female.waistCm >= prevFemaleWaist,
+          `female waist decreased at h=${heightCm}, bmi=${bmi}: ${prevFemaleWaist} -> ${female.waistCm}`
+        );
+        assert.ok(
+          female.waistCm >= 54 && female.waistCm <= 130,
+          `female waist out of bounds at h=${heightCm}, bmi=${bmi}: ${female.waistCm}`
+        );
+        assert.ok(
+          female.waistCm < female.hipCm,
+          `female waist >= hip at h=${heightCm}, bmi=${bmi}: ${female.waistCm} >= ${female.hipCm}`
+        );
+        prevFemaleWaist = female.waistCm;
+
+        const male = resolveAnatomicalProfile({ gender: 'male', heightCm, weightKg });
+        assert.ok(
+          male.chestCm >= prevMaleChest,
+          `male chest decreased at h=${heightCm}, bmi=${bmi}: ${prevMaleChest} -> ${male.chestCm}`
+        );
+        assert.ok(
+          male.chestCm >= 68 && male.chestCm <= 138,
+          `male chest out of bounds at h=${heightCm}, bmi=${bmi}: ${male.chestCm}`
+        );
+        prevMaleChest = male.chestCm;
+      }
+    }
+  });
+
+  it('applies shape preset multipliers when shape is chosen or supported by body fat evidence', () => {
+    const upper = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.5,
+      weightKg: 73,
+      bodyShape: 'upper_developed',
+    });
+    const standard = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.5,
+      weightKg: 73,
+      bodyShape: 'standard_balanced',
+    });
+    assert.ok(upper.chestCm > standard.chestCm);
+
+    const bfEvidenced = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.5,
+      weightKg: 73,
+      bodyFatPct: 12,
+    });
+    assert.equal(bfEvidenced.recommendedShape, 'muscular_athletic');
+    assert.equal(bfEvidenced.sources.bodyFatPct, 'user');
+    assert.equal(bfEvidenced.chestCm, 104.4);
+  });
+
+  it('ignores sign-up default shapes without body fat when deciding shape evidence', () => {
+    const maleSignupShape = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+      bodyShape: 'plus_curvy',
+    });
+    const maleNoShape = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+    });
+    assert.equal(maleSignupShape.chestCm, 101.7);
+    assert.equal(maleSignupShape.chestCm, maleNoShape.chestCm);
+    assert.equal(maleSignupShape.hipCm, 106);
+    assert.equal(maleSignupShape.waistCm, 92);
+
+    const maleUpperChosen = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.5,
+      weightKg: 73,
+      bodyShape: 'upper_developed',
+    });
+    assert.equal(maleUpperChosen.chestCm, 103.4);
+
+    const malePlusWithBf = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+      bodyShape: 'plus_curvy',
+      bodyFatPct: 27,
+    });
+    assert.equal(malePlusWithBf.chestCm, 107.4);
+
+    const femaleSignupShape = resolveAnatomicalProfile({
+      gender: 'female',
+      heightCm: 163,
+      weightKg: 74,
+      bodyShape: 'plus_curvy',
+    });
+    const femaleNoShape = resolveAnatomicalProfile({
+      gender: 'female',
+      heightCm: 163,
+      weightKg: 74,
+    });
+    assert.equal(femaleSignupShape.waistCm, femaleNoShape.waistCm);
+  });
+
+  it('preserves user-typed chest/waist and keeps legacy female waist morph baseline', () => {
+    const profile = resolveAnatomicalProfile({
+      gender: 'female',
+      heightCm: 163,
+      weightKg: 54,
+      chestCm: 88.5,
+      waistCm: 70,
+    });
+    assert.equal(profile.chestCm, 88.5);
+    assert.equal(profile.waistCm, 70);
+    assert.equal(profile.sources.chestCm, 'user');
+    assert.equal(profile.sources.waistCm, 'user');
+
+    const standardShape = BODY_SHAPE_OPTIONS.find((option) => option.key === 'standard_balanced');
+    assert.ok(standardShape);
+    const bmi = Number((54 / 1.63 ** 2).toFixed(1));
+    const oldBaseWaist = 67.5 * (163 / 163) + (bmi - 20.5) * 2.05;
+    const clampedRatio = Math.max(0.74, Math.min(1.42, 0.55 + 0.45 * (70 / oldBaseWaist)));
+    const expectedWaistScale = Number((standardShape.morph.waistScale * clampedRatio).toFixed(3));
+    assert.equal(profile.morph.waistScale, expectedWaistScale);
+  });
+
+  it('keeps unchanged default girths and unspecified gender chest behavior', () => {
+    const female = resolveAnatomicalProfile({ gender: 'female', heightCm: 161.1, weightKg: 55.6 });
+    assert.equal(female.chestCm, 86);
+    assert.equal(female.hipCm, 92.3);
+
+    const male = resolveAnatomicalProfile({ gender: 'male', heightCm: 174.5, weightKg: 73 });
+    assert.equal(male.waistCm, 81.4);
+    assert.equal(male.hipCm, 96);
+
+    const unspecified = resolveAnatomicalProfile({
+      gender: 'unspecified',
+      heightCm: 174.5,
+      weightKg: 73,
+    });
+    assert.equal(unspecified.chestCm, 103.4);
+  });
+});

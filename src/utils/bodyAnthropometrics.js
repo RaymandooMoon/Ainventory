@@ -3,6 +3,8 @@
  * Shared between Client (3D Mannequin & Profile Modal) and Server (Engine & API)
  */
 
+import { classifyInBodyType } from '../shared/inbodyBodyType.js';
+
 export const BODY_SHAPE_OPTIONS = [
   {
     key: 'ectomorph_thin',
@@ -259,6 +261,22 @@ export function suggestBodyShapeFromMetrics({
   return 'standard_balanced';
 }
 
+const SIGNUP_AGE_GROUPS = ['10s', '20s', '30s', '40s', '50s', '60s'];
+
+// True when a saved shape matches a sign-up InBody default derived from height, weight, and gender alone.
+function isSignupAssignedShape({ shape, gender, heightCm, weightKg, userBodyFat }) {
+  if (!shape || userBodyFat !== null) return false;
+  if (gender !== 'male' && gender !== 'female') return false;
+  const signupShapes = new Set(
+    SIGNUP_AGE_GROUPS.map(
+      (ageGroup) =>
+        classifyInBodyType({ gender, heightCm, weightKg, bodyFatPct: null, ageGroup })
+          .canonicalBodyShape
+    )
+  );
+  return signupShapes.has(shape);
+}
+
 export function resolveAnatomicalProfile(rawProfile = {}) {
   const gender = rawProfile.gender || 'unspecified';
   const isFemale = gender === 'female';
@@ -290,26 +308,49 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     hipCm: rawProfile.hip_cm ?? rawProfile.hipCm,
   });
 
+  const parseUserNum = (val, min, max) => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    if (Number.isNaN(n) || n <= 0) return null;
+    return Number(Math.max(min, Math.min(max, n)).toFixed(1));
+  };
+
+  const userBodyFat = parseUserNum(rawProfile.body_fat_pct ?? rawProfile.bodyFatPct, 4, 55);
   const hasExplicitShape = Boolean(rawShape && hasOwnShapeKey(rawShape));
+  const bmiOnlyShape = suggestBodyShapeFromMetrics({ heightCm, weightKg, gender });
+  const hasShapeEvidence =
+    (hasExplicitShape &&
+      !isSignupAssignedShape({ shape: rawShape, gender, heightCm, weightKg, userBodyFat })) ||
+    recommendedShape !== bmiOnlyShape;
   const bodyShape = hasExplicitShape ? rawShape : recommendedShape;
   const shapeInfo =
     (hasOwnShapeKey(bodyShape) ? BODY_SHAPE_MAP[bodyShape] : undefined) ||
     BODY_SHAPE_MAP.standard_balanced;
 
-  // Anthropometric baseline equations from height, BMI, gender, and bodyShape
+  // Anthropometric baseline equations from height, BMI, gender, and bodyShape.
+  // Female waist base raised 67.5 -> 71.7 against 7th/8th Korean national body survey means (ages 20-39).
   const heightRatio = heightCm / (isFemale ? 163 : 175);
   const bmiDelta = bmi - (isFemale ? 20.5 : 22.2);
 
   const baseChest = (isFemale ? 85.5 : 96.5) * heightRatio + bmiDelta * 1.65;
-  const baseWaist = (isFemale ? 67.5 : 79.5) * heightRatio + bmiDelta * 2.05;
+  const baseWaist = (isFemale ? 71.7 : 79.5) * heightRatio + bmiDelta * 2.05;
+  // Keep the legacy 67.5 female waist baseline for 3D mannequin morph ratios so typed waists stay unchanged.
+  const legacyMorphBaseWaist = isFemale ? 67.5 * heightRatio + bmiDelta * 2.05 : baseWaist;
   const baseHip = (isFemale ? 92.0 : 95.5) * heightRatio + bmiDelta * 1.55;
   const baseHead = (isFemale ? 55.2 : 57.6) * (0.7 + 0.3 * heightRatio) + bmiDelta * 0.12;
 
+  // Avoid double-counting BMI on male chest and female waist when shape was inferred from BMI alone
+  // (7th/8th Korean national body survey, ages 20-39). Keep gender 'unspecified' on the previous chest formula.
+  const chestPresetMultiplier =
+    isMale && !hasShapeEvidence ? 1 : 0.65 + 0.35 * shapeInfo.morph.chestScale;
+  const waistPresetMultiplier =
+    isFemale && !hasShapeEvidence ? 1 : 0.62 + 0.38 * shapeInfo.morph.waistScale;
+
   const defaultChestCm = Number(
-    Math.max(68, Math.min(138, baseChest * (0.65 + 0.35 * shapeInfo.morph.chestScale))).toFixed(1)
+    Math.max(68, Math.min(138, baseChest * chestPresetMultiplier)).toFixed(1)
   );
   const defaultWaistCm = Number(
-    Math.max(54, Math.min(130, baseWaist * (0.62 + 0.38 * shapeInfo.morph.waistScale))).toFixed(1)
+    Math.max(54, Math.min(130, baseWaist * waistPresetMultiplier)).toFixed(1)
   );
   const defaultHipCm = Number(
     Math.max(74, Math.min(138, baseHip * (0.65 + 0.35 * shapeInfo.morph.hipScale))).toFixed(1)
@@ -325,14 +366,6 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     ).toFixed(1)
   );
 
-  const parseUserNum = (val, min, max) => {
-    if (val === null || val === undefined || val === '') return null;
-    const n = Number(val);
-    if (Number.isNaN(n) || n <= 0) return null;
-    return Number(Math.max(min, Math.min(max, n)).toFixed(1));
-  };
-
-  const userBodyFat = parseUserNum(rawProfile.body_fat_pct ?? rawProfile.bodyFatPct, 4, 55);
   const userChest = parseUserNum(rawProfile.chest_cm ?? rawProfile.chestCm, 60, 150);
   const userWaist = parseUserNum(rawProfile.waist_cm ?? rawProfile.waistCm, 48, 145);
   const userHip = parseUserNum(rawProfile.hip_cm ?? rawProfile.hipCm, 65, 150);
@@ -351,7 +384,7 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
       : 1.0;
   const waistOverrideRatio =
     userWaist !== null
-      ? Math.max(0.74, Math.min(1.42, 0.55 + 0.45 * (waistCm / Math.max(48, baseWaist))))
+      ? Math.max(0.74, Math.min(1.42, 0.55 + 0.45 * (waistCm / Math.max(48, legacyMorphBaseWaist))))
       : 1.0;
   const hipOverrideRatio =
     userHip !== null
