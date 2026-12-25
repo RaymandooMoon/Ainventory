@@ -30,6 +30,7 @@ import {
   type BagCarryStyleKey,
   type ScenarioWeatherPresetKey,
   type StudioCityOption,
+  LIVE_WEATHER_FALLBACK_DEFAULTS,
 } from './outfitStudioConstants.ts';
 
 export { getKnownStudioTemps, type StudioKnownTemps };
@@ -88,6 +89,7 @@ export interface StudioWeatherData {
   readonly reading?: StudioWeatherReading;
   readonly requestKey?: string;
   readonly source?: 'google' | 'open-meteo' | string;
+  readonly hourlySource?: 'google' | 'open-meteo' | string;
   readonly cityKey?: string;
   readonly cityName?: string;
   readonly condition?: string;
@@ -427,6 +429,15 @@ export function resolveBagCarryBadge(
 
 function isScenarioWeatherPresetKey(key: string): key is ScenarioWeatherPresetKey {
   return Object.prototype.hasOwnProperty.call(SCENARIO_WEATHER_PRESETS, key);
+}
+
+/** Weather used to pick clothes. With no reading, every place that dresses the stage uses the same stand-in average. */
+export function weatherForDressing<T extends { readonly reading?: string; readonly avgTemp?: number | null }>(
+  weather: T
+): T {
+  return weather?.reading === 'unavailable'
+    ? { ...weather, avgTemp: LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp }
+    : weather;
 }
 
 export function resolveEffectiveStudioWeather(

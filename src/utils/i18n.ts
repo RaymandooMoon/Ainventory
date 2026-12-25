@@ -141,6 +141,11 @@ const KO_DICT = {
   closetNamePlaceholder: '예: 민준의 미니멀 옷장, 수현의 캡슐 옷장',
   closetSetupSubmit: '옷장 생성 및 시작하기',
   closetSaveBtn: '옷장 저장 및 시작',
+  hourlyForecastAria: '시간대별 예보',
+  hourlyHourSuffix: '시',
+  hourlyFeelsLike: '체감',
+  hourlyRain: '비',
+  hourlySourceOpenMeteo: '시간별 · Open-Meteo',
 } as const;
 
 export type I18nKey = keyof typeof KO_DICT;
@@ -196,6 +201,11 @@ const EN_DICT: Record<I18nKey, string> = {
   closetNamePlaceholder: 'e.g., Minimal Capsule Wardrobe',
   closetSetupSubmit: 'Save Closet & Continue',
   closetSaveBtn: 'Save Closet',
+  hourlyForecastAria: 'Hourly forecast',
+  hourlyHourSuffix: ':00',
+  hourlyFeelsLike: 'Feels',
+  hourlyRain: 'Rain',
+  hourlySourceOpenMeteo: 'Hourly · Open-Meteo',
 };
 
 export const I18N_DICT: Readonly<Record<LangCode, Readonly<Record<I18nKey, string>>>> = {

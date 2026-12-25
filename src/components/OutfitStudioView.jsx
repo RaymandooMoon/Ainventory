@@ -89,6 +89,7 @@ import {
   resolveEffectiveStudioWeather,
   resolveGarmentDisplayName,
   resolveStudioCityDisplayLabel,
+  weatherForDressing,
 } from './studio/outfitStudioFormatters.ts';
 import {
   buildInitialStudioSlots,
@@ -779,10 +780,7 @@ export default function OutfitStudioView({
         if (scenarioKey === 'live' && dayTarget === 'today' && effectiveW.reading === 'live') {
           syncLiveWeatherSurface(effectiveW);
         }
-        const internalCalcWeather =
-          effectiveW.reading === 'unavailable'
-            ? { ...effectiveW, avgTemp: LIVE_WEATHER_FALLBACK_DEFAULTS.avgTemp }
-            : effectiveW;
+        const internalCalcWeather = weatherForDressing(effectiveW);
         const effectivePremium = Boolean(isPremiumUser);
         const recs =
           effectiveW.reading === 'pending'
@@ -944,6 +942,9 @@ export default function OutfitStudioView({
       ),
     [weatherPayload, scenarioKey, dayTarget, currentWeatherRequestKey]
   );
+  // The first outfit and every later look switch must be dressed with the same temperature,
+  // or going back to L1 gives other clothes and its AI picture is lost.
+  const dressingWeather = useMemo(() => weatherForDressing(weather), [weather]);
 
   useEffect(() => {
     weatherForDayCheckRef.current = weather?.reading === 'live' ? weather : null;
@@ -1430,10 +1431,10 @@ export default function OutfitStudioView({
     if (weather.reading === 'pending' || !activeVariantObj || garments.length === 0) {
       return new Set();
     }
-    const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, weather, {
+    const rawMapped = mapWeatherRecToSlots(activeVariantObj, garments, dressingWeather, {
       allowOutdoorUmbrella: isEquippedStageOutdoor,
     });
-    const filtered = applyStylingDensityFilter(rawMapped, stylingPref, weather);
+    const filtered = applyStylingDensityFilter(rawMapped, stylingPref, dressingWeather);
     return new Set(
       Object.values(filtered)
         .filter(Boolean)
@@ -1663,10 +1664,10 @@ export default function OutfitStudioView({
         triggerGoldAutoOutfitTitle(showcaseTitle);
         return;
       }
-      const rawMapped = mapWeatherRecToSlots(targetVariant, garments, weather, {
+      const rawMapped = mapWeatherRecToSlots(targetVariant, garments, dressingWeather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
-      const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, weather);
+      const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, dressingWeather);
       const resolvedStyleKey =
         rec.styleKey ||
         rec.presetKey ||
@@ -1813,17 +1814,17 @@ export default function OutfitStudioView({
         Array.isArray(activeRecommendation.variants[activeVarIdx].items)
           ? activeRecommendation.variants[activeVarIdx]
           : activeRecommendation;
-      const rawMapped = mapWeatherRecToSlots(activeVar, garments, weather, {
+      const rawMapped = mapWeatherRecToSlots(activeVar, garments, dressingWeather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
-      const filtered = applyStylingDensityFilter(rawMapped, nextPref, weather);
+      const filtered = applyStylingDensityFilter(rawMapped, nextPref, dressingWeather);
       const resolvedStyleKey =
         activeRecommendation.styleKey ||
         activeRecommendation.presetKey ||
         (recIndex === 1 ? lookStyleConfig.look2Style : lookStyleConfig.look1Style);
       setSlots(applySaggingPolicyForStyle(resolvedStyleKey, filtered));
     } else {
-      setSlots((prev) => applyStylingDensityFilter(prev, nextPref, weather));
+      setSlots((prev) => applyStylingDensityFilter(prev, nextPref, dressingWeather));
     }
   };
 
@@ -1891,10 +1892,10 @@ export default function OutfitStudioView({
       setLastAppliedLookIdx(lookIndex);
       setHasExplicitSlotState(true);
       setUserLookChangeTick((n) => n + 1);
-      const rawMapped = mapWeatherRecToSlots(targetRec, garments, weather, {
+      const rawMapped = mapWeatherRecToSlots(targetRec, garments, dressingWeather, {
         allowOutdoorUmbrella: isEquippedStageOutdoor,
       });
-      const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, weather);
+      const mapped = applyStylingDensityFilter(rawMapped, stylingPrefRef.current, dressingWeather);
       const finalizedSlots = applySaggingPolicyForStyle(nextStyleKey, mapped);
       setSlots(finalizedSlots);
       syncAutoOutfitTitleForRec(targetRec, targetRec.variants?.[0] || targetRec, finalizedSlots, nextStyleKey);

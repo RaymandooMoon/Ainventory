@@ -1,5 +1,10 @@
 import { costPerWear } from '../src/shared/costPerWear.js';
 import {
+  HOURLY_FORECAST_PARAM,
+  hasSameClockTimeZonesForDate,
+  pickHourlyForecastSlots,
+} from '../src/shared/hourlyForecast.js';
+import {
   COLOR_PALETTE,
   colorSimilarityScore,
   deltaE76,
@@ -34,6 +39,7 @@ import {
   fetchGoogleWeatherSnapshot,
   formatDateKeyInTimeZone,
 } from './googleWeatherService.js';
+import { getServerGoogleMapsApiKey } from './mapsProxyService.js';
 
 export {
   COLOR_PALETTE,
@@ -566,8 +572,50 @@ const weatherCache = new Map();
 const weatherInFlight = new Map();
 const WEATHER_CACHE_MAX = 120;
 const WEATHER_SUCCESS_TTL_MS = 20 * 60 * 1000;
+const GOOGLE_ANSWER_TTL_MS = 30 * 60 * 1000; // as long as the official alerts inside it are kept
 const WEATHER_FALLBACK_TTL_MS = 15 * 1000;
+const STALE_WEATHER_DATE = Symbol('staleWeatherDate');
 const OPEN_METEO_TIMEOUT_MS = 6500;
+const OPEN_METEO_HOURLY_TIMEOUT_MS = 1500;
+
+/**
+ * Fetches Open-Meteo hourly fields only with a hard timeout race so slow or broken
+ * responses (or mocks ignoring AbortSignal) never delay or break Google weather answers.
+ */
+function fetchOpenMeteoHourlyJson(lat, lon, outerSignal) {
+  if (outerSignal?.aborted) return Promise.resolve(null);
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=${HOURLY_FORECAST_PARAM}&timezone=auto&forecast_days=3`;
+  const controller = new AbortController();
+  let timer = null;
+  let onOuterAbort = null;
+  const abortRace = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, OPEN_METEO_HOURLY_TIMEOUT_MS);
+    if (outerSignal) {
+      onOuterAbort = () => {
+        controller.abort();
+        resolve(null);
+      };
+      outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+    }
+  });
+  let fetchTask;
+  try {
+    fetchTask = Promise.resolve(fetch(url, { signal: controller.signal }))
+      .then((res) => (res && res.ok ? res.json() : null))
+      .catch(() => null);
+  } catch {
+    fetchTask = Promise.resolve(null);
+  }
+  return Promise.race([fetchTask, abortRace]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+    if (outerSignal && onOuterAbort) {
+      outerSignal.removeEventListener('abort', onOuterAbort);
+    }
+  });
+}
 
 function computeColorSimilarityRatio(hexA, hexB, nameA = '', nameB = '') {
   const rgbA = parseHexToRgb(hexA);
@@ -907,6 +955,16 @@ export async function fetchTomorrowWeather(
   customCoords = null,
   dayTarget = 'today'
 ) {
+  return fetchTomorrowWeatherWithRetry(cityKey, scenario, customCoords, dayTarget, true);
+}
+
+async function fetchTomorrowWeatherWithRetry(
+  cityKey,
+  scenario,
+  customCoords,
+  dayTarget,
+  allowDateRetry
+) {
   const resolvedDayTarget = dayTarget === 'tomorrow' ? 'tomorrow' : 'today';
   const hasCustom =
     customCoords &&
@@ -971,9 +1029,50 @@ export async function fetchTomorrowWeather(
     weatherCache.delete(cacheKey);
   }
 
+  const isCurrentPlaceDate = (data) => {
+    if (!data || typeof data !== 'object' || typeof data.date !== 'string') return false;
+    const nowMs = Date.now();
+    const expectedDate = data.timezone
+      ? formatDateKeyInTimeZone(nowMs, data.timezone, resolvedDayTarget)
+      : formatDateKeyInTimeZone(nowMs, 'Asia/Seoul', resolvedDayTarget);
+    return expectedDate !== null && data.date === expectedDate;
+  };
+  const buildFallbackWeather = (dateStr) => ({
+    cityKey: hasCustom ? 'gps' : safeCityKey,
+    cityName: city.name,
+    latitude: city.lat,
+    longitude: city.lon,
+    date: dateStr,
+    dayTarget: resolvedDayTarget,
+    scenarioKey: 'live',
+    condition: resolvedDayTarget === 'tomorrow' ? '내일 예보 · 구름 조금' : '오늘 예보 · 구름 조금',
+    weatherCode: 2,
+    tempMin: 9,
+    tempMax: 18,
+    precipProb: 15,
+    windSpeed: 12,
+    humidity: 50,
+    isSimulated: false,
+    fallbackUsed: true,
+    weatherUnavailable: true,
+    recommendedMotion: 'idle',
+  });
+  const retryOrFallback = () => {
+    if (allowDateRetry) {
+      return fetchTomorrowWeatherWithRetry(cityKey, scenario, customCoords, dayTarget, false);
+    }
+    const currentDateStr =
+      formatDateKeyInTimeZone(Date.now(), 'Asia/Seoul', resolvedDayTarget) || targetDateStr;
+    return buildFallbackWeather(currentDateStr);
+  };
+
   const pending = weatherInFlight.get(cacheKey);
   if (pending) {
-    return forRequester(await pending);
+    const pendingData = await pending;
+    if (pendingData !== STALE_WEATHER_DATE && isCurrentPlaceDate(pendingData)) {
+      return forRequester(pendingData);
+    }
+    return retryOrFallback();
   }
 
   const airQualityPromise = (async () => {
@@ -1033,7 +1132,12 @@ export async function fetchTomorrowWeather(
     };
 
     // Priority 1: Google Maps Platform Weather API v1 (current + 2-day forecast + official KMA alerts)
+    // Ask Open-Meteo for hours only in parallel (never calling the paid Google hourly endpoint).
     let googleQuotaTriggered = false;
+    const hourlyAbort = getServerGoogleMapsApiKey() ? new AbortController() : null;
+    const openMeteoHourlyPromise = hourlyAbort
+      ? fetchOpenMeteoHourlyJson(city.lat, city.lon, hourlyAbort.signal)
+      : null;
     try {
       const googleRes = await fetchGoogleWeatherSnapshot({
         lat: city.lat,
@@ -1048,10 +1152,28 @@ export async function fetchTomorrowWeather(
         googleQuotaTriggered = true;
       }
       if (googleRes?.weather) {
-        const airQuality = await airQualityPromise;
+        const [airQuality, hourlyJson] = await Promise.all([
+          airQualityPromise,
+          openMeteoHourlyPromise ?? Promise.resolve(null),
+        ]);
+        const googleTz =
+          typeof googleRes.weather.timezone === 'string' ? googleRes.weather.timezone.trim() : '';
+        const hourlyTz =
+          typeof hourlyJson?.timezone === 'string' ? hourlyJson.timezone.trim() : '';
+        const hourlySlots =
+          googleTz &&
+          hourlyTz &&
+          hasSameClockTimeZonesForDate(googleTz, hourlyTz, googleRes.weather.date)
+            ? pickHourlyForecastSlots(hourlyJson?.hourly, {
+                date: googleRes.weather.date,
+                timezone: googleTz,
+                sourceTimezone: hourlyTz,
+              })
+            : [];
         const gData = {
           ...googleRes.weather,
           source: 'google',
+          ...(hourlySlots.length > 0 ? { hourlySlots, hourlySource: 'open-meteo' } : {}),
           ...(airQuality ? { airQuality } : {}),
           recommendedMotion: inferWeatherMotion(
             googleRes.weather.weatherCode,
@@ -1060,16 +1182,21 @@ export async function fetchTomorrowWeather(
             googleRes.weather.condition
           ),
         };
-        storeCache(gData, WEATHER_SUCCESS_TTL_MS);
+        if (!isCurrentPlaceDate(gData)) {
+          return STALE_WEATHER_DATE;
+        }
+        storeCache(gData, GOOGLE_ANSWER_TTL_MS);
         return gData;
       }
     } catch {
       // Fall through cleanly to Open-Meteo fallback
+    } finally {
+      hourlyAbort?.abort();
     }
 
     // Priority 2: Open-Meteo automatic seamless fallback
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset,shortwave_radiation_sum&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,direct_radiation,diffuse_radiation&timezone=auto&forecast_days=3`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset,shortwave_radiation_sum&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,cloud_cover,visibility,is_day,precipitation,direct_radiation,diffuse_radiation&hourly=${HOURLY_FORECAST_PARAM}&timezone=auto&forecast_days=3`;
       let res = null;
       let lastFetchErr = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1190,6 +1317,10 @@ export async function fetchTomorrowWeather(
             : Math.min(8, Math.max(1, Math.round((shortwaveRadiationSum || 10) / 3.2)));
 
       const airQuality = await airQualityPromise;
+      const hourlySlots = pickHourlyForecastSlots(json.hourly, {
+        date: forecastDate,
+        timezone: responseTimeZone || undefined,
+      });
       const data = {
         cityKey: hasCustom ? 'gps' : safeCityKey,
         cityName: city.name,
@@ -1224,6 +1355,7 @@ export async function fetchTomorrowWeather(
         humidity: resolvedHumidity,
         sunrise,
         sunset,
+        ...(hourlySlots.length > 0 ? { hourlySlots } : {}),
         shortwaveRadiationSum,
         cloudCover,
         visibilityM,
@@ -1240,6 +1372,9 @@ export async function fetchTomorrowWeather(
         weatherUnavailable: false,
         recommendedMotion: inferWeatherMotion(code, precipProb, windSpeed, condition),
       };
+      if (!isCurrentPlaceDate(data)) {
+        return STALE_WEATHER_DATE;
+      }
       storeCache(data, WEATHER_SUCCESS_TTL_MS);
       return data;
     } catch (err) {
@@ -1247,35 +1382,27 @@ export async function fetchTomorrowWeather(
         '[Weather] Open-Meteo forecast fetch degraded to local fallback:',
         err instanceof Error ? err.message : String(err)
       );
-      const fallbackData = {
-        cityKey: hasCustom ? 'gps' : safeCityKey,
-        cityName: city.name,
-        latitude: city.lat,
-        longitude: city.lon,
-        date: targetDateStr,
-        dayTarget: resolvedDayTarget,
-        scenarioKey: 'live',
-        condition: resolvedDayTarget === 'tomorrow' ? '내일 예보 · 구름 조금' : '오늘 예보 · 구름 조금',
-        weatherCode: 2,
-        tempMin: 9,
-        tempMax: 18,
-        precipProb: 15,
-        windSpeed: 12,
-        humidity: 50,
-        isSimulated: false,
-        fallbackUsed: true,
-        weatherUnavailable: true,
-        recommendedMotion: 'idle',
-      };
+      const fallbackData = buildFallbackWeather(targetDateStr);
+      if (!isCurrentPlaceDate(fallbackData)) {
+        return STALE_WEATHER_DATE;
+      }
       storeCache(fallbackData, WEATHER_FALLBACK_TTL_MS);
       return fallbackData;
-    } finally {
-      weatherInFlight.delete(cacheKey);
     }
   })();
 
   weatherInFlight.set(cacheKey, job);
-  return job;
+  // On every way out. A Google answer used to stay here after it was done, so once the
+  // cache ran out the same weather was served for the rest of the day.
+  const leave = () => {
+    if (weatherInFlight.get(cacheKey) === job) weatherInFlight.delete(cacheKey);
+  };
+  job.then(leave, leave);
+  const result = await job;
+  if (result !== STALE_WEATHER_DATE && isCurrentPlaceDate(result)) {
+    return result;
+  }
+  return retryOrFallback();
 }
 
 /**

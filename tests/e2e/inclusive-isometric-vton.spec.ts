@@ -1152,6 +1152,16 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
       });
     });
 
+    // The weather provider can be down: going back to Look 1 must still find the same clothes and picture.
+    await page.route('**/weather/recommendations?*', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { weather?: Record<string, unknown> };
+      const weather = { ...body.weather, weatherUnavailable: true, fallbackUsed: true, tempMin: null, tempMax: null, avgTemp: null };
+      await route.fulfill({ response, json: { ...body, weather } });
+    });
+    // The browser asks Open-Meteo itself when the server has no reading.
+    await page.route(/^https:\/\/([a-z-]+\.)?open-meteo\.com\//, (route) => route.fulfill({ status: 429, json: {} }));
+
     await loginAsLiveMember(page);
     await page.goto('/outfits');
     const studioCanvas = page.locator(`#${CARBON_DOM_CONTRACT.studio25dCanvasId}`);
@@ -1196,6 +1206,8 @@ test.describe('Zero-Procedural Editorial Flat-Lay Board & 100% Gemini Multimodal
     expect(synthCalls).toBe(callsAfterInitial + 1);
     const lookBSrc0 = await aiImg.getAttribute('src');
     expect(lookBSrc0).not.toBe(lookASrc0);
+
+    await expect(studioCanvas.locator('[data-weather-stage-badge="unavailable"]')).toBeVisible();
 
     // 4. Switch back to Look 1 via top-right Look switcher -> automatic 0ms cache reuse with ZERO extra API calls!
     const lookToggleBtn = studioCanvas.locator(
