@@ -107,8 +107,8 @@ const GL=()=>{
 /* ---- the silk behind, as a small picture the metal can reflect and the glass can bend ---- */
 const SW=128,SH=192,sc=document.createElement('canvas');sc.width=SW;sc.height=SH;const s2=sc.getContext('2d',{alpha:false});let silkNew=false,silkLive=false,tick=0;
 const paint=(img,w,h)=>{const o=parseFloat(getComputedStyle($('.sitebg')).opacity)||.7,k=dark(),r=Math.max(innerWidth/w,innerHeight/h),dw=w*r/innerWidth*SW,dh=h*r/innerHeight*SH;s2.globalAlpha=1;s2.fillStyle=k?'#08080b':'#f6f3ec';s2.fillRect(0,0,SW,SH);s2.globalAlpha=o;s2.drawImage(img,(SW-dw)/2,(SH-dh)/2,dw,dh);silkNew=true};
-const still=()=>{const im=new Image(),u=getComputedStyle($('.sitebg')).backgroundImage.match(/url\("?([^")]+)/);if(!u)return;im.onload=()=>{if(!silkLive){paint(im,im.width,im.height);need=true}};im.src=u[1]};
-window.__onSilk=c=>{if(tick++%3===0||!silkLive){silkLive=true;paint(c,c.width,c.height)}};
+let stillNo=0,silkAt=0;const still=()=>{const no=++stillNo,im=new Image(),u=getComputedStyle($('.sitebg')).backgroundImage.match(/url\("?([^")]+)/);if(!u)return;im.onload=()=>{if(!silkLive&&no===stillNo){paint(im,im.width,im.height);need=true}};im.src=u[1]};
+window.__onSilk=c=>{silkAt=performance.now();if(tick++%3===0||!silkLive){silkLive=true;paint(c,c.width,c.height)}};
 
 /* ---- where everything is on the page ---- */
 const slot=$('.slot'),bar=$('.bar'),pin=$('.pin'),stack=$('.stack'),marks=[...document.querySelectorAll('.stack li')],sl=[...document.querySelectorAll('[data-f]')],sheet=$('.both>.wrap'),trail=$('.trail>.wrap'),stops=[...document.querySelectorAll('.stop')],pre=$('.pre'),forge=$('.hang'),tray=$('.tray'),well=$('.well');
@@ -290,6 +290,6 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
  if(info.busy){slow+=(Math.min(raw,300)-slow)*.06;if(++fr>30&&slow>26){if(lvl>1)lvl--;else if(q>.5)q=Math.max(.5,q*.84);else if(lvl)lvl--;else if(slow>90){dead=true;root.classList.remove('live');return}fr=0;slow=16}}};
 requestAnimationFrame(loop);
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
-new MutationObserver(()=>{if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
+new MutationObserver(()=>{if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
 window.__metal={be,frame,sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be.name,lvl,q,K,G}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();

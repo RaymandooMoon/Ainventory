@@ -197,7 +197,7 @@ const setT=(t,save)=>{root.dataset.theme=t;if(metaT)metaT.content=t==='light'?'#
 const setL=l=>{root.dataset.lang=l;root.lang=l;document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===l));if(modeBtn)modeBtn.setAttribute('aria-label',l==='ko'?'라이트/다크 모드 전환':'Toggle theme');try{localStorage.setItem('l',l)}catch(e){}};
 let l0;try{l0=localStorage.getItem('l')}catch(e){}
 setL(l0==='ko'||l0==='en'?l0:/^ko/i.test(navigator.language)?'ko':'en');
-$('.seg').onclick=e=>{const b=e.target.closest('button');if(b)setL(b.dataset.l)};
+$('.seg').onclick=e=>{const b=e.target.closest('button');if(!b)return;setL(b.dataset.l);if(!b.offsetParent)$('.seg [aria-pressed=false]').focus()};
 if(modeBtn)modeBtn.onclick=()=>{setT(root.dataset.theme==='light'?'dark':'light',true);const u=new URL(location.href);if(u.searchParams.has('theme')){u.searchParams.delete('theme');history.replaceState(history.state,'',u.pathname+u.search+u.hash)}};
 addEventListener('storage',e=>{if(e.key==='invtry-site-theme'&&(e.newValue==='light'||e.newValue==='dark'))setT(e.newValue,false)});
 /* which part is on screen, and how far down the career the reader is */
