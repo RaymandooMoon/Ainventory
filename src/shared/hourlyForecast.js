@@ -290,3 +290,51 @@ export function readHourlyForecastSlots(weather) {
   }
   return slots;
 }
+
+/**
+ * Widens a daily `[tempMin, tempMax]` range to cover `currentTemp` (when not tomorrow)
+ * and every finite hourly slot temperature, all rounded. Non-finite ranges stay unchanged.
+ * @param {any} weather
+ * @param {Array<{ hour?: number, tempC?: unknown }> | null | undefined} slots
+ * @returns {{ tempMin: any, tempMax: any }}
+ */
+export function widenRangeToHours(weather, slots) {
+  const rawMin = weather?.tempMin;
+  const rawMax = weather?.tempMax;
+  if (
+    typeof rawMin !== 'number' ||
+    !Number.isFinite(rawMin) ||
+    typeof rawMax !== 'number' ||
+    !Number.isFinite(rawMax)
+  ) {
+    return { tempMin: rawMin, tempMax: rawMax };
+  }
+
+  let tempMin = Math.round(rawMin) || 0;
+  let tempMax = Math.round(rawMax) || 0;
+  if (tempMin > tempMax) {
+    const swap = tempMin;
+    tempMin = tempMax;
+    tempMax = swap;
+  }
+
+  if (weather.dayTarget !== 'tomorrow') {
+    const currentTemp = toFiniteRounded(weather.currentTemp);
+    if (currentTemp !== null) {
+      if (currentTemp < tempMin) tempMin = currentTemp;
+      if (currentTemp > tempMax) tempMax = currentTemp;
+    }
+  }
+
+  if (Array.isArray(slots)) {
+    for (const slot of slots) {
+      const slotTemp = toFiniteRounded(slot?.tempC);
+      if (slotTemp !== null) {
+        if (slotTemp < tempMin) tempMin = slotTemp;
+        if (slotTemp > tempMax) tempMax = slotTemp;
+      }
+    }
+  }
+
+  return { tempMin, tempMax };
+}

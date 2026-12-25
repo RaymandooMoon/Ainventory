@@ -83,6 +83,7 @@ import {
   buildStudioWeatherRequestKey,
   deduplicateSavedOutfits,
   doesGarmentMatchOccasion,
+  getDayMeanTemp,
   getKnownStudioTemps,
   parseSeasons,
   resolveCalendarWeatherRecord,
@@ -1441,7 +1442,7 @@ export default function OutfitStudioView({
         .map((g) => Number(g.id))
         .filter((n) => Number.isFinite(n) && n > 0)
     );
-  }, [activeVariantObj, garments, weather, isEquippedStageOutdoor, stylingPref]);
+  }, [activeVariantObj, garments, weather, dressingWeather, isEquippedStageOutdoor, stylingPref]);
 
   const isActiveVariantCustomEdited = useMemo(
     () =>
@@ -1682,7 +1683,7 @@ export default function OutfitStudioView({
       effectivePremiumAccess,
       onRequestPremiumFeature,
       garments,
-      weather,
+      dressingWeather,
       isEquippedStageOutdoor,
       lookStyleConfig.look1Style,
       lookStyleConfig.look2Style,
@@ -2597,19 +2598,20 @@ export default function OutfitStudioView({
     tx(lang, '오늘의 코디', 'Today Look');
 
   const knownWeatherTemps = getKnownStudioTemps(weather);
+  const dayMeanTemp = getDayMeanTemp(weather);
   const resolvedOotdWeatherLabel =
     weather?.reading === 'scenario'
       ? weather?.condition
         ? tx(lang, `연출 날씨 · ${weather.condition}`, `Simulated · ${weather.condition}`)
         : tx(lang, '연출 날씨', 'Simulated')
       : weather?.reading === 'live' && weather?.condition
-        ? `${weather.condition}${knownWeatherTemps.avg !== null ? ` ${knownWeatherTemps.avg}°C` : ''}`
+        ? `${weather.condition}${dayMeanTemp !== null ? ` ${dayMeanTemp}°C` : ''}`
         : '';
   const islandHeaderTempBadge =
     knownWeatherTemps.current !== null && scenarioKey === 'live' && dayTarget !== 'tomorrow'
       ? `${knownWeatherTemps.current}°C`
-      : knownWeatherTemps.avg !== null
-        ? `${knownWeatherTemps.avg}°C`
+      : dayMeanTemp !== null
+        ? `${dayMeanTemp}°C`
         : null;
 
   const sharedWardrobeDrawerProps = {
@@ -2869,6 +2871,7 @@ export default function OutfitStudioView({
           onChangeLookStyle={handleChangeLookStyle}
           onApplyRecommendation={handleApplyRecommendation}
           onSelectLookVariant={handleSelectLookVariant}
+          isSampleOutfitWorn={isDemoShowcaseOutfitEquipped}
           onOpenMorningLook={
             isMorningClosetMine &&
             scenarioKey === 'live' &&

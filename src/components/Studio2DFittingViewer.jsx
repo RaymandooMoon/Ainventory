@@ -156,7 +156,7 @@ import {
   normalizeTopTuckMode,
   resolveEffectiveTopTuckMode,
 } from '../shared/topTuckMode.js';
-import { getKnownStudioTemps } from './studio/outfitStudioFormatters.ts';
+import { getDayMeanTemp, getKnownStudioTemps } from './studio/outfitStudioFormatters.ts';
 import EditorialFlatLayBoard from './EditorialFlatLayBoard.jsx';
 import FittingAtelierBackdrop from './FittingAtelierBackdrop.tsx';
 import FittingStyleOptionsModal from './FittingStyleOptionsModal.jsx';
@@ -3813,12 +3813,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     ) {
       return knownTemps.current;
     }
-    if (knownTemps.avg !== null) {
-      return knownTemps.avg;
-    }
-    if (knownTemps.min !== null && knownTemps.max !== null) {
-      return Math.round((knownTemps.min + knownTemps.max) / 2);
-    }
+    const dayMean = getDayMeanTemp(weather);
+    if (dayMean !== null) return dayMean;
     if (scenarioKey === 'live') return null;
     if (effectiveWeather === 'coldwave') return -7;
     if (effectiveWeather === 'snow') return -1;
@@ -3934,9 +3930,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       formatWeatherCapsuleDateTime(
         clockNow,
         dayTarget === 'tomorrow' ? 'tomorrow' : 'today',
-        resolvedLang === 'en' ? 'en' : 'ko'
+        resolvedLang === 'en' ? 'en' : 'ko',
+        weather?.timezone
       ),
-    [clockNow, dayTarget, resolvedLang]
+    [clockNow, dayTarget, resolvedLang, weather?.timezone]
   );
 
   const normalizedLightingPreset = normalizeLightingPreset(lightingPreset);
@@ -4482,8 +4479,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   ? `${resolvedLocationLabel} –, ${capsuleStatusWord}. Hold or tap to open weather and outfit settings`
                   : `${resolvedLocationLabel} –, ${capsuleStatusWord}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
                 : isEn
-                  ? `${resolvedLocationLabel} ${capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}, ${weatherBadgeMeta.curationLabel}. Hold or tap to open weather and outfit settings`
-                  : `${resolvedLocationLabel} ${capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}, ${weatherBadgeMeta.curationLabel}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
+                  ? `${resolvedLocationLabel} ${capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}, ${weatherBadgeMeta.weatherLabel}. Hold or tap to open weather and outfit settings`
+                  : `${resolvedLocationLabel} ${capsuleTempC !== null ? `${capsuleTempC}°C` : '–'}, ${weatherBadgeMeta.weatherLabel}. 꾹 누르거나 탭해 날씨와 코디 설정 열기`
             }
             title={
               isEn

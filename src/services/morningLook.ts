@@ -653,20 +653,15 @@ export function describeMorningWeather(
   }
 
   const currentTemp = toFiniteNumber(weather.currentTemp);
-  const tempC = toFiniteNumber(weather.tempC);
-  const avgTemp = toFiniteNumber(weather.avgTemp);
   const tempMin = toFiniteNumber(weather.tempMin);
   const tempMax = toFiniteNumber(weather.tempMax);
+  // avgTemp와 tempC는 체감값이라 기온 자리에 쓰지 않아요.
   const headlineTemp =
     currentTemp !== null
       ? roundTempValue(currentTemp)
-      : tempC !== null
-        ? roundTempValue(tempC)
-        : avgTemp !== null
-          ? roundTempValue(avgTemp)
-          : tempMin !== null && tempMax !== null
-            ? roundTempValue(tempMin * 0.45 + tempMax * 0.55)
-            : null;
+      : tempMin !== null && tempMax !== null
+        ? roundTempValue((tempMin + tempMax) / 2)
+        : null;
 
   if (headlineTemp === null) {
     return unknownWeatherView(lang);

@@ -31,3 +31,9 @@ export function getKnownStudioTemps(
     max: toFiniteRoundedTemp(weather.tempMax),
   };
 }
+
+/** The middle of the day's low and high. The server's avgTemp is a feels-like figure, so it is never used here. */
+export function getDayMeanTemp(weather: StudioTempSource | null | undefined): number | null {
+  const { min, max } = getKnownStudioTemps(weather);
+  return min !== null && max !== null ? Math.round((min + max) / 2) : null;
+}

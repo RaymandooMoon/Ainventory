@@ -354,11 +354,11 @@ describe('studio weather truthfulness & midnight rules', () => {
       [{ reading: 'pending', date: '2026-12-24', condition: '맑음', avgTemp: 14 }, ref, EMPTY],
       [{ reading: 'unavailable', date: '2026-12-24', condition: '비', avgTemp: 11 }, ref, EMPTY],
       [{ reading: 'scenario', date: '2026-12-24', condition: '한파', avgTemp: -7 }, ref, EMPTY],
-      [{ reading: 'live', date: '2026-12-24', condition: '맑음', avgTemp: 15.4 }, ref, { weather_summary: '맑음', temp_c: 15 }],
+      [{ reading: 'live', date: '2026-12-24', condition: '맑음', tempMin: 11, tempMax: 19, avgTemp: 4 }, ref, { weather_summary: '맑음', temp_c: 15 }],
       [{ reading: 'live', date: '2026-12-24', currentTemp: 12 }, ref, EMPTY],
       [{ reading: 'live', condition: '맑음', avgTemp: 15.4 }, ref, EMPTY],
       [{ reading: 'live', date: '2026-12-25', dayTarget: 'tomorrow', condition: '비', avgTemp: 9 }, ref, EMPTY],
-      [{ reading: 'live', date: '2026-12-25', dayTarget: 'tomorrow', condition: '비', avgTemp: 9 }, plan, { weather_summary: '비', temp_c: 9 }],
+      [{ reading: 'live', date: '2026-12-25', dayTarget: 'tomorrow', condition: '비', tempMin: 6, tempMax: 12, avgTemp: 1 }, plan, { weather_summary: '비', temp_c: 9 }],
       [{ reading: 'live', date: '2026-12-24', dayTarget: 'today', condition: '맑음', avgTemp: 12 }, plan, EMPTY],
     ] as const) assert.deepEqual(resolveCalendarWeatherRecord(w as StudioWeatherData, opt), expected);
   });

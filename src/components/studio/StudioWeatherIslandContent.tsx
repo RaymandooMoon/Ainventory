@@ -87,6 +87,7 @@ export interface StudioWeatherIslandContentProps {
   ) => void;
   readonly onSelectLookVariant: (lookIndex: number, variantIdx: number) => void;
   readonly onOpenMorningLook?: () => void;
+  readonly isSampleOutfitWorn?: boolean;
 }
 
 function formatWeatherEnvMetaText(
@@ -111,10 +112,6 @@ function formatWeatherEnvMetaText(
   if (scenarioKey === 'live' && dayTarget !== 'tomorrow' && knownTemps.current !== null) {
     parts.push(
       tx(lang, `현재 ${knownTemps.current}°C${feelsText}`, `Now ${knownTemps.current}°C${feelsText}`)
-    );
-  } else if (knownTemps.avg !== null) {
-    parts.push(
-      tx(lang, `평균 ${knownTemps.avg}°C${feelsText}`, `Avg ${knownTemps.avg}°C${feelsText}`)
     );
   } else if (feelsC !== null) {
     parts.push(tx(lang, `체감 ${feelsC}°C`, `Feels ${feelsC}°C`));
@@ -410,7 +407,13 @@ function WeatherSummaryCaptions(props: StudioWeatherIslandContentProps & { reado
     weather?.reading === 'scenario'
       ? tx(lang, '연출한 날씨예요. 실제 예보가 아니에요.', 'Simulated weather, not a forecast.')
       : weather?.source === 'google'
-        ? tx(lang, '기상 정보 출처: Google Weather', 'Weather source: Google Weather')
+        ? weather.hourlySource === 'open-meteo'
+          ? tx(
+              lang,
+              '기상 정보 출처: Google Weather, Open-Meteo(시간별)',
+              'Weather source: Google Weather, Open-Meteo (hourly)'
+            )
+          : tx(lang, '기상 정보 출처: Google Weather', 'Weather source: Google Weather')
         : weather?.source === 'open-meteo'
           ? tx(
               lang,
@@ -733,6 +736,15 @@ export default function StudioWeatherIslandContent(props: StudioWeatherIslandCon
           onSelectScenario={props.onSelectScenario}
         />
       </div>
+      {props.isSampleOutfitWorn && (
+        <p className="weather-popup-tip" data-sample-outfit-note="true">
+          {tx(
+            resolvedLang,
+            '지금 입은 옷은 날씨와 관계없이 보여 주는 샘플 코디예요.',
+            'This is a sample outfit, shown in any weather.'
+          )}
+        </p>
+      )}
       <WeatherLooksSection {...props} resolvedLang={resolvedLang} />
     </div>
   );

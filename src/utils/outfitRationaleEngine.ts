@@ -34,6 +34,109 @@ const DENSITY_EN: Record<string, string> = {
 
 const HANGUL = /\p{Script=Hangul}/u;
 
+const THERMAL_CHECK_SLOTS = new Set([
+  'outer',
+  'outer_mid',
+  'top',
+  'top_mid',
+  'bottom',
+  'onepiece',
+  'dress',
+  'shoes',
+]);
+
+const ENGLISH_SLOT_LABELS: Record<string, string> = {
+  outer: 'outerwear',
+  outer_mid: 'mid-layer jacket',
+  top: 'top',
+  top_mid: 'mid-layer top',
+  bottom: 'bottom',
+  onepiece: 'one-piece',
+  dress: 'dress',
+  shoes: 'shoes',
+};
+
+function readFiniteMinTemp(garment: Record<string, any>): number | null {
+  const raw = garment?.min_temp;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
+function resolveGarmentDisplayName(
+  garment: Record<string, any>,
+  slotKey: string,
+  lang: string
+): string {
+  const koName = String(garment?.name || '').trim();
+  const enName = String(garment?.name_en || '').trim();
+  if (lang === 'en') {
+    if (enName && !HANGUL.test(enName)) return enName;
+    if (koName && !HANGUL.test(koName)) return koName;
+    return ENGLISH_SLOT_LABELS[slotKey] || 'item';
+  }
+  return koName || enName || '이 옷';
+}
+
+function findColdestRatedGarment(
+  entries: Array<{ slotKey: string; garment: Record<string, any> }>,
+  refTemp: number | null,
+  lang: string
+): { name: string; minTemp: number } | null {
+  if (refTemp === null) return null;
+  let picked: { slotKey: string; garment: Record<string, any>; minTemp: number } | null = null;
+  for (const entry of entries) {
+    if (!THERMAL_CHECK_SLOTS.has(entry.slotKey)) continue;
+    const minTemp = readFiniteMinTemp(entry.garment);
+    if (minTemp === null || minTemp < refTemp + 5) continue;
+    if (!picked || minTemp > picked.minTemp) {
+      picked = { slotKey: entry.slotKey, garment: entry.garment, minTemp };
+    }
+  }
+  if (!picked) return null;
+  return {
+    name: resolveGarmentDisplayName(picked.garment, picked.slotKey, lang),
+    minTemp: picked.minTemp,
+  };
+}
+
+interface WarmthInput {
+  readonly lang: string;
+  readonly coldItem: { name: string; minTemp: number } | null;
+  readonly isOuterMissing: boolean;
+  readonly isWarmthKnown: boolean;
+  readonly hasOuter: boolean;
+}
+
+// 옷에 적힌 최저 기온으로 확인되는 만큼만 말해요.
+function describeWarmth({ lang, coldItem, isOuterMissing, isWarmthKnown, hasOuter }: WarmthInput): string {
+  const en = lang === 'en';
+  if (coldItem) {
+    return en
+      ? `may feel cold: the ${coldItem.name} is listed down to ${coldItem.minTemp}°C.`
+      : `기준으로는 추울 수 있어요. ${coldItem.name}에 적힌 최저 기온은 ${coldItem.minTemp}°C예요.`;
+  }
+  if (isOuterMissing) {
+    return en ? 'may feel cold without outerwear.' : '기준으로는 추울 수 있어요. 겉옷이 빠져 있어요.';
+  }
+  if (!isWarmthKnown) {
+    return en
+      ? 'some of these clothes list no temperature range, so warmth is not checked.'
+      : '기준이에요. 적정 기온이 적혀 있지 않은 옷이 있어 따뜻한 정도는 확인하지 못했어요.';
+  }
+  if (hasOuter) {
+    return en
+      ? 'outerwear selected based on feels-like thermal comfort.'
+      : '기준에 맞춰 체감온도를 고려한 아우터와 두께감으로 보온·보호 기능을 챙겼습니다.';
+  }
+  return en
+    ? 'light breathable layering suited for mild feels-like temperatures.'
+    : '기준에 맞춰 답답하지 않은 가벼운 레이어로 쾌적하게 구성했습니다.';
+}
+
 // 예전에 한글 이름으로 저장된 퍼스널 컬러도 영어로 바꿔요. 모르는 한글 이름은 영어 노트에 쓰지 않아요.
 function englishSeasonLabel(label: string): string {
   const known = Object.values(PERSONAL_COLOR_CATALOG).find(({ ko }) => ko === label);
@@ -110,11 +213,9 @@ export function buildOutfitRationaleNote({
   const actualTemp =
     !isWeatherUnknown && typeof weather?.currentTemp === 'number' && Number.isFinite(weather.currentTemp)
       ? Math.round(weather.currentTemp)
-      : !isWeatherUnknown && typeof weather?.avgTemp === 'number' && Number.isFinite(weather.avgTemp)
-        ? Math.round(weather.avgTemp)
-        : !isWeatherUnknown && typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
-          ? Math.round((weather.tempMin + weather.tempMax) / 2)
-          : null;
+      : !isWeatherUnknown && typeof weather?.tempMin === 'number' && typeof weather?.tempMax === 'number'
+        ? Math.round((weather.tempMin + weather.tempMax) / 2)
+        : null;
   const feelsLikeTemp =
     !isWeatherUnknown && typeof weather?.feelsLikeTemp === 'number' && Number.isFinite(weather.feelsLikeTemp)
       ? Math.round(weather.feelsLikeTemp)
@@ -165,19 +266,27 @@ export function buildOutfitRationaleNote({
     ? ` · Adjusted for ${HANGUL.test(alertTitle) ? 'Weather Advisory' : alertTitle}`
     : '';
 
+  const refTemp = actualTemp ?? feelsLikeTemp;
+  const coldItem = findColdestRatedGarment(equippedEntries, refTemp, lang);
+  const isOuterMissing = !hasOuter && refTemp !== null && refTemp <= 5 && count > 0;
+  const thermalEntries = equippedEntries.filter(({ slotKey }) => THERMAL_CHECK_SLOTS.has(slotKey));
+  const isWarmthKnown =
+    thermalEntries.length > 0 &&
+    thermalEntries.every(({ garment }) => readFiniteMinTemp(garment) !== null);
+  const weatherPrefixKo =
+    `${actualTemp !== null ? `${actualTemp}°C` : ''}${feelsPartKo}` +
+    `${isRainy ? ' · 강수' : ''}${isWindy ? ' · 바람' : ''}${uvPartKo}${alertPartKo}`;
+  const weatherPrefixEn =
+    `${actualTemp !== null ? `${actualTemp}°C` : ''}${feelsPartEn}` +
+    `${isRainy ? ' · Rain' : ''}${isWindy ? ' · Windy' : ''}${uvPartEn}${alertPartEn}`;
+
+  const warmthInput = { lang, coldItem, isOuterMissing, isWarmthKnown, hasOuter };
+
   const weatherSummary =
     actualTemp !== null || feelsLikeTemp !== null
       ? lang === 'en'
-        ? `${actualTemp !== null ? `${actualTemp}°C` : ''}${feelsPartEn}${isRainy ? ' · Rain' : ''}${isWindy ? ' · Windy' : ''}${uvPartEn}${alertPartEn} — ${
-            hasOuter
-              ? 'outerwear selected based on feels-like thermal comfort.'
-              : 'light breathable layering suited for mild feels-like temperatures.'
-          }`
-        : `${actualTemp !== null ? `${actualTemp}°C` : ''}${feelsPartKo}${isRainy ? ' · 강수' : ''}${isWindy ? ' · 바람' : ''}${uvPartKo}${alertPartKo} 기준에 맞춰 ${
-            hasOuter
-              ? '체감온도를 고려한 아우터와 두께감으로 보온·보호 기능을 챙겼습니다.'
-              : '체감온도에 맞춰 답답하지 않은 가벼운 레이어로 쾌적하게 구성했습니다.'
-          }`
+        ? `${weatherPrefixEn} — ${describeWarmth(warmthInput)}`
+        : `${weatherPrefixKo} ${describeWarmth(warmthInput)}`
       : lang === 'en'
         ? 'Adjusted fabric weight and coverage for comfortable indoor-outdoor transitions.'
         : '실내외 온도 차이를 고려해 쾌적한 두께감으로 조합했습니다.';

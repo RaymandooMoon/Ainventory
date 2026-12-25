@@ -1,5 +1,5 @@
 import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
-import { getKnownStudioTemps, type StudioKnownTemps } from '../../utils/studioKnownTemps.ts';
+import { getDayMeanTemp, getKnownStudioTemps, type StudioKnownTemps } from '../../utils/studioKnownTemps.ts';
 import {
   mapGarmentToFittingSlot,
   resolveParentFittingTab,
@@ -33,7 +33,7 @@ import {
   LIVE_WEATHER_FALLBACK_DEFAULTS,
 } from './outfitStudioConstants.ts';
 
-export { getKnownStudioTemps, type StudioKnownTemps };
+export { getDayMeanTemp, getKnownStudioTemps, type StudioKnownTemps };
 
 export interface GarmentDetailsLike {
   readonly belt_compatible?: boolean;
@@ -169,10 +169,9 @@ export function resolveCalendarWeatherRecord(
   ) {
     return { weather_summary: '', temp_c: null };
   }
-  const knownTemps = getKnownStudioTemps(weather);
   return {
     weather_summary: typeof weather.condition === 'string' ? weather.condition : '',
-    temp_c: knownTemps.avg,
+    temp_c: getDayMeanTemp(weather),
   };
 }
 

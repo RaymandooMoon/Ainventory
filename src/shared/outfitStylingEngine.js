@@ -55,6 +55,17 @@ function isBeltItem(g) {
   );
 }
 
+function isSheerLegwearTooCold(g, avgTemp) {
+  if (String(g?.subcategory || '').trim().toLowerCase() !== 'sheer_socks') return false;
+  const rawMin = g?.min_temp;
+  if (rawMin === null || rawMin === undefined || rawMin === '' || typeof rawMin === 'boolean') {
+    return false;
+  }
+  if (typeof rawMin === 'string' && rawMin.trim() === '') return false;
+  const minTemp = Number(rawMin);
+  return Number.isFinite(minTemp) && minTemp > avgTemp;
+}
+
 function isMidOuterSub(g) {
   const sk = String(g?.slot_key || '').toLowerCase();
   if (sk === 'outer_mid') return true;
@@ -444,7 +455,7 @@ export function generateStyledLookCandidates({
 
     const chosenGloves = avgTemp <= 4 ? pickSecondary('gloves', cIdx) : null;
     const chosenUnderwear = pickSecondary('underwear', cIdx);
-    const chosenSocks = pickSecondary('socks', cIdx);
+    const chosenSocks = pickSecondary('socks', cIdx, null, (g) => !isSheerLegwearTooCold(g, avgTemp));
     const chosenAccessory = pickSecondary('accessory', cIdx);
     const chosenUmbrella = isRainy || isSnowy ? pickSecondary('umbrella', cIdx) : null;
 
