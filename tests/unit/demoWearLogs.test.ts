@@ -4,6 +4,8 @@ import {
   buildDemoOutfitItemsMap,
   deleteDemoCalendarLog,
   hasDemoOutfitOnlyWearLogs,
+  hasUnresolvedWearCounts,
+  isGarmentWearCountUnresolved,
   saveDemoCalendarLog,
   withDemoWearLogs,
 } from '../../src/services/demoCalendarStore.ts';
@@ -254,4 +256,90 @@ test('hasDemoOutfitOnlyWearLogs detects legacy worn outfit-only logs per closet'
   // Unavailable storage fails closed to false.
   delete (globalThis as { localStorage?: unknown }).localStorage;
   assert.equal(hasDemoOutfitOnlyWearLogs('sample'), false);
+});
+
+test('withDemoWearLogs marks garments unresolved when outfit-only worn logs lack an outfit lookup', () => {
+  const cases: Array<{
+    name: string;
+    logs: Array<{ status: string; outfit_id: number | null; item_ids: number[] }>;
+    lookup: Map<number, number[]> | null | undefined;
+    expectedUnresolved: boolean;
+    expectedWears: number[];
+  }> = [
+    {
+      name: 'outfit-only worn log with null lookup flags all garments',
+      logs: [{ status: 'worn', outfit_id: 101, item_ids: [] }],
+      lookup: null,
+      expectedUnresolved: true,
+      expectedWears: [0, 2],
+    },
+    {
+      name: 'outfit-only worn log + direct worn log keeps direct increment and flags all',
+      logs: [
+        { status: 'worn', outfit_id: 101, item_ids: [] },
+        { status: 'worn', outfit_id: null, item_ids: [1] },
+      ],
+      lookup: undefined,
+      expectedUnresolved: true,
+      expectedWears: [1, 2],
+    },
+    {
+      name: 'outfit-only worn log with fresh empty outfit map is resolved',
+      logs: [{ status: 'worn', outfit_id: 101, item_ids: [] }],
+      lookup: new Map(),
+      expectedUnresolved: false,
+      expectedWears: [0, 2],
+    },
+    {
+      name: 'outfit-only worn log with outfit map resolves counts',
+      logs: [{ status: 'worn', outfit_id: 101, item_ids: [] }],
+      lookup: new Map([[101, [1]]]),
+      expectedUnresolved: false,
+      expectedWears: [1, 2],
+    },
+    {
+      name: 'planned outfit-only log with null lookup is resolved',
+      logs: [{ status: 'planned', outfit_id: 101, item_ids: [] }],
+      lookup: null,
+      expectedUnresolved: false,
+      expectedWears: [0, 2],
+    },
+    {
+      name: 'direct worn log with null lookup is resolved',
+      logs: [{ status: 'worn', outfit_id: 101, item_ids: [1] }],
+      lookup: null,
+      expectedUnresolved: false,
+      expectedWears: [1, 2],
+    },
+  ];
+
+  for (const tc of cases) {
+    store.clear();
+    const garments = [
+      { id: 1, wear_count: 0 },
+      { id: 2, wear_count: 2 },
+    ];
+    for (const log of tc.logs) {
+      saveDemoCalendarLog({
+        closet_owner: 'sample',
+        worn_date: '2026-12-20',
+        outfit_id: log.outfit_id,
+        status: log.status,
+        item_ids: log.item_ids,
+        weather_summary: '',
+        temp_c: null,
+        note: '',
+      });
+    }
+    const result = withDemoWearLogs(garments, 'sample', tc.lookup);
+    assert.equal(hasUnresolvedWearCounts(result), tc.expectedUnresolved, tc.name);
+    for (const g of result) {
+      assert.equal(isGarmentWearCountUnresolved(g), tc.expectedUnresolved, tc.name);
+    }
+    assert.deepEqual(
+      result.map((g) => g.wear_count),
+      tc.expectedWears,
+      tc.name
+    );
+  }
 });

@@ -177,6 +177,7 @@ it('skips removed photos during preparation and aborts only the removed request'
       ...rows,
       submittingRef: ref(false),
       savedIdsRef: ref(new Set()),
+      queuedIdsRef: ref(new Set()),
       inFlightIdsRef: ref(new Set()),
       rowAttemptsRef: ref(rows.createBatchRowAttemptStore()),
       AbortController, analysisControllers: { current: controllers }, mountedRef: { current: true },

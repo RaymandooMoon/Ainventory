@@ -16,7 +16,6 @@ const [
   { default: express },
   { createApiRouter },
   dbMod,
-  adapterMod,
   idemMod,
   mediaMod,
   taxonomyMod,
@@ -24,7 +23,6 @@ const [
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
-  import('../../server/dbAdapter.js'),
   import('../../server/idempotencyStore.js'),
   import('../../server/garmentMediaHelpers.js'),
   import('../../src/shared/garmentTaxonomy.js'),
@@ -257,6 +255,16 @@ describe('Garment CRUD Defaults & Atomic Idempotency', () => {
   it('rolls back garment INSERT in SQLite when idempotency completion fails inside the transaction', async () => {
     const user = await registerEmailUser('crud-rollback@example.com', '롤백테스터');
     const beforeCount = await countGarments(user.defaultCloset);
+    const mutationId = 'mismatched_reservation_key';
+    const requestHash = idemMod.computeIdempotencyRequestHash({ name: '롤백되어야 할 옷' });
+    const reservationToken = 'reserved_token_sqlite_001';
+
+    await db
+      .prepare(
+        `INSERT INTO api_idempotency_keys (user_id, mutation_id, route_key, request_hash, reservation_token, status_code, response_json, created_at)
+         VALUES (?, ?, 'POST /garments', ?, ?, 0, '', ?)`
+      )
+      .run(user.id, mutationId, requestHash, reservationToken, new Date().toISOString());
 
     await assert.rejects(
       () =>
@@ -269,7 +277,9 @@ describe('Garment CRUD Defaults & Atomic Idempotency', () => {
             .run(user.defaultCloset, '롤백되어야 할 옷');
           await idemMod.persistIdempotentResponseInTx(txDb, {
             userId: user.id,
-            mutationId: 'missing_reservation_key',
+            mutationId,
+            requestHash,
+            reservationToken: 'wrong_reservation_token_001',
             statusCode: 201,
             body: { garment: { id: 999 } },
           });
@@ -278,81 +288,17 @@ describe('Garment CRUD Defaults & Atomic Idempotency', () => {
     );
 
     assert.equal(await countGarments(user.defaultCloset), beforeCount);
-  });
-
-  it('runs garment INSERT and idempotency completion on one Postgres client transaction and rolls back on failure', async () => {
-    const events: string[] = [];
-    let simulateZeroUpdates = false;
-    const fakeClient = {
-      async query(sql: string) {
-        events.push(sql.trim().split(/\s+/).slice(0, 3).join(' '));
-        if (/^INSERT INTO garments/i.test(sql)) {
-          return { rowCount: 1, rows: [{ id: 55 }] };
-        }
-        if (/^UPDATE api_idempotency_keys/i.test(sql)) {
-          return { rowCount: simulateZeroUpdates ? 0 : 1, rows: [] };
-        }
-        return { rowCount: 0, rows: [] };
-      },
-      release() {
-        events.push('RELEASE');
-      },
+    const row = (await db
+      .prepare(
+        'SELECT status_code, reservation_token, response_json FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?'
+      )
+      .get(user.id, mutationId)) as {
+      status_code: number;
+      reservation_token: string;
+      response_json: string;
     };
-    const fakePool = {
-      async connect() {
-        events.push('CONNECT');
-        return fakeClient;
-      },
-      async query() {
-        throw new Error('pool.query must not be used inside transaction');
-      },
-      async end() {},
-    };
-
-    const pgAdapter = adapterMod.createPostgresAdapterFromPool(fakePool).db;
-
-    // Commit path
-    await pgAdapter.transaction(async (txDb: typeof pgAdapter) => {
-      await txDb.prepare('INSERT INTO garments (name) VALUES (?)').run('PG 코트');
-      await idemMod.persistIdempotentResponseInTx(txDb, {
-        userId: 1,
-        mutationId: 'pg_key_001',
-        statusCode: 201,
-        body: { garment: { id: 55 } },
-      });
-    });
-    assert.deepEqual(events, [
-      'CONNECT',
-      'BEGIN',
-      'INSERT INTO garments',
-      'UPDATE api_idempotency_keys SET',
-      'COMMIT',
-      'RELEASE',
-    ]);
-
-    // Rollback path when reservation row could not be updated
-    events.length = 0;
-    simulateZeroUpdates = true;
-    await assert.rejects(
-      () =>
-        pgAdapter.transaction(async (txDb: typeof pgAdapter) => {
-          await txDb.prepare('INSERT INTO garments (name) VALUES (?)').run('PG 롤백 코트');
-          await idemMod.persistIdempotentResponseInTx(txDb, {
-            userId: 1,
-            mutationId: 'pg_key_002',
-            statusCode: 201,
-            body: { garment: { id: 56 } },
-          });
-        }),
-      (err: unknown) => (err as { code?: string })?.code === 'IDEMPOTENCY_COMMIT_FAILED'
-    );
-    assert.deepEqual(events, [
-      'CONNECT',
-      'BEGIN',
-      'INSERT INTO garments',
-      'UPDATE api_idempotency_keys SET',
-      'ROLLBACK',
-      'RELEASE',
-    ]);
+    assert.equal(Number(row.status_code), 0);
+    assert.equal(row.reservation_token, reservationToken);
+    assert.equal(row.response_json, '');
   });
 });

@@ -12,12 +12,14 @@ process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 
-const [{ default: express }, { createApiRouter }, dbMod, officialAcqMod] = await Promise.all([
-  import('express'),
-  import('../../server/api.js'),
-  import('../../server/db.js'),
-  import('../../server/officialAcquisitionService.js'),
-]);
+const [{ default: express }, { createApiRouter }, dbMod, officialAcqMod, idempMod] =
+  await Promise.all([
+    import('express'),
+    import('../../server/api.js'),
+    import('../../server/db.js'),
+    import('../../server/officialAcquisitionService.js'),
+    import('../../server/idempotencyStore.js'),
+  ]);
 
 const TINY_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -747,5 +749,315 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     const batchBody = (await batchRes.json()) as { garment: Record<string, unknown> };
     assert.equal(batchBody.garment.possession_verified, false);
     assert.equal(batchBody.garment.inventory_grade, 'normal');
+  });
+
+  it('guards idempotency completion and release with reservation_token and request_hash after stale takeover', async () => {
+    const user = await registerEmailUser('idemp-owner@example.com', '예약소유테스터');
+    await idempMod.ensureIdempotencyTable(db);
+    const cols = (await db
+      .prepare('PRAGMA table_info(api_idempotency_keys)')
+      .all()) as Array<{ name: string }>;
+    assert.equal(cols.some((c) => c.name === 'reservation_token'), true);
+
+    const middleware = idempMod.createIdempotencyMiddleware(db, 'POST /garments');
+    const body = { name: '소유권 테스트 코트', category: 'outer' };
+    const requestHash = idempMod.computeIdempotencyRequestHash(body);
+
+    type FakeReq = {
+      headers: Record<string, string>;
+      body: Record<string, unknown>;
+      user: { id: number };
+      idempotency?: {
+        userId: number;
+        mutationId: string;
+        routeKey: string;
+        requestHash: string;
+        reservationToken: string;
+        persistedInTx: boolean;
+        preserveReservation: boolean;
+      };
+    };
+    type FakeRes = {
+      statusCode: number;
+      headersSent: boolean;
+      writableEnded: boolean;
+      setHeader: (name: string, val: string) => void;
+      status: (code: number) => FakeRes;
+      json: (payload: unknown) => FakeRes;
+      once: (event: string, listener: () => void) => void;
+      triggerFinish: () => void;
+      waitJson: Promise<void>;
+    };
+
+    const callMiddleware = async (mutationId: string) => {
+      const req: FakeReq = {
+        headers: { 'x-idempotency-key': mutationId },
+        body,
+        user: { id: user.id },
+      };
+      let resolveJson!: () => void;
+      const waitJson = new Promise<void>((resolve) => {
+        resolveJson = resolve;
+      });
+      const finishListeners: Array<() => void> = [];
+      const res: FakeRes = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader() {},
+        status(code: number) {
+          this.statusCode = code;
+          return this;
+        },
+        json() {
+          resolveJson();
+          return this;
+        },
+        once(event: string, listener: () => void) {
+          if (event === 'finish') finishListeners.push(listener);
+        },
+        triggerFinish() {
+          while (finishListeners.length > 0) finishListeners.shift()?.();
+        },
+        waitJson,
+      };
+      let nextCalled = false;
+      await middleware(req, res, () => {
+        nextCalled = true;
+      });
+      return { req, res, nextCalled };
+    };
+
+    const cases: Array<{
+      key: string;
+      mode: 'tx_stale_token' | 'tx_wrong_hash' | 'mw_complete_stale' | 'mw_error_stale' | 'mw_finish_stale';
+    }> = [
+      { key: 'idemp_own_tx_token', mode: 'tx_stale_token' },
+      { key: 'idemp_own_tx_hash', mode: 'tx_wrong_hash' },
+      { key: 'idemp_own_mw_201', mode: 'mw_complete_stale' },
+      { key: 'idemp_own_mw_500', mode: 'mw_error_stale' },
+      { key: 'idemp_own_mw_fin', mode: 'mw_finish_stale' },
+    ];
+
+    const claims = await Promise.all(
+      cases.map(async (tc) => {
+        const claimA = await callMiddleware(tc.key);
+        assert.equal(claimA.nextCalled, true);
+        const tokenA = String(claimA.req.idempotency?.reservationToken || '');
+        assert.ok(tokenA.length > 0);
+        await db
+          .prepare(
+            "UPDATE api_idempotency_keys SET created_at = '2020-01-01T00:00:00.000Z' WHERE user_id = ? AND mutation_id = ?"
+          )
+          .run(user.id, tc.key);
+        return { tc, claimA, tokenA };
+      })
+    );
+
+    const takenOver = await Promise.all(
+      claims.map(async ({ tc, claimA, tokenA }) => {
+        const claimB = await callMiddleware(tc.key);
+        assert.equal(claimB.nextCalled, true);
+        const tokenB = String(claimB.req.idempotency?.reservationToken || '');
+        assert.ok(tokenB.length > 0);
+        assert.notEqual(tokenB, tokenA);
+        return { tc, claimA, tokenA, claimB, tokenB };
+      })
+    );
+
+    for (const { tc, claimA, tokenA, tokenB } of takenOver) {
+      if (tc.mode === 'tx_stale_token' || tc.mode === 'tx_wrong_hash') {
+        const rolledBackGarmentName = `rollback-${tc.mode}`;
+        await assert.rejects(
+          db.transaction(async (txDb: typeof db) => {
+            await txDb
+              .prepare(
+                `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url)
+                 VALUES (?, ?, 'outer', 'coat', '', '', ?)`
+              )
+              .run(user.defaultCloset, rolledBackGarmentName, TINY_PNG_DATA_URL);
+            await idempMod.persistIdempotentResponseInTx(txDb, {
+              userId: user.id,
+              mutationId: tc.key,
+              reservationToken: tc.mode === 'tx_stale_token' ? tokenA : tokenB,
+              requestHash: tc.mode === 'tx_wrong_hash' ? 'wrong-hash' : requestHash,
+              statusCode: 201,
+              body: { from: 'A' },
+            });
+          }),
+          (err: Error & { code?: string }) => err.code === 'IDEMPOTENCY_COMMIT_FAILED'
+        );
+        const ghost = await db
+          .prepare('SELECT id FROM garments WHERE closet_owner = ? AND name = ?')
+          .get(user.defaultCloset, rolledBackGarmentName);
+        assert.equal(ghost, undefined);
+      } else if (tc.mode === 'mw_complete_stale') {
+        claimA.res.status(201).json({ from: 'A' });
+        await claimA.res.waitJson;
+      } else if (tc.mode === 'mw_error_stale') {
+        claimA.res.status(500).json({ error: 'late failure' });
+        await claimA.res.waitJson;
+      } else {
+        claimA.res.triggerFinish();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      const row = (await db
+        .prepare(
+          'SELECT status_code, response_json, reservation_token FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?'
+        )
+        .get(user.id, tc.key)) as
+        | { status_code: number; response_json: string; reservation_token: string }
+        | undefined;
+      assert.ok(row, `${tc.mode} must keep B reservation row`);
+      assert.equal(Number(row.status_code), 0, `${tc.mode} must not complete B row`);
+      assert.equal(row.response_json, '', `${tc.mode} must not write A response to B row`);
+      assert.equal(row.reservation_token, tokenB, `${tc.mode} must preserve B token`);
+
+      await idempMod.persistIdempotentResponseInTx(db, {
+        userId: user.id,
+        mutationId: tc.key,
+        reservationToken: tokenB,
+        requestHash,
+        statusCode: 201,
+        body: { from: 'B' },
+      });
+      const committed = (await db
+        .prepare(
+          'SELECT status_code, response_json FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?'
+        )
+        .get(user.id, tc.key)) as { status_code: number; response_json: string };
+      assert.equal(Number(committed.status_code), 201);
+      assert.deepEqual(JSON.parse(committed.response_json), { from: 'B' });
+    }
+  });
+
+  it('resolves outfit items once when PATCH /api/calendar/:id turns an outfit-only planned log into worn', async () => {
+    const user = await registerEmailUser('calendar-outfit-only@example.com', '코디기록테스터');
+    const cases: Array<{
+      name: string;
+      wornDate: string;
+      deleteIdx: number[];
+      patchExtra: (outfitId: number) => Record<string, unknown>;
+      expectStatus: number;
+      expectSavedIds: (ids: number[]) => number[];
+      expectCounts: (ids: number[]) => Array<{ id: number; wear: number }>;
+      expectOutfitWear: number;
+    }> = [
+      {
+        name: 'all outfit garments present',
+        wornDate: '2026-11-10',
+        deleteIdx: [],
+        patchExtra: () => ({}),
+        expectStatus: 200,
+        expectSavedIds: ([a, b]) => [a, b],
+        expectCounts: ([a, b]) => [
+          { id: a, wear: 1 },
+          { id: b, wear: 1 },
+        ],
+        expectOutfitWear: 1,
+      },
+      {
+        name: 'one outfit garment deleted stores remaining one',
+        wornDate: '2026-11-11',
+        deleteIdx: [1],
+        patchExtra: () => ({}),
+        expectStatus: 200,
+        expectSavedIds: ([a]) => [a],
+        expectCounts: ([a]) => [{ id: a, wear: 1 }],
+        expectOutfitWear: 1,
+      },
+      {
+        name: 'all outfit garments deleted rejects transition',
+        wornDate: '2026-11-12',
+        deleteIdx: [0, 1],
+        patchExtra: () => ({}),
+        expectStatus: 400,
+        expectSavedIds: () => [],
+        expectCounts: () => [],
+        expectOutfitWear: 0,
+      },
+      {
+        name: 'explicit item_ids=[] without outfit_id rejects transition',
+        wornDate: '2026-11-13',
+        deleteIdx: [],
+        patchExtra: () => ({ item_ids: [] }),
+        expectStatus: 400,
+        expectSavedIds: () => [],
+        expectCounts: ([a, b]) => [
+          { id: a, wear: 0 },
+          { id: b, wear: 0 },
+        ],
+        expectOutfitWear: 0,
+      },
+      {
+        name: 'explicit outfit_id with item_ids=[] resolves and stores outfit garments',
+        wornDate: '2026-11-14',
+        deleteIdx: [1],
+        patchExtra: (outfitId) => ({ outfit_id: outfitId, item_ids: [] }),
+        expectStatus: 200,
+        expectSavedIds: ([a]) => [a],
+        expectCounts: ([a]) => [{ id: a, wear: 1 }],
+        expectOutfitWear: 1,
+      },
+    ];
+
+    for (const tc of cases) {
+      const gA = await createGarment(user.token, user.defaultCloset, `${tc.name} A`);
+      const gB = await createGarment(user.token, user.defaultCloset, `${tc.name} B`, {
+        category: 'top',
+        subcategory: 'knit',
+      });
+      const ids = [Number(gA.body.garment?.id), Number(gB.body.garment?.id)];
+      const outfitIns = await db
+        .prepare(
+          'INSERT INTO outfits (closet_owner, title, item_ids, wear_count) VALUES (?, ?, ?, 0)'
+        )
+        .run(user.defaultCloset, tc.name, JSON.stringify(ids));
+      const outfitId = Number(outfitIns.lastInsertRowid);
+
+      const logIns = await db
+        .prepare(
+          `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, status)
+           VALUES (?, ?, ?, '[]', 'planned')`
+        )
+        .run(user.defaultCloset, tc.wornDate, outfitId);
+      const logId = Number(logIns.lastInsertRowid);
+
+      for (const idx of tc.deleteIdx) {
+        await db.prepare('DELETE FROM garments WHERE id = ?').run(ids[idx]);
+      }
+
+      const patchRes = await fetch(`${baseUrl}/api/calendar/${logId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          status: 'worn',
+          ...tc.patchExtra(outfitId),
+        }),
+      });
+      assert.equal(patchRes.status, tc.expectStatus, tc.name);
+
+      const storedLog = (await db
+        .prepare('SELECT status, item_ids FROM wear_logs WHERE id = ?')
+        .get(logId)) as { status: string; item_ids: string };
+      assert.equal(storedLog.status, tc.expectStatus === 200 ? 'worn' : 'planned', tc.name);
+      assert.deepEqual(JSON.parse(storedLog.item_ids), tc.expectSavedIds(ids), tc.name);
+
+      const outfitRow = (await db
+        .prepare('SELECT wear_count FROM outfits WHERE id = ?')
+        .get(outfitId)) as { wear_count: number };
+      assert.equal(Number(outfitRow.wear_count), tc.expectOutfitWear, tc.name);
+
+      for (const exp of tc.expectCounts(ids)) {
+        const gRow = (await db
+          .prepare('SELECT wear_count FROM garments WHERE id = ?')
+          .get(exp.id)) as { wear_count: number };
+        assert.equal(Number(gRow.wear_count), exp.wear, `${tc.name} garment ${exp.id}`);
+      }
+    }
   });
 });

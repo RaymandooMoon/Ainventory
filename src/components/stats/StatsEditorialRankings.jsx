@@ -7,6 +7,7 @@ import {
   computeDaysUnworn,
   selectSleepingGarments,
 } from '../../shared/wardrobeSleeperMetrics.js';
+import { hasUnresolvedWearCounts } from '../../services/demoCalendarStore.ts';
 import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -30,7 +31,9 @@ export function MostWornRankingCard({
   lang = 'ko',
   onSelectGarment,
   bentoIndex = 4,
+  utilizationLoading = false,
 }) {
+  const wearCountsUnresolved = Boolean(utilizationLoading) || hasUnresolvedWearCounts(garments);
   const { rankedWorn, maxWears, isLowData } = useMemo(() => {
     const withWears = garments
       .filter((g) => (Number(g.wear_count) || 0) > 0)
@@ -77,14 +80,27 @@ export function MostWornRankingCard({
         <span className="stats-glass-pill">
           <Award size={13} />
           <span>
-            {!isLowData
-              ? tx(lang, `TOP ${rankedWorn.length}`, `TOP ${rankedWorn.length}`)
-              : tx(lang, '첫 착용 대기', 'FIRST WEAR QUEUE')}
+            {wearCountsUnresolved
+              ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
+              : !isLowData
+                ? tx(lang, `TOP ${rankedWorn.length}`, `TOP ${rankedWorn.length}`)
+                : tx(lang, '첫 착용 대기', 'FIRST WEAR QUEUE')}
           </span>
         </span>
       </div>
 
-      {garments.length === 0 ? (
+      {wearCountsUnresolved ? (
+        <div className="stats-zero-guide" data-stats-most-worn-unresolved="true">
+          <strong className="stats-zero-title">–</strong>
+          <p className="stats-zero-desc">
+            {tx(
+              lang,
+              '착용 기록 확인 전이에요. 코디 목록을 불러온 뒤 순위와 착용 단가를 확인할 수 있어요.',
+              'Wear logs not checked yet. Rankings and cost per wear unlock once outfits load.'
+            )}
+          </p>
+        </div>
+      ) : garments.length === 0 ? (
         <div className="stats-zero-guide">
           <strong className="stats-zero-title">
             {tx(lang, '시그니처 아이템 랭킹 가이드', 'Signature Rotation Guide')}
@@ -185,7 +201,9 @@ export function UnwornSleeperCard({
   onStyleGarment,
   onOpenResaleKit,
   bentoIndex = 5,
+  utilizationLoading = false,
 }) {
+  const wearCountsUnresolved = Boolean(utilizationLoading) || hasUnresolvedWearCounts(garments);
   const { sleepers, showsLongUnworn, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
     const garmentById = new Map(garments.map((g) => [Number(g.id), g]));
     // 45일 이상 입지 않은 활성 의류만 목록에 남깁니다.
@@ -243,18 +261,31 @@ export function UnwornSleeperCard({
         <span className="stats-glass-pill">
           <Clock size={13} />
           <span>
-            {garments.length === 0
-              ? tx(lang, '스캔 대기', 'STANDBY')
-              : showsLongUnworn
-                ? tx(lang, `45일+ · 상위 ${sleepers.length}벌`, `45d+ · Top ${sleepers.length}`)
-                : strictlyUnwornCount > 0
-                  ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
-                  : tx(lang, '순환 양호', 'ACTIVE')}
+            {wearCountsUnresolved
+              ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
+              : garments.length === 0
+                ? tx(lang, '스캔 대기', 'STANDBY')
+                : showsLongUnworn
+                  ? tx(lang, `45일+ · 상위 ${sleepers.length}벌`, `45d+ · Top ${sleepers.length}`)
+                  : strictlyUnwornCount > 0
+                    ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
+                    : tx(lang, '순환 양호', 'ACTIVE')}
           </span>
         </span>
       </div>
 
-      {garments.length === 0 ? (
+      {wearCountsUnresolved ? (
+        <div className="stats-zero-guide" data-stats-sleepers-unresolved="true">
+          <strong className="stats-zero-title">–</strong>
+          <p className="stats-zero-desc">
+            {tx(
+              lang,
+              '착용 기록 확인 전이에요. 코디 목록을 불러온 뒤 미착용 의류를 확인할 수 있어요.',
+              'Wear logs not checked yet. Unworn items unlock once outfits load.'
+            )}
+          </p>
+        </div>
+      ) : garments.length === 0 ? (
         <div className="stats-zero-guide">
           <strong className="stats-zero-title">
             {tx(lang, '잠자는 옷 레이더 가이드', 'Sleeper Piece Radar')}

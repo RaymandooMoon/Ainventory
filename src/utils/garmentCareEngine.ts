@@ -418,12 +418,17 @@ export function getTumbleDryLabel(policy: TumbleDryPolicy, lang = 'ko'): string 
   return lang === 'en' ? map[policy].en : map[policy].ko;
 }
 
-export function formatCareSummaryTokens(profile: GarmentCareProfile, lang = 'ko'): string[] {
-  const tokens: string[] = [getWashMethodLabel(profile.washMethod, lang)];
-  if (profile.waterTempC > 0) {
+export function formatCareSummaryTokens(profile: Partial<GarmentCareProfile>, lang = 'ko'): string[] {
+  const tokens: string[] = [];
+  if (profile.washMethod) {
+    tokens.push(getWashMethodLabel(profile.washMethod, lang));
+  }
+  if (typeof profile.waterTempC === 'number' && profile.waterTempC > 0) {
     tokens.push(lang === 'en' ? `${profile.waterTempC}°C` : `물온도 ${profile.waterTempC}°C`);
   }
-  tokens.push(getTumbleDryLabel(profile.tumbleDry, lang));
+  if (profile.tumbleDry) {
+    tokens.push(getTumbleDryLabel(profile.tumbleDry, lang));
+  }
   if (profile.needsLaundryNet) {
     tokens.push(lang === 'en' ? 'Mesh Bag' : '세탁망 권장');
   }

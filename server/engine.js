@@ -645,13 +645,16 @@ const RELATED_SUBCATEGORIES = {
 const NEUTRAL_COLORS = new Set(['블랙', '화이트', '크림', '그레이', '차콜', '베이지', '네이비', '인디고']);
 
 function isColorHarmonious(colorA, colorB) {
-  if (NEUTRAL_COLORS.has(colorA) || NEUTRAL_COLORS.has(colorB)) {
-    if ((colorA === '네이비' && colorB === '블랙') || (colorA === '블랙' && colorB === '네이비')) {
+  const a = String(colorA ?? '').trim();
+  const b = String(colorB ?? '').trim();
+  if (!a || !b) return null;
+  if (NEUTRAL_COLORS.has(a) || NEUTRAL_COLORS.has(b)) {
+    if ((a === '네이비' && b === '블랙') || (a === '블랙' && b === '네이비')) {
       return 0.72;
     }
     return 0.95;
   }
-  if (colorA === colorB) return 0.78;
+  if (a === b) return 0.78;
   return 0.84;
 }
 
@@ -779,9 +782,11 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
     partnerInsight = `배우자 옷장의 '${partnerColorMatch.name}'(${partnerColorMatch.color_name})과 톤온톤 커플 시밀러룩 연출도 가능한 컬러입니다.`;
   }
 
-  const complementaryItems = activeCloset.filter(
-    (g) => g.category !== category && isColorHarmonious(cleanColorName, g.color_name) >= 0.78
-  );
+  const complementaryItems = activeCloset.filter((g) => {
+    if (g.category === category) return false;
+    const score = isColorHarmonious(cleanColorName, g.color_name);
+    return score !== null && score >= 0.78;
+  });
 
   return {
     verdict,
@@ -808,8 +813,8 @@ function buildCandidatePairings(candidate, closetItems) {
   const sortHarmonious = (list) =>
     [...list].sort(
       (a, b) =>
-        isColorHarmonious(candidate.color_name, b.color_name) -
-        isColorHarmonious(candidate.color_name, a.color_name)
+        (isColorHarmonious(candidate.color_name, b.color_name) ?? -1) -
+        (isColorHarmonious(candidate.color_name, a.color_name) ?? -1)
     );
 
   const hTops = sortHarmonious(tops);

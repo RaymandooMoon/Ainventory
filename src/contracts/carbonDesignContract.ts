@@ -302,6 +302,7 @@ export interface GarmentRecord {
   physics_preset?: string;
   custom_texture?: boolean | number;
   offlinePending?: boolean;
+  wearCountUnresolved?: boolean;
 }
 
 export interface PackingListItem {

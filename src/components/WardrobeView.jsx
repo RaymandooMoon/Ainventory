@@ -20,6 +20,7 @@ import {
   classifyAccessoryOrJewelryPart,
   isJewelryGarment,
 } from '../services/fittingRenderer.ts';
+import { isGarmentWearCountUnresolved } from '../services/demoCalendarStore.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
@@ -845,6 +846,7 @@ export default function WardrobeView({
                 const materialText =
                   isAccOrJwl && item.fabric ? localizeMaterialLabel(item.fabric, lang) : '';
                 const subtitle = [displayBrand, materialText].filter(Boolean).join(' · ');
+                const wearUnresolved = isGarmentWearCountUnresolved(item);
                 const wearCount = Number(item.wear_count || 0);
                 const isAboveFold = idx < WARDROBE_HIGH_PRIORITY_COUNT;
 
@@ -895,11 +897,19 @@ export default function WardrobeView({
                           fetchPriority={isAboveFold ? 'high' : 'low'}
                         />
                         {ownerBadge && <span className="sc-card-owner-badge">{ownerBadge}</span>}
-                        {wearCount > 0 && (
+                        {wearUnresolved ? (
+                          <span
+                            className="hig-card-wear-badge tabular-nums"
+                            aria-label={tx(lang, '착용 횟수 확인 전', 'Wear count not checked yet')}
+                            title={tx(lang, '착용 횟수 확인 전', 'Wear count not checked yet')}
+                          >
+                            –
+                          </span>
+                        ) : wearCount > 0 ? (
                           <span className="hig-card-wear-badge tabular-nums">
                             {tx(lang, `${wearCount}회`, `${wearCount}×`)}
                           </span>
-                        )}
+                        ) : null}
                       </div>
                       <div className="hig-garment-meta">
                         <span className={`hig-garment-name inv-rarity-name ${rarity.tokens.cssClass}`}>

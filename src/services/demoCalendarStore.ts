@@ -321,12 +321,25 @@ export function hasDemoOutfitOnlyWearLogs(closetOwner: string): boolean {
   });
 }
 
+export function isGarmentWearCountUnresolved(
+  garment: { wearCountUnresolved?: boolean } | null | undefined
+): boolean {
+  return Boolean(garment?.wearCountUnresolved);
+}
+
+export function hasUnresolvedWearCounts(
+  garments: readonly ({ wearCountUnresolved?: boolean } | null | undefined)[] | null | undefined
+): boolean {
+  return Array.isArray(garments) && garments.some((g) => Boolean(g?.wearCountUnresolved));
+}
+
 const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * 샘플 계정에서 "착용"으로 기록한 옷은 서버가 아니라 이 브라우저에만 남습니다.
  * 통계 화면도 같은 기록을 세어, 안내가 말한 활용률과 화면의 숫자가 같게 합니다.
  * item_ids가 비어 있고 outfit_id만 있는 예전 기록은 outfitItemsById가 주어졌을 때 함께 셉니다.
+ * outfitItemsById가 없을 때 그런 기록이 남아 있으면 각 옷에 wearCountUnresolved를 표시합니다.
  */
 export function withDemoWearLogs<
   T extends {
@@ -336,17 +349,25 @@ export function withDemoWearLogs<
     purchase_price?: number | string | null;
     cpw?: number | null;
     last_worn_date?: string | null;
+    wearCountUnresolved?: boolean;
   },
 >(
   garments: readonly T[],
   closetOwner: string,
   outfitItemsById?: DemoOutfitItemIdsLookup | null
-): T[] {
+): (T & { wearCountUnresolved?: boolean })[] {
   const wornTimes = new Map<number, number>();
   const newestWornDate = new Map<number, string>();
+  let unresolvedOutfitOnly = false;
   for (const log of listDemoCalendarLogs(closetOwner)) {
     if (log.status !== 'worn') continue;
     const directIds = getPositiveNumericIds(log.item_ids);
+    if (directIds.length === 0 && outfitItemsById == null) {
+      const outfitId = Number(log.outfit_id);
+      if (Number.isFinite(outfitId) && outfitId > 0) {
+        unresolvedOutfitOnly = true;
+      }
+    }
     const resolvedIds =
       directIds.length > 0
         ? directIds
@@ -366,7 +387,13 @@ export function withDemoWearLogs<
   return garments.map((garment) => {
     const gid = Number(garment.id);
     const extra = wornTimes.get(gid) || 0;
-    if (extra <= 0) return garment;
+    if (extra <= 0 && !unresolvedOutfitOnly) return garment;
+    if (extra <= 0) {
+      return {
+        ...garment,
+        wearCountUnresolved: true,
+      };
+    }
     const baseWear = Math.max(0, Number(garment.wear_count) || 0);
     const nextWearCount = baseWear + extra;
     const price =
@@ -388,6 +415,7 @@ export function withDemoWearLogs<
       wear_count: nextWearCount,
       cpw: nextCpw,
       last_worn_date: nextLastWornDate,
+      ...(unresolvedOutfitOnly ? { wearCountUnresolved: true } : {}),
     };
   });
 }

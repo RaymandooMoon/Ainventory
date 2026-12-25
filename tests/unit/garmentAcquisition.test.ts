@@ -32,6 +32,10 @@ const {
   issueOfficialSnapshotToken,
   resolveOfficialSnapshotForUser,
 } = await import('../../server/officialAcquisitionService.js');
+const { buildSnapshotDuplicateCandidate } = await import(
+  '../../server/routes/garmentIngestRoutes.js'
+);
+const { analyzeShoppingCandidate } = await import('../../server/engine.js');
 
 describe('garmentAcquisition shared schema & lock validator', () => {
   it('normalizes acquisition types and localized source badge labels cleanly', () => {
@@ -532,6 +536,63 @@ describe('Express API live enforcement for Official-Locked Wishlist Acquisition'
     const edited = (await editRes.json()) as { garment: Record<string, unknown> };
     assert.equal(edited.garment.name, '수정된 기존 셔츠');
     assert.equal(edited.garment.size, 'XL');
+  });
+
+  it('keeps missing color_hex empty in buildSnapshotDuplicateCandidate without inventing #3B3D42', () => {
+    const closet = [
+      {
+        id: 1,
+        name: '차콜 셔츠',
+        category: 'top',
+        subcategory: 'shirt',
+        color_name: '차콜',
+        color_hex: '#3B3D42',
+        wear_count: 1,
+        price: 90000,
+        status: 'active',
+      },
+      {
+        id: 2,
+        name: '블랙 팬츠',
+        category: 'bottom',
+        subcategory: 'slacks',
+        color_name: '블랙',
+        color_hex: '#161618',
+        wear_count: 2,
+        price: 120000,
+        status: 'active',
+      },
+    ];
+    const cases = [
+      {
+        name: 'missing color stays empty and skips color match/harmony',
+        snapshot: { official_name: '무색 셔츠', category: 'top', subcategory: 'shirt', retail_price_krw: 80000 },
+        expectedHex: '',
+        expectedCompatible: 0,
+      },
+      {
+        name: 'explicit charcoal hex is preserved',
+        snapshot: {
+          official_name: '차콜 셔츠',
+          category: 'top',
+          subcategory: 'shirt',
+          color_name: '차콜',
+          color_hex: '#3B3D42',
+          retail_price_krw: 80000,
+        },
+        expectedHex: '#3B3D42',
+        expectedCompatible: 1,
+      },
+    ];
+    for (const tc of cases) {
+      const candidate = buildSnapshotDuplicateCandidate(tc.snapshot);
+      assert.equal(candidate.color_hex, tc.expectedHex, tc.name);
+      const analysis = analyzeShoppingCandidate(candidate, closet, []);
+      assert.equal(analysis.compatibleCount, tc.expectedCompatible, tc.name);
+      if (!tc.expectedHex) {
+        assert.equal(analysis.similarItems[0]?.colorCompared ?? false, false, tc.name);
+      }
+    }
   });
 
   it('keeps user-facing copy free of disallowed jargon in all new acquisition UI files', () => {

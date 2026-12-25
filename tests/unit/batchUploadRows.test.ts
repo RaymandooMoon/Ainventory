@@ -10,10 +10,13 @@ import {
   createBatchRowAttemptStore,
   createEmptyBatchRow,
   executeBatchRowSaveAttempt,
+  formatBatchSubmitMessage,
   getBatchRowCounts,
   getSubmittableBatchRows,
   isBatchRowSubmittable,
   isDefiniteClientRefusal,
+  isOfflineQueuedGarmentResponse,
+  markBatchRowQueued,
   markBatchRowReadFailed,
   markBatchRowSaveFailed,
   markBatchRowSaved,
@@ -421,5 +424,110 @@ test('executeBatchRowSaveAttempt probes frozen payload and closet after unknown 
   if (recoveredWithEdit.status === 'saved') {
     assert.equal(recoveredWithEdit.savedToWishlist, true);
     assert.equal(recoveredWithEdit.usedFrozenAfterEdit, false);
+  }
+});
+
+test('offline queued garment responses become queued waiting-to-save rows and are never retried or reported as registered', async () => {
+  const responseCases: Array<{ res: unknown; queued: boolean }> = [
+    { res: { garment: { id: -1 }, offlineQueued: true }, queued: true },
+    { res: { garment: { id: -2, offlinePending: true } }, queued: true },
+    { res: { garment: { id: -3, offlinePending: false }, offlineQueued: false }, queued: false },
+    { res: { garment: { id: 10 } }, queued: false },
+    { res: null, queued: false },
+  ];
+  for (const tc of responseCases) {
+    assert.equal(isOfflineQueuedGarmentResponse(tc.res), tc.queued);
+  }
+
+  // Fresh send and frozen-probe send both yield 'queued' and release store.frozen
+  const store = createBatchRowAttemptStore();
+  const payload = { closet_owner: 'c1', name: '코트', category: 'outer' };
+  const freshQueued = await executeBatchRowSaveAttempt({
+    itemId: 'q-fresh',
+    editedPayload: payload,
+    targetOwner: 'c1',
+    isWishlist: false,
+    store,
+    send: async () => ({ garment: { id: -11, offlinePending: true }, offlineQueued: true }),
+  });
+  assert.equal(freshQueued.status, 'queued');
+  assert.equal(store.frozen.has('q-fresh'), false);
+
+  await executeBatchRowSaveAttempt({
+    itemId: 'q-probe',
+    editedPayload: payload,
+    targetOwner: 'c1',
+    isWishlist: false,
+    store,
+    send: async () => {
+      throw new Error('offline');
+    },
+  });
+  const probedQueued = await executeBatchRowSaveAttempt({
+    itemId: 'q-probe',
+    editedPayload: { ...payload, name: '수정 코트' },
+    targetOwner: 'wish_1',
+    isWishlist: true,
+    store,
+    send: async () => ({ garment: { id: -12 }, offlineQueued: true }),
+  });
+  assert.equal(probedQueued.status, 'queued');
+  if (probedQueued.status === 'queued') {
+    assert.equal(probedQueued.queuedTargetOwner, 'c1');
+    assert.equal(probedQueued.queuedToWishlist, false);
+    assert.equal(probedQueued.usedFrozenAfterEdit, true);
+  }
+  assert.equal(store.frozen.has('q-probe'), false);
+
+  const ready = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'r1', fileName: '1.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,1', analysis: { category: 'top' }, lang: 'ko' }
+  );
+  const queuedKo = markBatchRowQueued(ready, 'ko');
+  const queuedEn = markBatchRowQueued(ready, 'en');
+  assert.equal(queuedKo.status, 'queued');
+  assert.equal(queuedKo.stageText, '저장 대기');
+  assert.equal(queuedEn.stageText, 'Waiting to save');
+  assert.equal(isBatchRowSubmittable(queuedKo), false);
+  assert.equal(isBatchRowSubmittable(ready, undefined, undefined, new Set(['r1'])), false);
+  assert.deepEqual(getSubmittableBatchRows([ready, queuedKo]).map((r) => r.id), ['r1']);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([queuedKo], 0), false);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([markBatchRowSaved(ready, 'ko'), queuedKo], 0), false);
+
+  const counts = getBatchRowCounts([ready, queuedKo, markBatchRowSaved(ready, 'ko')]);
+  assert.equal(counts.queuedCount, 1);
+  assert.equal(counts.savedCount, 1);
+  assert.equal(counts.readyCount, 1);
+  assert.equal(counts.submitCount, 1);
+
+  const messageCases: Array<{
+    input: Parameters<typeof formatBatchSubmitMessage>[0];
+    expected: string;
+    mustExclude?: string;
+  }> = [
+    {
+      input: { savedCount: 0, savedClosetCount: 0, savedWishlistCount: 0, queuedCount: 2, failedCount: 0, usedFrozenAfterEditCount: 0, lang: 'ko' },
+      expected: '2벌은 인터넷에 연결되면 저장돼요.',
+      mustExclude: '등록',
+    },
+    {
+      input: { savedCount: 0, savedClosetCount: 0, savedWishlistCount: 0, queuedCount: 2, failedCount: 0, usedFrozenAfterEditCount: 0, lang: 'en' },
+      expected: "2 will be saved when you're back online.",
+      mustExclude: 'Added',
+    },
+    {
+      input: { savedCount: 1, savedClosetCount: 1, savedWishlistCount: 0, queuedCount: 2, failedCount: 0, usedFrozenAfterEditCount: 0, lang: 'ko' },
+      expected: '1벌 등록했어요. 2벌은 인터넷에 연결되면 저장돼요.',
+    },
+    {
+      input: { savedCount: 0, savedClosetCount: 0, savedWishlistCount: 0, queuedCount: 1, failedCount: 1, usedFrozenAfterEditCount: 0, lang: 'en' },
+      expected: "1 will be saved when you're back online. 1 could not be saved. Try again.",
+      mustExclude: 'Added',
+    },
+  ];
+  for (const tc of messageCases) {
+    const msg = formatBatchSubmitMessage(tc.input);
+    assert.equal(msg, tc.expected);
+    if (tc.mustExclude) assert.equal(String(msg).includes(tc.mustExclude), false);
   }
 });

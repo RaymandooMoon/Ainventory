@@ -510,13 +510,14 @@ export function registerCalendarRoutes(router, deps) {
           : existing.outfit_id
             ? Number(existing.outfit_id)
             : null;
-      const nextItemIds =
+      const rawNextItemIds =
         validatedItemIds !== undefined
           ? validatedItemIds
           : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
 
       // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요.
-      let hasUsableItems = nextItemIds.length > 0 || Boolean(nextOutfitId);
+      let nextItemIds = rawNextItemIds;
+      let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
       if (nextStatus === 'worn' && (touchedItems || touchedOutfit || touchedStatus)) {
         const canUseOutfitItems =
           Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
@@ -527,12 +528,12 @@ export function registerCalendarRoutes(router, deps) {
             : await db
                 .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
                 .get(Number(nextOutfitId));
-        const candidateIds = [
-          ...nextItemIds,
+        const candidateIds = dedupePositiveIntIds([
+          ...rawNextItemIds,
           ...(outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)
             ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
             : []),
-        ];
+        ]);
         const allowedRealClosets = Array.from(
           new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
         ).filter((c) => !isWishlistClosetKey(c));
@@ -543,7 +544,8 @@ export function registerCalendarRoutes(router, deps) {
               .all(...realInSpec.params)
           : [];
         const ownedSet = new Set(ownedRows.map((r) => Number(r.id)));
-        hasUsableItems = candidateIds.some((gid) => ownedSet.has(Number(gid)));
+        nextItemIds = candidateIds.filter((gid) => ownedSet.has(Number(gid)));
+        hasUsableItems = nextItemIds.length > 0;
       }
 
       const selectionCheck = evaluateCalendarEntrySelection({

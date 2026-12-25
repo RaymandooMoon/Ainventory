@@ -8,6 +8,7 @@ export type BatchUploadRowStatus =
   | 'needs_review'
   | 'ready'
   | 'saving'
+  | 'queued'
   | 'saved'
   | 'error';
 
@@ -81,6 +82,7 @@ export interface BatchRowCounts {
   submitCount: number;
   needsReviewCount: number;
   processingCount: number;
+  queuedCount: number;
   savedCount: number;
   readFailedCount: number;
 }
@@ -281,6 +283,19 @@ export function markBatchRowSaveFailed(
   };
 }
 
+export function markBatchRowQueued(
+  item: BatchUploadQueueItem,
+  lang: string
+): BatchUploadQueueItem {
+  return {
+    ...item,
+    status: 'queued',
+    stageText: localized(lang, '저장 대기', 'Waiting to save'),
+    errorMessage: undefined,
+    failureKind: undefined,
+  };
+}
+
 export function markBatchRowSaved(
   item: BatchUploadQueueItem,
   lang: string
@@ -294,12 +309,19 @@ export function markBatchRowSaved(
   };
 }
 
+export function isOfflineQueuedGarmentResponse(res: unknown): boolean {
+  if (!res || typeof res !== 'object') return false;
+  const r = res as { offlineQueued?: unknown; garment?: { offlinePending?: unknown } | null };
+  return r.offlineQueued === true || r.garment?.offlinePending === true;
+}
+
 export function isBatchRowSubmittable(
   item: BatchUploadQueueItem,
   savedIds?: ReadonlySet<string>,
-  inFlightIds?: ReadonlySet<string>
+  inFlightIds?: ReadonlySet<string>,
+  queuedIds?: ReadonlySet<string>
 ): boolean {
-  if (savedIds?.has(item.id) || inFlightIds?.has(item.id)) return false;
+  if (savedIds?.has(item.id) || inFlightIds?.has(item.id) || queuedIds?.has(item.id)) return false;
   if (item.status !== 'ready' && item.status !== 'error') return false;
   if (item.status === 'error' && item.failureKind === 'read') return false;
   if (!item.category) return false;
@@ -309,9 +331,10 @@ export function isBatchRowSubmittable(
 export function getSubmittableBatchRows(
   items: readonly BatchUploadQueueItem[],
   savedIds?: ReadonlySet<string>,
-  inFlightIds?: ReadonlySet<string>
+  inFlightIds?: ReadonlySet<string>,
+  queuedIds?: ReadonlySet<string>
 ): BatchUploadQueueItem[] {
-  return items.filter((item) => isBatchRowSubmittable(item, savedIds, inFlightIds));
+  return items.filter((item) => isBatchRowSubmittable(item, savedIds, inFlightIds, queuedIds));
 }
 
 export function getBatchRowCounts(items: readonly BatchUploadQueueItem[]): BatchRowCounts {
@@ -319,6 +342,7 @@ export function getBatchRowCounts(items: readonly BatchUploadQueueItem[]): Batch
   let failedSaveCount = 0;
   let needsReviewCount = 0;
   let processingCount = 0;
+  let queuedCount = 0;
   let savedCount = 0;
   let readFailedCount = 0;
 
@@ -327,6 +351,8 @@ export function getBatchRowCounts(items: readonly BatchUploadQueueItem[]): Batch
       processingCount += 1;
     } else if (item.status === 'needs_review') {
       needsReviewCount += 1;
+    } else if (item.status === 'queued') {
+      queuedCount += 1;
     } else if (item.status === 'saved') {
       savedCount += 1;
     } else if (item.status === 'ready' && isBatchRowSubmittable(item)) {
@@ -347,9 +373,101 @@ export function getBatchRowCounts(items: readonly BatchUploadQueueItem[]): Batch
     submitCount: readyCount + failedSaveCount,
     needsReviewCount,
     processingCount,
+    queuedCount,
     savedCount,
     readFailedCount,
   };
+}
+
+export function formatBatchSubmitMessage(input: {
+  savedCount: number;
+  savedClosetCount: number;
+  savedWishlistCount: number;
+  queuedCount: number;
+  failedCount: number;
+  usedFrozenAfterEditCount: number;
+  lang: string;
+}): string | null {
+  const {
+    savedCount,
+    savedClosetCount,
+    savedWishlistCount,
+    queuedCount,
+    failedCount,
+    usedFrozenAfterEditCount,
+    lang,
+  } = input;
+  const parts: string[] = [];
+
+  if (savedCount > 0) {
+    if (usedFrozenAfterEditCount > 0) {
+      parts.push(localized(lang, BATCH_FROZEN_SAVED_NOTICE.ko, BATCH_FROZEN_SAVED_NOTICE.en));
+    } else if (queuedCount > 0 || failedCount > 0) {
+      parts.push(
+        localized(
+          lang,
+          `${savedCount}벌 등록했어요.`,
+          `Added ${savedCount} ${savedCount === 1 ? 'item' : 'items'}.`
+        )
+      );
+    } else if (savedClosetCount > 0 && savedWishlistCount > 0) {
+      parts.push(
+        localized(
+          lang,
+          `${savedCount}벌을 저장했어요 (옷장 ${savedClosetCount} · 위시리스트 ${savedWishlistCount}).`,
+          `Saved ${savedCount} items (${savedClosetCount} closet · ${savedWishlistCount} wishlist).`
+        )
+      );
+    } else if (savedWishlistCount > 0) {
+      parts.push(
+        localized(
+          lang,
+          `${savedCount}벌을 위시리스트에 담았어요.`,
+          `Saved ${savedCount} ${savedCount === 1 ? 'item' : 'items'} to wishlist.`
+        )
+      );
+    } else {
+      parts.push(
+        localized(
+          lang,
+          `${savedCount}벌을 옷장에 한 번에 등록했어요.`,
+          `Added ${savedCount} ${savedCount === 1 ? 'item' : 'items'} to your closet.`
+        )
+      );
+    }
+  }
+
+  if (queuedCount > 0) {
+    parts.push(
+      localized(
+        lang,
+        `${queuedCount}벌은 인터넷에 연결되면 저장돼요.`,
+        `${queuedCount} will be saved when you're back online.`
+      )
+    );
+  }
+
+  if (failedCount > 0) {
+    if (savedCount === 0 && queuedCount === 0) {
+      parts.push(
+        localized(
+          lang,
+          '등록에 실패했어요. 다시 시도해 주세요.',
+          'Could not save batch items.'
+        )
+      );
+    } else {
+      parts.push(
+        localized(
+          lang,
+          `${failedCount}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
+          `${failedCount} could not be saved. Try again.`
+        )
+      );
+    }
+  }
+
+  return parts.length > 0 ? parts.join(' ') : null;
 }
 
 export function shouldCloseBatchSheetAfterSubmit(
@@ -386,6 +504,13 @@ export type BatchRowSaveAttemptResult<TRes> =
       res: TRes;
       savedToWishlist: boolean;
       savedTargetOwner: string;
+      usedFrozenAfterEdit: boolean;
+    }
+  | {
+      status: 'queued';
+      res: TRes;
+      queuedToWishlist: boolean;
+      queuedTargetOwner: string;
       usedFrozenAfterEdit: boolean;
     }
   | {
@@ -466,6 +591,15 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         payloadJson: existing.payloadJson,
       });
       store.frozen.delete(itemId);
+      if (isOfflineQueuedGarmentResponse(res)) {
+        return {
+          status: 'queued',
+          res,
+          queuedToWishlist: existing.isWishlist,
+          queuedTargetOwner: existing.targetOwner,
+          usedFrozenAfterEdit: editedAfterUnknown,
+        };
+      }
       return {
         status: 'saved',
         res,
@@ -502,6 +636,15 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
   try {
     const res = await send({ mutationId, payloadJson: editedPayloadJson });
     store.frozen.delete(itemId);
+    if (isOfflineQueuedGarmentResponse(res)) {
+      return {
+        status: 'queued',
+        res,
+        queuedToWishlist: isWishlist,
+        queuedTargetOwner: targetOwner,
+        usedFrozenAfterEdit: false,
+      };
+    }
     return {
       status: 'saved',
       res,

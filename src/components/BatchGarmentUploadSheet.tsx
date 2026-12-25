@@ -6,7 +6,6 @@ import { ArrowRight, Check, Loader2, Plus, RotateCcw, X } from 'lucide-react';
 import type { GarmentRecord, WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import {
   BATCH_CATEGORY_OPTIONS,
-  BATCH_FROZEN_SAVED_NOTICE,
   BATCH_NEEDS_REVIEW_MESSAGE,
   type BatchUploadQueueItem,
   type VisionGarmentAnalysis,
@@ -16,9 +15,11 @@ import {
   createBatchRowAttemptStore,
   createEmptyBatchRow,
   executeBatchRowSaveAttempt,
+  formatBatchSubmitMessage,
   getBatchCategoryMeta,
   getBatchRowCounts,
   getSubmittableBatchRows,
+  markBatchRowQueued,
   markBatchRowReadFailed,
   markBatchRowSaveFailed,
   markBatchRowSaved,
@@ -90,12 +91,14 @@ export default function BatchGarmentUploadSheet({
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const savedIdsRef = useRef(new Set<string>());
+  const queuedIdsRef = useRef(new Set<string>());
   const inFlightIdsRef = useRef(new Set<string>());
   const rowAttemptsRef = useRef(createBatchRowAttemptStore());
 
   useEffect(() => {
     const controllers = analysisControllers.current;
     const savedIds = savedIdsRef.current;
+    const queuedIds = queuedIdsRef.current;
     const inFlightIds = inFlightIdsRef.current;
     const rowAttempts = rowAttemptsRef.current;
     mountedRef.current = true;
@@ -104,6 +107,7 @@ export default function BatchGarmentUploadSheet({
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
       savedIds.clear();
+      queuedIds.clear();
       inFlightIds.clear();
       rowAttempts.frozen.clear();
       rowAttempts.nextAttempt.clear();
@@ -118,6 +122,7 @@ export default function BatchGarmentUploadSheet({
     for (const controller of analysisControllers.current.values()) controller.abort();
     analysisControllers.current.clear();
     savedIdsRef.current.clear();
+    queuedIdsRef.current.clear();
     inFlightIdsRef.current.clear();
     rowAttemptsRef.current.frozen.clear();
     rowAttemptsRef.current.nextAttempt.clear();
@@ -251,7 +256,15 @@ export default function BatchGarmentUploadSheet({
     if (submittingRef.current) return;
     const target = items.find((it) => it.id === id);
     const imageUrl = target?.cutoutUrl || target?.previewUrl || '';
-    if (!target || !imageUrl || target.status === 'saved' || target.status === 'saving') return;
+    if (
+      !target ||
+      !imageUrl ||
+      target.status === 'saved' ||
+      target.status === 'saving' ||
+      target.status === 'queued'
+    ) {
+      return;
+    }
 
     triggerHaptic('selection');
     analysisControllers.current.get(id)?.abort();
@@ -327,11 +340,12 @@ export default function BatchGarmentUploadSheet({
   };
 
   const handleRemoveItem = (id: string) => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || queuedIdsRef.current.has(id)) return;
     triggerHaptic('selection');
     analysisControllers.current.get(id)?.abort();
     analysisControllers.current.delete(id);
     savedIdsRef.current.delete(id);
+    queuedIdsRef.current.delete(id);
     inFlightIdsRef.current.delete(id);
     rowAttemptsRef.current.frozen.delete(id);
     rowAttemptsRef.current.nextAttempt.delete(id);
@@ -343,7 +357,14 @@ export default function BatchGarmentUploadSheet({
     triggerHaptic('selection');
     setItems((prev) =>
       prev.map((it) => {
-        if (it.id !== id || it.status === 'saved' || it.status === 'saving') return it;
+        if (
+          it.id !== id ||
+          it.status === 'saved' ||
+          it.status === 'saving' ||
+          it.status === 'queued'
+        ) {
+          return it;
+        }
         return applyBatchRowCategorySelection(it, category, lang);
       })
     );
@@ -354,7 +375,14 @@ export default function BatchGarmentUploadSheet({
     triggerHaptic('selection');
     setItems((prev) =>
       prev.map((it) => {
-        if (it.id !== id || it.status === 'saved' || it.status === 'saving') return it;
+        if (
+          it.id !== id ||
+          it.status === 'saved' ||
+          it.status === 'saving' ||
+          it.status === 'queued'
+        ) {
+          return it;
+        }
         return applyBatchRowCategorySelection(it, nextBatchCategoryInCycle(it.category), lang);
       })
     );
@@ -364,7 +392,10 @@ export default function BatchGarmentUploadSheet({
     if (submittingRef.current) return;
     setItems((prev) =>
       prev.map((it) =>
-        it.id === id && it.status !== 'saved' && it.status !== 'saving'
+        it.id === id &&
+        it.status !== 'saved' &&
+        it.status !== 'saving' &&
+        it.status !== 'queued'
           ? { ...it, name: nextName }
           : it
       )
@@ -379,7 +410,8 @@ export default function BatchGarmentUploadSheet({
     const rowsToSubmit = getSubmittableBatchRows(
       items,
       savedIdsRef.current,
-      inFlightIdsRef.current
+      inFlightIdsRef.current,
+      queuedIdsRef.current
     );
     if (rowsToSubmit.length === 0) return;
 
@@ -395,14 +427,21 @@ export default function BatchGarmentUploadSheet({
 
     const createdCloset: GarmentRecord[] = [];
     const createdWishlist: GarmentRecord[] = [];
-    const outcomes = new Map<string, 'saved' | 'error'>();
+    const outcomes = new Map<string, 'saved' | 'queued' | 'error'>();
+    let queuedCount = 0;
     let failedCount = 0;
     let usedFrozenAfterEditCount = 0;
 
     try {
       for (const item of rowsToSubmit) {
         if (!mountedRef.current || queueEpochRef.current !== epoch) break;
-        if (savedIdsRef.current.has(item.id) || inFlightIdsRef.current.has(item.id)) continue;
+        if (
+          savedIdsRef.current.has(item.id) ||
+          inFlightIdsRef.current.has(item.id) ||
+          queuedIdsRef.current.has(item.id)
+        ) {
+          continue;
+        }
 
         const payload = buildBatchGarmentPayload({
           item,
@@ -424,7 +463,7 @@ export default function BatchGarmentUploadSheet({
             isWishlist: isWish,
             store: rowAttemptsRef.current,
             send: ({ mutationId, payloadJson }) =>
-              apiFetch<{ garment?: GarmentRecord }>('/garments', {
+              apiFetch<{ garment?: GarmentRecord; offlineQueued?: boolean }>('/garments', {
                 method: 'POST',
                 headers: { 'X-Idempotency-Key': mutationId },
                 body: payloadJson,
@@ -446,6 +485,15 @@ export default function BatchGarmentUploadSheet({
             if (mountedRef.current && queueEpochRef.current === epoch) {
               setItems((prev) =>
                 prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, lang) : it))
+              );
+            }
+          } else if (result.status === 'queued') {
+            queuedIdsRef.current.add(item.id);
+            outcomes.set(item.id, 'queued');
+            queuedCount += 1;
+            if (mountedRef.current && queueEpochRef.current === epoch) {
+              setItems((prev) =>
+                prev.map((it) => (it.id === item.id ? markBatchRowQueued(it, lang) : it))
               );
             }
           } else {
@@ -484,55 +532,24 @@ export default function BatchGarmentUploadSheet({
           });
           onBatchRegistered?.(createdWishlist, true);
         }
-        if (usedFrozenAfterEditCount > 0) {
-          showToast?.(
-            failedCount > 0
-              ? tx(
-                  lang,
-                  `${BATCH_FROZEN_SAVED_NOTICE.ko} ${failedCount}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
-                  `${BATCH_FROZEN_SAVED_NOTICE.en} ${failedCount} could not be saved. Try again.`
-                )
-              : tx(lang, BATCH_FROZEN_SAVED_NOTICE.ko, BATCH_FROZEN_SAVED_NOTICE.en)
-          );
-        } else if (failedCount > 0) {
-          showToast?.(
-            tx(
-              lang,
-              `${totalCreated}벌 등록했어요. ${failedCount}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
-              `Added ${totalCreated} ${totalCreated === 1 ? 'item' : 'items'}. ${failedCount} could not be saved. Try again.`
-            )
-          );
-        } else if (createdCloset.length > 0 && createdWishlist.length > 0) {
-          showToast?.(
-            tx(
-              lang,
-              `${totalCreated}벌을 저장했어요 (옷장 ${createdCloset.length} · 위시리스트 ${createdWishlist.length}).`,
-              `Saved ${totalCreated} items (${createdCloset.length} closet · ${createdWishlist.length} wishlist).`
-            )
-          );
-        } else {
-          const onlyWishlist = createdWishlist.length > 0;
-          showToast?.(
-            onlyWishlist
-              ? tx(
-                  lang,
-                  `${totalCreated}벌을 위시리스트에 담았어요.`,
-                  `Saved ${totalCreated} ${totalCreated === 1 ? 'item' : 'items'} to wishlist.`
-                )
-              : tx(
-                  lang,
-                  `${totalCreated}벌을 옷장에 한 번에 등록했어요.`,
-                  `Added ${totalCreated} ${totalCreated === 1 ? 'item' : 'items'} to your closet.`
-                )
-          );
-        }
-      } else if (failedCount > 0) {
-        showToast?.(tx(lang, '등록에 실패했어요. 다시 시도해 주세요.', 'Could not save batch items.'));
+      }
+      const submitMessage = formatBatchSubmitMessage({
+        savedCount: totalCreated,
+        savedClosetCount: createdCloset.length,
+        savedWishlistCount: createdWishlist.length,
+        queuedCount,
+        failedCount,
+        usedFrozenAfterEditCount,
+        lang,
+      });
+      if (submitMessage) {
+        showToast?.(submitMessage);
       }
 
       const nextItemsSnapshot = items.map((it) => {
         const outcome = outcomes.get(it.id);
         if (outcome === 'saved') return markBatchRowSaved(it, lang);
+        if (outcome === 'queued') return markBatchRowQueued(it, lang);
         if (outcome === 'error') return markBatchRowSaveFailed(it, it.errorMessage || '', lang);
         return it;
       });
@@ -541,6 +558,7 @@ export default function BatchGarmentUploadSheet({
         for (const controller of analysisControllers.current.values()) controller.abort();
         analysisControllers.current.clear();
         savedIdsRef.current.clear();
+        queuedIdsRef.current.clear();
         inFlightIdsRef.current.clear();
         rowAttemptsRef.current.frozen.clear();
         rowAttemptsRef.current.nextAttempt.clear();
@@ -634,17 +652,35 @@ export default function BatchGarmentUploadSheet({
           <span className="batch-upload-status-pill" data-batch-ready-count="true">
             <span className="batch-upload-status-dot" aria-hidden="true" />
             <span>
-              {counts.failedSaveCount > 0
+              {counts.queuedCount > 0
                 ? tx(
                     lang,
-                    `대기 ${counts.submitCount} · 실패 ${counts.failedSaveCount}`,
-                    `Ready ${counts.submitCount} · Failed ${counts.failedSaveCount}`
+                    [
+                      counts.submitCount > 0 ? `준비 ${counts.submitCount}` : '',
+                      `저장 대기 ${counts.queuedCount}`,
+                      counts.failedSaveCount > 0 ? `실패 ${counts.failedSaveCount}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                    [
+                      counts.submitCount > 0 ? `Ready ${counts.submitCount}` : '',
+                      `Waiting ${counts.queuedCount}`,
+                      counts.failedSaveCount > 0 ? `Failed ${counts.failedSaveCount}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   )
-                : tx(
-                    lang,
-                    `준비 완료 ${counts.readyCount} / ${items.length}`,
-                    `Ready ${counts.readyCount} / ${items.length}`
-                  )}
+                : counts.failedSaveCount > 0
+                  ? tx(
+                      lang,
+                      `대기 ${counts.submitCount} · 실패 ${counts.failedSaveCount}`,
+                      `Ready ${counts.submitCount} · Failed ${counts.failedSaveCount}`
+                    )
+                  : tx(
+                      lang,
+                      `준비 완료 ${counts.readyCount} / ${items.length}`,
+                      `Ready ${counts.readyCount} / ${items.length}`
+                    )}
             </span>
           </span>
         </div>
@@ -664,7 +700,11 @@ export default function BatchGarmentUploadSheet({
             {items.map((item, idx) => {
               const catMeta = item.category ? getBatchCategoryMeta(item.category) : null;
               const thumb = item.cutoutUrl || item.previewUrl;
-              const isLocked = submitting || item.status === 'saved' || item.status === 'saving';
+              const isLocked =
+                submitting ||
+                item.status === 'saved' ||
+                item.status === 'saving' ||
+                item.status === 'queued';
               const isNeedsReview = item.status === 'needs_review';
               const metaSummary = [item.colorName, item.brand || item.fabric].filter(Boolean).join(' · ');
               return (
@@ -713,6 +753,10 @@ export default function BatchGarmentUploadSheet({
                       <span className="batch-upload-processing-badge">
                         <Loader2 size={10} className="animate-spin" aria-hidden="true" />
                         <span>{item.stageText}</span>
+                      </span>
+                    ) : item.status === 'queued' ? (
+                      <span className="batch-upload-processing-badge">
+                        <span>{tx(lang, '저장 대기', 'Waiting to save')}</span>
                       </span>
                     ) : item.status === 'saved' ? (
                       <span className="batch-upload-processing-badge">

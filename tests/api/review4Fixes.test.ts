@@ -44,6 +44,9 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
         }>;
       }) => {
         db: {
+          prepare: (sql: string) => {
+            run: (...args: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
+          };
           transaction: <T>(fn: (txDb: {
             prepare: (sql: string) => {
               run: (...args: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
@@ -59,7 +62,14 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
             run: (...args: unknown[]) => Promise<{ changes: number; lastInsertRowid: number }>;
           };
         },
-        args: { userId: number; mutationId: string; statusCode: number; body: unknown }
+        args: {
+          userId: number;
+          mutationId: string;
+          reservationToken: string;
+          requestHash: string;
+          statusCode: number;
+          body: unknown;
+        }
       ) => Promise<void>)
     | null = null;
 
@@ -382,16 +392,52 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
   });
 
   it('commits or rolls back garment INSERT and idempotency UPDATE in one Postgres transaction', async () => {
-    const runScenario = async (updateRowCount: number) => {
+    interface ReservedRow {
+      userId: number;
+      mutationId: string;
+      requestHash: string;
+      reservationToken: string;
+      statusCode: number;
+      responseJson: string;
+    }
+
+    const runScenario = async (opts: { passToken: string; passHash: string }) => {
       const queries: string[] = [];
+      let inTx = false;
+      const state: { reservedRow: ReservedRow | null } = { reservedRow: null };
       const mockClient = {
-        async query(sql: string) {
+        async query(sql: string, params: unknown[] = []) {
           queries.push(sql);
+          if (sql === 'BEGIN') {
+            inTx = true;
+            return { rows: [], rowCount: 0 };
+          }
+          if (sql === 'COMMIT' || sql === 'ROLLBACK') {
+            inTx = false;
+            return { rows: [], rowCount: 0 };
+          }
           if (sql.startsWith('INSERT INTO garments')) {
             return { rows: [{ id: 42 }], rowCount: 1 };
           }
           if (sql.startsWith('UPDATE api_idempotency_keys')) {
-            return { rows: [], rowCount: updateRowCount };
+            const [statusCode, responseJson, qUserId, qMutationId, qToken, qHash] = params;
+            const row = state.reservedRow;
+            if (
+              row &&
+              row.userId === Number(qUserId) &&
+              row.mutationId === String(qMutationId) &&
+              row.statusCode === 0 &&
+              row.reservationToken === String(qToken) &&
+              row.requestHash === String(qHash)
+            ) {
+              state.reservedRow = {
+                ...row,
+                statusCode: Number(statusCode),
+                responseJson: String(responseJson),
+              };
+              return { rows: [], rowCount: 1 };
+            }
+            return { rows: [], rowCount: 0 };
           }
           return { rows: [], rowCount: 0 };
         },
@@ -400,12 +446,39 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
         },
       };
       const adapter = createPgAdapterFn?.({
-        query: async () => {
-          throw new Error('Unexpected pool-level query inside transaction');
+        query: async (sql: string, params: unknown[] = []) => {
+          if (inTx) {
+            throw new Error('Unexpected pool-level query inside transaction');
+          }
+          if (sql.startsWith('INSERT INTO api_idempotency_keys')) {
+            const [qUserId, qMutationId, qHash, qToken] = params;
+            state.reservedRow = {
+              userId: Number(qUserId),
+              mutationId: String(qMutationId),
+              requestHash: String(qHash),
+              reservationToken: String(qToken),
+              statusCode: 0,
+              responseJson: '',
+            };
+            return { rows: [], rowCount: 1 };
+          }
+          throw new Error(`Unexpected pool-level query: ${sql}`);
         },
-        connect: async () => mockClient,
+        connect: async () => {
+          queries.push('CONNECT');
+          return mockClient;
+        },
       });
       assert.ok(adapter);
+      const reservationToken = 'tok_pg_idem_0001';
+      const requestHash = 'hash_pg_idem_0001';
+      await adapter.db
+        .prepare(
+          `INSERT INTO api_idempotency_keys (user_id, mutation_id, route_key, request_hash, reservation_token, status_code, response_json, created_at)
+           VALUES (?, ?, 'POST /garments', ?, ?, 0, '', ?)`
+        )
+        .run(7, 'pg_idem_0001', requestHash, reservationToken, new Date().toISOString());
+
       const execute = () =>
         adapter.db.transaction(async (conn) => {
           const ins = await conn
@@ -415,28 +488,52 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
           await persistIdempotentFn?.(conn, {
             userId: 7,
             mutationId: 'pg_idem_0001',
+            reservationToken: opts.passToken,
+            requestHash: opts.passHash,
             statusCode: 201,
             body: { garment: { id: 42 } },
           });
         });
-      return { queries, execute };
+      return {
+        queries,
+        execute,
+        getReservedRow: () => state.reservedRow,
+      };
     };
 
-    const ok = await runScenario(1);
-    await ok.execute();
-    assert.equal(ok.queries[0], 'BEGIN');
-    assert.ok(ok.queries[1]?.includes('RETURNING id'));
-    assert.ok(ok.queries[2]?.startsWith('UPDATE api_idempotency_keys'));
-    assert.equal(ok.queries[3], 'COMMIT');
-    assert.equal(ok.queries[4], 'RELEASE');
-
-    const failed = await runScenario(0);
-    await assert.rejects(failed.execute, (err: unknown) => {
-      return (err as { code?: string })?.code === 'IDEMPOTENCY_COMMIT_FAILED';
+    const ok = await runScenario({
+      passToken: 'tok_pg_idem_0001',
+      passHash: 'hash_pg_idem_0001',
     });
-    assert.equal(failed.queries[0], 'BEGIN');
-    assert.equal(failed.queries[3], 'ROLLBACK');
-    assert.equal(failed.queries[4], 'RELEASE');
+    await ok.execute();
+    assert.equal(ok.queries.length, 6);
+    assert.equal(ok.queries[0], 'CONNECT');
+    assert.equal(ok.queries[1], 'BEGIN');
+    assert.ok(ok.queries[2]?.includes('RETURNING id'));
+    assert.ok(ok.queries[3]?.startsWith('UPDATE api_idempotency_keys'));
+    assert.equal(ok.queries[4], 'COMMIT');
+    assert.equal(ok.queries[5], 'RELEASE');
+    assert.equal(ok.getReservedRow()?.statusCode, 201);
+    assert.ok(ok.getReservedRow()?.responseJson.includes('42'));
+
+    for (const mismatch of [
+      { passToken: 'wrong_tok_pg_idem_0001', passHash: 'hash_pg_idem_0001' },
+      { passToken: 'tok_pg_idem_0001', passHash: 'wrong_hash_pg_idem_0001' },
+    ]) {
+      const failed = await runScenario(mismatch);
+      await assert.rejects(failed.execute, (err: unknown) => {
+        return (err as { code?: string })?.code === 'IDEMPOTENCY_COMMIT_FAILED';
+      });
+      assert.equal(failed.queries.length, 6);
+      assert.equal(failed.queries[0], 'CONNECT');
+      assert.equal(failed.queries[1], 'BEGIN');
+      assert.ok(failed.queries[2]?.includes('RETURNING id'));
+      assert.ok(failed.queries[3]?.startsWith('UPDATE api_idempotency_keys'));
+      assert.equal(failed.queries[4], 'ROLLBACK');
+      assert.equal(failed.queries[5], 'RELEASE');
+      assert.equal(failed.getReservedRow()?.statusCode, 0);
+      assert.equal(failed.getReservedRow()?.responseJson, '');
+    }
   });
 
   it('rejects impossible calendar dates and worn entries whose outfit has no usable garment left', async () => {

@@ -13,6 +13,7 @@ import {
 import {
   countEffectiveCalendarLogs,
   hasDemoOutfitOnlyWearLogs,
+  hasUnresolvedWearCounts,
 } from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
@@ -101,8 +102,10 @@ export default function StatsView({
     () => (isSiteDemo && outfitsLoading ? hasDemoOutfitOnlyWearLogs(closetOwner) : false),
     [isSiteDemo, outfitsLoading, closetOwner]
   );
-  const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;
   const garments = closetGarments;
+  const utilizationLoading =
+    hasUnresolvedWearCounts(garments) ||
+    (isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs);
 
   useEffect(() => {
     let cancelled = false;
@@ -529,6 +532,7 @@ export default function StatsView({
           lang={lang}
           onSelectGarment={handleGuardedSelectGarment}
           bentoIndex={4}
+          utilizationLoading={utilizationLoading}
         />
 
         {/* 6. Unworn Sleeper Horizontal Gallery (Span 6) */}
@@ -543,6 +547,7 @@ export default function StatsView({
             else setResaleGarment(g);
           }}
           bentoIndex={5}
+          utilizationLoading={utilizationLoading}
         />
       </div>
 

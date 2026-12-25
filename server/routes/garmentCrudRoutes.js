@@ -680,6 +680,8 @@ export function registerGarmentCrudRoutes(router, deps) {
           await persistIdempotentResponseInTx(conn, {
             userId: idempotencyCtx.userId,
             mutationId: idempotencyCtx.mutationId,
+            reservationToken: idempotencyCtx.reservationToken,
+            requestHash: idempotencyCtx.requestHash,
             statusCode: 201,
             body: responseBody,
           });

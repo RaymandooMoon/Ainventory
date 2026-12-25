@@ -635,33 +635,46 @@ export async function analyzeGarmentPhotos({
   const ALLOWED_IRON = new Set(['allowed', 'low_cloth', 'no_iron']);
   const ALLOWED_BLEED = new Set(['high', 'medium', 'low']);
   const ALLOWED_CGROUP = new Set(['white_light', 'dark_vivid', 'denim_indigo']);
-  const sanitizedCareProfile = rawCare
+  const hasLabelText =
+    validTags.length > 0 &&
+    Boolean(
+      String(parsed.care_tip_ko || '').trim() ||
+        String(parsed.care_tip_en || '').trim() ||
+        String(parsed.material_composition || '').trim()
+    );
+  const washMethodRaw = String(rawCare?.wash_method || '').trim();
+  const tumbleDryRaw = String(rawCare?.tumble_dry || '').trim();
+  const bleachRaw = String(rawCare?.bleach || '').trim();
+  const ironRaw = String(rawCare?.iron || '').trim();
+  const colorBleedRaw = String(rawCare?.color_bleed_risk || '').trim();
+  const colorGroupRaw = String(rawCare?.color_group || '').trim();
+  const careFields = rawCare
     ? {
-        washMethod: ALLOWED_WASH.has(String(rawCare.wash_method || ''))
-          ? String(rawCare.wash_method)
-          : 'machine_normal',
-        waterTempC: [0, 30, 40, 60].includes(Number(rawCare.water_temp_c))
-          ? Number(rawCare.water_temp_c)
-          : 30,
-        tumbleDry: ALLOWED_TUMBLE.has(String(rawCare.tumble_dry || ''))
-          ? String(rawCare.tumble_dry)
-          : 'no_tumble_hang',
-        bleach: ALLOWED_BLEACH.has(String(rawCare.bleach || ''))
-          ? String(rawCare.bleach)
-          : 'no_bleach',
-        iron: ALLOWED_IRON.has(String(rawCare.iron || ''))
-          ? String(rawCare.iron)
-          : 'low_cloth',
-        colorBleedRisk: ALLOWED_BLEED.has(String(rawCare.color_bleed_risk || ''))
-          ? String(rawCare.color_bleed_risk)
-          : 'medium',
-        colorGroup: ALLOWED_CGROUP.has(String(rawCare.color_group || ''))
-          ? String(rawCare.color_group)
-          : 'dark_vivid',
-        needsLaundryNet: Boolean(rawCare.needs_laundry_net),
-        source: validTags.length > 0 ? 'care_label_scan' : 'inferred',
+        ...(ALLOWED_WASH.has(washMethodRaw) ? { washMethod: washMethodRaw } : {}),
+        ...(rawCare.water_temp_c !== null &&
+        rawCare.water_temp_c !== undefined &&
+        rawCare.water_temp_c !== '' &&
+        typeof rawCare.water_temp_c !== 'boolean' &&
+        [0, 30, 40, 60].includes(Number(rawCare.water_temp_c))
+          ? { waterTempC: Number(rawCare.water_temp_c) }
+          : {}),
+        ...(ALLOWED_TUMBLE.has(tumbleDryRaw) ? { tumbleDry: tumbleDryRaw } : {}),
+        ...(ALLOWED_BLEACH.has(bleachRaw) ? { bleach: bleachRaw } : {}),
+        ...(ALLOWED_IRON.has(ironRaw) ? { iron: ironRaw } : {}),
+        ...(ALLOWED_BLEED.has(colorBleedRaw) ? { colorBleedRisk: colorBleedRaw } : {}),
+        ...(ALLOWED_CGROUP.has(colorGroupRaw) ? { colorGroup: colorGroupRaw } : {}),
+        ...(typeof rawCare.needs_laundry_net === 'boolean'
+          ? { needsLaundryNet: rawCare.needs_laundry_net }
+          : {}),
       }
-    : null;
+    : {};
+  const sanitizedCareProfile =
+    Object.keys(careFields).length > 0
+      ? {
+          ...careFields,
+          source: hasLabelText ? 'care_label_scan' : 'inferred',
+        }
+      : null;
 
   return {
     name_ko: String(parsed.name_ko || '').trim().slice(0, 120) || '새 아이템',
