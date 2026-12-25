@@ -17,6 +17,9 @@
       "/app/*",
       "/minigame",
       "/minigame/*",
+      "/ceo",
+      "/ceo/",
+      "/ceo/index.html",
       "/dev",
       "/dev/*",
       "/api/*",
@@ -41,7 +44,8 @@
       "!/assets/parallax/*"
     ]
   },
-  // Claude's task list for the /dev board. Read only after the API has passed the office read lock (worker/devBoardTasks.js).
+  // Claude's task list for the /dev board, read only after the API has passed the office read lock (worker/devBoardTasks.js),
+  // and the words that /ceo fills in at request time so that they stay out of this public repository (worker/ceoPage.js).
   "kv_namespaces": [
     { "binding": "DEV_BOARD_KV", "id": "77e222c0e9d1482e93b7fd23d4171f2f" }
   ],
