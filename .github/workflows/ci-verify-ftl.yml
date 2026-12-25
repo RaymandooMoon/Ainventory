@@ -126,12 +126,13 @@ jobs:
     name: Playwright E2E (${{ matrix.project }} shard ${{ matrix.shard }})
     needs: web-verify
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # One part takes 5 to 12 minutes; a slow runner took one of two parts past 20 (2026-12-26).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         project: [ios-notch, android-foldable]
-        shard: ['1/2', '2/2']
+        shard: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

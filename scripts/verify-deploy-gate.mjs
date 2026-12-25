@@ -7,7 +7,7 @@
  * Guarantees:
  *   1. Exact verified `head_sha` from a first-party `push` run of
  *      `CI Verify & Firebase Test Lab Robo` on `main` (blocks fork PRs).
- *   2. Web verify + ALL 4 mandatory Playwright Mobile WebGL E2E shards concluded
+ *   2. Web verify + ALL 8 mandatory Playwright Mobile WebGL E2E shards concluded
  *      `success` (blocks on failure, cancelled, skipped, or missing shard).
  *   3. Accurate deployed-SHA tracking via GitHub Deployments API (only real
  *      successful deployments count for diff base and supersede checks; fails
@@ -29,10 +29,14 @@ export const DEPLOY_ENVIRONMENTS = Object.freeze({
 
 export const REQUIRED_CI_JOBS = Object.freeze([
   'Web Lint, Typecheck, Unit/API Tests & Build',
-  'Playwright E2E (ios-notch shard 1/2)',
-  'Playwright E2E (ios-notch shard 2/2)',
-  'Playwright E2E (android-foldable shard 1/2)',
-  'Playwright E2E (android-foldable shard 2/2)',
+  'Playwright E2E (ios-notch shard 1/4)',
+  'Playwright E2E (ios-notch shard 2/4)',
+  'Playwright E2E (ios-notch shard 3/4)',
+  'Playwright E2E (ios-notch shard 4/4)',
+  'Playwright E2E (android-foldable shard 1/4)',
+  'Playwright E2E (android-foldable shard 2/4)',
+  'Playwright E2E (android-foldable shard 3/4)',
+  'Playwright E2E (android-foldable shard 4/4)',
 ]);
 
 export const DEPLOY_TARGET_PATHS = Object.freeze({

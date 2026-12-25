@@ -219,7 +219,7 @@ describe('Wave A.1: CI/E2E Deploy Release Gate & Push Email Verdict', () => {
   }));
 
   it('blocks deploys on failed/cancelled/missing CI or E2E shards, non-main branches, or superseded SHAs', () => {
-    // 1. All 5 required CI jobs green on main + relevant path change -> ALLOW
+    // 1. All required CI jobs green on main + relevant path change -> ALLOW
     const allowed = evaluateDeployGate({
       eventName: 'workflow_run',
       target: 'workers',
@@ -260,9 +260,15 @@ describe('Wave A.1: CI/E2E Deploy Release Gate & Push Email Verdict', () => {
     assert.equal(cancelledShard.notifyBlocked, true);
 
     // 3. Missing E2E shard even if workflow conclusion was somehow success -> BLOCK
-    const missingShard = inspectRequiredCiJobs(allGreenJobs.slice(0, 4));
+    const missingShard = inspectRequiredCiJobs(allGreenJobs.slice(0, -1));
     assert.equal(missingShard.ok, false);
     assert.equal(missingShard.missingOrFailed.length, 1);
+
+    // The gate waits for exactly the parts that the workflow runs.
+    const ci = fs.readFileSync(path.resolve(import.meta.dirname, '../../.github/workflows/ci-verify-ftl.yml'), 'utf8');
+    const list = (key: string) => (ci.match(new RegExp(`${key}: \\[([^\\]]+)\\]`))?.[1] ?? '').replace(/'/g, '').split(', ');
+    const parts = list('project').flatMap((project) => list('shard').map((shard) => `Playwright E2E (${project} shard ${shard})`));
+    assert.deepEqual(REQUIRED_CI_JOBS.slice(1), parts);
 
     // 4. Superseded by a newer already-deployed commit on main -> BLOCK (no rollback deploy)
     const stale = evaluateDeployGate({
