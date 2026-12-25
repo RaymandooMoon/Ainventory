@@ -77,4 +77,21 @@ describe('Resume page at /ceo/', () => {
     assert.ok(bar.startsWith('<button type="button" class="mode" id="mode">'), 'mode switch must be first in bar');
     assert.match(bar, /<span class="seg" role="group" aria-label="Language"><button[^>]*>한국어<\/button><button[^>]*>EN<\/button><\/span>$/);
   });
+
+  it('lowers quality only when that makes frames faster, and leaves a capped device alone', () => {
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    const steps = metal.slice(metal.indexOf('const stats=()'), metal.indexOf('const loop=n'));
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    const run = new Function(
+      'frameMs',
+      'seconds',
+      `let qStep=0,qMed=0,qLong=0,dead=false,iv=[],probe=null,capped=0,goodSince=0,upCount=0,t=0;
+       const QMAX=7,window={},root={classList:{remove(){}}},applyStep=s=>{qStep=s};${steps};
+       while(t<seconds*1000&&!dead){const d=frameMs(qStep,t);t+=d;stepQ(t,d)}return {qStep,dead};`
+    ) as (frameMs: (step: number, t: number) => number, seconds: number) => { qStep: number; dead: boolean };
+    assert.deepEqual(run(() => 16.7, 30), { qStep: 0, dead: false });
+    assert.deepEqual(run(() => 33.3, 30), { qStep: 0, dead: false }, 'Low Power Mode keeps the full picture');
+    assert.deepEqual(run((step) => (step < 3 ? 33.3 : 16.7), 15), { qStep: 3, dead: false });
+    assert.equal(run(() => 400, 200).dead, true, 'the still picture takes over when no step helps');
+  });
 });
