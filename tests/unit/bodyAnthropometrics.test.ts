@@ -296,7 +296,7 @@ describe('default girth calibration (7th/8th Korean national body survey, ages 2
 
           if (prev !== null) {
             for (const key of ['chestCm', 'waistCm', 'hipCm'] as const) {
-              const deltaTenths = Math.round(profile[key] * 10) - Math.round(prev[key] * 10);
+              const deltaTenths: number = Math.round(profile[key] * 10) - Math.round(prev[key] * 10);
               const delta = deltaTenths / 10;
               assert.ok(
                 deltaTenths >= 0 && deltaTenths <= 6,
