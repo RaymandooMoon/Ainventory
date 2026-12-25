@@ -515,35 +515,40 @@ export function registerCalendarRoutes(router, deps) {
           ? validatedItemIds
           : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
 
-      const canUseOutfitItems =
-        Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
-      let hasUsableOutfitItems = false;
-      if (canUseOutfitItems && (touchedItems || touchedOutfit || touchedStatus)) {
-        const targetOutfitRow =
-          validatedOutfitRow && Number(validatedOutfitRow.id) === Number(nextOutfitId)
+      // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요.
+      let hasUsableItems = nextItemIds.length > 0 || Boolean(nextOutfitId);
+      if (nextStatus === 'worn' && (touchedItems || touchedOutfit || touchedStatus)) {
+        const canUseOutfitItems =
+          Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
+        const outfitRow = !canUseOutfitItems
+          ? null
+          : validatedOutfitRow && Number(validatedOutfitRow.id) === Number(nextOutfitId)
             ? validatedOutfitRow
             : await db
                 .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
                 .get(Number(nextOutfitId));
-        if (targetOutfitRow && canWriteClosetOwner(req, targetOutfitRow.closet_owner)) {
-          const outfitIds = dedupePositiveIntIds(safeParseJsonArray(targetOutfitRow.item_ids, []));
-          if (outfitIds.length > 0) {
-            const allowedRealClosets = Array.from(
-              new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
-            ).filter((c) => !isWishlistClosetKey(c));
-            const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
-            const ownedRows = await db
+        const candidateIds = [
+          ...nextItemIds,
+          ...(outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)
+            ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
+            : []),
+        ];
+        const allowedRealClosets = Array.from(
+          new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
+        ).filter((c) => !isWishlistClosetKey(c));
+        const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
+        const ownedRows = candidateIds.length
+          ? await db
               .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
-              .all(...realInSpec.params);
-            const ownedSet = new Set(ownedRows.map((r) => Number(r.id)));
-            hasUsableOutfitItems = outfitIds.some((gid) => ownedSet.has(gid));
-          }
-        }
+              .all(...realInSpec.params)
+          : [];
+        const ownedSet = new Set(ownedRows.map((r) => Number(r.id)));
+        hasUsableItems = candidateIds.some((gid) => ownedSet.has(Number(gid)));
       }
 
       const selectionCheck = evaluateCalendarEntrySelection({
         callerSentSelection: sentNonEmptyItemIds || sentNonEmptyOutfitId,
-        hasRemainingSelection: nextItemIds.length > 0 || hasUsableOutfitItems,
+        hasRemainingSelection: hasUsableItems,
         nextStatus,
         checkEmptyWorn: touchedItems || touchedOutfit || touchedStatus,
       });
