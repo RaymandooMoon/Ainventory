@@ -1210,6 +1210,9 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
     'Mark wishlist items as purchased before logging wears.',
   '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.':
     'Wishlist items cannot be logged on your wear calendar.',
+  '미래 날짜는 예정으로만 기록할 수 있어요.': 'Future dates can only be saved as planned.',
+  '선택한 옷이나 코디를 사용할 수 없어요.': 'None of the selected items or outfit can be used.',
+  '착용한 옷이나 코디를 1개 이상 선택해 주세요.': 'Please select at least one item or outfit.',
   '통계는 보유 중인 옷장 기준으로만 집계됩니다.':
     'Wardrobe analytics are calculated only for owned closets.',
   '유효하지 않은 의류 상태입니다.': 'Invalid garment status.',

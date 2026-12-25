@@ -44,7 +44,7 @@ export interface SimilarGarmentMatch extends Partial<GarmentRecord> {
   image_url?: string;
   wear_count?: number;
   similarity: number;
-  cpw?: number;
+  cpw?: number | null;
 }
 
 export interface PairingOutfitRecommendation {

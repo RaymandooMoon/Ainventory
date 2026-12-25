@@ -11,10 +11,8 @@ import {
   Sun,
 } from 'lucide-react';
 import {
-  buildDemoOutfitItemsMap,
   countEffectiveCalendarLogs,
   hasDemoOutfitOnlyWearLogs,
-  withDemoWearLogs,
 } from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
@@ -102,17 +100,7 @@ export default function StatsView({
     [isSiteDemo, outfitsLoading, closetOwner]
   );
   const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;
-  const outfitItemsMap = useMemo(
-    () => (isSiteDemo ? buildDemoOutfitItemsMap(activeOutfits) : null),
-    [activeOutfits, isSiteDemo]
-  );
-  const garments = useMemo(
-    () =>
-      isSiteDemo
-        ? withDemoWearLogs(closetGarments, closetOwner, outfitItemsMap)
-        : closetGarments,
-    [closetGarments, closetOwner, isSiteDemo, outfitItemsMap]
-  );
+  const garments = closetGarments;
 
   useEffect(() => {
     let cancelled = false;

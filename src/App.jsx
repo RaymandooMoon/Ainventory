@@ -82,6 +82,11 @@ import {
   saveStoredRealClosetKey,
 } from './services/closetService.ts';
 import { filterActiveClosetGarments } from './shared/garmentStatus.js';
+import {
+  buildDemoOutfitItemsMap,
+  hasDemoOutfitOnlyWearLogs,
+  withDemoWearLogs,
+} from './services/demoCalendarStore.ts';
 import { scheduleIdleTask } from './utils/resourcePriority.ts';
 import {
   getStoredLang,
@@ -1334,6 +1339,61 @@ export default function App() {
     [garments]
   );
 
+  const isSiteDemo = isSiteDemoUser(user);
+  const [demoOutfitsState, setDemoOutfitsState] = useState(
+    /** @type {{ closetOwner: string, list: any[] }} */ ({ closetOwner: '', list: [] })
+  );
+
+  useEffect(() => {
+    if (!isSiteDemo || !authReady || (showAuthScreen && !loginPortal)) {
+      setDemoOutfitsState({ closetOwner: '', list: [] });
+      return undefined;
+    }
+    if (!hasDemoOutfitOnlyWearLogs(activeCloset)) {
+      return undefined;
+    }
+    let cancelled = false;
+    apiFetch(`/outfits?closet=${encodeURIComponent(activeCloset)}`)
+      .then(/** @param {{ outfits?: any[] }} res */ (res) => {
+        if (cancelled) return;
+        setDemoOutfitsState({
+          closetOwner: activeCloset,
+          list: Array.isArray(res?.outfits) ? res.outfits : [],
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDemoOutfitsState({ closetOwner: activeCloset, list: [] });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSiteDemo, authReady, showAuthScreen, loginPortal, activeCloset, refreshKey]);
+
+  const demoOutfitItemsMap = useMemo(
+    () =>
+      isSiteDemo && demoOutfitsState.closetOwner === activeCloset
+        ? buildDemoOutfitItemsMap(demoOutfitsState.list)
+        : null,
+    [isSiteDemo, demoOutfitsState, activeCloset]
+  );
+
+  // Merge browser-only demo wear logs once for the shared site-demo account.
+  // CalendarView keeps raw `garments` so its before/after save snapshots do not double-count.
+  const displayGarments = useMemo(
+    () =>
+      isSiteDemo && refreshKey >= 0
+        ? withDemoWearLogs(garments, activeCloset, demoOutfitItemsMap)
+        : garments,
+    [isSiteDemo, garments, activeCloset, demoOutfitItemsMap, refreshKey]
+  );
+
+  const activeDisplayGarments = useMemo(
+    () => filterActiveClosetGarments(displayGarments),
+    [displayGarments]
+  );
+
   const isFirstGuideSampleMode = Boolean(!user || user.isSampleDemo || isSiteDemoUser(user));
   const firstGuideClosetKey = activeCloset || 'sample';
   /** @type {import('./services/firstGuide.ts').FirstGuideScope} */
@@ -1504,11 +1564,11 @@ export default function App() {
   const selectedGarment = useMemo(() => {
     if (selectedItemId === null || selectedItemId === undefined) return null;
     return (
-      garments.find((g) => Number(g.id) === Number(selectedItemId)) ||
+      displayGarments.find((g) => Number(g.id) === Number(selectedItemId)) ||
       wishlistGarments.find((g) => Number(g.id) === Number(selectedItemId)) ||
       null
     );
-  }, [garments, wishlistGarments, selectedItemId]);
+  }, [displayGarments, wishlistGarments, selectedItemId]);
 
   const handleApplySkinProfile = useCallback(
     async (nextProfile, options = {}) => {
@@ -3235,7 +3295,7 @@ export default function App() {
             <WardrobeView
               user={user}
               activeCloset={activeCloset}
-              garments={activeGarments}
+              garments={activeDisplayGarments}
               wishlistGarments={wishlistGarments}
               realClosets={closetsOverview.realClosets}
               wishlistClosetKey={wishlistClosetKey}
@@ -3343,7 +3403,7 @@ export default function App() {
             <StatsView
               user={user}
               activeCloset={activeCloset}
-              garments={activeGarments}
+              garments={activeDisplayGarments}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
@@ -3431,7 +3491,7 @@ export default function App() {
           <ItemDetailSheet
             user={user}
             garment={selectedGarment}
-            closetGarments={activeGarments}
+            closetGarments={activeDisplayGarments}
             realClosets={closetsOverview.realClosets}
             activeRealClosetKey={activeCloset}
             open={Boolean(selectedGarment)}

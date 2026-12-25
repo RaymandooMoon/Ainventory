@@ -35,7 +35,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
   });
 
   it('auto-populates liveWeather in CalendarSlideOverDrawer.jsx when logging new entries', () => {
-    assert.deepEqual(resolveDefaultWeatherFields(null), { weatherKey: 'clear', tempInput: '' });
+    assert.deepEqual(resolveDefaultWeatherFields(null), { weatherKey: '', tempInput: '' });
     assert.deepEqual(resolveDefaultWeatherFields({ condition: '비 예보', tempCurrent: 13.4 }), {
       weatherKey: 'rain',
       tempInput: '13',
@@ -48,7 +48,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     const src = readRepoFile('src/components/calendar/CalendarSlideOverDrawer.jsx');
     assert.match(src, /resolveDefaultWeatherFields/);
     assert.match(src, /liveWeather = null/);
-    assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather\)/);
+    assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather,\s*selectedDate,\s*todayStr\)/);
   });
 
   it('enforces 4 live-camera-only inputs + LivePossessionCamera (zero gallery uploads) in AddGarmentModal.jsx', () => {

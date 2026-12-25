@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { ArrowRight, Award, Clock, Layers, Tag } from 'lucide-react';
+import { costPerWear } from '../../shared/costPerWear.js';
 import { isActiveClosetGarment } from '../../shared/garmentStatus.js';
 import {
   SLEEPER_UNWORN_THRESHOLD_DAYS,
@@ -12,11 +13,16 @@ import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 
 function computeEffectiveCpw(item) {
-  if (Number(item?.cpw) > 0) return Math.round(Number(item.cpw));
-  const price = Number(item?.price) || 0;
   const wears = Number(item?.wear_count) || 0;
-  if (price <= 0) return 0;
-  return wears > 0 ? Math.round(price / wears) : price;
+  if (wears <= 0) return null;
+  const price = item?.price;
+  if (price !== null && price !== undefined && price !== '') {
+    return costPerWear(price, wears);
+  }
+  const rawCpw = Number(item?.cpw);
+  return item?.cpw !== null && item?.cpw !== undefined && Number.isFinite(rawCpw) && rawCpw > 0
+    ? Math.round(rawCpw)
+    : null;
 }
 
 export function MostWornRankingCard({
@@ -31,7 +37,12 @@ export function MostWornRankingCard({
       .sort((a, b) => {
         const diff = (Number(b.wear_count) || 0) - (Number(a.wear_count) || 0);
         if (diff !== 0) return diff;
-        return computeEffectiveCpw(a) - computeEffectiveCpw(b);
+        const cpwA = computeEffectiveCpw(a);
+        const cpwB = computeEffectiveCpw(b);
+        if (cpwA === null && cpwB === null) return 0;
+        if (cpwA === null) return 1;
+        if (cpwB === null) return -1;
+        return cpwA - cpwB;
       })
       .slice(0, 5);
 
@@ -145,7 +156,7 @@ export function MostWornRankingCard({
                     {tx(lang, `${wears}회`, `${wears} wears`)}
                   </strong>
                   <span className="stats-rank-sub-val">
-                    {cpw > 0 ? `CPW ${formatKRW(cpw)}` : tx(lang, '활용 중', 'Active')}
+                    {cpw !== null ? `CPW ${formatKRW(cpw)}` : '—'}
                   </span>
                 </div>
               </button>
@@ -181,7 +192,7 @@ export function UnwornSleeperCard({
     const serverMerged = (Array.isArray(sleepingGarments) ? sleepingGarments : [])
       .map((s) => {
         const full = garmentById.get(Number(s.id));
-        const mergedItem = full ? { ...full, ...s } : s;
+        const mergedItem = full ? { ...s, ...full } : s;
         const days = estimateDaysUnworn(mergedItem);
         return days !== null ? { ...mergedItem, daysUnworn: days } : mergedItem;
       })

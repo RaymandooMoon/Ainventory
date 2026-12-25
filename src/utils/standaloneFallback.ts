@@ -6,6 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { colorSimilarityScore } from '../shared/colorMath.js';
+import { costPerWear } from '../shared/costPerWear.js';
 import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
 import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
@@ -378,7 +379,7 @@ export const STANDALONE_SAMPLE_GARMENTS: SampleCatalogGarment[] = [
   // Shared deterministic path rule (matches server/db.js) so ~1/3 start unworn,
   // including 4 pieces from the default sample look (ids 9926, 9925, 9111, 9231).
   const wearCount = isSampleGarmentUnworn(imageUrl) ? 0 : ((item.idOffset * 3) % 24) + 2;
-  const cpw = wearCount > 0 ? Math.round(item.price / wearCount) : item.price;
+  const cpw = costPerWear(item.price, wearCount);
   const materialKey = 'material_key' in item ? (item.material_key ?? null) : null;
   const explicitSlotKey = 'slot_key' in item && item.slot_key ? item.slot_key : spec.slotKey;
   return {
@@ -597,7 +598,7 @@ function applyStandaloneGarmentPatch(
       body.is_favorite !== undefined ? Boolean(body.is_favorite) : existing.is_favorite,
     price: nextPrice,
     wear_count: nextWearCount,
-    cpw: nextWearCount > 0 ? Math.round(nextPrice / nextWearCount) : nextPrice,
+    cpw: costPerWear(nextPrice, nextWearCount),
     brand: body.brand !== undefined ? String(body.brand).trim().slice(0, 80) : existing.brand,
     size:
       body.size !== undefined ? String(body.size).trim().slice(0, 32) : String(existing.size || ''),
@@ -1108,8 +1109,7 @@ function computeStandaloneShoppingAnalysis(
       const subScore = item.subcategory === subcategory ? 45 : 22;
       const cRatio = colorSimilarityScore(colorHex, item.color_hex) / 100;
       const similarity = Math.min(98, subScore + Math.round(cRatio * 53));
-      const cpw =
-        item.wear_count > 0 ? Math.round(item.price / item.wear_count) : item.price;
+      const cpw = costPerWear(item.price, item.wear_count);
       return { ...item, similarity, cpw };
     })
     .sort((a, b) => b.similarity - a.similarity);
@@ -1825,6 +1825,7 @@ export async function handleStandaloneApiFallback(
     const subcategory = String(body.subcategory || category);
     const spec = resolveManifestSlotAndGlb(category, subcategory);
     const price = Math.max(0, Number(body.price) || 0);
+    const wearCount = Math.max(0, Number(body.wear_count) || 0);
     const allCustom = loadCustomStandaloneGarments();
     const maxExistingId = allCustom.reduce((max, g) => Math.max(max, Number(g.id) || 0), 0);
     const created: GarmentRecord = {
@@ -1846,8 +1847,8 @@ export async function handleStandaloneApiFallback(
       memo: String(body.notes || body.memo || ''),
       notes: String(body.notes || body.memo || ''),
       price,
-      wear_count: Math.max(0, Number(body.wear_count) || 0),
-      cpw: price,
+      wear_count: wearCount,
+      cpw: costPerWear(price, wearCount),
       is_favorite: false,
       status: resolvedStatus,
       image_url: String(
@@ -2271,7 +2272,7 @@ export async function handleStandaloneApiFallback(
       const createdAt = (g as { created_at?: string | null }).created_at ?? null;
       return {
         ...g,
-        cpw: wearCount > 0 ? Math.round(price / wearCount) : price,
+        cpw: costPerWear(price, wearCount),
         daysUnworn: computeDaysUnworn(
           { last_worn_date: g.last_worn_date, created_at: createdAt },
           nowMs
@@ -2279,8 +2280,8 @@ export async function handleStandaloneApiFallback(
       };
     });
     const cpwRanking = withDaysSinceWorn
-      .filter((g) => (Number(g.price) || 0) > 0)
-      .sort((a, b) => a.cpw - b.cpw);
+      .filter((g) => g.cpw !== null && Number.isFinite(g.cpw) && g.cpw > 0)
+      .sort((a, b) => (a.cpw ?? 0) - (b.cpw ?? 0));
     const bestValueItems = cpwRanking.filter((g) => isGarmentWorn(g)).slice(0, 6);
     const sleepingFromDates = selectSleepingGarments(
       withDaysSinceWorn.map((g) => g as unknown as Record<string, unknown>),

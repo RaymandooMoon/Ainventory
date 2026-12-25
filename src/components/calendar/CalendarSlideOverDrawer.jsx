@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContract.ts';
+import { isFutureCalendarDate } from '../../shared/calendarDateRules.js';
 import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
 import {
   localizeBrandName,
@@ -113,8 +114,12 @@ function SlideOverDrawerSession({
   onSaveEntry,
   onDeleteEntry,
   saveError = '',
+  draftWeatherOverride,
+  onDraftWeatherChange,
 }) {
+  const futureHintId = useId();
   const closetKey = activeCloset || 'sample';
+  const isFutureDate = isFutureCalendarDate(selectedDate, todayStr);
 
   const resolvedGarmentMap = useMemo(
     () =>
@@ -162,10 +167,25 @@ function SlideOverDrawerSession({
     ]
   );
 
+  const isNewInitialEntry = initialState.activeEntryKey === 'new';
+  const initialWeather =
+    isNewInitialEntry && draftWeatherOverride?.touched
+      ? {
+          weatherKey: draftWeatherOverride.weatherKey,
+          tempInput: draftWeatherOverride.tempInput,
+        }
+      : {
+          weatherKey: initialState.weatherKey,
+          tempInput: initialState.tempInput,
+        };
+
   const [activeEntryKey, setActiveEntryKey] = useState(initialState.activeEntryKey);
-  const [status, setStatus] = useState(initialState.status);
-  const [weatherKey, setWeatherKey] = useState(initialState.weatherKey);
-  const [tempInput, setTempInput] = useState(initialState.tempInput);
+  const [status, setStatus] = useState(isFutureDate ? 'planned' : initialState.status);
+  const [weatherKey, setWeatherKey] = useState(initialWeather.weatherKey);
+  const [tempInput, setTempInput] = useState(initialWeather.tempInput);
+  const [draftWeatherTouched, setDraftWeatherTouched] = useState(
+    Boolean(isNewInitialEntry && draftWeatherOverride?.touched)
+  );
   const [noteInput, setNoteInput] = useState(initialState.noteInput);
   const [selectedOutfitId, setSelectedOutfitId] = useState(initialState.selectedOutfitId);
   const [selectedItemIds, setSelectedItemIds] = useState(initialState.selectedItemIds);
@@ -173,6 +193,20 @@ function SlideOverDrawerSession({
   const [isStudioLookPreselection, setIsStudioLookPreselection] = useState(
     Boolean(initialState.fromStudioLook)
   );
+  const effectiveStatus = isFutureDate ? 'planned' : status;
+
+  useEffect(() => {
+    if (isFutureDate && status !== 'planned') {
+      setStatus('planned');
+    }
+  }, [isFutureDate, status]);
+
+  useEffect(() => {
+    if (activeEntryKey !== 'new' || draftWeatherTouched) return;
+    const nextWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr);
+    setWeatherKey(nextWeather.weatherKey);
+    setTempInput(nextWeather.tempInput);
+  }, [activeEntryKey, draftWeatherTouched, liveWeather, selectedDate, todayStr]);
 
   const activeEntry = useMemo(() => {
     if (activeEntryKey === 'new') return null;
@@ -182,7 +216,7 @@ function SlideOverDrawerSession({
   const selectExistingTab = (entry) => {
     triggerHaptic('selection');
     setActiveEntryKey(String(entry.id));
-    setStatus(entry.status === 'planned' ? 'planned' : 'worn');
+    setStatus(isFutureDate || entry.status === 'planned' ? 'planned' : 'worn');
     setWeatherKey(inferWeatherKey(entry.weather_summary));
     setTempInput(
       entry.temp_c !== null && entry.temp_c !== undefined && entry.temp_c !== ''
@@ -199,7 +233,9 @@ function SlideOverDrawerSession({
 
   const selectNewTab = () => {
     triggerHaptic('selection');
-    const defaultWeather = resolveDefaultWeatherFields(liveWeather);
+    setDraftWeatherTouched(false);
+    onDraftWeatherChange?.({ touched: false, weatherKey: '', tempInput: '' });
+    const defaultWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr);
     const selection = resolveNewCalendarEntrySelection({
       selectedDate,
       todayStr,
@@ -209,7 +245,7 @@ function SlideOverDrawerSession({
       currentLookItemIds: preferredLookItemIds,
     });
     setActiveEntryKey('new');
-    setStatus(selectedDate > todayStr ? 'planned' : 'worn');
+    setStatus(isFutureDate ? 'planned' : 'worn');
     setWeatherKey(defaultWeather.weatherKey);
     setTempInput(defaultWeather.tempInput);
     setNoteInput('');
@@ -274,7 +310,7 @@ function SlideOverDrawerSession({
       worn_date: selectedDate,
       outfit_id: selectedOutfitId ? Number(selectedOutfitId) : null,
       item_ids: selectedItemIds,
-      status,
+      status: effectiveStatus,
       weather_summary: weatherSummary,
       temp_c: parsedTemp,
       note: noteInput.trim(),
@@ -438,13 +474,17 @@ function SlideOverDrawerSession({
             />
             <div
               className="cal-ed-seg-track"
-              style={{ '--seg-idx': status === 'worn' ? 0 : 1, minWidth: 0 }}
+              style={{ '--seg-idx': effectiveStatus === 'worn' ? 0 : 1, minWidth: 0 }}
             >
               <span className="cal-ed-seg-thumb" aria-hidden="true" />
               <button
                 type="button"
-                className={`cal-ed-seg-btn ${status === 'worn' ? 'is-active' : ''}`}
+                className={`cal-ed-seg-btn ${effectiveStatus === 'worn' ? 'is-active' : ''}`}
+                disabled={isFutureDate}
+                aria-describedby={isFutureDate ? futureHintId : undefined}
+                data-calendar-status-worn-btn="true"
                 onClick={() => {
+                  if (isFutureDate) return;
                   triggerHaptic('selection');
                   setStatus('worn');
                 }}
@@ -453,7 +493,7 @@ function SlideOverDrawerSession({
               </button>
               <button
                 type="button"
-                className={`cal-ed-seg-btn ${status === 'planned' ? 'is-active' : ''}`}
+                className={`cal-ed-seg-btn ${effectiveStatus === 'planned' ? 'is-active' : ''}`}
                 onClick={() => {
                   triggerHaptic('selection');
                   setStatus('planned');
@@ -463,6 +503,19 @@ function SlideOverDrawerSession({
               </button>
             </div>
           </div>
+          {isFutureDate && (
+            <p
+              id={futureHintId}
+              className="cal-ed-future-hint"
+              data-calendar-future-worn-hint="true"
+            >
+              {tx(
+                lang,
+                '미래 날짜는 예정으로만 기록할 수 있어요.',
+                'Future dates can only be saved as planned.'
+              )}
+            </p>
+          )}
         </div>
 
         {/* 3. Weather Badge & Temperature */}
@@ -481,7 +534,12 @@ function SlideOverDrawerSession({
                   className={`cal-ed-weather-chip ${active ? 'is-active' : ''}`}
                   onClick={() => {
                     triggerHaptic('selection');
-                    setWeatherKey((prev) => (prev === preset.key ? '' : preset.key));
+                    const nextKey = weatherKey === preset.key ? '' : preset.key;
+                    setWeatherKey(nextKey);
+                    if (activeEntryKey === 'new') {
+                      setDraftWeatherTouched(true);
+                      onDraftWeatherChange?.({ touched: true, weatherKey: nextKey, tempInput });
+                    }
                   }}
                 >
                   <Icon size={13} />
@@ -513,7 +571,14 @@ function SlideOverDrawerSession({
               placeholder={tx(lang, '기온 (°C)', 'Temp (°C)')}
               aria-label={tx(lang, '기온 섭씨', 'Temperature Celsius')}
               value={tempInput}
-              onChange={(e) => setTempInput(e.target.value)}
+              onChange={(e) => {
+                const nextTemp = e.target.value;
+                setTempInput(nextTemp);
+                if (activeEntryKey === 'new') {
+                  setDraftWeatherTouched(true);
+                  onDraftWeatherChange?.({ touched: true, weatherKey, tempInput: nextTemp });
+                }
+              }}
               min={-30}
               max={48}
             />
@@ -711,6 +776,21 @@ export default function CalendarSlideOverDrawer({
   const onCloseRef = useRef(onClose);
   const dialogRef = useRef(null);
   const previousFocusRef = useRef(null);
+  const [draftWeatherOverride, setDraftWeatherOverride] = useState({
+    touched: false,
+    weatherKey: '',
+    tempInput: '',
+  });
+
+  useEffect(() => {
+    if (!open) {
+      setDraftWeatherOverride((prev) =>
+        prev.touched || prev.weatherKey || prev.tempInput
+          ? { touched: false, weatherKey: '', tempInput: '' }
+          : prev
+      );
+    }
+  }, [open]);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -826,6 +906,8 @@ export default function CalendarSlideOverDrawer({
         onSaveEntry={onSaveEntry}
         onDeleteEntry={onDeleteEntry}
         saveError={saveError}
+        draftWeatherOverride={draftWeatherOverride}
+        onDraftWeatherChange={setDraftWeatherOverride}
       />
     </div>
   );

@@ -9,6 +9,14 @@
 
 import type { GarmentRecord, PackingListItem, PackingListRecord } from '../contracts/carbonDesignContract.ts';
 import {
+  FUTURE_WORN_ERROR_KO,
+  ISO_DATE_RE,
+  getLocalTodayIso,
+  isFutureCalendarDate,
+  isFutureWornDisallowed,
+} from '../shared/calendarDateRules.js';
+import { costPerWear } from '../shared/costPerWear.js';
+import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
 } from '../shared/garmentTaxonomy.js';
@@ -1128,6 +1136,20 @@ function parseBodyRecord(rawBody: unknown): Record<string, unknown> {
   return {};
 }
 
+function findCachedCalendarLog(
+  entries: CacheRow[],
+  logId: number
+): Record<string, unknown> | null {
+  for (const row of entries) {
+    const logs = Array.isArray(row.data?.logs)
+      ? (row.data.logs as Array<Record<string, unknown>>)
+      : [];
+    const match = logs.find((l) => Number(l.id) === logId);
+    if (match) return match;
+  }
+  return null;
+}
+
 /**
  * Optimistically updates local IndexedDB cache when offline or in Guest Sample Demo mode
  * so wardrobe browsing, garment registration/edits/deletes, outfit creation, calendar OOTD,
@@ -1141,6 +1163,7 @@ export async function applyOptimisticLocalMutation(
   mutationId?: string
 ): Promise<Record<string, unknown>> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const calPathname = normalizedPath.split('?')[0];
   if (/^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedPath)) {
     throw new Error('연결된 뒤에 기록할 수 있어요.');
   }
@@ -1150,6 +1173,39 @@ export async function applyOptimisticLocalMutation(
     throw new Error('연결된 뒤에 기록할 수 있어요.');
   }
   const isDemo = !shouldQueue;
+  const localToday = getLocalTodayIso();
+  if (calPathname === '/calendar' && upperMethod === 'POST') {
+    const wornDate = ISO_DATE_RE.test(String(body.worn_date || ''))
+      ? String(body.worn_date)
+      : localToday;
+    const resolvedStatus =
+      body.status === 'planned' || body.status === 'worn'
+        ? body.status
+        : isFutureCalendarDate(wornDate, localToday)
+          ? 'planned'
+          : 'worn';
+    if (isFutureWornDisallowed(wornDate, resolvedStatus, localToday)) {
+      throw new Error(FUTURE_WORN_ERROR_KO);
+    }
+  }
+  if (/^\/calendar\/-?\d+$/.test(calPathname) && upperMethod === 'PATCH') {
+    const logId = Number(calPathname.split('/')[2]);
+    const existingEntries = await listCacheEntriesByPrefix('/calendar', isDemo);
+    const existing = findCachedCalendarLog(existingEntries, logId);
+    const prevDate = String(existing?.worn_date || '').slice(0, 10);
+    const prevStatus = existing ? String(existing.status || 'worn') : 'planned';
+    const nextDate =
+      body.worn_date !== undefined && ISO_DATE_RE.test(String(body.worn_date))
+        ? String(body.worn_date)
+        : prevDate;
+    const nextStatus =
+      body.status === 'planned' || body.status === 'worn' ? body.status : prevStatus;
+    const dateChanged = !existing || (Boolean(prevDate) && nextDate !== prevDate);
+    const statusChanged = !existing || nextStatus !== prevStatus;
+    if ((dateChanged || statusChanged) && isFutureWornDisallowed(nextDate, nextStatus, localToday)) {
+      throw new Error(FUTURE_WORN_ERROR_KO);
+    }
+  }
   const tempId = upperMethod === 'POST' ? nextTempNegativeId() : undefined;
 
   if (shouldQueue) {
@@ -1197,7 +1253,7 @@ export async function applyOptimisticLocalMutation(
       size: String(body.size || ''),
       price,
       wear_count: wearCount,
-      cpw: wearCount > 0 ? Math.round(price / wearCount) : price,
+      cpw: costPerWear(price, wearCount),
       is_favorite: false,
       status: String(body.status || 'active'),
       image_url: imageSource,
@@ -1278,7 +1334,7 @@ export async function applyOptimisticLocalMutation(
           notes: nextNotes,
           memo: nextNotes,
           wear_count: nextWear,
-          cpw: nextWear > 0 ? Math.round(nextPrice / nextWear) : nextPrice,
+          cpw: costPerWear(nextPrice, nextWear),
           offlinePending: shouldQueue,
         };
         updatedGarment = next;
@@ -1389,11 +1445,18 @@ export async function applyOptimisticLocalMutation(
   }
 
   // 3. POST /calendar
-  if (path === '/calendar' && upperMethod === 'POST') {
+  if (calPathname === '/calendar' && upperMethod === 'POST') {
     const id = tempId!;
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const wornDate = String(body.worn_date || todayStr);
-    const status = String(body.status || (wornDate > todayStr ? 'planned' : 'worn'));
+    const todayStr = localToday;
+    const wornDate = ISO_DATE_RE.test(String(body.worn_date || ''))
+      ? String(body.worn_date)
+      : todayStr;
+    const status =
+      body.status === 'planned' || body.status === 'worn'
+        ? body.status
+        : isFutureCalendarDate(wornDate, todayStr)
+          ? 'planned'
+          : 'worn';
     const closetOwner = String(body.closet_owner || body.owner || (isDemo ? 'sample' : 'husband'));
     const garmentCaches = await listCacheEntriesByPrefix('/garments', isDemo, closetOwner);
     const allItems = garmentCaches.flatMap(
@@ -1429,20 +1492,30 @@ export async function applyOptimisticLocalMutation(
   }
 
   // 3b. PATCH /calendar/:id
-  if (/^\/calendar\/-?\d+$/.test(path) && upperMethod === 'PATCH') {
-    const logId = Number(path.split('/')[2]);
-    const nextStatus = String(body.status || 'worn');
+  if (/^\/calendar\/-?\d+$/.test(calPathname) && upperMethod === 'PATCH') {
+    const logId = Number(calPathname.split('/')[2]);
+    let updatedStatus =
+      body.status === 'planned' || body.status === 'worn' ? body.status : 'worn';
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs)
         ? (row.data.logs as Array<Record<string, unknown>>)
         : [];
-      const nextLogs = prev.map((l) =>
-        Number(l.id) === logId ? { ...l, status: nextStatus } : l
-      );
+      const nextLogs = prev.map((l) => {
+        if (Number(l.id) !== logId) return l;
+        const rowPrevStatus = String(l.status || 'worn');
+        const rowStatus =
+          body.status === 'planned' || body.status === 'worn' ? body.status : rowPrevStatus;
+        const rowDate =
+          body.worn_date !== undefined && ISO_DATE_RE.test(String(body.worn_date))
+            ? String(body.worn_date)
+            : l.worn_date;
+        updatedStatus = rowStatus;
+        return { ...l, status: rowStatus, worn_date: rowDate };
+      });
       await writeCachedResponse(row.key, { ...row.data, logs: nextLogs });
     }
-    return { ok: true, status: nextStatus, offlineQueued: shouldQueue };
+    return { ok: true, status: updatedStatus, offlineQueued: shouldQueue };
   }
 
   // 3c. DELETE /calendar/:id

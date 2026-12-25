@@ -37,6 +37,7 @@ import {
 import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
+import { costPerWear } from '../shared/costPerWear.js';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import { getAuthenticityAction } from './authenticity/authenticityAction.ts';
@@ -717,9 +718,12 @@ function ItemDetailContent({
 
   const wearCount = Math.max(0, Number(garment.wear_count || 0));
   const purchasePrice = Number(garment.price || garment.purchase_price || 0);
+  const itemCpw = costPerWear(purchasePrice, wearCount);
   const cpwText =
     purchasePrice > 0
-      ? `₩${Math.round(purchasePrice / Math.max(1, wearCount)).toLocaleString('ko-KR')}`
+      ? itemCpw !== null
+        ? `₩${itemCpw.toLocaleString('ko-KR')}`
+        : '—'
       : Array.isArray(garment.seasons) && garment.seasons.length > 0
         ? garment.seasons.map((s) => localizeSeason(s, lang)).join('·')
         : tx(lang, '사계절', 'All-Season');

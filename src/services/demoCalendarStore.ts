@@ -7,6 +7,13 @@
  * the calendar screen reads and writes this local list instead.
  */
 
+import {
+  getLocalTodayIso,
+  isFutureCalendarDate,
+  isFutureWornDisallowed,
+} from '../shared/calendarDateRules.js';
+import { costPerWear } from '../shared/costPerWear.js';
+
 export type DemoCalendarLog = {
   id: number;
   closet_owner: string;
@@ -92,13 +99,27 @@ export function saveDemoCalendarLog(
   const rows = readAll();
   const existingIndex =
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
+  const existing = existingIndex >= 0 ? rows[existingIndex] : null;
+  const localToday = getLocalTodayIso();
+  const wornDate = String(input.worn_date || '').slice(0, 10);
+  const status =
+    input.status === 'planned' || input.status === 'worn'
+      ? input.status
+      : isFutureCalendarDate(wornDate, localToday)
+        ? 'planned'
+        : String(input.status || 'worn');
+  const dateChanged = !existing || wornDate !== String(existing.worn_date || '').slice(0, 10);
+  const statusChanged = !existing || status !== String(existing.status || 'worn');
+  if ((dateChanged || statusChanged) && isFutureWornDisallowed(wornDate, status, localToday)) {
+    return null;
+  }
   const id = existingIndex >= 0 ? Number(rows[existingIndex].id) : nextDemoCalendarLogId(rows);
   const row: DemoCalendarLog = {
     id,
     closet_owner: String(input.closet_owner || 'sample'),
-    worn_date: String(input.worn_date || '').slice(0, 10),
+    worn_date: wornDate,
     outfit_id: input.outfit_id != null && Number(input.outfit_id) > 0 ? Number(input.outfit_id) : null,
-    status: String(input.status || 'worn'),
+    status,
     item_ids: Array.isArray(input.item_ids)
       ? input.item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
       : [],
@@ -296,19 +317,29 @@ export function hasDemoOutfitOnlyWearLogs(closetOwner: string): boolean {
   });
 }
 
+const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
  * 샘플 계정에서 "착용"으로 기록한 옷은 서버가 아니라 이 브라우저에만 남습니다.
  * 통계 화면도 같은 기록을 세어, 안내가 말한 활용률과 화면의 숫자가 같게 합니다.
  * item_ids가 비어 있고 outfit_id만 있는 예전 기록은 outfitItemsById가 주어졌을 때 함께 셉니다.
  */
 export function withDemoWearLogs<
-  T extends { id?: number | string | null; wear_count?: number | string | null },
+  T extends {
+    id?: number | string | null;
+    wear_count?: number | string | null;
+    price?: number | string | null;
+    purchase_price?: number | string | null;
+    cpw?: number | null;
+    last_worn_date?: string | null;
+  },
 >(
   garments: readonly T[],
   closetOwner: string,
   outfitItemsById?: DemoOutfitItemIdsLookup | null
 ): T[] {
   const wornTimes = new Map<number, number>();
+  const newestWornDate = new Map<number, string>();
   for (const log of listDemoCalendarLogs(closetOwner)) {
     if (log.status !== 'worn') continue;
     const directIds = getPositiveNumericIds(log.item_ids);
@@ -316,14 +347,43 @@ export function withDemoWearLogs<
       directIds.length > 0
         ? directIds
         : getPositiveNumericIds(lookupOutfitItemIds(log.outfit_id, outfitItemsById));
+    const rawDate = String(log.worn_date ?? '').trim().slice(0, 10);
+    const validDate = ISO_DATE_KEY_RE.test(rawDate) ? rawDate : '';
     for (const id of new Set(resolvedIds)) {
       wornTimes.set(id, (wornTimes.get(id) || 0) + 1);
+      if (validDate) {
+        const prevDate = newestWornDate.get(id);
+        if (!prevDate || validDate > prevDate) {
+          newestWornDate.set(id, validDate);
+        }
+      }
     }
   }
   return garments.map((garment) => {
-    const extra = wornTimes.get(Number(garment.id)) || 0;
-    return extra > 0
-      ? { ...garment, wear_count: (Number(garment.wear_count) || 0) + extra }
-      : garment;
+    const gid = Number(garment.id);
+    const extra = wornTimes.get(gid) || 0;
+    if (extra <= 0) return garment;
+    const baseWear = Math.max(0, Number(garment.wear_count) || 0);
+    const nextWearCount = baseWear + extra;
+    const price =
+      garment.price !== undefined && garment.price !== null && Number(garment.price) > 0
+        ? garment.price
+        : garment.purchase_price;
+    const nextCpw = costPerWear(price, nextWearCount);
+    const baseLastRaw =
+      typeof garment.last_worn_date === 'string'
+        ? garment.last_worn_date.trim().slice(0, 10)
+        : '';
+    const logLastDate = newestWornDate.get(gid) || '';
+    const nextLastWornDate =
+      logLastDate && (!baseLastRaw || logLastDate > baseLastRaw)
+        ? logLastDate
+        : (garment.last_worn_date ?? null);
+    return {
+      ...garment,
+      wear_count: nextWearCount,
+      cpw: nextCpw,
+      last_worn_date: nextLastWornDate,
+    };
   });
 }

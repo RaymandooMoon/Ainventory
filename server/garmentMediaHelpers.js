@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
+import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
@@ -394,7 +395,7 @@ export function parseGarmentRow(row) {
   const manifestSpec = resolveManifestSlotAndGlb(row.category, row.subcategory);
   const bagSpec = inferBagCarrySpec(row);
   const resolvedNotes = row.notes || '';
-  const cpw = row.wear_count > 0 ? Math.round(row.price / row.wear_count) : row.price;
+  const cpw = costPerWear(row.price, row.wear_count);
 
   return {
     ...row,

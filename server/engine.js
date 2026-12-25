@@ -1,3 +1,4 @@
+import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   COLOR_PALETTE,
   colorSimilarityScore,
@@ -683,7 +684,7 @@ export function analyzeShoppingCandidate(candidate, closetGarments, partnerGarme
       const colorPoints = Math.round(cRatio * 53);
       const similarity = Math.min(98, subScore + colorPoints);
 
-      const cpw = item.wear_count > 0 ? Math.round(item.price / item.wear_count) : item.price;
+      const cpw = costPerWear(item.price, item.wear_count);
 
       return {
         ...item,

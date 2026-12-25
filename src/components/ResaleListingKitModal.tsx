@@ -259,7 +259,7 @@ export default function ResaleListingKitModal({
       const blob = await renderOotdShareCardPng({
         ratio,
         title: outfitTitle || tx(lang, '오늘의 착장', 'TODAY LOOK'),
-        weatherLabel: weatherLabel || tx(lang, '오늘의 날씨', 'Today'),
+        weatherLabel: weatherLabel || '',
         showWeather,
         showTags,
         garmentTags,
@@ -556,10 +556,8 @@ export default function ResaleListingKitModal({
                 data-ootd-preview-card="true"
               >
                 <div className="ootd-preview-top">
-                  {showWeather ? (
-                    <span className="ootd-weather-pill">
-                      {weatherLabel || tx(lang, '오늘의 날씨', 'Today')}
-                    </span>
+                  {showWeather && weatherLabel ? (
+                    <span className="ootd-weather-pill">{weatherLabel}</span>
                   ) : (
                     <span />
                   )}

@@ -876,7 +876,7 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
     id: number;
     wear_count: number;
     price: number;
-    cpw: number;
+    cpw: number | null;
     daysUnworn: number | null;
   }>;
   const bestValueItems = analytics.bestValueItems as Array<{ wear_count: number }>;
@@ -889,7 +889,7 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
   assert.deepEqual(analytics.sleepingGarments, sleepingItems);
   for (const item of sleepingItems) {
     assert.equal(item.wear_count, 0);
-    assert.equal(item.cpw, item.price);
+    assert.equal(item.cpw, null);
     assert.equal('daysUnworn' in item, true);
     assert.equal(item.daysUnworn, null);
   }
@@ -1082,7 +1082,9 @@ test('reviewer point 4: record step advances only for new worn entry on today; S
   const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
   assert.match(statsSrc, /const canViewStats = hasUserPermission\(user, 'menu:stats'\)/);
   assert.match(statsSrc, /if \(!canViewStats\) return;\s*onStatsViewedRef\.current\?\.\(\);/);
-  assert.match(statsSrc, /buildDemoOutfitItemsMap\(activeOutfits\)/);
+  assert.equal(/withDemoWearLogs\(/.test(statsSrc), false);
+  assert.match(appSrc, /buildDemoOutfitItemsMap\(/);
+  assert.match(appSrc, /withDemoWearLogs\(/);
 });
 
 test('reviewer point 5: comments describe actual storage lifetime instead of claiming the guide never returns', () => {

@@ -291,7 +291,7 @@ export interface GarmentRecord {
   memo?: string;
   price: number;
   wear_count: number;
-  cpw?: number;
+  cpw?: number | null;
   last_worn_date?: string | null;
   status: string;
   is_favorite: boolean | number;

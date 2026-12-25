@@ -1,5 +1,6 @@
 import { Cloud, CloudRain, CloudSun, Snowflake, Sun } from 'lucide-react';
 import { getCurrentLookItemIds } from '../../services/currentLook.ts';
+import { isFutureCalendarDate } from '../../shared/calendarDateRules.js';
 import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
 import {
   localizeCalendarNote,
@@ -32,14 +33,35 @@ export function inferWeatherKey(rawSummary) {
   return '';
 }
 
-export function resolveDefaultWeatherFields(liveWeather) {
-  if (!liveWeather || typeof liveWeather !== 'object') {
-    return { weatherKey: 'clear', tempInput: '' };
+export function isUsableLiveWeather(liveWeather) {
+  return Boolean(
+    liveWeather &&
+      typeof liveWeather === 'object' &&
+      liveWeather.weatherUnavailable !== true &&
+      liveWeather.fallbackUsed !== true &&
+      liveWeather.isSimulated !== true &&
+      liveWeather.dayTarget !== 'tomorrow'
+  );
+}
+
+export function resolveDefaultWeatherFields(liveWeather, selectedDate = '', todayStr = '') {
+  const normalizedSelected = String(selectedDate || '').trim().slice(0, 10);
+  const normalizedToday = String(todayStr || '').trim().slice(0, 10);
+  if (normalizedSelected || normalizedToday) {
+    if (
+      !normalizedSelected ||
+      !normalizedToday ||
+      normalizedSelected !== normalizedToday
+    ) {
+      return { weatherKey: '', tempInput: '' };
+    }
   }
-  const inferred = inferWeatherKey(
+  if (!isUsableLiveWeather(liveWeather)) {
+    return { weatherKey: '', tempInput: '' };
+  }
+  const weatherKey = inferWeatherKey(
     liveWeather.condition || liveWeather.label || liveWeather.weather_summary || liveWeather.summary
   );
-  const weatherKey = inferred || 'clear';
   let rawTemp =
     liveWeather.tempCurrent ??
     liveWeather.temp_c ??
@@ -54,11 +76,36 @@ export function resolveDefaultWeatherFields(liveWeather) {
       rawTemp = tMax;
     }
   }
-  const tempInput =
-    rawTemp !== undefined && rawTemp !== null && rawTemp !== '' && Number.isFinite(Number(rawTemp))
-      ? String(Math.round(Number(rawTemp)))
-      : '';
+  const hasNumericTemp =
+    rawTemp !== undefined &&
+    rawTemp !== null &&
+    rawTemp !== '' &&
+    typeof rawTemp !== 'boolean' &&
+    Number.isFinite(Number(rawTemp));
+  const roundedTemp = hasNumericTemp ? Math.round(Number(rawTemp)) : 0;
+  const tempInput = hasNumericTemp ? String(roundedTemp === 0 ? 0 : roundedTemp) : '';
   return { weatherKey, tempInput };
+}
+
+/**
+ * @param {{ isNewEntry?: boolean, weatherEditedByHand?: boolean, currentWeatherKey?: string, currentTempInput?: string, nextDate?: string, todayStr?: string, liveWeather?: Record<string, any> | null }} [params]
+ */
+export function resolveDrawerWeatherOnDateChange({
+  isNewEntry = true,
+  weatherEditedByHand = false,
+  currentWeatherKey = '',
+  currentTempInput = '',
+  nextDate = '',
+  todayStr = '',
+  liveWeather = null,
+} = {}) {
+  if (!isNewEntry || weatherEditedByHand) {
+    return {
+      weatherKey: String(currentWeatherKey || ''),
+      tempInput: String(currentTempInput ?? ''),
+    };
+  }
+  return resolveDefaultWeatherFields(liveWeather, nextDate, todayStr);
 }
 
 export function parseIsoDateLocal(dateStr) {
@@ -126,7 +173,7 @@ export function resolveWeatherVisual(entry, lang = 'ko') {
     }
   }
 
-  let IconComp = Sun;
+  let IconComp = null;
   if (/비|소나기|우천|rain|shower|drizzle/.test(combined)) {
     IconComp = CloudRain;
   } else if (/눈|설경|snow|sleet/.test(combined)) {
@@ -135,6 +182,8 @@ export function resolveWeatherVisual(entry, lang = 'ko') {
     IconComp = CloudSun;
   } else if (/흐림|구름|안개|cloud|overcast|fog/.test(combined)) {
     IconComp = Cloud;
+  } else if (/맑음|쾌청|clear|sun/.test(combined)) {
+    IconComp = Sun;
   }
 
   const condLabel = localizeWeatherText(rawSummary, lang);
@@ -435,7 +484,7 @@ export function buildCalendarDrawerInitialState({
     };
   }
 
-  const defaultWeather = resolveDefaultWeatherFields(liveWeather);
+  const defaultWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr);
   const selection = resolveNewCalendarEntrySelection({
     selectedDate,
     todayStr,
@@ -447,7 +496,7 @@ export function buildCalendarDrawerInitialState({
 
   return {
     activeEntryKey: 'new',
-    status: selectedDate > todayStr ? 'planned' : 'worn',
+    status: isFutureCalendarDate(selectedDate, todayStr) ? 'planned' : 'worn',
     weatherKey: defaultWeather.weatherKey,
     tempInput: defaultWeather.tempInput,
     noteInput: '',
