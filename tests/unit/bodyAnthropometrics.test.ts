@@ -160,6 +160,54 @@ describe('default girth calibration (7th/8th Korean national body survey, ages 2
     assert.equal(bfEvidenced.chestCm, 104.4);
   });
 
+  it('ignores sign-up default shapes without body fat when deciding shape evidence', () => {
+    const maleSignupShape = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+      bodyShape: 'plus_curvy',
+    });
+    const maleNoShape = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+    });
+    assert.equal(maleSignupShape.chestCm, 101.7);
+    assert.equal(maleSignupShape.chestCm, maleNoShape.chestCm);
+    assert.equal(maleSignupShape.hipCm, 106);
+    assert.equal(maleSignupShape.waistCm, 92);
+
+    const maleUpperChosen = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.5,
+      weightKg: 73,
+      bodyShape: 'upper_developed',
+    });
+    assert.equal(maleUpperChosen.chestCm, 103.4);
+
+    const malePlusWithBf = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+      bodyShape: 'plus_curvy',
+      bodyFatPct: 27,
+    });
+    assert.equal(malePlusWithBf.chestCm, 107.4);
+
+    const femaleSignupShape = resolveAnatomicalProfile({
+      gender: 'female',
+      heightCm: 163,
+      weightKg: 74,
+      bodyShape: 'plus_curvy',
+    });
+    const femaleNoShape = resolveAnatomicalProfile({
+      gender: 'female',
+      heightCm: 163,
+      weightKg: 74,
+    });
+    assert.equal(femaleSignupShape.waistCm, femaleNoShape.waistCm);
+  });
+
   it('preserves user-typed chest/waist and keeps legacy female waist morph baseline', () => {
     const profile = resolveAnatomicalProfile({
       gender: 'female',

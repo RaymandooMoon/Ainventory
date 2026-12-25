@@ -3,6 +3,8 @@
  * Shared between Client (3D Mannequin & Profile Modal) and Server (Engine & API)
  */
 
+import { classifyInBodyType } from '../shared/inbodyBodyType.js';
+
 export const BODY_SHAPE_OPTIONS = [
   {
     key: 'ectomorph_thin',
@@ -259,6 +261,22 @@ export function suggestBodyShapeFromMetrics({
   return 'standard_balanced';
 }
 
+const SIGNUP_AGE_GROUPS = ['10s', '20s', '30s', '40s', '50s', '60s'];
+
+// True when a saved shape matches a sign-up InBody default derived from height, weight, and gender alone.
+function isSignupAssignedShape({ shape, gender, heightCm, weightKg, userBodyFat }) {
+  if (!shape || userBodyFat !== null) return false;
+  if (gender !== 'male' && gender !== 'female') return false;
+  const signupShapes = new Set(
+    SIGNUP_AGE_GROUPS.map(
+      (ageGroup) =>
+        classifyInBodyType({ gender, heightCm, weightKg, bodyFatPct: null, ageGroup })
+          .canonicalBodyShape
+    )
+  );
+  return signupShapes.has(shape);
+}
+
 export function resolveAnatomicalProfile(rawProfile = {}) {
   const gender = rawProfile.gender || 'unspecified';
   const isFemale = gender === 'female';
@@ -290,9 +308,20 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     hipCm: rawProfile.hip_cm ?? rawProfile.hipCm,
   });
 
+  const parseUserNum = (val, min, max) => {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    if (Number.isNaN(n) || n <= 0) return null;
+    return Number(Math.max(min, Math.min(max, n)).toFixed(1));
+  };
+
+  const userBodyFat = parseUserNum(rawProfile.body_fat_pct ?? rawProfile.bodyFatPct, 4, 55);
   const hasExplicitShape = Boolean(rawShape && hasOwnShapeKey(rawShape));
   const bmiOnlyShape = suggestBodyShapeFromMetrics({ heightCm, weightKg, gender });
-  const hasShapeEvidence = hasExplicitShape || recommendedShape !== bmiOnlyShape;
+  const hasShapeEvidence =
+    (hasExplicitShape &&
+      !isSignupAssignedShape({ shape: rawShape, gender, heightCm, weightKg, userBodyFat })) ||
+    recommendedShape !== bmiOnlyShape;
   const bodyShape = hasExplicitShape ? rawShape : recommendedShape;
   const shapeInfo =
     (hasOwnShapeKey(bodyShape) ? BODY_SHAPE_MAP[bodyShape] : undefined) ||
@@ -337,14 +366,6 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     ).toFixed(1)
   );
 
-  const parseUserNum = (val, min, max) => {
-    if (val === null || val === undefined || val === '') return null;
-    const n = Number(val);
-    if (Number.isNaN(n) || n <= 0) return null;
-    return Number(Math.max(min, Math.min(max, n)).toFixed(1));
-  };
-
-  const userBodyFat = parseUserNum(rawProfile.body_fat_pct ?? rawProfile.bodyFatPct, 4, 55);
   const userChest = parseUserNum(rawProfile.chest_cm ?? rawProfile.chestCm, 60, 150);
   const userWaist = parseUserNum(rawProfile.waist_cm ?? rawProfile.waistCm, 48, 145);
   const userHip = parseUserNum(rawProfile.hip_cm ?? rawProfile.hipCm, 65, 150);
