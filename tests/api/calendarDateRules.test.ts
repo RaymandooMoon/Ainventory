@@ -488,4 +488,137 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     assert.equal(eveWornRes.status, 201);
     assert.equal(await getFirstWearFunnelCount(), baselineCount + 2);
   });
+
+  it('rejects nonexistent calendar dates (2026-02-30) with 400 in POST and PATCH', async () => {
+    const user = await registerEmailUser('cal-invalid-date@example.com', '날짜테스터');
+    const garmentId = await createGarment(user.token, user.defaultCloset, '블랙 셔츠');
+
+    const badPostRes = await fetch(`${baseUrl}/api/calendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        worn_date: '2026-02-30',
+        item_ids: [garmentId],
+        status: 'planned',
+      }),
+    });
+    assert.equal(badPostRes.status, 400);
+    const badPostBody = (await badPostRes.json()) as { error?: string; errorEn?: string };
+    assert.ok(badPostBody.error);
+    assert.ok(badPostBody.errorEn);
+    assert.equal(await countLogs(user.defaultCloset), 0);
+
+    const validRes = await fetch(`${baseUrl}/api/calendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        worn_date: pastDate,
+        item_ids: [garmentId],
+        status: 'worn',
+      }),
+    });
+    assert.equal(validRes.status, 201);
+    const { id: logId } = (await validRes.json()) as { id: number };
+
+    const badPatchRes = await fetch(`${baseUrl}/api/calendar/${logId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({ worn_date: '2026-02-30' }),
+    });
+    assert.equal(badPatchRes.status, 400);
+    const badPatchBody = (await badPatchRes.json()) as { error?: string; errorEn?: string };
+    assert.ok(badPatchBody.error);
+    assert.ok(badPatchBody.errorEn);
+
+    const stored = (await db
+      .prepare('SELECT worn_date FROM wear_logs WHERE id = ?')
+      .get(logId)) as { worn_date: string };
+    assert.equal(stored.worn_date, pastDate);
+  });
+
+  it('treats an outfit with zero usable garments left as empty and refuses worn in POST and PATCH', async () => {
+    const user = await registerEmailUser('cal-empty-outfit@example.com', '빈코디테스터');
+    const garmentId = await createGarment(user.token, user.defaultCloset, '삭제될 재킷');
+
+    const outfitRes = await fetch(`${baseUrl}/api/outfits`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        title: '곧 비워질 코디',
+        item_ids: [garmentId],
+      }),
+    });
+    assert.equal(outfitRes.status, 201);
+    const outfitBody = (await outfitRes.json()) as { id?: number; outfit?: { id: number } };
+    const outfitId = Number(outfitBody.id ?? outfitBody.outfit?.id);
+
+    const planRes = await fetch(`${baseUrl}/api/calendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        worn_date: pastDate,
+        outfit_id: outfitId,
+        status: 'planned',
+      }),
+    });
+    assert.equal(planRes.status, 201);
+    const { id: planId } = (await planRes.json()) as { id: number };
+
+    // Delete the garment so the outfit now references zero usable garments
+    const delRes = await fetch(`${baseUrl}/api/garments/${garmentId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    assert.equal(delRes.status, 200);
+
+    const postWornEmptyOutfit = await fetch(`${baseUrl}/api/calendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        worn_date: pastDate,
+        outfit_id: outfitId,
+        status: 'worn',
+      }),
+    });
+    assert.equal(postWornEmptyOutfit.status, 400);
+    assert.equal(await countLogs(user.defaultCloset), 1, 'only the plan made before the delete');
+
+    const patchToWorn = await fetch(`${baseUrl}/api/calendar/${planId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({ status: 'worn' }),
+    });
+    assert.equal(patchToWorn.status, 400);
+
+    const stillPlanned = (await db
+      .prepare('SELECT status FROM wear_logs WHERE id = ?')
+      .get(planId)) as { status: string };
+    assert.equal(stillPlanned.status, 'planned');
+  });
 });

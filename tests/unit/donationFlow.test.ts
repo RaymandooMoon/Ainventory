@@ -416,6 +416,7 @@ describe('Standalone fallback garment PATCH persistence, status validation & act
           body: JSON.stringify({
             closet_owner: 'closet_analytics_test',
             name,
+            category: 'top',
             status,
             price,
             wear_count: wearCount,

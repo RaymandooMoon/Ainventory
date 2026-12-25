@@ -11,6 +11,7 @@ import {
   getLocalTodayIso,
   isFutureCalendarDate,
   isFutureWornDisallowed,
+  isValidIsoCalendarDate,
 } from '../shared/calendarDateRules.js';
 import { costPerWear } from '../shared/costPerWear.js';
 
@@ -101,7 +102,10 @@ export function saveDemoCalendarLog(
     input.id != null ? rows.findIndex((row) => Number(row.id) === Number(input.id)) : -1;
   const existing = existingIndex >= 0 ? rows[existingIndex] : null;
   const localToday = getLocalTodayIso();
-  const wornDate = String(input.worn_date || '').slice(0, 10);
+  const wornDate = String(input.worn_date || '').trim();
+  if (!isValidIsoCalendarDate(wornDate)) {
+    return null;
+  }
   const status =
     input.status === 'planned' || input.status === 'worn'
       ? input.status

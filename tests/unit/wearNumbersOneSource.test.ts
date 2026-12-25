@@ -206,6 +206,7 @@ test('standalone POST /garments and GET /analytics cpwRanking exclude items with
       body: JSON.stringify({
         closet_owner: closetOwner,
         name: 'Cheap Unworn',
+        category: 'top',
         price: 10000,
         wear_count: 0,
       }),
@@ -217,6 +218,7 @@ test('standalone POST /garments and GET /analytics cpwRanking exclude items with
       body: JSON.stringify({
         closet_owner: closetOwner,
         name: 'Worn Pricey',
+        category: 'top',
         price: 100000,
         wear_count: 1,
       }),
@@ -228,6 +230,7 @@ test('standalone POST /garments and GET /analytics cpwRanking exclude items with
       body: JSON.stringify({
         closet_owner: closetOwner,
         name: 'Worn Value',
+        category: 'top',
         price: 90000,
         wear_count: 3,
       }),
@@ -239,6 +242,7 @@ test('standalone POST /garments and GET /analytics cpwRanking exclude items with
       body: JSON.stringify({
         closet_owner: closetOwner,
         name: 'Free Worn',
+        category: 'top',
         price: 0,
         wear_count: 5,
       }),

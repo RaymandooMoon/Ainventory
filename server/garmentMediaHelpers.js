@@ -403,7 +403,7 @@ export function parseGarmentRow(row) {
     image_url: imageUrl,
     back_image_url: row.back_image_url || null,
     original_front_url: row.original_front_url || null,
-    seasons: safeParseJsonArray(row.seasons, ['봄', '가을']),
+    seasons: safeParseJsonArray(row.seasons, []),
     size: row.size || '',
     price: Number(row.price || 0),
     purchase_price: Number(row.price || 0),

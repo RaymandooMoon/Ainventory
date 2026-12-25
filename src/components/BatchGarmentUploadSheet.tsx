@@ -6,14 +6,16 @@ import { ArrowRight, Check, Loader2, Plus, RotateCcw, X } from 'lucide-react';
 import type { GarmentRecord, WardrobeCategoryKey } from '../contracts/carbonDesignContract.ts';
 import {
   BATCH_CATEGORY_OPTIONS,
+  BATCH_FROZEN_SAVED_NOTICE,
   BATCH_NEEDS_REVIEW_MESSAGE,
   type BatchUploadQueueItem,
   type VisionGarmentAnalysis,
   applyBatchRowCategorySelection,
   applyVisionAnalysisResult,
   buildBatchGarmentPayload,
-  buildBatchRowMutationId,
+  createBatchRowAttemptStore,
   createEmptyBatchRow,
+  executeBatchRowSaveAttempt,
   getBatchCategoryMeta,
   getBatchRowCounts,
   getSubmittableBatchRows,
@@ -89,11 +91,13 @@ export default function BatchGarmentUploadSheet({
   const submittingRef = useRef(false);
   const savedIdsRef = useRef(new Set<string>());
   const inFlightIdsRef = useRef(new Set<string>());
+  const rowAttemptsRef = useRef(createBatchRowAttemptStore());
 
   useEffect(() => {
     const controllers = analysisControllers.current;
     const savedIds = savedIdsRef.current;
     const inFlightIds = inFlightIdsRef.current;
+    const rowAttempts = rowAttemptsRef.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -101,6 +105,8 @@ export default function BatchGarmentUploadSheet({
       controllers.clear();
       savedIds.clear();
       inFlightIds.clear();
+      rowAttempts.frozen.clear();
+      rowAttempts.nextAttempt.clear();
     };
   }, []);
 
@@ -113,6 +119,8 @@ export default function BatchGarmentUploadSheet({
     analysisControllers.current.clear();
     savedIdsRef.current.clear();
     inFlightIdsRef.current.clear();
+    rowAttemptsRef.current.frozen.clear();
+    rowAttemptsRef.current.nextAttempt.clear();
     setItems([]);
   }, [open]);
 
@@ -325,6 +333,8 @@ export default function BatchGarmentUploadSheet({
     analysisControllers.current.delete(id);
     savedIdsRef.current.delete(id);
     inFlightIdsRef.current.delete(id);
+    rowAttemptsRef.current.frozen.delete(id);
+    rowAttemptsRef.current.nextAttempt.delete(id);
     setItems((prev) => prev.filter((it) => it.id !== id));
   };
 
@@ -383,9 +393,11 @@ export default function BatchGarmentUploadSheet({
         ? 'sample'
         : String(activeCloset);
 
-    const created: GarmentRecord[] = [];
+    const createdCloset: GarmentRecord[] = [];
+    const createdWishlist: GarmentRecord[] = [];
     const outcomes = new Map<string, 'saved' | 'error'>();
     let failedCount = 0;
+    let usedFrozenAfterEditCount = 0;
 
     try {
       for (const item of rowsToSubmit) {
@@ -405,66 +417,112 @@ export default function BatchGarmentUploadSheet({
           prev.map((it) => (it.id === item.id ? { ...it, status: 'saving' } : it))
         );
         try {
-          const res = await apiFetch<{ garment?: GarmentRecord }>('/garments', {
-            method: 'POST',
-            headers: { 'X-Idempotency-Key': buildBatchRowMutationId(item.id) },
-            body: JSON.stringify(payload),
+          const result = await executeBatchRowSaveAttempt({
+            itemId: item.id,
+            editedPayload: payload,
+            targetOwner,
+            isWishlist: isWish,
+            store: rowAttemptsRef.current,
+            send: ({ mutationId, payloadJson }) =>
+              apiFetch<{ garment?: GarmentRecord }>('/garments', {
+                method: 'POST',
+                headers: { 'X-Idempotency-Key': mutationId },
+                body: payloadJson,
+              }),
           });
-          savedIdsRef.current.add(item.id);
-          outcomes.set(item.id, 'saved');
-          if (res?.garment) {
-            created.push(res.garment);
-          }
-          if (mountedRef.current && queueEpochRef.current === epoch) {
-            setItems((prev) =>
-              prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, lang) : it))
-            );
-          }
-        } catch (err) {
-          failedCount += 1;
-          outcomes.set(item.id, 'error');
-          if (mountedRef.current && queueEpochRef.current === epoch) {
-            const errMsg =
-              localizeApiMessage((err as Error)?.message, lang) ||
-              tx(lang, '저장하지 못했어요.', 'Save failed.');
-            setItems((prev) =>
-              prev.map((it) =>
-                it.id === item.id ? markBatchRowSaveFailed(it, errMsg, lang) : it
-              )
-            );
+          if (result.status === 'saved') {
+            savedIdsRef.current.add(item.id);
+            outcomes.set(item.id, 'saved');
+            if (result.usedFrozenAfterEdit) {
+              usedFrozenAfterEditCount += 1;
+            }
+            if (result.res?.garment) {
+              if (result.savedToWishlist) {
+                createdWishlist.push(result.res.garment);
+              } else {
+                createdCloset.push(result.res.garment);
+              }
+            }
+            if (mountedRef.current && queueEpochRef.current === epoch) {
+              setItems((prev) =>
+                prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, lang) : it))
+              );
+            }
+          } else {
+            failedCount += 1;
+            outcomes.set(item.id, 'error');
+            if (mountedRef.current && queueEpochRef.current === epoch) {
+              const errMsg =
+                localizeApiMessage((result.err as Error)?.message, lang) ||
+                tx(lang, '저장하지 못했어요.', 'Save failed.');
+              setItems((prev) =>
+                prev.map((it) =>
+                  it.id === item.id ? markBatchRowSaveFailed(it, errMsg, lang) : it
+                )
+              );
+            }
           }
         } finally {
           inFlightIdsRef.current.delete(item.id);
         }
       }
 
-      if (created.length > 0) {
+      const totalCreated = createdCloset.length + createdWishlist.length;
+      if (totalCreated > 0) {
         triggerHaptic('medium');
-        trackProductEvent('batch_upload_completed', {
-          count: created.length,
-          target: isWish ? 'wishlist' : 'closet',
-        });
-        onBatchRegistered?.(created, isWish);
-        if (failedCount > 0) {
+        if (createdCloset.length > 0) {
+          trackProductEvent('batch_upload_completed', {
+            count: createdCloset.length,
+            target: 'closet',
+          });
+          onBatchRegistered?.(createdCloset, false);
+        }
+        if (createdWishlist.length > 0) {
+          trackProductEvent('batch_upload_completed', {
+            count: createdWishlist.length,
+            target: 'wishlist',
+          });
+          onBatchRegistered?.(createdWishlist, true);
+        }
+        if (usedFrozenAfterEditCount > 0) {
+          showToast?.(
+            failedCount > 0
+              ? tx(
+                  lang,
+                  `${BATCH_FROZEN_SAVED_NOTICE.ko} ${failedCount}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
+                  `${BATCH_FROZEN_SAVED_NOTICE.en} ${failedCount} could not be saved. Try again.`
+                )
+              : tx(lang, BATCH_FROZEN_SAVED_NOTICE.ko, BATCH_FROZEN_SAVED_NOTICE.en)
+          );
+        } else if (failedCount > 0) {
           showToast?.(
             tx(
               lang,
-              `${created.length}벌 등록했어요. ${failedCount}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
-              `Added ${created.length} ${created.length === 1 ? 'item' : 'items'}. ${failedCount} could not be saved. Try again.`
+              `${totalCreated}벌 등록했어요. ${failedCount}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
+              `Added ${totalCreated} ${totalCreated === 1 ? 'item' : 'items'}. ${failedCount} could not be saved. Try again.`
+            )
+          );
+        } else if (createdCloset.length > 0 && createdWishlist.length > 0) {
+          showToast?.(
+            tx(
+              lang,
+              `${totalCreated}벌을 저장했어요 (옷장 ${createdCloset.length} · 위시리스트 ${createdWishlist.length}).`,
+              `Saved ${totalCreated} items (${createdCloset.length} closet · ${createdWishlist.length} wishlist).`
             )
           );
         } else {
+          const onlyWishlist = createdWishlist.length > 0;
           showToast?.(
-            isWish
+            onlyWishlist
               ? tx(
                   lang,
-                  `${created.length}벌을 위시리스트에 담았어요.`,
-                  `Saved ${created.length} ${created.length === 1 ? 'item' : 'items'} to wishlist.`
+                  `${totalCreated}벌을 위시리스트에 담았어요.`,
+                  `Saved ${totalCreated} ${totalCreated === 1 ? 'item' : 'items'} to wishlist.`
                 )
               : tx(
                   lang,
-                  `${created.length}벌을 옷장에 한 번에 등록했어요.`,
-                  `Added ${created.length} ${created.length === 1 ? 'item' : 'items'} to your closet.`
+                  `${totalCreated}벌을 옷장에 한 번에 등록했어요.`,
+                  `Added ${totalCreated} ${totalCreated === 1 ? 'item' : 'items'} to your closet.`
                 )
           );
         }
@@ -484,6 +542,8 @@ export default function BatchGarmentUploadSheet({
         analysisControllers.current.clear();
         savedIdsRef.current.clear();
         inFlightIdsRef.current.clear();
+        rowAttemptsRef.current.frozen.clear();
+        rowAttemptsRef.current.nextAttempt.clear();
         setItems([]);
         onClose();
       }

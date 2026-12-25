@@ -1343,40 +1343,69 @@ export default function App() {
   );
 
   const isSiteDemo = isSiteDemoUser(user);
+  const [outfitsReloadKey, setOutfitsReloadKey] = useState(0);
   const [demoOutfitsState, setDemoOutfitsState] = useState(
-    /** @type {{ closetOwner: string, list: any[] }} */ ({ closetOwner: '', list: [] })
+    /** @type {{ closetOwner: string, list: any[], loading: boolean, failed: boolean }} */ ({
+      closetOwner: '',
+      list: [],
+      loading: false,
+      failed: false,
+    })
   );
+  const handleRetryOutfits = useCallback(() => {
+    setOutfitsReloadKey((k) => k + 1);
+  }, []);
+  const shouldFetchOutfits =
+    activeTab === 'stats' || (isSiteDemo && refreshKey >= 0 && hasDemoOutfitOnlyWearLogs(activeCloset));
 
   useEffect(() => {
-    if (!isSiteDemo || !authReady || (showAuthScreen && !loginPortal)) {
-      setDemoOutfitsState({ closetOwner: '', list: [] });
+    if (!authReady || (showAuthScreen && !loginPortal)) {
+      setDemoOutfitsState({ closetOwner: '', list: [], loading: false, failed: false });
       return undefined;
     }
-    if (!hasDemoOutfitOnlyWearLogs(activeCloset)) {
+    if (!shouldFetchOutfits) {
       return undefined;
     }
     let cancelled = false;
+    setDemoOutfitsState((prev) => ({
+      closetOwner: activeCloset,
+      list: prev.closetOwner === activeCloset ? prev.list : [],
+      loading: true,
+      failed: false,
+    }));
     apiFetch(`/outfits?closet=${encodeURIComponent(activeCloset)}`)
-      .then(/** @param {{ outfits?: any[] }} res */ (res) => {
+      .then(/** @param {{ outfits?: any[], _fromOfflineCache?: boolean }} res */ (res) => {
         if (cancelled) return;
+        const hasValidList = Array.isArray(res?.outfits);
         setDemoOutfitsState({
           closetOwner: activeCloset,
-          list: Array.isArray(res?.outfits) ? res.outfits : [],
+          list: hasValidList ? res.outfits : [],
+          loading: false,
+          // 서버 대신 기기에 남은 목록이 왔으면 최신인지 알 수 없습니다.
+          failed: !hasValidList || Boolean(res?._fromOfflineCache),
         });
       })
       .catch(() => {
         if (!cancelled) {
-          setDemoOutfitsState({ closetOwner: activeCloset, list: [] });
+          setDemoOutfitsState({
+            closetOwner: activeCloset,
+            list: [],
+            loading: false,
+            failed: true,
+          });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [isSiteDemo, authReady, showAuthScreen, loginPortal, activeCloset, refreshKey]);
+  }, [shouldFetchOutfits, authReady, showAuthScreen, loginPortal, activeCloset, refreshKey, outfitsReloadKey]);
 
   const demoOutfitItemsMap = useMemo(
     () =>
-      isSiteDemo && demoOutfitsState.closetOwner === activeCloset
+      isSiteDemo &&
+      demoOutfitsState.closetOwner === activeCloset &&
+      !demoOutfitsState.loading &&
+      !demoOutfitsState.failed
         ? buildDemoOutfitItemsMap(demoOutfitsState.list)
         : null,
     [isSiteDemo, demoOutfitsState, activeCloset]
@@ -3425,6 +3454,16 @@ export default function App() {
               user={user}
               activeCloset={activeCloset}
               garments={activeDisplayGarments}
+              outfits={
+                demoOutfitsState.closetOwner === activeCloset ? demoOutfitsState.list : []
+              }
+              outfitsLoading={
+                demoOutfitsState.closetOwner !== activeCloset || demoOutfitsState.loading
+              }
+              outfitsFailed={
+                demoOutfitsState.closetOwner === activeCloset && demoOutfitsState.failed
+              }
+              onRetryOutfits={handleRetryOutfits}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}

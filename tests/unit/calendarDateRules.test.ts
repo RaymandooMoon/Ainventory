@@ -2,15 +2,19 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   FUTURE_WORN_ERROR_KO,
+  INVALID_DATE_ERROR_KO,
   evaluateCalendarEntrySelection,
   getLatestLocalToday,
   getLocalTodayIso,
   isFutureCalendarDate,
   isFutureWornDisallowed,
+  isValidIsoCalendarDate,
 } from '../../src/shared/calendarDateRules.js';
 import {
+  WEATHER_MAX_AGE_MS,
   buildCalendarDrawerInitialState,
   isUsableLiveWeather,
+  isWeatherFreshForDate,
   resolveDefaultWeatherFields,
   resolveDrawerWeatherOnDateChange,
   resolveWeatherVisual,
@@ -99,6 +103,14 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
     );
     assert.deepEqual(
       resolveDefaultWeatherFields({ condition: '알 수 없는 날씨', tempCurrent: 0 }),
+      empty
+    );
+    assert.deepEqual(
+      resolveDefaultWeatherFields(
+        { condition: '알 수 없는 날씨', tempCurrent: 0, date: '2026-12-25' },
+        '2026-12-25',
+        '2026-12-25'
+      ),
       { weatherKey: '', tempInput: '0' }
     );
     assert.equal(isUsableLiveWeather({ weatherUnavailable: true }), false);
@@ -106,11 +118,58 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
     assert.equal(isUsableLiveWeather({ condition: '맑음', tempCurrent: 10 }), true);
   });
 
-  it('fills live weather only on today and handles unedited vs hand-edited date changes', () => {
-    const liveWeather = { condition: '비 예보', tempCurrent: 13.4 };
+  it('fills live weather only on today when date matches or fetchedAt is under 3 hours old', () => {
     const today = '2026-12-25';
     const yesterday = '2026-12-24';
     const tomorrow = '2026-12-26';
+    const nowMs = Date.UTC(2026, 11, 25, 12, 0, 0);
+    const liveWeather = { condition: '비 예보', tempCurrent: 13.4, date: today };
+
+    assert.equal(isWeatherFreshForDate(liveWeather, today, nowMs), true);
+    assert.equal(isWeatherFreshForDate({ condition: '비 예보', tempCurrent: 13.4, date: yesterday }, today, nowMs), false);
+    assert.equal(isWeatherFreshForDate({ condition: '비 예보', tempCurrent: 13.4 }, today, nowMs), false);
+    assert.equal(
+      isWeatherFreshForDate(
+        { condition: '비 예보', tempCurrent: 13.4, fetchedAt: nowMs - (WEATHER_MAX_AGE_MS - 1000) },
+        today,
+        nowMs
+      ),
+      true
+    );
+    assert.equal(
+      isWeatherFreshForDate(
+        { condition: '비 예보', tempCurrent: 13.4, fetchedAt: nowMs - WEATHER_MAX_AGE_MS },
+        today,
+        nowMs
+      ),
+      false
+    );
+    assert.equal(
+      isWeatherFreshForDate(
+        { condition: '비 예보', tempCurrent: 13.4, fetchedAt: nowMs + 60_000 },
+        today,
+        nowMs
+      ),
+      false
+    );
+    assert.deepEqual(
+      resolveDefaultWeatherFields(
+        { condition: '비 예보', tempCurrent: 13.4, fetchedAt: nowMs - WEATHER_MAX_AGE_MS },
+        today,
+        today,
+        nowMs
+      ),
+      { weatherKey: '', tempInput: '' }
+    );
+    assert.deepEqual(
+      resolveDefaultWeatherFields(
+        { condition: '비 예보', tempCurrent: 13.4, fetchedAt: nowMs - 10_000 },
+        today,
+        today,
+        nowMs
+      ),
+      { weatherKey: 'rain', tempInput: '13' }
+    );
 
     assert.deepEqual(resolveDefaultWeatherFields(liveWeather, today, today), {
       weatherKey: 'rain',
@@ -237,7 +296,15 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
     assert.equal(rainy.condLabel, 'Rain');
   });
 
-  it('evaluates UTC+14 cutoff, future worn rule, and entry-selection rules', () => {
+  it('evaluates strict ISO calendar dates, UTC+14 cutoff, future worn rule, and entry-selection rules', () => {
+    assert.equal(isValidIsoCalendarDate('2026-12-25'), true);
+    assert.equal(isValidIsoCalendarDate('2024-02-29'), true);
+    assert.equal(isValidIsoCalendarDate('2026-02-29'), false);
+    assert.equal(isValidIsoCalendarDate('2026-02-30'), false);
+    assert.equal(isValidIsoCalendarDate('2026-04-31'), false);
+    assert.equal(isValidIsoCalendarDate('2026-13-01'), false);
+    assert.equal(isValidIsoCalendarDate('bad-date'), false);
+
     assert.equal(getLatestLocalToday(Date.UTC(2026, 11, 25, 9, 59, 0)), '2026-12-25');
     assert.equal(getLatestLocalToday(Date.UTC(2026, 11, 25, 10, 0, 0)), '2026-12-26');
 
@@ -355,6 +422,18 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
       assert.ok(memoEdited);
       assert.equal(memoEdited.note, 'updated memo');
       assert.equal(memoEdited.status, 'worn');
+
+      const invalidDateBlocked = saveDemoCalendarLog({
+        closet_owner: 'sample',
+        worn_date: '2026-02-30',
+        outfit_id: null,
+        status: 'planned',
+        item_ids: [1],
+        weather_summary: '',
+        temp_c: null,
+        note: 'invalid calendar date',
+      });
+      assert.equal(invalidDateBlocked, null);
     });
   });
 
@@ -423,6 +502,72 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
         new RegExp(FUTURE_WORN_ERROR_KO)
       );
       assert.equal(await getQueuedMutationCount(), queueBeforeReject);
+
+      await assert.rejects(
+        () =>
+          applyOptimisticLocalMutation(
+            '/calendar',
+            'POST',
+            { closet_owner: 'u1', worn_date: '2026-02-30', status: 'planned', item_ids: [1] },
+            true
+          ),
+        new RegExp(INVALID_DATE_ERROR_KO)
+      );
+      await assert.rejects(
+        () =>
+          applyOptimisticLocalMutation(
+            '/calendar/102',
+            'PATCH',
+            { worn_date: '2026-02-30' },
+            true
+          ),
+        new RegExp(INVALID_DATE_ERROR_KO)
+      );
+      assert.equal(await getQueuedMutationCount(), queueBeforeReject);
+
+      // Offline POST /garments requires category and stores omitted optional fields empty
+      await assert.rejects(
+        () =>
+          applyOptimisticLocalMutation(
+            '/garments',
+            'POST',
+            { closet_owner: 'u1', name: '미분류' },
+            true
+          ),
+        /카테고리/
+      );
+      assert.equal(await getQueuedMutationCount(), queueBeforeReject);
+
+      const createdGarmentRes = (await applyOptimisticLocalMutation(
+        '/garments',
+        'POST',
+        { closet_owner: 'u1', name: '코트', category: 'outer' },
+        true
+      )) as { garment: Record<string, unknown> };
+      assert.equal(createdGarmentRes.garment.subcategory, '');
+      assert.equal(createdGarmentRes.garment.fabric, '');
+      assert.equal(createdGarmentRes.garment.color_name, '');
+      assert.equal(createdGarmentRes.garment.color_hex, '');
+      assert.deepEqual(createdGarmentRes.garment.seasons, []);
+
+      // Offline wear uses shared costPerWear (null when price is 0/invalid, rounded when positive)
+      await writeCachedResponse('/garments?closet=u1', {
+        garments: [
+          { id: 201, closet_owner: 'u1', name: '가격없음', category: 'top', price: 0, wear_count: 0 },
+          { id: 202, closet_owner: 'u1', name: '가격있음', category: 'top', price: 100000, wear_count: 1 },
+        ],
+      });
+      const wornZero = (await applyOptimisticLocalMutation('/garments/201/wear', 'POST', {}, true)) as {
+        garment: { wear_count: number; cpw: number | null };
+      };
+      assert.equal(wornZero.garment.wear_count, 1);
+      assert.equal(wornZero.garment.cpw, null);
+
+      const wornPriced = (await applyOptimisticLocalMutation('/garments/202/wear', 'POST', {}, true)) as {
+        garment: { wear_count: number; cpw: number | null };
+      };
+      assert.equal(wornPriced.garment.wear_count, 2);
+      assert.equal(wornPriced.garment.cpw, 50000);
     } finally {
       await purgeAllLocalUserData();
     }

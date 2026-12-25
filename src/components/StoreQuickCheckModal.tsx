@@ -148,15 +148,17 @@ const QUICK_CATEGORY_OPTIONS: readonly QuickCategoryOption[] = [
 
 interface VisionAnalyzeResponse {
   ok?: boolean;
+  missing_fields?: string[];
   analysis?: {
-    category?: string;
-    subcategory?: string;
-    name_ko?: string;
-    name_en?: string;
-    color_name?: string;
-    color_hex?: string;
-    material?: string;
-    fit?: string;
+    category?: string | null;
+    subcategory?: string | null;
+    name_ko?: string | null;
+    name_en?: string | null;
+    color_name?: string | null;
+    color_hex?: string | null;
+    material?: string | null;
+    fit?: string | null;
+    missing_fields?: string[];
   };
 }
 
@@ -183,15 +185,17 @@ function hasKoreanBatchim(word: string): boolean {
   return (code - 0xac00) % 28 !== 0;
 }
 
-function normalizeQuickCategory(raw?: string | null): WardrobeCategoryKey {
-  const val = String(raw || '')
+function normalizeQuickCategory(raw?: string | null): WardrobeCategoryKey | null {
+  const val = String(raw ?? '')
     .trim()
     .toLowerCase();
+  if (!val) return null;
+  if (val === 'top' || val === 'tops' || val === 'onepiece' || val === 'dress') return 'top';
   if (val === 'outer' || val === 'outerwear') return 'outer';
   if (val === 'bottom' || val === 'bottoms') return 'bottom';
   if (val === 'shoes' || val === 'footwear') return 'shoes';
   if (val === 'accessory' || val === 'bag' || val === 'accessories') return 'accessory';
-  return 'top';
+  return null;
 }
 
 function defaultSubcategoryFor(category: WardrobeCategoryKey): string {
@@ -199,7 +203,8 @@ function defaultSubcategoryFor(category: WardrobeCategoryKey): string {
   return match ? match.defaultSubcategory : 'knit';
 }
 
-function categoryLabel(category: WardrobeCategoryKey, lang: string): string {
+function categoryLabel(category: WardrobeCategoryKey | null, lang: string): string {
+  if (!category) return lang === 'en' ? 'Item' : '아이템';
   const match = QUICK_CATEGORY_OPTIONS.find((opt) => opt.key === category);
   if (!match) return lang === 'en' ? 'Item' : '아이템';
   return lang === 'en' ? match.en : match.ko;
@@ -395,12 +400,12 @@ export default function StoreQuickCheckModal({
   const nameTouchedRef = useRef(false);
 
   const [viewTab, setViewTab] = useState<'check' | 'history'>('check');
-  const [selectedCategory, setSelectedCategory] = useState<WardrobeCategoryKey>('outer');
-  const [subcategory, setSubcategory] = useState<string>('jacket');
+  const [selectedCategory, setSelectedCategory] = useState<WardrobeCategoryKey | null>(null);
+  const [subcategory, setSubcategory] = useState<string>('');
   const [candidateName, setCandidateName] = useState<string>('');
   const [priceInput, setPriceInput] = useState<string>('');
-  const [colorName, setColorName] = useState<string>('차콜');
-  const [colorHex, setColorHex] = useState<string>('#3A3B3E');
+  const [colorName, setColorName] = useState<string>('');
+  const [colorHex, setColorHex] = useState<string>('');
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [processedImage, setProcessedImage] = useState<string>('');
   const [analyzing, setAnalyzing] = useState<boolean>(false);
@@ -480,6 +485,10 @@ export default function StoreQuickCheckModal({
     setAdjustOpen(false);
     setDecisionStatus(null);
     setAnalyzing(false);
+    setSelectedCategory(null);
+    setSubcategory('');
+    setColorName('');
+    setColorHex('');
     setCandidateName('');
     setPriceInput('');
   }, []);
@@ -540,10 +549,12 @@ export default function StoreQuickCheckModal({
       setPhotoPreview(compressedWebp);
 
       let nextImage = compressedWebp;
-      let nextCategory: WardrobeCategoryKey = selectedCategory;
-      let nextSubcategory = subcategory;
-      let nextColorName = colorName;
-      let nextColorHex = colorHex;
+      let nextCategory: WardrobeCategoryKey | null = categoryTouchedRef.current
+        ? selectedCategory
+        : null;
+      let nextSubcategory = categoryTouchedRef.current ? subcategory : '';
+      let nextColorName = '';
+      let nextColorHex = '';
       let nextName = candidateName.trim();
 
       setAnalyzeStatusText(
@@ -558,7 +569,7 @@ export default function StoreQuickCheckModal({
         if (cutoutRes.dominantColorHex) nextColorHex = cutoutRes.dominantColorHex;
         if (!categoryTouchedRef.current && cutoutRes.suggestedCategory) {
           nextCategory = normalizeQuickCategory(cutoutRes.suggestedCategory);
-          nextSubcategory = defaultSubcategoryFor(nextCategory);
+          nextSubcategory = nextCategory ? defaultSubcategoryFor(nextCategory) : '';
         }
         if (!nameTouchedRef.current && !nextName && cutoutRes.suggestedName) {
           nextName = cutoutRes.suggestedName;
@@ -583,29 +594,29 @@ export default function StoreQuickCheckModal({
           if (!mountedRef.current || runIdRef.current !== runId) return;
           const v = visionRes?.analysis;
           if (v) {
-            if (!categoryTouchedRef.current && v.category) {
+            if (!categoryTouchedRef.current) {
               nextCategory = normalizeQuickCategory(v.category);
-              nextSubcategory = v.subcategory || defaultSubcategoryFor(nextCategory);
-            } else if (v.subcategory) {
-              nextSubcategory = v.subcategory;
+              nextSubcategory =
+                nextCategory && typeof v.subcategory === 'string' ? v.subcategory.trim() : '';
+            } else {
+              nextSubcategory = typeof v.subcategory === 'string' ? v.subcategory.trim() : '';
             }
-            if (v.color_name) nextColorName = v.color_name;
-            if (v.color_hex) nextColorHex = v.color_hex;
+            nextColorName = typeof v.color_name === 'string' ? v.color_name.trim() : '';
+            nextColorHex = typeof v.color_hex === 'string' ? v.color_hex.trim() : '';
             if (!nameTouchedRef.current && !nextName) {
               const autoName = lang === 'en' ? v.name_en || v.name_ko : v.name_ko || v.name_en;
-              if (autoName) nextName = autoName;
+              if (autoName) nextName = String(autoName).trim();
             }
           }
         } catch {
-          // Graceful fallback: proceed immediately with local color + selected category
+          // Graceful fallback: proceed with detected fields or ask the member to pick a category
         }
       }
 
-      if (!nextName) {
-        nextName =
-          lang === 'en'
-            ? `${nextColorName} ${categoryLabel(nextCategory, 'en')}`
-            : `${nextColorName} ${categoryLabel(nextCategory, 'ko')}`;
+      if (!nextName && nextCategory) {
+        nextName = [nextColorName, categoryLabel(nextCategory, lang === 'en' ? 'en' : 'ko')]
+          .filter(Boolean)
+          .join(' ');
       }
 
       setSelectedCategory(nextCategory);
@@ -614,6 +625,17 @@ export default function StoreQuickCheckModal({
       setColorHex(nextColorHex);
       if (!nameTouchedRef.current) {
         setCandidateName(nextName);
+      }
+
+      if (!nextCategory) {
+        setErrorText(
+          tx(
+            lang,
+            '사진에서 종류를 확인하지 못했어요. 아래에서 카테고리를 선택해 주세요.',
+            "We couldn't detect the category from this photo. Pick a category below."
+          )
+        );
+        return;
       }
 
       setAnalyzeStatusText(
@@ -647,6 +669,16 @@ export default function StoreQuickCheckModal({
   const handleRecompare = async () => {
     const imgSource = processedImage || photoPreview || result?.candidate?.image_url || '';
     if (!imgSource || analyzing) return;
+    if (!selectedCategory) {
+      setErrorText(
+        tx(
+          lang,
+          '카테고리를 선택해 주세요.',
+          'Please pick a category.'
+        )
+      );
+      return;
+    }
     const runId = ++runIdRef.current;
     setAnalyzing(true);
     setErrorText('');
@@ -655,14 +687,14 @@ export default function StoreQuickCheckModal({
       const parsedPrice = Math.max(0, Number(String(priceInput).replace(/[^0-9]/g, '')) || 0);
       const resolvedName =
         candidateName.trim() ||
-        `${colorName} ${categoryLabel(selectedCategory, lang)}`;
+        [colorName.trim(), categoryLabel(selectedCategory, lang)].filter(Boolean).join(' ');
       await runShoppingAnalyze({
         imageData: imgSource,
         category: selectedCategory,
-        subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
+        subcategory: subcategory.trim(),
         name: resolvedName,
-        colorName,
-        colorHex,
+        colorName: colorName.trim(),
+        colorHex: colorHex.trim(),
         price: parsedPrice,
         runId,
       });
@@ -695,7 +727,10 @@ export default function StoreQuickCheckModal({
       }
       if (!mountedRef.current) return false;
       triggerHaptic('medium');
-      trackProductEvent('store_check_completed', { decision: 'skip', category: selectedCategory });
+      trackProductEvent('store_check_completed', {
+        decision: 'skip',
+        ...(selectedCategory ? { category: selectedCategory } : {}),
+      });
       const msg = tx(
         lang,
         '패스로 기록했어요. 중복 구매를 막았네요!',
@@ -718,6 +753,10 @@ export default function StoreQuickCheckModal({
 
   const handleRegisterBought = async () => {
     if (decisionBusy) return;
+    if (!selectedCategory) {
+      showToast?.(tx(lang, '카테고리를 선택해 주세요.', 'Please pick a category.'));
+      return;
+    }
     if (!guardUserPermission(user, 'btn:closet:add')) return;
 
     setDecisionBusy('bought');
@@ -726,7 +765,7 @@ export default function StoreQuickCheckModal({
       const resolvedName =
         candidateName.trim() ||
         result?.candidate?.candidate_name ||
-        `${colorName} ${categoryLabel(selectedCategory, lang)}`;
+        [colorName.trim(), categoryLabel(selectedCategory, lang)].filter(Boolean).join(' ');
       const frontImageData = processedImage || photoPreview || result?.candidate?.image_url || '';
 
       const createRes = await apiFetch<{ garment?: GarmentRecord }>('/garments', {
@@ -736,11 +775,11 @@ export default function StoreQuickCheckModal({
           save_target: 'closet',
           name: resolvedName,
           category: selectedCategory,
-          subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
-          color_name: colorName || '차콜',
-          color_hex: colorHex || '#3A3B3E',
+          subcategory: subcategory.trim(),
+          color_name: colorName.trim(),
+          color_hex: colorHex.trim(),
           price: parsedPrice,
-          seasons: ['봄', '가을'],
+          seasons: [],
           notes: tx(lang, '매장 확인 후 구매 등록', 'Registered after Store Quick Check'),
           image_data: frontImageData,
           custom_texture: true,
@@ -786,25 +825,25 @@ export default function StoreQuickCheckModal({
   const resolvedCandidateNameForUi =
     candidateName.trim() ||
     result?.candidate?.candidate_name ||
-    `${colorName} ${categoryLabel(selectedCategory, lang)}`;
+    [colorName.trim(), categoryLabel(selectedCategory, lang)].filter(Boolean).join(' ');
   const scannedThumbSrc = resolveAssetUrl(
     processedImage || photoPreview || result?.candidate?.image_url,
-    selectedCategory,
+    selectedCategory || 'top',
     subcategory
   );
   const ownedCountHint = garments.length;
 
   const triggerStudioTryWithSelectedPairing = () => {
-    if (!onTryInStudio) return;
+    if (!onTryInStudio || !selectedCategory) return;
     triggerHaptic('selection');
     const imageUrl = processedImage || photoPreview || result?.candidate?.image_url || '';
     onTryInStudio({
       candidate: {
         name: resolvedCandidateNameForUi,
         category: selectedCategory,
-        subcategory: subcategory || defaultSubcategoryFor(selectedCategory),
-        color_name: colorName || '차콜',
-        color_hex: colorHex || '#3A3B3E',
+        subcategory: subcategory.trim(),
+        color_name: colorName.trim(),
+        color_hex: colorHex.trim(),
         price: parsedPriceForUi,
         image_url: imageUrl,
       },
@@ -1062,6 +1101,18 @@ export default function StoreQuickCheckModal({
                   {errorText}
                 </div>
               ) : null}
+
+              {photoPreview ? (
+                <button
+                  type="button"
+                  className="store-check-btn-primary"
+                  data-store-check-compare-selected-btn="true"
+                  disabled={!selectedCategory || analyzing}
+                  onClick={() => void handleRecompare()}
+                >
+                  <span>{tx(lang, '선택한 종류로 비교하기', 'Compare Selected Category')}</span>
+                </button>
+              ) : null}
             </div>
           ) : (
             /* Step 2: Variant B Editorial Maison Story Report */
@@ -1097,48 +1148,50 @@ export default function StoreQuickCheckModal({
               </section>
 
               {/* Variant B KPI Strip, Partner Synergy & Interactive A2UI 1.0 Checklist Drawer */}
-              <StoreQuickCheckA2uiAccordion
-                checkId={result?.checkId ?? null}
-                serverMessages={result?.a2uiMessages}
-                candidateName={resolvedCandidateNameForUi}
-                category={selectedCategory}
-                subcategory={subcategory || defaultSubcategoryFor(selectedCategory)}
-                colorName={colorName || '차콜'}
-                colorHex={colorHex || '#3A3B3E'}
-                price={parsedPriceForUi || Number(result?.candidate?.price || 0)}
-                verdict={analysis.verdict}
-                similarCount={analysis.similarCount}
-                maxSimilarity={analysis.maxSimilarity}
-                compatibleCount={analysis.compatibleCount || 0}
-                estimatedCpw10Wears={analysis.estimatedCpw10Wears ?? null}
-                partnerInsight={analysis.partnerInsight ?? null}
-                similarItems={similarItems}
-                selectedPairingIdx={selectedPairingIdx}
-                selectedPairingLabel={
-                  activePairing
-                    ? localizePairingLabel(activePairing.label, selectedPairingIdx, lang)
-                    : undefined
-                }
-                selectedPairingGarmentIds={
-                  Array.isArray(activePairing?.existingItems)
-                    ? activePairing.existingItems
-                        .map((g) => Number(g.id))
-                        .filter((id) => Number.isSafeInteger(id) && id > 0)
-                    : []
-                }
-                decisionPassed={decisionStatus?.type === 'skip'}
-                garments={garments}
-                lang={lang === 'en' ? 'en' : 'ko'}
-                busy={decisionBusy !== null}
-                onSkipDecision={handleSkipDecision}
-                onTrySelectedPairing={onTryInStudio ? triggerStudioTryWithSelectedPairing : undefined}
-                onHighlightSimilarGarment={(gid) => {
-                  const target =
-                    document.querySelector(`[data-store-check-similar-card="${gid}"]`) ||
-                    document.querySelector('[data-store-check-pairing-section="true"]');
-                  target?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-                }}
-              />
+              {selectedCategory ? (
+                <StoreQuickCheckA2uiAccordion
+                  checkId={result?.checkId ?? null}
+                  serverMessages={result?.a2uiMessages}
+                  candidateName={resolvedCandidateNameForUi}
+                  category={selectedCategory}
+                  subcategory={subcategory.trim()}
+                  colorName={colorName.trim()}
+                  colorHex={colorHex.trim()}
+                  price={parsedPriceForUi || Number(result?.candidate?.price || 0)}
+                  verdict={analysis.verdict}
+                  similarCount={analysis.similarCount}
+                  maxSimilarity={analysis.maxSimilarity}
+                  compatibleCount={analysis.compatibleCount || 0}
+                  estimatedCpw10Wears={analysis.estimatedCpw10Wears ?? null}
+                  partnerInsight={analysis.partnerInsight ?? null}
+                  similarItems={similarItems}
+                  selectedPairingIdx={selectedPairingIdx}
+                  selectedPairingLabel={
+                    activePairing
+                      ? localizePairingLabel(activePairing.label, selectedPairingIdx, lang)
+                      : undefined
+                  }
+                  selectedPairingGarmentIds={
+                    Array.isArray(activePairing?.existingItems)
+                      ? activePairing.existingItems
+                          .map((g) => Number(g.id))
+                          .filter((id) => Number.isSafeInteger(id) && id > 0)
+                      : []
+                  }
+                  decisionPassed={decisionStatus?.type === 'skip'}
+                  garments={garments}
+                  lang={lang === 'en' ? 'en' : 'ko'}
+                  busy={decisionBusy !== null}
+                  onSkipDecision={handleSkipDecision}
+                  onTrySelectedPairing={onTryInStudio ? triggerStudioTryWithSelectedPairing : undefined}
+                  onHighlightSimilarGarment={(gid) => {
+                    const target =
+                      document.querySelector(`[data-store-check-similar-card="${gid}"]`) ||
+                      document.querySelector('[data-store-check-pairing-section="true"]');
+                    target?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                  }}
+                />
+              ) : null}
 
               {decisionStatus ? (
                 <div

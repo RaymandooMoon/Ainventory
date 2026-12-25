@@ -1,6 +1,6 @@
 import { Cloud, CloudRain, CloudSun, Snowflake, Sun } from 'lucide-react';
 import { getCurrentLookItemIds } from '../../services/currentLook.ts';
-import { isFutureCalendarDate } from '../../shared/calendarDateRules.js';
+import { isFutureCalendarDate, isValidIsoCalendarDate } from '../../shared/calendarDateRules.js';
 import { filterActiveClosetGarments } from '../../shared/garmentStatus.js';
 import {
   localizeCalendarNote,
@@ -44,7 +44,36 @@ export function isUsableLiveWeather(liveWeather) {
   );
 }
 
-export function resolveDefaultWeatherFields(liveWeather, selectedDate = '', todayStr = '') {
+export const WEATHER_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+
+export function isWeatherFreshForDate(liveWeather, targetDate = '', nowMs = Date.now()) {
+  if (!liveWeather || typeof liveWeather !== 'object') return false;
+  const rawDate = typeof liveWeather.date === 'string' ? liveWeather.date.trim() : '';
+  if (rawDate) {
+    const normalizedWeatherDate = rawDate.slice(0, 10);
+    const normalizedTarget = String(targetDate || '').trim().slice(0, 10);
+    if (!isValidIsoCalendarDate(normalizedWeatherDate)) return false;
+    if (!normalizedTarget || !isValidIsoCalendarDate(normalizedTarget)) return false;
+    return normalizedWeatherDate === normalizedTarget;
+  }
+  const rawFetchedAt = liveWeather.fetchedAt;
+  let fetchedMs = Number.NaN;
+  if (typeof rawFetchedAt === 'number' && Number.isFinite(rawFetchedAt)) {
+    fetchedMs = rawFetchedAt;
+  } else if (typeof rawFetchedAt === 'string' && rawFetchedAt.trim()) {
+    fetchedMs = Date.parse(rawFetchedAt.trim());
+  }
+  if (!Number.isFinite(fetchedMs)) return false;
+  const ageMs = nowMs - fetchedMs;
+  return ageMs >= 0 && ageMs < WEATHER_MAX_AGE_MS;
+}
+
+export function resolveDefaultWeatherFields(
+  liveWeather,
+  selectedDate = '',
+  todayStr = '',
+  nowMs = Date.now()
+) {
   const normalizedSelected = String(selectedDate || '').trim().slice(0, 10);
   const normalizedToday = String(todayStr || '').trim().slice(0, 10);
   if (normalizedSelected || normalizedToday) {
@@ -57,6 +86,9 @@ export function resolveDefaultWeatherFields(liveWeather, selectedDate = '', toda
     }
   }
   if (!isUsableLiveWeather(liveWeather)) {
+    return { weatherKey: '', tempInput: '' };
+  }
+  if (!isWeatherFreshForDate(liveWeather, normalizedToday || normalizedSelected, nowMs)) {
     return { weatherKey: '', tempInput: '' };
   }
   const weatherKey = inferWeatherKey(
@@ -88,7 +120,7 @@ export function resolveDefaultWeatherFields(liveWeather, selectedDate = '', toda
 }
 
 /**
- * @param {{ isNewEntry?: boolean, weatherEditedByHand?: boolean, currentWeatherKey?: string, currentTempInput?: string, nextDate?: string, todayStr?: string, liveWeather?: Record<string, any> | null }} [params]
+ * @param {{ isNewEntry?: boolean, weatherEditedByHand?: boolean, currentWeatherKey?: string, currentTempInput?: string, nextDate?: string, todayStr?: string, liveWeather?: Record<string, any> | null, nowMs?: number }} [params]
  */
 export function resolveDrawerWeatherOnDateChange({
   isNewEntry = true,
@@ -98,6 +130,7 @@ export function resolveDrawerWeatherOnDateChange({
   nextDate = '',
   todayStr = '',
   liveWeather = null,
+  nowMs = Date.now(),
 } = {}) {
   if (!isNewEntry || weatherEditedByHand) {
     return {
@@ -105,7 +138,7 @@ export function resolveDrawerWeatherOnDateChange({
       tempInput: String(currentTempInput ?? ''),
     };
   }
-  return resolveDefaultWeatherFields(liveWeather, nextDate, todayStr);
+  return resolveDefaultWeatherFields(liveWeather, nextDate, todayStr, nowMs);
 }
 
 export function parseIsoDateLocal(dateStr) {

@@ -62,15 +62,16 @@ export interface BatchUploadQueueItem {
 }
 
 export interface VisionGarmentAnalysis {
-  name_ko?: string;
-  name_en?: string;
-  brand?: string;
-  category?: string;
-  subcategory?: string;
-  color_name?: string;
-  color_hex?: string;
-  material?: string;
-  seasons?: string[];
+  name_ko?: string | null;
+  name_en?: string | null;
+  brand?: string | null;
+  category?: string | null;
+  subcategory?: string | null;
+  color_name?: string | null;
+  color_hex?: string | null;
+  material?: string | null;
+  seasons?: string[] | null;
+  missing_fields?: string[];
 }
 
 export interface BatchRowCounts {
@@ -359,12 +360,164 @@ export function shouldCloseBatchSheetAfterSubmit(
   return items.every((item) => item.status === 'saved');
 }
 
-export function buildBatchRowMutationId(itemId: string): string {
-  const safe = String(itemId || '')
-    .replace(/[^A-Za-z0-9_.:-]/g, '_')
-    .slice(0, 110);
-  const candidate = `batch_save_${safe || 'item'}`;
+export const BATCH_FROZEN_SAVED_NOTICE = {
+  ko: '이전 요청이 먼저 저장되어 기존 내용과 옷장으로 등록되었어요.',
+  en: 'Your earlier request had already saved using the previous details and closet.',
+} as const;
+
+export interface BatchRowFrozenAttempt {
+  mutationId: string;
+  targetOwner: string;
+  isWishlist: boolean;
+  payload: Record<string, unknown>;
+  payloadJson: string;
+  outcome: 'in_flight' | 'unknown';
+  attemptNumber: number;
+}
+
+export interface BatchRowAttemptStore {
+  frozen: Map<string, BatchRowFrozenAttempt>;
+  nextAttempt: Map<string, number>;
+}
+
+export type BatchRowSaveAttemptResult<TRes> =
+  | {
+      status: 'saved';
+      res: TRes;
+      savedToWishlist: boolean;
+      savedTargetOwner: string;
+      usedFrozenAfterEdit: boolean;
+    }
+  | {
+      status: 'error';
+      err: unknown;
+      definiteRefusal: boolean;
+    };
+
+export function createBatchRowAttemptStore(): BatchRowAttemptStore {
+  return {
+    frozen: new Map<string, BatchRowFrozenAttempt>(),
+    nextAttempt: new Map<string, number>(),
+  };
+}
+
+export function buildBatchRowMutationId(itemId: string, attemptNumber = 0): string {
+  const safeBase = String(itemId || '').replace(/[^A-Za-z0-9_.:-]/g, '_');
+  const attempt = Math.max(0, Math.floor(Number(attemptNumber) || 0));
+  const candidate =
+    attempt > 0
+      ? `batch_save_${(safeBase || 'item').slice(0, 100)}_a${attempt}`
+      : `batch_save_${(safeBase || 'item').slice(0, 110)}`;
   return candidate.length >= 8 ? candidate : `${candidate}_000000`.slice(0, 12);
+}
+
+/**
+ * Distinguishes definite server refusals (4xx that resolved without timeout/in-progress)
+ * from unknown outcomes (network errors, timeouts, 5xx, 409 IDEMPOTENCY_IN_PROGRESS).
+ */
+export function isDefiniteClientRefusal(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as {
+    status?: unknown;
+    isTimeout?: unknown;
+    isBackendUnavailable?: unknown;
+    code?: unknown;
+    data?: { code?: unknown } | null;
+  };
+  if (e.isTimeout === true || e.isBackendUnavailable === true) return false;
+  const status = Number(e.status);
+  if (!Number.isInteger(status) || status < 400 || status >= 500 || status === 408) {
+    return false;
+  }
+  const code = String(e.data?.code ?? e.code ?? '');
+  if (status === 409 && code === 'IDEMPOTENCY_IN_PROGRESS') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Sends a batch row save while preserving the exact frozen payload & closet on retries
+ * after an unknown outcome (network drop / 5xx). If the member edited the row or changed
+ * the closet after an unknown outcome, the frozen payload is probed first; a new key with
+ * the edited payload is only sent after a definite 4xx refusal.
+ */
+export async function executeBatchRowSaveAttempt<TRes>(input: {
+  itemId: string;
+  editedPayload: Record<string, unknown>;
+  targetOwner: string;
+  isWishlist: boolean;
+  store: BatchRowAttemptStore;
+  send: (args: { mutationId: string; payloadJson: string }) => Promise<TRes>;
+}): Promise<BatchRowSaveAttemptResult<TRes>> {
+  const { itemId, editedPayload, targetOwner, isWishlist, store, send } = input;
+  const editedPayloadJson = JSON.stringify(editedPayload);
+  const existing = store.frozen.get(itemId);
+
+  if (existing && existing.outcome === 'unknown') {
+    const editedAfterUnknown =
+      editedPayloadJson !== existing.payloadJson ||
+      targetOwner !== existing.targetOwner ||
+      isWishlist !== existing.isWishlist;
+    existing.outcome = 'in_flight';
+    try {
+      const res = await send({
+        mutationId: existing.mutationId,
+        payloadJson: existing.payloadJson,
+      });
+      store.frozen.delete(itemId);
+      return {
+        status: 'saved',
+        res,
+        savedToWishlist: existing.isWishlist,
+        savedTargetOwner: existing.targetOwner,
+        usedFrozenAfterEdit: editedAfterUnknown,
+      };
+    } catch (err) {
+      if (!isDefiniteClientRefusal(err)) {
+        existing.outcome = 'unknown';
+        return { status: 'error', err, definiteRefusal: false };
+      }
+      store.nextAttempt.set(itemId, existing.attemptNumber + 1);
+      store.frozen.delete(itemId);
+      if (!editedAfterUnknown) {
+        return { status: 'error', err, definiteRefusal: true };
+      }
+    }
+  }
+
+  const attemptNumber = store.nextAttempt.get(itemId) ?? 0;
+  const mutationId = buildBatchRowMutationId(itemId, attemptNumber);
+  const frozen: BatchRowFrozenAttempt = {
+    mutationId,
+    targetOwner,
+    isWishlist,
+    payload: editedPayload,
+    payloadJson: editedPayloadJson,
+    outcome: 'in_flight',
+    attemptNumber,
+  };
+  store.frozen.set(itemId, frozen);
+
+  try {
+    const res = await send({ mutationId, payloadJson: editedPayloadJson });
+    store.frozen.delete(itemId);
+    return {
+      status: 'saved',
+      res,
+      savedToWishlist: isWishlist,
+      savedTargetOwner: targetOwner,
+      usedFrozenAfterEdit: false,
+    };
+  } catch (err) {
+    if (isDefiniteClientRefusal(err)) {
+      store.nextAttempt.set(itemId, attemptNumber + 1);
+      store.frozen.delete(itemId);
+      return { status: 'error', err, definiteRefusal: true };
+    }
+    frozen.outcome = 'unknown';
+    return { status: 'error', err, definiteRefusal: false };
+  }
 }
 
 /**

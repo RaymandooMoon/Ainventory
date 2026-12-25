@@ -99,8 +99,9 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
-function normalizeMaterial(raw) {
+function normalizeMaterial(raw, fallback = 'Fabric') {
   const val = String(raw || '').trim();
+  if (!val) return fallback;
   if (ALLOWED_MATERIALS.has(val)) return val;
   const lower = val.toLowerCase();
   if (lower.includes('corduroy') || lower.includes('코듀로이') || lower.includes('골덴')) return 'Corduroy';
@@ -116,7 +117,7 @@ function normalizeMaterial(raw) {
   if (lower.includes('fleece') || lower.includes('플리스') || lower.includes('기모')) return 'Fleece';
   if (lower.includes('cotton') || lower.includes('면') || lower.includes('코튼') || lower.includes('chino')) return 'Cotton';
   if (lower.includes('poly') || lower.includes('폴리')) return 'Polyester';
-  return 'Fabric';
+  return fallback;
 }
 
 function parseJsonLoose(rawText) {
@@ -591,13 +592,23 @@ export async function analyzeGarmentPhotos({
     throw err;
   }
 
-  const category = ALLOWED_CATEGORIES.has(String(parsed.category || '').toLowerCase())
-    ? String(parsed.category).toLowerCase()
-    : 'top';
+  const rawCategory = String(parsed.category || '').trim().toLowerCase();
+  const category = ALLOWED_CATEGORIES.has(rawCategory) ? rawCategory : null;
+  const subcategory = String(parsed.subcategory || '').trim().toLowerCase();
+  const colorName = String(parsed.color_name || '').trim().slice(0, 32);
+  const colorHex = normalizeHex(parsed.color_hex, '');
+  const material = normalizeMaterial(parsed.material, '');
   const rawSeasons = Array.isArray(parsed.seasons)
     ? parsed.seasons.filter((s) => ALLOWED_SEASONS.has(s))
     : [];
-  const seasons = rawSeasons.length > 0 ? [...new Set(rawSeasons)] : ['봄', '가을'];
+  const seasons = [...new Set(rawSeasons)];
+  const missingFields = [];
+  if (!category) missingFields.push('category');
+  if (!subcategory) missingFields.push('subcategory');
+  if (!colorName) missingFields.push('color_name');
+  if (!colorHex) missingFields.push('color_hex');
+  if (!material) missingFields.push('material');
+  if (seasons.length === 0) missingFields.push('seasons');
   const thickness = ALLOWED_THICKNESS.has(parsed.thickness) ? parsed.thickness : 'medium';
   const fit = ALLOWED_FITS.has(parsed.fit) ? parsed.fit : 'regular';
   const textureFeel = ALLOWED_TEXTURES.has(parsed.texture_feel) ? parsed.texture_feel : 'soft';
@@ -656,14 +667,15 @@ export async function analyzeGarmentPhotos({
     name_ko: String(parsed.name_ko || '').trim().slice(0, 120) || '새 아이템',
     name_en: String(parsed.name_en || '').trim().slice(0, 120) || 'New Garment',
     category,
-    subcategory: String(parsed.subcategory || '').trim().toLowerCase() || (category === 'bottom' ? 'trousers' : 'knit'),
-    color_name: String(parsed.color_name || '차콜').trim().slice(0, 32),
-    color_hex: normalizeHex(parsed.color_hex, '#3B3D42'),
-    material: normalizeMaterial(parsed.material),
+    subcategory,
+    color_name: colorName,
+    color_hex: colorHex,
+    material,
     material_composition: String(parsed.material_composition || '').trim().slice(0, 140),
     texture_feel: textureFeel,
     fit,
     seasons,
+    missing_fields: missingFields,
     thickness,
     min_temp: clampInt(parsed.min_temp, -20, 35, 8),
     max_temp: clampInt(parsed.max_temp, -10, 42, 22),

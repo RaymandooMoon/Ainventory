@@ -35,15 +35,30 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
   });
 
   it('auto-populates liveWeather in CalendarSlideOverDrawer.jsx when logging new entries', () => {
+    const today = '2026-12-25';
     assert.deepEqual(resolveDefaultWeatherFields(null), { weatherKey: '', tempInput: '' });
     assert.deepEqual(resolveDefaultWeatherFields({ condition: '비 예보', tempCurrent: 13.4 }), {
-      weatherKey: 'rain',
-      tempInput: '13',
+      weatherKey: '',
+      tempInput: '',
     });
-    assert.deepEqual(resolveDefaultWeatherFields({ condition: '구름 조금', tempMin: 8, tempMax: 18 }), {
-      weatherKey: 'partly',
-      tempInput: '13',
-    });
+    assert.deepEqual(
+      resolveDefaultWeatherFields({ condition: '비 예보', tempCurrent: 13.4, date: today }, today, today),
+      {
+        weatherKey: 'rain',
+        tempInput: '13',
+      }
+    );
+    assert.deepEqual(
+      resolveDefaultWeatherFields(
+        { condition: '구름 조금', tempMin: 8, tempMax: 18, date: today },
+        today,
+        today
+      ),
+      {
+        weatherKey: 'partly',
+        tempInput: '13',
+      }
+    );
 
     const src = readRepoFile('src/components/calendar/CalendarSlideOverDrawer.jsx');
     assert.match(src, /resolveDefaultWeatherFields/);
@@ -159,7 +174,11 @@ it('skips removed photos during preparation and aborts only the removed request'
   const { handleSelectFiles, handleRemoveItem } = runInNewContext(
     stripTypeScriptTypes(handlers) + '\n;({ handleSelectFiles, handleRemoveItem })',
     {
-      ...rows, submittingRef: ref(false), savedIdsRef: ref(new Set()), inFlightIdsRef: ref(new Set()),
+      ...rows,
+      submittingRef: ref(false),
+      savedIdsRef: ref(new Set()),
+      inFlightIdsRef: ref(new Set()),
+      rowAttemptsRef: ref(rows.createBatchRowAttemptStore()),
       AbortController, analysisControllers: { current: controllers }, mountedRef: { current: true },
       queueEpochRef: { current: 0 }, useCallback: (fn: unknown) => fn, lang: 'en', items: [],
       submitting: false, PROCESSING_CONCURRENCY: 2, MAX_BATCH_UPLOAD_ITEMS: 10,

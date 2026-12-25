@@ -7,10 +7,13 @@ import {
   applyVisionAnalysisResult,
   buildBatchGarmentPayload,
   buildBatchRowMutationId,
+  createBatchRowAttemptStore,
   createEmptyBatchRow,
+  executeBatchRowSaveAttempt,
   getBatchRowCounts,
   getSubmittableBatchRows,
   isBatchRowSubmittable,
+  isDefiniteClientRefusal,
   markBatchRowReadFailed,
   markBatchRowSaveFailed,
   markBatchRowSaved,
@@ -297,4 +300,126 @@ test('buildBatchGarmentPayload omits empty subcategory, sends empty colour/mater
     buildBatchRowMutationId('batch-123'),
     buildBatchRowMutationId('batch-123')
   );
+  assert.notEqual(
+    buildBatchRowMutationId('batch-123', 0),
+    buildBatchRowMutationId('batch-123', 1)
+  );
+});
+
+test('isDefiniteClientRefusal treats only resolved non-408 non-in-progress 4xx errors as definite refusals', () => {
+  assert.equal(isDefiniteClientRefusal({ status: 400 }), true);
+  assert.equal(isDefiniteClientRefusal({ status: 409, data: { code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' } }), true);
+  assert.equal(isDefiniteClientRefusal({ status: 422 }), true);
+
+  assert.equal(isDefiniteClientRefusal({ status: 408 }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 409, data: { code: 'IDEMPOTENCY_IN_PROGRESS' } }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 500 }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 503 }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 400, isTimeout: true }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 400, isBackendUnavailable: true }), false);
+  assert.equal(isDefiniteClientRefusal(new Error('network drop')), false);
+});
+
+test('executeBatchRowSaveAttempt probes frozen payload and closet after unknown error before accepting edits', async () => {
+  const store = createBatchRowAttemptStore();
+  const calls: Array<{ mutationId: string; payloadJson: string }> = [];
+  const firstPayload = { closet_owner: 'closet_a', name: '초안 코트', category: 'outer' };
+  const editedPayload = { closet_owner: 'wish_a', name: '수정 코트', category: 'top' };
+
+  // 1) Initial attempt fails with network error (unknown outcome)
+  const first = await executeBatchRowSaveAttempt({
+    itemId: 'row-1',
+    editedPayload: firstPayload,
+    targetOwner: 'closet_a',
+    isWishlist: false,
+    store,
+    send: async (args) => {
+      calls.push(args);
+      throw new Error('connection lost');
+    },
+  });
+  assert.equal(first.status, 'error');
+  assert.equal(first.definiteRefusal, false);
+  assert.equal(calls.length, 1);
+
+  // 2) Member edits row & switches closet, then retries -> server still returns 500: must keep frozen payload and never send edited payload
+  const stillUnknown = await executeBatchRowSaveAttempt({
+    itemId: 'row-1',
+    editedPayload,
+    targetOwner: 'wish_a',
+    isWishlist: true,
+    store,
+    send: async (args) => {
+      calls.push(args);
+      throw Object.assign(new Error('boom'), { status: 500 });
+    },
+  });
+  assert.equal(stillUnknown.status, 'error');
+  assert.equal(stillUnknown.definiteRefusal, false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].mutationId, calls[0].mutationId);
+  assert.equal(calls[1].payloadJson, JSON.stringify(firstPayload));
+
+  // 3) Next retry with edited values probes frozen payload and succeeds (2xx) -> reports original closet and usedFrozenAfterEdit
+  const savedFrozen = await executeBatchRowSaveAttempt({
+    itemId: 'row-1',
+    editedPayload,
+    targetOwner: 'wish_a',
+    isWishlist: true,
+    store,
+    send: async (args) => {
+      calls.push(args);
+      return { garment: { id: 77 } };
+    },
+  });
+  assert.equal(savedFrozen.status, 'saved');
+  if (savedFrozen.status === 'saved') {
+    assert.equal(savedFrozen.savedToWishlist, false);
+    assert.equal(savedFrozen.savedTargetOwner, 'closet_a');
+    assert.equal(savedFrozen.usedFrozenAfterEdit, true);
+  }
+  assert.equal(calls[2].mutationId, calls[0].mutationId);
+  assert.equal(calls[2].payloadJson, JSON.stringify(firstPayload));
+  assert.equal(store.frozen.size, 0);
+
+  // 4) Separate row: unknown -> edited -> frozen probe returns definite 4xx -> immediately sends edited payload with a NEW key
+  const calls2: Array<{ mutationId: string; payloadJson: string }> = [];
+  await executeBatchRowSaveAttempt({
+    itemId: 'row-2',
+    editedPayload: firstPayload,
+    targetOwner: 'closet_a',
+    isWishlist: false,
+    store,
+    send: async (args) => {
+      calls2.push(args);
+      throw Object.assign(new Error('in progress'), {
+        status: 409,
+        data: { code: 'IDEMPOTENCY_IN_PROGRESS' },
+      });
+    },
+  });
+  const recoveredWithEdit = await executeBatchRowSaveAttempt({
+    itemId: 'row-2',
+    editedPayload,
+    targetOwner: 'wish_a',
+    isWishlist: true,
+    store,
+    send: async (args) => {
+      calls2.push(args);
+      if (calls2.length === 2) {
+        throw Object.assign(new Error('bad request'), { status: 400 });
+      }
+      return { garment: { id: 88 } };
+    },
+  });
+  assert.equal(recoveredWithEdit.status, 'saved');
+  assert.equal(calls2.length, 3);
+  assert.equal(calls2[1].mutationId, calls2[0].mutationId);
+  assert.equal(calls2[1].payloadJson, JSON.stringify(firstPayload));
+  assert.notEqual(calls2[2].mutationId, calls2[0].mutationId);
+  assert.equal(calls2[2].payloadJson, JSON.stringify(editedPayload));
+  if (recoveredWithEdit.status === 'saved') {
+    assert.equal(recoveredWithEdit.savedToWishlist, true);
+    assert.equal(recoveredWithEdit.usedFrozenAfterEdit, false);
+  }
 });

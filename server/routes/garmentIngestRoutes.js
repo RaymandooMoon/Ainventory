@@ -164,7 +164,11 @@ export function registerGarmentIngestRoutes(router, deps) {
         tagImages: tag_images,
         lang: lang === 'en' ? 'en' : 'ko',
       });
-      res.json({ ok: true, analysis });
+      res.json({
+        ok: true,
+        analysis,
+        missing_fields: Array.isArray(analysis?.missing_fields) ? analysis.missing_fields : [],
+      });
     } catch (err) {
       const status = Number(err?.status) || 500;
       const safeClientMsg =

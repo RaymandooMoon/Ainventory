@@ -221,12 +221,12 @@ function AddGarmentForm({
   );
 
   // Step 1: Core attributes
-  const [category, setCategory] = useState(() => initialDraft?.category ?? 'bottom');
-  const [subcategory, setSubcategory] = useState(() => initialDraft?.subcategory ?? 'trousers');
+  const [category, setCategory] = useState(() => initialDraft?.category ?? '');
+  const [subcategory, setSubcategory] = useState(() => initialDraft?.subcategory ?? '');
   const [name, setName] = useState(() => initialDraft?.name ?? '');
-  const [colorName, setColorName] = useState(() => initialDraft?.colorName ?? '차콜');
-  const [colorHex, setColorHex] = useState(() => initialDraft?.colorHex ?? '#3B3D42');
-  const [material, setMaterial] = useState(() => initialDraft?.material ?? 'Cotton');
+  const [colorName, setColorName] = useState(() => initialDraft?.colorName ?? '');
+  const [colorHex, setColorHex] = useState(() => initialDraft?.colorHex ?? '');
+  const [material, setMaterial] = useState(() => initialDraft?.material ?? '');
   const [textureFeel, setTextureFeel] = useState(() => initialDraft?.textureFeel ?? 'soft');
   const [fit, setFit] = useState(() => initialDraft?.fit ?? 'relaxed');
   const [hasStrap, setHasStrap] = useState(() =>
@@ -239,9 +239,7 @@ function AddGarmentForm({
   // Step 2: Wearing details, seasons, mood, fit note
   const [garmentDetails, setGarmentDetails] = useState(() => initialDraft?.garmentDetails ?? {});
   const [seasons, setSeasons] = useState(() =>
-    Array.isArray(initialDraft?.seasons) && initialDraft.seasons.length > 0
-      ? [...initialDraft.seasons]
-      : ['봄', '가을']
+    Array.isArray(initialDraft?.seasons) ? [...initialDraft.seasons] : []
   );
   const [thickness, setThickness] = useState(() => initialDraft?.thickness ?? 'medium');
   const [waterResistant, setWaterResistant] = useState(() =>
@@ -455,15 +453,16 @@ function AddGarmentForm({
   const handleSelectCategory = (nextCat, userTriggered = true) => {
     if (userTriggered) markDirty('category');
     setCategory(nextCat);
+    if (!userTriggered) return;
     if (nextCat === 'accessory') {
       setSubcategory('bag');
       const inferred = inferBagCarrySpec({ category: 'accessory', subcategory: 'bag' });
       setHasStrap(Boolean(inferred.has_strap));
       setBagCarryStyle(inferred.bag_carry_style || 'shoulder');
-      if (userTriggered && !dirtyFieldsRef.current.has('material')) setMaterial('Leather');
+      if (!dirtyFieldsRef.current.has('material')) setMaterial('Leather');
     } else if (nextCat === 'jewelry') {
       setSubcategory('necklace');
-      if (userTriggered && !dirtyFieldsRef.current.has('material')) setMaterial('18K Yellow Gold');
+      if (!dirtyFieldsRef.current.has('material')) setMaterial('18K Yellow Gold');
     } else {
       const defaults = SUBCATEGORY_OPTIONS_BY_CATEGORY[nextCat];
       if (defaults?.[0]) setSubcategory(defaults[0].key);
@@ -743,31 +742,50 @@ function AddGarmentForm({
           }),
         });
         if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-        const a = res?.analysis;
+        const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
         if (!a) {
           setAnalysisStatus('fallback');
           return;
         }
 
         const dirty = dirtyFieldsRef.current;
-        if (!dirty.has('category') && a.category) {
-          handleSelectCategory(a.category, false);
+        if (!dirty.has('category')) {
+          if (a.category) handleSelectCategory(a.category, false);
+          else if ('category' in a) setCategory('');
         }
-        if (!dirty.has('subcategory') && a.subcategory) {
-          setSubcategory(a.subcategory);
+        if (!dirty.has('subcategory')) {
+          if (typeof a.subcategory === 'string' && a.subcategory.trim()) {
+            setSubcategory(a.subcategory.trim());
+          } else if ('subcategory' in a) {
+            setSubcategory('');
+          }
         }
         if (!dirty.has('name')) {
           const suggested = lang === 'en' ? a.name_en || a.name_ko : a.name_ko || a.name_en;
           if (suggested) setName(suggested);
         }
         if (!dirty.has('color')) {
-          if (a.color_name) setColorName(a.color_name);
-          if (a.color_hex) setColorHex(a.color_hex);
+          if ('color_name' in a) {
+            setColorName(typeof a.color_name === 'string' ? a.color_name.trim() : '');
+          } else if (a.color_name) {
+            setColorName(a.color_name);
+          }
+          if ('color_hex' in a) {
+            setColorHex(typeof a.color_hex === 'string' ? a.color_hex.trim() : '');
+          } else if (a.color_hex) {
+            setColorHex(a.color_hex);
+          }
         }
-        if (!dirty.has('material') && a.material) setMaterial(a.material);
+        if (!dirty.has('material')) {
+          if ('material' in a) {
+            setMaterial(typeof a.material === 'string' ? a.material.trim() : '');
+          } else if (a.material) {
+            setMaterial(a.material);
+          }
+        }
         if (!dirty.has('textureFeel') && a.texture_feel) setTextureFeel(a.texture_feel);
         if (!dirty.has('fit') && a.fit) setFit(a.fit);
-        if (!dirty.has('seasons') && Array.isArray(a.seasons) && a.seasons.length > 0) {
+        if (!dirty.has('seasons') && Array.isArray(a.seasons)) {
           setSeasons(a.seasons);
         }
         if (!dirty.has('thickness') && a.thickness) setThickness(a.thickness);
@@ -815,19 +833,30 @@ function AddGarmentForm({
           setNeedsStudioBack(true);
         }
 
+        const missingFields = Array.isArray(a.missing_fields)
+          ? a.missing_fields
+          : Array.isArray(res?.missing_fields)
+            ? res.missing_fields
+            : [];
         setAnalysisStatus('ready');
         setAnalysisNote(
-          a.has_tag_images
+          missingFields.length > 0
             ? tx(
                 lang,
-                '앞·뒤 사진과 탭 정보를 바탕으로 기본값을 채웠어요.',
-                'Pre-filled defaults from front, back, and tag photos.'
+                '일부 항목을 사진에서 읽지 못했어요. 빈 칸을 직접 선택해 주세요.',
+                "Couldn't read some details from the photo. Please pick the blank fields."
               )
-            : tx(
-                lang,
-                '앞·뒤 사진을 분석해 기본값을 채웠어요. 수정이 필요한 항목만 눌러 변경해 주세요.',
-                'Pre-filled defaults from front & back photos. Tap any field to adjust.'
-              )
+            : a.has_tag_images
+              ? tx(
+                  lang,
+                  '앞·뒤 사진과 탭 정보를 바탕으로 기본값을 채웠어요.',
+                  'Pre-filled defaults from front, back, and tag photos.'
+                )
+              : tx(
+                  lang,
+                  '앞·뒤 사진을 분석해 기본값을 채웠어요. 수정이 필요한 항목만 눌러 변경해 주세요.',
+                  'Pre-filled defaults from front & back photos. Tap any field to adjust.'
+                )
         );
 
         // Track C: Trigger Official Web Product Lookup when tags or identifiable brand/code exist
@@ -1075,14 +1104,19 @@ function AddGarmentForm({
       return;
     }
 
+    const catOption = categoryOptions.find((opt) => opt.key === category);
+    if (!catOption) {
+      showToast?.(tx(lang, '카테고리를 선택해 주세요.', 'Please pick a category.'));
+      setStep(1);
+      return;
+    }
+
     const fallbackLabel = `${colorName} ${material}`.trim() || tx(lang, '새 아이템', 'New Garment');
     const trimmedName = name.trim() || fallbackLabel;
 
     setSubmitting(true);
     try {
-      const catOption =
-        categoryOptions.find((opt) => opt.key === category) || categoryOptions[0];
-      const resolvedSubcategory = subcategory || catOption.defaultSubcategory;
+      const resolvedSubcategory = subcategory.trim();
       const targetOwner = !activeCloset || activeCloset === 'all' ? 'sample' : activeCloset;
       const tempRange = computeTemperatureRange(seasons, thickness);
 
@@ -1104,12 +1138,12 @@ function AddGarmentForm({
           brand: brand.trim(),
           category: catOption.key,
           subcategory: resolvedSubcategory,
-          fabric: material,
+          fabric: material.trim(),
           fit,
           texture_feel: textureFeel,
           material_composition: materialComposition.trim(),
-          color_hex: colorHex,
-          color_name: colorName.trim() || '차콜',
+          color_hex: colorHex.trim(),
+          color_name: colorName.trim(),
           seasons,
           thickness,
           min_temp: tempRange.min_temp,
@@ -1948,14 +1982,18 @@ function AddGarmentForm({
                 <div className="hig-field-label-row">
                   <label className="hig-field-label">{tx(lang, '색상', 'Color')}</label>
                   <label className="hig-color-picker-trigger">
-                    <span
-                      className="hig-detail-color-dot"
-                      style={{ backgroundColor: colorHex }}
-                    />
-                    <span className="tabular-nums">{colorName || colorHex}</span>
+                    {colorHex && (
+                      <span
+                        className="hig-detail-color-dot"
+                        style={{ backgroundColor: colorHex }}
+                      />
+                    )}
+                    <span className="tabular-nums">
+                      {colorName || colorHex || tx(lang, '선택 안 함', 'Not set')}
+                    </span>
                     <input
                       type="color"
-                      value={colorHex}
+                      value={/^#[0-9a-fA-F]{6}$/.test(colorHex) ? colorHex : '#000000'}
                       aria-label={tx(lang, '직접 색상 선택', 'Pick custom color')}
                       onChange={(e) => {
                         markDirty('color');

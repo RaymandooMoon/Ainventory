@@ -117,12 +117,18 @@ export function CompactPreviewBar({
                   : tx(lang, '새 의류 아이템', 'New Garment'))}
             </span>
             <span className="hig-reg-preview-sub tabular-nums">
-              <span
-                className="hig-detail-color-dot"
-                style={{ backgroundColor: colorHex || '#3B3D42' }}
-              />
-              <span>{localizeColorName(colorName, lang) || colorHex}</span>
-              <span aria-hidden="true">·</span>
+              {Boolean(colorName || colorHex) && (
+                <>
+                  {colorHex && (
+                    <span
+                      className="hig-detail-color-dot"
+                      style={{ backgroundColor: colorHex }}
+                    />
+                  )}
+                  <span>{localizeColorName(colorName, lang) || colorHex}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
               <span className={currentNeedsStudio && !usingOfficialPhoto ? 'is-warn-text' : ''}>
                 {statusText}
               </span>

@@ -1195,10 +1195,22 @@ test('final reviewer point 3: App.jsx counts STATS_VIEWED when entering result o
 });
 
 test('final reviewer point 4: StatsView shows dash placeholder while outfits load for legacy outfit-only demo logs', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /const hasValidList = Array\.isArray\(res\?\.outfits\);/);
+  assert.match(appSrc, /failed: !hasValidList \|\| Boolean\(res\?\._fromOfflineCache\)/);
+  assert.match(
+    appSrc,
+    /outfitsLoading=\{\s*demoOutfitsState\.closetOwner !== activeCloset \|\| demoOutfitsState\.loading\s*\}/
+  );
+  assert.match(
+    appSrc,
+    /outfitsFailed=\{\s*demoOutfitsState\.closetOwner === activeCloset && demoOutfitsState\.failed\s*\}/
+  );
+
   const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
   assert.match(statsSrc, /hasDemoOutfitOnlyWearLogs\(closetOwner\)/);
-  assert.match(statsSrc, /const outfitsLoading = outfitsState\.closetOwner !== closetOwner \|\| outfitsFailed;/);
-  assert.match(statsSrc, /failed: !Array\.isArray\(outRes\?\.outfits\) \|\| Boolean\(outRes\?\._fromOfflineCache\)/);
+  assert.match(statsSrc, /const outfitsFailed = Boolean\(outfitsFailedProp\);/);
+  assert.match(statsSrc, /const outfitsLoading = Boolean\(outfitsLoadingProp\) \|\| outfitsFailed;/);
   assert.match(
     statsSrc,
     /const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;/

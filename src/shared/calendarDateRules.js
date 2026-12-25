@@ -5,6 +5,9 @@
 
 export const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+export const INVALID_DATE_ERROR_KO = '올바른 날짜를 입력해 주세요.';
+export const INVALID_DATE_ERROR_EN = 'Please enter a valid calendar date.';
+
 export const FUTURE_WORN_ERROR_KO = '미래 날짜는 예정으로만 기록할 수 있어요.';
 export const FUTURE_WORN_ERROR_EN = 'Future dates can only be saved as planned.';
 
@@ -13,6 +16,26 @@ export const FILTERED_EMPTY_ERROR_EN = 'None of the selected items or outfit can
 
 export const EMPTY_WORN_ERROR_KO = '착용한 옷이나 코디를 1개 이상 선택해 주세요.';
 export const EMPTY_WORN_ERROR_EN = 'Please select at least one item or outfit.';
+
+/**
+ * Returns true when `dateStr` is a strict YYYY-MM-DD date that exists on the calendar
+ * (rejects nonexistent dates such as '2026-02-30' or '2026-13-01').
+ * @param {string | null | undefined} dateStr
+ * @returns {boolean}
+ */
+export function isValidIsoCalendarDate(dateStr) {
+  const raw = String(dateStr ?? '').trim();
+  if (!ISO_DATE_RE.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
 
 /**
  * Latest calendar day anywhere on Earth (UTC+14) for server-side validation.
@@ -45,7 +68,7 @@ export function getLocalTodayIso(date = new Date()) {
 export function isFutureCalendarDate(dateStr, todayStr) {
   const d = String(dateStr || '').trim().slice(0, 10);
   const t = String(todayStr || '').trim().slice(0, 10);
-  if (!ISO_DATE_RE.test(d) || !ISO_DATE_RE.test(t)) return false;
+  if (!isValidIsoCalendarDate(d) || !isValidIsoCalendarDate(t)) return false;
   return d > t;
 }
 

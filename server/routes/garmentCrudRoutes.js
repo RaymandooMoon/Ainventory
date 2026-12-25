@@ -21,7 +21,10 @@ import db, {
   ensureNewSubcategoryMaterialSeeds,
   ensureUnderwearAndSocksSeeds,
 } from '../db.js';
-import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import {
+  createIdempotencyMiddleware,
+  persistIdempotentResponseInTx,
+} from '../idempotencyStore.js';
 import {
   buildAuthoritativeOfficialGarmentData,
   resolveOfficialSnapshotForUser,
@@ -247,11 +250,11 @@ export function registerGarmentCrudRoutes(router, deps) {
     const {
       closet_owner = req.user.defaultCloset,
       name,
-      category = 'top',
-      subcategory,
-      color_name = '블랙',
-      color_hex = '#1D1D1F',
-      seasons = ['봄', '가을'],
+      category = '',
+      subcategory = '',
+      color_name = '',
+      color_hex = '',
+      seasons = [],
       min_temp = 8,
       max_temp = 20,
       water_resistant = false,
@@ -261,7 +264,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       price = 0,
       wear_count = 0,
       status = 'active',
-      fabric = 'cotton',
+      fabric = '',
       fit = '',
       texture_feel = '',
       material_composition = '',
@@ -486,18 +489,15 @@ export function registerGarmentCrudRoutes(router, deps) {
       return res.status(400).json({ error: '옷 이름을 입력해 주세요.' });
     }
 
-    const defaultSubMap = {
-      top: 'knit',
-      bottom: 'slacks',
-      outer: 'coat',
-      shoes: 'sneakers',
-      accessory: 'bag',
-      jewelry: 'necklace',
-    };
-    const resolvedCategory = String(finalCategoryInput || 'top').trim();
-    const resolvedSubcategory = String(
-      finalSubcategoryInput || defaultSubMap[resolvedCategory] || 'knit'
-    ).trim();
+    const resolvedCategory = String(finalCategoryInput ?? '').trim();
+    if (!resolvedCategory) {
+      return res.status(400).json({
+        error: '카테고리를 선택해 주세요.',
+        errorEn: 'Please select a category.',
+        code: 'CATEGORY_REQUIRED',
+      });
+    }
+    const resolvedSubcategory = String(finalSubcategoryInput ?? '').trim();
     const resolvedNotes = String(memo !== undefined ? memo : notes || '')
       .trim()
       .slice(0, 500);
@@ -573,93 +573,139 @@ export function registerGarmentCrudRoutes(router, deps) {
       { benchmarks }
     );
 
-    const result = await db
-      .prepare(`
-        INSERT INTO garments (
-          closet_owner, name, category, subcategory, color_name, color_hex,
-          seasons, min_temp, max_temp, water_resistant, formality,
-          brand, size, price, wear_count, status, image_url, notes,
-          fabric, slot_key, base_glb, physics_preset, custom_texture,
-          has_strap, bag_carry_style,
-          back_image_url, original_front_url, fit, texture_feel, material_composition,
-          thickness, style_mood, purchase_date, purchase_store, product_code,
-          care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
-          owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
-          acquisition_type, official_locked, barcode, official_measurements_json,
-          possession_verified, possession_proof_id, possession_verified_at,
-          ownership_proof_method, receipt_image_url, receipt_verified_at, receipt_meta_json,
-          inventory_grade, custom_rune_note
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        targetCloset,
-        String(finalName).trim().slice(0, 120),
-        resolvedCategory,
-        resolvedSubcategory,
-        String(finalColorName).trim().slice(0, 32),
-        String(finalColorHex).trim().slice(0, 16),
-        JSON.stringify(Array.isArray(finalSeasons) ? finalSeasons : ['봄', '가을']),
-        Number.isFinite(Number(finalMinTemp)) ? Number(finalMinTemp) : 8,
-        Number.isFinite(Number(finalMaxTemp)) ? Number(finalMaxTemp) : 20,
-        finalWaterResistant ? 1 : 0,
-        String(finalFormality || 'smart').trim().slice(0, 24),
-        String(finalBrand || '').trim().slice(0, 80),
-        String(finalSize || '').trim().slice(0, 32),
-        Math.max(0, Number(finalPrice) || 0),
-        targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
-        resolvedStatus,
-        savedUrl,
-        resolvedNotes,
-        String(finalFabric ?? '').trim().slice(0, 48),
-        slot_key || spec.slotKey,
-        base_glb || spec.baseGlb,
-        physics_preset || spec.physicsPreset,
-        isCustomTex ? 1 : 0,
-        bagSpec.isBag ? (bagSpec.has_strap ? 1 : 0) : null,
-        bagSpec.isBag ? bagSpec.bag_carry_style : null,
-        savedBackUrl,
-        savedOriginalFrontUrl,
-        String(finalFit || '').trim().slice(0, 32),
-        String(finalTextureFeel || '').trim().slice(0, 32),
-        String(finalComposition || '').trim().slice(0, 140),
-        String(finalThickness || 'medium').trim().slice(0, 24),
-        String(finalStyleMood || 'minimal').trim().slice(0, 32),
-        String(finalPurchaseDate || '').trim().slice(0, 20),
-        String(finalPurchaseStore || '').trim().slice(0, 80),
-        String(finalProductCode || '').trim().slice(0, 64),
-        String(finalCareTip || '').trim().slice(0, 240),
-        String(fit_note || '').trim().slice(0, 300),
-        JSON.stringify(cleanDetails),
-        sanitizeSafeHttpsUrl(finalOfficialSourceUrl),
-        String(finalCutoutSource || 'local').trim().slice(0, 32),
-        resolvedOwnerUserId,
-        resolvedOwnershipScope,
-        req.user.defaultCloset || targetCloset,
-        resolvedWishlistUrl,
-        resolvedWishlistPriority,
-        finalAcquisitionType,
-        finalOfficialLocked,
-        finalBarcode,
-        finalOfficialMeasurementsJson,
-        possessionVerified,
-        possessionProofId,
-        possessionVerifiedAt,
-        ownershipProofMethod,
-        savedReceiptUrl,
-        receiptVerifiedAt,
-        JSON.stringify(receiptMeta),
-        initialGrade.tier,
-        cleanRuneNote
-      );
+    const idempotencyCtx = /** @type {any} */ (req).idempotency || null;
+    let txResult;
+    try {
+      txResult = await db.transaction(async (txDb) => {
+        const conn = txDb || db;
+        const result = await conn
+          .prepare(`
+            INSERT INTO garments (
+              closet_owner, name, category, subcategory, color_name, color_hex,
+              seasons, min_temp, max_temp, water_resistant, formality,
+              brand, size, price, wear_count, status, image_url, notes,
+              fabric, slot_key, base_glb, physics_preset, custom_texture,
+              has_strap, bag_carry_style,
+              back_image_url, original_front_url, fit, texture_feel, material_composition,
+              thickness, style_mood, purchase_date, purchase_store, product_code,
+              care_tip, fit_note, garment_details_json, official_source_url, cutout_source,
+              owner_user_id, ownership_scope, source_closet_key, wishlist_url, wishlist_priority,
+              acquisition_type, official_locked, barcode, official_measurements_json,
+              possession_verified, possession_proof_id, possession_verified_at,
+              ownership_proof_method, receipt_image_url, receipt_verified_at, receipt_meta_json,
+              inventory_grade, custom_rune_note
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            targetCloset,
+            String(finalName).trim().slice(0, 120),
+            resolvedCategory,
+            resolvedSubcategory,
+            String(finalColorName ?? '').trim().slice(0, 32),
+            String(finalColorHex ?? '').trim().slice(0, 16),
+            JSON.stringify(Array.isArray(finalSeasons) ? finalSeasons : []),
+            Number.isFinite(Number(finalMinTemp)) ? Number(finalMinTemp) : 8,
+            Number.isFinite(Number(finalMaxTemp)) ? Number(finalMaxTemp) : 20,
+            finalWaterResistant ? 1 : 0,
+            String(finalFormality || 'smart').trim().slice(0, 24),
+            String(finalBrand || '').trim().slice(0, 80),
+            String(finalSize || '').trim().slice(0, 32),
+            Math.max(0, Number(finalPrice) || 0),
+            targetIsWishlist ? 0 : Math.max(0, Number(wear_count) || 0),
+            resolvedStatus,
+            savedUrl,
+            resolvedNotes,
+            String(finalFabric ?? '').trim().slice(0, 48),
+            slot_key || spec.slotKey,
+            base_glb || spec.baseGlb,
+            physics_preset || spec.physicsPreset,
+            isCustomTex ? 1 : 0,
+            bagSpec.isBag ? (bagSpec.has_strap ? 1 : 0) : null,
+            bagSpec.isBag ? bagSpec.bag_carry_style : null,
+            savedBackUrl,
+            savedOriginalFrontUrl,
+            String(finalFit || '').trim().slice(0, 32),
+            String(finalTextureFeel || '').trim().slice(0, 32),
+            String(finalComposition || '').trim().slice(0, 140),
+            String(finalThickness || 'medium').trim().slice(0, 24),
+            String(finalStyleMood || 'minimal').trim().slice(0, 32),
+            String(finalPurchaseDate || '').trim().slice(0, 20),
+            String(finalPurchaseStore || '').trim().slice(0, 80),
+            String(finalProductCode || '').trim().slice(0, 64),
+            String(finalCareTip || '').trim().slice(0, 240),
+            String(fit_note || '').trim().slice(0, 300),
+            JSON.stringify(cleanDetails),
+            sanitizeSafeHttpsUrl(finalOfficialSourceUrl),
+            String(finalCutoutSource || 'local').trim().slice(0, 32),
+            resolvedOwnerUserId,
+            resolvedOwnershipScope,
+            req.user.defaultCloset || targetCloset,
+            resolvedWishlistUrl,
+            resolvedWishlistPriority,
+            finalAcquisitionType,
+            finalOfficialLocked,
+            finalBarcode,
+            finalOfficialMeasurementsJson,
+            possessionVerified,
+            possessionProofId,
+            possessionVerifiedAt,
+            ownershipProofMethod,
+            savedReceiptUrl,
+            receiptVerifiedAt,
+            JSON.stringify(receiptMeta),
+            initialGrade.tier,
+            cleanRuneNote
+          );
 
-    const created = await db
-      .prepare(
-        `SELECT g.*, u.display_name AS owner_display_name
-         FROM garments g
-         LEFT JOIN users u ON u.id = g.owner_user_id
-         WHERE g.id = ?`
-      )
-      .get(result.lastInsertRowid);
+        const created = await conn
+          .prepare(
+            `SELECT g.*, u.display_name AS owner_display_name
+             FROM garments g
+             LEFT JOIN users u ON u.id = g.owner_user_id
+             WHERE g.id = ?`
+          )
+          .get(result.lastInsertRowid);
+        if (!created) {
+          throw new Error('Failed to load newly inserted garment');
+        }
+
+        const parsedCreated = parseGarmentRow(created);
+        const responseBody = {
+          garment: { ...parsedCreated, rarity: initialGrade },
+          rarity: initialGrade,
+          xpAwards: [],
+        };
+
+        if (idempotencyCtx) {
+          await persistIdempotentResponseInTx(conn, {
+            userId: idempotencyCtx.userId,
+            mutationId: idempotencyCtx.mutationId,
+            statusCode: 201,
+            body: responseBody,
+          });
+        }
+
+        return {
+          insertedId: Number(result.lastInsertRowid),
+          responseBody,
+        };
+      });
+    } catch (err) {
+      if (err?.code === 'IDEMPOTENCY_COMMIT_FAILED') {
+        if (idempotencyCtx) idempotencyCtx.preserveReservation = true;
+        return res.status(409).json({
+          ok: false,
+          code: 'IDEMPOTENCY_IN_PROGRESS',
+          error: '동일한 요청을 처리 중입니다. 잠시 후 다시 확인해 주세요.',
+          errorEn: 'This request is already being processed. Please try again shortly.',
+        });
+      }
+      throw err;
+    }
+
+    if (idempotencyCtx) {
+      idempotencyCtx.persistedInTx = true;
+    }
 
     const xpAwards = [];
     if (!targetIsWishlist && Number(req.user?.id) > 0 && req.user?.role !== SITE_DEMO_ROLE_CODE) {
@@ -668,8 +714,8 @@ export function registerGarmentCrudRoutes(router, deps) {
           await awardProgressionXp(db, {
             userId: req.user.id,
             actionType: 'garment_register',
-            eventKey: `garment_register:${req.user.id}:${result.lastInsertRowid}`,
-            meta: { garmentId: Number(result.lastInsertRowid) },
+            eventKey: `garment_register:${req.user.id}:${txResult.insertedId}`,
+            meta: { garmentId: txResult.insertedId },
           })
         );
         if (possessionVerified === 1) {
@@ -677,8 +723,8 @@ export function registerGarmentCrudRoutes(router, deps) {
             await awardProgressionXp(db, {
               userId: req.user.id,
               actionType: 'possession_verify',
-              eventKey: `possession_verify:${req.user.id}:${result.lastInsertRowid}`,
-              meta: { garmentId: Number(result.lastInsertRowid), source: 'live_camera_register' },
+              eventKey: `possession_verify:${req.user.id}:${txResult.insertedId}`,
+              meta: { garmentId: txResult.insertedId, source: 'live_camera_register' },
             })
           );
         }
@@ -687,11 +733,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       }
     }
 
-    const parsedCreated = parseGarmentRow(created);
-    res.status(201).json({
-      garment: { ...parsedCreated, rarity: initialGrade },
-      rarity: initialGrade,
-      xpAwards,
-    });
+    txResult.responseBody.xpAwards = xpAwards;
+    res.status(201).json(txResult.responseBody);
   });
 }
