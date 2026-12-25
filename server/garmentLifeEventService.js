@@ -19,6 +19,10 @@ export const MAX_LIFE_EVENTS_PER_GARMENT = 500;
 export const MAX_LIFE_EVENT_NOTE_LENGTH = 200;
 export const MAX_LIFE_EVENT_COST = 100_000_000;
 
+const GARMENT_MOVED_CONFLICT_CODE = 'GARMENT_MOVED_CONFLICT';
+const GARMENT_MOVED_CONFLICT_MESSAGE =
+  '옷이 다른 옷장으로 옮겨져 저장하지 못했습니다. 다시 시도해 주세요.';
+
 const DAY_MS = 86_400_000;
 const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const VALID_KIND_SET = new Set(GARMENT_LIFE_EVENT_KINDS);
@@ -421,6 +425,8 @@ export async function getGarmentLifeSnapshot(
  *   nowMs?: number,
  *   today?: string,
  *   checkAccess?: (closetOwner: string) => any,
+ *   tx?: any,
+ *   expectedClosetOwner?: string,
  * }} params
  * @returns {Promise<
  *   | { ok: true, event: GarmentLifeEventPayload }
@@ -429,11 +435,22 @@ export async function getGarmentLifeSnapshot(
  */
 export async function createGarmentLifeEvent(
   db,
-  { garmentId, closetOwner = '', event, createdByUserId = null, nowMs = Date.now(), today, checkAccess }
+  {
+    garmentId,
+    closetOwner = '',
+    event,
+    createdByUserId = null,
+    nowMs = Date.now(),
+    today,
+    checkAccess,
+    tx = undefined,
+    expectedClosetOwner = '',
+  }
 ) {
   await ensureGarmentLifeEventTable(db);
   const gid = Number(garmentId);
   const fallbackOwner = String(closetOwner || '').trim();
+  const cleanExpected = String(expectedClosetOwner || '').trim();
   const uid =
     createdByUserId !== null &&
     createdByUserId !== undefined &&
@@ -461,6 +478,14 @@ export async function createGarmentLifeEvent(
       return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
     }
     const currentClosetOwner = String(garmentRow.closet_owner || '').trim();
+    if (cleanExpected && currentClosetOwner !== cleanExpected) {
+      return {
+        ok: false,
+        status: 409,
+        code: GARMENT_MOVED_CONFLICT_CODE,
+        error: GARMENT_MOVED_CONFLICT_MESSAGE,
+      };
+    }
     const access = await runAccessCheck(
       checkAccess,
       currentClosetOwner,
@@ -501,24 +526,59 @@ export async function createGarmentLifeEvent(
       };
     }
 
-    await conn
-      .prepare(
-        `INSERT INTO garment_life_events (
-           id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        gid,
-        currentClosetOwner || fallbackOwner,
-        event.kind,
-        event.eventDate,
-        event.method,
-        event.note,
-        event.cost,
-        uid,
-        createdAt
-      );
+    const insertRes = cleanExpected
+      ? await conn
+          .prepare(
+            `INSERT INTO garment_life_events (
+               id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id, created_at
+             )
+             SELECT
+               CAST(? AS TEXT), CAST(? AS INTEGER), CAST(? AS TEXT), CAST(? AS TEXT),
+               CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS INTEGER),
+               CAST(? AS INTEGER), CAST(? AS TEXT)
+             FROM garments
+             WHERE id = ? AND closet_owner = ?`
+          )
+          .run(
+            id,
+            gid,
+            cleanExpected,
+            event.kind,
+            event.eventDate,
+            event.method,
+            event.note,
+            event.cost,
+            uid,
+            createdAt,
+            gid,
+            cleanExpected
+          )
+      : await conn
+          .prepare(
+            `INSERT INTO garment_life_events (
+               id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            id,
+            gid,
+            currentClosetOwner || fallbackOwner,
+            event.kind,
+            event.eventDate,
+            event.method,
+            event.note,
+            event.cost,
+            uid,
+            createdAt
+          );
+    if (cleanExpected && Number(insertRes?.changes || 0) === 0) {
+      return {
+        ok: false,
+        status: 409,
+        code: GARMENT_MOVED_CONFLICT_CODE,
+        error: GARMENT_MOVED_CONFLICT_MESSAGE,
+      };
+    }
 
     return {
       ok: true,
@@ -549,7 +609,11 @@ export async function createGarmentLifeEvent(
   };
 
   return /** @type {any} */ (
-    typeof db.transaction === 'function' ? await db.transaction(run) : await run(db)
+    tx
+      ? await run(tx)
+      : typeof db.transaction === 'function'
+        ? await db.transaction(run)
+        : await run(db)
   );
 }
 
@@ -559,12 +623,18 @@ export async function createGarmentLifeEvent(
  * @param {any} db
  * @param {number} garmentId
  * @param {string} eventId
- * @param {{ checkAccess?: (closetOwner: string) => any }} [options]
- * @returns {Promise<{ ok: true } | { ok: false, status: number, error: string }>}
+ * @param {{ checkAccess?: (closetOwner: string) => any, tx?: any, expectedClosetOwner?: string }} [options]
+ * @returns {Promise<{ ok: true } | { ok: false, status: number, code?: string, error: string }>}
  */
-export async function removeGarmentLifeEvent(db, garmentId, eventId, { checkAccess } = {}) {
+export async function removeGarmentLifeEvent(
+  db,
+  garmentId,
+  eventId,
+  { checkAccess, tx = undefined, expectedClosetOwner = '' } = {}
+) {
   const gid = Number(garmentId);
   const cleanEventId = typeof eventId === 'string' ? eventId.trim() : '';
+  const cleanExpected = String(expectedClosetOwner || '').trim();
   if (!db || !Number.isSafeInteger(gid) || gid <= 0 || !cleanEventId) {
     return { ok: false, status: 404, error: '세탁·수선 기록을 찾을 수 없습니다.' };
   }
@@ -582,6 +652,14 @@ export async function removeGarmentLifeEvent(db, garmentId, eventId, { checkAcce
       return { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' };
     }
     const currentClosetOwner = String(garmentRow.closet_owner || '').trim();
+    if (cleanExpected && currentClosetOwner !== cleanExpected) {
+      return {
+        ok: false,
+        status: 409,
+        code: GARMENT_MOVED_CONFLICT_CODE,
+        error: GARMENT_MOVED_CONFLICT_MESSAGE,
+      };
+    }
     const access = await runAccessCheck(
       checkAccess,
       currentClosetOwner,
@@ -589,17 +667,42 @@ export async function removeGarmentLifeEvent(db, garmentId, eventId, { checkAcce
     );
     if (!access.ok) return access;
 
-    const result = await conn
-      .prepare('DELETE FROM garment_life_events WHERE id = ? AND garment_id = ?')
-      .run(cleanEventId, gid);
+    const result = cleanExpected
+      ? await conn
+          .prepare(
+            `DELETE FROM garment_life_events
+             WHERE id = ? AND garment_id = ?
+               AND EXISTS (SELECT 1 FROM garments WHERE id = ? AND closet_owner = ?)`
+          )
+          .run(cleanEventId, gid, gid, cleanExpected)
+      : await conn
+          .prepare('DELETE FROM garment_life_events WHERE id = ? AND garment_id = ?')
+          .run(cleanEventId, gid);
     if (Number(result?.changes || 0) === 0) {
+      if (cleanExpected) {
+        const stillHere = await conn
+          .prepare('SELECT closet_owner FROM garments WHERE id = ?')
+          .get(gid);
+        if (!stillHere || String(stillHere.closet_owner || '').trim() !== cleanExpected) {
+          return {
+            ok: false,
+            status: 409,
+            code: GARMENT_MOVED_CONFLICT_CODE,
+            error: GARMENT_MOVED_CONFLICT_MESSAGE,
+          };
+        }
+      }
       return { ok: false, status: 404, error: '세탁·수선 기록을 찾을 수 없습니다.' };
     }
     return { ok: true };
   };
 
   return /** @type {any} */ (
-    typeof db.transaction === 'function' ? await db.transaction(run) : await run(db)
+    tx
+      ? await run(tx)
+      : typeof db.transaction === 'function'
+        ? await db.transaction(run)
+        : await run(db)
   );
 }
 

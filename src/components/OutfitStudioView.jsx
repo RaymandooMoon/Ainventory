@@ -2036,8 +2036,9 @@ export default function OutfitStudioView({
   const handleSaveOutfit = async (e) => {
     e?.preventDefault?.();
     if (!guardUserPermission(user, 'btn:outfits:save')) return;
-    const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
-    if (ownedEquipped.length === 0) return;
+    const savableEquipped = equippedItems.filter((g) => Number(g.id) > 0);
+    if (savableEquipped.length === 0) return;
+    const ownedForCalendar = savableEquipped.filter((g) => !g.is_wishlist);
     const clickDate = new Date();
     const todayKey = getLocalDateKey(clickDate);
     if (todayKey !== localDateKey) {
@@ -2053,7 +2054,7 @@ export default function OutfitStudioView({
       const title =
         outfitTitle.trim() ||
         localizeOutfitTitle(activeRecommendation?.title, lang) ||
-        ownedEquipped
+        savableEquipped
           .slice(0, 2)
           .map((g) => resolveGarmentDisplayName(g, lang))
           .join(' · ');
@@ -2064,32 +2065,34 @@ export default function OutfitStudioView({
           title,
           occasion: 'Daily',
           season: '봄/가을',
-          item_ids: ownedEquipped.map((g) => g.id),
+          item_ids: savableEquipped.map((g) => g.id),
         }),
       });
 
-      // 기록에는 실제로 읽은 그날의 날씨만 남깁니다. 연출 날씨나 다른 날의 예보는 남기지 않습니다.
-      const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather, {
-        recordDateKey: targetDate,
-        todayKey,
-      });
-      await apiFetch('/calendar', {
-        method: 'POST',
-        body: JSON.stringify({
-          closet_owner: activeCloset || 'sample',
-          worn_date: targetDate,
-          outfit_id: savedOutfitRes?.id ?? null,
-          item_ids: ownedEquipped.map((g) => g.id),
-          weather_summary,
-          temp_c,
-          status: dayTarget === 'tomorrow' ? 'planned' : 'worn',
-          note: title,
-        }),
-      });
+      if (ownedForCalendar.length > 0) {
+        // 기록에는 실제로 읽은 그날의 날씨만 남깁니다. 연출 날씨나 다른 날의 예보는 남기지 않습니다.
+        const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather, {
+          recordDateKey: targetDate,
+          todayKey,
+        });
+        await apiFetch('/calendar', {
+          method: 'POST',
+          body: JSON.stringify({
+            closet_owner: activeCloset || 'sample',
+            worn_date: targetDate,
+            outfit_id: savedOutfitRes?.id ?? null,
+            item_ids: ownedForCalendar.map((g) => g.id),
+            weather_summary,
+            temp_c,
+            status: dayTarget === 'tomorrow' ? 'planned' : 'worn',
+            note: title,
+          }),
+        });
+      }
 
       markTodayOutfitGenerated();
       trackProductEvent('outfit_saved', {
-        itemCount: ownedEquipped.length,
+        itemCount: savableEquipped.length,
         dayTarget,
       });
       hasCustomOutfitTitleRef.current = false;
@@ -2098,6 +2101,17 @@ export default function OutfitStudioView({
       await reloadOutfits();
       onClosetUpdated?.();
 
+      if (ownedForCalendar.length === 0) {
+        showToast?.(
+          tx(
+            lang,
+            '코디는 저장했어요. 위시리스트 옷만 있어 캘린더 기록은 건너뛰었어요.',
+            'Saved the outfit. Skipped the calendar entry because it only has wishlist items.'
+          )
+        );
+        return;
+      }
+
       const [, mPart, dPart] = targetDate.split('-');
       setCalendarSavedModal({
         dateStr: targetDate,
@@ -2105,6 +2119,15 @@ export default function OutfitStudioView({
         dayNum: Number(dPart) || targetDateObj.getDate(),
         title,
       });
+      if (ownedForCalendar.length < savableEquipped.length) {
+        showToast?.(
+          tx(
+            lang,
+            '위시리스트 옷은 빼고 보유한 옷만 캘린더에 기록했어요.',
+            'Logged only owned items to the calendar (wishlist items excluded).'
+          )
+        );
+      }
     } catch (err) {
       showToast?.(
         localizeApiMessage(err?.message, lang) || tx(lang, '저장 실패', 'Failed to save outfit')
@@ -2116,8 +2139,19 @@ export default function OutfitStudioView({
 
   const handleLogWornToday = async () => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
-    const ownedEquipped = equippedItems.filter((g) => Number(g.id) > 0);
-    if (ownedEquipped.length === 0 || loggingWornToday) return;
+    const allEquipped = equippedItems.filter((g) => Number(g.id) > 0);
+    if (allEquipped.length === 0 || loggingWornToday) return;
+    const ownedEquipped = allEquipped.filter((g) => !g.is_wishlist);
+    if (ownedEquipped.length === 0) {
+      showToast?.(
+        tx(
+          lang,
+          '위시리스트 옷은 입은 옷으로 기록할 수 없어요.',
+          "A wishlist item can't be logged as worn."
+        )
+      );
+      return;
+    }
     const clickDate = new Date();
     const todayKey = getLocalDateKey(clickDate);
     if (todayKey !== localDateKey) {
@@ -2158,11 +2192,17 @@ export default function OutfitStudioView({
       triggerHaptic('medium');
       onClosetUpdated?.();
       showToast?.(
-        tx(
-          lang,
-          '오늘 이 코디 착용을 기록했어요. 옷장 통계에 바로 반영됩니다.',
-          'Logged as worn today. Your closet stats are updated.'
-        )
+        ownedEquipped.length < allEquipped.length
+          ? tx(
+              lang,
+              '위시리스트 옷은 빼고 보유한 옷만 오늘 착용으로 기록했어요.',
+              'Logged only owned items as worn today (wishlist items excluded).'
+            )
+          : tx(
+              lang,
+              '오늘 이 코디 착용을 기록했어요. 옷장 통계에 바로 반영됩니다.',
+              'Logged as worn today. Your closet stats are updated.'
+            )
       );
     } catch (err) {
       showToast?.(

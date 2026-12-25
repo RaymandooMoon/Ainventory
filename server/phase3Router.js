@@ -228,6 +228,7 @@ export function registerPhase3Routes(
       const outcome = await createAuthenticitySubmission(db, {
         user: req.user,
         authorizedClosets: authz.realClosets || [req.user.defaultCloset],
+        userClosetAuth: req.userClosetAuth || authz,
         garmentId: body.garmentId,
         partnerId: body.partnerId || 'legitgrails',
         turnaroundTier: body.turnaroundTier || 'standard',
@@ -286,6 +287,7 @@ export function registerPhase3Routes(
       }
       const outcome = await submitAdditionalAuthenticityPhotos(db, {
         user: req.user,
+        userClosetAuth: req.userClosetAuth || null,
         submissionId: sid,
         capturedAngles: req.body?.capturedAngles || [],
         fetchImpl,
@@ -360,7 +362,9 @@ export function registerPhase3Routes(
       const authz = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
       const outcome = await updateGarmentRunewordInscription(db, {
         userId: req.user.id,
+        user: req.user,
         authorizedClosets: authz.realClosets || [req.user.defaultCloset],
+        userClosetAuth: req.userClosetAuth || authz,
         garmentId: gid,
         inscription: req.body?.inscription,
       });

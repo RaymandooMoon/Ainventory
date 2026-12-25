@@ -6,7 +6,7 @@
  * Closet live synchronization across co-members).
  */
 
-import { isWishlistClosetKey } from './closetService.js';
+import { isWishlistClosetKey, withClosetWrite } from './closetService.js';
 import {
   applyEconomyLedgerTransaction as applyEconomyLedgerTxImpl,
   ensureEconomyLedgerTables,
@@ -491,6 +491,7 @@ export async function replaceClosetLaundryBasket(
     completions = undefined,
     today = undefined,
     canWriteCloset = undefined,
+    closetWriteOptions = undefined,
   } = {}
 ) {
   await ensureLazy(db);
@@ -511,7 +512,7 @@ export async function replaceClosetLaundryBasket(
 
   let staleConflict = false;
   let completionResults = [];
-  await db.transaction(async (tx) => {
+  const runLaundryTx = async (tx) => {
     staleConflict = false;
     completionResults = [];
     const conn = tx || db;
@@ -544,7 +545,12 @@ export async function replaceClosetLaundryBasket(
       nowIso,
       canWriteCloset,
     });
-  });
+  };
+  if (closetWriteOptions) {
+    await withClosetWrite(db, closetWriteOptions, runLaundryTx);
+  } else {
+    await db.transaction(runLaundryTx);
+  }
 
   const latest = await getClosetLaundryBasket(db, cleanCloset);
   if (staleConflict) {

@@ -132,6 +132,31 @@ export async function enqueuePendingStorageDeletions(db, storageKeys, nowIso = n
   return queued;
 }
 
+// 실패한 저장 요청에서 미리 올라간 업로드 파일을 삭제 대기 목록에 남긴다.
+/**
+ * @param {any} db
+ * @param {Array<string | null | undefined>} uploadUrls
+ * @returns {Promise<number>}
+ */
+export async function enqueuePendingUploadUrls(db, uploadUrls) {
+  /** @type {string[]} */
+  const cleanUrls = [];
+  for (const raw of Array.isArray(uploadUrls) ? uploadUrls : []) {
+    if (typeof raw === 'string' && raw.startsWith('/uploads/')) {
+      cleanUrls.push(raw);
+    }
+  }
+  if (!db || cleanUrls.length === 0) return 0;
+  try {
+    await ensurePendingStorageDeletionsTable(db);
+    const keys = buildPendingStorageKeys({ uploadUrls: cleanUrls });
+    return await enqueuePendingStorageDeletions(db, keys, new Date().toISOString());
+  } catch (err) {
+    console.warn('[StorageCleanup] Failed to enqueue rejected upload:', err?.message || err);
+    return 0;
+  }
+}
+
 function isAlreadyMissingError(err) {
   const code = err?.code;
   return code === 'ENOENT' || code === 404 || String(code || '') === '404';

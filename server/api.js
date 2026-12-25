@@ -2220,6 +2220,9 @@ export function createApiRouter(options = {}) {
         status >= 500
           ? '서버 내부 오류가 발생했습니다.'
           : String(err?.message || '요청을 처리할 수 없습니다.'),
+      ...(status === 403 && err?.code === 'CLOSET_ACCESS_REVOKED'
+        ? { code: 'CLOSET_ACCESS_REVOKED' }
+        : {}),
     });
   });
 

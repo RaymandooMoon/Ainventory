@@ -300,7 +300,7 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     assert.equal(memoBody.log.note, 'edited memo only');
   });
 
-  it('rejects foreign garment ids only and empty worn entries with 400 while writing no row', async () => {
+  it('rejects foreign garment ids only with 403 and empty worn entries with 400 while writing no row', async () => {
     const alice = await registerEmailUser('cal-alice@example.com', '앨리스');
     const bob = await registerEmailUser('cal-bob@example.com', '밥');
     const aliceGarmentId = await createGarment(alice.token, alice.defaultCloset, '앨리스 재킷');
@@ -338,7 +338,7 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
     });
     assert.equal(foreignOutfitRes.status, 403);
 
-    // Foreign garment ids only -> 400 and no row (both worn and planned)
+    // Foreign garment ids only -> 403 and no row (both worn and planned)
     for (const status of ['worn', 'planned'] as const) {
       const res = await fetch(`${baseUrl}/api/calendar`, {
         method: 'POST',
@@ -353,7 +353,7 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
           status,
         }),
       });
-      assert.equal(res.status, 400);
+      assert.equal(res.status, 403);
     }
     assert.equal(await countLogs(alice.defaultCloset), 0);
 
@@ -399,7 +399,7 @@ describe('Calendar Date, Selection & First-Wear Analytics Rules API', () => {
       },
       body: JSON.stringify({ item_ids: [bobGarmentId] }),
     });
-    assert.equal(patchForeignRes.status, 400);
+    assert.equal(patchForeignRes.status, 403);
 
     const patchEmptyRes = await fetch(`${baseUrl}/api/calendar/${aliceLogId}`, {
       method: 'PATCH',

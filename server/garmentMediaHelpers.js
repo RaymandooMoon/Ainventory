@@ -126,12 +126,20 @@ export function validateAndDecodeDataUrl(dataUrl) {
   if (!match) {
     return { ok: false, status: 400, error: '지원하지 않는 이미지 데이터 형식입니다.' };
   }
+  const rawDeclared = match[1].toLowerCase();
+  const declaredExt = rawDeclared === 'jpeg' ? 'jpg' : rawDeclared;
   const b64 = match[2].replace(/\s+/g, '');
-  if (!b64 || b64.length > Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16) {
+  if (!b64) {
+    return { ok: false, status: 400, error: '지원하지 않는 이미지 데이터 형식입니다.' };
+  }
+  if (b64.length > Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 16) {
     return { ok: false, status: 413, error: '업로드 이미지는 최대 5MB 이하만 허용됩니다.' };
   }
   const buffer = Buffer.from(b64, 'base64');
-  if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
+  if (buffer.length === 0) {
+    return { ok: false, status: 400, error: '지원하지 않는 이미지 데이터 형식입니다.' };
+  }
+  if (buffer.length > MAX_UPLOAD_BYTES) {
     return { ok: false, status: 413, error: '업로드 이미지는 최대 5MB 이하만 허용됩니다.' };
   }
   const magicExt = detectImageMagicExt(buffer);
@@ -140,6 +148,13 @@ export function validateAndDecodeDataUrl(dataUrl) {
       ok: false,
       status: 400,
       error: '유효하지 않은 이미지 파일 헤더입니다. (PNG/JPEG/WEBP만 허용)',
+    };
+  }
+  if (magicExt !== declaredExt) {
+    return {
+      ok: false,
+      status: 400,
+      error: '선언된 이미지 형식과 실제 파일 내용이 일치하지 않습니다.',
     };
   }
   return { ok: true, buffer, ext: magicExt };
@@ -226,6 +241,7 @@ export async function saveDataUrlImage(
   if (!dataUrl || typeof dataUrl !== 'string') return { ok: true, url: fallbackUrl };
 
   const trimmed = dataUrl.trim();
+  if (!trimmed) return { ok: true, url: fallbackUrl };
   if (trimmed.startsWith('/seed/')) return resolveSeedImageUrl(trimmed, fallbackUrl);
 
   const safeOwner = sanitizeOwnerPrefix(ownerPrefix);
@@ -233,7 +249,7 @@ export async function saveDataUrlImage(
   if (trimmed.startsWith('data:')) {
     return persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk);
   }
-  return { ok: true, url: fallbackUrl };
+  return { ok: false, status: 400, error: '지원하지 않는 이미지 주소 형식입니다.' };
 }
 
 export async function unlinkUploadIfUnreferenced(imageUrl) {

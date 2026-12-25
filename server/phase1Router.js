@@ -9,7 +9,14 @@
  */
 
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
-import { getAuthorizedClosetsForUser, isWishlistClosetKey } from './closetService.js';
+import {
+  createGarmentMovedRetryError,
+  getAuthorizedClosetsForUser,
+  isClosetAccessRevokedError,
+  isGarmentWriteConflictError,
+  isWishlistClosetKey,
+  withGarmentWrite,
+} from './closetService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 import {
   getCategoryPriceBenchmarks,
@@ -142,16 +149,6 @@ export function registerPhase1Routes(
       }
 
       const captureProofToken = String(req.body?.captureProofToken || '').trim();
-      const proof = await verifyAndConsumePossessionProof(db, {
-        token: captureProofToken,
-        userId: req.user.id,
-        expectedPurpose: 'possession_verify',
-        expectedGarmentId: garmentId,
-      });
-      if (!proof.ok) {
-        return res.status(proof.status || 422).json(proof);
-      }
-
       const verifiedAt = new Date().toISOString();
       const closetGarments = await db
         .prepare('SELECT * FROM garments WHERE closet_owner = ?')
@@ -159,28 +156,95 @@ export function registerPhase1Routes(
       const benchmarks = await getCategoryPriceBenchmarks(db);
       const progression = await getProgressionSnapshot(db, req.user.id);
 
-      const updatedCandidate = {
-        ...garment,
-        possession_verified: 1,
-        possession_proof_id: proof.challengeId,
-        possession_verified_at: verifiedAt,
-      };
-      const grade = computeGarmentInventoryGrade(updatedCandidate, closetGarments, {
-        benchmarks,
-        activePerks: progression.activePerks,
-      });
+      let verifyOutcome;
+      try {
+        verifyOutcome = await withGarmentWrite(
+          db,
+          req,
+          garmentId,
+          async (conn, freshGarment, freshCloset) => {
+            if (isWishlistClosetKey(freshCloset)) {
+              return {
+                ok: false,
+                status: 400,
+                code: 'WISHLIST_NOT_VERIFIABLE',
+                error: '미보유 위시리스트 항목은 실물 인증 대상이 아닙니다.',
+              };
+            }
+            const proof = await verifyAndConsumePossessionProof(conn, {
+              token: captureProofToken,
+              userId: req.user.id,
+              expectedPurpose: 'possession_verify',
+              expectedGarmentId: garmentId,
+            });
+            if (!proof.ok) {
+              return { ok: false, status: proof.status || 422, body: proof };
+            }
 
-      await db
-        .prepare(
-          `UPDATE garments
-           SET possession_verified = 1,
-               possession_proof_id = ?,
-               possession_verified_at = ?,
-               ownership_proof_method = 'live_camera',
-               inventory_grade = ?
-           WHERE id = ?`
-        )
-        .run(proof.challengeId, verifiedAt, grade.tier, garmentId);
+            const targetClosetGarments =
+              freshCloset === String(garment.closet_owner)
+                ? closetGarments
+                : await conn
+                    .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+                    .all(freshCloset);
+            const updatedCandidate = {
+              ...freshGarment,
+              possession_verified: 1,
+              possession_proof_id: proof.challengeId,
+              possession_verified_at: verifiedAt,
+            };
+            const grade = computeGarmentInventoryGrade(updatedCandidate, targetClosetGarments, {
+              benchmarks,
+              activePerks: progression.activePerks,
+            });
+
+            const updRes = await conn
+              .prepare(
+                `UPDATE garments
+                 SET possession_verified = 1,
+                     possession_proof_id = ?,
+                     possession_verified_at = ?,
+                     ownership_proof_method = 'live_camera',
+                     inventory_grade = ?
+                 WHERE id = ? AND closet_owner = ?`
+              )
+              .run(proof.challengeId, verifiedAt, grade.tier, garmentId, freshCloset);
+            if (Number(updRes?.changes || 0) === 0) {
+              throw createGarmentMovedRetryError();
+            }
+
+            const refreshedGarment = await conn
+              .prepare('SELECT * FROM garments WHERE id = ? AND closet_owner = ?')
+              .get(garmentId, freshCloset);
+
+            return { ok: true, grade, refreshedGarment };
+          },
+          { need: 'editor' }
+        );
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ ok: false, code: err.code, error: err.message });
+        }
+        if (isGarmentWriteConflictError(err)) {
+          return res.status(409).json({ ok: false, code: err.code, error: err.message });
+        }
+        throw err;
+      }
+      if (verifyOutcome.notFound) {
+        return res.status(404).json({ ok: false, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' });
+      }
+      if (!verifyOutcome.value.ok) {
+        return res
+          .status(verifyOutcome.value.status || 422)
+          .json(
+            verifyOutcome.value.body || {
+              ok: false,
+              code: verifyOutcome.value.code,
+              error: verifyOutcome.value.error,
+            }
+          );
+      }
+      const { grade, refreshedGarment } = verifyOutcome.value;
 
       const xpOutcome = await awardProgressionXp(db, {
         userId: req.user.id,
@@ -189,7 +253,6 @@ export function registerPhase1Routes(
         meta: { garmentId, grade: grade.tier },
       });
 
-      const refreshedGarment = await db.prepare('SELECT * FROM garments WHERE id = ?').get(garmentId);
       const refreshedProgression = await getProgressionSnapshot(db, req.user.id);
 
       return res.status(200).json({

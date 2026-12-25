@@ -536,7 +536,7 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
     }
   });
 
-  it('rejects impossible calendar dates and worn entries whose outfit has no usable garment left', async () => {
+  it('rejects impossible calendar dates with 400 and entries whose outfit only holds foreign garments with 403', async () => {
     const ownedRes = await fetch(`${baseUrl}/garments`, {
       method: 'POST',
       headers: {
@@ -596,7 +596,8 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
         status: 'worn',
       }),
     });
-    assert.equal(emptyOutfitPost.status, 400);
+    // emptyOutfit references otherGarmentId in otherCloset (still present in garments), so server returns 403.
+    assert.equal(emptyOutfitPost.status, 403);
 
     const plannedRes = await fetch(`${baseUrl}/calendar`, {
       method: 'POST',
@@ -636,6 +637,6 @@ describe('review4 API fixes: empty fields, shopping analyze, idempotency, calend
         item_ids: [],
       }),
     });
-    assert.equal(emptyOutfitPatch.status, 400);
+    assert.equal(emptyOutfitPatch.status, 403);
   });
 });

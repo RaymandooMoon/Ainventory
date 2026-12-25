@@ -7,6 +7,7 @@ import {
   localizeOutfitTitle,
   tx,
 } from '../../utils/i18n.ts';
+import { hasPlaceDayPassed } from '../../utils/liveWeatherClient.ts';
 
 const WEATHER_KO_TO_EN = {
   맑음: 'Clear',
@@ -46,14 +47,42 @@ export function isUsableLiveWeather(liveWeather) {
 
 export const WEATHER_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 
+function formatDateInTimeZoneOrNull(timestampMs, timeZone) {
+  if (typeof timeZone !== 'string' || !timeZone.trim()) return null;
+  try {
+    const key = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone.trim(),
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(timestampMs));
+    return isValidIsoCalendarDate(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isWeatherFreshForDate(liveWeather, targetDate = '', nowMs = Date.now()) {
   if (!liveWeather || typeof liveWeather !== 'object') return false;
+  const normalizedTarget = String(targetDate || '').trim().slice(0, 10);
   const rawDate = typeof liveWeather.date === 'string' ? liveWeather.date.trim() : '';
+  const rawTimeZone = typeof liveWeather.timezone === 'string' ? liveWeather.timezone.trim() : '';
   if (rawDate) {
     const normalizedWeatherDate = rawDate.slice(0, 10);
-    const normalizedTarget = String(targetDate || '').trim().slice(0, 10);
     if (!isValidIsoCalendarDate(normalizedWeatherDate)) return false;
     if (!normalizedTarget || !isValidIsoCalendarDate(normalizedTarget)) return false;
+    if (
+      hasPlaceDayPassed(
+        {
+          date: normalizedWeatherDate,
+          timezone: rawTimeZone || undefined,
+          dayTarget: liveWeather.dayTarget,
+        },
+        nowMs
+      )
+    ) {
+      return false;
+    }
     return normalizedWeatherDate === normalizedTarget;
   }
   const rawFetchedAt = liveWeather.fetchedAt;
@@ -63,9 +92,29 @@ export function isWeatherFreshForDate(liveWeather, targetDate = '', nowMs = Date
   } else if (typeof rawFetchedAt === 'string' && rawFetchedAt.trim()) {
     fetchedMs = Date.parse(rawFetchedAt.trim());
   }
-  if (!Number.isFinite(fetchedMs)) return false;
+  if (!Number.isFinite(fetchedMs) || !Number.isFinite(nowMs)) return false;
   const ageMs = nowMs - fetchedMs;
-  return ageMs >= 0 && ageMs < WEATHER_MAX_AGE_MS;
+  if (ageMs < 0 || ageMs >= WEATHER_MAX_AGE_MS) return false;
+  const fetchedLocalDay = formatIsoDateLocal(new Date(fetchedMs));
+  const nowLocalDay = formatIsoDateLocal(new Date(nowMs));
+  if (fetchedLocalDay !== nowLocalDay) return false;
+  if (
+    normalizedTarget &&
+    (!isValidIsoCalendarDate(normalizedTarget) || fetchedLocalDay !== normalizedTarget)
+  ) {
+    return false;
+  }
+  if (rawTimeZone) {
+    const fetchedPlaceDay = formatDateInTimeZoneOrNull(fetchedMs, rawTimeZone);
+    const nowPlaceDay = formatDateInTimeZoneOrNull(nowMs, rawTimeZone);
+    if (fetchedPlaceDay && nowPlaceDay && fetchedPlaceDay !== nowPlaceDay) {
+      return false;
+    }
+    if (normalizedTarget && fetchedPlaceDay && fetchedPlaceDay !== normalizedTarget) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function resolveDefaultWeatherFields(
@@ -366,12 +415,46 @@ export function buildCalendarPickerGarments({
 }
 
 /**
+ * Splits an outfit's garment IDs into calendar-eligible (owned or unknown/deleted)
+ * and wishlist-only IDs so mixed outfits can still be linked with owned `item_ids`.
+ *
+ * @param {Record<string, any> | null | undefined} outfit
+ * @param {Map<number, any> | null} [garmentMap]
+ * @returns {{ ownedIds: number[], wishlistIds: number[] }}
+ */
+export function splitOutfitWishlistItemIds(outfit, garmentMap = null) {
+  const rawIds = Array.isArray(outfit?.item_ids) ? outfit.item_ids : [];
+  const itemById = new Map(
+    (Array.isArray(outfit?.items) ? outfit.items : [])
+      .filter(Boolean)
+      .map((item) => [Number(item.id), item])
+  );
+  const ownedIds = [];
+  const wishlistIds = [];
+  const seen = new Set();
+  for (const rawId of rawIds) {
+    const id = Number(rawId);
+    if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    const resolved =
+      (garmentMap instanceof Map ? garmentMap.get(id) : null) || itemById.get(id) || null;
+    if (resolved?.is_wishlist) {
+      wishlistIds.push(id);
+    } else {
+      ownedIds.push(id);
+    }
+  }
+  return { ownedIds, wishlistIds };
+}
+
+/**
  * @param {{
  *   selectedDate?: string,
  *   todayStr?: string,
  *   closetKey?: string,
  *   activeGarments?: Array<Record<string, any>>,
  *   outfits?: Array<Record<string, any>>,
+ *   garmentMap?: Map<number, any> | null,
  *   currentLookItemIds?: Array<number | string> | null,
  * }} [options]
  * @returns {{
@@ -387,6 +470,7 @@ export function resolveNewCalendarEntrySelection({
   closetKey = 'sample',
   activeGarments = [],
   outfits = [],
+  garmentMap = null,
   currentLookItemIds = null,
 } = {}) {
   const normalizedSelectedDate = String(selectedDate || '').slice(0, 10);
@@ -396,7 +480,7 @@ export function resolveNewCalendarEntrySelection({
   );
 
   if (isTodayOrLater) {
-    const activeList = filterActiveClosetGarments(activeGarments);
+    const activeList = filterActiveClosetGarments(activeGarments).filter((g) => !g?.is_wishlist);
     const activeIdSet = new Set(
       activeList
         .map((g) => Number(g?.id))
@@ -423,16 +507,24 @@ export function resolveNewCalendarEntrySelection({
     }
   }
 
-  const defaultOutfit = Array.isArray(outfits) ? outfits[0] || null : null;
-  if (defaultOutfit) {
-    return {
-      selectedOutfitId: String(defaultOutfit.id),
-      selectedItemIds: Array.isArray(defaultOutfit.item_ids)
-        ? defaultOutfit.item_ids.map(Number)
-        : [],
-      pickerTab: 'outfits',
-      fromStudioLook: false,
-    };
+  for (const outfit of Array.isArray(outfits) ? outfits : []) {
+    const { ownedIds, wishlistIds } = splitOutfitWishlistItemIds(outfit, garmentMap);
+    if (ownedIds.length > 0) {
+      return {
+        selectedOutfitId: String(outfit.id),
+        selectedItemIds: ownedIds,
+        pickerTab: 'outfits',
+        fromStudioLook: false,
+      };
+    }
+    if (wishlistIds.length === 0) {
+      return {
+        selectedOutfitId: String(outfit.id),
+        selectedItemIds: [],
+        pickerTab: 'outfits',
+        fromStudioLook: false,
+      };
+    }
   }
 
   return {
@@ -456,6 +548,7 @@ export function resolveNewCalendarEntrySelection({
  *   liveWeather?: Record<string, any> | null,
  *   closetKey?: string,
  *   currentLookItemIds?: Array<number | string> | null,
+ *   nowMs?: number,
  * }} [options]
  * @returns {{
  *   activeEntryKey: string,
@@ -481,6 +574,7 @@ export function buildCalendarDrawerInitialState({
   liveWeather = null,
   closetKey = 'sample',
   currentLookItemIds = null,
+  nowMs = Date.now(),
 } = {}) {
   const safeEntries = Array.isArray(dateEntries) ? dateEntries : [];
   const safeOutfits = Array.isArray(outfits) ? outfits : [];
@@ -517,13 +611,14 @@ export function buildCalendarDrawerInitialState({
     };
   }
 
-  const defaultWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr);
+  const defaultWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr, nowMs);
   const selection = resolveNewCalendarEntrySelection({
     selectedDate,
     todayStr,
     closetKey,
     activeGarments: garments,
     outfits: safeOutfits,
+    garmentMap: resolvedMap,
     currentLookItemIds,
   });
 

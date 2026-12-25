@@ -25,7 +25,12 @@ import {
   dedupePositiveIntIds,
   reconcileCalendarMutationStatsInTx,
 } from '../calendarStatsService.js';
-import { isWishlistClosetKey } from '../closetService.js';
+import {
+  buildClosetWriteOptions,
+  isClosetAccessRevokedError,
+  isWishlistClosetKey,
+  withClosetWrite,
+} from '../closetService.js';
 import db from '../db.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 import { awardProgressionXp } from '../progressionService.js';
@@ -125,6 +130,90 @@ export function registerCalendarRoutes(router, deps) {
     return true;
   }
 
+  function normalizeOptionalTempC(val) {
+    if (val === null || val === undefined || typeof val === 'boolean' || Array.isArray(val)) {
+      return null;
+    }
+    if (typeof val === 'string' && val.trim() === '') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return null;
+    return n === 0 ? 0 : n;
+  }
+
+  /**
+   * @param {any} val
+   * @returns {{ ok: true, id: number | null } | { ok: false, id: null }}
+   */
+  function parseOptionalPositiveIntId(val) {
+    if (val === null || val === undefined || val === '') return { ok: true, id: null };
+    if (typeof val === 'boolean' || Array.isArray(val) || typeof val === 'object') {
+      return { ok: false, id: null };
+    }
+    if (typeof val === 'string' && val.trim() === '') return { ok: true, id: null };
+    const n = Number(val);
+    if (!Number.isSafeInteger(n) || n <= 0) return { ok: false, id: null };
+    return { ok: true, id: n };
+  }
+
+  async function loadGarmentOwnersByIds(conn, ids) {
+    const ownerById = new Map();
+    const chunkSize = 200;
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const chunk = ids.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const rows = await conn
+        .prepare(`SELECT id, closet_owner FROM garments WHERE id IN (${placeholders})`)
+        .all(...chunk);
+      for (const row of rows) {
+        ownerById.set(Number(row.id), String(row.closet_owner || ''));
+      }
+    }
+    return ownerById;
+  }
+
+  /**
+   * @param {any} req
+   * @param {Map<number, string>} ownerById
+   * @param {string[]} allowedRealClosets
+   * @param {number[]} candidateIds
+   * @returns {{ ok: true, validIds: number[] } | { ok: false, status: number, code: string | null, error: string }}
+   */
+  function validateAndFilterCalendarGarments(req, ownerById, allowedRealClosets, candidateIds) {
+    const allowedSet = new Set(allowedRealClosets);
+    let hasForeign = false;
+    let hasOwnWishlist = false;
+    const validIds = [];
+    for (const gid of candidateIds) {
+      // Stale/deleted garment ids do not exist in `garments` and stay dropped as today.
+      if (!ownerById.has(gid)) continue;
+      const owner = ownerById.get(gid);
+      if (allowedSet.has(owner)) {
+        validIds.push(gid);
+      } else if (isWishlistClosetKey(owner) && canWriteClosetOwner(req, owner)) {
+        hasOwnWishlist = true;
+      } else {
+        hasForeign = true;
+      }
+    }
+    if (hasForeign) {
+      return {
+        ok: false,
+        status: 403,
+        code: null,
+        error: '다른 사용자의 옷은 착용 캘린더에 기록할 수 없습니다.',
+      };
+    }
+    if (hasOwnWishlist) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'WISHLIST',
+        error: '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
+      };
+    }
+    return { ok: true, validIds };
+  }
+
   function formatCalendarLogRow(log, garmentMap) {
     const ids = safeParseJsonArray(log.item_ids, []).map(Number).filter(Boolean);
     return {
@@ -217,9 +306,27 @@ export function registerCalendarRoutes(router, deps) {
       return res.status(authz.status).json({ error: authz.error });
     }
     if (isWishlistClosetKey(authz.primaryCloset)) {
-      return res.status(400).json({ error: '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.' });
+      return res.status(400).json({
+        error: '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
+        code: 'WISHLIST',
+      });
     }
     const targetCloset = authz.primaryCloset;
+
+    if (status !== undefined && status !== 'planned' && status !== 'worn') {
+      return res.status(400).json({
+        error: '올바른 상태 값을 입력해 주세요.',
+        errorEn: 'Please enter a valid status (worn or planned).',
+      });
+    }
+
+    const parsedOutfitId = parseOptionalPositiveIntId(outfit_id);
+    if (!parsedOutfitId.ok) {
+      return res.status(400).json({
+        error: '올바른 코디 번호를 입력해 주세요.',
+        errorEn: 'Please enter a valid outfit id.',
+      });
+    }
 
     const sentItemIds = dedupePositiveIntIds(
       Array.isArray(item_ids)
@@ -227,17 +334,19 @@ export function registerCalendarRoutes(router, deps) {
         : []
     );
     let validOutfitId = null;
+    let validOutfitClosetOwner = null;
     let resolvedIds = [...sentItemIds];
 
-    if (outfit_id) {
-      const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(Number(outfit_id));
+    if (parsedOutfitId.id !== null) {
+      const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(parsedOutfitId.id);
       if (!outfitRow) {
         return res.status(404).json({ error: '선택한 코디를 찾을 수 없습니다.' });
       }
       if (!canWriteClosetOwner(req, outfitRow.closet_owner)) {
         return res.status(403).json({ error: '다른 사용자의 코디는 연결할 수 없습니다.' });
       }
-      validOutfitId = Number(outfit_id);
+      validOutfitId = parsedOutfitId.id;
+      validOutfitClosetOwner = String(outfitRow.closet_owner || '');
       if (resolvedIds.length === 0) {
         resolvedIds = safeParseJsonArray(outfitRow.item_ids, [])
           .map(Number)
@@ -245,18 +354,26 @@ export function registerCalendarRoutes(router, deps) {
       }
     }
 
-    // Filter item_ids to caller's authorized REAL garments (personal + shared, excluding wishlist)
+    // Validate item_ids: refuse foreign (403) and own wishlist (400 WISHLIST) garments; drop deleted ids as today.
     resolvedIds = dedupePositiveIntIds(resolvedIds);
     if (resolvedIds.length > 0) {
       const allowedRealClosets = Array.from(
         new Set([targetCloset, ...(req.userClosetAuth?.realClosets || [])])
       ).filter((c) => !isWishlistClosetKey(c));
-      const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
-      const ownedRows = await db
-        .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
-        .all(...realInSpec.params);
-      const ownedGarments = new Set(ownedRows.map((r) => Number(r.id)));
-      resolvedIds = resolvedIds.filter((gid) => ownedGarments.has(gid));
+      const ownerById = await loadGarmentOwnersByIds(db, resolvedIds);
+      const garmentCheck = validateAndFilterCalendarGarments(
+        req,
+        ownerById,
+        allowedRealClosets,
+        resolvedIds
+      );
+      if (garmentCheck.ok === false) {
+        return res.status(garmentCheck.status).json({
+          error: garmentCheck.error,
+          ...(garmentCheck.code ? { code: garmentCheck.code } : {}),
+        });
+      }
+      resolvedIds = garmentCheck.validIds;
     }
 
     const hasExplicitWornDate =
@@ -285,7 +402,7 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     const selectionCheck = evaluateCalendarEntrySelection({
-      callerSentSelection: sentItemIds.length > 0 || Boolean(outfit_id),
+      callerSentSelection: sentItemIds.length > 0 || parsedOutfitId.id !== null,
       hasRemainingSelection: resolvedIds.length > 0,
       nextStatus: resolvedStatus,
       checkEmptyWorn: true,
@@ -297,59 +414,82 @@ export function registerCalendarRoutes(router, deps) {
       });
     }
 
-    const txOutcome = await db.transaction(async (txDb) => {
-      const conn = txDb || db;
-      if (conn?.dialect === 'postgres') {
-        await conn
-          .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
-          .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
-      }
-      if (onlyIfNoWornLog && resolvedStatus === 'worn') {
-        const existingRow = await conn
-          .prepare(
-            `SELECT * FROM wear_logs
-             WHERE closet_owner = ? AND worn_date = ? AND status = 'worn'
-             ORDER BY id DESC LIMIT 1`
-          )
-          .get(targetCloset, cleanDate);
-        if (existingRow) {
-          return { alreadyLogged: true, existingRow };
+    const closetsToLock = Array.from(
+      new Set([targetCloset, validOutfitClosetOwner].filter(Boolean))
+    ).sort();
+
+    let txOutcome;
+    try {
+      txOutcome = await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetsToLock[0], 'editor'),
+        async (txDb) => {
+          const conn = txDb || db;
+          if (closetsToLock[1]) {
+            await withClosetWrite(
+              db,
+              buildClosetWriteOptions(req, closetsToLock[1], 'editor', { tx: conn }),
+              () => {}
+            );
+          }
+          if (conn?.dialect === 'postgres') {
+            await conn
+              .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+              .get(`calendar_worn_once|${targetCloset}|${cleanDate}`);
+          }
+          if (onlyIfNoWornLog && resolvedStatus === 'worn') {
+            const existingRow = await conn
+              .prepare(
+                `SELECT * FROM wear_logs
+                 WHERE closet_owner = ? AND worn_date = ? AND status = 'worn'
+                 ORDER BY id DESC LIMIT 1`
+              )
+              .get(targetCloset, cleanDate);
+            if (existingRow) {
+              return { alreadyLogged: true, existingRow };
+            }
+          }
+
+          const insert = await conn
+            .prepare(`
+              INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, weather_summary, temp_c, note, status)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `)
+            .run(
+              targetCloset,
+              cleanDate,
+              validOutfitId,
+              JSON.stringify(resolvedIds),
+              String(weather_summary || '').slice(0, 120),
+              normalizeOptionalTempC(temp_c),
+              String(note || '').trim().slice(0, 500),
+              resolvedStatus
+            );
+
+          await reconcileCalendarMutationStatsInTx(conn, {
+            prevLog: null,
+            nextLog: {
+              closet_owner: targetCloset,
+              worn_date: cleanDate,
+              outfit_id: validOutfitId,
+              item_ids: resolvedIds,
+              status: resolvedStatus,
+            },
+          });
+
+          const insertedRow = onlyIfNoWornLog
+            ? await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(insert.lastInsertRowid)
+            : null;
+
+          return { alreadyLogged: false, insertedId: insert.lastInsertRowid, insertedRow };
         }
+      );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
       }
-
-      const insert = await conn
-        .prepare(`
-          INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, weather_summary, temp_c, note, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          targetCloset,
-          cleanDate,
-          validOutfitId,
-          JSON.stringify(resolvedIds),
-          String(weather_summary || '').slice(0, 120),
-          temp_c !== null && temp_c !== undefined && temp_c !== '' ? Number(temp_c) : null,
-          String(note || '').trim().slice(0, 500),
-          resolvedStatus
-        );
-
-      await reconcileCalendarMutationStatsInTx(conn, {
-        prevLog: null,
-        nextLog: {
-          closet_owner: targetCloset,
-          worn_date: cleanDate,
-          outfit_id: validOutfitId,
-          item_ids: resolvedIds,
-          status: resolvedStatus,
-        },
-      });
-
-      const insertedRow = onlyIfNoWornLog
-        ? await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(insert.lastInsertRowid)
-        : null;
-
-      return { alreadyLogged: false, insertedId: insert.lastInsertRowid, insertedRow };
-    });
+      throw err;
+    }
 
     if (txOutcome.alreadyLogged) {
       const garmentMap = await loadAuthorizedGarmentMap(req, authz);
@@ -405,6 +545,18 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     const body = req.body || {};
+    if (body.status !== undefined && body.status !== 'planned' && body.status !== 'worn') {
+      return res.status(400).json({
+        error: '올바른 상태 값을 입력해 주세요.',
+        errorEn: 'Please enter a valid status (worn or planned).',
+      });
+    }
+    if (body.item_ids !== undefined && !Array.isArray(body.item_ids)) {
+      return res.status(400).json({
+        error: '선택한 옷 목록은 배열이어야 합니다.',
+        errorEn: 'item_ids must be an array.',
+      });
+    }
     let requestedDate = null;
     if (body.worn_date !== undefined) {
       const trimmedDate = String(body.worn_date ?? '').trim();
@@ -418,203 +570,226 @@ export function registerCalendarRoutes(router, deps) {
     }
     let validatedOutfitId = undefined;
     let validatedOutfitRow = null;
-    if (body.outfit_id !== undefined) {
-      if (body.outfit_id === null || body.outfit_id === '') {
+    const parsedOutfitId =
+      body.outfit_id !== undefined ? parseOptionalPositiveIntId(body.outfit_id) : null;
+    if (parsedOutfitId) {
+      if (!parsedOutfitId.ok) {
+        return res.status(400).json({
+          error: '올바른 코디 번호를 입력해 주세요.',
+          errorEn: 'Please enter a valid outfit id.',
+        });
+      }
+      if (parsedOutfitId.id === null) {
         validatedOutfitId = null;
       } else {
-        const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(Number(body.outfit_id));
+        const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(parsedOutfitId.id);
         if (!outfitRow) return res.status(404).json({ error: '선택한 코디를 찾을 수 없습니다.' });
         if (!canWriteClosetOwner(req, outfitRow.closet_owner)) {
           return res.status(403).json({ error: '다른 사용자의 코디는 연결할 수 없습니다.' });
         }
-        validatedOutfitId = Number(body.outfit_id);
+        validatedOutfitId = parsedOutfitId.id;
         validatedOutfitRow = outfitRow;
-      }
-    }
-
-    let validatedItemIds = undefined;
-    if (Array.isArray(body.item_ids)) {
-      const candidateIds = dedupePositiveIntIds(body.item_ids);
-      if (candidateIds.length > 0) {
-        const allowedRealClosets = Array.from(
-          new Set([preCheck.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
-        ).filter((c) => !isWishlistClosetKey(c));
-        const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
-        const ownedRows = await db
-          .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
-          .all(...realInSpec.params);
-        const ownedGarments = new Set(ownedRows.map((r) => Number(r.id)));
-        validatedItemIds = candidateIds.filter((gid) => ownedGarments.has(gid));
-      } else {
-        validatedItemIds = [];
       }
     }
 
     const touchedItems = Array.isArray(body.item_ids);
     const touchedOutfit = body.outfit_id !== undefined;
     const touchedStatus = body.status === 'planned' || body.status === 'worn';
-    const sentNonEmptyItemIds = touchedItems && dedupePositiveIntIds(body.item_ids).length > 0;
-    const sentNonEmptyOutfitId =
-      body.outfit_id !== undefined && body.outfit_id !== null && body.outfit_id !== '';
+    const requestedItemIds = touchedItems ? dedupePositiveIntIds(body.item_ids) : undefined;
+    const sentNonEmptyItemIds = Boolean(requestedItemIds && requestedItemIds.length > 0);
+    const sentNonEmptyOutfitId = Boolean(parsedOutfitId && parsedOutfitId.id !== null);
 
-    const updateLockedLog = (seenDate) => db.transaction(async () => {
-      if (db.dialect === 'postgres') {
-        // 저장(POST)과 같은 잠금을 같은 순서로 잡아, 한 날짜의 '입음' 전환이 서로 엇갈리지 않게 해요.
-        for (const date of Array.from(new Set([seenDate, requestedDate || seenDate])).sort()) {
-          await db
-            .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
-            .get(`calendar_worn_once|${preCheck.closet_owner}|${date}`);
+    const updateLockedLog = (seenDate) =>
+      withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, preCheck.closet_owner, 'editor'),
+        async (txDb) => {
+          const conn = txDb || db;
+          if (conn.dialect === 'postgres') {
+            // 저장(POST)과 같은 잠금을 같은 순서로 잡아, 한 날짜의 '입음' 전환이 서로 엇갈리지 않게 해요.
+            for (const date of Array.from(new Set([seenDate, requestedDate || seenDate])).sort()) {
+              await conn
+                .prepare('SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))')
+                .get(`calendar_worn_once|${preCheck.closet_owner}|${date}`);
+            }
+          }
+          await conn.prepare('UPDATE wear_logs SET status = status WHERE id = ?').run(id);
+          const existing = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+          if (!existing) return null;
+          if (existing.closet_owner !== preCheck.closet_owner) {
+            await withClosetWrite(
+              db,
+              buildClosetWriteOptions(req, existing.closet_owner, 'editor', { tx: conn }),
+              () => {}
+            );
+          }
+          // 잠그는 사이 다른 요청이 날짜를 옮겼으면, 옮겨 간 날짜로 다시 잠그고 시작해요.
+          if (existing.worn_date !== seenDate) return { movedTo: existing.worn_date };
+
+          const prevStatus = existing.status || 'worn';
+          const prevDate = String(existing.worn_date || '').slice(0, 10);
+          const nextStatus =
+            body.status === 'planned' || body.status === 'worn' ? body.status : prevStatus;
+          const nextDate = requestedDate !== null ? requestedDate : prevDate;
+          const dateChanged = nextDate !== prevDate;
+          const statusChanged = nextStatus !== prevStatus;
+          const latestLocalToday = getLatestLocalToday();
+          if (
+            (dateChanged || statusChanged) &&
+            isFutureWornDisallowed(nextDate, nextStatus, latestLocalToday)
+          ) {
+            return {
+              validationError: {
+                status: 400,
+                error: FUTURE_WORN_ERROR_KO,
+                errorEn: FUTURE_WORN_ERROR_EN,
+              },
+            };
+          }
+          const nextWeather =
+            body.weather_summary !== undefined
+              ? String(body.weather_summary || '').slice(0, 120)
+              : existing.weather_summary || '';
+          const nextTemp =
+            body.temp_c !== undefined
+              ? normalizeOptionalTempC(body.temp_c)
+              : normalizeOptionalTempC(existing.temp_c);
+          const nextNote =
+            body.note !== undefined ? String(body.note || '').trim().slice(0, 500) : existing.note || '';
+          const nextOutfitId =
+            validatedOutfitId !== undefined
+              ? validatedOutfitId
+              : existing.outfit_id
+                ? Number(existing.outfit_id)
+                : null;
+          const rawNextItemIds =
+            requestedItemIds !== undefined
+              ? requestedItemIds
+              : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
+
+          // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요. 예정과 착용 모두 같은 검사를 해요.
+          let nextItemIds = rawNextItemIds;
+          let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
+          if (touchedItems || touchedOutfit || touchedStatus) {
+            const canUseOutfitItems =
+              Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
+            const outfitRow = !canUseOutfitItems
+              ? null
+              : validatedOutfitRow && Number(validatedOutfitRow.id) === Number(nextOutfitId)
+                ? validatedOutfitRow
+                : await conn
+                    .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
+                    .get(Number(nextOutfitId));
+            const candidateIds = dedupePositiveIntIds([
+              ...rawNextItemIds,
+              ...(outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)
+                ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
+                : []),
+            ]);
+            const allowedRealClosets = Array.from(
+              new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
+            ).filter((c) => !isWishlistClosetKey(c));
+            const ownerById = candidateIds.length
+              ? await loadGarmentOwnersByIds(conn, candidateIds)
+              : new Map();
+            const garmentCheck = validateAndFilterCalendarGarments(
+              req,
+              ownerById,
+              allowedRealClosets,
+              candidateIds
+            );
+            if (garmentCheck.ok === false) {
+              return {
+                validationError: {
+                  status: garmentCheck.status,
+                  code: garmentCheck.code,
+                  error: garmentCheck.error,
+                },
+              };
+            }
+            nextItemIds = garmentCheck.validIds;
+            hasUsableItems = nextItemIds.length > 0;
+          }
+
+          const selectionCheck = evaluateCalendarEntrySelection({
+            callerSentSelection: sentNonEmptyItemIds || sentNonEmptyOutfitId,
+            hasRemainingSelection: hasUsableItems,
+            nextStatus,
+            checkEmptyWorn: touchedItems || touchedOutfit || touchedStatus,
+          });
+          if (selectionCheck.ok === false) {
+            return {
+              validationError: {
+                status: 400,
+                error: selectionCheck.error,
+                errorEn: selectionCheck.errorEn,
+              },
+            };
+          }
+
+          await conn
+            .prepare(`
+              UPDATE wear_logs
+              SET worn_date = ?,
+                  outfit_id = ?,
+                  item_ids = ?,
+                  weather_summary = ?,
+                  temp_c = ?,
+                  note = ?,
+                  status = ?
+              WHERE id = ?
+            `)
+            .run(
+              nextDate,
+              nextOutfitId,
+              JSON.stringify(nextItemIds),
+              nextWeather,
+              Number.isFinite(nextTemp) ? nextTemp : null,
+              nextNote,
+              nextStatus,
+              id
+            );
+
+          await reconcileCalendarMutationStatsInTx(conn, {
+            prevLog: existing,
+            nextLog: {
+              closet_owner: existing.closet_owner,
+              worn_date: nextDate,
+              outfit_id: nextOutfitId,
+              item_ids: nextItemIds,
+              status: nextStatus,
+            },
+          });
+
+          const rawUpdated = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
+          if (!rawUpdated) return null;
+          const parsedItemIds = dedupePositiveIntIds(safeParseJsonArray(rawUpdated.item_ids, []));
+          return { status: nextStatus, log: { ...rawUpdated, item_ids: parsedItemIds } };
         }
+      );
+
+    let txResult;
+    try {
+      txResult = await updateLockedLog(preCheck.worn_date);
+      for (let retry = 0; retry < 3 && txResult?.movedTo; retry += 1) {
+        txResult = await updateLockedLog(txResult.movedTo);
       }
-      await db.prepare('UPDATE wear_logs SET status = status WHERE id = ?').run(id);
-      const existing = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
-      if (!existing) return null;
-      // 잠그는 사이 다른 요청이 날짜를 옮겼으면, 옮겨 간 날짜로 다시 잠그고 시작해요.
-      if (existing.worn_date !== seenDate) return { movedTo: existing.worn_date };
-
-      const prevStatus = existing.status || 'worn';
-      const prevDate = String(existing.worn_date || '').slice(0, 10);
-      const nextStatus =
-        body.status === 'planned' || body.status === 'worn' ? body.status : prevStatus;
-      const nextDate = requestedDate !== null ? requestedDate : prevDate;
-      const dateChanged = nextDate !== prevDate;
-      const statusChanged = nextStatus !== prevStatus;
-      const latestLocalToday = getLatestLocalToday();
-      if (
-        (dateChanged || statusChanged) &&
-        isFutureWornDisallowed(nextDate, nextStatus, latestLocalToday)
-      ) {
-        return {
-          validationError: {
-            status: 400,
-            error: FUTURE_WORN_ERROR_KO,
-            errorEn: FUTURE_WORN_ERROR_EN,
-          },
-        };
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
       }
-      const nextWeather =
-        body.weather_summary !== undefined
-          ? String(body.weather_summary || '').slice(0, 120)
-          : existing.weather_summary || '';
-      const nextTemp =
-        body.temp_c !== undefined
-          ? body.temp_c !== null && body.temp_c !== ''
-            ? Number(body.temp_c)
-            : null
-          : existing.temp_c;
-      const nextNote =
-        body.note !== undefined ? String(body.note || '').trim().slice(0, 500) : existing.note || '';
-      const nextOutfitId =
-        validatedOutfitId !== undefined
-          ? validatedOutfitId
-          : existing.outfit_id
-            ? Number(existing.outfit_id)
-            : null;
-      const rawNextItemIds =
-        validatedItemIds !== undefined
-          ? validatedItemIds
-          : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
-
-      // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요.
-      let nextItemIds = rawNextItemIds;
-      let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
-      if (nextStatus === 'worn' && (touchedItems || touchedOutfit || touchedStatus)) {
-        const canUseOutfitItems =
-          Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
-        const outfitRow = !canUseOutfitItems
-          ? null
-          : validatedOutfitRow && Number(validatedOutfitRow.id) === Number(nextOutfitId)
-            ? validatedOutfitRow
-            : await db
-                .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
-                .get(Number(nextOutfitId));
-        const candidateIds = dedupePositiveIntIds([
-          ...rawNextItemIds,
-          ...(outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)
-            ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
-            : []),
-        ]);
-        const allowedRealClosets = Array.from(
-          new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
-        ).filter((c) => !isWishlistClosetKey(c));
-        const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
-        const ownedRows = candidateIds.length
-          ? await db
-              .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
-              .all(...realInSpec.params)
-          : [];
-        const ownedSet = new Set(ownedRows.map((r) => Number(r.id)));
-        nextItemIds = candidateIds.filter((gid) => ownedSet.has(Number(gid)));
-        hasUsableItems = nextItemIds.length > 0;
-      }
-
-      const selectionCheck = evaluateCalendarEntrySelection({
-        callerSentSelection: sentNonEmptyItemIds || sentNonEmptyOutfitId,
-        hasRemainingSelection: hasUsableItems,
-        nextStatus,
-        checkEmptyWorn: touchedItems || touchedOutfit || touchedStatus,
-      });
-      if (selectionCheck.ok === false) {
-        return {
-          validationError: {
-            status: 400,
-            error: selectionCheck.error,
-            errorEn: selectionCheck.errorEn,
-          },
-        };
-      }
-
-      await db
-        .prepare(`
-          UPDATE wear_logs
-          SET worn_date = ?,
-              outfit_id = ?,
-              item_ids = ?,
-              weather_summary = ?,
-              temp_c = ?,
-              note = ?,
-              status = ?
-          WHERE id = ?
-        `)
-        .run(
-          nextDate,
-          nextOutfitId,
-          JSON.stringify(nextItemIds),
-          nextWeather,
-          Number.isFinite(nextTemp) ? nextTemp : null,
-          nextNote,
-          nextStatus,
-          id
-        );
-
-      await reconcileCalendarMutationStatsInTx(db, {
-        prevLog: existing,
-        nextLog: {
-          closet_owner: existing.closet_owner,
-          worn_date: nextDate,
-          outfit_id: nextOutfitId,
-          item_ids: nextItemIds,
-          status: nextStatus,
-        },
-      });
-
-      const rawUpdated = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
-      if (!rawUpdated) return null;
-      const parsedItemIds = dedupePositiveIntIds(safeParseJsonArray(rawUpdated.item_ids, []));
-      return { status: nextStatus, log: { ...rawUpdated, item_ids: parsedItemIds } };
-    });
-
-    let txResult = await updateLockedLog(preCheck.worn_date);
-    for (let retry = 0; retry < 3 && txResult?.movedTo; retry += 1) {
-      txResult = await updateLockedLog(txResult.movedTo);
+      throw err;
     }
     if (txResult?.movedTo) {
       return res.status(409).json({ ok: false, error: '다른 곳에서 같은 기록을 바꾸고 있어요. 다시 시도해 주세요.' });
     }
     if (txResult?.validationError) {
-      return res.status(txResult.validationError.status).json({
-        error: txResult.validationError.error,
-        errorEn: txResult.validationError.errorEn,
+      /** @type {{ status: number, error: string, errorEn?: string, code?: string | null }} */
+      const ve = txResult.validationError;
+      return res.status(ve.status).json({
+        error: ve.error,
+        ...(ve.code ? { code: ve.code } : {}),
+        ...(ve.errorEn ? { errorEn: ve.errorEn } : {}),
       });
     }
 
@@ -628,13 +803,25 @@ export function registerCalendarRoutes(router, deps) {
     requirePermission('calendar:write'),
     async (req, res) => {
     const id = Number(req.params.id);
-    const hasExpect =
+    const hasExpectKey =
       req.body !== undefined &&
       req.body !== null &&
       typeof req.body === 'object' &&
-      Object.prototype.hasOwnProperty.call(req.body, 'expect') &&
-      req.body.expect !== undefined &&
-      req.body.expect !== null;
+      !Array.isArray(req.body) &&
+      Object.prototype.hasOwnProperty.call(req.body, 'expect');
+    if (
+      hasExpectKey &&
+      (req.body.expect === null ||
+        req.body.expect === undefined ||
+        typeof req.body.expect !== 'object' ||
+        Array.isArray(req.body.expect))
+    ) {
+      return res.status(400).json({
+        error: '올바른 비교 정보가 필요합니다.',
+        errorEn: 'A valid expect object is required.',
+      });
+    }
+    const hasExpect = hasExpectKey;
     const expectedLog = hasExpect ? req.body.expect : null;
 
     const preCheck = await db.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
@@ -643,25 +830,44 @@ export function registerCalendarRoutes(router, deps) {
       return res.status(403).json({ error: '다른 사용자의 일정 기록은 삭제할 수 없습니다.' });
     }
 
-    const txOutcome = await db.transaction(async (txDb) => {
-      const conn = txDb || db;
-      const selectSql =
-        conn?.dialect === 'postgres'
-          ? 'SELECT * FROM wear_logs WHERE id = ? FOR UPDATE'
-          : 'SELECT * FROM wear_logs WHERE id = ?';
-      const existing = await conn.prepare(selectSql).get(id);
-      if (!existing) return { status: 'not_found' };
-      if (!canWriteClosetOwner(req, existing.closet_owner)) {
-        return { status: 'forbidden' };
+    let txOutcome;
+    try {
+      txOutcome = await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, preCheck.closet_owner, 'editor'),
+        async (txDb) => {
+          const conn = txDb || db;
+          const selectSql =
+            conn?.dialect === 'postgres'
+              ? 'SELECT * FROM wear_logs WHERE id = ? FOR UPDATE'
+              : 'SELECT * FROM wear_logs WHERE id = ?';
+          const existing = await conn.prepare(selectSql).get(id);
+          if (!existing) return { status: 'not_found' };
+          if (existing.closet_owner !== preCheck.closet_owner) {
+            await withClosetWrite(
+              db,
+              buildClosetWriteOptions(req, existing.closet_owner, 'editor', { tx: conn }),
+              () => {}
+            );
+          }
+          if (!canWriteClosetOwner(req, existing.closet_owner)) {
+            return { status: 'forbidden' };
+          }
+          if (hasExpect && !matchesExpectedCalendarLog(existing, expectedLog)) {
+            return { status: 'changed' };
+          }
+          const del = await conn.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
+          if (!Number(del?.changes)) return { status: 'not_found' };
+          await reconcileCalendarMutationStatsInTx(conn, { prevLog: existing, nextLog: null });
+          return { status: 'deleted' };
+        }
+      );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
       }
-      if (hasExpect && !matchesExpectedCalendarLog(existing, expectedLog)) {
-        return { status: 'changed' };
-      }
-      const del = await conn.prepare('DELETE FROM wear_logs WHERE id = ?').run(id);
-      if (!Number(del?.changes)) return { status: 'not_found' };
-      await reconcileCalendarMutationStatsInTx(conn, { prevLog: existing, nextLog: null });
-      return { status: 'deleted' };
-    });
+      throw err;
+    }
 
     if (txOutcome.status === 'not_found') {
       return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });

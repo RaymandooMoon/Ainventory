@@ -61,6 +61,7 @@ import {
   shiftIsoDate,
   shiftIsoMonth,
   resolveEntryTitle,
+  splitOutfitWishlistItemIds,
 } from './calendar/calendarHelpers.js';
 import CalendarSlideOverDrawer from './calendar/CalendarSlideOverDrawer.jsx';
 import TravelPackingSheet from './TravelPackingSheet.tsx';
@@ -506,11 +507,11 @@ export default function CalendarView({
     note,
   }) => {
     if (!guardUserPermission(user, 'btn:calendar:log_wear')) return;
-    const selectedItemIds = Array.isArray(item_ids)
+    const rawSelectedItemIds = Array.isArray(item_ids)
       ? Array.from(new Set(item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
       : [];
     const hasOutfit = Number.isFinite(Number(outfit_id)) && Number(outfit_id) > 0;
-    if (selectedItemIds.length === 0 && !hasOutfit) {
+    if (rawSelectedItemIds.length === 0 && !hasOutfit) {
       setDrawerError(
         tx(
           lang,
@@ -519,6 +520,40 @@ export default function CalendarView({
         )
       );
       return;
+    }
+    const matchedOutfit = hasOutfit
+      ? outfits.find((o) => Number(o.id) === Number(outfit_id)) || null
+      : null;
+    const wishlistSelectedIds = rawSelectedItemIds.filter((id) =>
+      Boolean(garmentMap.get(id)?.is_wishlist)
+    );
+    let selectedItemIds = rawSelectedItemIds.filter((id) => !garmentMap.get(id)?.is_wishlist);
+    if (selectedItemIds.length === 0 && wishlistSelectedIds.length > 0) {
+      setDrawerError(
+        tx(
+          lang,
+          '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
+          'Wishlist items cannot be logged on your wear calendar.'
+        )
+      );
+      return;
+    }
+    if (selectedItemIds.length === 0 && matchedOutfit) {
+      const { ownedIds: outfitOwnedIds, wishlistIds: outfitWishlistIds } =
+        splitOutfitWishlistItemIds(matchedOutfit, garmentMap);
+      if (outfitWishlistIds.length > 0) {
+        if (outfitOwnedIds.length === 0) {
+          setDrawerError(
+            tx(
+              lang,
+              '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
+              'Wishlist items cannot be logged on your wear calendar.'
+            )
+          );
+          return;
+        }
+        selectedItemIds = outfitOwnedIds;
+      }
     }
     const savedIsSample = Boolean(!user || user.isSampleDemo || isSiteDemoUser(user));
     const savedMemberId = savedIsSample ? 'sample' : String(user?.id ?? '').trim();
@@ -537,14 +572,8 @@ export default function CalendarView({
     const resolvedSavedItemIds =
       selectedItemIds.length > 0
         ? selectedItemIds
-        : hasOutfit
-          ? Array.from(
-              new Set(
-                (outfits.find((o) => Number(o.id) === Number(outfit_id))?.item_ids || [])
-                  .map(Number)
-                  .filter((n) => Number.isFinite(n) && n > 0)
-              )
-            )
+        : matchedOutfit
+          ? splitOutfitWishlistItemIds(matchedOutfit, garmentMap).ownedIds
           : [];
     try {
       if (savedIsBrowserOnly) {

@@ -14,6 +14,7 @@ export interface ClosetAiGarmentSummary {
   category?: string;
   image_url?: string;
   wear_count?: number;
+  is_wishlist?: boolean | number;
   rarity?: { tier?: string; labelKo?: string; labelEn?: string };
 }
 

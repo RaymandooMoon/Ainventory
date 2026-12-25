@@ -11,7 +11,13 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
-import { buildWishlistClosetKey, isWishlistClosetKey } from '../closetService.js';
+import {
+  buildClosetWriteOptions,
+  buildWishlistClosetKey,
+  isClosetAccessRevokedError,
+  isWishlistClosetKey,
+  withClosetWrite,
+} from '../closetService.js';
 import db from '../db.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
 
@@ -128,20 +134,33 @@ export function registerOutfitRoutes(router, deps) {
     const storageCloset =
       includesWishlist && myWishlistKey ? myWishlistKey : targetCloset;
 
-    const result = await db
-      .prepare(`
-        INSERT INTO outfits (closet_owner, title, occasion, season, item_ids, memo, includes_wishlist)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        storageCloset,
-        String(title).trim().slice(0, 120),
-        String(occasion || '데일리').trim().slice(0, 40),
-        String(season || '봄/가을').trim().slice(0, 40),
-        JSON.stringify(cleanIds),
-        String(memo || '').trim().slice(0, 500),
-        includesWishlist ? 1 : 0
+    let result;
+    try {
+      result = await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, storageCloset, 'editor'),
+        (conn) =>
+          conn
+            .prepare(`
+              INSERT INTO outfits (closet_owner, title, occasion, season, item_ids, memo, includes_wishlist)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+            `)
+            .run(
+              storageCloset,
+              String(title).trim().slice(0, 120),
+              String(occasion || '데일리').trim().slice(0, 40),
+              String(season || '봄/가을').trim().slice(0, 40),
+              JSON.stringify(cleanIds),
+              String(memo || '').trim().slice(0, 500),
+              includesWishlist ? 1 : 0
+            )
       );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
 
     res.status(201).json({
       id: result.lastInsertRowid,
@@ -161,7 +180,34 @@ export function registerOutfitRoutes(router, deps) {
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 코디는 삭제할 수 없습니다.' });
     }
-    await db.prepare('DELETE FROM outfits WHERE id = ?').run(id);
+    let deleteOutcome;
+    try {
+      deleteOutcome = await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, existing.closet_owner, 'editor'),
+        async (conn) => {
+          const fresh = await conn.prepare('SELECT closet_owner FROM outfits WHERE id = ?').get(id);
+          if (!fresh) return { notFound: true };
+          if (fresh.closet_owner !== existing.closet_owner) {
+            await withClosetWrite(
+              db,
+              buildClosetWriteOptions(req, fresh.closet_owner, 'editor', { tx: conn }),
+              () => {}
+            );
+          }
+          await conn.prepare('DELETE FROM outfits WHERE id = ?').run(id);
+          return { notFound: false };
+        }
+      );
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return res.status(403).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+    if (deleteOutcome.notFound) {
+      return res.status(404).json({ error: '코디를 찾을 수 없습니다.' });
+    }
     res.json({ ok: true });
   });
 }

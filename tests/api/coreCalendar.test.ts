@@ -149,14 +149,21 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
       ['temp changed', { ...baseExpect, temp_c: 9 }],
       ['temp null', { ...baseExpect, temp_c: null }],
       ['temp bad string', { ...baseExpect, temp_c: 'bad' }],
-      ['array expect', []],
-      ['string expect', 'bad'],
-      ['number expect', 123],
     ];
     for (const [name, expect] of badExpects) {
       const res = await del(Number(once1.body.id), { expect });
       assert.equal(res.status, 409, name);
       assert.equal(res.body.error, 'LOG_CHANGED', name);
+    }
+    const invalidExpects: Array<[string, unknown]> = [
+      ['array expect', []],
+      ['string expect', 'bad'],
+      ['number expect', 123],
+    ];
+    for (const [name, expect] of invalidExpects) {
+      const res = await del(Number(once1.body.id), { expect });
+      assert.equal(res.status, 400, name);
+      assert.equal(res.body.error, '올바른 비교 정보가 필요합니다.', name);
     }
     const okDel = await del(Number(once1.body.id), {
       expect: { ...baseExpect, worn_date: '2026-12-20T00:00:00.000Z', item_ids: [g1, g1], note: ' 첫 기록 ', weather_summary: ' 맑음 ', temp_c: '4' },
@@ -170,16 +177,16 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
   });
 
   it('25. refuses foreign garments/outfits, wishlist items, and writes by sample or unauthenticated accounts', async () => {
-    const postCases: Array<{ name: string; token?: string; headers?: Record<string, string>; body: Record<string, unknown>; status: number }> = [
+    const postCases: Array<{ name: string; token?: string; headers?: Record<string, string>; body: Record<string, unknown>; status: number; code?: string }> = [
       { name: 'anonymous', body: { item_ids: [g1] }, status: 401 },
       { name: 'sample guest', headers: { 'X-Demo-Mode': 'sample' }, body: { item_ids: [g1] }, status: 401 },
       { name: 'site_demo', token: siteDemoToken, body: { closet_owner: 'sample', item_ids: [g1] }, status: 403 },
       { name: 'member to sample', token: alice.token, body: { closet_owner: 'sample', item_ids: [g1] }, status: 403 },
       { name: 'member to bob closet', token: alice.token, body: { closet_owner: bob.defaultCloset, item_ids: [g1] }, status: 403 },
-      { name: 'wishlist closet', token: alice.token, body: { closet_owner: alice.wishlistClosetKey, item_ids: [wishG] }, status: 400 },
-      { name: 'bob garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [bobG] }, status: 400 },
+      { name: 'wishlist closet', token: alice.token, body: { closet_owner: alice.wishlistClosetKey, item_ids: [wishG] }, status: 400, code: 'WISHLIST' },
+      { name: 'bob garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [bobG] }, status: 403 },
       { name: 'bob outfit', token: alice.token, body: { closet_owner: alice.defaultCloset, outfit_id: bobO }, status: 403 },
-      { name: 'wishlist garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [wishG] }, status: 400 },
+      { name: 'wishlist garment', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [wishG] }, status: 400, code: 'WISHLIST' },
       { name: 'empty worn items', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: [], status: 'worn' }, status: 400 },
       { name: 'wrong-type items', token: alice.token, body: { closet_owner: alice.defaultCloset, item_ids: 'bad', status: 'worn' }, status: 400 },
       { name: 'missing outfit', token: alice.token, body: { closet_owner: alice.defaultCloset, outfit_id: 999999 }, status: 404 },
@@ -187,6 +194,7 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
     for (const tc of postCases) {
       const res = await ctx.request('POST', '/api/calendar', { token: tc.token, headers: tc.headers, body: tc.body });
       assert.equal(res.status, tc.status, `POST ${tc.name}`);
+      if (tc.code) assert.equal(res.body.code, tc.code, `POST ${tc.name}`);
     }
 
     const emptyPlan = await ctx.request('POST', '/api/calendar', {
@@ -210,17 +218,17 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
       assert.equal((await ctx.request('DELETE', `/api/calendar/${logId}`, { token, headers })).status, status, `DELETE ${name}`);
     }
 
-    for (const [name, body, status] of [
+    for (const [name, body, status, code] of [
       ['bob outfit', { outfit_id: bobO }, 403],
-      ['bob garment', { item_ids: [bobG] }, 400],
-      ['wishlist garment', { item_ids: [wishG] }, 400],
+      ['bob garment', { item_ids: [bobG] }, 403],
+      ['wishlist garment', { item_ids: [wishG] }, 400, 'WISHLIST'],
       ['empty worn items', { item_ids: [], outfit_id: null, status: 'worn' }, 400],
-    ] as Array<[string, Record<string, unknown>, number]>) {
-      assert.equal((await ctx.request('PATCH', `/api/calendar/${logId}`, { token: alice.token, body })).status, status, `PATCH ${name}`);
+    ] as Array<[string, Record<string, unknown>, number, string?]>) {
+      const res = await ctx.request('PATCH', `/api/calendar/${logId}`, { token: alice.token, body });
+      assert.equal(res.status, status, `PATCH ${name}`);
+      if (code) assert.equal(res.body.code, code, `PATCH ${name}`);
     }
   });
-
-  it.todo('25. refuses mixed [ownId, foreignId/wishlistId] and planned PATCH with wishlist outfit (see CHANGES3.md Looks wrong)');
 
   it('26. rejects invalid dates, enforces UTC+14/UTC-12 future-worn boundary, and drops stale or wrong-day weather', async () => {
     const seeded = await ctx.request('POST', '/api/calendar', {
@@ -295,6 +303,4 @@ describe('core calendar wear logs, ownership, dates, and weather freshness', () 
     assert.equal(buildCalendarDrawerInitialState({ selectedDate: '2026-06-16', todayStr: today, liveWeather: live }).weatherKey, '');
     assert.equal(buildCalendarDrawerInitialState({ selectedDate: '2026-06-16', todayStr: today, liveWeather: live }).status, 'planned');
   });
-
-  it.todo('26. drops weather from another place or missing-date weather across midnight (see CHANGES3.md Looks wrong)');
 });

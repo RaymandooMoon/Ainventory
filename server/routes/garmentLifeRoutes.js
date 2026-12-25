@@ -6,7 +6,14 @@
  */
 
 import { getGarmentWearSummary } from '../calendarStatsService.js';
-import { isWishlistClosetKey } from '../closetService.js';
+import {
+  GARMENT_WRITE_CONFLICT_CODE,
+  createGarmentMovedRetryError,
+  isClosetAccessRevokedError,
+  isGarmentWriteConflictError,
+  isWishlistClosetKey,
+  withGarmentWrite,
+} from '../closetService.js';
 import db from '../db.js';
 import {
   createGarmentLifeEvent,
@@ -90,38 +97,75 @@ export function registerGarmentLifeRoutes(router, deps) {
         });
       }
 
-      const created = await createGarmentLifeEvent(db, {
-        garmentId,
-        event: normalized.value,
-        createdByUserId: req.user?.id ?? null,
-        today,
-        checkAccess: (closetOwner) => {
-          if (!canWriteClosetOwner(req, closetOwner)) {
-            return {
-              ok: false,
-              status: 403,
-              error: '다른 사용자의 옷장 아이템은 기록할 수 없습니다.',
-            };
-          }
-          if (isWishlistClosetKey(closetOwner)) {
-            return {
-              ok: false,
-              status: 400,
-              error: '사고 싶은 옷에는 세탁·수선 기록을 남길 수 없습니다.',
-            };
-          }
-          return { ok: true };
-        },
-      });
-      if (created.ok === false) {
-        return res.status(created.status).json({
+      const preCheck = await db
+        .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
+        .get(garmentId);
+      if (!preCheck) {
+        return res.status(404).json({ ok: false, error: '아이템을 찾을 수 없습니다.' });
+      }
+      if (!canWriteClosetOwner(req, preCheck.closet_owner)) {
+        return res.status(403).json({
           ok: false,
-          ...(created.code ? { code: created.code } : {}),
-          error: created.error,
+          error: '다른 사용자의 옷장 아이템은 기록할 수 없습니다.',
+        });
+      }
+      if (isWishlistClosetKey(preCheck.closet_owner)) {
+        return res.status(400).json({
+          ok: false,
+          error: '사고 싶은 옷에는 세탁·수선 기록을 남길 수 없습니다.',
         });
       }
 
-      return res.status(201).json({ ok: true, event: created.event });
+      let created;
+      try {
+        created = await withGarmentWrite(
+          db,
+          req,
+          garmentId,
+          async (conn, _fresh, freshCloset) => {
+            if (isWishlistClosetKey(freshCloset)) {
+              return {
+                ok: false,
+                status: 400,
+                error: '사고 싶은 옷에는 세탁·수선 기록을 남길 수 없습니다.',
+              };
+            }
+            const res = await createGarmentLifeEvent(conn, {
+              garmentId,
+              event: normalized.value,
+              createdByUserId: req.user?.id ?? null,
+              today,
+              tx: conn,
+              expectedClosetOwner: freshCloset,
+            });
+            if (res.ok === false && res.code === GARMENT_WRITE_CONFLICT_CODE) {
+              throw createGarmentMovedRetryError();
+            }
+            return res;
+          },
+          { need: 'editor' }
+        );
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ ok: false, code: err.code, error: err.message });
+        }
+        if (isGarmentWriteConflictError(err)) {
+          return res.status(409).json({ ok: false, code: err.code, error: err.message });
+        }
+        throw err;
+      }
+      if (created.notFound) {
+        return res.status(404).json({ ok: false, error: '아이템을 찾을 수 없습니다.' });
+      }
+      if (created.value.ok === false) {
+        return res.status(created.value.status).json({
+          ok: false,
+          ...(created.value.code ? { code: created.value.code } : {}),
+          error: created.value.error,
+        });
+      }
+
+      return res.status(201).json({ ok: true, event: created.value.event });
     }
   );
 
@@ -135,18 +179,55 @@ export function registerGarmentLifeRoutes(router, deps) {
         return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
       }
 
-      const removed = await removeGarmentLifeEvent(db, garmentId, String(req.params.eventId || ''), {
-        checkAccess: (closetOwner) =>
-          canWriteClosetOwner(req, closetOwner)
-            ? { ok: true }
-            : {
-                ok: false,
-                status: 403,
-                error: '다른 사용자의 옷장 아이템 기록은 삭제할 수 없습니다.',
-              },
-      });
-      if (removed.ok === false) {
-        return res.status(removed.status).json({ error: removed.error });
+      const preCheck = await db
+        .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
+        .get(garmentId);
+      if (!preCheck) {
+        return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+      }
+      if (!canWriteClosetOwner(req, preCheck.closet_owner)) {
+        return res.status(403).json({
+          error: '다른 사용자의 옷장 아이템 기록은 삭제할 수 없습니다.',
+        });
+      }
+
+      let removed;
+      try {
+        removed = await withGarmentWrite(
+          db,
+          req,
+          garmentId,
+          async (conn, _fresh, freshCloset) => {
+            const res = await removeGarmentLifeEvent(
+              conn,
+              garmentId,
+              String(req.params.eventId || ''),
+              {
+                tx: conn,
+                expectedClosetOwner: freshCloset,
+              }
+            );
+            if (res.ok === false && res.code === GARMENT_WRITE_CONFLICT_CODE) {
+              throw createGarmentMovedRetryError();
+            }
+            return res;
+          },
+          { need: 'editor' }
+        );
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          return res.status(403).json({ error: err.message, code: err.code });
+        }
+        if (isGarmentWriteConflictError(err)) {
+          return res.status(409).json({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
+      if (removed.notFound) {
+        return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+      }
+      if (removed.value.ok === false) {
+        return res.status(removed.value.status).json({ error: removed.value.error });
       }
 
       return res.json({ ok: true });

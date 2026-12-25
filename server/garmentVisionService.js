@@ -93,10 +93,16 @@ function normalizeHex(raw, fallback = '#3B3D42') {
   return fallback;
 }
 
-function clampInt(val, min, max, fallback) {
+function parseOptionalRoundedInt(val) {
+  if (val === null || val === undefined || typeof val === 'boolean') return null;
+  if (typeof val === 'string' && !val.trim()) return null;
+  if (Array.isArray(val)) return null;
   const n = Math.round(Number(val));
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
+  return Number.isFinite(n) ? n : null;
+}
+
+function isEmptyImageInput(val) {
+  return val === null || val === undefined || (typeof val === 'string' && !val.trim());
 }
 
 function normalizeMaterial(raw, fallback = 'Fabric') {
@@ -397,17 +403,40 @@ export async function analyzeGarmentPhotos({
     throw err;
   }
 
-  const frontPart = frontImage ? decodeValidatedDataUrl(frontImage, MAX_ANALYZE_IMAGE_BYTES) : null;
-  const backPart = backImage ? decodeValidatedDataUrl(backImage, MAX_ANALYZE_IMAGE_BYTES) : null;
-  const validTags = (Array.isArray(tagImages) ? tagImages : [])
-    .slice(0, 3)
-    .map((img) => decodeValidatedDataUrl(img, MAX_ANALYZE_IMAGE_BYTES))
-    .filter(Boolean);
+  const frontInput = isEmptyImageInput(frontImage) ? null : frontImage;
+  const backInput = isEmptyImageInput(backImage) ? null : backImage;
+  const tagInputs = (Array.isArray(tagImages) ? tagImages : [])
+    .filter((img) => !isEmptyImageInput(img))
+    .slice(0, 3);
+
+  const frontPart = frontInput !== null ? decodeValidatedDataUrl(frontInput, MAX_ANALYZE_IMAGE_BYTES) : null;
+  let backPart = null;
+  if (backInput !== null) {
+    backPart = decodeValidatedDataUrl(backInput, MAX_ANALYZE_IMAGE_BYTES);
+    if (!backPart) {
+      throw Object.assign(
+        new Error('유효하지 않거나 너무 큰 뒷면 의류 이미지(JPEG/PNG/WebP, 5MB 이하)입니다.'),
+        { status: 400, clientSafe: true }
+      );
+    }
+  }
+  const validTags = [];
+  for (const tagImg of tagInputs) {
+    const tagPart = decodeValidatedDataUrl(tagImg, MAX_ANALYZE_IMAGE_BYTES);
+    if (!tagPart) {
+      throw Object.assign(
+        new Error('유효하지 않거나 너무 큰 라벨 이미지(JPEG/PNG/WebP, 5MB 이하)입니다.'),
+        { status: 400, clientSafe: true }
+      );
+    }
+    validTags.push(tagPart);
+  }
 
   if (!frontPart && validTags.length === 0) {
-    const err = new Error('유효한 앞면 의류 이미지 또는 라벨 이미지(JPEG/PNG/WebP, 5MB 이하)가 필요합니다.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(
+      new Error('유효한 앞면 의류 이미지 또는 라벨 이미지(JPEG/PNG/WebP, 5MB 이하)가 필요합니다.'),
+      { status: 400, clientSafe: true }
+    );
   }
 
   const parts = [
@@ -586,7 +615,7 @@ export async function analyzeGarmentPhotos({
 
   recordGeminiUsage({ feature: 'garment_vision_analyze', model: visionModel, response });
   const parsed = parseJsonLoose(response.text);
-  if (!parsed || typeof parsed !== 'object') {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     const err = new Error('AI 의류 분석 결과를 파싱하지 못했습니다.');
     err.status = 502;
     throw err;
@@ -676,6 +705,21 @@ export async function analyzeGarmentPhotos({
         }
       : null;
 
+  const rawMinTemp = parseOptionalRoundedInt(parsed.min_temp);
+  const rawMaxTemp = parseOptionalRoundedInt(parsed.max_temp);
+  let minTemp = rawMinTemp === null ? null : Math.max(-20, Math.min(35, rawMinTemp));
+  let maxTemp = rawMaxTemp === null ? null : Math.max(-10, Math.min(42, rawMaxTemp));
+  if (
+    minTemp !== null &&
+    maxTemp !== null &&
+    rawMinTemp !== null &&
+    rawMaxTemp !== null &&
+    rawMinTemp > rawMaxTemp
+  ) {
+    minTemp = null;
+    maxTemp = null;
+  }
+
   return {
     name_ko: String(parsed.name_ko || '').trim().slice(0, 120) || '새 아이템',
     name_en: String(parsed.name_en || '').trim().slice(0, 120) || 'New Garment',
@@ -690,8 +734,8 @@ export async function analyzeGarmentPhotos({
     seasons,
     missing_fields: missingFields,
     thickness,
-    min_temp: clampInt(parsed.min_temp, -20, 35, 8),
-    max_temp: clampInt(parsed.max_temp, -10, 42, 22),
+    min_temp: minTemp,
+    max_temp: maxTemp,
     water_resistant: Boolean(parsed.water_resistant),
     formality,
     style_mood: styleMood,
@@ -961,9 +1005,10 @@ export async function generateStudioCutoutImage({
 
   const decoded = decodeValidatedDataUrl(imageData, MAX_ANALYZE_IMAGE_BYTES);
   if (!decoded) {
-    const err = new Error('유효한 의류 이미지(JPEG/PNG/WebP, 5MB 이하)가 필요합니다.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(
+      new Error('유효한 의류 이미지(JPEG/PNG/WebP, 5MB 이하)가 필요합니다.'),
+      { status: 400, clientSafe: true }
+    );
   }
 
   const viewLabel = side === 'back' ? 'BACK view' : 'FRONT view';
