@@ -283,7 +283,7 @@ export function createInitialOfficeSimState(
   const initialLogs: SimLogEntry[] = [
     {
       id: 1,
-      timeLabel: 'LIVE',
+      timeLabel: '연출 / staged',
       textKo: '업무 대기 중입니다. 새 배포나 지시가 들어오면 담당 부서가 바로 움직입니다.',
       textEn: 'Standing by. Teams move as soon as a new build, commit, or directive arrives.',
       kind: 'COUNCIL',
@@ -311,11 +311,11 @@ export function createInitialOfficeSimState(
     rngSeed: seed,
     elapsedSec: 0,
     speedMultiplier: 1,
-    pointsTech: 909,
+    pointsTech: null,
     pointsDesign: 142,
     pointsBiz: 118,
-    pointsAudit: 98,
-    moralePct: 100,
+    pointsAudit: null,
+    moralePct: null,
     actors,
     popups: [],
     logs: initialLogs,
@@ -1014,8 +1014,8 @@ export function stepOfficeSimulation(prevState: OfficeSimState, rawDtSec: number
             logs,
             nextLogId,
             elapsedSec,
-            `[전사 회의 의결] 만장일치 통과 (감사 확인 완료)`,
-            `[Minutes Passed] Unanimous approval (ARO Attested)`,
+            `[전사 회의 시연] 의결 연출 종료 (감사 확인 전)`,
+            `[Demo Meeting] Vote animation ended (not audited yet)`,
             'COUNCIL'
           );
           logs = logRes.logs;

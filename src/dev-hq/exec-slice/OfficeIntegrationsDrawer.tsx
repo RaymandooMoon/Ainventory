@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import type { LiveIntegrationStatus } from './officeCanvasOverlays.ts';
 import { SourceMark } from './SourcedCount.tsx';
-import { STALE_READ_LABEL, type ReadState } from './sourcedCount.ts';
+import {
+  formatWaitingWorkItems,
+  resolveIntegrationConnection,
+  STALE_READ_LABEL,
+  type ReadState,
+} from './sourcedCount.ts';
 
 export interface QueuedCommandItem {
   readonly id: string;
@@ -49,6 +54,7 @@ const DOT_COLORS: Record<string, string> = {
   warn: '#FBBF24',
   error: '#F87171',
   idle: '#71717A',
+  unknown: '#71717A',
 };
 
 export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> = ({
@@ -194,8 +200,43 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
           };
           const item = integrationsReadable
             ? rawItem
-            : { ...rawItem, status: 'idle', metric: '–', summary: '읽지 못함' };
-          const dot = DOT_COLORS[item.status] || '#71717A';
+            : { ...rawItem, status: 'idle', connection: 'unknown' as const, connectionCheckedAtIso: null, waitingCount: null, metric: '–', summary: '읽지 못함' };
+          const connState = resolveIntegrationConnection(item);
+          const connLabel =
+            connState === 'ok' ? '연결 정상' : connState === 'failed' ? '연결 실패' : '연결 확인 전';
+          const checkedAtIso =
+            'connectionCheckedAtIso' in item ? item.connectionCheckedAtIso : item.updatedAtIso;
+          const checkedClock =
+            (connState === 'ok' || connState === 'failed') &&
+            checkedAtIso &&
+            Number.isFinite(Date.parse(checkedAtIso))
+              ? new Date(checkedAtIso).toLocaleTimeString('ko-KR', {
+                  hour12: false,
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : null;
+          const ciStatusText =
+            integrationsReadable && id === 'github'
+              ? item.ciStatus === 'passed'
+                ? '통과'
+                : item.ciStatus === 'failed'
+                  ? '실패'
+                  : '확인 전'
+              : null;
+          const waitingText =
+            integrationsReadable && typeof item.waitingCount === 'number' && item.waitingCount > 0
+              ? formatWaitingWorkItems({ [item.id]: item }, 'ko')[0] ?? `대기 ${item.waitingCount}건`
+              : null;
+          const dot = !integrationsReadable
+            ? '#71717A'
+            : connState === 'ok'
+              ? '#4ADE80'
+              : connState === 'failed'
+                ? '#F87171'
+                : item.status === 'warn'
+                  ? DOT_COLORS.warn
+                  : '#71717A';
           return (
             <div
               key={id}
@@ -207,7 +248,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
                 borderRadius: 10,
                 background: isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)',
                 border:
-                  item.status === 'error'
+                  item.status === 'error' || connState === 'failed'
                     ? '1px solid rgba(248, 113, 113, 0.55)'
                     : isNoir
                       ? '1px solid rgba(255,255,255,0.09)'
@@ -247,6 +288,19 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
               </div>
               <div
                 style={{
+                  fontSize: 9.8,
+                  fontWeight: 600,
+                  color: dot,
+                  fontVariantNumeric: 'tabular-nums',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {integrationsReadable ? `${connLabel}${checkedClock ? ` · ${checkedClock}` : ''}` : '읽지 못함'}
+              </div>
+              <div
+                style={{
                   fontSize: 11,
                   fontWeight: 700,
                   color: dot,
@@ -258,6 +312,45 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
               >
                 {item.metric}
               </div>
+              {ciStatusText && (
+                <div
+                  data-testid="integration-ci-github"
+                  style={{
+                    fontSize: 9.8,
+                    fontWeight: 600,
+                    color:
+                      item.ciStatus === 'passed'
+                        ? '#4ADE80'
+                        : item.ciStatus === 'failed'
+                          ? '#FBBF24'
+                          : isNoir
+                            ? '#A1A1AA'
+                            : '#52525B',
+                    fontVariantNumeric: 'tabular-nums',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  CI 결과: {ciStatusText}
+                </div>
+              )}
+              {waitingText && (
+                <div
+                  data-testid={`integration-waiting-${id}`}
+                  style={{
+                    fontSize: 9.8,
+                    fontWeight: 600,
+                    opacity: 0.85,
+                    fontVariantNumeric: 'tabular-nums',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  대기 작업: {waitingText}
+                </div>
+              )}
               <div
                 style={{
                   fontSize: 9.8,

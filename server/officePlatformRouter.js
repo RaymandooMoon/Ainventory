@@ -1020,6 +1020,8 @@ export function createOfficePlatformRouter(options = {}) {
       id: patch.id,
       labelKo: patch.id,
       status: 'idle',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
       summary: '',
       metric: '—',
       updatedAtIso: null,
@@ -1318,8 +1320,13 @@ export function createOfficePlatformRouter(options = {}) {
     const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
     updateIntegration(store, {
       id: 'antigravity',
-      status: pendingCount > 0 ? 'active' : 'ok',
-      summary: `인간 직접 지시 대기 (${pendingCount}건): ${note.slice(0, 48)}`,
+      status: 'unknown',
+      connection: 'unknown',
+      connectionCheckedAtIso: null,
+      waitingCount: pendingCount,
+      waitingTruncated: false,
+      waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
+      summary: `연결은 확인 전 · Pull 명령 ${pendingCount}건 대기: ${note.slice(0, 48)}`,
       metric: `명령 큐 ${pendingCount}건`,
     });
     broadcastSse(store, 'command_update', cmd);
@@ -1364,7 +1371,12 @@ export function createOfficePlatformRouter(options = {}) {
     const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
     updateIntegration(store, {
       id: 'antigravity',
-      status: nextStatus === 'failed' ? 'error' : pendingCount > 0 ? 'active' : 'ok',
+      status: nextStatus === 'failed' ? 'warn' : 'ok',
+      connection: 'ok',
+      connectionCheckedAtIso: cmd.ackedAtIso,
+      waitingCount: pendingCount,
+      waitingTruncated: false,
+      waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
       summary: cmd.ackResult,
       metric: `명령 큐 ${pendingCount}건`,
       externalUrl,
@@ -1444,7 +1456,12 @@ export function createOfficePlatformRouter(options = {}) {
     const pendingCount = store.commands.filter((c) => c.status === 'pending').length;
     updateIntegration(store, {
       id: 'antigravity',
-      status: next.status === 'failed' ? 'error' : 'active',
+      status: next.status === 'failed' ? 'warn' : 'ok',
+      connection: 'ok',
+      connectionCheckedAtIso: cmd.ackedAtIso,
+      waitingCount: pendingCount,
+      waitingTruncated: false,
+      waitingLabel: pendingCount > 0 ? `Pull 명령 ${pendingCount}건 대기` : null,
       summary: cmd.ackResult,
       metric: `명령 큐 ${pendingCount}건`,
     });
@@ -2540,9 +2557,11 @@ export function createOfficePlatformRouter(options = {}) {
       },
       {
         id: 'antigravity',
-        status: 'ok',
-        summary: '온보딩 테스트 신호 정상 수신됨',
-        metric: '연결 확인 완료',
+        status: 'unknown',
+        connection: 'unknown',
+        connectionCheckedAtIso: null,
+        summary: '온보딩 연습 신호 수신 (외부 에이전트 연결 확인 전)',
+        metric: '확인 전',
       }
     );
 
@@ -3481,6 +3500,8 @@ export function createOfficePlatformRouter(options = {}) {
     updateIntegration(store, {
       id: 'antigravity',
       status: 'active',
+      connection: 'ok',
+      connectionCheckedAtIso: workerStatus.lastHeartbeatIso || new Date().toISOString(),
       summary: `${workerStatus.hostLabel || 'OAuth Worker'} 연결됨`,
       metric: Object.entries(workerStatus.engines || {})
         .map(([k, v]) => `${k}:${v?.tier || '—'}`)

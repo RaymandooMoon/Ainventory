@@ -7,7 +7,7 @@
  *
  * Commands:
  *   node scripts/ain-talk-bridge.mjs inbox [--all]
- *   node scripts/ain-talk-bridge.mjs reply --room <roomId> --body-ko "<text>" \
+ *   node scripts/ain-talk-bridge.mjs reply --room <roomId> --outcome <completed|failed> --body-ko "<text>" \
  *     [--body-en "<text>"] [--directive-ids 1,2] [--commit <sha>] \
  *     [--sender-id exec-ceo] [--sender-name Anchor] [--sender-role CEO] \
  *     [--email] [--email-subject "<subject>"]
@@ -84,9 +84,14 @@ async function runInbox(flags) {
       'X-Agent-Telemetry-Token': token,
     },
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) {
-    console.error(`Inbox request failed (${res.status}):`, data.error || data);
+    console.error(
+      res.status === 503
+        ? `불러오지 못했어요 / Couldn't load (${res.status}):`
+        : `Inbox request failed (${res.status}):`,
+      data.error || data
+    );
     process.exit(1);
   }
   console.log(JSON.stringify(data, null, 2));
@@ -99,18 +104,48 @@ async function runReply(flags) {
     process.exit(1);
   }
   const roomId = String(flags.room || 'ceo-dm').trim();
+  const outcome = String(flags.outcome || '').trim().toLowerCase();
+  if (outcome !== 'completed' && outcome !== 'failed') {
+    console.error('--outcome <completed|failed> is required');
+    process.exit(1);
+  }
   const bodyKo = String(flags['body-ko'] || '').trim();
   if (!bodyKo) {
     console.error('--body-ko is required');
     process.exit(1);
   }
-  const directiveMessageIds = String(flags['directive-ids'] || '')
+  const rawDirectiveArg = typeof flags['directive-ids'] === 'string' ? flags['directive-ids'] : '';
+  const rawDirectiveTokens = rawDirectiveArg
     .split(',')
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n > 0);
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rawDirectiveTokens.length === 0) {
+    console.error('--directive-ids <id[,id...]> is required (at least one positive integer)');
+    process.exit(1);
+  }
+  const directiveMessageIds = [];
+  for (const token of rawDirectiveTokens) {
+    if (!/^\d+$/.test(token)) {
+      console.error(`Invalid directive id "${token}": expected a positive integer`);
+      process.exit(1);
+    }
+    const id = Number(token);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      console.error(`Invalid directive id "${token}": expected a positive integer`);
+      process.exit(1);
+    }
+    if (!directiveMessageIds.includes(id)) {
+      directiveMessageIds.push(id);
+    }
+  }
+  if (directiveMessageIds.length === 0) {
+    console.error('--directive-ids must contain at least one valid positive integer');
+    process.exit(1);
+  }
 
   const payload = {
     roomId,
+    outcome,
     senderId: String(flags['sender-id'] || 'exec-ceo').trim(),
     senderName: String(flags['sender-name'] || 'Anchor').trim(),
     senderRoleKo: String(flags['sender-role'] || 'CEO').trim(),
@@ -133,9 +168,14 @@ async function runReply(flags) {
     },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) {
-    console.error(`Reply request failed (${res.status}):`, data.error || data);
+    console.error(
+      res.status === 503
+        ? `불러오지 못했어요 / Couldn't load (${res.status}):`
+        : `Reply request failed (${res.status}):`,
+      data.error || data
+    );
     process.exit(1);
   }
   console.log(JSON.stringify(data, null, 2));

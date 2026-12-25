@@ -121,8 +121,8 @@ export function splitBilingualExecutiveReply(rawGenerated, { fallbackKo, fallbac
  *   approvalStatus?: string | null,
  *   isPrivate?: boolean,
  *   lang?: 'ko' | 'en',
- *   publicChecksCount?: number,
- *   publicSuiteCount?: number,
+ *   publicChecksCount?: number | null,
+ *   publicSuiteCount?: number | null,
  * }} params
  * @returns {Array<Record<string, any>>}
  */
@@ -135,8 +135,8 @@ export function buildAinTalkA2uiMessages({
   approvalStatus = 'pending',
   isPrivate = false,
   lang = 'ko',
-  publicChecksCount = 908,
-  publicSuiteCount = 135,
+  publicChecksCount = null,
+  publicSuiteCount = null,
 }) {
   const isKo = lang !== 'en';
   const isChairman = accessTier === 'chairman';
@@ -165,14 +165,16 @@ export function buildAinTalkA2uiMessages({
 
   if (!isChairman) {
     // Tier-1 Public Investor Showcase: strictly non-sensitive aggregate metrics + office floor focus
+    const checksNum = Number(publicChecksCount);
+    const suiteNum = Number(publicSuiteCount);
     dataModel.publicMetrics = [
       {
         label: isKo ? '자동 검증 통과' : 'Automated Checks',
-        value: `${Math.max(0, Number(publicChecksCount) || 908)}`,
+        value: Number.isFinite(checksNum) && checksNum > 0 ? `${checksNum}` : '–',
       },
       {
         label: isKo ? '테스트 스위트' : 'Test Suites',
-        value: `${Math.max(0, Number(publicSuiteCount) || 135)}`,
+        value: Number.isFinite(suiteNum) && suiteNum > 0 ? `${suiteNum}` : '–',
       },
       {
         label: isKo ? '프라이버시 업로드' : 'Biometric Upload',
@@ -205,9 +207,9 @@ export function buildAinTalkA2uiMessages({
 
     if (isFinanceTopic) {
       dataModel.financeMetrics = [
-        { label: isKo ? 'USCPA 마진 방어선' : 'USCPA Margin Guard', value: '65.0%+' },
-        { label: isKo ? '요금제 목표 마진' : 'Target Gross Margin', value: '68.4%' },
-        { label: isKo ? '단위 원가 상태' : 'Unit Cost Status', value: isKo ? '정상 범위' : 'Healthy' },
+        { label: isKo ? 'USCPA 마진 방어선' : 'USCPA Margin Guard', value: isKo ? '확인 전' : 'Not checked' },
+        { label: isKo ? '요금제 목표 마진' : 'Target Gross Margin', value: '–' },
+        { label: isKo ? '단위 원가 상태' : 'Unit Cost Status', value: isKo ? '확인 전' : 'Not checked' },
       ];
       components.push({
         id: 'finance_metrics',
@@ -218,8 +220,8 @@ export function buildAinTalkA2uiMessages({
     } else if (isAuditTopic) {
       dataModel.auditMetrics = [
         { label: isKo ? '보안 계층' : 'Security Tier', value: 'CISA Tier-2' },
-        { label: isKo ? '직무 분리 (SoD)' : 'SoD Status', value: isKo ? '준수' : 'Verified' },
-        { label: isKo ? '이사회 의결권' : 'Council Weight', value: '18.0x' },
+        { label: isKo ? '직무 분리 (SoD)' : 'SoD Status', value: isKo ? '확인 전' : 'Not checked' },
+        { label: isKo ? '이사회 의결권' : 'Council Weight', value: '–' },
       ];
       components.push({
         id: 'audit_metrics',

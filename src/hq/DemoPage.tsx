@@ -10,7 +10,7 @@ import type { SymbolSvgProps } from './AgentSymbols.tsx';
 import { HQ_CLIENT_BRAND } from './hqBrand.ts';
 import { HQ_COPY, resolveHqLang } from './hqCopy.ts';
 import type { HqLang } from './hqCopy.ts';
-import { DEMO_COPY, formatDemoTime, resolveDemoStep } from './demoData.ts';
+import { DEMO_COPY, DEMO_STEP_COUNT, formatDemoTime, getDemoVisibleUnknowns, resolveDemoStep } from './demoData.ts';
 import type { DemoDecision, DemoStepNumber } from './demoData.ts';
 import './connect/connect.css';
 import './demo.css';
@@ -142,7 +142,7 @@ function UiIcon({
   );
 }
 
-const STEP_NUMBERS: readonly DemoStepNumber[] = [1, 2, 3, 4];
+const STEP_NUMBERS: readonly DemoStepNumber[] = [1, 2, 3, 4, 5];
 
 export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
   const lang = initialLang ?? resolveHqLang(typeof navigator === 'undefined' ? 'en' : navigator.language);
@@ -156,6 +156,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
 
   const record = resolveDemoStep(step, decision, lang);
   const { event } = record;
+  const visibleUnknowns = getDemoVisibleUnknowns(event);
   const stateMeta = HQ_AGENT_SYMBOLS.state[event.state];
   const sourceMeta = HQ_AGENT_SYMBOLS.source[event.source.kind];
   const timeText = formatDemoTime(event.at);
@@ -176,10 +177,10 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
   const handleDecision = (choice: 'approved' | 'declined') => {
     hasMovedRef.current = true;
     setDecision(choice);
-    setStep(4);
+    setStep(5);
   };
 
-  const nextDisabled = step === 4 || (step === 3 && decision === 'pending');
+  const nextDisabled = step === 5 || (step === 4 && decision === 'pending');
 
   return (
     <main
@@ -229,7 +230,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
           <span className="hq-demo-word">{t.banner}</span>
         </p>
         <span className="hq-demo-counter" data-testid="hq-demo-counter">
-          {step}/4
+          {step}/{DEMO_STEP_COUNT}
         </span>
       </div>
 
@@ -250,16 +251,16 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
           <ol className="hq-demo-track" aria-label={t.progressAria}>
             {STEP_NUMBERS.map((num) => {
               if (num > step) {
-                const label = `${num}/4 ${t.unreachedLabel}`;
+                const label = `${num}/${DEMO_STEP_COUNT} ${t.unreachedLabel}`;
                 return (
                   <li key={num} className="is-future">
                     <span className="hq-demo-track-empty" role="img" aria-label={label} />
                   </li>
                 );
               }
-              const preview = resolveDemoStep(num, num === 4 ? decision : 'pending', lang);
+              const preview = resolveDemoStep(num, num === 5 ? decision : 'pending', lang);
               const cls = num === step ? 'is-current' : 'is-past';
-              const label = `${num}/4 ${HQ_AGENT_SYMBOLS.state[preview.event.state].label[lang]}`;
+              const label = `${num}/${DEMO_STEP_COUNT} ${HQ_AGENT_SYMBOLS.state[preview.event.state].label[lang]}`;
               return (
                 <li key={num} className={cls} aria-current={num === step ? 'step' : undefined}>
                   <StateShapeSvg state={preview.event.state} size={18} label={label} />
@@ -345,14 +346,14 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
               <dt>{t.unknownLabel}</dt>
               <dd>
                 {symbolsOnly ? (
-                  <span className="hq-demo-num" aria-label={`${t.unknownAria} ${event.unknown.length}`}>
-                    {event.unknown.length}
+                  <span className="hq-demo-num" aria-label={`${t.unknownAria} ${visibleUnknowns.length}`}>
+                    {visibleUnknowns.length}
                   </span>
-                ) : event.unknown.length === 0 ? (
+                ) : visibleUnknowns.length === 0 ? (
                   <span>{t.unknownEmpty}</span>
                 ) : (
                   <ul className="hq-demo-list">
-                    {event.unknown.map((key) => (
+                    {visibleUnknowns.map((key) => (
                       <li key={key}>{Object.hasOwn(t.unknownLabels, key) ? t.unknownLabels[key] : key}</li>
                     ))}
                   </ul>
@@ -370,7 +371,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
           <p className="hq-demo-action-text">{t.actionSentences[record.key]}</p>
         </div>
 
-        {step === 3 ? (
+        {step === 4 ? (
           <div className="hq-demo-decision" data-testid="hq-demo-decision">
             <button
               type="button"
@@ -420,7 +421,7 @@ export function DemoPage({ initialLang }: { initialLang?: HqLang }) {
           </button>
         </nav>
 
-        {step === 4 ? (
+        {step === 5 ? (
           <div className="hq-demo-end">
             <a
               className="hq-demo-btn"

@@ -115,8 +115,11 @@ export interface DevHqChairmanLedgerDto {
   freeTierDailyVtonCap: number;
   proTierMonthlyVtonCap: number;
   cbtFeedbackSummary: {
-    totalOpen: number;
-    p0Open: number;
+    status?: 'ok' | 'not_checked';
+    totalOpen: number | null;
+    p0Open: number | null;
+    labelKo?: string;
+    labelEn?: string;
   };
   secretsReadiness: {
     pendingTotal: number;
@@ -133,6 +136,8 @@ export interface DevHqChairmanLedgerDto {
     report_channel: string;
     issued_by_email: string;
     email_dispatched: number;
+    email_status?: string | null;
+    email_status_label?: string;
     created_at: string;
   }>;
 }
@@ -198,8 +203,8 @@ export interface DevHqStateResponseDto {
     uniqueVerifiedCount: number;
   };
   publicMetrics: {
-    automatedChecksPass: number;
-    testSuiteCount: number;
+    automatedChecksPass: number | null;
+    testSuiteCount: number | null;
     garmentCompressionPct: string;
     onDeviceBiometricUploadBytes: number;
     stageMaxFps: number;
@@ -227,7 +232,10 @@ export interface DevHqMinutesItemDto {
   publicSummaryKo: string;
   publicSummaryEn: string;
   resolutionCount?: number;
-  sodCompliance?: boolean;
+  sodCompliance?: boolean | null;
+  auditStatus?: string;
+  auditStatusKo?: string;
+  auditStatusEn?: string;
   redactedForPublic?: boolean;
   resolutions?: Array<{
     code: string;
@@ -342,11 +350,11 @@ export interface OfficeSimState {
   rngSeed: number;
   elapsedSec: number;
   speedMultiplier: 0 | 1 | 2 | 4;
-  pointsTech: number;
+  pointsTech: number | null;
   pointsDesign: number;
   pointsBiz: number;
-  pointsAudit: number;
-  moralePct: number;
+  pointsAudit: number | null;
+  moralePct: number | null;
   actors: SimActor[];
   popups: SimPopup[];
   logs: SimLogEntry[];

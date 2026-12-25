@@ -1031,6 +1031,7 @@ describe('[UPM-OPS-05] Dual-Tier Autonomous HQ API (/api/dev-hq/*)', () => {
       },
       body: JSON.stringify({
         roomId: 'finance',
+        outcome: 'completed',
         directiveMessageIds: pendingIds,
         bodyKo: '의장님 지시하신 마진 방어선 및 다크모드 여백 점검 완료 후 배포했습니다.',
         commitSha: 'abc1234',

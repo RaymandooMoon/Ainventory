@@ -131,7 +131,9 @@ function formatApprovalStatusLabel(status: string, lang: 'ko' | 'en'): string {
     case 'deployed':
       return tx(lang, '개발 및 배포 완료', 'Deployed');
     case 'completed':
-      return tx(lang, '처리 완료', 'Completed');
+      return tx(lang, '처리 완료 (자가 보고)', 'Completed (self-reported)');
+    case 'reported':
+      return tx(lang, '보고됨, 확인 전', 'Reported, not checked');
     case 'running':
       return tx(lang, '개발 · 검증 진행 중', 'Running Verification');
     case 'approved_dispatched':

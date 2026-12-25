@@ -448,10 +448,46 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     // 5. Run Live Infrastructure Probe & verify GET /integrations endpoint
     const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, { method: 'POST' });
     assert.equal(probeRes.status, 200);
-    const probeJson = (await probeRes.json()) as { integrations: Record<string, { status: string; metric: string }> };
-    assert.equal(probeJson.integrations.github.metric, 'PR 1 · CI OK');
+    const probeJson = (await probeRes.json()) as {
+      integrations: Record<
+        string,
+        {
+          status: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          ciStatus?: string;
+          metaFileSource?: string | null;
+          metaFileDate?: string | null;
+          waitingCount?: number | null;
+          waitingTruncated?: boolean;
+          waitingLabel?: string | null;
+          summary?: string;
+          metric: string;
+        }
+      >;
+    };
+    assert.equal(probeJson.integrations.github.status, 'ok');
+    assert.equal(probeJson.integrations.github.connection, 'ok');
+    assert.ok(Boolean(probeJson.integrations.github.connectionCheckedAtIso));
+    assert.equal(probeJson.integrations.github.ciStatus, 'passed');
+    assert.equal(probeJson.integrations.github.waitingCount, 1);
+    assert.equal(probeJson.integrations.github.waitingTruncated, false);
+    assert.equal(probeJson.integrations.github.waitingLabel, '열린 PR 1건');
+    assert.equal(probeJson.integrations.github.metric, 'PR 1 · CI 통과');
     assert.ok(probeJson.integrations.cloudflare.metric.startsWith('HTTP 200'));
+    assert.equal(probeJson.integrations.gcp.status, 'unknown');
+    assert.equal(probeJson.integrations.gcp.connection, 'unknown');
+    assert.equal(probeJson.integrations.gcp.connectionCheckedAtIso, null);
     assert.ok(probeJson.integrations.gcp.metric.includes('RSS '));
+    assert.equal(probeJson.integrations.stitch.status, 'unknown');
+    assert.equal(probeJson.integrations.stitch.connection, 'unknown');
+    assert.equal(probeJson.integrations.stitch.connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations.stitch.metaFileSource, 'local');
+    assert.ok(String(probeJson.integrations.stitch.summary || '').includes('로컬 파일 발견'));
+    assert.equal(probeJson.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(probeJson.integrations['gemini-browser'].connection, 'unknown');
+    assert.equal(probeJson.integrations['gemini-browser'].connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
 
     const intRes = await fetch(`${url1}/tenants/invtry-hq/integrations`);
     assert.equal(intRes.status, 200);
@@ -485,17 +521,36 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     const stateRes = await fetch(`${url2}/tenants/invtry-hq/state`);
     assert.equal(stateRes.status, 200);
     const state = (await stateRes.json()) as {
-      events: unknown[];
+      events: { title?: string }[];
       approvals: unknown[];
       commands: { note: string; status: string }[];
-      integrations: Record<string, { status: string }>;
+      integrations: Record<
+        string,
+        {
+          status: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          summary?: string;
+          metric?: string;
+        }
+      >;
     };
     assert.ok(state.events.length >= 5, 'Expected persisted events after server restart');
+    assert.ok(state.events.some((e) => e.title === 'gemini-browser verified'));
     assert.ok(state.approvals.length >= 2, 'Expected persisted approvals after server restart');
     assert.equal(state.commands[0]?.note, '재기동 생존 명령 테스트');
     assert.equal(state.commands[0]?.status, 'completed');
-    assert.equal(state.integrations.stitch.status, 'ok');
-    assert.equal(state.integrations['gemini-browser'].status, 'ok');
+    assert.equal(state.integrations.stitch.status, 'unknown');
+    assert.equal(state.integrations.stitch.connection, 'unknown');
+    assert.equal(state.integrations.stitch.connectionCheckedAtIso, null);
+    assert.ok(String(state.integrations.stitch.summary || '').includes('로컬 파일 발견'));
+    assert.equal(state.integrations.gcp.status, 'unknown');
+    assert.equal(state.integrations.gcp.connection, 'unknown');
+    assert.equal(state.integrations.gcp.connectionCheckedAtIso, null);
+    assert.equal(state.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(state.integrations['gemini-browser'].connection, 'unknown');
+    assert.equal(state.integrations['gemini-browser'].connectionCheckedAtIso, null);
+    assert.equal(state.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
   } finally {
     s2.close();
     closeAndFlush();
@@ -888,11 +943,34 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
     });
     assert.equal(extProbeRes.status, 200);
     const extProbeJson = (await extProbeRes.json()) as {
-      integrations: Record<string, { status: string; metric: string; summary: string }>;
+      integrations: Record<
+        string,
+        {
+          status: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          metaFileSource?: string | null;
+          metaFileDate?: string | null;
+          metric: string;
+          summary: string;
+          externalUrl?: string | null;
+        }
+      >;
     };
-    assert.equal(extProbeJson.integrations.stitch.metric, '스크린 2개');
+    assert.equal(extProbeJson.integrations.stitch.status, 'unknown');
+    assert.equal(extProbeJson.integrations.stitch.connection, 'unknown');
+    assert.equal(extProbeJson.integrations.stitch.connectionCheckedAtIso, null);
+    assert.equal(extProbeJson.integrations.stitch.metaFileSource, 'github');
+    assert.ok(extProbeJson.integrations.stitch.summary.includes('GitHub 저장 파일 발견'));
+    assert.equal(extProbeJson.integrations.stitch.metric, '스크린 2개 (파일)');
     assert.ok(extProbeJson.integrations.cloudflare.summary.includes('nebula-ops.example'));
-    assert.ok(extProbeJson.integrations['gemini-browser'].metric.includes('DOM'));
+    assert.equal(extProbeJson.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(extProbeJson.integrations['gemini-browser'].connection, 'unknown');
+    assert.equal(extProbeJson.integrations['gemini-browser'].connectionCheckedAtIso, null);
+    assert.equal(extProbeJson.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(extProbeJson.integrations['gemini-browser'].summary, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(extProbeJson.integrations['gemini-browser'].metric.includes('DOM'), false);
+    assert.equal(extProbeJson.integrations['gemini-browser'].externalUrl, 'https://nebula-ops.example/');
 
     // Primary tenant 6/6 Live Infrastructure Probe (uses local .stitch/metadata.json + mockFetch)
     const probeRes = await fetch(`${url2}/tenants/invtry-hq/telemetry/live-probe`, {
@@ -901,16 +979,48 @@ test('[UPM-OPS-06] Wave 2: 1-Click DB Pack Publish + Per-Tenant Hashed Credentia
     });
     assert.equal(probeRes.status, 200);
     const probeJson = (await probeRes.json()) as {
-      integrations: Record<string, { status: string; metric: string; summary: string }>;
+      integrations: Record<
+        string,
+        {
+          status: string;
+          metric: string;
+          summary: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          ciStatus?: string;
+          metaFileSource?: string | null;
+          metaFileDate?: string | null;
+          waitingCount?: number;
+        }
+      >;
     };
-    for (const id of ['github', 'antigravity', 'stitch', 'gemini-browser', 'cloudflare', 'gcp']) {
-      assert.ok(
-        probeJson.integrations[id]?.status === 'ok' || probeJson.integrations[id]?.status === 'active',
-        `Expected ${id} to be live (ok/active), got ${probeJson.integrations[id]?.status}`
-      );
+    for (const id of ['github', 'cloudflare']) {
+      assert.equal(probeJson.integrations[id]?.status, 'ok', `Expected ${id} status ok`);
+      assert.equal(probeJson.integrations[id]?.connection, 'ok', `Expected ${id} connection ok`);
+      assert.ok(Boolean(probeJson.integrations[id]?.connectionCheckedAtIso), `Expected ${id} checkedAtIso`);
     }
+    assert.equal(probeJson.integrations.github.ciStatus, 'passed');
+    assert.equal(probeJson.integrations.antigravity.status, 'unknown');
+    assert.equal(probeJson.integrations.antigravity.connection, 'unknown');
+    assert.equal(probeJson.integrations.antigravity.connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations.antigravity.waitingCount, 0);
+    assert.ok(probeJson.integrations.antigravity.summary.includes('명령 없음 · 연결은 확인 전'));
+    assert.equal(probeJson.integrations.stitch.status, 'unknown');
+    assert.equal(probeJson.integrations.stitch.connection, 'unknown');
+    assert.equal(probeJson.integrations.stitch.connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations.stitch.metaFileSource, 'local');
+    assert.ok(probeJson.integrations.stitch.summary.includes('로컬 파일 발견'));
     assert.ok(probeJson.integrations.stitch.metric.includes('스크린'));
-    assert.ok(probeJson.integrations['gemini-browser'].metric.includes('DOM'));
+    assert.ok(probeJson.integrations.stitch.metric.includes('(파일)'));
+    assert.equal(probeJson.integrations.gcp.status, 'unknown');
+    assert.equal(probeJson.integrations.gcp.connection, 'unknown');
+    assert.equal(probeJson.integrations.gcp.connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations['gemini-browser'].status, 'unknown');
+    assert.equal(probeJson.integrations['gemini-browser'].connection, 'unknown');
+    assert.equal(probeJson.integrations['gemini-browser'].connectionCheckedAtIso, null);
+    assert.equal(probeJson.integrations['gemini-browser'].metric, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(probeJson.integrations['gemini-browser'].summary, '페이지 응답 200 (내용은 확인 안 함)');
+    assert.equal(probeJson.integrations['gemini-browser'].metric.includes('DOM'), false);
   } finally {
     s2.close();
     closeAndFlush();
@@ -1005,6 +1115,153 @@ test('[UPM-OPS-06] Wave 2: Concurrent execution race lock (409), rejected-approv
     const text = new TextDecoder().decode(firstChunk.value);
     assert.ok(text.includes('event: connected'), `Expected connected SSE frame, got: ${text.slice(0, 120)}`);
     sseCtrl.abort();
+  } finally {
+    server.close();
+  }
+});
+
+test('[UPM-OPS-06] Live probe keeps connection separate from waiting work and counts up to 100 PRs', async () => {
+  const apiKey = crypto.randomBytes(12).toString('hex');
+  let pullsMode: 'ten' | 'hundred' | 'link_next' = 'ten';
+  let runsMode: 'fail_conclusion' | 'read_error' | 'success' = 'fail_conclusion';
+  const requestedPullUrls: string[] = [];
+
+  const mockFetch = async (url: string) => {
+    if (url.includes('/pulls')) {
+      requestedPullUrls.push(url);
+      const count = pullsMode === 'hundred' ? 100 : pullsMode === 'link_next' ? 2 : 12;
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (k: string) =>
+            k.toLowerCase() === 'link' && pullsMode === 'link_next'
+              ? '<https://api.github.com/repos/RaymandooMoon/Ainventory/pulls?state=open&per_page=100&page=2>; rel="next"'
+              : null,
+        },
+        json: async () =>
+          Array.from({ length: count }, (_, i) => ({
+            number: i + 1,
+            html_url: `https://github.com/RaymandooMoon/Ainventory/pull/${i + 1}`,
+          })),
+      };
+    }
+    if (url.includes('/actions/runs')) {
+      if (runsMode === 'read_error') return { ok: false, status: 500, json: async () => null };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          workflow_runs: [
+            {
+              name: 'CI Build',
+              status: 'completed',
+              conclusion: runsMode === 'fail_conclusion' ? 'failure' : 'success',
+              html_url: 'https://github.com/RaymandooMoon/Ainventory/actions',
+            },
+          ],
+        }),
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, body: { cancel: async () => {} } };
+  };
+
+  const { server, baseUrl } = await startTestServer({ apiKey, fetchImpl: mockFetch });
+  try {
+    for (const note of ['대기 명령 1', '대기 명령 2']) {
+      const cmdRes = await fetch(`${baseUrl}/tenants/invtry-hq/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+        body: JSON.stringify({ kind: 'message', agentId: 'exec-cto', note }),
+      });
+      assert.equal(cmdRes.status, 200);
+    }
+
+    const beforeProbeIntRes = await fetch(`${baseUrl}/tenants/invtry-hq/integrations`);
+    assert.equal(beforeProbeIntRes.status, 200);
+    const beforeProbeIntJson = (await beforeProbeIntRes.json()) as {
+      integrations: Record<
+        string,
+        {
+          status: string;
+          connection?: string;
+          connectionCheckedAtIso?: string | null;
+          waitingCount?: number | null;
+        }
+      >;
+    };
+    assert.equal(beforeProbeIntJson.integrations.antigravity.status, 'unknown');
+    assert.equal(beforeProbeIntJson.integrations.antigravity.connection, 'unknown');
+    assert.equal(beforeProbeIntJson.integrations.antigravity.connectionCheckedAtIso, null);
+    assert.equal(beforeProbeIntJson.integrations.antigravity.waitingCount, 2);
+
+    const probeOnce = async () => {
+      const res = await fetch(`${baseUrl}/tenants/invtry-hq/telemetry/live-probe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+      });
+      assert.equal(res.status, 200);
+      return (await res.json()) as {
+        integrations: Record<
+          string,
+          {
+            status: string;
+            connection?: string;
+            connectionCheckedAtIso?: string | null;
+            ciStatus?: string;
+            waitingCount?: number | null;
+            waitingTruncated?: boolean;
+            waitingLabel?: string | null;
+            metric: string;
+            summary: string;
+          }
+        >;
+      };
+    };
+
+    pullsMode = 'hundred';
+    runsMode = 'fail_conclusion';
+    const failProbe = await probeOnce();
+    assert.equal(failProbe.integrations.antigravity.status, 'unknown');
+    assert.equal(failProbe.integrations.antigravity.connection, 'unknown');
+    assert.equal(failProbe.integrations.antigravity.connectionCheckedAtIso, null);
+    assert.equal(failProbe.integrations.antigravity.waitingCount, 2);
+    assert.equal(failProbe.integrations.antigravity.waitingLabel, 'Pull 명령 2건 대기');
+    assert.equal(failProbe.integrations.github.status, 'warn');
+    assert.equal(failProbe.integrations.github.connection, 'ok');
+    assert.ok(Boolean(failProbe.integrations.github.connectionCheckedAtIso));
+    assert.equal(failProbe.integrations.github.ciStatus, 'failed');
+    assert.equal(failProbe.integrations.github.waitingCount, 100);
+    assert.equal(failProbe.integrations.github.waitingTruncated, true);
+    assert.equal(failProbe.integrations.github.metric, 'PR 100개 이상 · CI 실패');
+
+    pullsMode = 'ten';
+    runsMode = 'read_error';
+    const readErrProbe = await probeOnce();
+    assert.equal(readErrProbe.integrations.github.status, 'unknown');
+    assert.equal(readErrProbe.integrations.github.connection, 'unknown');
+    assert.equal(readErrProbe.integrations.github.connectionCheckedAtIso, null);
+    assert.equal(readErrProbe.integrations.github.ciStatus, 'unknown');
+    assert.equal(readErrProbe.integrations.github.waitingCount, 12);
+    assert.equal(readErrProbe.integrations.github.waitingTruncated, false);
+    assert.equal(readErrProbe.integrations.github.metric, 'PR 12 · CI 확인 전');
+
+    pullsMode = 'link_next';
+    runsMode = 'success';
+    const nextLinkProbe = await probeOnce();
+    assert.equal(nextLinkProbe.integrations.github.status, 'ok');
+    assert.equal(nextLinkProbe.integrations.github.connection, 'ok');
+    assert.ok(Boolean(nextLinkProbe.integrations.github.connectionCheckedAtIso));
+    assert.equal(nextLinkProbe.integrations.github.ciStatus, 'passed');
+    assert.equal(nextLinkProbe.integrations.github.waitingCount, 2);
+    assert.equal(nextLinkProbe.integrations.github.waitingTruncated, true);
+    assert.equal(nextLinkProbe.integrations.github.metric, 'PR 2개 이상 · CI 통과');
+
+    assert.equal(requestedPullUrls.length, 3);
+    for (const reqUrl of requestedPullUrls) {
+      assert.ok(reqUrl.includes('per_page=100'), reqUrl);
+      assert.equal(reqUrl.includes('per_page=5'), false, reqUrl);
+    }
   } finally {
     server.close();
   }

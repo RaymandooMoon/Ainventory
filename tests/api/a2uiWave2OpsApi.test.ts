@@ -270,6 +270,8 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
       }),
     });
     assert.equal(finRes.status, 201);
+    const finMsg = ((await finRes.json()) as { message: { id: number } }).message;
+    assert.ok(finMsg.id > 0);
 
     // 3) Unauthenticated POST /approve MUST fail with 403 APPROVAL_AUTH_REQUIRED
     const unauthApprove = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${doneMsg.id}/approve`, {
@@ -379,11 +381,23 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chairmanToken}` },
       body: JSON.stringify({
         roomId: 'all-hands',
+        outcome: 'completed',
+        directiveMessageIds: [finMsg.id],
         bodyKo: '기밀 배포 요약 secret-deploy-marker-991',
         commitSha: 'deadbeef1234',
       }),
     });
     assert.equal(agentReplyRes.status, 201);
+    const agentReplyJson = (await agentReplyRes.json()) as {
+      outcome: string;
+      evidenceSource: string;
+      statusLabelKo: string;
+      statusLabelEn: string;
+    };
+    assert.equal(agentReplyJson.outcome, 'completed');
+    assert.equal(agentReplyJson.evidenceSource, 'self_reported');
+    assert.equal(agentReplyJson.statusLabelKo, '자가 보고');
+    assert.equal(agentReplyJson.statusLabelEn, 'Self-reported');
 
     // 6) Tier-1 unauthenticated GET MUST NOT see Chairman messages, verbatim directive echoes, recipientId=chairman, agent-reply summaries, private rooms, or ApprovalActionCard (HIGH-1)
     const tier1Res = await fetch(`${baseUrl}/api/dev-hq/ain-talk/messages`);

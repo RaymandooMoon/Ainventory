@@ -72,7 +72,8 @@ const STATUS_KO: Readonly<Record<MooncrewReportedStatus['status'], string>> = {
   break: '휴식 중',
   blocked: '막힘',
 };
-const IDLE_KO = '연결됨 · 대기 중';
+const IDLE_LABEL = { ko: '연결 안 됨', en: 'Not connected' } as const;
+const IDLE_KO = IDLE_LABEL.ko;
 
 /** Extra agents (4..6) wait in the boardroom, as white-label packs already do. */
 const BOARDROOM_SEAT: Pick<OfficePackAgentSpec, 'seatUV' | 'standUV' | 'visitUV' | 'heightRatio'> = {
@@ -100,6 +101,21 @@ export function mooncrewStatusKo(agent: MooncrewOfficeAgent, now: Date): string 
   const report = freshReport(agent, now);
   if (!report) return IDLE_KO;
   return report.note ? `${STATUS_KO[report.status]} · ${report.note}` : STATUS_KO[report.status];
+}
+
+export function mooncrewStatusText(
+  agent: MooncrewOfficeAgent,
+  now: Date,
+  lang: 'ko' | 'en' = 'ko'
+): string {
+  if (lang === 'en') {
+    const report = freshReport(agent, now);
+    if (!report) return IDLE_LABEL.en;
+    const statusEn =
+      report.status === 'working' ? 'Working' : report.status === 'break' ? 'On break' : 'Blocked';
+    return report.note ? `${statusEn} · ${report.note}` : statusEn;
+  }
+  return mooncrewStatusKo(agent, now);
 }
 
 /**
@@ -221,7 +237,7 @@ export function mooncrewStatusChips(snapshot: MooncrewOfficeSnapshot, now: Date)
         ? { tone: 'approval', text: `승인 요청 ${pending}건` }
         : report
           ? { tone: report.status, text: report.note || STATUS_KO[report.status] }
-          : { tone: 'idle', text: '대기 중' };
+          : { tone: 'idle', text: IDLE_KO };
   }
   return chips;
 }

@@ -311,7 +311,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
 
             <div className="devhq-minutes-list">
               <div className="devhq-label">
-                {isKo ? '공식 회의록 원장 (ARO 감찰 완료)' : 'Audited All-Hands Minutes Ledger'}
+                {isKo ? '회의록 원장 (감사 확인 전 초안 포함)' : 'Minutes Ledger (includes unaudited drafts)'}
               </div>
               {minutes.map((m) => (
                 <div key={m.minutesId} className="devhq-minutes-item">
