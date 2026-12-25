@@ -1,0 +1,68 @@
+// [UPM-HQ-05] Mooncrew legal pages published as-is for the beta (decision D12)
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { parseLegalMarkdown, fillLegalText, pickLegalLang } from '../../src/hq/legal/legalMarkdown.ts';
+import { resolveHqView } from '../../src/hq/hqView.ts';
+
+describe('parseLegalMarkdown', () => {
+  it('turns headings, notes, lists, tables and paragraphs into blocks', () => {
+    const md = [
+      '# Title (beta)',
+      '',
+      '> A note. See [README.md](README.md)',
+      '',
+      'First line',
+      'same paragraph.',
+      '',
+      '## 1. Data',
+      '',
+      '| A | B |',
+      '|---|---|',
+      '| x | y |',
+      '',
+      '- one',
+      '- two',
+    ].join('\n');
+    assert.deepEqual(parseLegalMarkdown(md, 'en'), [
+      { kind: 'h1', text: 'Title (beta)' },
+      { kind: 'note', text: 'A note. See README.md' },
+      { kind: 'p', text: 'First line same paragraph.' },
+      { kind: 'h2', text: '1. Data' },
+      { kind: 'table', head: ['A', 'B'], rows: [['x', 'y']] },
+      { kind: 'list', items: ['one', 'two'] },
+    ]);
+  });
+
+  it('shows unfilled placeholders as "to be confirmed" and drops markdown emphasis', () => {
+    assert.equal(fillLegalText('Effective: {{시행일}} by **{{운영자}}**', 'ko'), 'Effective: (확정 전) by (확정 전)');
+    assert.equal(fillLegalText('Operator: {{OPERATOR}} `code`', 'en'), 'Operator: (to be confirmed) code');
+  });
+
+  it('parses every published document with a title and no raw placeholders', () => {
+    for (const name of ['PRIVACY_POLICY.ko', 'PRIVACY_POLICY.en', 'TERMS_OF_SERVICE.ko', 'TERMS_OF_SERVICE.en']) {
+      const lang = name.endsWith('.ko') ? 'ko' : 'en';
+      const blocks = parseLegalMarkdown(readFileSync(`docs/legal/hq/${name}.md`, 'utf8'), lang);
+      assert.equal(blocks[0].kind, 'h1', name);
+      assert.match(JSON.stringify(blocks), /Mooncrew/, name);
+      assert.doesNotMatch(JSON.stringify(blocks), /\{\{|\]\(/, name);
+    }
+  });
+});
+
+describe('pickLegalLang', () => {
+  it('lets ?lang override the browser language', () => {
+    assert.equal(pickLegalLang('?view=terms&lang=ko', 'en-US'), 'ko');
+    assert.equal(pickLegalLang('?view=terms&lang=xx', 'ko-KR'), 'ko');
+    assert.equal(pickLegalLang('', 'en-GB'), 'en');
+  });
+});
+
+describe('resolveHqView legal pages', () => {
+  it('opens privacy and terms without any build flag', () => {
+    assert.equal(resolveHqView('?view=privacy', undefined), 'privacy');
+    assert.equal(resolveHqView('?view=terms', ''), 'terms');
+    assert.equal(resolveHqView('?view=charm', undefined), 'connect');
+  });
+});

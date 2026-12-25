@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { STAGE_BACKGROUNDS } from '../../src/utils/stageBackgroundCatalog.ts';
+import {
+  computeSolarEphemeris,
+  resolveStageLightingFrame,
+} from '../../src/utils/stageLightingEngine.ts';
+import {
+  OUTDOOR_SKY_APERTURE_MAP,
+  OUTDOOR_ZENITH_STARS,
+  buildOutdoorPhotoFilterCss,
+  computeLunarPhaseInfo,
+  resolveOutdoorCelestialFrame,
+  resolveOutdoorSkyPhase,
+} from '../../src/utils/outdoorCelestialSky.ts';
+import { classifyWeatherSurface } from '../../src/utils/weatherSurfaceTheme.ts';
+
+const ROOT = process.cwd();
+
+describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => {
+  it('defines calibrated open-sky apertures for every outdoor stage background in STAGE_BACKGROUNDS', () => {
+    const outdoorBgs = STAGE_BACKGROUNDS.filter((bg) => bg.isOutdoor);
+    assert.equal(outdoorBgs.length, 8);
+
+    for (const bg of outdoorBgs) {
+      const aperture = OUTDOOR_SKY_APERTURE_MAP[bg.id];
+      assert.ok(aperture, `Missing OUTDOOR_SKY_APERTURE_MAP entry for ${bg.id}`);
+      assert.ok(aperture.horizonYPct >= 30 && aperture.horizonYPct <= 52);
+      assert.ok(aperture.skyBandBottomPct > aperture.horizonYPct);
+      assert.ok(aperture.arcMinXPct >= 20 && aperture.arcMaxXPct <= 78);
+      assert.ok(aperture.arcMinXPct <= aperture.arcMaxXPct);
+      assert.ok(aperture.sunriseXPct >= aperture.arcMinXPct && aperture.sunriseXPct <= aperture.arcMaxXPct);
+      assert.ok(aperture.sunsetXPct >= aperture.arcMinXPct && aperture.sunsetXPct <= aperture.arcMaxXPct);
+      assert.ok(aperture.moonXPct >= aperture.arcMinXPct && aperture.moonXPct <= aperture.arcMaxXPct);
+    }
+
+    assert.ok(OUTDOOR_ZENITH_STARS.length >= 20);
+  });
+
+  it('syncs 16:50 Seoul winter golden hour to sunset sky + setting sun on Seoul Plaza (fixes day/sunset desync)', () => {
+    // Matches the exact 16:50 Seoul December golden_hour screenshot where sunset is ~17:15
+    const dec1650Ms = new Date(2026, 11, 6, 16, 50, 0).getTime();
+    const solar = computeSolarEphemeris({
+      timestampMs: dec1650Ms,
+      latitude: 37.5665,
+      longitude: 126.978,
+      sunriseIso: '2026-12-06T07:32',
+      sunsetIso: '2026-12-06T17:15',
+    });
+
+    const goldenSurface = classifyWeatherSurface({
+      weatherCode: 0,
+      tempC: 12,
+      isDay: true,
+      sunrise: '2026-12-06T07:32:00+09:00',
+      sunset: '2026-12-06T17:15:00+09:00',
+      nowMs: Date.parse('2026-12-06T16:50:00+09:00'),
+    });
+    assert.equal(goldenSurface.surface, 'golden_hour');
+
+    const phase = resolveOutdoorSkyPhase({
+      scenarioKey: 'live',
+      weatherSurface: goldenSurface,
+      solar,
+      clockNowMs: dec1650Ms,
+    });
+    assert.equal(phase, 'sunset');
+
+    const frame = resolveOutdoorCelestialFrame({
+      backgroundId: 'b_seoul_plaza_outdoor',
+      phase,
+      solar,
+      opticalRegime: 'clear',
+      weatherSurface: goldenSurface,
+      clockNowMs: dec1650Ms,
+    });
+    assert.equal(frame.phase, 'sunset');
+    assert.equal(frame.body, 'sun');
+    assert.equal(frame.sunsetIntensity, 1);
+    assert.equal(frame.bodyVisibility, 1);
+    assert.equal(frame.starOpacity, 0);
+    assert.ok(frame.xPct >= 62 && frame.xPct <= 74, `expected sun in Seoul Plaza open sky, got ${frame.xPct}`);
+    assert.ok(frame.yPct < frame.horizonYPct, `expected sun above horizon (${frame.horizonYPct}), got ${frame.yPct}`);
+
+    const photoFilter = buildOutdoorPhotoFilterCss({
+      phase: 'sunset',
+      baseBrightness: 0.86,
+      isDark: true,
+      isCyberNeon: false,
+    });
+    assert.match(photoFilter, /sepia\(0\.32\)/);
+    assert.match(photoFilter, /hue-rotate\(-14deg\)/);
+
+    const lighting = resolveStageLightingFrame({
+      backgroundId: 'b_seoul_plaza_outdoor',
+      isOutdoor: true,
+      weather: {
+        weatherCode: 0,
+        sunrise: '2026-12-06T07:32',
+        sunset: '2026-12-06T17:15',
+      },
+      timestampMs: dec1650Ms,
+      theme: 'dark',
+      todOverride: 'sunset',
+    });
+    assert.equal(lighting.fixtureOnFactor, 0);
+    assert.ok(lighting.characterRelightStrength > 0.3);
+  });
+
+  it('activates sunset sky when previewing golden_hour scenario at midday and renders sunrise, moon & stars at appropriate phases', () => {
+    const noonMs = new Date(2026, 5, 15, 12, 30, 0).getTime();
+    const noonSolar = computeSolarEphemeris({
+      timestampMs: noonMs,
+      sunriseIso: '2026-06-15T05:11',
+      sunsetIso: '2026-06-15T19:54',
+    });
+
+    // Midday preview of golden_hour immediately forces sunset sky
+    const previewSunset = resolveOutdoorSkyPhase({
+      scenarioKey: 'golden_hour',
+      solar: noonSolar,
+      clockNowMs: noonMs,
+    });
+    assert.equal(previewSunset, 'sunset');
+
+    // Sunrise window
+    const sunriseMs = new Date(2026, 5, 15, 5, 25, 0).getTime();
+    const sunriseSolar = computeSolarEphemeris({
+      timestampMs: sunriseMs,
+      sunriseIso: '2026-06-15T05:11',
+      sunsetIso: '2026-06-15T19:54',
+    });
+    assert.equal(
+      resolveOutdoorSkyPhase({ scenarioKey: 'live', solar: sunriseSolar, clockNowMs: sunriseMs }),
+      'sunrise'
+    );
+
+    // Clear Night renders Moon + Stars and deepens outdoor photo exposure
+    const nightMs = new Date(2026, 5, 15, 22, 15, 0).getTime();
+    const nightSolar = computeSolarEphemeris({
+      timestampMs: nightMs,
+      sunriseIso: '2026-06-15T05:11',
+      sunsetIso: '2026-06-15T19:54',
+    });
+    const clearNightSurface = classifyWeatherSurface({
+      weatherCode: 0,
+      tempC: 18,
+      cloudCover: 8,
+      isDay: false,
+      nowMs: nightMs,
+    });
+    const nightPhase = resolveOutdoorSkyPhase({
+      scenarioKey: 'live',
+      weatherSurface: clearNightSurface,
+      solar: nightSolar,
+      clockNowMs: nightMs,
+    });
+    assert.equal(nightPhase, 'night');
+
+    const moonFrame = resolveOutdoorCelestialFrame({
+      backgroundId: 'a_hannam_terrace_outdoor',
+      phase: 'night',
+      solar: nightSolar,
+      opticalRegime: 'clear',
+      weatherSurface: clearNightSurface,
+      clockNowMs: nightMs,
+    });
+    assert.equal(moonFrame.body, 'moon');
+    assert.ok(moonFrame.bodyVisibility >= 0.9);
+    assert.ok(moonFrame.starOpacity >= 0.85);
+    assert.ok(moonFrame.moonPhase.litMaskPath.startsWith('M 32 8'));
+
+    // Heavy rain veils Moon & hides stars
+    const rainyNightFrame = resolveOutdoorCelestialFrame({
+      backgroundId: 'a_hannam_terrace_outdoor',
+      phase: 'night',
+      solar: nightSolar,
+      opticalRegime: 'rain',
+      weatherSurface: classifyWeatherSurface({
+        weatherCode: 65,
+        currentPrecipitation: 5.0,
+        isDay: false,
+        nowMs: nightMs,
+      }),
+      clockNowMs: nightMs,
+    });
+    assert.equal(rainyNightFrame.starOpacity, 0);
+    assert.ok(rainyNightFrame.bodyVisibility < 0.2);
+
+    // Lunar phase cycle covers crescent, quarter, full, and waning paths cleanly
+    const epochMs = Date.UTC(2000, 0, 6, 18, 14, 0);
+    const fullMoon = computeLunarPhaseInfo(epochMs + 14.765 * 86_400_000);
+    assert.ok(fullMoon.illumination > 0.98);
+    assert.match(fullMoon.litMaskPath, /A 24 24 0 1 1/);
+
+    const firstQuarter = computeLunarPhaseInfo(epochMs + 7.38 * 86_400_000);
+    assert.equal(firstQuarter.isWaxing, true);
+    assert.ok(firstQuarter.illumination > 0.45 && firstQuarter.illumination < 0.55);
+
+    const lastQuarter = computeLunarPhaseInfo(epochMs + 22.15 * 86_400_000);
+    assert.equal(lastQuarter.isWaxing, false);
+    assert.ok(lastQuarter.illumination > 0.45 && lastQuarter.illumination < 0.55);
+  });
+
+  it('includes top-left stage utility buttons and bottom-right (+) button in WeatherGlassThreeOverlay & CSS Tier 3, and keeps zero <canvas> in backdrop', () => {
+    const overlaySrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ui/WeatherGlassThreeOverlay.tsx'),
+      'utf8'
+    );
+    assert.match(overlaySrc, /\.studio-top-left-vton-utility-stack a/);
+    assert.match(overlaySrc, /\.studio-top-left-vton-utility-stack button/);
+    assert.match(overlaySrc, /\.studio-stage-blur-switcher/);
+    assert.match(overlaySrc, /\.studio-bottom-right-add-btn/);
+    assert.match(overlaySrc, /data-lookbook-overlay/);
+
+    const glassCss = fs.readFileSync(
+      path.join(ROOT, 'src/styles/weatherGlassSurface.css'),
+      'utf8'
+    );
+    assert.match(glassCss, /\.studio-top-left-vton-utility-stack > :is\(a, button\)/);
+    assert.match(glassCss, /\.studio-bottom-right-add-btn/);
+    assert.match(glassCss, /\[data-weather-rim='moonlight-silver'\]/);
+
+    const backdropSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/FittingAtelierBackdrop.tsx'),
+      'utf8'
+    );
+    const celestialLayerSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/OutdoorCelestialSkyLayer.tsx'),
+      'utf8'
+    );
+    const stripComments = (code: string) =>
+      code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    assert.doesNotMatch(stripComments(backdropSrc), /<canvas\b/);
+    assert.doesNotMatch(stripComments(celestialLayerSrc), /<canvas\b/);
+    assert.match(celestialLayerSrc, /data-outdoor-celestial-sky="true"/);
+    assert.match(celestialLayerSrc, /data-celestial-orb=/);
+  });
+});
