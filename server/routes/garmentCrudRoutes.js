@@ -610,7 +610,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         resolvedStatus,
         savedUrl,
         resolvedNotes,
-        String(finalFabric || 'cotton').trim().slice(0, 48),
+        String(finalFabric ?? '').trim().slice(0, 48),
         slot_key || spec.slotKey,
         base_glb || spec.baseGlb,
         physics_preset || spec.physicsPreset,

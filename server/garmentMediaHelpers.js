@@ -409,7 +409,7 @@ export function parseGarmentRow(row) {
     purchase_price: Number(row.price || 0),
     notes: resolvedNotes,
     memo: resolvedNotes,
-    fabric: row.fabric || 'cotton',
+    fabric: row.fabric || '',
     fit: row.fit || '',
     texture_feel: row.texture_feel || '',
     material_composition: row.material_composition || '',

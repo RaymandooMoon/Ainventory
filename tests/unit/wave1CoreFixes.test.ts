@@ -94,7 +94,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(sheetSrc, /data-batch-upload-sheet="true"/);
     assert.match(sheetSrc, /data-batch-target="closet"/);
     assert.match(sheetSrc, /data-batch-target="wishlist"/);
-    assert.match(sheetSrc, /batch_existing_photo/);
+    assert.match(readRepoFile('src/services/batchUploadRows.ts'), /uploadSource: 'batch_existing_photo'/);
     assert.doesNotMatch(sheetSrc, /capture="environment"/);
     assert.match(sheetCss, /--hig-nav-bg-opacity/);
     assert.match(sheetCss, /--hig-overlay-blur/);
@@ -151,12 +151,15 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
 
 it('skips removed photos during preparation and aborts only the removed request', async () => {
   const src = readRepoFile('src/components/BatchGarmentUploadSheet.tsx');
-  const handlers = src.slice(src.indexOf('const processBatchEntries'), src.indexOf('const handleCycleCategory'));
+  const handlers = src.slice(src.indexOf('const runVisionAnalysisForRow'), src.indexOf('const handleCycleCategory'));
   const controllers = new Map<string, AbortController>();
   const requests: AbortSignal[] = [];
+  const rows = await import('../../src/services/batchUploadRows.ts');
+  const ref = <T,>(current: T) => ({ current });
   const { handleSelectFiles, handleRemoveItem } = runInNewContext(
     stripTypeScriptTypes(handlers) + '\n;({ handleSelectFiles, handleRemoveItem })',
     {
+      ...rows, submittingRef: ref(false), savedIdsRef: ref(new Set()), inFlightIdsRef: ref(new Set()),
       AbortController, analysisControllers: { current: controllers }, mountedRef: { current: true },
       queueEpochRef: { current: 0 }, useCallback: (fn: unknown) => fn, lang: 'en', items: [],
       submitting: false, PROCESSING_CONCURRENCY: 2, MAX_BATCH_UPLOAD_ITEMS: 10,
