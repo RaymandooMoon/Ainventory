@@ -179,6 +179,15 @@ import './weather/WeatherDynamicIsland.css';
 
 const StudioThreeStageLayer = lazy(() => import('./three/StudioThreeStageLayer.tsx'));
 
+// 말풍선은 단추 위로 열려요. 스테이지가 낮으면 위가 잘리므로 남은 높이까지만 키우고 안에서 스크롤해요.
+/** @param {HTMLElement | null} popover */
+function fitPopoverToStage(popover) {
+  const stage = popover?.closest('.studio-2d-vton-viewer');
+  if (!popover || !stage) return;
+  const room = popover.getBoundingClientRect().bottom - stage.getBoundingClientRect().top - 8;
+  popover.style.setProperty('--stage-popover-room', `${Math.max(120, Math.round(room))}px`);
+}
+
 const AUTOGEN_STORAGE_KEY = 'ainventory_vton_autogen_v1';
 
 function readStoredAutoGenEnabled() {
@@ -5421,6 +5430,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
                 {densityMenuOpen && (
                   <div
+                    ref={fitPopoverToStage}
                     className="studio-stage-glass-popover is-density-popover"
                     data-studio-density-bar="true"
                     role="dialog"
@@ -5519,6 +5529,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
                   {rationaleOpen && (
                     <div
+                      ref={fitPopoverToStage}
                       className="studio-stage-glass-popover is-rationale-popover"
                       data-outfit-rationale-card="true"
                       role="dialog"
