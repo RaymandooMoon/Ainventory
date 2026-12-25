@@ -117,7 +117,9 @@ test('buildOutfitRationaleNote warns when a worn garment is listed 5C or more ab
   const lightTrousers = { ...trousers, min_temp: -8 };
   assert.match(weatherLine({ outer: coat, top: knit, bottom: lightTrousers }, tomorrow), /^-10°C.*챙겼습니다/);
   assert.match(weatherLine({ top: knit, bottom: trousers }, tomorrow), /겉옷이 빠져 있어요/);
-  assert.match(weatherLine({ outer: { id: 9, name: '코트' } }, tomorrow), /확인하지 못했어요/);
+  const unlisted = { id: 9, name: '코트' };
+  assert.match(weatherLine({ outer: unlisted }, tomorrow), /확인하지 못했어요/);
+  assert.match(weatherLine({ outer: unlisted, shoes: boots }, tomorrow), /확인하지 못했어요/);
 });
 
 test('generateStyledLookCandidates omits sheer legwear whose min_temp is above avgTemp', () => {

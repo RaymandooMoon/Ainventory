@@ -124,8 +124,8 @@ function describeWarmth({ lang, coldItem, isOuterMissing, isWarmthKnown, hasOute
   }
   if (!isWarmthKnown) {
     return en
-      ? 'these clothes list no temperature range, so warmth is not checked.'
-      : '기준이에요. 옷에 적정 기온이 적혀 있지 않아 따뜻한 정도는 확인하지 못했어요.';
+      ? 'some of these clothes list no temperature range, so warmth is not checked.'
+      : '기준이에요. 적정 기온이 적혀 있지 않은 옷이 있어 따뜻한 정도는 확인하지 못했어요.';
   }
   if (hasOuter) {
     return en
@@ -269,9 +269,10 @@ export function buildOutfitRationaleNote({
   const refTemp = actualTemp ?? feelsLikeTemp;
   const coldItem = findColdestRatedGarment(equippedEntries, refTemp, lang);
   const isOuterMissing = !hasOuter && refTemp !== null && refTemp <= 5 && count > 0;
-  const isWarmthKnown = equippedEntries.some(
-    ({ slotKey, garment }) => THERMAL_CHECK_SLOTS.has(slotKey) && readFiniteMinTemp(garment) !== null
-  );
+  const thermalEntries = equippedEntries.filter(({ slotKey }) => THERMAL_CHECK_SLOTS.has(slotKey));
+  const isWarmthKnown =
+    thermalEntries.length > 0 &&
+    thermalEntries.every(({ garment }) => readFiniteMinTemp(garment) !== null);
   const weatherPrefixKo =
     `${actualTemp !== null ? `${actualTemp}°C` : ''}${feelsPartKo}` +
     `${isRainy ? ' · 강수' : ''}${isWindy ? ' · 바람' : ''}${uvPartKo}${alertPartKo}`;
