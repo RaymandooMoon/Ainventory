@@ -5,7 +5,7 @@
  * Official Site (`ainvtry.com`) `02 Architecture` Live Demo Showcase (Variant B).
  *
  * Security & Performance Guarantees:
- *   - 100% client-side deterministic data (0 network calls, ₩0 LLM cost, 0ms latency)
+ *   - 100% client-side deterministic example data (0 network calls, ₩0 LLM cost)
  *   - Uses strictly verified on-disk studio assets from `STUDIO_GARMENT_ASSETS`
  *   - Zero `data:` URLs, zero external links, zero user PII
  *   - All emitted messages validate cleanly with `validateA2uiMessage()`
@@ -140,14 +140,14 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     weatherMood: 'rain',
     cardTitleKo: '우천 출근 · 14°C',
     cardTitleEn: 'Rainy Commute · 14°C',
-    matchBadgeKo: '98% 조화',
-    matchBadgeEn: '98% Match',
-    captionKo: '발수 트렌치, 캐시미어 니트, 울 슬랙스를 14°C 비 오는 날에 맞춰 조합했어요',
-    captionEn: 'Water-repellent trench, cashmere knit, and wool slacks layered for rain',
+    matchBadgeKo: '예시 · 98% 조화',
+    matchBadgeEn: 'Example · 98% Match',
+    captionKo: '예시 조합: 발수 트렌치, 캐시미어 니트, 울 슬랙스를 14°C 비 오는 날에 맞춰 보여줘요',
+    captionEn: 'Example look: water-repellent trench, cashmere knit, and wool slacks for rain',
     previewGarmentIds: [901, 902, 903],
     metrics: [
       { labelKo: '추론 비용', labelEn: 'AI Cost', valueKo: '₩0', valueEn: '₩0', tone: 'low' },
-      { labelKo: '렌더 지연', labelEn: 'Latency', valueKo: '0ms', valueEn: '0ms', tone: 'neutral' },
+      { labelKo: '렌더 방식', labelEn: 'Rendering', valueKo: '로컬 예시', valueEn: 'Local Demo', tone: 'neutral' },
       { labelKo: '보안 정책', labelEn: 'Security', valueKo: '3중 CSP', valueEn: '3-Layer CSP', tone: 'low' },
     ],
   },
@@ -159,15 +159,15 @@ export const SITE_ARCH_DEMO_PRESETS: readonly SiteArchDemoPresetMeta[] = Object.
     tierBadgeKo: '03 엣지 연동',
     tierBadgeEn: '03 Edge Sync',
     weatherMood: 'sunny',
-    cardTitleKo: '구매 전 옷장 대조 · 중복도 88%',
-    cardTitleEn: 'Pre-Checkout Match · 88% Overlap',
-    matchBadgeKo: '패스 권장',
-    matchBadgeEn: 'Skip Advised',
-    captionKo: '내 옷장의 베이지 트렌치, 울 슬랙스와 겹치는지 결제 전에 바로 비교해요',
-    captionEn: 'Compare color and silhouette against owned garments before checkout',
+    cardTitleKo: '구매 전 옷장 대조 (예시) · 중복도 88%',
+    cardTitleEn: 'Pre-Checkout Match (Example) · 88% Overlap',
+    matchBadgeKo: '예시 · 패스 권장',
+    matchBadgeEn: 'Example · Skip',
+    captionKo: '예시 시나리오: 내 옷장의 베이지 트렌치, 울 슬랙스와 겹치는지 결제 전에 비교해요',
+    captionEn: 'Example scenario: compare color and silhouette against owned garments before checkout',
     previewGarmentIds: [901, 903, 904],
     metrics: [
-      { labelKo: '최대 중복도', labelEn: 'Max Overlap', valueKo: '88%', valueEn: '88%', tone: 'high' },
+      { labelKo: '중복도 (예시)', labelEn: 'Overlap (Ex.)', valueKo: '88%', valueEn: '88%', tone: 'high' },
       { labelKo: '패스 보너스', labelEn: 'Skip Bonus', valueKo: '+35 XP', valueEn: '+35 XP', tone: 'low' },
       { labelKo: '추론 비용', labelEn: 'AI Cost', valueKo: '₩0', valueEn: '₩0', tone: 'low' },
     ],
@@ -233,7 +233,7 @@ export function buildSiteArchDemoA2uiMessages(
               estimatedSavingKrw: { '@path': '/verdict/estimatedSavingKrw' },
               passed: { '@path': '/verdict/passed' },
               primaryAction: {
-                label: isEn ? 'Skip · Save ₩249,000' : '패스 · ₩249,000 절약',
+                label: isEn ? 'Skip · Save ₩249,000 (Example)' : '패스 · ₩249,000 절약 (예시)',
               },
               secondaryAction: {
                 label: isEn ? 'Compare Owned' : '보유 옷 대조',
@@ -242,16 +242,16 @@ export function buildSiteArchDemoA2uiMessages(
           ],
           dataModel: {
             verdict: {
-              kicker: isEn ? 'Pre-Checkout Overlap' : '매장 중복 판독',
+              kicker: isEn ? 'Example · Pre-Checkout Overlap' : '예시 · 매장 중복 판독',
               tone: 'skip',
-              badge: isEn ? '88% Overlap · Skip' : '88% 유사 · 패스 권장',
+              badge: isEn ? 'Example · 88% Overlap' : '예시 · 88% 유사',
               headline: isEn
-                ? '88% match with your Beige Gabardine Trench'
-                : '이미 가진 베이지 개버딘 트렌치와 88% 겹쳐요',
+                ? 'Example: 88% match with your Beige Gabardine Trench'
+                : '예시: 이미 가진 베이지 개버딘 트렌치와 88% 겹쳐요',
               metrics: [
-                { label: isEn ? 'Similarity' : '유사도', value: '88%' },
+                { label: isEn ? 'Similarity (Ex.)' : '유사도 (예시)', value: '88%' },
                 { label: isEn ? 'Owned Matches' : '비슷한 옷', value: isEn ? '2 pcs' : '2벌' },
-                { label: isEn ? 'Est. Savings' : '예상 절약', value: '₩249,000' },
+                { label: isEn ? 'Savings (Ex.)' : '예상 절약 (예시)', value: '₩249,000' },
               ],
               candidateName: isEn ? 'Sand Cotton Trench Coat' : '샌드 코튼 트렌치 코트',
               category: 'outer',

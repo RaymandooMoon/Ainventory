@@ -27,7 +27,7 @@
 <body>
   <main>
     <h1>iNVTRY 계정 삭제 안내</h1>
-    <p class="muted">계정을 삭제하면 서버에 있는 내 옷장과 개인 데이터가 바로 영구 삭제되며 되돌릴 수 없습니다.</p>
+    <p class="muted">계정을 삭제하면 계정·기록 데이터와 로그인 정보는 바로 삭제합니다. 사진 파일도 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 되돌릴 수 없습니다.</p>
 
     <h2>웹에서 삭제하기</h2>
     <ol>
@@ -49,18 +49,26 @@
     <ul>
       <li>계정 정보: 이메일, 이름, 로그인 연결, 세션</li>
       <li>프로필: 체형 수치, 피부톤·퍼스널 컬러, 손잡이 설정</li>
-      <li>내 옷장: 옷 사진과 영수증 사진, 코디, 착용 기록, 쇼핑 비교 기록, 여행 짐 목록, 위시리스트</li>
-      <li>AI 기능 기록: 옷장 AI 대화, 가상 피팅 작업과 결과 이미지, AI 크레딧·사용 기록, 직접 등록한 AI 키와 외부 AI 연결 토큰</li>
+      <li>내 옷장 기록: 옷 정보, 코디, 착용 기록, 쇼핑 비교 기록, 여행 짐 목록, 위시리스트</li>
+      <li>AI 기능 기록: 옷장 AI 대화, 가상 피팅 작업 기록, AI 크레딧·사용 기록, 직접 등록한 AI 키와 외부 AI 연결 토큰</li>
       <li>실물 인증·감정 신청 기록, 레벨·보상 기록, 알림 설정과 푸시 구독, 앱 사용 기록</li>
       <li>이 기기에 저장된 오프라인 데이터(앱에서 삭제한 경우)</li>
     </ul>
 
+    <h2>바로 삭제하고, 실패하면 다시 시도하는 파일</h2>
+    <p>아래 사진·파일은 바로 삭제하고, 삭제에 실패하면 정기적으로 다시 시도합니다.</p>
+    <ul>
+      <li>옷 사진, 영수증 사진, 쇼핑 비교에 올린 사진</li>
+      <li>가상 피팅 결과 파일과 임시 캐시 파일</li>
+      <li>오류 제보 첨부 파일</li>
+    </ul>
+
     <h2>남거나 따로 처리되는 데이터</h2>
     <ul>
-      <li>결제·구독·진품감정 결제 주문 기록은 전자상거래법에 따라 5년 동안 보관하며, 결제사 고객 번호 같은 식별 정보는 지웁니다.</li>
+      <li>결제·구독·진품감정 결제 주문 기록은 전자상거래법에 따라 5년 동안 보관합니다. 구독 기록은 결제사 고객 번호만 지우고 내부 계정 번호·요금제·주문번호·금액·상태·결제사 구독 번호는 남기며, 상태가 logged인 결제 이벤트의 원본만 지웁니다. 진품감정 결제 주문(미결제 삭제)은 내부 계정·상품 번호를 0으로 바꾸고 신청·혜택 정보와 연결된 결제 이벤트의 원본·계정 번호를 지웁니다.</li>
       <li>다른 사람과 함께 쓰는 공유 옷장에 올린 옷은 그 옷장의 다른 구성원을 위해 남습니다.</li>
       <li>보내 주신 오류 제보는 이름·이메일·첨부 파일을 지운 익명 기록으로만 남습니다.</li>
-      <li>가상 피팅 임시 캐시는 늦어도 24시간 안에 자동 삭제됩니다.</li>
+      <li>2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다.</li>
       <li>뉴스레터 구독은 계정과 별개이며, 받은 메일의 구독 해지 링크로 해지할 수 있습니다.</li>
     </ul>
 
@@ -73,7 +81,7 @@
 
     <h1 lang="en">Delete your iNVTRY account</h1>
     <div lang="en">
-      <p class="muted">Deleting your account permanently erases your closet and personal data from our servers right away. This cannot be undone.</p>
+      <p class="muted">When you delete your account, your account records and sign-in data are deleted right away. Photo files are deleted right away too and, if that fails, retried regularly. This cannot be undone.</p>
       <h2>On the web</h2>
       <ol>
         <li>Open the iNVTRY web app with the button below and sign in with Google. Apple sign-in is in preparation.</li>
@@ -88,12 +96,28 @@
         <li>Tap the <strong>Account Settings</strong> button (person icon) at the top of the app.</li>
         <li>Scroll to <strong>Permanent Account &amp; Data Deletion</strong>, tap delete and confirm.</li>
       </ol>
+      <h2>What is deleted right away</h2>
+      <ul>
+        <li>Account info: email, name, sign-in links, sessions</li>
+        <li>Profile: body measurements, skin tone and personal color, handedness</li>
+        <li>My closet records: garment details, outfits, wear logs, store-check history, packing lists, wishlist</li>
+        <li>AI feature records: Closet AI chats, virtual try-on job records, AI credits and usage records, AI keys you added and external AI connection tokens</li>
+        <li>Possession-proof and authenticity-check request records, level and reward records, notification settings and push subscriptions, app usage records</li>
+        <li>Offline data stored on this device (when deleted in the app)</li>
+      </ul>
+      <h2>Files deleted right away (retried if deletion fails)</h2>
+      <p>The photo and storage files below are deleted right away and, if that fails, retried regularly.</p>
+      <ul>
+        <li>Garment photos, receipt photos and store-check photos</li>
+        <li>Virtual try-on result files and temporary cache files</li>
+        <li>Bug-report attachments</li>
+      </ul>
       <h2>What is kept</h2>
       <ul>
-        <li>Payment, subscription and authenticity-check payment records are kept for 5 years as Korean e-commerce law requires, with payment-provider customer IDs removed.</li>
+        <li>Payment, subscription and authenticity-check payment records are kept for 5 years as Korean e-commerce law requires. Subscription records remove only the payment company's customer ID and keep the internal account number, plan, order ID, amount, status and payment-company subscription ID, clearing the payload only on payment events with status "logged". Authenticity-check payment orders (unpaid ones are deleted) set internal account and item IDs to 0 and clear submission/perk details plus linked payment-event payloads and account IDs.</li>
         <li>Items you added to a closet you share with other people stay in that shared closet.</li>
         <li>Bug reports you sent are kept only as anonymous records without your name, email or attachments.</li>
-        <li>Temporary try-on render caches expire automatically within 24 hours.</li>
+        <li>Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old.</li>
         <li>The newsletter is separate from your account; unsubscribe with the link in any newsletter email.</li>
       </ul>
       <nav class="links" aria-label="Related pages">

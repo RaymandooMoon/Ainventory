@@ -902,8 +902,8 @@ export function BiometricConsentModal({ open, lang, onConfirm, onClose }) {
             </strong>
             <p className="hig-caption" style={{ marginTop: 6 }}>
               {isEn
-                ? 'Skin-tone sampling runs locally on your device. Your photo is sent through our server to Google Gemini only when you separately agree to onboarding height, weight and body estimation or realistic virtual try-on, and is not stored on our servers.'
-                : '피부톤과 퍼스널컬러 분석은 기기 안에서만 처리됩니다. 온보딩 키·몸무게·체형 추정이나 실사 가상 피팅을 요청하고 별도로 AI 처리에 동의한 경우에만 사진이 서버를 거쳐 Google Gemini로 전송되며, 서버에는 저장되지 않습니다.'}
+                ? 'Skin-tone sampling runs locally on your device. Onboarding gender, age group, height, weight, body fat and body-shape estimation (with gender and age-group hints) or realistic try-on photos go through our server to Google Gemini only when you agree. Onboarding estimation photos are not stored on our servers. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old, and Google keeps the sent data for the period set in its Gemini API terms.'
+                : '피부톤과 퍼스널컬러 분석은 기기 안에서만 처리됩니다. 온보딩 성별·연령대·키·몸무게·체지방률·체형 추정(성별·연령대 힌트 포함)이나 실사 가상 피팅을 요청하고 동의한 경우에만 사진이 서버를 거쳐 Google Gemini로 전송됩니다. 온보딩 추정 사진은 서버에 저장하지 않습니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리하고, Google은 Gemini API 약관에 정한 기간 동안 보낸 데이터를 보관합니다.'}
             </p>
           </div>
         </div>
@@ -1017,18 +1017,18 @@ function LegalDisclosureModalInner({ initialDoc = 'privacy', onClose, lang = 'ko
             </strong>
             <p className="hig-caption">
               {isEn
-                ? 'Skin-tone analysis runs only on your device and your face photo stays on your device. Only after you agree in the app are face/body photos sent through our server to Google Gemini for onboarding height, weight and body estimation or realistic virtual try-on. Onboarding estimation photos are not stored on our servers.'
-                : '피부톤 분석은 기기 안에서만 처리되며 얼굴 사진은 기기에 저장됩니다. 온보딩 키·몸무게·체형 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만 사진이 서버를 거쳐 Google Gemini로 전송되며, 온보딩 추정 사진은 서버에 저장하지 않습니다.'}
+                ? 'Skin-tone analysis runs only on your device and your face photo stays on your device. Only after you agree in the app are face/body photos sent through our server to Google Gemini for onboarding gender, age group, height, weight, body fat and body-shape estimation (with gender and age-group hints) or realistic virtual try-on. Onboarding estimation photos are not stored on our servers. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old, and Google retains sent data under its Gemini API terms and policies.'
+                : '피부톤 분석은 기기 안에서만 처리되며 얼굴 사진은 기기에 저장됩니다. 온보딩 성별·연령대·키·몸무게·체지방률·체형 추정(성별·연령대 힌트 포함)이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만 사진이 서버를 거쳐 Google Gemini로 전송됩니다. 온보딩 추정 사진은 서버에 저장하지 않습니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리하고, Google은 Gemini API 약관과 정책이 정한 기간 동안 보관합니다.'}
             </p>
             <strong className="hig-body">
               {isEn
-                ? '3. Offline Cache & Immediate Account Deletion'
-                : '3. 오프라인 캐시 및 계정·데이터 즉시 영구 파기'}
+                ? '3. Offline Cache & Account Deletion'
+                : '3. 오프라인 캐시 및 계정 삭제'}
             </strong>
             <p className="hig-caption">
               {isEn
-                ? 'Offline cache in IndexedDB is cleared on logout, and requesting account deletion in Settings permanently erases all account, garment, outfit, calendar, and local cache records immediately.'
-                : '오프라인 조회용 IndexedDB 캐시는 로그아웃 시 즉시 정리되며, 계정 설정에서 회원 탈퇴 실행 시 계정·의류·룩북·캘린더·로컬 캐시 데이터가 유예 기간 없이 즉시 영구 파기됩니다.'}
+                ? 'Offline cache in IndexedDB is cleared on logout. When you delete your account, account records and sign-in data are deleted right away, and photo files are deleted right away and, if that fails, retried regularly. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old. Payment records (5 years; subscriptions remove only the payment company\'s customer ID while keeping the internal account number, plan, order ID, amount, status and payment-company subscription ID — details at /account-deletion/), shared-closet items, anonymized bug reports, hosting access logs, and newsletters are handled separately. Details: ainvtry.com/privacy/ and ainvtry.com/account-deletion/.'
+                : '오프라인 조회용 IndexedDB 캐시는 로그아웃 시 정리됩니다. 계정을 삭제하면 계정·기록 데이터와 로그인 정보는 바로 삭제합니다. 사진 파일도 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다. 결제 기록(5년, 구독은 결제사 고객 번호만 지우고 내부 계정 번호·요금제·주문번호·금액·상태·결제사 구독 번호는 유지 — 상세는 /account-deletion/), 공유 옷장 항목, 익명 오류 제보, 호스팅 접속 로그, 뉴스레터 구독은 따로 처리됩니다. 자세한 내용: ainvtry.com/privacy/ · ainvtry.com/account-deletion/.'}
             </p>
           </div>
         ) : (

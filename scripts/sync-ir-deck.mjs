@@ -89,8 +89,8 @@ function collectTestMetrics(repoRoot) {
     e2eSuites,
     caseCount: totalCases,
     roundedPlus: `${roundedTen}+`,
-    summaryShort: `${files.length}개 묶음 · ${totalCases}개 검증 통과`,
-    summaryLine: `자동 품질 검증 ${files.length}개 묶음(${totalCases}개 항목) · 웹·앱`,
+    summaryShort: `${files.length}개 파일 · 작성한 자동 시험 항목 ${totalCases}개`,
+    summaryLine: `작성한 자동 시험 항목 ${totalCases}개(${files.length}개 파일) · 웹 · Android`,
   };
 }
 
@@ -111,12 +111,12 @@ function collectGarmentMetrics(repoRoot, garmentAssets) {
     afterKb: webpKb,
     compressionPct: `-${savedPct}%`,
     pairShort: `${jpgKb}KB → ${webpKb}KB WebP`,
-    beforeTitle: `${jpgKb} KB · 위치정보·방 배경 포함`,
-    afterTitle: `${webpKb} KB · 위치정보 삭제 · 옷만 분리`,
-    costOldBar: `장당 ${jpgKb} KB (위치정보·배경 포함)`,
+    beforeTitle: `예시 1장 ${jpgKb} KB · 위치정보·방 배경 포함`,
+    afterTitle: `예시 1장 ${webpKb} KB · 위치정보 삭제 · 옷만 분리`,
+    costOldBar: `예시 1장 ${jpgKb} KB (위치정보·배경 포함)`,
     costNewBar: `${webpKb} KB`,
     costNewNote: `-${savedPct}% 압축 · 내 폰에 안전 보관`,
-    costHeadSaved: `-${savedPct}% 용량 절감`,
+    costHeadSaved: `예시 1장 -${savedPct}%`,
   };
 }
 
@@ -295,7 +295,7 @@ export async function collectIrDeckSnapshot(repoRoot = REPO_ROOT) {
     threeMinor: majorMinor(deps.three),
     threeBadge: `Three.js ${majorMinor(deps.three)}`,
     threeVtonTag: `Three.js ${majorMinor(deps.three)} · 다각도 AI 가상 피팅`,
-    stackShort: `React ${majorOnly(deps.react)} · Vite ${majorOnly(deps.vite)} · Express ${majorOnly(deps.express)} · Capacitor ${majorOnly(deps['@capacitor/core'])} (Web·Android 우선, iOS 예정)`,
+    stackShort: `React ${majorOnly(deps.react)} · Vite ${majorOnly(deps.vite)} · Express ${majorOnly(deps.express)} · Capacitor ${majorOnly(deps['@capacitor/core'])} (웹 사용 가능, Android 테스트 중, iOS 준비 중)`,
     clientEdge: `React ${majorOnly(deps.react)} · Capacitor ${majorOnly(deps['@capacitor/core'])} · Three.js ${majorMinor(deps.three)} · MediaPipe WASM(기기 내 피부톤) · IndexedDB`,
   };
 
@@ -339,10 +339,10 @@ export async function collectIrDeckSnapshot(repoRoot = REPO_ROOT) {
   const maxFps = supports120Fps ? 120 : 60;
   const performance = {
     maxFps,
-    fpsLabel: `${maxFps} FPS`,
-    fpsCompact: `${maxFps}FPS`,
-    fpsThreeChip: `Three.js 3D · ${maxFps}FPS`,
-    fpsMorphChip: `${maxFps} FPS · Three.js 3D 무대`,
+    fpsLabel: `${maxFps} FPS 목표`,
+    fpsCompact: `${maxFps}FPS 목표`,
+    fpsThreeChip: `Three.js 3D · ${maxFps}FPS 목표`,
+    fpsMorphChip: `${maxFps} FPS 목표 · Three.js 3D 무대`,
   };
   const hero = {
     kicker: ko.hero.kicker,
@@ -417,8 +417,8 @@ function buildBindingsMap(snapshot) {
     'tests.roundedPlus': { text: snapshot.tests.roundedPlus },
     'tests.summaryShort': { text: snapshot.tests.summaryShort },
     'tests.summaryLine': { text: snapshot.tests.summaryLine },
-    'tests.tractionTitle': { text: `${snapshot.tests.roundedPlus} 자동 품질 검증` },
-    'tests.tocTag': { text: `${snapshot.tests.roundedPlus} 검증` },
+    'tests.tractionTitle': { text: `작성한 자동 시험 항목 ${snapshot.tests.roundedPlus}` },
+    'tests.tocTag': { text: `시험 항목 ${snapshot.tests.roundedPlus}` },
 
     'garment.compression': { text: snapshot.garment.compressionPct },
     'garment.pairShort': { text: snapshot.garment.pairShort },
@@ -428,9 +428,9 @@ function buildBindingsMap(snapshot) {
     'garment.costNewBar': { text: snapshot.garment.costNewBar },
     'garment.costNewNote': { text: snapshot.garment.costNewNote },
     'garment.costHeadSaved': { text: snapshot.garment.costHeadSaved },
-    'garment.wasmNote': { text: `내 폰 처리 · ${snapshot.garment.afterKb}KB만 사용` },
+    'garment.wasmNote': { text: `내 폰 처리 · 예시 ${snapshot.garment.afterKb}KB` },
     'garment.flowArrow': { text: `${snapshot.garment.afterKb}KB WebP →` },
-    'garment.pipelineFooter': { text: `핵심 기술 — 검증된 ${snapshot.garment.pairShort} 초경량 변환` },
+    'garment.pipelineFooter': { text: `예시 사진 1장 · ${snapshot.garment.pairShort} 변환` },
 
     'roadmap.pill': { text: snapshot.roadmapPillText },
   };

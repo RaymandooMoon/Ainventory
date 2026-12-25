@@ -83,7 +83,7 @@ function formatPrivacyShieldSummary(shield) {
     case 'vault':
       return 'Strict per-user closet isolation, upload validation, and short-lived virtual try-on scratch storage.';
     case 'exif':
-      return 'GPS and EXIF metadata are stripped on-device with no AI training on user photos and one-tap account deletion.';
+      return 'GPS and EXIF metadata are stripped on-device. Onboarding estimation photos are not stored on our servers, try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old, and account deletion follows the exceptions in the Privacy Policy.';
     default:
       return `${shield.devStatus} ${shield.retention}`
         .replace(/\s*·\s*/g, '; ')
@@ -430,7 +430,7 @@ export function renderSitePrerenderSummaryBlock(snapshot) {
     '          <h2 id="prerender-tech">Technology, Cloud and Privacy Architecture</h2>',
     '          <ul>',
     '            <li><strong>Google Cloud Backend:</strong> Runs on Google Cloud Run, Cloud SQL (PostgreSQL), and Google Cloud Storage with stateless OIDC authentication and per-user data isolation.</li>',
-    `            <li><strong>Client-Side WebP Compression:</strong> Garment cutouts are normalized on-device (${escapeHtml(snapshot.garment.pairShort)}, ${escapeHtml(snapshot.garment.compressionPct)}) with GPS and EXIF metadata stripped before upload.</li>`,
+    `            <li><strong>Client-Side WebP Compression:</strong> Garment cutouts are normalized on-device (1 sample photo: ${escapeHtml(snapshot.garment.pairShort)}, ${escapeHtml(snapshot.garment.compressionPct)}) with GPS and EXIF metadata stripped before upload.</li>`,
     `            <li><strong>Cross-Platform Client:</strong> Built with React ${escapeHtml(snapshot.versions.reactMajor)}, TypeScript ${escapeHtml(snapshot.versions.tsMajor)}, Vite ${escapeHtml(snapshot.versions.viteMajor)}, ${escapeHtml(snapshot.versions.threeBadge)} 3D rendering, offline-first IndexedDB sync, and Capacitor ${escapeHtml(snapshot.versions.capacitorMajor)} wrappers for iOS and Android.</li>`,
     privacyItems,
     '          </ul>',

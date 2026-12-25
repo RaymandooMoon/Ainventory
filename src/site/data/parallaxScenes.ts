@@ -239,8 +239,8 @@ export const PARALLAX_SCENES: Readonly<Record<string, ParallaxScenePreset>> = {
       kickerKo: 'ON-DEVICE ONLY · 0% CLOUD BG',
       kickerEn: 'ON-DEVICE ONLY · 0% CLOUD BG',
       display: '24 KB',
-      subKo: '582 KB 방 배경은 바로 삭제',
-      subEn: '582 KB room deleted on-device',
+      subKo: '예시 1장: 582 KB 방 배경 삭제',
+      subEn: '1 sample: 582 KB room removed',
       align: 'top',
     },
     layers: [
@@ -281,8 +281,8 @@ export const PARALLAX_SCENES: Readonly<Record<string, ParallaxScenePreset>> = {
         zExploded: 24,
         labelKo: '용량 절감 수치',
         labelEn: 'Size Reduction',
-        metaKo: '582 KB → 24 KB (-96%)',
-        metaEn: '582 KB to 24 KB (-96%)',
+        metaKo: '예시 사진 1장: 582 KB → 24 KB (-96%)',
+        metaEn: '1 sample photo: 582 KB to 24 KB (-96%)',
       },
       {
         id: 'l3',
@@ -460,8 +460,8 @@ export const PARALLAX_SCENES: Readonly<Record<string, ParallaxScenePreset>> = {
     titleKo: '03 오늘 날씨에 맞춰 레이어드 피팅',
     titleEn: '03 Weather-Matched Layered Fitting',
     zTypography: {
-      kickerKo: 'STEP 03 · 3D · 120FPS',
-      kickerEn: 'STEP 03 · 3D · 120FPS',
+      kickerKo: 'STEP 03 · 3D · 120FPS 목표',
+      kickerEn: 'STEP 03 · 3D · 120 FPS GOAL',
       display: '03',
       subKo: '비 오는 거리 · 4겹 미리 입어보기',
       subEn: 'Rainy street · 4-layer preview',

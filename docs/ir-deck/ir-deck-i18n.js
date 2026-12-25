@@ -16,7 +16,7 @@
     '[data-i18n-rich="s01b-h2"]':
       'Compare, <span class="serif-accent">try on outfits</span>, and clear out in one tap',
     '[data-i18n-rich="s01c-h2"]':
-      'Three gaps try-on apps missed — <span class="serif-accent">solved first by iNVTRY</span>',
+      'Three gaps we compared — <span class="serif-accent">iNVTRY’s approach</span>',
     '[data-i18n-rich="s02-h2"]':
       'The 24-Slide <span class="serif-accent">iNVTRY Business Plan</span>',
     '[data-i18n-rich="s03-h2"]':
@@ -52,13 +52,13 @@
     '[data-i18n-rich="s11-h2"]':
       'Standalone Try-On Apps Churn — a <span class="serif-accent">Daily Closet</span> Retains',
     '[data-i18n-rich="s11-doppl-lesson"]':
-      '“Standalone try-on apps feel like a novelty and churn fast. <em class="cmpb-em">Pairing multi-angle try-on with a daily closet</em> keeps users coming back.”',
+      '“Doppl shut down after 10 months (no cause stated). <em class="cmpb-em">iNVTRY pairs multi-angle try-on with a daily closet</em>.”',
     '[data-i18n-rich="s12-h2"]':
       'Subscriptions, Affiliate, Resale &amp; B2B — <span class="serif-accent">4 Revenue Streams</span> from Daily Use',
     '[data-i18n-rich="s13-h2"]':
-      'Daily Return Habit × Cut garment image storage and transfer size to <span class="serif-accent">about 1/24</span>',
+      'Daily Return Habit × One sample photo cut from <span class="serif-accent">582→24KB</span>',
     '[data-i18n-rich="s14-h2"]':
-      '7-Layer Web &amp; Android Build Complete — <span class="serif-accent">Working MVP</span>',
+      'Web for testers · Android in testing · iOS in prep — <span class="serif-accent">7-Layer Build</span>',
     '[data-i18n-rich="s15-h2"]':
       'Growing Without Paid Ads — <span class="serif-accent">18-Month 3-Stage Plan</span> Built on Daily Utility',
     '[data-i18n-rich="s16-h2"]':
@@ -119,7 +119,7 @@
     '08 · 핵심 기술 — Three.js 3D · AI 가상 피팅': '08 · Core Tech — Three.js 3D & AI Try-On',
     '09 · 개인정보 보안 — 4중 안전장치': '09 · Security Moat — 4 Defense Layers',
     '0°~315° 4겹 이상 합성': '0°–315° 4+ Layer Fit',
-    '0일 파기': '0-Day Purge',
+    '0일 파기': 'API Terms',
     '0초 즉시 삭제': '0s RAM Wipe',
     '1 ~ 6개월': 'M+1 ~ M+6',
     '10 · 시장 규모 — 세계 중고 의류 × AI 피팅': '10 · Market Size — Global Resale × AI Try-On',
@@ -157,8 +157,8 @@
     '2030년 전망': '2030 FORECAST',
     '21관절 Three.js 3D': '21-BONE Three.js 3D',
     '24KB 초경량': '24KB WebP',
-    '24h 임시삭제': '24h Scratch',
-    '24시간 임시파일 삭제': '24h Scratch Auto-Purge',
+    '24h 임시삭제': 'Temp Cleanup',
+    '24시간 임시파일 삭제': 'Temp File Cleanup',
     '270벌 옷장': '270-Item Closet',
     '28가지 체형·비율 정확히 확인': '28 Body Morphs & Proportions',
     '2×2 경쟁 앱 비교 지도': '2×2 STRATEGIC POSITIONING',
@@ -192,7 +192,7 @@
     '4중 보안': '4-Layer',
     '4중 수익 분산': '4-STREAM RESILIENCE',
     '5개 메뉴 모두 작동': 'ALL 5 TABS LIVE',
-    '5개 모두 충족 (유일)': '5/5 MET (ONLY ONE)',
+    '5개 모두 충족 (유일)': '5/5 MET',
     '5단계': 'STAGE 05',
     '5단계 순환': 'CLOSED LOOP',
     '6가지 불편': '6 PAINS',
@@ -212,9 +212,8 @@
     'AI 가상 피팅 시장': 'AI Virtual Try-On Market',
     'AI 가상 피팅 팀장': 'AI Try-On Vision Lead',
     'AI 개발': 'AI R&D',
-    'AI 무학습 · 탈퇴 즉시 삭제': 'No-Train AI · Instant Account Wipe',
     'AI 운영 비용을 0원으로 줄이는 3가지 방법': '3-LAYER AI COST DEFENSE (BEFORE vs iNVTRY)',
-    'AI 학습 금지 계약': 'PAID AI ENCLAVE',
+    'AI 학습 금지 계약': 'PAID AI TERMS',
     'Google 로그인 운영 · Apple 로그인 준비 중': 'Google sign-in available · Apple sign-in in preparation',
     'Cloudflare Workers · Apple/Google OIDC → Cloud Armor 방화벽': 'Cloudflare Workers · Apple/Google OIDC → Cloud Armor WAF',
     'DELETE /api/auth/account 즉시 실행': 'DELETE /api/auth/account Executed',
@@ -232,14 +231,17 @@
     'Street View(미저장)': 'Street View (No-Store)',
     'TIPS 보안 심사 대비': 'TIPS Security Audit',
     'ThredUp 공식 리포트 ↗': 'ThredUp Report ↗',
-    'Three.js 3D · 120Hz 옷감 움직임': 'Three.js 3D · 120Hz Motion',
-    'Three.js 3D · 21관절 120Hz 모션': 'Three.js 3D · 21-Bone 120Hz Motion',
-    'Three.js 3D · 21관절 · 120Hz': 'Three.js 3D · 21 Bones · 120Hz',
+    'Three.js 3D · 120Hz 옷감 움직임': 'Three.js 3D · 120Hz Goal',
+    'Three.js 3D · 21관절 120Hz 모션': 'Three.js 3D · 21-Bone 120Hz Goal',
+    'Three.js 3D · 21관절 · 120Hz': 'Three.js 3D · 21 Bones · 120Hz Goal',
+    'Three.js 3D · 120FPS 목표': 'Three.js 3D · 120FPS goal',
+    '120 FPS 목표': '120 FPS goal',
+    'STEP 03 · 120FPS 목표': 'STEP 03 · 120FPS GOAL',
     'Three.js 3D · 4중 보안': 'Three.js 3D · 4-LAYER SHIELD',
     'Three.js 3D · 8방향 확인': 'Three.js 3D · 8-Angle QC',
     'Three.js 3D · AI 피팅': 'Three.js 3D · AI Try-On',
     'Three.js 3D 실시간': 'Three.js 3D LIVE',
-    'Vertex · Gemini 학습금지 8방향 피팅 → 기업 전용 서버': 'Vertex · Gemini No-Train 8-Angle Try-On → Dedicated Pool SLA',
+    'Vertex · Gemini 학습금지 8방향 피팅 → 기업 전용 서버': 'Vertex · Gemini 8-Angle Try-On (API Terms) → Dedicated Pool',
     'Vertex·Gemini 기업 계약': 'Vertex · Gemini SLA',
     'Weather v1 · Places 세탁소 · Street View(미저장) → 전 세계': 'Weather v1 · Places Cleaners · Street View (No-Store) → Global',
     'WebP 96%↓': 'WEBP -96%',
@@ -303,10 +305,10 @@
     '경쟁자가 없는 빈 시장': 'WHITE SPACE LEADER',
     '계속 사용': 'Habit Loop',
     '계약 준비': 'SLA READY',
-    '계정·사진 즉시 영구 삭제': 'Instant DB & File Wipe',
+    '계정·사진 즉시 영구 삭제': 'Account Deletion (Exceptions in Policy)',
     '고객 모으기 · 18개월': 'Growth · 18-Month Plan',
     '고객 모으기 — 초기 사용자를 모으는 3가지 방법 (서울 2030 → 해외)': 'GO-TO-MARKET — 3 LOW-CAC ENGINES (SEOUL 2030 → GLOBAL)',
-    '공식 로그인·즉시삭제': 'OIDC & Instant Purge',
+    '공식 로그인·즉시삭제': 'OIDC & Account Deletion',
     '공식 사이트 · 03 스펙': 'SITE · 03 SPECS',
     '공식 사이트 · 4중 보안 구조': 'SITE · 4-LINE PRIVACY LIVE',
     '공식 사이트 · 5단계 순환 수익 구조': 'OFFICIAL SITE · 5-STAGE iNVTRY LOOP',
@@ -394,7 +396,7 @@
     '배경 삭제 96%↓': 'BG Cutout -96%',
     '배경 자동 삭제 · 라벨 읽기': 'Auto Cutout & Care Tag OCR',
     '배경·위치정보 자동 삭제': 'Auto BG & GPS Strip',
-    '버튼 한 번 완전 삭제': '1-Click Account Purge',
+    '버튼 한 번 완전 삭제': 'Account Deletion (Policy Exceptions)',
     '버튼 한 번 중고 판매': '1-Tap Verified Resale',
     '버튼 한 번에 바로 판매': '1-Tap Verified Listing',
     '법률·보험': 'LEGAL',
@@ -457,7 +459,7 @@
     '시장 규모': 'TAM',
     '시장 규모 · 경쟁력 · 수익': 'Market · Edge · Revenue',
     '신상품 미리 입어보기': 'Pre-Launch Digital Seed',
-    '실사 8방향 입어보기 + 실시간 움직임 확인': 'Photoreal 8-angle fitting + live 120Hz 3D motion.',
+    '실사 8방향 입어보기 + 실시간 움직임 확인': 'Photoreal 8-angle fitting + live 3D motion (120Hz goal).',
     '실시간': 'Live',
     '실시간 가상 피팅': 'LIVE AI TRY-ON',
     '실시간 날씨': 'Weather v1',
@@ -494,7 +496,7 @@
     '앱 4개': '4 Apps',
     '앱 4개를 번갈아 켜야 함': 'Switching Across 4 Apps',
     '앱 6개로 나뉘어 매일 쓰기 불편함': '6 Siloed Apps → Zero Daily Habit',
-    '앱 내 즉시 탈퇴·삭제 통과': 'In-App Purge Verified',
+    '앱 내 즉시 탈퇴·삭제 통과': 'In-App Deletion Flow',
     '앱 정식 출시 · 구독 · 중고 판매': 'App Launch · Pro Sub · Resale',
     '앱 하나로 모두 해결': 'All 6 Solved in 1 App',
     '앱 하나로 해결 · iNVTRY': 'ALL 6 IN 1 · iNVTRY',
@@ -613,7 +615,7 @@
     '촬영부터 중고 판매까지': 'Capture-to-Resale Loop',
     '출처: ThredUp 2026 중고의류 보고서 · Mordor 2026 가상피팅 보고서 · EU ESPR': 'Sources: ThredUp 14th Resale Report (2026) · Mordor Intelligence VTON (2026) · EU ESPR',
     '충동구매 예방': 'Block Duplicates',
-    '코드 보안 자동 검사 완료': 'CI Secret Scan Passed',
+    '코드 보안 자동 검사 완료': 'CI Secret Scan',
     '코디 달력 · 360° 공유': 'Look Calendar & 360° Share',
     '코디 달력 · 360° 영상 공유': 'Calendar & 360° Lookbook Viral',
     '클라우드 · 보안 개발자': 'Cloud & Security Engineer',
@@ -651,8 +653,8 @@
     '품질 검증': 'E2E QC',
     '피부톤 12종 · MST-04': 'PCCS 12-TONE · MST-04',
     '하루 옷 입기 6순간': '6 Daily Wardrobe Moments',
-    '학습 금지': 'NO-TRAIN',
-    '학습 금지 유료 AI': 'Paid No-Train AI',
+    '학습 금지': 'API Terms',
+    '학습 금지 유료 AI': 'Paid AI (API Terms)',
     '한/영 · 라이트/다크 지원': 'KO / EN · LIGHT / DARK',
     '한국 개인정보보호법': 'Korea PIPA Compliance',
     '한국 중고 시장': 'SAM · KOREA',
@@ -683,7 +685,7 @@
     '07 · 실제 앱 화면 — 핵심 기능 5종': '07 · Live App — 5 Core Screens',
     '09 · 개인정보 보호 — 4단계 보안 설계': '09 · Privacy — 4-Stage Security Design',
     '10 · 시장 규모 — 글로벌 리셀 × AI 가상 피팅': '10 · Market — Global Resale × AI Try-On',
-    '11 · 경쟁력 비교 — 유일한 올인원 디지털 옷장': '11 · Competition — The All-in-One Digital Closet',
+    '11 · 경쟁력 비교 — 유일한 올인원 디지털 옷장': '11 · Competition — All-in-One Digital Closet',
     '12 · 수익 모델 ① — 4가지 수익 구조': '12 · Revenue ① — 4 Revenue Streams',
     '13 · 수익 모델 ② — 순환 리텐션 · 비용 구조': '13 · Revenue ② — Retention & Cost Shield',
     '14 · 개발 현황 — 실제 운영 중인 6계층 구조': '14 · Traction — Live 6-Layer Architecture',
@@ -796,8 +798,8 @@
     '원본 JPEG': 'Original JPEG',
     '배경 제거 WebP': 'Cutout WebP',
     '파트 02 · 개인정보 보호': 'PART 02 · PRIVACY',
-    '즉시 파기': 'Instant Wipe',
-    'AI 미학습 · 원클릭 탈퇴': 'No-Train AI · 1-Click Purge',
+    '즉시 파기': 'Delete (Exceptions)',
+    'AI 미학습 · 원클릭 탈퇴': 'Google API Terms · Account Erase',
     '개인정보 보호 — 개인정보보호법 · App Store 5.1.1v 준수': 'Privacy — PIPA & App Store 5.1.1v Compliant',
     '파트 03 · 시장 규모': 'PART 03 · MARKET',
     '01 · 글로벌 리셀 $289B → $393B': '01 · Global Resale $289B → $393B',
@@ -863,7 +865,7 @@
     'Cloudflare Workers · Apple / Google OIDC': 'Cloudflare Workers · Apple / Google OIDC',
     '03 · API 서버': '03 · API Server',
     'Express 5 · RBAC · 타인 접근 차단': 'Express 5 · RBAC · IDOR Blocked',
-    'Vertex · Gemini 미학습 8방향 가상 피팅': 'Vertex · Gemini No-Train 8-Angle Try-On',
+    'Vertex · Gemini 미학습 8방향 가상 피팅': 'Vertex · Gemini 8-Angle Try-On (API Terms)',
     '05 · 공간 API': '05 · Spatial APIs',
     'Weather v1 · Places · Street View (미저장)': 'Weather v1 · Places · Street View (No-Store)',
     '06 · 데이터 볼트': '06 · Data Vault',
@@ -1007,7 +1009,7 @@
       'Core Tech — Three.js 3D · 8-Angle AI Try-On · On-Device Prep',
     '정보 삭제': 'EXIF Stripped',
     '위치·방 배경 제거 후 옷만 저장': 'GPS & room background removed',
-    'AI 학습 금지 · 원클릭 탈퇴': 'No-Train AI · 1-Click Purge',
+    'AI 학습 금지 · 원클릭 탈퇴': 'Google API Terms · Account Erase',
     '개인정보 보호 — 개인정보보호법 · App Store 정책 준수': 'Privacy — PIPA & App Store Policy Compliant',
     '01 · 글로벌 중고 의류 $289B → $393B': '01 · Global Resale $289B → $393B',
     '03 · 소비자의 59%가 중고 의류 구매': '03 · 59% Shopped Secondhand',
@@ -1023,7 +1025,7 @@
     '3초 비교·착용비': '3s Match · CPW',
     '원클릭 판매·기부': '1-Tap Resale/Donate',
     '직접 등록': 'Manual',
-    '경쟁력 비교 — 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competition — The one app covering all 5 capabilities',
+    '경쟁력 비교 — 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competition — Covering all 5 capabilities',
     '01 · 월 구독': '01 · SUBSCRIPTION',
     '01 · 구독': '01 · SUBSCRIPTION',
     'iNVTRY Pro 멤버십': 'iNVTRY Pro Membership',
@@ -1050,7 +1052,7 @@
     '02 · 로그인 보안': '02 · Auth Gate',
     'Cloudflare Workers · Google 로그인 운영 · Apple 로그인 준비 중': 'Cloudflare Workers · Google sign-in available · Apple sign-in in preparation',
     'Express 5 · 권한 분리 · 타인 접근 차단': 'Express 5 · RBAC · IDOR Blocked',
-    'Vertex · Gemini 학습 금지 8방향 가상 피팅': 'Vertex · Gemini No-Train 8-Angle Try-On',
+    'Vertex · Gemini 학습 금지 8방향 가상 피팅': 'Vertex · Gemini 8-Angle Try-On (API Terms)',
     '05 · 날씨·지도': '05 · Spatial APIs',
     'Weather v1 · 세탁소 검색 · 거리뷰(미저장)': 'Weather v1 · Places · Street View (No-Store)',
     '06 · 안전 저장소': '06 · Data Vault',
@@ -1106,7 +1108,7 @@
     'TAM · 전체 시장': 'TAM · Global Market',
     'SAM · 국내 리셀 (연 30%↑)': 'SAM · Korea Resale (30%↑ YoY)',
     'SOM · 초기 목표': 'SOM · Initial Wedge',
-    'Competitive Landscape — 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competitive Landscape — The Only All-in-One Digital Closet',
+    'Competitive Landscape — 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competitive Landscape — All-in-One Digital Closet',
     'Business Model — Freemium으로 시작해 4가지 수익으로 연결': 'Business Model — Freemium Entry to 4 Revenue Streams',
     'Unit Economics — 높은 재방문율과 On-Device 서버비 절감': 'Unit Economics — High Retention & On-Device Cost Shield',
     'Traction & Architecture — 실제 작동 중인 서비스와 6-Layer 구조': 'Traction & Architecture — Live Production App & 6-Layer Stack',
@@ -1159,7 +1161,7 @@
     'PART 04 · 투자 제안': 'PART 04 · Funding Ask',
     '실제 앱 화면 — Web · iOS · Android 동시 지원 (www.ainvtry.com/app)': 'Live App Demo — Web · iOS · Android (www.ainvtry.com/app)',
     '핵심 기술 — Three.js 3D · 8방향 AI 피팅 · On-Device 전처리': 'Core Tech — Three.js 3D · 8-Angle AI Try-On · On-Device Prep',
-    '경쟁 비교 — 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competitive Landscape — The Only All-in-One Digital Closet',
+    '경쟁 비교 — 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competitive Landscape — All-in-One Digital Closet',
     '비즈니스 모델 — 무료 사용으로 시작해 4가지 수익으로 연결': 'Business Model — Freemium Entry to 4 Revenue Streams',
     '수익 구조 — 높은 재방문율과 기기 내 서버비 절감': 'Unit Economics — High Retention & On-Device Cost Shield',
     '유입 전략 01': 'CHANNEL 01',
@@ -1360,9 +1362,9 @@
     '75% 결핍': '75% Missing',
     '생성 지연·대기열 병목 (뷔통 ~30초 · 피크 대기열)': 'Generation lag & queue bottleneck (Viton ~30s)',
     '~30초 대기': '~30s Wait',
-    'KR 런칭 · 글로벌 App Store AI 피팅 앱 8종 전수 감사': 'We checked all 8 live KR and global AI try-on apps',
+    'KR 런칭 · 글로벌 App Store AI 피팅 앱 8종 전수 감사': '2026 public specs for 8 KR and global apps we compared',
     '실존 Peer 한계 대조': 'Live Peer Deficits',
-    '기존 앱 / 서비스': 'Existing App / Service',
+    '기존 앱 / 서비스': 'Compared App / Service',
     '피팅 방식': 'Try-On Mode',
     '각도·레이어드': 'Angles & Layers',
     '실측 병목·시장 한계': 'Measured Bottlenecks & Limits',
@@ -1564,7 +1566,7 @@
     '에이블리·뷔통·Google': 'ABLY·Viton·Google',
     '당근·번개장터': 'Karrot·Bunjang',
     '100벌 제한': '100-Item Cap',
-    '경쟁 비교 — KR·글로벌 10대 Peer 중 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competitive Landscape — The Only Platform Unifying All 5 Capabilities Across 10 KR & Global Peers',
+    '경쟁 비교 — KR·글로벌 10대 Peer 중 5가지 핵심 기능을 모두 갖춘 유일한 옷장': 'Competitive Landscape — Unifying 5 Capabilities Across Compared Apps',
     // Essential Factual & Security Corrections (v5.4+ Fact/Security Patch)
     '중고·세탁': 'Resale · Care',
     '글로벌 시장 규모 (분리 산정)': 'Global Market Size (Decoupled)',
@@ -1895,14 +1897,42 @@
     '주변 세탁 · 수선': 'Cleaners & Tailors',
     'Places API 기반 매장 안내': 'Nearby shops via Places API',
     '판매 키트 (작동 중)': 'Resale Kit (Working)',
-    '개인정보를 뺀 구매 증빙·관리 이력': 'Purchase proof and care history without personal details',
+    '탈퇴 · 예외': 'Delete · Exceptions',
+    'GPS 삭제 · Google 약관 · 탈퇴 삭제(예외 별도)': 'GPS Strip · Google API Terms · Deletion (Exceptions Apply)',
+    '위치정보를 지우고 AI 전송은 Google 약관을 따르며, 탈퇴 시 예외(결제 5년 등) 외에는 삭제합니다': 'Strips GPS, follows Google API terms, and deletes data on exit except items kept by policy (e.g., 5-yr payment records)',
+    '개인정보처리방침 4절 참조': 'See Privacy Policy §4',
+    '2026년 공개 정보 기준 · 옷장 · 중고 앱': '2026 public info · closet & resale apps',
+    'Google Doppl 종료 사례': 'Google Doppl Shutdown Note',
+    '공개된 기능으로 비교한 피팅 앱(2026년 공개 정보 기준): 에이블리 AI · 드랩 뷔통 · 에이클로젯 · 스타일봇 · Google Try-On · Google Doppl(종료) · Alta · Whering · Indyx': 'Try-on apps compared by their public features (2026 public info): ABLY AI · Drap VTON · Acloset · Stylebot · Google Try-On · Google Doppl (closed) · Alta · Whering · Indyx',
+    '✕ 공개된 기능으로 비교한 피팅 앱은 정면·단품 위주 (2026년 공개 정보 기준)': '✕ Try-on apps compared by their public features focus on single front views (2026 public info)',
+    '✕ Google Doppl은 출시 10개월 만에 종료(’26.04, 사유 미공개)': '✕ Google Doppl ended after 10 months (Apr ’26; no cause stated)',
+    '웹 테스터 · Android 테스트 · iOS 준비': 'Web (testers) · Android (testing) · iOS (prep)',
+    '웹은 테스터가 지금 쓸 수 있고, Android는 테스트 중이며, iOS는 준비 중입니다.': 'The web app works now for testers, Android is in testing, and iOS is being prepared.',
+    '웹·Android(테스트)·iOS 준비': 'Web · Android (testing) · iOS (prep)',
+    '구매 증빙과 관리 이력에서는 카드·주문번호, 연락처, 주소, 바코드, 매장명, 정확한 날짜를 뺍니다. 직접 쓴 글과 사진은 올리기 전에 확인하세요.': 'Purchase-proof and care-history fields leave out card and order numbers, contacts, addresses, barcodes, store names, and exact dates. Check any text and photos you write or edit before posting.',
+    '구매 증빙·관리 이력에서 결제·연락 정보를 빼고 판매 글을 만들며, 직접 쓴 글과 사진은 올리기 전에 확인하세요. 기부 완료도 기록합니다.': 'Proof and care-history fields omit payment and contact info; check any text and photos you write or edit before posting. You can also mark donations.',
+    '구매 증빙과 관리 이력에서는 카드·주문번호, 연락처, 주소, 바코드, 매장명, 정확한 날짜를 뺍니다. 직접 쓴 글과 사진은 올리기 전에 확인하세요. 기부 탭에서 기부 완료를 표시합니다.': 'Purchase-proof and care-history fields leave out card and order numbers, contacts, addresses, barcodes, store names, and exact dates. Check any text and photos you write or edit before posting. Mark donations in the Donate tab.',
+    '증빙에서 결제·연락 정보를 뺌 · 직접 쓴 글은 확인 필요': 'Proof fields omit payment and contact info · Check text you write',
+    '에이블리 · 드랩 · Google Doppl(종료)': 'ABLY · Drap · Google Doppl (closed)',
+    '드라이 180m(예시)': 'Dry Clean 180m (Ex.)',
+    '수선 320m(예시)': 'Tailor 320m (Ex.)',
+    '가죽 490m(예시)': 'Leather 490m (Ex.)',
+    '예시 1장 582→24 KB': '1 sample: 582→24 KB',
+    '예시 1장 원본 582KB': '1 sample raw 582KB',
+    '01~06 웹 테스터 · Android 테스트 중 · 앱 내 방문수거 신청은 준비 완료 · 공개 전(데모 전용) · 앱 내 결제 예정': '01–06 Web (testers) · Android (testing) · Pickup requests built, not open yet (demo only) · In-app payments planned',
+    '실제 앱 화면 (시연용 데모 데이터 포함) — 웹 테스터 사용 가능 · Android 테스트 중 · iOS 준비 중': 'App Screens (demo data) — Web works for testers · Android in testing · iOS being prepared',
+    '개발 현황 — 웹 테스터 사용 가능 · Android 테스트 중 · iOS 준비 중': 'Build Status — Web works for testers · Android in testing · iOS being prepared',
+    '2026년 공개 정보 기준: 에이블리·드랩·에이클로젯·스타일봇·Google Try-On·Doppl(종료)·Alta·Whering·Indyx.': '2026 public info: ABLY · Drap · Acloset · Stylebot · Google Try-On · Doppl (closed) · Alta · Whering · Indyx.',
+    '19 · 비즈니스 모델 ② — 매일 재방문 × 예시 1장 24KB': '19 · Unit Economics ② — Retention × 1 Sample 24KB',
+    '20 · 개발 현황 — 웹 테스터 · Android 테스트 · iOS 준비': '20 · Build Progress — Web · Android (Testing) · iOS (Prep)',
+    '개인정보를 뺀 구매 증빙·관리 이력': 'Purchase proof and care history (personal details excluded)',
     '③ 스펙 — 다음 장에서 7계층 4개 경계를 지키는 4중 보안 설계를 확인합니다': '③ Specs — Next: 4 security boundaries enforced across layers 01, 03, 05 & 07',
     '피부톤 기기 내': 'On-Device Tone',
     '기기 내 분석': 'On-Device',
     '동의 후 전송': 'Sent After Consent',
     '토큰 0개': '0 Tokens',
     '3-Zone 격리': '3-Zone Vault',
-    'GPS 삭제 · AI 학습 미사용 · 탈퇴 삭제': 'GPS Strip · No-Train AI · 1-Click Purge',
+    'GPS 삭제 · AI 학습 미사용 · 탈퇴 삭제': 'GPS Strip · Google API Terms · Account Deletion (Exceptions)',
     '4개 보안 경계 활성화 (01 · 03 · 05 · 07)': '4 Security Gates Active (01 · 03 · 05 · 07)',
     '기기 내 배경 · EXIF 위치정보 제거 실증': 'On-Device Cutout & EXIF Strip Proof',
     '01 클라이언트 · 온디바이스': '01 Client · On-Device',
@@ -1914,12 +1944,12 @@
     '세션 12시간 만료': '12h Session TTL',
     '05 기초 · 사용자 격리': '05 Infra · Tenant Vault',
     '사용자 격리': 'Tenant Isolated',
-    '타인 옷장 접근 차단 · 파일 형식 검증 · 임시 피팅 24시간 삭제': 'Blocks cross-user access, checks MIME magic bytes & purges 24h try-on temp',
+    '타인 옷장 접근 차단 · 파일 형식 검증 · 임시 피팅 24시간 삭제': 'Blocks cross-user access, checks MIME magic bytes & cleans up try-on results regularly',
     'IDOR 가드 · CSP': 'IDOR Guard · CSP',
     '상용 GCS 3-Zone 예정': 'Prod GCS 3-Zone Planned',
     '07 거버넌스 · 전 계층': '07 Governance · All Layers',
     '탈퇴 시 파기': 'Delete on Exit',
-    '위치정보 삭제 · Google 약관상 AI 학습 미사용 · 탈퇴 즉시 삭제': 'EXIF stripped, zero AI model training under GCP terms, instant wipe on exit',
+    '위치정보 삭제 · Google 약관상 AI 학습 미사용 · 탈퇴 즉시 삭제': 'EXIF stripped, Google API terms apply, account deletion follows policy exceptions',
     '개인정보보호법 준수': 'PIPA & Store Compliant',
     '④ 보안 — 개인정보보호법 · App Store 개인정보 정책 기준 설계': '④ Security — Architected for PIPA & App Store 5.1.1v compliance',
     // v5.4 Humanizer Pass + Painpoints B-Direction (Clay Diorama + Logo Tiles) + 7-Layer Consistency
@@ -2122,8 +2152,8 @@
     '폰 안에서 배경 · 위치정보 삭제': 'Strip background & GPS on-device',
     '피부톤은 폰에서만 분석하고, 체형 추정 · 실사 피팅 사진은 동의한 경우에만 보냅니다': 'Skin tone is analyzed only on your phone; body-estimate and try-on photos are sent only with consent',
     'Google 로그인 운영 · Apple 로그인 준비 중 · 토큰은 저장하지 않습니다': 'Google sign-in available · Apple sign-in in preparation · No external tokens stored',
-    '남의 옷장 접근을 막고 임시 피팅은 24시간 뒤 지웁니다': 'Blocks other-user access and wipes temp fittings after 24h',
-    '위치정보를 지우고, AI 학습에 안 쓰며, 탈퇴하면 바로 지웁니다': 'Strips GPS, bans AI model training, and deletes all data on exit',
+    '남의 옷장 접근을 막고, 2026년 12월 25일부터 만든 피팅 결과는 24시간이 지나면 정기적으로 정리합니다': 'Blocks other-user access. Try-on results made from December 25, 2026 are cleaned up regularly once they are 24 hours old',
+    '위치정보를 지우고, AI 학습에 안 쓰며, 탈퇴하면 바로 지웁니다': 'Strips GPS, follows Google API terms, and deletes data on exit (exceptions in policy)',
     '비어 있는 시장': 'OPEN MARKET GAP',
     '없는 옷만 제휴 추천 (중복 제외)': 'Gap-only affiliate picks (no duplicates)',
     '07 · 보안·점검': '07 · Sec & Checks',
@@ -2232,7 +2262,7 @@
     '손 안에 들고 다니는 나의 옷장': 'Your real closet, always in your hand',
     '02 · 공감 — 옷을 사고 입고 정리할 때 겪는 4가지 순간': '02 · Empathy — 4 Everyday Closet Moments',
     '03 · 한눈에 보기 — 비교하고, 미리 입어보고, 한 번에 정리': '03 · At a Glance — Compare, Try On & Clear Out',
-    '04 · 왜 지금 iNVTRY인가 — 기존 피팅 앱이 못 푼 3가지': '04 · Why iNVTRY Now — 3 Gaps Solved First',
+    '04 · 왜 지금 iNVTRY인가 — 기존 피팅 앱이 못 푼 3가지': '04 · Why iNVTRY Now — 3 Gaps We Compared',
     '05 · 목차 — 한눈에 보는 사업계획서': '05 · Agenda — Business Plan Overview',
     '06 · 핵심 요약 — 쇼핑부터 중고 판매까지': '06 · Executive Summary — Shopping to Resale',
     '07 · Painpoint 개요 — 옷을 사고 입으며 겪는 6가지 Painpoint': '07 · Painpoints — 6 Everyday Wardrobe Problems',
@@ -2378,9 +2408,9 @@
     'PAIN 03 · 기존 AI 한계': 'PAIN 03 · AI TRY-ON LIMITS',
     '정면 1벌 한계 · 호기심 후 이탈': 'Front-Only 1-Item Limit & Fast Churn',
     '국내외 8종 모두 정면 0° 단품만 합성해 옆·뒷모습과 겹쳐 입기를 못 봅니다.': 'All 8 audited AI try-on apps render a single front-facing item—missing side, back, and layered silhouettes.',
-    '주요 피팅 앱 비교': 'Comparison of leading try-on apps',
+    '공개된 기능으로 비교한 피팅 앱': 'Try-on apps compared by their public features',
     '10개월 만에 종료 (’26.04)': 'Shut down in 10 mos (Apr ’26)',
-    '출처: WRAP Wardrobe Survey · Vermeyen (2025, JCE) · NRF 2025 Returns Report · Narvar · CVPR 2025 VTON · 주요 피팅 앱 비교(2026)': 'Sources: WRAP Wardrobe Survey · Vermeyen (2025, JCE) · NRF 2025 Returns Report · Narvar · CVPR 2025 VTON · Comparison of leading try-on apps (2026)',
+    '출처: WRAP Wardrobe Survey · Vermeyen (2025, JCE) · NRF 2025 Returns Report · Narvar · CVPR 2025 VTON · 공개된 기능으로 비교한 피팅 앱(2026년 공개 정보 기준)': 'Sources: WRAP Wardrobe Survey · Vermeyen (2025, JCE) · NRF 2025 Returns Report · Narvar · CVPR 2025 VTON · Try-on apps compared by their public features (2026 public info)',
     'Painpoint 1 · 2 · 3 — 구매 전 비교 부재, 반품 손실, 정면 단품 피팅의 이탈 구조': 'Painpoints 1–3 — Blind duplicate buys, return losses, and front-only AI try-on churn',
     'PAIN 04 · 아침 코디': 'PAIN 04 · MORNING OUTFIT',
     '날씨·지도·옷장 4개 앱 단절': 'Weather, Map & Closet Split Across 4 Apps',
@@ -2644,12 +2674,18 @@
         return '01 · Cover — Welcome to your iNVTRY';
       case 'hero.tocAgendaItem':
         return 'Welcome to your iNVTRY';
+      case 'performance.fpsLabel':
+        return raw.replace('목표', 'goal');
+      case 'performance.fpsThreeChip':
+        return raw.replace('목표', 'goal');
       case 'performance.fpsMorphChip':
-        return raw.replace('Three.js 3D 무대', 'Three.js 3D Stage');
+        return raw.replace('목표', 'goal').replace('Three.js 3D 무대', 'Three.js 3D Stage');
       case 'versions.threeVtonTag':
         return raw.replace('다각도 AI 가상 피팅', 'Multi-Angle AI Try-On').replace('가상 피팅', 'AI TRY-ON');
       case 'versions.stackShort':
-        return raw.replace('(Web·Android 우선, iOS 예정)', '(Web & Android First, iOS Planned)');
+        return raw
+          .replace('(Web·Android 우선, iOS 예정)', '(Web for testers, Android testing, iOS prep)')
+          .replace('(웹 사용 가능, Android 테스트 중, iOS 준비 중)', '(Web for testers, Android testing, iOS prep)');
       case 'versions.clientEdge':
         return raw.replace('기기 내 피부톤', 'On-Device Skin Tone');
       case 'journey.buy.badge':
@@ -2663,37 +2699,41 @@
         if (raw === '개발 예정') return 'PLANNED';
         return raw;
       case 'tests.summaryShort': {
-        const m = raw.match(/(\d+)개 묶음\s*·\s*(\d+)개 검증/);
-        return m ? `${m[1]} Suites · ${m[2]} Cases Passed` : raw;
+        const m = raw.match(/(\d+)개 파일\s*·\s*작성한 자동 시험 항목\s*(\d+)개/);
+        return m ? `${m[1]} Files · ${m[2]} automated test cases written` : raw;
       }
       case 'tests.summaryLine': {
-        const m = raw.match(/(\d+)개 묶음\((\d+)개 항목\)/);
-        return m ? `${m[1]} Suites (${m[2]} Cases) · 3 Platforms` : raw;
+        const m = raw.match(/작성한 자동 시험 항목\s*(\d+)개\((\d+)개 파일\)/);
+        return m ? `${m[1]} automated test cases written (${m[2]} files) · Web & Android` : raw;
       }
       case 'tests.tractionTitle':
-        return raw.replace('자동 품질 검증', 'Automated Tests');
+        return raw.replace(/작성한 자동 시험 항목\s*(.+)/, '$1 automated test cases written');
       case 'tests.tocTag':
-        return raw.replace('검증', 'TESTS');
+        return raw.replace(/시험 항목\s*(.+)/, '$1 TESTS WRITTEN');
       case 'garment.beforeTitle':
-        return raw.replace('위치정보·방 배경 포함', 'Raw EXIF/GPS + BG');
+        return raw
+          .replace('예시 1장 ', '1 sample: ')
+          .replace('위치정보·방 배경 포함', 'Raw EXIF/GPS + BG');
       case 'garment.afterTitle':
-        return raw.replace('위치정보 삭제 · 옷만 분리', '0% EXIF · Clean Cutout');
+        return raw
+          .replace('예시 1장 ', '1 sample: ')
+          .replace('위치정보 삭제 · 옷만 분리', 'Location info removed · Garment only');
       case 'garment.costOldBar': {
-        const m = raw.match(/장당\s*(\d+)\s*KB/);
-        return m ? `${m[1]} KB / img (EXIF + BG)` : raw;
+        const m = raw.match(/예시 1장\s*(\d+)\s*KB/);
+        return m ? `1 sample ${m[1]} KB (EXIF + BG)` : raw;
       }
       case 'garment.costNewNote':
         return raw.replace('압축 · 내 폰에 안전 보관', 'WebP · Local IndexedDB');
       case 'garment.costHeadSaved':
-        return raw.replace('용량 절감', 'Size Saved');
+        return raw.replace('예시 1장 ', '1 sample ');
       case 'garment.wasmNote': {
         const m = raw.match(/(\d+)KB/);
-        return m ? `Local WASM + ${m[1]}KB No-Train` : raw;
+        return m ? `On-device · ${m[1]}KB sample` : raw;
       }
       case 'garment.pipelineFooter':
         return raw
-          .replace('핵심 기술 — 검증된', 'Core Technology — Verified')
-          .replace('초경량 변환', 'Pipeline');
+          .replace('예시 사진 1장 ·', '1 sample photo ·')
+          .replace('변환', 'WebP');
       case 'roadmap.pill':
         return raw.replace('1·2단계 개발 완료', 'PHASE 01·02 DONE').replace('단계 완료', ' DONE');
       case 'roadmap.stage-1.badge':

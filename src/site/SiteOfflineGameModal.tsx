@@ -93,7 +93,7 @@ export default function SiteOfflineGameModal({
           </div>
         }
       >
-        <FruitBoxGamePage autoStart onExit={onExitInline} />
+        <FruitBoxGamePage autoStart lang={lang} onExit={onExitInline} />
       </Suspense>
     );
   }
@@ -101,7 +101,7 @@ export default function SiteOfflineGameModal({
   if (!isOpen) return null;
 
   const isOffline = health === 'offline';
-  const minigameHref = resolveMinigamePath();
+  const minigameHref = `${resolveMinigamePath()}?lang=${lang}`;
 
   const title =
     lang === 'ko'

@@ -28,8 +28,8 @@ const PROOF_MODES: readonly ProofMode[] = ['depth', 'vton', 'exif'];
  * - `depth` mode: Nano Banana 3 multi-plane Z-sandwiched atelier parallax with 2.5D <-> 3D exploded view.
  * - `vton` mode: pairs real 24 KB background-removed garment input on a neutral architectural
  *   stone studio surface with the live multi-angle 2D VTON fitting output.
- * - `exif` mode: interactive Before/After wipe proving client-side 582 KB -> 24 KB WebP (-96%)
- *   EXIF/GPS & background stripping before cloud inference.
+ * - `exif` mode: interactive Before/After wipe showing one sample photo compressed 582 KB -> 24 KB
+ *   WebP (-96%) with EXIF/GPS & background stripping before cloud inference.
  */
 export default function HeroVisualProofCard({
   copy,
@@ -223,10 +223,14 @@ export default function HeroVisualProofCard({
               </div>
 
               <span className="site-hero-compare-tag site-hero-compare-tag--left">
-                {copy.interactive.beforeLabel} · 582 KB
+                {lang === 'ko'
+                  ? `예시 1장 ${copy.interactive.beforeLabel} · 582 KB`
+                  : `Sample ${copy.interactive.beforeLabel} · 582 KB`}
               </span>
               <span className="site-hero-compare-tag site-hero-compare-tag--right">
-                {copy.interactive.afterLabel} · 24 KB
+                {lang === 'ko'
+                  ? `예시 1장 ${copy.interactive.afterLabel} · 24 KB`
+                  : `Sample ${copy.interactive.afterLabel} · 24 KB`}
               </span>
 
               <div

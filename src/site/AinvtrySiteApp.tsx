@@ -2105,7 +2105,7 @@ export default function AinvtrySiteApp() {
                   {lang === 'ko' ? '지원' : 'Support'}
                 </a>
                 <a
-                  href={resolveMinigamePath()}
+                  href={`${resolveMinigamePath()}?lang=${lang}`}
                   data-no-marble="true"
                   className="site-bottombar-link site-bottombar-minigame"
                   onPointerEnter={prefetchMinigame}

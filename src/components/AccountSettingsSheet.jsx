@@ -1852,8 +1852,8 @@ function AccountSettingsContent({
           <p className="hig-caption">
             {tx(
               lang,
-              '탈퇴 즉시 서버에 저장된 의류 사진, 프로필, 코디 기록, 캘린더 기록 및 기기 내 IndexedDB 캐시가 영구 삭제되며 복구할 수 없습니다.',
-              'Deleting your account immediately and permanently erases all garments, profile data, outfits, calendar logs, and local IndexedDB cache.'
+              '탈퇴하면 서버의 옷, 프로필, 코디 기록, 캘린더 기록을 바로 삭제하며 복구할 수 없습니다. 사진 파일은 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 이 기기에 저장된 앱 데이터도 삭제를 시도합니다.',
+              'Deleting your account erases your garments, profile, outfits and calendar logs from our servers right away, and this cannot be undone. Photo files are deleted right away and, if that fails, retried regularly. We also try to clear the app data saved on this device.'
             )}
           </p>
 

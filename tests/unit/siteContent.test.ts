@@ -341,7 +341,12 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.ok(!/-18%|이염 충돌|bleed conflicts/.test(JSON.stringify(copy)), `[${lang}] Demo results must stay out`);
 
       // 2. Architecture — Privacy & Security + Google API × Three.js 3D
-      assert.equal(copy.interactive.ingestionMeta, '582 KB → 24 KB WebP (-96%)');
+      assert.equal(
+        copy.interactive.ingestionMeta,
+        isKo
+          ? '582 KB → 24 KB WebP (-96% · 예시 사진 1장)'
+          : '582 KB → 24 KB WebP (-96% · 1 sample photo)'
+      );
       assert.ok(
         serialized.includes('resolveAuthorizedClosets'),
         `[${lang}] Must specify resolveAuthorizedClosets tenant guard`
@@ -373,7 +378,9 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       // 3. Specs — Key Metrics + Tech Stack (deduplicated pure engineering specs)
       assert.deepEqual(
         copy.stack.heroKpis.map((kpi) => kpi.value),
-        isKo ? ['582→24 KB', '21관절', '460+', '4 APIs'] : ['582→24 KB', '21-Bone', '460+', '4 APIs'],
+        isKo
+          ? ['582→24 KB', '21관절', '매 변경', '4 APIs']
+          : ['582→24 KB', '21-Bone', 'Every PR', '4 APIs'],
         `[${lang}] Hero KPIs must spotlight pure deduplicated engineering specs`
       );
       assert.ok(
@@ -474,8 +481,8 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       'architectureTechCatalog must pair 3D wording with Three.js'
     );
     assert.ok(
-      techCatalogRaw.includes('460+ QA'),
-      'architectureTechCatalog QA badge must match live 460+ test count'
+      techCatalogRaw.includes('Auto Tests'),
+      'architectureTechCatalog QA badge must avoid stale hard-coded test counts'
     );
 
     for (const lang of ['en', 'ko'] as const) {
@@ -825,6 +832,39 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         siteAppSrc.includes('onStrikeControllerReady={handleMarbleStrikeReady}'),
       'AinvtrySiteApp must route Hero menu & utility button clicks through marble strike before opening'
     );
+  });
+
+  it('keeps banned overclaim phrases out of public site content and IR sources', () => {
+    const banned = /무학습|No-Training|\b0-day|Atomic|원자적\s*삭제|검증\s*통과/i;
+    for (const lang of ['en', 'ko'] as const) {
+      assert.doesNotMatch(
+        JSON.stringify(SITE_COPY[lang]),
+        banned,
+        `[${lang}] SITE_COPY must not contain banned claim phrases`
+      );
+    }
+    const root = path.resolve(import.meta.dirname, '../..');
+    for (const rel of [
+      'src/site/hud/architectureTechCatalog.ts',
+      'src/site/hud/siteA2uiDemoPresets.ts',
+      'src/site/hud/SiteArchA2uiLiveDemo.tsx',
+      'src/site/HeroVisualProofCard.tsx',
+      'src/site/data/parallaxScenes.ts',
+      'src/three/stages/architectureStage.ts',
+      'src/components/common/AppUI.jsx',
+      'site/index.html',
+      'site/public/overview/index.html',
+      'site/public/account-deletion/index.html',
+      'site/public/support/index.html',
+      'docs/ir-deck/index.html',
+      'docs/ir-deck/ir-deck.data.json',
+      'docs/ir-deck/ir-deck-i18n.js',
+      'scripts/sync-ir-deck.mjs',
+      'scripts/sync-site-seo.mjs',
+    ]) {
+      const raw = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert.doesNotMatch(raw, banned, `${rel} must not contain banned claim phrases`);
+    }
   });
 });
 
