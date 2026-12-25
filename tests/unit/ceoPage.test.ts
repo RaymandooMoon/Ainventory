@@ -96,4 +96,82 @@ describe('Resume page at /ceo/', () => {
     assert.equal(run((step, t) => (t > 20000 && step >= 3 ? 16.7 : 33.3), 40).qStep, 3, 'a new scene is tested again');
     assert.equal(run(() => 400, 200).dead, true, 'the still picture takes over when no step helps');
   });
+
+  it('places .gl absolutely inside main so the canvas scrolls with the page', () => {
+    const glRule = source.match(/\.gl\{([^}]+)\}/)?.[1] ?? '';
+    assert.match(glRule, /\bposition:absolute\b/);
+    assert.doesNotMatch(glRule, /\bposition:fixed\b/);
+    assert.match(glRule, /\bwidth:100%;/);
+    assert.match(glRule, /\bheight:0\b/);
+    assert.match(glRule, /\boverflow:hidden\b/);
+    assert.match(glRule, /\bwill-change:transform\b/);
+    const main = source.match(/<main>[\s\S]*?<\/main>/)?.[0] ?? '';
+    assert.ok(main.includes('<div class="gl" aria-hidden="true"><canvas id="cv"></canvas></div>'));
+  });
+
+  it('clamps place() inside main and skips redundant moves', () => {
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    const placeSrc = metal.slice(metal.indexOf('const place='), metal.indexOf('/* a bead of the letters'));
+    assert.ok(placeSrc.includes('const lo=G.m0'), 'place() source should be extracted');
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    const runPlace = new Function(
+      'G',
+      'CH',
+      'Mg',
+      'mvTest',
+      `let T=-1,vs=0,moves=0,mvN=0,mvFlip=true;
+       const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+       const box={style:{transform:''}};
+       ${placeSrc}
+       return (y,vh,nextVs=0)=>{vs=nextVs;place(y,vh);return {T,moves,transform:box.style.transform}};`
+    ) as (
+      G: { m0: number; mh: number },
+      CH: number,
+      Mg: number,
+      mvTest: boolean
+    ) => (y: number, vh: number, nextVs?: number) => { T: number; moves: number; transform: string };
+    const step = runPlace({ m0: 77, mh: 5000 }, 1147, 164, false);
+    const top = step(-120, 819, -500);
+    assert.deepEqual(top, { T: 77, moves: 1, transform: 'translate3d(0,0px,0)' });
+    const mid = step(2000, 819, 0);
+    assert.deepEqual(mid, { T: 1836, moves: 2, transform: 'translate3d(0,1759px,0)' });
+    const small = step(2080, 819, 200);
+    assert.deepEqual(small, { T: 1836, moves: 2, transform: 'translate3d(0,1759px,0)' });
+    const bot = step(6000, 819, 500);
+    assert.deepEqual(bot, { T: 3930, moves: 3, transform: 'translate3d(0,3853px,0)' });
+    const shortStep = runPlace({ m0: 77, mh: 600 }, 1147, 164, false);
+    assert.equal(shortStep(300, 819, 0).T, 77);
+    const mv = runPlace({ m0: 77, mh: 5000 }, 1147, 164, true);
+    assert.equal(mv(2000, 819, 0).T, 1836);
+    for (let i = 0; i < 29; i++) assert.equal(mv(2000, 819, 0).T, 1836);
+    assert.deepEqual(mv(2000, 819, 0), { T: 1876, moves: 2, transform: 'translate3d(0,1799px,0)' });
+  });
+
+  it('draws objects from the canvas top and keeps silk sampling in viewport space', () => {
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
+    const fillLine = metal.match(/const fill=[^\n]+/)?.[0] ?? '';
+    assert.ok(fillLine.includes('(CT-o.y)*K'));
+    assert.ok(!fillLine.includes('(H-o.y)*K'));
+    assert.ok(fillLine.includes('u[60]=o.vb??cv.height-(yv-T+H)*K;u[61]=H*K;'));
+    const drawBody = metal.slice(metal.indexOf('const oy=T;'), metal.indexOf('window.__metalDraw='));
+    assert.ok(drawBody.length > 0);
+    assert.ok(drawBody.includes('metal(hx,G.hy-oy,G.u,'));
+    assert.ok(drawBody.includes('rect(hx-G.hw/2,G.hy-oy-G.hh/2,hx+G.hw/2,Math.min(CH,G.hy-oy+G.hh/2))'));
+    assert.ok(drawBody.includes('metal(G.fx,G.fy-oy,G.fu,'));
+    assert.ok(drawBody.includes('rect(G.fb[0],G.fb[1]-oy,G.fb[2],Math.min(CH,G.fb[3]-oy))'));
+    assert.ok(drawBody.includes('const Y=B.Y[i]-oy;if(Y>-60&&Y<CH+60)'));
+    assert.ok(drawBody.includes('(CT-B.Y[i]+oy)*K'));
+    assert.ok(drawBody.includes('o.vb=(CT-cy)*K-(H-q0.top-q0.height/2)*K'));
+    assert.ok(drawBody.includes('be.draw(us,cuts,pos,nb,Math.round(CH*K))'));
+    assert.ok(!drawBody.includes('metal(hx,G.hy-y,'));
+    assert.ok(!drawBody.includes('metal(G.fx,G.fy-y,'));
+    assert.ok(!drawBody.includes('B.Y[i]-y'));
+    assert.ok(!drawBody.includes('(H-B.Y[i]+y)*K'));
+    assert.ok(!drawBody.includes('Math.max(G.bh,'));
+    assert.ok(shaders.includes('1.-(p.y-pad[0].x)/pad[0].y'));
+    assert.ok(shaders.includes('1.-(p.y-F.pad[0].x)/F.pad[0].y'));
+    assert.ok(!shaders.includes('1.-p.y/size.y'));
+    assert.ok(!shaders.includes('1.-p.y/F.size.y'));
+  });
 });
