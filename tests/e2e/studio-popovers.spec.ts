@@ -21,11 +21,13 @@ test('the style note and the density bubble stay inside a low stage', async ({ p
     await page.locator(button).click();
     await expect(page.locator(bubble)).toBeVisible();
     await expectInside(bubble);
+    const openHeight = (await page.locator(bubble).boundingBox())!.height;
     // The window gets lower, then taller, while the bubble is open
     await page.setViewportSize({ width: 926, height: 520 });
     await expectInside(bubble);
     await page.setViewportSize({ width: 926, height: 632 });
     await expectInside(bubble);
+    await expect.poll(async () => (await page.locator(bubble).boundingBox())!.height).toBe(openHeight);
     await page.keyboard.press('Escape');
     await expect(page.locator(bubble)).toBeHidden();
   }

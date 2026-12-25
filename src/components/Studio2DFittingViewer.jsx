@@ -197,8 +197,18 @@ function fitPopoverToStage(popover) {
   };
   fit();
   const observer = new ResizeObserver(fit);
-  for (let node = anchor; node && node !== stage.parentElement; node = node.parentElement) observer.observe(node);
-  return () => observer.disconnect();
+  // 상태 캡슐이나 각도 막대가 나타나면 크기는 그대로인 채 단추 줄만 위로 옮겨가요.
+  const moveObserver = new MutationObserver(fit);
+  for (let node = anchor; node && node !== stage.parentElement; node = node.parentElement) {
+    observer.observe(node);
+    moveObserver.observe(node, { attributes: true });
+  }
+  stage.addEventListener('transitionend', fit);
+  return () => {
+    observer.disconnect();
+    moveObserver.disconnect();
+    stage.removeEventListener('transitionend', fit);
+  };
 }
 
 const AUTOGEN_STORAGE_KEY = 'ainventory_vton_autogen_v1';
