@@ -28,5 +28,12 @@ export function faceLibraryLogOff() {
       if (!/@mediapipe\/tasks-vision\/vision_bundle\.(mjs|js)$/.test(id.split('?')[0])) return null;
       return { code: switchFaceLibraryLogOff(code), map: null };
     },
+    // Last look at what ships, in case a new version brings the sender in through another file.
+    generateBundle(_options, bundle) {
+      for (const file of Object.values(bundle)) {
+        const text = file.type === 'chunk' ? file.code : typeof file.source === 'string' ? file.source : '';
+        if (text.includes(new URL(ADDRESS).host)) this.error(`${file.fileName} would send usage logs to ${ADDRESS}.`);
+      }
+    },
   };
 }
