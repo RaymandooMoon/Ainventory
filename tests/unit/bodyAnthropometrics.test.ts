@@ -311,6 +311,28 @@ describe('default girth calibration (7th/8th Korean national body survey, ages 2
     }
   });
 
+  it('has no jump for any saved shape when a member edits their weight', () => {
+    for (const gender of ['female', 'male', 'unspecified'] as const) {
+      for (const { key: body_shape } of BODY_SHAPE_OPTIONS) {
+        for (const heightCm of [150, 163, 175, 190]) {
+          let prev: ReturnType<typeof resolveAnatomicalProfile> | null = null;
+          for (let bmiTenths = 160; bmiTenths <= 380; bmiTenths += 1) {
+            const weightKg = (bmiTenths / 10) * (heightCm / 100) ** 2;
+            const profile = resolveAnatomicalProfile({ gender, heightCm, weightKg, body_shape });
+            for (const key of ['chestCm', 'waistCm', 'hipCm'] as const) {
+              const delta = prev ? profile[key] - prev[key] : 0;
+              assert.ok(
+                delta > -0.15 && delta < 0.65,
+                `${gender} ${body_shape} ${key} h=${heightCm} bmi=${bmiTenths / 10}: ${delta.toFixed(1)} cm`
+              );
+            }
+            prev = profile;
+          }
+        }
+      }
+    }
+  });
+
   it('still applies shape preset multipliers to hip when shape has evidence', () => {
     const maleBase = resolveAnatomicalProfile({ gender: 'male', heightCm: 174.5, weightKg: 73 });
     const maleLowerChosen = resolveAnatomicalProfile({
