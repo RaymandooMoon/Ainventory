@@ -174,8 +174,8 @@ describe('default girth calibration (7th/8th Korean national body survey, ages 2
     });
     assert.equal(maleSignupShape.chestCm, 101.7);
     assert.equal(maleSignupShape.chestCm, maleNoShape.chestCm);
-    assert.equal(maleSignupShape.hipCm, 106);
-    assert.equal(maleSignupShape.waistCm, 92);
+    assert.equal(maleSignupShape.hipCm, 100.4);
+    assert.equal(maleSignupShape.waistCm, 86.1);
 
     const maleUpperChosen = resolveAnatomicalProfile({
       gender: 'male',
@@ -230,20 +230,153 @@ describe('default girth calibration (7th/8th Korean national body survey, ages 2
     assert.equal(profile.morph.waistScale, expectedWaistScale);
   });
 
-  it('keeps unchanged default girths and unspecified gender chest behavior', () => {
+  it('keeps unchanged female default girths and uses base girths without shape evidence', () => {
     const female = resolveAnatomicalProfile({ gender: 'female', heightCm: 161.1, weightKg: 55.6 });
     assert.equal(female.chestCm, 86);
     assert.equal(female.hipCm, 92.3);
 
     const male = resolveAnatomicalProfile({ gender: 'male', heightCm: 174.5, weightKg: 73 });
-    assert.equal(male.waistCm, 81.4);
-    assert.equal(male.hipCm, 96);
+    assert.equal(male.waistCm, 83);
+    assert.equal(male.hipCm, 98);
 
     const unspecified = resolveAnatomicalProfile({
       gender: 'unspecified',
       heightCm: 174.5,
       weightKg: 73,
     });
-    assert.equal(unspecified.chestCm, 103.4);
+    assert.equal(unspecified.chestCm, 99.2);
+  });
+
+  it('keeps all 8 survey groups within 3.5 cm and each gender/girth mean error within 1.5 cm', () => {
+    const errorsByGender = {
+      female: { chest: [] as number[], waist: [] as number[], hip: [] as number[] },
+      male: { chest: [] as number[], waist: [] as number[], hip: [] as number[] },
+    };
+
+    for (const [gender, heightCm, weightKg, chest, waist, hip] of SURVEY_GROUPS) {
+      const profile = resolveAnatomicalProfile({ gender, heightCm, weightKg });
+      const groupErrors = [
+        ['chest', Math.round(profile.chestCm * 10) - Math.round(chest * 10)],
+        ['waist', Math.round(profile.waistCm * 10) - Math.round(waist * 10)],
+        ['hip', Math.round(profile.hipCm * 10) - Math.round(hip * 10)],
+      ] as const;
+
+      for (const [girth, errTenths] of groupErrors) {
+        const err = errTenths / 10;
+        errorsByGender[gender][girth].push(errTenths);
+        assert.ok(
+          Math.abs(err) <= 3.5,
+          `${gender} ${heightCm}/${weightKg} ${girth}: error ${err.toFixed(1)} cm exceeds 3.5 cm`
+        );
+      }
+    }
+
+    for (const gender of ['female', 'male'] as const) {
+      for (const girth of ['chest', 'waist', 'hip'] as const) {
+        const errs = errorsByGender[gender][girth];
+        const meanErr = errs.reduce((sum, e) => sum + e, 0) / (errs.length * 10);
+        assert.ok(
+          Math.abs(meanErr) <= 1.5,
+          `${gender} ${girth}: mean signed error ${meanErr.toFixed(3)} cm exceeds 1.5 cm`
+        );
+      }
+    }
+  });
+
+  it('has no jump across female, male, and unspecified for heights 150-190 and BMI 17.5-32', () => {
+    for (const gender of ['female', 'male', 'unspecified'] as const) {
+      for (let heightCm = 150; heightCm <= 190; heightCm += 5) {
+        let prev: { chestCm: number; waistCm: number; hipCm: number } | null = null;
+
+        for (let bmiTenths = 175; bmiTenths <= 320; bmiTenths += 1) {
+          const bmi = bmiTenths / 10;
+          const weightKg = bmi * (heightCm / 100) ** 2;
+          const profile = resolveAnatomicalProfile({ gender, heightCm, weightKg });
+          assert.equal(profile.bmi, bmi, `${gender} h=${heightCm}, bmi=${bmi}: got ${profile.bmi}`);
+
+          if (prev !== null) {
+            for (const key of ['chestCm', 'waistCm', 'hipCm'] as const) {
+              const deltaTenths: number = Math.round(profile[key] * 10) - Math.round(prev[key] * 10);
+              const delta = deltaTenths / 10;
+              assert.ok(
+                deltaTenths >= 0 && deltaTenths <= 6,
+                `${gender} ${key} jumped at h=${heightCm}, bmi=${bmi}: ${prev[key]} -> ${profile[key]} (${delta.toFixed(1)} cm)`
+              );
+            }
+          }
+
+          prev = { chestCm: profile.chestCm, waistCm: profile.waistCm, hipCm: profile.hipCm };
+        }
+      }
+    }
+  });
+
+  it('has no jump for any saved shape when a member edits their weight', () => {
+    for (const gender of ['female', 'male', 'unspecified'] as const) {
+      for (const { key: body_shape } of BODY_SHAPE_OPTIONS) {
+        for (const heightCm of [150, 163, 175, 190]) {
+          let prev: ReturnType<typeof resolveAnatomicalProfile> | null = null;
+          for (let bmiTenths = 160; bmiTenths <= 380; bmiTenths += 1) {
+            const weightKg = (bmiTenths / 10) * (heightCm / 100) ** 2;
+            const profile = resolveAnatomicalProfile({ gender, heightCm, weightKg, body_shape });
+            for (const key of ['chestCm', 'waistCm', 'hipCm'] as const) {
+              const delta = prev ? profile[key] - prev[key] : 0;
+              assert.ok(
+                delta > -0.15 && delta < 0.65,
+                `${gender} ${body_shape} ${key} h=${heightCm} bmi=${bmiTenths / 10}: ${delta.toFixed(1)} cm`
+              );
+            }
+            prev = profile;
+          }
+        }
+      }
+    }
+  });
+
+  it('treats an empty or zero body fat as not entered', () => {
+    const base = { gender: 'male', heightCm: 175, weightKg: 67.4 };
+    for (const body_fat_pct of [0, '', null]) {
+      const profile = resolveAnatomicalProfile({ ...base, body_fat_pct });
+      const plain = resolveAnatomicalProfile(base);
+      assert.equal(profile.recommendedShape, plain.recommendedShape);
+      assert.equal(profile.waistCm, plain.waistCm);
+    }
+  });
+
+  it('still applies shape preset multipliers to hip when shape has evidence', () => {
+    const maleBase = resolveAnatomicalProfile({ gender: 'male', heightCm: 174.5, weightKg: 73 });
+    const maleLowerChosen = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.5,
+      weightKg: 73,
+      bodyShape: 'lower_developed',
+    });
+    assert.equal(maleBase.hipCm, 98);
+    assert.equal(maleLowerChosen.hipCm, 102.8);
+
+    const malePlusBase = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+    });
+    const malePlusWithBf = resolveAnatomicalProfile({
+      gender: 'male',
+      heightCm: 174.6,
+      weightKg: 77.8,
+      bodyShape: 'plus_curvy',
+      bodyFatPct: 27,
+    });
+    assert.equal(malePlusBase.hipCm, 100.4);
+    assert.equal(malePlusWithBf.hipCm, 106);
+
+    const femaleBase = resolveAnatomicalProfile({ gender: 'female', heightCm: 163, weightKg: 54 });
+    const femaleWithBf = resolveAnatomicalProfile({
+      gender: 'female',
+      heightCm: 163,
+      weightKg: 54,
+      bodyFatPct: 30,
+    });
+    assert.equal(femaleBase.hipCm, 91.7);
+    assert.equal(femaleWithBf.hipCm, 91);
   });
 });

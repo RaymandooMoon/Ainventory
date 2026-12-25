@@ -263,18 +263,41 @@ export function suggestBodyShapeFromMetrics({
 
 const SIGNUP_AGE_GROUPS = ['10s', '20s', '30s', '40s', '50s', '60s'];
 
-// True when a saved shape matches a sign-up InBody default derived from height, weight, and gender alone.
-function isSignupAssignedShape({ shape, gender, heightCm, weightKg, userBodyFat }) {
-  if (!shape || userBodyFat !== null) return false;
-  if (gender !== 'male' && gender !== 'female') return false;
-  const signupShapes = new Set(
-    SIGNUP_AGE_GROUPS.map(
-      (ageGroup) =>
-        classifyInBodyType({ gender, heightCm, weightKg, bodyFatPct: null, ageGroup })
-          .canonicalBodyShape
-    )
-  );
-  return signupShapes.has(shape);
+const AUTO_SHAPE_REFERENCE_HEIGHT_CM = 170;
+const AUTO_SHAPE_FADE_BMI = 4;
+const autoShapeBmiRanges = new Map();
+
+// BMI range in which sign-up assigns each shape from height, weight, and gender alone (any age group).
+function getAutoShapeBmiRanges(gender) {
+  const cached = autoShapeBmiRanges.get(gender);
+  if (cached) return cached;
+  const ranges = {};
+  for (let bmi = 12; bmi <= 50; bmi += 0.1) {
+    const weightKg = bmi * (AUTO_SHAPE_REFERENCE_HEIGHT_CM / 100) ** 2;
+    for (const ageGroup of SIGNUP_AGE_GROUPS) {
+      const shape = classifyInBodyType({
+        gender,
+        heightCm: AUTO_SHAPE_REFERENCE_HEIGHT_CM,
+        weightKg,
+        bodyFatPct: null,
+        ageGroup,
+      }).canonicalBodyShape;
+      if (!ranges[shape]) ranges[shape] = [bmi, bmi];
+      ranges[shape][1] = bmi;
+    }
+  }
+  autoShapeBmiRanges.set(gender, ranges);
+  return ranges;
+}
+
+// How much a saved shape says beyond BMI: 0 where sign-up would assign it from BMI alone, rising to 1
+// four BMI points away. Fading keeps girths from jumping when a small weight edit crosses that range.
+function getSavedShapeWeight({ shape, gender, bmi, userBodyFat }) {
+  if (userBodyFat !== null || (gender !== 'male' && gender !== 'female')) return 1;
+  const range = getAutoShapeBmiRanges(gender)[shape];
+  if (!range) return 1;
+  const distance = Math.max(0, range[0] - bmi, bmi - range[1]);
+  return Math.min(1, distance / AUTO_SHAPE_FADE_BMI);
 }
 
 export function resolveAnatomicalProfile(rawProfile = {}) {
@@ -298,16 +321,6 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   const rawShape = normalizeBodyShapeKey(
     rawProfile.body_shape ?? rawProfile.bodyShape ?? rawProfile.body_type ?? rawProfile.bodyType
   );
-  const recommendedShape = suggestBodyShapeFromMetrics({
-    heightCm,
-    weightKg,
-    gender,
-    bodyFatPct: rawProfile.body_fat_pct ?? rawProfile.bodyFatPct,
-    chestCm: rawProfile.chest_cm ?? rawProfile.chestCm,
-    waistCm: rawProfile.waist_cm ?? rawProfile.waistCm,
-    hipCm: rawProfile.hip_cm ?? rawProfile.hipCm,
-  });
-
   const parseUserNum = (val, min, max) => {
     if (val === null || val === undefined || val === '') return null;
     const n = Number(val);
@@ -316,12 +329,22 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   };
 
   const userBodyFat = parseUserNum(rawProfile.body_fat_pct ?? rawProfile.bodyFatPct, 4, 55);
+  const recommendedShape = suggestBodyShapeFromMetrics({
+    heightCm,
+    weightKg,
+    gender,
+    bodyFatPct: userBodyFat,
+    chestCm: rawProfile.chest_cm ?? rawProfile.chestCm,
+    waistCm: rawProfile.waist_cm ?? rawProfile.waistCm,
+    hipCm: rawProfile.hip_cm ?? rawProfile.hipCm,
+  });
+
   const hasExplicitShape = Boolean(rawShape && hasOwnShapeKey(rawShape));
   const bmiOnlyShape = suggestBodyShapeFromMetrics({ heightCm, weightKg, gender });
-  const hasShapeEvidence =
-    (hasExplicitShape &&
-      !isSignupAssignedShape({ shape: rawShape, gender, heightCm, weightKg, userBodyFat })) ||
-    recommendedShape !== bmiOnlyShape;
+  let shapeWeight = recommendedShape !== bmiOnlyShape ? 1 : 0;
+  if (shapeWeight === 0 && hasExplicitShape) {
+    shapeWeight = getSavedShapeWeight({ shape: rawShape, gender, bmi, userBodyFat });
+  }
   const bodyShape = hasExplicitShape ? rawShape : recommendedShape;
   const shapeInfo =
     (hasOwnShapeKey(bodyShape) ? BODY_SHAPE_MAP[bodyShape] : undefined) ||
@@ -339,12 +362,10 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
   const baseHip = (isFemale ? 92.0 : 95.5) * heightRatio + bmiDelta * 1.55;
   const baseHead = (isFemale ? 55.2 : 57.6) * (0.7 + 0.3 * heightRatio) + bmiDelta * 0.12;
 
-  // Avoid double-counting BMI on male chest and female waist when shape was inferred from BMI alone
-  // (7th/8th Korean national body survey, ages 20-39). Keep gender 'unspecified' on the previous chest formula.
-  const chestPresetMultiplier =
-    isMale && !hasShapeEvidence ? 1 : 0.65 + 0.35 * shapeInfo.morph.chestScale;
-  const waistPresetMultiplier =
-    isFemale && !hasShapeEvidence ? 1 : 0.62 + 0.38 * shapeInfo.morph.waistScale;
+  // The base girths already follow BMI, so the shape preset only adds what the shape says beyond BMI.
+  const chestPresetMultiplier = 1 + shapeWeight * 0.35 * (shapeInfo.morph.chestScale - 1);
+  const waistPresetMultiplier = 1 + shapeWeight * 0.38 * (shapeInfo.morph.waistScale - 1);
+  const hipPresetMultiplier = 1 + shapeWeight * 0.35 * (shapeInfo.morph.hipScale - 1);
 
   const defaultChestCm = Number(
     Math.max(68, Math.min(138, baseChest * chestPresetMultiplier)).toFixed(1)
@@ -353,7 +374,7 @@ export function resolveAnatomicalProfile(rawProfile = {}) {
     Math.max(54, Math.min(130, baseWaist * waistPresetMultiplier)).toFixed(1)
   );
   const defaultHipCm = Number(
-    Math.max(74, Math.min(138, baseHip * (0.65 + 0.35 * shapeInfo.morph.hipScale))).toFixed(1)
+    Math.max(74, Math.min(138, baseHip * hipPresetMultiplier)).toFixed(1)
   );
   const defaultHeadCm = Number(Math.max(51, Math.min(64, baseHead)).toFixed(1));
   const defaultBodyFatPct = Number(
