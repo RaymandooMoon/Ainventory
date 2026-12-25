@@ -251,6 +251,18 @@
   color: var(--ink-primary);
 }
 
+.cal-ed-seg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cal-ed-future-hint {
+  margin: 0;
+  font-size: var(--type-caption);
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
 /* ---------- Monthly Editorial Calendar Matrix ---------- */
 .cal-ed-month-bento {
   background: var(--card-bg);

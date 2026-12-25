@@ -1,22 +1,29 @@
 import { useMemo } from 'react';
 import { ArrowRight, Award, Clock, Layers, Tag } from 'lucide-react';
+import { costPerWear } from '../../shared/costPerWear.js';
 import { isActiveClosetGarment } from '../../shared/garmentStatus.js';
 import {
   SLEEPER_UNWORN_THRESHOLD_DAYS,
   computeDaysUnworn,
   selectSleepingGarments,
 } from '../../shared/wardrobeSleeperMetrics.js';
+import { hasUnresolvedWearCounts } from '../../services/demoCalendarStore.ts';
 import { formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
 
 function computeEffectiveCpw(item) {
-  if (Number(item?.cpw) > 0) return Math.round(Number(item.cpw));
-  const price = Number(item?.price) || 0;
   const wears = Number(item?.wear_count) || 0;
-  if (price <= 0) return 0;
-  return wears > 0 ? Math.round(price / wears) : price;
+  if (wears <= 0) return null;
+  const price = item?.price;
+  if (price !== null && price !== undefined && price !== '') {
+    return costPerWear(price, wears);
+  }
+  const rawCpw = Number(item?.cpw);
+  return item?.cpw !== null && item?.cpw !== undefined && Number.isFinite(rawCpw) && rawCpw > 0
+    ? Math.round(rawCpw)
+    : null;
 }
 
 export function MostWornRankingCard({
@@ -24,14 +31,21 @@ export function MostWornRankingCard({
   lang = 'ko',
   onSelectGarment,
   bentoIndex = 4,
+  utilizationLoading = false,
 }) {
+  const wearCountsUnresolved = Boolean(utilizationLoading) || hasUnresolvedWearCounts(garments);
   const { rankedWorn, maxWears, isLowData } = useMemo(() => {
     const withWears = garments
       .filter((g) => (Number(g.wear_count) || 0) > 0)
       .sort((a, b) => {
         const diff = (Number(b.wear_count) || 0) - (Number(a.wear_count) || 0);
         if (diff !== 0) return diff;
-        return computeEffectiveCpw(a) - computeEffectiveCpw(b);
+        const cpwA = computeEffectiveCpw(a);
+        const cpwB = computeEffectiveCpw(b);
+        if (cpwA === null && cpwB === null) return 0;
+        if (cpwA === null) return 1;
+        if (cpwB === null) return -1;
+        return cpwA - cpwB;
       })
       .slice(0, 5);
 
@@ -66,14 +80,27 @@ export function MostWornRankingCard({
         <span className="stats-glass-pill">
           <Award size={13} />
           <span>
-            {!isLowData
-              ? tx(lang, `TOP ${rankedWorn.length}`, `TOP ${rankedWorn.length}`)
-              : tx(lang, '첫 착용 대기', 'FIRST WEAR QUEUE')}
+            {wearCountsUnresolved
+              ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
+              : !isLowData
+                ? tx(lang, `TOP ${rankedWorn.length}`, `TOP ${rankedWorn.length}`)
+                : tx(lang, '첫 착용 대기', 'FIRST WEAR QUEUE')}
           </span>
         </span>
       </div>
 
-      {garments.length === 0 ? (
+      {wearCountsUnresolved ? (
+        <div className="stats-zero-guide" data-stats-most-worn-unresolved="true">
+          <strong className="stats-zero-title">–</strong>
+          <p className="stats-zero-desc">
+            {tx(
+              lang,
+              '착용 기록 확인 전이에요. 코디 목록을 불러온 뒤 순위와 착용 단가를 확인할 수 있어요.',
+              'Wear logs not checked yet. Rankings and cost per wear unlock once outfits load.'
+            )}
+          </p>
+        </div>
+      ) : garments.length === 0 ? (
         <div className="stats-zero-guide">
           <strong className="stats-zero-title">
             {tx(lang, '시그니처 아이템 랭킹 가이드', 'Signature Rotation Guide')}
@@ -145,7 +172,7 @@ export function MostWornRankingCard({
                     {tx(lang, `${wears}회`, `${wears} wears`)}
                   </strong>
                   <span className="stats-rank-sub-val">
-                    {cpw > 0 ? `CPW ${formatKRW(cpw)}` : tx(lang, '활용 중', 'Active')}
+                    {cpw !== null ? `CPW ${formatKRW(cpw)}` : '—'}
                   </span>
                 </div>
               </button>
@@ -174,14 +201,16 @@ export function UnwornSleeperCard({
   onStyleGarment,
   onOpenResaleKit,
   bentoIndex = 5,
+  utilizationLoading = false,
 }) {
+  const wearCountsUnresolved = Boolean(utilizationLoading) || hasUnresolvedWearCounts(garments);
   const { sleepers, showsLongUnworn, strictlyUnwornCount, estimatedRecoveryKrw } = useMemo(() => {
     const garmentById = new Map(garments.map((g) => [Number(g.id), g]));
     // 45일 이상 입지 않은 활성 의류만 목록에 남깁니다.
     const serverMerged = (Array.isArray(sleepingGarments) ? sleepingGarments : [])
       .map((s) => {
         const full = garmentById.get(Number(s.id));
-        const mergedItem = full ? { ...full, ...s } : s;
+        const mergedItem = full ? { ...s, ...full } : s;
         const days = estimateDaysUnworn(mergedItem);
         return days !== null ? { ...mergedItem, daysUnworn: days } : mergedItem;
       })
@@ -232,18 +261,31 @@ export function UnwornSleeperCard({
         <span className="stats-glass-pill">
           <Clock size={13} />
           <span>
-            {garments.length === 0
-              ? tx(lang, '스캔 대기', 'STANDBY')
-              : showsLongUnworn
-                ? tx(lang, `45일+ · 상위 ${sleepers.length}벌`, `45d+ · Top ${sleepers.length}`)
-                : strictlyUnwornCount > 0
-                  ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
-                  : tx(lang, '순환 양호', 'ACTIVE')}
+            {wearCountsUnresolved
+              ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
+              : garments.length === 0
+                ? tx(lang, '스캔 대기', 'STANDBY')
+                : showsLongUnworn
+                  ? tx(lang, `45일+ · 상위 ${sleepers.length}벌`, `45d+ · Top ${sleepers.length}`)
+                  : strictlyUnwornCount > 0
+                    ? tx(lang, `미착용 ${strictlyUnwornCount}벌`, `${strictlyUnwornCount} UNWORN`)
+                    : tx(lang, '순환 양호', 'ACTIVE')}
           </span>
         </span>
       </div>
 
-      {garments.length === 0 ? (
+      {wearCountsUnresolved ? (
+        <div className="stats-zero-guide" data-stats-sleepers-unresolved="true">
+          <strong className="stats-zero-title">–</strong>
+          <p className="stats-zero-desc">
+            {tx(
+              lang,
+              '착용 기록 확인 전이에요. 코디 목록을 불러온 뒤 미착용 의류를 확인할 수 있어요.',
+              'Wear logs not checked yet. Unworn items unlock once outfits load.'
+            )}
+          </p>
+        </div>
+      ) : garments.length === 0 ? (
         <div className="stats-zero-guide">
           <strong className="stats-zero-title">
             {tx(lang, '잠자는 옷 레이더 가이드', 'Sleeper Piece Radar')}

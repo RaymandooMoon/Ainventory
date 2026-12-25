@@ -38,11 +38,16 @@ export const COLOR_PALETTE = [
 ];
 
 /**
- * @param {string | null | undefined} [hex]
- * @returns {RgbColor}
+ * Strictly parses a 3- or 6-digit hex color string into RGB.
+ * Returns null for empty, missing, or malformed inputs instead of defaulting to grey.
+ * @param {string | null | undefined} hex
+ * @returns {RgbColor | null}
  */
-export function hexToRgb(hex = '#8E9299') {
-  const clean = String(hex || '#8E9299').replace('#', '').trim();
+export function parseHexToRgb(hex) {
+  if (typeof hex !== 'string') return null;
+  const trimmed = hex.trim();
+  if (!trimmed) return null;
+  const clean = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
   const full =
     clean.length === 3
       ? clean
@@ -51,7 +56,7 @@ export function hexToRgb(hex = '#8E9299') {
           .join('')
       : clean;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) {
-    return { r: 142, g: 146, b: 153 };
+    return null;
   }
   const num = Number.parseInt(full, 16);
   return {
@@ -59,6 +64,14 @@ export function hexToRgb(hex = '#8E9299') {
     g: (num >> 8) & 255,
     b: num & 255,
   };
+}
+
+/**
+ * @param {string | null | undefined} [hex]
+ * @returns {RgbColor}
+ */
+export function hexToRgb(hex = '#8E9299') {
+  return parseHexToRgb(hex) ?? { r: 142, g: 146, b: 153 };
 }
 
 /**
@@ -119,13 +132,15 @@ export function deltaE76(lab1, lab2) {
 }
 
 /**
- * @param {string} hexA
- * @param {string} hexB
- * @returns {number}
+ * Returns a 0-100 similarity score for two valid hex colors, or null when either color is missing/invalid.
+ * @param {string | null | undefined} hexA
+ * @param {string | null | undefined} hexB
+ * @returns {number | null}
  */
 export function colorSimilarityScore(hexA, hexB) {
-  const a = hexToRgb(hexA);
-  const b = hexToRgb(hexB);
+  const a = parseHexToRgb(hexA);
+  const b = parseHexToRgb(hexB);
+  if (!a || !b) return null;
   const de = deltaE76(rgbToCieLab(a.r, a.g, a.b), rgbToCieLab(b.r, b.g, b.b));
   return Math.max(0, Math.min(100, Math.round(100 - de * 1.45)));
 }

@@ -22,6 +22,7 @@ import {
 } from '../../src/services/firstGuide.ts';
 import {
   buildDemoOutfitItemsMap,
+  hasUnresolvedWearCounts,
   saveDemoCalendarLog,
   withDemoWearLogs,
 } from '../../src/services/demoCalendarStore.ts';
@@ -876,7 +877,7 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
     id: number;
     wear_count: number;
     price: number;
-    cpw: number;
+    cpw: number | null;
     daysUnworn: number | null;
   }>;
   const bestValueItems = analytics.bestValueItems as Array<{ wear_count: number }>;
@@ -889,7 +890,7 @@ test('sample closet seeds ~1/3 unworn, includes >=2 unworn in default look, and 
   assert.deepEqual(analytics.sleepingGarments, sleepingItems);
   for (const item of sleepingItems) {
     assert.equal(item.wear_count, 0);
-    assert.equal(item.cpw, item.price);
+    assert.equal(item.cpw, null);
     assert.equal('daysUnworn' in item, true);
     assert.equal(item.daysUnworn, null);
   }
@@ -1082,7 +1083,9 @@ test('reviewer point 4: record step advances only for new worn entry on today; S
   const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
   assert.match(statsSrc, /const canViewStats = hasUserPermission\(user, 'menu:stats'\)/);
   assert.match(statsSrc, /if \(!canViewStats\) return;\s*onStatsViewedRef\.current\?\.\(\);/);
-  assert.match(statsSrc, /buildDemoOutfitItemsMap\(activeOutfits\)/);
+  assert.equal(/withDemoWearLogs\(/.test(statsSrc), false);
+  assert.match(appSrc, /buildDemoOutfitItemsMap\(/);
+  assert.match(appSrc, /withDemoWearLogs\(/);
 });
 
 test('reviewer point 5: comments describe actual storage lifetime instead of claiming the guide never returns', () => {
@@ -1193,13 +1196,64 @@ test('final reviewer point 3: App.jsx counts STATS_VIEWED when entering result o
 });
 
 test('final reviewer point 4: StatsView shows dash placeholder while outfits load for legacy outfit-only demo logs', () => {
+  const memStorage = createMemoryStorage();
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: memStorage,
+  });
+  try {
+    const sampleItems = [
+      { id: 1, wear_count: 0 },
+      { id: 2, wear_count: 0 },
+    ];
+    saveDemoCalendarLog({
+      closet_owner: 'sample',
+      worn_date: '2026-12-20',
+      outfit_id: 700,
+      status: 'worn',
+      item_ids: [],
+      weather_summary: '',
+      temp_c: null,
+      note: '',
+    });
+    const unresolved = withDemoWearLogs(sampleItems, 'sample', null);
+    assert.equal(hasUnresolvedWearCounts(unresolved), true);
+    const resolved = withDemoWearLogs(
+      sampleItems,
+      'sample',
+      buildDemoOutfitItemsMap([{ id: 700, item_ids: [1] }])
+    );
+    assert.equal(hasUnresolvedWearCounts(resolved), false);
+    assert.equal(computeWardrobeUtilization(resolved).wornCount, 1);
+  } finally {
+    if (originalLocalStorage) {
+      Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+    } else {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+  }
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
+  assert.match(appSrc, /const hasValidList = Array\.isArray\(res\?\.outfits\);/);
+  assert.match(appSrc, /failed: !hasValidList \|\| Boolean\(res\?\._fromOfflineCache\)/);
+  assert.match(
+    appSrc,
+    /outfitsLoading=\{\s*demoOutfitsState\.closetOwner !== activeCloset \|\| demoOutfitsState\.loading\s*\}/
+  );
+  assert.match(
+    appSrc,
+    /outfitsFailed=\{\s*demoOutfitsState\.closetOwner === activeCloset && demoOutfitsState\.failed\s*\}/
+  );
+
   const statsSrc = fs.readFileSync(path.join(ROOT, 'src/components/StatsView.jsx'), 'utf8');
   assert.match(statsSrc, /hasDemoOutfitOnlyWearLogs\(closetOwner\)/);
-  assert.match(statsSrc, /const outfitsLoading = outfitsState\.closetOwner !== closetOwner \|\| outfitsFailed;/);
-  assert.match(statsSrc, /failed: !Array\.isArray\(outRes\?\.outfits\) \|\| Boolean\(outRes\?\._fromOfflineCache\)/);
+  assert.match(statsSrc, /hasUnresolvedWearCounts\(garments\)/);
+  assert.match(statsSrc, /const outfitsFailed = Boolean\(outfitsFailedProp\);/);
+  assert.match(statsSrc, /const outfitsLoading = Boolean\(outfitsLoadingProp\) \|\| outfitsFailed;/);
   assert.match(
     statsSrc,
-    /const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;/
+    /const utilizationLoading =\s*hasUnresolvedWearCounts\(garments\)\s*\|\|\s*\(isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs\);/
   );
   assert.match(statsSrc, /utilizationLoading \? '–' : `\$\{utilizationPct\}%`/);
   assert.match(statsSrc, /utilizationLoading=\{utilizationLoading\}/);
@@ -1209,8 +1263,12 @@ test('final reviewer point 4: StatsView shows dash placeholder while outfits loa
     'utf8'
   );
   assert.match(widgetsSrc, /utilizationLoading = false/);
-  assert.match(widgetsSrc, /utilizationLoading \? '–' : `\$\{metrics\.utilizationPct\}%`/);
-  assert.match(widgetsSrc, /!utilizationLoading && metrics\.utilizationPct > 0/);
+  assert.match(
+    widgetsSrc,
+    /const wearCountsUnresolved = Boolean\(utilizationLoading\) \|\| hasUnresolvedWearCounts\(garments\);/
+  );
+  assert.match(widgetsSrc, /wearCountsUnresolved \? '–' : `\$\{metrics\.utilizationPct\}%`/);
+  assert.match(widgetsSrc, /!wearCountsUnresolved && metrics\.utilizationPct > 0/);
 });
 
 test('final reviewer point 5: computeGuideSaveResult compares before and after only when garment id sets match', () => {

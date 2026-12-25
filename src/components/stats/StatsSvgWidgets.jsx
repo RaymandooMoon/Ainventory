@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContract.ts';
+import { hasUnresolvedWearCounts } from '../../services/demoCalendarStore.ts';
 import { formatKRW } from '../../utils/api.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
@@ -38,6 +39,7 @@ export function WardrobeHeroSummaryCard({
   bentoIndex = 0,
   utilizationLoading = false,
 }) {
+  const wearCountsUnresolved = Boolean(utilizationLoading) || hasUnresolvedWearCounts(garments);
   const metrics = useMemo(() => {
     const {
       totalCount: totalItems,
@@ -76,7 +78,7 @@ export function WardrobeHeroSummaryCard({
   const clampedRatio = Math.max(0, Math.min(1, metrics.utilizationPct / 100));
   const strokeDashoffset = circumference * (1 - clampedRatio);
 
-  const statusBadge = utilizationLoading
+  const statusBadge = wearCountsUnresolved
     ? tx(lang, '착용 기록 확인 전', 'WEAR LOGS NOT CHECKED')
     : metrics.totalItems === 0
       ? tx(lang, '첫 아이템 등록 대기', 'AWAITING FIRST PIECE')
@@ -90,7 +92,7 @@ export function WardrobeHeroSummaryCard({
     <article
       className="stats-bento-card stats-span-7"
       style={{ '--bento-idx': bentoIndex }}
-      aria-busy={utilizationLoading || undefined}
+      aria-busy={wearCountsUnresolved || undefined}
     >
       <div className="stats-card-head">
         <div className="stats-title-stack">
@@ -112,7 +114,7 @@ export function WardrobeHeroSummaryCard({
           className="stats-gauge-wrap"
           role="img"
           aria-label={
-            utilizationLoading
+            wearCountsUnresolved
               ? tx(lang, '옷장 활용률 확인 전', 'Wardrobe utilization not checked yet')
               : tx(
                   lang,
@@ -145,7 +147,7 @@ export function WardrobeHeroSummaryCard({
 
             <circle className="stats-gauge-track" cx="82" cy="82" r={radius} />
 
-            {!utilizationLoading && metrics.utilizationPct > 0 ? (
+            {!wearCountsUnresolved && metrics.utilizationPct > 0 ? (
               <circle
                 className="stats-gauge-arc"
                 cx="82"
@@ -170,7 +172,7 @@ export function WardrobeHeroSummaryCard({
 
           <div className="stats-gauge-center">
             <strong className="stats-gauge-pct">
-              {utilizationLoading ? '–' : `${metrics.utilizationPct}%`}
+              {wearCountsUnresolved ? '–' : `${metrics.utilizationPct}%`}
             </strong>
             <span className="stats-gauge-caption">
               {tx(lang, '옷장 활용률', 'UTILIZATION')}
@@ -185,7 +187,7 @@ export function WardrobeHeroSummaryCard({
             </span>
             <strong className="stats-kpi-value">{metrics.totalItems}</strong>
             <span className="stats-kpi-note">
-              {utilizationLoading
+              {wearCountsUnresolved
                 ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : tx(
                     lang,
@@ -214,10 +216,10 @@ export function WardrobeHeroSummaryCard({
               {tx(lang, '누적 착용 횟수', 'Total Wears')}
             </span>
             <strong className="stats-kpi-value">
-              {utilizationLoading ? '–' : metrics.totalWears}
+              {wearCountsUnresolved ? '–' : metrics.totalWears}
             </strong>
             <span className="stats-kpi-note">
-              {utilizationLoading
+              {wearCountsUnresolved
                 ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : tx(
                     lang,
@@ -232,14 +234,14 @@ export function WardrobeHeroSummaryCard({
               {tx(lang, '평균 착용 단가', 'Avg. Cost / Wear')}
             </span>
             <strong className="stats-kpi-value">
-              {utilizationLoading
+              {wearCountsUnresolved
                 ? '–'
                 : metrics.avgCpw > 0
                   ? formatKRW(metrics.avgCpw)
                   : '—'}
             </strong>
             <span className="stats-kpi-note">
-              {utilizationLoading
+              {wearCountsUnresolved
                 ? tx(lang, '착용 기록 확인 전', 'Wear logs not checked yet')
                 : metrics.avgCpw > 0
                   ? tx(lang, '1회 착용 기준 효율', 'Active CPW efficiency')

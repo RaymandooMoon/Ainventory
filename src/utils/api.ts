@@ -1,5 +1,6 @@
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { COLOR_PALETTE } from '../shared/colorMath.js';
+import { costPerWear } from '../shared/costPerWear.js';
 import {
   CATEGORIES,
   CITY_COORDS,
@@ -1049,7 +1050,7 @@ export function computeItemTier(
   }
   const wears = Number(item.wear_count) || 0;
   const price = Number(item.price) || 0;
-  const cpw = wears > 0 ? price / wears : price;
+  const cpw = costPerWear(price, wears);
   const isFav = Boolean(item.is_favorite);
 
   let score = 52;
@@ -1058,8 +1059,8 @@ export function computeItemTier(
   else if (wears >= 10) score += 16;
   else if (wears >= 5) score += 9;
 
-  if (price > 0 && cpw <= 9000) score += 14;
-  else if (price > 0 && cpw <= 16000) score += 8;
+  if (cpw !== null && cpw <= 9000) score += 14;
+  else if (cpw !== null && cpw <= 16000) score += 8;
 
   if (item.water_resistant) score += 5;
 

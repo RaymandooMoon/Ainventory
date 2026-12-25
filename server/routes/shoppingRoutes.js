@@ -81,9 +81,9 @@ export function registerShoppingRoutes(router, deps) {
     const {
       candidate_name = '매장 촬영 새 옷',
       category = 'top',
-      subcategory = 'knit',
-      color_name = '네이비',
-      color_hex = '#1E273B',
+      subcategory = '',
+      color_name = '',
+      color_hex = '',
       price = 0,
       image_data,
       image_url,
@@ -182,10 +182,10 @@ export function registerShoppingRoutes(router, deps) {
     };
     const cleanName = stripCtrl(candidate_name).slice(0, 120) || '매장 촬영 새 옷';
     const cleanCategory = stripCtrl(category).slice(0, 40) || 'top';
-    const cleanSubcategory = stripCtrl(subcategory).slice(0, 40) || 'knit';
-    const cleanColorName = stripCtrl(color_name).slice(0, 40) || '네이비';
+    const cleanSubcategory = stripCtrl(subcategory).slice(0, 40);
+    const cleanColorName = stripCtrl(color_name).slice(0, 40);
     const rawHex = String(color_hex || '').trim();
-    const cleanColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawHex) ? rawHex : '#1E273B';
+    const cleanColorHex = /^#[0-9a-fA-F]{3,8}$/.test(rawHex) ? rawHex : '';
     const rawPriceNum = Number(price);
     const cleanPrice = Number.isFinite(rawPriceNum)
       ? Math.min(100_000_000, Math.max(0, Math.round(rawPriceNum)))

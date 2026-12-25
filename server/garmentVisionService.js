@@ -99,8 +99,9 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
-function normalizeMaterial(raw) {
+function normalizeMaterial(raw, fallback = 'Fabric') {
   const val = String(raw || '').trim();
+  if (!val) return fallback;
   if (ALLOWED_MATERIALS.has(val)) return val;
   const lower = val.toLowerCase();
   if (lower.includes('corduroy') || lower.includes('코듀로이') || lower.includes('골덴')) return 'Corduroy';
@@ -116,7 +117,7 @@ function normalizeMaterial(raw) {
   if (lower.includes('fleece') || lower.includes('플리스') || lower.includes('기모')) return 'Fleece';
   if (lower.includes('cotton') || lower.includes('면') || lower.includes('코튼') || lower.includes('chino')) return 'Cotton';
   if (lower.includes('poly') || lower.includes('폴리')) return 'Polyester';
-  return 'Fabric';
+  return fallback;
 }
 
 function parseJsonLoose(rawText) {
@@ -591,13 +592,23 @@ export async function analyzeGarmentPhotos({
     throw err;
   }
 
-  const category = ALLOWED_CATEGORIES.has(String(parsed.category || '').toLowerCase())
-    ? String(parsed.category).toLowerCase()
-    : 'top';
+  const rawCategory = String(parsed.category || '').trim().toLowerCase();
+  const category = ALLOWED_CATEGORIES.has(rawCategory) ? rawCategory : null;
+  const subcategory = String(parsed.subcategory || '').trim().toLowerCase();
+  const colorName = String(parsed.color_name || '').trim().slice(0, 32);
+  const colorHex = normalizeHex(parsed.color_hex, '');
+  const material = normalizeMaterial(parsed.material, '');
   const rawSeasons = Array.isArray(parsed.seasons)
     ? parsed.seasons.filter((s) => ALLOWED_SEASONS.has(s))
     : [];
-  const seasons = rawSeasons.length > 0 ? [...new Set(rawSeasons)] : ['봄', '가을'];
+  const seasons = [...new Set(rawSeasons)];
+  const missingFields = [];
+  if (!category) missingFields.push('category');
+  if (!subcategory) missingFields.push('subcategory');
+  if (!colorName) missingFields.push('color_name');
+  if (!colorHex) missingFields.push('color_hex');
+  if (!material) missingFields.push('material');
+  if (seasons.length === 0) missingFields.push('seasons');
   const thickness = ALLOWED_THICKNESS.has(parsed.thickness) ? parsed.thickness : 'medium';
   const fit = ALLOWED_FITS.has(parsed.fit) ? parsed.fit : 'regular';
   const textureFeel = ALLOWED_TEXTURES.has(parsed.texture_feel) ? parsed.texture_feel : 'soft';
@@ -624,46 +635,60 @@ export async function analyzeGarmentPhotos({
   const ALLOWED_IRON = new Set(['allowed', 'low_cloth', 'no_iron']);
   const ALLOWED_BLEED = new Set(['high', 'medium', 'low']);
   const ALLOWED_CGROUP = new Set(['white_light', 'dark_vivid', 'denim_indigo']);
-  const sanitizedCareProfile = rawCare
+  const hasLabelText =
+    validTags.length > 0 &&
+    Boolean(
+      String(parsed.care_tip_ko || '').trim() ||
+        String(parsed.care_tip_en || '').trim() ||
+        String(parsed.material_composition || '').trim()
+    );
+  const washMethodRaw = String(rawCare?.wash_method || '').trim();
+  const tumbleDryRaw = String(rawCare?.tumble_dry || '').trim();
+  const bleachRaw = String(rawCare?.bleach || '').trim();
+  const ironRaw = String(rawCare?.iron || '').trim();
+  const colorBleedRaw = String(rawCare?.color_bleed_risk || '').trim();
+  const colorGroupRaw = String(rawCare?.color_group || '').trim();
+  const careFields = rawCare
     ? {
-        washMethod: ALLOWED_WASH.has(String(rawCare.wash_method || ''))
-          ? String(rawCare.wash_method)
-          : 'machine_normal',
-        waterTempC: [0, 30, 40, 60].includes(Number(rawCare.water_temp_c))
-          ? Number(rawCare.water_temp_c)
-          : 30,
-        tumbleDry: ALLOWED_TUMBLE.has(String(rawCare.tumble_dry || ''))
-          ? String(rawCare.tumble_dry)
-          : 'no_tumble_hang',
-        bleach: ALLOWED_BLEACH.has(String(rawCare.bleach || ''))
-          ? String(rawCare.bleach)
-          : 'no_bleach',
-        iron: ALLOWED_IRON.has(String(rawCare.iron || ''))
-          ? String(rawCare.iron)
-          : 'low_cloth',
-        colorBleedRisk: ALLOWED_BLEED.has(String(rawCare.color_bleed_risk || ''))
-          ? String(rawCare.color_bleed_risk)
-          : 'medium',
-        colorGroup: ALLOWED_CGROUP.has(String(rawCare.color_group || ''))
-          ? String(rawCare.color_group)
-          : 'dark_vivid',
-        needsLaundryNet: Boolean(rawCare.needs_laundry_net),
-        source: validTags.length > 0 ? 'care_label_scan' : 'inferred',
+        ...(ALLOWED_WASH.has(washMethodRaw) ? { washMethod: washMethodRaw } : {}),
+        ...(rawCare.water_temp_c !== null &&
+        rawCare.water_temp_c !== undefined &&
+        rawCare.water_temp_c !== '' &&
+        typeof rawCare.water_temp_c !== 'boolean' &&
+        [0, 30, 40, 60].includes(Number(rawCare.water_temp_c))
+          ? { waterTempC: Number(rawCare.water_temp_c) }
+          : {}),
+        ...(ALLOWED_TUMBLE.has(tumbleDryRaw) ? { tumbleDry: tumbleDryRaw } : {}),
+        ...(ALLOWED_BLEACH.has(bleachRaw) ? { bleach: bleachRaw } : {}),
+        ...(ALLOWED_IRON.has(ironRaw) ? { iron: ironRaw } : {}),
+        ...(ALLOWED_BLEED.has(colorBleedRaw) ? { colorBleedRisk: colorBleedRaw } : {}),
+        ...(ALLOWED_CGROUP.has(colorGroupRaw) ? { colorGroup: colorGroupRaw } : {}),
+        ...(typeof rawCare.needs_laundry_net === 'boolean'
+          ? { needsLaundryNet: rawCare.needs_laundry_net }
+          : {}),
       }
-    : null;
+    : {};
+  const sanitizedCareProfile =
+    Object.keys(careFields).length > 0
+      ? {
+          ...careFields,
+          source: hasLabelText ? 'care_label_scan' : 'inferred',
+        }
+      : null;
 
   return {
     name_ko: String(parsed.name_ko || '').trim().slice(0, 120) || '새 아이템',
     name_en: String(parsed.name_en || '').trim().slice(0, 120) || 'New Garment',
     category,
-    subcategory: String(parsed.subcategory || '').trim().toLowerCase() || (category === 'bottom' ? 'trousers' : 'knit'),
-    color_name: String(parsed.color_name || '차콜').trim().slice(0, 32),
-    color_hex: normalizeHex(parsed.color_hex, '#3B3D42'),
-    material: normalizeMaterial(parsed.material),
+    subcategory,
+    color_name: colorName,
+    color_hex: colorHex,
+    material,
     material_composition: String(parsed.material_composition || '').trim().slice(0, 140),
     texture_feel: textureFeel,
     fit,
     seasons,
+    missing_fields: missingFields,
     thickness,
     min_temp: clampInt(parsed.min_temp, -20, 35, 8),
     max_temp: clampInt(parsed.max_temp, -10, 42, 22),

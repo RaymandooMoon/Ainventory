@@ -331,16 +331,16 @@ test.describe('Guided 2-Photo Garment Registration, Hybrid Cutout, Web Match & M
         .poll(async () => stageImg.getAttribute('src'))
         .toBe(createdGarment.original_front_url);
 
-      // Verify 7-digit KRW price / CPW cell does not clip with ellipsis on mobile (393px)
+      // A garment never worn has no cost per wear, and no number is cut off on mobile (393px)
       const kpiMetrics = await detailSheet.locator('.hig-detail-kpi-value').evaluateAll((els) =>
         els.map((el) => ({
           text: el.textContent?.trim() || '',
           clipped: el.scrollWidth > el.clientWidth + 1,
         }))
       );
-      const cpwCell = kpiMetrics.find((m) => m.text.includes('₩1,480,000'));
-      expect(cpwCell).toBeTruthy();
-      expect(cpwCell?.clipped).toBe(false);
+      expect(kpiMetrics.length).toBeGreaterThan(0);
+      expect(kpiMetrics.filter((m) => m.text.includes('₩1,480,000'))).toEqual([]);
+      expect(kpiMetrics.filter((m) => m.clipped)).toEqual([]);
 
       // Verify wearing details summary badge displays 벨트 불가
       await expect(detailSheet).toContainText('벨트 불가');

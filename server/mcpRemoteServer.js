@@ -1145,7 +1145,7 @@ function projectDuplicateGarmentItem(hydratedItem, rawItem) {
   if (rawItem && Number.isFinite(Number(rawItem.similarity))) {
     out.similarity = Math.round(Number(rawItem.similarity));
   }
-  if (rawItem && Number.isFinite(Number(rawItem.cpw))) {
+  if (rawItem && rawItem.cpw != null && Number.isFinite(Number(rawItem.cpw))) {
     out.cpw = Math.round(Number(rawItem.cpw));
   }
   return out;

@@ -260,7 +260,7 @@ function computeWardrobeRankings(garments) {
     daysUnworn: computeDaysUnworn(g, nowMs),
   }));
   const cpwRanking = [...withDaysSinceWorn]
-    .filter((g) => g.price > 0)
+    .filter((g) => typeof g.cpw === 'number' && Number.isFinite(g.cpw) && g.cpw > 0)
     .sort((a, b) => a.cpw - b.cpw);
   const bestValueItems = cpwRanking.filter((g) => g.wear_count > 0).slice(0, 6);
   const sleepingItems = selectSleepingGarments(withDaysSinceWorn, { nowMs, limit: 12 });

@@ -12,6 +12,16 @@
  */
 
 import {
+  FUTURE_WORN_ERROR_EN,
+  FUTURE_WORN_ERROR_KO,
+  INVALID_DATE_ERROR_EN,
+  INVALID_DATE_ERROR_KO,
+  evaluateCalendarEntrySelection,
+  getLatestLocalToday,
+  isFutureWornDisallowed,
+  isValidIsoCalendarDate,
+} from '../../src/shared/calendarDateRules.js';
+import {
   dedupePositiveIntIds,
   reconcileCalendarMutationStatsInTx,
 } from '../calendarStatsService.js';
@@ -211,10 +221,13 @@ export function registerCalendarRoutes(router, deps) {
     }
     const targetCloset = authz.primaryCloset;
 
+    const sentItemIds = dedupePositiveIntIds(
+      Array.isArray(item_ids)
+        ? item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+        : []
+    );
     let validOutfitId = null;
-    let resolvedIds = Array.isArray(item_ids)
-      ? item_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
-      : [];
+    let resolvedIds = [...sentItemIds];
 
     if (outfit_id) {
       const outfitRow = await db.prepare('SELECT * FROM outfits WHERE id = ?').get(Number(outfit_id));
@@ -246,15 +259,43 @@ export function registerCalendarRoutes(router, deps) {
       resolvedIds = resolvedIds.filter((gid) => ownedGarments.has(gid));
     }
 
-    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(worn_date)) ? String(worn_date) : todayStr;
+    const hasExplicitWornDate =
+      worn_date !== undefined && worn_date !== null && String(worn_date).trim() !== '';
+    const cleanDate = hasExplicitWornDate ? String(worn_date).trim() : todayStr;
+    if (!isValidIsoCalendarDate(cleanDate)) {
+      return res.status(400).json({
+        error: INVALID_DATE_ERROR_KO,
+        errorEn: INVALID_DATE_ERROR_EN,
+      });
+    }
     // 서버는 UTC 날짜를 써서, 한국 시간 새벽에는 오늘 기록이 '예정'으로 잘못 분류됐어요. 가장 빠른 시간대(UTC+14)의 오늘까지는 '입음'으로 봐요.
-    const latestLocalToday = new Date(Date.now() + 14 * 3600 * 1000).toISOString().slice(0, 10);
+    const latestLocalToday = getLatestLocalToday();
     const resolvedStatus =
       status === 'planned' || status === 'worn'
         ? status
         : cleanDate > latestLocalToday
           ? 'planned'
           : 'worn';
+
+    if (isFutureWornDisallowed(cleanDate, resolvedStatus, latestLocalToday)) {
+      return res.status(400).json({
+        error: FUTURE_WORN_ERROR_KO,
+        errorEn: FUTURE_WORN_ERROR_EN,
+      });
+    }
+
+    const selectionCheck = evaluateCalendarEntrySelection({
+      callerSentSelection: sentItemIds.length > 0 || Boolean(outfit_id),
+      hasRemainingSelection: resolvedIds.length > 0,
+      nextStatus: resolvedStatus,
+      checkEmptyWorn: true,
+    });
+    if (selectionCheck.ok === false) {
+      return res.status(400).json({
+        error: selectionCheck.error,
+        errorEn: selectionCheck.errorEn,
+      });
+    }
 
     const txOutcome = await db.transaction(async (txDb) => {
       const conn = txDb || db;
@@ -364,7 +405,19 @@ export function registerCalendarRoutes(router, deps) {
     }
 
     const body = req.body || {};
+    let requestedDate = null;
+    if (body.worn_date !== undefined) {
+      const trimmedDate = String(body.worn_date ?? '').trim();
+      if (!isValidIsoCalendarDate(trimmedDate)) {
+        return res.status(400).json({
+          error: INVALID_DATE_ERROR_KO,
+          errorEn: INVALID_DATE_ERROR_EN,
+        });
+      }
+      requestedDate = trimmedDate;
+    }
     let validatedOutfitId = undefined;
+    let validatedOutfitRow = null;
     if (body.outfit_id !== undefined) {
       if (body.outfit_id === null || body.outfit_id === '') {
         validatedOutfitId = null;
@@ -375,6 +428,7 @@ export function registerCalendarRoutes(router, deps) {
           return res.status(403).json({ error: '다른 사용자의 코디는 연결할 수 없습니다.' });
         }
         validatedOutfitId = Number(body.outfit_id);
+        validatedOutfitRow = outfitRow;
       }
     }
 
@@ -396,10 +450,13 @@ export function registerCalendarRoutes(router, deps) {
       }
     }
 
-    const requestedDate =
-      body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
-        ? String(body.worn_date)
-        : null;
+    const touchedItems = Array.isArray(body.item_ids);
+    const touchedOutfit = body.outfit_id !== undefined;
+    const touchedStatus = body.status === 'planned' || body.status === 'worn';
+    const sentNonEmptyItemIds = touchedItems && dedupePositiveIntIds(body.item_ids).length > 0;
+    const sentNonEmptyOutfitId =
+      body.outfit_id !== undefined && body.outfit_id !== null && body.outfit_id !== '';
+
     const updateLockedLog = (seenDate) => db.transaction(async () => {
       if (db.dialect === 'postgres') {
         // 저장(POST)과 같은 잠금을 같은 순서로 잡아, 한 날짜의 '입음' 전환이 서로 엇갈리지 않게 해요.
@@ -415,12 +472,26 @@ export function registerCalendarRoutes(router, deps) {
       // 잠그는 사이 다른 요청이 날짜를 옮겼으면, 옮겨 간 날짜로 다시 잠그고 시작해요.
       if (existing.worn_date !== seenDate) return { movedTo: existing.worn_date };
 
+      const prevStatus = existing.status || 'worn';
+      const prevDate = String(existing.worn_date || '').slice(0, 10);
       const nextStatus =
-        body.status === 'planned' || body.status === 'worn' ? body.status : existing.status || 'worn';
-      const nextDate =
-        body.worn_date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.worn_date))
-          ? String(body.worn_date)
-          : existing.worn_date;
+        body.status === 'planned' || body.status === 'worn' ? body.status : prevStatus;
+      const nextDate = requestedDate !== null ? requestedDate : prevDate;
+      const dateChanged = nextDate !== prevDate;
+      const statusChanged = nextStatus !== prevStatus;
+      const latestLocalToday = getLatestLocalToday();
+      if (
+        (dateChanged || statusChanged) &&
+        isFutureWornDisallowed(nextDate, nextStatus, latestLocalToday)
+      ) {
+        return {
+          validationError: {
+            status: 400,
+            error: FUTURE_WORN_ERROR_KO,
+            errorEn: FUTURE_WORN_ERROR_EN,
+          },
+        };
+      }
       const nextWeather =
         body.weather_summary !== undefined
           ? String(body.weather_summary || '').slice(0, 120)
@@ -439,10 +510,59 @@ export function registerCalendarRoutes(router, deps) {
           : existing.outfit_id
             ? Number(existing.outfit_id)
             : null;
-      const nextItemIds =
+      const rawNextItemIds =
         validatedItemIds !== undefined
           ? validatedItemIds
           : dedupePositiveIntIds(safeParseJsonArray(existing.item_ids, []));
+
+      // 고른 옷이나 코디가 지워졌으면 남은 옷이 없는 것으로 봐요.
+      let nextItemIds = rawNextItemIds;
+      let hasUsableItems = rawNextItemIds.length > 0 || Boolean(nextOutfitId);
+      if (nextStatus === 'worn' && (touchedItems || touchedOutfit || touchedStatus)) {
+        const canUseOutfitItems =
+          Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
+        const outfitRow = !canUseOutfitItems
+          ? null
+          : validatedOutfitRow && Number(validatedOutfitRow.id) === Number(nextOutfitId)
+            ? validatedOutfitRow
+            : await db
+                .prepare('SELECT id, closet_owner, item_ids FROM outfits WHERE id = ?')
+                .get(Number(nextOutfitId));
+        const candidateIds = dedupePositiveIntIds([
+          ...rawNextItemIds,
+          ...(outfitRow && canWriteClosetOwner(req, outfitRow.closet_owner)
+            ? dedupePositiveIntIds(safeParseJsonArray(outfitRow.item_ids, []))
+            : []),
+        ]);
+        const allowedRealClosets = Array.from(
+          new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
+        ).filter((c) => !isWishlistClosetKey(c));
+        const realInSpec = buildClosetInClause(allowedRealClosets, 'closet_owner');
+        const ownedRows = candidateIds.length
+          ? await db
+              .prepare(`SELECT id FROM garments WHERE ${realInSpec.clause}`)
+              .all(...realInSpec.params)
+          : [];
+        const ownedSet = new Set(ownedRows.map((r) => Number(r.id)));
+        nextItemIds = candidateIds.filter((gid) => ownedSet.has(Number(gid)));
+        hasUsableItems = nextItemIds.length > 0;
+      }
+
+      const selectionCheck = evaluateCalendarEntrySelection({
+        callerSentSelection: sentNonEmptyItemIds || sentNonEmptyOutfitId,
+        hasRemainingSelection: hasUsableItems,
+        nextStatus,
+        checkEmptyWorn: touchedItems || touchedOutfit || touchedStatus,
+      });
+      if (selectionCheck.ok === false) {
+        return {
+          validationError: {
+            status: 400,
+            error: selectionCheck.error,
+            errorEn: selectionCheck.errorEn,
+          },
+        };
+      }
 
       await db
         .prepare(`
@@ -490,6 +610,12 @@ export function registerCalendarRoutes(router, deps) {
     }
     if (txResult?.movedTo) {
       return res.status(409).json({ ok: false, error: '다른 곳에서 같은 기록을 바꾸고 있어요. 다시 시도해 주세요.' });
+    }
+    if (txResult?.validationError) {
+      return res.status(txResult.validationError.status).json({
+        error: txResult.validationError.error,
+        errorEn: txResult.validationError.errorEn,
+      });
     }
 
     if (!txResult) return res.status(404).json({ error: '일정 기록을 찾을 수 없습니다.' });

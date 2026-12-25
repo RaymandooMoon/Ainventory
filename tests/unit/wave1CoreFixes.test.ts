@@ -35,20 +35,35 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
   });
 
   it('auto-populates liveWeather in CalendarSlideOverDrawer.jsx when logging new entries', () => {
-    assert.deepEqual(resolveDefaultWeatherFields(null), { weatherKey: 'clear', tempInput: '' });
+    const today = '2026-12-25';
+    assert.deepEqual(resolveDefaultWeatherFields(null), { weatherKey: '', tempInput: '' });
     assert.deepEqual(resolveDefaultWeatherFields({ condition: '비 예보', tempCurrent: 13.4 }), {
-      weatherKey: 'rain',
-      tempInput: '13',
+      weatherKey: '',
+      tempInput: '',
     });
-    assert.deepEqual(resolveDefaultWeatherFields({ condition: '구름 조금', tempMin: 8, tempMax: 18 }), {
-      weatherKey: 'partly',
-      tempInput: '13',
-    });
+    assert.deepEqual(
+      resolveDefaultWeatherFields({ condition: '비 예보', tempCurrent: 13.4, date: today }, today, today),
+      {
+        weatherKey: 'rain',
+        tempInput: '13',
+      }
+    );
+    assert.deepEqual(
+      resolveDefaultWeatherFields(
+        { condition: '구름 조금', tempMin: 8, tempMax: 18, date: today },
+        today,
+        today
+      ),
+      {
+        weatherKey: 'partly',
+        tempInput: '13',
+      }
+    );
 
     const src = readRepoFile('src/components/calendar/CalendarSlideOverDrawer.jsx');
     assert.match(src, /resolveDefaultWeatherFields/);
     assert.match(src, /liveWeather = null/);
-    assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather\)/);
+    assert.match(src, /const defaultWeather = resolveDefaultWeatherFields\(liveWeather,\s*selectedDate,\s*todayStr\)/);
   });
 
   it('enforces 4 live-camera-only inputs + LivePossessionCamera (zero gallery uploads) in AddGarmentModal.jsx', () => {
@@ -94,7 +109,7 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
     assert.match(sheetSrc, /data-batch-upload-sheet="true"/);
     assert.match(sheetSrc, /data-batch-target="closet"/);
     assert.match(sheetSrc, /data-batch-target="wishlist"/);
-    assert.match(sheetSrc, /batch_existing_photo/);
+    assert.match(readRepoFile('src/services/batchUploadRows.ts'), /uploadSource: 'batch_existing_photo'/);
     assert.doesNotMatch(sheetSrc, /capture="environment"/);
     assert.match(sheetCss, /--hig-nav-bg-opacity/);
     assert.match(sheetCss, /--hig-overlay-blur/);
@@ -151,12 +166,20 @@ describe('Wave 1 Non-UI Frontend & Offline Sync Core Fixes', () => {
 
 it('skips removed photos during preparation and aborts only the removed request', async () => {
   const src = readRepoFile('src/components/BatchGarmentUploadSheet.tsx');
-  const handlers = src.slice(src.indexOf('const processBatchEntries'), src.indexOf('const handleCycleCategory'));
+  const handlers = src.slice(src.indexOf('const runVisionAnalysisForRow'), src.indexOf('const handleCycleCategory'));
   const controllers = new Map<string, AbortController>();
   const requests: AbortSignal[] = [];
+  const rows = await import('../../src/services/batchUploadRows.ts');
+  const ref = <T,>(current: T) => ({ current });
   const { handleSelectFiles, handleRemoveItem } = runInNewContext(
     stripTypeScriptTypes(handlers) + '\n;({ handleSelectFiles, handleRemoveItem })',
     {
+      ...rows,
+      submittingRef: ref(false),
+      savedIdsRef: ref(new Set()),
+      queuedIdsRef: ref(new Set()),
+      inFlightIdsRef: ref(new Set()),
+      rowAttemptsRef: ref(rows.createBatchRowAttemptStore()),
       AbortController, analysisControllers: { current: controllers }, mountedRef: { current: true },
       queueEpochRef: { current: 0 }, useCallback: (fn: unknown) => fn, lang: 'en', items: [],
       submitting: false, PROCESSING_CONCURRENCY: 2, MAX_BATCH_UPLOAD_ITEMS: 10,

@@ -251,4 +251,35 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       );
     }
   });
+
+  it('skips unknown-color pairs when computing harmony compatibleCount', () => {
+    const closet = [
+      { id: 1, name: '미상 하의', category: 'bottom', color_name: '', color_hex: '', status: 'active' },
+      { id: 2, name: '공백 신발', category: 'shoes', color_name: '   ', color_hex: '', status: 'active' },
+      { id: 3, name: '크림 니트', category: 'top', color_name: '크림', color_hex: '#F2EFE9', status: 'active' },
+      { id: 4, name: '블랙 로퍼', category: 'shoes', color_name: '블랙', color_hex: '#161618', status: 'active' },
+      { id: 5, name: '화이트 셔츠', category: 'top', color_name: '화이트', color_hex: '#FFFFFF', status: 'active' },
+    ];
+    const cases = [
+      { name: 'empty candidate color', category: 'outer', color_name: '', expected: 0 },
+      { name: 'whitespace candidate color', category: 'outer', color_name: '  ', expected: 0 },
+      { name: 'navy skips unknown colors and navy-black', category: 'outer', color_name: '네이비', expected: 2 },
+      { name: 'black skips unknown colors and black-navy', category: 'outer', color_name: '블랙', expected: 3 },
+      { name: 'same-category garment excluded', category: 'top', color_name: '블랙', expected: 1 },
+    ];
+    for (const tc of cases) {
+      const result = analyzeShoppingCandidate(
+        {
+          name: tc.name,
+          category: tc.category,
+          subcategory: '',
+          color_name: tc.color_name,
+          color_hex: '',
+          price: 0,
+        },
+        closet
+      );
+      assert.equal(result.compatibleCount, tc.expected, tc.name);
+    }
+  });
 });

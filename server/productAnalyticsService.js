@@ -235,6 +235,41 @@ function parseTimestampMs(raw) {
   return Date.parse(normalized);
 }
 
+/**
+ * Safely parses `product_events.props_json` on both SQLite (TEXT) and
+ * PostgreSQL (TEXT or JSONB object).
+ * @param {any} raw
+ * @returns {Record<string, any> | null}
+ */
+export function parsePropsJsonSafe(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns true when a product event counts toward first-wear activation.
+ * Excludes `wear_logged` events whose `props_json.status` is `'planned'`.
+ * @param {string} eventName
+ * @param {any} rawProps
+ * @returns {boolean}
+ */
+export function isWearLoggedEventCounted(eventName, rawProps) {
+  if (eventName === 'first_wear_log') return true;
+  if (eventName !== 'wear_logged') return false;
+  const props = parsePropsJsonSafe(rawProps);
+  const status = typeof props?.status === 'string' ? props.status.trim().toLowerCase() : '';
+  return status !== 'planned';
+}
+
 function isoWeekLabel(ms) {
   const dt = new Date(ms);
   const utc = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
@@ -261,7 +296,7 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
 
   const allEvents = await db
     .prepare(
-      `SELECT user_id, event_name, created_at
+      `SELECT user_id, event_name, props_json, created_at
        FROM product_events
        WHERE created_at >= ?
        ORDER BY created_at DESC
@@ -286,7 +321,7 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
     )
   );
   const wearLogClosets = new Set(
-    (await db.prepare('SELECT DISTINCT closet_owner FROM wear_logs').all()).map((r) =>
+    (await db.prepare("SELECT DISTINCT closet_owner FROM wear_logs WHERE status = 'worn'").all()).map((r) =>
       String(r.closet_owner || '')
     )
   );
@@ -314,10 +349,13 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
     if (!ev.user_id) continue;
     const uid = Number(ev.user_id);
     if (!eventsByUser.has(uid)) {
-      eventsByUser.set(uid, { names: new Set(), timestamps: [] });
+      eventsByUser.set(uid, { names: new Set(), timestamps: [], hasCountedWearEvent: false });
     }
     const entry = eventsByUser.get(uid);
     entry.names.add(evName);
+    if (isWearLoggedEventCounted(evName, ev.props_json)) {
+      entry.hasCountedWearEvent = true;
+    }
     const ts = parseTimestampMs(ev.created_at);
     if (Number.isFinite(ts)) entry.timestamps.push(ts);
   }
@@ -337,7 +375,11 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
   for (const u of userRows) {
     const uid = Number(u.id);
     const closetKey = String(u.default_closet || '');
-    const evInfo = eventsByUser.get(uid) || { names: new Set(), timestamps: [] };
+    const evInfo = eventsByUser.get(uid) || {
+      names: new Set(),
+      timestamps: [],
+      hasCountedWearEvent: false,
+    };
     const createdMs = parseTimestampMs(u.created_at);
     const lastActiveMs = parseTimestampMs(u.last_active_at);
     const latestEventMs =
@@ -390,11 +432,7 @@ export async function computeCbtAnalyticsReport(db, { lookbackDays = 56 } = {}) 
     ) {
       firstStoreCheckCount += 1;
     }
-    if (
-      wearLogClosets.has(closetKey) ||
-      evInfo.names.has('first_wear_log') ||
-      evInfo.names.has('wear_logged')
-    ) {
+    if (wearLogClosets.has(closetKey) || evInfo.hasCountedWearEvent) {
       firstWearLogCount += 1;
     }
 

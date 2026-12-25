@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
+import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
   inferBagCarrySpec,
@@ -394,7 +395,7 @@ export function parseGarmentRow(row) {
   const manifestSpec = resolveManifestSlotAndGlb(row.category, row.subcategory);
   const bagSpec = inferBagCarrySpec(row);
   const resolvedNotes = row.notes || '';
-  const cpw = row.wear_count > 0 ? Math.round(row.price / row.wear_count) : row.price;
+  const cpw = costPerWear(row.price, row.wear_count);
 
   return {
     ...row,
@@ -402,13 +403,13 @@ export function parseGarmentRow(row) {
     image_url: imageUrl,
     back_image_url: row.back_image_url || null,
     original_front_url: row.original_front_url || null,
-    seasons: safeParseJsonArray(row.seasons, ['봄', '가을']),
+    seasons: safeParseJsonArray(row.seasons, []),
     size: row.size || '',
     price: Number(row.price || 0),
     purchase_price: Number(row.price || 0),
     notes: resolvedNotes,
     memo: resolvedNotes,
-    fabric: row.fabric || 'cotton',
+    fabric: row.fabric || '',
     fit: row.fit || '',
     texture_feel: row.texture_feel || '',
     material_composition: row.material_composition || '',

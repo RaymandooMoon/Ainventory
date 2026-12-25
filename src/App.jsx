@@ -82,6 +82,11 @@ import {
   saveStoredRealClosetKey,
 } from './services/closetService.ts';
 import { filterActiveClosetGarments } from './shared/garmentStatus.js';
+import {
+  buildDemoOutfitItemsMap,
+  hasDemoOutfitOnlyWearLogs,
+  withDemoWearLogs,
+} from './services/demoCalendarStore.ts';
 import { scheduleIdleTask } from './utils/resourcePriority.ts';
 import {
   getStoredLang,
@@ -139,6 +144,7 @@ import {
   doesSaveEventMatchScope,
   hasExistingWearActivity,
   loadStoredFirstGuideState,
+  resolveFirstGuideAction,
   saveFirstGuideState,
   transitionFirstGuideState,
 } from './services/firstGuide.ts';
@@ -171,6 +177,7 @@ import { lazyWithChunkRetry } from './utils/lazyWithChunkRetry.ts';
 
 const LoginView = lazyWithChunkRetry(() => import('./components/LoginView.jsx'));
 const WardrobeView = lazyWithChunkRetry(() => import('./components/WardrobeView.jsx'));
+const AddGarmentModal = lazyWithChunkRetry(() => import('./components/AddGarmentModal.jsx'));
 const ItemDetailSheet = lazyWithChunkRetry(() => import('./components/ItemDetailSheet.jsx'));
 const OutfitStudioView = lazyWithChunkRetry(() => import('./components/OutfitStudioView.jsx'));
 const CalendarView = lazyWithChunkRetry(() => import('./components/CalendarView.jsx'));
@@ -478,6 +485,7 @@ export default function App() {
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [megascansLabOpen, setMegascansLabOpen] = useState(false);
   const [sampleImportOpen, setSampleImportOpen] = useState(false);
+  const [firstGuideAddModalOpen, setFirstGuideAddModalOpen] = useState(false);
   const [permissionDeniedDetail, setPermissionDeniedDetail] = useState(null);
   const [premiumPrompt, setPremiumPrompt] = useState(null);
   const [premiumCbtUpgradeModalMounted, setPremiumCbtUpgradeModalMounted] = useState(false);
@@ -1334,6 +1342,90 @@ export default function App() {
     [garments]
   );
 
+  const isSiteDemo = isSiteDemoUser(user);
+  const [outfitsReloadKey, setOutfitsReloadKey] = useState(0);
+  const [demoOutfitsState, setDemoOutfitsState] = useState(
+    /** @type {{ closetOwner: string, list: any[], loading: boolean, failed: boolean }} */ ({
+      closetOwner: '',
+      list: [],
+      loading: false,
+      failed: false,
+    })
+  );
+  const handleRetryOutfits = useCallback(() => {
+    setOutfitsReloadKey((k) => k + 1);
+  }, []);
+  const shouldFetchOutfits =
+    activeTab === 'stats' || (isSiteDemo && refreshKey >= 0 && hasDemoOutfitOnlyWearLogs(activeCloset));
+
+  useEffect(() => {
+    if (!authReady || (showAuthScreen && !loginPortal)) {
+      setDemoOutfitsState({ closetOwner: '', list: [], loading: false, failed: false });
+      return undefined;
+    }
+    if (!shouldFetchOutfits) {
+      return undefined;
+    }
+    let cancelled = false;
+    setDemoOutfitsState((prev) => ({
+      closetOwner: activeCloset,
+      list: prev.closetOwner === activeCloset ? prev.list : [],
+      loading: true,
+      failed: false,
+    }));
+    apiFetch(`/outfits?closet=${encodeURIComponent(activeCloset)}`)
+      .then(/** @param {{ outfits?: any[], _fromOfflineCache?: boolean }} res */ (res) => {
+        if (cancelled) return;
+        const hasValidList = Array.isArray(res?.outfits);
+        setDemoOutfitsState({
+          closetOwner: activeCloset,
+          list: hasValidList ? res.outfits : [],
+          loading: false,
+          // 서버 대신 기기에 남은 목록이 왔으면 최신인지 알 수 없습니다.
+          failed: !hasValidList || Boolean(res?._fromOfflineCache),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDemoOutfitsState({
+            closetOwner: activeCloset,
+            list: [],
+            loading: false,
+            failed: true,
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldFetchOutfits, authReady, showAuthScreen, loginPortal, activeCloset, refreshKey, outfitsReloadKey]);
+
+  const demoOutfitItemsMap = useMemo(
+    () =>
+      isSiteDemo &&
+      demoOutfitsState.closetOwner === activeCloset &&
+      !demoOutfitsState.loading &&
+      !demoOutfitsState.failed
+        ? buildDemoOutfitItemsMap(demoOutfitsState.list)
+        : null,
+    [isSiteDemo, demoOutfitsState, activeCloset]
+  );
+
+  // Merge browser-only demo wear logs once for the shared site-demo account.
+  // CalendarView keeps raw `garments` so its before/after save snapshots do not double-count.
+  const displayGarments = useMemo(
+    () =>
+      isSiteDemo && refreshKey >= 0
+        ? withDemoWearLogs(garments, activeCloset, demoOutfitItemsMap)
+        : garments,
+    [isSiteDemo, garments, activeCloset, demoOutfitItemsMap, refreshKey]
+  );
+
+  const activeDisplayGarments = useMemo(
+    () => filterActiveClosetGarments(displayGarments),
+    [displayGarments]
+  );
+
   const isFirstGuideSampleMode = Boolean(!user || user.isSampleDemo || isSiteDemoUser(user));
   const firstGuideClosetKey = activeCloset || 'sample';
   /** @type {import('./services/firstGuide.ts').FirstGuideScope} */
@@ -1413,7 +1505,7 @@ export default function App() {
             : [];
         const initial = createInitialFirstGuideState({
           isSample: false,
-          calendarEntryCount: entryList.length,
+          calendarEntries: entryList,
         });
         if (initial.step === 'done') {
           saveFirstGuideState(firstGuideScope, initial);
@@ -1504,11 +1596,11 @@ export default function App() {
   const selectedGarment = useMemo(() => {
     if (selectedItemId === null || selectedItemId === undefined) return null;
     return (
-      garments.find((g) => Number(g.id) === Number(selectedItemId)) ||
+      displayGarments.find((g) => Number(g.id) === Number(selectedItemId)) ||
       wishlistGarments.find((g) => Number(g.id) === Number(selectedItemId)) ||
       null
     );
-  }, [garments, wishlistGarments, selectedItemId]);
+  }, [displayGarments, wishlistGarments, selectedItemId]);
 
   const handleApplySkinProfile = useCallback(
     async (nextProfile, options = {}) => {
@@ -1765,11 +1857,23 @@ export default function App() {
   const handleFirstGuideAction = useCallback(() => {
     const step = activeFirstGuideState?.step;
     if (step === 'look') {
-      if (activeTab !== 'outfits') {
+      const action = resolveFirstGuideAction({
+        step,
+        activeTab,
+        hasCurrentLook: activeLookItemIds.length > 0,
+        garmentCount: activeGarments.length,
+        isStatsScreenShown,
+      });
+      if (action === 'add_clothes') {
+        if (!guardUserPermission(user, 'btn:closet:add')) return;
+        setFirstGuideAddModalOpen(true);
+        return;
+      }
+      if (action === 'go_outfits') {
         navigateTab('outfits');
         return;
       }
-      if (activeLookItemIds.length > 0) {
+      if (action === 'confirm_look') {
         applyFirstGuideEvent({ type: 'LOOK_CONFIRMED', itemIds: activeLookItemIds });
       }
       return;
@@ -1790,9 +1894,11 @@ export default function App() {
     activeFirstGuideState?.step,
     activeTab,
     activeLookItemIds,
+    activeGarments.length,
     applyFirstGuideEvent,
     isStatsScreenShown,
     navigateTab,
+    user,
   ]);
 
   const handleStatsViewed = useCallback(() => {
@@ -2325,6 +2431,7 @@ export default function App() {
       accountSheetOpen ||
       megascansLabOpen ||
       sampleImportOpen ||
+      firstGuideAddModalOpen ||
       sharedClosetModalOpen ||
       Boolean(pendingInviteToken) ||
       permissionDeniedDetail !== null
@@ -2625,6 +2732,7 @@ export default function App() {
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
     setClosetAiSheetOpen(false);
+    setFirstGuideAddModalOpen(false);
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
     clearCachedClosetAiHistory(user?.id);
@@ -2666,6 +2774,7 @@ export default function App() {
     setClosetAiSheetOpen(false);
     setMegascansLabOpen(false);
     setSharedClosetModalOpen(false);
+    setFirstGuideAddModalOpen(false);
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
     setStoredToken(null);
@@ -3011,6 +3120,7 @@ export default function App() {
       accountSheetOpen ||
       megascansLabOpen ||
       sampleImportOpen ||
+      firstGuideAddModalOpen ||
       sharedClosetModalOpen ||
       closetAiSheetOpen ||
       proSubscriptionModalOpen ||
@@ -3235,7 +3345,7 @@ export default function App() {
             <WardrobeView
               user={user}
               activeCloset={activeCloset}
-              garments={activeGarments}
+              garments={activeDisplayGarments}
               wishlistGarments={wishlistGarments}
               realClosets={closetsOverview.realClosets}
               wishlistClosetKey={wishlistClosetKey}
@@ -3343,7 +3453,17 @@ export default function App() {
             <StatsView
               user={user}
               activeCloset={activeCloset}
-              garments={activeGarments}
+              garments={activeDisplayGarments}
+              outfits={
+                demoOutfitsState.closetOwner === activeCloset ? demoOutfitsState.list : []
+              }
+              outfitsLoading={
+                demoOutfitsState.closetOwner !== activeCloset || demoOutfitsState.loading
+              }
+              outfitsFailed={
+                demoOutfitsState.closetOwner === activeCloset && demoOutfitsState.failed
+              }
+              onRetryOutfits={handleRetryOutfits}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
@@ -3385,6 +3505,7 @@ export default function App() {
           lang={lang}
           activeTab={activeTab}
           hasCurrentLook={activeLookItemIds.length > 0}
+          garmentCount={activeGarments.length}
           onPrimaryAction={handleFirstGuideAction}
           onDismiss={handleFirstGuideDismiss}
         />
@@ -3431,7 +3552,7 @@ export default function App() {
           <ItemDetailSheet
             user={user}
             garment={selectedGarment}
-            closetGarments={activeGarments}
+            closetGarments={activeDisplayGarments}
             realClosets={closetsOverview.realClosets}
             activeRealClosetKey={activeCloset}
             open={Boolean(selectedGarment)}
@@ -3542,6 +3663,24 @@ export default function App() {
         targetOwner={activeCloset}
         onImported={handleClosetUpdated}
       />
+
+      {firstGuideAddModalOpen && (
+        <Suspense fallback={null}>
+          <AddGarmentModal
+            open={firstGuideAddModalOpen}
+            activeCloset={activeCloset}
+            realClosetKey={activeCloset}
+            isWishlistMode={false}
+            isSharedCloset={activeRealClosetMeta?.closetType === 'shared'}
+            lang={lang}
+            onClose={() => setFirstGuideAddModalOpen(false)}
+            onRegistered={(created, _savedToWishlist, xpAwards) => {
+              handleGarmentRegistered(created, false, xpAwards);
+            }}
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
 
       <PermissionDeniedModal
         open={Boolean(permissionDeniedDetail)}

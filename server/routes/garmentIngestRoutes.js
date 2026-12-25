@@ -36,6 +36,17 @@ function toSafeIngestErrorMessage(err, status, fallback) {
     : fallback;
 }
 
+export function buildSnapshotDuplicateCandidate(snapshot) {
+  return {
+    name: snapshot.official_name || '',
+    category: snapshot.category || 'top',
+    subcategory: snapshot.subcategory || 'shirt',
+    color_name: snapshot.color_name || '',
+    color_hex: snapshot.color_hex || '',
+    price: Number(snapshot.retail_price_krw || 0),
+  };
+}
+
 /**
  * @param {import('express').Router} router
  * @param {Record<string, any>} deps
@@ -164,7 +175,11 @@ export function registerGarmentIngestRoutes(router, deps) {
         tagImages: tag_images,
         lang: lang === 'en' ? 'en' : 'ko',
       });
-      res.json({ ok: true, analysis });
+      res.json({
+        ok: true,
+        analysis,
+        missing_fields: Array.isArray(analysis?.missing_fields) ? analysis.missing_fields : [],
+      });
     } catch (err) {
       const status = Number(err?.status) || 500;
       const safeClientMsg =
@@ -286,14 +301,7 @@ export function registerGarmentIngestRoutes(router, deps) {
         .all(realClosetKey);
       const ownedItems = ownedRows.map(parseGarmentRow);
       const analysis = analyzeShoppingCandidate(
-        {
-          name: snapshot.official_name || '',
-          category: snapshot.category || 'top',
-          subcategory: snapshot.subcategory || 'shirt',
-          color_name: snapshot.color_name || '',
-          color_hex: snapshot.color_hex || '#3B3D42',
-          price: Number(snapshot.retail_price_krw || 0),
-        },
+        buildSnapshotDuplicateCandidate(snapshot),
         ownedItems,
         []
       );

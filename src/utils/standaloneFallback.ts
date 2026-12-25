@@ -6,6 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { colorSimilarityScore } from '../shared/colorMath.js';
+import { costPerWear } from '../shared/costPerWear.js';
 import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
 import {
   ACCESSORY_JEWELRY_BY_SUBCATEGORY,
@@ -378,7 +379,7 @@ export const STANDALONE_SAMPLE_GARMENTS: SampleCatalogGarment[] = [
   // Shared deterministic path rule (matches server/db.js) so ~1/3 start unworn,
   // including 4 pieces from the default sample look (ids 9926, 9925, 9111, 9231).
   const wearCount = isSampleGarmentUnworn(imageUrl) ? 0 : ((item.idOffset * 3) % 24) + 2;
-  const cpw = wearCount > 0 ? Math.round(item.price / wearCount) : item.price;
+  const cpw = costPerWear(item.price, wearCount);
   const materialKey = 'material_key' in item ? (item.material_key ?? null) : null;
   const explicitSlotKey = 'slot_key' in item && item.slot_key ? item.slot_key : spec.slotKey;
   return {
@@ -597,7 +598,7 @@ function applyStandaloneGarmentPatch(
       body.is_favorite !== undefined ? Boolean(body.is_favorite) : existing.is_favorite,
     price: nextPrice,
     wear_count: nextWearCount,
-    cpw: nextWearCount > 0 ? Math.round(nextPrice / nextWearCount) : nextPrice,
+    cpw: costPerWear(nextPrice, nextWearCount),
     brand: body.brand !== undefined ? String(body.brand).trim().slice(0, 80) : existing.brand,
     size:
       body.size !== undefined ? String(body.size).trim().slice(0, 32) : String(existing.size || ''),
@@ -1094,9 +1095,9 @@ function computeStandaloneShoppingAnalysis(
 ) {
   const candidateName = String(body.candidate_name || '매장 촬영 새 옷');
   const category = String(body.category || 'top');
-  const subcategory = String(body.subcategory || 'knit');
-  const colorName = String(body.color_name || '네이비');
-  const colorHex = String(body.color_hex || '#1E273B');
+  const subcategory = String(body.subcategory || '');
+  const colorName = String(body.color_name ?? '').trim();
+  const colorHex = String(body.color_hex ?? '').trim();
   const price = Math.max(0, Number(body.price) || 0);
   const imageUrl = String(
     body.image_data || body.image_url || '/seed/store-navy-sweater.jpg'
@@ -1105,33 +1106,44 @@ function computeStandaloneShoppingAnalysis(
   const sameCat = closetItems.filter((g) => g.category === category);
   const scored = sameCat
     .map((item) => {
-      const subScore = item.subcategory === subcategory ? 45 : 22;
-      const cRatio = colorSimilarityScore(colorHex, item.color_hex) / 100;
-      const similarity = Math.min(98, subScore + Math.round(cRatio * 53));
-      const cpw =
-        item.wear_count > 0 ? Math.round(item.price / item.wear_count) : item.price;
-      return { ...item, similarity, cpw };
+      const subScore =
+        subcategory && item.subcategory === subcategory ? 45 : 22;
+      const cScore = colorSimilarityScore(colorHex, item.color_hex);
+      const colorCompared = cScore !== null;
+      const similarity = colorCompared
+        ? Math.min(98, subScore + Math.round((cScore / 100) * 53))
+        : Math.round((subScore / 45) * 80);
+      const cpw = costPerWear(item.price, item.wear_count);
+      return { ...item, similarity, cpw, colorCompared };
     })
     .sort((a, b) => b.similarity - a.similarity);
 
   const similarItems = scored.filter((i) => i.similarity >= 68);
+  const hasColorComparedMatch = similarItems.some((i) => i.colorCompared);
+  const topMatch = similarItems[0];
   const maxSimilarity = scored[0]?.similarity ?? 0;
 
   let verdict: 'buy' | 'consider' | 'skip' = 'buy';
   let confidenceLabel = '옷장 빈틈 채우기 · 구매 적극 지지';
   let headline = '내 옷장에 비슷한 옷이 없습니다. 사셔도 좋습니다!';
-  let summary = `현재 옷장에 ${colorName} 톤의 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.`;
+  let summary = colorName
+    ? `현재 옷장에 ${colorName} 톤의 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.`
+    : '현재 옷장에 동일 카테고리 중복 아이템이 없습니다. 옷장 활용도를 높여줄 선택입니다.';
 
-  if (similarItems.length >= 2 || maxSimilarity >= 86) {
+  if (hasColorComparedMatch && (similarItems.length >= 2 || maxSimilarity >= 86)) {
     verdict = 'skip';
     confidenceLabel = '중복 구매 주의 · 보유 아이템 활용 권장';
     headline = `내 옷장에 비슷한 옷이 ${similarItems.length}벌 있습니다 (최대 유사도 ${maxSimilarity}%)`;
-    summary = `'${similarItems[0]?.name || '보유 의류'}'와 색감·실루엣이 크게 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`;
-  } else if (similarItems.length === 1) {
+    summary = topMatch?.colorCompared
+      ? `'${topMatch.name || '보유 의류'}'와 색감·실루엣이 크게 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`
+      : `'${topMatch?.name || '보유 의류'}'와 종류·실루엣이 크게 겹칩니다. 기존 옷을 먼저 활용하시는 것을 권장합니다.`;
+  } else if (similarItems.length >= 1) {
     verdict = 'consider';
-    confidenceLabel = '비슷한 무드 1벌 보유 · 디테일 비교 권장';
-    headline = `비슷한 계열의 옷이 1벌 있습니다 (유사도 ${maxSimilarity}%)`;
-    summary = `보유 중인 '${similarItems[0]?.name || '보유 의류'}'과 같은 계열이지만 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`;
+    confidenceLabel = '비슷한 무드 보유 · 디테일 비교 권장';
+    headline = `비슷한 옷이 ${similarItems.length}벌 있습니다 (유사도 ${maxSimilarity}%)`;
+    summary = topMatch?.colorCompared
+      ? `보유 중인 '${topMatch.name || '보유 의류'}'과 같은 계열이지만 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`
+      : `보유 중인 '${topMatch?.name || '보유 의류'}'과 같은 종류입니다. 소재나 두께감이 다르다면 교차 착용용으로 고려해볼 만합니다.`;
   }
 
   const pairingPool = closetItems.filter((g) => g.category !== category).slice(0, 3);
@@ -1726,9 +1738,9 @@ export async function handleStandaloneApiFallback(
       ok: true,
       category,
       subcategory,
-      color_name: String(body.color_name || '블랙'),
-      color_hex: String(body.color_hex || '#1D1D1F'),
-      fabric: String(body.fabric || 'cotton'),
+      color_name: String(body.color_name ?? '블랙'),
+      color_hex: String(body.color_hex ?? '#1D1D1F'),
+      fabric: String(body.fabric ?? 'cotton'),
       slot_key: spec.slotKey,
       base_glb: spec.baseGlb,
       physics_preset: spec.physicsPreset,
@@ -1821,10 +1833,20 @@ export async function handleStandaloneApiFallback(
       resolvedStatus = normalized;
     }
     const targetCloset = String(body.closet_owner || activeUser?.defaultCloset || closet);
-    const category = String(body.category || 'top');
-    const subcategory = String(body.subcategory || category);
+    const category = String(body.category ?? '').trim();
+    if (!category) {
+      const err = createHttpError('카테고리를 선택해 주세요.', 400, 'CATEGORY_REQUIRED');
+      err.data = {
+        error: '카테고리를 선택해 주세요.',
+        errorEn: 'Please select a category.',
+        code: 'CATEGORY_REQUIRED',
+      };
+      throw err;
+    }
+    const subcategory = String(body.subcategory ?? '').trim();
     const spec = resolveManifestSlotAndGlb(category, subcategory);
     const price = Math.max(0, Number(body.price) || 0);
+    const wearCount = Math.max(0, Number(body.wear_count) || 0);
     const allCustom = loadCustomStandaloneGarments();
     const maxExistingId = allCustom.reduce((max, g) => Math.max(max, Number(g.id) || 0), 0);
     const created: GarmentRecord = {
@@ -1833,10 +1855,10 @@ export async function handleStandaloneApiFallback(
       name: String(body.name || '새 아이템').trim(),
       category,
       subcategory,
-      fabric: String(body.fabric || 'cotton'),
-      color_name: String(body.color_name || '블랙'),
-      color_hex: String(body.color_hex || '#1D1D1F'),
-      seasons: Array.isArray(body.seasons) ? body.seasons.map(String) : ['봄', '가을'],
+      fabric: String(body.fabric ?? '').trim(),
+      color_name: String(body.color_name ?? '').trim(),
+      color_hex: String(body.color_hex ?? '').trim(),
+      seasons: Array.isArray(body.seasons) ? body.seasons.map(String) : [],
       min_temp: Number(body.min_temp ?? 8),
       max_temp: Number(body.max_temp ?? 22),
       water_resistant: Boolean(body.water_resistant),
@@ -1846,8 +1868,8 @@ export async function handleStandaloneApiFallback(
       memo: String(body.notes || body.memo || ''),
       notes: String(body.notes || body.memo || ''),
       price,
-      wear_count: Math.max(0, Number(body.wear_count) || 0),
-      cpw: price,
+      wear_count: wearCount,
+      cpw: costPerWear(price, wearCount),
       is_favorite: false,
       status: resolvedStatus,
       image_url: String(
@@ -2271,7 +2293,7 @@ export async function handleStandaloneApiFallback(
       const createdAt = (g as { created_at?: string | null }).created_at ?? null;
       return {
         ...g,
-        cpw: wearCount > 0 ? Math.round(price / wearCount) : price,
+        cpw: costPerWear(price, wearCount),
         daysUnworn: computeDaysUnworn(
           { last_worn_date: g.last_worn_date, created_at: createdAt },
           nowMs
@@ -2279,8 +2301,8 @@ export async function handleStandaloneApiFallback(
       };
     });
     const cpwRanking = withDaysSinceWorn
-      .filter((g) => (Number(g.price) || 0) > 0)
-      .sort((a, b) => a.cpw - b.cpw);
+      .filter((g) => g.cpw !== null && Number.isFinite(g.cpw) && g.cpw > 0)
+      .sort((a, b) => (a.cpw ?? 0) - (b.cpw ?? 0));
     const bestValueItems = cpwRanking.filter((g) => isGarmentWorn(g)).slice(0, 6);
     const sleepingFromDates = selectSleepingGarments(
       withDaysSinceWorn.map((g) => g as unknown as Record<string, unknown>),

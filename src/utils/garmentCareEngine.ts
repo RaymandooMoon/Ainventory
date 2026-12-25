@@ -18,7 +18,7 @@ export type CareMapServiceType = 'dry_clean' | 'laundry' | 'alteration' | 'leath
 export interface GarmentCareProfile {
   washMethod: WashMethod;
   waterTempC: 0 | 30 | 40 | 60;
-  tumbleDry: TumbleDryPolicy;
+  tumbleDry?: TumbleDryPolicy;
   bleach: BleachPolicy;
   iron: IronPolicy;
   colorBleedRisk: ColorBleedRisk;
@@ -28,6 +28,25 @@ export interface GarmentCareProfile {
   careLabelImageUrl?: string | null;
   note?: string;
 }
+
+export type CareToggleKey = 'tumbleDry' | 'needsLaundryNet' | 'colorBleedRisk';
+
+export type CareFlagProfileInput =
+  | {
+      readonly washMethod?: unknown;
+      readonly waterTempC?: unknown;
+      readonly tumbleDry?: unknown;
+      readonly bleach?: unknown;
+      readonly iron?: unknown;
+      readonly colorBleedRisk?: unknown;
+      readonly colorGroup?: unknown;
+      readonly needsLaundryNet?: unknown;
+      readonly source?: unknown;
+      readonly careLabelImageUrl?: unknown;
+      readonly note?: unknown;
+    }
+  | null
+  | undefined;
 
 export type LaundryBucketKey =
   | 'dry_clean'
@@ -185,8 +204,10 @@ export function sanitizeGarmentCareProfile(
     fallback && typeof fallback === 'object' ? fallback : inferGarmentCareProfile({});
   const safeFallbackLabelUrl = sanitizeCareLabelImageUrl(safeFallback.careLabelImageUrl);
   if (!raw || typeof raw !== 'object') {
+    const { tumbleDry: fallbackTumble, ...restFallback } = safeFallback;
     return {
-      ...safeFallback,
+      ...restFallback,
+      ...(fallbackTumble && fallbackTumble !== 'allowed' ? { tumbleDry: fallbackTumble } : {}),
       careLabelImageUrl: safeFallbackLabelUrl,
     };
   }
@@ -213,10 +234,16 @@ export function sanitizeGarmentCareProfile(
         ? sanitizeCareLabelImageUrl(raw.care_label_image_url)
         : null;
 
+  const tumbleDry: TumbleDryPolicy | undefined = VALID_TUMBLE.has(tumbleRaw)
+    ? tumbleRaw
+    : safeFallback.tumbleDry === 'allowed'
+      ? undefined
+      : safeFallback.tumbleDry;
+
   return {
     washMethod,
     waterTempC: normalizeTemp(raw.waterTempC ?? raw.water_temp_c, defaultTemp),
-    tumbleDry: VALID_TUMBLE.has(tumbleRaw) ? tumbleRaw : safeFallback.tumbleDry,
+    ...(tumbleDry ? { tumbleDry } : {}),
     bleach: VALID_BLEACH.has(bleachRaw) ? bleachRaw : safeFallback.bleach,
     iron: VALID_IRON.has(ironRaw) ? ironRaw : safeFallback.iron,
     colorBleedRisk: VALID_BLEED.has(bleedRaw) ? bleedRaw : safeFallback.colorBleedRisk,
@@ -350,11 +377,11 @@ export function inferGarmentCareProfile(garment: Record<string, any> | null | un
   }
 
   // 6. Standard Cotton / Poly / Tee / Shirt / Socks / Underwear
+  // Leave tumbleDry unset when care data was not read rather than assuming tumble-dry is allowed.
   const isDelicateUnderwear = /underwear|속옷|팬티|티팬티|t팬티|양말|socks/.test(text);
-  return {
+  const profile: GarmentCareProfile = {
     washMethod: 'machine_normal',
     waterTempC: 30,
-    tumbleDry: isDelicateUnderwear ? 'low_heat' : 'allowed',
     bleach: colorGroup === 'white_light' ? 'oxygen_only' : 'no_bleach',
     iron: 'allowed',
     colorBleedRisk,
@@ -362,6 +389,10 @@ export function inferGarmentCareProfile(garment: Record<string, any> | null | un
     needsLaundryNet: isDelicateUnderwear,
     source: 'inferred',
   };
+  if (isDelicateUnderwear) {
+    profile.tumbleDry = 'low_heat';
+  }
+  return profile;
 }
 
 /**
@@ -418,12 +449,70 @@ export function getTumbleDryLabel(policy: TumbleDryPolicy, lang = 'ko'): string 
   return lang === 'en' ? map[policy].en : map[policy].ko;
 }
 
-export function formatCareSummaryTokens(profile: GarmentCareProfile, lang = 'ko'): string[] {
-  const tokens: string[] = [getWashMethodLabel(profile.washMethod, lang)];
-  if (profile.waterTempC > 0) {
+export function getCareFieldState(
+  profile: CareFlagProfileInput,
+  field: CareToggleKey
+): 'no_tumble' | 'low_heat' | 'allowed' | 'needed' | 'not_needed' | 'high' | 'medium' | 'low' | 'unknown' {
+  if (!profile || typeof profile !== 'object') return 'unknown';
+  if (field === 'tumbleDry') {
+    if (profile.tumbleDry === 'no_tumble_flat' || profile.tumbleDry === 'no_tumble_hang') {
+      return 'no_tumble';
+    }
+    if (profile.tumbleDry === 'low_heat') return 'low_heat';
+    if (profile.tumbleDry === 'allowed') return 'allowed';
+    return 'unknown';
+  }
+  if (field === 'needsLaundryNet') {
+    if (profile.needsLaundryNet === true) return 'needed';
+    if (profile.needsLaundryNet === false) return 'not_needed';
+    return 'unknown';
+  }
+  if (profile.colorBleedRisk === 'high') return 'high';
+  if (profile.colorBleedRisk === 'medium') return 'medium';
+  if (profile.colorBleedRisk === 'low') return 'low';
+  return 'unknown';
+}
+
+export function getCareFieldLabel(
+  profile: CareFlagProfileInput,
+  field: CareToggleKey,
+  lang = 'ko'
+): string {
+  const state = getCareFieldState(profile, field);
+  if (field === 'tumbleDry') {
+    if (state === 'no_tumble') return tx(lang, '건조기 금지', 'No Tumble Dry ON');
+    if (state === 'low_heat') return tx(lang, '저온 건조', 'Low Heat Dry');
+    if (state === 'allowed') return tx(lang, '건조기 가능', 'Tumble Dry OK');
+    return tx(lang, '건조기: 확인 안 됨', 'Dryer: Not checked');
+  }
+  if (field === 'needsLaundryNet') {
+    if (state === 'needed') return tx(lang, '세탁망 권장', 'Mesh Bag ON');
+    if (state === 'not_needed') return tx(lang, '세탁망 불필요', 'No Mesh Bag');
+    return tx(lang, '세탁망: 확인 안 됨', 'Mesh bag: Not checked');
+  }
+  if (state === 'high') return tx(lang, '이염 주의', 'Color Bleed Risk ON');
+  if (state === 'medium') return tx(lang, '이염 위험 보통', 'Medium Bleed Risk');
+  if (state === 'low') return tx(lang, '이염 위험 낮음', 'Low Bleed Risk');
+  return tx(lang, '이염: 확인 안 됨', 'Color bleed: Not checked');
+}
+
+export function getNextTumbleDryPolicy(current: unknown): TumbleDryPolicy {
+  if (current === 'no_tumble_flat' || current === 'no_tumble_hang') return 'low_heat';
+  if (current === 'low_heat') return 'allowed';
+  return 'no_tumble_flat';
+}
+
+export function formatCareSummaryTokens(profile: Partial<GarmentCareProfile>, lang = 'ko'): string[] {
+  const tokens: string[] = [];
+  if (profile.washMethod && VALID_WASH_METHODS.has(profile.washMethod)) {
+    tokens.push(getWashMethodLabel(profile.washMethod, lang));
+  }
+  if (typeof profile.waterTempC === 'number' && profile.waterTempC > 0) {
     tokens.push(lang === 'en' ? `${profile.waterTempC}°C` : `물온도 ${profile.waterTempC}°C`);
   }
-  tokens.push(getTumbleDryLabel(profile.tumbleDry, lang));
+  if (profile.tumbleDry && VALID_TUMBLE.has(profile.tumbleDry)) {
+    tokens.push(getTumbleDryLabel(profile.tumbleDry, lang));
+  }
   if (profile.needsLaundryNet) {
     tokens.push(lang === 'en' ? 'Mesh Bag' : '세탁망 권장');
   }

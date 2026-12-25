@@ -76,8 +76,9 @@ import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
   formatCareSummaryTokens,
-  inferGarmentCareProfile,
-  sanitizeGarmentCareProfile,
+  getCareFieldLabel,
+  getCareFieldState,
+  getNextTumbleDryPolicy,
 } from '../utils/garmentCareEngine.ts';
 import {
   buildGarmentFitSummaryTokens,
@@ -221,12 +222,12 @@ function AddGarmentForm({
   );
 
   // Step 1: Core attributes
-  const [category, setCategory] = useState(() => initialDraft?.category ?? 'bottom');
-  const [subcategory, setSubcategory] = useState(() => initialDraft?.subcategory ?? 'trousers');
+  const [category, setCategory] = useState(() => initialDraft?.category ?? '');
+  const [subcategory, setSubcategory] = useState(() => initialDraft?.subcategory ?? '');
   const [name, setName] = useState(() => initialDraft?.name ?? '');
-  const [colorName, setColorName] = useState(() => initialDraft?.colorName ?? '차콜');
-  const [colorHex, setColorHex] = useState(() => initialDraft?.colorHex ?? '#3B3D42');
-  const [material, setMaterial] = useState(() => initialDraft?.material ?? 'Cotton');
+  const [colorName, setColorName] = useState(() => initialDraft?.colorName ?? '');
+  const [colorHex, setColorHex] = useState(() => initialDraft?.colorHex ?? '');
+  const [material, setMaterial] = useState(() => initialDraft?.material ?? '');
   const [textureFeel, setTextureFeel] = useState(() => initialDraft?.textureFeel ?? 'soft');
   const [fit, setFit] = useState(() => initialDraft?.fit ?? 'relaxed');
   const [hasStrap, setHasStrap] = useState(() =>
@@ -239,9 +240,7 @@ function AddGarmentForm({
   // Step 2: Wearing details, seasons, mood, fit note
   const [garmentDetails, setGarmentDetails] = useState(() => initialDraft?.garmentDetails ?? {});
   const [seasons, setSeasons] = useState(() =>
-    Array.isArray(initialDraft?.seasons) && initialDraft.seasons.length > 0
-      ? [...initialDraft.seasons]
-      : ['봄', '가을']
+    Array.isArray(initialDraft?.seasons) ? [...initialDraft.seasons] : []
   );
   const [thickness, setThickness] = useState(() => initialDraft?.thickness ?? 'medium');
   const [waterResistant, setWaterResistant] = useState(() =>
@@ -393,42 +392,6 @@ function AddGarmentForm({
     officialSourceUrl,
   ]);
 
-  const effectiveCareProfile = useMemo(() => {
-    const inferred = inferGarmentCareProfile({
-      name,
-      category,
-      subcategory,
-      fabric: material,
-      material_composition: materialComposition,
-      color_name: colorName,
-      color_hex: colorHex,
-      care_tip: careTip,
-    });
-    if (careProfileOverride) {
-      return sanitizeGarmentCareProfile(
-        {
-          ...careProfileOverride,
-          ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
-        },
-        inferred
-      );
-    }
-    return careLabelPreview
-      ? { ...inferred, careLabelImageUrl: careLabelPreview }
-      : inferred;
-  }, [
-    name,
-    category,
-    subcategory,
-    material,
-    materialComposition,
-    colorName,
-    colorHex,
-    careTip,
-    careProfileOverride,
-    careLabelPreview,
-  ]);
-
   const markDirty = (field) => {
     dirtyFieldsRef.current.add(field);
   };
@@ -455,15 +418,14 @@ function AddGarmentForm({
   const handleSelectCategory = (nextCat, userTriggered = true) => {
     if (userTriggered) markDirty('category');
     setCategory(nextCat);
+    if (!userTriggered) return;
     if (nextCat === 'accessory') {
       setSubcategory('bag');
       const inferred = inferBagCarrySpec({ category: 'accessory', subcategory: 'bag' });
       setHasStrap(Boolean(inferred.has_strap));
       setBagCarryStyle(inferred.bag_carry_style || 'shoulder');
-      if (userTriggered && !dirtyFieldsRef.current.has('material')) setMaterial('Leather');
     } else if (nextCat === 'jewelry') {
       setSubcategory('necklace');
-      if (userTriggered && !dirtyFieldsRef.current.has('material')) setMaterial('18K Yellow Gold');
     } else {
       const defaults = SUBCATEGORY_OPTIONS_BY_CATEGORY[nextCat];
       if (defaults?.[0]) setSubcategory(defaults[0].key);
@@ -743,31 +705,50 @@ function AddGarmentForm({
           }),
         });
         if (!mountedRef.current || cutoutRunIdRef.current !== runId) return;
-        const a = res?.analysis;
+        const a = /** @type {Record<string, any> | null | undefined} */ (res?.analysis);
         if (!a) {
           setAnalysisStatus('fallback');
           return;
         }
 
         const dirty = dirtyFieldsRef.current;
-        if (!dirty.has('category') && a.category) {
-          handleSelectCategory(a.category, false);
+        if (!dirty.has('category')) {
+          if (a.category) handleSelectCategory(a.category, false);
+          else if ('category' in a) setCategory('');
         }
-        if (!dirty.has('subcategory') && a.subcategory) {
-          setSubcategory(a.subcategory);
+        if (!dirty.has('subcategory')) {
+          if (typeof a.subcategory === 'string' && a.subcategory.trim()) {
+            setSubcategory(a.subcategory.trim());
+          } else if ('subcategory' in a) {
+            setSubcategory('');
+          }
         }
         if (!dirty.has('name')) {
           const suggested = lang === 'en' ? a.name_en || a.name_ko : a.name_ko || a.name_en;
           if (suggested) setName(suggested);
         }
         if (!dirty.has('color')) {
-          if (a.color_name) setColorName(a.color_name);
-          if (a.color_hex) setColorHex(a.color_hex);
+          if ('color_name' in a) {
+            setColorName(typeof a.color_name === 'string' ? a.color_name.trim() : '');
+          } else if (a.color_name) {
+            setColorName(a.color_name);
+          }
+          if ('color_hex' in a) {
+            setColorHex(typeof a.color_hex === 'string' ? a.color_hex.trim() : '');
+          } else if (a.color_hex) {
+            setColorHex(a.color_hex);
+          }
         }
-        if (!dirty.has('material') && a.material) setMaterial(a.material);
+        if (!dirty.has('material')) {
+          if ('material' in a) {
+            setMaterial(typeof a.material === 'string' ? a.material.trim() : '');
+          } else if (a.material) {
+            setMaterial(a.material);
+          }
+        }
         if (!dirty.has('textureFeel') && a.texture_feel) setTextureFeel(a.texture_feel);
         if (!dirty.has('fit') && a.fit) setFit(a.fit);
-        if (!dirty.has('seasons') && Array.isArray(a.seasons) && a.seasons.length > 0) {
+        if (!dirty.has('seasons') && Array.isArray(a.seasons)) {
           setSeasons(a.seasons);
         }
         if (!dirty.has('thickness') && a.thickness) setThickness(a.thickness);
@@ -788,26 +769,45 @@ function AddGarmentForm({
         }
         if (!dirty.has('careTip') && a.care_tip) setCareTip(a.care_tip);
         if (!dirty.has('careProfile') && a.care_profile && typeof a.care_profile === 'object') {
-          const inferredCareFallback = inferGarmentCareProfile({
-            name: lang === 'en' ? a.name_en || a.name_ko : a.name_ko || a.name_en,
-            category: a.category,
-            subcategory: a.subcategory,
-            fabric: a.material,
-            material_composition: a.material_composition,
-            color_name: a.color_name,
-            color_hex: a.color_hex,
-            care_tip: a.care_tip,
-          });
-          setCareProfileOverride(
-            sanitizeGarmentCareProfile(
-              {
-                ...a.care_profile,
-                source: careLabelPreview ? 'care_label_scan' : a.care_profile.source || 'inferred',
-                ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
-              },
-              inferredCareFallback
+          const rawCp = a.care_profile;
+          const nextCare = {
+            ...(['dry_clean_only', 'hand_wash', 'wool_delicate', 'machine_normal', 'spot_clean'].includes(
+              rawCp.washMethod
             )
-          );
+              ? { washMethod: rawCp.washMethod }
+              : {}),
+            ...(rawCp.waterTempC !== null &&
+            rawCp.waterTempC !== undefined &&
+            rawCp.waterTempC !== '' &&
+            typeof rawCp.waterTempC !== 'boolean' &&
+            [0, 30, 40, 60].includes(Number(rawCp.waterTempC))
+              ? { waterTempC: Number(rawCp.waterTempC) }
+              : {}),
+            ...(['allowed', 'low_heat', 'no_tumble_flat', 'no_tumble_hang'].includes(rawCp.tumbleDry)
+              ? { tumbleDry: rawCp.tumbleDry }
+              : {}),
+            ...(['allowed', 'oxygen_only', 'no_bleach'].includes(rawCp.bleach)
+              ? { bleach: rawCp.bleach }
+              : {}),
+            ...(['allowed', 'low_cloth', 'no_iron'].includes(rawCp.iron)
+              ? { iron: rawCp.iron }
+              : {}),
+            ...(['high', 'medium', 'low'].includes(rawCp.colorBleedRisk)
+              ? { colorBleedRisk: rawCp.colorBleedRisk }
+              : {}),
+            ...(['white_light', 'dark_vivid', 'denim_indigo'].includes(rawCp.colorGroup)
+              ? { colorGroup: rawCp.colorGroup }
+              : {}),
+            ...(typeof rawCp.needsLaundryNet === 'boolean'
+              ? { needsLaundryNet: rawCp.needsLaundryNet }
+              : {}),
+          };
+          if (Object.keys(nextCare).length > 0) {
+            setCareProfileOverride({
+              ...nextCare,
+              source: rawCp.source === 'care_label_scan' ? 'care_label_scan' : 'inferred',
+            });
+          }
         }
 
         if (a.background_quality?.hasClutterOrBodyPart) {
@@ -815,19 +815,30 @@ function AddGarmentForm({
           setNeedsStudioBack(true);
         }
 
+        const missingFields = Array.isArray(a.missing_fields)
+          ? a.missing_fields
+          : Array.isArray(res?.missing_fields)
+            ? res.missing_fields
+            : [];
         setAnalysisStatus('ready');
         setAnalysisNote(
-          a.has_tag_images
+          missingFields.length > 0
             ? tx(
                 lang,
-                '앞·뒤 사진과 탭 정보를 바탕으로 기본값을 채웠어요.',
-                'Pre-filled defaults from front, back, and tag photos.'
+                '일부 항목을 사진에서 읽지 못했어요. 빈 칸을 직접 선택해 주세요.',
+                "Couldn't read some details from the photo. Please pick the blank fields."
               )
-            : tx(
-                lang,
-                '앞·뒤 사진을 분석해 기본값을 채웠어요. 수정이 필요한 항목만 눌러 변경해 주세요.',
-                'Pre-filled defaults from front & back photos. Tap any field to adjust.'
-              )
+            : a.has_tag_images
+              ? tx(
+                  lang,
+                  '앞·뒤 사진과 탭 정보를 바탕으로 기본값을 채웠어요.',
+                  'Pre-filled defaults from front, back, and tag photos.'
+                )
+              : tx(
+                  lang,
+                  '앞·뒤 사진을 분석해 기본값을 채웠어요. 수정이 필요한 항목만 눌러 변경해 주세요.',
+                  'Pre-filled defaults from front & back photos. Tap any field to adjust.'
+                )
         );
 
         // Track C: Trigger Official Web Product Lookup when tags or identifiable brand/code exist
@@ -1075,14 +1086,19 @@ function AddGarmentForm({
       return;
     }
 
+    const catOption = categoryOptions.find((opt) => opt.key === category);
+    if (!catOption) {
+      showToast?.(tx(lang, '카테고리를 선택해 주세요.', 'Please pick a category.'));
+      setStep(1);
+      return;
+    }
+
     const fallbackLabel = `${colorName} ${material}`.trim() || tx(lang, '새 아이템', 'New Garment');
     const trimmedName = name.trim() || fallbackLabel;
 
     setSubmitting(true);
     try {
-      const catOption =
-        categoryOptions.find((opt) => opt.key === category) || categoryOptions[0];
-      const resolvedSubcategory = subcategory || catOption.defaultSubcategory;
+      const resolvedSubcategory = subcategory.trim();
       const targetOwner = !activeCloset || activeCloset === 'all' ? 'sample' : activeCloset;
       const tempRange = computeTemperatureRange(seasons, thickness);
 
@@ -1104,12 +1120,12 @@ function AddGarmentForm({
           brand: brand.trim(),
           category: catOption.key,
           subcategory: resolvedSubcategory,
-          fabric: material,
+          fabric: material.trim(),
           fit,
           texture_feel: textureFeel,
           material_composition: materialComposition.trim(),
-          color_hex: colorHex,
-          color_name: colorName.trim() || '차콜',
+          color_hex: colorHex.trim(),
+          color_name: colorName.trim(),
           seasons,
           thickness,
           min_temp: tempRange.min_temp,
@@ -1127,10 +1143,16 @@ function AddGarmentForm({
           notes: fitNote.trim(),
           garment_details: {
             ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            care_profile: {
-              ...effectiveCareProfile,
-              ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
-            },
+            ...(careProfileOverride
+              ? {
+                  care_profile: {
+                    ...careProfileOverride,
+                    ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
+                  },
+                }
+              : careLabelPreview
+                ? { care_label_image_url: careLabelPreview }
+                : {}),
           },
           official_source_url: officialSourceUrl.trim(),
           ownership_scope: isSharedCloset && !isWishlistTarget ? ownershipScope : 'personal',
@@ -1948,14 +1970,18 @@ function AddGarmentForm({
                 <div className="hig-field-label-row">
                   <label className="hig-field-label">{tx(lang, '색상', 'Color')}</label>
                   <label className="hig-color-picker-trigger">
-                    <span
-                      className="hig-detail-color-dot"
-                      style={{ backgroundColor: colorHex }}
-                    />
-                    <span className="tabular-nums">{colorName || colorHex}</span>
+                    {colorHex && (
+                      <span
+                        className="hig-detail-color-dot"
+                        style={{ backgroundColor: colorHex }}
+                      />
+                    )}
+                    <span className="tabular-nums">
+                      {colorName || colorHex || tx(lang, '선택 안 함', 'Not set')}
+                    </span>
                     <input
                       type="color"
-                      value={colorHex}
+                      value={/^#[0-9a-fA-F]{6}$/.test(colorHex) ? colorHex : '#000000'}
                       aria-label={tx(lang, '직접 색상 선택', 'Pick custom color')}
                       onChange={(e) => {
                         markDirty('color');
@@ -2643,7 +2669,10 @@ function AddGarmentForm({
                       {tx(lang, '세탁 기준 자동 구조화', 'Structured Laundry Care')}
                     </div>
                     <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5 leading-snug">
-                      {formatCareSummaryTokens(effectiveCareProfile, lang).join(' · ')}
+                      {careProfileOverride
+                        ? formatCareSummaryTokens(careProfileOverride, lang).join(' · ') ||
+                          tx(lang, '세탁 정보 확인 전', 'Care info not set')
+                        : tx(lang, '세탁 정보 확인 전', 'Care info not set')}
                     </p>
                   </div>
                   {careLabelPreview && (
@@ -2667,7 +2696,7 @@ function AddGarmentForm({
                       { key: 'machine_normal', ko: '일반 세탁', en: 'Normal Wash' },
                       { key: 'spot_clean', ko: '부분 케어', en: 'Spot Clean' },
                     ].map((opt) => {
-                      const active = effectiveCareProfile.washMethod === opt.key;
+                      const active = careProfileOverride?.washMethod === opt.key;
                       return (
                         <button
                           key={opt.key}
@@ -2676,20 +2705,18 @@ function AddGarmentForm({
                             markDirty('careProfile');
                             triggerHaptic('selection');
                             setCareProfileOverride({
-                              ...effectiveCareProfile,
+                              ...(careProfileOverride || {}),
                               washMethod: opt.key,
-                              waterTempC:
-                                opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
-                                  ? 0
-                                  : opt.key === 'wool_delicate' || opt.key === 'hand_wash'
-                                    ? 30
-                                    : effectiveCareProfile.waterTempC || 40,
-                              tumbleDry:
-                                opt.key === 'dry_clean_only' ||
-                                opt.key === 'wool_delicate' ||
-                                opt.key === 'hand_wash'
-                                  ? 'no_tumble_flat'
-                                  : effectiveCareProfile.tumbleDry,
+                              ...(opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
+                                ? { waterTempC: 0 }
+                                : opt.key === 'wool_delicate' || opt.key === 'hand_wash'
+                                  ? { waterTempC: 30 }
+                                  : {}),
+                              ...(opt.key === 'dry_clean_only' ||
+                              opt.key === 'wool_delicate' ||
+                              opt.key === 'hand_wash'
+                                ? { tumbleDry: 'no_tumble_flat' }
+                                : {}),
                               source: 'user_edited',
                             });
                           }}
@@ -2709,74 +2736,69 @@ function AddGarmentForm({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    data-care-toggle="tumbleDry"
+                    data-care-state={getCareFieldState(careProfileOverride, 'tumbleDry')}
                     onClick={() => {
                       markDirty('careProfile');
                       triggerHaptic('selection');
-                      const isNoTumble =
-                        effectiveCareProfile.tumbleDry === 'no_tumble_flat' ||
-                        effectiveCareProfile.tumbleDry === 'no_tumble_hang';
                       setCareProfileOverride({
-                        ...effectiveCareProfile,
-                        tumbleDry: isNoTumble ? 'low_heat' : 'no_tumble_flat',
+                        ...(careProfileOverride || {}),
+                        tumbleDry: getNextTumbleDryPolicy(careProfileOverride?.tumbleDry),
                         source: 'user_edited',
                       });
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
-                      effectiveCareProfile.tumbleDry === 'no_tumble_flat' ||
-                      effectiveCareProfile.tumbleDry === 'no_tumble_hang'
+                      getCareFieldState(careProfileOverride, 'tumbleDry') === 'no_tumble'
                         ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
                         : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
                     }`}
                   >
-                    {effectiveCareProfile.tumbleDry === 'no_tumble_flat' ||
-                    effectiveCareProfile.tumbleDry === 'no_tumble_hang'
-                      ? tx(lang, '건조기 금지', 'No Tumble Dry ON')
-                      : tx(lang, '건조기 가능', 'Tumble Dry OK')}
+                    {getCareFieldLabel(careProfileOverride, 'tumbleDry', lang)}
                   </button>
 
                   <button
                     type="button"
+                    data-care-toggle="needsLaundryNet"
+                    data-care-state={getCareFieldState(careProfileOverride, 'needsLaundryNet')}
                     onClick={() => {
                       markDirty('careProfile');
                       triggerHaptic('selection');
                       setCareProfileOverride({
-                        ...effectiveCareProfile,
-                        needsLaundryNet: !effectiveCareProfile.needsLaundryNet,
+                        ...(careProfileOverride || {}),
+                        needsLaundryNet: careProfileOverride?.needsLaundryNet !== true,
                         source: 'user_edited',
                       });
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
-                      effectiveCareProfile.needsLaundryNet
+                      getCareFieldState(careProfileOverride, 'needsLaundryNet') === 'needed'
                         ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
                         : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
                     }`}
                   >
-                    {effectiveCareProfile.needsLaundryNet
-                      ? tx(lang, '세탁망 권장', 'Mesh Bag ON')
-                      : tx(lang, '세탁망 불필요', 'No Mesh Bag')}
+                    {getCareFieldLabel(careProfileOverride, 'needsLaundryNet', lang)}
                   </button>
 
                   <button
                     type="button"
+                    data-care-toggle="colorBleedRisk"
+                    data-care-state={getCareFieldState(careProfileOverride, 'colorBleedRisk')}
                     onClick={() => {
                       markDirty('careProfile');
                       triggerHaptic('selection');
                       setCareProfileOverride({
-                        ...effectiveCareProfile,
+                        ...(careProfileOverride || {}),
                         colorBleedRisk:
-                          effectiveCareProfile.colorBleedRisk === 'high' ? 'low' : 'high',
+                          careProfileOverride?.colorBleedRisk === 'high' ? 'low' : 'high',
                         source: 'user_edited',
                       });
                     }}
                     className={`min-h-[36px] px-3 rounded-lg text-[11px] font-medium border transition-colors ${
-                      effectiveCareProfile.colorBleedRisk === 'high'
+                      getCareFieldState(careProfileOverride, 'colorBleedRisk') === 'high'
                         ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white'
                         : 'bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 border-black/10 dark:border-white/12'
                     }`}
                   >
-                    {effectiveCareProfile.colorBleedRisk === 'high'
-                      ? tx(lang, '이염 주의', 'Color Bleed Risk ON')
-                      : tx(lang, '이염 위험 낮음', 'Low Bleed Risk')}
+                    {getCareFieldLabel(careProfileOverride, 'colorBleedRisk', lang)}
                   </button>
                 </div>
               </div>

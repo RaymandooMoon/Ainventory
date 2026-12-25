@@ -1,0 +1,533 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BATCH_CATEGORY_OPTIONS,
+  BATCH_NEEDS_REVIEW_MESSAGE,
+  applyBatchRowCategorySelection,
+  applyVisionAnalysisResult,
+  buildBatchGarmentPayload,
+  buildBatchRowMutationId,
+  createBatchRowAttemptStore,
+  createEmptyBatchRow,
+  executeBatchRowSaveAttempt,
+  formatBatchSubmitMessage,
+  getBatchRowCounts,
+  getSubmittableBatchRows,
+  isBatchRowSubmittable,
+  isDefiniteClientRefusal,
+  isOfflineQueuedGarmentResponse,
+  markBatchRowQueued,
+  markBatchRowReadFailed,
+  markBatchRowSaveFailed,
+  markBatchRowSaved,
+  nextBatchCategoryInCycle,
+  parseVisionCategory,
+  shouldCloseBatchSheetAfterSubmit,
+} from '../../src/services/batchUploadRows.ts';
+import { WARDROBE_CATEGORY_OPTIONS } from '../../src/contracts/carbonDesignContract.ts';
+
+test('parseVisionCategory maps known categories and returns null instead of guessing', () => {
+  assert.equal(parseVisionCategory('outer'), 'outer');
+  assert.equal(parseVisionCategory('Outerwear'), 'outer');
+  assert.equal(parseVisionCategory('top'), 'top');
+  assert.equal(parseVisionCategory('dress'), 'top');
+  assert.equal(parseVisionCategory('bottoms'), 'bottom');
+  assert.equal(parseVisionCategory('footwear'), 'shoes');
+  assert.equal(parseVisionCategory('accessories'), 'accessory');
+  assert.equal(parseVisionCategory('jewelry'), 'accessory');
+
+  assert.equal(parseVisionCategory(''), null);
+  assert.equal(parseVisionCategory('   '), null);
+  assert.equal(parseVisionCategory(null), null);
+  assert.equal(parseVisionCategory(undefined), null);
+  assert.equal(parseVisionCategory('unknown-type'), null);
+});
+
+test('BATCH_CATEGORY_OPTIONS reuses the app category keys', () => {
+  assert.deepEqual(
+    BATCH_CATEGORY_OPTIONS.map((c) => c.key),
+    WARDROBE_CATEGORY_OPTIONS.map((c) => c.key)
+  );
+});
+
+test('createEmptyBatchRow starts with no invented attributes', () => {
+  const row = createEmptyBatchRow({
+    id: 'batch-1',
+    fileName: 'coat.jpg',
+    preparingLabel: 'Preparing',
+  });
+  assert.equal(row.status, 'processing');
+  assert.equal(row.category, null);
+  assert.equal(row.subcategory, '');
+  assert.equal(row.colorName, '');
+  assert.equal(row.colorHex, '');
+  assert.equal(row.fabric, '');
+  assert.deepEqual(row.seasons, []);
+  assert.equal(row.name, '');
+  assert.equal(row.brand, '');
+});
+
+test('failed or empty vision analysis marks row needs_review with empty attributes and exact copy', () => {
+  const base = createEmptyBatchRow({
+    id: 'row-fail',
+    fileName: 'photo.jpg',
+    preparingLabel: 'Preparing',
+  });
+
+  for (const analysis of [null, undefined, {}, { category: '  ', color_name: '   ' }, { category: 'mystery' }]) {
+    const koRow = applyVisionAnalysisResult(base, {
+      cutoutUrl: 'data:image/webp;base64,abc',
+      analysis,
+      lang: 'ko',
+    });
+    assert.equal(koRow.status, 'needs_review');
+    assert.equal(koRow.failureKind, 'analysis');
+    assert.equal(koRow.errorMessage, BATCH_NEEDS_REVIEW_MESSAGE.ko);
+    assert.equal(koRow.category, null);
+    assert.equal(koRow.subcategory, '');
+    assert.equal(koRow.colorName, '');
+    assert.equal(koRow.colorHex, '');
+    assert.equal(koRow.fabric, '');
+    assert.deepEqual(koRow.seasons, []);
+    assert.equal(koRow.name, '');
+
+    const enRow = applyVisionAnalysisResult(base, {
+      cutoutUrl: 'data:image/webp;base64,abc',
+      analysis,
+      lang: 'en',
+    });
+    assert.equal(enRow.status, 'needs_review');
+    assert.equal(enRow.errorMessage, BATCH_NEEDS_REVIEW_MESSAGE.en);
+  }
+});
+
+test('partial vision analysis leaves missing fields empty and requires category before ready', () => {
+  const base = createEmptyBatchRow({
+    id: 'row-partial',
+    fileName: 'jacket.jpg',
+    preparingLabel: 'Preparing',
+  });
+
+  const missingCategory = applyVisionAnalysisResult(base, {
+    cutoutUrl: 'data:image/webp;base64,abc',
+    analysis: { color_name: '네이비', brand: 'Studio' },
+    lang: 'ko',
+  });
+  assert.equal(missingCategory.status, 'needs_review');
+  assert.equal(missingCategory.category, null);
+  assert.equal(missingCategory.colorName, '네이비');
+  assert.equal(missingCategory.brand, 'Studio');
+  assert.equal(missingCategory.colorHex, '');
+  assert.equal(missingCategory.fabric, '');
+  assert.deepEqual(missingCategory.seasons, []);
+
+  const hasCategoryOnly = applyVisionAnalysisResult(base, {
+    cutoutUrl: 'data:image/webp;base64,abc',
+    analysis: { category: 'outer', name_ko: '트렌치 코트' },
+    lang: 'ko',
+  });
+  assert.equal(hasCategoryOnly.status, 'ready');
+  assert.equal(hasCategoryOnly.category, 'outer');
+  assert.equal(hasCategoryOnly.name, '트렌치 코트');
+  assert.equal(hasCategoryOnly.subcategory, '');
+  assert.equal(hasCategoryOnly.colorName, '');
+  assert.equal(hasCategoryOnly.colorHex, '');
+  assert.equal(hasCategoryOnly.fabric, '');
+  assert.deepEqual(hasCategoryOnly.seasons, []);
+});
+
+test('picking a category makes needs_review ready without inventing colour, material, or season', () => {
+  const reviewRow = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'r1', fileName: 'a.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,aaa', analysis: null, lang: 'en' }
+  );
+  assert.equal(getBatchRowCounts([reviewRow]).submitCount, 0);
+  assert.equal(isBatchRowSubmittable(reviewRow), false);
+
+  const selected = applyBatchRowCategorySelection(reviewRow, 'bottom', 'en');
+  assert.equal(selected.status, 'ready');
+  assert.equal(selected.category, 'bottom');
+  assert.equal(selected.subcategory, '');
+  assert.equal(selected.colorName, '');
+  assert.equal(selected.colorHex, '');
+  assert.equal(selected.fabric, '');
+  assert.deepEqual(selected.seasons, []);
+  assert.equal(selected.errorMessage, undefined);
+  assert.equal(getBatchRowCounts([selected]).submitCount, 1);
+
+  // Switching category on a ready row with an analyzed subcategory clears the mismatched subcategory.
+  const withSub = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'r2', fileName: 'b.jpg', preparingLabel: 'Preparing' }),
+    {
+      cutoutUrl: 'data:image/webp;base64,bbb',
+      analysis: { category: 'outer', subcategory: 'coat' },
+      lang: 'ko',
+    }
+  );
+  const switched = applyBatchRowCategorySelection(withSub, 'shoes', 'ko');
+  assert.equal(switched.category, 'shoes');
+  assert.equal(switched.subcategory, '');
+  assert.equal(nextBatchCategoryInCycle(null), BATCH_CATEGORY_OPTIONS[0].key);
+  assert.equal(nextBatchCategoryInCycle('accessory'), BATCH_CATEGORY_OPTIONS[0].key);
+
+  // Changing category on a save-failed row keeps its save-error status so it remains retryable.
+  const saveFailed = markBatchRowSaveFailed(selected, 'Server error', 'en');
+  const recategorized = applyBatchRowCategorySelection(saveFailed, 'outer', 'en');
+  assert.equal(recategorized.status, 'error');
+  assert.equal(recategorized.failureKind, 'save');
+  assert.equal(recategorized.errorMessage, 'Server error');
+});
+
+test('counts and submit list include ready plus save-failed rows and exclude saved, in-flight, review, processing, and read-failed rows', () => {
+  const ready = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'ready', fileName: '1.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,1', analysis: { category: 'top' }, lang: 'ko' }
+  );
+  const saveFailed = markBatchRowSaveFailed(
+    applyVisionAnalysisResult(
+      createEmptyBatchRow({ id: 'save_err', fileName: '2.jpg', preparingLabel: 'Preparing' }),
+      { cutoutUrl: 'data:image/webp;base64,2', analysis: { category: 'bottom' }, lang: 'ko' }
+    ),
+    '일시적 오류',
+    'ko'
+  );
+  const saved = markBatchRowSaved(
+    applyVisionAnalysisResult(
+      createEmptyBatchRow({ id: 'saved', fileName: '3.jpg', preparingLabel: 'Preparing' }),
+      { cutoutUrl: 'data:image/webp;base64,3', analysis: { category: 'shoes' }, lang: 'ko' }
+    ),
+    'ko'
+  );
+  const needsReview = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'review', fileName: '4.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,4', analysis: null, lang: 'ko' }
+  );
+  const processing = createEmptyBatchRow({
+    id: 'proc',
+    fileName: '5.jpg',
+    preparingLabel: 'Preparing',
+  });
+  const readFailed = markBatchRowReadFailed(
+    createEmptyBatchRow({ id: 'read_err', fileName: '6.jpg', preparingLabel: 'Preparing' }),
+    '사진을 읽지 못했어요.',
+    'ko'
+  );
+
+  const all = [ready, saveFailed, saved, needsReview, processing, readFailed];
+  const counts = getBatchRowCounts(all);
+  assert.equal(counts.total, 6);
+  assert.equal(counts.readyCount, 1);
+  assert.equal(counts.failedSaveCount, 1);
+  assert.equal(counts.submitCount, 2);
+  assert.equal(counts.needsReviewCount, 1);
+  assert.equal(counts.processingCount, 1);
+  assert.equal(counts.savedCount, 1);
+  assert.equal(counts.readFailedCount, 1);
+
+  assert.deepEqual(
+    getSubmittableBatchRows(all).map((r) => r.id),
+    ['ready', 'save_err']
+  );
+
+  // Double-press guard: ids in savedIds or inFlightIds are never resubmitted.
+  assert.deepEqual(
+    getSubmittableBatchRows(all, new Set(['ready']), new Set(['save_err'])).map((r) => r.id),
+    []
+  );
+
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved], 0), true);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved, saveFailed], 1), false);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved, needsReview], 0), false);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([saved, readFailed], 0), false);
+});
+
+test('buildBatchGarmentPayload omits empty subcategory, sends empty colour/material/season, and never defaults category', () => {
+  const needsReview = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'no_cat', fileName: 'x.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,x', analysis: null, lang: 'en' }
+  );
+  assert.equal(
+    buildBatchGarmentPayload({
+      item: needsReview,
+      targetOwner: 'closet_1',
+      isWishlist: false,
+      lang: 'en',
+    }),
+    null
+  );
+
+  const pickedOuter = applyBatchRowCategorySelection(needsReview, 'outer', 'en');
+  const emptyPayload = buildBatchGarmentPayload({
+    item: pickedOuter,
+    targetOwner: 'closet_1',
+    isWishlist: false,
+    lang: 'en',
+  });
+  assert.ok(emptyPayload);
+  assert.equal(emptyPayload.category, 'outer');
+  assert.equal(emptyPayload.name, 'Outer');
+  assert.equal('subcategory' in emptyPayload, false);
+  assert.equal(emptyPayload.color_name, '');
+  assert.equal(emptyPayload.color_hex, '');
+  assert.equal(emptyPayload.fabric, '');
+  assert.deepEqual(emptyPayload.seasons, []);
+  assert.equal('wishlist_priority' in emptyPayload, false);
+
+  const partialRow = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'partial', fileName: 'y.jpg', preparingLabel: 'Preparing' }),
+    {
+      cutoutUrl: 'data:image/webp;base64,y',
+      analysis: {
+        category: 'top',
+        color_name: '아이보리',
+        seasons: ['여름', ' '],
+      },
+      lang: 'ko',
+    }
+  );
+  const partialPayload = buildBatchGarmentPayload({
+    item: partialRow,
+    targetOwner: 'wish_1',
+    isWishlist: true,
+    lang: 'ko',
+  });
+  assert.ok(partialPayload);
+  assert.equal(partialPayload.name, '아이보리 상의');
+  assert.equal(partialPayload.color_name, '아이보리');
+  assert.equal(partialPayload.color_hex, '');
+  assert.equal(partialPayload.fabric, '');
+  assert.deepEqual(partialPayload.seasons, ['여름']);
+  assert.equal(partialPayload.wishlist_priority, 'medium');
+  assert.match(buildBatchRowMutationId('batch-123'), /^[A-Za-z0-9_.:-]{8,128}$/);
+  assert.equal(
+    buildBatchRowMutationId('batch-123'),
+    buildBatchRowMutationId('batch-123')
+  );
+  assert.notEqual(
+    buildBatchRowMutationId('batch-123', 0),
+    buildBatchRowMutationId('batch-123', 1)
+  );
+});
+
+test('isDefiniteClientRefusal treats only resolved non-408 non-in-progress 4xx errors as definite refusals', () => {
+  assert.equal(isDefiniteClientRefusal({ status: 400 }), true);
+  assert.equal(isDefiniteClientRefusal({ status: 409, data: { code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' } }), true);
+  assert.equal(isDefiniteClientRefusal({ status: 422 }), true);
+
+  assert.equal(isDefiniteClientRefusal({ status: 408 }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 409, data: { code: 'IDEMPOTENCY_IN_PROGRESS' } }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 500 }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 503 }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 400, isTimeout: true }), false);
+  assert.equal(isDefiniteClientRefusal({ status: 400, isBackendUnavailable: true }), false);
+  assert.equal(isDefiniteClientRefusal(new Error('network drop')), false);
+});
+
+test('executeBatchRowSaveAttempt probes frozen payload and closet after unknown error before accepting edits', async () => {
+  const store = createBatchRowAttemptStore();
+  const calls: Array<{ mutationId: string; payloadJson: string }> = [];
+  const firstPayload = { closet_owner: 'closet_a', name: '초안 코트', category: 'outer' };
+  const editedPayload = { closet_owner: 'wish_a', name: '수정 코트', category: 'top' };
+
+  // 1) Initial attempt fails with network error (unknown outcome)
+  const first = await executeBatchRowSaveAttempt({
+    itemId: 'row-1',
+    editedPayload: firstPayload,
+    targetOwner: 'closet_a',
+    isWishlist: false,
+    store,
+    send: async (args) => {
+      calls.push(args);
+      throw new Error('connection lost');
+    },
+  });
+  assert.equal(first.status, 'error');
+  assert.equal(first.definiteRefusal, false);
+  assert.equal(calls.length, 1);
+
+  // 2) Member edits row & switches closet, then retries -> server still returns 500: must keep frozen payload and never send edited payload
+  const stillUnknown = await executeBatchRowSaveAttempt({
+    itemId: 'row-1',
+    editedPayload,
+    targetOwner: 'wish_a',
+    isWishlist: true,
+    store,
+    send: async (args) => {
+      calls.push(args);
+      throw Object.assign(new Error('boom'), { status: 500 });
+    },
+  });
+  assert.equal(stillUnknown.status, 'error');
+  assert.equal(stillUnknown.definiteRefusal, false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].mutationId, calls[0].mutationId);
+  assert.equal(calls[1].payloadJson, JSON.stringify(firstPayload));
+
+  // 3) Next retry with edited values probes frozen payload and succeeds (2xx) -> reports original closet and usedFrozenAfterEdit
+  const savedFrozen = await executeBatchRowSaveAttempt({
+    itemId: 'row-1',
+    editedPayload,
+    targetOwner: 'wish_a',
+    isWishlist: true,
+    store,
+    send: async (args) => {
+      calls.push(args);
+      return { garment: { id: 77 } };
+    },
+  });
+  assert.equal(savedFrozen.status, 'saved');
+  if (savedFrozen.status === 'saved') {
+    assert.equal(savedFrozen.savedToWishlist, false);
+    assert.equal(savedFrozen.savedTargetOwner, 'closet_a');
+    assert.equal(savedFrozen.usedFrozenAfterEdit, true);
+  }
+  assert.equal(calls[2].mutationId, calls[0].mutationId);
+  assert.equal(calls[2].payloadJson, JSON.stringify(firstPayload));
+  assert.equal(store.frozen.size, 0);
+
+  // 4) Separate row: unknown -> edited -> frozen probe returns definite 4xx -> immediately sends edited payload with a NEW key
+  const calls2: Array<{ mutationId: string; payloadJson: string }> = [];
+  await executeBatchRowSaveAttempt({
+    itemId: 'row-2',
+    editedPayload: firstPayload,
+    targetOwner: 'closet_a',
+    isWishlist: false,
+    store,
+    send: async (args) => {
+      calls2.push(args);
+      throw Object.assign(new Error('in progress'), {
+        status: 409,
+        data: { code: 'IDEMPOTENCY_IN_PROGRESS' },
+      });
+    },
+  });
+  const recoveredWithEdit = await executeBatchRowSaveAttempt({
+    itemId: 'row-2',
+    editedPayload,
+    targetOwner: 'wish_a',
+    isWishlist: true,
+    store,
+    send: async (args) => {
+      calls2.push(args);
+      if (calls2.length === 2) {
+        throw Object.assign(new Error('bad request'), { status: 400 });
+      }
+      return { garment: { id: 88 } };
+    },
+  });
+  assert.equal(recoveredWithEdit.status, 'saved');
+  assert.equal(calls2.length, 3);
+  assert.equal(calls2[1].mutationId, calls2[0].mutationId);
+  assert.equal(calls2[1].payloadJson, JSON.stringify(firstPayload));
+  assert.notEqual(calls2[2].mutationId, calls2[0].mutationId);
+  assert.equal(calls2[2].payloadJson, JSON.stringify(editedPayload));
+  if (recoveredWithEdit.status === 'saved') {
+    assert.equal(recoveredWithEdit.savedToWishlist, true);
+    assert.equal(recoveredWithEdit.usedFrozenAfterEdit, false);
+  }
+});
+
+test('offline queued garment responses become queued waiting-to-save rows and are never retried or reported as registered', async () => {
+  const responseCases: Array<{ res: unknown; queued: boolean }> = [
+    { res: { garment: { id: -1 }, offlineQueued: true }, queued: true },
+    { res: { garment: { id: -2, offlinePending: true } }, queued: true },
+    { res: { garment: { id: -3, offlinePending: false }, offlineQueued: false }, queued: false },
+    { res: { garment: { id: 10 } }, queued: false },
+    { res: null, queued: false },
+  ];
+  for (const tc of responseCases) {
+    assert.equal(isOfflineQueuedGarmentResponse(tc.res), tc.queued);
+  }
+
+  // Fresh send and frozen-probe send both yield 'queued' and release store.frozen
+  const store = createBatchRowAttemptStore();
+  const payload = { closet_owner: 'c1', name: '코트', category: 'outer' };
+  const freshQueued = await executeBatchRowSaveAttempt({
+    itemId: 'q-fresh',
+    editedPayload: payload,
+    targetOwner: 'c1',
+    isWishlist: false,
+    store,
+    send: async () => ({ garment: { id: -11, offlinePending: true }, offlineQueued: true }),
+  });
+  assert.equal(freshQueued.status, 'queued');
+  assert.equal(store.frozen.has('q-fresh'), false);
+
+  await executeBatchRowSaveAttempt({
+    itemId: 'q-probe',
+    editedPayload: payload,
+    targetOwner: 'c1',
+    isWishlist: false,
+    store,
+    send: async () => {
+      throw new Error('offline');
+    },
+  });
+  const probedQueued = await executeBatchRowSaveAttempt({
+    itemId: 'q-probe',
+    editedPayload: { ...payload, name: '수정 코트' },
+    targetOwner: 'wish_1',
+    isWishlist: true,
+    store,
+    send: async () => ({ garment: { id: -12 }, offlineQueued: true }),
+  });
+  assert.equal(probedQueued.status, 'queued');
+  if (probedQueued.status === 'queued') {
+    assert.equal(probedQueued.queuedTargetOwner, 'c1');
+    assert.equal(probedQueued.queuedToWishlist, false);
+    assert.equal(probedQueued.usedFrozenAfterEdit, true);
+  }
+  assert.equal(store.frozen.has('q-probe'), false);
+
+  const ready = applyVisionAnalysisResult(
+    createEmptyBatchRow({ id: 'r1', fileName: '1.jpg', preparingLabel: 'Preparing' }),
+    { cutoutUrl: 'data:image/webp;base64,1', analysis: { category: 'top' }, lang: 'ko' }
+  );
+  const queuedKo = markBatchRowQueued(ready, 'ko');
+  const queuedEn = markBatchRowQueued(ready, 'en');
+  assert.equal(queuedKo.status, 'queued');
+  assert.equal(queuedKo.stageText, '저장 대기');
+  assert.equal(queuedEn.stageText, 'Waiting to save');
+  assert.equal(isBatchRowSubmittable(queuedKo), false);
+  assert.equal(isBatchRowSubmittable(ready, undefined, undefined, new Set(['r1'])), false);
+  assert.deepEqual(getSubmittableBatchRows([ready, queuedKo]).map((r) => r.id), ['r1']);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([queuedKo], 0), false);
+  assert.equal(shouldCloseBatchSheetAfterSubmit([markBatchRowSaved(ready, 'ko'), queuedKo], 0), false);
+
+  const counts = getBatchRowCounts([ready, queuedKo, markBatchRowSaved(ready, 'ko')]);
+  assert.equal(counts.queuedCount, 1);
+  assert.equal(counts.savedCount, 1);
+  assert.equal(counts.readyCount, 1);
+  assert.equal(counts.submitCount, 1);
+
+  const messageCases: Array<{
+    input: Parameters<typeof formatBatchSubmitMessage>[0];
+    expected: string;
+    mustExclude?: string;
+  }> = [
+    {
+      input: { savedCount: 0, savedClosetCount: 0, savedWishlistCount: 0, queuedCount: 2, failedCount: 0, usedFrozenAfterEditCount: 0, lang: 'ko' },
+      expected: '2벌은 인터넷에 연결되면 저장돼요.',
+      mustExclude: '등록',
+    },
+    {
+      input: { savedCount: 0, savedClosetCount: 0, savedWishlistCount: 0, queuedCount: 2, failedCount: 0, usedFrozenAfterEditCount: 0, lang: 'en' },
+      expected: "2 will be saved when you're back online.",
+      mustExclude: 'Added',
+    },
+    {
+      input: { savedCount: 1, savedClosetCount: 1, savedWishlistCount: 0, queuedCount: 2, failedCount: 0, usedFrozenAfterEditCount: 0, lang: 'ko' },
+      expected: '1벌 등록했어요. 2벌은 인터넷에 연결되면 저장돼요.',
+    },
+    {
+      input: { savedCount: 0, savedClosetCount: 0, savedWishlistCount: 0, queuedCount: 1, failedCount: 1, usedFrozenAfterEditCount: 0, lang: 'en' },
+      expected: "1 will be saved when you're back online. 1 could not be saved. Try again.",
+      mustExclude: 'Added',
+    },
+  ];
+  for (const tc of messageCases) {
+    const msg = formatBatchSubmitMessage(tc.input);
+    assert.equal(msg, tc.expected);
+    if (tc.mustExclude) assert.equal(String(msg).includes(tc.mustExclude), false);
+  }
+});

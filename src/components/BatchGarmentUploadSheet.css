@@ -194,11 +194,30 @@
   border-color: color-mix(in srgb, var(--ink-primary, #1d1d1f) 35%, transparent);
 }
 
+.batch-upload-card.is-needs-review {
+  grid-column: 1 / -1;
+  border-color: color-mix(in srgb, var(--ink-primary, #1d1d1f) 28%, transparent);
+}
+
 .batch-upload-card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.batch-upload-status-chip {
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.14));
+  background: var(--card-bg, #ffffff);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.71rem;
+  font-weight: 680;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
 }
 
 .batch-upload-cat-chip {
@@ -214,6 +233,11 @@
   white-space: nowrap;
 }
 
+.batch-upload-cat-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .batch-upload-remove-btn {
   width: 26px;
   height: 26px;
@@ -225,6 +249,78 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.batch-upload-remove-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.batch-upload-review-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-upload-review-copy {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 620;
+  line-height: 1.4;
+  color: var(--ink-primary, #1d1d1f);
+  word-break: keep-all;
+}
+
+.batch-upload-review-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.batch-upload-review-cat-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.16));
+  background: var(--card-bg, #ffffff);
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-upload-review-cat-btn:hover:not(:disabled) {
+  border-color: var(--ink-primary, #1d1d1f);
+}
+
+.batch-upload-review-cat-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.batch-upload-retry-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--card-border, rgba(29, 29, 31, 0.18));
+  background: transparent;
+  color: var(--ink-primary, #1d1d1f);
+  font-size: 0.78rem;
+  font-weight: 680;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-upload-retry-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .batch-upload-media {
@@ -293,6 +389,17 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.batch-upload-error-line {
+  font-size: 0.73rem;
+  line-height: 1.38;
+  color: var(--ink-primary, #1d1d1f);
+  word-break: keep-all;
+}
+
+.batch-upload-card.is-needs-review .batch-upload-media {
+  max-width: 140px;
 }
 
 .batch-upload-add-tile {
@@ -375,4 +482,25 @@
 .batch-upload-submit-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+  .batch-upload-close-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+
+  .batch-upload-seg-btn {
+    min-height: 44px;
+  }
+
+  .batch-upload-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .batch-upload-submit-btn {
+    width: 100%;
+  }
 }

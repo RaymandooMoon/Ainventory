@@ -11,10 +11,9 @@ import {
   Sun,
 } from 'lucide-react';
 import {
-  buildDemoOutfitItemsMap,
   countEffectiveCalendarLogs,
   hasDemoOutfitOnlyWearLogs,
-  withDemoWearLogs,
+  hasUnresolvedWearCounts,
 } from '../services/demoCalendarStore.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
@@ -42,6 +41,10 @@ export default function StatsView({
   user,
   activeCloset,
   garments: closetGarments = [],
+  outfits: outfitsProp = [],
+  outfitsLoading: outfitsLoadingProp = false,
+  outfitsFailed: outfitsFailedProp = false,
+  onRetryOutfits,
   theme,
   lang = 'ko',
   skinProfile,
@@ -71,8 +74,6 @@ export default function StatsView({
     }
     onSelectGarment?.(garment);
   };
-  const [outfitsState, setOutfitsState] = useState({ closetOwner: '', list: [], failed: false });
-  const [outfitsReloadKey, setOutfitsReloadKey] = useState(0);
   const [wearLogCount, setWearLogCount] = useState(0);
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
@@ -93,34 +94,25 @@ export default function StatsView({
     onStatsViewedRef.current?.();
   }, [canViewStats]);
 
-  const outfitsFailed = outfitsState.closetOwner === closetOwner && outfitsState.failed === true;
-  const outfitsLoading = outfitsState.closetOwner !== closetOwner || outfitsFailed;
-  const activeOutfits = outfitsLoading ? [] : outfitsState.list;
+  const outfitsFailed = Boolean(outfitsFailedProp);
+  const outfitsLoading = Boolean(outfitsLoadingProp) || outfitsFailed;
+  const activeOutfits = outfitsLoading || !Array.isArray(outfitsProp) ? [] : outfitsProp;
   const activeOutfitCount = activeOutfits.length;
   const hasOutfitOnlyWearLogs = useMemo(
     () => (isSiteDemo && outfitsLoading ? hasDemoOutfitOnlyWearLogs(closetOwner) : false),
     [isSiteDemo, outfitsLoading, closetOwner]
   );
-  const utilizationLoading = isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs;
-  const outfitItemsMap = useMemo(
-    () => (isSiteDemo ? buildDemoOutfitItemsMap(activeOutfits) : null),
-    [activeOutfits, isSiteDemo]
-  );
-  const garments = useMemo(
-    () =>
-      isSiteDemo
-        ? withDemoWearLogs(closetGarments, closetOwner, outfitItemsMap)
-        : closetGarments,
-    [closetGarments, closetOwner, isSiteDemo, outfitItemsMap]
-  );
+  const garments = closetGarments;
+  const utilizationLoading =
+    hasUnresolvedWearCounts(garments) ||
+    (isSiteDemo && outfitsLoading && hasOutfitOnlyWearLogs);
 
   useEffect(() => {
     let cancelled = false;
     const q = encodeURIComponent(closetOwner);
     (async () => {
       try {
-        const [outRes, calRes, analyticsRes] = await Promise.all([
-          apiFetch(`/outfits?closet=${q}`),
+        const [calRes, analyticsRes] = await Promise.all([
           // 사이트 데모 계정은 캘린더와 동일하게 브라우저 저장 기록을 기준으로 집계합니다.
           isSiteDemo
             ? Promise.resolve({ logs: [] })
@@ -128,12 +120,6 @@ export default function StatsView({
           apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
-        setOutfitsState({
-          closetOwner,
-          list: Array.isArray(outRes?.outfits) ? outRes.outfits : [],
-          // 서버 대신 기기에 남은 목록이 왔으면 최신인지 알 수 없습니다.
-          failed: !Array.isArray(outRes?.outfits) || Boolean(outRes?._fromOfflineCache),
-        });
         setWearLogCount(
           countEffectiveCalendarLogs({
             isSiteDemo,
@@ -144,8 +130,6 @@ export default function StatsView({
         setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
-          // 목록을 받지 못한 것과 코디가 없는 것은 다릅니다. 실패로 남겨 숫자를 보류합니다.
-          setOutfitsState({ closetOwner, list: [], failed: true });
           setWearLogCount(
             countEffectiveCalendarLogs({
               isSiteDemo,
@@ -160,7 +144,7 @@ export default function StatsView({
     return () => {
       cancelled = true;
     };
-  }, [closetOwner, garments.length, isSiteDemo, outfitsReloadKey]);
+  }, [closetOwner, garments.length, isSiteDemo]);
 
   const savedMoney = Math.max(0, Number(analytics?.savedMoney) || 0);
   const passedCount = Math.max(0, Number(analytics?.passedCount) || 0);
@@ -350,7 +334,7 @@ export default function StatsView({
                   type="button"
                   className="stats-gap-teaser-strip"
                   style={{ minHeight: 44, justifyContent: 'center' }}
-                  onClick={() => setOutfitsReloadKey((key) => key + 1)}
+                  onClick={() => onRetryOutfits?.()}
                 >
                   {tx(lang, '다시 시도', 'Try again')}
                 </button>
@@ -548,6 +532,7 @@ export default function StatsView({
           lang={lang}
           onSelectGarment={handleGuardedSelectGarment}
           bentoIndex={4}
+          utilizationLoading={utilizationLoading}
         />
 
         {/* 6. Unworn Sleeper Horizontal Gallery (Span 6) */}
@@ -562,6 +547,7 @@ export default function StatsView({
             else setResaleGarment(g);
           }}
           bentoIndex={5}
+          utilizationLoading={utilizationLoading}
         />
       </div>
 

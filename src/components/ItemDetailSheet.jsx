@@ -27,6 +27,7 @@ import {
 } from '../contracts/carbonDesignContract.ts';
 import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
+import { isGarmentWearCountUnresolved } from '../services/demoCalendarStore.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import {
   LAUNDRY_BASKET_EVENT,
@@ -37,6 +38,7 @@ import {
 import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
+import { costPerWear } from '../shared/costPerWear.js';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import { getAuthenticityAction } from './authenticity/authenticityAction.ts';
@@ -715,11 +717,17 @@ function ItemDetailContent({
     }
   };
 
+  const wearUnresolved = !isWishlistItem && isGarmentWearCountUnresolved(garment);
   const wearCount = Math.max(0, Number(garment.wear_count || 0));
   const purchasePrice = Number(garment.price || garment.purchase_price || 0);
+  const itemCpw = costPerWear(purchasePrice, wearCount);
   const cpwText =
     purchasePrice > 0
-      ? `₩${Math.round(purchasePrice / Math.max(1, wearCount)).toLocaleString('ko-KR')}`
+      ? wearUnresolved
+        ? '–'
+        : itemCpw !== null
+          ? `₩${itemCpw.toLocaleString('ko-KR')}`
+          : '—'
       : Array.isArray(garment.seasons) && garment.seasons.length > 0
         ? garment.seasons.map((s) => localizeSeason(s, lang)).join('·')
         : tx(lang, '사계절', 'All-Season');
@@ -788,12 +796,25 @@ function ItemDetailContent({
       <div className="hig-detail-kpi-strip tabular-nums">
         <div className="hig-detail-kpi-cell">
           <span className="hig-detail-kpi-label">
-            {isWishlistItem ? tx(lang, '상태', 'STATUS') : tx(lang, '착용 횟수', 'WEARS')}
+            {isWishlistItem
+              ? tx(lang, '상태', 'STATUS')
+              : wearUnresolved
+                ? tx(lang, '착용 횟수 (확인 전)', 'WEARS (UNCHECKED)')
+                : tx(lang, '착용 횟수', 'WEARS')}
           </span>
-          <span className="hig-detail-kpi-value">
+          <span
+            className="hig-detail-kpi-value"
+            aria-label={
+              wearUnresolved
+                ? tx(lang, '착용 횟수 확인 전', 'Wear count not checked yet')
+                : undefined
+            }
+          >
             {isWishlistItem
               ? tx(lang, '구매 예정', 'Wishlist')
-              : tx(lang, `${wearCount}회`, `${wearCount}×`)}
+              : wearUnresolved
+                ? '–'
+                : tx(lang, `${wearCount}회`, `${wearCount}×`)}
           </span>
         </div>
         <div className="hig-detail-kpi-cell">
@@ -801,10 +822,19 @@ function ItemDetailContent({
             {isWishlistItem
               ? tx(lang, '예상 가격', 'EST. PRICE')
               : purchasePrice > 0
-                ? tx(lang, '1회 착용가', 'COST / WEAR')
+                ? wearUnresolved
+                  ? tx(lang, '1회 착용가 (확인 전)', 'COST / WEAR (UNCHECKED)')
+                  : tx(lang, '1회 착용가', 'COST / WEAR')
                 : tx(lang, '시즌', 'SEASON')}
           </span>
-          <span className="hig-detail-kpi-value">
+          <span
+            className="hig-detail-kpi-value"
+            aria-label={
+              purchasePrice > 0 && wearUnresolved
+                ? tx(lang, '1회 착용가 확인 전', 'Cost per wear not checked yet')
+                : undefined
+            }
+          >
             {isWishlistItem
               ? purchasePrice > 0
                 ? `₩${purchasePrice.toLocaleString('ko-KR')}`
@@ -2020,7 +2050,12 @@ function ItemDetailContent({
 
           <div className="rounded-xl border border-black/10 dark:border-white/12 p-3 space-y-2.5 bg-black/[0.02] dark:bg-white/[0.03] mb-2">
             <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200 tabular-nums">
-              {formatCareSummaryTokens(careProfile, lang).join(' · ')}
+              {[
+                ...formatCareSummaryTokens(careProfile, lang),
+                ...(!careProfile.tumbleDry
+                  ? [tx(lang, '건조기: 확인 안 됨', 'Dryer: Not checked')]
+                  : []),
+              ].join(' · ') || tx(lang, '세탁 정보 확인 전', 'Care info not set')}
             </div>
 
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tx(lang, '세탁 방식', 'Wash Method')}>

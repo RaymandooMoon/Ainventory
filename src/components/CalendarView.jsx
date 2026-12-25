@@ -41,6 +41,11 @@ import {
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
+import {
+  FUTURE_WORN_ERROR_EN,
+  FUTURE_WORN_ERROR_KO,
+  isFutureWornDisallowed,
+} from '../shared/calendarDateRules.js';
 import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
 import {
   buildGoogleCalendarUrl,
@@ -51,6 +56,7 @@ import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.jsx';
 import {
   buildCalendarGarmentMap,
   formatIsoDateLocal,
+  isUsableLiveWeather,
   resolveEntryItems,
   shiftIsoDate,
   shiftIsoMonth,
@@ -369,9 +375,10 @@ export default function CalendarView({
         setLogs(nextLogs);
         setOutfits(nextOutfits);
         setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
-        if (nextWeather) {
-          setLiveWeather(nextWeather);
-          syncLiveWeatherSurface(nextWeather);
+        const usableWeather = isUsableLiveWeather(nextWeather) ? nextWeather : null;
+        setLiveWeather(usableWeather);
+        if (usableWeather) {
+          syncLiveWeatherSurface(usableWeather);
         }
       }
       return nextLogs;
@@ -400,7 +407,7 @@ export default function CalendarView({
         setLogs(nextLogs);
         setOutfits(nextOutfits);
         setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
-        if (nextWeather) setLiveWeather(nextWeather);
+        setLiveWeather(isUsableLiveWeather(nextWeather) ? nextWeather : null);
       } catch (err) {
         if (!cancelled && seq === reloadSeqRef.current) {
           showToast?.(
@@ -541,6 +548,18 @@ export default function CalendarView({
           : [];
     try {
       if (savedIsBrowserOnly) {
+        const dateChanged =
+          !existingEntry || savedWornDate !== String(existingEntry.worn_date || '').slice(0, 10);
+        const statusChanged =
+          !existingEntry || savedStatus !== String(existingEntry.status || 'worn');
+        if (
+          (dateChanged || statusChanged) &&
+          isFutureWornDisallowed(savedWornDate, savedStatus, savedTodayDate)
+        ) {
+          triggerHaptic('warning');
+          setDrawerError(tx(lang, FUTURE_WORN_ERROR_KO, FUTURE_WORN_ERROR_EN));
+          return;
+        }
         const outfitItemsMap = buildDemoOutfitItemsMap(outfits);
         beforeGarmentsSnapshot = withDemoWearLogs(
           activeGarments,
@@ -602,7 +621,9 @@ export default function CalendarView({
             note,
           }),
         });
-        trackProductEvent('wear_logged', { status: savedStatus, source: 'calendar' });
+        if (savedStatus === 'worn') {
+          trackProductEvent('wear_logged', { status: savedStatus, source: 'calendar' });
+        }
       }
       didSave = true;
 
