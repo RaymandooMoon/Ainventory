@@ -196,6 +196,7 @@ function serializeJobRow(row) {
       result = null;
     }
   }
+  const quotaUnits = Math.max(0, Number(row.quota_units) || 0);
   return {
     id: String(row.id),
     userId: row.user_id !== null && row.user_id !== undefined ? Number(row.user_id) : null,
@@ -205,7 +206,8 @@ function serializeJobRow(row) {
     payloadHash: row.payload_hash || null,
     result,
     errorMessage: row.error_message || null,
-    quotaUnits: Math.max(0, Number(row.quota_units) || 0),
+    quotaUnits,
+    quotaCharged: quotaUnits > 0,
     quotaRefunded: Boolean(Number(row.quota_refunded)),
     createdAt: row.created_at || null,
     updatedAt: row.updated_at || null,

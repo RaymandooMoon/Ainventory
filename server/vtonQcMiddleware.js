@@ -1461,6 +1461,106 @@ export function appendVtonQcFailureLog(entry, logFilePath) {
  * - After 3 failed attempts, logs the error to `logFilePath` and serves the clean `'positive-only'`
  *   (`0°` front) fallback view with a 3-second notification popup payload.
  */
+function resolveEffectiveQcAttemptLimit(baseParams, maxAttempts) {
+  const hasExplicitMaxAttempts =
+    maxAttempts !== undefined && maxAttempts !== null && Number.isFinite(Number(maxAttempts));
+  const attemptLimit = Math.max(
+    1,
+    Math.min(5, Math.round(Number(maxAttempts) || DEFAULT_MAX_QC_ATTEMPTS))
+  );
+  const isSingleShot4x2Sheet =
+    Boolean(baseParams?.turnaroundSheet) &&
+    baseParams?.turnaroundLayout === 'turnaround_4x2';
+  const envSheetMaxAttempts = Number(process.env.GEMINI_VTON_SHEET_MAX_QC_ATTEMPTS);
+  const sheetAttemptCap =
+    Number.isFinite(envSheetMaxAttempts) && envSheetMaxAttempts >= 1
+      ? Math.min(3, Math.round(envSheetMaxAttempts))
+      : 1;
+  return {
+    isSingleShot4x2Sheet,
+    effectiveAttemptLimit:
+      !hasExplicitMaxAttempts && isSingleShot4x2Sheet ? sheetAttemptCap : attemptLimit,
+  };
+}
+
+/**
+ * Checks whether a cached VTON result passes the same server-side QC gate that
+ * `createVtonQcMiddleware` applies on attempt 1, without retrying or mutating cache.
+ * @param {any} result
+ * @param {any} [baseParams]
+ * @param {number} [maxAttempts]
+ */
+export function evaluateCachedVtonQc(result, baseParams = {}, maxAttempts) {
+  if (!result || !result.geminiUsed || result.provider === 'flatlay-fallback' || !result.compositeImageUrl) {
+    return { accepted: false, qcFields: null };
+  }
+  const { isSingleShot4x2Sheet, effectiveAttemptLimit } = resolveEffectiveQcAttemptLimit(
+    baseParams,
+    maxAttempts
+  );
+  const effectiveBagHandedness = normalizeHandedness(
+    result.handedness || baseParams.handedness,
+    'right'
+  );
+
+  if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
+    const parsedFast = parseImageDataUrl(result.compositeImageUrl);
+    const fastDims = parsedFast
+      ? parseRasterHeaderDimensions(parsedFast.mimeType, parsedFast.buffer)
+      : null;
+    if (fastDims && fastDims.width >= 64 && fastDims.height >= 64) {
+      return {
+        accepted: true,
+        qcFields: {
+          effectiveBagHandedness,
+          qcStatus: 'single_shot_budget_pass',
+          qcPassed: true,
+          qcAttempts: 1,
+          qcReasons: [],
+          failedAngles: [],
+          frontOnlyDegraded: false,
+        },
+      };
+    }
+    if (parsedFast && !fastDims) {
+      return { accepted: false, qcFields: null };
+    }
+  }
+
+  const report = validateSynthesizedVtonPayload(result);
+  if (report.ok) {
+    return {
+      accepted: true,
+      qcFields: {
+        effectiveBagHandedness,
+        qcStatus: 'passed',
+        qcPassed: true,
+        qcAttempts: 1,
+        qcReasons: [],
+        failedAngles: [],
+        frontOnlyDegraded: false,
+      },
+    };
+  }
+
+  if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && Boolean(result.compositeImageUrl)) {
+    return {
+      accepted: true,
+      qcFields: {
+        effectiveBagHandedness,
+        qcStatus: 'single_shot_budget_pass',
+        qcPassed: true,
+        qcAttempts: 1,
+        qcReasons: report.reasons || [],
+        failedAngles: [],
+        frontOnlyDegraded: false,
+      },
+    };
+  }
+
+  return { accepted: false, qcFields: null };
+}
+
 /**
  * @param {object} options
  * @param {(params: any) => Promise<any>} options.synthesizeLook

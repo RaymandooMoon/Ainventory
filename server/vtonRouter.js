@@ -8,12 +8,18 @@ import {
   normalizeIsoViewAngleDeg,
   synthesizeVtonLook,
 } from './vtonService.js';
-import { invalidateVtonCacheEntryAsync } from './vton/cache.js';
+import {
+  getCacheEntryAsync,
+  invalidateVtonCacheEntryAsync,
+} from './vton/cache.js';
+import { resolveVtonCacheKeys } from './vton/synthesize.js';
 import {
   appendVtonQcFailureLog,
   createVtonQcMiddleware,
+  evaluateCachedVtonQc,
   sanitizeQcLogString,
 } from './vtonQcMiddleware.js';
+import { selectOptimalStudioKeyHex } from '../src/services/weatherPromptBuilder.ts';
 import {
   getUserRbacContext,
   hasPermission,
@@ -285,11 +291,114 @@ function normalizeSynthesisMode(rawMode) {
   return { ok: true, mode: VTON_MODE };
 }
 
+/**
+ * @param {Record<string, any>} [params]
+ * @param {{ db?: any }} [deps]
+ */
+async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}) {
+  if (!params || params.forceRefresh) return null;
+
+  const {
+    normalizedProfile,
+    resolvedSlots,
+    equippedSlots,
+    isBaseOnlyLook,
+    baseHash,
+    comboHash,
+    comboCacheKey,
+    baseCacheKey,
+  } = await resolveVtonCacheKeys(params);
+  const includeBaseModel = Boolean(params.includeBaseModel);
+  if ((isBaseOnlyLook && !includeBaseModel) || !comboCacheKey) return null;
+
+  const cachedCombo = await getCacheEntryAsync(comboCacheKey, { db: targetDb });
+  const cachedBase =
+    includeBaseModel && baseCacheKey ? await getCacheEntryAsync(baseCacheKey, { db: targetDb }) : null;
+  if (!cachedCombo || (includeBaseModel && !cachedBase)) return null;
+
+  const equippedBagSlot =
+    Object.values(resolvedSlots).find((item) => Boolean(item && 'isBag' in item && item.isBag)) ||
+    null;
+  const hasEquippedBag = Boolean(equippedBagSlot);
+  const hasEquippedOuter = Boolean(resolvedSlots.outer || resolvedSlots.outer_mid);
+  const hasEquippedTopMid = Boolean(resolvedSlots.top_mid);
+  const bagHasStrap =
+    equippedBagSlot && 'hasStrap' in equippedBagSlot && equippedBagSlot.hasStrap !== undefined
+      ? equippedBagSlot.hasStrap
+      : null;
+  const bagCarryStyle =
+    equippedBagSlot &&
+    'bagCarryStyle' in equippedBagSlot &&
+    equippedBagSlot.bagCarryStyle !== undefined
+      ? equippedBagSlot.bagCarryStyle
+      : null;
+  const bagAssetMirrored = Boolean(
+    hasEquippedBag && normalizedProfile.dominantHand === 'left' && bagCarryStyle !== 'backpack'
+  );
+  const layout = normalizedProfile.turnaroundSheet
+    ? normalizedProfile.turnaroundLayout
+    : 'single';
+  const studioBackdropHex = selectOptimalStudioKeyHex(
+    equippedSlots.map((slot) => {
+      const item = resolvedSlots[slot];
+      return {
+        slot,
+        category:
+          item && 'category' in item && typeof item.category === 'string' ? item.category : null,
+        colorHex:
+          item && 'colorHex' in item && typeof item.colorHex === 'string' ? item.colorHex : null,
+        colorName:
+          item && 'colorName' in item && typeof item.colorName === 'string'
+            ? item.colorName
+            : null,
+        name: item && 'name' in item && typeof item.name === 'string' ? item.name : null,
+      };
+    })
+  );
+  const cachedNativeAlpha = 'nativeAlpha' in cachedCombo && Boolean(cachedCombo.nativeAlpha);
+
+  return {
+    ok: true,
+    mode: VTON_MODE,
+    stylePreset: normalizedProfile.styleMode,
+    styleMode: normalizedProfile.styleMode,
+    weatherMood: normalizedProfile.weatherMood.key,
+    layout,
+    provider: 'gemini-vton',
+    model: cachedCombo.model,
+    geminiUsed: true,
+    nativeAlpha: cachedNativeAlpha,
+    cached: true,
+    comboHash,
+    baseHash,
+    cacheKey: comboCacheKey,
+    studioBackdropHex: cachedNativeAlpha ? null : studioBackdropHex,
+    viewAngleDeg: normalizedProfile.viewAngleDeg,
+    avatarConfigHash: normalizedProfile.avatarConfigHash,
+    handedness: normalizedProfile.dominantHand,
+    bagAssetMirrored,
+    compositeImageUrl: cachedCombo.dataUrl,
+    baseModelImageUrl: includeBaseModel
+      ? cachedBase?.dataUrl || null
+      : isBaseOnlyLook
+        ? cachedCombo.dataUrl
+        : null,
+    fallbackReason: null,
+    equippedSlots,
+    hasEquippedBag,
+    hasEquippedOuter,
+    hasEquippedTopMid,
+    bagHasStrap,
+    bagCarryStyle,
+  };
+}
+
 export function createVtonRouter(options = {}) {
   const router = express.Router();
   const targetDb = options.db || db;
   const requireVtonSessionOrSample = createRequireVtonSessionOrSample(targetDb);
   const vtonJsonParser = express.json({ limit: '15mb' });
+  const hasInjectedSynthesizer = typeof options.synthesizeVtonLookImpl === 'function';
   const rawSynthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
   const synthesizeLook = async (params) => {
     const result = await rawSynthesizeLook(params);
@@ -767,6 +876,97 @@ export function createVtonRouter(options = {}) {
     }
   }
 
+  async function lookupPreQuotaCachedResult(req) {
+    if (
+      hasInjectedSynthesizer ||
+      !req.vtonAuth?.isAuthenticated ||
+      !req.vtonAuth.userRow?.id ||
+      req.vtonSynthesisParams?.forceRefresh
+    ) {
+      return null;
+    }
+    try {
+      const cached = await lookupCachedVtonSynthesis(req.vtonSynthesisParams, { db: targetDb });
+      if (!cached || isNoPictureVtonResult(cached)) return null;
+      return cached;
+    } catch {
+      return null;
+    }
+  }
+
+  async function tryServeCachedVtonDirect(req, res, next) {
+    const cached = await lookupPreQuotaCachedResult(req);
+    if (!cached) return next();
+    const qcCheck = evaluateCachedVtonQc(cached, req.vtonSynthesisParams, options.maxQcAttempts);
+    if (!qcCheck.accepted) return next();
+    if (res.destroyed || res.writableEnded || req.aborted) {
+      return undefined;
+    }
+    void recordVtonTelemetryEvent(targetDb, {
+      userId: req.vtonAuth?.userRow?.id ?? 0,
+      feature: VTON_TELEMETRY_FEATURES.finalize,
+      provider: cached.provider || 'gemini-vton',
+      tier: 'final-360',
+      latencyMs: 0,
+      retried: false,
+      fallbackReason: null,
+    });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).json({
+      ...cached,
+      ...qcCheck.qcFields,
+      cached: true,
+      quotaCharged: false,
+    });
+  }
+
+  async function tryServeCachedVtonJob(req, res, next) {
+    const cached = await lookupPreQuotaCachedResult(req);
+    if (!cached) return next();
+    if (res.destroyed || res.writableEnded || req.aborted) {
+      return undefined;
+    }
+    const userId = req.vtonAuth?.userRow?.id ?? null;
+    const synthParams = req.vtonSynthesisParams;
+    try {
+      const job = await enqueueVtonJob(targetDb, {
+        userId,
+        params: synthParams,
+        quotaUnits: 0,
+        quotaUserId: null,
+        quotaTier: null,
+        quotaRequestId: null,
+        providerCallTracker: /** @type {any} */ (req).vtonProviderCallTracker || null,
+        executor: async (reportProgress) => {
+          if (typeof synthParams?.assertLiveConsent === 'function') {
+            await synthParams.assertLiveConsent();
+          }
+          await reportProgress(92, '저장된 피팅 결과를 불러오고 있어요');
+          await recordVtonTelemetryEvent(targetDb, {
+            userId: userId ?? 0,
+            feature: VTON_TELEMETRY_FEATURES.finalize,
+            provider: cached.provider || 'gemini-vton',
+            tier: 'final-360',
+            latencyMs: 0,
+            retried: false,
+            fallbackReason: null,
+          }).catch(() => {});
+          return { ...cached, cached: true, quotaCharged: false };
+        },
+      });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(202).json({
+        ok: true,
+        job,
+        quota: null,
+        quotaCharged: false,
+        cached: true,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+
   void ensureVtonJobsTable(targetDb).catch(() => {});
 
   router.post(
@@ -776,6 +976,7 @@ export function createVtonRouter(options = {}) {
     requireAiProcessingConsent,
     vtonJsonParser,
     prepareVtonSynthesisParams,
+    tryServeCachedVtonDirect,
     enforceVtonDailyQuota,
     // 클라이언트 연결 종료 등으로 QC 미들웨어가 next() 없이 반환되면 차감한 횟수를 한도 안에서 환불한다.
     async (req, res, next) => {
@@ -799,12 +1000,22 @@ export function createVtonRouter(options = {}) {
       }
       // 이미지가 없는 flatlay-fallback 응답이면 일일 환불 한도 안에서 한 번만 돌려준다.
       const isNoPictureFallback = isNoPictureVtonResult(result);
+      const isCachedNoCharge =
+        !isNoPictureFallback &&
+        !req.vtonSynthesisParams?.forceRefresh &&
+        Boolean(result.cached) &&
+        Number(result.qcAttempts || 1) === 1 &&
+        result.qcPassed !== false &&
+        !result.frontOnlyDegraded;
+      const hasConsumedQuota = Number(req.vtonQuotaUnitsConsumed || 0) > 0;
       const refundOutcome = isNoPictureFallback
         ? await refundConsumedVtonQuota(
             req,
             String(result.fallbackReason || result.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
           )
-        : null;
+        : isCachedNoCharge && hasConsumedQuota
+          ? await refundConsumedVtonQuota(req, 'vton_cache_hit', { exemptFromRefundCap: true })
+          : null;
       // 최종 응답 직전에 연결이 끊어졌으면 보내지 않고 차감한 횟수를 한 번만 환불한다.
       if (res.destroyed || res.writableEnded || req.aborted) {
         if (!res.writableEnded) {
@@ -812,7 +1023,7 @@ export function createVtonRouter(options = {}) {
         }
         return undefined;
       }
-      const responsePayload = refundOutcome
+      const responsePayload = isNoPictureFallback
         ? {
             ...result,
             quotaRefunded: refundOutcome.refunded,
@@ -823,7 +1034,12 @@ export function createVtonRouter(options = {}) {
               ? '피팅 이미지를 만들지 못해 AI 횟수를 자동 환불했어요'
               : '피팅 이미지를 만들지 못해 기본 착장으로 전환했어요',
           }
-        : result;
+        : isCachedNoCharge
+          ? {
+              ...result,
+              quotaCharged: refundOutcome ? !refundOutcome.refunded : false,
+            }
+          : result;
       void recordVtonTelemetryEvent(targetDb, {
         userId: req.vtonAuth?.userRow?.id ?? 0,
         feature: VTON_TELEMETRY_FEATURES.finalize,
@@ -862,6 +1078,7 @@ export function createVtonRouter(options = {}) {
     requireAiProcessingConsent,
     vtonJsonParser,
     prepareVtonSynthesisParams,
+    tryServeCachedVtonJob,
     enforceVtonDailyQuota,
     async (req, res, next) => {
       const userId = req.vtonAuth?.userRow?.id ?? null;
@@ -922,17 +1139,32 @@ export function createVtonRouter(options = {}) {
               }
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
               const synthesized = await synthesizeLook(synthParams);
+              const isCachedNoCharge =
+                !synthParams?.forceRefresh &&
+                Boolean(synthesized?.cached) &&
+                !isNoPictureVtonResult(synthesized);
+              let finalResult = synthesized;
+              if (isCachedNoCharge) {
+                if (consumedUnits > 0) {
+                  const refundOutcome = await refundConsumedVtonQuota(req, 'vton_cache_hit', {
+                    exemptFromRefundCap: true,
+                  });
+                  finalResult = { ...synthesized, quotaCharged: !refundOutcome.refunded };
+                } else {
+                  finalResult = { ...synthesized, quotaCharged: false };
+                }
+              }
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
               await recordVtonTelemetryEvent(targetDb, {
                 userId: userId ?? 0,
                 feature: VTON_TELEMETRY_FEATURES.finalize,
-                provider: synthesized?.provider || 'gemini-vton',
+                provider: finalResult?.provider || 'gemini-vton',
                 tier: 'final-360',
-                latencyMs: Number(synthesized?.latencyMs) || Math.max(0, Date.now() - startedAt),
-                retried: Number(synthesized?.qcAttempts || 1) > 1,
-                fallbackReason: synthesized?.fallbackReason || null,
+                latencyMs: Number(finalResult?.latencyMs) || Math.max(0, Date.now() - startedAt),
+                retried: Number(finalResult?.qcAttempts || 1) > 1,
+                fallbackReason: finalResult?.fallbackReason || null,
               }).catch(() => {});
-              return synthesized;
+              return finalResult;
             } catch (err) {
               // 동의 철회 오류는 동의 코드 사유로 실패시켜 기존 환불 경로를 탄다.
               if (isAiConsentRequiredError(err)) {

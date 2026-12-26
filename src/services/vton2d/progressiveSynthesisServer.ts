@@ -5,6 +5,7 @@
 import { AI_CONSENT_DECLINED_REASON, AI_CONSENT_REQUIRED_CODE } from '../aiConsentGate.ts';
 import { normalizeTopTuckMode } from '../../shared/topTuckMode.js';
 import { apiFetch, isStaticStandaloneWithoutApi } from '../../utils/api.ts';
+import { extractVtonQuotaFields } from '../../utils/vtonQuotaNotice.ts';
 import { ensureTransparentCutout, removeModelBackgroundToPng } from '../cutoutService.ts';
 import { getCurrentDeviceMemberId } from '../deviceOwner.ts';
 import { logVtonQcFailure, type MasterAnchorLandmarks } from '../vtonQualityControl.ts';
@@ -102,6 +103,8 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
     latencyMs: number;
     reason: string | null;
     effectiveBagHandedness: 'right' | 'left' | null;
+    quotaRefunded?: boolean;
+    quotaRefundSkippedReason?: string | null;
   }> => {
     const angleController = new AbortController();
     const onParentAbort = () => angleController.abort();
@@ -195,6 +198,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
           latencyMs: Number(json?.latencyMs) || 0,
           reason: json?.fallbackReason || 'gemini_synthesis_failed',
           effectiveBagHandedness: resolvedBagHand,
+          ...extractVtonQuotaFields(json),
         };
       }
       if (request.signal?.aborted) {
@@ -281,6 +285,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         latencyMs: Number(json?.latencyMs) || 0,
         reason: isDegradedFrontOnly ? json?.fallbackReason || 'qc_front_only_fallback' : null,
         effectiveBagHandedness: resolvedBagHand,
+        ...(isDegradedFrontOnly ? extractVtonQuotaFields(json) : {}),
       };
     } catch (err) {
       const isParentAbort = Boolean(request.signal?.aborted);
@@ -292,6 +297,7 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
         latencyMs: 0,
         reason: mapVtonRequestErrorReason(err, isParentAbort, angleController.signal.aborted),
         effectiveBagHandedness: null,
+        ...extractVtonQuotaFields(err),
       };
     } finally {
       clearTimeout(timeoutId);
@@ -410,7 +416,10 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       json?.geminiUsed === false ||
       json?.provider === 'flatlay-fallback'
     ) {
-      return buildEmptyOutcome(json?.fallbackReason || 'gemini_synthesis_failed');
+      return {
+        ...buildEmptyOutcome(json?.fallbackReason || 'gemini_synthesis_failed'),
+        ...extractVtonQuotaFields(json),
+      };
     }
 
     const modelName = String(json?.model || 'gemini-nano-banana-3');
@@ -525,7 +534,10 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
 
     const finalZeroUrl = collectedSlices[0] || null;
     if (!finalZeroUrl) {
-      return buildEmptyOutcome('gemini_synthesis_failed');
+      return {
+        ...buildEmptyOutcome('gemini_synthesis_failed'),
+        ...extractVtonQuotaFields(json),
+      };
     }
 
     if (characterAnchorKey) {
@@ -604,6 +616,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
               messageEn: 'Due to a temporary connection issue, only the front view is shown.',
             },
             qcAttempts: Number(json?.qcAttempts) || 3,
+            ...extractVtonQuotaFields(json),
           }
         : {}),
       reason: isDegradedFrontOnly ? json?.fallbackReason || 'qc_front_only_fallback' : null,
@@ -629,13 +642,16 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
       createdAt: Date.now(),
     };
   } catch (err) {
-    return buildEmptyOutcome(
-      mapVtonRequestErrorReason(
-        err,
-        Boolean(request.signal?.aborted),
-        sheetController.signal.aborted
-      )
-    );
+    return {
+      ...buildEmptyOutcome(
+        mapVtonRequestErrorReason(
+          err,
+          Boolean(request.signal?.aborted),
+          sheetController.signal.aborted
+        )
+      ),
+      ...extractVtonQuotaFields(err),
+    };
   } finally {
     clearTimeout(sheetTimeoutId);
     request.signal?.removeEventListener('abort', onParentSheetAbort);

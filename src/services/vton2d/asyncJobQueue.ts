@@ -3,6 +3,8 @@
  * Extracted from the former monolithic src/services/vton2DService.ts, which now re-exports the public API.
  */
 import { apiFetch } from '../../utils/api.ts';
+import { tx } from '../../utils/i18n.ts';
+import { vtonQuotaNotice } from '../../utils/vtonQuotaNotice.ts';
 import type { VtonServerResponse } from './types.ts';
 
 export interface AsyncVtonJobSnapshot {
@@ -16,6 +18,7 @@ export interface AsyncVtonJobSnapshot {
   errorMessage?: string | null;
   quotaUnits?: number;
   quotaRefunded?: boolean;
+  quotaRefundSkippedReason?: string | null;
 }
 
 const ACTIVE_VTON_JOB_SESSION_KEY = 'ainventory_active_vton_job_v1';
@@ -117,11 +120,13 @@ export async function requestVtonViaAsyncQueue(
     signal,
     onProgress,
     preferAsync = true,
+    lang = 'ko',
   }: {
     headers?: Record<string, string>;
     signal?: AbortSignal;
     onProgress?: (job: AsyncVtonJobSnapshot) => void;
     preferAsync?: boolean;
+    lang?: string;
   } = {}
 ): Promise<VtonServerResponse> {
   const isSampleHeader =
@@ -160,11 +165,27 @@ export async function requestVtonViaAsyncQueue(
           return finalJob.result as VtonServerResponse;
         }
         if (finalJob.status === 'failed') {
-          const refundedMsg = finalJob.quotaRefunded
-            ? '생성에 실패해 AI 횟수를 자동 환불했어요'
-            : finalJob.errorMessage || '가상 피팅 생성에 실패했어요';
-          const err = new Error(refundedMsg) as Error & { quotaRefunded?: boolean };
-          err.quotaRefunded = Boolean(finalJob.quotaRefunded);
+          const quotaRefunded =
+            !isSampleHeader && typeof finalJob.quotaRefunded === 'boolean'
+              ? finalJob.quotaRefunded
+              : null;
+          const quotaNote = vtonQuotaNotice(quotaRefunded !== null ? finalJob : null, lang);
+          const baseMsg =
+            finalJob.errorMessage ||
+            tx(lang, '가상 피팅 생성에 실패했어요.', 'Virtual fitting failed.');
+          const err = new Error(quotaNote ? `${baseMsg} ${quotaNote}` : baseMsg) as Error & {
+            quotaRefunded?: boolean;
+            quotaRefundSkippedReason?: string | null;
+          };
+          if (quotaRefunded !== null) {
+            err.quotaRefunded = quotaRefunded;
+            if (
+              typeof finalJob.quotaRefundSkippedReason === 'string' &&
+              finalJob.quotaRefundSkippedReason.trim()
+            ) {
+              err.quotaRefundSkippedReason = finalJob.quotaRefundSkippedReason.trim();
+            }
+          }
           throw err;
         }
       }

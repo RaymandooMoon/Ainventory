@@ -172,31 +172,12 @@ export function getVtonServiceStatus() {
 }
 
 /**
- * Main Multimodal Gemini Virtual Try-On synthesis & server cache entry point.
- * Zero procedural fallback: returns `compositeImageUrl: null` with explicit `fallbackReason`
- * if Gemini/Vertex credentials are unconfigured or synthesis fails, allowing the client
- * to preserve the Editorial Flat-Lay Board cleanly.
- */
-/**
+ * Resolves the exact VTON cache keys and owner-scoping state shared by
+ * `synthesizeVtonLook` and pre-quota router lookups so both always address
+ * the same cache entries.
  * @param {any} [params]
  */
-export async function synthesizeVtonLook(params = {}) {
-  const rawAssertLiveConsent =
-    typeof params.assertLiveConsent === 'function' ? params.assertLiveConsent : null;
-  const consentErrors = new Set();
-  // 동의 검증에서 던진 오류를 기억해 재시도나 폴백으로 바꾸지 않는다.
-  const assertLiveConsent = rawAssertLiveConsent
-    ? async () => {
-        try {
-          await rawAssertLiveConsent();
-        } catch (err) {
-          consentErrors.add(err);
-          throw err;
-        }
-      }
-    : undefined;
-  const onProviderCall =
-    typeof params.onProviderCall === 'function' ? params.onProviderCall : undefined;
+export async function resolveVtonCacheKeys(params = {}) {
   const rawProfile =
     params.profile ?? params.bodyProfile ?? params.userProfile ?? params;
 
@@ -258,6 +239,81 @@ export async function synthesizeVtonLook(params = {}) {
   };
 
   const resolvedSlots = await resolveEquippedVtonSlots(params, authContext);
+  const equippedSlots = Object.keys(resolvedSlots);
+  const isBaseOnlyLook = equippedSlots.length === 0;
+  const { baseHash, comboHash } = computeVtonHashes(normalizedProfile, resolvedSlots);
+
+  const ownerPrefix = resolveVtonCacheOwnerPrefix(params.userId);
+  const isOwnerScoped = hasOwnerScopedVtonInput({
+    params,
+    rawProfile,
+    normalizedProfile,
+    resolvedSlots,
+  });
+  const toCacheKey = (rawKey) => {
+    if (!isOwnerScoped) return rawKey;
+    if (!ownerPrefix) return null;
+    return buildOwnerVtonCacheKey(ownerPrefix, rawKey);
+  };
+  const comboCacheKey = toCacheKey(isBaseOnlyLook ? `base-${baseHash}` : `combo-${comboHash}`);
+  const baseCacheKey = toCacheKey(`base-${baseHash}`);
+
+  return {
+    normalizedProfile,
+    authContext,
+    resolvedSlots,
+    equippedSlots,
+    isBaseOnlyLook,
+    baseHash,
+    comboHash,
+    ownerPrefix,
+    isOwnerScoped,
+    toCacheKey,
+    comboCacheKey,
+    baseCacheKey,
+  };
+}
+
+/**
+ * Main Multimodal Gemini Virtual Try-On synthesis & server cache entry point.
+ * Zero procedural fallback: returns `compositeImageUrl: null` with explicit `fallbackReason`
+ * if Gemini/Vertex credentials are unconfigured or synthesis fails, allowing the client
+ * to preserve the Editorial Flat-Lay Board cleanly.
+ */
+/**
+ * @param {any} [params]
+ */
+export async function synthesizeVtonLook(params = {}) {
+  const rawAssertLiveConsent =
+    typeof params.assertLiveConsent === 'function' ? params.assertLiveConsent : null;
+  const consentErrors = new Set();
+  // 동의 검증에서 던진 오류를 기억해 재시도나 폴백으로 바꾸지 않는다.
+  const assertLiveConsent = rawAssertLiveConsent
+    ? async () => {
+        try {
+          await rawAssertLiveConsent();
+        } catch (err) {
+          consentErrors.add(err);
+          throw err;
+        }
+      }
+    : undefined;
+  const onProviderCall =
+    typeof params.onProviderCall === 'function' ? params.onProviderCall : undefined;
+
+  const {
+    normalizedProfile,
+    authContext,
+    resolvedSlots,
+    equippedSlots,
+    isBaseOnlyLook,
+    baseHash,
+    comboHash,
+    toCacheKey,
+    comboCacheKey,
+    baseCacheKey,
+  } = await resolveVtonCacheKeys(params);
+
   const equippedBagSlot =
     Object.values(resolvedSlots).find((item) => Boolean(item?.isBag)) || null;
   const hasEquippedBag = Boolean(equippedBagSlot);
@@ -268,13 +324,10 @@ export async function synthesizeVtonLook(params = {}) {
   const bagAssetMirrored = Boolean(
     hasEquippedBag && normalizedProfile.dominantHand === 'left' && bagCarryStyle !== 'backpack'
   );
-  const { baseHash, comboHash } = computeVtonHashes(normalizedProfile, resolvedSlots);
 
   const includeBaseModel = Boolean(params.includeBaseModel);
   const forceRefresh = Boolean(params.forceRefresh);
   const skipCacheWrite = Boolean(params.skipCacheWrite);
-  const equippedSlots = Object.keys(resolvedSlots);
-  const isBaseOnlyLook = equippedSlots.length === 0;
   const layout = normalizedProfile.turnaroundSheet
     ? normalizedProfile.turnaroundLayout
     : 'single';
@@ -291,21 +344,6 @@ export async function synthesizeVtonLook(params = {}) {
       };
     })
   );
-
-  const ownerPrefix = resolveVtonCacheOwnerPrefix(params.userId);
-  const isOwnerScoped = hasOwnerScopedVtonInput({
-    params,
-    rawProfile,
-    normalizedProfile,
-    resolvedSlots,
-  });
-  const toCacheKey = (rawKey) => {
-    if (!isOwnerScoped) return rawKey;
-    if (!ownerPrefix) return null;
-    return buildOwnerVtonCacheKey(ownerPrefix, rawKey);
-  };
-  const comboCacheKey = toCacheKey(isBaseOnlyLook ? `base-${baseHash}` : `combo-${comboHash}`);
-  const baseCacheKey = toCacheKey(`base-${baseHash}`);
 
   const buildFallbackResult = (fallbackReason, actualLayout = layout) => ({
     ok: true,
