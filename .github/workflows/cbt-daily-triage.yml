@@ -135,12 +135,3 @@ jobs:
             ARGS+=(--dry-run)
           fi
           node scripts/cbt-daily-digest.mjs "${ARGS[@]}"
-
-      - name: Upload dry-run digest HTML preview artifact
-        if: steps.config.outputs.configured == 'true' && inputs.dry_run == true
-        uses: actions/upload-artifact@v4
-        with:
-          name: cbt-daily-digest-preview
-          path: /tmp/cbt-daily-digest.html
-          retention-days: 7
-          if-no-files-found: ignore

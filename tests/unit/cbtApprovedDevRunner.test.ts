@@ -105,7 +105,7 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
       assert.ok(['low', 'medium', 'high'].includes(triage.improvementPlan.riskLevel));
 
       const issueMd = buildIssueMarkdown(c, triage);
-      assert.match(issueMd, /### 안티 개선 방안 \(제안\)/);
+      assert.ok(!issueMd.includes(triage.improvementPlan.rootCauseKo), 'The plan stays out of the public issue');
       assert.match(issueMd, /antigravity:approved/);
     }
   });
@@ -224,6 +224,7 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
     assert.match(calls[1].url, /\/issues\/22\/labels$/);
     assert.deepEqual(calls[1].body, { labels: ['antigravity:dispatched'] });
     assert.match(calls[2].url, /\/issues\/22\/comments$/);
+    assert.doesNotMatch(String(calls[2].body.body), /하단 문구/, 'The founder note stays out of the public comment');
   });
 });
 

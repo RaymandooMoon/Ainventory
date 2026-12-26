@@ -336,6 +336,7 @@ export function buildDevImplementationPrompt({ jobId, agentId, nickname, promptT
     '- Follow AGENTS.md: immutable updates, cohesive functions, strict TypeScript/oxlint hygiene, no weakening .oxlintrc.json, no hardcoded secrets, no git push/merge commands (the outer worker handles verification, ARO audit, and push).',
     '- Write or update unit/API tests for your changes and ensure `npm run verify:quick` passes.',
     '- Keep changes minimal, scoped strictly to the directive.',
+    '- The repository is public: never copy the directive text, names or private details into code, comments, tests or file names.',
     feedbackFromAro ? `\n[ARO Mirror Audit Findings To Fix]\n${String(feedbackFromAro).slice(0, 1500)}` : '',
     '\n<CHAIRMAN_DIRECTIVE>',
     String(promptText || '').slice(0, 1800),
