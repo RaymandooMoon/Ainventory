@@ -114,6 +114,27 @@ export default function NewAcquisitionWizard({
   const [snapshot, setSnapshot] = useState(() => initialDraft?.snapshot ?? null);
   const [duplicateCheck, setDuplicateCheck] = useState(() => initialDraft?.duplicateCheck ?? null);
   const [selectedSize, setSelectedSize] = useState(() => initialDraft?.selectedSize ?? '');
+  const [sizeMode, setSizeMode] = useState(() => {
+    if (
+      initialDraft?.sizeMode === 'official' ||
+      initialDraft?.sizeMode === 'custom' ||
+      initialDraft?.sizeMode === 'none'
+    ) {
+      return initialDraft.sizeMode;
+    }
+    const draftSizes = Array.isArray(initialDraft?.snapshot?.available_sizes)
+      ? initialDraft.snapshot.available_sizes
+      : [];
+    const draftSize = String(initialDraft?.selectedSize ?? '').trim();
+    if (draftSizes.length === 0 && initialDraft?.snapshot) return 'custom';
+    if (draftSize && draftSizes.length > 0) {
+      const inOfficial = draftSizes.some(
+        (s) => String(s).toUpperCase() === draftSize.toUpperCase()
+      );
+      return inOfficial ? 'official' : 'custom';
+    }
+    return 'official';
+  });
   const [personalNote, setPersonalNote] = useState(() => initialDraft?.personalNote ?? '');
   const [saveTarget, setSaveTarget] = useState(() => {
     if (initialDraft?.saveTarget === 'closet' || initialDraft?.saveTarget === 'wishlist') {
@@ -157,6 +178,7 @@ export default function NewAcquisitionWizard({
       snapshot,
       duplicateCheck,
       selectedSize,
+      sizeMode,
       personalNote,
       saveTarget,
       proofMode,
@@ -178,6 +200,7 @@ export default function NewAcquisitionWizard({
     snapshot,
     duplicateCheck,
     selectedSize,
+    sizeMode,
     personalNote,
     saveTarget,
     proofMode,
@@ -229,6 +252,7 @@ export default function NewAcquisitionWizard({
     setSnapshot(null);
     setDuplicateCheck(null);
     setSelectedSize('');
+    setSizeMode('official');
     setLiveCaptureProof(null);
     setReceiptImageData('');
     setLiveCameraOpen(false);
@@ -243,7 +267,19 @@ export default function NewAcquisitionWizard({
     const tagSize = String(snap?.detected_tag_size || '').trim();
     const matchedTagSize =
       tagSize && sizes.find((s) => s.toUpperCase() === tagSize.toUpperCase());
-    setSelectedSize(matchedTagSize || (sizes.length === 1 ? sizes[0] : ''));
+    if (sizes.length === 0) {
+      setSizeMode('custom');
+      setSelectedSize(tagSize.slice(0, 32));
+    } else if (matchedTagSize) {
+      setSizeMode('official');
+      setSelectedSize(matchedTagSize);
+    } else if (sizes.length === 1) {
+      setSizeMode('official');
+      setSelectedSize(sizes[0]);
+    } else {
+      setSizeMode('official');
+      setSelectedSize('');
+    }
     setErrorMsg('');
   };
 
@@ -472,11 +508,16 @@ export default function NewAcquisitionWizard({
     }
   };
 
+  const availableSizes = Array.isArray(snapshot?.available_sizes)
+    ? snapshot.available_sizes
+    : [];
+  const hasValidSize = sizeMode === 'none' || Boolean(selectedSize.trim());
+
   const selectedMeasurements = useMemo(() => {
-    if (!snapshot || !selectedSize) return [];
+    if (!snapshot || sizeMode !== 'official' || !selectedSize) return [];
     const metrics = extractSizeMeasurements(snapshot.size_chart || {}, selectedSize);
     return formatMeasurementEntries({ unit: 'cm', selected_size: selectedSize, metrics }, lang);
-  }, [snapshot, selectedSize, lang]);
+  }, [snapshot, sizeMode, selectedSize, lang]);
 
   const handleReceiptFile = async (file) => {
     if (!file) return;
@@ -499,8 +540,16 @@ export default function NewAcquisitionWizard({
 
   const handleSaveOfficialItem = async () => {
     if (!lookupToken || !snapshot) return;
-    if (!selectedSize.trim()) {
-      setErrorMsg(tx(lang, '사이즈를 먼저 선택해 주세요.', 'Select a size first.'));
+    if (!hasValidSize) {
+      setErrorMsg(
+        availableSizes.length === 0 || sizeMode === 'custom'
+          ? tx(
+              lang,
+              '사이즈를 입력하거나 없음을 선택해 주세요.',
+              'Enter a size or choose No size.'
+            )
+          : tx(lang, '사이즈를 먼저 선택해 주세요.', 'Select a size first.')
+      );
       return;
     }
     if (!savingToWishlist && !hasClosetOwnershipProof) {
@@ -526,11 +575,18 @@ export default function NewAcquisitionWizard({
       const targetCloset = savingToWishlist
         ? wishlistClosetKey
         : realClosetKey || fallbackClosetKey;
+      const resolvedSizeSource =
+        sizeMode === 'none'
+          ? 'none'
+          : sizeMode === 'custom' || availableSizes.length === 0
+            ? 'user'
+            : 'official';
       const payload = {
         closet_owner: targetCloset,
         save_target: savingToWishlist ? 'wishlist' : 'closet',
         official_lookup_token: lookupToken,
-        size: selectedSize.trim(),
+        size: resolvedSizeSource === 'none' ? '' : selectedSize.trim().slice(0, 32),
+        size_source: resolvedSizeSource,
         fit_note: personalNote.trim(),
         memo: personalNote.trim(),
         notes: personalNote.trim(),
@@ -649,13 +705,19 @@ export default function NewAcquisitionWizard({
             <span>{isEn ? 'Select your size' : '사이즈를 선택해 주세요'}</span>
           </h4>
           <p className="acq-panel-sub">
-            {isEn
-              ? 'Selecting a size fills in its official measurements automatically. Official details cannot be edited after lookup.'
-              : '사이즈를 고르면 해당 사이즈의 공식 실측이 자동으로 채워져요. 불러온 공식 정보는 수정할 수 없어요.'}
+            {availableSizes.length === 0
+              ? tx(
+                  lang,
+                  '공식 페이지에 사이즈 목록이 없어요. 직접 입력하거나 없음을 선택해 주세요.',
+                  'No size list was found on the official source. Type your size or choose No size.'
+                )
+              : isEn
+                ? 'Selecting a size fills in its official measurements automatically. Official details cannot be edited after lookup.'
+                : '사이즈를 고르면 해당 사이즈의 공식 실측이 자동으로 채워져요. 불러온 공식 정보는 수정할 수 없어요.'}
           </p>
           <div className="acq-size-chips" role="radiogroup" aria-label={isEn ? 'Official size' : '공식 사이즈 선택'}>
-            {(snapshot.available_sizes || []).map((sz) => {
-              const active = selectedSize === sz;
+            {availableSizes.map((sz) => {
+              const active = sizeMode === 'official' && selectedSize === sz;
               return (
                 <button
                   key={sz}
@@ -666,6 +728,7 @@ export default function NewAcquisitionWizard({
                   className={`acq-size-chip ${active ? 'is-active' : ''}`}
                   onClick={() => {
                     triggerHaptic('selection');
+                    setSizeMode('official');
                     setSelectedSize(sz);
                     setErrorMsg('');
                   }}
@@ -674,9 +737,75 @@ export default function NewAcquisitionWizard({
                 </button>
               );
             })}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={sizeMode === 'none'}
+              data-official-size-none="true"
+              className={`acq-size-chip ${sizeMode === 'none' ? 'is-active' : ''}`}
+              onClick={() => {
+                triggerHaptic('selection');
+                setSizeMode('none');
+                setSelectedSize('');
+                setErrorMsg('');
+              }}
+            >
+              {tx(lang, '없음', 'No size')}
+            </button>
+            {availableSizes.length > 0 && (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={sizeMode === 'custom'}
+                data-official-size-custom="true"
+                className={`acq-size-chip ${sizeMode === 'custom' ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('selection');
+                  if (sizeMode !== 'custom') {
+                    setSelectedSize('');
+                  }
+                  setSizeMode('custom');
+                  setErrorMsg('');
+                }}
+              >
+                {tx(lang, '직접 입력', 'Other')}
+              </button>
+            )}
           </div>
 
-          {selectedSize && (
+          {(availableSizes.length === 0 || sizeMode === 'custom') && (
+            <input
+              type="text"
+              className="acq-url-input"
+              data-official-size-input="true"
+              maxLength={32}
+              value={sizeMode === 'none' ? '' : selectedSize}
+              style={{
+                flex: 'none',
+                width: '100%',
+                minHeight: 44,
+                height: 44,
+                boxSizing: 'border-box',
+              }}
+              aria-label={tx(
+                lang,
+                '사이즈를 직접 입력해 주세요 (예: M, 95, 28)',
+                'Type your size (e.g. M, 95, 28)'
+              )}
+              placeholder={tx(
+                lang,
+                '사이즈를 직접 입력해 주세요 (예: M, 95, 28)',
+                'Type your size (e.g. M, 95, 28)'
+              )}
+              onChange={(e) => {
+                setSizeMode('custom');
+                setSelectedSize(e.target.value.slice(0, 32));
+                setErrorMsg('');
+              }}
+            />
+          )}
+
+          {sizeMode === 'official' && selectedSize && (
             <div data-official-measurements-preview="true">
               {selectedMeasurements.length > 0 ? (
                 <div className="acq-measure-grid">
@@ -697,6 +826,20 @@ export default function NewAcquisitionWizard({
                 </p>
               )}
             </div>
+          )}
+          {sizeMode === 'custom' && selectedSize.trim() && (
+            <p className="acq-panel-sub" data-official-size-note="user">
+              {tx(
+                lang,
+                '직접 입력한 사이즈는 내 입력값으로 저장돼요.',
+                'A typed size is saved as your own entry.'
+              )}
+            </p>
+          )}
+          {sizeMode === 'none' && (
+            <p className="acq-panel-sub" data-official-size-note="none">
+              {tx(lang, '사이즈 없이 저장돼요.', 'Saved without a size.')}
+            </p>
           )}
         </div>
 
@@ -1034,7 +1177,7 @@ export default function NewAcquisitionWizard({
           type="button"
           className="acq-primary-btn"
           data-official-save-btn="true"
-          disabled={saving || !selectedSize || (!savingToWishlist && !hasClosetOwnershipProof)}
+          disabled={saving || !hasValidSize || (!savingToWishlist && !hasClosetOwnershipProof)}
           onClick={handleSaveOfficialItem}
         >
           {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}

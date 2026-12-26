@@ -1446,38 +1446,81 @@ export async function ingestOnlineScreenshots({
 /**
  * Resolves final immutable DB insert payload from a server-issued official snapshot token
  * and user-selected size. Ignores any client attempts to alter official fields.
+ * @param {Record<string, any>} snapshot
+ * @param {any} selectedSizeRaw
+ * @param {{ sizeSource?: any }} [options]
  */
-export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw) {
-  const selectedSize = normalizeSizeLabel(selectedSizeRaw);
-  if (!selectedSize) {
-    const err = new Error('사이즈를 선택해 주세요.');
-    err.status = 400;
-    throw err;
-  }
-
+export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw, options = {}) {
   const available = Array.isArray(snapshot.available_sizes) ? snapshot.available_sizes : [];
-  if (available.length > 0) {
-    const match = available.find((s) => s.toUpperCase() === selectedSize.toUpperCase());
-    if (!match) {
-      const err = new Error('공식 제공 사이즈 목록에서 사이즈를 선택해 주세요.');
+  const rawSizeSource = String(options?.sizeSource || '').trim().toLowerCase();
+  const isNoneMode = rawSizeSource === 'none';
+  const isUserMode = rawSizeSource === 'user';
+
+  let selectedSize = '';
+  /** @type {'official' | 'user' | 'none'} */
+  let sizeSource = 'official';
+  let matchedOfficial = '';
+
+  if (isNoneMode) {
+    selectedSize = '';
+    sizeSource = 'none';
+  } else {
+    selectedSize = normalizeSizeLabel(selectedSizeRaw);
+    if (!selectedSize) {
+      const err = new Error(
+        isUserMode ? '사이즈를 입력해 주세요.' : '사이즈를 선택해 주세요.'
+      );
       err.status = 400;
       throw err;
     }
+
+    if (isUserMode) {
+      sizeSource = 'user';
+    } else if (available.length > 0) {
+      const match = available.find((s) => s.toUpperCase() === selectedSize.toUpperCase());
+      if (!match) {
+        const err = new Error('공식 제공 사이즈 목록에서 사이즈를 선택해 주세요.');
+        err.status = 400;
+        throw err;
+      }
+      matchedOfficial = match;
+      selectedSize = match;
+      sizeSource = 'official';
+    } else {
+      // No official size list exists on the snapshot, so any typed size is the member's own entry.
+      sizeSource = 'user';
+    }
   }
 
-  const sizeMetrics = extractSizeMeasurements(snapshot.size_chart || {}, selectedSize);
+  const isOfficialSize =
+    snapshot.official_locked !== false && sizeSource === 'official' && Boolean(matchedOfficial);
+  const sizeMetrics = isOfficialSize
+    ? extractSizeMeasurements(snapshot.size_chart || {}, selectedSize)
+    : {};
   const officialMeasurements = {
     unit: 'cm',
-    selected_size: selectedSize,
+    selected_size: isOfficialSize ? selectedSize : '',
     metrics: sizeMetrics,
     size_chart: snapshot.size_chart || {},
   };
 
+  const baseLockedFields = Array.isArray(snapshot.locked_fields) ? snapshot.locked_fields : [];
+  const lockedFields = isOfficialSize
+    ? baseLockedFields.includes('size')
+      ? baseLockedFields
+      : [...baseLockedFields, 'size']
+    : baseLockedFields.filter((key) => key !== 'size');
+  const baseMissingFields = Array.isArray(snapshot.missing_fields) ? snapshot.missing_fields : [];
+  const missingFields = isOfficialSize
+    ? baseMissingFields.filter((key) => key !== 'size')
+    : baseMissingFields;
+
   return {
     acquisition_type: normalizeAcquisitionType(snapshot.acquisition_type),
     official_locked: snapshot.official_locked === false ? 0 : 1,
-    locked_fields: Array.isArray(snapshot.locked_fields) ? snapshot.locked_fields : [],
-    missing_fields: Array.isArray(snapshot.missing_fields) ? snapshot.missing_fields : [],
+    locked_fields: lockedFields,
+    missing_fields: missingFields,
+    size_source: sizeSource,
     barcode: normalizeBarcodeValue(snapshot.barcode),
     official_measurements_json: JSON.stringify(officialMeasurements),
     name: snapshot.official_name || `${snapshot.brand || ''} ${snapshot.subcategory || ''}`.trim(),

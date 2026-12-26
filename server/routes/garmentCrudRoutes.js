@@ -393,7 +393,9 @@ export function registerGarmentCrudRoutes(router, deps) {
         });
       }
       try {
-        officialAuthData = buildAuthoritativeOfficialGarmentData(resolvedSnap, size);
+        officialAuthData = buildAuthoritativeOfficialGarmentData(resolvedSnap, size, {
+          sizeSource: req.body?.size_source,
+        });
       } catch (err) {
         return res.status(Number(err?.status) || 400).json({
           error: err?.message || '사이즈를 선택해 주세요.',

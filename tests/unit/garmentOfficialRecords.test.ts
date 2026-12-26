@@ -389,3 +389,109 @@ describe('STEP 2 (5): NewAcquisitionWizard barcode clear, hidden link, and stale
     assert.equal(src.includes('누끼'), false);
   });
 });
+
+describe('STEP: official product size input for empty lists, custom sizes, and no-size items', () => {
+  it('saves typed sizes as user entries (not locked) and accepts empty size only for sizeSource=none', () => {
+    const emptyListSnap = normalizeSnapshotPayload(
+      { official_name: 'Canvas Tote', brand: 'BRAND', category: 'accessory' },
+      { acquisitionType: 'new_online_url' }
+    ) as Record<string, any>;
+    assert.deepEqual(emptyListSnap.available_sizes, []);
+
+    const typedOnEmpty = buildAuthoritativeOfficialGarmentData(emptyListSnap, '95') as Record<string, any>;
+    assert.equal(typedOnEmpty.size, '95');
+    assert.equal(typedOnEmpty.size_source, 'user');
+    assert.equal(typedOnEmpty.locked_fields.includes('size'), false);
+    assert.deepEqual(JSON.parse(typedOnEmpty.official_measurements_json), {
+      unit: 'cm',
+      selected_size: '',
+      metrics: {},
+      size_chart: {},
+    });
+
+    const listedSnap = normalizeSnapshotPayload(
+      {
+        official_name: 'Oxford Shirt',
+        brand: 'BRAND',
+        category: 'top',
+        available_sizes: ['S', 'M', 'L'],
+        size_chart: { M: { chest: 54 } },
+      },
+      { acquisitionType: 'new_offline_tag' }
+    ) as Record<string, any>;
+
+    const officialPick = buildAuthoritativeOfficialGarmentData(listedSnap, 'm', {
+      sizeSource: 'official',
+    }) as Record<string, any>;
+    assert.equal(officialPick.size, 'M');
+    assert.equal(officialPick.size_source, 'official');
+    assert.equal(officialPick.locked_fields.includes('size'), true);
+    assert.deepEqual(JSON.parse(officialPick.official_measurements_json).metrics, { chest: 54 });
+
+    const customOverList = buildAuthoritativeOfficialGarmentData(listedSnap, '  XXXL  ', {
+      sizeSource: 'user',
+    }) as Record<string, any>;
+    assert.equal(customOverList.size, 'XXXL');
+    assert.equal(customOverList.size_source, 'user');
+    assert.equal(customOverList.locked_fields.includes('size'), false);
+    assert.deepEqual(JSON.parse(customOverList.official_measurements_json).metrics, {});
+    assert.equal(JSON.parse(customOverList.official_measurements_json).selected_size, '');
+
+    const clampedCustom = buildAuthoritativeOfficialGarmentData(listedSnap, 'X'.repeat(40), {
+      sizeSource: 'user',
+    }) as Record<string, any>;
+    assert.equal(clampedCustom.size.length, 32);
+    assert.equal(clampedCustom.size_source, 'user');
+
+    assert.throws(
+      () => buildAuthoritativeOfficialGarmentData(listedSnap, 'XXXL'),
+      (err: Error & { status?: number }) => err.status === 400
+    );
+
+    assert.throws(
+      () => buildAuthoritativeOfficialGarmentData(listedSnap, '', { sizeSource: 'user' }),
+      (err: Error & { status?: number }) => err.status === 400
+    );
+
+    const noSize = buildAuthoritativeOfficialGarmentData(listedSnap, 'ignored', {
+      sizeSource: 'none',
+    }) as Record<string, any>;
+    assert.equal(noSize.size, '');
+    assert.equal(noSize.size_source, 'none');
+    assert.equal(noSize.locked_fields.includes('size'), false);
+    assert.deepEqual(JSON.parse(noSize.official_measurements_json).metrics, {});
+
+    assert.throws(
+      () => buildAuthoritativeOfficialGarmentData(emptyListSnap, ''),
+      (err: Error & { status?: number }) => err.status === 400
+    );
+
+    const crudRouteSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'server/routes/garmentCrudRoutes.js'),
+      'utf8'
+    );
+    assert.ok(crudRouteSrc.includes('sizeSource: req.body?.size_source'));
+  });
+
+  it('renders custom size input, Other and No size choices, draft restore, and reset in NewAcquisitionWizard', () => {
+    const src = fs.readFileSync(WIZARD_PATH, 'utf8');
+
+    assert.ok(src.includes("사이즈를 직접 입력해 주세요 (예: M, 95, 28)"));
+    assert.ok(src.includes("Type your size (e.g. M, 95, 28)"));
+    assert.ok(src.includes("tx(lang, '직접 입력', 'Other')"));
+    assert.ok(src.includes("tx(lang, '없음', 'No size')"));
+    assert.ok(src.includes('data-official-size-input="true"'));
+    assert.ok(src.includes('data-official-size-custom="true"'));
+    assert.ok(src.includes('data-official-size-none="true"'));
+    assert.ok(src.includes('maxLength={32}'));
+    assert.ok(src.includes('minHeight: 44'));
+    assert.ok(src.includes('height: 44'));
+    assert.ok(src.includes("size_source: resolvedSizeSource,"));
+    assert.ok(src.includes("initialDraft?.sizeMode === 'none'"));
+    assert.ok(src.includes("setSizeMode('official');"));
+    assert.ok(src.includes("setSizeMode('custom');"));
+    assert.ok(src.includes("const hasValidSize = sizeMode === 'none' || Boolean(selectedSize.trim());"));
+    assert.ok(src.includes('disabled={saving || !hasValidSize || (!savingToWishlist && !hasClosetOwnershipProof)}'));
+    assert.equal(src.includes('누끼'), false);
+  });
+});
