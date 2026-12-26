@@ -221,6 +221,51 @@ test('[UPM-HQ-01] the OAuth callback sends new users to ?signup=paused while sig
   }
 });
 
+test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; nothing is stored before the answer', async () => {
+  const fakeFetch = async (url: string) => {
+    const body = url.includes('access_token')
+      ? { access_token: 'gh-test-access' }
+      : url.endsWith('/user')
+        ? { id: 9, login: 'first', created_at: '2018-05-01T00:00:00Z' }
+        : [{ email: 'first@example.com', primary: true, verified: true }];
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const env = {
+    ...HQ_TEST_ENV,
+    HQ_GITHUB_OAUTH_CLIENT_ID: 'cid',
+    HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only',
+    HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests',
+    HQ_PUBLIC_ORIGIN: 'http://localhost:3000',
+  };
+  const hq = await startHqServer(env, { fetchImpl: fakeFetch as typeof fetch });
+  const signIn = async (query: string, callbackQuery = '') => {
+    const start = await fetch(`${hq.base}/auth/github/start${query}`, { redirect: 'manual' });
+    const stateCookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
+    const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
+    const res = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}${callbackQuery}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
+    return { to: res.headers.get('location'), session: /hq_session=[^;]/.test(String(res.headers.get('set-cookie') || '')) };
+  };
+  const users = () => hq.db.prepare('SELECT age_confirmed_at FROM hq_users').all() as Promise<Array<{ age_confirmed_at: string | null }>>;
+  try {
+    // The answer counts only in the signed state cookie, not in the address the provider returns to.
+    for (const [query, extra] of [['', ''], ['?age14=0', ''], ['', '&age14=1']]) {
+      assert.deepEqual(await signIn(query, extra), { to: '/hq/?signup=age', session: false });
+      assert.equal((await users()).length, 0);
+    }
+    assert.deepEqual(await signIn('?age14=1'), { to: '/hq/', session: true });
+    const [created] = await users();
+    assert.ok(Number.isFinite(Date.parse(String(created.age_confirmed_at))));
+    // A member is not asked again.
+    assert.deepEqual(await signIn(''), { to: '/hq/', session: true });
+    assert.deepEqual(await users(), [created]);
+    // Someone who joined before the question existed keeps signing in.
+    await hq.db.prepare('UPDATE hq_users SET age_confirmed_at = NULL').run();
+    assert.deepEqual(await signIn(''), { to: '/hq/', session: true });
+  } finally {
+    await hq.close();
+  }
+});
+
 test('[UPM-HQ-01] the CBT batch token cannot run maintenance even though ops briefings accept it', async () => {
   const batch = ['cbt', 'batch', 'test', 'token'].join('-');
   const hq = await startHqServer({ ...HQ_TEST_ENV, OPS_CRON_TOKEN: OPS_TOKEN, CBT_BATCH_API_TOKEN: batch });

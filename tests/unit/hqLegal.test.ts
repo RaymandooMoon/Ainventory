@@ -91,3 +91,18 @@ it('lists web traffic as the Cloudflare service in both policies', () => {
     assert.equal(row?.[1], lang === 'ko' ? '웹 트래픽 전달' : 'Routing website traffic');
   }
 });
+
+it('names the operator, and leaves only the address, the court and the EU age rule open', () => {
+  const read = (name: string) => readFileSync(new URL(`../../docs/legal/hq/${name}`, import.meta.url), 'utf8');
+  const open = ['PRIVACY_POLICY.ko.md', 'PRIVACY_POLICY.en.md', 'TERMS_OF_SERVICE.ko.md', 'TERMS_OF_SERVICE.en.md'].map((name) => {
+    const text = read(name);
+    assert.match(text, /Raymond Moon/);
+    return [...new Set([...text.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1]))];
+  });
+  assert.deepEqual(open, [
+    ['GDPR 적용 국가의 연령 기준 확인 필요', '주소'],
+    ['Check the age threshold for GDPR countries', 'ADDRESS'],
+    ['관할 법원', '주소'],
+    ['COURT', 'ADDRESS'],
+  ]);
+});

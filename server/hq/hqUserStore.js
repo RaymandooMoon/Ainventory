@@ -59,7 +59,7 @@ export async function hqUserExists(db, provider, subject) {
 }
 
 /** Finds or creates the HQ user for a verified OAuth profile. */
-export async function upsertHqUser(db, profile, now = new Date()) {
+export async function upsertHqUser(db, profile, now = new Date(), { ageConfirmed = false } = {}) {
   await ensureHqSchema(db);
   const p = normalizeProfile(profile);
   const id = `usr_${crypto.randomUUID()}`;
@@ -67,15 +67,15 @@ export async function upsertHqUser(db, profile, now = new Date()) {
   const row = await db.transaction((tx) =>
     tx
       .prepare(
-        `INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at, age_confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (provider, provider_subject) DO UPDATE SET
            email = excluded.email,
            display_name = excluded.display_name
          WHERE hq_users.deleted_at IS NULL
          RETURNING *`
       )
-      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString())
+      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString(), ageConfirmed ? now.toISOString() : null)
   );
   if (!row) throw new HqError('HQ_ACCOUNT_DELETED', 403);
   return { user: toPublicUser(row), created: String(row.id) === id };

@@ -7,7 +7,7 @@ import { CastingCommitError, commitMooncrewLineup } from '../studio/avatarCastin
 import { buildInitialMooncrewSlots, type CastingSlot } from '../studio/avatarCastingModel.ts';
 import { scheduleReportExpiry, startConnectPolling } from './connectPolling.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
-import { signupNoticeFor } from './signupNotice.ts';
+import { asksForAge, signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet, ConnectToolId } from './connectSnippets.ts';
 import {
   agentHasCheckedIn,
@@ -251,7 +251,9 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
     }
   };
 
-  const signupNotice = signupNoticeFor(typeof window === 'undefined' ? '' : window.location.search, lang);
+  const search = typeof window === 'undefined' ? '' : window.location.search;
+  const signupNotice = signupNoticeFor(search, lang);
+  const askAge = asksForAge(search);
   const message = !state ? null : state.kind === 'closed' ? t.closed : state.kind === 'signed-out' ? signupNotice ?? t.signIn : state.kind === 'error' ? t.loadFailed : !agent ? t.noAgents : null;
 
   return (
@@ -289,10 +291,10 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         <div className="hq-connect-auth-actions">
           <a
             className="hq-connect-btn"
-            href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start`}
+            href={`${HQ_CLIENT_BRAND.apiBase}/auth/google/start${askAge ? '?age14=1' : ''}`}
             data-testid="hq-connect-signin-google"
           >
-            {t.signInGoogle}
+            {askAge ? t.signupAgeConfirm : t.signInGoogle}
           </a>
         </div>
       ) : null}
@@ -362,10 +364,12 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       {activeKey ? (
         <>
           <p className="hq-connect-note">{t.keyNote}</p>
+          <p className="hq-connect-note" id="hq-key-replaces">{t.keyReplaces}</p>
           <button
             type="button"
             className="hq-connect-btn is-ghost"
             data-testid="hq-connect-make-key"
+            aria-describedby="hq-key-replaces"
             disabled={issuingKey || copyingSnippet}
             onClick={requestKey}
           >

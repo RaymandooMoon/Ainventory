@@ -2,11 +2,11 @@
 
 > A draft published for the beta (decision D12). It may change after legal review; we will say so in the service when it does.
 
-Effective date: {{EFFECTIVE_DATE}}
+Effective date: 27 December 2026
 
 ## 1. The Service
 
-Mooncrew (the "Service") shows the status, approval requests and usage of the AIs you connect, in one place. {{OPERATOR}} ("we") runs it.
+Mooncrew (the "Service") shows the status, approval requests and usage of the AIs you connect, in one place. Raymond Moon, an individual developer ("we"), runs it.
 
 ## 2. Free beta
 
@@ -66,4 +66,4 @@ We'll post changes in the Service 7 days before they take effect, or 30 days bef
 
 ## 12. Contact
 
-{{OPERATOR}} · {{ADDRESS}} · raymond@ainvtry.com
+Raymond Moon (individual developer) · address {{ADDRESS}} · raymond@ainvtry.com

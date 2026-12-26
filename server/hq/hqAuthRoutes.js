@@ -67,12 +67,12 @@ async function checkSignup(db, env, profile) {
       meta: { provider: profile.provider, decision, riskScore: risk.score, riskReasons: risk.reasons.join(',') },
     });
   }
-  return { decision, risk };
+  return { decision, risk, isNewUser };
 }
 
 /** Signs a user in: creates a personal workspace on first login and sets the session cookie. */
-async function completeLogin(db, env, res, profile, risk = null) {
-  const { user, created } = await upsertHqUser(db, profile);
+async function completeLogin(db, env, res, profile, risk = null, ageConfirmed = false) {
+  const { user, created } = await upsertHqUser(db, profile, undefined, { ageConfirmed });
   const workspace = await ensureDefaultWorkspace(db, user.id, { name: 'My HQ' });
   const session = await createHqSession(db, user.id, undefined, {
     audit: {
@@ -94,7 +94,7 @@ function startHandler(env) {
     if (!client || !secret) return res.status(503).json({ ok: false, error: 'HQ_OAUTH_NOT_CONFIGURED' });
     const start = createHqOAuthStart();
     const redirectUri = redirectUriFor(req, env, provider);
-    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, exp: Date.now() + STATE_TTL_MS }, secret);
+    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14: req.query.age14 === '1', exp: Date.now() + STATE_TTL_MS }, secret);
     res.cookie(HQ_OAUTH_STATE_COOKIE, cookie, cookieOptions(env, STATE_TTL_MS));
     return res.redirect(302, buildHqAuthorizationUrl(provider, { clientId: client.clientId, redirectUri, ...start }));
   };
@@ -123,7 +123,9 @@ function callbackHandler(db, env, deps) {
     }
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
-    await completeLogin(db, env, res, profile, gate.risk);
+    // A new member answers the age question once; until then nothing about them is stored.
+    if (gate.isNewUser && saved.age14 !== true) return res.redirect(302, `${LOGIN_DONE_PATH}?signup=age`);
+    await completeLogin(db, env, res, profile, gate.risk, saved.age14 === true);
     return res.redirect(302, LOGIN_DONE_PATH);
   });
 }

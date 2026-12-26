@@ -191,6 +191,8 @@ const HQ_SCHEMA_SQL = `
 
 /** Columns added after their table first shipped. */
 const ADDED_COLUMNS = Object.freeze([
+  // When a new member confirmed being 14 or older. NULL: joined before the question existed.
+  ['hq_users', 'age_confirmed_at TEXT'],
   // What arrived with this key: 'none', 'report' or 'status'. NULL: made before this was recorded.
   ['hq_agent_tokens', 'report_state TEXT'],
   ['hq_connector_credentials', 'last_error TEXT'],

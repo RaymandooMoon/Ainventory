@@ -229,7 +229,7 @@ test('[UPM-HQ-01] GitHub callback verifies state, exchanges the code, and signs 
   const env = { ...BASE_ENV, HQ_GITHUB_OAUTH_CLIENT_ID: 'cid', HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000' };
   const hq = await startHq(env, fakeFetch);
   try {
-    const start = await fetch(`${hq.base}/auth/github/start`, { redirect: 'manual' });
+    const start = await fetch(`${hq.base}/auth/github/start?age14=1`, { redirect: 'manual' });
     const stateCookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
     const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
 
