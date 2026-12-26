@@ -18,6 +18,7 @@ import {
 } from '../../src/shared/garmentTaxonomy.js';
 import {
   buildClosetWriteOptions,
+  getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
   withClosetWrite,
@@ -45,6 +46,23 @@ export function registerShoppingRoutes(router, deps) {
     buildClosetInClause,
     canWriteClosetOwner,
   } = deps;
+
+  /**
+   * @param {unknown} raw
+   * @returns {number | null}
+   */
+  function parsePositiveSafeIntId(raw) {
+    if (typeof raw === 'number') {
+      return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!/^\d+$/.test(trimmed)) return null;
+      const num = Number(trimmed);
+      return Number.isSafeInteger(num) && num > 0 ? num : null;
+    }
+    return null;
+  }
 
   // Offline Shopping Assistant (Supports both authenticated users AND read-only X-Demo-Mode: sample!)
   router.post('/shopping/analyze', async (req, res) => {
@@ -156,31 +174,25 @@ export function registerShoppingRoutes(router, deps) {
           }
         }
 
-        // 2) Also check co-members' personal/shared closets linked via shared closet_members
+        // 2) Also check other shared closets the caller is a member of (never a co-member's private default_closet)
         try {
-          const partnerUserRows = await db
-            .prepare(`
-              SELECT DISTINCT cm2.user_id, u.default_closet
-              FROM closet_members cm1
-              JOIN closets c ON c.id = cm1.closet_id AND c.closet_type = 'shared'
-              JOIN closet_members cm2 ON cm2.closet_id = cm1.closet_id AND cm2.user_id != cm1.user_id
-              JOIN users u ON u.id = cm2.user_id
-              WHERE cm1.user_id = ?
-            `)
-            .all(callerUid);
-
+          const closetAuth =
+            req.userClosetAuth ||
+            (await getAuthorizedClosetsForUser(db, /** @type {any} */ (req).userRow || req.user, req.user.role));
           const partnerClosetKeys = Array.from(
             new Set(
-              partnerUserRows
-                .map((r) => String(r.default_closet || '').trim())
-                .filter((k) => k && k !== closetOwner && !isWishlistClosetKey(k))
+              (Array.isArray(closetAuth?.sharedClosets) ? closetAuth.sharedClosets : [])
+                .map((k) => String(k || '').trim())
+                .filter((k) => k && k !== closetOwner && k !== 'sample' && !isWishlistClosetKey(k))
             )
           );
           if (partnerClosetKeys.length > 0) {
             const pIn = buildClosetInClause(partnerClosetKeys, 'closet_owner');
             const pRows = await db
-              .prepare(`SELECT * FROM garments WHERE ${pIn.clause}`)
-              .all(...pIn.params);
+              .prepare(
+                `SELECT * FROM garments WHERE ${pIn.clause} AND owner_user_id IS NOT NULL AND owner_user_id > 0 AND owner_user_id != ?`
+              )
+              .all(...pIn.params, callerUid);
             for (const row of pRows) {
               const parsed = parseGarmentRow(row);
               if (!partnerGarmentMap.has(Number(parsed.id))) {
@@ -311,13 +323,33 @@ export function registerShoppingRoutes(router, deps) {
     requirePermission('shopping:write'),
     async (req, res) => {
     const { checkId, decision, addToCloset = false, brand = '' } = req.body || {};
-    const check = await db.prepare('SELECT * FROM shopping_checks WHERE id = ?').get(Number(checkId));
+    const parsedCheckId = parsePositiveSafeIntId(checkId);
+    if (parsedCheckId === null) {
+      return res.status(400).json({
+        error: '판독 기록 번호를 올바른 양의 정수로 입력해 주세요.',
+        errorEn: 'Please provide a valid positive integer checkId.',
+        code: 'INVALID_CHECK_ID',
+      });
+    }
+    const check = await db.prepare('SELECT * FROM shopping_checks WHERE id = ?').get(parsedCheckId);
     if (!check) return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, check.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 쇼핑 판독 기록은 변경할 수 없습니다.' });
     }
 
     const safeDecision = String(decision || 'undecided').trim().slice(0, 32);
+    const normalizedDecision = safeDecision.toLowerCase();
+    const isSkipDecision = normalizedDecision === 'passed' || normalizedDecision === 'skip';
+    const shouldAddToCloset = Boolean(addToCloset);
+    if (isSkipDecision && shouldAddToCloset) {
+      return res.status(409).json({
+        error: '안 산 옷으로 기록하면서 옷장에 추가할 수 없어요.',
+        errorEn: 'Cannot mark a check as skipped while adding it to your closet.',
+        code: 'SHOPPING_DECISION_CONFLICT',
+      });
+    }
+    const persistedDecision =
+      shouldAddToCloset && normalizedDecision !== 'buy' ? 'bought' : safeDecision;
 
     let decisionOutcome;
     try {
@@ -325,10 +357,11 @@ export function registerShoppingRoutes(router, deps) {
         db,
         buildClosetWriteOptions(req, check.closet_owner, 'editor'),
         async (conn) => {
+          const checkLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
           const freshCheck = await conn
-            .prepare('SELECT * FROM shopping_checks WHERE id = ?')
+            .prepare(`SELECT * FROM shopping_checks WHERE id = ?${checkLockClause}`)
             .get(check.id);
-          if (!freshCheck) return { notFound: true, createdGarment: null };
+          if (!freshCheck) return { notFound: true, conflict: false, createdGarment: null };
           if (freshCheck.closet_owner !== check.closet_owner) {
             await withClosetWrite(
               db,
@@ -337,12 +370,17 @@ export function registerShoppingRoutes(router, deps) {
             );
           }
 
+          const prevDecision = String(freshCheck.decision || '').trim().toLowerCase();
+          if (isSkipDecision && (prevDecision === 'bought' || prevDecision === 'buy')) {
+            return { notFound: false, conflict: true, createdGarment: null };
+          }
+
           await conn.prepare('UPDATE shopping_checks SET decision = ? WHERE id = ?').run(
-            safeDecision,
+            persistedDecision,
             freshCheck.id
           );
 
-          if (!addToCloset) return { notFound: false, createdGarment: null };
+          if (!shouldAddToCloset) return { notFound: false, conflict: false, createdGarment: null };
 
           const closetImageUrl =
             freshCheck.image_url === '/seed/store-terracotta-cardigan.jpg' ||
@@ -381,7 +419,7 @@ export function registerShoppingRoutes(router, deps) {
           const createdGarment = parseGarmentRow(
             await conn.prepare('SELECT * FROM garments WHERE id = ?').get(insert.lastInsertRowid)
           );
-          return { notFound: false, createdGarment };
+          return { notFound: false, conflict: false, createdGarment };
         }
       );
     } catch (err) {
@@ -393,12 +431,18 @@ export function registerShoppingRoutes(router, deps) {
     if (decisionOutcome.notFound) {
       return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
     }
+    if (decisionOutcome.conflict) {
+      return res.status(409).json({
+        error: '이미 옷장에 추가한 판독 기록은 안 산 옷으로 바꿀 수 없어요.',
+        errorEn: 'A check that was already added to your closet cannot be marked as skipped.',
+        code: 'SHOPPING_DECISION_CONFLICT',
+      });
+    }
     const createdGarment = decisionOutcome.createdGarment;
 
     let xpAward = null;
-    const normalizedDecision = safeDecision.toLowerCase();
     if (
-      (normalizedDecision === 'passed' || normalizedDecision === 'skip') &&
+      isSkipDecision &&
       Number(req.user?.id) > 0 &&
       req.user?.role !== SITE_DEMO_ROLE_CODE
     ) {
