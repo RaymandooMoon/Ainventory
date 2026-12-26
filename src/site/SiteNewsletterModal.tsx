@@ -7,12 +7,21 @@ import {
   Mail,
   RotateCcw,
   ShieldCheck,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import {
+  MODAL_LAYER_PRIORITY,
+  createModalKeydownController,
+  focusInTopLayer,
+  resolveNewsletterFocusTarget,
+  type NewsletterFocusState,
+} from './modalFocusTrap.ts';
+import {
   clearPendingNewsletterVerification,
   clearStoredNewsletterSubscription,
+  getNewsletterErrorMessage,
   normalizeClientEmail,
   readPendingNewsletterVerification,
   readStoredNewsletterSubscription,
@@ -26,17 +35,6 @@ import {
   type StoredNewsletterSubscription,
 } from './newsletterClient.ts';
 import { SITE_META, type SiteCopy, type SiteLang } from './siteContent.ts';
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
-    const style = window.getComputedStyle(el);
-    return style.display !== 'none' && style.visibility !== 'hidden';
-  });
-}
 
 export interface SiteNewsletterFormProps {
   readonly copy: SiteCopy['newsletter'];
@@ -67,7 +65,9 @@ export function SiteNewsletterForm({
   const errorId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const otpInputRef = useRef<HTMLInputElement | null>(null);
-  const autoSyncedEmailRef = useRef<string | null>(null);
+  const doneHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const unsubHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement | null>(null);
 
   const [savedSub, setSavedSub] = useState<StoredNewsletterSubscription | null>(() =>
     readStoredNewsletterSubscription()
@@ -91,6 +91,11 @@ export function SiteNewsletterForm({
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [unsubTargetEmail, setUnsubTargetEmail] = useState<string>(externalUnsubscribeEmail);
   const [unsubRequestSent, setUnsubRequestSent] = useState<boolean>(false);
+  const prevFocusStateRef = useRef<NewsletterFocusState>({
+    savedStatus: savedSub?.status ?? null,
+    unsubRequestSent,
+    hasUnsubTarget: Boolean(unsubTargetEmail),
+  });
 
   useEffect(() => {
     setUnsubTargetEmail(externalUnsubscribeEmail);
@@ -99,15 +104,32 @@ export function SiteNewsletterForm({
 
   useEffect(() => {
     if (autoFocusEmail && !savedSub && !pendingVerify) {
-      inputRef.current?.focus();
+      focusInTopLayer(inputRef.current);
     }
   }, [autoFocusEmail, savedSub, pendingVerify]);
 
   useEffect(() => {
     if (pendingVerify) {
-      otpInputRef.current?.focus();
+      focusInTopLayer(otpInputRef.current);
     }
   }, [pendingVerify]);
+
+  useEffect(() => {
+    const nextState: NewsletterFocusState = {
+      savedStatus: savedSub?.status ?? null,
+      unsubRequestSent,
+      hasUnsubTarget: Boolean(unsubTargetEmail),
+    };
+    const target = resolveNewsletterFocusTarget(prevFocusStateRef.current, nextState);
+    prevFocusStateRef.current = nextState;
+    if (target === 'done_heading') {
+      focusInTopLayer(doneHeadingRef.current);
+    } else if (target === 'unsub_heading') {
+      focusInTopLayer(unsubHeadingRef.current);
+    } else if (target === 'notice') {
+      focusInTopLayer(noticeRef.current);
+    }
+  }, [savedSub, unsubRequestSent, unsubTargetEmail]);
 
   // 1-second tick for live resend cooldown & 10-minute code expiration countdown
   useEffect(() => {
@@ -115,42 +137,6 @@ export function SiteNewsletterForm({
     const timer = window.setInterval(() => setNowTs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [pendingVerify]);
-
-  // Automatically upgrade previously device-saved (`offline_saved`) subscriptions when server is online
-  useEffect(() => {
-    if (!savedSub || savedSub.status !== 'offline_saved') return undefined;
-    if (autoSyncedEmailRef.current === savedSub.email) return undefined;
-    autoSyncedEmailRef.current = savedSub.email;
-
-    let cancelled = false;
-    void syncOfflineNewsletterSubscription(savedSub, source).then((res) => {
-      if (cancelled || !res.ok) return;
-      if (res.status === 'pending_verification') {
-        const now = Date.now();
-        setSavedSub(null);
-        setPendingVerify({
-          email: res.email,
-          lang: savedSub.lang,
-          source,
-          expiresAt: now + res.expiresInSec * 1000,
-          cooldownUntil: now + res.cooldownSec * 1000,
-          challengeToken: res.challengeToken,
-          devPreviewCode: res.devPreviewCode,
-        });
-        setNowTs(now);
-      } else if (res.status !== 'offline_saved') {
-        setSavedSub({
-          email: res.email,
-          lang: savedSub.lang,
-          status: res.status,
-          subscribedAt: new Date().toISOString(),
-        });
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [savedSub, source]);
 
   useEffect(() => {
     if (!submitting && !verifying) return undefined;
@@ -179,7 +165,7 @@ export function SiteNewsletterForm({
     const normalized = normalizeClientEmail(email);
     if (!normalized) {
       setErrorMsg(copy.invalidEmailError);
-      inputRef.current?.focus();
+      focusInTopLayer(inputRef.current);
       return;
     }
     if (!consent) {
@@ -199,22 +185,9 @@ export function SiteNewsletterForm({
     setSubmitting(false);
 
     if (!result.ok) {
-      if (result.code === 'INVALID_EMAIL') {
-        setErrorMsg(copy.invalidEmailError);
-      } else if (result.code === 'CONSENT_REQUIRED') {
-        setErrorMsg(copy.consentRequiredError);
-      } else if (result.code === 'RESEND_COOLDOWN') {
-        const sec = result.retryAfterSec ?? 60;
-        setErrorMsg(
-          result.error || copy.resendCooldownTemplate.replace('{sec}', String(sec))
-        );
-      } else if (result.code === 'RATE_LIMITED') {
-        setErrorMsg(copy.rateLimitedError);
-      } else if (result.code === 'EMAIL_DELIVERY_NOT_CONFIGURED') {
-        setErrorMsg(copy.deliveryNotConfiguredError);
+      setErrorMsg(getNewsletterErrorMessage(result, lang, copy));
+      if (result.code === 'EMAIL_DELIVERY_NOT_CONFIGURED') {
         setShowMailtoFallback(true);
-      } else {
-        setErrorMsg(result.error || copy.genericError);
       }
       return;
     }
@@ -235,7 +208,6 @@ export function SiteNewsletterForm({
       return;
     }
 
-    autoSyncedEmailRef.current = result.email;
     setPendingVerify(null);
     setSavedSub({
       email: result.email,
@@ -256,7 +228,7 @@ export function SiteNewsletterForm({
     const cleanCode = otpCode.replace(/\D+/g, '').slice(0, 6);
     if (cleanCode.length !== 6) {
       setErrorMsg(copy.invalidCodeError);
-      otpInputRef.current?.focus();
+      focusInTopLayer(otpInputRef.current);
       return;
     }
 
@@ -290,7 +262,6 @@ export function SiteNewsletterForm({
       return;
     }
 
-    autoSyncedEmailRef.current = result.email;
     setPendingVerify(null);
     setOtpCode('');
     setSavedSub({
@@ -344,7 +315,7 @@ export function SiteNewsletterForm({
       setNowTs(now);
       setOtpCode('');
       setNoticeMsg(copy.resentNotice);
-      otpInputRef.current?.focus();
+      focusInTopLayer(otpInputRef.current);
     } else if (result.status === 'already_subscribed') {
       setPendingVerify(null);
       setSavedSub({
@@ -394,8 +365,8 @@ export function SiteNewsletterForm({
         status: res.status,
         subscribedAt: new Date().toISOString(),
       });
-    } else if (!res.ok && res.code === 'EMAIL_DELIVERY_NOT_CONFIGURED') {
-      setErrorMsg(copy.deliveryNotConfiguredError);
+    } else if (!res.ok) {
+      setErrorMsg(getNewsletterErrorMessage(res, lang, copy));
     } else {
       setErrorMsg(
         lang === 'ko'
@@ -447,7 +418,7 @@ export function SiteNewsletterForm({
     const normalized = normalizeClientEmail(email);
     if (!normalized) {
       setErrorMsg(copy.invalidEmailError);
-      inputRef.current?.focus();
+      focusInTopLayer(inputRef.current);
       return;
     }
     await runUnsubscribeRequest(normalized, false);
@@ -456,7 +427,6 @@ export function SiteNewsletterForm({
   const handleResetToForm = () => {
     clearStoredNewsletterSubscription();
     clearPendingNewsletterVerification();
-    autoSyncedEmailRef.current = null;
     setSavedSub(null);
     setPendingVerify(null);
     setUnsubTargetEmail('');
@@ -480,7 +450,7 @@ export function SiteNewsletterForm({
             <Mail size={18} />
           </span>
           <div className="site-newsletter-success-copy">
-            <h3>{copy.unsubscribeCta}</h3>
+            <h3 ref={unsubHeadingRef} tabIndex={-1}>{copy.unsubscribeCta}</h3>
             <p className="site-newsletter-email-echo">{unsubTargetEmail}</p>
           </div>
         </div>
@@ -694,11 +664,14 @@ export function SiteNewsletterForm({
         data-newsletter-step="done"
       >
         <div className="site-newsletter-success-head">
-          <span className="site-newsletter-check-icon" aria-hidden="true">
-            <CheckCircle2 size={20} />
+          <span
+            className={`site-newsletter-check-icon${isOffline ? ' is-offline' : ''}`}
+            aria-hidden="true"
+          >
+            {isOffline ? <WifiOff size={18} /> : <CheckCircle2 size={20} />}
           </span>
           <div className="site-newsletter-success-copy">
-            <h3>{statusTitle}</h3>
+            <h3 ref={doneHeadingRef} tabIndex={-1}>{statusTitle}</h3>
             <p className="site-newsletter-email-echo">{savedSub.email}</p>
           </div>
         </div>
@@ -709,7 +682,7 @@ export function SiteNewsletterForm({
           </p>
         )}
         {activeNotice && !activeError && (
-          <p className="site-newsletter-notice" role="status">
+          <p ref={noticeRef} tabIndex={-1} className="site-newsletter-notice" role="status">
             {activeNotice}
           </p>
         )}
@@ -863,7 +836,7 @@ export function SiteNewsletterForm({
       )}
 
       {activeNotice && !activeError && (
-        <p className="site-newsletter-notice" role="status">
+        <p ref={noticeRef} tabIndex={-1} className="site-newsletter-notice" role="status">
           {activeNotice}
         </p>
       )}
@@ -945,34 +918,20 @@ export default function SiteNewsletterModal({
 
     if (!cardRef.current?.querySelector('input')) closeBtnRef.current?.focus();
 
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-      if (e.key !== 'Tab' || !cardRef.current) return;
-      const focusables = getFocusableElements(cardRef.current);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || !cardRef.current.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || !cardRef.current.contains(active))) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
+    const keyController = createModalKeydownController({
+      priority: MODAL_LAYER_PRIORITY.standard,
+      getContainer: () => cardRef.current,
+      onEscape: () => onCloseRef.current(),
+    });
 
-    window.addEventListener('keydown', handleKey);
+    window.addEventListener('keydown', keyController.onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', handleKey);
+      keyController.dispose();
+      window.removeEventListener('keydown', keyController.onKeyDown, true);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && prev.isConnected) {
-        window.requestAnimationFrame(() => prev.focus());
+        window.requestAnimationFrame(() => focusInTopLayer(prev));
       }
     };
   }, [isOpen]);
@@ -992,6 +951,7 @@ export default function SiteNewsletterModal({
       <div
         ref={cardRef}
         className="site-modal-card site-newsletter-modal-card"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="site-modal-head">

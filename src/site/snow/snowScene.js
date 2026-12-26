@@ -537,9 +537,8 @@ export function createSnowScene({
     let dropY = radius - Math.sqrt(Math.max(0, radius ** 2 - Math.max(0, radius - side) ** 2));
     if (offsets) {
       const j = Math.round(u * (offsets.length - 1));
-      // Smooth isolated corners and gaps between strokes.
-      const at = d => offsets[clamp(j + d, 0, offsets.length - 1)];
-      dropY = (at(-2) + 2 * at(-1) + 3 * at(0) + 2 * at(1) + at(2)) / 9;
+      // Rest on the highest stroke nearby, so the snow never hides the rod or the dot of the i.
+      dropY = Math.min(...offsets.slice(Math.max(0, j - 6), j + 7));
     }
     // Roll the underside up to meet the crown halfway around each tip.
     const tip = 1 - Math.sqrt(1 - clamp(1 - (side - inset) / 5, 0, 1) ** 2);
@@ -551,7 +550,7 @@ export function createSnowScene({
     const { dx, dropY, edge, tip } = cap.profile[i];
     const height = Math.min(peak, cap.h[i]);
     const logo = cap.kind === 'logo';
-    const lip = logo ? 1 + 2 * noise1(dx / 4 + cap.seed) : 1 + height * (.22 + .3 * noise1(dx / 17 + cap.seed));
+    const lip = logo ? 0 : 1 + height * (.22 + .3 * noise1(dx / 17 + cap.seed));
     const base = rim ? front : dropY;
     const roll = tip * Math.min(4, .32 * cap.h[cap.segs / 2], Math.max(0, peak - height));
     const top = base - height - roll - (logo ? .65 * base * edge * Math.min(1, height / 3) : 0);
@@ -570,7 +569,7 @@ export function createSnowScene({
     const { dx, edge } = cap.profile[i];
     const { rim, peak, tail, w } = cap.rect;
     const u = dx / w;
-    const scale = cap.kind === 'logo' ? .38 + .32 * Math.sin(Math.PI * u)
+    const scale = cap.kind === 'logo' ? .24 + .18 * Math.sin(Math.PI * u)
       : cap.kind === 'circle' ? .76 : cap.kind === 'dock' ? 1 : .84;
     const compact = state.W < 620 && cap.kind !== 'dock';
     const base = CAP_DEPTH[state.level] * scale * (compact ? .65 : 1);

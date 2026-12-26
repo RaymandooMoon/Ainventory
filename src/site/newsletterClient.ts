@@ -31,7 +31,61 @@ export type NewsletterErrorCode =
   | 'NO_PENDING_VERIFICATION'
   | 'EMAIL_DELIVERY_NOT_CONFIGURED'
   | 'EMAIL_SEND_FAILED'
+  | 'NEWSLETTER_STORAGE_FAILED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'DEVICE_STORAGE_FAILED'
   | 'SERVER_ERROR';
+
+export interface NewsletterErrorCopy {
+  readonly invalidEmailError: string;
+  readonly consentRequiredError: string;
+  readonly rateLimitedError: string;
+  readonly deliveryNotConfiguredError: string;
+  readonly resendCooldownTemplate: string;
+  readonly genericError: string;
+}
+
+export function getNewsletterErrorMessage(
+  result: {
+    readonly code: NewsletterErrorCode;
+    readonly error?: string;
+    readonly retryAfterSec?: number;
+  },
+  lang: SiteLang,
+  copy: NewsletterErrorCopy
+): string {
+  switch (result.code) {
+    case 'INVALID_EMAIL':
+      return copy.invalidEmailError;
+    case 'CONSENT_REQUIRED':
+      return copy.consentRequiredError;
+    case 'RESEND_COOLDOWN': {
+      const sec = result.retryAfterSec ?? 60;
+      const template = copy.resendCooldownTemplate.replace('{sec}', String(sec));
+      return lang === 'ko' ? result.error || template : template;
+    }
+    case 'RATE_LIMITED':
+      return copy.rateLimitedError;
+    case 'EMAIL_DELIVERY_NOT_CONFIGURED':
+      return copy.deliveryNotConfiguredError;
+    case 'EMAIL_SEND_FAILED':
+      return lang === 'ko'
+        ? '인증 메일을 보내지 못했어요. 구독은 저장되지 않았어요. 잠시 후 다시 시도해 주세요.'
+        : 'Could not send the verification email. Your subscription was not saved. Please try again shortly.';
+    case 'DEVICE_STORAGE_FAILED':
+      return lang === 'ko'
+        ? '연결이 끊겼고 이 기기에도 저장하지 못했어요. 연결을 확인한 뒤 다시 신청해 주세요.'
+        : 'You are offline and this device could not keep your request either. Please try again once you are connected.';
+    case 'NEWSLETTER_STORAGE_FAILED':
+    case 'UPSTREAM_UNAVAILABLE':
+    case 'SERVER_ERROR':
+      return lang === 'ko'
+        ? '서버 오류로 저장되지 않았어요. 잠시 후 다시 시도해 주세요.'
+        : 'A server error occurred, so this was not saved. Please try again shortly.';
+    default:
+      return result.error || copy.genericError;
+  }
+}
 
 export type NewsletterSubscribeResult =
   | {
@@ -225,13 +279,32 @@ export function readStoredNewsletterSubscription(): StoredNewsletterSubscription
   }
 }
 
-function writeStoredNewsletterSubscription(sub: StoredNewsletterSubscription): void {
-  if (typeof window === 'undefined') return;
+function writeStoredNewsletterSubscription(sub: StoredNewsletterSubscription): boolean {
+  if (typeof window === 'undefined') return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sub));
+    return true;
   } catch {
-    // Ignore storage quota errors
+    // Blocked or full storage
+    return false;
   }
+}
+
+/** "Saved on this device" is only true when the device really kept it. */
+function saveOffline(email: string, lang: SiteLang): NewsletterSubscribeResult {
+  const kept = writeStoredNewsletterSubscription({
+    email,
+    lang,
+    status: 'offline_saved',
+    subscribedAt: new Date().toISOString(),
+  });
+  return kept
+    ? { ok: true, status: 'offline_saved', email }
+    : { ok: false, code: 'DEVICE_STORAGE_FAILED' };
+}
+
+function isSubscribedStatus(status: unknown): status is 'subscribed' | 'already_subscribed' {
+  return status === 'subscribed' || status === 'already_subscribed';
 }
 
 export function clearStoredNewsletterSubscription(): void {
@@ -359,6 +432,8 @@ function mapServerErrorCode(rawCode: string | undefined, httpStatus: number): Ne
     case 'NO_PENDING_VERIFICATION':
     case 'EMAIL_DELIVERY_NOT_CONFIGURED':
     case 'EMAIL_SEND_FAILED':
+    case 'NEWSLETTER_STORAGE_FAILED':
+    case 'UPSTREAM_UNAVAILABLE':
       return rawCode;
     default:
       if (httpStatus === 429) return 'RATE_LIMITED';
@@ -389,14 +464,7 @@ export async function subscribeToNewsletter(
     options?.hostnameOverride
   );
   if (isStaticOnly) {
-    const record: StoredNewsletterSubscription = {
-      email,
-      lang: params.lang,
-      status: 'offline_saved',
-      subscribedAt: new Date().toISOString(),
-    };
-    writeStoredNewsletterSubscription(record);
-    return { ok: true, status: 'offline_saved', email };
+    return saveOffline(email, params.lang);
   }
 
   const payload = {
@@ -407,7 +475,7 @@ export async function subscribeToNewsletter(
     website: params.website || '',
   };
 
-  let sawRetryableFailure = false;
+  let sawNetworkError = false;
 
   for (let i = 0; i < subscribeUrls.length; i += 1) {
     const url = subscribeUrls[i];
@@ -419,10 +487,18 @@ export async function subscribeToNewsletter(
       options?.fetchImpl ?? fetch
     );
 
-    if (attempt.kind === 'non_json' || attempt.kind === 'network_error') {
-      sawRetryableFailure = true;
+    if (attempt.kind === 'network_error') {
+      sawNetworkError = true;
       if (hasNextFallback) continue;
       break;
+    }
+
+    if (attempt.kind === 'non_json') {
+      if (attempt.status >= 500) {
+        return { ok: false, code: mapServerErrorCode(undefined, attempt.status) };
+      }
+      if (hasNextFallback) continue;
+      return { ok: false, code: 'SERVER_ERROR' };
     }
 
     const { status, data } = attempt;
@@ -479,8 +555,8 @@ export async function subscribeToNewsletter(
         };
       }
 
-      const finalStatus =
-        data.status === 'already_subscribed' ? 'already_subscribed' : 'subscribed';
+      const finalStatus = data.status;
+      if (!isSubscribedStatus(finalStatus)) return { ok: false, code: 'SERVER_ERROR' };
       clearPendingNewsletterVerification();
       writeStoredNewsletterSubscription({
         email: resolvedEmail,
@@ -497,20 +573,16 @@ export async function subscribeToNewsletter(
     }
 
     if (status >= 500) {
-      sawRetryableFailure = true;
-      if (hasNextFallback) continue;
+      return {
+        ok: false,
+        code: mapServerErrorCode(data?.code, status),
+        error: data?.error,
+      };
     }
   }
 
-  if (sawRetryableFailure) {
-    const record: StoredNewsletterSubscription = {
-      email,
-      lang: params.lang,
-      status: 'offline_saved',
-      subscribedAt: new Date().toISOString(),
-    };
-    writeStoredNewsletterSubscription(record);
-    return { ok: true, status: 'offline_saved', email };
+  if (sawNetworkError) {
+    return saveOffline(email, params.lang);
   }
 
   return { ok: false, code: 'SERVER_ERROR' };
@@ -562,8 +634,8 @@ export async function verifyNewsletterEmail(
     const { status, data } = attempt;
     if (status >= 200 && status < 300 && data?.ok) {
       const resolvedEmail = typeof data.email === 'string' ? data.email : email;
-      const finalStatus =
-        data.status === 'already_subscribed' ? 'already_subscribed' : 'subscribed';
+      const finalStatus = data.status;
+      if (!isSubscribedStatus(finalStatus)) return { ok: false, code: 'SERVER_ERROR' };
       clearPendingNewsletterVerification();
       writeStoredNewsletterSubscription({
         email: resolvedEmail,
@@ -646,6 +718,7 @@ export async function resendNewsletterVerification(
         });
         return { ok: true, status: 'already_subscribed', email: resolvedEmail };
       }
+      if (data.status !== 'pending_verification') return { ok: false, code: 'SERVER_ERROR' };
       const expiresInSec = typeof data.expiresInSec === 'number' ? data.expiresInSec : 600;
       const cooldownSec = typeof data.cooldownSec === 'number' ? data.cooldownSec : 60;
       const now = Date.now();
@@ -759,7 +832,7 @@ export async function unsubscribeFromNewsletter(
           messageEn: typeof data.messageEn === 'string' ? data.messageEn : undefined,
         };
       }
-      return finishUnsubscribed();
+      return data.status === 'unsubscribed' ? finishUnsubscribed() : { ok: false, code: 'SERVER_ERROR' };
     }
   }
   return { ok: false, code: 'SERVER_ERROR' };
