@@ -280,7 +280,8 @@ function normalizeHealth(rawStats) {
   const count = (value) => value != null && Number.isFinite(Number(value)) ? Number(value) : '–';
   const totalCalls = count(ai.totalCalls ?? ai.totalCallsSince);
   const uniqueUsers = count(ai.uniqueUsers);
-  const crashCount24h = count(rawStats?.crashCount24h ?? rawStats?.bySeverity?.p0_crash ?? rawStats?.byCategory?.crash);
+  // Reports filed as a crash. How urgent they are (p0_crash) is another field and can differ.
+  const crashCount24h = count(rawStats?.crashCount24h ?? rawStats?.byCategory?.crash);
   return {
     crashCount24h,
     crashLabel: crashCount24h === '–'

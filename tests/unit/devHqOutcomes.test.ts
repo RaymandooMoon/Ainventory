@@ -95,7 +95,7 @@ test('hourly report reads daily-health stats and preserves unknown counts', asyn
 });
 
 test('digest uses measured crashes and calls and never reports missing data as healthy', async () => {
-  for (const healthStats of [{bySeverity:{p0_crash:2}, aiUsage:{totalCallsSince:5}}, null]) {
+  for (const healthStats of [{byCategory:{crash:2}, bySeverity:{p0_crash:1}, aiUsage:{totalCallsSince:5}}, null]) {
     const batch = await runTriageBatch({dryRun:true, batchApiToken:randomUUID(),
       fetchImpl: async () => Response.json({reports:[], healthStats})});
     const digest = renderDailyDigestEmail({healthStats:batch.healthStats});

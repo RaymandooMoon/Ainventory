@@ -24,7 +24,10 @@ test('[UPM-OPS-06] a view-only key joins the live room and a private event never
     apiKey: API,
     getGeminiClient: () => ({
       models: {
-        generateContent: async () => ({ text: JSON.stringify({ replyKo: '확인했습니다', replyEn: 'Noted', moveAction: 'WORK_FOCUS', projectArea: 'codebase' }) }),
+        generateContent: async (req: { contents?: string }) => {
+          const word = String(req?.contents || '').includes('"ceo-dm" 대화방') ? 'HUSHED' : 'OPEN';
+          return { text: JSON.stringify({ replyKo: `${word} 답`, replyEn: `${word} reply`, moveAction: 'WORK_FOCUS', projectArea: 'codebase', meaningKo: `${word} 이유` }) };
+        },
       },
     }),
     env: { OFFICE_PLATFORM_READ_TOKEN: READ, HQ_DO_INTERNAL_SIGNING_KEY: KEY, HQ_REALTIME_ORIGIN: 'https://rt.example' },
@@ -67,11 +70,11 @@ test('[UPM-OPS-06] a view-only key joins the live room and a private event never
     const owner = await join({ 'x-office-api-key': API });
     const hello = viewer.sent.length;
     await say('ceo-dm', 'HUSHED');
-    // The owner's room has it, so it was published; the public one after it shows the view-only room is alive.
-    await until(owner, 'ceo-dm');
+    // The owner's room has the words, so they were published; the public one after it shows the view-only room is alive.
+    await until(owner, 'HUSHED 이유');
     assert.equal(viewer.sent.length, hello, 'nothing at all arrives for a private event');
     await say('all-hands', 'OPEN');
-    await until(viewer, 'all-hands');
+    await until(viewer, 'OPEN 이유');
     assert.doesNotMatch(frames(viewer), /HUSHED|ceo-dm/);
     // Joining later replays the room's backlog; that must be clean too.
     assert.doesNotMatch(frames(await join({ 'x-office-read-token': READ })), /HUSHED|ceo-dm/);

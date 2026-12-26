@@ -1541,7 +1541,7 @@ function normalizeHealthStats(rawStats) {
       : {};
   return {
     totalReports24h: rawStats?.totalReports24h ?? rawStats?.totalReportsSince ?? null,
-    crashCount24h: rawStats?.crashCount24h ?? rawStats?.bySeverity?.p0_crash ?? rawStats?.byCategory?.crash ?? null,
+    crashCount24h: rawStats?.crashCount24h ?? rawStats?.byCategory?.crash ?? null,
     activeTesters24h: rawStats?.activeTesters24h ?? null,
     aiUsage: {
       totalCalls: ai.totalCalls ?? ai.totalCallsSince ?? null,
