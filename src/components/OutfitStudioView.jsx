@@ -643,7 +643,7 @@ export default function OutfitStudioView({
     }
 
     apiFetch(`/weather/recommendations?${params.toString()}`)
-      .then(/** @param {{ weather?: Record<string, any>, recommendations?: any[] }} rawData */ async (rawData) => {
+      .then(/** @param {{ weather?: Record<string, any>, recommendations?: any[], aiSkippedReason?: string | null, directorMeta?: Record<string, any> | null }} rawData */ async (rawData) => {
         if (cancelled) return;
         let data = rawData;
         const hasUsableLiveTemp = (w) =>
@@ -783,6 +783,8 @@ export default function OutfitStudioView({
         }
         const internalCalcWeather = weatherForDressing(effectiveW);
         const effectivePremium = Boolean(isPremiumUser);
+        const skippedReason =
+          data?.aiSkippedReason || data?.directorMeta?.aiSkippedReason || null;
         const recs =
           effectiveW.reading === 'pending'
             ? []
@@ -801,6 +803,7 @@ export default function OutfitStudioView({
                 personalColorKey: skinProfile?.personalColor || 'autumn_warm',
                 tpoCategory: selectedPlace?.tpoCategory || 'daily',
                 gender: isDemoShowcaseAccount ? null : effectiveGender,
+                aiSkippedReason: skippedReason,
               });
 
         const shouldForceOverwriteSlots = Boolean(forceAutoApplyWeatherRef.current);
@@ -1370,6 +1373,8 @@ export default function OutfitStudioView({
   }, [weatherPayload]);
 
   const effectivePremiumAccess = isPremiumUser;
+  const weatherAiSkippedReason =
+    weatherPayload?.aiSkippedReason || weatherPayload?.directorMeta?.aiSkippedReason || null;
 
   const recommendations = useMemo(() => {
     if (weather.reading === 'pending') return [];
@@ -1386,9 +1391,11 @@ export default function OutfitStudioView({
       personalColorKey: skinProfile?.personalColor || 'autumn_warm',
       tpoCategory: selectedPlace?.tpoCategory || 'daily',
       gender: isDemoShowcaseAccount ? null : effectiveGender,
+      aiSkippedReason: weatherAiSkippedReason,
     });
   }, [
     weatherPayload,
+    weatherAiSkippedReason,
     garments,
     weather,
     lookStyleConfig,
@@ -1587,8 +1594,12 @@ export default function OutfitStudioView({
   const syncAutoOutfitTitleForRec = useCallback(
     (rec, variantObj, nextSlots, styleKey) => {
       if (hasCustomOutfitTitleRef.current) return;
-      const directorTitle =
-        lang === 'en'
+      const aiSkipped = Boolean(
+        variantObj?.aiSkippedReason || rec?.aiSkippedReason || weatherAiSkippedReason
+      );
+      const directorTitle = aiSkipped
+        ? null
+        : lang === 'en'
           ? variantObj?.directorTitleEn || rec?.directorTitleEn
           : variantObj?.directorTitleKo || rec?.directorTitleKo;
       if (directorTitle) {
@@ -1609,7 +1620,14 @@ export default function OutfitStudioView({
       });
       triggerGoldAutoOutfitTitle(nextTitle);
     },
-    [lang, weather, scenarioKey, resolvedCityDisplayLabel, triggerGoldAutoOutfitTitle]
+    [
+      lang,
+      weather,
+      scenarioKey,
+      resolvedCityDisplayLabel,
+      triggerGoldAutoOutfitTitle,
+      weatherAiSkippedReason,
+    ]
   );
 
   const handleApplyRecommendation = useCallback(
@@ -1876,6 +1894,7 @@ export default function OutfitStudioView({
       personalColorKey: skinProfile?.personalColor || 'autumn_warm',
       tpoCategory: selectedPlace?.tpoCategory || 'daily',
       gender: isDemoShowcaseAccount ? null : effectiveGender,
+      aiSkippedReason: weatherAiSkippedReason,
     });
     const targetRec = nextRecs[lookIndex];
     const prevRecAtIdx = recommendations[lookIndex];
@@ -2673,7 +2692,7 @@ export default function OutfitStudioView({
   };
 
   return (
-    <section className="hig-screen-container hig-outfits-screen" aria-label="Outfits">
+    <section className="hig-screen-container hig-outfits-screen" aria-label={tx(lang, '코디', 'Outfits')}>
       <StudioTopHeaderBar
         theme={theme}
         lang={lang}

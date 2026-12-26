@@ -7,7 +7,7 @@ import { QUICK_COMMAND_CHIPS } from './execSliceShared.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
-import type { createSliceCommandActions } from './execSliceCommandActions.ts';
+import { COMMAND_LIMIT, type createSliceCommandActions } from './execSliceCommandActions.ts';
 
 const VM_ACTION_LABELS_KO: Record<string, string> = {
   VM_SESSION: '세션',
@@ -365,7 +365,11 @@ export function renderActorInspector(
                 ))}
               </div>
               <div style={{ display: 'flex', gap: 5 }}>
+                <span style={{ fontSize: 10.5, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                  {commandInput.length}/{COMMAND_LIMIT}{v.locale === 'en' ? ' characters' : '자'}
+                </span>
                 <input
+                  aria-invalid={commandInput.length > COMMAND_LIMIT}
                   type="text"
                   data-testid="slice-direct-command-input"
                   value={commandInput}
@@ -385,7 +389,7 @@ export function renderActorInspector(
                 <button
                   type="submit"
                   data-testid="slice-direct-command-send"
-                  disabled={commandSending || !commandInput.trim()}
+                  disabled={commandSending || !commandInput.trim() || commandInput.length > COMMAND_LIMIT}
                   style={{
                     padding: '5.5px 10px',
                     borderRadius: 8,
@@ -403,8 +407,8 @@ export function renderActorInspector(
                 </button>
               </div>
               {commandFeedback && (
-                <div data-testid="slice-direct-command-feedback" style={{ fontSize: 10, color: '#4ADE80', marginTop: 4, fontWeight: 600 }}>
-                  ✓ {commandFeedback}
+                <div data-testid="slice-direct-command-feedback" style={{ fontSize: 10, color: commandFeedback.failed ? '#FBBF24' : '#4ADE80', marginTop: 4, fontWeight: 600 }}>
+                  {commandFeedback.failed ? '' : '✓ '}{commandFeedback.text}
                 </div>
               )}
             </form>

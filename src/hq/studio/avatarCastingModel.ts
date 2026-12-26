@@ -251,24 +251,59 @@ export function hasUncommittedCastingChanges(slots: readonly CastingSlot[]): boo
 
 export function mergeCommittedCastingSlots(
   slots: readonly CastingSlot[],
-  created: readonly CommittedCastingAgent[] = []
+  created: readonly CommittedCastingAgent[] = [],
+  committedSnapshot?: readonly CastingSlot[]
 ): CastingSlot[] {
-  let createdIdx = 0;
-  return slots.map((slot) => {
-    if (!slot.agentId) {
-      const matched = created[createdIdx++];
-      if (matched?.id) {
-        return {
-          ...slot,
-          agentId: matched.id,
-          initialCharacter: slot.character,
-        };
+  if (!committedSnapshot) {
+    let createdIdx = 0;
+    return slots.map((slot) => {
+      if (!slot.agentId) {
+        const matched = created[createdIdx++];
+        if (matched?.id) {
+          return {
+            ...slot,
+            agentId: matched.id,
+            initialCharacter: slot.character,
+          };
+        }
+        return slot;
       }
-      return slot;
+      return {
+        ...slot,
+        initialCharacter: slot.character,
+      };
+    });
+  }
+  const snapByAgentId = new Map<string, CastingSlot>();
+  const snapDraftBySlotIndex = new Map<number, { snap: CastingSlot; matched?: CommittedCastingAgent }>();
+  const usedCreated = new Set<number>();
+  for (const snap of committedSnapshot) {
+    if (snap.agentId) {
+      snapByAgentId.set(snap.agentId, snap);
+    } else {
+      let matchIdx = created.findIndex((c, i) => !usedCreated.has(i) && c.slotIndex === snap.slotIndex);
+      if (matchIdx === -1) {
+        matchIdx = created.findIndex((c, i) => !usedCreated.has(i) && c.slotIndex === undefined);
+      }
+      const matched = matchIdx !== -1 ? (usedCreated.add(matchIdx), created[matchIdx]) : undefined;
+      snapDraftBySlotIndex.set(snap.slotIndex, { snap, matched });
     }
+  }
+  return slots.map((slot) => {
+    if (slot.agentId) {
+      const snap = snapByAgentId.get(slot.agentId);
+      if (!snap) return slot;
+      return {
+        ...slot,
+        initialCharacter: snap.character,
+      };
+    }
+    const draftMatch = snapDraftBySlotIndex.get(slot.slotIndex);
+    if (!draftMatch?.matched?.id) return slot;
     return {
       ...slot,
-      initialCharacter: slot.character,
+      agentId: draftMatch.matched.id,
+      initialCharacter: draftMatch.snap.character,
     };
   });
 }

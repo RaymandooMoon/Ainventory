@@ -158,6 +158,9 @@ describe('Garment registration failure & validation paths', () => {
     const user = login.json.user as { id: number; defaultCloset: string };
     const ownerPrefix = sanitizeOwnerPrefix(user.defaultCloset);
     createdPrefixes.add(ownerPrefix);
+    // Live capture and photo recognition reach the AI only with the member's consent.
+    const consent = await api('POST', '/auth/ai-consent', String(login.json.token || ''), { granted: true });
+    assert.equal(consent.status, 200);
     return {
       id: Number(user.id),
       token: String(login.json.token || ''),

@@ -50,7 +50,7 @@ describe('Step 2 sample demo care map, account settings, care archive & i18n', (
     assert.ok(src.includes('resolveNearbyCareErrorMessage'));
     assert.ok(src.includes('data-nearby-map-placeholder="true"'));
     assert.ok(src.includes('data-nearby-care-error="true"'));
-    assert.ok(src.includes('{!requestFailed && ('));
+    assert.ok(src.includes('{!requestFailed && !isSampleAccount && ('));
     assert.equal(src.includes('dark:bg-neutral-900'), false);
     assert.equal(src.includes('API key is configured'), false);
   });

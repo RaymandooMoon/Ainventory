@@ -73,4 +73,13 @@ describe('resolveHqView legal pages', () => {
     assert.equal(resolveHqView('?view=terms', ''), 'terms');
     assert.equal(resolveHqView('?view=charm', undefined), 'connect');
   });
+
+  it('uses only defined connect tokens in legal.css instead of undefined --hq-* variables', () => {
+    const legalCss = readFileSync('src/hq/legal/legal.css', 'utf8');
+    const connectCss = readFileSync('src/hq/connect/connect.css', 'utf8');
+    assert.doesNotMatch(legalCss, /--hq-/);
+    for (const [, name] of legalCss.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+      assert.match(connectCss, new RegExp(`${name}:`), name);
+    }
+  });
 });

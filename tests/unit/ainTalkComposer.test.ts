@@ -7,6 +7,7 @@ import {
   nextFileChoices,
   startFileChoice,
   supportsApprovalEmail,
+  unsavedRecordNotice,
   updateRoomDraft,
 } from '../../src/dev-hq/ainTalkComposer.ts';
 import { ainTalkLengthError } from '../../src/shared/ainTalkLength.js';
@@ -67,4 +68,11 @@ test('a file still being read when the sign-in ends never comes back, also with 
   const after = nextFileChoices(before);
   assert.equal(isLatestFileChoice(after, 'finance', reading), false);
   assert.equal(isLatestFileChoice(after, 'finance', startFileChoice(after, 'finance')), true);
+});
+
+test('accepted work whose conversation was not saved is said so, and never asks to send again', () => {
+  assert.equal(unsavedRecordNotice({}, true), null);
+  assert.equal(unsavedRecordNotice({ recordSaved: true }, false), null);
+  assert.match(unsavedRecordNotice({ recordSaved: false }, true)!, /저장되지 않았어요.*다시 보내지 않아도/);
+  assert.match(unsavedRecordNotice({ recordSaved: false }, false)!, /not saved.*do not need to send it again/);
 });
