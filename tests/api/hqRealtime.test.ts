@@ -1,4 +1,5 @@
 // [UPM-HQ-03] WebSocket tickets from /api/hq/v1 and signed event publishing to the realtime worker
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyHqRealtimeEvent, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
@@ -165,4 +166,65 @@ test('[UPM-HQ-03] plain http realtime origins are refused on a production runtim
   const { resolveHqRealtimeConfig } = await import('../../server/hq/hqRealtime.js');
   assert.equal(resolveHqRealtimeConfig({ ...RT_ENV, HQ_REALTIME_ORIGIN: 'http://rt.example', NODE_ENV: 'production' }), null);
   assert.equal(resolveHqRealtimeConfig({ ...RT_ENV, HQ_REALTIME_ORIGIN: 'http://127.0.0.1:8787' })?.socketUrl, 'ws://127.0.0.1:8787/ws');
+});
+
+test('[UPM-HQ-03] logout targets the ticket session in every workspace even when the worker is down', { timeout: 5000 }, async () => {
+  const { calls, fetchImpl } = recordingFetch();
+  let finishLogout!: () => void;
+  const logoutDone = new Promise<void>(resolve => { finishLogout = resolve; });
+  let sentBoth!: () => void;
+  const sent = new Promise<void>(resolve => { sentBoth = resolve; });
+  const hq = await startHqServer(RT_ENV, { fetchImpl: async (...args) => {
+    await fetchImpl(...args);
+    if (calls.length === 2) sentBoth();
+    await logoutDone;
+    throw new Error('offline');
+  } });
+  try {
+    const call = hqClient(hq.base);
+    const login = await call('POST', '/auth/mock', { subject: 'owner' });
+    const first = login.json.workspace.id;
+    const second = (await call('POST', '/workspaces', {})).json.workspace.id;
+    const row = await hq.db.prepare('SELECT token_hash FROM hq_sessions').get();
+    const sessionTag = createHash('sha256').update(row.token_hash).digest('hex').slice(0, 32);
+    const ticket = (await call('POST', `/workspaces/${first}/ws-ticket`, {})).json.ticket;
+    assert.equal((await verifyHqRealtimeTicket(KEY, ticket)).claims?.sessionTag, sessionTag);
+    const other = hqClient(hq.base);
+    await other('POST', '/auth/mock', { subject: 'owner' });
+    assert.equal((await call('POST', '/auth/logout', {})).status, 200);
+    finishLogout();
+    await sent;
+    assert.equal((await other('GET', '/me')).status, 200);
+    assert.ok(!await hq.db.prepare('SELECT 1 FROM hq_sessions WHERE token_hash = ?').get(row.token_hash));
+    assert.equal(calls.length, 2);
+    for (const workspaceId of [first, second]) {
+      const revoke = calls.find(c => c.url === `https://rt.example/internal/workspaces/${workspaceId}/revoke`)!;
+      const headers = revoke.init.headers as Record<string, string>;
+      const body = String(revoke.init.body);
+      assert.deepEqual(JSON.parse(body), { sessionUserId: login.json.user.id, sessionTag });
+      assert.ok(revoke.init.signal);
+      assert.equal(await verifyHqRealtimeEvent(KEY, {
+        timestamp: Number(headers['x-hq-timestamp']), workspaceId, body, signature: headers['x-hq-signature'], scope: 'revoke',
+      }), 'OK');
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-03] an old worker can refuse a session revoke without a user-wide retry', async () => {
+  const warnings: unknown[][] = [];
+  const bodies: string[] = [];
+  const publish = createHqRealtimePublisher({
+    env: RT_ENV,
+    logger: { warn: (...args) => warnings.push(args) },
+    fetchImpl: async (_, init) => {
+      bodies.push(String(init?.body));
+      return new Response(null, { status: 400 });
+    },
+  });
+  assert.equal(await publish.revokeSession('ws1', 'u1', 'a'.repeat(32)), false);
+  assert.equal(bodies.length, 1);
+  assert.equal('userId' in JSON.parse(bodies[0]), false);
+  assert.deepEqual(warnings, []);
 });
