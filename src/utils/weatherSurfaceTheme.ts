@@ -195,16 +195,6 @@ export function resolveWeatherGlassSurface(
   if (scope === 'site' || !ICY_WEATHER_SURFACES.has(state.surface)) {
     return state;
   }
-  if (state.surface === 'sleet_freezing') {
-    return {
-      ...state,
-      surface: 'rain',
-      rim: 'rain-meniscus',
-      veil: 'condensation-beads',
-      particles: 'rain-streaks',
-      accent: 'none',
-    };
-  }
   return {
     ...state,
     surface: 'cloudy_overcast',
@@ -1399,14 +1389,9 @@ export function describeWeatherSurfaceReason(
     if (isAppIcy) {
       return {
         label: baseLabel,
-        reason:
-          state.surface === 'sleet_freezing'
-            ? isEn
-              ? 'Previewing sleet weather. The app shows plain rain drops without frost.'
-              : '선택한 진눈깨비 미리보기예요. 앱에서는 서리 없이 빗방울만 표시해요.'
-            : isEn
-              ? 'Previewing this weather. The app keeps a calm overcast tone without snow or frost effects.'
-              : '선택한 날씨 미리보기예요. 앱에서는 눈과 얼음 효과 없이 차분한 흐림 톤만 유지해요.',
+        reason: isEn
+          ? 'Previewing this weather. The app keeps a calm overcast tone without snow or frost effects.'
+          : '선택한 날씨 미리보기예요. 앱에서는 눈과 얼음 효과 없이 차분한 흐림 톤만 유지해요.',
       };
     }
     return {
@@ -1424,7 +1409,7 @@ export function describeWeatherSurfaceReason(
     sunshower: '비가 내리면서 햇빛이 비치는 날씨라 여우비 효과가 켜졌어요.',
     yellow_dust: '미세먼지·황사 농도가 높아 황사 주의 효과가 적용됐어요.',
     sleet_freezing: isAppIcy
-      ? '진눈깨비 날씨라 서리 없이 빗방울 효과만 표시하고 있어요.'
+      ? '진눈깨비 날씨지만 앱에서는 차분한 흐림 톤을 유지하고 있어요.'
       : '영하권 기온과 강수가 겹쳐 진눈깨비·빙결 효과가 켜졌어요.',
     thunderstorm: '천둥·번개와 비가 감지되어 뇌우 효과가 적용됐어요.',
     rain: '현재 강수가 감지되어 빗방울 효과가 적용됐어요.',
@@ -1455,7 +1440,7 @@ export function describeWeatherSurfaceReason(
     sunshower: 'Rain with active daylight sun triggered sunshower caustics.',
     yellow_dust: 'Elevated PM10 / fine dust triggered the dust overlay.',
     sleet_freezing: isAppIcy
-      ? 'Sleet shows plain rain drops without frost in the app.'
+      ? 'Sleet keeps a calm overcast tone in the app.'
       : 'Near-freezing precipitation triggered sleet and frost.',
     thunderstorm: 'Thunderstorm activity detected in current weather.',
     rain: 'Active rainfall detected in current weather.',

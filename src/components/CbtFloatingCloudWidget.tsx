@@ -64,6 +64,7 @@ const MAX_MESSAGE_LENGTH = 600;
 const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
 const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
+const CLOUD_EDGE_INSET_PX = 12;
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
 let legacyPositionCleared = false;
@@ -87,6 +88,8 @@ const STAGE_CONTROL_OBSTACLE_SELECTOR = [
   '.studio-top-left-vton-utility-stack button',
   '.studio-top-left-vton-utility-stack a',
   '.studio-worn-slots-dock-shell',
+  '.studio-hud-left-slot button',
+  '.studio-stage-top-hud button',
   '[data-studio-add-garment-btn="true"]',
   '[data-atelier-weather-capsule="true"]',
   '[data-stage-look-switcher="true"]',
@@ -94,6 +97,37 @@ const STAGE_CONTROL_OBSTACLE_SELECTOR = [
   '#floating-ai-chat-btn',
   '#floating-glass-tabbar',
   '[data-testid="onboarding-resume-banner"]',
+].join(',');
+
+// On the closet screen the button may rest over a garment image, never over filters, bars, or names.
+const CLOSET_OBSTACLE_SELECTOR = [
+  '.hig-closet-screen .hig-top-bar',
+  '.hig-closet-screen .sc-mode-segment-wrap',
+  '.hig-closet-screen .sc-owner-rail',
+  '.hig-closet-screen #wardrobe-search-toolbar',
+  '.hig-closet-screen .hig-wardrobe-meta-row',
+  '.hig-closet-screen .inv-rarity-filter-bar',
+  '.hig-closet-screen .hig-pill-rail',
+  '.hig-closet-screen [data-wardrobe-subtree="true"]',
+  '.hig-closet-screen .hig-garment-meta',
+  '.hig-closet-screen .hig-card-wear-badge',
+  '.hig-closet-screen .sc-card-owner-badge',
+  '.hig-closet-screen .hig-minimal-empty',
+].join(',');
+
+const OTHER_SCREEN_OBSTACLE_SELECTOR = [
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-top-bar',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-sub-header-row',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) a[href]',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) input',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) select',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) textarea',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) [role="button"]',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h1',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h2',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h3',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) p',
 ].join(',');
 
 function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boolean } {
@@ -144,6 +178,8 @@ function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
 
   document.querySelectorAll(STAGE_BOTTOM_BAR_SELECTOR).forEach((el) => pushIfVisible(el, 8));
   document.querySelectorAll(STAGE_CONTROL_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  document.querySelectorAll(CLOSET_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  document.querySelectorAll(OTHER_SCREEN_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   const fixedGuide = document.querySelector('[data-testid="first-guide-bar"]');
   if (fixedGuide instanceof HTMLElement && window.getComputedStyle(fixedGuide).position === 'fixed') {
     pushIfVisible(fixedGuide, 8);
@@ -319,19 +355,99 @@ function readPhoneGuideBottomMargin(): number {
   return Math.round(DEFAULT_CLOUD_MARGINS.bottom + stripH);
 }
 
+function getVisibleStageRect(
+  viewportWidth: number,
+  viewportHeight: number,
+  buttonWidth: number
+): DOMRect | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const stage = document.getElementById('studio-25d-canvas');
+  if (!(stage instanceof HTMLElement)) return null;
+  const style = window.getComputedStyle(stage);
+  if (style.display === 'none' || style.visibility === 'hidden') return null;
+  if (Number.parseFloat(style.opacity || '1') <= 0.02) return null;
+  const r = stage.getBoundingClientRect();
+  if (r.width < buttonWidth + CLOUD_EDGE_INSET_PX * 2 || r.height <= 0) return null;
+  if (r.right <= 0 || r.left >= viewportWidth || r.bottom <= 0 || r.top >= viewportHeight) {
+    return null;
+  }
+  return r;
+}
+
+function getContentColumnRect(
+  viewportWidth: number,
+  buttonWidth: number
+): { left: number; right: number } | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const screen = document.querySelector<HTMLElement>('.hig-screen-container');
+  if (screen) {
+    const style = window.getComputedStyle(screen);
+    if (style.display !== 'none' && style.visibility !== 'hidden') {
+      const r = screen.getBoundingClientRect();
+      if (r.width >= buttonWidth + CLOUD_EDGE_INSET_PX * 2 && r.right > 0 && r.left < viewportWidth) {
+        return { left: r.left, right: r.right };
+      }
+    }
+  }
+  const viewportEl = document.querySelector<HTMLElement>('.hig-native-viewport');
+  if (viewportEl) {
+    const style = window.getComputedStyle(viewportEl);
+    const r = viewportEl.getBoundingClientRect();
+    const padL = Number.parseFloat(style.paddingLeft || '0') || 0;
+    const padR = Number.parseFloat(style.paddingRight || '0') || 0;
+    const left = r.left + padL;
+    const right = r.right - padR;
+    if (right - left >= buttonWidth + CLOUD_EDGE_INSET_PX * 2) {
+      return { left, right };
+    }
+  }
+  return null;
+}
+
 function getViewportBounds(el: HTMLElement | null, marginTop?: number): ClampCloudBounds {
   const rect = el?.getBoundingClientRect();
   const viewportWidth =
     typeof window !== 'undefined' ? window.innerWidth || document.documentElement?.clientWidth || 390 : 390;
   const viewportHeight =
     typeof window !== 'undefined' ? window.innerHeight || document.documentElement?.clientHeight || 844 : 844;
+  const buttonWidth = rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width;
+  const buttonHeight = rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height;
+  const baseMarginTop =
+    typeof marginTop === 'number' && Number.isFinite(marginTop) ? marginTop : DEFAULT_CLOUD_MARGINS.top;
+  const baseMarginBottom = readPhoneGuideBottomMargin();
+
+  const stageRect = getVisibleStageRect(viewportWidth, viewportHeight, buttonWidth);
+  const anchorRect = stageRect ?? getContentColumnRect(viewportWidth, buttonWidth);
+  const marginLeft = anchorRect
+    ? Math.max(CLOUD_EDGE_INSET_PX, Math.round(anchorRect.left + CLOUD_EDGE_INSET_PX))
+    : CLOUD_EDGE_INSET_PX;
+  const marginRight = anchorRect
+    ? Math.max(CLOUD_EDGE_INSET_PX, Math.round(viewportWidth - anchorRect.right + CLOUD_EDGE_INSET_PX))
+    : CLOUD_EDGE_INSET_PX;
+
+  let resolvedMarginTop = baseMarginTop;
+  let resolvedMarginBottom = baseMarginBottom;
+  if (stageRect) {
+    const stageTopMargin = Math.max(baseMarginTop, Math.ceil(stageRect.top + CLOUD_EDGE_INSET_PX));
+    const stageBottomMargin = Math.max(
+      baseMarginBottom,
+      Math.ceil(viewportHeight - stageRect.bottom + CLOUD_EDGE_INSET_PX)
+    );
+    if (viewportHeight - stageTopMargin - stageBottomMargin >= buttonHeight) {
+      resolvedMarginTop = stageTopMargin;
+      resolvedMarginBottom = stageBottomMargin;
+    }
+  }
+
   return {
     viewportWidth,
     viewportHeight,
-    buttonWidth: rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width,
-    buttonHeight: rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height,
-    marginBottom: readPhoneGuideBottomMargin(),
-    ...(typeof marginTop === 'number' && Number.isFinite(marginTop) ? { marginTop } : {}),
+    buttonWidth,
+    buttonHeight,
+    marginLeft,
+    marginRight,
+    marginTop: resolvedMarginTop,
+    marginBottom: resolvedMarginBottom,
   };
 }
 
@@ -555,6 +671,7 @@ export default function CbtFloatingCloudWidget({
 
     scheduleSync();
     window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('scroll', scheduleSync, { passive: true });
     window.addEventListener('orientationchange', scheduleSync);
 
     let shellObserver: MutationObserver | null = null;
@@ -599,11 +716,12 @@ export default function CbtFloatingCloudWidget({
     return () => {
       if (scheduledRaf) window.cancelAnimationFrame(scheduledRaf);
       window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync);
       window.removeEventListener('orientationchange', scheduleSync);
       shellObserver?.disconnect();
       bodyObserver?.disconnect();
     };
-  }, [isEmbedded, lang, marginTop]);
+  }, [isEmbedded, lang, marginTop, activeTab]);
 
   const openPreviewLightbox = useCallback((url: string, altText: string) => {
     setExpandedPreviewUrl(url);

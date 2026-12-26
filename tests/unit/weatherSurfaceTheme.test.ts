@@ -328,15 +328,15 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.equal(getCurrentWeatherSurfaceState().surface, 'rain');
   });
 
-  it('routes all 6 rain states strictly inside glass panes with balanced left-to-right horizontal spread in regular & compact modes', () => {
+  it('routes all 5 rain states strictly inside glass panes and keeps app sleet quiet', () => {
     const rainStates = [
       classifyWeatherSurface({ weatherCode: 51, currentPrecipitation: 0.2, tempC: 12, isDay: true, cloudCover: 90, directRadiation: 10 }), // drizzle
       classifyWeatherSurface({ weatherCode: 63, currentPrecipitation: 1.8, tempC: 11, isDay: true, cloudCover: 95, directRadiation: 12 }), // rain
       classifyWeatherSurface({ weatherCode: 80, currentPrecipitation: 1.2, tempC: 16, isDay: true, cloudCover: 45, directRadiation: 240 }), // sunshower
       classifyWeatherSurface({ weatherCode: 95, currentPrecipitation: 6.5, windSpeed: 28, tempC: 19, isDay: false }), // thunderstorm
       classifyWeatherSurface({ weatherCode: 63, currentPrecipitation: 2.0, tempC: 13, isDay: true, cloudCover: 92, directRadiation: 10, airQuality: { pm10: 120, pm25: 45, dust: 100, grade: 'bad' } }), // mud rain
-      classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 }), // sleet_freezing
     ];
+    const sleetState = classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 });
 
     for (const st of rainStates) {
       for (const compact of [false, true]) {
@@ -348,18 +348,20 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
         const dropXs = layout.windowDrops.map((d) => d.x);
         assert.ok(Math.min(...streakXs) <= 15 && Math.max(...streakXs) >= 85, `${st.surface} compact=${compact} streaks must span left-to-right`);
         assert.ok(Math.min(...dropXs) <= 15 && Math.max(...dropXs) >= 85, `${st.surface} compact=${compact} drops must span left-to-right`);
-
-        if (st.surface === 'sleet_freezing') {
-          assert.equal(layout.aboveSeeds.length, 0, 'app sleet renders plain rain with no above-bar snowflakes');
-        } else {
-          assert.equal(layout.aboveSeeds.length, 0, `${st.surface} must have zero above-bar rain strip`);
-        }
+        assert.equal(layout.aboveSeeds.length, 0, `${st.surface} must have zero above-bar rain strip`);
       }
+    }
+
+    for (const compact of [false, true]) {
+      const appSleetLayout = selectWeatherParticleLayout(sleetState, compact, false);
+      assert.equal(appSleetLayout.aboveSeeds.length, 0, 'app sleet has no above-bar particles');
+      assert.equal(appSleetLayout.inGlassRainSeeds.length, 0, 'app sleet has no rain streaks');
+      assert.equal(appSleetLayout.windowDrops.length, 0, 'app sleet has no glass droplets');
     }
 
     setWeatherGlassScope('site');
     try {
-      const siteSleet = selectWeatherParticleLayout(rainStates[5], false, false);
+      const siteSleet = selectWeatherParticleLayout(sleetState, false, false);
       assert.ok(siteSleet.aboveSeeds.length > 0, 'site sleet keeps above-bar snowflakes');
     } finally {
       setWeatherGlassScope('app');
@@ -524,12 +526,13 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.equal(earthquake.mode, 7);
     assert.equal(earthquake.animate, true);
 
-    // In default app scope, sleet renders plain rain without frost and snow/coldwave/frost stay quiet
+    // In default app scope, sleet, snow, coldwave, and frost all stay quiet overcast glass
     const appSleet = resolveWeatherGlassShaderProfile(
       classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 })
     );
-    assert.equal(appSleet.mode, 1);
+    assert.equal(appSleet.mode, 0);
     assert.equal(appSleet.sleetFrost, 0);
+    assert.equal(appSleet.animate, false);
 
     const appSnow = resolveWeatherGlassShaderProfile(
       classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 })
@@ -879,15 +882,17 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     }
 
     const appSleetGlass = resolveWeatherGlassSurface(sleet);
-    assert.equal(appSleetGlass.surface, 'rain');
-    assert.equal(appSleetGlass.veil, 'condensation-beads');
-    assert.equal(appSleetGlass.particles, 'rain-streaks');
-    assert.equal(weatherSurfaceUsesWebGlOverlay(sleet), true);
-    assert.doesNotMatch(describeWeatherSurfaceReason(sleet, 'ko', 'live').reason, /빙결 효과가 켜|서리 효과가 적용/);
+    assert.equal(appSleetGlass.surface, 'cloudy_overcast');
+    assert.equal(appSleetGlass.rim, 'soft-matte');
+    assert.equal(appSleetGlass.veil, 'mist-halo');
+    assert.equal(appSleetGlass.particles, 'none');
+    assert.equal(appSleetGlass.accent, 'none');
+    assert.equal(weatherSurfaceUsesWebGlOverlay(sleet), false);
+    assert.doesNotMatch(describeWeatherSurfaceReason(sleet, 'ko', 'live').reason, /빗방울|빙결 효과가 켜|서리 효과가 적용/);
 
     assert.equal(resolveAppGlassPreset('snow'), 'cloudy');
     assert.equal(resolveAppGlassPreset('coldwave'), 'cloudy');
-    assert.equal(resolveAppGlassPreset('sleet'), 'rain');
+    assert.equal(resolveAppGlassPreset('sleet'), 'cloudy');
     assert.equal(resolveAppGlassPreset('rain'), 'rain');
 
     setWeatherGlassScope('site');

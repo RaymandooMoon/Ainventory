@@ -274,9 +274,19 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     );
     expect(legacyValue, 'Legacy v1 feedback position key must be removed on boot').toBeNull();
 
+    const stage = page.locator('#studio-25d-canvas');
+    const stageBox = await stage.boundingBox();
+    expect(stageBox, 'Stage bounding box missing').not.toBeNull();
     const before = await fab.boundingBox();
     expect(before, 'Feedback button bounding box missing').not.toBeNull();
-    expect(before!.x, 'Legacy middle position must be ignored; button should start at left edge').toBeLessThanOrEqual(12);
+    expect(
+      Math.abs(before!.x - (stageBox!.x + 12)),
+      'Legacy middle position must be ignored; button should start 12px inside stage left edge'
+    ).toBeLessThanOrEqual(4);
+    expect(before!.x).toBeGreaterThanOrEqual(stageBox!.x - 1);
+    expect(before!.y).toBeGreaterThanOrEqual(stageBox!.y - 1);
+    expect(before!.x + before!.width).toBeLessThanOrEqual(stageBox!.x + stageBox!.width + 1);
+    expect(before!.y + before!.height).toBeLessThanOrEqual(stageBox!.y + stageBox!.height + 1);
 
     const startX = before!.x + before!.width / 2;
     const startY = before!.y + before!.height / 2;
@@ -348,14 +358,24 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       .poll(
         async () => {
           const box = await fab.boundingBox();
-          return box ? Math.round(412 - (box.x + box.width)) : -1;
+          const sb = await stage.boundingBox();
+          return box && sb ? Math.abs(sb.x + sb.width - 12 - (box.x + box.width)) : 999;
         },
         { timeout: 3000 }
       )
-      .toBeLessThanOrEqual(12);
+      .toBeLessThanOrEqual(4);
+    const draggedStage = await stage.boundingBox();
+    expect(draggedStage, 'Stage bounding box missing after drag').not.toBeNull();
     const dragged = await fab.boundingBox();
     expect(dragged, 'Feedback button missing after drag release').not.toBeNull();
-    expect(Math.abs(412 - (dragged!.x + dragged!.width) - 8), 'Feedback button must snap to right edge').toBeLessThanOrEqual(4);
+    expect(
+      Math.abs(draggedStage!.x + draggedStage!.width - 12 - (dragged!.x + dragged!.width)),
+      'Feedback button must snap 12px inside stage right edge'
+    ).toBeLessThanOrEqual(4);
+    expect(dragged!.x).toBeGreaterThanOrEqual(draggedStage!.x - 1);
+    expect(dragged!.y).toBeGreaterThanOrEqual(draggedStage!.y - 1);
+    expect(dragged!.x + dragged!.width).toBeLessThanOrEqual(draggedStage!.x + draggedStage!.width + 1);
+    expect(dragged!.y + dragged!.height).toBeLessThanOrEqual(draggedStage!.y + draggedStage!.height + 1);
     expect(dragged!.y, 'Feedback button must move upward after dragging up 200px').toBeLessThan(dragStart!.y - 120);
 
     await page.evaluate(() => {
@@ -368,9 +388,18 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       lang: 'ko',
       theme: 'dark',
     });
+    const reloadedStage = await stage.boundingBox();
+    expect(reloadedStage, 'Stage bounding box missing after reload').not.toBeNull();
     const reloaded = await fab.boundingBox();
     expect(reloaded, 'Feedback button missing after reload').not.toBeNull();
-    expect(Math.abs(412 - (reloaded!.x + reloaded!.width) - 8), 'Feedback button must stay at right edge after reload').toBeLessThanOrEqual(4);
+    expect(
+      Math.abs(reloadedStage!.x + reloadedStage!.width - 12 - (reloaded!.x + reloaded!.width)),
+      'Feedback button must stay 12px inside stage right edge after reload'
+    ).toBeLessThanOrEqual(4);
+    expect(reloaded!.x).toBeGreaterThanOrEqual(reloadedStage!.x - 1);
+    expect(reloaded!.y).toBeGreaterThanOrEqual(reloadedStage!.y - 1);
+    expect(reloaded!.x + reloaded!.width).toBeLessThanOrEqual(reloadedStage!.x + reloadedStage!.width + 1);
+    expect(reloaded!.y + reloaded!.height).toBeLessThanOrEqual(reloadedStage!.y + reloadedStage!.height + 1);
     expect(Math.abs(reloaded!.y - dragged!.y), 'Feedback button must keep its dragged height after reload').toBeLessThanOrEqual(4);
   });
 

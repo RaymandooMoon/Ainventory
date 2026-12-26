@@ -30,7 +30,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
     assert.match(src, /data-outfit-theme-toggle="true"/);
     assert.match(src, /data-open-store-btn="true"/);
     assert.match(src, /className="store-header-dot"/);
-    assert.match(src, /data-store-free-draw-bubble="true"/);
+    assert.match(src, /data-store-free-draw-bubble=\{bubbleVisible \? 'true' : 'false'\}/);
     assert.match(src, /오늘의 무료 뽑기 상품이 남았어요!/);
     assert.match(src, /Free daily draw left!/);
 
@@ -43,7 +43,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
       src,
       /data-open-store-btn="true"[\s\S]*?onPointerEnter=\{prefetchStoreModal\}[\s\S]*?onFocus=\{prefetchStoreModal\}/
     );
-    const bubbleBlock = src.slice(src.indexOf('data-store-free-draw-bubble="true"'));
+    const bubbleBlock = src.slice(src.indexOf('data-store-free-draw-bubble={bubbleVisible'));
     assert.doesNotMatch(bubbleBlock, /onPointerEnter=\{prefetchStoreModal\}/);
     assert.doesNotMatch(bubbleBlock, /onFocus=\{prefetchStoreModal\}/);
 

@@ -752,7 +752,7 @@ export function buildFirstGuideResultMessage(
       ? ` (${result.beforeWornCount}→${result.afterWornCount})`
       : '';
   const ratioKo = `옷장 활용률 ${result.beforePct}% → ${result.afterPct}%${countSuffix}`;
-  const ratioEn = `Closet utilization ${result.beforePct}% → ${result.afterPct}%${countSuffix}`;
+  const ratioEn = `Utilization ${result.beforePct}% → ${result.afterPct}%${countSuffix}`;
 
   if (result.alreadyWornOnly) {
     if (result.computedFromSample) {
@@ -831,7 +831,7 @@ export function getFirstGuidePresentation(input: {
         sampleLabel,
         message: {
           ko: '마음에 드는 코디를 입혀 보세요',
-          en: 'Put together a look you like',
+          en: 'Try a look you like',
         },
         cta: { ko: '옷 추가하기', en: 'Add clothes' },
         ctaDisabled: false,
@@ -855,7 +855,7 @@ export function getFirstGuidePresentation(input: {
       sampleLabel,
       message: {
         ko: '마음에 드는 코디를 입혀 보세요',
-        en: 'Put together a look you like',
+        en: 'Try a look you like',
       },
       cta,
       ctaDisabled: isOnOutfits && !hasCurrentLook,
@@ -873,7 +873,7 @@ export function getFirstGuidePresentation(input: {
       sampleLabel,
       message: {
         ko: '오늘 입었다고 기록해요',
-        en: 'Record it as worn today',
+        en: 'Mark it worn today',
       },
       cta: { ko: '오늘 기록하기', en: 'Log today' },
       ctaDisabled: false,

@@ -206,8 +206,8 @@ export const WEATHER_SIMULATION_PRESETS: ReadonlyArray<WeatherSimulationPresetMe
     en: 'Sleet',
     shortKo: '진눈깨비',
     shortEn: 'Sleet',
-    descKo: '비와 젖은 눈이 섞여 내리는 날씨(버튼 유리는 빗방울만 표시)',
-    descEn: 'Rain mixed with wet snow (button glass shows raindrops only)',
+    descKo: '비와 젖은 눈이 섞여 내리는 날씨(버튼 유리는 흐림 톤만 표시)',
+    descEn: 'Rain mixed with wet snow (button glass stays plain overcast)',
     tempMin: -1,
     tempMax: 3,
     avgTemp: 1,
@@ -694,8 +694,7 @@ export function saveStoredWeatherGlassEnabled(enabled: boolean): boolean {
 
 export function resolveAppGlassPreset(preset: WeatherGlassPresetId): WeatherGlassPresetId {
   if (getWeatherGlassScope() === 'site') return preset;
-  if (preset === 'snow' || preset === 'coldwave') return 'cloudy';
-  if (preset === 'sleet') return 'rain';
+  if (preset === 'snow' || preset === 'coldwave' || preset === 'sleet') return 'cloudy';
   return preset;
 }
 

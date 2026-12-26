@@ -1047,23 +1047,56 @@ export async function runFirstScreenChecks(
           }
         }
 
-        if (weather === 'cold' || weather === 'snow') {
+        if (weather === 'cold' || weather === 'snow' || weather === 'sleet') {
           const threeGlass = document.querySelector('[data-wg-three-scissor="true"]');
           if (isShown(threeGlass)) {
-            errors.push('[e:glass-canvas] WeatherGlassThreeOverlay must not be visible on cold/snow');
+            errors.push('[e:glass-canvas] WeatherGlassThreeOverlay must not be visible on cold/snow/sleet');
+          }
+        }
+
+        if (weather === 'sleet') {
+          if (ds.weatherSurface === 'rain') {
+            errors.push('[e:sleet-rain] sleet must render overcast glass, not rain');
+          }
+          if (ds.weatherVeil === 'condensation-beads') {
+            errors.push('[e:sleet-rain] sleet must not use condensation-beads veil');
+          }
+          if (ds.weatherParticles === 'rain-streaks') {
+            errors.push('[e:sleet-rain] sleet must not use rain-streaks particles');
+          }
+          if (scissorCanvas instanceof HTMLElement && scissorCanvas.dataset.weatherGlassPreset === 'rain') {
+            errors.push('[e:sleet-scissor-rain] sleet scissor preset must not be rain');
           }
         }
       }
 
-      // 3f edge rest invariant across all frames
+      // 3f edge rest invariant across all frames (12px inside stage when shown, else content column)
       const feedback = visibleBoxes.find((x) => x.name === 'feedbackBtn');
       if (feedback) {
-        const distLeft = Math.abs(feedback.rect.left - 8);
-        const distRight = Math.abs(vw - feedback.rect.right - 8);
+        const stageRect = isShown(stageCardEl) ? stageCardEl.getBoundingClientRect() : null;
+        const colEl = document.querySelector('.hig-screen-container');
+        const anchorRect = stageRect ?? (isShown(colEl) ? colEl.getBoundingClientRect() : null);
+        const edgeLeft = anchorRect ? anchorRect.left : 0;
+        const edgeRight = anchorRect ? anchorRect.right : vw;
+        const distLeft = Math.abs(feedback.rect.left - (edgeLeft + 12));
+        const distRight = Math.abs(edgeRight - feedback.rect.right - 12);
         if (distLeft > 4 && distRight > 4) {
           errors.push(
-            `[f:edge-rest] feedbackBtn not at edge (left=${feedback.rect.left.toFixed(1)}, right=${feedback.rect.right.toFixed(1)}, vw=${vw})`
+            `[f:edge-rest] feedbackBtn not 12px inside ${stageRect ? 'stage' : 'content'} edge (left=${feedback.rect.left.toFixed(1)}, right=${feedback.rect.right.toFixed(1)}, edgeLeft=${edgeLeft.toFixed(1)}, edgeRight=${edgeRight.toFixed(1)})`
           );
+        }
+        if (stageRect) {
+          const fr = feedback.rect;
+          if (
+            fr.left < stageRect.left - 1 ||
+            fr.top < stageRect.top - 1 ||
+            fr.right > stageRect.right + 1 ||
+            fr.bottom > stageRect.bottom + 1
+          ) {
+            errors.push(
+              `[f:inside-stage] feedbackBtn (${fr.left.toFixed(1)},${fr.top.toFixed(1)},${fr.right.toFixed(1)},${fr.bottom.toFixed(1)}) outside stage (${stageRect.left.toFixed(1)},${stageRect.top.toFixed(1)},${stageRect.right.toFixed(1)},${stageRect.bottom.toFixed(1)})`
+            );
+          }
         }
       }
 
