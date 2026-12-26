@@ -4,7 +4,7 @@ import {
   mapGarmentToFittingSlot,
   resolveParentFittingTab,
 } from '../../services/fittingRenderer.ts';
-import { inferBagCarrySpec, isBagGarmentItem } from '../../shared/garmentTaxonomy.js';
+import { CITY_COORDS, inferBagCarrySpec, isBagGarmentItem } from '../../shared/garmentTaxonomy.js';
 import {
   localizeBrandName,
   localizeColorName,
@@ -78,10 +78,14 @@ export interface StudioWeatherRequestKeyInput {
   readonly selectedPlace?: {
     readonly lat?: number | null;
     readonly lng?: number | null;
+    readonly name?: string;
+    readonly timezone?: string;
   } | null;
   readonly gpsCoords?: {
     readonly lat?: number | null;
     readonly lon?: number | null;
+    readonly label?: string;
+    readonly timezone?: string;
   } | null;
 }
 
@@ -117,6 +121,7 @@ export interface StudioWeatherData {
   readonly isWindy?: boolean;
   readonly latitude?: number;
   readonly longitude?: number;
+  readonly timezone?: string;
   readonly [key: string]: unknown;
 }
 
@@ -439,11 +444,50 @@ export function weatherForDressing<T extends { readonly reading?: string; readon
     : weather;
 }
 
+const CITY_ZONES: Record<string, string> = {
+  paris: 'Europe/Paris',
+  newyork: 'America/New_York',
+  tokyo: 'Asia/Tokyo',
+};
+
+export function resolveStudioWeatherPlace({
+  cityKey, selectedPlace, gpsCoords,
+}: Pick<StudioWeatherRequestKeyInput, 'cityKey' | 'selectedPlace' | 'gpsCoords'>) {
+  const city = CITY_COORDS.find((entry) => entry.key === cityKey) ?? CITY_COORDS[0];
+  const selected = selectedPlace && Number.isFinite(selectedPlace.lat) && Number.isFinite(selectedPlace.lng)
+    ? selectedPlace : null;
+  const gps = cityKey === 'gps' && gpsCoords && Number.isFinite(gpsCoords.lat) && Number.isFinite(gpsCoords.lon)
+    ? gpsCoords : null;
+  const latitude = selected?.lat ?? gps?.lat ?? city.lat;
+  const longitude = selected?.lng ?? gps?.lon ?? city.lon;
+  const knownCity = CITY_COORDS.find((entry) => entry.lat === latitude && entry.lon === longitude);
+  return {
+    latitude,
+    longitude,
+    cityName: (selected ? selected.name : gps?.label) || knownCity?.name || 'GPS',
+    timezone: (selected ?? gps)?.timezone || (knownCity ? CITY_ZONES[knownCity.key] ?? 'Asia/Seoul' : undefined),
+  };
+}
+
+type StudioWeatherPlace = ReturnType<typeof resolveStudioWeatherPlace>;
+
+export function withStudioPlaceTimezone(
+  place: StudioWeatherPlace,
+  known?: StudioWeatherData | null
+): StudioWeatherPlace {
+  if (place.timezone || !known?.timezone) return place;
+  // A shared weather answer can come from a request a few hundred metres away.
+  if (known.latitude != null && Math.abs(known.latitude - place.latitude) >= 0.02) return place;
+  if (known.longitude != null && Math.abs(known.longitude - place.longitude) >= 0.02) return place;
+  return { ...place, timezone: known.timezone };
+}
+
 export function resolveEffectiveStudioWeather(
   rawWeather: StudioWeatherData | null | undefined,
   scenarioKey: string,
   dayTarget: string,
-  expectedRequestKey?: string
+  expectedRequestKey?: string,
+  place?: StudioWeatherPlace
 ): StudioWeatherData {
   const raw = rawWeather || null;
   const rawMatchesRequest =
@@ -497,6 +541,7 @@ export function resolveEffectiveStudioWeather(
   if (!rawMatchesScenario || !raw) {
     return {
       cityName: raw?.cityName || '서울',
+      ...place,
       dayTarget,
       scenarioKey: 'live',
       reading: 'pending',
@@ -523,6 +568,8 @@ export function resolveEffectiveStudioWeather(
       ...(raw.date ? { date: raw.date } : {}),
       ...(raw.latitude !== undefined ? { latitude: raw.latitude } : {}),
       ...(raw.longitude !== undefined ? { longitude: raw.longitude } : {}),
+      ...(raw.timezone ? { timezone: raw.timezone } : {}),
+      ...(place && withStudioPlaceTimezone(place, raw)),
       ...(raw.requestKey ? { requestKey: raw.requestKey } : {}),
       dayTarget: raw.dayTarget || dayTarget,
       scenarioKey: 'live',
@@ -537,6 +584,7 @@ export function resolveEffectiveStudioWeather(
   }
 
   return {
+    ...place,
     ...raw,
     scenarioKey: 'live',
     dayTarget: raw.dayTarget || dayTarget,

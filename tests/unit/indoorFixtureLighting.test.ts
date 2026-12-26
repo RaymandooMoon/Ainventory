@@ -6,8 +6,8 @@ import { resolveStageLightingFrame } from '../../src/utils/stageLightingEngine.t
 
 // Local-frame 22:30 post-sunset night (matches user's 22:30 KST screenshot in any container timezone)
 const NIGHT_LOCAL_MS = new Date(2026, 10, 19, 22, 30, 0).getTime();
-// Local-frame 13:00 summer midday
-const NOON_LOCAL_MS = new Date(2026, 5, 21, 13, 0, 0).getTime();
+const NIGHT_SEOUL_MS = Date.parse('2026-11-19T22:30:00+09:00');
+const NOON_SEOUL_MS = Date.parse('2026-06-21T13:00:00+09:00');
 
 test('computeCoverPhotoFrame matches CSS object-fit: cover; object-position: center bottom on mobile and desktop', () => {
   // Mobile portrait stage (narrower than 3:4): fits height, centers horizontally
@@ -127,7 +127,7 @@ test('post-sunset wall-sconce loft turns lamps ON with refined headroom and cast
   const frame = resolveStageLightingFrame({
     backgroundId: 'b_minimal_loft_window',
     isOutdoor: false,
-    timestampMs: NIGHT_LOCAL_MS,
+    timestampMs: NIGHT_SEOUL_MS,
     theme: 'dark',
     lightingPreset: 'auto',
     lightingIntensity: 100,
@@ -150,7 +150,7 @@ test('post-sunset dark basalt flagship casts crisp pin-spot shadow over warm flo
   const frame = resolveStageLightingFrame({
     backgroundId: 'a_hannam_flagship',
     isOutdoor: false,
-    timestampMs: NIGHT_LOCAL_MS,
+    timestampMs: NIGHT_SEOUL_MS,
     theme: 'dark',
     lightingPreset: 'auto',
     lightingIntensity: 100,
@@ -167,7 +167,7 @@ test('lightingIntensity 0% turns indoor lamps and night directional cast shadow 
   const offFrame = resolveStageLightingFrame({
     backgroundId: 'b_seoul_cafe_terrace',
     isOutdoor: false,
-    timestampMs: NIGHT_LOCAL_MS,
+    timestampMs: NIGHT_SEOUL_MS,
     theme: 'dark',
     lightingPreset: 'auto',
     lightingIntensity: 0,
@@ -186,7 +186,7 @@ test('lightingIntensity 0% turns indoor lamps and night directional cast shadow 
   const dayWindowOff = resolveStageLightingFrame({
     backgroundId: 'b_minimal_loft_window',
     isOutdoor: false,
-    timestampMs: NOON_LOCAL_MS,
+    timestampMs: NOON_SEOUL_MS,
     theme: 'light',
     lightingPreset: 'auto',
     lightingIntensity: 0,
@@ -198,7 +198,7 @@ test('lightingIntensity 0% turns indoor lamps and night directional cast shadow 
   const outdoorFrame = resolveStageLightingFrame({
     backgroundId: 'a_sunset_rooftop',
     isOutdoor: true,
-    timestampMs: NIGHT_LOCAL_MS,
+    timestampMs: NIGHT_SEOUL_MS,
     theme: 'dark',
     lightingPreset: 'auto',
     lightingIntensity: 100,
@@ -212,7 +212,7 @@ test('lightingIntensity 0% turns indoor lamps and night directional cast shadow 
   const dressingDay = resolveStageLightingFrame({
     backgroundId: 'c_oak_dressing_room',
     isOutdoor: false,
-    timestampMs: NOON_LOCAL_MS,
+    timestampMs: NOON_SEOUL_MS,
     theme: 'light',
     lightingPreset: 'auto',
     lightingIntensity: 100,
@@ -228,7 +228,7 @@ test('zero-continuous dimming across 0%..5%..50%..100% eliminates low-end floor 
     resolveStageLightingFrame({
       backgroundId: 'b_seoul_cafe_terrace',
       isOutdoor: false,
-      timestampMs: NIGHT_LOCAL_MS,
+      timestampMs: NIGHT_SEOUL_MS,
       theme: 'dark',
       lightingPreset: 'auto',
       lightingIntensity,
@@ -328,7 +328,7 @@ test('daytime windowed rooms strictly separate natural sunlight shadow from arti
       resolveStageLightingFrame({
         backgroundId: bgId,
         isOutdoor: false,
-        timestampMs: NOON_LOCAL_MS,
+        timestampMs: NOON_SEOUL_MS,
         theme: 'light',
         lightingPreset: 'auto',
         lightingIntensity,

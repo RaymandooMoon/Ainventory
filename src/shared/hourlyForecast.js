@@ -48,7 +48,7 @@ function toValidPrecipPct(value) {
  * @param {string} timeZone
  * @returns {Intl.DateTimeFormat | null}
  */
-function createPlaceFormatter(timeZone) {
+export function createPlaceFormatter(timeZone) {
   if (!timeZone) return null;
   try {
     return new Intl.DateTimeFormat('en-CA', {
@@ -71,7 +71,7 @@ function createPlaceFormatter(timeZone) {
  * @param {Intl.DateTimeFormat} formatter
  * @returns {number | null}
  */
-function getOffsetMinutesAtInstant(instantMs, formatter) {
+export function getOffsetMinutesAtInstant(instantMs, formatter) {
   /** @type {Record<string, string>} */
   const parts = {};
   for (const part of formatter.formatToParts(new Date(instantMs))) {

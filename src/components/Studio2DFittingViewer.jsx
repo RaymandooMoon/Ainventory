@@ -129,6 +129,7 @@ import {
 } from '../utils/tomorrowPromptPolicy.ts';
 import {
   getCurrentWeatherSurfaceState,
+  resolveStudioWeatherSurface,
   subscribeWeatherSurface,
 } from '../utils/weatherSurfaceTheme.ts';
 import {
@@ -4263,20 +4264,28 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     isShowingPinnedHistory && !effectiveCompareActive && !historyOpen
   );
 
-  const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
+  const [sharedSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
   useEffect(() => subscribeWeatherSurface(setWeatherSurface), []);
 
   const clockNowMs = clockNow instanceof Date ? clockNow.getTime() : Date.now();
+  const weatherSurface = useMemo(
+    () => resolveStudioWeatherSurface(weather, sharedSurface, clockNowMs),
+    [weather, sharedSurface, clockNowMs]
+  );
+  // A missing weather reading can still carry a location for astronomical lighting.
+  const solarPlace = useMemo(
+    () => ({ latitude: weather?.latitude, longitude: weather?.longitude, timezone: weather?.timezone }),
+    [weather?.latitude, weather?.longitude, weather?.timezone]
+  );
   const baseSolar = useMemo(
     () =>
       computeSolarEphemeris({
         timestampMs: clockNowMs,
-        latitude: weather?.latitude,
-        longitude: weather?.longitude,
+        ...solarPlace,
         sunriseIso: weather?.sunrise,
         sunsetIso: weather?.sunset,
       }),
-    [clockNowMs, weather?.latitude, weather?.longitude, weather?.sunrise, weather?.sunset]
+    [clockNowMs, solarPlace, weather?.sunrise, weather?.sunset]
   );
 
   const timeOfDay = useMemo(
@@ -4312,6 +4321,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         isOutdoor: isStageOutdoor,
         weather: isWeatherUnknown
           ? {
+              ...solarPlace,
               effectiveWeather: 'clear',
               scenarioKey: 'live',
             }
@@ -4330,6 +4340,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resolvedBgItem.id,
       isStageOutdoor,
       isWeatherUnknown,
+      solarPlace,
       weather,
       effectiveWeather,
       scenarioKey,
@@ -4492,7 +4503,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         timeOfDay={timeOfDay}
         backgroundId={resolvedBgItem.id}
         isOutdoor={isStageOutdoor}
-        weather={isWeatherUnknown ? null : weather}
+        weather={isWeatherUnknown ? solarPlace : weather}
         weatherSurface={weatherSurface}
         clockNowMs={clockNowMs}
         lightingPreset={normalizedLightingPreset}
@@ -4548,7 +4559,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               paused={!embedVisible}
               hasCharacter={true}
               stageBackgroundId={resolvedBgItem.id}
-              weather={isWeatherUnknown ? null : weather}
+              weather={isWeatherUnknown ? solarPlace : weather}
               clockNowMs={clockNowMs}
               lightingPreset={normalizedLightingPreset}
               lightingIntensity={clampedLightingIntensity}

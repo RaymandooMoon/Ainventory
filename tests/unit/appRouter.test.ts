@@ -9,6 +9,7 @@ import {
   formatOAuthErrorMessage,
   isMountedUnderAppRoute,
   parseOAuthCallbackParams,
+  resolveSampleLink,
   stripAppBasePath,
   toAppPath,
 } from '../../src/utils/appRouter.ts';
@@ -150,4 +151,23 @@ describe('appRouter & base-path routing (/app, /, /Ainventory)', () => {
     assert.equal(buildExternalBrowserUrl('https://ainvtry.com/app/login', instaIosUa), null);
     assert.equal(buildExternalBrowserUrl('javascript:alert(1)', kakaoIosUa), null);
   });
+});
+
+it('only sample links select an exact public tab and consume try without losing other parameters', () => {
+  for (const base of ['', '/app', '/Ainventory']) {
+    for (const tab of ['closet', 'calendar', 'stats']) {
+      const pathname = base + '/' + tab;
+      const search = '?lang=en&try=sample&theme=dark';
+      assert.deepEqual(resolveSampleLink({ pathname, search, hash: '#view' }), {
+        tab, path: pathname + '?lang=en&theme=dark#view',
+      });
+      assert.equal(resolveSampleLink({ pathname, search: '' }), null);
+      assert.equal(resolveSampleLink({ pathname, search: '?try=onboarding' }), null);
+    }
+    for (const sub of ['/', '/outfits', '/admin', '/unknown', '/stats-other', '/closet/extra', '/item/7']) {
+      assert.deepEqual(resolveSampleLink({ pathname: base + sub, search: '?try=sample' }), {
+        tab: 'outfits', path: getPathForTab('outfits', base),
+      });
+    }
+  }
 });

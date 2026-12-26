@@ -6,6 +6,8 @@ import {
   getKnownStudioTemps,
   resolveCalendarWeatherRecord,
   resolveEffectiveStudioWeather,
+  resolveStudioWeatherPlace,
+  withStudioPlaceTimezone,
   type StudioWeatherData,
 } from '../../src/components/studio/outfitStudioFormatters.ts';
 import { buildStudioSwapSuggestions } from '../../src/services/a2uiDecisionSurfaces.ts';
@@ -18,6 +20,7 @@ import {
   buildOutfitExplanation,
 } from '../../src/shared/outfitExplanationBuilder.js';
 import { hasPlaceDayPassed, parseOpenMeteoForecastPayload } from '../../src/utils/liveWeatherClient.ts';
+import { resolveStageLightingFrame } from '../../src/utils/stageLightingEngine.ts';
 
 function assertNoForecastFields(weather: StudioWeatherData) {
   assert.equal(weather.tempMin, undefined);
@@ -36,6 +39,65 @@ function assertNoForecastFields(weather: StudioWeatherData) {
 }
 
 describe('studio weather reading state', () => {
+  it('lights Paris while loading or offline without borrowing a forecast or the previous place', () => {
+    const paris = resolveStudioWeatherPlace({
+      cityKey: 'seoul', selectedPlace: { lat: 48.8566, lng: 2.3522, timezone: 'Europe/Paris', name: 'Paris' },
+    });
+    assert.deepEqual(paris, { latitude: 48.8566, longitude: 2.3522, timezone: 'Europe/Paris', cityName: 'Paris' });
+    const old = {
+      scenarioKey: 'live', requestKey: 'old', latitude: 37.5665, longitude: 126.978,
+      timezone: 'Asia/Seoul', currentTemp: 11, condition: 'rain', weatherCode: 63,
+      isRainy: true, sunrise: '2026-03-29T06:25', sunset: '2026-03-29T18:45',
+    };
+    const timestampMs = Date.parse('2026-03-29T13:00:00Z');
+    const expected = resolveStageLightingFrame({ timestampMs, weather: paris, isOutdoor: true });
+    assert.equal(expected.solar.isPostSunset, false);
+    for (const raw of [null, old, { ...old, requestKey: 'new', fallbackUsed: true },
+      { scenarioKey: 'live', requestKey: 'new', weatherUnavailable: true }]) {
+      const weather = resolveEffectiveStudioWeather(raw, 'live', 'today', 'new', paris);
+      assert.equal(weather.reading, raw?.requestKey === 'new' ? 'unavailable' : 'pending');
+      assertNoForecastFields(weather);
+      assert.equal(weather.weatherCode, undefined);
+      assert.equal(weather.sunrise, undefined);
+      assert.equal(weather.sunset, undefined);
+      assert.equal(weather.latitude, paris.latitude);
+      assert.equal(weather.longitude, paris.longitude);
+      assert.equal(weather.timezone, paris.timezone);
+      const { latitude, longitude, timezone } = weather;
+      assert.deepEqual(resolveStageLightingFrame({
+        timestampMs, weather: { latitude, longitude, timezone }, isOutdoor: true,
+      }), expected);
+    }
+    const failed = resolveEffectiveStudioWeather({ ...paris, scenarioKey: 'live', weatherUnavailable: true }, 'live', 'today');
+    assert.equal(failed.timezone, paris.timezone);
+    assertNoForecastFields(failed);
+  });
+
+  it('uses city and GPS coordinates without assigning the default city zone to a custom place', () => {
+    const city = resolveStudioWeatherPlace({ cityKey: 'paris' });
+    assert.equal(city.latitude, 48.8566);
+    assert.equal(city.longitude, 2.3522);
+    assert.equal(city.timezone, 'Europe/Paris');
+    const gps = resolveStudioWeatherPlace({ cityKey: 'gps', gpsCoords: { lat: 0, lon: -78.5 } });
+    assert.equal(gps.latitude, 0);
+    assert.equal(gps.longitude, -78.5);
+    assert.equal(gps.timezone, undefined);
+    const custom = resolveStudioWeatherPlace({ cityKey: 'seoul', selectedPlace: { lat: 48.86, lng: 2.35 } });
+    assert.equal(custom.timezone, undefined);
+    const failed = resolveEffectiveStudioWeather({
+      scenarioKey: 'live', weatherUnavailable: true, timezone: 'Europe/Paris',
+    }, 'live', 'today', undefined, custom);
+    assert.equal(failed.timezone, 'Europe/Paris');
+    assertNoForecastFields(failed);
+    const known = withStudioPlaceTimezone(custom, failed);
+    assert.equal(withStudioPlaceTimezone(gps, known).timezone, undefined);
+    const neighbour = { ...failed, latitude: 48.864, longitude: 2.346 };
+    assert.equal(withStudioPlaceTimezone(custom, neighbour).timezone, 'Europe/Paris');
+    const pending = resolveEffectiveStudioWeather(null, 'live', 'today', undefined, known);
+    assert.equal(pending.timezone, 'Europe/Paris');
+    assertNoForecastFields(pending);
+  });
+
   it('classifies all four readings: pending, unavailable, live, and scenario', () => {
     const pending = resolveEffectiveStudioWeather(null, 'live', 'today');
     assert.equal(pending.reading, 'pending');

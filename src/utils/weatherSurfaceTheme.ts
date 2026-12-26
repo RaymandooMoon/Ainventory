@@ -1,5 +1,6 @@
 import { hasStrictPremiumAccess } from '../shared/premiumFeatures.js';
-import { fetchDirectOpenMeteoWeather, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
+import { fetchDirectOpenMeteoWeather, hasPlaceDayPassed, type OpenMeteoAirQuality } from './liveWeatherClient.ts';
+import { computeSolarEphemeris } from './stageLightingEngine.ts';
 import { type AirParticleKind, classifyAirParticles } from './airParticleKind.ts';
 
 /**
@@ -87,6 +88,8 @@ export type WeatherTimePhase = 'day' | 'golden' | 'night';
 
 export interface LiveWeatherSurfaceInput {
   readonly scenarioKey?: string | null;
+  readonly dayTarget?: string;
+  readonly date?: string;
   readonly isSimulated?: boolean;
   readonly weatherCode?: number | null;
   readonly currentWeatherCode?: number | null;
@@ -106,6 +109,7 @@ export interface LiveWeatherSurfaceInput {
   readonly visibilityM?: number | null;
   readonly directRadiation?: number | null;
   readonly isDay?: boolean | number | null;
+  readonly timezone?: string | null;
   readonly sunrise?: string | null;
   readonly sunset?: string | null;
   readonly isRainy?: boolean;
@@ -409,24 +413,15 @@ function toFiniteNumber(val: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function isDeviceDaytime(nowMs: number): boolean {
+  const hour = new Date(nowMs).getHours();
+  return hour >= 6 && hour < 19;
+}
+
 function parseIsoTimestampMs(iso?: string | null): number | null {
   if (!iso || typeof iso !== 'string') return null;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : null;
-}
-
-function isWithinGoldenHour(
-  nowMs: number,
-  _sunrise?: string | null,
-  sunset?: string | null
-): boolean {
-  // "노을빛 (Golden Hour)" applies strictly to evening sunset (±55 min around sunset),
-  // avoiding confusing sunset glow during early morning sunrise (~07:00 AM).
-  const ss = parseIsoTimestampMs(sunset);
-  if (ss !== null && Math.abs(nowMs - ss) <= GOLDEN_HOUR_WINDOW_MS) {
-    return true;
-  }
-  return false;
 }
 
 function detectDustOverlay(input: LiveWeatherSurfaceInput): WeatherDustOverlay {
@@ -489,9 +484,23 @@ export function classifyWeatherSurface(
   const cond = String(input.condition || '').toLowerCase();
 
   const dustOverlay = detectDustOverlay(input);
-  const goldenNow = isWithinGoldenHour(nowMs, input.sunrise, input.sunset);
-  const localHour = new Date(nowMs).getHours();
-  const resolvedIsDay = isDayFlag !== undefined ? isDayFlag : localHour >= 6 && localHour < 19;
+  const solar = weatherGlassScope === 'app' && (input.timezone || Number.isFinite(input.longitude))
+    ? computeSolarEphemeris({
+        timestampMs: nowMs,
+        latitude: input.latitude ?? undefined,
+        longitude: input.longitude ?? undefined,
+        timezone: input.timezone,
+        sunriseIso: input.sunrise,
+        sunsetIso: input.sunset,
+      })
+    : null;
+  // Golden glass is reserved for evening, even when the stage is near sunrise.
+  const sunsetMs = solar?.sunsetMs ?? parseIsoTimestampMs(input.sunset);
+  const goldenNow = sunsetMs !== null && Math.abs(nowMs - sunsetMs) <= GOLDEN_HOUR_WINDOW_MS;
+  const live = !input.isSimulated && (!input.scenarioKey || input.scenarioKey === 'live');
+  const resolvedIsDay = solar && (live || isDayFlag === undefined)
+    ? !solar.isPostSunset
+    : isDayFlag ?? isDeviceDaytime(nowMs);
   const timePhase: WeatherTimePhase = goldenNow
     ? 'golden'
     : resolvedIsDay
@@ -904,6 +913,35 @@ let lastLiveWeatherInput: LiveWeatherSurfaceInput | null = null;
 
 let lastDirectLiveSyncAt = 0;
 
+function matchingLiveWeather(
+  input: LiveWeatherSurfaceInput,
+  nowMs: number
+): LiveWeatherSurfaceInput | null {
+  const saved = lastLiveWeatherInput;
+  if (!saved?.fetchedAt || Math.abs(nowMs - saved.fetchedAt) >= LIVE_CACHE_TTL_MS) return null;
+  if (saved.isSimulated || (saved.scenarioKey && saved.scenarioKey !== 'live')) return null;
+  // Different searched places can share a city key.
+  // Weather answers are shared within about a kilometre, so the numbers need not be equal.
+  const isNear = (a?: number | null, b?: number | null) =>
+    typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.02;
+  if (!isNear(saved.latitude, input.latitude) || !isNear(saved.longitude, input.longitude)) return null;
+  if ((saved.dayTarget ?? 'today') !== (input.dayTarget ?? 'today')) return null;
+  if (saved.date && input.date && saved.date !== input.date) return null;
+  return hasPlaceDayPassed(saved, nowMs) ? null : saved;
+}
+
+/** Re-evaluate live effects at the stage clock without publishing a new global surface. */
+export function resolveStudioWeatherSurface(
+  weather: (LiveWeatherSurfaceInput & { reading?: string }) | null | undefined,
+  shared: WeatherSurfaceState,
+  nowMs: number
+): WeatherSurfaceState | null {
+  if (weather?.scenarioKey && weather.scenarioKey !== 'live') return shared;
+  if (!weather || weather.reading === 'pending' || weather.reading === 'unavailable') return null;
+  const input = matchingLiveWeather(weather, nowMs) ?? weather;
+  return classifyWeatherSurface({ ...input, nowMs }, { disabled: shared.disabled });
+}
+
 /**
  * Synchronizes the global weather glass surface from a real live weather payload.
  * Ignores simulated outfit-preview scenarios so glass surfaces strictly mirror actual weather.
@@ -922,29 +960,9 @@ export function syncLiveWeatherSurface(
     return currentState;
   }
 
-  const prevCity = String(lastLiveWeatherInput?.cityKey || 'seoul').trim().toLowerCase();
-  const nextCity = String(rawWeather.cityKey || prevCity || 'seoul').trim().toLowerCase();
-  const prevLat = toFiniteNumber(lastLiveWeatherInput?.latitude);
-  const prevLon = toFiniteNumber(lastLiveWeatherInput?.longitude);
-  const nextLat = toFiniteNumber(rawWeather.latitude);
-  const nextLon = toFiniteNumber(rawWeather.longitude);
-  // Every GPS or searched place shares cityKey 'gps', so compare coordinates when both are present.
-  const sameCity =
-    prevCity === nextCity &&
-    (prevLat === undefined ||
-      prevLon === undefined ||
-      nextLat === undefined ||
-      nextLon === undefined ||
-      (Math.abs(prevLat - nextLat) < 0.1 && Math.abs(prevLon - nextLon) < 0.1));
-  const hasFreshDirectLive =
-    !options.force &&
-    Boolean(lastLiveWeatherInput) &&
-    sameCity &&
-    lastDirectLiveSyncAt > 0 &&
-    Date.now() - lastDirectLiveSyncAt < LIVE_CACHE_TTL_MS;
-
-  if (hasFreshDirectLive) {
-    return currentState;
+  const previous = matchingLiveWeather(rawWeather, Date.now());
+  if (!options.force && previous && previous.fetchedAt === lastDirectLiveSyncAt) {
+    return applyWeatherSurfaceDom(classifyWeatherSurface(previous, { disabled: isWeatherGlassDisabled() }));
   }
 
   const candidateFetchedAt =
@@ -954,16 +972,15 @@ export function syncLiveWeatherSurface(
       ? candidateFetchedAt
       : Date.now();
 
-  const mergedWeather: LiveWeatherSurfaceInput =
-    sameCity && lastLiveWeatherInput
-      ? {
-          ...rawWeather,
-          airQuality: rawWeather.airQuality ?? lastLiveWeatherInput.airQuality,
-          directRadiation: rawWeather.directRadiation ?? lastLiveWeatherInput.directRadiation,
-        }
-      : rawWeather;
+  const mergedWeather: LiveWeatherSurfaceInput = previous
+    ? {
+        ...rawWeather,
+        airQuality: rawWeather.airQuality ?? previous.airQuality,
+        directRadiation: rawWeather.directRadiation ?? previous.directRadiation,
+      }
+    : rawWeather;
 
-  lastLiveWeatherInput = mergedWeather;
+  lastLiveWeatherInput = { ...mergedWeather, fetchedAt: resolvedFetchedAt, nowMs: undefined };
   if (options.force) {
     lastDirectLiveSyncAt = resolvedFetchedAt;
   }
@@ -979,8 +996,8 @@ export function syncLiveWeatherSurface(
     });
   }
 
-  saveStoredWeatherCache(mergedWeather, resolvedFetchedAt);
-  const next = classifyWeatherSurface(mergedWeather, {
+  saveStoredWeatherCache(lastLiveWeatherInput, resolvedFetchedAt);
+  const next = classifyWeatherSurface(lastLiveWeatherInput, {
     disabled: isWeatherGlassDisabled(),
   });
   return applyWeatherSurfaceDom(next);
@@ -1003,9 +1020,9 @@ export function bootstrapLiveWeatherSurface(
 
   const cached = readStoredWeatherCache();
   if (cached) {
-    lastLiveWeatherInput = cached.input;
+    lastLiveWeatherInput = { ...cached.input, fetchedAt: cached.fetchedAt, nowMs: undefined };
     applyWeatherSurfaceDom(
-      classifyWeatherSurface(cached.input, {
+      classifyWeatherSurface(lastLiveWeatherInput, {
         disabled: isWeatherGlassDisabled(),
       })
     );
@@ -1110,7 +1127,7 @@ export function simulateDisasterWeatherSurface(
     const restoreInput = lastLiveWeatherInput ?? readStoredWeatherCache()?.input ?? null;
     if (restoreInput) {
       return applyWeatherSurfaceDom(
-        classifyWeatherSurface(restoreInput, { disabled: isWeatherGlassDisabled() })
+        classifyWeatherSurface({ ...restoreInput, nowMs: Date.now() }, { disabled: isWeatherGlassDisabled() })
       );
     }
     return applyWeatherSurfaceDom(
