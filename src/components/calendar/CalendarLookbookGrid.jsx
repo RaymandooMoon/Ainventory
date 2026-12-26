@@ -20,6 +20,7 @@ import {
   parseIsoDateLocal,
   resolveEntryItems,
   resolveEntryTitle,
+  resolveUnreadableEntryItemIds,
   resolveWeatherVisual,
 } from './calendarHelpers.js';
 
@@ -326,12 +327,25 @@ export default function CalendarLookbookGrid({
             {monthCells.map((cell, idx) => {
               const primaryEntry = cell.entries[0] || null;
               const previewItems = resolveEntryItems(primaryEntry, outfits, garmentMap);
+              const unreadableCount = primaryEntry
+                ? resolveUnreadableEntryItemIds(primaryEntry, outfits, garmentMap).length
+                : 0;
+              const unreadableLabel =
+                unreadableCount > 0
+                  ? tx(
+                      lang,
+                      `볼 수 없는 옷 ${unreadableCount}벌`,
+                      unreadableCount === 1
+                        ? '1 item you can no longer open'
+                        : `${unreadableCount} items you can no longer open`
+                    )
+                  : '';
               const weatherInfo = resolveWeatherVisual(primaryEntry, lang);
               const WeatherIcon = weatherInfo?.IconComp || null;
               const lookTitle = primaryEntry ? resolveEntryTitle(primaryEntry, outfits, lang) : '';
 
               const ariaText = primaryEntry
-                ? `${cell.dateStr} · ${lookTitle}`
+                ? [cell.dateStr, lookTitle, unreadableLabel].filter(Boolean).join(' · ')
                 : `${cell.dateStr} · ${tx(lang, '착장 추가', 'Add Outfit')}`;
               const isAttended = attendedSet.has(cell.dateStr);
 
@@ -399,7 +413,9 @@ export default function CalendarLookbookGrid({
                         className={`cal-ed-status-dot ${primaryEntry.status === 'planned' ? 'is-planned' : ''}`}
                         aria-hidden="true"
                       />
-                      <span className="cal-ed-day-look-title">{lookTitle}</span>
+                      <span className="cal-ed-day-look-title">
+                        {previewItems.length === 0 && unreadableLabel ? unreadableLabel : lookTitle}
+                      </span>
                       {cell.entries.length > 1 && (
                         <span className="cal-ed-multi-count">+{cell.entries.length - 1}</span>
                       )}
@@ -417,6 +433,19 @@ export default function CalendarLookbookGrid({
           {weekCells.map((cell, idx) => {
             const primaryEntry = cell.entries[0] || null;
             const previewItems = resolveEntryItems(primaryEntry, outfits, garmentMap);
+            const unreadableCount = primaryEntry
+              ? resolveUnreadableEntryItemIds(primaryEntry, outfits, garmentMap).length
+              : 0;
+            const unreadableLabel =
+              unreadableCount > 0
+                ? tx(
+                    lang,
+                    `볼 수 없는 옷 ${unreadableCount}벌`,
+                    unreadableCount === 1
+                      ? '1 item you can no longer open'
+                      : `${unreadableCount} items you can no longer open`
+                  )
+                : '';
             const weatherInfo = resolveWeatherVisual(primaryEntry, lang);
             const WeatherIcon = weatherInfo?.IconComp || null;
             const lookTitle = primaryEntry ? resolveEntryTitle(primaryEntry, outfits, lang) : '';
@@ -492,12 +521,12 @@ export default function CalendarLookbookGrid({
                         {weatherInfo ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             {WeatherIcon ? <WeatherIcon size={11} /> : null}
-                            {[weatherInfo.condLabel, weatherInfo.tempLabel]
+                            {[weatherInfo.condLabel, weatherInfo.tempLabel, unreadableLabel]
                               .filter(Boolean)
                               .join(' · ')}
                           </span>
                         ) : (
-                          noteText ||
+                          [noteText, unreadableLabel].filter(Boolean).join(' · ') ||
                           tx(
                             lang,
                             `${previewItems.length}개 아이템 구성`,
@@ -542,6 +571,17 @@ export default function CalendarLookbookGrid({
           <div className="cal-ed-archive-list">
             {recentArchive.map((entry) => {
               const items = resolveEntryItems(entry, outfits, garmentMap);
+              const unreadableCount = resolveUnreadableEntryItemIds(entry, outfits, garmentMap).length;
+              const unreadableLabel =
+                unreadableCount > 0
+                  ? tx(
+                      lang,
+                      `볼 수 없는 옷 ${unreadableCount}벌`,
+                      unreadableCount === 1
+                        ? '1 item you can no longer open'
+                        : `${unreadableCount} items you can no longer open`
+                    )
+                  : '';
               const leadItem = items[0] || null;
               const title = resolveEntryTitle(entry, outfits, lang);
               return (
@@ -571,7 +611,9 @@ export default function CalendarLookbookGrid({
                     </div>
                   )}
                   <div className="cal-ed-archive-meta">
-                    <span className="cal-ed-archive-date">{entry.worn_date}</span>
+                    <span className="cal-ed-archive-date">
+                      {[entry.worn_date, unreadableLabel].filter(Boolean).join(' · ')}
+                    </span>
                     <strong className="cal-ed-archive-name">{title}</strong>
                   </div>
                   <span

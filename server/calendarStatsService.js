@@ -65,7 +65,113 @@ export function reconcileLastWornDate({
   return cleanCurrent || cleanMax || null;
 }
 
-async function scanRemainingWornLogs(db, targetGarmentIds, targetOutfitIds) {
+function hasCountedSnapshot(row) {
+  return Boolean(row && row.counted_item_ids !== null && row.counted_item_ids !== undefined);
+}
+
+function parsePositiveOutfitId(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+async function loadEntityOwners(db, table, ids) {
+  /** @type {Map<number, string>} */
+  const map = new Map();
+  const cleanIds = dedupePositiveIntIds(ids);
+  const chunkSize = 200;
+  for (let i = 0; i < cleanIds.length; i += chunkSize) {
+    const chunk = cleanIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await db
+      .prepare(`SELECT id, closet_owner FROM ${table} WHERE id IN (${placeholders})`)
+      .all(...chunk);
+    for (const row of rows) {
+      map.set(Number(row.id), String(row.closet_owner || ''));
+    }
+  }
+  return map;
+}
+
+async function canEntryClosetWriteTarget(db, entryCloset, targetCloset, cache) {
+  const src = String(entryCloset || '').trim();
+  const dst = String(targetCloset || '').trim();
+  if (!src || !dst) return false;
+  if (src === dst) return true;
+  if ((src === 'husband' || src === 'wife') && (dst === 'husband' || dst === 'wife')) {
+    return true;
+  }
+  const cacheKey = `${src}::${dst}`;
+  if (cache.has(cacheKey)) return Boolean(cache.get(cacheKey));
+  let allowed = false;
+  try {
+    const found = await db
+      .prepare(
+        `SELECT 1 AS ok
+         FROM closets c_log
+         JOIN closet_members cm_log
+           ON cm_log.closet_id = c_log.id AND cm_log.role = 'owner'
+         JOIN closets c_tgt
+           ON c_tgt.closet_key = ?
+         LEFT JOIN closet_members cm_tgt
+           ON cm_tgt.closet_id = c_tgt.id AND cm_tgt.user_id = cm_log.user_id
+         JOIN users u
+           ON u.id = cm_log.user_id
+         WHERE c_log.closet_key = ?
+           AND (cm_tgt.role IN ('owner', 'editor') OR u.role = 'admin')
+         LIMIT 1`
+      )
+      .get(dst, src);
+    allowed = Boolean(found);
+  } catch {
+    allowed = false;
+  }
+  cache.set(cacheKey, allowed);
+  return allowed;
+}
+
+async function resolveCountedIdsForLogRow(db, row, garmentOwnerMap, outfitOwnerMap, writeCache) {
+  if (!row) {
+    return { itemIds: [], outfitId: null };
+  }
+  if (hasCountedSnapshot(row)) {
+    return {
+      itemIds: parseLogItemIds(row.counted_item_ids),
+      outfitId: parsePositiveOutfitId(row.counted_outfit_id),
+    };
+  }
+  if (row.status !== 'worn') {
+    return { itemIds: [], outfitId: null };
+  }
+  // Legacy rows (counted_item_ids IS NULL) count only when the entry closet owner may write the target closet.
+  const rawItems = parseLogItemIds(row.item_ids);
+  /** @type {number[]} */
+  const itemIds = [];
+  for (const gid of rawItems) {
+    const owner = garmentOwnerMap.get(gid);
+    if (owner && (await canEntryClosetWriteTarget(db, row.closet_owner, owner, writeCache))) {
+      itemIds.push(gid);
+    }
+  }
+  const rawOid = parsePositiveOutfitId(row.outfit_id);
+  let outfitId = null;
+  if (rawOid) {
+    const owner = outfitOwnerMap.get(rawOid);
+    if (owner && (await canEntryClosetWriteTarget(db, row.closet_owner, owner, writeCache))) {
+      outfitId = rawOid;
+    }
+  }
+  return { itemIds, outfitId };
+}
+
+async function scanRemainingWornLogs(
+  db,
+  targetGarmentIds,
+  targetOutfitIds,
+  garmentOwnerMap,
+  outfitOwnerMap,
+  writeCache
+) {
   const maxByGarment = new Map();
   const countByGarment = new Map();
   const maxByOutfit = new Map();
@@ -75,63 +181,51 @@ async function scanRemainingWornLogs(db, targetGarmentIds, targetOutfitIds) {
   }
 
   const rows = await db
-    .prepare("SELECT worn_date, outfit_id, item_ids FROM wear_logs WHERE status = 'worn'")
+    .prepare(
+      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_item_ids, counted_outfit_id
+       FROM wear_logs
+       WHERE status = 'worn'`
+    )
     .all();
 
   for (const row of rows) {
     const dt = row.worn_date ? String(row.worn_date).slice(0, 10) : '';
     if (!dt) continue;
-    const oid = Number(row.outfit_id || 0);
-    if (oid > 0 && targetOutfitIds.has(oid)) {
-      countByOutfit.set(oid, (countByOutfit.get(oid) || 0) + 1);
-      const prev = maxByOutfit.get(oid);
-      if (!prev || dt > prev) maxByOutfit.set(oid, dt);
+    if (hasCountedSnapshot(row)) {
+      const oid = parsePositiveOutfitId(row.counted_outfit_id);
+      if (oid && targetOutfitIds.has(oid)) {
+        countByOutfit.set(oid, (countByOutfit.get(oid) || 0) + 1);
+        const prev = maxByOutfit.get(oid);
+        if (!prev || dt > prev) maxByOutfit.set(oid, dt);
+      }
+      for (const gid of parseLogItemIds(row.counted_item_ids)) {
+        if (!targetGarmentIds.has(gid)) continue;
+        countByGarment.set(gid, (countByGarment.get(gid) || 0) + 1);
+        const prev = maxByGarment.get(gid);
+        if (!prev || dt > prev) maxByGarment.set(gid, dt);
+      }
+      continue;
+    }
+    const oid = parsePositiveOutfitId(row.outfit_id);
+    if (oid && targetOutfitIds.has(oid)) {
+      const outfitOwner = outfitOwnerMap.get(oid);
+      if (outfitOwner && (await canEntryClosetWriteTarget(db, row.closet_owner, outfitOwner, writeCache))) {
+        countByOutfit.set(oid, (countByOutfit.get(oid) || 0) + 1);
+        const prev = maxByOutfit.get(oid);
+        if (!prev || dt > prev) maxByOutfit.set(oid, dt);
+      }
     }
     for (const gid of parseLogItemIds(row.item_ids)) {
       if (!targetGarmentIds.has(gid)) continue;
-      countByGarment.set(gid, (countByGarment.get(gid) || 0) + 1);
-      const prev = maxByGarment.get(gid);
-      if (!prev || dt > prev) maxByGarment.set(gid, dt);
+      const garmentOwner = garmentOwnerMap.get(gid);
+      if (garmentOwner && (await canEntryClosetWriteTarget(db, row.closet_owner, garmentOwner, writeCache))) {
+        countByGarment.set(gid, (countByGarment.get(gid) || 0) + 1);
+        const prev = maxByGarment.get(gid);
+        if (!prev || dt > prev) maxByGarment.set(gid, dt);
+      }
     }
   }
   return { maxByGarment, countByGarment, maxByOutfit, countByOutfit };
-}
-
-function buildWearDeltas(prevLog, nextLog) {
-  const prevWorn = Boolean(prevLog && prevLog.status === 'worn');
-  const nextWorn = Boolean(nextLog && nextLog.status === 'worn');
-  const garmentDeltas = new Map();
-  const outfitDeltas = new Map();
-  const prevGarmentSet = new Set();
-  const prevOutfitSet = new Set();
-
-  if (prevWorn) {
-    for (const gid of parseLogItemIds(prevLog.item_ids)) {
-      prevGarmentSet.add(gid);
-      garmentDeltas.set(gid, (garmentDeltas.get(gid) || 0) - 1);
-    }
-    const prevOid = Number(prevLog.outfit_id || 0);
-    if (Number.isSafeInteger(prevOid) && prevOid > 0) {
-      prevOutfitSet.add(prevOid);
-      outfitDeltas.set(prevOid, (outfitDeltas.get(prevOid) || 0) - 1);
-    }
-  }
-  if (nextWorn) {
-    for (const gid of parseLogItemIds(nextLog.item_ids)) {
-      garmentDeltas.set(gid, (garmentDeltas.get(gid) || 0) + 1);
-    }
-    const nextOid = Number(nextLog.outfit_id || 0);
-    if (Number.isSafeInteger(nextOid) && nextOid > 0) {
-      outfitDeltas.set(nextOid, (outfitDeltas.get(nextOid) || 0) + 1);
-    }
-  }
-  return {
-    garmentDeltas,
-    outfitDeltas,
-    prevGarmentSet,
-    prevOutfitSet,
-    prevDate: prevWorn && prevLog.worn_date ? String(prevLog.worn_date).slice(0, 10) : null,
-  };
 }
 
 async function applyAtomicTableWearStats(
@@ -234,18 +328,30 @@ export async function getGarmentWearSummary(db, garmentId) {
     return { days: 0, logs: 0, firstDate: null, lastDate: null };
   }
 
+  const garmentRow = await db
+    .prepare('SELECT closet_owner FROM garments WHERE id = ?')
+    .get(gid);
+  if (!garmentRow) {
+    return { days: 0, logs: 0, firstDate: null, lastDate: null };
+  }
+  const garmentOwner = String(garmentRow.closet_owner || '');
+  const writeCache = new Map();
+
   const idPattern = `%${gid}%`;
   const rows = await db
     .prepare(
-      `SELECT worn_date, outfit_id, item_ids
+      `SELECT closet_owner, worn_date, outfit_id, item_ids, counted_item_ids, counted_outfit_id
        FROM wear_logs
        WHERE status = 'worn'
          AND (
-           item_ids LIKE ?
-           OR outfit_id IN (SELECT id FROM outfits WHERE item_ids LIKE ?)
+           (counted_item_ids IS NOT NULL AND counted_item_ids LIKE ?)
+           OR (counted_item_ids IS NULL AND (
+             item_ids LIKE ?
+             OR outfit_id IN (SELECT id FROM outfits WHERE item_ids LIKE ?)
+           ))
          )`
     )
-    .all(idPattern, idPattern);
+    .all(idPattern, idPattern, idPattern);
 
   const wornDates = new Set();
   let logs = 0;
@@ -256,6 +362,16 @@ export async function getGarmentWearSummary(db, garmentId) {
   for (const row of rows) {
     const dt = row.worn_date ? String(row.worn_date).slice(0, 10) : '';
     if (!dt) continue;
+    if (hasCountedSnapshot(row)) {
+      if (parseLogItemIds(row.counted_item_ids).includes(gid)) {
+        wornDates.add(dt);
+        logs += 1;
+      }
+      continue;
+    }
+    if (!(await canEntryClosetWriteTarget(db, row.closet_owner, garmentOwner, writeCache))) {
+      continue;
+    }
     const itemIds = parseLogItemIds(row.item_ids);
     if (itemIds.length > 0) {
       if (itemIds.includes(gid)) {
@@ -318,64 +434,180 @@ export async function getGarmentWearSummary(db, garmentId) {
  *   prevLog?: any,
  *   nextLog?: any,
  *   allowedClosets?: Set<string> | null,
+ *   logId?: number | string | null,
+ *   skipCountedPersist?: boolean,
  * }} [params]
  * @returns {Promise<{
  *   skippedGarmentIds: number[],
  *   skippedOutfitIds: number[],
  *   wearCountSkipped: boolean,
+ *   countedItemIds: number[],
+ *   countedOutfitId: number | null,
  * }>}
  */
 export async function reconcileCalendarMutationStatsInTx(
   db,
-  { prevLog = null, nextLog = null, allowedClosets = null } = {}
+  { prevLog = null, nextLog = null, allowedClosets = null, logId = null, skipCountedPersist = false } = {}
 ) {
-  const { garmentDeltas, outfitDeltas, prevGarmentSet, prevOutfitSet, prevDate } = buildWearDeltas(
-    prevLog,
-    nextLog
-  );
-  /** @type {number[]} */
-  const skippedGarmentIds = [];
-  /** @type {number[]} */
-  const skippedOutfitIds = [];
-  if (garmentDeltas.size === 0 && outfitDeltas.size === 0) {
-    return { skippedGarmentIds, skippedOutfitIds, wearCountSkipped: false };
-  }
-
+  const writeCache = new Map();
   const prevWorn = Boolean(prevLog && prevLog.status === 'worn');
   const nextWorn = Boolean(nextLog && nextLog.status === 'worn');
+  const prevDate = prevWorn && prevLog.worn_date ? String(prevLog.worn_date).slice(0, 10) : null;
   const nextDate = nextWorn && nextLog.worn_date ? String(nextLog.worn_date).slice(0, 10) : null;
   const prevChangedDate = Boolean(prevWorn && nextWorn && prevDate !== nextDate);
+  const becameWorn = Boolean(!prevWorn && nextWorn);
 
-  const scan = await scanRemainingWornLogs(
+  const allGarmentIds = dedupePositiveIntIds([
+    ...parseLogItemIds(prevLog?.item_ids),
+    ...parseLogItemIds(prevLog?.counted_item_ids),
+    ...parseLogItemIds(nextLog?.item_ids),
+  ]);
+  const allOutfitIds = dedupePositiveIntIds([
+    prevLog?.outfit_id,
+    prevLog?.counted_outfit_id,
+    nextLog?.outfit_id,
+  ]);
+  const garmentOwnerMap = await loadEntityOwners(db, 'garments', allGarmentIds);
+  const outfitOwnerMap = await loadEntityOwners(db, 'outfits', allOutfitIds);
+
+  const prevCounted = await resolveCountedIdsForLogRow(
     db,
-    new Set(garmentDeltas.keys()),
-    new Set(outfitDeltas.keys())
+    prevLog,
+    garmentOwnerMap,
+    outfitOwnerMap,
+    writeCache
   );
-  await applyAtomicTableWearStats(db, {
-    table: 'garments',
-    deltas: garmentDeltas,
-    prevSet: prevGarmentSet,
-    prevDate,
-    maxMap: scan.maxByGarment,
-    countMap: scan.countByGarment,
-    allowedClosets,
-    prevChangedDate,
-    skippedIds: skippedGarmentIds,
-  });
-  await applyAtomicTableWearStats(db, {
-    table: 'outfits',
-    deltas: outfitDeltas,
-    prevSet: prevOutfitSet,
-    prevDate,
-    maxMap: scan.maxByOutfit,
-    countMap: scan.countByOutfit,
-    allowedClosets,
-    prevChangedDate,
-    skippedIds: skippedOutfitIds,
-  });
+  const desiredNextItems = nextWorn ? parseLogItemIds(nextLog?.item_ids) : [];
+  const desiredNextOutfitId = nextWorn ? parsePositiveOutfitId(nextLog?.outfit_id) : null;
+
+  const isOwnerWritable = (owner) =>
+    Boolean(owner) && (allowedClosets === null || allowedClosets.has(owner));
+
+  const prevGarmentSet = new Set(prevCounted.itemIds);
+  const desiredGarmentSet = new Set(desiredNextItems);
+  /** @type {Set<number>} */
+  const appliedGarmentSet = new Set();
+  /** @type {Map<number, number>} */
+  const garmentDeltas = new Map();
+  /** @type {number[]} */
+  const skippedGarmentIds = [];
+
+  for (const gid of new Set([...prevGarmentSet, ...desiredGarmentSet])) {
+    const owner = garmentOwnerMap.get(gid);
+    const inPrev = prevGarmentSet.has(gid);
+    const inNext = desiredGarmentSet.has(gid);
+    const rawDelta = (inNext ? 1 : 0) - (inPrev ? 1 : 0);
+    if (!owner) continue;
+    if (isOwnerWritable(owner)) {
+      if (inNext) appliedGarmentSet.add(gid);
+      garmentDeltas.set(gid, rawDelta);
+    } else {
+      // Keep previously counted ids when the caller cannot write now so a later edit/delete stays balanced.
+      if (inPrev) appliedGarmentSet.add(gid);
+      if (rawDelta !== 0 || (inPrev && (prevChangedDate || becameWorn))) {
+        skippedGarmentIds.push(gid);
+      }
+    }
+  }
+
+  const prevOutfitSet = new Set(prevCounted.outfitId ? [prevCounted.outfitId] : []);
+  const desiredOutfitSet = new Set(desiredNextOutfitId ? [desiredNextOutfitId] : []);
+  /** @type {number | null} */
+  let appliedCountedOutfitId = null;
+  /** @type {Map<number, number>} */
+  const outfitDeltas = new Map();
+  /** @type {number[]} */
+  const skippedOutfitIds = [];
+
+  for (const oid of new Set([...prevOutfitSet, ...desiredOutfitSet])) {
+    const owner = outfitOwnerMap.get(oid);
+    const inPrev = prevOutfitSet.has(oid);
+    const inNext = desiredOutfitSet.has(oid);
+    const rawDelta = (inNext ? 1 : 0) - (inPrev ? 1 : 0);
+    if (!owner) continue;
+    if (isOwnerWritable(owner)) {
+      if (inNext) appliedCountedOutfitId = oid;
+      outfitDeltas.set(oid, rawDelta);
+    } else {
+      if (inPrev && !appliedCountedOutfitId) appliedCountedOutfitId = oid;
+      if (rawDelta !== 0 || (inPrev && (prevChangedDate || becameWorn))) {
+        skippedOutfitIds.push(oid);
+      }
+    }
+  }
+
+  let countedItemIds = Array.from(appliedGarmentSet).sort((a, b) => a - b);
+  const numericLogId = logId !== null && logId !== undefined ? Number(logId) : null;
+  const shouldPersistCounted = Boolean(
+    nextLog && numericLogId && Number.isSafeInteger(numericLogId) && numericLogId > 0 && !skipCountedPersist
+  );
+  if (shouldPersistCounted) {
+    // Write the counted list before scanning worn logs so last-worn reconciliation sees this row's real status.
+    await db
+      .prepare('UPDATE wear_logs SET counted_item_ids = ?, counted_outfit_id = ? WHERE id = ?')
+      .run(JSON.stringify(countedItemIds), appliedCountedOutfitId, numericLogId);
+  }
+
+  if (garmentDeltas.size > 0 || outfitDeltas.size > 0) {
+    const scan = await scanRemainingWornLogs(
+      db,
+      new Set(garmentDeltas.keys()),
+      new Set(outfitDeltas.keys()),
+      garmentOwnerMap,
+      outfitOwnerMap,
+      writeCache
+    );
+    /** @type {number[]} */
+    const lateSkippedGarments = [];
+    /** @type {number[]} */
+    const lateSkippedOutfits = [];
+    await applyAtomicTableWearStats(db, {
+      table: 'garments',
+      deltas: garmentDeltas,
+      prevSet: prevGarmentSet,
+      prevDate,
+      maxMap: scan.maxByGarment,
+      countMap: scan.countByGarment,
+      allowedClosets,
+      prevChangedDate,
+      skippedIds: lateSkippedGarments,
+    });
+    await applyAtomicTableWearStats(db, {
+      table: 'outfits',
+      deltas: outfitDeltas,
+      prevSet: prevOutfitSet,
+      prevDate,
+      maxMap: scan.maxByOutfit,
+      countMap: scan.countByOutfit,
+      allowedClosets,
+      prevChangedDate,
+      skippedIds: lateSkippedOutfits,
+    });
+    if (lateSkippedGarments.length > 0 || lateSkippedOutfits.length > 0) {
+      for (const gid of lateSkippedGarments) {
+        if (!skippedGarmentIds.includes(gid)) skippedGarmentIds.push(gid);
+        if (prevGarmentSet.has(gid)) appliedGarmentSet.add(gid);
+        else appliedGarmentSet.delete(gid);
+      }
+      for (const oid of lateSkippedOutfits) {
+        if (!skippedOutfitIds.includes(oid)) skippedOutfitIds.push(oid);
+        if (prevOutfitSet.has(oid)) appliedCountedOutfitId = oid;
+        else if (appliedCountedOutfitId === oid) appliedCountedOutfitId = null;
+      }
+      countedItemIds = Array.from(appliedGarmentSet).sort((a, b) => a - b);
+      if (shouldPersistCounted) {
+        await db
+          .prepare('UPDATE wear_logs SET counted_item_ids = ?, counted_outfit_id = ? WHERE id = ?')
+          .run(JSON.stringify(countedItemIds), appliedCountedOutfitId, numericLogId);
+      }
+    }
+  }
+
   return {
     skippedGarmentIds,
     skippedOutfitIds,
     wearCountSkipped: skippedGarmentIds.length > 0 || skippedOutfitIds.length > 0,
+    countedItemIds,
+    countedOutfitId: appliedCountedOutfitId,
   };
 }

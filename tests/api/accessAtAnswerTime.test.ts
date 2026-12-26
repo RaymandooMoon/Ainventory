@@ -449,11 +449,58 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(viewerPost.status, 201);
     assert.equal(viewerPost.json.wearCountSkipped, true);
+    const viewerLogRow = (await db
+      .prepare('SELECT counted_item_ids, counted_outfit_id FROM wear_logs WHERE id = ?')
+      .get(viewerPost.json.id)) as { counted_item_ids: string | null; counted_outfit_id: number | null };
+    assert.equal(viewerLogRow.counted_item_ids, '[]');
+    assert.equal(viewerLogRow.counted_outfit_id, null);
     const gAfterViewerPost = await readGarment(statsGarmentId);
     assert.equal(Number(gAfterViewerPost.wear_count), 1);
     assert.equal(gAfterViewerPost.last_worn_date, '2026-12-01');
 
-    // Mixed entry: own garment increments, read-only shared garment does not
+    // Wear summary must exclude the view-only diary entry
+    const lifeAfterViewerPost = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal(lifeAfterViewerPost.status, 200);
+    assert.equal((lifeAfterViewerPost.json.wear as { days: number; logs: number }).days, 0);
+    assert.equal((lifeAfterViewerPost.json.wear as { days: number; logs: number }).logs, 0);
+
+    // Owner creates and deletes a real wear log: last_worn_date must not fall back to the uncounted 2026-12-20 diary entry
+    const ownerRealLog = await api('POST', '/calendar', owner.token, {
+      closet_owner: sharedClosetKey,
+      worn_date: '2026-12-10',
+      status: 'worn',
+      item_ids: [statsGarmentId],
+    });
+    assert.equal(ownerRealLog.status, 201);
+    assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-10');
+    const delOwnerReal = await api('DELETE', `/calendar/${ownerRealLog.json.id}`, owner.token);
+    assert.equal(delOwnerReal.status, 200);
+    assert.notEqual((await readGarment(statsGarmentId)).last_worn_date, '2026-12-20');
+
+    // Legacy NULL row in member's closet counts only while member can write the target closet
+    const legacyIns = await db
+      .prepare(
+        `INSERT INTO wear_logs (closet_owner, worn_date, outfit_id, item_ids, status, counted_item_ids, counted_outfit_id)
+         VALUES (?, ?, NULL, ?, 'worn', NULL, NULL)`
+      )
+      .run(member.defaultCloset, '2026-12-03', JSON.stringify([statsGarmentId]));
+    const lifeLegacyAsViewer = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal((lifeLegacyAsViewer.json.wear as { days: number }).days, 0);
+    await setSharedRole(member.id, sharedClosetKey, 'editor');
+    const lifeLegacyAsEditor = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
+    assert.equal((lifeLegacyAsEditor.json.wear as { days: number }).days, 1);
+    await db.prepare('DELETE FROM wear_logs WHERE id = ?').run(legacyIns.lastInsertRowid);
+    await setSharedRole(member.id, sharedClosetKey, 'viewer');
+
+    // Forced order: promote viewer to editor and delete viewerPost -> no count is subtracted because it was never counted
+    await setSharedRole(member.id, sharedClosetKey, 'editor');
+    const delViewerPostAsEditor = await api('DELETE', `/calendar/${viewerPost.json.id}`, member.token);
+    assert.equal(delViewerPostAsEditor.status, 200);
+    assert.equal(Boolean(delViewerPostAsEditor.json.wearCountSkipped), false);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 1);
+    await setSharedRole(member.id, sharedClosetKey, 'viewer');
+
+    // Mixed entry: own garment increments and is recorded in counted_item_ids; read-only shared garment is excluded
     const mBefore = await readGarment(memberOwnGarmentId);
     const mixedPost = await api('POST', '/calendar', member.token, {
       closet_owner: member.defaultCloset,
@@ -463,6 +510,10 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(mixedPost.status, 201);
     assert.equal(mixedPost.json.wearCountSkipped, true);
+    const mixedLogRow = (await db
+      .prepare('SELECT counted_item_ids FROM wear_logs WHERE id = ?')
+      .get(mixedPost.json.id)) as { counted_item_ids: string | null };
+    assert.deepEqual(JSON.parse(String(mixedLogRow.counted_item_ids || '[]')), [memberOwnGarmentId]);
     assert.equal(Number((await readGarment(memberOwnGarmentId)).wear_count), Number(mBefore.wear_count) + 1);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 1);
 
@@ -495,8 +546,8 @@ describe('Access checked when the answer is given', () => {
     assert.equal(editorPost2.status, 201);
     const gAfterEditor = await readGarment(statsGarmentId);
     assert.equal(Number(gAfterEditor.wear_count), 3);
-    // Known limit: the last-worn date is read from all saved entries, the earlier view-only ones too.
-    assert.equal(gAfterEditor.last_worn_date, '2026-12-20');
+    // Uncounted view-only diary entry (2026-12-20) must not affect last_worn_date
+    assert.equal(gAfterEditor.last_worn_date, '2026-12-18');
 
     // Demote back to viewer: editing status, changing date, or deleting old entries must not change stats
     await setSharedRole(member.id, sharedClosetKey, 'viewer');
@@ -506,8 +557,15 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(patchStatus.status, 200);
     assert.equal(patchStatus.json.wearCountSkipped, true);
+    const editorPost1AfterViewerStatus = (await db
+      .prepare('SELECT counted_item_ids FROM wear_logs WHERE id = ?')
+      .get(editorPost1.json.id)) as { counted_item_ids: string | null };
+    assert.deepEqual(
+      JSON.parse(String(editorPost1AfterViewerStatus.counted_item_ids || '[]')),
+      [statsGarmentId]
+    );
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 3);
-    assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-20');
+    assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-18');
 
     const patchDate = await api('PATCH', `/calendar/${editorPost2.json.id}`, member.token, {
       worn_date: '2026-12-10',
@@ -515,15 +573,18 @@ describe('Access checked when the answer is given', () => {
     assert.equal(patchDate.status, 200);
     assert.equal(patchDate.json.wearCountSkipped, true);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 3);
-    assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-20');
+    assert.equal((await readGarment(statsGarmentId)).last_worn_date, '2026-12-18');
 
     const delAsViewer = await api('DELETE', `/calendar/${editorPost2.json.id}`, member.token);
     assert.equal(delAsViewer.status, 200);
     assert.equal(delAsViewer.json.wearCountSkipped, true);
     assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 3);
 
-    // Create one more entry as editor, then remove member completely: delete & item swap leave shared stats untouched
+    // Forced order: once re-promoted to editor, deleting the entry switched to planned while viewer reconciles its kept count (-1)
     await setSharedRole(member.id, sharedClosetKey, 'editor');
+    const delEditorPost1AsEditor = await api('DELETE', `/calendar/${editorPost1.json.id}`, member.token);
+    assert.equal(delEditorPost1AsEditor.status, 200);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 2);
     const sharedOutfit = await api('POST', '/outfits', member.token, {
       closet_owner: sharedClosetKey,
       title: '통계 보호 코디',
@@ -555,7 +616,7 @@ describe('Access checked when the answer is given', () => {
       item_ids: [],
     });
     assert.equal(entryOutfitOnly.status, 201);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
     const outfitBeforeLeave = (await db
       .prepare('SELECT wear_count FROM outfits WHERE id = ?')
       .get(sharedOutfitId)) as { wear_count: number };
@@ -575,21 +636,21 @@ describe('Access checked when the answer is given', () => {
     assert.equal(patchNoteAfterLeave.status, 200);
     assert.equal((patchNoteAfterLeave.json.log as { note: string }).note, '퇴장 후 메모 수정');
     assert.deepEqual((patchNoteAfterLeave.json.log as { item_ids: number[] }).item_ids, [statsGarmentId]);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     const patchDateAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
       worn_date: '2026-12-11',
     });
     assert.equal(patchDateAfterLeave.status, 200);
     assert.equal(patchDateAfterLeave.json.wearCountSkipped, true);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     const patchStatusAfterLeave = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
       status: 'planned',
     });
     assert.equal(patchStatusAfterLeave.status, 200);
     assert.equal(patchStatusAfterLeave.json.wearCountSkipped, true);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Even if the now-out-of-reach garment becomes inactive, moving an old entry to today without item_ids still works
     await db.prepare('UPDATE garments SET status = ? WHERE id = ?').run('donated', statsGarmentId);
@@ -606,7 +667,27 @@ describe('Access checked when the answer is given', () => {
       item_ids: [statsGarmentId],
     });
     assert.equal(setForeignItemAfterLeave.status, 403);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
+
+    // Changing accessible selection with keep_unreadable_items preserves the out-of-reach garment without touching its count
+    const addOwnKeepUnreadable = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
+      item_ids: [memberOwnGarmentId],
+      keep_unreadable_items: true,
+    });
+    assert.equal(addOwnKeepUnreadable.status, 200);
+    const keptIds = (addOwnKeepUnreadable.json.log as { item_ids: number[] }).item_ids;
+    assert.equal(keptIds.includes(memberOwnGarmentId), true);
+    assert.equal(keptIds.includes(statsGarmentId), true);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
+
+    // Keeping unreadable items with empty accessible selection also succeeds
+    const emptyKeepUnreadable = await api('PATCH', `/calendar/${entryToSwap.json.id}`, member.token, {
+      item_ids: [],
+      keep_unreadable_items: true,
+    });
+    assert.equal(emptyKeepUnreadable.status, 200);
+    assert.deepEqual((emptyKeepUnreadable.json.log as { item_ids: number[] }).item_ids, [statsGarmentId]);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
 
     // Outfit-only entry stays editable and deletable after leaving without touching outfit stats
     const patchOutfitOnlyAfterLeave = await api('PATCH', `/calendar/${entryOutfitOnly.json.id}`, member.token, {
@@ -619,13 +700,14 @@ describe('Access checked when the answer is given', () => {
 
     const delOutfitOnlyAfterLeave = await api('DELETE', `/calendar/${entryOutfitOnly.json.id}`, member.token);
     assert.equal(delOutfitOnlyAfterLeave.status, 200);
-    // The entry is only planned by now, so there is no wear count to skip.
+    // Decrement was skipped when switched to planned after leaving, so counted_outfit_id is still preserved and skipped on delete
+    assert.equal(delOutfitOnlyAfterLeave.json.wearCountSkipped, true);
     assert.equal(Number(((await db.prepare('SELECT wear_count FROM outfits WHERE id = ?').get(sharedOutfitId)) as { wear_count: number }).wear_count), 2);
 
     const delAfterLeave = await api('DELETE', `/calendar/${entryToDelete.json.id}`, member.token);
     assert.equal(delAfterLeave.status, 200);
     assert.equal(delAfterLeave.json.wearCountSkipped, true);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
     const outfitAfterLeave = (await db
       .prepare('SELECT wear_count FROM outfits WHERE id = ?')
       .get(sharedOutfitId)) as { wear_count: number };
@@ -636,7 +718,7 @@ describe('Access checked when the answer is given', () => {
     });
     assert.equal(swapAfterLeave.status, 200);
     assert.equal(swapAfterLeave.json.wearCountSkipped, true);
-    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 6);
+    assert.equal(Number((await readGarment(statsGarmentId)).wear_count), 5);
   });
 
   it('requires a signed link or matching signed-in member to unsubscribe and sends neutral responses otherwise', async (t) => {
@@ -790,6 +872,10 @@ describe('Access checked when the answer is given', () => {
     assert.equal(mKnown.status, 202);
     assert.deepEqual(mKnown.json, mUnknown.json);
     assert.equal(mKnown.json.status, 'confirmation_requested');
+    assert.equal(
+      mKnown.json.message,
+      '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.'
+    );
 
     // Trigger rate limit cap (3 mails per target address) while keeping identical 202 response
     await reqUnsub({ email: victimEmail });

@@ -638,8 +638,8 @@ export function registerNewsletterRoutes(router, deps) {
         return res.status(202).json({
           ok: true,
           status: 'confirmation_requested',
-          message: '구독 중인 주소라면 수신 거부 확인 링크를 메일로 보내드렸어요. 메일함에서 링크를 열어 완료해 주세요.',
-          messageEn: 'If this address is subscribed, we sent an unsubscribe confirmation link by email. Please open the link in your inbox to finish.',
+          message: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
+          messageEn: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
         });
       }
       return res.status(200).json({

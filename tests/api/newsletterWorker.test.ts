@@ -468,7 +468,12 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     await wait1.flush();
     assert.equal(unkRes.status, 202);
     assert.equal(subRes.status, 202);
-    assert.deepEqual(await subRes.json(), await unkRes.json());
+    const unkJson = (await unkRes.json()) as { message?: string };
+    assert.deepEqual(await subRes.json(), unkJson);
+    assert.equal(
+      unkJson.message,
+      '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.'
+    );
     assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers WHERE email = ?').get(email)?.status, 'subscribed');
     assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 0);
     const confirmMail = calls.find((c) => c.url === 'https://api.resend.com/emails');
@@ -510,6 +515,24 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal((JSON.parse(mirrorCall.body) as { sig?: string }).sig, sign(email));
     assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 1);
 
+    // 3b. Multipart/form-data One-Click POST is accepted on D1 worker
+    d1.db.prepare("UPDATE newsletter_subscribers SET status = 'subscribed' WHERE email = ?").run(email);
+    const wait2b = createWaitUntilCollector();
+    const multiForm = new FormData();
+    multiForm.set('List-Unsubscribe', 'One-Click');
+    const multipartRes = await worker.fetch(
+      new Request(`https://ainvtry.com/api/newsletter/unsubscribe?email=${encodeURIComponent(email)}&sig=${sign(email)}`, {
+        method: 'POST',
+        body: multiForm,
+      }),
+      d1Env,
+      wait2b.ctx
+    );
+    await wait2b.flush();
+    assert.equal(multipartRes.status, 200);
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers WHERE email = ?').get(email)?.status, 'unsubscribed');
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 2);
+
     // 4. Without D1/KV: Authorization header is forwarded to upstream Express and webhook fires only on unsubscribed
     const wait3 = createWaitUntilCollector();
     const authRes = await worker.fetch(
@@ -528,7 +551,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(authRes.status, 200);
     assert.equal(((await authRes.json()) as { status: string }).status, 'unsubscribed');
     assert.equal(calls.at(-2)?.headers.authorization, 'Bearer member-session-token');
-    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 2);
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 3);
 
     // 5. Without D1/KV and no auth: neutral confirmation_requested does NOT fire webhook
     const wait4 = createWaitUntilCollector();
@@ -546,6 +569,39 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     await wait4.flush();
     assert.equal(neutralRes.status, 202);
     assert.equal(((await neutralRes.json()) as { status: string }).status, 'confirmation_requested');
+
+    // 6. Without D1/KV, worker does NOT verify signatures locally even when a secret is set; it forwards and returns server's 401/200 verbatim
+    let upstreamStatus = 401;
+    let upstreamForwardedSig = '';
+    const proxyOnlyWorker = createWorkerHandler(async (url, init) => {
+      if (String(url).includes('/api/newsletter/unsubscribe')) {
+        upstreamForwardedSig = String((JSON.parse(String(init?.body || '{}')) as { sig?: string }).sig || '');
+        return makeJsonResponse(
+          upstreamStatus === 401
+            ? { ok: false, code: 'INVALID_UNSUBSCRIBE_SIGNATURE' }
+            : { ok: true, status: 'unsubscribed' },
+          upstreamStatus
+        );
+      }
+      throw new Error(`Unexpected call: ${url}`);
+    });
+    const wrongWorkerSecretEnv = {
+      NEWSLETTER_UNSUBSCRIBE_SECRET: 'different-worker-secret-not-server',
+    };
+    const forwarded401 = await proxyOnlyWorker.fetch(
+      newsletterPost('unsubscribe', { email, sig: 'a'.repeat(64) }),
+      wrongWorkerSecretEnv
+    );
+    assert.equal(forwarded401.status, 401);
+    assert.equal(upstreamForwardedSig, 'a'.repeat(64));
+
+    upstreamStatus = 200;
+    const forwarded200 = await proxyOnlyWorker.fetch(
+      newsletterPost('unsubscribe', { email, sig: sign(email) }),
+      wrongWorkerSecretEnv
+    );
+    assert.equal(forwarded200.status, 200);
+    assert.equal(upstreamForwardedSig, sign(email));
   });
 
   it('rejects stale D1 verification when a new challenge replaces the original', async (t) => {

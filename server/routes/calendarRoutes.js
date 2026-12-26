@@ -425,15 +425,29 @@ export function registerCalendarRoutes(router, deps) {
    * before garment rows are locked or wear stats are updated.
    * @param {any} conn
    * @param {any} req
-   * @param {Array<{ item_ids?: any, outfit_id?: any } | null | undefined>} logs
+   * @param {Array<{ item_ids?: any, outfit_id?: any, counted_item_ids?: any, counted_outfit_id?: any } | null | undefined>} logs
    * @returns {Promise<Set<string>>}
    */
   async function resolveWritableClosetsForStats(conn, req, logs) {
     const garmentIds = dedupePositiveIntIds(
-      logs.flatMap((log) => (log ? safeParseJsonArray(log.item_ids, []) : []))
+      logs.flatMap((log) =>
+        log
+          ? [
+              ...safeParseJsonArray(log.item_ids, []),
+              ...safeParseJsonArray(log.counted_item_ids, []),
+            ]
+          : []
+      )
     );
     const outfitIds = dedupePositiveIntIds(
-      logs.map((log) => (log && log.outfit_id ? Number(log.outfit_id) : 0))
+      logs.flatMap((log) =>
+        log
+          ? [
+              log.outfit_id ? Number(log.outfit_id) : 0,
+              log.counted_outfit_id ? Number(log.counted_outfit_id) : 0,
+            ]
+          : []
+      )
     );
     /** @type {Set<string>} */
     const candidateClosets = new Set();
@@ -752,6 +766,7 @@ export function registerCalendarRoutes(router, deps) {
               status: resolvedStatus,
             },
             allowedClosets: writableClosets,
+            logId: insert.lastInsertRowid,
           });
 
           const insertedRow = onlyIfNoWornLog
@@ -891,6 +906,7 @@ export function registerCalendarRoutes(router, deps) {
     const touchedItems = Array.isArray(body.item_ids);
     const touchedOutfit = body.outfit_id !== undefined;
     const touchedStatus = body.status === 'planned' || body.status === 'worn';
+    const keepUnreadableItems = body.keep_unreadable_items === true;
     const requestedItemIds = touchedItems ? dedupePositiveIntIds(body.item_ids) : undefined;
     const sentNonEmptyItemIds = Boolean(requestedItemIds && requestedItemIds.length > 0);
     const sentNonEmptyOutfitId = Boolean(parsedOutfitId && parsedOutfitId.id !== null);
@@ -1004,13 +1020,18 @@ export function registerCalendarRoutes(router, deps) {
             const allowedRealClosets = Array.from(
               new Set([existing.closet_owner, ...(req.userClosetAuth?.realClosets || [])])
             ).filter((c) => !isWishlistClosetKey(c));
+            const prevItemIdSet = new Set(prevItemIds);
+            const idsToLoad =
+              touchedItems && keepUnreadableItems
+                ? dedupePositiveIntIds([...candidateIds, ...prevItemIds])
+                : candidateIds;
             const statusById = new Map();
-            const ownerById = candidateIds.length
-              ? await loadGarmentOwnersByIds(conn, candidateIds, statusById, {
+            const ownerById = idsToLoad.length
+              ? await loadGarmentOwnersByIds(conn, idsToLoad, statusById, {
                   forUpdate: true,
                 })
               : new Map();
-            const prevItemIdSet = new Set(prevItemIds);
+            // Explicitly supplied out-of-reach ids are refused (403); existing out-of-reach prevItemIds are kept when untouched or keep_unreadable_items is set.
             const preserveOutOfReachIds = !touchedItems ? prevItemIdSet : new Set();
             const garmentCheck = validateAndFilterCalendarGarments(
               req,
@@ -1029,11 +1050,18 @@ export function registerCalendarRoutes(router, deps) {
               };
             }
             const allowedRealSet = new Set(allowedRealClosets);
+            const keptUnreadablePrevIds =
+              touchedItems && keepUnreadableItems
+                ? prevItemIds.filter((gid) => {
+                    const owner = ownerById.get(gid);
+                    return Boolean(owner && !allowedRealSet.has(owner) && !isWishlistClosetKey(owner));
+                  })
+                : [];
             const inactiveExemptIds = checkAllForInactive
               ? new Set(
                   Array.from(preserveOutOfReachIds).filter((gid) => {
                     const owner = ownerById.get(gid);
-                    return owner && !allowedRealSet.has(owner) && !isWishlistClosetKey(owner);
+                    return Boolean(owner && !allowedRealSet.has(owner) && !isWishlistClosetKey(owner));
                   })
                 )
               : prevItemIdSet;
@@ -1043,7 +1071,7 @@ export function registerCalendarRoutes(router, deps) {
               nextDate,
               inactiveExemptIds
             );
-            if (inactiveCheck.ok === false) {
+            if (inactiveCheck.ok === false && keptUnreadablePrevIds.length === 0) {
               return {
                 validationError: {
                   status: 400,
@@ -1053,8 +1081,9 @@ export function registerCalendarRoutes(router, deps) {
                 },
               };
             }
-            nextItemIds = inactiveCheck.validIds;
-            skippedInactiveIds = inactiveCheck.skippedInactiveIds;
+            const activeValidIds = inactiveCheck.ok === false ? [] : inactiveCheck.validIds;
+            nextItemIds = dedupePositiveIntIds([...activeValidIds, ...keptUnreadablePrevIds]);
+            skippedInactiveIds = inactiveCheck.ok === false ? [] : inactiveCheck.skippedInactiveIds;
             const preservedOutOfReachOutfit =
               !touchedItems &&
               !touchedOutfit &&
@@ -1106,17 +1135,21 @@ export function registerCalendarRoutes(router, deps) {
               id
             );
 
-          const statsOutcome = await reconcileCalendarMutationStatsInTx(conn, {
-            prevLog: existing,
-            nextLog: {
-              closet_owner: existing.closet_owner,
-              worn_date: nextDate,
-              outfit_id: nextOutfitId,
-              item_ids: nextItemIds,
-              status: nextStatus,
-            },
-            allowedClosets: writableClosets,
-          });
+          const statFieldsChanged = touchedItems || touchedOutfit || dateChanged || statusChanged;
+          const statsOutcome = statFieldsChanged
+            ? await reconcileCalendarMutationStatsInTx(conn, {
+                prevLog: existing,
+                nextLog: {
+                  closet_owner: existing.closet_owner,
+                  worn_date: nextDate,
+                  outfit_id: nextOutfitId,
+                  item_ids: nextItemIds,
+                  status: nextStatus,
+                },
+                allowedClosets: writableClosets,
+                logId: id,
+              })
+            : { wearCountSkipped: false };
 
           const rawUpdated = await conn.prepare('SELECT * FROM wear_logs WHERE id = ?').get(id);
           if (!rawUpdated) return null;

@@ -739,12 +739,12 @@ export async function unsubscribeFromNewsletter(
     );
     const { kind, status, data } = attempt;
     if (kind !== 'json') continue;
-    if (status === 401 && data?.code === 'INVALID_UNSUBSCRIBE_SIGNATURE') {
+    if (status === 401) {
       return {
         ok: false,
         code: 'INVALID_UNSUBSCRIBE_SIGNATURE',
-        error: data.error,
-        errorEn: data.errorEn,
+        error: typeof data?.error === 'string' ? data.error : undefined,
+        errorEn: typeof data?.errorEn === 'string' ? data.errorEn : undefined,
       };
     }
     if (status === 429) {

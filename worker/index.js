@@ -1684,6 +1684,34 @@ async function readUnsubscribeParams(request, url) {
       sig: form.get('sig'),
       ts: form.get('ts'),
     };
+  } else if (contentType.includes('multipart/form-data')) {
+    const lenHeader = Number(request.headers.get('content-length') || 0);
+    if (Number.isFinite(lenHeader) && lenHeader > MAX_BODY_BYTES) {
+      return { errorStatus: 413, errorCode: 'PAYLOAD_TOO_LARGE', errorMessage: '요청 본문이 너무 큽니다.' };
+    }
+    const rawBuf = await request.arrayBuffer().catch(() => null);
+    if (!rawBuf) {
+      return { errorStatus: 400, errorCode: 'INVALID_FORM', errorMessage: '잘못된 요청 본문입니다.' };
+    }
+    if (rawBuf.byteLength > MAX_BODY_BYTES) {
+      return { errorStatus: 413, errorCode: 'PAYLOAD_TOO_LARGE', errorMessage: '요청 본문이 너무 큽니다.' };
+    }
+    try {
+      const form = await new Response(rawBuf, {
+        headers: { 'Content-Type': request.headers.get('content-type') || 'multipart/form-data' },
+      }).formData();
+      const getField = (key) => {
+        const val = form.get(key);
+        return typeof val === 'string' ? val : null;
+      };
+      bodyParams = {
+        email: getField('email'),
+        sig: getField('sig'),
+        ts: getField('ts'),
+      };
+    } catch {
+      return { errorStatus: 400, errorCode: 'INVALID_FORM', errorMessage: '잘못된 요청 본문입니다.' };
+    }
   } else {
     const lenHeader = Number(request.headers.get('content-length') || 0);
     if (Number.isFinite(lenHeader) && lenHeader > MAX_BODY_BYTES) {
@@ -1845,56 +1873,11 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
   };
 
   if (hasSignedParams) {
-    if (secret) {
-      const expectedSig = await signNewsletterUnsubscribeEdge(email, secret);
-      if (sig.length !== 64 || !timingSafeEqual(expectedSig, sig)) {
-        return buildJsonResponse(
-          {
-            ok: false,
-            code: 'INVALID_UNSUBSCRIBE_SIGNATURE',
-            error: '유효하지 않은 수신 거부 링크예요. 아래 버튼으로 새 확인 메일을 받아 주세요.',
-            errorEn: 'This unsubscribe link is not valid. Please request a fresh confirmation link below.',
-          },
-          401,
-          request,
-          env
-        );
-      }
-      if (hasD1) {
-        const result = await unsubscribeInD1(env.NEWSLETTER_DB, email);
-        schedule(
-          forwardNewsletterToUpstream(
-            'unsubscribe',
-            { email, sig },
-            env,
-            fetchImpl,
-            { 'X-Newsletter-Notify-Handled': '1' }
-          )
-        );
-        if (result.changed) {
-          schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'd1' }, env, fetchImpl));
-        }
-        return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
-      }
-      if (hasKv) {
-        const result = await unsubscribeInKv(env.NEWSLETTER_KV, email);
-        schedule(
-          forwardNewsletterToUpstream(
-            'unsubscribe',
-            { email, sig },
-            env,
-            fetchImpl,
-            { 'X-Newsletter-Notify-Handled': '1' }
-          )
-        );
-        if (result.changed) {
-          schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'kv' }, env, fetchImpl));
-        }
-        return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
-      }
+    // Only a worker backed by its own store (D1 or KV) verifies signatures; otherwise delegate to upstream.
+    if (!hasD1 && !hasKv) {
       const upstream = await forwardNewsletterToUpstream(
         'unsubscribe',
-        { email, sig },
+        { email, ...(sig ? { sig } : {}), ...(ts ? { ts } : {}) },
         env,
         fetchImpl,
         { ...authForwardHeaders, 'X-Newsletter-Notify-Handled': '1' }
@@ -1911,7 +1894,8 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
       return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
     }
 
-    if (hasD1 || hasKv) {
+    const expectedSig = secret ? await signNewsletterUnsubscribeEdge(email, secret) : '';
+    if (!secret || sig.length !== 64 || !timingSafeEqual(expectedSig, sig)) {
       return buildJsonResponse(
         {
           ok: false,
@@ -1924,24 +1908,35 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
         env
       );
     }
-
-    // Without an edge signing secret or edge store, delegate signature verification to upstream Express.
-    const upstream = await forwardNewsletterToUpstream(
-      'unsubscribe',
-      { email, ...(sig ? { sig } : {}), ...(ts ? { ts } : {}) },
-      env,
-      fetchImpl,
-      { ...authForwardHeaders, 'X-Newsletter-Notify-Handled': '1' }
-    );
-    if (!upstream.ok || upstream.data?.ok !== true || upstream.data.status !== 'unsubscribed') {
-      return buildJsonResponse(
-        upstream.data || { ok: false, code: 'NEWSLETTER_UNSUBSCRIBE_FAILED' },
-        upstream.status >= 400 ? upstream.status : 502,
-        request,
-        env
+    if (hasD1) {
+      const result = await unsubscribeInD1(env.NEWSLETTER_DB, email);
+      schedule(
+        forwardNewsletterToUpstream(
+          'unsubscribe',
+          { email, sig },
+          env,
+          fetchImpl,
+          { 'X-Newsletter-Notify-Handled': '1' }
+        )
       );
+      if (result.changed) {
+        schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'd1' }, env, fetchImpl));
+      }
+      return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
     }
-    schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'upstream' }, env, fetchImpl));
+    const result = await unsubscribeInKv(env.NEWSLETTER_KV, email);
+    schedule(
+      forwardNewsletterToUpstream(
+        'unsubscribe',
+        { email, sig },
+        env,
+        fetchImpl,
+        { 'X-Newsletter-Notify-Handled': '1' }
+      )
+    );
+    if (result.changed) {
+      schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'kv' }, env, fetchImpl));
+    }
     return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
   }
 
@@ -2020,8 +2015,8 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
         {
           ok: true,
           status: 'confirmation_requested',
-          message: '구독 중인 주소라면 수신 거부 확인 링크를 메일로 보내드렸어요. 메일함에서 링크를 열어 완료해 주세요.',
-          messageEn: 'If this address is subscribed, we sent an unsubscribe confirmation link by email. Please open the link in your inbox to finish.',
+          message: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
+          messageEn: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
         },
         202,
         request,
