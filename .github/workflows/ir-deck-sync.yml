@@ -69,6 +69,7 @@ jobs:
               npm run ir:sync
               npm run ir:sync:check
               npm run site:seo:check
+              node --experimental-strip-types --test tests/unit/syncIrDeck.test.ts tests/unit/syncSiteSeo.test.ts
             fi
             if git diff --quiet -- "${paths[@]}" && [ -z "$(git ls-files --others --exclude-standard -- site/public/ir)" ]; then
               echo "IR deck and site/index.html are already up to date with live app/site."
@@ -83,7 +84,7 @@ jobs:
               push_rc=$?
             fi
             [ -z "$push_out" ] || printf '%s\n' "$push_out" >&2
-            if [ "$attempt" -eq 3 ] || [[ "$push_out" != *"[rejected]"* ]]; then
+            if [ "$attempt" -eq 3 ] || [[ "$push_out" != *"(fetch first)"* && "$push_out" != *"(non-fast-forward)"* ]]; then
               exit "$push_rc"
             fi
             echo "Push rejected (attempt ${attempt}/3); refetching origin/main and retrying."
