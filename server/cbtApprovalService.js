@@ -201,8 +201,6 @@ export async function dispatchCbtInstantTriageWorkflow({
  * @param {{
  *   report: Record<string, any>,
  *   approvalMode: 'auto_deploy' | 'pr_only',
- *   founderNote?: string | null,
- *   approvedBy?: string,
  *   env?: NodeJS.ProcessEnv,
  *   fetchImpl?: typeof fetch,
  * }} params
@@ -210,8 +208,6 @@ export async function dispatchCbtInstantTriageWorkflow({
 export async function dispatchAntigravityDevWorkflow({
   report,
   approvalMode = 'auto_deploy',
-  founderNote = '',
-  approvedBy = 'founder-email',
   env = process.env,
   fetchImpl = fetch,
 }) {
@@ -253,10 +249,11 @@ export async function dispatchAntigravityDevWorkflow({
         headers: ghHeaders,
         body: JSON.stringify({
           ref: String(env.CBT_DEV_WORKFLOW_REF || 'main').trim() || 'main',
+          // Runs of a public repository show their inputs. The runner reads the founder note,
+          // stored with the report, from the authenticated API.
           inputs: {
             report_id: String(report.id),
             approval_mode: approvalMode === 'pr_only' ? 'pr_only' : 'auto_deploy',
-            founder_note: String(founderNote || '').trim().slice(0, 600),
           },
         }),
       }
@@ -295,11 +292,10 @@ export async function dispatchAntigravityDevWorkflow({
         approvalMode === 'pr_only'
           ? 'PR 생성 전용 (`pr_only`)'
           : '검증 통과 시 자동 병합·프로덕션 배포 (`auto_deploy`)';
+      // Public issue: no approver address, no founder note.
       const commentBody = [
         `### 대표님 승인 완료 · 안티그라비티 개발 파이프라인 실행`,
-        `- **승인 주체**: \`${approvedBy}\``,
         `- **실행 모드**: ${modeText}`,
-        founderNote ? `- **추가 지시사항**: ${String(founderNote).trim().slice(0, 600)}` : '',
         `- **실행 상태**: ${dispatched ? `GitHub Actions 워크플로우 실행 요청됨 ([실행 목록 보기](${actionsUrl}))` : `워크플로우 자동 호출 대기 (${dispatchError || 'token_check'})`}`,
       ]
         .filter(Boolean)
@@ -873,8 +869,6 @@ export function registerCbtApprovalRoutes(
     const dispatchOutcome = await dispatchAntigravityDevWorkflow({
       report: approvedReport,
       approvalMode,
-      founderNote,
-      approvedBy: access.actor,
       env,
       fetchImpl,
     });

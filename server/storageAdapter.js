@@ -128,12 +128,22 @@ export function createStorageAdapter({
         }
       }
 
+      const root = path.resolve(uploadsDir);
       const full = resolveLocalUploadPath(filename);
-      if (!fs.existsSync(full)) return null;
-      return {
-        buffer: fs.readFileSync(full),
-        contentType: inferUploadContentType(filename),
-      };
+      try {
+        const stat = fs.lstatSync(full);
+        if (!stat.isFile()) return null;
+        const realRoot = fs.realpathSync(root);
+        const realFull = fs.realpathSync(full);
+        if (!realFull.startsWith(`${realRoot}${path.sep}`)) return null;
+        return {
+          buffer: fs.readFileSync(realFull),
+          contentType: inferUploadContentType(filename),
+        };
+      } catch (err) {
+        if (err?.code === 'ENOENT') return null;
+        throw err;
+      }
     },
 
     async deleteUpload(filename) {

@@ -167,4 +167,54 @@ describe('Resume page at /ceo/', () => {
     assert.ok(metal.includes('if(WORLD&&!V2){const w=root.clientWidth'), 'no height limit');
     assert.ok(fps.includes('i.tiles') && fps.includes('i.K'));
   });
+
+  it('gates the optional ?inv=a 3D phone view and keeps it in sync with the page shaders', () => {
+    assert.equal(source.match(/js\/inv-/g)?.length, 1);
+    const invLoader = source.match(/<script>[^<]*js\/inv-[^<]*<\/script>/)?.[0] ?? '';
+    assert.match(invLoader, /\[\?&\]inv=\(\[ab\]\)/);
+    const invIf = invLoader.match(/if\(m&&[\s\S]*?\)\{/)?.[0] ?? '';
+    assert.ok(invIf.includes('!STILL'));
+    assert.ok(invIf.includes('!window.WORLD'));
+    assert.ok(invIf.includes('prefers-reduced-motion:reduce'));
+    assert.ok(invIf.includes("getContext('webgl2')"));
+    assert.ok(invLoader.indexOf(invIf) < invLoader.indexOf('js/inv-'));
+    assert.ok(source.includes('.shots.on3d img{opacity:0}'));
+
+    const invAPath = path.join(DIR, 'js', 'inv-a.js');
+    assert.ok(fs.existsSync(invAPath), 'inv-a.js is missing');
+    const invA = fs.readFileSync(invAPath, 'utf8');
+    assert.ok(Buffer.byteLength(invA, 'utf8') < 14 * 1024, 'inv-a.js must be under 14 KB');
+    assert.doesNotMatch(invA, /\bimport\b|http|\beval\b/);
+
+    const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
+    const envLine = (text: string) => text.split('\n').find((line) => line.startsWith('vec3 env('));
+    assert.ok(envLine(shaders), 'metal-shaders.js must define vec3 env(');
+    assert.equal(envLine(invA), envLine(shaders));
+
+    const invBPath = path.join(DIR, 'js', 'inv-b.js');
+    assert.ok(fs.existsSync(invBPath), 'inv-b.js is missing');
+    const invB = fs.readFileSync(invBPath, 'utf8');
+    assert.ok(Buffer.byteLength(invB, 'utf8') < 24 * 1024, 'inv-b.js must be under 24 KB');
+    assert.doesNotMatch(invB, /\bimport\b|http|\beval\b|texImage2D|img\//);
+    assert.equal(envLine(invB), envLine(shaders));
+
+    const css = source.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    assert.ok(css.includes('.invb .st3{align-self:end}'));
+    assert.ok(css.includes('.st3.rail3d h3{position:relative;padding-left:18px}'));
+    for (const rule of css.match(/[^}]*\.invb[^{]*\{/g) ?? []) {
+      assert.ok(rule.includes('.st3'), `CSS rule with .invb must also include .st3: ${rule}`);
+    }
+    const st3 = source.match(/<ol class="st3">([\s\S]*?)<\/ol>/)?.[1] ?? '';
+    assert.deepEqual(
+      [...st3.matchAll(/<h3>([\s\S]*?)<\/h3>/g)].map((m) => m[1]),
+      [
+        '<span lang="ko">사기 전</span><span lang="en">Before buying</span>',
+        '<span lang="ko">입기 전</span><span lang="en">Before wearing</span>',
+        '<span lang="ko">팔기 전</span><span lang="en">Before selling</span>',
+      ]
+    );
+
+    assert.equal(source.match(/<img\b[^>]*\bsrc="img\/p-[^"]+\.webp"[^>]*>/g)?.length, 8);
+    assert.equal(source.match(/<figcaption>[\s\S]*?<\/figcaption>/g)?.length, 2);
+  });
 });
