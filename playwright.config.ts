@@ -40,7 +40,7 @@ export default defineConfig({
   webServer: {
     command:
       process.env.PLAYWRIGHT_WEB_COMMAND ||
-      `node -e "const fs=require('node:fs'),cp=require('node:child_process');if(!fs.existsSync('dist/index.html'))cp.execSync('npm run build',{stdio:'inherit'});" && node server/start.js`,
+      `node -e "const fs=require('node:fs'),cp=require('node:child_process');if(!fs.existsSync('dist/index.html'))cp.execSync('npm run build',{stdio:'inherit'});" && node --import ./tests/e2e/helpers/captureCheckHook.mjs server/start.js`,
     env: {
       ...process.env,
       PORT: String(PORT),

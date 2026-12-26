@@ -22,11 +22,19 @@ import {
   xpRequiredForLevel,
 } from '../../src/shared/progressionEngine.js';
 import {
+  CAPTURE_CHECK_UNAVAILABLE_CODE,
+  CAPTURE_CHECK_UNAVAILABLE_ERROR_EN,
+  CAPTURE_CHECK_UNAVAILABLE_ERROR_KO,
   computeFrameDivergenceScore,
   isVirtualCameraLabel,
   signPossessionProofToken,
   verifyPossessionProofToken,
 } from '../../server/possessionProofService.js';
+import { createGeminiAntiSpoofChecker } from '../../server/possessionAntiSpoofService.js';
+import {
+  CAPTURE_CHECK_UNAVAILABLE_CODE as CLIENT_CAPTURE_CHECK_UNAVAILABLE_CODE,
+  CAPTURE_CHECK_UNAVAILABLE_COPY,
+} from '../../src/components/common/aiConsentCopy.ts';
 
 describe('[UPM-CLOSET-07] Inflation-Proof Diablo II Inventory Rarity Engine', () => {
   it('resolves S/A/B brand heritage tiers across English and Korean aliases', () => {
@@ -227,6 +235,81 @@ describe('[UPM-CLOSET-08] Atelier Mastery Level-Up & 3-Branch Skill Tree Engine'
     assert.equal(perks.cpwInsight, true);
     assert.equal(perks.runewordForging, false);
   });
+
+  it('removes unimplemented reward promises in both Korean and English skill descriptions', () => {
+    const removedKoAndEn = [
+      '+30 i',
+      '2배',
+      'Doubles',
+      'S/S+',
+      '드로우',
+      'free draw',
+      '페르소나',
+      'personas',
+      '사파이어',
+      'sapphire',
+      '아키비스트 스펙 카드',
+      'resale spec cards',
+      '본전 회수',
+      'break-even',
+      '계절 보관 알림',
+      'care alerts',
+      '통계 리포트 내보내기',
+      'archive reports',
+      '전용 360°',
+      'signature 360°',
+      '프리셋 슬롯',
+      'outfit presets',
+      '중복 구매',
+      'duplicate',
+    ];
+    for (const node of SKILL_TREE_NODES) {
+      const combined = `${node.descKo}\n${node.descEn}`;
+      for (const phrase of removedKoAndEn) {
+        assert.equal(
+          combined.toLowerCase().includes(phrase.toLowerCase()),
+          false,
+          `Removed promise "${phrase}" still present in ${node.id}: ${combined}`
+        );
+      }
+      assert.equal(combined.includes('—'), false, `Em dash found in ${node.id}`);
+    }
+
+    const noEffectIds = [
+      'curator_palette_eye',
+      'curator_weather_oracle',
+      'curator_runway_muse',
+      'economist_cpw_insight',
+      'economist_impulse_shield',
+      'economist_fabric_alchemist',
+      'economist_vault_patron',
+    ];
+    for (const id of noEffectIds) {
+      const node = SKILL_TREE_NODES.find((n) => n.id === id);
+      assert.ok(node, `Missing node ${id}`);
+      assert.match(node.descKo, /추가 보너스는 없어요/);
+      assert.match(node.descEn, /no bonus/i);
+    }
+
+    const byId = Object.fromEntries(SKILL_TREE_NODES.map((n) => [n.id, n]));
+    assert.match(byId.curator_ai_synergy.descKo, /20개/);
+    assert.match(byId.curator_ai_synergy.descEn, /\+20/);
+    assert.match(byId.archivist_tactile_proof.descKo, /25%/);
+    assert.match(byId.archivist_tactile_proof.descEn, /25%/);
+    assert.match(byId.archivist_set_resonance.descKo, /브랜드.*3벌.*더 높은 등급/);
+    assert.match(byId.archivist_set_resonance.descEn, /with a brand.*at least 3.*same mood.*counting that piece.*higher grade/i);
+    assert.match(byId.archivist_master_appraiser.descKo, /20%/);
+    assert.match(byId.archivist_master_appraiser.descEn, /20%/);
+    assert.match(byId.archivist_runeword_forging.descKo, /공식 실측.*20회.*365일.*Crafted.*정품 인증과 이 스킬만/);
+    assert.match(
+      byId.archivist_runeword_forging.descEn,
+      /officially measured.*20 times.*365 days.*only authentication and this skill/i
+    );
+    assert.match(byId.economist_impulse_shield.descKo, /배지/);
+    assert.match(byId.economist_impulse_shield.descEn, /badge/i);
+    assert.doesNotMatch(byId.economist_impulse_shield.descKo, /중복/);
+    assert.doesNotMatch(byId.economist_impulse_shield.descEn, /duplicate|avoid/i);
+  });
 });
 
 describe('[UPM-CLOSET-07] Proof of Physical Possession Cryptographic & Spoof Guard Primitives', () => {
@@ -313,5 +396,107 @@ describe('Live camera prompt wrapping and AtelierMasterySheet English messages',
     assert.match(src, /if \(isEn && HANGUL_RE\.test\(trimmed\)\) return fallbackEn;/);
     assert.match(src, /resolveSkillErrorMessage\(\s*res\.error,\s*isEn,\s*'Could not unlock skill\.'/);
     assert.match(src, /resolveSkillErrorMessage\(\s*res\.error,\s*isEn,\s*'Could not reset skills\.'/);
+  });
+
+  it('Decision 9: fails closed on no key, error, timeout, bad JSON, keeps copy aligned, and keeps retry frames in LivePossessionCamera', async () => {
+    assert.equal(CLIENT_CAPTURE_CHECK_UNAVAILABLE_CODE, CAPTURE_CHECK_UNAVAILABLE_CODE);
+    assert.equal(CAPTURE_CHECK_UNAVAILABLE_COPY.ko, CAPTURE_CHECK_UNAVAILABLE_ERROR_KO);
+    assert.equal(CAPTURE_CHECK_UNAVAILABLE_COPY.en, CAPTURE_CHECK_UNAVAILABLE_ERROR_EN);
+
+    const frameA = { mime: 'image/jpeg', buffer: Buffer.alloc(128, 0x10) };
+    const frameB = { mime: 'image/jpeg', buffer: Buffer.alloc(128, 0x80) };
+    const consentedDb = {
+      prepare: () => ({
+        get: async () => ({ ai_processing_consent_at: '2026-12-26T00:00:00.000Z' }),
+      }),
+    };
+    const secretFragment = 'SYNTHETIC-BASE64-SECRET-FRAGMENT';
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+
+    try {
+      const noKey = createGeminiAntiSpoofChecker({ env: { NODE_ENV: 'production' }, db: consentedDb });
+      const noKeyRes = await noKey({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(noKeyRes.unavailable, true);
+      assert.equal(noKeyRes.code, CAPTURE_CHECK_UNAVAILABLE_CODE);
+
+      const envWithKey = { NODE_ENV: 'production', GEMINI_API_KEY: 'unit-test-key-placeholder' };
+      const errChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () => {
+          throw new Error(`boom ${secretFragment} user@example.com`);
+        },
+      });
+      const errRes = await errChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(errRes.unavailable, true);
+      assert.equal(errRes.reason, 'vision_error');
+
+      const timeoutChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () => {
+          throw new DOMException('timed out', 'TimeoutError');
+        },
+      });
+      const timeoutRes = await timeoutChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(timeoutRes.unavailable, true);
+      assert.equal(timeoutRes.reason, 'vision_timeout');
+
+      const badJsonChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () =>
+          new Response('{broken', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      });
+      const badJsonRes = await badJsonChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(badJsonRes.unavailable, true);
+      assert.equal(badJsonRes.reason, 'invalid_json_response');
+
+      const okChecker = createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: JSON.stringify({ isSpoof: false, reason: 'ok', confidence: 92, signals: [] }) }],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      const okRes = await okChecker({ frameA, frameB, divergence: 0.2, userId: 42 });
+      assert.equal(okRes.unavailable, undefined);
+      assert.equal(okRes.isSpoof, false);
+
+      const joinedLogs = warnLines.join(' ');
+      assert.equal(joinedLogs.includes(secretFragment), false);
+      assert.equal(joinedLogs.includes('user@example.com'), false);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    const camSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/camera/LivePossessionCamera.tsx'),
+      'utf8'
+    );
+    assert.match(camSrc, /data-live-camera-pending-frames="true"/);
+    assert.match(camSrc, /data-live-camera-unavailable-notice=\{checkUnavailable \? 'true' : undefined\}/);
+    assert.match(camSrc, /data-live-camera-retry="true"/);
+    assert.match(camSrc, /isCaptureSessionValid\(sessionExpiresAt\)/);
+
+    const guardSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/authenticity/AuthenticityGuardModal.tsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(guardSrc, /credits\.remaining.*totalAllowance|credits\?\.remaining.*totalAllowance/);
   });
 });

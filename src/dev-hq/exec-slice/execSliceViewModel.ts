@@ -9,6 +9,7 @@ import type { DevHqLocale, SimDialogueEntry } from '../devHqTypes.ts';
 import { computePublicKeyCounts } from './devLiveBoardModel.ts';
 import { formatWaitingWorkItems, summarizeIntegrationChecks } from './sourcedCount.ts';
 import { PACK_PRESETS, BOARDROOM_PRESETS } from './execSliceShared.ts';
+import { resolveOfficeIsNoir } from './officeSkins.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 
@@ -33,6 +34,7 @@ export function useSliceViewModel(
     activeRoomId,
     setActiveRoomId,
     solarHour,
+    officeSkinId,
     curtainsClosed,
     setCurtainsClosed,
     setLightsMode,
@@ -46,7 +48,7 @@ export function useSliceViewModel(
     setLatestHeadline,
     loadPackByKeyOrUrl,
   } = s;
-  const isNoir = solarHour >= 18.2 || solarHour < 6.2;
+  const isNoir = resolveOfficeIsNoir(solarHour, officeSkinId);
   const execPresets = useMemo<readonly { key: SliceCameraPreset; label: string }[]>(() => {
     const ceoNick = pack.agents.find((a) => a.id === 'exec-ceo')?.nickname || 'Anchor';
     const aroNick = pack.agents.find((a) => a.id === 'exec-aro')?.nickname || 'Mirror';

@@ -111,9 +111,13 @@ export class WorkspaceRoom {
     const now = Date.now();
     // Checked at the door too: the way here may have taken longer than the ticket lives.
     if (!(Number(claims.exp) > now)) return json({ error: 'TICKET_EXPIRED' }, 401);
+    const user = userTag(claims.userId);
     const session = claims.sessionTag && sessionSocketTag(claims.userId, claims.sessionTag);
     this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
-    if (session && this.sql.exec('SELECT tag FROM revoked_sessions WHERE tag = ?', session).toArray().length > 0) {
+    const revoked = session
+      ? this.sql.exec('SELECT tag FROM revoked_sessions WHERE tag = ? OR tag = ?', user, session).toArray()
+      : this.sql.exec('SELECT tag FROM revoked_sessions WHERE tag = ?', user).toArray();
+    if (revoked.length > 0) {
       return json({ error: 'SESSION_REVOKED' }, 401);
     }
     // Check capacity before consuming the ticket so a client turned away can retry.
@@ -167,11 +171,9 @@ export class WorkspaceRoom {
     const tag = body?.sessionTag;
     if (!userId || (tag !== undefined && !isHqSessionTag(tag))) return json({ error: 'REVOKE_INVALID' }, 400);
     const socketTag = tag ? sessionSocketTag(userId, tag) : userTag(userId);
-    if (tag) {
-      const now = Date.now();
-      this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
-      this.sql.exec('INSERT OR REPLACE INTO revoked_sessions (tag, exp) VALUES (?, ?)', socketTag, now + REVOCATION_TTL_MS);
-    }
+    const now = Date.now();
+    this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
+    this.sql.exec('INSERT OR REPLACE INTO revoked_sessions (tag, exp) VALUES (?, ?)', socketTag, now + REVOCATION_TTL_MS);
     const sockets = this.ctx.getWebSockets(socketTag);
     for (const ws of sockets) {
       if (tag) closeQuietly(ws, CLOSE_RENEW_TICKET, 'RENEW_TICKET');

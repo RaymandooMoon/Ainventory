@@ -33,6 +33,8 @@ import {
   isFixedDeskId,
 } from './execSuiteSceneData.ts';
 import { clampStageCamera, clampStageZoom, DEFAULT_STAGE_FOCUS_U } from './stageCameraMath.ts';
+import { isControlledByBoard, unlockedAgentsForEvent } from './execSandboxGuard.ts';
+import { findMatchingAgent } from './execSuitePackReconcile.ts';
 import type { ExecSuiteController } from './execSuiteTypes.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 import type { createExecInput } from './execSuiteInput.ts';
@@ -156,8 +158,8 @@ export function startExecController(
       pushLog('시스템', st.autonomousRoamEnabled ? '자율 생활 AI 활성 (일상 루틴 포함)' : '실업무 전용 모드 (랜덤 산책 정지)');
       options.onSnapshot?.(buildSnapshot());
     },
-    applyOfficePack(nextPack) {
-      applyPackInternal(nextPack);
+    applyOfficePack(nextPack, accessScope) {
+      applyPackInternal(nextPack, accessScope);
     },
     setOledTelemetry(nextTelemetry) {
       st.oledTelemetry = nextTelemetry;
@@ -274,16 +276,25 @@ export function startExecController(
       emitZoomSnapshotIfChanged(true);
     },
     triggerAppEvent(kind) {
-      const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
-      const cto = agents.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? agents[0];
+      const free = unlockedAgentsForEvent(agents, st.boardOffice);
+      if (free.length === 0) return;
+      const rawAro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
+      const aro = rawAro && !isControlledByBoard(st.boardOffice, rawAro.bp.id) ? rawAro : undefined;
+      const cto = free.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? free[0];
 
       if (kind === 'boardroom-council') {
-        triggerBoardroomCouncilAll(agents, navGrids, pushLog);
+        // Those already seated stay in the list: the call extends their time at the table.
+        triggerBoardroomCouncilAll(free, navGrids, pushLog);
         soundscape.playCue('door');
       } else if (kind === 'recall-exec-suite') {
-        recallAllToExecSuite(agents, navGrids, pushLog);
+        const recallable = free.filter(
+          (a) => a.bp.slotType !== 'boardroom-seat' && (a.roomId === 'boardroom-suite' || a.targetRoomId === 'boardroom-suite'),
+        );
+        if (recallable.length === 0) return;
+        recallAllToExecSuite(recallable, navGrids, pushLog);
         soundscape.playCue('door');
-      } else if (kind === 'meeting-laptop' && aro) {
+      } else if (kind === 'meeting-laptop') {
+        if (!aro) return;
         dispatchExecutiveAction(
           aro,
           navGrids,
@@ -295,7 +306,9 @@ export function startExecController(
         );
         pushLog(aro.bp.nickname, '개인 노트북 지참 → 자동문 통과 · 대회의실 이동');
       } else if (kind === 'busy-sprint') {
-        for (const ag of agents) {
+        const deskFree = free.filter((ag) => isFixedDeskId(ag.bp.deskId));
+        if (deskFree.length === 0) return;
+        for (const ag of free) {
           ag.drives.workIntensity = 94;
           if (isFixedDeskId(ag.bp.deskId)) {
             setExecutiveDeskProp(ag, 'coffee', true);
@@ -314,22 +327,27 @@ export function startExecController(
         soundscape.playCue('command');
         pushLog(cto?.bp.nickname ?? 'Forge', '전 임원 집중 스프린트(듀얼모니터 1:1 점등 + 소품 풀세팅)');
       } else if (kind === 'espresso-break') {
-        const pick = agents.find((a) => a.roomId === 'exec-suite' && a.activity === 'SEATED') ?? cto;
-        if (pick) {
-          dispatchExecutiveAction(
-            pick,
-            navGrids,
-            EXEC_ESPRESSO_SPOT_UV,
-            'ESPRESSO',
-            '',
-            '에스프레소 바 이동 중',
-            { targetRoomId: 'exec-suite', source: 'staged' }
-          );
-          soundscape.playCue('espresso');
-          pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
-        }
+        const execFree = free.filter((a) => a.bp.slotType !== 'boardroom-seat');
+        const pick =
+          execFree.find((a) => a.roomId === 'exec-suite' && a.activity === 'SEATED') ??
+          execFree.find((a) => a.bp.deskId === 'cto') ??
+          execFree[0];
+        if (!pick) return;
+        dispatchExecutiveAction(
+          pick,
+          navGrids,
+          EXEC_ESPRESSO_SPOT_UV,
+          'ESPRESSO',
+          '',
+          '에스프레소 바 이동 중',
+          { targetRoomId: 'exec-suite', source: 'staged' }
+        );
+        soundscape.playCue('espresso');
+        pushLog(pick.bp.nickname, '에스프레소 바 이동 → 커피 추출 후 책상 배치');
       } else if (kind === 'exec-huddle') {
-        triggerHuddleAll(agents, navGrids, pushLog);
+        const execFree = free.filter((a) => a.bp.slotType !== 'boardroom-seat');
+        if (execFree.length === 0) return;
+        triggerHuddleAll(execFree, navGrids, pushLog);
       }
       options.onSnapshot?.(buildSnapshot());
     },
@@ -360,6 +378,13 @@ export function startExecController(
     setInspectorOpen(open) {
       st.inspectorOpen = Boolean(open);
     },
+    setInteractiveMode(opts) {
+      st.interactivePropsEnabled = Boolean(opts.props);
+      st.interactiveZonesEnabled = Boolean(opts.zones);
+      if (!st.interactivePropsEnabled || !st.interactiveZonesEnabled) {
+        canvas.title = '';
+      }
+    },
     walkAgentToPoint(agentId, u, v) {
       const ag = agents.find((a) => a.bp.id === agentId);
       if (!ag) return;
@@ -376,10 +401,7 @@ export function startExecController(
       options.onSnapshot?.(buildSnapshot());
     },
     handlePlatformBridgeEvent(ev) {
-      const ag =
-        agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
-        agents.find((a) => a.bp.deskId === 'cto') ??
-        agents[0];
+      const ag = findMatchingAgent(agents, ev.agentId);
       if (!ag || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) return;
       const action = ev.action.toUpperCase();
       const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';
@@ -525,10 +547,7 @@ export function startExecController(
       // Restore most recent state per agent on page reload without triggering loud sound/zoom spam
       const seen = new Set<string>();
       for (const ev of events) {
-        const ag =
-          agents.find((a) => a.bp.id === ev.agentId || a.bp.nickname.toLowerCase() === ev.agentId.toLowerCase()) ??
-          agents.find((a) => a.bp.deskId === 'cto') ??
-          agents[0];
+        const ag = findMatchingAgent(agents, ev.agentId);
         if (!ag || seen.has(ag.bp.id) || st.boardOffice?.[ag.bp.id] || st.boardSpeech?.[ag.bp.id]) continue;
         seen.add(ag.bp.id);
         const tag = ev.sourceApp ? `[${ev.sourceApp}] ` : '';

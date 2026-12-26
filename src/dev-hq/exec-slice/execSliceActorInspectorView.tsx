@@ -301,7 +301,7 @@ export function renderActorInspector(
                   <button
                     type="button"
                     data-testid="slice-agent-think-now"
-                    disabled={isThinking}
+                    disabled={Boolean(brainThinkingAgentId)}
                     onClick={() => void triggerAgentBrainThink(selectedLive.id)}
                     style={{
                       padding: '5.5px 9px',
@@ -311,7 +311,8 @@ export function renderActorInspector(
                       color: 'inherit',
                       fontSize: 11,
                       fontWeight: 700,
-                      cursor: isThinking ? 'wait' : 'pointer',
+                      cursor: brainThinkingAgentId ? 'wait' : 'pointer',
+                      opacity: brainThinkingAgentId && !isThinking ? 0.55 : 1,
                     }}
                   >
                     {isThinking ? '모델 사고 중...' : '지금 스스로 생각하고 행동하기'}

@@ -11,8 +11,8 @@ import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { createHqRouter } from '../../server/hq/hqRouter.js';
 import { deleteHqAccount } from '../../server/hq/hqAccountService.js';
 import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
-import { createHqSession } from '../../server/hq/hqUserStore.js';
-import { createAgent, createWorkspace } from '../../server/hq/hqWorkspaceService.js';
+import { createHqSession, upsertHqUser } from '../../server/hq/hqUserStore.js';
+import { createAgent, createWorkspace, ensureDefaultWorkspace } from '../../server/hq/hqWorkspaceService.js';
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, any>;
@@ -234,9 +234,11 @@ test('[UPM-HQ-01] GitHub callback verifies state, exchanges the code, and signs 
     const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
 
     const bad = await fetch(`${hq.base}/auth/github/callback?code=c&state=wrong`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
-    assert.equal(bad.status, 400);
+    assert.equal(bad.status, 302);
+    assert.equal(bad.headers.get('location'), '/hq/?auth_error=failed');
     const noCookie = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
-    assert.equal(noCookie.status, 400);
+    assert.equal(noCookie.status, 302);
+    assert.equal(noCookie.headers.get('location'), '/hq/?auth_error=failed');
 
     const ok = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
     assert.equal(ok.status, 302);
@@ -264,7 +266,6 @@ test('[UPM-HQ-01] owners are capped at 3 workspaces and mock subjects cannot col
     assert.equal(fourth.status, 403);
     assert.equal(fourth.json.error, 'HQ_WORKSPACE_LIMIT');
 
-    const { upsertHqUser } = await import('../../server/hq/hqUserStore.js');
     const real = await upsertHqUser(hq.db, { provider: 'github', subject: '42' });
     assert.equal(real.created, true, 'a real GitHub id 42 is a different account from mock "42"');
   } finally {
@@ -372,10 +373,14 @@ test('[UPM-HQ-01] Google callback checks the nonce and maps exchange failures to
     assert.equal(seenNonces[0], ok.loc.searchParams.get('nonce'), 'nonce from the authorize URL is verified');
 
     forceNonceMismatch = true;
-    assert.equal((await runFlow()).cb.status, 502);
+    const nonceFail = await runFlow();
+    assert.equal(nonceFail.cb.status, 302);
+    assert.equal(nonceFail.cb.headers.get('location'), '/hq/?auth_error=failed');
     forceNonceMismatch = false;
     tokenStatus = 400;
-    assert.equal((await runFlow()).cb.status, 502);
+    const exchangeFail = await runFlow();
+    assert.equal(exchangeFail.cb.status, 302);
+    assert.equal(exchangeFail.cb.headers.get('location'), '/hq/?auth_error=failed');
   } finally {
     await hq.close();
   }
@@ -921,4 +926,48 @@ test('[UPM-HQ-01] PostgreSQL createHqSession locks hq_users and hq_entitlements,
 
   await runCase('session');
   await runCase('delete');
+});
+
+test('[UPM-HQ-01] OAuth cancel redirects to /hq/?auth_error=cancelled and clears the state cookie', async () => {
+  const env = { ...BASE_ENV, HQ_GOOGLE_OAUTH_CLIENT_ID: 'gcid', HQ_GOOGLE_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000' };
+  const hq = await startHq(env);
+  try {
+    const start = await fetch(`${hq.base}/auth/google/start`, { redirect: 'manual' });
+    const cookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
+    const cb = await fetch(`${hq.base}/auth/google/callback?error=access_denied`, { redirect: 'manual', headers: { cookie: `hq_oauth=${cookie}` } });
+    assert.equal(cb.status, 302);
+    assert.equal(cb.headers.get('location'), '/hq/?auth_error=cancelled');
+    assert.match(String(cb.headers.get('set-cookie') || ''), /hq_oauth=;/);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] concurrent first logins create one user and one My HQ workspace, and refuse deleted rows', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const results = await Promise.all([
+      upsertHqUser(hq.db, { provider: 'github', subject: 'race-1', email: 'r@example.com' }),
+      upsertHqUser(hq.db, { provider: 'github', subject: 'race-1', email: 'r@example.com' }),
+    ]);
+    assert.equal(results[0].user!.id, results[1].user!.id);
+    assert.equal(results.filter((r) => r.created).length, 1);
+
+    const userId = results[0].user!.id;
+    const workspaces = await Promise.all([
+      ensureDefaultWorkspace(hq.db, userId, { name: 'My HQ' }),
+      ensureDefaultWorkspace(hq.db, userId, { name: 'My HQ' }),
+    ]);
+    assert.equal(workspaces[0].id, workspaces[1].id);
+    const wsCount = await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
+    assert.equal(Number(wsCount.n), 1);
+
+    await hq.db.prepare('UPDATE hq_users SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), userId);
+    await assert.rejects(
+      upsertHqUser(hq.db, { provider: 'github', subject: 'race-1', email: 'r@example.com' }),
+      (err: { code?: string; status?: number }) => err.code === 'HQ_ACCOUNT_DELETED' && err.status === 403
+    );
+  } finally {
+    await hq.close();
+  }
 });

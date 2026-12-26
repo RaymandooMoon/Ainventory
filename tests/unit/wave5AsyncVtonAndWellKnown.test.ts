@@ -80,7 +80,24 @@ describe('Wave 5 Async VTON Wiring, Live PG SDKs, E-Commerce Disclosure & .well-
     assert.match(src, /https:\/\/js\.tosspayments\.com\/v2\/standard/);
     assert.match(src, /https:\/\/cdn\.portone\.io\/v2\/browser-sdk\.js/);
     assert.match(src, /data-pro-legal-disclosure="true"/);
-    assert.match(src, /7일 이내 청약철회/);
+    for (const removed of [
+      '자동 갱신되며',
+      '7일 이내 청약철회',
+      '전액 환불',
+      '언제든 1탭 해지',
+      'Renews automatically',
+      'Full refund within 7 days',
+      'Cancel anytime in 1 tap',
+    ]) {
+      assert.equal(src.includes(removed), false, `Removed promise still present: ${removed}`);
+    }
+    assert.match(src, /자동 갱신되지 않고/);
+    assert.match(src, /한 번 결제돼요/);
+    assert.match(src, /관련 법령에 따라/);
+    assert.match(src, /does not renew automatically/);
+    assert.match(src, /pay once for one period/);
+    assert.match(src, /applicable law/);
+    assert.match(src, /raymond@ainvtry\.com/);
 
     // Humanizer UI check on disclosure section
     const startIdx = src.indexOf('data-pro-legal-disclosure="true"');

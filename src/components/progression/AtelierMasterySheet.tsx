@@ -423,8 +423,8 @@ export default function AtelierMasterySheet({
               <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>
                 {selectedNode.unlocked
                   ? isEn
-                    ? 'Active'
-                    : '적용 중'
+                    ? 'Unlocked'
+                    : '해금됨'
                   : selectedNode.canUnlock
                     ? isEn
                       ? 'Ready to unlock (1 SP)'

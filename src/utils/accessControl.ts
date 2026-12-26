@@ -93,7 +93,6 @@ export const ACCESS_MENU_CATALOG: readonly AccessMenuSection[] = Object.freeze([
         labelEn: 'Add Garment (+)',
         descriptionKo: '사진 촬영·업로드로 새 의류 아이템 등록',
         descriptionEn: 'Register new garments via photo or manual entry',
-        linkedApiPermissions: ['closet:write'],
       },
       {
         code: 'btn:closet:laundry',
@@ -108,7 +107,6 @@ export const ACCESS_MENU_CATALOG: readonly AccessMenuSection[] = Object.freeze([
         labelEn: 'Edit & Delete Item',
         descriptionKo: '의류 상세 정보 수정, 착용 기록 및 삭제',
         descriptionEn: 'Edit garment details or remove items from closet',
-        linkedApiPermissions: ['closet:write'],
       },
       {
         code: 'btn:closet:sample_import',
@@ -116,7 +114,6 @@ export const ACCESS_MENU_CATALOG: readonly AccessMenuSection[] = Object.freeze([
         labelEn: 'Import Sample Items',
         descriptionKo: '샘플 캡슐 의류를 개인 옷장으로 가져오기',
         descriptionEn: 'Copy curated sample garments into personal closet',
-        linkedApiPermissions: ['closet:write'],
       },
     ],
   },
@@ -235,6 +232,9 @@ export function getPermissionDisplayMeta(permissionCode?: string | null): {
   }
   if (code === 'admin:manage_roles' || code === 'admin:manage_users') {
     return { labelKo: '관리자 페이지', labelEn: 'Admin Management' };
+  }
+  if (code === 'closet:write') {
+    return { labelKo: '옷장 · 추가·수정·삭제', labelEn: 'Closet · Modify Items' };
   }
   for (const menu of ACCESS_MENU_CATALOG) {
     if (menu.menuPermissionCode === code) {

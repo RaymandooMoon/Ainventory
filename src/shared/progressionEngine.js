@@ -151,8 +151,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '색채 감각',
     nameEn: 'Palette Eye',
-    descKo: '옷장 컬러 밸런스와 퍼스널컬러 매칭 상세 지수를 엽니다.',
-    descEn: 'Unlocks detailed wardrobe color harmony and personal color scores.',
+    descKo: '컬러 감각을 나타내는 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge for your wardrobe style profile. It grants no bonus.',
   }),
   Object.freeze({
     id: 'curator_weather_oracle',
@@ -164,8 +164,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '날씨 예지',
     nameEn: 'Weather Oracle',
-    descKo: '내일 날씨 코디 프리셋 슬롯을 확장하고 강수·자외선 제안을 강화합니다.',
-    descEn: 'Expands tomorrow weather outfit presets and rain/UV styling prompts.',
+    descKo: '날씨 코디 감각을 나타내는 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge for your wardrobe style profile. It grants no bonus.',
   }),
   Object.freeze({
     id: 'curator_ai_synergy',
@@ -177,8 +177,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: 'AI 코파일럿 공명',
     nameEn: 'AI Copilot Synergy',
-    descKo: 'Always-On 옷장 AI에 스타일 페르소나 프리셋과 월간 보너스 크레딧(+20)을 더합니다.',
-    descEn: 'Unlocks custom stylist personas and +20 monthly bonus Managed AI credits.',
+    descKo: 'Always-On 옷장 AI 월간 보너스 크레딧 20개를 더해요.',
+    descEn: 'Adds +20 monthly bonus Managed AI credits for Always-On Closet AI.',
   }),
   Object.freeze({
     id: 'curator_runway_muse',
@@ -190,8 +190,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '런웨이 뮤즈',
     nameEn: 'Runway Muse',
-    descKo: '스튜디오 S/S+ 조명·배경 드로우 우대와 전용 360° 포즈를 해금합니다.',
-    descEn: 'Boosts S/S+ studio backdrop luck and unlocks signature 360° poses.',
+    descKo: '큐레이터 단계를 나타내는 칭호 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge marking this Curator tier. It grants no bonus.',
   }),
 
   // Branch 2: Archivist
@@ -205,8 +205,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '실물의 눈',
     nameEn: 'Tactile Proof',
-    descKo: '라이브 카메라 실물 인증 시 경험치 +25% 보너스와 사파이어 광택 프레임을 얻습니다.',
-    descEn: 'Grants +25% XP on live physical verification and sapphire frame sheen.',
+    descKo: '라이브 카메라로 실물 인증을 하면 경험치를 25% 더 받아요.',
+    descEn: 'Grants +25% XP when you complete live physical verification.',
   }),
   Object.freeze({
     id: 'archivist_set_resonance',
@@ -218,8 +218,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '세트 공명',
     nameEn: 'Set Resonance',
-    descKo: '동일 브랜드 외 시즌 캡슐 세트 시너지를 확장하고 세트 완성 시 +30 i를 지급합니다.',
-    descEn: 'Extends Set synergy to matching seasonal capsules with +30 i completion bonus.',
+    descKo: '브랜드가 있는 정품 옷은, 같은 무드의 정품 옷이 그 옷을 포함해 모두 3벌 이상이면 세트 등급으로 묶여요. 더 높은 등급(Unique, Crafted)이면 그 등급을 유지해요.',
+    descEn: 'An authenticated piece with a brand gets the Set grade when you have at least 3 authenticated pieces in the same mood, counting that piece. A higher grade (Unique or Crafted) stays as it is.',
   }),
   Object.freeze({
     id: 'archivist_master_appraiser',
@@ -231,8 +231,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '감정사의 안목',
     nameEn: 'Master Appraiser',
-    descKo: '정가품 검사 Express 우대 할인과 리셀 판매글 아키비스트 스펙 카드를 제공합니다.',
-    descEn: 'Unlocks Express authenticity discounts and archival resale spec cards.',
+    descKo: '정가품 검사 Express 요금을 20% 할인받아요.',
+    descEn: 'Gives 20% off Express authenticity checks.',
   }),
   Object.freeze({
     id: 'archivist_runeword_forging',
@@ -244,8 +244,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '룬워드 각인',
     nameEn: 'Runeword Forging',
-    descKo: '정품·실측·장기 착용 아이템을 최고 등급(Crafted)으로 승격하고 커스텀 각인을 새깁니다.',
-    descEn: 'Unlocks Crafted Archival Masterpiece tier and custom heirloom inscriptions.',
+    descKo: '정품 인증, 공식 실측, 20회 이상 착용 또는 365일 이상 보유 조건을 모두 채운 옷이 Crafted 등급으로 올라가요. 각인은 정품 인증과 이 스킬만 있으면 남길 수 있어요.',
+    descEn: 'Promotes a piece to Crafted when it is authenticated, officially measured, and worn 20 times or owned for 365 days. Saving a custom inscription requires only authentication and this skill.',
   }),
 
   // Branch 3: Economist
@@ -259,8 +259,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '착용 단가 통찰',
     nameEn: 'CPW Insight',
-    descKo: '아이템별 1회 착용당 단가(CPW)와 본전 회수 진행률을 상세 카드에 표시합니다.',
-    descEn: 'Displays per-item Cost-Per-Wear and break-even progress gauges.',
+    descKo: '옷장 관리 습관을 나타내는 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge for your wardrobe tracking profile. It grants no bonus.',
   }),
   Object.freeze({
     id: 'economist_impulse_shield',
@@ -272,8 +272,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '충동구매 방패',
     nameEn: 'Impulse Shield',
-    descKo: '매장 중복 구매 방어 시 i 재화 보상을 2배로 늘리고 누적 절약 금액을 집계합니다.',
-    descEn: 'Doubles i currency rewards on avoided duplicates and tracks total savings.',
+    descKo: '이코노미스트 2단계 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge for Economist tier 2. It grants no bonus.',
   }),
   Object.freeze({
     id: 'economist_fabric_alchemist',
@@ -285,8 +285,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '소재 연금술사',
     nameEn: 'Fabric Alchemist',
-    descKo: '스마트 세탁 바구니 소재별 수명 연장 가이드와 계절 보관 알림을 활성화합니다.',
-    descEn: 'Enables garment-life care alerts and seasonal storage checklists.',
+    descKo: '옷을 아껴 관리하는 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge for garment care habits. It grants no bonus.',
   }),
   Object.freeze({
     id: 'economist_vault_patron',
@@ -298,8 +298,8 @@ export const SKILL_TREE_NODES = Object.freeze([
     phaseStatus: 'live',
     nameKo: '볼트 패트론',
     nameEn: 'Vault Patron',
-    descKo: '스튜디오 무료 드로우 혜택 확대와 공유 옷장 아카이브 통계 리포트 내보내기를 엽니다.',
-    descEn: 'Enhances studio free draw perks and shared closet archive reports.',
+    descKo: '이코노미스트 단계를 나타내는 칭호 배지예요. 추가 보너스는 없어요.',
+    descEn: 'A badge marking this Economist tier. It grants no bonus.',
   }),
 ]);
 

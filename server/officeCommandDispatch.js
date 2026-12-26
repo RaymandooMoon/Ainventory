@@ -114,6 +114,10 @@ export function buildCommandAckFromJob(job, phase, { agentName = null, hostLabel
     return { status: 'running', ackResult: `${who} · ${engine} 세션 착수 (${hostLabel || job?.workerId || 'worker'})` };
   }
   const result = job?.result && typeof job.result === 'object' ? job.result : {};
+  if (phase === 'cancelled' || job?.status === 'cancelled') {
+    const text = String(result.headlineKo || result.replyKo || '30분 안에 워커가 연결되지 않아 만료·취소됐어요.');
+    return { status: 'failed', ackResult: text.slice(0, 220) };
+  }
   const failed = phase === 'failed' || job?.status === 'failed';
   const text = String(result.headlineKo || result.replyKo || (failed ? '워커 실행 실패' : '워커 실행 완료'));
   return { status: failed ? 'failed' : 'completed', ackResult: text.slice(0, 220) };

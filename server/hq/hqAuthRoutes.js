@@ -19,7 +19,7 @@ import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
 import { resolveHqRealtimeConfig } from './hqRealtime.js';
 import { HQ_PROVIDERS, createHqSession, hqSessionTag, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
-import { createWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
+import { ensureDefaultWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 const LOGIN_DONE_PATH = '/hq/';
@@ -73,8 +73,7 @@ async function checkSignup(db, env, profile) {
 /** Signs a user in: creates a personal workspace on first login and sets the session cookie. */
 async function completeLogin(db, env, res, profile, risk = null) {
   const { user, created } = await upsertHqUser(db, profile);
-  const existing = await listWorkspacesForUser(db, user.id);
-  const workspace = existing[0] || (await createWorkspace(db, user.id, { name: 'My HQ' }));
+  const workspace = await ensureDefaultWorkspace(db, user.id, { name: 'My HQ' });
   const session = await createHqSession(db, user.id, undefined, {
     audit: {
       workspaceId: workspace.id,
@@ -107,9 +106,12 @@ function callbackHandler(db, env, deps) {
     const client = resolveHqOAuthClient(provider, env);
     const saved = verifyOAuthStateCookie(readCookie(req, HQ_OAUTH_STATE_COOKIE), stateSecret(env));
     res.clearCookie(HQ_OAUTH_STATE_COOKIE, cookieOptions(env));
+    if (String(req.query.error || '') === 'access_denied') {
+      return res.redirect(302, `${LOGIN_DONE_PATH}?auth_error=cancelled`);
+    }
     const code = String(req.query.code || '');
     if (!client || !saved || saved.provider !== provider || saved.state !== String(req.query.state || '') || !code) {
-      return res.status(400).json({ ok: false, error: 'HQ_OAUTH_STATE_INVALID' });
+      return res.redirect(302, `${LOGIN_DONE_PATH}?auth_error=failed`);
     }
     let profile;
     try {
@@ -117,7 +119,7 @@ function callbackHandler(db, env, deps) {
         code, client, redirectUri: redirectUriFor(req, env, provider), codeVerifier: saved.codeVerifier, nonce: saved.nonce, ...definedOnly(deps),
       });
     } catch {
-      return res.status(502).json({ ok: false, error: 'HQ_OAUTH_EXCHANGE_FAILED' });
+      return res.redirect(302, `${LOGIN_DONE_PATH}?auth_error=failed`);
     }
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);

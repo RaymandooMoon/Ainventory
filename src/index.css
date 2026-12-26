@@ -5072,7 +5072,7 @@ html[data-theme-transitioning='1'] *::after {
 }
 
 :root[data-theme='dark'] .atelier-logo-frame .atelier-logo-img--light {
-  opacity: 0;
+  display: none;
 }
 
 :root[data-theme='dark'] .atelier-logo-frame .atelier-logo-img--dark {
@@ -5080,15 +5080,11 @@ html[data-theme-transitioning='1'] *::after {
 }
 
 :root[data-theme='light'] .atelier-logo-frame .atelier-logo-img--dark {
-  opacity: 0;
+  display: none;
 }
 
 :root[data-theme='light'] .atelier-logo-frame .atelier-logo-img--light {
   opacity: 1;
-}
-
-:root[data-theme='dark'] .atelier-logo-frame.hig-shell-brand-logo .atelier-logo-img--dark {
-  filter: brightness(1.12) drop-shadow(0 0 0.6px rgba(255, 255, 255, 0.35));
 }
 
 .hig-wardrobe-meta-row {
