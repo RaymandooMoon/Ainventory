@@ -41,7 +41,8 @@ export async function retainPaymentOrdersOnAccountErasure(runOptional, userId, n
     userId
   );
   await runOptional(
-    'DELETE FROM authenticity_payment_orders WHERE user_id = ? AND paid_at IS NULL',
+    // 'confirming' = the provider's answer never arrived, so it may have been paid: keep it.
+    "DELETE FROM authenticity_payment_orders WHERE user_id = ? AND paid_at IS NULL AND status <> 'confirming'",
     userId
   );
   await runOptional(
