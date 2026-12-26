@@ -21,6 +21,7 @@ import {
   shiftIsoDate,
 } from '../../src/components/calendar/calendarHelpers.js';
 import {
+  calendarCountFromAnswer,
   DEMO_CALENDAR_STORAGE_KEY,
   listDemoCalendarLogs,
   saveDemoCalendarLog,
@@ -522,6 +523,8 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
       const plain = await readCachedResponse('/calendar?closet=u1');
       assert.equal(plain?.truncated, true);
       assert.equal(plain?.oldestDate, today);
+      assert.equal(plain?.totalCount, 10);
+      assert.equal(calendarCountFromAnswer(plain), 10);
 
       // The plain list holds the newest rows only: an old record moved to today comes in.
       await purgeAllLocalUserData();
@@ -544,6 +547,10 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
       await applyOptimisticLocalMutation('/calendar/7', 'PATCH', { worn_date: today }, true);
       assert.deepEqual(await idsOf(MARCH), []);
       assert.deepEqual(await idsOf('/calendar?closet=u1'), [7]);
+      // Nobody stated a total and the list is cut off: the count is unknown, not 1.
+      assert.equal(calendarCountFromAnswer(await readCachedResponse('/calendar?closet=u1')), null);
+      assert.equal(calendarCountFromAnswer({ logs: [1, 2] }), 2);
+      assert.equal(calendarCountFromAnswer(null), null);
     } finally {
       await purgeAllLocalUserData();
     }

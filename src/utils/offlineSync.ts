@@ -3040,6 +3040,15 @@ export function calendarCacheCoversDate(cacheKey: string, date: string): boolean
   return (!from || date >= from) && (!to || date <= to);
 }
 
+/** The closet's total as any kept answer of it states it; empty when none does. */
+function knownCalendarTotal(entries: CacheRow[]): { totalCount?: number } {
+  for (const row of entries) {
+    const total = row.data?.totalCount;
+    if (typeof total === 'number' && Number.isInteger(total)) return { totalCount: total };
+  }
+  return {};
+}
+
 /** Keeps the closet's total of calendar records in step with a change made while offline. */
 export function withCalendarTotalChange(
   data: Record<string, unknown> | null | undefined,
@@ -3503,7 +3512,12 @@ export async function applyOptimisticLocalMutation(
         cachePrefixKey(`/calendar?closet=${encodeURIComponent(closetOwner)}`),
         entries.length === 0
           ? { logs: [logRow] }
-          : { logs: [logRow], truncated: true, oldestDate: wornDate }
+          : {
+              ...withCalendarTotalChange(knownCalendarTotal(entries), 1),
+              logs: [logRow],
+              truncated: true,
+              oldestDate: wornDate,
+            }
       );
     }
     return { ok: true, id, status, offlineQueued: shouldQueue };
@@ -3599,7 +3613,14 @@ export async function applyOptimisticLocalMutation(
       // Moved out of every opened month and no plain list is kept: it must stay visible until it is sent.
       await writeOptimisticCache(
         cachePrefixKey(`/calendar?closet=${encodeURIComponent(movedCloset)}`),
-        { logs: [moved], truncated: true, oldestDate: movedDate }
+        {
+          ...knownCalendarTotal(
+            entries.filter((row) => matchesTargetClosetQuery(row.key, movedCloset))
+          ),
+          logs: [moved],
+          truncated: true,
+          oldestDate: movedDate,
+        }
       );
     }
     return { ok: true, status: updatedStatus, offlineQueued: shouldQueue };
