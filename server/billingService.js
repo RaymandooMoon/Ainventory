@@ -194,7 +194,7 @@ export function getBillingProviderConfig() {
   };
 }
 
-function isBillingSandboxAllowed() {
+export function isBillingSandboxAllowed() {
   const isProd = String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production';
   if (!isProd) return true;
   return String(process.env.ALLOW_BILLING_SANDBOX || '').trim().toLowerCase() === 'true';
@@ -208,6 +208,8 @@ function isBillingSandboxAllowed() {
  *   sandbox?: boolean;
  *   providerPaymentId?: string;
  *   amountKrw?: number;
+ *   currency?: string;
+ *   storeId?: string;
  *   error?: string;
  * }} BillingPaymentCheckResult
  */
@@ -300,18 +302,12 @@ async function lookupTossPayment(tossSecret, { paymentKey, orderId, amountKrw })
     return { ok: false, uncertain: true, state: 'uncertain', error: '결제 조회 응답을 해석하지 못했습니다.' };
   }
   const status = String(data?.status || '').trim().toUpperCase();
+  const totalAmount = Number(data.totalAmount);
+  if (data.currency !== 'KRW' || data.orderId !== orderId || data.paymentKey !== paymentKey ||
+      totalAmount !== amountKrw || !(totalAmount > 0)) {
+    return { ok: false, uncertain: true, state: 'uncertain' };
+  }
   if (status === 'DONE') {
-    const currency = String(data?.currency || 'KRW').trim().toUpperCase();
-    if (currency !== 'KRW') {
-      return { ok: false, uncertain: false, state: 'failed', error: '지원하지 않는 결제 통화입니다.' };
-    }
-    if (String(data?.orderId || orderId) !== String(orderId)) {
-      return { ok: false, uncertain: false, state: 'failed', error: '토스 주문 번호가 일치하지 않습니다.' };
-    }
-    const totalAmount = Number(data?.totalAmount ?? 0);
-    if (totalAmount !== Number(amountKrw)) {
-      return { ok: false, uncertain: false, state: 'failed', error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
-    }
     return {
       ok: true,
       state: 'paid',
@@ -320,7 +316,7 @@ async function lookupTossPayment(tossSecret, { paymentKey, orderId, amountKrw })
       amountKrw: totalAmount,
     };
   }
-  if (status === 'CANCELED' || status === 'PARTIAL_CANCELED') {
+  if (status === 'CANCELED') {
     return { ok: false, uncertain: false, state: 'cancelled', error: `토스 결제가 취소되었습니다. (status: ${status})` };
   }
   if (status === 'ABORTED' || status === 'EXPIRED' || status === 'FAILED') {
@@ -331,10 +327,10 @@ async function lookupTossPayment(tossSecret, { paymentKey, orderId, amountKrw })
 
 /**
  * @param {string} portoneSecret
- * @param {{ paymentKey?: string; orderId?: string; amountKrw?: number }} args
+ * @param {{ paymentKey?: string; orderId?: string; amountKrw?: number; storeId?: string }} args
  * @returns {Promise<BillingPaymentCheckResult>}
  */
-async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amountKrw }) {
+async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amountKrw, storeId }) {
   if (String(paymentKey) !== String(orderId)) {
     return { ok: false, uncertain: false, error: '결제 식별자가 주문 번호와 일치하지 않습니다.' };
   }
@@ -359,6 +355,12 @@ async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amount
     return { ok: false, uncertain: true, state: 'uncertain', error: 'PortOne 결제 응답을 해석하지 못했습니다.' };
   }
   const paymentStatus = String(data?.status || '').trim().toUpperCase();
+  // Authenticity lookups supply the store saved at checkout. Subscription verification is unchanged.
+  if (storeId !== undefined && (!storeId || data.storeId !== storeId || data.id !== orderId ||
+      data.currency !== 'KRW' || data.amount?.total !== amountKrw || !(amountKrw > 0) ||
+      paymentStatus.startsWith('PARTIAL'))) {
+    return { ok: false, uncertain: true, state: 'uncertain' };
+  }
   if (paymentStatus === 'CANCELLED' || paymentStatus === 'CANCELED' || paymentStatus === 'PARTIAL_CANCELLED') {
     return { ok: false, uncertain: false, state: 'cancelled', error: `결제가 취소되었습니다. (status: ${paymentStatus})` };
   }
@@ -378,7 +380,8 @@ async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amount
   if (paidAmount !== Number(amountKrw)) {
     return { ok: false, uncertain: false, error: '결제 금액이 주문 금액과 일치하지 않습니다.' };
   }
-  return { ok: true, state: 'paid', sandbox: false, providerPaymentId: returnedId, amountKrw: paidAmount };
+  return { ok: true, state: 'paid', sandbox: false, providerPaymentId: returnedId, amountKrw: paidAmount,
+    ...(storeId ? { storeId: data.storeId, currency: data.currency } : {}) };
 }
 
 /**
@@ -387,7 +390,7 @@ async function verifyPortonePayment(portoneSecret, { paymentKey, orderId, amount
  * @returns {{
  *   provider: string;
  *   verifyPayment: (args: { paymentKey?: string; orderId?: string; amountKrw?: number }) => Promise<BillingPaymentCheckResult>;
- *   lookupPayment: (args: { paymentKey?: string; orderId?: string; amountKrw?: number }) => Promise<BillingPaymentCheckResult>;
+ *   lookupPayment: (args: { paymentKey?: string; orderId?: string; amountKrw?: number; storeId?: string }) => Promise<BillingPaymentCheckResult>;
  * }}
  */
 export function getBillingProviderAdapter(provider = 'toss_portone') {
@@ -440,6 +443,9 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
       const portoneSecret = String(process.env.PORTONE_API_SECRET || '').trim();
       const cleanPaymentKey = String(paymentKey || '').trim();
 
+      if (clean === 'sandbox' && (tossSecret || portoneSecret)) {
+        return { ok: false, uncertain: true, state: 'uncertain' };
+      }
       if ((tossSecret || portoneSecret) && !cleanPaymentKey) {
         return { ok: false, sandbox: false, error: '결제 식별자(paymentKey)가 필요합니다.' };
       }
@@ -460,7 +466,7 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
         amountKrw,
       };
     },
-    async lookupPayment({ paymentKey, orderId, amountKrw }) {
+    async lookupPayment({ paymentKey, orderId, amountKrw, storeId }) {
       const tossSecret = String(process.env.TOSS_SECRET_KEY || '').trim();
       const portoneSecret = String(process.env.PORTONE_API_SECRET || '').trim();
       const cleanPaymentKey = String(paymentKey || '').trim();
@@ -468,8 +474,12 @@ export function getBillingProviderAdapter(provider = 'toss_portone') {
       if (!cleanPaymentKey) {
         return { ok: false, uncertain: true, state: 'uncertain', error: '결제 식별자(paymentKey)가 필요합니다.' };
       }
-      if (tossSecret) return lookupTossPayment(tossSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
-      if (portoneSecret) return verifyPortonePayment(portoneSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
+      if (clean === 'portone' && portoneSecret && storeId) {
+        return verifyPortonePayment(portoneSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw, storeId });
+      }
+      if ((clean === 'toss' || (clean === 'toss_portone' && !portoneSecret)) && tossSecret) {
+        return lookupTossPayment(tossSecret, { paymentKey: cleanPaymentKey, orderId, amountKrw });
+      }
       return {
         ok: false,
         uncertain: true,

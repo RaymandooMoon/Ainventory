@@ -105,3 +105,36 @@ describe('Unit: Billing Webhook & Payment Verification Fail-Closed Policy (C-02)
     assert.equal(tossTest.sandbox, true);
   });
 });
+
+it('binds PortOne lookups to the original store, reference, KRW and full amount even with both providers configured', async (t) => {
+  const storeId = crypto.randomUUID();
+  const orderId = crypto.randomUUID();
+  const savedStore = process.env.PORTONE_STORE_ID;
+  t.after(() => {
+    restoreEnv();
+    if (savedStore === undefined) delete process.env.PORTONE_STORE_ID;
+    else process.env.PORTONE_STORE_ID = savedStore;
+  });
+  process.env.TOSS_SECRET_KEY = crypto.randomUUID();
+  process.env.PORTONE_API_SECRET = crypto.randomUUID();
+  process.env.PORTONE_STORE_ID = storeId;
+  const paid = { id: orderId, status: 'PAID', amount: { total: 19000 }, currency: 'KRW', storeId };
+  let body: Record<string, unknown> = paid;
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json(body));
+  const lookup = () => getBillingProviderAdapter('portone').lookupPayment({ paymentKey: orderId, orderId, amountKrw: 19000, storeId });
+  assert.equal((await lookup()).state, 'paid');
+  for (const patch of [
+    { id: undefined }, { id: 'another' }, { storeId: undefined }, { storeId: 'other' },
+    { currency: 'USD' }, { currency: undefined }, { amount: undefined }, { amount: { total: 1 } },
+    { status: 'PARTIAL_CANCELLED' }, { status: 'FAILED', storeId: 'other' },
+  ]) {
+    body = { ...paid, ...patch };
+    assert.equal((await lookup()).state, 'uncertain', JSON.stringify(patch));
+  }
+  body = { ...paid, status: 'FAILED' };
+  assert.equal((await lookup()).state, 'failed');
+  for (const call of mock.mock.calls) {
+    assert.match(String(call.arguments[0]), /api\.portone\.io\/payments\//);
+    assert.equal(call.arguments[1]?.method || 'GET', 'GET');
+  }
+});

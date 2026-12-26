@@ -4,14 +4,18 @@ import { Camera, Check, CreditCard, Lock, ShieldCheck, X } from 'lucide-react';
 import {
   createAuthenticityCheckout,
   fetchAuthenticityPartners,
+  fetchAuthenticitySubmissions,
+  requestCheckRefund,
+  type MemberCheckOrder,
   resolveAngleGroupKey,
   submitAuthenticityOrder,
   type AuthenticityAngleSpec,
   type AuthenticityPartnersResponse,
   type AuthenticitySubmissionRecord,
 } from '../../services/authenticityGuardService.ts';
+import { checkWaitMessage, formatCheckPrice, paymentMessage, resolveCheckPayment } from './authenticityAction.ts';
 import { localizeApiMessage, tx } from '../../utils/i18n.ts';
-import { emitStatusCapsule, isNativeCapacitorApp, triggerHaptic } from '../../utils/nativeBridge.ts';
+import { isNativeCapacitorApp, triggerHaptic } from '../../utils/nativeBridge.ts';
 import LivePossessionCamera, { type LivePossessionCaptureResult } from '../camera/LivePossessionCamera.tsx';
 import '../../styles/authenticityGuard.css';
 
@@ -79,6 +83,8 @@ export default function AuthenticityGuardModal({
   onSubmitted,
 }: AuthenticityGuardModalProps) {
   const [catalog, setCatalog] = useState<AuthenticityPartnersResponse | null>(null);
+  const [order, setOrder] = useState<MemberCheckOrder | null>(null);
+  const [activeCheck, setActiveCheck] = useState<AuthenticitySubmissionRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedPartnerId, setSelectedPartnerId] = useState('legitgrails');
   const [turnaroundTier, setTurnaroundTier] = useState<'standard' | 'express'>('standard');
@@ -89,19 +95,35 @@ export default function AuthenticityGuardModal({
   const [isNativeShell, setIsNativeShell] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const readOrder = useCallback(async () => {
+    const state = await fetchAuthenticitySubmissions(garment.id);
+    if (!state.ok || !Array.isArray(state.submissions) || state.order === undefined) {
+      throw new Error(tx(lang, '결제 상태를 확인할 수 없어요.', 'Could not check payment status.'));
+    }
+    setOrder(state.order);
+    setActiveCheck(state.submissions.find(s =>
+      ['submitted', 'in_review', 'additional_photos_needed'].includes(s.status)) || null);
+    if (state.order?.status === 'paid') {
+      setSelectedPartnerId(state.order.partnerId);
+      setTurnaroundTier(state.order.turnaroundTier);
+    }
+    return state;
+  }, [garment.id, lang]);
+
   const loadCatalog = useCallback(async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
-      const data = await fetchAuthenticityPartners();
+      const [data] = await Promise.all([fetchAuthenticityPartners(), readOrder()]);
       setCatalog(data);
-      const hasCredit = Boolean(data?.credits?.remaining > 0);
-      setUseProCredit(hasCredit);
+      setUseProCredit(Boolean(data?.credits?.remaining > 0));
     } catch {
-      setErrorMsg(tx(lang, '감정기관 정보를 불러오지 못했습니다.', 'Could not load authentication partners.'));
+      setCatalog(null);
+      setErrorMsg(tx(lang, '감정과 결제 상태를 확인할 수 없어요.', 'Could not check the request and payment status.'));
     } finally {
       setLoading(false);
     }
-  }, [lang]);
+  }, [lang, readOrder]);
 
   useEffect(() => {
     if (!open) return;
@@ -134,7 +156,7 @@ export default function AuthenticityGuardModal({
   }, [catalog, angleGroup]);
 
   const selectedPartner = useMemo(
-    () => catalog?.partners.find((p) => p.id === selectedPartnerId) || catalog?.partners[0] || null,
+    () => catalog?.partners.find((p) => p.id === selectedPartnerId) || null,
     [catalog, selectedPartnerId]
   );
 
@@ -142,7 +164,10 @@ export default function AuthenticityGuardModal({
 
   const capturedCount = requiredAngles.filter((a) => Boolean(capturedByAngle[a.key])).length;
   const allAnglesCaptured = requiredAngles.length > 0 && capturedCount === requiredAngles.length;
+  const paid = order?.status === 'paid';
+  const confirming = order?.status === 'confirming' || order?.status === 'pending';
   const canApplyProCredit =
+    !paid &&
     turnaroundTier === 'standard' &&
     Boolean(selectedPartner?.supportsProMonthlyCredit) &&
     Number(catalog?.credits?.remaining || 0) > 0;
@@ -151,7 +176,7 @@ export default function AuthenticityGuardModal({
     ? turnaroundTier === 'express'
       ? selectedPartner.expressPriceKrw
       : selectedPartner.standardPriceKrw
-    : 19000;
+    : NaN;
   const expressDiscountRate = catalog?.perks?.masterAppraiser ? catalog.perks.expressDiscountRate : 0;
   const computedPriceKrw =
     canApplyProCredit && useProCredit
@@ -160,7 +185,7 @@ export default function AuthenticityGuardModal({
         ? Math.round(basePriceKrw * (1 - expressDiscountRate))
         : basePriceKrw;
   const requiresPaidLiveCheckout =
-    Boolean(selectedPartner && selectedPartner.mode === 'live') && computedPriceKrw > 0;
+    !paid && Boolean(selectedPartner && selectedPartner.mode === 'live') && computedPriceKrw > 0;
 
   const handleCaptureComplete = (capture: LivePossessionCaptureResult) => {
     if (!activeCameraAngle) return;
@@ -176,102 +201,97 @@ export default function AuthenticityGuardModal({
     setActiveCameraAngle(null);
   };
 
-  const handleSubmit = async () => {
-    if (!allAnglesCaptured || !selectedPartner || submitting) return;
-    if (requiresPaidLiveCheckout && isNativeShell) {
-      setErrorMsg(
-        tx(
-          lang,
-          '유료 단건 감정 결제는 모바일 웹(ainvtry.com)에서 진행하거나 Pro 월간 무료 크레딧을 사용해 주세요.',
-          'Paid single-order checkout is handled on the web app (ainvtry.com), or apply your monthly Pro credit.'
-        )
-      );
-      return;
-    }
-
+  const handleRefund = async () => {
+    if (submitting || order?.status !== 'paid') return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      let paymentOrderId: string | undefined;
-      let paymentKey: string | undefined;
-      let paymentProvider: string | undefined;
-
-      if (requiresPaidLiveCheckout) {
-        const checkoutRes = await createAuthenticityCheckout({
-          garmentId: Number(garment.id),
-          partnerId: selectedPartner.id,
-          turnaroundTier,
-          provider: 'toss_portone',
-        });
-        const checkout = checkoutRes?.checkout;
-        if (!checkout?.orderId) {
-          throw new Error(tx(lang, '감정 결제 주문을 생성하지 못했습니다.', 'Could not create payment order.'));
-        }
-        paymentOrderId = checkout.orderId;
-        paymentProvider = checkout.provider || 'toss_portone';
-
-        const resolvedPortoneStoreId = checkout.portoneStoreId || catalog?.billingConfig?.portoneStoreId;
-        if (checkout.mode === 'live' && resolvedPortoneStoreId && typeof window !== 'undefined') {
-          await loadPaymentScriptOnce('https://cdn.portone.io/v2/browser-sdk.js', 'data-portone-sdk');
-          // oxlint-disable-next-line typescript/no-explicit-any
-          const PortOne = (window as any).PortOne;
-          if (!PortOne || typeof PortOne.requestPayment !== 'function') {
-            throw new Error(tx(lang, '결제 창을 열지 못했습니다.', 'Could not open payment window.'));
-          }
-          const payRes = await PortOne.requestPayment({
-            storeId: resolvedPortoneStoreId,
-            paymentId: checkout.orderId,
-            orderName: checkout.orderName,
-            totalAmount: checkout.amountKrw,
-            currency: 'CURRENCY_KRW',
-            payMethod: 'CARD',
-          });
-          if (payRes?.code) {
-            throw new Error(payRes?.message || tx(lang, '결제가 취소되었습니다.', 'Payment was cancelled.'));
-          }
-          paymentKey = String(payRes?.paymentId || checkout.orderId);
-        } else if (checkout.mode === 'sandbox') {
-          paymentKey = `auth_sbx_${checkout.orderId}`;
-        } else {
-          throw new Error(
-            tx(
-              lang,
-              '라이브 결제 모듈(PortOne) 설정이 아직 완료되지 않았습니다. Pro 월간 무료 크레딧을 이용해 주세요.',
-              'Live PG browser checkout is not provisioned yet. Please use your Pro monthly credit.'
-            )
-          );
-        }
+      const result = await requestCheckRefund(order.orderId);
+      if (result.ok && result.paymentStatus === 'refund_pending') {
+        setOrder({ ...order, status: result.paymentStatus });
+        setCapturedByAngle({});
+      } else {
+        await loadCatalog();
       }
+    } catch {
+      await loadCatalog();
+      setErrorMsg(tx(lang, '환불 요청 상태를 확인해 주세요.', 'Please check the status of your refund request.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
+  const handleSubmit = async () => {
+    if (!allAnglesCaptured || !selectedPartner || submitting || confirming || activeCheck) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    const capturedAngles = requiredAngles.map((a) => capturedByAngle[a.key]);
+    const selection = { garmentId: Number(garment.id), partnerId: selectedPartner.id, turnaroundTier, capturedAngles };
+    try {
+      const payment = await resolveCheckPayment(readOrder, async () => {
+        // A stale retry must never become a fresh checkout if another tab used the order.
+        if (paid) return { blocked: true };
+        if (!requiresPaidLiveCheckout) return {};
+        if (isNativeShell) {
+          throw new Error(tx(lang, '웹에서 결제하거나 Pro 크레딧을 사용해 주세요.',
+            'Pay on the web or use your Pro credit.'));
+        }
+        const { checkout } = await createAuthenticityCheckout({ ...selection, amountKrw: computedPriceKrw });
+        if (!checkout?.orderId) throw new Error(tx(lang, '주문을 확인할 수 없어요.', 'Could not verify the order.'));
+        setOrder({
+          orderId: checkout.orderId, partnerId: checkout.partnerId, turnaroundTier: checkout.turnaroundTier,
+          amountKrw: checkout.amountKrw, status: 'confirming',
+        });
+        if (checkout.mode === 'sandbox') {
+          return { orderId: checkout.orderId, paymentKey: `auth_sbx_${checkout.orderId}` };
+        }
+        if (checkout.provider !== 'portone' || !checkout.portoneStoreId || checkout.amountKrw !== computedPriceKrw) {
+          return { blocked: true };
+        }
+        await loadPaymentScriptOnce('https://cdn.portone.io/v2/browser-sdk.js', 'data-portone-sdk');
+        // oxlint-disable-next-line typescript/no-explicit-any
+        const PortOne = (window as any).PortOne;
+        if (typeof PortOne?.requestPayment !== 'function') return { blocked: true };
+        const response = await PortOne.requestPayment({
+          storeId: checkout.portoneStoreId, paymentId: checkout.orderId, orderName: checkout.orderName,
+          totalAmount: checkout.amountKrw, currency: 'CURRENCY_KRW', payMethod: 'CARD',
+        });
+        if (!response || response.code || response.paymentId !== checkout.orderId) return { blocked: true };
+        return { orderId: checkout.orderId };
+      });
+      if (payment.blocked) return;
       const res = await submitAuthenticityOrder({
-        garmentId: Number(garment.id),
-        partnerId: selectedPartner.id,
-        turnaroundTier,
-        useProCredit: Boolean(canApplyProCredit && useProCredit),
-        capturedAngles: requiredAngles.map((a) => capturedByAngle[a.key]),
-        ...(paymentOrderId ? { paymentOrderId, paymentKey, paymentProvider } : {}),
+        ...selection,
+        partnerId: payment.partnerId || selection.partnerId,
+        turnaroundTier: payment.turnaroundTier || selection.turnaroundTier,
+        useProCredit: !payment.orderId && canApplyProCredit && useProCredit,
+        paymentOrderId: payment.orderId, paymentKey: payment.paymentKey,
       });
       if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         triggerHaptic('medium');
-        emitStatusCapsule(
-          tx(lang, '정가품 검사가 접수되었습니다', 'Authenticity check submitted')
-        );
         onSubmitted?.(res.submission);
         onClose();
       } else {
-        setErrorMsg(
-          tx(
-            lang,
-            '정가품 검사 접수를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
-            'Could not confirm the authenticity check submission. Check your connection and try again.'
-          )
-        );
+        setErrorMsg(tx(lang, '감정 접수를 확인할 수 없어요.', 'Could not confirm submission.'));
+        await readOrder();
       }
     } catch (err: unknown) {
-      setErrorMsg(
-        localizeApiMessage((err as { message?: string })?.message, lang) ||
-          tx(lang, '정가품 검사 접수에 실패했습니다.', 'Failed to submit authenticity check.')
-      );
+      // A lost response can mean payment succeeded, or dispatch already started.
+      try {
+        const state = await readOrder();
+        if (state.order?.status === 'refund_pending' &&
+            (order?.orderId !== state.order.orderId || order.status !== 'refund_pending')) {
+          setCapturedByAngle({});
+          return;
+        }
+        if (state.order?.status === 'confirming' || state.submissions.some(s => ['submitted', 'in_review', 'additional_photos_needed'].includes(s.status))) return;
+        setErrorMsg(localizeApiMessage((err as { message?: string })?.message, lang) ||
+          tx(lang, '감정 신청을 확인할 수 없어요.', 'Could not verify the check request.'));
+      } catch {
+        setCatalog(null);
+        setErrorMsg(tx(lang, '결제 상태를 확인할 수 없어요. 다시 결제하지 마세요.',
+          'Could not check payment status. Do not pay again.'));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -319,11 +339,39 @@ export default function AuthenticityGuardModal({
               </span>
             </div>
 
-            {loading && !catalog ? (
+            {!loading && order && (
+              <div className="ag-cert-card" role="status">
+                <p className="ag-desc">{paymentMessage(order.status, lang)}</p>
+                <span className="ag-cert-mono">{order.orderId} · {formatCheckPrice(order.amountKrw)}</span>
+                {paid && (
+                  <>
+                    <span>
+                      {(lang === 'en' ? selectedPartner?.nameEn : selectedPartner?.nameKo) || '–'} · {' '}
+                      {order.turnaroundTier === 'express' ? tx(lang, '긴급', 'Express') : tx(lang, '일반', 'Standard')}
+                    </span>
+                    <button type="button" className="ag-ghost-btn" disabled={submitting} onClick={handleRefund}>
+                      {tx(lang, '환불 요청', 'Request a refund')}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {!loading && activeCheck && (
+              <button type="button" className="ag-ghost-btn" onClick={() => { onSubmitted?.(activeCheck); onClose(); }}>
+                {activeCheck.status === 'additional_photos_needed'
+                  ? tx(lang, '사진 추가', 'Add photos')
+                  : checkWaitMessage(activeCheck.status, Boolean(activeCheck.needsPerson), lang)}
+              </button>
+            )}
+            {loading ? (
               <p className="ag-desc">{tx(lang, '감정기관 목록을 불러오는 중…', 'Loading partner appraisers…')}</p>
-            ) : (
+            ) : !catalog || confirming ? (
+              <button type="button" className="ag-ghost-btn" disabled={submitting} onClick={loadCatalog}>
+                {tx(lang, '상태 새로고침', 'Refresh status')}
+              </button>
+            ) : !activeCheck && (
               <>
-                <div>
+                {!paid && <div>
                   <div className="ag-section-label">{tx(lang, '감정기관 선택', 'Select Authentication Partner')}</div>
                   <div className="ag-partner-list">
                     {(catalog?.partners || []).map((partner) => {
@@ -333,7 +381,7 @@ export default function AuthenticityGuardModal({
                           key={partner.id}
                           type="button"
                           className={`ag-partner-card ${isSelected ? 'is-selected' : ''}`}
-                          disabled={!partner.available}
+                          disabled={submitting || !partner.available}
                           data-auth-partner-option={partner.id}
                           onClick={() => {
                             triggerHaptic('selection');
@@ -365,15 +413,16 @@ export default function AuthenticityGuardModal({
                       );
                     })}
                   </div>
-                </div>
+                </div>}
 
-                {selectedPartner && (
+                {!paid && selectedPartner && (
                   <div>
                     <div className="ag-section-label">{tx(lang, '감정 속도 및 요금', 'Turnaround & Pricing')}</div>
                     <div className="ag-tier-grid">
                       <button
                         type="button"
                         className={`ag-tier-btn ${turnaroundTier === 'standard' ? 'is-selected' : ''}`}
+                        disabled={submitting}
                         data-auth-tier-option="standard"
                         onClick={() => {
                           triggerHaptic('selection');
@@ -386,13 +435,14 @@ export default function AuthenticityGuardModal({
                         <span className="ag-tier-price tabular-nums">
                           {Number(catalog?.credits?.remaining || 0) > 0
                             ? tx(lang, '₩0 · Pro 월 1회 크레딧', '₩0 · Pro Credit')
-                            : `₩${selectedPartner.standardPriceKrw.toLocaleString()}`}
+                            : formatCheckPrice(selectedPartner.standardPriceKrw)}
                         </span>
                       </button>
 
                       <button
                         type="button"
                         className={`ag-tier-btn ${turnaroundTier === 'express' ? 'is-selected' : ''}`}
+                        disabled={submitting}
                         data-auth-tier-option="express"
                         onClick={() => {
                           triggerHaptic('selection');
@@ -404,10 +454,7 @@ export default function AuthenticityGuardModal({
                           {expressDiscountRate > 0 ? ' (-20%)' : ''}
                         </span>
                         <span className="ag-tier-price tabular-nums">
-                          ₩
-                          {Math.round(
-                            selectedPartner.expressPriceKrw * (1 - expressDiscountRate)
-                          ).toLocaleString()}
+                          {formatCheckPrice(Math.round(selectedPartner.expressPriceKrw * (1 - expressDiscountRate)))}
                         </span>
                       </button>
                     </div>
@@ -468,8 +515,8 @@ export default function AuthenticityGuardModal({
                           )
                         : tx(
                             lang,
-                            `접수 시 토스/PortOne 단건 결제(₩${computedPriceKrw.toLocaleString()})가 함께 진행됩니다. 감정기관 접수 실패 시 자동 환불 처리됩니다.`,
-                            `Single-order checkout (₩${computedPriceKrw.toLocaleString()}) runs on submit and auto-refunds if partner dispatch fails.`
+                            '사진과 금액을 확인한 뒤 결제창이 열려요.',
+                            'Checkout opens after we check your photos and the price.'
                           )}
                     </span>
                   </div>
@@ -484,34 +531,36 @@ export default function AuthenticityGuardModal({
             )}
           </div>
 
-          <footer className="ag-footer">
+          {catalog && !loading && !confirming && !activeCheck && <footer className="ag-footer">
             <button
               type="button"
               className="ag-submit-btn tabular-nums"
-              disabled={!allAnglesCaptured || submitting || !selectedPartner?.available}
+              disabled={!allAnglesCaptured || submitting || !selectedPartner?.available || !Number.isFinite(computedPriceKrw) ||
+                (paid && selectedPartner.mode !== 'live')}
               data-auth-submit-btn="true"
               onClick={() => void handleSubmit()}
             >
               <ShieldCheck size={16} aria-hidden="true" />
               <span>
                 {submitting
-                  ? tx(lang, '결제 및 감정기관 접수 중…', 'Processing & submitting…')
+                  ? tx(lang, '처리 중…', 'Processing…')
+                  : paid ? tx(lang, '결제한 주문으로 감정 신청', 'Submit the paid check')
                   : computedPriceKrw === 0
                     ? tx(lang, '정가품 감정 접수 (₩0 · Pro 크레딧)', 'Submit Check (₩0 · Pro Credit)')
                     : requiresPaidLiveCheckout
                       ? tx(
                           lang,
-                          `₩${computedPriceKrw.toLocaleString()} 결제 후 감정 접수`,
-                          `Pay ₩${computedPriceKrw.toLocaleString()} & Submit`
+                          `${formatCheckPrice(computedPriceKrw)} 결제 후 감정 접수`,
+                          `Pay ${formatCheckPrice(computedPriceKrw)} & Submit`
                         )
                       : tx(
                           lang,
-                          `정가품 감정 접수 (₩${computedPriceKrw.toLocaleString()})`,
-                          `Submit Check (₩${computedPriceKrw.toLocaleString()})`
+                          `정가품 감정 접수 (${formatCheckPrice(computedPriceKrw)})`,
+                          `Submit Check (${formatCheckPrice(computedPriceKrw)})`
                         )}
               </span>
             </button>
-          </footer>
+          </footer>}
         </div>
       </div>
 

@@ -266,3 +266,44 @@ it('reopens the guard from non-authentic terminal results', () => {
   const detail = readFileSync('src/components/ItemDetailSheet.jsx', 'utf8');
   assert.match(detail, /onResubmit=\{\(\) => \{\s*setAuthCertOpen\(false\);\s*setAuthGuardOpen\(true\);/);
 });
+
+describe('[UPM-AUTHGUARD-01] Member payment and hand-in states', () => {
+  it('reserves confirmation for refunded orders and gives the support address for requests', async () => {
+    const { paymentMessage, checkWaitMessage, formatCheckPrice } = await import('../../src/components/authenticity/authenticityAction.ts');
+    const { ADMIN_CONTACT_EMAIL_FALLBACK } = await import('../../src/utils/accessControl.ts');
+    for (const lang of ['ko', 'en']) {
+      const pending = paymentMessage('refund_pending', lang);
+      assert.equal(pending, (lang === 'ko' ? '환불 요청을 접수했어요. 담당자가 처리해요.' :
+        "We've recorded your refund request. A person will handle it.") + ' ' + ADMIN_CONTACT_EMAIL_FALLBACK);
+      const confirmed = lang === 'ko' ? '결제 취소가 확인됐어요' : 'Payment cancellation confirmed';
+      assert.equal(paymentMessage('refunded', lang), confirmed);
+      for (const status of ['confirming', 'pending', 'paid', 'refund_pending', 'failed', 'cancelled', null]) {
+        const message = paymentMessage(status, lang);
+        assert.notEqual(message, confirmed);
+        assert.doesNotMatch(message, /자동 환불|auto.refund|refunded/i);
+      }
+      assert.match(paymentMessage('confirming', lang), /다시 결제하지|do not pay again/i);
+      assert.match(checkWaitMessage('submitted', false, lang), /접수.*확인|whether.*received/i);
+      assert.match(checkWaitMessage('in_review', true, lang), /담당자|person/i);
+    }
+    for (const amount of [null, undefined, NaN]) assert.equal(formatCheckPrice(amount), '–');
+    assert.equal(formatCheckPrice(0), '₩0');
+  });
+
+  it('re-reads the order on retry, never pays while confirming and reuses paid terms', async () => {
+    const { resolveCheckPayment } = await import('../../src/components/authenticity/authenticityAction.ts');
+    let checkouts = 0;
+    let status = 'confirming';
+    const read = async () => ({ order: { status, orderId: 'original', partnerId: 'legitgrails', turnaroundTier: 'express' as const, amountKrw: 23200 }, submissions: [] });
+    const open = async () => { checkouts += 1; return { orderId: 'second' }; };
+    assert.equal((await resolveCheckPayment(read, open)).blocked, true);
+    status = 'paid';
+    const retry = await resolveCheckPayment(read, open);
+    assert.equal(retry.orderId, 'original');
+    assert.equal(retry.partnerId, 'legitgrails');
+    assert.equal(retry.turnaroundTier, 'express');
+    assert.equal(checkouts, 0);
+    await assert.rejects(resolveCheckPayment(async () => { throw new Error('offline'); }, open));
+    assert.equal(checkouts, 0);
+  });
+});
