@@ -17,8 +17,17 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const originalFetch = globalThis.fetch;
 const originalLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const originalNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 let prevMemberId = 'guest';
 let prevScope = 'default';
+
+function setNavigatorOnline(online: boolean): void {
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { onLine: online },
+    configurable: true,
+    writable: true,
+  });
+}
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -83,6 +92,11 @@ afterEach(async () => {
     Object.defineProperty(globalThis, 'localStorage', originalLocalStorageDesc);
   } else {
     delete (globalThis as unknown as Record<string, unknown>).localStorage;
+  }
+  if (originalNavigatorDesc) {
+    Object.defineProperty(globalThis, 'navigator', originalNavigatorDesc);
+  } else {
+    delete (globalThis as unknown as Record<string, unknown>).navigator;
   }
 });
 
@@ -982,6 +996,455 @@ describe('vtonOneTryPerAsk client', () => {
       );
       assert.equal(calls408.filter((c) => c.method === 'POST').length, 1);
       assert.equal(calls408.filter((c) => c.method === 'GET').length, 6);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('remembers an ask skipped while offline and returns the picture on the next press with one POST', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const expectedResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OA==' };
+    const body = JSON.stringify({ slots: { top: { name: 'OfflineRemember' } } });
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (call.method === 'POST') {
+        if (calls.length === 1) {
+          setNavigatorOnline(false);
+          throw new TypeError('Failed to fetch');
+        }
+        return Response.json({ ok: true, compositeImageUrl: 'data:image/jpeg;base64,OB==' });
+      }
+      return Response.json({ job: { status: 'completed', result: expectedResult } });
+    }) as typeof fetch;
+
+    try {
+      setNavigatorOnline(true);
+      const first = await apiFetch<Record<string, unknown>>('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      assert.equal(first.fallbackReason, 'backend_unavailable');
+      assert.equal(calls.length, 1);
+      const firstAskId = parseBody(calls[0].body).askId as string;
+
+      setNavigatorOnline(true);
+      const second = await apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      assert.deepEqual(second, expectedResult);
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(calls.filter((c) => c.method === 'GET').length, 1);
+      assert.ok(calls[1].url.endsWith(`/vton/jobs/ask-${firstAskId.toLowerCase()}`));
+
+      // Once answered, the remembered ask is forgotten so a later press starts a new ask.
+      const third = await apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      assert.deepEqual(third, { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OB==' });
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 2);
+      assert.equal(calls.filter((c) => c.method === 'GET').length, 1);
+      assert.notEqual(parseBody(calls[2].body).askId, firstAskId);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('polls the remembered ask immediately on the second press when it is still running', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const expectedResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OC==' };
+    const body = JSON.stringify({ slots: { top: { name: 'StillRunning' } } });
+    let getCount = 0;
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (call.method === 'POST') {
+        throw new TypeError('Failed to fetch');
+      }
+      getCount += 1;
+      if (getCount <= 27) {
+        return Response.json({ job: { status: 'running' } });
+      }
+      return Response.json({ job: { status: 'completed', result: expectedResult } });
+    }) as typeof fetch;
+
+    try {
+      const firstPending = apiFetch<Record<string, unknown>>('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      await flushAsync();
+      t.mock.timers.tick(1_500);
+      await flushAsync();
+      for (let i = 0; i < 26; i += 1) {
+        t.mock.timers.tick(5_000);
+        await flushAsync();
+      }
+      const first = await firstPending;
+      assert.equal(first.fallbackReason, 'backend_unavailable');
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(getCount, 26);
+
+      const secondPending = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      await flushAsync();
+      assert.equal(getCount, 27);
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+
+      t.mock.timers.tick(5_000);
+      const second = await secondPending;
+      assert.deepEqual(second, expectedResult);
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(getCount, 28);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('gives up a remembered ask that never ends, so that the third press starts a new one', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const body = JSON.stringify({ slots: { top: { name: 'NeverEnds' } } });
+    let posts = 0;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (call.method !== 'POST') return Response.json({ job: { status: 'running' } });
+      posts += 1;
+      if (posts === 1) throw new TypeError('Failed to fetch');
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    const press = async () => {
+      let done = false;
+      const pending = apiFetch<Record<string, unknown>>('/vton/synthesize', { method: 'POST', body });
+      void pending.finally(() => {
+        done = true;
+      });
+      await flushAsync();
+      for (let i = 0; i < 140 && !done; i += 1) {
+        t.mock.timers.tick(1_000);
+        await flushAsync();
+      }
+      return pending;
+    };
+    try {
+      assert.equal((await press()).fallbackReason, 'backend_unavailable');
+      assert.equal((await press()).fallbackReason, 'backend_unavailable');
+      assert.equal(posts, 1);
+      assert.equal((await press()).ok, true);
+      assert.equal(posts, 2);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('keeps the remembered ask when state checks fail by connection and recovers on the next press', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const expectedResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OD==' };
+    const body = JSON.stringify({ slots: { top: { name: 'KeepOnConnErr' } } });
+    let getCount = 0;
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (call.method === 'POST') {
+        setNavigatorOnline(false);
+        throw new TypeError('Failed to fetch');
+      }
+      getCount += 1;
+      if (getCount <= 3) {
+        throw new TypeError('Failed to fetch');
+      }
+      return Response.json({ job: { status: 'completed', result: expectedResult } });
+    }) as typeof fetch;
+
+    try {
+      setNavigatorOnline(true);
+      const first = await apiFetch<Record<string, unknown>>('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      assert.equal(first.fallbackReason, 'backend_unavailable');
+
+      setNavigatorOnline(true);
+      const secondPending = apiFetch<Record<string, unknown>>('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      await flushAsync();
+      assert.equal(getCount, 1);
+      t.mock.timers.tick(5_000);
+      await flushAsync();
+      assert.equal(getCount, 2);
+      t.mock.timers.tick(5_000);
+      const second = await secondPending;
+      assert.equal(second.fallbackReason, 'backend_unavailable');
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(getCount, 3);
+
+      const third = await apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      assert.deepEqual(third, expectedResult);
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(getCount, 4);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('forgets the remembered ask and sends a new POST with a new askId when the state answers 404, failed, or non-network error', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const okResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OE==' };
+    const cases: Array<() => Response> = [
+      () => Response.json({ ok: false, error: 'not found' }, { status: 404 }),
+      () => Response.json({ job: { status: 'failed', errorMessage: 'boom', quotaRefunded: false } }),
+      () => Response.json({ error: 'forbidden' }, { status: 403 }),
+    ];
+
+    try {
+      for (const makeGetReply of cases) {
+        const calls: RecordedCall[] = [];
+        let postCount = 0;
+        const body = JSON.stringify({ slots: { top: { name: 'ForgetAndSendNew' } } });
+
+        globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+          const call = recordCall(url, init);
+          calls.push(call);
+          if (call.method === 'POST') {
+            postCount += 1;
+            if (postCount === 1) {
+              setNavigatorOnline(false);
+              throw new TypeError('Failed to fetch');
+            }
+            return Response.json(okResult);
+          }
+          return makeGetReply();
+        }) as typeof fetch;
+
+        setNavigatorOnline(true);
+        const first = await apiFetch<Record<string, unknown>>('/vton/synthesize', {
+          method: 'POST',
+          body,
+        });
+        assert.equal(first.fallbackReason, 'backend_unavailable');
+
+        setNavigatorOnline(true);
+        const second = await apiFetch('/vton/synthesize', {
+          method: 'POST',
+          body,
+        });
+        assert.deepEqual(second, okResult);
+        assert.deepEqual(
+          calls.map((c) => c.method),
+          ['POST', 'GET', 'POST']
+        );
+        assert.notEqual(parseBody(calls[2].body).askId, parseBody(calls[0].body).askId);
+      }
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('forgets the remembered ask and posts at once without a state question for another body', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const okResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OF==' };
+    const bodyA = JSON.stringify({ slots: { top: { name: 'BodyA' } } });
+    const bodyB = JSON.stringify({ slots: { top: { name: 'BodyB' } } });
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (calls.length === 1) {
+        setNavigatorOnline(false);
+        throw new TypeError('Failed to fetch');
+      }
+      return Response.json(okResult);
+    }) as typeof fetch;
+
+    try {
+      setNavigatorOnline(true);
+      await apiFetch('/vton/synthesize', { method: 'POST', body: bodyA });
+
+      setNavigatorOnline(true);
+      const second = await apiFetch('/vton/synthesize', { method: 'POST', body: bodyB });
+      assert.deepEqual(second, okResult);
+      assert.deepEqual(
+        calls.map((c) => c.method),
+        ['POST', 'POST']
+      );
+
+      // The old ask was forgotten, so repeating bodyA also skips GET.
+      await apiFetch('/vton/synthesize', { method: 'POST', body: bodyA });
+      assert.deepEqual(
+        calls.map((c) => c.method),
+        ['POST', 'POST', 'POST']
+      );
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('remembers nothing when cancelled by the member', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const okResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OG==' };
+    const body = JSON.stringify({ slots: { top: { name: 'Cancelled' } } });
+    const controller = new AbortController();
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (calls.length === 1) {
+        controller.abort();
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      return Response.json(okResult);
+    }) as typeof fetch;
+
+    try {
+      const first = await apiFetch<Record<string, unknown>>('/vton/synthesize', {
+        method: 'POST',
+        body,
+        signal: controller.signal,
+      });
+      assert.equal(first.fallbackReason, 'backend_unavailable');
+
+      const second = await apiFetch('/vton/synthesize', { method: 'POST', body });
+      assert.deepEqual(second, okResult);
+      assert.deepEqual(
+        calls.map((c) => c.method),
+        ['POST', 'POST']
+      );
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('asks nothing about the old ask for another member and forgets it', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const okResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OH==' };
+    const body = JSON.stringify({ slots: { top: { name: 'OtherMember' } } });
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (calls.length === 1) {
+        setNavigatorOnline(false);
+        throw new TypeError('Failed to fetch');
+      }
+      return Response.json(okResult);
+    }) as typeof fetch;
+
+    try {
+      setNavigatorOnline(true);
+      await apiFetch('/vton/synthesize', { method: 'POST', body });
+
+      setNavigatorOnline(true);
+      setCurrentDeviceMemberId('8');
+      setStoredToken('tok_member_8_222222222222');
+      const otherMemberAnswer = await apiFetch('/vton/synthesize', { method: 'POST', body });
+      assert.deepEqual(otherMemberAnswer, okResult);
+      assert.deepEqual(
+        calls.map((c) => c.method),
+        ['POST', 'POST']
+      );
+
+      // Returning to member 7 must also skip GET because the old ask was forgotten.
+      setCurrentDeviceMemberId('7');
+      setStoredToken('tok_member_7_111111111111');
+      await apiFetch('/vton/synthesize', { method: 'POST', body });
+      assert.deepEqual(
+        calls.map((c) => c.method),
+        ['POST', 'POST', 'POST']
+      );
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('treats a remembered ask older than 10 minutes as a normal new ask', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const okResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OI==' };
+    const body = JSON.stringify({ slots: { top: { name: 'Expired' } } });
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (calls.length === 1) {
+        setNavigatorOnline(false);
+        throw new TypeError('Failed to fetch');
+      }
+      return Response.json(okResult);
+    }) as typeof fetch;
+
+    try {
+      setNavigatorOnline(true);
+      await apiFetch('/vton/synthesize', { method: 'POST', body });
+
+      setNavigatorOnline(true);
+      t.mock.timers.tick(10 * 60 * 1_000 + 1);
+      const second = await apiFetch('/vton/synthesize', { method: 'POST', body });
+      assert.deepEqual(second, okResult);
+      assert.deepEqual(
+        calls.map((c) => c.method),
+        ['POST', 'POST']
+      );
+      assert.notEqual(parseBody(calls[1].body).askId, parseBody(calls[0].body).askId);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('does not remember an ask after a 404 answer during recovery', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const calls: RecordedCall[] = [];
+    const okResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OJ==' };
+    const body = JSON.stringify({ slots: { top: { name: 'NotRemembered404' } } });
+    let postCount = 0;
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (call.method === 'POST') {
+        postCount += 1;
+        if (postCount <= 2) throw new TypeError('Failed to fetch');
+        return Response.json(okResult);
+      }
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const firstPending = apiFetch<Record<string, unknown>>('/vton/synthesize', {
+        method: 'POST',
+        body,
+      });
+      await flushAsync();
+      t.mock.timers.tick(1_500);
+      await flushAsync();
+      t.mock.timers.tick(5_000);
+      const first = await firstPending;
+      assert.equal(first.fallbackReason, 'backend_unavailable');
+      assert.equal(postCount, 2);
+      assert.equal(calls.filter((c) => c.method === 'GET').length, 2);
+
+      const second = await apiFetch('/vton/synthesize', { method: 'POST', body });
+      assert.deepEqual(second, okResult);
+      assert.equal(postCount, 3);
+      assert.equal(calls.filter((c) => c.method === 'GET').length, 2);
     } finally {
       t.mock.timers.reset();
     }
