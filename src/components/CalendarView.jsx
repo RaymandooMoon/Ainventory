@@ -658,6 +658,7 @@ export default function CalendarView({
     if (inFlightRangesRef.current.has(inFlightKey)) return;
 
     const reqScopeEpoch = scopeEpochRef.current;
+    const reqReloadSeq = reloadSeqRef.current;
     const reqSeq = ++rangeSeqRef.current;
     const reqMonthKey = visibleRange.monthKey;
     const reqFrom = visibleRange.from;
@@ -683,6 +684,12 @@ export default function CalendarView({
           activeScopeKeyRef.current !== scopeKey ||
           scopeEpochRef.current !== reqScopeEpoch
         ) {
+          return;
+        }
+        if (reloadSeqRef.current !== reqReloadSeq) {
+          // A save, move, delete or refresh ran meanwhile: these rows may be older than that. Ask again.
+          inFlightRangesRef.current.delete(inFlightKey);
+          setRangeRetryNonce((n) => n + 1);
           return;
         }
         if (!result.ok) {
