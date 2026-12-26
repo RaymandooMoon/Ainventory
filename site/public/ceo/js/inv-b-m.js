@@ -56,18 +56,19 @@ Object.assign(cv.style,{position:'absolute',pointerEvents:'none',left:-SIDE+'px'
 list.style.position='relative';list.style.touchAction='pan-y pinch-zoom';list.append(cv);
 const tex=gl.createTexture();let ready=false,ok=false,dead=false,K=0,vis=false,raf=0,last=0,prev=0,lastDraw=0,u=0,uc=-1,vel=0,dbdt=0,xf=1,sw=0,swv=0,forced=null,stage=-1,idle=true,gen=0,T0=performance.now();
 const base=(document.currentScript?.dataset.atlas)||'img/';
-const load=async()=>{if(dead)return;const g=++gen,im=new Image();im.src=base+'b-atlas-'+(root.dataset.theme==='light'?'l':'d')+'.webp';try{await im.decode()}catch{return stop()}if(dead||g!==gen)return;
+const load=async()=>{if(dead)return;const g=++gen,im=new Image();im.src=base+'b-atlas-'+(root.dataset.theme==='light'?'l':'d')+'.webp';try{await im.decode()}catch{if(dead||g!==gen)return;return stop()}if(dead||g!==gen)return;
  const mx=gl.getParameter(gl.MAX_TEXTURE_SIZE);if(!mx||!im.naturalWidth||!im.naturalHeight||im.naturalWidth>mx||im.naturalHeight>mx)return stop();
  for(let n=0;n<16&&gl.getError()!==gl.NO_ERROR;n++);
  try{gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,im);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)}catch{return stop()}
  if(gl.getError()!==gl.NO_ERROR)return stop();
  ready=true;ok=false;size();kick()};
-const size=()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;if(!K)K=Math.min(devicePixelRatio||1,2);const W=Math.round(w*K),H=Math.round(h*K);if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}};
+const size=()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;if(!K)K=Math.min(devicePixelRatio||1,2);const W=Math.round(w*K),H=Math.round(h*K);if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;ok=false}};
+const shrink=()=>{const n=K>1.5?1.5:K>1?1:0;if(!n){stop();return false}K=n;size();return true};
 const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
 const prg=()=>{const b=list.getBoundingClientRect(),vh=innerHeight,y0=vh*.78,y1=vh*.42-b.height;return Math.min(1,Math.max(0,(y0-b.top)/(y0-y1)))};
 const cell=i=>[((i%COLS)*CW+.5)/AW,(Math.floor(i/COLS)*CH+.5)/AH,(CW-1)/AW,(CH-1)/AH];   /* half-texel inset avoids bleeding */
-const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight;if(!W||!H||W>cv.width||H>cv.height){stop();return false}
+const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight;if(!W||!H){stop();return false}if(W!==cv.width||H!==cv.height)return shrink()&&draw(now);
  if(!US){if(!gl.getProgramParameter(PS,gl.LINK_STATUS)||!gl.getProgramParameter(PR,gl.LINK_STATUS)){console.warn(gl.getProgramInfoLog(PS),gl.getProgramInfoLog(PR));stop();return false}
   US={};for(const n of['Q','RES','PV','RO','S','A','B','MX','SIM','EF'])US[n]=gl.getUniformLocation(PS,n);UR={};for(const n of['RES','SC','DK','AX','CY','FG'])UR[n]=gl.getUniformLocation(PR,n)}
  const SC=H/2,AX=W/2/SC-14*K/SC-.064,freeHalf=W/2/SC-18*K/SC,GS=Math.min(1.02,Math.max(.68,freeHalf/1.40)),hwT=.41*GS,hwC=.49*GS,sum=4*hwT+2*hwC;
@@ -86,7 +87,7 @@ const draw=now=>{if(dead||!ready||!cv.width||!cv.height)return false;const W=gl.
   const px=W/2+x*SC,hw=CW/CH*SC*GS;if(px+hw<0||px-hw>W)continue;                       /* quad = one baked cell, scaled by GS about the rail point */
   gl.uniform2f(US.PV,px,cy);gl.uniform4f(US.Q,px-hw,cy-(RY-VC+1)*SC*GS,px+hw,cy+(1-RY+VC)*SC*GS);gl.uniform1f(US.RO,-ro);gl.uniform4fv(US.A,A);gl.uniform4fv(US.B,B);gl.uniform1f(US.MX,mx);gl.uniform1f(US.SIM,sim);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
  const ry0=Math.floor(cy);gl.useProgram(PR);gl.uniform1f(UR.FG,1);gl.enable(gl.SCISSOR_TEST);gl.scissor(0,ry0,W,Math.ceil(cy+RR*SC)-ry0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);   /* upper half of rail over the back hooks */
- if(!ok){if(gl.getError()!==gl.NO_ERROR||gl.drawingBufferWidth!==W||gl.drawingBufferHeight!==H){stop();return false}ok=true}
+ if(!ok){if(gl.getError()!==gl.NO_ERROR){stop();return false}const rw=gl.drawingBufferWidth,rh=gl.drawingBufferHeight;if(rw!==cv.width||rh!==cv.height){if(!rw||!rh){stop();return false}return shrink()&&draw(now)}ok=true}
  cv.style.visibility='';if(!list.classList.contains('rail3d'))list.classList.add('rail3d');const st=uc<.33?0:uc<.67?1:2;if(st!==stage){stage=st;items.forEach((li,i)=>li.classList.toggle('on',i===st))}return true};
 const iv=[];let slow=0;
 const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
