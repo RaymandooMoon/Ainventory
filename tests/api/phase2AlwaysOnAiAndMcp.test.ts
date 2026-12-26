@@ -14,8 +14,10 @@ process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 process.env.POSSESSION_PROOF_SECRET = ['phase2', 'api', 'test', 'hmac', 'key'].join('-');
 process.env.AI_CREDENTIAL_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
-// Ensure GEMINI_API_KEY is unset so Managed AI uses deterministic offline stylist cleanly in tests
+// Ensure Gemini keys are unset so Managed AI uses deterministic offline stylist cleanly in tests
 delete process.env.GEMINI_API_KEY;
+delete process.env.GOOGLE_API_KEY;
+delete process.env.GOOGLE_GENAI_API_KEY;
 
 const [{ default: express }, { createApiRouter }, { mountMcpAndOAuthRoutes }, { consumeManagedAiCredit }, dbMod] =
   await Promise.all([
@@ -41,6 +43,11 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
   const db = dbMod.default;
   const originalFetch = globalThis.fetch;
   let openRouterChatCalls = 0;
+  let geminiChatCalls = 0;
+  let geminiFailNext = false;
+  let geminiDelayMs = 0;
+  let lastGeminiSystemPrompt = '';
+  let lastGeminiReplyText = '오늘은 Loro Piana Knit [#1] 조합을 추천합니다.';
 
   async function registerUser(email: string, displayName: string): Promise<TestUser> {
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
@@ -81,8 +88,8 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
       .prepare(
         `INSERT INTO garments (
           closet_owner, name, category, subcategory, brand, color_name, color_hex,
-          fabric, seasons, price, wear_count, possession_verified, image_url
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          fabric, seasons, price, wear_count, status, possession_verified, image_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         user.defaultCloset,
@@ -96,6 +103,7 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
         overrides.seasons || '["겨울"]',
         overrides.price ?? 4200000,
         overrides.wear_count ?? 4,
+        overrides.status ?? 'active',
         overrides.possession_verified ?? 1,
         overrides.image_url || '/assets/garments/demo-coat.webp'
       );
@@ -127,6 +135,28 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
                 },
               },
             ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (targetUrl.startsWith('https://generativelanguage.googleapis.com/')) {
+        geminiChatCalls += 1;
+        const body = JSON.parse(String(init?.body || '{}')) as {
+          systemInstruction?: { parts?: Array<{ text?: string }> };
+        };
+        lastGeminiSystemPrompt = String(body?.systemInstruction?.parts?.[0]?.text || '');
+        if (geminiDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, geminiDelayMs));
+        }
+        if (geminiFailNext) {
+          return new Response(JSON.stringify({ error: { message: 'upstream error' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: lastGeminiReplyText }] } }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
@@ -313,32 +343,125 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     assert.equal(rowAfterDelete, undefined);
   });
 
-  it('debits Managed AI Credits atomically on closet-chat and returns 402 when exhausted', async () => {
+  it('refunds Managed AI Credits when no AI call runs, honors geminiClient key fallbacks, debits on AI calls, and returns 402 when exhausted', async () => {
     const user = await registerUser('phase2-credits@example.com', 'Credit User');
-    await seedGarment(user, { name: 'Loro Piana Knit', category: 'top', brand: 'Loro Piana', price: 1800000 });
+    const knitId = await seedGarment(user, { name: 'Loro Piana Knit', category: 'top', brand: 'Loro Piana', price: 1800000 });
     await seedGarment(user, { name: 'Charcoal Wool Slacks', category: 'bottom', brand: 'COS', price: 190000 });
 
-    const chatRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${user.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ message: '오늘 출근 코디 알려줘', weather: { tempC: 15 } }),
-    });
-    assert.equal(chatRes.status, 200);
-    const chatData = (await chatRes.json()) as {
-      ok: boolean;
-      providerUsed: string;
-      creditsCharged: number;
-      creditsRemaining: number;
-      suggestedGarmentIds: number[];
-    };
-    assert.equal(chatData.ok, true);
-    assert.equal(chatData.providerUsed, 'managed_atelier_stylist');
-    assert.equal(chatData.creditsCharged, 1);
-    assert.equal(chatData.creditsRemaining, 9);
-    assert.ok(chatData.suggestedGarmentIds.length >= 1);
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevGeminiKey = process.env.GEMINI_API_KEY;
+    const prevGoogleKey = process.env.GOOGLE_API_KEY;
+    const prevGenAiKey = process.env.GOOGLE_GENAI_API_KEY;
+
+    try {
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GOOGLE_API_KEY;
+      delete process.env.GOOGLE_GENAI_API_KEY;
+      geminiChatCalls = 0;
+      geminiFailNext = false;
+      geminiDelayMs = 0;
+      lastGeminiReplyText = `오늘은 Loro Piana Knit [#${knitId}] 조합을 추천합니다.`;
+
+      // 1. No key configured: returns rule-based answer flagged with answeredBy='rules' and 0 net credits charged
+      const chatRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: '오늘 출근 코디 알려줘', weather: { tempC: 15 } }),
+      });
+      assert.equal(chatRes.status, 200);
+      const chatData = (await chatRes.json()) as {
+        ok: boolean;
+        answeredBy?: string;
+        providerUsed: string;
+        creditsCharged: number;
+        creditsRemaining: number;
+        suggestedGarmentIds: number[];
+        sessionId: string;
+      };
+      assert.equal(chatData.ok, true);
+      assert.equal(chatData.answeredBy, 'rules');
+      assert.equal(chatData.providerUsed, 'managed_atelier_stylist');
+      assert.equal(chatData.creditsCharged, 0);
+      assert.equal(chatData.creditsRemaining, 10);
+      assert.equal(geminiChatCalls, 0);
+      assert.ok(chatData.suggestedGarmentIds.length >= 1);
+
+      // Stored history retains providerUsed so the screen can keep showing the rules label on reload
+      const histRes = await fetch(
+        `${baseUrl}/api/ai/closet-chat/sessions/${encodeURIComponent(chatData.sessionId)}`,
+        { headers: { Authorization: `Bearer ${user.token}` } }
+      );
+      assert.equal(histRes.status, 200);
+      const histBody = (await histRes.json()) as { messages: Array<{ role: string; providerUsed?: string }> };
+      const assistantHist = histBody.messages.find((m) => m.role === 'assistant');
+      assert.equal(assistantHist?.providerUsed, 'managed_atelier_stylist');
+
+      // 2. GOOGLE_API_KEY fallback (same lookup order as server/geminiClient.js) calls AI and debits 1 credit
+      process.env.NODE_ENV = 'development';
+      process.env.GOOGLE_API_KEY = 'synthetic-google-api-key';
+      const aiRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: '오늘 출근 코디 알려줘', weather: { tempC: 15 } }),
+      });
+      assert.equal(aiRes.status, 200);
+      const aiData = (await aiRes.json()) as {
+        ok: boolean;
+        answeredBy?: string;
+        providerUsed: string;
+        creditsCharged: number;
+        creditsRemaining: number;
+      };
+      assert.equal(aiData.ok, true);
+      assert.equal(aiData.answeredBy, 'ai');
+      assert.equal(aiData.providerUsed, 'managed_gemini');
+      assert.equal(aiData.creditsCharged, 1);
+      assert.equal(aiData.creditsRemaining, 9);
+      assert.equal(geminiChatCalls, 1);
+
+      // 3. Upstream failure with GOOGLE_GENAI_API_KEY falls back to rules and refunds the credit
+      delete process.env.GOOGLE_API_KEY;
+      process.env.GOOGLE_GENAI_API_KEY = 'synthetic-genai-api-key';
+      geminiFailNext = true;
+      const failRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: '비 오는 날 코디 알려줘', weather: { tempC: 12 } }),
+      });
+      assert.equal(failRes.status, 200);
+      const failData = (await failRes.json()) as {
+        ok: boolean;
+        answeredBy?: string;
+        providerUsed: string;
+        creditsCharged: number;
+        creditsRemaining: number;
+      };
+      assert.equal(failData.ok, true);
+      assert.equal(failData.answeredBy, 'rules');
+      assert.equal(failData.providerUsed, 'managed_atelier_stylist');
+      assert.equal(failData.creditsCharged, 0);
+      assert.equal(failData.creditsRemaining, 9);
+    } finally {
+      geminiFailNext = false;
+      geminiDelayMs = 0;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGeminiKey;
+      if (prevGoogleKey === undefined) delete process.env.GOOGLE_API_KEY;
+      else process.env.GOOGLE_API_KEY = prevGoogleKey;
+      if (prevGenAiKey === undefined) delete process.env.GOOGLE_GENAI_API_KEY;
+      else process.env.GOOGLE_GENAI_API_KEY = prevGenAiKey;
+    }
 
     // Exhaust remaining 9 credits via service and confirm 402 AI_CREDITS_EXHAUSTED
     const exhaustOutcome = await consumeManagedAiCredit(db, {
@@ -362,6 +485,67 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
     assert.equal(exhaustedRes.status, 402);
     const exhaustedBody = (await exhaustedRes.json()) as { code: string };
     assert.equal(exhaustedBody.code, 'AI_CREDITS_EXHAUSTED');
+  });
+
+  it('excludes donated, sold, and archived garments from the closet list sent to Closet AI', async () => {
+    const user = await registerUser('phase2-active-only@example.com', 'Active Only User');
+    const activeId = await seedGarment(user, { name: 'Active Navy Coat', category: 'outer', status: 'active' });
+    const donatedId = await seedGarment(user, { name: 'Donated Green Coat', category: 'outer', status: 'donated' });
+    const soldId = await seedGarment(user, { name: 'Sold Red Knit', category: 'top', status: ' Sold ' });
+    const archivedId = await seedGarment(user, { name: 'Archived Yellow Slacks', category: 'bottom', status: 'ARCHIVED' });
+
+    const ruleRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${user.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ message: '코디 추천해줘', lang: 'ko' }),
+    });
+    assert.equal(ruleRes.status, 200);
+    const ruleData = (await ruleRes.json()) as {
+      closetItemCount: number;
+      suggestedGarmentIds: number[];
+      reply: string;
+    };
+    assert.equal(ruleData.closetItemCount, 1);
+    assert.deepEqual(ruleData.suggestedGarmentIds, [activeId]);
+    for (const excludedId of [donatedId, soldId, archivedId]) {
+      assert.equal(ruleData.suggestedGarmentIds.includes(excludedId), false);
+    }
+    assert.equal(ruleData.reply.includes('Donated Green Coat'), false);
+    assert.equal(ruleData.reply.includes('Sold Red Knit'), false);
+    assert.equal(ruleData.reply.includes('Archived Yellow Slacks'), false);
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevGeminiKey = process.env.GEMINI_API_KEY;
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.GEMINI_API_KEY = 'synthetic-active-filter-key';
+      lastGeminiSystemPrompt = '';
+      lastGeminiReplyText = `Active Navy Coat [#${activeId}] 추천해요.`;
+      geminiFailNext = false;
+      geminiDelayMs = 0;
+
+      const aiRes = await fetch(`${baseUrl}/api/ai/closet-chat`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: '코디 추천해줘', lang: 'ko' }),
+      });
+      assert.equal(aiRes.status, 200);
+      assert.equal(lastGeminiSystemPrompt.includes('Active Navy Coat'), true);
+      assert.equal(lastGeminiSystemPrompt.includes('Donated Green Coat'), false);
+      assert.equal(lastGeminiSystemPrompt.includes('Sold Red Knit'), false);
+      assert.equal(lastGeminiSystemPrompt.includes('Archived Yellow Slacks'), false);
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGeminiKey;
+    }
   });
 
   it('completes full Track D Remote MCP Server OAuth 2.1 + PKCE S256 + DCR + Streamable HTTP RPC + Revocation flow', async () => {
@@ -752,15 +936,31 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
       subscriptionTier: 'free',
       role: 'member',
     });
-    const parallelResponses = await Promise.all(
-      [1, 2, 3, 4].map((n) =>
-        fetch(`${baseUrl}/api/ai/closet-chat`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${userA.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: `동시 요청 ${n}` }),
-        })
-      )
-    );
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevGeminiKey = process.env.GEMINI_API_KEY;
+    let parallelResponses: Response[];
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.GEMINI_API_KEY = 'synthetic-race-key';
+      geminiFailNext = false;
+      geminiDelayMs = 25;
+      lastGeminiReplyText = 'Private A Coat 조합을 추천합니다.';
+      parallelResponses = await Promise.all(
+        [1, 2, 3, 4].map((n) =>
+          fetch(`${baseUrl}/api/ai/closet-chat`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${userA.token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: `동시 요청 ${n}` }),
+          })
+        )
+      );
+    } finally {
+      geminiDelayMs = 0;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGeminiKey;
+    }
     const statuses = parallelResponses.map((r) => r.status).sort();
     assert.deepEqual(statuses, [200, 402, 402, 402], 'Exactly 1 concurrent chat should succeed with 1 remaining credit');
   });

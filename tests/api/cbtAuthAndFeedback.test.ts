@@ -1184,4 +1184,177 @@ describe('CBT Auth Mailer, DB-Backed OTP/Reset, Invite Gate, Admin Fixes & CBT F
       delete process.env.CBT_BATCH_API_TOKEN;
     }
   });
+
+  it('strips route query values and hash fragments and masks expanded diagnostics secrets in storage, reads, and P0 mail', async () => {
+    const batchToken = ['cbt', 'privacy', 'batch', '01'].join('_');
+    const prevBatch = process.env.CBT_BATCH_API_TOKEN;
+    const prevResend = process.env.RESEND_API_KEY;
+    process.env.CBT_BATCH_API_TOKEN = batchToken;
+    process.env.RESEND_API_KEY = ['unit', 'resend', 'privacy', '04'].join('_');
+    capturedEmails.length = 0;
+
+    const fakeCode = ['oauth', 'code', 'val', '5555'].join('_');
+    const fakeBareToken = ['tok', 'val', '6666'].join('_');
+    const fakeAccessToken = ['at', 'live', 'secret', '1111'].join('_');
+    const fakeRefreshToken = ['rt', 'live', 'secret', '2222'].join('_');
+    const fakeIdToken = ['it', 'live', 'secret', '3333'].join('_');
+    const fakeApiKey = ['my', 'api', 'key', 'val', '9876'].join('_');
+    const fakeSecret = ['srv', 'secret', 'val', '4444'].join('_');
+    const fakeJwt = [
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+      'eyJzdWIiOiJ1c2VyXzQyIn0',
+      'sigPart987654',
+    ].join('.');
+    const fakeBasicValue = 'dXNlcjpwYXNzd29yZDEyMw==';
+    const fakeEmail = 'person@example.com';
+
+    try {
+      const submitRes = await fetch(`${baseUrl}/api/cbt/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: 'crash',
+          message: '로그인 복귀 후 화면이 멈춥니다.',
+          route: `https://ainvtry.com/auth/callback?code=${fakeCode}&token=${fakeBareToken}&email=${fakeEmail}#access_token=${fakeAccessToken}&state=hashStateVal`,
+          diagnostics: {
+            url: `https://ainvtry.com/login?code=${fakeCode}&email=${fakeEmail}#id_token=${fakeIdToken}`,
+            source: `https://ainvtry.com/assets/app.js?v=2&token=${fakeBareToken}#fragSecret`,
+            route: `/app#studio?token=${fakeBareToken}`,
+            token: fakeBareToken,
+            access_token: fakeAccessToken,
+            refresh_token: fakeRefreshToken,
+            id_token: fakeIdToken,
+            api_key: fakeApiKey,
+            secret: fakeSecret,
+            code: fakeCode,
+            authCode: fakeCode,
+            statusCode: 500,
+            error_code: 'NETWORK_TIMEOUT',
+            barcode: '8801234567890',
+            tokenizer: 'wordpiece',
+            recommendation: 'check network',
+            notes: [
+              'recommendation renderTarget basic settings',
+              `GET /api/me?token=${fakeBareToken}&email=${fakeEmail}#hash=${fakeSecret}`,
+              `access_token=${fakeAccessToken} refresh_token=${fakeRefreshToken} id_token=${fakeIdToken}`,
+              `api_key=${fakeApiKey} secret=${fakeSecret} code=${fakeCode} token=${fakeBareToken}`,
+              `Basic ${fakeBasicValue}`,
+              fakeJwt,
+              'status_code=500 barcode=8801234567890',
+            ].join(' '),
+          },
+        }),
+      });
+      assert.equal(submitRes.status, 201);
+      const created = (await submitRes.json()) as { ok: boolean; id: number };
+      assert.equal(created.ok, true);
+
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const dbRow = (await dbMod.default
+        .prepare('SELECT route, diagnostics_json FROM cbt_feedback_reports WHERE id = ?')
+        .get(created.id)) as { route: string; diagnostics_json: string };
+      assert.equal(dbRow.route, '/auth/callback?code&token&email');
+      assert.ok(!dbRow.route.includes('#'));
+
+      const detailRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${created.id}`, {
+        headers: { Authorization: `Bearer ${batchToken}` },
+      });
+      assert.equal(detailRes.status, 200);
+      const detail = (await detailRes.json()) as {
+        report: { route: string; diagnostics: Record<string, unknown> };
+      };
+      assert.equal(detail.report.route, '/auth/callback?code&token&email');
+
+      const diag = detail.report.diagnostics;
+      assert.equal(diag.url, '/login?code&email');
+      assert.equal(diag.source, '/assets/app.js?v&token');
+      assert.equal(diag.route, '/app');
+
+      for (const secretKey of [
+        'token',
+        'access_token',
+        'refresh_token',
+        'id_token',
+        'api_key',
+        'secret',
+        'code',
+        'authCode',
+      ]) {
+        assert.equal(diag[secretKey], '[REDACTED]', `Expected key ${secretKey} to be redacted`);
+      }
+
+      assert.equal(diag.statusCode, 500);
+      assert.equal(diag.error_code, 'NETWORK_TIMEOUT');
+      assert.equal(diag.barcode, '8801234567890');
+      assert.equal(diag.tokenizer, 'wordpiece');
+      assert.equal(diag.recommendation, 'check network');
+
+      const notes = String(diag.notes || '');
+      assert.ok(notes.includes('recommendation renderTarget basic settings'));
+      assert.ok(notes.includes('GET /api/me?token&email'));
+      assert.ok(notes.includes('status_code=500 barcode=8801234567890'));
+      assert.ok(notes.includes('Basic [REDACTED]'));
+      assert.ok(notes.includes('[REDACTED_JWT]'));
+
+      const forbiddenValues = [
+        fakeCode,
+        fakeBareToken,
+        fakeAccessToken,
+        fakeRefreshToken,
+        fakeIdToken,
+        fakeApiKey,
+        fakeSecret,
+        fakeJwt,
+        fakeBasicValue,
+        fakeEmail,
+        'hashStateVal',
+        'fragSecret',
+      ];
+      for (const secretVal of forbiddenValues) {
+        assert.ok(!dbRow.diagnostics_json.includes(secretVal), `DB diagnostics leaked ${secretVal}`);
+        assert.ok(!notes.includes(secretVal), `Diagnostic notes leaked ${secretVal}`);
+      }
+
+      const alertMail = capturedEmails.find((m) => m.body.subject.includes(`[iNVTRY CBT P0] #${created.id}`));
+      assert.ok(alertMail, 'Expected immediate P0 alert email');
+      assert.ok(alertMail.body.subject.includes('/auth/callback?code&token&email'));
+      assert.ok(alertMail.body.text.includes('/auth/callback?code&token&email'));
+      const mailBlob = `${alertMail.body.subject}\n${alertMail.body.text}\n${alertMail.body.html}`;
+      for (const secretVal of forbiddenValues) {
+        assert.ok(!mailBlob.includes(secretVal), `Alert email leaked ${secretVal}`);
+      }
+
+      // Legacy DB row containing raw route query/hash and unmasked diagnostics is also sanitized on read
+      const nowIso = new Date().toISOString();
+      const legacyInsert = await dbMod.default
+        .prepare(
+          `INSERT INTO cbt_feedback_reports (
+             category, severity, message, route, diagnostics_json, status, notified_immediately, created_at, updated_at
+           ) VALUES ('bug', 'normal', 'legacy', ?, ?, 'new', 0, ?, ?)`
+        )
+        .run(
+          `/old/path?code=${fakeCode}&email=${fakeEmail}#access_token=${fakeAccessToken}`,
+          JSON.stringify({ url: `https://ainvtry.com/legacy?token=${fakeBareToken}#frag`, secret: fakeSecret }),
+          nowIso,
+          nowIso
+        );
+      const legacyId = Number(legacyInsert.lastInsertRowid);
+      const legacyRes = await fetch(`${baseUrl}/api/admin/cbt-feedback/${legacyId}`, {
+        headers: { Authorization: `Bearer ${batchToken}` },
+      });
+      assert.equal(legacyRes.status, 200);
+      const legacyBody = (await legacyRes.json()) as {
+        report: { route: string; diagnostics: Record<string, unknown> };
+      };
+      assert.equal(legacyBody.report.route, '/old/path?code&email');
+      assert.equal(legacyBody.report.diagnostics.url, '/legacy?token');
+      assert.equal(legacyBody.report.diagnostics.secret, '[REDACTED]');
+    } finally {
+      if (prevBatch === undefined) delete process.env.CBT_BATCH_API_TOKEN;
+      else process.env.CBT_BATCH_API_TOKEN = prevBatch;
+      if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResend;
+    }
+  });
 });

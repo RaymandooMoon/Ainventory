@@ -33,7 +33,7 @@ import { analyzeShoppingCandidate } from '../engine.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
-import { areUploadsUsableInCloset, findReadableUploadRow } from '../uploadAccess.js';
+import { findReadableUploadRow } from '../uploadAccess.js';
 
 const CURRENT_MEMBER_SQL = `EXISTS (
   SELECT 1 FROM closet_members cm
@@ -57,6 +57,23 @@ export function registerShoppingRoutes(router, deps) {
     buildClosetInClause,
     canWriteClosetOwner,
   } = deps;
+
+  /**
+   * @param {unknown} raw
+   * @returns {number | null}
+   */
+  function parsePositiveSafeIntId(raw) {
+    if (typeof raw === 'number') {
+      return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!/^\d+$/.test(trimmed)) return null;
+      const num = Number(trimmed);
+      return Number.isSafeInteger(num) && num > 0 ? num : null;
+    }
+    return null;
+  }
 
   // Offline Shopping Assistant (Supports both authenticated users AND read-only X-Demo-Mode: sample!)
   router.post('/shopping/analyze', async (req, res) => {
@@ -108,12 +125,25 @@ export function registerShoppingRoutes(router, deps) {
     } = req.body || {};
 
     const imageSource = image_data || image_url;
-    const uploadRes = await saveDataUrlImage(
-      imageSource,
-      closetOwner,
-      '/seed/store-navy-sweater.jpg',
-      { persistToDisk: shouldPersistHistory }
-    );
+    // A garment the member can see now, such as one on their own wishlist, can be compared with
+    // another of their closets.
+    const storedPictureUrl =
+      !isSampleGuestMode &&
+      Number(req.user?.id) > 0 &&
+      typeof imageSource === 'string' &&
+      imageSource.trim().startsWith('/uploads/') &&
+      (await findReadableUploadRow(
+        db,
+        [closetOwner, ...(req.userClosetAuth?.allReadable || [])],
+        imageSource.trim()
+      ))
+        ? imageSource.trim()
+        : null;
+    const uploadRes = storedPictureUrl
+      ? { ok: true, url: storedPictureUrl }
+      : await saveDataUrlImage(imageSource, closetOwner, '/seed/store-navy-sweater.jpg', {
+          persistToDisk: shouldPersistHistory,
+        });
     if (!uploadRes.ok) {
       return res.status(uploadRes.status).json({ error: uploadRes.error });
     }
@@ -276,15 +306,17 @@ export function registerShoppingRoutes(router, deps) {
           db,
           buildClosetWriteOptions(req, closetOwner, 'editor'),
           async (conn) => {
-            if (!newlyUploadedUrl && !(await areUploadsUsableInCloset(conn, closetOwner, [savedUrl]))) {
+            const readableNow = [closetOwner, ...(closetAuth?.allReadable || [])];
+            if (storedPictureUrl && !(await findReadableUploadRow(conn, readableNow, storedPictureUrl))) {
               throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
             }
             const insert = await conn
               .prepare(`
                 INSERT INTO shopping_checks (
                   closet_owner, image_url, candidate_name, category, subcategory,
-                  color_name, color_hex, price, verdict, similar_count, max_similarity, decision
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided')
+                  color_name, color_hex, price, verdict, similar_count, max_similarity, decision,
+                  picture_released
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'undecided', ?)
               `)
               .run(
                 closetOwner,
@@ -297,7 +329,9 @@ export function registerShoppingRoutes(router, deps) {
                 cleanPrice,
                 analysis.verdict,
                 analysis.similarCount,
-                analysis.maxSimilarity
+                analysis.maxSimilarity,
+                // Another record owns a stored picture. The check shows it as long as that record does.
+                storedPictureUrl ? 1 : 0
               );
             return insert.lastInsertRowid;
           }
@@ -351,7 +385,7 @@ export function registerShoppingRoutes(router, deps) {
     // A picture that left the closet with its garment is shown as the studio image.
     const readableClosets = [...authz.closets, ...(req.userClosetAuth?.allReadable || [])];
     const history = [];
-    for (const { picture_released: _released, ...row } of rows) {
+    for (const { picture_released: _released, was_bought: _wasBought, ...row } of rows) {
       const imageUrl = String(row.image_url || '');
       const hidden =
         imageUrl.startsWith('/uploads/') &&
@@ -371,13 +405,33 @@ export function registerShoppingRoutes(router, deps) {
     requirePermission('shopping:write'),
     async (req, res) => {
     const { checkId, decision, addToCloset = false, brand = '' } = req.body || {};
-    const check = await db.prepare('SELECT * FROM shopping_checks WHERE id = ?').get(Number(checkId));
+    const parsedCheckId = parsePositiveSafeIntId(checkId);
+    if (parsedCheckId === null) {
+      return res.status(400).json({
+        error: '판독 기록 번호를 올바른 양의 정수로 입력해 주세요.',
+        errorEn: 'Please provide a valid positive integer checkId.',
+        code: 'INVALID_CHECK_ID',
+      });
+    }
+    const check = await db.prepare('SELECT * FROM shopping_checks WHERE id = ?').get(parsedCheckId);
     if (!check) return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, check.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 쇼핑 판독 기록은 변경할 수 없습니다.' });
     }
 
     const safeDecision = String(decision || 'undecided').trim().slice(0, 32);
+    const normalizedDecision = safeDecision.toLowerCase();
+    const isSkipDecision = normalizedDecision === 'passed' || normalizedDecision === 'skip';
+    const shouldAddToCloset = Boolean(addToCloset);
+    if (isSkipDecision && shouldAddToCloset) {
+      return res.status(409).json({
+        error: '안 산 옷으로 기록하면서 옷장에 추가할 수 없어요.',
+        errorEn: 'Cannot mark a check as skipped while adding it to your closet.',
+        code: 'SHOPPING_DECISION_CONFLICT',
+      });
+    }
+    const persistedDecision =
+      shouldAddToCloset && normalizedDecision !== 'buy' ? 'bought' : safeDecision;
 
     let decisionOutcome;
     try {
@@ -385,8 +439,9 @@ export function registerShoppingRoutes(router, deps) {
         db,
         buildClosetWriteOptions(req, check.closet_owner, 'editor'),
         async (conn) => {
+          const checkLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
           const freshCheck = await conn
-            .prepare('SELECT * FROM shopping_checks WHERE id = ?')
+            .prepare(`SELECT * FROM shopping_checks WHERE id = ?${checkLockClause}`)
             .get(check.id);
           if (!freshCheck) return { notFound: true, createdGarment: null };
           if (freshCheck.closet_owner !== check.closet_owner) {
@@ -397,12 +452,19 @@ export function registerShoppingRoutes(router, deps) {
             );
           }
 
-          await conn.prepare('UPDATE shopping_checks SET decision = ? WHERE id = ?').run(
-            safeDecision,
+          // Kept on the check itself, so a later "skipped" can't turn it into a new one.
+          const isBought = (value) =>
+            ['buy', 'bought'].includes(String(value || '').trim().toLowerCase());
+          const wasBought = Number(freshCheck.was_bought) === 1 || isBought(freshCheck.decision);
+          if (shouldAddToCloset && wasBought) return { alreadyAdded: true, createdGarment: null };
+
+          await conn.prepare('UPDATE shopping_checks SET decision = ?, was_bought = ? WHERE id = ?').run(
+            persistedDecision,
+            wasBought || isBought(persistedDecision) ? 1 : 0,
             freshCheck.id
           );
 
-          if (!addToCloset) return { notFound: false, createdGarment: null };
+          if (!shouldAddToCloset) return { notFound: false, wasBought, createdGarment: null };
 
           // The picture may have left with a garment since the check was saved.
           const checkImageUrl = String(freshCheck.image_url || '');
@@ -458,12 +520,20 @@ export function registerShoppingRoutes(router, deps) {
     if (decisionOutcome.notFound) {
       return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
     }
+    if (decisionOutcome.alreadyAdded) {
+      return res.status(409).json({
+        error: '이미 산 옷으로 기록했어요.',
+        errorEn: 'This check is already marked as bought.',
+        code: 'SHOPPING_ALREADY_BOUGHT',
+      });
+    }
     const createdGarment = decisionOutcome.createdGarment;
 
     let xpAward = null;
-    const normalizedDecision = safeDecision.toLowerCase();
     if (
-      (normalizedDecision === 'passed' || normalizedDecision === 'skip') &&
+      isSkipDecision &&
+      // Correcting "bought" to "skipped" is fine, but it earns nothing.
+      !decisionOutcome.wasBought &&
       Number(req.user?.id) > 0 &&
       req.user?.role !== SITE_DEMO_ROLE_CODE
     ) {

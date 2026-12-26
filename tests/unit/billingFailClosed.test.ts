@@ -37,19 +37,21 @@ describe('Unit: Billing Webhook & Payment Verification Fail-Closed Policy (C-02)
     process.env.ALLOW_BILLING_SANDBOX = 'true';
 
     const payload = { eventId: 'evt_prod_1', type: 'Transaction.Paid', orderId: 'invtry_1' };
-    assert.equal(verifyPortoneWebhookSignature(payload, ''), false);
-    assert.equal(verifyPortoneWebhookSignature(payload, 'fake-sig'), false);
+    const rawPayload = Buffer.from(JSON.stringify(payload), 'utf8');
+    assert.equal(verifyPortoneWebhookSignature(rawPayload, ''), false);
+    assert.equal(verifyPortoneWebhookSignature(rawPayload, 'fake-sig'), false);
 
-    // Valid secret + matching HMAC succeeds; mismatched HMAC fails
+    // Valid secret + matching HMAC over raw bytes succeeds; mismatched HMAC or object input fails
     const secret = 'test-webhook-secret-value';
     process.env.PORTONE_WEBHOOK_SECRET = secret;
     const validHmac = crypto
       .createHmac('sha256', secret)
-      .update(JSON.stringify(payload))
+      .update(rawPayload)
       .digest('hex');
-    assert.equal(verifyPortoneWebhookSignature(payload, validHmac), true);
-    assert.equal(verifyPortoneWebhookSignature(payload, `sha256=${validHmac}`), true);
-    assert.equal(verifyPortoneWebhookSignature(payload, '0'.repeat(64)), false);
+    assert.equal(verifyPortoneWebhookSignature(rawPayload, validHmac), true);
+    assert.equal(verifyPortoneWebhookSignature(rawPayload, `sha256=${validHmac}`), true);
+    assert.equal(verifyPortoneWebhookSignature(rawPayload, '0'.repeat(64)), false);
+    assert.equal(verifyPortoneWebhookSignature(payload, validHmac), false);
   });
 
   it('blocks sandbox payment approval in production unless ALLOW_BILLING_SANDBOX=true is explicitly enabled', async () => {
