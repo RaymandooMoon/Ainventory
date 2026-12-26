@@ -262,3 +262,28 @@ test('[UPM-HQ-02] no HQ server module can reach the production executor', () => 
     assert.doesNotMatch(source, /officePlatformExecutor|executeApprovedAction|officePlatformRouter/, file);
   }
 });
+
+test('[UPM-OPS-06] a key can ask for a decision but only a signed-in operator can give one', async () => {
+  const operator = { 'x-test-operator': '1' };
+  const office = await startOffice({
+    resolveOperatorSession: async (req: { headers?: Record<string, string> }) => ({ ok: req.headers?.['x-test-operator'] === '1' }),
+  });
+  try {
+    const id = await office.request('invtry-hq', MERGE_142);
+    const execute = `/tenants/invtry-hq/approvals/${id}/execute`;
+    for (const [route, body] of [
+      [execute, { confirm: true, actionType: 'github_merge' }],
+      ['/tenants/invtry-hq/commands', { kind: 'approve', approvalId: id }],
+      ['/tenants/invtry-hq/commands', { kind: 'reject', approvalId: id }],
+    ] as const) {
+      const refused = await office.post(route, body);
+      assert.equal(refused.status, 403);
+      assert.equal(((await refused.json()) as { code: string }).code, 'OPERATOR_SIGN_IN_REQUIRED');
+    }
+    assert.equal(office.calls.length, 0, 'GitHub was never asked');
+    assert.equal((await office.post('/tenants/invtry-hq/commands', { kind: 'message', note: '작업' })).status, 200, 'tools still send work');
+    assert.equal((await office.post(execute, { confirm: true, actionType: 'github_merge' }, operator)).status, 200);
+  } finally {
+    await office.close();
+  }
+});

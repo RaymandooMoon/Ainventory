@@ -1197,6 +1197,27 @@ export function createOfficePlatformRouter(options = {}) {
     return true;
   }
 
+  /**
+   * Deciding is the operator's own act. A key lets a tool ask for a decision, so it must not also give one.
+   * Without operator sign-in (local office), the write check that ran before stays the only one.
+   */
+  async function authorizeDecision(req, res) {
+    if (!resolveOperatorSession || (await isVerifiedOperator(req))) return true;
+    res.status(403).json({
+      ok: false,
+      code: 'OPERATOR_SIGN_IN_REQUIRED',
+      error: '결재는 로그인한 운영자만 결정할 수 있어요.',
+      errorEn: 'Only a signed-in operator can decide on approvals.',
+    });
+    return false;
+  }
+
+  /** A view-only link opens one office. Our own office keeps the links that are already shared. */
+  function readTokenFor(tenantId) {
+    if (!readToken || tenantId === 'invtry-hq') return readToken;
+    return crypto.createHmac('sha256', readToken).update(`office-read-token.tenant.${tenantId}`).digest('hex');
+  }
+
   async function authorizeRead(req, res, tenantId) {
     const packRec = await getStoredPackRecord(tenantId);
     const tenantKey = tenantTokens[tenantId] || '';
@@ -1218,6 +1239,7 @@ export function createOfficePlatformRouter(options = {}) {
       // Strictly tenant-isolated: another tenant's token MUST fail!
       if (tenantKey && constantTimeEquals(provided, tenantKey)) return true;
       if (storedReadHash && constantTimeMatchesHash(provided, storedReadHash)) return true;
+      if (readToken && constantTimeEquals(provided, readTokenFor(tenantId))) return true;
       if (storedApiKeyHash && constantTimeMatchesHash(provided, storedApiKeyHash)) return true;
       if (apiKey && constantTimeEquals(provided, apiKey)) return true;
       res.status(401).json({ ok: false, error: 'Unauthorized: tenant read token required' });
@@ -1225,7 +1247,7 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     if (
-      constantTimeEquals(provided, readToken) ||
+      constantTimeEquals(provided, readTokenFor(tenantId)) ||
       (apiKey && constantTimeEquals(provided, apiKey))
     ) {
       return true;
@@ -1798,7 +1820,7 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     const joiner = page.includes('?') ? '&' : '?';
-    res.json({ ok: true, locked: true, url: `${origin}${page}${joiner}token=${encodeURIComponent(readToken)}` });
+    res.json({ ok: true, locked: true, url: `${origin}${page}${joiner}token=${encodeURIComponent(readTokenFor(tenantId))}` });
   });
 
   // The read token never goes in this URL: EventSource cannot send headers, so the page trades the token
@@ -1930,6 +1952,7 @@ export function createOfficePlatformRouter(options = {}) {
     let callbackTarget = typeof body.callbackUrl === 'string' ? body.callbackUrl.trim() : '';
 
     if (kind === 'approve' || kind === 'reject') {
+      if (!(await authorizeDecision(req, res))) return;
       const approvalId = sanitizeText(body.approvalId || '', 64);
       const pending = store.approvals.find((a) => a.id === approvalId);
       if (!pending) {
@@ -2223,6 +2246,7 @@ export function createOfficePlatformRouter(options = {}) {
     const tenantId = validateTenantParam(req, res);
     if (!tenantId) return;
     if (!(await authorizeWrite(req, res, tenantId))) return;
+    if (!(await authorizeDecision(req, res))) return;
 
     const body = req.body || {};
     if (body.confirm !== true) {
