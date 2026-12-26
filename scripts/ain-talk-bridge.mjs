@@ -178,7 +178,16 @@ async function runReply(flags) {
     );
     process.exit(1);
   }
-  console.log(JSON.stringify(data, null, 2));
+  // Public Actions log: the answer repeats the reply text, so only states and ids are printed.
+  console.log(
+    JSON.stringify({
+      ok: true,
+      messageId: Number(data.messageId) || null,
+      directiveIds: directiveMessageIds,
+      outcome,
+      emailDispatched: data.emailDispatched === true,
+    })
+  );
 }
 
 const [command, ...rest] = process.argv.slice(2);

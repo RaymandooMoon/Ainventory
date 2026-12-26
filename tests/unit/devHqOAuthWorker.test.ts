@@ -71,7 +71,33 @@ test('[UPM-OPS-06] AIN Talk intent classifier distinguishes chat, review, and de
 
   const natural = classifyAinTalkIntent('프로필 카드 버그 고쳐서 푸시까지 해줘');
   assert.equal(natural.kind, 'dev');
-  assert.equal(natural.autoMergeRequested, true);
+  // A push is not a merge.
+  assert.equal(natural.autoMergeRequested, false);
+
+  for (const [text, merge] of [
+    ['/push 버튼 색 수정', false],
+    ['/ship 버튼 색 수정', true],
+    ['/ship 버튼 색 수정, 자동 머지 금지', false],
+    ['/ship 버튼 색 수정. 머지는 하지 마', false],
+    ['/ship 머지 버튼 색 수정', false],
+    ['/build 버튼 색 고치고 머지해줘', true],
+    ['버그 고쳐서 자동 머지해 주세요.', true],
+    ['버그 고쳐서 main에 머지까지 해줘', true],
+    ['fix the bug and merge it', true],
+    ['버그 고쳐줘. 자동 머지 금지', false],
+    ['버그 고쳐줘, 자동 머지는 하지 말아줘', false],
+    ['버그 고쳐줘. 머지 말고 PR만 올려줘', false],
+    ['버그 고쳐서 배포해', false],
+    ['버그 고쳐줘. 머지해도 돼?', false],
+    ['버그 고쳐줘. 내가 확인 후 머지해줘', false],
+    ["'머지해줘' 버튼 문구 버그 고쳐줘", false],
+    ['fix the bug, do not merge it', false],
+    ["fix the bug and don't auto-merge", false],
+    ['fix the bug in the merge to main', false],
+  ] as const) {
+    assert.equal(classifyAinTalkIntent(text).kind, 'dev', text);
+    assert.equal(classifyAinTalkIntent(text).autoMergeRequested, merge, text);
+  }
 });
 
 test('[UPM-OPS-06] SoD Auto-Merge Policy blocks sensitive paths, same-vendor audits, SHA mismatches, and failed checks', () => {
@@ -266,6 +292,19 @@ test('[UPM-OPS-06] Worker helper strips all sensitive env keys via strict allowl
   );
   assert.equal(goodAudit.verdict, 'PASS');
   assert.equal(goodAudit.diffSha256, sha);
+
+  const pass = { verdict: 'PASS', diffSha256: sha, summaryKo: '문제 없음', findings: [] as unknown };
+  for (const bad of [
+    { ...pass, findings: ['키가 노출됩니다'] },
+    { ...pass, findings: [''] },
+    { ...pass, findings: undefined },
+    { ...pass, findings: 'none' },
+    { ...pass, summaryKo: undefined },
+    { ...pass, summaryKo: ' ' },
+    { ...pass, verdict: ['PASS'] },
+  ]) {
+    assert.equal(parseAroAuditVerdict(JSON.stringify(bad), sha).verdict, 'REQUEST_CHANGES', JSON.stringify(bad));
+  }
 });
 
 test('[UPM-OPS-06] Grand Boardroom 4th staff Prism stays stationed in boardroom-suite and faces camera cleanly', () => {

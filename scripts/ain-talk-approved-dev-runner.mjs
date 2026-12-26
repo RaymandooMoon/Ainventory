@@ -37,7 +37,6 @@ function parseFlags(argv) {
 const flags = parseFlags(process.argv.slice(2));
 const directiveId = Number(flags['directive-id'] || 0);
 const approvalMode = String(flags['approval-mode'] || 'auto_deploy').trim();
-const chairmanNote = String(flags['chairman-note'] || '').trim();
 
 if (!Number.isInteger(directiveId) || directiveId <= 0) {
   console.error('Valid --directive-id is required.');
@@ -60,6 +59,9 @@ if (!directive) {
   console.error(`Directive #${directiveId} not found in AIN Talk inbox.`);
   process.exit(1);
 }
+
+// The flag only carries the note of a run that was dispatched before the inbox returned it.
+const chairmanNote = String(directive.chairmanNote || flags['chairman-note'] || '').trim();
 
 console.log(`Processing approved AIN Talk directive #${directiveId} [mode=${approvalMode}]`);
 

@@ -59,10 +59,11 @@ jobs:
         shell: bash
         env:
           INPUT_REPORT_ID: ${{ inputs.report_id || '' }}
-          ISSUE_TITLE: ${{ github.event.issue.title || '' }}
         run: |
           set -euo pipefail
           REPORT_ID="${INPUT_REPORT_ID}"
+          # Step env values are printed in the public log, so the title is read from the event file.
+          ISSUE_TITLE="$(jq -r '.issue.title // ""' "$GITHUB_EVENT_PATH")"
           if [ -z "${REPORT_ID}" ] && [ -n "${ISSUE_TITLE}" ]; then
             REPORT_ID="$(printf '%s' "${ISSUE_TITLE}" | sed -nE 's/.*\[CBT #([0-9]+)\].*/\1/p' | head -n 1)"
           fi
@@ -112,7 +113,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
-          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
         run: |
           set -euo pipefail
           # Step env values are printed in the public log, so the note is read from the event file.

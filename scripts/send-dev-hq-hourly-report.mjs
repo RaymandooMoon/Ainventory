@@ -235,7 +235,6 @@ async function main() {
       JSON.stringify({
         ok: true,
         dryRun: true,
-        subject: built.subject,
         recipientCount: built.to.length,
         linesCount: payload.summaryLines.length,
       })
@@ -250,7 +249,6 @@ async function main() {
       delivered: result.delivered,
       dryRun: result.dryRun,
       reason: result.reason || null,
-      subject: result.subject,
       recipientCount: result.recipientCount,
     })
   );

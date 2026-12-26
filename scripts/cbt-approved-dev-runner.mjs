@@ -29,6 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   extractJsonObject,
+  findPrivateTextInPatch,
   inferSuspectedFiles,
   normalizeImprovementPlan,
   sanitizeHttpUrl,
@@ -36,6 +37,7 @@ import {
   sanitizeSuspectedFiles,
 } from './cbt-triage-batch.mjs';
 import { escapeHtml, parseRecipients } from './cbt-daily-digest.mjs';
+import { PRIVATE_TEXT_PUBLIC_REASON, describePrivateText } from './public-text-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1267,6 +1269,12 @@ export async function runApprovedDevPipeline(options = {}) {
   let commitSha = null;
 
   try {
+    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, files: changedFiles, repoRoot });
+    if (privateKinds.length > 0) {
+      rollbackOriginals(winningOriginals, repoRoot);
+      return finalizeFailure(describePrivateText(privateKinds), PRIVATE_TEXT_PUBLIC_REASON);
+    }
+
     git(['checkout', '-B', branchName]);
     git(['config', 'user.name', 'Antigravity Bot']);
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);

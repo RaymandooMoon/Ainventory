@@ -592,7 +592,7 @@ async function main() {
 
   if (outcome.dryRun) {
     process.stdout.write(
-      `[secrets-checklist] DRY-RUN Subject: ${outcome.subject} | Recipients: ${outcome.recipients.join(', ')}\n`
+      `[secrets-checklist] DRY-RUN Subject: ${outcome.subject} | Recipients: ${outcome.recipients.length}\n`
     );
     appendStepSummary(
       `## Pending Secrets Checklist Email (Dry Run)\n\n- **Subject:** ${outcome.subject}\n- **Pending Items:** ${outcome.pendingCount} (Newly Added: ${outcome.newlyAddedCount})\n`
@@ -601,16 +601,17 @@ async function main() {
   }
 
   process.stdout.write(
-    `[secrets-checklist] Sent "${outcome.subject}" to ${outcome.recipients.join(', ')}\n`
+    `[secrets-checklist] Sent "${outcome.subject}" to ${outcome.recipients.length} recipient(s)\n`
   );
   appendStepSummary(
-    `## Pending Secrets Checklist Email Sent\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.join(', ')}\n- **Pending Items:** ${outcome.pendingCount} (Newly Added: ${outcome.newlyAddedCount})\n`
+    `## Pending Secrets Checklist Email Sent\n\n- **Subject:** ${outcome.subject}\n- **Recipients:** ${outcome.recipients.length}\n- **Pending Items:** ${outcome.pendingCount} (Newly Added: ${outcome.newlyAddedCount})\n`
   );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((err) => {
-    process.stderr.write(`[secrets-checklist] ERROR: ${err?.message || String(err)}\n`);
+    // The mail service can repeat an address in its error text.
+    process.stderr.write(`[secrets-checklist] ERROR: ${String(err?.message || err).replace(/[^\s<>()"']+@[^\s<>()"']+/g, '[e-mail]')}\n`);
     process.exit(1);
   });
 }

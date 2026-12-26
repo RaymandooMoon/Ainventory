@@ -61,6 +61,27 @@ export function constantTimeTokenMatch(provided, expected) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+const MERGE_HOLD_RE =
+  /금지|하지\s*(?:마|말|않)|말고|말아|마세요|마라|말\s*것|않|없이|보류|대신|직접|안\s*(?:해|함|하|돼|되|됨)|(?:승인|확인|검토)\s*(?:후|뒤|받)|pr\s*(?:만|까지만)|[?？]|\b(?:no|not|never|without|don'?t|hold|only|until|unless|before|after)\b/i;
+const MERGE_COMMAND_KO_RE =
+  /(?:머지|병합)(?:까지)?(?:를|을)?\s*(?:진행\s*)?(?:해|하세요|하십시오|부탁)(?:\s*(?:줘|주세요|라|해|해요|합니다|드립니다|드려요))?(?:요)?\s*(?:[.!,~\n]|$)/;
+const MERGE_COMMAND_EN_RE =
+  /(?:^|[.,;!\n]\s*|\b(?:and|then|please)\s+)(?:auto[\s-]?)?merge\s+(?:it|this|the\s+pr|(?:in)?to\s+main)\b/i;
+
+/**
+ * True only for an explicit command to merge. Pushing and deploying are not merging, and a
+ * negation, a condition, a question or quoted words all mean false: the PR then waits for approval.
+ * @param {string} text
+ * @param {boolean} isShipCommand `/ship` is the merge command itself
+ */
+function isMergeCommand(text, isShipCommand = false) {
+  const unquoted = text.replace(/[“"‘'「『`][^”"’'」』`]*[”"’'」』`]/g, ' ');
+  if (MERGE_HOLD_RE.test(text)) return false;
+  if (MERGE_COMMAND_KO_RE.test(unquoted) || MERGE_COMMAND_EN_RE.test(unquoted)) return true;
+  // `/ship` that talks about merging without a clear command is unsure.
+  return isShipCommand && !/머지|병합|merge/i.test(text);
+}
+
 /**
  * Classifies an AIN Talk message into `chat`, `review`, or `dev` execution intent.
  * Pure function shared by server router and local worker.
@@ -78,7 +99,7 @@ export function classifyAinTalkIntent(rawBody) {
     }
     return {
       kind: 'dev',
-      autoMergeRequested: cmd === 'ship' || cmd === 'push',
+      autoMergeRequested: isMergeCommand(rest, cmd === 'ship'),
       cleanPrompt: rest,
       trigger: `/${cmd}`,
     };
@@ -91,8 +112,7 @@ export function classifyAinTalkIntent(rawBody) {
     /\b(implement|fix\s+the\s+bug|refactor|commit\s+and\s+push|open\s+a?\s*pr|ship\s+this)\b/i.test(lower);
 
   if (hasDevVerb) {
-    const autoMergeRequested = /(배포해|자동\s*머지|main\s*머지|푸시까지|push\s*까지|auto[\s-]?merge)/i.test(text);
-    return { kind: 'dev', autoMergeRequested, cleanPrompt: text, trigger: 'natural-dev' };
+    return { kind: 'dev', autoMergeRequested: isMergeCommand(text), cleanPrompt: text, trigger: 'natural-dev' };
   }
 
   const hasReviewVerb = /(diff\s*리뷰|코드\s*리뷰해|보안\s*감사해|pr\s*리뷰)/i.test(text);

@@ -328,7 +328,7 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
     assert.equal((await nonIntApprove.json()).code, 'INVALID_DIRECTIVE_ID');
 
     // 5) Concurrent + sequential Tier-2 inline approvals dispatch GitHub Actions EXACTLY ONCE (H-2 / C5)
-    // Also verify HIGH-2 shell metacharacters are stripped from chairman_note before workflow dispatch
+    // Also verify the note stays out of the public workflow inputs and reaches the runner through the agent inbox
     dispatchCalls = 0;
     lastDispatchBody = null;
     nextGithubDispatchStatus = 204;
@@ -354,8 +354,15 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
       'Exactly one of two concurrent approvals should report alreadyApproved: true'
     );
     const dispatchSnapshot = lastDispatchBody as { inputs?: Record<string, unknown> } | null;
-    const dispatchedNote = String(dispatchSnapshot?.inputs?.chairman_note || '');
-    assert.equal(/[`$"\\;|&<>]/.test(dispatchedNote), false, `Unsafe shell chars leaked in chairman_note: ${dispatchedNote}`);
+    assert.deepEqual(dispatchSnapshot?.inputs, { directive_id: String(doneMsg.id), approval_mode: 'pr_only' });
+    const inboxUrl = `${baseUrl}/api/dev-hq/ain-talk/agent-inbox?status=all`;
+    assert.equal((await fetch(inboxUrl)).status, 403);
+    const inbox = (await (await fetch(inboxUrl, { headers: { 'X-Chairman-Token': chairmanToken } })).json()) as {
+      directives: { id: number; chairmanNote: string }[];
+    };
+    const storedNote = inbox.directives.find((d) => d.id === doneMsg.id)?.chairmanNote || '';
+    assert.match(storedNote, /^바로 .*배포/);
+    assert.equal(/[`$"\\;|&<>]/.test(storedNote), false, `Unsafe shell chars in chairmanNote: ${storedNote}`);
 
     // HIGH-2: Workflow YAML MUST NOT interpolate ${{ inputs.* }} directly inside bash run: script
     const workflowYaml = fs.readFileSync(

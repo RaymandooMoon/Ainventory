@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { describePrivateText, findPrivateText, splitDiff } from '../../scripts/public-text-guard.mjs';
+
+const diffOf = (added: string[], removed: string[] = []) =>
+  [
+    'diff --git a/src/view.tsx b/src/view.tsx',
+    '--- a/src/view.tsx',
+    '+++ b/src/view.tsx',
+    `@@ -1,${removed.length + 1} +1,${added.length + 1} @@`,
+    ' const a = 1;',
+    ...removed.map((line) => `-${line}`),
+    ...added.map((line) => `+${line}`),
+    '',
+  ].join('\n');
+
+const message = '회원가입 화면에서 제 키와 몸무게가 옆 사람에게 크게 보여서 불편했어요';
+const check = (added: string[], extra: Partial<Parameters<typeof findPrivateText>[0]> = {}, removed: string[] = []) =>
+  findPrivateText({ diffText: diffOf(added, removed), names: ['가나다', 'Jane Roe'], privateTexts: [message], ...extra });
+
+describe('public text guard', () => {
+  test('reads only added lines, also when an added line looks like a file header', () => {
+    assert.deepEqual(splitDiff(diffOf(['++ b/x', 'new'], ['old'])), { added: '++ b/x\nnew', before: 'const a = 1;\nold' });
+  });
+
+  test('finds a made-up name, address, signed link and copied words', async () => {
+    for (const [line, kind] of [
+      ['// 가나다님 제보', 'name'],
+      ['// 가 나다 제보', 'name'],
+      ['// \\uAC00\\uB098\\uB2E4', 'name'],
+      ['// reported by jane roe', 'name'],
+      ['function fixForJaneRoe() {}', 'name'],
+      ["const to = 'tester9@private-mail.kr';", 'email'],
+      ["const img = 'https://ainvtry.com/api/admin/cbt-feedback/12/screenshot?exp=1799999999&sig=abc123';", 'signed_link'],
+      ["const img = '/screenshot?att=0&amp;sig=abc123';", 'signed_link'],
+      ['// 제 키와 몸무게가   옆 사람에게 크게 보여서', 'private_text'],
+    ]) {
+      assert.deepEqual(await check([line]), [kind], line);
+    }
+    assert.deepEqual(await check(['// 제 키와 몸무게가', '옆 사람에게 크게 보여서']), ['private_text'], 'over two lines');
+    assert.deepEqual(await check(['// 저는 치료 중이에요 도와줘요'], { privateTexts: ['저는 치료 중이에요 도와줘요'] }), ['private_text'], 'a short report, whole');
+    assert.deepEqual(await check(['x'], { paths: ['src/가나다.ts'] }), ['name'], 'a file name');
+  });
+
+  test('lets ordinary code through', async () => {
+    assert.deepEqual(
+      await check([
+        "import x from 'pkg@1.2.3';",
+        "const icon = 'logo@2x.png';",
+        "const mail = 'someone@example.com';",
+        'const url = `/screenshot?sig=${sig}&exp=${exp}`;',
+        "const label = '키와 몸무게';",
+        'const janeRoad = 1;',
+      ]),
+      []
+    );
+    assert.deepEqual(await check(['const annotation = 1;'], { names: ['Ann', 'A', '', null] }), []);
+    assert.deepEqual(await check(["read('src/components/WardrobeView.jsx')"], { privateTexts: ['src/components/WardrobeView.jsx 고쳐줘'] }), []);
+  });
+
+  test('text that the changed lines or the repository already held is not a leak', async () => {
+    const shown = '제 키와 몸무게가 옆 사람에게 크게 보여서';
+    assert.deepEqual(await check([`<b>${shown}</b>`], {}, [`<p>${shown}</p>`]), []);
+    const asked: string[] = [];
+    const isKnown = async (text: string) => asked.push(text) > 0;
+    assert.deepEqual(await check([`// ${shown}`, "const to = 'tester9@private-mail.kr';"], { isKnown }), []);
+    assert.deepEqual(asked, ['tester9@private-mail.kr', shown]);
+  });
+
+  test('the reason names the kind, never the text', () => {
+    assert.match(describePrivateText(['name', 'email']), /이름.*이메일/);
+  });
+});
