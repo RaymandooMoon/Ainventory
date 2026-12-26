@@ -111,6 +111,7 @@ import {
   triggerHaptic,
 } from './utils/nativeBridge.ts';
 import {
+  closetAccessGeneration,
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   subscribeOfflineSync,
@@ -451,8 +452,6 @@ export default function App() {
   const accessLossHandledClosetRef = useRef('');
   const lastRecoveryTargetClosetRef = useRef('');
   const lastVisibilityOverviewAtRef = useRef(0);
-  const closetsOverviewSeqRef = useRef(0);
-  const latestAppliedOverviewSeqRef = useRef(0);
 
   const [garments, setGarments] = useState(() => getPrefetchedSampleGarments() || []);
   const [wishlistGarments, setWishlistGarments] = useState([]);
@@ -1169,46 +1168,49 @@ export default function App() {
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
   );
 
-  const purgeLostClosetsFromOverview = useCallback((overview, extraKnownKeys = [], overviewSeq) => {
-    if (
-      !overview ||
-      overview._fromOfflineCache ||
-      !Array.isArray(overview.realClosets) ||
-      overview.realClosets.length === 0
-    ) {
-      return null;
-    }
-    if (typeof overviewSeq === 'number' && overviewSeq < latestAppliedOverviewSeqRef.current) {
-      return null;
-    }
-    if (typeof overviewSeq === 'number') {
-      latestAppliedOverviewSeqRef.current = overviewSeq;
-    }
-    const currentUser = activeUserRef.current;
-    const prevRealClosetKeys = closetsOverviewRef.current.realClosets
-      .map((c) => String(c?.closetKey || '').trim())
-      .filter(Boolean);
-    const currentDefaultKey = String(currentUser?.defaultCloset || '').trim();
-    const nextWishlist = overview.wishlistCloset || closetsOverviewRef.current.wishlistCloset;
-    const currentWishlistKey = String(
-      nextWishlist?.closetKey || currentUser?.wishlistClosetKey || ''
-    ).trim();
-    const validClosetKeys = [
-      ...overview.realClosets.map((c) => String(c?.closetKey || '').trim()).filter(Boolean),
-      ...(currentDefaultKey ? [currentDefaultKey] : []),
-      ...(currentWishlistKey ? [currentWishlistKey] : []),
-      'sample',
-    ];
-    void purgeLostClosetsOfflineCache(
-      validClosetKeys,
-      [...prevRealClosetKeys, ...extraKnownKeys],
-      typeof overviewSeq === 'number' ? { overviewSeq } : undefined
-    );
-    return {
-      realClosets: overview.realClosets,
-      wishlistCloset: nextWishlist,
-    };
-  }, []);
+  const purgeLostClosetsFromOverview = useCallback(
+    (overview, extraKnownKeys = [], expectedGeneration = undefined) => {
+      if (
+        !overview ||
+        overview._fromOfflineCache ||
+        !Array.isArray(overview.realClosets) ||
+        overview.realClosets.length === 0
+      ) {
+        return null;
+      }
+      if (
+        typeof expectedGeneration === 'number' &&
+        !closetAccessGeneration.isSame(expectedGeneration)
+      ) {
+        return null;
+      }
+      const currentUser = activeUserRef.current;
+      const prevRealClosetKeys = closetsOverviewRef.current.realClosets
+        .map((c) => String(c?.closetKey || '').trim())
+        .filter(Boolean);
+      const currentDefaultKey = String(currentUser?.defaultCloset || '').trim();
+      const nextWishlist = overview.wishlistCloset || closetsOverviewRef.current.wishlistCloset;
+      const currentWishlistKey = String(
+        nextWishlist?.closetKey || currentUser?.wishlistClosetKey || ''
+      ).trim();
+      const validClosetKeys = [
+        ...overview.realClosets.map((c) => String(c?.closetKey || '').trim()).filter(Boolean),
+        ...(currentDefaultKey ? [currentDefaultKey] : []),
+        ...(currentWishlistKey ? [currentWishlistKey] : []),
+        'sample',
+      ];
+      void purgeLostClosetsOfflineCache(
+        validClosetKeys,
+        [...prevRealClosetKeys, ...extraKnownKeys],
+        typeof expectedGeneration === 'number' ? { expectedGeneration } : undefined
+      );
+      return {
+        realClosets: overview.realClosets,
+        wishlistCloset: nextWishlist,
+      };
+    },
+    []
+  );
 
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember) {
@@ -1231,13 +1233,13 @@ export default function App() {
 
     let cancelled = false;
     const expectedUserId = user.id;
-    const overviewSeq = ++closetsOverviewSeqRef.current;
+    const expectedGeneration = closetAccessGeneration.get();
     apiFetch('/closets')
       .then(
         /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
         (res) => {
           if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
-          if (overviewSeq < latestAppliedOverviewSeqRef.current) return;
+          if (!closetAccessGeneration.isSame(expectedGeneration)) return;
           const realClosets = Array.isArray(res?.realClosets) ? res.realClosets : [];
           const overview = {
             realClosets,
@@ -1252,7 +1254,7 @@ export default function App() {
             },
           };
           if (!isEffectivelyOffline() && !res?._fromOfflineCache && realClosets.length > 0) {
-            purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current], overviewSeq);
+            purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current], expectedGeneration);
           }
           setClosetsOverview(overview);
           setActiveRealClosetKey((prev) => {
@@ -1388,14 +1390,14 @@ export default function App() {
       if (now - lastVisibilityOverviewAtRef.current < 60_000) return;
       lastVisibilityOverviewAtRef.current = now;
 
-      const overviewSeq = ++closetsOverviewSeqRef.current;
+      const expectedGeneration = closetAccessGeneration.get();
       apiFetch('/closets')
         .then(
           /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
           (res) => {
             if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
             if (isEffectivelyOffline()) return;
-            if (overviewSeq < latestAppliedOverviewSeqRef.current) return;
+            if (!closetAccessGeneration.isSame(expectedGeneration)) return;
             // 오프라인 대체 응답이나 빈 목록으로는 캐시를 지우지 않습니다.
             if (
               !res ||
@@ -1421,7 +1423,7 @@ export default function App() {
             const nextOverview = purgeLostClosetsFromOverview(
               res,
               isActiveShared && !stillMember ? [currentActiveKey] : [],
-              overviewSeq
+              expectedGeneration
             );
             if (!nextOverview) return;
             if (isActiveShared && !stillMember) {
@@ -3204,8 +3206,7 @@ export default function App() {
   const handleClosetsOverviewUpdated = useCallback(
     (nextOverview, switchToClosetKey) => {
       if (nextOverview?.realClosets) {
-        const overviewSeq = ++closetsOverviewSeqRef.current;
-        const refreshed = purgeLostClosetsFromOverview(nextOverview, [], overviewSeq);
+        const refreshed = purgeLostClosetsFromOverview(nextOverview);
         setClosetsOverview(
           refreshed || {
             realClosets: nextOverview.realClosets,
@@ -3231,8 +3232,7 @@ export default function App() {
       clearPendingInviteToken();
       setPendingInviteToken(null);
       if (res?.realClosets) {
-        const overviewSeq = ++closetsOverviewSeqRef.current;
-        const refreshed = purgeLostClosetsFromOverview(res, [], overviewSeq);
+        const refreshed = purgeLostClosetsFromOverview(res);
         setClosetsOverview(
           refreshed || {
             realClosets: res.realClosets,
