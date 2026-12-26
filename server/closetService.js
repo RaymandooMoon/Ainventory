@@ -28,6 +28,9 @@ export const GARMENT_WRITE_CONFLICT_MESSAGE_EN =
 export const WISHLIST_PROMOTE_CONFLICT_CODE = 'WISHLIST_PROMOTE_CONFLICT';
 export const WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO =
   '이미 구매 완료로 이동된 아이템입니다.';
+const INVITE_EMAIL_MISMATCH_CODE = 'INVITE_EMAIL_MISMATCH';
+const INVITE_EMAIL_MISMATCH_MESSAGE_KO =
+  '이 초대는 다른 이메일 주소로 보낸 초대입니다. 초대받은 이메일로 만든 계정으로 로그인하거나, 초대한 분께 새 링크를 요청해 주세요.';
 
 const CLOSET_ROLE_RANK = Object.freeze({
   viewer: 1,
@@ -1073,8 +1076,29 @@ export async function createClosetInvitation(
 }
 
 /**
+ * Checks whether an invitation addressed to a specific email matches `userRow`.
+ * Non-email invitations and rows without `invitee_email` match any user.
+ * @param {{ channel?: string | null; invitee_email?: string | null } | null | undefined} inv
+ * @param {{ email?: string | null } | null | undefined} userRow
+ * @returns {boolean}
+ */
+function isInvitationForUser(inv, userRow) {
+  const channel = String(inv?.channel || '').trim().toLowerCase();
+  const invitedEmail = String(inv?.invitee_email || '').trim().toLowerCase();
+  if (channel !== 'email' || !invitedEmail) return true;
+  const userEmail = String(userRow?.email || '').trim().toLowerCase();
+  if (!userEmail) return false;
+  return userEmail === invitedEmail;
+}
+
+/**
  * Public (unauthenticated-safe) invitation preview for `/app/invite/:token`.
  * Never exposes invitee email, private tokens, or garment contents.
+ * Non-pending invitations (including pending rows whose inviter can no longer invite,
+ * treated as `'revoked'`) return only `{ valid: false, status }` with no garment counts.
+ * Signed-in users who are neither the inviter nor already a member and whose email does
+ * not match an email invitation return only `{ valid: true, status: 'pending', emailMismatch: true }`.
+ * Signed-out visitors and eligible viewers receive the full preview with `emailMismatch: false`.
  * @param {any} db
  * @param {string} rawToken
  * @param {any} [currentUserRow]
@@ -1089,6 +1113,7 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
   const row = await db
     .prepare(
       `SELECT inv.*, c.closet_key, c.closet_type, c.name AS closet_name,
+              u.role AS inviter_role, u.default_closet AS inviter_default_closet,
               u.display_name AS inviter_display_name, u.username AS inviter_username
        FROM closet_invitations inv
        JOIN closets c ON c.id = inv.closet_id
@@ -1103,12 +1128,43 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
 
   const nowIso = new Date().toISOString();
   const isExpired = Boolean(row.expires_at && row.expires_at <= nowIso);
-  const effectiveStatus =
+  let effectiveStatus =
     row.status === 'pending' && isExpired ? 'expired' : row.status;
 
-  const inviterCountRow = await db
-    .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
-    .get(row.closet_key);
+  if (effectiveStatus === 'pending') {
+    if (
+      row.closet_type === 'wishlist' ||
+      row.inviter_role === SITE_DEMO_ROLE_CODE
+    ) {
+      effectiveStatus = 'revoked';
+    } else {
+      try {
+        await verifyClosetMembershipForWrite(db, {
+          userId: Number(row.inviter_user_id),
+          closetKey: row.closet_key,
+          neededRank: CLOSET_ROLE_RANK.editor,
+          role: row.inviter_role || null,
+          defaultCloset: row.inviter_default_closet || null,
+        });
+      } catch (err) {
+        if (isClosetAccessRevokedError(err)) {
+          effectiveStatus = 'revoked';
+        } else {
+          throw err;
+        }
+      }
+    }
+  }
+
+  if (effectiveStatus !== 'pending') {
+    return {
+      ok: true,
+      invitation: {
+        valid: false,
+        status: effectiveStatus,
+      },
+    };
+  }
 
   let alreadyMember = false;
   let myPersonalItemCount = 0;
@@ -1122,6 +1178,17 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
       .get(row.closet_id, uid);
     alreadyMember = Boolean(membership);
 
+    if (!isInviterSelf && !alreadyMember && !isInvitationForUser(row, currentUserRow)) {
+      return {
+        ok: true,
+        invitation: {
+          valid: true,
+          status: 'pending',
+          emailMismatch: true,
+        },
+      };
+    }
+
     if (currentUserRow.default_closet && currentUserRow.default_closet !== 'sample') {
       const myCount = await db
         .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
@@ -1130,11 +1197,16 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
     }
   }
 
+  const inviterCountRow = await db
+    .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
+    .get(row.closet_key);
+
   return {
     ok: true,
     invitation: {
-      valid: effectiveStatus === 'pending',
+      valid: true,
       status: effectiveStatus,
+      emailMismatch: false,
       mode: row.mode === 'merge' ? 'merge' : 'invite',
       inviterName: row.inviter_display_name || row.inviter_username || '멤버',
       closetName: row.shared_closet_name || row.closet_name || '우리 옷장',
@@ -1149,6 +1221,9 @@ export async function getInvitationPreviewByToken(db, rawToken, currentUserRow =
 
 /**
  * Accepts an invitation inside an ACID transaction:
+ *  - Email invitations (`channel === 'email'` with `invitee_email`) can only be accepted
+ *    by a user with the matching email; mismatches return 403 `INVITE_EMAIL_MISMATCH`
+ *    and keep the invitation `'pending'`.
  *  - `invite`: promotes the target closet to `shared` (preserving owner tags on existing garments)
  *              and adds the acceptor as an `editor`.
  *  - `merge`: ensures a shared closet exists (creating a dedicated `shared_<id>` when merging
@@ -1195,6 +1270,14 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
   if (acceptorId === inviterId) {
     return { ok: false, status: 400, error: '본인이 만든 초대는 수락할 수 없습니다.' };
   }
+  if (!isInvitationForUser(inv, acceptorRow)) {
+    return {
+      ok: false,
+      status: 403,
+      code: INVITE_EMAIL_MISMATCH_CODE,
+      error: INVITE_EMAIL_MISMATCH_MESSAGE_KO,
+    };
+  }
 
   const acceptorDisplayName = String(acceptorRow.display_name || acceptorRow.username || 'Member').trim();
   const inviterDisplayName = String(inv.inviter_display_name || inv.inviter_username || 'Member').trim();
@@ -1221,7 +1304,7 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
       const freshInv = await conn
         .prepare(
           `SELECT inv.id, inv.status, inv.expires_at, inv.closet_id, inv.inviter_user_id,
-                  inv.mode, inv.shared_closet_name,
+                  inv.mode, inv.channel, inv.invitee_email, inv.shared_closet_name,
                   c.closet_key, c.closet_type, c.name AS closet_name,
                   u.role AS inviter_role, u.default_closet AS inviter_default_closet,
                   u.display_name AS inviter_display_name, u.username AS inviter_username
@@ -1250,6 +1333,9 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
       }
       if (Number(freshInv.inviter_user_id) === acceptorId) {
         return { selfAccept: true };
+      }
+      if (!isInvitationForUser(freshInv, acceptorRow)) {
+        return { emailMismatch: true };
       }
 
       const freshInviterId = Number(freshInv.inviter_user_id);
@@ -1405,6 +1491,7 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
         conflict: false,
         expired: false,
         selfAccept: false,
+        emailMismatch: false,
         mode: freshInv.mode,
         closet: {
           id: finalClosetId,
@@ -1435,6 +1522,14 @@ export async function acceptClosetInvitation(db, rawToken, acceptorRow) {
   }
   if (txResult.selfAccept) {
     return { ok: false, status: 400, error: '본인이 만든 초대는 수락할 수 없습니다.' };
+  }
+  if (txResult.emailMismatch) {
+    return {
+      ok: false,
+      status: 403,
+      code: INVITE_EMAIL_MISMATCH_CODE,
+      error: INVITE_EMAIL_MISMATCH_MESSAGE_KO,
+    };
   }
 
   return {

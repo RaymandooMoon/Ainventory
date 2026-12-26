@@ -7,11 +7,22 @@ import {
   computeDaysUnworn,
   selectSleepingGarments,
 } from '../../shared/wardrobeSleeperMetrics.js';
+import { normalizeWardrobeCategoryKey } from '../../contracts/carbonDesignContract.ts';
 import { hasUnresolvedWearCounts } from '../../services/demoCalendarStore.ts';
-import { formatKRW } from '../../utils/api.ts';
+import { CATEGORIES, formatKRW } from '../../utils/api.ts';
 import { localizeBrandName, localizeGarmentName, tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import GarmentObject25D from '../GarmentObject25D.jsx';
+
+function formatGarmentCategoryTag(rawCategory, lang) {
+  const normalized = String(rawCategory || '').trim().toLowerCase();
+  if (!normalized) return tx(lang, '의류', 'Item');
+  const direct = CATEGORIES.find((c) => c.key !== 'all' && c.key === normalized);
+  if (direct) return tx(lang, direct.label, direct.labelEn);
+  const fallbackKey = normalizeWardrobeCategoryKey(normalized);
+  const fallback = CATEGORIES.find((c) => c.key === fallbackKey);
+  return fallback ? tx(lang, fallback.label, fallback.labelEn) : String(rawCategory).toUpperCase();
+}
 
 function computeEffectiveCpw(item) {
   const wears = Number(item?.wear_count) || 0;
@@ -172,7 +183,9 @@ export function MostWornRankingCard({
                     {tx(lang, `${wears}회`, `${wears} wears`)}
                   </strong>
                   <span className="stats-rank-sub-val">
-                    {cpw !== null ? `CPW ${formatKRW(cpw)}` : '—'}
+                    {cpw !== null
+                      ? tx(lang, `1회당 ${formatKRW(cpw)}`, `${formatKRW(cpw)} per wear`)
+                      : '—'}
                   </span>
                 </div>
               </button>
@@ -319,7 +332,7 @@ export function UnwornSleeperCard({
               const price = Number(item.price) || 0;
               const days = estimateDaysUnworn(item);
               const displayName = localizeGarmentName(item.name, lang);
-              const catTag = String(item.category || 'ITEM').toUpperCase();
+              const catTag = formatGarmentCategoryTag(item.category, lang);
 
               return (
                 <div

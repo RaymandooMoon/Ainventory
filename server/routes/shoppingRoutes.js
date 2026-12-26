@@ -18,6 +18,7 @@ import {
 } from '../../src/shared/garmentTaxonomy.js';
 import {
   buildClosetWriteOptions,
+  getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
   withClosetWrite,
@@ -133,11 +134,21 @@ export function registerShoppingRoutes(router, deps) {
 
       // Compare partner closet: demo husband/wife fallback OR real shared-closet co-members
       let partnerItems = [];
-      if (!isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')) {
-        const partnerClosetKey = closetOwner === 'husband' ? 'wife' : 'husband';
+      const demoPartnerClosetKey =
+        !isSampleGuestMode && (closetOwner === 'husband' || closetOwner === 'wife')
+          ? closetOwner === 'husband'
+            ? 'wife'
+            : 'husband'
+          : null;
+      if (
+        demoPartnerClosetKey &&
+        resolveAuthorizedClosets(req, demoPartnerClosetKey, { mode: 'read' }).ok
+      ) {
         partnerItems = filterActiveClosetGarments(
           (
-            await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(partnerClosetKey)
+            await db
+              .prepare('SELECT * FROM garments WHERE closet_owner = ?')
+              .all(demoPartnerClosetKey)
           ).map(parseGarmentRow)
         );
       } else if (!isSampleGuestMode && req.user?.id) {
@@ -156,31 +167,25 @@ export function registerShoppingRoutes(router, deps) {
           }
         }
 
-        // 2) Also check co-members' personal/shared closets linked via shared closet_members
+        // 2) Also check other shared closets the caller is a member of (never a co-member's private default_closet)
         try {
-          const partnerUserRows = await db
-            .prepare(`
-              SELECT DISTINCT cm2.user_id, u.default_closet
-              FROM closet_members cm1
-              JOIN closets c ON c.id = cm1.closet_id AND c.closet_type = 'shared'
-              JOIN closet_members cm2 ON cm2.closet_id = cm1.closet_id AND cm2.user_id != cm1.user_id
-              JOIN users u ON u.id = cm2.user_id
-              WHERE cm1.user_id = ?
-            `)
-            .all(callerUid);
-
+          const closetAuth =
+            req.userClosetAuth ||
+            (await getAuthorizedClosetsForUser(db, /** @type {any} */ (req).userRow || req.user, req.user.role));
           const partnerClosetKeys = Array.from(
             new Set(
-              partnerUserRows
-                .map((r) => String(r.default_closet || '').trim())
-                .filter((k) => k && k !== closetOwner && !isWishlistClosetKey(k))
+              (Array.isArray(closetAuth?.sharedClosets) ? closetAuth.sharedClosets : [])
+                .map((k) => String(k || '').trim())
+                .filter((k) => k && k !== closetOwner && k !== 'sample' && !isWishlistClosetKey(k))
             )
           );
           if (partnerClosetKeys.length > 0) {
             const pIn = buildClosetInClause(partnerClosetKeys, 'closet_owner');
             const pRows = await db
-              .prepare(`SELECT * FROM garments WHERE ${pIn.clause}`)
-              .all(...pIn.params);
+              .prepare(
+                `SELECT * FROM garments WHERE ${pIn.clause} AND owner_user_id IS NOT NULL AND owner_user_id > 0 AND owner_user_id != ?`
+              )
+              .all(...pIn.params, callerUid);
             for (const row of pRows) {
               const parsed = parseGarmentRow(row);
               if (!partnerGarmentMap.has(Number(parsed.id))) {

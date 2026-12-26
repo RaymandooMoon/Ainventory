@@ -126,7 +126,7 @@ printf '[OK] 시크릿 등록이 완료되었습니다!\n'
 
 if [[ "${TRIGGER_TEST}" == "true" ]]; then
   printf '\n==> 테스트 이메일 워크플로우(push-email-notify.yml) 실행 요청 중...\n'
-  gh workflow run push-email-notify.yml -R "${REPO}" -f test_note="setup-gmail-push-notify.sh 초기 설정 테스트"
+  gh workflow run push-email-notify.yml -R "${REPO}"
   printf '[OK] 실행이 시작되었습니다: https://github.com/%s/actions\n' "${REPO}"
 else
   printf '\n테스트 발송을 원하시면 아래 명령어를 실행하거나 다음 git push 시 자동 발송됩니다:\n'

@@ -235,7 +235,6 @@ async function main() {
       JSON.stringify({
         ok: true,
         dryRun: true,
-        subject: built.subject,
         recipientCount: built.to.length,
         linesCount: payload.summaryLines.length,
       })
@@ -250,7 +249,6 @@ async function main() {
       delivered: result.delivered,
       dryRun: result.dryRun,
       reason: result.reason || null,
-      subject: result.subject,
       recipientCount: result.recipientCount,
     })
   );
@@ -261,7 +259,7 @@ async function main() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error('[dev-hq-hourly-report] fatal:', err?.message || err);
+    console.error('[dev-hq-hourly-report] fatal:', err?.code || /\bHTTP \d{3}\b/.exec(String(err?.message))?.[0] || err?.name || 'UNKNOWN');
     process.exit(1);
   });
 }
