@@ -786,7 +786,10 @@ export default function WeatherGlassScissorOverlay() {
 
     // A page or sheet that scrolls moves whole panes; the still frame has to follow.
     const onAnyScroll = () => {
-      if (motionGate.isReduced()) scheduleStillFrame();
+      if (!motionGate.isReduced()) return;
+      // No later frame corrects a stale cover check, so this one has to run it.
+      occlusionDirty = true;
+      scheduleStillFrame();
     };
     document.addEventListener('scroll', onAnyScroll, { capture: true, passive: true });
     window.addEventListener('resize', syncSize);
