@@ -16,6 +16,9 @@ interface QuestCardProps {
   tool: ConnectToolId;
   snippet: ConnectSnippet | null;
   copied: boolean;
+  opened: boolean;
+  copyFailed: boolean;
+  issuingKey: boolean;
   onPickTool: (tool: ConnectToolId) => void;
   onGetKey: () => void;
   onUse: (snippet: ConnectSnippet) => void;
@@ -49,21 +52,45 @@ function ToolPicker({ lang, tool, onPickTool }: Pick<QuestCardProps, 'lang' | 't
   );
 }
 
-function PasteBody({ lang, tool, snippet, copied, onGetKey, onUse }: Omit<QuestCardProps, 'agentName' | 'quest' | 'onPickTool'>) {
+function PasteBody({
+  lang,
+  tool,
+  snippet,
+  copied,
+  opened,
+  copyFailed,
+  issuingKey,
+  onGetKey,
+  onUse,
+}: Omit<QuestCardProps, 'agentName' | 'quest' | 'onPickTool'>) {
   const t = HQ_COPY[lang];
   const copy = HQ_TOOL_COPY[lang][tool];
   if (!snippet) {
     return (
-      <button type="button" className="hq-quest-btn" data-testid="hq-connect-get-key" onClick={onGetKey}>
+      <button type="button" className="hq-quest-btn" data-testid="hq-connect-get-key" disabled={issuingKey} onClick={onGetKey}>
         {t.getKey}
       </button>
     );
   }
   const shown = snippet.action === 'copy' && snippet.preview.includes(' ') ? snippet.preview : copy.how;
-  const label = copied ? t.copied : copy.button;
+  const label = snippet.action === 'open' ? (opened ? t.opened : copy.button) : copied ? t.copied : copy.button;
   return (
     <div className="hq-quest-code" data-hq-connect-tool={snippet.tool}>
       <code>{shown}</code>
+      {copyFailed && snippet.action === 'copy' ? (
+        <>
+          <p className="hq-quest-error" role="alert" data-testid="hq-connect-copy-error">{t.copyFailed}</p>
+          <textarea
+            className="hq-quest-manual"
+            readOnly
+            aria-label={copy.how}
+            data-testid="hq-connect-manual-snippet"
+            value={snippet.value}
+            rows={snippet.value.includes('\n') ? 6 : 3}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </>
+      ) : null}
       {snippet.action === 'open' ? (
         <a className="hq-quest-btn" href={snippet.value} data-testid="hq-connect-use" onClick={() => onUse(snippet)}>{label}</a>
       ) : (

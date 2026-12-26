@@ -82,12 +82,11 @@ function registerAccountRoutes(router, { db, env, publish }) {
     res.json(data);
   }));
   router.delete('/account', asyncRoute(async (req, res) => {
-    const workspaces = await listWorkspacesForUser(db, req.hqUser.id);
-    const result = await deleteHqAccount(db, req.hqUser.id, env);
+    const { deletedWorkspaces, revokedWorkspaceIds } = await deleteHqAccount(db, req.hqUser.id, env);
     // Close the user's live sockets in every workspace they could see.
-    for (const workspace of workspaces) void publish.revokeUser(workspace.id, req.hqUser.id);
+    for (const workspaceId of revokedWorkspaceIds) void publish.revokeUser(workspaceId, req.hqUser.id);
     res.clearCookie(hqSessionCookieName(env), cookieOptions(env));
-    res.json({ ok: true, ...result });
+    res.json({ ok: true, deletedWorkspaces });
   }));
 }
 

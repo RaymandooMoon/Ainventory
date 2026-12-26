@@ -60,11 +60,9 @@ function registerAgentRoutes(router, { db, publish }) {
   }));
   router.post('/workspaces/:workspaceId/agents/:agentId/appearance/accept', asyncRoute(async (req, res) => {
     const ws = await loadWorkspace(db, req, { manage: true });
-    const agent = await findAgent(db, ws.id, req.params.agentId);
-    if (!agent.appearanceProposal) throw new HqError('HQ_APPEARANCE_NO_PROPOSAL', 409);
-    const result = await setAgentAppearance(db, ws.id, agent.id, agent.appearanceProposal);
-    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'appearance.accept', meta: { agentId: agent.id, reason: result.verdict.reason } });
-    void publish(ws.id, 'appearance.accepted', { agentId: agent.id });
+    const result = await setAgentAppearance(db, ws.id, req.params.agentId);
+    await appendHqAudit(db, { workspaceId: ws.id, actor: req.hqUser.id, action: 'appearance.accept', meta: { agentId: result.agent.id, reason: result.verdict.reason } });
+    void publish(ws.id, 'appearance.accepted', { agentId: result.agent.id });
     res.json({ ok: true, agent: result.agent, verdict: result.verdict });
   }));
   // Mooncrew office: which crew character this AI appears as; `null` goes back to automatic.

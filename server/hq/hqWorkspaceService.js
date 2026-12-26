@@ -97,7 +97,9 @@ export async function createWorkspace(db, userId, input = {}, now = new Date()) 
   const ent = defaultEntitlementsForPlan('beta_free');
   // Count and insert share one transaction; on Postgres the user row lock serializes parallel creates.
   await db.transaction(async (tx) => {
-    if (tx.dialect === 'postgres') await tx.prepare('SELECT id FROM hq_users WHERE id = ? FOR UPDATE').get(userId);
+    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const user = await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${lockSuffix}`).get(userId);
+    if (!user) throw new HqError('HQ_AUTH_REQUIRED', 401);
     const owned = await tx.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
     if (Number(owned?.n || 0) >= HQ_MAX_OWNED_WORKSPACES) throw new HqError('HQ_WORKSPACE_LIMIT', 403);
     await tx
@@ -179,9 +181,9 @@ export async function createAgent(db, workspaceId, input = {}, now = new Date())
   });
 }
 
-async function getAgentRow(db, workspaceId, agentId) {
+async function getAgentRow(db, workspaceId, agentId, lockSuffix = '') {
   const row = await db
-    .prepare('SELECT * FROM hq_agents WHERE id = ? AND workspace_id = ?')
+    .prepare(`SELECT * FROM hq_agents WHERE id = ? AND workspace_id = ?${lockSuffix}`)
     .get(String(agentId || ''), workspaceId);
   if (!row) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
   return row;
@@ -189,12 +191,26 @@ async function getAgentRow(db, workspaceId, agentId) {
 
 /**
  * Applies an appearance choice under the entitlement rules (decisions #6 and #15).
- * `appearance` must already be validated against the avatar catalog by the caller.
+ * When `proposal` is omitted, reads the pending proposal inside the transaction.
+ * Otherwise `proposal.appearance` must already be validated against the avatar catalog.
+ * @param {any} db
+ * @param {string} workspaceId
+ * @param {string} agentId
+ * @param {{ appearance: Record<string, unknown>, reason?: string }} [proposal]
  */
-export async function setAgentAppearance(db, workspaceId, agentId, { appearance, reason }) {
+export async function setAgentAppearance(db, workspaceId, agentId, proposal = undefined) {
   return db.transaction(async (tx) => {
-    const row = await getAgentRow(tx, workspaceId, agentId);
-    const ent = await getEntitlements(tx, workspaceId);
+    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const entRow = await tx.prepare(`SELECT * FROM hq_entitlements WHERE workspace_id = ?${lockSuffix}`).get(workspaceId);
+    if (!entRow) throw new HqError('HQ_WORKSPACE_NOT_FOUND', 404);
+    const ent = toEntitlements(entRow);
+    const row = await getAgentRow(tx, workspaceId, agentId, lockSuffix);
+    let choice = proposal;
+    if (!choice) {
+      const appearance = row.appearance_proposal_json ? readStoredLook(row.appearance_proposal_json) : null;
+      if (!appearance) throw new HqError('HQ_APPEARANCE_NO_PROPOSAL', 409);
+      choice = { appearance, reason: String(row.appearance_proposal_reason || '') };
+    }
     const verdict = evaluateAppearanceChange(ent, { hasAppearance: Boolean(row.appearance_json) });
     if (!verdict.allowed) throw new HqError('HQ_APPEARANCE_LOCKED', 403);
     if (verdict.consumesRechoose) {
@@ -204,8 +220,8 @@ export async function setAgentAppearance(db, workspaceId, agentId, { appearance,
         .run(next.appearanceRechooseRemaining, new Date().toISOString(), workspaceId);
     }
     await tx
-      .prepare('UPDATE hq_agents SET appearance_json = ?, appearance_reason = ?, appearance_proposal_json = NULL, appearance_proposal_reason = NULL WHERE id = ?')
-      .run(JSON.stringify(appearance), cleanName(reason, '', 280) || null, row.id);
+      .prepare('UPDATE hq_agents SET appearance_json = ?, appearance_reason = ?, appearance_proposal_json = NULL, appearance_proposal_reason = NULL WHERE id = ? AND workspace_id = ?')
+      .run(JSON.stringify(choice.appearance), cleanName(choice.reason, '', 280) || null, row.id, workspaceId);
     const updated = await getAgentRow(tx, workspaceId, agentId);
     return { agent: toAgent(updated), verdict };
   });

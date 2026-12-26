@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { ensureHqSchema } from './hqSchema.js';
+import { HqError } from './hqWorkspaceService.js';
 
 export const HQ_AGENT_TOKEN_PREFIX = 'hqa_';
 const TOKEN_RE = /^hqa_[A-Za-z0-9_-]{43}$/;
@@ -17,6 +18,10 @@ export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date
   await ensureHqSchema(db);
   const rawToken = `${HQ_AGENT_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`;
   await db.transaction(async (tx) => {
+    // Lock the agent row on Postgres so parallel issues serialize and only the last key stays valid.
+    const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
+    if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
     await tx.prepare('DELETE FROM hq_agent_tokens WHERE agent_id = ?').run(agentId);
     await tx
       .prepare('INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at) VALUES (?, ?, ?, ?)')

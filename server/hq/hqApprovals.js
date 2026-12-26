@@ -5,10 +5,12 @@
  */
 import crypto from 'node:crypto';
 import { ensureHqSchema } from './hqSchema.js';
+import { HQ_BETA_DEFAULTS } from './hqEntitlements.js';
 import { HqError } from './hqWorkspaceService.js';
 
 export const HQ_APPROVAL_DECISIONS = Object.freeze(['approved', 'rejected']);
 const MAX_PENDING_PER_AGENT = 20;
+const APPROVAL_HISTORY_LIMIT = 100;
 
 // Drops control characters and Unicode format characters (bidi overrides, zero-width),
 // so AI-written text cannot make an approval card read differently from what it says.
@@ -40,24 +42,39 @@ export async function createHqApproval(db, { workspaceId, agentId, title, detail
   await ensureHqSchema(db);
   const cleanTitle = clean(title, 140);
   if (!cleanTitle) throw new HqError('HQ_APPROVAL_TITLE_REQUIRED', 400);
-  const pending = await db
-    .prepare("SELECT COUNT(*) AS n FROM hq_approvals WHERE agent_id = ? AND status = 'pending'")
-    .get(agentId);
-  if (Number(pending?.n || 0) >= MAX_PENDING_PER_AGENT) throw new HqError('HQ_APPROVAL_QUEUE_FULL', 429);
   const id = `apr_${crypto.randomUUID()}`;
-  await db
-    .prepare(
-      "INSERT INTO hq_approvals (id, workspace_id, agent_id, title, detail, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)"
-    )
-    .run(id, workspaceId, agentId, cleanTitle, clean(detail, 2000), now.toISOString());
-  return toApproval(await db.prepare('SELECT * FROM hq_approvals WHERE id = ?').get(id));
+  const cleanDetail = clean(detail, 2000);
+  const at = now.toISOString();
+  return db.transaction(async (tx) => {
+    const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
+    if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    const pending = await tx
+      .prepare("SELECT COUNT(*) AS n FROM hq_approvals WHERE workspace_id = ? AND agent_id = ? AND status = 'pending'")
+      .get(workspaceId, agentId);
+    if (Number(pending?.n || 0) >= MAX_PENDING_PER_AGENT) throw new HqError('HQ_APPROVAL_QUEUE_FULL', 429);
+    await tx
+      .prepare(
+        "INSERT INTO hq_approvals (id, workspace_id, agent_id, title, detail, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)"
+      )
+      .run(id, workspaceId, agentId, cleanTitle, cleanDetail, at);
+    return toApproval(await tx.prepare('SELECT * FROM hq_approvals WHERE id = ?').get(id));
+  });
 }
 
 export async function listHqApprovals(db, workspaceId, { status } = {}) {
   await ensureHqSchema(db);
+  if (status === 'pending') {
+    const ent = await db.prepare('SELECT max_agents FROM hq_entitlements WHERE workspace_id = ?').get(workspaceId);
+    const maxAgents = Math.max(HQ_BETA_DEFAULTS.maxAgents, Math.floor(Number(ent?.max_agents) || 0));
+    const rows = await db
+      .prepare("SELECT * FROM hq_approvals WHERE workspace_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT ?")
+      .all(workspaceId, maxAgents * MAX_PENDING_PER_AGENT);
+    return rows.map(toApproval);
+  }
   const rows = status
-    ? await db.prepare('SELECT * FROM hq_approvals WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC LIMIT 100').all(workspaceId, status)
-    : await db.prepare('SELECT * FROM hq_approvals WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100').all(workspaceId);
+    ? await db.prepare('SELECT * FROM hq_approvals WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC LIMIT ?').all(workspaceId, status, APPROVAL_HISTORY_LIMIT)
+    : await db.prepare('SELECT * FROM hq_approvals WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?').all(workspaceId, APPROVAL_HISTORY_LIMIT);
   return rows.map(toApproval);
 }
 

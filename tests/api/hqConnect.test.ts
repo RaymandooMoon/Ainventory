@@ -1,8 +1,80 @@
 // [UPM-HQ-02] HQ MCP agent tools (appearance, usage, approvals), connectors and usage (/api/hq/v1, flag-gated)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { issueHqAgentToken } from '../../server/hq/hqAgentTokens.js';
+import { createHqApproval } from '../../server/hq/hqApprovals.js';
+import { setAgentAppearance } from '../../server/hq/hqWorkspaceService.js';
 import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
+
+const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
+const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+/** Minimal Postgres-dialect adapter whose transactions overlap unless serialized by FOR UPDATE row locks. */
+function makePgMock(handlers: {
+  get: (sql: string, args: unknown[]) => unknown;
+  run: (sql: string, args: unknown[]) => { changes: number };
+  beforeOp?: (sql: string, args: unknown[]) => Promise<void>;
+}) {
+  const sqls: string[] = [];
+  const locks = new Map<string, Promise<void>>();
+  const makeClient = (unlockers: Map<string, () => void>) => ({
+    dialect: 'postgres',
+    async exec() {},
+    prepare(sql: string) {
+      const lockIfNeeded = async (args: unknown[]) => {
+        if (!/\bFOR UPDATE\b/i.test(sql)) return;
+        const table = /FROM\s+(\w+)/i.exec(sql)?.[1] ?? '';
+        const key = `${table}:${String(args[0] ?? '')}`;
+        if (unlockers.has(key)) return;
+        while (locks.has(key)) await locks.get(key);
+        let unlock!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          unlock = resolve;
+        });
+        locks.set(key, gate);
+        unlockers.set(key, () => {
+          locks.delete(key);
+          unlock();
+        });
+      };
+      return {
+        async get(...args: unknown[]) {
+          sqls.push(sql);
+          await lockIfNeeded(args);
+          if (handlers.beforeOp) await handlers.beforeOp(sql, args);
+          return handlers.get(sql, args);
+        },
+        async all() {
+          sqls.push(sql);
+          return [];
+        },
+        async run(...args: unknown[]) {
+          sqls.push(sql);
+          if (handlers.beforeOp) await handlers.beforeOp(sql, args);
+          return handlers.run(sql, args);
+        },
+      };
+    },
+  });
+  const db = {
+    dialect: 'postgres',
+    async exec() {},
+    prepare(sql: string) {
+      return makeClient(new Map()).prepare(sql);
+    },
+    async transaction<T>(fn: (tx: ReturnType<typeof makeClient>) => Promise<T>): Promise<T> {
+      const unlockers = new Map<string, () => void>();
+      try {
+        return await fn(makeClient(unlockers));
+      } finally {
+        for (const unlock of unlockers.values()) unlock();
+      }
+    },
+  };
+  return { db, sqls };
+}
 
 const LOOK = { body: 'skin-2', outfit: 'hoodie', hair: 'curly', accessory: 'headphones' };
 
@@ -289,6 +361,253 @@ test('[UPM-HQ-02] /connect snippets reach the served MCP endpoint the way real c
       assert.equal(res.status, 405, method);
       assert.equal(res.headers.get('allow'), 'POST');
     }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] concurrent appearance accepts return 409 on the duplicate and keep the free re-choose', async () => {
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, agent, mcp } = await setupAgent(hq.base);
+    const accept = () => call('POST', `/workspaces/${wsId}/agents/${agent.id}/appearance/accept`, {});
+    await mcp('tools/call', toolCall('office_choose_appearance', { appearance: LOOK, reason: 'First look' }));
+    const first = await Promise.all([accept(), accept()]);
+    assert.deepEqual(first.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(first.find((r) => r.status === 200)?.json.verdict.reason, 'FIRST_CHOICE');
+    assert.equal(first.find((r) => r.status === 409)?.json.error, 'HQ_APPEARANCE_NO_PROPOSAL');
+    assert.equal((await call('GET', `/workspaces/${wsId}`)).json.entitlements.appearanceRechooseRemaining, 1);
+
+    await mcp('tools/call', toolCall('office_choose_appearance', { appearance: { ...LOOK, outfit: 'blazer' }, reason: 'Second look' }));
+    const second = await Promise.all([accept(), accept()]);
+    assert.deepEqual(second.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(second.find((r) => r.status === 200)?.json.verdict.reason, 'BETA_RECHOOSE');
+    assert.equal(second.find((r) => r.status === 409)?.json.error, 'HQ_APPEARANCE_NO_PROPOSAL');
+    assert.equal((await call('GET', `/workspaces/${wsId}`)).json.entitlements.appearanceRechooseRemaining, 0);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-02] appearance accept locks entitlements on PostgreSQL so two agents share one free re-choose', async () => {
+  const ent = {
+    workspace_id: 'ws_1',
+    plan: 'beta_free',
+    max_agents: 6,
+    appearance_change: 0,
+    appearance_rechoose_remaining: 1,
+    gemini_brief_daily: 5,
+    retention_days: 7,
+  };
+  const makeAgentRow = (id: string, outfit: string) => ({
+    id,
+    workspace_id: 'ws_1',
+    display_name: id,
+    tool_kind: 'claude',
+    appearance_json: JSON.stringify(LOOK),
+    appearance_reason: 'Initial',
+    appearance_proposal_json: JSON.stringify({ ...LOOK, outfit }),
+    appearance_proposal_reason: `Swap ${id}`,
+    created_at: '2026-01-01T00:00:00.000Z',
+  });
+  const agents = new Map<string, Json>([
+    ['agt_1', makeAgentRow('agt_1', 'blazer')],
+    ['agt_2', makeAgentRow('agt_2', 'cardigan')],
+  ]);
+  const pg = makePgMock({
+    beforeOp: async (sql) => {
+      if (sql.includes('hq_entitlements')) await yieldTick();
+    },
+    get: (sql, args) => {
+      if (sql.includes('FROM hq_entitlements')) return { ...ent };
+      if (sql.includes('FROM hq_agents')) {
+        const row = agents.get(String(args[0]));
+        return row && row.workspace_id === args[1] ? { ...row } : undefined;
+      }
+      return undefined;
+    },
+    run: (sql, args) => {
+      if (sql.startsWith('UPDATE hq_entitlements')) {
+        ent.appearance_rechoose_remaining = Number(args[0]);
+      } else if (sql.startsWith('UPDATE hq_agents')) {
+        const row = agents.get(String(args[2]));
+        if (row && row.workspace_id === args[3]) {
+          row.appearance_json = args[0];
+          row.appearance_reason = args[1];
+          row.appearance_proposal_json = null;
+          row.appearance_proposal_reason = null;
+        }
+      }
+      return { changes: 1 };
+    },
+  });
+  const results = await Promise.allSettled([
+    setAgentAppearance(pg.db, 'ws_1', 'agt_1'),
+    setAgentAppearance(pg.db, 'ws_1', 'agt_2'),
+  ]);
+  const fulfilled = results.filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof setAgentAppearance>>> => r.status === 'fulfilled');
+  const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(fulfilled[0].value.verdict.reason, 'BETA_RECHOOSE');
+  assert.equal(rejected.length, 1);
+  const err = rejected[0].reason as { code?: string; status?: number };
+  assert.equal(err.code, 'HQ_APPEARANCE_LOCKED');
+  assert.equal(err.status, 403);
+  assert.equal(ent.appearance_rechoose_remaining, 0);
+  const remainingProposals = [...agents.values()].filter((row) => row.appearance_proposal_json !== null);
+  assert.equal(remainingProposals.length, 1);
+  assert.equal(pg.sqls.some((s) => s.includes('FROM hq_entitlements') && /FOR UPDATE/i.test(s)), true);
+  assert.equal(pg.sqls.some((s) => s.includes('FROM hq_agents') && /FOR UPDATE/i.test(s)), true);
+});
+
+test('[UPM-HQ-02] agent token issue locks the agent row on PostgreSQL so only one key stays valid', async () => {
+  const tokens = new Map<string, { agent_id: string; workspace_id: string }>();
+  const pg = makePgMock({
+    beforeOp: async (sql) => {
+      if (sql.startsWith('DELETE FROM hq_agent_tokens')) await yieldTick();
+    },
+    get: (sql, args) => (sql.includes('FROM hq_agents') && args[0] === 'agt_1' && args[1] === 'ws_1' ? { id: 'agt_1' } : undefined),
+    run: (sql, args) => {
+      if (sql.startsWith('DELETE FROM hq_agent_tokens')) {
+        for (const [hash, row] of tokens) {
+          if (row.agent_id === args[0]) tokens.delete(hash);
+        }
+      } else if (sql.startsWith('INSERT INTO hq_agent_tokens')) {
+        tokens.set(String(args[0]), { agent_id: String(args[1]), workspace_id: String(args[2]) });
+      }
+      return { changes: 1 };
+    },
+  });
+  const [t1, t2] = await Promise.all([
+    issueHqAgentToken(pg.db, 'ws_1', 'agt_1'),
+    issueHqAgentToken(pg.db, 'ws_1', 'agt_1'),
+  ]);
+  assert.equal(tokens.size, 1);
+  const stored = tokens.keys().next().value;
+  assert.ok(stored === sha256(t1) || stored === sha256(t2));
+  assert.equal(pg.sqls.some((s) => s.includes('FROM hq_agents') && /FOR UPDATE/i.test(s)), true);
+
+  await assert.rejects(
+    issueHqAgentToken(pg.db, 'ws_1', 'agt_missing'),
+    (err: { code?: string; status?: number }) => err.code === 'HQ_AGENT_NOT_FOUND' && err.status === 404
+  );
+  assert.equal(tokens.size, 1);
+});
+
+test('[UPM-HQ-02] concurrent approval requests cannot exceed 20 pending per agent', async () => {
+  const hq = await startHqServer();
+  try {
+    const { wsId, agent, mcp } = await setupAgent(hq.base);
+    for (let i = 0; i < 19; i += 1) {
+      const res = await mcp('tools/call', toolCall('office_request_approval', { title: `Action ${i}` }));
+      assert.equal(Boolean(res.json.result?.isError), false);
+    }
+    const burst = await Promise.all(
+      ['Approve A', 'Approve B', 'Approve C'].map((title) => mcp('tools/call', toolCall('office_request_approval', { title })))
+    );
+    assert.equal(burst.filter((r) => !r.json.result?.isError).length, 1);
+    assert.equal(burst.filter((r) => r.json.result?.isError && r.json.result?.content?.[0]?.text === 'HQ_APPROVAL_QUEUE_FULL').length, 2);
+    const count = await hq.db
+      .prepare("SELECT COUNT(*) AS n FROM hq_approvals WHERE workspace_id = ? AND agent_id = ? AND status = 'pending'")
+      .get(wsId, agent.id);
+    assert.equal(Number(count.n), 20);
+  } finally {
+    await hq.close();
+  }
+
+  const approvals = new Map<string, Json>();
+  for (let i = 0; i < 19; i += 1) {
+    approvals.set(`apr_${i}`, {
+      id: `apr_${i}`,
+      workspace_id: 'ws_1',
+      agent_id: 'agt_1',
+      title: `Seed ${i}`,
+      detail: '',
+      status: 'pending',
+      decision_note: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+      decided_at: null,
+    });
+  }
+  const pg = makePgMock({
+    beforeOp: async (sql) => {
+      if (sql.includes('SELECT COUNT(*)')) await yieldTick();
+    },
+    get: (sql, args) => {
+      if (sql.includes('FROM hq_agents')) return args[0] === 'agt_1' && args[1] === 'ws_1' ? { id: 'agt_1' } : undefined;
+      if (sql.includes('SELECT COUNT(*)')) {
+        return { n: [...approvals.values()].filter((r) => r.workspace_id === args[0] && r.agent_id === args[1] && r.status === 'pending').length };
+      }
+      if (sql.includes('FROM hq_approvals WHERE id = ?')) {
+        const row = approvals.get(String(args[0]));
+        return row ? { ...row } : undefined;
+      }
+      return undefined;
+    },
+    run: (sql, args) => {
+      if (sql.startsWith('INSERT INTO hq_approvals')) {
+        approvals.set(String(args[0]), {
+          id: args[0],
+          workspace_id: args[1],
+          agent_id: args[2],
+          title: args[3],
+          detail: args[4],
+          status: 'pending',
+          decision_note: null,
+          created_at: args[5],
+          decided_at: null,
+        });
+      }
+      return { changes: 1 };
+    },
+  });
+  const results = await Promise.allSettled([
+    createHqApproval(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', title: 'Approve A', detail: '' }),
+    createHqApproval(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', title: 'Approve B', detail: '' }),
+  ]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  assert.equal(rejected.length, 1);
+  const err = rejected[0].reason as { code?: string; status?: number };
+  assert.equal(err.code, 'HQ_APPROVAL_QUEUE_FULL');
+  assert.equal(err.status, 429);
+  assert.equal(approvals.size, 20);
+  assert.equal(pg.sqls.some((s) => s.includes('FROM hq_agents') && /FOR UPDATE/i.test(s)), true);
+});
+
+test('[UPM-HQ-02] pending approvals list covers workspace capacity while keeping the history limit at 100', async () => {
+  const hq = await startHqServer();
+  try {
+    const { call, wsId, agent } = await setupAgent(hq.base);
+    const agentIds = [agent.id as string];
+    for (let i = 1; i < 6; i += 1) {
+      agentIds.push((await call('POST', `/workspaces/${wsId}/agents`, { displayName: `AI ${i}`, toolKind: 'claude' })).json.agent.id as string);
+    }
+    const baseMs = Date.parse('2026-12-26T00:00:00.000Z');
+    const insert = hq.db.prepare(
+      'INSERT INTO hq_approvals (id, workspace_id, agent_id, title, status, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    for (let a = 0; a < agentIds.length; a += 1) {
+      for (let i = 0; i < 20; i += 1) {
+        const at = new Date(baseMs + (a * 20 + i) * 1000).toISOString();
+        await insert.run(`apr_p_${a}_${i}`, wsId, agentIds[a], `Pending ${a}-${i}`, 'pending', at, null);
+      }
+    }
+    for (let i = 0; i < 105; i += 1) {
+      const at = new Date(baseMs + (200 + i) * 1000).toISOString();
+      await insert.run(`apr_d_${i}`, wsId, agentIds[0], `Done ${i}`, 'approved', at, at);
+    }
+
+    assert.equal((await call('GET', `/workspaces/${wsId}/approvals?status=pending`)).json.approvals.length, 120);
+    assert.equal((await call('GET', `/workspaces/${wsId}/approvals?status=approved`)).json.approvals.length, 100);
+    assert.equal((await call('GET', `/workspaces/${wsId}/approvals`)).json.approvals.length, 100);
+
+    await hq.db.prepare('UPDATE hq_entitlements SET max_agents = 7 WHERE workspace_id = ?').run(wsId);
+    for (let i = 0; i < 20; i += 1) {
+      const at = new Date(baseMs + (400 + i) * 1000).toISOString();
+      await insert.run(`apr_p_6_${i}`, wsId, 'agt_7', `Pending 6-${i}`, 'pending', at, null);
+    }
+    assert.equal((await call('GET', `/workspaces/${wsId}/approvals?status=pending`)).json.approvals.length, 140);
   } finally {
     await hq.close();
   }

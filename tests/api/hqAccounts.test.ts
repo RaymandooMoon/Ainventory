@@ -9,7 +9,9 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { createHqRouter } from '../../server/hq/hqRouter.js';
+import { deleteHqAccount } from '../../server/hq/hqAccountService.js';
 import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
+import { createWorkspace } from '../../server/hq/hqWorkspaceService.js';
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, any>;
@@ -376,4 +378,171 @@ test('[UPM-HQ-01] Google callback checks the nonce and maps exchange failures to
   } finally {
     await hq.close();
   }
+});
+
+test('[UPM-HQ-01] concurrent workspace creation and account deletion leave no workspace behind', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    await c.call('POST', '/auth/mock', { subject: 'race-leaver' });
+    const [created, del] = await Promise.all([
+      c.call('POST', '/workspaces', { name: 'Race' }),
+      c.call('DELETE', '/account'),
+    ]);
+    assert.equal(del.status, 200);
+    assert.equal('revokedWorkspaceIds' in del.json, false);
+    if (created.status === 201 || created.status === 404) {
+      assert.equal(del.json.deletedWorkspaces, 2);
+    } else {
+      assert.equal(created.status, 401);
+      assert.equal(del.json.deletedWorkspaces, 1);
+    }
+    for (const table of ['hq_workspaces', 'hq_entitlements', 'hq_members', 'hq_sessions', 'hq_users']) {
+      const row = await hq.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
+      assert.equal(Number(row.n), 0, table);
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] PostgreSQL user row lock keeps account deletion and workspace creation atomic', async () => {
+  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 15));
+  const runCase = async (first: 'create' | 'delete') => {
+    const users = new Map<string, Json>([['usr_1', { id: 'usr_1', deleted_at: null }]]);
+    const workspaces = new Map<string, Json>([
+      ['ws_1', { id: 'ws_1', name: 'One', template_id: 'home-office', plan: 'beta_free', region: 'asia-northeast3', owner_user_id: 'usr_1', created_at: '2026-01-01T00:00:00.000Z' }],
+    ]);
+    let members: Json[] = [{ workspace_id: 'ws_1', user_id: 'usr_1', role: 'owner', created_at: '2026-01-01T00:00:00.000Z' }];
+    const entitlements = new Map<string, Json>([['ws_1', { workspace_id: 'ws_1' }]]);
+    const locks = new Map<string, Promise<void>>();
+    const sqls: string[] = [];
+    let signalLocked!: () => void;
+    const firstLocked = new Promise<void>((resolve) => {
+      signalLocked = resolve;
+    });
+    const beforeLockRead = async (sql: string) => {
+      const isCreateLock = sql.includes('FROM hq_users') && sql.includes('deleted_at IS NULL');
+      const isDeleteLock = sql.includes('FROM hq_users') && !sql.includes('deleted_at IS NULL');
+      if ((first === 'create' && isCreateLock) || (first === 'delete' && isDeleteLock)) {
+        signalLocked();
+        await yieldTick();
+      }
+    };
+    const makeClient = (unlockers: Map<string, () => void>) => ({
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        return {
+          async get(...args: unknown[]) {
+            sqls.push(sql);
+            if (/\bFOR UPDATE\b/i.test(sql)) {
+              const key = `hq_users:${String(args[0] ?? '')}`;
+              if (!unlockers.has(key)) {
+                while (locks.has(key)) await locks.get(key);
+                let unlock!: () => void;
+                const gate = new Promise<void>((resolve) => {
+                  unlock = resolve;
+                });
+                locks.set(key, gate);
+                unlockers.set(key, () => {
+                  locks.delete(key);
+                  unlock();
+                });
+              }
+              await beforeLockRead(sql);
+            }
+            if (sql.includes('FROM hq_users')) return users.get(String(args[0]));
+            if (sql.includes('SELECT COUNT(*)')) {
+              return { n: [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).length };
+            }
+            if (sql.includes('JOIN hq_members')) {
+              const m = members.find((row) => row.user_id === args[0] && row.workspace_id === args[1]);
+              const ws = m ? workspaces.get(String(m.workspace_id)) : undefined;
+              return ws && m ? { ...ws, role: m.role } : undefined;
+            }
+            return undefined;
+          },
+          async all(...args: unknown[]) {
+            sqls.push(sql);
+            if (sql.includes('FROM hq_workspaces WHERE owner_user_id = ?')) {
+              return [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).map((w) => ({ id: w.id }));
+            }
+            if (sql.includes('FROM hq_members WHERE user_id = ?')) {
+              return members.filter((m) => m.user_id === args[0]).map((m) => ({ workspace_id: m.workspace_id }));
+            }
+            return [];
+          },
+          async run(...args: unknown[]) {
+            sqls.push(sql);
+            if (sql.startsWith('INSERT INTO hq_workspaces')) {
+              workspaces.set(String(args[0]), { id: args[0], name: args[1], template_id: args[2], plan: args[3], region: args[4], owner_user_id: args[5], created_at: args[6] });
+            } else if (sql.startsWith('INSERT INTO hq_members')) {
+              members.push({ workspace_id: args[0], user_id: args[1], role: args[2], created_at: args[3] });
+            } else if (sql.startsWith('INSERT INTO hq_entitlements')) {
+              entitlements.set(String(args[0]), { workspace_id: args[0] });
+            } else if (sql === 'DELETE FROM hq_workspaces WHERE id = ?') {
+              workspaces.delete(String(args[0]));
+            } else if (sql === 'DELETE FROM hq_entitlements WHERE workspace_id = ?') {
+              entitlements.delete(String(args[0]));
+            } else if (sql === 'DELETE FROM hq_members WHERE workspace_id = ?') {
+              members = members.filter((m) => m.workspace_id !== args[0]);
+            } else if (sql === 'DELETE FROM hq_members WHERE user_id = ?') {
+              members = members.filter((m) => m.user_id !== args[0]);
+            } else if (sql === 'DELETE FROM hq_users WHERE id = ?') {
+              users.delete(String(args[0]));
+            }
+            return { changes: 1 };
+          },
+        };
+      },
+    });
+    const db = {
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        return makeClient(new Map()).prepare(sql);
+      },
+      async transaction<T>(fn: (tx: ReturnType<typeof makeClient>) => Promise<T>): Promise<T> {
+        const unlockers = new Map<string, () => void>();
+        try {
+          return await fn(makeClient(unlockers));
+        } finally {
+          for (const unlock of unlockers.values()) unlock();
+        }
+      },
+    };
+    const createP = first === 'create' ? createWorkspace(db, 'usr_1', { name: 'Two' }) : undefined;
+    const deleteP = first === 'delete' ? deleteHqAccount(db, 'usr_1') : undefined;
+    await firstLocked;
+    const [createRes, deleteRes] = await Promise.allSettled([
+      createP ?? createWorkspace(db, 'usr_1', { name: 'Two' }),
+      deleteP ?? deleteHqAccount(db, 'usr_1'),
+    ]);
+    assert.equal(deleteRes.status, 'fulfilled');
+    if (deleteRes.status !== 'fulfilled') throw new Error('expected delete to succeed');
+    assert.equal(workspaces.size, 0);
+    assert.equal(entitlements.size, 0);
+    assert.equal(members.length, 0);
+    assert.equal(users.size, 0);
+    assert.equal(sqls.some((s) => s.includes('FROM hq_users') && /FOR UPDATE/i.test(s)), true);
+    if (first === 'create') {
+      assert.equal(deleteRes.value.deletedWorkspaces, 2);
+      assert.equal(deleteRes.value.revokedWorkspaceIds.length, 2);
+      assert.ok(deleteRes.value.revokedWorkspaceIds.includes('ws_1'));
+      if (createRes.status === 'rejected') {
+        assert.equal((createRes.reason as { code?: string }).code, 'HQ_WORKSPACE_NOT_FOUND');
+      }
+    } else {
+      assert.equal(deleteRes.value.deletedWorkspaces, 1);
+      assert.deepEqual(deleteRes.value.revokedWorkspaceIds, ['ws_1']);
+      assert.equal(createRes.status, 'rejected');
+      if (createRes.status !== 'rejected') throw new Error('expected create to fail');
+      const err = createRes.reason as { code?: string; status?: number };
+      assert.equal(err.code, 'HQ_AUTH_REQUIRED');
+      assert.equal(err.status, 401);
+    }
+  };
+  await runCase('create');
+  await runCase('delete');
 });
