@@ -34,6 +34,7 @@ export interface QueuedCommandItem {
 }
 
 interface OfficeIntegrationsDrawerProps {
+  readonly locale: 'ko' | 'en';
   readonly isNoir: boolean;
   readonly tenantId: string;
   readonly brandName: string;
@@ -59,6 +60,7 @@ const DOT_COLORS: Record<string, string> = {
 };
 
 export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> = ({
+  locale,
   isNoir,
   tenantId,
   brandName,
@@ -178,7 +180,7 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
           cursor: probing ? 'wait' : 'pointer',
         }}
       >
-        {probing ? '6대 커넥터 실시간 측정 중...' : '● 6대 커넥터 전체 라이브 프로브 실행'}
+        {probing ? (locale === 'en' ? 'Checking…' : '확인 중…') : (locale === 'en' ? 'Check all six connectors' : '커넥터 6개 확인')}
       </button>
 
       {/* 6-System Real-Time Status Grid */}
@@ -412,7 +414,9 @@ export const OfficeIntegrationsDrawer: React.FC<OfficeIntegrationsDrawerProps> =
         {commands.length === 0 ? (
           <div style={{ fontSize: 10.5, opacity: 0.6, padding: '6px 8px', borderRadius: 8, background: isNoir ? 'rgba(255,255,255,0.04)' : 'rgba(24,24,27,0.04)' }}>
             {stateReadable
-              ? '임원을 클릭해 직접 지시를 보내면 로컬 AI(Antigravity · Claude Code)가 `office_poll_commands`로 즉시 수신합니다.'
+              ? locale === 'en'
+                ? 'Your local AI can read commands when it calls office_poll_commands.'
+                : '로컬 AI가 office_poll_commands를 호출할 때 지시를 읽을 수 있어요.'
               : '아직 읽지 못했어요. 의장 로그인 뒤에 보여요.'}
           </div>
         ) : (

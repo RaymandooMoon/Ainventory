@@ -7,8 +7,10 @@
  * Guarantees:
  *   1. Exact verified `head_sha` from a first-party `push` run of
  *      `CI Verify & Firebase Test Lab Robo` on `main` (blocks fork PRs).
- *   2. Web verify + ALL 8 mandatory Playwright Mobile WebGL E2E shards concluded
- *      `success` (blocks on failure, cancelled, skipped, or missing shard).
+ *   2. Build, web verify + ALL 8 mandatory Playwright Mobile WebGL E2E shards concluded
+ *      `success` (blocks on failure, cancelled, skipped, or missing shard). When the push run
+ *      tested nothing because a pull request run had tested the same tree, that run is looked up
+ *      and checked again here (scripts/ci-reuse.mjs); what the push run says about it is not trusted.
  *   3. Accurate deployed-SHA tracking via GitHub Deployments API (only real
  *      successful deployments count for diff base and supersede checks; fails
  *      closed on API error; allows explicit emergency rollback via skip_ci_gate).
@@ -19,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { REQUIRED_CI_JOBS, claimsReuse, findReusableRun, inspectRequiredCiJobs } from './ci-reuse.mjs';
 
 export const CI_WORKFLOW_NAME = 'CI Verify & Firebase Test Lab Robo';
 
@@ -27,17 +30,7 @@ export const DEPLOY_ENVIRONMENTS = Object.freeze({
   'cloud-run': 'production-cloud-run',
 });
 
-export const REQUIRED_CI_JOBS = Object.freeze([
-  'Web Lint, Typecheck, Unit/API Tests & Build',
-  'Playwright E2E (ios-notch shard 1/4)',
-  'Playwright E2E (ios-notch shard 2/4)',
-  'Playwright E2E (ios-notch shard 3/4)',
-  'Playwright E2E (ios-notch shard 4/4)',
-  'Playwright E2E (android-foldable shard 1/4)',
-  'Playwright E2E (android-foldable shard 2/4)',
-  'Playwright E2E (android-foldable shard 3/4)',
-  'Playwright E2E (android-foldable shard 4/4)',
-]);
+export { REQUIRED_CI_JOBS, inspectRequiredCiJobs };
 
 export const DEPLOY_TARGET_PATHS = Object.freeze({
   workers: Object.freeze([
@@ -49,6 +42,7 @@ export const DEPLOY_TARGET_PATHS = Object.freeze({
     'vite.site.config.ts',
     'wrangler.jsonc',
     'scripts/sync-site-seo.mjs',
+    'scripts/ci-reuse.mjs',
     'scripts/verify-deploy-gate.mjs',
     'package.json',
     'package-lock.json',
@@ -66,6 +60,7 @@ export const DEPLOY_TARGET_PATHS = Object.freeze({
     'scripts/resolve-cloud-run-secrets.mjs',
     'scripts/send-founder-briefing-email.mjs',
     'scripts/setup-gcp-scheduler.sh',
+    'scripts/ci-reuse.mjs',
     'scripts/verify-deploy-gate.mjs',
     'docs/PRODUCTION_SECRETS_CHECKLIST.json',
     'docs/user-process-map.summary.json',
@@ -83,31 +78,6 @@ export function matchesDeployPaths(changedFiles, pathRules) {
       rule.endsWith('/') ? file.startsWith(rule) : file === rule
     );
   });
-}
-
-/**
- * @param {Array<{ name?: string, status?: string, conclusion?: string }>} [runJobs]
- */
-export function inspectRequiredCiJobs(runJobs = []) {
-  const byName = new Map();
-  for (const job of Array.isArray(runJobs) ? runJobs : []) {
-    if (!job?.name) continue;
-    byName.set(String(job.name), job);
-  }
-  const missingOrFailed = [];
-  for (const requiredName of REQUIRED_CI_JOBS) {
-    const job = byName.get(requiredName);
-    if (!job) {
-      missingOrFailed.push({ name: requiredName, status: 'missing', conclusion: 'missing' });
-    } else if (String(job.conclusion || '').toLowerCase() !== 'success') {
-      missingOrFailed.push({
-        name: requiredName,
-        status: String(job.status || 'unknown'),
-        conclusion: String(job.conclusion || 'unknown'),
-      });
-    }
-  }
-  return { ok: missingOrFailed.length === 0, missingOrFailed };
 }
 
 function findSupersedingDeploySha(targetSha, priorDeployRuns, isAncestorFn) {
@@ -239,7 +209,7 @@ export function evaluateDeployGate({
         allow: false,
         notifyBlocked: true,
         reason: 'REQUIRED_JOBS_INCOMPLETE',
-        detail: `필수 검증(웹 검증 + E2E 4개 샤드)이 모두 성공하지 않아 배포를 차단했습니다: ${summary}`,
+        detail: `필수 검증(빌드 + 웹 검증 + E2E 8개)이 모두 성공하지 않아 배포를 차단했습니다: ${summary}`,
         missingOrFailed: jobCheck.missingOrFailed,
       };
     }
@@ -270,7 +240,7 @@ export function evaluateDeployGate({
     notifyBlocked: false,
     reason: forceSkipGate ? 'MANUAL_OVERRIDE' : 'VERIFIED',
     targetSha: cleanSha,
-    detail: `커밋 ${cleanSha.slice(0, 7)}의 웹 검증 + Playwright E2E 4개 샤드 통과를 확인했습니다.`,
+    detail: `커밋 ${cleanSha.slice(0, 7)}의 빌드, 웹 검증, Playwright E2E 8개 통과를 확인했습니다.`,
   };
 }
 
@@ -413,21 +383,30 @@ function writeStepSummary(target, decision, targetSha) {
   fs.appendFileSync(summaryPath, md, 'utf8');
 }
 
-async function resolveCiJobsForTarget({ repo, token, ciRunId, targetSha }) {
+export async function resolveCiJobsForTarget({ repo, token, ciRunId, targetSha, fetchImpl = fetch }) {
   let resolvedRunId = String(ciRunId || '').trim();
   if (!resolvedRunId && targetSha && token) {
     const runs = await callGitHubApi(
       `/repos/${repo}/actions/workflows/ci-verify-ftl.yml/runs?head_sha=${encodeURIComponent(targetSha)}&per_page=10`,
-      token
+      token,
+      { fetchImpl }
     );
     const matching = (runs.data?.workflow_runs || []).find(
-      (r) => String(r.conclusion || '').toLowerCase() === 'success'
+      // A pull request run tested its merge with main, not this commit.
+      (r) => String(r.conclusion || '').toLowerCase() === 'success' && ['push', 'workflow_dispatch'].includes(r.event)
     );
     resolvedRunId = matching?.id ? String(matching.id) : '';
   }
   if (!resolvedRunId) return [];
-  const data = await callGitHubApi(`/repos/${repo}/actions/runs/${resolvedRunId}/jobs?per_page=100`, token);
-  return Array.isArray(data.data?.jobs) ? data.data.jobs : [];
+  const readJobs = async (runId) => {
+    const data = await callGitHubApi(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token, { fetchImpl });
+    return Array.isArray(data.data?.jobs) ? data.data.jobs : [];
+  };
+  const jobs = await readJobs(resolvedRunId);
+  if (!claimsReuse(jobs)) return jobs;
+  const reused = await findReusableRun({ repo, sha: targetSha, token, fetchImpl });
+  console.log(`[verify-deploy-gate] reuse: ${reused.reason}${reused.runId ? ` (run ${reused.runId})` : ''}`);
+  return reused.runId ? readJobs(reused.runId) : jobs;
 }
 
 async function main() {

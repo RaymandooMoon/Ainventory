@@ -345,7 +345,10 @@ describe('charm copy', () => {
   });
 
   it('fills placeholders and labels states and activity in both languages', () => {
-    assert.equal(fillCharmCopy(CHARM_COPY.en.subtitle, { tasks: 12, streak: 4 }), '12 done · 4-day streak');
+    assert.equal(fillCharmCopy(CHARM_COPY.en.subtitle, { tasks: 12, streak: 4 }), '12 requests and suggestions sent · 4-day streak');
+    assert.equal(fillCharmCopy(CHARM_COPY.ko.subtitle, { tasks: 12, streak: 4 }), 'AI가 보낸 요청과 제안 12건 · 4일 연속');
+    assert.equal(fillCharmCopy(CHARM_COPY.en.tasksLeft, { n: 3 }), 'About 3 more requests or suggestions');
+    assert.equal(fillCharmCopy(CHARM_COPY.ko.tasksLeft, { n: 3 }), '요청이나 제안 약 3건 더');
     assert.equal(fillCharmCopy('{missing} stays', {}), '{missing} stays');
     assert.equal(charmStateLabel('ko', 'WORKING'), '일하는 중');
     assert.equal(charmWatchStateLabel('en', 'APPROVAL_REQUEST'), 'WAIT');
@@ -523,4 +526,14 @@ describe('charm resilience, honest progress copy, activity time and 403 handling
     assert.match(views, /role="progressbar"\s*aria-label=/);
     assert.match(views, /data-testid="hq-charm-activity-forbidden"/);
   });
+});
+
+it('describes both device mockups as web previews', () => {
+  for (const lang of ['ko', 'en'] as const) {
+    const copy = CHARM_COPY[lang];
+    assert.match(copy.watchStageHint, lang === 'ko' ? /웹.*미리보기/ : /web preview/i);
+    for (const label of [copy.watchPreviewLabel, copy.widgetPreviewLabel]) {
+      assert.match(label, lang === 'ko' ? /미리보기/ : /preview/i);
+    }
+  }
 });

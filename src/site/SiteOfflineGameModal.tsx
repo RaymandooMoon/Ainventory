@@ -2,6 +2,13 @@ import { Suspense, lazy, useEffect, useRef } from 'react';
 import { ArrowUpRight, Gamepad2, Play, WifiOff, X } from 'lucide-react';
 import heroEmblem3dUrl from '../minigame/assets/hero-emblem-3d.webp';
 import { resolveMinigamePath, type ConnectionHealth } from '../utils/offlineGameBridge.ts';
+import {
+  MODAL_LAYER_PRIORITY,
+  createModalKeydownController,
+  registerModalLayer,
+  restoreFocusSafely,
+  trapFocusInContainer,
+} from './modalFocusTrap.ts';
 import type { SiteLang } from './siteContent.ts';
 
 const FruitBoxGamePage = lazy(() => import('../minigame/FruitBoxGamePage.tsx'));
@@ -26,60 +33,71 @@ export default function SiteOfflineGameModal({
   onDismiss,
 }: SiteOfflineGameModalProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const gameRef = useRef<HTMLDivElement | null>(null);
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const isOverlayActive = isOpen || isPlayingInline;
   const onDismissRef = useRef(onDismiss);
+  const onExitRef = useRef(onExitInline);
   useEffect(() => {
     onDismissRef.current = onDismiss;
-  }, [onDismiss]);
+    onExitRef.current = onExitInline;
+  }, [onDismiss, onExitInline]);
 
   useEffect(() => {
     if (!isOverlayActive) return undefined;
     prevFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => prevFocusRef.current?.focus();
+    return () => {
+      const saved = prevFocusRef.current;
+      prevFocusRef.current = null;
+      restoreFocusSafely(saved);
+    };
   }, [isOverlayActive]);
 
   useEffect(() => {
     if (!isOpen || isPlayingInline) return undefined;
-    const focusTimer = window.setTimeout(() => {
-      playBtnRef.current?.focus();
-    }, 20);
+    playBtnRef.current?.focus();
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onDismissRef.current();
-        return;
-      }
-      if (e.key === 'Tab' && cardRef.current) {
-        const focusables = cardRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
+    const keyController = createModalKeydownController({
+      priority: MODAL_LAYER_PRIORITY.offline,
+      getContainer: () => cardRef.current,
+      onEscape: () => onDismissRef.current(),
+    });
 
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', keyController.onKeyDown, true);
     return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', onKeyDown);
+      keyController.dispose();
+      window.removeEventListener('keydown', keyController.onKeyDown, true);
     };
   }, [isOpen, isPlayingInline]);
 
+  // The game covers every other dialog: they must leave its keys alone, and Tab stays inside. It has its own Escape.
+  useEffect(() => {
+    if (!isPlayingInline) return undefined;
+    const layer = registerModalLayer(MODAL_LAYER_PRIORITY.offline, () => gameRef.current);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!layer.isTop() || !gameRef.current) return;
+      // Until the game is here, nothing else answers Escape.
+      if (e.key === 'Escape' && gameRef.current.querySelector('.site-offline-loading')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onExitRef.current();
+        return;
+      }
+      trapFocusInContainer(e, gameRef.current);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      layer.dispose();
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [isPlayingInline]);
+
   if (isPlayingInline) {
     return (
+      <div ref={gameRef} style={{ display: 'contents' }}>
       <Suspense
         fallback={
           <div className="site-modal-backdrop site-offline-backdrop" role="status" aria-live="polite">
@@ -88,6 +106,9 @@ export default function SiteOfflineGameModal({
                 <p className="site-offline-loading">
                   {lang === 'ko' ? 'APPLE 10 // 3D 준비 중…' : 'Loading APPLE 10 // 3D…'}
                 </p>
+                <button type="button" className="site-offline-route-btn" onClick={onExitInline}>
+                  {lang === 'ko' ? '그만두기' : 'Cancel'}
+                </button>
               </div>
             </div>
           </div>
@@ -95,6 +116,7 @@ export default function SiteOfflineGameModal({
       >
         <FruitBoxGamePage autoStart lang={lang} onExit={onExitInline} />
       </Suspense>
+      </div>
     );
   }
 
@@ -124,6 +146,7 @@ export default function SiteOfflineGameModal({
       <div
         ref={cardRef}
         className="site-modal-card site-offline-card"
+        tabIndex={-1}
         data-no-marble="true"
         onClick={(e) => e.stopPropagation()}
       >

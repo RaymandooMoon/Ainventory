@@ -215,7 +215,7 @@ export function HudSpotlightDeck({
               </span>
             </button>
 
-            <div className="hud-spot-body-wrap" aria-hidden={!isActive}>
+            <div className="hud-spot-body-wrap" aria-hidden={!isActive} inert={!isActive}>
               <div className="hud-spot-body-inner">
                 <div className="hud-spot-body">{item.body}</div>
               </div>

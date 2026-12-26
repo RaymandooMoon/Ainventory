@@ -10,6 +10,7 @@ export interface HqAgentSummary {
   appearance: Record<string, string> | null;
   character?: string | null;
   reportedStatus?: MooncrewReportedStatus | null;
+  checkedInWithCurrentKey?: boolean;
   appearanceProposal?: unknown;
   progress?: { lastActiveDay: string | null } | null;
 }

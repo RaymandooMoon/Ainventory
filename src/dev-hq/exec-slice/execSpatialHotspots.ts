@@ -61,5 +61,5 @@ export function hitTestSpatialInteractiveZone(
 export const SPATIAL_ZONE_HINT_KO: Readonly<Record<SpatialInteractiveZone, string>> = Object.freeze({
   window: '창문 클릭 · 커튼 열기/닫기',
   'coffee-bar': '커피바 클릭 · 임원 커피 브레이크',
-  'oled-wall': 'OLED 워룸 클릭 · 실시간 모니터 열기',
+  'oled-wall': 'OLED 워룸 클릭 · 모니터 열기',
 });

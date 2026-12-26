@@ -172,7 +172,7 @@ export function startExecController(
         const t = relayTimers.pop();
         if (t !== undefined) clearTimeout(t);
       }
-      const cleanHeadline = headline.trim().slice(0, 42) || '실시간 이벤트 브리핑';
+      const cleanHeadline = headline.trim().slice(0, 42) || '이벤트 요약';
       const cto = agents.find((a) => a.bp.id === 'exec-cto' || a.bp.deskId === 'cto') ?? agents[0];
       const aro = agents.find((a) => a.bp.id === 'exec-aro') ?? agents[Math.min(1, agents.length - 1)];
       const ceo = agents.find((a) => a.bp.id === 'exec-ceo') ?? agents[0];

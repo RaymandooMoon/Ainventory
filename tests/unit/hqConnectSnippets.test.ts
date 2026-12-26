@@ -69,3 +69,12 @@ test('[UPM-HQ-02] runSnippetAction reports copied only on clipboard success and 
   );
   assert.equal(await runSnippetAction(byTool.chatgpt, async () => {}), 'ignored');
 });
+
+test('setup explains when the AI appears and gives a spoken status request', () => {
+  assert.match(HQ_COPY.en.lede, /paste.*start or restart.*first report/i);
+  assert.match(HQ_COPY.ko.lede, /붙여넣.*시작.*다시 시작.*첫 보고/);
+  for (const copy of [HQ_COPY.en, HQ_COPY.ko]) {
+    assert.match(copy.helloHint, /\{tool\}/);
+    assert.match(copy.helloHint, /office_set_status.*"working"/);
+  }
+});

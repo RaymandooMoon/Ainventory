@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BarChart3, RotateCcw, X } from 'lucide-react';
 import type { StageId, StageInteractionState } from '../three/ainvtryStageDirector.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import {
+  MODAL_LAYER_PRIORITY,
+  createModalKeydownController,
+  restoreFocusSafely,
+} from './modalFocusTrap.ts';
 import type { SiteLang } from './siteContent.ts';
 import {
   buildStagePreferenceBars,
@@ -92,6 +97,7 @@ export default function SiteStageAnalytics({
   const [barMode, setBarMode] = useState<'bucket' | 'stage'>('bucket');
   const [selectedSliceId, setSelectedSliceId] = useState<string | null>(null);
   const [selectedBarId, setSelectedBarId] = useState<string | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const onCloseRef = useRef(onClose);
 
@@ -105,21 +111,17 @@ export default function SiteStageAnalytics({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeBtnRef.current?.focus();
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation?.();
-        e.stopPropagation();
-        onCloseRef.current();
-      }
-    };
+    const keyController = createModalKeydownController({
+      priority: MODAL_LAYER_PRIORITY.standard,
+      getContainer: () => sheetRef.current,
+      onEscape: () => onCloseRef.current(),
+    });
 
-    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', keyController.onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      if (prevActive && prevActive.isConnected) {
-        prevActive.focus();
-      }
+      keyController.dispose();
+      window.removeEventListener('keydown', keyController.onKeyDown, true);
+      restoreFocusSafely(prevActive);
     };
   }, [isOpen]);
 
@@ -172,7 +174,7 @@ export default function SiteStageAnalytics({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="site-analytics-sheet">
+      <div ref={sheetRef} className="site-analytics-sheet" tabIndex={-1}>
         <div className="site-analytics-handle-wrap" aria-hidden="true">
           <span className="site-analytics-handle" />
         </div>

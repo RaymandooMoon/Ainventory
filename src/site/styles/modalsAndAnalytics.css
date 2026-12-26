@@ -380,6 +380,10 @@
   flex-shrink: 0;
 }
 
+.site-newsletter-check-icon.is-offline {
+  color: var(--status-hybrid);
+}
+
 .site-newsletter-success-copy {
   min-width: 0;
 }
