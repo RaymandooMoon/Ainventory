@@ -39,6 +39,7 @@ export function registerGarmentLifeRoutes(router, deps) {
     requireStrictUserAuth,
     requirePermission,
     resolveAuthorizedClosets,
+    canReadClosetOwner,
     canWriteClosetOwner,
     getTodayIso = getSeoulTodayIso,
   } = deps;
@@ -57,7 +58,10 @@ export function registerGarmentLifeRoutes(router, deps) {
     const snapshot = await getGarmentLifeSnapshot(db, {
       garmentId,
       viewerUserId,
-      checkAccess: (closetOwner) => resolveAuthorizedClosets(req, closetOwner, { mode: 'read' }),
+      checkAccess: (closetOwner) =>
+        resolveAuthorizedClosets(req, closetOwner, { mode: 'read' }).ok
+          ? true
+          : { ok: false, status: 404, error: '아이템을 찾을 수 없습니다.' },
       getWearSummary: getGarmentWearSummary,
       getLastWashedDate: getGarmentLastWashedDate,
     });
@@ -133,7 +137,7 @@ export function registerGarmentLifeRoutes(router, deps) {
       const preCheck = await db
         .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
         .get(garmentId);
-      if (!preCheck) {
+      if (!preCheck || !canReadClosetOwner(req, preCheck.closet_owner)) {
         return res.status(404).json({ ok: false, error: '아이템을 찾을 수 없습니다.' });
       }
       if (!canWriteClosetOwner(req, preCheck.closet_owner)) {
@@ -215,7 +219,7 @@ export function registerGarmentLifeRoutes(router, deps) {
       const preCheck = await db
         .prepare('SELECT id, closet_owner FROM garments WHERE id = ?')
         .get(garmentId);
-      if (!preCheck) {
+      if (!preCheck || !canReadClosetOwner(req, preCheck.closet_owner)) {
         return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
       }
       if (!canWriteClosetOwner(req, preCheck.closet_owner)) {

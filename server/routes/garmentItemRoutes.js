@@ -152,6 +152,7 @@ export function registerGarmentItemRoutes(router, deps) {
   const {
     requireStrictUserAuth,
     requirePermission,
+    canReadClosetOwner,
     canWriteClosetOwner,
     sanitizeGarmentDetailsInput,
     sanitizeSafeHttpsUrl,
@@ -170,7 +171,9 @@ export function registerGarmentItemRoutes(router, deps) {
     const id = parseGarmentId(req.params.id);
     if (!id) return sendInvalidGarmentId(res);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    if (!existing || !canReadClosetOwner(req, existing.closet_owner)) {
+      return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    }
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 옷장 아이템은 수정할 수 없습니다.' });
     }
@@ -626,7 +629,9 @@ export function registerGarmentItemRoutes(router, deps) {
     const id = parseGarmentId(req.params.id);
     if (!id) return sendInvalidGarmentId(res);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
-    if (!existing) return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    if (!existing || !canReadClosetOwner(req, existing.closet_owner)) {
+      return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
+    }
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
       return res.status(403).json({ error: '다른 사용자의 옷장 아이템은 착용 기록할 수 없습니다.' });
     }
@@ -692,7 +697,7 @@ export function registerGarmentItemRoutes(router, deps) {
     const id = parseGarmentId(req.params.id);
     if (!id) return sendInvalidGarmentId(res);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
-    if (!existing) {
+    if (!existing || !canReadClosetOwner(req, existing.closet_owner)) {
       return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     }
     if (!canWriteClosetOwner(req, existing.closet_owner)) {

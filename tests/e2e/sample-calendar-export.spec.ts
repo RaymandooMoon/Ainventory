@@ -64,4 +64,18 @@ test.describe('[UPM-CAL-02] sample closet calendar export', () => {
 
     expect(serverCalendarWrites, 'sample entries stay in the browser').toEqual([]);
   });
+
+  test('opening /app/stats?try=sample selects the stats tab and keeps /stats in the address', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'one mobile project covers the sample link');
+
+    await page.goto('/app/stats?try=sample', { waitUntil: 'domcontentloaded' });
+
+    const statsTab = page.locator('[data-nav-tab="stats"]');
+    await expect(statsTab).toBeVisible({ timeout: 20000 });
+    await expect(statsTab).toHaveAttribute('aria-current', 'page', { timeout: 20000 });
+    await expect(statsTab).toHaveAttribute('data-active', 'true');
+    await expect(page).toHaveURL(/\/stats$/);
+  });
 });

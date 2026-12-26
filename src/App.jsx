@@ -82,7 +82,7 @@ import {
   clearPushSignedOutIfNewSubscription,
   unregisterPushOnLogout,
 } from './services/pushSubscription.ts';
-import { isSampleDemoRequest } from './utils/authStage.ts';
+import { isSampleDemoRequest, resolveSampleEntryTab } from './utils/authStage.ts';
 import {
   buildAppLoginPath,
   detectAppBasePath,
@@ -140,6 +140,7 @@ import {
 } from './utils/closetAccessLoss.ts';
 import {
   clearPendingLogoFlight,
+  getPathForTab,
   resolveInitialTabFromPath,
 } from './utils/logoTransition.ts';
 import { applyNavOpacityCss, getStoredNavOpacity } from './utils/navOpacity.ts';
@@ -393,6 +394,9 @@ function createCleanSkinProfile(gender = null) {
 export default function App() {
   const isEmbedMode = isLiveAppEmbedSession();
   const [initialLoc] = useState(() => parseAppLocation());
+  const [initialSampleLink] = useState(
+    () => typeof window !== 'undefined' && isSampleDemoRequest(window.location.search)
+  );
   const appBasePath = initialLoc.basePath;
   const isAppRouteMount = !isEmbedMode && isMountedUnderAppRoute(appBasePath || undefined);
   const [oauthErrorCode, setOauthErrorCode] = useState(() => initialLoc.authError || '');
@@ -1026,7 +1030,11 @@ export default function App() {
             setSampleDemoMode(false);
             setUser(null);
             setShowAuthScreen(true);
-            if (typeof window !== 'undefined' && !isSampleDemoRequest(window.location.search)) {
+            if (
+              typeof window !== 'undefined' &&
+              !initialSampleLink &&
+              !isSampleDemoRequest(window.location.search)
+            ) {
               window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
             }
           } else {
@@ -1050,7 +1058,11 @@ export default function App() {
           setSampleDemoMode(false);
           setUser(null);
           setShowAuthScreen(true);
-          if (typeof window !== 'undefined' && !isSampleDemoRequest(window.location.search)) {
+          if (
+            typeof window !== 'undefined' &&
+            !initialSampleLink &&
+            !isSampleDemoRequest(window.location.search)
+          ) {
             window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
           }
         } else {
@@ -1074,6 +1086,7 @@ export default function App() {
     initialLoc.authResult,
     initialLoc.inviteToken,
     initialLoc.showAuth,
+    initialSampleLink,
     isAppRouteMount,
     isEmbedMode,
     resetPurgedMemberStates,
@@ -3017,7 +3030,11 @@ export default function App() {
     syncAntiGravityExternalPause(antiGravityStateRef, antiGravityModalPaused);
   }, [antiGravityEnabled, antiGravityModalPaused]);
 
-  const handleEnterSampleCloset = useCallback(() => {
+  const handleEnterSampleCloset = useCallback((options) => {
+    const targetTab = resolveSampleEntryTab(
+      options?.samplePath ?? (typeof window !== 'undefined' ? window.location.pathname : '/'),
+      options?.fromSampleLink === true
+    );
     authClaimSeqRef.current += 1;
     pendingPurgeResetRef.current = false;
     setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
@@ -3045,15 +3062,17 @@ export default function App() {
         setGarmentsLoading(false);
       }
       setSelectedItemId(null);
-      setActiveTab('outfits');
+      setActiveTab(targetTab);
       if (!isEmbedMode && typeof window !== 'undefined') {
-        window.history.replaceState({}, '', toAppPath('/', appBasePath));
+        window.history.replaceState({}, '', getPathForTab(targetTab, appBasePath));
       }
     });
   }, [appBasePath, isEmbedMode, startLoginPortalTransition, syncAccountToAvatar]);
 
   const handleLoginSuccess = useCallback(
-    async (loggedInUser) => {
+    async (loggedInUser, options) => {
+      const samplePath =
+        options?.samplePath ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
       const realMember = isRealMemberAccount(loggedInUser);
       const claimSeq = ++authClaimSeqRef.current;
       let purged = false;
@@ -3080,6 +3099,9 @@ export default function App() {
 
       const demoAccount = isDemoVtonAccount(loggedInUser);
       const activePendingInvite = pendingInviteToken || loadPendingInviteToken();
+      const entryTab = activePendingInvite
+        ? 'closet'
+        : resolveSampleEntryTab(samplePath, options?.fromSampleLink === true && demoAccount);
       const presentation = resolveOnboardingPresentation(
         loggedInUser,
         loggedInUser?.garmentCount,
@@ -3122,7 +3144,7 @@ export default function App() {
           setFaceHydrationTarget(null);
         }
         setSelectedItemId(null);
-        setActiveTab(activePendingInvite ? 'closet' : 'outfits');
+        setActiveTab(entryTab);
         if (shouldAutoOnboard) {
           onboardingAutoPromptedRef.current = true;
           setOnboardingStep(
@@ -3132,7 +3154,7 @@ export default function App() {
         }
         setRefreshKey((k) => k + 1);
         if (!isEmbedMode && typeof window !== 'undefined' && !activePendingInvite) {
-          window.history.replaceState({}, '', toAppPath('/', appBasePath));
+          window.history.replaceState({}, '', getPathForTab(entryTab, appBasePath));
         }
       };
 
