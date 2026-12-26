@@ -15,6 +15,7 @@ import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcq
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
+  createClosetAccessRevokedError,
   createGarmentMovedRetryError,
   isClosetAccessRevokedError,
   isGarmentWriteConflictError,
@@ -25,8 +26,71 @@ import {
 } from '../closetService.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import db from '../db.js';
-import { deleteGarmentLifeEventsForGarment } from '../garmentLifeEventService.js';
+import {
+  deleteGarmentLifeEventsForGarment,
+  getSeoulTodayIso,
+} from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import { areUploadsUsableInCloset } from '../uploadAccess.js';
+
+const DEFAULT_SUB_MAP = {
+  top: 'knit',
+  bottom: 'slacks',
+  outer: 'coat',
+  shoes: 'sneakers',
+  accessory: 'bag',
+  jewelry: 'necklace',
+};
+
+function parseGarmentId(rawId) {
+  if (typeof rawId !== 'string' || !/^\d+$/.test(rawId)) return null;
+  const id = Number(rawId);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function sendInvalidGarmentId(res) {
+  return res.status(400).json({
+    error: '올바른 아이템 번호가 아니에요.',
+    code: 'INVALID_GARMENT_ID',
+  });
+}
+
+function requireValidGarmentId(req, res, next) {
+  if (!parseGarmentId(req.params.id)) {
+    return sendInvalidGarmentId(res);
+  }
+  return next();
+}
+
+function getOfficialLockError(row, body) {
+  if (Number(row?.official_locked || 0) !== 1) return null;
+  const violations = detectOfficialLockedPatchViolations(row, body);
+  if (violations.length > 0) {
+    return {
+      error: '공식 정보로 등록된 항목은 수정할 수 없어요. 개인 메모와 구매 정보만 바꿀 수 있어요.',
+      code: 'OFFICIAL_LOCKED_FIELD',
+      lockedFields: violations,
+    };
+  }
+  if (typeof body.image_data === 'string' && body.image_data.trim()) {
+    return {
+      error: '공식 정보로 등록된 항목의 이미지는 변경할 수 없어요.',
+      code: 'OFFICIAL_LOCKED_FIELD',
+      lockedFields: ['image_url'],
+    };
+  }
+  return null;
+}
+
+function resolvePatchedTemp(raw, fallback) {
+  // Empty is not 0 degrees: keep the saved value.
+  if (raw === undefined || raw === null || typeof raw === 'boolean' || Array.isArray(raw)) {
+    return fallback;
+  }
+  if (typeof raw === 'string' && !raw.trim()) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
 
 /**
  * @param {import('express').Router} router
@@ -50,7 +114,8 @@ export function registerGarmentItemRoutes(router, deps) {
     requireStrictUserAuth,
     requirePermission('closet:write'),
     async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parseGarmentId(req.params.id);
+    if (!id) return sendInvalidGarmentId(res);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
@@ -58,46 +123,12 @@ export function registerGarmentItemRoutes(router, deps) {
     }
 
     const body = req.body || {};
-    const isOfficialLocked = Number(existing.official_locked || 0) === 1;
-    if (isOfficialLocked) {
-      const violations = detectOfficialLockedPatchViolations(existing, body);
-      if (violations.length > 0) {
-        return res.status(403).json({
-          error: '공식 정보로 등록된 항목은 수정할 수 없어요. 개인 메모와 구매 정보만 바꿀 수 있어요.',
-          code: 'OFFICIAL_LOCKED_FIELD',
-          lockedFields: violations,
-        });
-      }
-      if (typeof body.image_data === 'string' && body.image_data.trim()) {
-        return res.status(403).json({
-          error: '공식 정보로 등록된 항목의 이미지는 변경할 수 없어요.',
-          code: 'OFFICIAL_LOCKED_FIELD',
-          lockedFields: ['image_url'],
-        });
-      }
+    const initialLockError = getOfficialLockError(existing, body);
+    if (initialLockError) {
+      return res.status(403).json(initialLockError);
     }
-    const defaultSubMap = {
-      top: 'knit',
-      bottom: 'slacks',
-      outer: 'coat',
-      shoes: 'sneakers',
-      accessory: 'bag',
-      jewelry: 'necklace',
-    };
-    const nextCategory =
-      body.category !== undefined ? String(body.category).trim() : existing.category;
-    const nextSubcategory =
-      body.subcategory !== undefined
-        ? String(body.subcategory).trim()
-        : nextCategory !== existing.category
-          ? defaultSubMap[nextCategory] || existing.subcategory
-          : existing.subcategory;
-    const nextSpec = resolveManifestSlotAndGlb(nextCategory, nextSubcategory);
-    const nextSlotKey =
-      nextCategory !== existing.category || body.subcategory !== undefined
-        ? nextSpec.slotKey
-        : existing.slot_key;
-    let nextStatus = normalizeGarmentStatus(existing.status) || existing.status || 'active';
+
+    let validatedStatus = null;
     if (body.status !== undefined) {
       const normalizedStatus = normalizeGarmentStatus(body.status);
       if (!normalizedStatus) {
@@ -106,115 +137,15 @@ export function registerGarmentItemRoutes(router, deps) {
           code: 'INVALID_GARMENT_STATUS',
         });
       }
-      nextStatus = normalizedStatus;
+      validatedStatus = normalizedStatus;
     }
-    const nextFav =
-      body.is_favorite !== undefined ? (body.is_favorite ? 1 : 0) : existing.is_favorite;
-    const nextName =
-      body.name !== undefined && String(body.name).trim()
-        ? String(body.name).trim().slice(0, 120)
-        : existing.name;
-    const nextPrice =
-      body.price !== undefined ? Math.max(0, Number(body.price) || 0) : existing.price;
-    const nextBrand =
-      body.brand !== undefined ? String(body.brand).trim().slice(0, 80) : existing.brand;
-    const nextSize =
-      body.size !== undefined ? String(body.size).trim().slice(0, 32) : existing.size || '';
-    const rawNotes = body.memo !== undefined ? body.memo : body.notes;
-    const nextNotes =
-      rawNotes !== undefined ? String(rawNotes).trim().slice(0, 500) : existing.notes;
-    const nextWearCount =
-      body.wear_count !== undefined
-        ? Math.max(0, Number(body.wear_count) || 0)
-        : existing.wear_count;
-    const nextColorName =
-      body.color_name !== undefined ? String(body.color_name).trim().slice(0, 32) : existing.color_name;
-    const nextColorHex =
-      body.color_hex !== undefined ? String(body.color_hex).trim().slice(0, 16) : existing.color_hex;
-    const nextFabric =
-      body.fabric !== undefined ? String(body.fabric).trim().slice(0, 48) : existing.fabric;
-    const nextSeasons =
-      Array.isArray(body.seasons) && body.seasons.length > 0
-        ? JSON.stringify(body.seasons)
-        : existing.seasons;
-    const resolvePatchedTemp = (raw, fallback) => {
-      // Empty is not 0 degrees: keep the saved value.
-      if (raw === undefined || raw === null || typeof raw === 'boolean' || Array.isArray(raw)) return fallback;
-      if (typeof raw === 'string' && !raw.trim()) return fallback;
-      const n = Number(raw);
-      return Number.isFinite(n) ? n : fallback;
-    };
-    const nextMinTemp = resolvePatchedTemp(body.min_temp, existing.min_temp);
-    const nextMaxTemp = resolvePatchedTemp(body.max_temp, existing.max_temp);
-    const nextFormality =
-      body.formality !== undefined ? String(body.formality).trim().slice(0, 24) : existing.formality;
-    const nextFit =
-      body.fit !== undefined ? String(body.fit).trim().slice(0, 32) : existing.fit || '';
-    const nextTextureFeel =
-      body.texture_feel !== undefined
-        ? String(body.texture_feel).trim().slice(0, 32)
-        : existing.texture_feel || '';
-    const nextComposition =
-      body.material_composition !== undefined
-        ? String(body.material_composition).trim().slice(0, 140)
-        : existing.material_composition || '';
-    const nextThickness =
-      body.thickness !== undefined
-        ? String(body.thickness).trim().slice(0, 24)
-        : existing.thickness || 'medium';
-    const nextStyleMood =
-      body.style_mood !== undefined
-        ? String(body.style_mood).trim().slice(0, 32)
-        : existing.style_mood || 'minimal';
-    const nextPurchaseDate =
-      body.purchase_date !== undefined
-        ? String(body.purchase_date).trim().slice(0, 20)
-        : existing.purchase_date || '';
-    const nextPurchaseStore =
-      body.purchase_store !== undefined
-        ? String(body.purchase_store).trim().slice(0, 80)
-        : existing.purchase_store || '';
-    const nextProductCode =
-      body.product_code !== undefined
-        ? String(body.product_code).trim().slice(0, 64)
-        : existing.product_code || '';
-    const nextCareTip =
-      body.care_tip !== undefined
-        ? String(body.care_tip).trim().slice(0, 240)
-        : existing.care_tip || '';
-    const nextFitNote =
-      body.fit_note !== undefined
-        ? String(body.fit_note).trim().slice(0, 300)
-        : existing.fit_note || '';
-    const nextDetailsJson =
-      body.garment_details !== undefined
-        ? JSON.stringify(sanitizeGarmentDetailsInput(body.garment_details))
-        : existing.garment_details_json || '{}';
-    const nextOfficialUrl =
-      body.official_source_url !== undefined
-        ? sanitizeSafeHttpsUrl(body.official_source_url)
-        : existing.official_source_url || '';
-    const nextOwnershipScope =
-      body.ownership_scope !== undefined
-        ? normalizeOwnershipScope(body.ownership_scope, existing.ownership_scope || 'personal')
-        : existing.ownership_scope || 'personal';
-    const nextWishlistUrl =
-      body.wishlist_url !== undefined
-        ? sanitizeSafeHttpsUrl(body.wishlist_url)
-        : existing.wishlist_url || '';
-    const nextWishlistPriority =
-      body.wishlist_priority !== undefined
-        ? normalizeWishlistPriority(body.wishlist_priority, existing.wishlist_priority || 'medium')
-        : existing.wishlist_priority || 'medium';
-    // Preserve server-gated heirloom inscription (writable only via PATCH /api/authenticity/garments/:garmentId/inscription)
-    const nextCustomRuneNote = existing.custom_rune_note || '';
 
-    let nextImageUrl = existing.image_url;
-    let nextOriginalFrontUrl = existing.original_front_url || null;
-    let nextCutoutSource = existing.cutout_source || 'local';
-    let nextCustomTexture = existing.custom_texture;
-    let replacedOldImageUrl = null;
+    let uploadedImageUrl = null;
     let newlyUploadedUrl = null;
+    const trimmedCutoutSource =
+      typeof body.cutout_source === 'string' && body.cutout_source.trim()
+        ? String(body.cutout_source).trim().slice(0, 32)
+        : '';
 
     if (typeof body.image_data === 'string' && body.image_data.trim()) {
       if (typeof saveDataUrlImage !== 'function') {
@@ -229,43 +160,184 @@ export function registerGarmentItemRoutes(router, deps) {
       if (body.image_data.trim().startsWith('data:') && uploadRes.url.startsWith('/uploads/')) {
         newlyUploadedUrl = uploadRes.url;
       }
-      if (!nextOriginalFrontUrl && existing.image_url && String(existing.image_url).startsWith('/uploads/')) {
-        nextOriginalFrontUrl = existing.image_url;
-      } else if (existing.image_url && existing.image_url !== uploadRes.url && existing.image_url !== nextOriginalFrontUrl) {
-        replacedOldImageUrl = existing.image_url;
-      }
-      nextImageUrl = uploadRes.url;
-      nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
-      if (typeof body.cutout_source === 'string' && body.cutout_source.trim()) {
-        nextCutoutSource = String(body.cutout_source).trim().slice(0, 32);
-      }
-    } else if (typeof body.cutout_source === 'string' && body.cutout_source.trim()) {
-      nextCutoutSource = String(body.cutout_source).trim().slice(0, 32);
+      uploadedImageUrl = uploadRes.url;
     }
 
     let patchOutcome;
     try {
-      const nextBagSpec = isOfficialLocked
-        ? {
-            isBag: existing.has_strap !== null || existing.bag_carry_style !== null,
-            has_strap: Boolean(existing.has_strap),
-            bag_carry_style: existing.bag_carry_style || null,
-          }
-        : inferBagCarrySpec({
-            name: nextName,
-            category: nextCategory,
-            subcategory: nextSubcategory,
-            notes: nextNotes,
-            has_strap: body.has_strap !== undefined ? body.has_strap : existing.has_strap,
-            bag_carry_style:
-              body.bag_carry_style !== undefined ? body.bag_carry_style : existing.bag_carry_style,
-          });
-
       patchOutcome = await withGarmentWrite(
         db,
         req,
         id,
-        async (conn, _fresh, closetOwner) => {
+        async (conn, fresh, closetOwner) => {
+          if (
+            uploadedImageUrl &&
+            !newlyUploadedUrl &&
+            uploadedImageUrl !== fresh.image_url &&
+            !(await areUploadsUsableInCloset(conn, closetOwner, [uploadedImageUrl]))
+          ) {
+            throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
+          }
+          // Re-check official lock and build every column from the locked row so concurrent edits/wears survive.
+          const lockError = getOfficialLockError(fresh, body);
+          if (lockError) {
+            return { lockedError: lockError };
+          }
+          const isOfficialLocked = Number(fresh.official_locked || 0) === 1;
+          const nextCategory =
+            body.category !== undefined ? String(body.category).trim() : fresh.category;
+          const nextSubcategory =
+            body.subcategory !== undefined
+              ? String(body.subcategory).trim()
+              : nextCategory !== fresh.category
+                ? DEFAULT_SUB_MAP[nextCategory] || fresh.subcategory
+                : fresh.subcategory;
+          const nextSpec = resolveManifestSlotAndGlb(nextCategory, nextSubcategory);
+          const nextSlotKey =
+            nextCategory !== fresh.category || body.subcategory !== undefined
+              ? nextSpec.slotKey
+              : fresh.slot_key;
+          const nextStatus =
+            validatedStatus !== null
+              ? validatedStatus
+              : normalizeGarmentStatus(fresh.status) || fresh.status || 'active';
+          const nextFav =
+            body.is_favorite !== undefined ? (body.is_favorite ? 1 : 0) : fresh.is_favorite;
+          const nextName =
+            body.name !== undefined && String(body.name).trim()
+              ? String(body.name).trim().slice(0, 120)
+              : fresh.name;
+          const nextPrice =
+            body.price !== undefined ? Math.max(0, Number(body.price) || 0) : fresh.price;
+          const nextBrand =
+            body.brand !== undefined ? String(body.brand).trim().slice(0, 80) : fresh.brand;
+          const nextSize =
+            body.size !== undefined ? String(body.size).trim().slice(0, 32) : fresh.size || '';
+          const rawNotes = body.memo !== undefined ? body.memo : body.notes;
+          const nextNotes =
+            rawNotes !== undefined ? String(rawNotes).trim().slice(0, 500) : fresh.notes;
+          const nextWearCount =
+            body.wear_count !== undefined
+              ? Math.max(0, Number(body.wear_count) || 0)
+              : fresh.wear_count;
+          const nextColorName =
+            body.color_name !== undefined
+              ? String(body.color_name).trim().slice(0, 32)
+              : fresh.color_name;
+          const nextColorHex =
+            body.color_hex !== undefined
+              ? String(body.color_hex).trim().slice(0, 16)
+              : fresh.color_hex;
+          const nextFabric =
+            body.fabric !== undefined ? String(body.fabric).trim().slice(0, 48) : fresh.fabric;
+          const nextSeasons =
+            Array.isArray(body.seasons) && body.seasons.length > 0
+              ? JSON.stringify(body.seasons)
+              : fresh.seasons;
+          const nextMinTemp = resolvePatchedTemp(body.min_temp, fresh.min_temp);
+          const nextMaxTemp = resolvePatchedTemp(body.max_temp, fresh.max_temp);
+          const nextFormality =
+            body.formality !== undefined
+              ? String(body.formality).trim().slice(0, 24)
+              : fresh.formality;
+          const nextFit =
+            body.fit !== undefined ? String(body.fit).trim().slice(0, 32) : fresh.fit || '';
+          const nextTextureFeel =
+            body.texture_feel !== undefined
+              ? String(body.texture_feel).trim().slice(0, 32)
+              : fresh.texture_feel || '';
+          const nextComposition =
+            body.material_composition !== undefined
+              ? String(body.material_composition).trim().slice(0, 140)
+              : fresh.material_composition || '';
+          const nextThickness =
+            body.thickness !== undefined
+              ? String(body.thickness).trim().slice(0, 24)
+              : fresh.thickness || 'medium';
+          const nextStyleMood =
+            body.style_mood !== undefined
+              ? String(body.style_mood).trim().slice(0, 32)
+              : fresh.style_mood || 'minimal';
+          const nextPurchaseDate =
+            body.purchase_date !== undefined
+              ? String(body.purchase_date).trim().slice(0, 20)
+              : fresh.purchase_date || '';
+          const nextPurchaseStore =
+            body.purchase_store !== undefined
+              ? String(body.purchase_store).trim().slice(0, 80)
+              : fresh.purchase_store || '';
+          const nextProductCode =
+            body.product_code !== undefined
+              ? String(body.product_code).trim().slice(0, 64)
+              : fresh.product_code || '';
+          const nextCareTip =
+            body.care_tip !== undefined
+              ? String(body.care_tip).trim().slice(0, 240)
+              : fresh.care_tip || '';
+          const nextFitNote =
+            body.fit_note !== undefined
+              ? String(body.fit_note).trim().slice(0, 300)
+              : fresh.fit_note || '';
+          const nextDetailsJson =
+            body.garment_details !== undefined
+              ? JSON.stringify(sanitizeGarmentDetailsInput(body.garment_details))
+              : fresh.garment_details_json || '{}';
+          const nextOfficialUrl =
+            body.official_source_url !== undefined
+              ? sanitizeSafeHttpsUrl(body.official_source_url)
+              : fresh.official_source_url || '';
+          const nextOwnershipScope =
+            body.ownership_scope !== undefined
+              ? normalizeOwnershipScope(body.ownership_scope, fresh.ownership_scope || 'personal')
+              : fresh.ownership_scope || 'personal';
+          const nextWishlistUrl =
+            body.wishlist_url !== undefined
+              ? sanitizeSafeHttpsUrl(body.wishlist_url)
+              : fresh.wishlist_url || '';
+          const nextWishlistPriority =
+            body.wishlist_priority !== undefined
+              ? normalizeWishlistPriority(body.wishlist_priority, fresh.wishlist_priority || 'medium')
+              : fresh.wishlist_priority || 'medium';
+          // Preserve server-gated heirloom inscription (writable only via PATCH /api/authenticity/garments/:garmentId/inscription)
+          const nextCustomRuneNote = fresh.custom_rune_note || '';
+
+          let nextImageUrl = fresh.image_url;
+          let nextOriginalFrontUrl = fresh.original_front_url || null;
+          let nextCutoutSource = fresh.cutout_source || 'local';
+          let nextCustomTexture = fresh.custom_texture;
+          let replacedOldImageUrl = null;
+
+          if (uploadedImageUrl) {
+            if (!nextOriginalFrontUrl && fresh.image_url && String(fresh.image_url).startsWith('/uploads/')) {
+              nextOriginalFrontUrl = fresh.image_url;
+            } else if (fresh.image_url && fresh.image_url !== uploadedImageUrl && fresh.image_url !== nextOriginalFrontUrl) {
+              replacedOldImageUrl = fresh.image_url;
+            }
+            nextImageUrl = uploadedImageUrl;
+            nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
+            if (trimmedCutoutSource) {
+              nextCutoutSource = trimmedCutoutSource;
+            }
+          } else if (trimmedCutoutSource) {
+            nextCutoutSource = trimmedCutoutSource;
+          }
+
+          const nextBagSpec = isOfficialLocked
+            ? {
+                isBag: fresh.has_strap !== null || fresh.bag_carry_style !== null,
+                has_strap: Boolean(fresh.has_strap),
+                bag_carry_style: fresh.bag_carry_style || null,
+              }
+            : inferBagCarrySpec({
+                name: nextName,
+                category: nextCategory,
+                subcategory: nextSubcategory,
+                notes: nextNotes,
+                has_strap: body.has_strap !== undefined ? body.has_strap : fresh.has_strap,
+                bag_carry_style:
+                  body.bag_carry_style !== undefined ? body.bag_carry_style : fresh.bag_carry_style,
+              });
+
           const updateRes = await conn
             .prepare(`
               UPDATE garments
@@ -336,7 +408,7 @@ export function registerGarmentItemRoutes(router, deps) {
                WHERE g.id = ? AND g.closet_owner = ?`
             )
             .get(id, closetOwner);
-          return updated;
+          return { updated, replacedOldImageUrl };
         },
         { need: 'editor' }
       );
@@ -355,21 +427,30 @@ export function registerGarmentItemRoutes(router, deps) {
       await enqueuePendingUploadUrls(db, [newlyUploadedUrl]);
       return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     }
-
-    if (replacedOldImageUrl && typeof unlinkUploadIfUnreferenced === 'function') {
-      await unlinkUploadIfUnreferenced(replacedOldImageUrl).catch(() => {});
+    if (patchOutcome.value.lockedError) {
+      await enqueuePendingUploadUrls(db, [newlyUploadedUrl]);
+      return res.status(403).json(patchOutcome.value.lockedError);
     }
 
-    res.json({ garment: parseGarmentRow(patchOutcome.value) });
+    if (
+      patchOutcome.value.replacedOldImageUrl &&
+      typeof unlinkUploadIfUnreferenced === 'function'
+    ) {
+      await unlinkUploadIfUnreferenced(patchOutcome.value.replacedOldImageUrl).catch(() => {});
+    }
+
+    res.json({ garment: parseGarmentRow(patchOutcome.value.updated) });
   });
 
   router.post(
     '/garments/:id/wear',
     requireStrictUserAuth,
     requirePermission('closet:write'),
+    requireValidGarmentId,
     createIdempotencyMiddleware(db, (req) => `POST /garments/${req.params.id}/wear`),
     async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parseGarmentId(req.params.id);
+    if (!id) return sendInvalidGarmentId(res);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
     if (!canWriteClosetOwner(req, existing.closet_owner)) {
@@ -379,7 +460,7 @@ export function registerGarmentItemRoutes(router, deps) {
       return res.status(400).json({ error: '사고 싶은 옷은 구매 완료 후 착용을 기록할 수 있습니다.' });
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getSeoulTodayIso();
     let wearOutcome;
     try {
       wearOutcome = await withGarmentWrite(
@@ -434,7 +515,8 @@ export function registerGarmentItemRoutes(router, deps) {
     requireStrictUserAuth,
     requirePermission('closet:write'),
     async (req, res) => {
-    const id = Number(req.params.id);
+    const id = parseGarmentId(req.params.id);
+    if (!id) return sendInvalidGarmentId(res);
     const existing = await db.prepare('SELECT * FROM garments WHERE id = ?').get(id);
     if (!existing) {
       return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
