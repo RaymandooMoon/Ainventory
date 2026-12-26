@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { persistClosetAiTurn } from '../../server/closetAiHistoryRepository.js';
 import {
   type CoreApiContext,
   type TestUser,
@@ -415,11 +416,39 @@ describe('core garment registration flows', () => {
     await ctx.db.prepare(`INSERT INTO closet_members (closet_id, user_id, role)
       SELECT id, ?, 'editor' FROM closets WHERE closet_key = ?`).run(member.id, shared);
     try {
+      const history = '/api/ai/closet-chat/sessions';
+      const saveTurn = (closetKey: string) => persistClosetAiTurn(ctx.db, {
+        userId: member.id, closetKey, requestedSessionId: null,
+        userMessage: 'Outfit?', assistantReply: 'Shirt',
+      });
+      const personalTurn = await saveTurn(member.defaultCloset);
+      const sampleTurn = await saveTurn('sample');
+      assert.ok(personalTurn?.sessionId && sampleTurn?.sessionId);
+      const personalPath = history + '/' + personalTurn.sessionId;
+      assert.equal((await ctx.request('GET', personalPath, auth)).status, 200);
+      const overview = await ctx.request('GET', '/api/closets', auth);
+      assert.ok(overview.body.realClosets.length >= 2);
+      assert.equal(overview.body.wishlistCloset.closetKey, member.wishlistClosetKey);
       for (const closet of [member.defaultCloset, shared]) {
         assert.equal((await ctx.request('GET', '/api/garments?closet=' + closet, auth)).status, 200);
       }
       await ctx.db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_code, effect)
         VALUES (?, 'closet:read_own', 'deny')`).run(member.id);
+      const hidden = await ctx.request('GET', '/api/closets', auth);
+      assert.equal(hidden.status, 200);
+      assert.deepEqual(hidden.body, { ok: true, realClosets: [], wishlistCloset: null });
+      for (const path of [history, history + '?closetKey=' + shared, personalPath + '?closetKey=sample']) {
+        assert.equal((await ctx.request('GET', path, auth)).status, 403, path);
+      }
+      const sampleHistory = await ctx.request('GET', history + '?closetKey=sample', auth);
+      assert.deepEqual(sampleHistory.body.sessions.map((s: { id: string }) => s.id), [sampleTurn.sessionId]);
+      assert.equal((await ctx.request('GET', history + '/' + sampleTurn.sessionId, auth)).status, 200);
+      const item = '/api/garments/' + created.body.garment.id;
+      for (const [method, path] of [['PATCH', item], ['POST', item + '/wear']]) {
+        const result = await ctx.request(method, path, { ...auth, body: {} });
+        assert.equal(result.status, 403, path);
+        assert.equal(result.body.requiredPermission, 'closet:read_own');
+      }
       for (const route of [
         'garments', 'garments?closet=' + shared, 'garments?closet=' + member.wishlistClosetKey,
         'garments/' + created.body.garment.id + '/life', 'outfits', 'calendar', 'calendar/ics',
@@ -453,6 +482,17 @@ describe('core garment registration flows', () => {
       await ctx.db.prepare("DELETE FROM user_permission_overrides WHERE user_id = ? AND permission_code = 'closet:read_own'").run(member.id);
       await ctx.db.prepare('DELETE FROM closet_members WHERE user_id = ? AND closet_id IN (SELECT id FROM closets WHERE closet_key = ?)').run(member.id, shared);
     }
+  });
+
+  it('preserves a legacy temperature when saving garment details again', async () => {
+    const { sanitizeGarmentDetailsInput } = await import('../../server/garmentMediaHelpers.js');
+    const saved = sanitizeGarmentDetailsInput({
+      care_profile: { source: 'user_edited', waterTempC: 50, bleach: 'no_bleach' },
+    });
+    assert.deepEqual(saved, {
+      care_profile: { source: 'user_edited', rawLabelText: { waterTempC: '50°C' }, bleach: 'no_bleach' },
+    });
+    assert.deepEqual(sanitizeGarmentDetailsInput(saved), saved);
   });
 
   it('keeps unsupported label words through analysis, add-form field selection and storage', async () => {

@@ -11,6 +11,7 @@ import {
   setCookieSessionActive,
   setSampleDemoMode,
   setStoredToken,
+  writePackingList,
 } from '../../src/utils/api.ts';
 import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
 import { pushBackHandler } from '../../src/utils/nativeBridge.ts';
@@ -234,6 +235,37 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       category: 'top', garment_details: details,
     }, false);
     assert.deepEqual((saved.garment as Record<string, unknown>).garment_details, details);
+  });
+
+  it('serializes ticks per list and returns only the latest snapshot for display', async () => {
+    const sent: string[] = [];
+    let finishFirst!: (reply: Response) => void;
+    globalThis.fetch = async (url, init) => {
+      const { toggleKey, checked } = JSON.parse(String(init?.body));
+      sent.push([String(url).split('/').pop(), toggleKey, checked].join('/'));
+      if (sent.length === 1) return new Promise<Response>(resolve => { finishFirst = resolve; });
+      return Response.json({ items: [toggleKey, checked] });
+    };
+    const tick = (id: number, toggleKey: string, checked: boolean) =>
+      writePackingList(id, { method: 'PATCH', body: JSON.stringify({ toggleKey, checked }) });
+    const first = tick(5, 'a', true);
+    const second = tick(5, 'b', true);
+    const last = tick(5, 'b', false);
+    assert.deepEqual(await tick(6, 'c', true), { items: ['c', true] });
+    assert.deepEqual(sent, ['5/a/true', '6/c/true']);
+    finishFirst(Response.json({ items: ['a', true] }));
+    assert.deepEqual(await Promise.all([first, second, last]), [undefined, undefined, { items: ['b', false] }]);
+    assert.deepEqual(sent, ['5/a/true', '6/c/true', '5/b/true', '5/b/false']);
+  });
+
+  it('continues after an older packing write fails without triggering a stale reload', async () => {
+    let calls = 0;
+    globalThis.fetch = async () => ++calls === 1
+      ? Response.json({ error: 'Invalid item' }, { status: 422 })
+      : Response.json({ items: [] });
+    const edit = () => writePackingList(5, { method: 'PATCH', body: '{"items":[]}' });
+    assert.deepEqual(await Promise.all([edit(), edit()]), [undefined, { items: [] }]);
+    assert.equal(calls, 2);
   });
 
   it('keeps both packing flags in sync on explicit replay, legacy toggles and structural edits', async () => {

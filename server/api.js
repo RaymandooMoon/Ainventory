@@ -807,11 +807,7 @@ async function requireAuth(req, res, next) {
       // If caller explicitly sent X-Demo-Mode: sample while logged in, keep user auth but mark sample header if needed
       req.userRow = session;
       req.user = await formatUserPayload(session);
-      const closets = await getAuthorizedClosetsForUser(db, session, req.user.role);
-      // Sample responses can also load linked garments, including a private wishlist.
-      req.userClosetAuth = hasPermission(req.user, 'closet:read_own')
-        ? closets
-        : { ...closets, realClosets: [], allReadable: ['sample'], wishlistCloset: null };
+      req.userClosetAuth = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
       req.token = token;
       req.isSampleGuest = false;
       req.isSampleDemo = false;

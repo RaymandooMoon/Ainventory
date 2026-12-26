@@ -33,7 +33,7 @@ import {
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { getLocalTodayIso } from '../shared/calendarDateRules.js';
-import { apiFetch } from '../utils/api.ts';
+import { apiFetch, writePackingList } from '../utils/api.ts';
 import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
@@ -153,7 +153,7 @@ export default function TravelPackingSheet({
     };
   }, [open, activeCloset]);
 
-  const loadLists = useCallback(async () => {
+  const loadLists = useCallback(async (restore?: { id: number; items: PackingItem[] }) => {
     setLoading(true);
     try {
       const q = encodeURIComponent(activeCloset || 'sample');
@@ -161,12 +161,19 @@ export default function TravelPackingSheet({
         `/packing-lists?closet=${q}&lang=${resolvedLang}`
       );
       const next = Array.isArray(res?.lists) ? res.lists : [];
+      if (restore) {
+        const saved = next.find(l => l.id === restore.id);
+        setLists(prev => prev.flatMap(l =>
+          l.id === restore.id && l.items === restore.items ? saved ?? [] : l
+        ));
+        return;
+      }
       setLists(next);
       setSelectedId((prev) =>
         prev && next.some((l) => l.id === prev) ? prev : next[0]?.id ?? null
       );
     } catch {
-      setLists([]);
+      if (!restore) setLists([]);
     } finally {
       setLoading(false);
     }
@@ -276,11 +283,12 @@ export default function TravelPackingSheet({
         const change = tick ?? {
           items: nextItems.map(({ packed: _packed, checked: _checked, ...item }) => item),
         };
-        const result = await apiFetch<{ items?: PackingItem[]; offlineQueued?: boolean }>(
-          `/packing-lists/${listId}`,
+        const result = await writePackingList<{ items?: PackingItem[]; offlineQueued?: boolean }>(
+          listId,
           { method: 'PATCH', body: JSON.stringify({ ...change, lang: resolvedLang }) }
         );
-        const items = result?.items;
+        if (!result) return false;
+        const items = result.items;
         if (Array.isArray(items) && !result.offlineQueued) {
           setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
         }
@@ -289,11 +297,11 @@ export default function TravelPackingSheet({
         showToast?.(
           tx(
             lang,
-            '변경 내용을 저장하지 못해 이전 상태로 되돌렸어요.',
-            'Could not save changes. Restored previous packing list.'
+            '짐 목록 변경 내용을 저장하지 못했어요.',
+            'Could not save changes to the packing list.'
           )
         );
-        void loadLists();
+        void loadLists({ id: listId, items: nextItems });
         return false;
       }
     },
@@ -451,7 +459,7 @@ export default function TravelPackingSheet({
 
   const handleDeleteTrip = async (id: number) => {
     try {
-      await apiFetch(`/packing-lists/${id}`, { method: 'DELETE' });
+      if (!await writePackingList(id, { method: 'DELETE' })) return;
       triggerHaptic('selection');
       setLists((prev) => {
         const filtered = prev.filter((l) => l.id !== id);

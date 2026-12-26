@@ -754,6 +754,33 @@ async function assertLocalPurgeOver(): Promise<void> {
   }
 }
 
+const packingWrites = new Map<number, Promise<unknown>>();
+
+// Each list has its own tail. A superseded response must not replace newer optimistic edits.
+export async function writePackingList<T = Record<string, unknown>>(
+  id: number,
+  options: { method: 'PATCH' | 'DELETE'; body?: string }
+): Promise<T | undefined> {
+  const auth = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
+  const demo = isSampleDemoMode();
+  const send = () => {
+    if (!isOfflineAuthContextSameMember(auth) || demo !== isSampleDemoMode()) return undefined;
+    return apiFetch<T>(`/packing-lists/${id}`, options);
+  };
+  const previous = packingWrites.get(id) ?? Promise.resolve();
+  const current = previous.then(send, send);
+  packingWrites.set(id, current);
+  try {
+    const reply = await current;
+    return packingWrites.get(id) === current ? reply : undefined;
+  } catch (error) {
+    if (packingWrites.get(id) === current) throw error;
+    return undefined;
+  } finally {
+    if (packingWrites.get(id) === current) packingWrites.delete(id);
+  }
+}
+
 export function apiFetch<T = Record<string, unknown>>(
   path: string,
   options: ApiRequestOptions = {}

@@ -306,7 +306,7 @@ export function sanitizeGarmentDetailsInput(raw) {
     clean.waist_inch = parsedWaistInch;
   }
   const cp = obj.care_profile;
-  const rawLabelText = sanitizeCareLabelText(cp?.rawLabelText ?? obj.care_label_text);
+  const rawLabelText = sanitizeCareLabelText(cp?.rawLabelText ?? obj.care_label_text, cp?.waterTempC);
   if (cp && typeof cp === 'object' && !Array.isArray(cp)) {
     clean.care_profile = sanitizeCareProfileInput(cp);
   }

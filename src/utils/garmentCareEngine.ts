@@ -267,13 +267,13 @@ export function sanitizeGarmentCareProfile(
       : undefined;
 
   const words = raw.rawLabelText ?? raw.raw_label_text;
-  const rawLabelText = words ? sanitizeCareLabelText(words) : undefined;
+  const temp = raw.waterTempC ?? raw.water_temp_c;
+  const rawLabelText = words || temp != null ? sanitizeCareLabelText(words, temp) : undefined;
   // A partial scan has no evidence for omitted fields. Keep estimates out of it,
   // including when the detail sheet saves the resolved profile again.
   const canInfer = !rawLabelText && !sanitizedRawLabelUrl && source === 'inferred';
   const defaults: Partial<GarmentCareProfile> = canInfer ? safeFallback : {};
   const washMethod = VALID_WASH_METHODS.has(washMethodRaw) ? washMethodRaw : defaults.washMethod;
-  const temp = raw.waterTempC ?? raw.water_temp_c;
   const waterTempC = temp != null || !canInfer
     ? normalizeTemp(temp)
     : washMethod === 'dry_clean_only' || washMethod === 'spot_clean'
@@ -476,6 +476,16 @@ export function resolveGarmentCareProfile(
       : stored,
     inferred
   );
+}
+
+export function selectCareWashMethod(profile: GarmentCareProfile, washMethod: WashMethod): GarmentCareProfile {
+  const noWater = washMethod === 'dry_clean_only' || washMethod === 'spot_clean';
+  return {
+    ...profile,
+    washMethod,
+    waterTempC: noWater ? 0 : profile.waterTempC || undefined,
+    source: 'user_edited',
+  };
 }
 
 export function getWashMethodLabel(method: WashMethod, lang = 'ko'): string {
@@ -751,7 +761,8 @@ export function sortLaundryBasket(
 
   for (const entry of resolvedItems) {
     const { care } = entry;
-    if (!care.washMethod || (care.rawLabelText?.waterTempC && care.waterTempC === undefined)) {
+    const waterWash = care.washMethod !== 'dry_clean_only' && care.washMethod !== 'spot_clean';
+    if (!care.washMethod || care.rawLabelText || (waterWash && !care.waterTempC)) {
       bucketMap.check_label.push(entry);
     } else if (care.washMethod === 'dry_clean_only') {
       bucketMap.dry_clean.push(entry);
@@ -773,8 +784,8 @@ export function sortLaundryBasket(
       key: 'check_label',
       titleKo: '세탁 라벨 확인 필요',
       titleEn: 'Check the care label',
-      settingsKo: '세탁 전에 라벨의 세탁 방법과 물 온도를 확인하세요.',
-      settingsEn: 'Check the washing instructions and water temperature before washing.',
+      settingsKo: '세탁 전에 옷에 붙은 라벨의 관리 방법을 확인하세요.',
+      settingsEn: 'Check the care instructions on the label before washing.',
       items: bucketMap.check_label,
     });
   }
@@ -794,8 +805,8 @@ export function sortLaundryBasket(
       key: 'wool_hand',
       titleKo: '울·니트 / 손세탁 코스',
       titleEn: 'Wool & Delicate Hand Wash',
-      settingsKo: '찬물 30°C 이하 · 중성세제 · 세탁망 · 뉘어서 그늘 건조',
-      settingsEn: 'Cold ≤30°C · Neutral detergent · Mesh bag · Flat shade dry',
+      settingsKo: '찬물 30°C 이하 · 중성세제 · 세탁망',
+      settingsEn: 'Cold ≤30°C · Neutral detergent · Mesh bag',
       items: bucketMap.wool_hand,
       recommendedMapService: 'dry_clean',
     });
@@ -805,8 +816,8 @@ export function sortLaundryBasket(
       key: 'light_normal',
       titleKo: '밝은색 · 화이트 일반 세탁',
       titleEn: 'Whites & Light Colors',
-      settingsKo: '30~40°C 표준 코스 · 산소계 표백 가능',
-      settingsEn: '30–40°C standard cycle · Oxygen bleach safe',
+      settingsKo: '30°C 표준 코스',
+      settingsEn: '30°C standard cycle',
       items: bucketMap.light_normal,
     });
   }
@@ -863,8 +874,8 @@ export function sortLaundryBasket(
       code: 'wool_shrink_risk',
       titleKo: `니트·울 섬세 의류 ${bucketMap.wool_hand.length}벌 수축 주의`,
       titleEn: `${bucketMap.wool_hand.length} wool/knit item(s) need separate cycle`,
-      detailKo: '일반 표준 코스로 함께 돌리면 보풀과 수축이 생깁니다. 울코스(30°C)로 분리 세탁하세요.',
-      detailEn: 'Mixing wool/knits with standard loads causes pilling and shrinkage. Use 30°C wool cycle.',
+      detailKo: '보풀이나 수축을 줄이려면 라벨에 따라 손세탁하거나 울 코스로 따로 세탁하세요.',
+      detailEn: 'To reduce pilling and shrinkage, follow the label for hand washing or a separate wool cycle.',
       affectedGarmentIds: bucketMap.wool_hand.map((e) => Number(e.garment.id)),
     });
   }
@@ -904,8 +915,8 @@ export function sortLaundryBasket(
       code: 'no_tumble_dry',
       titleKo: `건조기 사용 불가 ${noTumbleItems.length}벌 포함`,
       titleEn: `${noTumbleItems.length} item(s) cannot go in the dryer`,
-      detailKo: '탈수 후 건조기에 넣지 말고 그늘에서 뉘어 말리거나 자연 건조하세요.',
-      detailEn: 'Air-dry flat or hang in shade after washing to prevent heat shrinkage.',
+      detailKo: '건조기를 쓰지 말고 라벨에 적힌 방법대로 자연 건조하세요.',
+      detailEn: 'Air-dry as directed on the label. Do not tumble dry.',
       affectedGarmentIds: noTumbleItems.map((e) => Number(e.garment.id)),
     });
   }

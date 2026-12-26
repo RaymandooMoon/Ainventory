@@ -49,6 +49,7 @@ import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
   resolveGarmentCareProfile,
+  selectCareWashMethod,
 } from '../utils/garmentCareEngine.ts';
 import {
   localizeApiMessage,
@@ -2086,15 +2087,7 @@ function ItemDetailContent({
                     onClick={() => {
                       if (isOfficialLocked) return;
                       triggerHaptic('selection');
-                      setCareProfile((prev) => ({
-                        ...prev,
-                        washMethod: opt.key,
-                        waterTempC:
-                          opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
-                            ? 0
-                            : prev.rawLabelText?.waterTempC ? undefined : prev.waterTempC || 30,
-                        source: 'user_edited',
-                      }));
+                      setCareProfile((prev) => selectCareWashMethod(prev, opt.key));
                     }}
                     className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                       active
