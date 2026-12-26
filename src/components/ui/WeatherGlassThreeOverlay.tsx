@@ -812,6 +812,9 @@ export default function WeatherGlassThreeOverlay() {
       quadGeo.dispose();
       material.dispose();
       renderer.dispose();
+      // Once the canvas has left the page, hand its context back now, not when the browser gets to it.
+      // (A canvas that stays, as in a strict-mode remount, keeps it: a lost context cannot be used again.)
+      if (!canvas.isConnected) renderer.forceContextLoss?.();
       setWebglModeAttr('fallback');
     };
   }, []);

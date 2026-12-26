@@ -474,6 +474,12 @@ html[data-ios-safari='true'] .site-live-app-stage {
   transform: scale(0.97);
 }
 
+/* The first screen shows the big logo instead. The place in the bar is kept. */
+.site-brand-pill.is-away {
+  visibility: hidden;
+  opacity: 0;
+}
+
 /* Floating speech-bubble callout below logo when inside a sub-stage */
 .site-home-callout {
   position: absolute;
@@ -1065,11 +1071,20 @@ html[data-ios-safari='true'] .site-live-app-stage {
 }
 
 .site-stage-motion-banner {
-  position: fixed;
-  left: max(12px, env(safe-area-inset-left));
-  bottom: calc(116px + env(safe-area-inset-bottom));
-  z-index: 28;
+  position: static;
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  margin: 0 0 10px;
   pointer-events: auto;
+}
+
+.site-stage-motion-banner .site-motion-pill {
+  max-width: 100%;
+  padding: 8px 12px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.25;
 }
 
 .site-hero-proof-strip {
