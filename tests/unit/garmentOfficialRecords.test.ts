@@ -231,30 +231,29 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
         sourceText,
       }) as Record<string, any>;
 
-    const page = 'https://www.tagbrand.com/item/AB-123';
-    const found = check(page, 'tagbrand.com');
+    const page = 'https://www.musinsa.com/products/AB-123';
+    const found = check(page, 'musinsa.com');
     assert.equal(found.url_grounded, true);
     assert.equal(found.primary_url, page);
     assert.equal(found.confirmed, true);
-    assert.equal(check('https://kr.tagbrand.com/item/AB-123', 'tagbrand.com').confirmed, true);
+    assert.equal(check('https://global.musinsa.com/products/AB-123', 'musinsa.com').confirmed, true);
 
     // The site alone proves nothing: the page has to show the code.
-    assert.equal(check(page, 'tagbrand.com', redirect, 'TAGBRAND shirt').confirmed, false);
+    assert.equal(check(page, 'musinsa.com', redirect, 'TAGBRAND shirt').confirmed, false);
 
-    assert.equal(check('https://nottagbrand.com/item/AB-123', 'tagbrand.com').url_grounded, false);
-    assert.equal(check('https://tagbrand.com.shop.example/AB-123', 'tagbrand.com').url_grounded, false);
-    // A brand name on somebody else's site, and a name that only starts like the brand.
+    // A domain that carries the brand's name can belong to anyone: it stays a suggestion.
+    assert.equal(check('https://tagbrand.xyz/AB-123', 'tagbrand.xyz').confirmed, false);
+    assert.equal(check('https://tagbrand.com/AB-123', 'tagbrand.com').confirmed, false);
     assert.equal(check('https://tagbrand.freehost.io/AB-123', 'freehost.io').url_grounded, false);
-    assert.equal(check('https://tagbrand.freehost.io/AB-123', 'tagbrand.freehost.io').url_grounded, false);
-    assert.equal(check('https://tagbrandsale.com/AB-123', 'tagbrandsale.com').url_grounded, false);
-    assert.equal(check('https://shop.tagbrand.co.kr/AB-123', 'tagbrand.co.kr').confirmed, true);
-    assert.equal(check('https://www.musinsa.com/products/1', 'musinsa.com').confirmed, true);
-    assert.equal(check(page, 'TAGBRAND shirt').url_grounded, false);
+    assert.equal(check('https://notmusinsa.com/AB-123', 'notmusinsa.com').url_grounded, false);
+    assert.equal(check('https://musinsa.com.shop.example/AB-123', 'musinsa.com').url_grounded, false);
+    assert.equal(check(page, 'uniqlo.com').url_grounded, false);
+    assert.equal(check(page, 'MUSINSA shirt').url_grounded, false);
     assert.equal(check(page, 'com').url_grounded, false);
     // A site name counts only from Google's own redirect address.
-    assert.equal(check(page, 'tagbrand.com', 'https://blog.example/post').url_grounded, false);
+    assert.equal(check(page, 'musinsa.com', 'https://blog.example/post').url_grounded, false);
     assert.equal(
-      check(page, 'tagbrand.com', 'https://vertexaisearch.cloud.google.com.example/grounding-api-redirect/a')
+      check(page, 'musinsa.com', 'https://vertexaisearch.cloud.google.com.example/grounding-api-redirect/a')
         .url_grounded,
       false
     );
