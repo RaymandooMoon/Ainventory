@@ -482,7 +482,7 @@ export async function recordAiShoppingPass(params: {
   colorName?: string;
   colorHex?: string;
   price?: number;
-  decision?: 'skipped' | 'wishlist';
+  decision?: 'skip' | 'skipped' | 'wishlist';
 }): Promise<{ persisted: boolean; checkId: number | null }> {
   const analyzed = (await apiFetch('/shopping/analyze', {
     method: 'POST',
@@ -503,11 +503,13 @@ export async function recordAiShoppingPass(params: {
     return { persisted: false, checkId: null };
   }
 
+  const rawDecision = params.decision || 'skip';
+  const normalizedDecision = rawDecision === 'skipped' ? 'skip' : rawDecision;
   await apiFetch('/shopping/decision', {
     method: 'POST',
     body: JSON.stringify({
       checkId,
-      decision: params.decision || 'skipped',
+      decision: normalizedDecision,
       addToCloset: false,
     }),
   });

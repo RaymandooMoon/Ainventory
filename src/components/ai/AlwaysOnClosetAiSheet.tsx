@@ -167,6 +167,8 @@ export default function AlwaysOnClosetAiSheet({
   const handleClose = useCallback(() => {
     abortActiveStream();
     requestEpochRef.current += 1;
+    setSessionLoading(false);
+    setSending(false);
     setViewMode('chat');
     setDockMode('compact');
     setStreamingStatus(null);
@@ -186,6 +188,7 @@ export default function AlwaysOnClosetAiSheet({
     async (sessionId: string) => {
       abortActiveStream();
       const epoch = ++requestEpochRef.current;
+      setSending(false); setStreamingStatus(null); setStreamingA2uiMessages([]);
       setHistoryError(null);
       setActiveSessionId(sessionId);
 
@@ -513,9 +516,11 @@ export default function AlwaysOnClosetAiSheet({
         if (activeAbortRef.current === abortCtrl) {
           activeAbortRef.current = null;
         }
-        setSending(false);
-        setStreamingStatus(null);
-        setStreamingA2uiMessages([]);
+        if (requestEpochRef.current === sendEpoch) {
+          setSending(false);
+          setStreamingStatus(null);
+          setStreamingA2uiMessages([]);
+        }
       }
     },
     [
