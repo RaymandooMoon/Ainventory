@@ -89,7 +89,7 @@ test('buildOutfitRationaleNote warns when a worn garment is listed 5C or more ab
   const coldWeatherKo = coldNoteKo.items.find((item) => item.key === 'weather')?.summary ?? '';
   assert.match(coldWeatherKo, /울 미디 스커트/);
   assert.match(coldWeatherKo, /기준으로는 추울 수 있어요\. 울 미디 스커트에 적힌 최저 기온은 -4°C예요\.$/);
-  assert.equal(coldWeatherKo.includes('챙겼습니다'), false);
+  assert.equal(coldWeatherKo.includes('챙겼어요'), false);
 
   const coldNoteEn = buildOutfitRationaleNote({
     slots: { outer: coat, top: knit, bottom: skirt, shoes: boots },
@@ -106,7 +106,7 @@ test('buildOutfitRationaleNote warns when a worn garment is listed 5C or more ab
     lang: 'ko',
   });
   const warmWeatherKo = warmNoteKo.items.find((item) => item.key === 'weather')?.summary ?? '';
-  assert.match(warmWeatherKo, /기준에 맞춰 .*챙겼습니다\.$/);
+  assert.match(warmWeatherKo, /실제 기온과 .*챙겼어요\.$/);
 
   const weatherLine = (slots: Record<string, unknown>, weather: Record<string, unknown>) =>
     buildOutfitRationaleNote({ slots, weather: { reading: 'live', ...weather }, lang: 'ko' }).items.find(
@@ -115,7 +115,7 @@ test('buildOutfitRationaleNote warns when a worn garment is listed 5C or more ab
   // Tomorrow has no current reading: the middle of -13/-7 counts, not the feels-like -16.
   const tomorrow = { tempMin: -13, tempMax: -7, avgTemp: -16, feelsLikeTemp: -16 };
   const lightTrousers = { ...trousers, min_temp: -8 };
-  assert.match(weatherLine({ outer: coat, top: knit, bottom: lightTrousers }, tomorrow), /^-10°C.*챙겼습니다/);
+  assert.match(weatherLine({ outer: coat, top: knit, bottom: lightTrousers }, tomorrow), /^-10°C.*실제 기온과.*챙겼어요/);
   assert.match(weatherLine({ top: knit, bottom: trousers }, tomorrow), /겉옷이 빠져 있어요/);
   assert.match(weatherLine({ outer: coat }, { reading: 'unavailable' }), /^날씨를 읽지 못해/);
   const unlisted = { id: 9, name: '코트' };

@@ -49,6 +49,14 @@ describe('parseLegalMarkdown', () => {
       assert.doesNotMatch(JSON.stringify(blocks), /\{\{|\]\(/, name);
     }
   });
+
+  it('states the beta appearance re-pick limit as once per workspace in English and Korean', () => {
+    const en = readFileSync('docs/legal/hq/TERMS_OF_SERVICE.en.md', 'utf8');
+    const ko = readFileSync('docs/legal/hq/TERMS_OF_SERVICE.ko.md', 'utf8');
+    assert.match(en, /one chance per workspace to re-pick an AI's look/);
+    assert.doesNotMatch(en, /re-pick each AI's look/i);
+    assert.match(ko, /워크스페이스당 AI 외형 다시 고르기 1회/);
+  });
 });
 
 describe('pickLegalLang', () => {

@@ -8,13 +8,14 @@ import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import { describeHqAvatarCatalogForAi, validateHqAppearance } from '../../src/shared/hqAvatarCatalog.js';
 import { HQ_BRAND } from './hqConfig.js';
 import { appendHqAudit } from './hqAuditLog.js';
-import { recordHqAgentActivity } from './hqAgentProgress.js';
+import { upsertHqAgentActivity } from './hqAgentProgress.js';
 import { readBearerToken, resolveHqAgentToken } from './hqAgentTokens.js';
 import { clean, createHqApproval, getHqApprovalForAgent, listDecidedApprovalsForAgent } from './hqApprovals.js';
 import { HQ_AGENT_STATUSES, HQ_AGENT_STATUS_NOTE_MAX, HQ_AGENT_STATUS_RESULT_MAX, setHqAgentStatus } from './hqAgentStatus.js';
 import { recordHqUsage } from './hqUsage.js';
 import { hqClientIpKey, resolveHqClientIp } from './hqHttp.js';
-import { HqError } from './hqWorkspaceService.js';
+import { ensureHqSchema } from './hqSchema.js';
+import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 export const HQ_MCP_PROTOCOL_VERSION = '2025-06-18';
 /** Versions this JSON-only tools subset can answer (newest first); 2025-03-26 clients ignore structuredContent. */
@@ -90,30 +91,62 @@ export function listHqMcpTools() {
 
 const textResult = (payload) => ({ content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload });
 
-async function chooseAppearance(db, agent, args) {
+/**
+ * @param {any} db
+ * @param {{ agentId: string, workspaceId: string }} agent
+ * @param {Record<string, unknown>} args
+ * @param {Date} [now]
+ * @param {{ auditActor?: string | null, recordActivity?: boolean }} [options]
+ */
+async function chooseAppearance(db, agent, args, now = new Date(), { auditActor = agent.agentId, recordActivity = true } = {}) {
   const verdict = validateHqAppearance(args?.appearance);
   if (!verdict.ok) throw new HqError(verdict.error, 400);
   const reason = clean(args?.reason, 280);
   if (!reason) throw new HqError('APPEARANCE_REASON_REQUIRED', 400);
-  await db
-    .prepare('UPDATE hq_agents SET appearance_proposal_json = ?, appearance_proposal_reason = ? WHERE id = ? AND workspace_id = ?')
-    .run(JSON.stringify(verdict.appearance), reason, agent.agentId, agent.workspaceId);
-  await appendHqAudit(db, { workspaceId: agent.workspaceId, actor: agent.agentId, action: 'appearance.propose', meta: verdict.appearance });
-  await recordHqAgentActivity(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: true });
+  await ensureHqSchema(db);
+  await db.transaction(async (tx) => {
+    await lockHqWorkspace(tx, agent.workspaceId);
+    const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agent.agentId, agent.workspaceId);
+    if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    await tx
+      .prepare('UPDATE hq_agents SET appearance_proposal_json = ?, appearance_proposal_reason = ? WHERE id = ? AND workspace_id = ?')
+      .run(JSON.stringify(verdict.appearance), reason, agent.agentId, agent.workspaceId);
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId: agent.workspaceId, actor: auditActor, action: 'appearance.propose', meta: verdict.appearance },
+        now,
+        { ensureSchema: false }
+      );
+    }
+    if (recordActivity) {
+      await upsertHqAgentActivity(tx, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: true }, now);
+    }
+  });
   return textResult({ status: 'proposed', appearance: verdict.appearance, note: 'The user will confirm this look in the HQ app.' });
 }
 
 const TOOL_HANDLERS = Object.freeze({
-  office_choose_appearance: chooseAppearance,
+  office_choose_appearance: (db, agent, args) =>
+    chooseAppearance(db, agent, args, new Date(), { auditActor: agent.agentId, recordActivity: true }),
   office_report_usage: async (db, agent, args) => {
-    const usage = await recordHqUsage(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, source: 'self_report' }, args);
-    await recordHqAgentActivity(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: false });
+    const usage = await recordHqUsage(
+      db,
+      { workspaceId: agent.workspaceId, agentId: agent.agentId, source: 'self_report' },
+      args,
+      new Date(),
+      { recordActivity: true }
+    );
     return textResult({ status: 'recorded', usage });
   },
   office_request_approval: async (db, agent, args) => {
-    const approval = await createHqApproval(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, title: args?.title, detail: args?.detail });
-    await appendHqAudit(db, { workspaceId: agent.workspaceId, actor: agent.agentId, action: 'approval.request', meta: { approvalId: approval.id } });
-    await recordHqAgentActivity(db, { workspaceId: agent.workspaceId, agentId: agent.agentId, task: true });
+    const approval = await createHqApproval(
+      db,
+      { workspaceId: agent.workspaceId, agentId: agent.agentId, title: args?.title, detail: args?.detail },
+      new Date(),
+      { auditActor: agent.agentId, recordActivity: true }
+    );
     return textResult({ status: 'pending', approval });
   },
   office_get_approval: async (db, agent, args) =>

@@ -375,8 +375,7 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
     const runSection = workflowYaml.split('run: |')[1] || '';
     assert.equal(runSection.includes('${{ inputs.'), false, 'Workflow bash run block must not interpolate ${{ inputs.* }}');
     // Run inputs and step env values are public, so the workflow never reads a note from them.
-    assert.equal(workflowYaml.includes('${{ inputs.chairman_note'), false);
-    assert.equal(workflowYaml.includes('.inputs.chairman_note'), false);
+    assert.equal(workflowYaml.includes('chairman_note'), false);
 
     const seqRepeat = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${doneMsg.id}/approve`, {
       method: 'POST',

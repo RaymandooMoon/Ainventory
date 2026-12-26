@@ -119,6 +119,67 @@ function recordDeletedOwnerPrefix(ownerPrefix) {
   deletedOwnerPrefixes.add(ownerPrefix);
 }
 
+/** @type {Map<string, { gen: number, pendingReads: number, pendingDeletes: number }>} */
+const cloudKeyStates = new Map();
+
+function getOrCreateCloudKeyState(cacheKey) {
+  let state = cloudKeyStates.get(cacheKey);
+  if (!state) {
+    state = { gen: 0, pendingReads: 0, pendingDeletes: 0 };
+    cloudKeyStates.set(cacheKey, state);
+  }
+  return state;
+}
+
+function pruneCloudKeyState(cacheKey, state) {
+  if (
+    state.pendingReads <= 0 &&
+    state.pendingDeletes <= 0 &&
+    cloudKeyStates.get(cacheKey) === state
+  ) {
+    cloudKeyStates.delete(cacheKey);
+  }
+}
+
+function hasPendingCloudDelete(cacheKey) {
+  const state = cloudKeyStates.get(cacheKey);
+  return Boolean(state && state.pendingDeletes > 0);
+}
+
+function beginCloudRead(cacheKey) {
+  const existing = cloudKeyStates.get(cacheKey);
+  if (existing && existing.pendingDeletes > 0) return null;
+  const state = getOrCreateCloudKeyState(cacheKey);
+  state.pendingReads += 1;
+  return { cacheKey, state, gen: state.gen };
+}
+
+function isCloudReadValid(read) {
+  return read.state.gen === read.gen && read.state.pendingDeletes === 0;
+}
+
+function endCloudRead(read) {
+  read.state.pendingReads -= 1;
+  pruneCloudKeyState(read.cacheKey, read.state);
+}
+
+function bumpCloudKeyGen(cacheKey) {
+  const state = cloudKeyStates.get(cacheKey);
+  if (state) state.gen += 1;
+}
+
+function beginPendingCloudDelete(cacheKey) {
+  const state = getOrCreateCloudKeyState(cacheKey);
+  state.gen += 1;
+  state.pendingDeletes += 1;
+  return state;
+}
+
+function endPendingCloudDelete(cacheKey, state) {
+  state.pendingDeletes -= 1;
+  pruneCloudKeyState(cacheKey, state);
+}
+
 let diskCacheReady = false;
 
 function ensureDiskCacheDir() {
@@ -379,6 +440,7 @@ function getCacheEntry(cacheKey) {
  */
 async function getCacheEntryAsync(cacheKey, deps = {}) {
   if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return null;
+  if (hasPendingCloudDelete(cacheKey)) return null;
   const ownerPrefix = extractMemberCacheOwnerPrefix(cacheKey);
   if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
     memCache.delete(cacheKey);
@@ -389,24 +451,36 @@ async function getCacheEntryAsync(cacheKey, deps = {}) {
   const localHit = getCacheEntry(cacheKey);
   if (localHit) {
     // The account may have been deleted through another server, whose memory this one does not share.
-    const gone =
-      ownerPrefix &&
-      (!(await buildMemberExistsChecker(targetDb, deps.memberExists)(ownerPrefix)) ||
-        deletedOwnerPrefixes.has(ownerPrefix));
-    if (gone) {
-      invalidateVtonCacheEntry(cacheKey);
-      return null;
+    if (!ownerPrefix) return localHit;
+    const localRead = beginCloudRead(cacheKey);
+    if (!localRead) return null;
+    try {
+      const gone =
+        !(await buildMemberExistsChecker(targetDb, deps.memberExists)(ownerPrefix)) ||
+        deletedOwnerPrefixes.has(ownerPrefix);
+      if (gone) {
+        invalidateVtonCacheEntry(cacheKey, { includeCloud: false });
+        return null;
+      }
+      if (!isCloudReadValid(localRead)) return null;
+      return localHit;
+    } finally {
+      endCloudRead(localRead);
     }
-    return localHit;
   }
 
   const targetStorage = deps.storage ?? storage;
   if (!targetStorage?.scratchBucket || typeof targetStorage.getVtonCache !== 'function') {
     return null;
   }
+  const cloudRead = beginCloudRead(cacheKey);
+  if (!cloudRead) return null;
   try {
     const rawBuf = await targetStorage.getVtonCache(`${cacheKey}.json`);
     if (!rawBuf || rawBuf.length === 0) return null;
+    if (!isCloudReadValid(cloudRead)) {
+      return null;
+    }
     if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
       memCache.delete(cacheKey);
       return null;
@@ -448,12 +522,17 @@ async function getCacheEntryAsync(cacheKey, deps = {}) {
         return null;
       }
     }
+    if (!isCloudReadValid(cloudRead)) {
+      return null;
+    }
     if (!setMemCacheEntry(cacheKey, entry)) {
       return null;
     }
     return entry;
   } catch {
     return null;
+  } finally {
+    endCloudRead(cloudRead);
   }
 }
 
@@ -800,19 +879,18 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, 
   setMemCacheEntry(cacheKey, entry);
 
   if (targetStorage?.scratchBucket && typeof targetStorage.putVtonCache === 'function') {
-    void targetStorage
-      .putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
-      .catch(() => {
-        // Best-effort GCS scratch write; RAM/disk cache still active
-      });
+    queueSharedCloudWork(cacheKey, () =>
+      targetStorage.putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+    ).catch(() => {
+      // Best-effort GCS scratch write; RAM/disk cache still active
+    });
   }
 
   writeLocalDiskCache(cacheKey, payload, cacheDir, { sweep: true });
   return true;
 }
 
-export function invalidateVtonCacheEntry(cacheKey) {
-  if (typeof cacheKey !== 'string' || !SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+function removeLocalVtonCacheEntry(cacheKey) {
   let removed = memCache.delete(cacheKey);
   if (ensureDiskCacheDir()) {
     const cacheRoot = path.resolve(VTON_CACHE_DIR);
@@ -829,6 +907,68 @@ export function invalidateVtonCacheEntry(cacheKey) {
   return removed;
 }
 
+// Cloud writes and deletes of one shared key run one after another, in the order they were asked for.
+const sharedCloudWork = new Map();
+
+function queueSharedCloudWork(cacheKey, work) {
+  const result = (sharedCloudWork.get(cacheKey) ?? Promise.resolve()).then(work);
+  const settled = result
+    .catch(() => {})
+    .then(() => {
+      if (sharedCloudWork.get(cacheKey) === settled) sharedCloudWork.delete(cacheKey);
+    });
+  sharedCloudWork.set(cacheKey, settled);
+  return result;
+}
+
+async function deleteCloudVtonCacheEntry(cacheKey, targetStorage) {
+  if (!targetStorage?.scratchBucket || typeof targetStorage.deleteVtonCacheKey !== 'function') {
+    return false;
+  }
+  const cloudKey = `${cacheKey}.json`;
+  const state = beginPendingCloudDelete(cacheKey);
+  try {
+    return Boolean(
+      await queueSharedCloudWork(cacheKey, () => targetStorage.deleteVtonCacheKey(cloudKey))
+    );
+  } catch (err) {
+    console.warn('[VTON Cache] Failed to delete cloud cache entry:', err?.message || err);
+    return false;
+  } finally {
+    endPendingCloudDelete(cacheKey, state);
+  }
+}
+
+/**
+ * Invalidates one VTON cache entry from memory, local disk, and (when configured)
+ * cloud storage without affecting any other storage object.
+ * @param {string} cacheKey
+ * @param {{ storage?: any, includeCloud?: boolean }} [deps]
+ */
+export function invalidateVtonCacheEntry(cacheKey, deps = {}) {
+  if (typeof cacheKey !== 'string' || !SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+  const removed = removeLocalVtonCacheEntry(cacheKey);
+  bumpCloudKeyGen(cacheKey);
+  if (deps?.includeCloud !== false) {
+    void deleteCloudVtonCacheEntry(cacheKey, deps?.storage ?? storage);
+  }
+  return removed;
+}
+
+/**
+ * Invalidates one VTON cache entry from memory, local disk, and cloud storage,
+ * awaiting cloud removal while logging and swallowing cloud deletion failures.
+ * @param {string} cacheKey
+ * @param {{ storage?: any }} [deps]
+ */
+async function invalidateVtonCacheEntryAsync(cacheKey, deps = {}) {
+  if (typeof cacheKey !== 'string' || !SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+  const removedLocal = removeLocalVtonCacheEntry(cacheKey);
+  bumpCloudKeyGen(cacheKey);
+  const removedCloud = await deleteCloudVtonCacheEntry(cacheKey, deps?.storage ?? storage);
+  return removedLocal || removedCloud;
+}
+
 /**
  * Removes all in-memory VTON cache entries belonging strictly to `ownerPrefix/`
  * so sibling prefixes (e.g. `u-1` vs `u-12`) are never affected.
@@ -838,6 +978,11 @@ export function invalidateVtonCacheByOwnerPrefix(ownerPrefix) {
   if (!SAFE_OWNER_DIR_RE.test(cleanPrefix)) return 0;
   recordDeletedOwnerPrefix(cleanPrefix);
   const dirPrefix = `${cleanPrefix}/`;
+  for (const [key, state] of cloudKeyStates) {
+    if (key.startsWith(dirPrefix)) {
+      state.gen += 1;
+    }
+  }
   let removed = 0;
   for (const key of Array.from(memCache.keys())) {
     if (key.startsWith(dirPrefix)) {
@@ -888,5 +1033,6 @@ function countTotalCacheEntries() {
 export {
   countTotalCacheEntries,
   getCacheEntryAsync,
+  invalidateVtonCacheEntryAsync,
   setCacheEntry,
 };

@@ -888,6 +888,30 @@ async function hasActiveAuthenticityCheck(closetKey) {
   }
 }
 
+// Making the wardrobe again replaces everything in the closet, so it runs only in a closet
+// that holds nothing of anyone else. The closet row stays locked until the transaction ends.
+async function checkRegenClosetAllowed(closetKey, userId) {
+  const lockClause = db.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const locked = await db
+    .prepare(`SELECT id FROM closets WHERE closet_key = ?${lockClause}`)
+    .get(closetKey);
+  // Without a closet row there is nothing to lock, so the check could not be relied on.
+  const dedicated = Boolean(locked) && (await checkIsDedicatedCloset(closetKey, userId));
+  const othersGarments = dedicated
+    ? await db
+        .prepare(
+          'SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ? AND owner_user_id IS NOT NULL AND owner_user_id != ?'
+        )
+        .get(closetKey, userId)
+    : null;
+  if (dedicated && Number(othersGarments?.cnt || 0) === 0) return null;
+  return {
+    errorStatus: 409,
+    code: 'CLOSET_NOT_DEDICATED',
+    error: '함께 쓰는 옷장은 새로 만들 수 없어요. 옷장과 프로필은 바꾸지 않았어요.',
+  };
+}
+
 async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWriteClosetOwner) {
   try {
     return await db.transaction(async () => {
@@ -904,6 +928,8 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
       const willRegenerate =
         regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey);
       if (willRegenerate) {
+        const refused = await checkRegenClosetAllowed(closetKey, Number(req.user.id));
+        if (refused) return refused;
         if (isPostgres) {
           await db
             .prepare('SELECT id FROM garments WHERE closet_owner = ? ORDER BY id ASC FOR UPDATE')
@@ -925,7 +951,7 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
       const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
       const nextClosetKey = userAfter.default_closet;
       let generated = null;
-      if (regenerateWardrobe && nextClosetKey && nextClosetKey !== 'sample' && canWriteClosetOwner(req, nextClosetKey)) {
+      if (willRegenerate && nextClosetKey === closetKey) {
         const garmentLockSql = isPostgres
           ? 'SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ? ORDER BY id ASC FOR UPDATE'
           : 'SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?';

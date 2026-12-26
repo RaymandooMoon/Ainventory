@@ -740,7 +740,7 @@ export default function App() {
       setLiveWeatherSurface(nextWeather);
     });
     const unsubSync = subscribeOfflineSync((state) => {
-      if (state.flushed && state.flushed > 0) {
+      if ((state.flushed && state.flushed > 0) || (state.deadLettered && state.deadLettered > 0)) {
         setRefreshKey((k) => k + 1);
       }
     });
@@ -2805,7 +2805,7 @@ export default function App() {
         garmentsMutationSeqRef.current += 1;
         if (isWishlistTarget || created.is_wishlist) {
           setWishlistGarments((prev) => [
-            created,
+            { ...created, is_wishlist: true },
             ...prev.filter((g) => Number(g.id) !== Number(created.id)),
           ]);
         } else {
@@ -3428,6 +3428,7 @@ export default function App() {
               user={user}
               activeCloset={personalCalendarCloset}
               garments={garments}
+              garmentsCloset={activeCloset}
               theme={resolvedTheme}
               lang={lang}
               skinProfile={skinProfile}
@@ -3670,12 +3671,13 @@ export default function App() {
             open={firstGuideAddModalOpen}
             activeCloset={activeCloset}
             realClosetKey={activeCloset}
+            wishlistClosetKey={wishlistClosetKey}
             isWishlistMode={false}
             isSharedCloset={activeRealClosetMeta?.closetType === 'shared'}
             lang={lang}
             onClose={() => setFirstGuideAddModalOpen(false)}
-            onRegistered={(created, _savedToWishlist, xpAwards) => {
-              handleGarmentRegistered(created, false, xpAwards);
+            onRegistered={(created, savedToWishlist, xpAwards) => {
+              handleGarmentRegistered(created, Boolean(savedToWishlist && wishlistClosetKey), xpAwards);
             }}
             showToast={showToast}
           />

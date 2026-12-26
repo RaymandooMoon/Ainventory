@@ -120,7 +120,8 @@ function SlideOverDrawerSession({
 }) {
   const futureHintId = useId();
   const closetKey = activeCloset || 'sample';
-  const isFutureDate = isFutureCalendarDate(selectedDate, todayStr);
+  const [draftDate, setDraftDate] = useState(selectedDate);
+  const isFutureDate = isFutureCalendarDate(draftDate, todayStr);
 
   const resolvedGarmentMap = useMemo(
     () =>
@@ -204,10 +205,10 @@ function SlideOverDrawerSession({
 
   useEffect(() => {
     if (activeEntryKey !== 'new' || draftWeatherTouched) return;
-    const nextWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr);
+    const nextWeather = resolveDefaultWeatherFields(liveWeather, draftDate, todayStr);
     setWeatherKey(nextWeather.weatherKey);
     setTempInput(nextWeather.tempInput);
-  }, [activeEntryKey, draftWeatherTouched, liveWeather, selectedDate, todayStr]);
+  }, [activeEntryKey, draftWeatherTouched, liveWeather, draftDate, todayStr]);
 
   const activeEntry = useMemo(() => {
     if (activeEntryKey === 'new') return null;
@@ -216,8 +217,11 @@ function SlideOverDrawerSession({
 
   const selectExistingTab = (entry) => {
     triggerHaptic('selection');
+    setDraftDate(selectedDate);
     setActiveEntryKey(String(entry.id));
-    setStatus(isFutureDate || entry.status === 'planned' ? 'planned' : 'worn');
+    setStatus(
+      isFutureCalendarDate(selectedDate, todayStr) || entry.status === 'planned' ? 'planned' : 'worn'
+    );
     setWeatherKey(inferWeatherKey(entry.weather_summary));
     setTempInput(
       entry.temp_c !== null && entry.temp_c !== undefined && entry.temp_c !== ''
@@ -234,6 +238,7 @@ function SlideOverDrawerSession({
 
   const selectNewTab = () => {
     triggerHaptic('selection');
+    setDraftDate(selectedDate);
     setDraftWeatherTouched(false);
     onDraftWeatherChange?.({ touched: false, weatherKey: '', tempInput: '' });
     const defaultWeather = resolveDefaultWeatherFields(liveWeather, selectedDate, todayStr);
@@ -247,7 +252,7 @@ function SlideOverDrawerSession({
       currentLookItemIds: preferredLookItemIds,
     });
     setActiveEntryKey('new');
-    setStatus(isFutureDate ? 'planned' : 'worn');
+    setStatus(isFutureCalendarDate(selectedDate, todayStr) ? 'planned' : 'worn');
     setWeatherKey(defaultWeather.weatherKey);
     setTempInput(defaultWeather.tempInput);
     setNoteInput('');
@@ -301,10 +306,10 @@ function SlideOverDrawerSession({
   );
 
   const dateLabelFull = useMemo(() => {
-    const dt = parseIsoDateLocal(selectedDate);
+    const dt = parseIsoDateLocal(draftDate);
     const dow = lang === 'en' ? DOW_FULL_EN[dt.getDay()] : DOW_FULL_KO[dt.getDay()];
-    return `${selectedDate.replace(/-/g, '. ')} · ${dow}`;
-  }, [lang, selectedDate]);
+    return `${draftDate.replace(/-/g, '. ')} · ${dow}`;
+  }, [lang, draftDate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -314,16 +319,21 @@ function SlideOverDrawerSession({
       tempInput.trim() !== '' && Number.isFinite(Number(tempInput))
         ? Math.round(Number(tempInput))
         : null;
+    const trimmedNote = noteInput.trim();
+    const noteToSave =
+      activeEntry && trimmedNote === localizeCalendarNote(activeEntry.note || '', lang).trim()
+        ? activeEntry.note || ''
+        : trimmedNote;
 
     await onSaveEntry?.({
       existingEntry: activeEntry,
-      worn_date: selectedDate,
+      worn_date: draftDate,
       outfit_id: selectedOutfitId ? Number(selectedOutfitId) : null,
       item_ids: selectedItemIds,
       status: effectiveStatus,
       weather_summary: weatherSummary,
       temp_c: parsedTemp,
-      note: noteInput.trim(),
+      note: noteToSave,
     });
   };
 
@@ -351,7 +361,9 @@ function SlideOverDrawerSession({
             className="cal-ed-icon-pill"
             onClick={() => {
               triggerHaptic('selection');
-              onChangeDate?.(shiftIsoDate(selectedDate, -1));
+              const nextDate = shiftIsoDate(draftDate, -1);
+              setDraftDate(nextDate);
+              onChangeDate?.(nextDate);
             }}
             aria-label={tx(lang, '이전 날짜', 'Previous Day')}
           >
@@ -362,7 +374,9 @@ function SlideOverDrawerSession({
             className="cal-ed-icon-pill"
             onClick={() => {
               triggerHaptic('selection');
-              onChangeDate?.(shiftIsoDate(selectedDate, 1));
+              const nextDate = shiftIsoDate(draftDate, 1);
+              setDraftDate(nextDate);
+              onChangeDate?.(nextDate);
             }}
             aria-label={tx(lang, '다음 날짜', 'Next Day')}
           >
@@ -490,9 +504,9 @@ function SlideOverDrawerSession({
               id="calendar-date-input"
               type="date"
               className="hig-native-input tabular-nums"
-              value={selectedDate}
+              value={draftDate}
               onChange={(e) => {
-                if (e.target.value) onChangeDate?.(e.target.value);
+                if (e.target.value) setDraftDate(e.target.value);
               }}
               aria-label={tx(lang, '날짜', 'Date')}
               required
