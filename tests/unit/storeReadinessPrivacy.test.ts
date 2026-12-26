@@ -124,8 +124,8 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
 
     // Korean first, then English.
     assert.ok(privacy.indexOf('개인정보처리방침') < privacy.indexOf('Privacy Policy</h1>'));
-    assert.match(privacy, /시행일 2027년 1월 2일 \(2026년 12월 26일 공고, 이전 시행일 2026년 12월 22일\)/);
-    assert.match(privacy, /Effective January 2, 2027 \(posted December 26, 2026; previously effective December 22, 2026\)/);
+    assert.match(privacy, /시행일 2027년 1월 25일 \(2026년 12월 26일 공고, 이전 시행일 2026년 12월 22일\)/);
+    assert.match(privacy, /Effective January 25, 2027 \(posted December 26, 2026; previously effective December 22, 2026\)/);
 
     // AI processing, consent and overseas transfer items required by PIPA.
     assert.match(privacy, /Google LLC — Gemini API \(미국\)/);
@@ -150,6 +150,20 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
     assert.doesNotMatch(privacy, /학습에 (사용|쓰)지 않|not used (for|to) train|never used for (AI )?training/i);
     assert.doesNotMatch(privacy, /법률 검토 완료|legal(ly)? review(ed)?/i);
     assert.doesNotMatch(privacy, /LegitGrails|Render/);
+
+    // Findings 1 & 2: signed view URLs, bug-report photo route, weather memory cache, and place photo browser cache.
+    assert.match(privacy, /15분 동안 다시 확인하지 않고 열립니다/);
+    assert.match(privacy, /for 15 minutes without another check/);
+    assert.match(privacy, /7일 동안 쓸 수 있는 서명 링크/);
+    assert.match(privacy, /signed link valid for 7 days/);
+    assert.doesNotMatch(privacy, /요청마다 로그인 세션과 옷장 접근 권한을 확인해 내려줍니다/);
+    assert.doesNotMatch(privacy, /served only after checking the sign-in session and access to the closet/);
+    assert.match(privacy, /최대 60분/);
+    assert.match(privacy, /up to 60 minutes/);
+    assert.match(privacy, /브라우저가 최대 5분/);
+    assert.match(privacy, /browser may cache them for up to 5 minutes/);
+    assert.doesNotMatch(privacy, /iNVTRY는 서버에 저장하지 않으며/);
+    assert.doesNotMatch(privacy, /Not stored on our servers \(places used for weather/);
 
     // Cross-links between the three public pages.
     assert.match(privacy, /href="\/support\/"/);

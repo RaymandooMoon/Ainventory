@@ -281,8 +281,8 @@ describe('ainvtry.com official site content & icon-first architecture contract',
       assert.equal(copy.hero.titleLead, isKo ? '어서 오세요, 당신의 인벤토리에' : 'Welcome to your');
       assert.equal(copy.hero.secondaryCta, isKo ? '창업자 문의' : 'Contact Founder');
       assert.ok(
-        copy.legal.updatedAt.includes(isKo ? '2027년 1월 2일' : 'January 2, 2027'),
-        `[${lang}] Privacy Policy effective date must match Jan 2, 2027`
+        copy.legal.updatedAt.includes(isKo ? '2027년 1월 25일' : 'January 25, 2027'),
+        `[${lang}] Privacy Policy effective date must match Jan 25, 2027`
       );
       assert.ok(serialized.includes('Raymond Moon'), `[${lang}] Must credit Raymond Moon`);
       assert.ok(serialized.includes('raymond@ainvtry.com'), `[${lang}] Must include raymond@ainvtry.com`);
