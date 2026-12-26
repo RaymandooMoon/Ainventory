@@ -823,7 +823,7 @@ function mergeNextProfileFields(prevRow, parsed) {
       ? prevRow.gender
       : body.gender !== undefined && body.gender !== null && String(body.gender).trim() !== ''
         ? parsed.gender
-        : prevRow.gender || 'male',
+        : (prevRow.gender ?? null),
     nextPersonalColor: body.personal_color || body.personalColor ? parsed.personalColor : prevRow.personal_color || 'autumn_warm',
     nextSkinToneHex: body.skin_tone_hex || body.skinToneHex ? parsed.skinToneHex : prevRow.skin_tone_hex || '#DFBA9B',
     nextSkinLab: parsed.skinUndertoneLab ?? prevRow.skin_undertone_lab ?? null,

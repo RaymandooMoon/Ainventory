@@ -13,7 +13,12 @@ import {
   computeAvatarConfigHash,
   sanitizeAvatarSpec,
 } from '../avatarSpecStore.ts';
-import { getStoredBodySpec, normalizeBodyShape } from '../parametricAvatar3D.ts';
+import {
+  getConfirmedBodyGender,
+  getStoredBodySpec,
+  normalizeBodyShape,
+} from '../parametricAvatar3D.ts';
+import { getConfirmedSkinGender } from '../skinProfileStore.ts';
 import {
   findClosestSkinPreset,
   getStoredSkinProfile,
@@ -131,25 +136,33 @@ export function normalizeGenderNeutralProfile(
   });
 
   const baseSpec = input?.avatarSpec ? sanitizeAvatarSpec(input.avatarSpec) : bridged.spec;
-  const hasUnsetMemberGender = Boolean(
-    input?.user &&
-      !input.user.isSampleDemo &&
-      input.user.gender !== 'male' &&
-      input.user.gender !== 'female'
-  );
-  const rawGenderCandidate =
-    input?.gender ??
-    input?.profile?.gender ??
-    (input?.avatarSpec?.framePreset === 'feminine' ||
+  const isSignedInMember = Boolean(input?.user && !input.user.isSampleDemo);
+  const accountGender =
+    input?.user?.gender === 'male' || input?.user?.gender === 'female'
+      ? input.user.gender
+      : null;
+  const confirmedSkinGender = getConfirmedSkinGender(input?.skinProfile ?? storedSkin);
+  const confirmedBodyGender = getConfirmedBodyGender(input?.bodySpec ?? storedBody);
+  const explicitFrameGender =
+    input?.avatarSpec?.framePreset === 'feminine' ||
     input?.avatarSpec?.framePreset === 'masculine'
       ? input.avatarSpec.framePreset
-      : null) ??
-    (input?.user?.gender === 'male' || input?.user?.gender === 'female'
-      ? input.user.gender
-      : null) ??
-    (!hasUnsetMemberGender ? input?.bodySpec?.gender : null) ??
-    input?.skinProfile?.gender ??
-    (baseSpec.framePreset !== 'androgynous' ? baseSpec.framePreset : null);
+      : null;
+  const rawGenderCandidate = isSignedInMember
+    ? (input?.gender ??
+      input?.profile?.gender ??
+      explicitFrameGender ??
+      accountGender ??
+      confirmedSkinGender ??
+      confirmedBodyGender ??
+      (baseSpec.framePreset !== 'androgynous' ? baseSpec.framePreset : null))
+    : (input?.gender ??
+      input?.profile?.gender ??
+      explicitFrameGender ??
+      accountGender ??
+      input?.bodySpec?.gender ??
+      input?.skinProfile?.gender ??
+      (baseSpec.framePreset !== 'androgynous' ? baseSpec.framePreset : null));
   const gender = normalizeCanonicalAvatarGender(rawGenderCandidate, baseSpec.framePreset);
 
   const rawSkinHex =

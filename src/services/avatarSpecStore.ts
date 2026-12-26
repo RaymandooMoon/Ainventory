@@ -12,6 +12,7 @@ import {
 import {
   type BodyMorphSpec,
   type BodyShapeKey,
+  getConfirmedBodyGender,
   getStoredBodySpec,
   normalizeBodyShape,
   sanitizeBodySpec,
@@ -19,6 +20,7 @@ import {
 import {
   type PersonalColorSeasonKey,
   type StoredSkinProfile,
+  getConfirmedSkinGender,
   getStoredSkinProfile,
   normalizeSeasonKey,
 } from './skinProfileStore.ts';
@@ -1841,7 +1843,7 @@ export function resolveCoupledBodyMetrics(spec: AvatarSpec): CoupledBodyMetrics 
  */
 export function avatarSpecToLegacyBodySpec(
   spec: AvatarSpec,
-  fallbackGender: 'male' | 'female' = 'male'
+  fallbackGender: 'male' | 'female' | null = 'male'
 ): BodyMorphSpec {
   const s = sanitizeAvatarSpec(spec);
   const archMeta = AVATAR_ARCHETYPE_OPTIONS.find((item) => item.key === s.archetypePreset);
@@ -1925,7 +1927,7 @@ function createInitialSpecFromStorage(): AvatarSpec {
   const storedSkin = getStoredSkinProfile();
   const storedBody = getStoredBodySpec();
   const initialFrame: AvatarFramePreset =
-    storedBody.gender === 'female' ? 'feminine' : 'androgynous';
+    storedBody.genderConfirmed && storedBody.gender === 'female' ? 'feminine' : 'androgynous';
   const mst = findClosestMstFromHex(storedSkin.skinToneHex);
 
   return sanitizeAvatarSpec({
@@ -2314,9 +2316,13 @@ export function bridgeLegacyPropsToAvatarSpec(
   // 1. Frame resolution: preserve explicit V2 frame unless no V2 spec was saved yet
   let framePreset = stored.framePreset;
   if (!hasPersistedV2Spec) {
-    // Do not derive a member's frame from the default local bodySpec when account gender is unset.
+    // For a signed-in member, ignore unconfirmed legacy local gender values.
+    const accountGender =
+      realUser?.gender === 'female' || realUser?.gender === 'male' ? realUser.gender : null;
     const genderHint = realUser
-      ? realUser.gender || skinProfile?.gender
+      ? accountGender ??
+        getConfirmedSkinGender(skinProfile) ??
+        getConfirmedBodyGender(bodySpec)
       : bodySpec?.gender || skinProfile?.gender;
     if (genderHint === 'female') {
       framePreset = 'feminine';

@@ -751,6 +751,7 @@ export default function OnboardingWizardModal({
         const savedConfirmedSkin = saveStoredSkinProfile(
           {
             gender: confirmedGender,
+            genderConfirmed: true,
             ...resolveOnboardingSeasonPatch(seasonChosen, personalColor, skinToneHex),
             ...(seasonChosen ? { personalColorLabelKo: seasonMeta.labelKo } : {}),
           },
@@ -762,6 +763,7 @@ export default function OnboardingWizardModal({
         }
         saveStoredBodySpec({
           gender: confirmedGender,
+          genderConfirmed: true,
           heightCm: confirmedHeightCm,
           weightKg: confirmedWeightKg,
           bodyFatPct,

@@ -43,11 +43,23 @@ export interface StoredSkinProfile {
   personalColorLabelKo: string;
   subTypeLabelKo: string;
   gender?: 'male' | 'female';
+  genderConfirmed?: boolean;
   presetKey: string;
   mstLevel?: MstLevel;
   mstUndertone?: MstUndertone;
   mstCode?: string;
   portraitDataUrl?: string | null;
+}
+
+export function getConfirmedSkinGender(
+  profile?: Pick<StoredSkinProfile, 'gender' | 'genderConfirmed'> | null
+): 'male' | 'female' | undefined {
+  if (!profile?.genderConfirmed) return undefined;
+  return profile.gender === 'female'
+    ? 'female'
+    : profile.gender === 'male'
+      ? 'male'
+      : undefined;
 }
 
 export interface SkinProfileUpdateInput
@@ -409,6 +421,8 @@ export function resolveSkinProfile(
     ? candidatePresetKey
     : seasonPreset.key;
 
+  const hasExplicitBinaryGender =
+    profile.gender === 'female' || profile.gender === 'male';
   const resolvedGender: 'male' | 'female' | undefined =
     profile.gender === 'female'
       ? 'female'
@@ -419,6 +433,14 @@ export function resolveSkinProfile(
           : base.gender === 'female' || base.gender === 'male'
             ? base.gender
             : undefined;
+  const resolvedGenderConfirmed: true | undefined =
+    resolvedGender &&
+    (profile.genderConfirmed === true ||
+      (profile.genderConfirmed !== false &&
+        base.genderConfirmed === true &&
+        (!hasExplicitBinaryGender || profile.gender === base.gender)))
+      ? true
+      : undefined;
 
   const resolvedMstCode =
     profile.mstCode && (!hexChanged || profile.mstCode !== base.mstCode)
@@ -438,6 +460,7 @@ export function resolveSkinProfile(
     personalColorLabelKo: resolvedSeasonLabel,
     subTypeLabelKo: resolvedSubType,
     ...(resolvedGender ? { gender: resolvedGender } : {}),
+    ...(resolvedGenderConfirmed ? { genderConfirmed: true } : {}),
     presetKey: resolvedPresetKey,
     mstLevel,
     mstUndertone,
@@ -491,6 +514,8 @@ export function getStoredSkinProfile(): StoredSkinProfile {
         : parsed.gender === 'male'
           ? 'male'
           : undefined;
+    const storedGenderConfirmed: true | undefined =
+      storedGender && parsed.genderConfirmed === true ? true : undefined;
 
     return {
       skinToneHex: hex,
@@ -498,6 +523,7 @@ export function getStoredSkinProfile(): StoredSkinProfile {
       personalColorLabelKo: resolvedSeasonLabel,
       subTypeLabelKo: resolvedSubType,
       ...(storedGender ? { gender: storedGender } : {}),
+      ...(storedGenderConfirmed ? { genderConfirmed: true } : {}),
       presetKey: resolvedPresetKey,
       mstLevel,
       mstUndertone,
