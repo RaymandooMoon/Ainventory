@@ -381,7 +381,7 @@ export function setStoredToken(token: string | null | undefined): void {
   resetGetFlushBackoff();
   bumpOfflineAuthGeneration();
   if (!token) {
-    pendingVtonAsk = null;
+    pendingVtonAsks.clear();
   }
   if (isLiveAppEmbedSession()) {
     if (token) {
@@ -826,6 +826,7 @@ const VTON_ASK_MAX_WAIT_MS = 130_000;
 const VTON_ASK_TIMEOUT_POLL_MS = 30_000;
 const VTON_ASK_MAX_POLL_FAILURES = 3;
 const VTON_PENDING_ASK_TTL_MS = 10 * 60 * 1_000;
+const VTON_PENDING_ASK_MAX = 5;
 const VTON_GENERIC_ERROR_MESSAGE = 'VTON 요청 처리 중 오류가 발생했습니다.';
 
 interface PendingVtonAsk {
@@ -839,12 +840,32 @@ interface PendingVtonAsk {
 type RecoverVtonAskOutcome =
   | { kind: 'result'; data: Record<string, unknown> }
   | { kind: 'unresolved'; askId: string }
-  | { kind: 'send_new' }
+  | { kind: 'send_new'; askId?: string }
   | { kind: 'expired' }
   | { kind: 'none' };
 
-// Keep at most one unresolved ask in memory so a retry checks the server before creating a new try.
-let pendingVtonAsk: PendingVtonAsk | null = null;
+// Keep up to 5 unresolved asks of the same member in insertion order so retries check the server first.
+const pendingVtonAsks = new Map<string, PendingVtonAsk>();
+
+function forgetPendingAsk(entry: PendingVtonAsk): void {
+  if (pendingVtonAsks.get(entry.bodyKey) === entry) {
+    pendingVtonAsks.delete(entry.bodyKey);
+  }
+}
+
+function savePendingAsk(entry: PendingVtonAsk): void {
+  const first = pendingVtonAsks.values().next().value;
+  if (first && !isSameVtonMember(first, entry.sampleDemo)) {
+    pendingVtonAsks.clear();
+  }
+  pendingVtonAsks.delete(entry.bodyKey);
+  pendingVtonAsks.set(entry.bodyKey, entry);
+  while (pendingVtonAsks.size > VTON_PENDING_ASK_MAX) {
+    const oldestKey = pendingVtonAsks.keys().next().value;
+    if (oldestKey === undefined) break;
+    pendingVtonAsks.delete(oldestKey);
+  }
+}
 
 function isSameVtonMember(pending: PendingVtonAsk, sampleDemo: boolean): boolean {
   return (
@@ -1003,14 +1024,14 @@ async function recoverVtonAsk(deps: {
       if (isAuthContextChangedError(pollErr)) throw pollErr;
       if (signal?.aborted) return { kind: 'none' };
       if (checkPending) {
-        if (isNetworkOrBackendUnavailable(pollErr)) {
-          consecutivePollFailures += 1;
-          if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) {
-            return { kind: 'unresolved', askId: currentAskId };
-          }
-          continue;
+        if (isVtonAskNotFound(pollErr)) {
+          return { kind: 'send_new', askId: currentAskId };
         }
-        return { kind: 'send_new' };
+        consecutivePollFailures += 1;
+        if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) {
+          return { kind: 'unresolved', askId: currentAskId };
+        }
+        continue;
       }
       if (afterTimeout) {
         if (isNetworkOrBackendUnavailable(pollErr)) {
@@ -1058,7 +1079,11 @@ async function recoverVtonAsk(deps: {
       });
     }
     if (afterTimeout) return { kind: 'none' };
-    if (checkPending) return { kind: 'send_new' };
+    if (checkPending) {
+      return status === 'failed'
+        ? { kind: 'send_new' }
+        : { kind: 'unresolved', askId: currentAskId };
+    }
     if (status === 'failed') {
       const rawError = typeof job?.errorMessage === 'string' ? job.errorMessage : '';
       const isDisconnect = rawError === 'vton_client_disconnected';
@@ -1609,16 +1634,19 @@ async function sendApiRequest<T = Record<string, unknown>>(
     const vtonBodyWithoutAskId = rawVtonBodyObj ? stripVtonAskId(rawVtonBodyObj) : null;
     const vtonBodyKey = vtonBodyWithoutAskId ? JSON.stringify(vtonBodyWithoutAskId) : null;
     let matchedPending: PendingVtonAsk | null = null;
-    if (isVtonPost && pendingVtonAsk) {
-      if (
-        isSameVtonMember(pendingVtonAsk, sampleDemo) &&
-        Date.now() - pendingVtonAsk.savedAt <= VTON_PENDING_ASK_TTL_MS &&
-        vtonBodyKey !== null &&
-        pendingVtonAsk.bodyKey === vtonBodyKey
-      ) {
-        matchedPending = pendingVtonAsk;
-      } else {
-        pendingVtonAsk = null;
+    if (isVtonPost && pendingVtonAsks.size > 0) {
+      const now = Date.now();
+      for (const [key, entry] of Array.from(pendingVtonAsks.entries())) {
+        if (!isSameVtonMember(entry, sampleDemo)) {
+          pendingVtonAsks.clear();
+          break;
+        }
+        if (now - entry.savedAt > VTON_PENDING_ASK_TTL_MS) {
+          pendingVtonAsks.delete(key);
+        }
+      }
+      if (vtonBodyKey !== null) {
+        matchedPending = pendingVtonAsks.get(vtonBodyKey) ?? null;
       }
     }
     if (isBrowserOffline) {
@@ -1627,6 +1655,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
       assertRequestAuthCurrent();
       return coerceApiPayload<T>(localData);
     }
+    let reusePendingAskId: string | null = null;
     if (matchedPending && vtonBodyWithoutAskId) {
       let pendingOutcome: RecoverVtonAskOutcome;
       try {
@@ -1642,24 +1671,31 @@ async function sendApiRequest<T = Record<string, unknown>>(
           assertAuth: assertRequestAuthCurrent,
         });
       } catch (pendingErr) {
-        if (pendingVtonAsk === matchedPending) pendingVtonAsk = null;
+        if (isAuthContextChangedError(pendingErr)) {
+          pendingVtonAsks.clear();
+        } else {
+          forgetPendingAsk(matchedPending);
+        }
         throw pendingErr;
       }
       if (pendingOutcome.kind === 'result') {
-        if (pendingVtonAsk === matchedPending) pendingVtonAsk = null;
+        forgetPendingAsk(matchedPending);
         return coerceApiPayload<T>(pendingOutcome.data);
       }
       if (pendingOutcome.kind === 'send_new') {
-        if (pendingVtonAsk === matchedPending) pendingVtonAsk = null;
+        forgetPendingAsk(matchedPending);
         if (isEffectivelyOffline()) {
           assertRequestAuthCurrent();
           const fallbackData = await runStandaloneFallback(path, options);
           assertRequestAuthCurrent();
           return coerceApiPayload<T>(fallbackData);
         }
+        if (pendingOutcome.askId) {
+          reusePendingAskId = pendingOutcome.askId;
+        }
       } else {
-        if (pendingOutcome.kind === 'expired' && pendingVtonAsk === matchedPending) {
-          pendingVtonAsk = null;
+        if (pendingOutcome.kind === 'expired') {
+          forgetPendingAsk(matchedPending);
         }
         assertRequestAuthCurrent();
         const fallbackData = await runStandaloneFallback(path, options);
@@ -1667,7 +1703,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
         return coerceApiPayload<T>(fallbackData);
       }
     }
-    const vtonAskId = vtonBodyWithoutAskId ? generateVtonAskId() : null;
+    const vtonAskId = vtonBodyWithoutAskId ? reusePendingAskId || generateVtonAskId() : null;
     const vtonRequestOptions: ApiRequestOptions =
       vtonBodyWithoutAskId && vtonAskId
         ? { ...options, body: JSON.stringify({ ...vtonBodyWithoutAskId, askId: vtonAskId }) }
@@ -1675,13 +1711,13 @@ async function sendApiRequest<T = Record<string, unknown>>(
     const vtonStartedAt = vtonAskId ? Date.now() : 0;
     const rememberPending = (askId: string): void => {
       if (!vtonBodyKey || !isGetAuthContextCurrent()) return;
-      pendingVtonAsk = {
+      savePendingAsk({
         authContext: requestAuthContext,
         sampleDemo,
         bodyKey: vtonBodyKey,
         askId,
         savedAt: vtonStartedAt,
-      };
+      });
     };
     try {
       return coerceApiPayload<T>(await fetchForSameMember(path, vtonRequestOptions));
@@ -1690,10 +1726,11 @@ async function sendApiRequest<T = Record<string, unknown>>(
         throw err;
       }
       const isTimeoutErr = isVtonTimeoutError(err);
+      const isRunningConflict = isVtonAskRunningConflict(err);
       if (
         vtonAskId &&
         vtonBodyWithoutAskId &&
-        (isNetworkOrBackendUnavailable(err) || isTimeoutErr) &&
+        (isNetworkOrBackendUnavailable(err) || isTimeoutErr || isRunningConflict) &&
         !options.signal?.aborted
       ) {
         if (isEffectivelyOffline()) {
