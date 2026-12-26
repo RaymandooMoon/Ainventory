@@ -339,6 +339,13 @@ export async function createCheckoutOrder(
   };
 }
 
+async function lockUserBillingRow(txDb, userId) {
+  // Serialize concurrent confirms, cancels, and refunds per member on Postgres.
+  if (txDb?.dialect === 'postgres') {
+    await txDb.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(userId);
+  }
+}
+
 export async function confirmCheckoutPayment(
   db,
   { userId, orderId, paymentKey = '', eventId = null }
@@ -414,6 +421,8 @@ export async function confirmCheckoutPayment(
   let wasReusedPayment = false;
   try {
     await db.transaction(async (txDb) => {
+      await lockUserBillingRow(txDb, Number(subRow.user_id));
+
       if (providerPaymentId) {
         const reusedInTx = await txDb
           .prepare(
@@ -531,9 +540,19 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
     return !isProd; // Fail closed in production; allow dev/test webhook fixtures when unset
   }
   if (!signatureHeader) return false;
+  let payloadBytes = null;
+  if (Buffer.isBuffer(rawBody)) {
+    payloadBytes = rawBody;
+  } else if (typeof rawBody === 'string') {
+    payloadBytes = Buffer.from(rawBody, 'utf8');
+  } else if (rawBody && typeof rawBody === 'object' && !isProd) {
+    // Allow legacy non-production unit callers passing objects; production requires raw bytes.
+    payloadBytes = Buffer.from(JSON.stringify(rawBody), 'utf8');
+  }
+  if (!payloadBytes || payloadBytes.length === 0) return false;
   const expected = crypto
     .createHmac('sha256', secret)
-    .update(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody || {}))
+    .update(payloadBytes)
     .digest('hex');
   const provided = String(signatureHeader).replace(/^sha256=/i, '').trim();
   const expectedBuf = Buffer.from(expected, 'utf8');
@@ -545,14 +564,29 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
 async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload }) {
   const nowIso = new Date().toISOString();
   const uid = Number(subRow.user_id);
+  let refunded = false;
+  let canceled = false;
+  let missing = false;
   await db.transaction(async (txDb) => {
+    await lockUserBillingRow(txDb, uid);
+    const currentSub = await txDb
+      .prepare('SELECT * FROM subscriptions WHERE id = ?')
+      .get(subRow.id);
+    if (!currentSub) {
+      missing = true;
+      return;
+    }
+    const wasNeverPaid =
+      currentSub.status === 'pending' ||
+      (!currentSub.current_period_start && !currentSub.current_period_end);
+
     await txDb
       .prepare(
         `UPDATE subscriptions
-         SET status = 'refunded', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
+         SET status = ?, canceled_at = COALESCE(canceled_at, ?), updated_at = ?
          WHERE id = ?`
       )
-      .run(nowIso, nowIso, subRow.id);
+      .run(wasNeverPaid ? 'canceled' : 'refunded', nowIso, nowIso, currentSub.id);
 
     await txDb
       .prepare(
@@ -561,26 +595,47 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
       )
       .run(
         eventId,
-        subRow.provider || 'toss_portone',
+        currentSub.provider || 'toss_portone',
         eventType,
         uid,
-        subRow.order_id,
-        Math.max(0, Number(payload.amountKrw || payload.amount || subRow.amount_krw || 0)),
+        currentSub.order_id,
+        Math.max(0, Number(payload.amountKrw || payload.amount || currentSub.amount_krw || 0)),
         JSON.stringify(payload).slice(0, 2000),
         nowIso
       );
 
+    if (wasNeverPaid) {
+      canceled = true;
+      return;
+    }
+
+    refunded = true;
     const otherEntitled = await txDb
       .prepare(
-        `SELECT current_period_end FROM subscriptions
-         WHERE user_id = ? AND id != ? AND status IN ('active', 'canceled') AND current_period_end > ?
-         ORDER BY current_period_end DESC LIMIT 1`
+        `SELECT id, status, current_period_end FROM subscriptions
+         WHERE user_id = ? AND id != ?
+           AND status IN ('active', 'canceled', 'superseded')
+           AND current_period_end IS NOT NULL AND current_period_end > ?
+         ORDER BY current_period_end DESC, id DESC LIMIT 1`
       )
-      .get(uid, subRow.id, nowIso);
+      .get(uid, currentSub.id, nowIso);
 
     if (otherEntitled?.current_period_end) {
+      if (otherEntitled.status === 'superseded') {
+        await txDb
+          .prepare(
+            `UPDATE subscriptions
+             SET status = 'active', updated_at = ?
+             WHERE id = ? AND status = 'superseded'`
+          )
+          .run(nowIso, otherEntitled.id);
+      }
       await txDb
-        .prepare("UPDATE users SET subscription_expires_at = ? WHERE id = ? AND role != 'admin'")
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'premium', subscription_expires_at = ?
+           WHERE id = ? AND role != 'admin'`
+        )
         .run(otherEntitled.current_period_end, uid);
     } else {
       await txDb
@@ -592,7 +647,16 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
         .run(uid);
     }
   });
-  return { ok: true, idempotent: false, refunded: true, subscription: await getUserSubscriptionStatus(db, uid) };
+  if (missing) {
+    return { ok: true, idempotent: true, refunded: false, subscription: await getUserSubscriptionStatus(db, uid) };
+  }
+  return {
+    ok: true,
+    idempotent: false,
+    refunded,
+    ...(canceled ? { canceled: true } : {}),
+    subscription: await getUserSubscriptionStatus(db, uid),
+  };
 }
 
 export async function processPortoneWebhookEvent(db, payload = {}) {
@@ -877,7 +941,8 @@ export async function resolveEffectiveSubscription(
         db
           .prepare(
             `SELECT * FROM subscriptions
-             WHERE user_id = ? AND status IN ('active', 'canceled', 'expired', 'refunded')
+             WHERE user_id = ?
+               AND (status IN ('active', 'expired', 'refunded') OR (status = 'canceled' AND current_period_end IS NOT NULL))
              ORDER BY id DESC LIMIT 20`
           )
           .all(uid),
@@ -916,6 +981,7 @@ export async function cancelUserSubscription(db, userId, { nowMs = Date.now() } 
   const nowIso = new Date(nowMs).toISOString();
 
   await db.transaction(async (txDb) => {
+    await lockUserBillingRow(txDb, uid);
     await txDb
       .prepare(
         `UPDATE subscriptions
