@@ -29,6 +29,13 @@ import {
   readStoredDeviceOwnerId,
   setCurrentDeviceMemberId,
 } from '../services/deviceOwner.ts';
+import {
+  CLOSET_MIXED_CACHE_PREFIXES,
+  extractClosetKeyFromCacheKey,
+  findLostClosetKeys,
+  isCacheKeyForCloset,
+  isMixedOrUnscopedClosetCacheKey,
+} from './closetAccessLoss.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 import {
   ECONOMY_STORAGE_KEY,
@@ -41,6 +48,10 @@ const STORE_CACHE = 'kv_cache';
 const STORE_QUEUE = 'mutation_queue';
 const DEAD_LETTER_KEY = '__dead_letter_mutations__';
 const USER_SCOPE_STORAGE_KEY = 'ainventory_offline_user_scope';
+const LOST_CLOSETS_STORAGE_PREFIX = 'ainventory_lost_closets_v1_';
+const CLOSET_SYNC_MARKER_STORAGE_PREFIX = 'ainventory_closet_sync_v1_';
+const CLOSET_GEN_STORAGE_PREFIX = 'ainventory_closet_gen_v1_';
+const LOST_CLOSETS_META_KEY_PREFIX = '__lost_closets_meta__:';
 const AUTH_TOKEN_STORAGE_KEY = 'ainventory_auth_token';
 const MAX_MUTATION_RETRIES = 5;
 export const AUTH_CONTEXT_CHANGED_MESSAGE = '계정이 바뀌어 저장을 중단했어요.';
@@ -49,6 +60,7 @@ export interface OfflineAuthContext {
   memberId: string;
   userScope: string;
   authGeneration: number;
+  closetCacheGeneration?: number;
   authToken?: string;
   deviceOwnerId?: string;
   getAuthTokenFn?: () => string;
@@ -139,14 +151,47 @@ const IDB_OP_TIMEOUT_MS = 1000;
 const syncListeners = new Set<SyncStateListener>();
 let memoryUserScope = '';
 let authGeneration = 0;
+const inFlightClosetPurges = new Set<{
+  scope: string;
+  epoch: number;
+  validSet: Set<string>;
+  denyClosetKey?: string;
+}>();
+const purgedClosetKeyGen = new Map<string, number>();
+const mixedPurgedGenByScope = new Map<string, number>();
+const lastOverviewValidSnapshotByScope = new Map<string, { epoch: number; validSet: Set<string> }>();
+interface LostClosetsState {
+  keys: Set<string>;
+  blockMixedAndUnscoped: boolean;
+}
+const memoryLostClosetsFallback = new Map<string, LostClosetsState>();
+const lostClosetsStorageWriteFailed = new Set<string>();
+const memoryClosetGenFallback = new Map<string, number>();
+const closetGenStorageWriteFailed = new Set<string>();
+const memoryDefaultClosetByBucket = new Map<string, string>();
+// Per-member, per-page-life confirmations from a fresh server overview or accepted invite
+// when IndexedDB clean-up failed; allows fresh server answers while saved copies stay blocked.
+const confirmedClosetsByBucket = new Map<string, Map<string, number>>();
+const offlineCacheDisabledBuckets = new Set<string>();
 const memoryCacheStore = new Map<string, CacheRow>();
 const memoryQueueStore = new Map<number, QueuedMutationRecord>();
 let memoryQueueAutoId = 1;
 
+function unrefTimer(timerId: unknown): void {
+  if (
+    timerId &&
+    typeof timerId === 'object' &&
+    typeof (timerId as { unref?: unknown }).unref === 'function'
+  ) {
+    (timerId as { unref: () => void }).unref();
+  }
+}
+
 function withIdbTimeout<T>(
   runner: (finish: (val: T) => void) => void,
   fallback: T,
-  timeoutMs = IDB_OP_TIMEOUT_MS
+  timeoutMs = IDB_OP_TIMEOUT_MS,
+  options?: { unref?: boolean }
 ): Promise<T> {
   return new Promise<T>((resolve) => {
     let settled = false;
@@ -162,6 +207,9 @@ function withIdbTimeout<T>(
             done(fallback);
           }, timeoutMs)
         : null;
+    if (options?.unref) {
+      unrefTimer(timerId);
+    }
     try {
       runner(done);
     } catch {
@@ -225,10 +273,625 @@ export function captureOfflineAuthContext(
     memberId: getCurrentDeviceMemberId(),
     userScope: getOfflineUserScope(),
     authGeneration,
+    closetCacheGeneration: closetAccessGeneration.get(),
     authToken: getAuthTokenFn ? getAuthTokenFn() : readStoredAuthTokenFallback(),
     deviceOwnerId: readStoredDeviceOwnerFallback(),
     ...(getAuthTokenFn ? { getAuthTokenFn } : {}),
   };
+}
+
+function buildLostClosetsMetaKey(bucketKey: string): string {
+  return `${LOST_CLOSETS_META_KEY_PREFIX}${encodeURIComponent(bucketKey)}`;
+}
+
+function isSystemCacheKey(key: string): boolean {
+  return (
+    key.startsWith('demo:') ||
+    key === DEAD_LETTER_KEY ||
+    key.startsWith(LOST_CLOSETS_META_KEY_PREFIX)
+  );
+}
+
+function readClosetGenFromStorage(bucketKey: string): number | null {
+  if (typeof localStorage === 'undefined' || closetGenStorageWriteFailed.has(bucketKey)) {
+    return null;
+  }
+  try {
+    const raw = localStorage.getItem(
+      `${CLOSET_GEN_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`
+    );
+    if (raw === null || raw === '') return 0;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function readQuickGen(bucketKey: string): number {
+  const stored = readClosetGenFromStorage(bucketKey);
+  const mem = memoryClosetGenFallback.get(bucketKey) ?? 0;
+  return stored !== null ? Math.max(stored, mem) : mem;
+}
+
+export const closetAccessGeneration = {
+  get(bucketKey = resolveLostClosetBucketKey()): number {
+    return readQuickGen(bucketKey);
+  },
+  bump(bucketKey = resolveLostClosetBucketKey()): number {
+    const next = this.get(bucketKey) + 1;
+    memoryClosetGenFallback.set(bucketKey, next);
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(
+          `${CLOSET_GEN_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`,
+          String(next)
+        );
+        closetGenStorageWriteFailed.delete(bucketKey);
+      } catch {
+        closetGenStorageWriteFailed.add(bucketKey);
+      }
+    }
+    return next;
+  },
+  isSame(expected: number, bucketKey = resolveLostClosetBucketKey()): boolean {
+    return this.get(bucketKey) === expected;
+  },
+};
+
+export function resolveLostClosetBucketKey(scope = getOfflineUserScope()): string {
+  const memberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  if (isRealDeviceMemberId(memberId)) {
+    return `m:${memberId}`;
+  }
+  return `s:${scope || 'default'}`;
+}
+
+function parseLostClosetsState(raw: unknown): LostClosetsState {
+  const loaded: LostClosetsState = { keys: new Set<string>(), blockMixedAndUnscoped: false };
+  if (!raw || typeof raw !== 'object') return loaded;
+  const parsed = raw as { keys?: unknown; blockMixedAndUnscoped?: unknown };
+  if (Array.isArray(parsed.keys)) {
+    for (const item of parsed.keys) {
+      const clean = String(item || '').trim();
+      if (clean && clean !== 'all' && clean !== 'sample') {
+        loaded.keys.add(clean);
+      }
+    }
+  }
+  loaded.blockMixedAndUnscoped = Boolean(parsed.blockMixedAndUnscoped);
+  return loaded;
+}
+
+function readLostClosetsState(bucketKey = resolveLostClosetBucketKey()): LostClosetsState {
+  // Read localStorage on every check so other tabs see denials and recoveries right away.
+  if (typeof localStorage !== 'undefined' && !lostClosetsStorageWriteFailed.has(bucketKey)) {
+    try {
+      const raw = localStorage.getItem(
+        `${LOST_CLOSETS_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`
+      );
+      if (!raw) return { keys: new Set<string>(), blockMixedAndUnscoped: false };
+      return parseLostClosetsState(JSON.parse(raw));
+    } catch {
+      // Fall through to in-memory fallback when storage read fails.
+    }
+  }
+  return (
+    memoryLostClosetsFallback.get(bucketKey) ?? {
+      keys: new Set<string>(),
+      blockMixedAndUnscoped: false,
+    }
+  );
+}
+
+function persistLostClosetsState(bucketKey: string, state: LostClosetsState): boolean {
+  const storageKey = `${LOST_CLOSETS_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`;
+  const isEmpty = state.keys.size === 0 && !state.blockMixedAndUnscoped;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (isEmpty) {
+        localStorage.removeItem(storageKey);
+      } else {
+        localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            keys: Array.from(state.keys),
+            blockMixedAndUnscoped: state.blockMixedAndUnscoped,
+            updatedAt: Date.now(),
+          })
+        );
+      }
+      lostClosetsStorageWriteFailed.delete(bucketKey);
+      memoryLostClosetsFallback.delete(bucketKey);
+      return true;
+    } catch {
+      lostClosetsStorageWriteFailed.add(bucketKey);
+    }
+  }
+  if (isEmpty) {
+    memoryLostClosetsFallback.delete(bucketKey);
+  } else {
+    memoryLostClosetsFallback.set(bucketKey, state);
+  }
+  return false;
+}
+
+function unionLostClosetsStates(a: LostClosetsState, b: LostClosetsState): LostClosetsState {
+  return {
+    keys: new Set<string>([...a.keys, ...b.keys]),
+    blockMixedAndUnscoped: a.blockMixedAndUnscoped || b.blockMixedAndUnscoped,
+  };
+}
+
+function areSetsEqual(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function parseClosetMetaRow(metaRow: CacheRow | undefined): {
+  hasRow: boolean;
+  state: LostClosetsState;
+  generation: number;
+} {
+  if (!metaRow || typeof metaRow !== 'object' || !metaRow.data || typeof metaRow.data !== 'object') {
+    return {
+      hasRow: false,
+      state: { keys: new Set<string>(), blockMixedAndUnscoped: false },
+      generation: 0,
+    };
+  }
+  const rawGen = Number(metaRow.data.generation);
+  return {
+    hasRow: true,
+    state: parseLostClosetsState(metaRow.data),
+    generation: Number.isSafeInteger(rawGen) && rawGen >= 0 ? rawGen : 0,
+  };
+}
+
+function isValidClosetGeneration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function writeClosetSyncMarker(bucketKey: string, cleanSynced: boolean): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  const markerKey = `${CLOSET_SYNC_MARKER_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`;
+  try {
+    if (cleanSynced) {
+      localStorage.setItem(markerKey, '1');
+    } else {
+      localStorage.removeItem(markerKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readLocalClosetSyncState(bucketKey: string): {
+  readable: boolean;
+  syncedClean: boolean;
+  state: LostClosetsState;
+} {
+  if (typeof localStorage === 'undefined' || lostClosetsStorageWriteFailed.has(bucketKey)) {
+    return {
+      readable: false,
+      syncedClean: false,
+      state: memoryLostClosetsFallback.get(bucketKey) ?? {
+        keys: new Set<string>(),
+        blockMixedAndUnscoped: false,
+      },
+    };
+  }
+  try {
+    const raw = localStorage.getItem(
+      `${LOST_CLOSETS_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`
+    );
+    const markerRaw = localStorage.getItem(
+      `${CLOSET_SYNC_MARKER_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`
+    );
+    const state = raw
+      ? parseLostClosetsState(JSON.parse(raw))
+      : { keys: new Set<string>(), blockMixedAndUnscoped: false };
+    const hasDenial = state.keys.size > 0 || state.blockMixedAndUnscoped;
+    return {
+      readable: true,
+      syncedClean: !hasDenial && markerRaw === '1',
+      state,
+    };
+  } catch {
+    return {
+      readable: false,
+      syncedClean: false,
+      state: memoryLostClosetsFallback.get(bucketKey) ?? {
+        keys: new Set<string>(),
+        blockMixedAndUnscoped: false,
+      },
+    };
+  }
+}
+
+function noteSuccessfulMetaRead(bucketKey: string, loaded: CacheRow | undefined): void {
+  if (!loaded) {
+    const local = readLocalClosetSyncState(bucketKey);
+    if (
+      local.readable &&
+      local.state.keys.size === 0 &&
+      !local.state.blockMixedAndUnscoped &&
+      !local.syncedClean
+    ) {
+      writeClosetSyncMarker(bucketKey, true);
+    }
+    return;
+  }
+  const parsed = parseClosetMetaRow(loaded);
+  const isEmpty = parsed.state.keys.size === 0 && !parsed.state.blockMixedAndUnscoped;
+  if (!isEmpty) {
+    // A denial exists in IndexedDB: drop any stale clean marker and refresh localStorage on every good read.
+    writeClosetSyncMarker(bucketKey, false);
+    syncLostClosetsQuickCopy(bucketKey, parsed.state, parsed.generation);
+    return;
+  }
+  const quickGen = readQuickGen(bucketKey);
+  if (parsed.generation < quickGen) {
+    return;
+  }
+  const local = readLocalClosetSyncState(bucketKey);
+  if (local.readable && (local.state.keys.size > 0 || local.state.blockMixedAndUnscoped)) {
+    writeClosetSyncMarker(bucketKey, false);
+    return;
+  }
+  if (!local.syncedClean || parsed.generation > quickGen) {
+    syncLostClosetsQuickCopy(bucketKey, parsed.state, parsed.generation);
+  }
+}
+
+function recordLocalDenialHint(
+  bucketKey: string,
+  addKeys: Iterable<string>,
+  blockMixed: boolean
+): boolean {
+  const current = readLostClosetsState(bucketKey);
+  const nextKeys = new Set<string>(current.keys);
+  for (const k of addKeys) {
+    if (k && k !== 'all' && k !== 'sample') {
+      nextKeys.add(k);
+    }
+  }
+  const nextBlockMixed = current.blockMixedAndUnscoped || blockMixed;
+  if (nextKeys.size > 0 || nextBlockMixed) {
+    writeClosetSyncMarker(bucketKey, false);
+  }
+  return persistLostClosetsState(bucketKey, {
+    keys: nextKeys,
+    blockMixedAndUnscoped: nextBlockMixed,
+  });
+}
+
+function recordLocalDenialFallback(
+  bucketKey: string,
+  addKeys: Iterable<string>,
+  blockMixed: boolean
+): { nextGen: number; savedLocal: boolean } {
+  const nextGen = closetAccessGeneration.bump(bucketKey);
+  const savedState = recordLocalDenialHint(bucketKey, addKeys, blockMixed);
+  const savedLocal =
+    savedState &&
+    !lostClosetsStorageWriteFailed.has(bucketKey) &&
+    !closetGenStorageWriteFailed.has(bucketKey);
+  return { nextGen, savedLocal };
+}
+
+function syncLostClosetsQuickCopy(
+  bucketKey: string,
+  state: LostClosetsState,
+  generation: number,
+  options?: { preserveLocalDenials?: boolean }
+): boolean {
+  const currentQuickGen = readQuickGen(bucketKey);
+  if (generation < currentQuickGen) {
+    return (
+      !lostClosetsStorageWriteFailed.has(bucketKey) &&
+      !closetGenStorageWriteFailed.has(bucketKey)
+    );
+  }
+  memoryClosetGenFallback.set(bucketKey, generation);
+  let nextState: LostClosetsState = {
+    keys: new Set<string>(state.keys),
+    blockMixedAndUnscoped: state.blockMixedAndUnscoped,
+  };
+  if (generation === currentQuickGen) {
+    nextState = unionLostClosetsStates(readLostClosetsState(bucketKey), nextState);
+  } else if (options?.preserveLocalDenials) {
+    nextState = {
+      keys: new Set<string>([...readLostClosetsState(bucketKey).keys, ...nextState.keys]),
+      blockMixedAndUnscoped: nextState.blockMixedAndUnscoped,
+    };
+  }
+  const savedState = persistLostClosetsState(bucketKey, nextState);
+  let savedGen = false;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(
+        `${CLOSET_GEN_STORAGE_PREFIX}${encodeURIComponent(bucketKey)}`,
+        String(generation)
+      );
+      closetGenStorageWriteFailed.delete(bucketKey);
+      savedGen = true;
+    } catch {
+      closetGenStorageWriteFailed.add(bucketKey);
+    }
+  }
+  const isCleanEmpty = nextState.keys.size === 0 && !nextState.blockMixedAndUnscoped;
+  writeClosetSyncMarker(bucketKey, savedState && savedGen && isCleanEmpty);
+  return savedState && savedGen;
+}
+
+function recordPurgeEpochs(
+  activeScope: string,
+  lostKeys: Iterable<string>,
+  epoch: number,
+  validSet: Set<string> | null,
+  markMixed: boolean
+): void {
+  if (validSet) {
+    lastOverviewValidSnapshotByScope.set(activeScope, { epoch, validSet });
+  }
+  for (const lostKey of lostKeys) {
+    if (!lostKey || lostKey === 'all' || lostKey === 'sample') continue;
+    const mapKey = `${activeScope}\0${lostKey}`;
+    purgedClosetKeyGen.set(mapKey, Math.max(purgedClosetKeyGen.get(mapKey) ?? 0, epoch));
+  }
+  if (markMixed) {
+    mixedPurgedGenByScope.set(
+      activeScope,
+      Math.max(mixedPurgedGenByScope.get(activeScope) ?? 0, epoch)
+    );
+  }
+}
+
+function buildLostClosetsMetaRow(
+  bucketKey: string,
+  state: LostClosetsState,
+  generation: number
+): CacheRow {
+  return {
+    key: buildLostClosetsMetaKey(bucketKey),
+    data: {
+      keys: Array.from(state.keys),
+      blockMixedAndUnscoped: state.blockMixedAndUnscoped,
+      generation,
+      updatedAt: Date.now(),
+    },
+    userScope: 'system',
+    updatedAt: Date.now(),
+  };
+}
+
+function disableOfflineCacheAndWipeMember(
+  bucketKey: string,
+  activeScope: string,
+  idb: IDBDatabase | null
+): void {
+  const firstTime = !offlineCacheDisabledBuckets.has(bucketKey);
+  offlineCacheDisabledBuckets.add(bucketKey);
+  for (const [k, row] of memoryCacheStore.entries()) {
+    if (isSystemCacheKey(k)) continue;
+    if ((row.userScope || 'default') === activeScope) {
+      memoryCacheStore.delete(k);
+    }
+  }
+  if (idb && hasObjectStore(idb, STORE_CACHE)) {
+    void withIdbTimeout<void>((finish) => {
+      const tx = idb.transaction(STORE_CACHE, 'readwrite');
+      const store = tx.objectStore(STORE_CACHE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        try {
+          const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+          for (const row of rows) {
+            const k = String(row.key || '');
+            if (isSystemCacheKey(k)) continue;
+            if ((row.userScope || 'default') === activeScope) {
+              store.delete(k);
+            }
+          }
+        } catch {
+          finish();
+        }
+      };
+      req.onerror = () => finish();
+      tx.oncomplete = () => finish();
+      tx.onerror = () => finish();
+      tx.onabort = () => finish();
+    }, undefined, IDB_OP_TIMEOUT_MS, { unref: true });
+  }
+  if (firstTime) {
+    console.warn(
+      '[offlineSync] Could not save closet access state; cleared member offline cache and paused cache writes for this page.'
+    );
+  }
+}
+
+export function setOfflineDefaultClosetKey(
+  closetKey: string | null | undefined,
+  bucketKey = resolveLostClosetBucketKey()
+): void {
+  const clean = String(closetKey || '').trim();
+  if (!clean || clean === 'all' || clean === 'sample') {
+    memoryDefaultClosetByBucket.delete(bucketKey);
+    return;
+  }
+  memoryDefaultClosetByBucket.set(bucketKey, clean);
+}
+
+function isOwnDefaultClosetKey(singleKey: string, bucketKey: string): boolean {
+  if (!singleKey || singleKey === 'all' || singleKey === 'sample') return false;
+  const registered = memoryDefaultClosetByBucket.get(bucketKey);
+  if (registered) {
+    return singleKey === registered;
+  }
+  const memberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  return isRealDeviceMemberId(memberId) && singleKey === `personal_${memberId}`;
+}
+
+function isValidClosetMetaRow(metaRow: CacheRow | undefined): boolean {
+  if (metaRow === undefined) return true;
+  if (!metaRow || typeof metaRow !== 'object') return false;
+  if (!metaRow.data || typeof metaRow.data !== 'object') return false;
+  const data = metaRow.data as { keys?: unknown };
+  if (data.keys !== undefined && !Array.isArray(data.keys)) return false;
+  return true;
+}
+
+export function confirmClosetMembershipFromServer(
+  closetKeys: Iterable<string>,
+  confirmedGeneration: number,
+  bucketKey: string
+): void {
+  if (!bucketKey || !isValidClosetGeneration(confirmedGeneration)) return;
+  const denied = readLostClosetsState(bucketKey).keys;
+  if (denied.size === 0) return;
+  let map = confirmedClosetsByBucket.get(bucketKey);
+  for (const raw of closetKeys) {
+    const clean = String(raw || '').trim();
+    if (!clean || clean === 'all' || clean === 'sample' || !denied.has(clean)) continue;
+    if (!map) {
+      map = new Map<string, number>();
+      confirmedClosetsByBucket.set(bucketKey, map);
+    }
+    const prev = map.get(clean);
+    if (prev === undefined || confirmedGeneration > prev) {
+      map.set(clean, confirmedGeneration);
+    }
+  }
+}
+
+function clearConfirmedClosetMembership(
+  closetKey: string,
+  bucketKey = resolveLostClosetBucketKey()
+): void {
+  const map = confirmedClosetsByBucket.get(bucketKey);
+  if (!map) return;
+  map.delete(closetKey);
+  if (map.size === 0) {
+    confirmedClosetsByBucket.delete(bucketKey);
+  }
+}
+
+function clearConfirmedClosetsAfterCleanUp(
+  bucketKey: string,
+  lostKeys: Iterable<string>,
+  validKeys: Iterable<string>,
+  canLift: boolean,
+  committedGen?: number
+): void {
+  const map = confirmedClosetsByBucket.get(bucketKey);
+  if (!map) return;
+  for (const lostKey of lostKeys) {
+    map.delete(lostKey);
+  }
+  if (canLift) {
+    for (const validKey of validKeys) {
+      const cGen = map.get(validKey);
+      if (cGen !== undefined && (committedGen === undefined || cGen <= committedGen)) {
+        map.delete(validKey);
+      }
+    }
+  }
+  if (map.size === 0) {
+    confirmedClosetsByBucket.delete(bucketKey);
+  }
+}
+
+export function filterDeniedClosets<
+  T extends { closetKey?: unknown; isDefaultPersonal?: unknown }
+>(realClosets: readonly T[], bucketKey = resolveLostClosetBucketKey()): T[] {
+  if (!Array.isArray(realClosets) || realClosets.length === 0) return [];
+  const denied = readLostClosetsState(bucketKey).keys;
+  if (denied.size === 0) return [...realClosets];
+  const currentGen = readQuickGen(bucketKey);
+  const confirmed = confirmedClosetsByBucket.get(bucketKey);
+  return realClosets.filter((closet) => {
+    const key = String(closet?.closetKey || '').trim();
+    if (!key || key === 'sample' || closet?.isDefaultPersonal) return true;
+    if (!denied.has(key)) return true;
+    const confirmedGen = confirmed?.get(key);
+    return confirmedGen !== undefined && currentGen <= confirmedGen;
+  });
+}
+
+function isCacheKeyBlockedByLostClosets(
+  key: string,
+  scope = getOfflineUserScope(),
+  idbMeta?: Record<string, unknown> | null,
+  metaReadFailed = false
+): boolean {
+  const singleKey = extractClosetKeyFromCacheKey(key);
+  const isMixedOrUnscoped = isMixedOrUnscopedClosetCacheKey(key);
+  if (!singleKey && !isMixedOrUnscoped) return false;
+  const bucketKey = resolveLostClosetBucketKey(scope);
+  if (metaReadFailed) {
+    // When the authoritative denied list cannot be read, fail closed except for the member's own default closet.
+    return !isOwnDefaultClosetKey(singleKey, bucketKey);
+  }
+  const localState = readLostClosetsState(bucketKey);
+  // localStorage is only a quick copy; union with IDB so denials from either source are never dropped.
+  const effectiveState =
+    idbMeta && typeof idbMeta === 'object'
+      ? unionLostClosetsStates(localState, parseLostClosetsState(idbMeta))
+      : localState;
+  if (effectiveState.keys.size === 0 && !effectiveState.blockMixedAndUnscoped) return false;
+  if (singleKey) {
+    return singleKey !== 'sample' && effectiveState.keys.has(singleKey);
+  }
+  return effectiveState.blockMixedAndUnscoped;
+}
+
+// When IndexedDB exists but cannot be opened, another tab may have written a denial only there.
+function isIdbOpenFailedForMember(scope: string): boolean {
+  if (typeof indexedDB === 'undefined') return false;
+  if (isRealDeviceMemberId(readStoredDeviceOwnerId(getCurrentDeviceMemberId()))) return true;
+  if (scope !== 'default' || getOfflineUserScope() !== 'default') return true;
+  if (isRealDeviceMemberId(readStoredDeviceOwnerFallback())) return true;
+  return Boolean(readStoredAuthTokenFallback());
+}
+
+function isClosetCacheWriteStale(key: string, writeGen: number, writeScope: string): boolean {
+  const singleKey = extractClosetKeyFromCacheKey(key);
+  const isMixedOrUnscoped = isMixedOrUnscopedClosetCacheKey(key);
+  if (!singleKey && !isMixedOrUnscoped) return false;
+
+  const liveScope = getOfflineUserScope();
+  const scopes = writeScope === liveScope ? [writeScope] : [writeScope, liveScope];
+  for (const entry of inFlightClosetPurges) {
+    if (!scopes.includes(entry.scope) || writeGen >= entry.epoch) continue;
+    if (isMixedOrUnscoped) return true;
+    if (entry.denyClosetKey) {
+      if (singleKey === entry.denyClosetKey) return true;
+      continue;
+    }
+    if (singleKey && singleKey !== 'sample' && !entry.validSet.has(singleKey)) {
+      return true;
+    }
+  }
+  for (const scope of scopes) {
+    if (singleKey) {
+      const purgedGen = purgedClosetKeyGen.get(`${scope}\0${singleKey}`);
+      if (purgedGen !== undefined && writeGen < purgedGen) return true;
+      const snap = lastOverviewValidSnapshotByScope.get(scope);
+      if (snap && writeGen < snap.epoch && singleKey !== 'sample' && !snap.validSet.has(singleKey)) {
+        return true;
+      }
+    }
+    if (isMixedOrUnscoped) {
+      const mixedGen = mixedPurgedGenByScope.get(scope);
+      if (mixedGen !== undefined && writeGen < mixedGen) return true;
+    }
+  }
+  return false;
 }
 
 export function isOfflineAuthContextCurrent(expected: OfflineAuthContext): boolean {
@@ -379,24 +1042,61 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
+function hasObjectStore(idb: IDBDatabase, storeName: string): boolean {
+  try {
+    return !idb.objectStoreNames || idb.objectStoreNames.contains(storeName);
+  } catch {
+    return false;
+  }
+}
+
 export interface WriteCachedResponseOptions {
   authContext?: OfflineAuthContext;
   allowSameMemberRefresh?: boolean;
 }
 
+export type ClosetCacheAccessVerdict = 'allowed' | 'refused' | 'unknown';
+
+export interface LostClosetsPurgeStatus {
+  confirmed: boolean;
+  skippedStale: boolean;
+  committedGeneration?: number;
+}
+
 export async function readCachedResponse<T = Record<string, unknown>>(
   key: string
 ): Promise<T | null> {
-  const isDemoKey = key.startsWith('demo:');
+  const isSystem = isSystemCacheKey(key);
+  const initialScope = getOfflineUserScope();
+  const initialBucket = resolveLostClosetBucketKey(initialScope);
+  if (!isSystem && offlineCacheDisabledBuckets.has(initialBucket)) {
+    return null;
+  }
+  if (!isSystem && isCacheKeyBlockedByLostClosets(key, initialScope)) {
+    return null;
+  }
   const idb = await openOfflineDb();
   const activeScope = getOfflineUserScope();
+  const activeBucket = resolveLostClosetBucketKey(activeScope);
+  if (!isSystem && offlineCacheDisabledBuckets.has(activeBucket)) {
+    return null;
+  }
+  if (!isSystem && isCacheKeyBlockedByLostClosets(key, activeScope)) {
+    return null;
+  }
 
   if (!idb) {
+    if (
+      !isSystem &&
+      isIdbOpenFailedForMember(activeScope) &&
+      isCacheKeyBlockedByLostClosets(key, activeScope, undefined, true)
+    ) {
+      return null;
+    }
     const row = memoryCacheStore.get(key);
     if (!row || row.data === undefined) return null;
     if (
-      key !== DEAD_LETTER_KEY &&
-      !isDemoKey &&
+      !isSystem &&
       row.userScope &&
       row.userScope !== 'default' &&
       row.userScope !== activeScope
@@ -406,31 +1106,245 @@ export async function readCachedResponse<T = Record<string, unknown>>(
     return row.data as T;
   }
 
+  if (!hasObjectStore(idb, STORE_CACHE)) {
+    return null;
+  }
+
   return withIdbTimeout<T | null>((finish) => {
     const tx = idb.transaction(STORE_CACHE, 'readonly');
-    const req = tx.objectStore(STORE_CACHE).get(key);
-    req.onsuccess = () => {
-      const row = req.result as CacheRow | undefined;
-      if (!row || row.data === undefined) {
+    const store = tx.objectStore(STORE_CACHE);
+    const metaKey = buildLostClosetsMetaKey(activeBucket);
+    let rowReady = false;
+    let metaReady = isSystem;
+    let metaReadFailed = false;
+    let rowResult: CacheRow | undefined;
+    let metaResult: CacheRow | undefined;
+    const maybeFinish = () => {
+      if (!rowReady || !metaReady) return;
+      if (!rowResult || rowResult.data === undefined) {
         finish(null);
         return;
       }
-      if (key !== DEAD_LETTER_KEY && !isDemoKey) {
+      if (!isSystem) {
         const liveScope = getOfflineUserScope();
+        const liveBucket = resolveLostClosetBucketKey(liveScope);
+        if (offlineCacheDisabledBuckets.has(liveBucket)) {
+          finish(null);
+          return;
+        }
+        if (isCacheKeyBlockedByLostClosets(key, liveScope, metaResult?.data, metaReadFailed)) {
+          finish(null);
+          return;
+        }
         if (
-          row.userScope &&
-          row.userScope !== 'default' &&
-          row.userScope !== liveScope
+          rowResult.userScope &&
+          rowResult.userScope !== 'default' &&
+          rowResult.userScope !== liveScope
         ) {
           finish(null);
           return;
         }
       }
-      finish(row.data as T);
+      finish(rowResult.data as T);
+    };
+    const req = store.get(key);
+    req.onsuccess = () => {
+      try {
+        rowResult = req.result as CacheRow | undefined;
+        rowReady = true;
+        maybeFinish();
+      } catch {
+        finish(null);
+      }
     };
     req.onerror = () => finish(null);
+    if (!isSystem) {
+      const metaReq = store.get(metaKey);
+      metaReq.onsuccess = () => {
+        try {
+          const loaded = metaReq.result as CacheRow | undefined;
+          if (!isValidClosetMetaRow(loaded)) {
+            metaReadFailed = true;
+          } else {
+            metaResult = loaded;
+            noteSuccessfulMetaRead(activeBucket, loaded);
+          }
+          metaReady = true;
+          maybeFinish();
+        } catch {
+          metaReadFailed = true;
+          metaReady = true;
+          maybeFinish();
+        }
+      };
+      metaReq.onerror = () => {
+        metaReadFailed = true;
+        metaReady = true;
+        maybeFinish();
+      };
+    }
+    tx.onerror = () => finish(null);
     tx.onabort = () => finish(null);
   }, null);
+}
+
+function hasHigherMetaGen(
+  idbMeta: Record<string, unknown> | null | undefined,
+  writeClosetGen: number
+): boolean {
+  if (!idbMeta || typeof idbMeta !== 'object') return false;
+  const metaGen = Number(idbMeta.generation);
+  return Number.isSafeInteger(metaGen) && metaGen > writeClosetGen;
+}
+
+function isClosetsOverviewKey(key: string): boolean {
+  if (isSystemCacheKey(key)) return false;
+  const pathname = key.split('?')[0].split('#')[0];
+  return CLOSET_MIXED_CACHE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+export function hasLocalClosetDenialOrGenChange(
+  key: string,
+  options?: Pick<WriteCachedResponseOptions, 'authContext'>
+): boolean {
+  if (isSystemCacheKey(key) || isClosetsOverviewKey(key)) return false;
+  const singleKey = extractClosetKeyFromCacheKey(key);
+  const isMixedOrUnscoped = isMixedOrUnscopedClosetCacheKey(key);
+  if (!singleKey && !isMixedOrUnscoped) return false;
+  const expectedAuth = options?.authContext;
+  const writeScope = expectedAuth?.userScope ?? getOfflineUserScope();
+  const writeBucket = resolveLostClosetBucketKey(writeScope);
+  const liveBucket = resolveLostClosetBucketKey(getOfflineUserScope());
+  if (singleKey && isOwnDefaultClosetKey(singleKey, writeBucket)) {
+    return false;
+  }
+  const isSharedOrMixed = isMixedOrUnscoped || singleKey !== 'sample';
+  if (!isSharedOrMixed) return false;
+  const writeClosetGen =
+    expectedAuth?.closetCacheGeneration ?? closetAccessGeneration.get(writeBucket);
+  const local = readLocalClosetSyncState(writeBucket);
+  const hasLocalDenial = local.state.keys.size > 0 || local.state.blockMixedAndUnscoped;
+  const genChanged =
+    !closetAccessGeneration.isSame(writeClosetGen, writeBucket) ||
+    !closetAccessGeneration.isSame(writeClosetGen, liveBucket);
+  if (hasLocalDenial || genChanged) return true;
+  // Close when localStorage cannot be read or was never confirmed synced clean.
+  return !local.readable || !local.syncedClean;
+}
+
+export function canRetryUnknownClosetAccess(
+  key: string,
+  options?: Pick<WriteCachedResponseOptions, 'authContext'>
+): boolean {
+  if (isSystemCacheKey(key) || isClosetsOverviewKey(key)) return false;
+  const expectedAuth = options?.authContext;
+  const writeScope = expectedAuth?.userScope ?? getOfflineUserScope();
+  const writeBucket = resolveLostClosetBucketKey(writeScope);
+  const local = readLocalClosetSyncState(writeBucket);
+  const hasLocalDenial = local.state.keys.size > 0 || local.state.blockMixedAndUnscoped;
+  return !hasLocalDenial && (!local.readable || !local.syncedClean);
+}
+
+export async function checkClosetCacheAccess(
+  key: string,
+  options?: Pick<WriteCachedResponseOptions, 'authContext'>
+): Promise<ClosetCacheAccessVerdict> {
+  if (isSystemCacheKey(key) || isClosetsOverviewKey(key)) return 'allowed';
+  const singleKey = extractClosetKeyFromCacheKey(key);
+  const isMixedOrUnscoped = isMixedOrUnscopedClosetCacheKey(key);
+  if (!singleKey && !isMixedOrUnscoped) return 'allowed';
+
+  const expectedAuth = options?.authContext;
+  const writeScope = expectedAuth?.userScope ?? getOfflineUserScope();
+  const writeBucket = resolveLostClosetBucketKey(writeScope);
+  if (singleKey && isOwnDefaultClosetKey(singleKey, writeBucket)) {
+    return 'allowed';
+  }
+
+  const writeClosetGen =
+    expectedAuth?.closetCacheGeneration ?? closetAccessGeneration.get(writeBucket);
+  const confirmedGen =
+    singleKey && !isMixedOrUnscoped
+      ? confirmedClosetsByBucket.get(writeBucket)?.get(singleKey)
+      : undefined;
+  const hasValidConfirmation = (idbMeta?: Record<string, unknown> | null): boolean => {
+    if (confirmedGen === undefined || writeClosetGen < confirmedGen) return false;
+    if (readQuickGen(writeBucket) > confirmedGen) return false;
+    const liveBucket = resolveLostClosetBucketKey(getOfflineUserScope());
+    if (readQuickGen(liveBucket) > confirmedGen) return false;
+    if (hasHigherMetaGen(idbMeta, confirmedGen)) return false;
+    if (isClosetCacheWriteStale(key, writeClosetGen, writeScope)) return false;
+    return true;
+  };
+  const evaluate = (
+    idbMeta?: Record<string, unknown> | null,
+    metaReadFailed = false
+  ): ClosetCacheAccessVerdict => {
+    const liveBucket = resolveLostClosetBucketKey(getOfflineUserScope());
+    const genChanged =
+      !closetAccessGeneration.isSame(writeClosetGen, writeBucket) ||
+      !closetAccessGeneration.isSame(writeClosetGen, liveBucket) ||
+      hasHigherMetaGen(idbMeta, writeClosetGen);
+    if (isClosetCacheWriteStale(key, writeClosetGen, writeScope)) {
+      return 'refused';
+    }
+    if (hasValidConfirmation(idbMeta)) {
+      return 'allowed';
+    }
+    if (isCacheKeyBlockedByLostClosets(key, writeScope, idbMeta, false)) {
+      return 'refused';
+    }
+    if (isMixedOrUnscoped && genChanged) {
+      return 'refused';
+    }
+    if (metaReadFailed) {
+      return 'unknown';
+    }
+    return 'allowed';
+  };
+
+  if (evaluate() === 'refused') return 'refused';
+
+  const idb = await openOfflineDb();
+  if (evaluate() === 'refused') return 'refused';
+  if (!idb) {
+    if (typeof indexedDB === 'undefined' || hasValidConfirmation()) {
+      return 'allowed';
+    }
+    return 'unknown';
+  }
+  if (!hasObjectStore(idb, STORE_CACHE)) {
+    return hasValidConfirmation() ? 'allowed' : 'unknown';
+  }
+
+  const metaKey = buildLostClosetsMetaKey(writeBucket);
+  const verdict = await withIdbTimeout<ClosetCacheAccessVerdict>((finish) => {
+    const tx = idb.transaction(STORE_CACHE, 'readonly');
+    const metaReq = tx.objectStore(STORE_CACHE).get(metaKey);
+    metaReq.onsuccess = () => {
+      try {
+        const loaded = metaReq.result as CacheRow | undefined;
+        if (!isValidClosetMetaRow(loaded)) {
+          finish(evaluate(undefined, true));
+          return;
+        }
+        noteSuccessfulMetaRead(writeBucket, loaded);
+        finish(evaluate(loaded?.data, false));
+      } catch {
+        finish(evaluate(undefined, true));
+      }
+    };
+    metaReq.onerror = () => finish(evaluate(undefined, true));
+    tx.onerror = () => finish(evaluate(undefined, true));
+    tx.onabort = () => finish(evaluate(undefined, true));
+  }, 'unknown');
+  if (verdict === 'unknown') {
+    if (evaluate(undefined, true) === 'refused') return 'refused';
+    if (hasValidConfirmation()) return 'allowed';
+  }
+  return verdict;
 }
 
 export async function writeCachedResponse(
@@ -439,19 +1353,55 @@ export async function writeCachedResponse(
   options?: WriteCachedResponseOptions
 ): Promise<void> {
   const expectedAuth = options?.authContext;
+  const writeScope = expectedAuth?.userScope ?? getOfflineUserScope();
+  const writeBucket = resolveLostClosetBucketKey(writeScope);
+  const isSystem = isSystemCacheKey(key);
+  const writeClosetGen =
+    expectedAuth?.closetCacheGeneration ?? closetAccessGeneration.get(writeBucket);
   const isWriteAuthCurrent = (): boolean =>
     !expectedAuth ||
     (options?.allowSameMemberRefresh
       ? isOfflineAuthContextSameMember(expectedAuth)
       : isOfflineAuthContextCurrent(expectedAuth));
+  const isWriteBlocked = (
+    idbMeta?: Record<string, unknown> | null,
+    metaReadFailed = false
+  ): boolean => {
+    if (isSystem) return false;
+    const liveBucket = resolveLostClosetBucketKey(getOfflineUserScope());
+    if (offlineCacheDisabledBuckets.has(writeBucket) || offlineCacheDisabledBuckets.has(liveBucket)) {
+      return true;
+    }
+    if (
+      !closetAccessGeneration.isSame(writeClosetGen, writeBucket) ||
+      !closetAccessGeneration.isSame(writeClosetGen, liveBucket)
+    ) {
+      return true;
+    }
+    if (hasHigherMetaGen(idbMeta, writeClosetGen)) {
+      return true;
+    }
+    if (isCacheKeyBlockedByLostClosets(key, writeScope, idbMeta, metaReadFailed)) {
+      return true;
+    }
+    return isClosetCacheWriteStale(key, writeClosetGen, writeScope);
+  };
   if (!isWriteAuthCurrent()) return;
+  if (isWriteBlocked()) return;
 
   const isDemoKey = key.startsWith('demo:');
   const idb = await openOfflineDb();
   if (!isWriteAuthCurrent()) return;
+  if (isWriteBlocked()) return;
 
   const userScope =
-    key === DEAD_LETTER_KEY ? 'system' : isDemoKey ? 'demo' : getOfflineUserScope();
+    key === DEAD_LETTER_KEY
+      ? 'system'
+      : key.startsWith(LOST_CLOSETS_META_KEY_PREFIX)
+        ? 'system'
+        : isDemoKey
+          ? 'demo'
+          : getOfflineUserScope();
   const row: CacheRow = {
     key,
     data: (data && typeof data === 'object' ? data : { value: data }) as Record<string, unknown>,
@@ -460,13 +1410,37 @@ export async function writeCachedResponse(
   };
 
   if (!idb) {
+    if (isWriteBlocked(undefined, isIdbOpenFailedForMember(writeScope))) return;
     memoryCacheStore.set(key, row);
+    return;
+  }
+
+  if (!hasObjectStore(idb, STORE_CACHE)) {
     return;
   }
 
   return withIdbTimeout<void>((finish) => {
     const tx = idb.transaction(STORE_CACHE, 'readwrite');
-    tx.objectStore(STORE_CACHE).put(row);
+    const store = tx.objectStore(STORE_CACHE);
+    if (isSystem) {
+      store.put(row);
+    } else {
+      // Re-read the shared generation inside the same transaction right before put.
+      const metaKey = buildLostClosetsMetaKey(resolveLostClosetBucketKey(userScope));
+      const metaReq = store.get(metaKey);
+      metaReq.onsuccess = () => {
+        try {
+          const metaRow = metaReq.result as CacheRow | undefined;
+          if (!isWriteAuthCurrent() || isWriteBlocked(metaRow?.data)) {
+            return;
+          }
+          store.put(row);
+        } catch {
+          finish();
+        }
+      };
+      metaReq.onerror = () => finish();
+    }
     tx.oncomplete = () => finish();
     tx.onerror = () => finish();
     tx.onabort = () => finish();
@@ -477,6 +1451,9 @@ async function deleteCachedResponseKey(key: string): Promise<void> {
   const idb = await openOfflineDb();
   if (!idb) {
     memoryCacheStore.delete(key);
+    return;
+  }
+  if (!hasObjectStore(idb, STORE_CACHE)) {
     return;
   }
   await withIdbTimeout<void>((finish) => {
@@ -496,11 +1473,14 @@ export async function clearUserSessionOfflineCache(specificScope?: string): Prom
   const idb = await openOfflineDb();
   if (!idb) {
     for (const [k, row] of memoryCacheStore.entries()) {
-      if (k.startsWith('demo:') || k === DEAD_LETTER_KEY) continue;
+      if (isSystemCacheKey(k)) continue;
       if (!specificScope || !row.userScope || row.userScope === specificScope) {
         memoryCacheStore.delete(k);
       }
     }
+    return;
+  }
+  if (!hasObjectStore(idb, STORE_CACHE)) {
     return;
   }
   await withIdbTimeout<void>((finish) => {
@@ -508,19 +1488,569 @@ export async function clearUserSessionOfflineCache(specificScope?: string): Prom
     const store = tx.objectStore(STORE_CACHE);
     const req = store.getAll();
     req.onsuccess = () => {
-      const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
-      for (const row of rows) {
-        const k = String(row.key || '');
-        if (k.startsWith('demo:') || k === DEAD_LETTER_KEY) continue;
-        if (!specificScope || !row.userScope || row.userScope === specificScope) {
-          store.delete(k);
+      try {
+        const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+        for (const row of rows) {
+          const k = String(row.key || '');
+          if (isSystemCacheKey(k)) continue;
+          if (!specificScope || !row.userScope || row.userScope === specificScope) {
+            store.delete(k);
+          }
         }
+      } catch {
+        finish();
       }
     };
+    req.onerror = () => finish();
     tx.oncomplete = () => finish();
     tx.onerror = () => finish();
     tx.onabort = () => finish();
   }, undefined);
+}
+
+/**
+ * Deletes cached GET responses for one closet key inside the current user scope.
+ * Never touches other closets, demo entries, dead-letter records, or mutation_queue.
+ */
+export async function purgeClosetOfflineCache(closetKey: string): Promise<number> {
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey || cleanKey === 'all') return 0;
+  const activeScope = getOfflineUserScope();
+  const bucketKey = resolveLostClosetBucketKey(activeScope);
+  const tentativeEpoch = readQuickGen(bucketKey) + 1;
+  const inFlightEntry = {
+    scope: activeScope,
+    epoch: tentativeEpoch,
+    validSet: new Set<string>(),
+    denyClosetKey: cleanKey,
+  };
+  inFlightClosetPurges.add(inFlightEntry);
+  if (cleanKey !== 'sample') {
+    recordLocalDenialHint(bucketKey, [cleanKey], false);
+  }
+  const matchesCurrentScope = (rowScope: string | undefined): boolean =>
+    (rowScope || 'default') === activeScope;
+
+  try {
+    const idb = await openOfflineDb();
+    if (!idb) {
+      if (typeof indexedDB === 'undefined') {
+        const nextGen = closetAccessGeneration.bump(bucketKey);
+        if (cleanKey !== 'sample') {
+          recordPurgeEpochs(activeScope, [cleanKey], nextGen, null, false);
+        }
+      } else if (cleanKey !== 'sample') {
+        const { nextGen, savedLocal } = recordLocalDenialFallback(bucketKey, [cleanKey], true);
+        recordPurgeEpochs(activeScope, [cleanKey], nextGen, null, false);
+        if (!savedLocal) {
+          disableOfflineCacheAndWipeMember(bucketKey, activeScope, null);
+        }
+      }
+      let removed = 0;
+      for (const [k, row] of memoryCacheStore.entries()) {
+        if (!matchesCurrentScope(row.userScope)) continue;
+        if (!isCacheKeyForCloset(k, cleanKey)) continue;
+        memoryCacheStore.delete(k);
+        removed += 1;
+      }
+      return removed;
+    }
+
+    const metaKey = buildLostClosetsMetaKey(bucketKey);
+    let completed = false;
+    let committedGen = tentativeEpoch;
+    let committedState: LostClosetsState = {
+      keys: new Set<string>(cleanKey !== 'sample' ? [cleanKey] : []),
+      blockMixedAndUnscoped: false,
+    };
+    const removed = hasObjectStore(idb, STORE_CACHE)
+      ? await withIdbTimeout<number>((finish) => {
+          let count = 0;
+          const tx = idb.transaction(STORE_CACHE, 'readwrite');
+          const store = tx.objectStore(STORE_CACHE);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            try {
+              const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+              const metaRow = rows.find((row) => String(row.key || '') === metaKey);
+              const stored = parseClosetMetaRow(metaRow);
+              const localQuick = readLostClosetsState(bucketKey);
+              committedGen = Math.max(stored.generation, readQuickGen(bucketKey)) + 1;
+              for (const row of rows) {
+                const k = String(row.key || '');
+                if (isSystemCacheKey(k)) continue;
+                if (!matchesCurrentScope(row.userScope)) continue;
+                if (!isCacheKeyForCloset(k, cleanKey)) continue;
+                store.delete(k);
+                count += 1;
+              }
+              const nextKeys = new Set<string>([...stored.state.keys, ...localQuick.keys]);
+              if (cleanKey !== 'sample') nextKeys.add(cleanKey);
+              committedState = {
+                keys: nextKeys,
+                blockMixedAndUnscoped: stored.state.blockMixedAndUnscoped,
+              };
+              store.put(buildLostClosetsMetaRow(bucketKey, committedState, committedGen));
+            } catch {
+              finish(0);
+            }
+          };
+          req.onerror = () => finish(0);
+          tx.oncomplete = () => {
+            completed = true;
+            if (cleanKey !== 'sample') {
+              recordPurgeEpochs(activeScope, [cleanKey], committedGen, null, false);
+            }
+            syncLostClosetsQuickCopy(bucketKey, committedState, committedGen, {
+              preserveLocalDenials: true,
+            });
+            finish(count);
+          };
+          tx.onerror = () => finish(0);
+          tx.onabort = () => finish(0);
+        }, 0)
+      : 0;
+    if (!completed && cleanKey !== 'sample') {
+      const { nextGen, savedLocal } = recordLocalDenialFallback(bucketKey, [cleanKey], true);
+      recordPurgeEpochs(activeScope, [cleanKey], nextGen, null, false);
+      if (!savedLocal) {
+        disableOfflineCacheAndWipeMember(bucketKey, activeScope, idb);
+      }
+    }
+    return removed;
+  } finally {
+    inFlightClosetPurges.delete(inFlightEntry);
+  }
+}
+
+/**
+ * Adds one revoked/missing closet key to the denied list without ever allowing any
+ * other denied closet, and deletes rows for that closet plus mixed/unscoped rows.
+ * Raises generation and merges denials atomically inside one IndexedDB readwrite transaction.
+ */
+export async function purgeDeniedClosetOfflineCache(closetKey: string): Promise<number> {
+  const cleanKey = String(closetKey || '').trim();
+  if (!cleanKey || cleanKey === 'all' || cleanKey === 'sample') return 0;
+  const activeScope = getOfflineUserScope();
+  const bucketKey = resolveLostClosetBucketKey(activeScope);
+  const matchesCurrentScope = (rowScope: string | undefined): boolean =>
+    (rowScope || 'default') === activeScope;
+  const tentativeEpoch = readQuickGen(bucketKey) + 1;
+  const inFlightEntry = {
+    scope: activeScope,
+    epoch: tentativeEpoch,
+    validSet: new Set<string>(),
+    denyClosetKey: cleanKey,
+  };
+  inFlightClosetPurges.add(inFlightEntry);
+
+  const shouldDeleteKey = (cacheKey: string): boolean =>
+    isCacheKeyForCloset(cacheKey, cleanKey) || isMixedOrUnscopedClosetCacheKey(cacheKey);
+
+  // Write the denial hint immediately so concurrent reads block it before IDB finishes.
+  clearConfirmedClosetMembership(cleanKey, bucketKey);
+  recordLocalDenialHint(bucketKey, [cleanKey], true);
+
+  try {
+    const idb = await openOfflineDb();
+    if (!idb) {
+      let removed = 0;
+      for (const [k, row] of memoryCacheStore.entries()) {
+        if (!matchesCurrentScope(row.userScope)) continue;
+        if (!shouldDeleteKey(k)) continue;
+        memoryCacheStore.delete(k);
+        removed += 1;
+      }
+      if (typeof indexedDB === 'undefined') {
+        const nextGen = closetAccessGeneration.bump(bucketKey);
+        const current = readLostClosetsState(bucketKey);
+        const nextKeys = new Set<string>(current.keys);
+        nextKeys.add(cleanKey);
+        persistLostClosetsState(bucketKey, { keys: nextKeys, blockMixedAndUnscoped: false });
+        recordPurgeEpochs(activeScope, [cleanKey], nextGen, null, true);
+      } else {
+        const { nextGen, savedLocal } = recordLocalDenialFallback(bucketKey, [cleanKey], true);
+        recordPurgeEpochs(activeScope, [cleanKey], nextGen, null, true);
+        if (!savedLocal) {
+          disableOfflineCacheAndWipeMember(bucketKey, activeScope, null);
+        }
+      }
+      return removed;
+    }
+
+    const metaKey = buildLostClosetsMetaKey(bucketKey);
+    let completed = false;
+    let committedGen = tentativeEpoch;
+    let committedState: LostClosetsState = {
+      keys: new Set<string>([cleanKey]),
+      blockMixedAndUnscoped: false,
+    };
+    const removed = hasObjectStore(idb, STORE_CACHE)
+      ? await withIdbTimeout<number>((finish) => {
+          let count = 0;
+          const tx = idb.transaction(STORE_CACHE, 'readwrite');
+          const store = tx.objectStore(STORE_CACHE);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            try {
+              const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+              const metaRow = rows.find((row) => String(row.key || '') === metaKey);
+              const stored = parseClosetMetaRow(metaRow);
+              const localQuick = readLostClosetsState(bucketKey);
+              committedGen = Math.max(stored.generation, readQuickGen(bucketKey)) + 1;
+              for (const row of rows) {
+                const k = String(row.key || '');
+                if (isSystemCacheKey(k)) continue;
+                if (!matchesCurrentScope(row.userScope)) continue;
+                if (!shouldDeleteKey(k)) continue;
+                store.delete(k);
+                count += 1;
+              }
+              const nextKeys = new Set<string>([...stored.state.keys, ...localQuick.keys, cleanKey]);
+              committedState = {
+                keys: nextKeys,
+                blockMixedAndUnscoped: false,
+              };
+              // Keep localStorage blocked until tx.oncomplete confirms the IDB commit.
+              store.put(buildLostClosetsMetaRow(bucketKey, committedState, committedGen));
+            } catch {
+              finish(0);
+            }
+          };
+          req.onerror = () => finish(0);
+          tx.oncomplete = () => {
+            completed = true;
+            recordPurgeEpochs(activeScope, [cleanKey], committedGen, null, true);
+            syncLostClosetsQuickCopy(bucketKey, committedState, committedGen, {
+              preserveLocalDenials: true,
+            });
+            finish(count);
+          };
+          tx.onerror = () => finish(0);
+          tx.onabort = () => finish(0);
+        }, 0)
+      : 0;
+    if (!completed) {
+      const { nextGen, savedLocal } = recordLocalDenialFallback(bucketKey, [cleanKey], true);
+      recordPurgeEpochs(activeScope, [cleanKey], nextGen, null, true);
+      if (!savedLocal) {
+        disableOfflineCacheAndWipeMember(bucketKey, activeScope, idb);
+      }
+    }
+    return removed;
+  } finally {
+    inFlightClosetPurges.delete(inFlightEntry);
+  }
+}
+
+/**
+ * Compares every closet key present in the active scope's offline cache (plus the
+ * last known overview list) against a fresh valid closet list using the IndexedDB
+ * meta row as the single source of truth. Denials are lifted inside the same
+ * readwrite transaction only when `options.expectedGeneration` is provided and still
+ * matches the stored generation; a missing `expectedGeneration` lifts nothing.
+ */
+export async function purgeLostClosetsOfflineCache(
+  validClosetKeys: Iterable<string>,
+  lastKnownClosetKeys: Iterable<string> = [],
+  options?: { expectedGeneration?: number },
+  onResult?: (status: LostClosetsPurgeStatus) => void
+): Promise<{ removedCount: number; lostClosetKeys: string[] }> {
+  const validSet = new Set<string>();
+  for (const raw of validClosetKeys) {
+    const clean = String(raw || '').trim();
+    if (clean) validSet.add(clean);
+  }
+  const activeScope = getOfflineUserScope();
+  const bucketKey = resolveLostClosetBucketKey(activeScope);
+  const expectedGeneration = options?.expectedGeneration;
+  const hasExpectedGen = isValidClosetGeneration(expectedGeneration);
+  const matchesCurrentScope = (rowScope: string | undefined): boolean =>
+    (rowScope || 'default') === activeScope;
+  const lastKnownList = Array.from(lastKnownClosetKeys);
+  const localBefore = readLostClosetsState(bucketKey);
+  const hadBlockedMixedBefore = localBefore.blockMixedAndUnscoped;
+  const tentativeEpoch = readQuickGen(bucketKey) + 1;
+  const inFlightEntry = { scope: activeScope, epoch: tentativeEpoch, validSet };
+  inFlightClosetPurges.add(inFlightEntry);
+
+  const computeLostKeys = (
+    cacheKeys: Iterable<string>,
+    storedKeys: Iterable<string>,
+    localKeys: Iterable<string>
+  ): string[] => {
+    const known: string[] = [...lastKnownList, ...storedKeys, ...localKeys];
+    for (const k of cacheKeys) {
+      const closetKey = extractClosetKeyFromCacheKey(k);
+      if (closetKey) known.push(closetKey);
+    }
+    return findLostClosetKeys(known, validSet);
+  };
+
+  const shouldDeleteKey = (
+    cacheKey: string,
+    lostSet: Set<string>,
+    deleteMixedAnyway: boolean
+  ): boolean => {
+    if (lostSet.size === 0 && !deleteMixedAnyway) return false;
+    if (isMixedOrUnscopedClosetCacheKey(cacheKey)) return true;
+    for (const lostKey of lostSet) {
+      if (isCacheKeyForCloset(cacheKey, lostKey)) return true;
+    }
+    return false;
+  };
+
+  const initialLostKeys = findLostClosetKeys(
+    [...lastKnownList, ...localBefore.keys],
+    validSet
+  );
+  // Skip the speculative local hint when expectedGeneration must be verified in IDB first.
+  if (initialLostKeys.length > 0 && !hasExpectedGen) {
+    recordLocalDenialHint(bucketKey, initialLostKeys, true);
+  }
+
+  try {
+    const idb = await openOfflineDb();
+    if (!idb) {
+      const scopedKeys: string[] = [];
+      for (const [k, row] of memoryCacheStore.entries()) {
+        if (matchesCurrentScope(row.userScope)) scopedKeys.push(k);
+      }
+      const lostClosetKeys = computeLostKeys(scopedKeys, [], localBefore.keys);
+      if (typeof indexedDB === 'undefined') {
+        const currentQuickGen = readQuickGen(bucketKey);
+        if (hasExpectedGen && expectedGeneration !== currentQuickGen) {
+          onResult?.({ confirmed: false, skippedStale: true });
+          return { removedCount: 0, lostClosetKeys: [] };
+        }
+        const canLift = hasExpectedGen && expectedGeneration === currentQuickGen;
+        const nextKeys = new Set<string>(localBefore.keys);
+        if (canLift) {
+          for (const validKey of validSet) nextKeys.delete(validKey);
+        }
+        for (const lostKey of lostClosetKeys) {
+          if (lostKey && lostKey !== 'all' && lostKey !== 'sample') nextKeys.add(lostKey);
+        }
+        const nextBlockMixed = canLift ? false : hadBlockedMixedBefore;
+        const changed =
+          lostClosetKeys.length > 0 ||
+          !areSetsEqual(nextKeys, localBefore.keys) ||
+          nextBlockMixed !== hadBlockedMixedBefore;
+        if (changed) {
+          const nextGen = closetAccessGeneration.bump(bucketKey);
+          const saved = persistLostClosetsState(bucketKey, {
+            keys: nextKeys,
+            blockMixedAndUnscoped: nextBlockMixed,
+          });
+          if (saved) {
+            writeClosetSyncMarker(bucketKey, nextKeys.size === 0 && !nextBlockMixed);
+          }
+          clearConfirmedClosetsAfterCleanUp(bucketKey, lostClosetKeys, validSet, canLift, nextGen);
+          recordPurgeEpochs(
+            activeScope,
+            lostClosetKeys,
+            nextGen,
+            validSet,
+            lostClosetKeys.length > 0 || hadBlockedMixedBefore
+          );
+          onResult?.({ confirmed: true, skippedStale: false, committedGeneration: nextGen });
+        } else {
+          onResult?.({ confirmed: true, skippedStale: false });
+        }
+        if (lostClosetKeys.length === 0 && !hadBlockedMixedBefore) {
+          return { removedCount: 0, lostClosetKeys: [] };
+        }
+        const lostSet = new Set(lostClosetKeys);
+        let removedCount = 0;
+        for (const k of scopedKeys) {
+          if (!shouldDeleteKey(k, lostSet, hadBlockedMixedBefore)) continue;
+          memoryCacheStore.delete(k);
+          removedCount += 1;
+        }
+        return { removedCount, lostClosetKeys };
+      }
+
+      // IndexedDB exists but could not be opened: keep denials and mixed/unscoped blocked.
+      let removedCount = 0;
+      if (lostClosetKeys.length > 0 || hadBlockedMixedBefore) {
+        const { nextGen, savedLocal } = recordLocalDenialFallback(
+          bucketKey,
+          lostClosetKeys,
+          true
+        );
+        recordPurgeEpochs(activeScope, lostClosetKeys, nextGen, validSet, true);
+        if (!savedLocal) {
+          disableOfflineCacheAndWipeMember(bucketKey, activeScope, null);
+          onResult?.({ confirmed: false, skippedStale: false, committedGeneration: nextGen });
+          return { removedCount: 0, lostClosetKeys };
+        }
+        const lostSet = new Set(lostClosetKeys);
+        for (const k of scopedKeys) {
+          if (!shouldDeleteKey(k, lostSet, hadBlockedMixedBefore)) continue;
+          memoryCacheStore.delete(k);
+          removedCount += 1;
+        }
+        onResult?.({ confirmed: false, skippedStale: false, committedGeneration: nextGen });
+      } else {
+        onResult?.({ confirmed: false, skippedStale: false });
+      }
+      return { removedCount, lostClosetKeys };
+    }
+
+    const metaKey = buildLostClosetsMetaKey(bucketKey);
+    let completed = false;
+    let skippedStale = false;
+    let didWriteMeta = false;
+    let finalLostKeys = initialLostKeys;
+    let committedGen = tentativeEpoch;
+    let committedState: LostClosetsState = {
+      keys: new Set<string>(localBefore.keys),
+      blockMixedAndUnscoped: hadBlockedMixedBefore,
+    };
+    let staleCopyState: LostClosetsState | null = null;
+    let staleCopyGen = 0;
+
+    const result = hasObjectStore(idb, STORE_CACHE)
+      ? await withIdbTimeout<{ removedCount: number; lostClosetKeys: string[] }>(
+          (finish) => {
+            let removedCount = 0;
+            let lostClosetKeys: string[] = [];
+            const tx = idb.transaction(STORE_CACHE, 'readwrite');
+            const store = tx.objectStore(STORE_CACHE);
+            const req = store.getAll();
+            req.onsuccess = () => {
+              try {
+                const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+                const metaRow = rows.find((row) => String(row.key || '') === metaKey);
+                const stored = parseClosetMetaRow(metaRow);
+                const localQuick = readLostClosetsState(bucketKey);
+                const effectiveStoredGen = Math.max(stored.generation, readQuickGen(bucketKey));
+                if (hasExpectedGen && expectedGeneration !== effectiveStoredGen) {
+                  skippedStale = true;
+                  staleCopyGen = stored.generation;
+                  staleCopyState = stored.state;
+                  return;
+                }
+                const canLift = hasExpectedGen && expectedGeneration === effectiveStoredGen;
+                const scopedRows = rows.filter((row) => {
+                  const k = String(row.key || '');
+                  return !isSystemCacheKey(k) && matchesCurrentScope(row.userScope);
+                });
+                lostClosetKeys = computeLostKeys(
+                  scopedRows.map((r) => String(r.key || '')),
+                  stored.state.keys,
+                  localQuick.keys
+                );
+                finalLostKeys = lostClosetKeys;
+                const deleteMixed =
+                  lostClosetKeys.length > 0 ||
+                  stored.state.blockMixedAndUnscoped ||
+                  hadBlockedMixedBefore;
+                const lostSet = new Set(lostClosetKeys);
+                if (deleteMixed) {
+                  for (const row of scopedRows) {
+                    const k = String(row.key || '');
+                    if (!shouldDeleteKey(k, lostSet, deleteMixed)) continue;
+                    store.delete(k);
+                    removedCount += 1;
+                  }
+                }
+                const nextKeys = new Set<string>([...stored.state.keys, ...localQuick.keys]);
+                if (canLift) {
+                  for (const validKey of validSet) {
+                    nextKeys.delete(validKey);
+                  }
+                }
+                for (const lostKey of lostClosetKeys) {
+                  if (lostKey && lostKey !== 'all' && lostKey !== 'sample') {
+                    nextKeys.add(lostKey);
+                  }
+                }
+                const nextBlockMixed = canLift
+                  ? false
+                  : stored.state.blockMixedAndUnscoped || hadBlockedMixedBefore;
+                const changed =
+                  lostClosetKeys.length > 0 ||
+                  !areSetsEqual(nextKeys, stored.state.keys) ||
+                  nextBlockMixed !== stored.state.blockMixedAndUnscoped ||
+                  (canLift && !areSetsEqual(nextKeys, localQuick.keys)) ||
+                  (canLift && nextBlockMixed !== hadBlockedMixedBefore);
+                committedState = {
+                  keys: nextKeys,
+                  blockMixedAndUnscoped: nextBlockMixed,
+                };
+                if (changed) {
+                  didWriteMeta = true;
+                  committedGen = effectiveStoredGen + 1;
+                  store.put(buildLostClosetsMetaRow(bucketKey, committedState, committedGen));
+                }
+              } catch {
+                finish({ removedCount: 0, lostClosetKeys: finalLostKeys });
+              }
+            };
+            req.onerror = () => finish({ removedCount: 0, lostClosetKeys: finalLostKeys });
+            tx.oncomplete = () => {
+              completed = true;
+              if (skippedStale) {
+                if (staleCopyState && staleCopyGen > 0) {
+                  syncLostClosetsQuickCopy(bucketKey, staleCopyState, staleCopyGen);
+                }
+                onResult?.({ confirmed: false, skippedStale: true });
+                finish({ removedCount: 0, lostClosetKeys: [] });
+                return;
+              }
+              if (didWriteMeta) {
+                recordPurgeEpochs(
+                  activeScope,
+                  lostClosetKeys,
+                  committedGen,
+                  validSet,
+                  lostClosetKeys.length > 0 || hadBlockedMixedBefore
+                );
+                syncLostClosetsQuickCopy(bucketKey, committedState, committedGen, {
+                  preserveLocalDenials: !hasExpectedGen,
+                });
+                clearConfirmedClosetsAfterCleanUp(
+                  bucketKey,
+                  lostClosetKeys,
+                  validSet,
+                  hasExpectedGen && !skippedStale,
+                  committedGen
+                );
+                onResult?.({
+                  confirmed: true,
+                  skippedStale: false,
+                  committedGeneration: committedGen,
+                });
+              } else {
+                clearConfirmedClosetsAfterCleanUp(
+                  bucketKey,
+                  lostClosetKeys,
+                  validSet,
+                  hasExpectedGen && !skippedStale
+                );
+                onResult?.({ confirmed: true, skippedStale: false });
+              }
+              finish({ removedCount, lostClosetKeys });
+            };
+            tx.onerror = () => finish({ removedCount: 0, lostClosetKeys: finalLostKeys });
+            tx.onabort = () => finish({ removedCount: 0, lostClosetKeys: finalLostKeys });
+          },
+          { removedCount: 0, lostClosetKeys: initialLostKeys }
+        )
+      : { removedCount: 0, lostClosetKeys: initialLostKeys };
+    if (!completed) {
+      const { nextGen, savedLocal } = recordLocalDenialFallback(bucketKey, finalLostKeys, true);
+      recordPurgeEpochs(activeScope, finalLostKeys, nextGen, validSet, true);
+      if (!savedLocal) {
+        disableOfflineCacheAndWipeMember(bucketKey, activeScope, idb);
+      }
+      onResult?.({ confirmed: false, skippedStale: false, committedGeneration: nextGen });
+    }
+    return result;
+  } finally {
+    inFlightClosetPurges.delete(inFlightEntry);
+  }
 }
 
 function matchesTargetClosetQuery(cacheKey: string, targetCloset?: string): boolean {
@@ -561,14 +2091,23 @@ async function listCacheEntriesByPrefix(
     return Array.from(memoryCacheStore.values()).filter(filterRow);
   }
 
+  if (!hasObjectStore(idb, STORE_CACHE)) {
+    return [];
+  }
+
   return withIdbTimeout<CacheRow[]>((finish) => {
     const tx = idb.transaction(STORE_CACHE, 'readonly');
     const req = tx.objectStore(STORE_CACHE).getAll();
     req.onsuccess = () => {
-      const all = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
-      finish(all.filter(filterRow));
+      try {
+        const all = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+        finish(all.filter(filterRow));
+      } catch {
+        finish([]);
+      }
     };
     req.onerror = () => finish([]);
+    tx.onerror = () => finish([]);
     tx.onabort = () => finish([]);
   }, []);
 }
@@ -596,6 +2135,9 @@ async function hasQueuedMutationById(
   idb: IDBDatabase,
   mutationId: string
 ): Promise<boolean> {
+  if (!hasObjectStore(idb, STORE_QUEUE)) {
+    return false;
+  }
   return withIdbTimeout<boolean>((finish) => {
     const tx = idb.transaction(STORE_QUEUE, 'readonly');
     const req = tx.objectStore(STORE_QUEUE).getAll();
@@ -604,6 +2146,7 @@ async function hasQueuedMutationById(
       finish(rows.some((r) => r.mutationId === mutationId));
     };
     req.onerror = () => finish(false);
+    tx.onerror = () => finish(false);
     tx.onabort = () => finish(false);
   }, false);
 }
@@ -1071,6 +2614,9 @@ async function deleteQueueRecord(idb: IDBDatabase | null, recordId: number): Pro
     memoryQueueStore.delete(recordId);
     return;
   }
+  if (!hasObjectStore(idb, STORE_QUEUE)) {
+    return;
+  }
   await withIdbTimeout<void>((finish) => {
     const tx = idb.transaction(STORE_QUEUE, 'readwrite');
     tx.objectStore(STORE_QUEUE).delete(recordId);
@@ -1085,6 +2631,9 @@ async function putQueueRecord(idb: IDBDatabase | null, record: QueuedMutationRec
     if (record.id !== undefined) {
       memoryQueueStore.set(record.id, record);
     }
+    return;
+  }
+  if (!hasObjectStore(idb, STORE_QUEUE)) {
     return;
   }
   await withIdbTimeout<void>((finish) => {
@@ -1120,12 +2669,21 @@ async function readAllQueueRecords(idb: IDBDatabase | null): Promise<QueuedMutat
   if (!idb) {
     return Array.from(memoryQueueStore.values()).sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
   }
+  if (!hasObjectStore(idb, STORE_QUEUE)) {
+    return [];
+  }
   const rows = await withIdbTimeout<QueuedMutationRecord[]>((finish) => {
     const tx = idb.transaction(STORE_QUEUE, 'readonly');
     const req = tx.objectStore(STORE_QUEUE).getAll();
-    req.onsuccess = () =>
-      finish((Array.isArray(req.result) ? req.result : []) as QueuedMutationRecord[]);
+    req.onsuccess = () => {
+      try {
+        finish((Array.isArray(req.result) ? req.result : []) as QueuedMutationRecord[]);
+      } catch {
+        finish([]);
+      }
+    };
     req.onerror = () => finish([]);
+    tx.onerror = () => finish([]);
     tx.onabort = () => finish([]);
   }, []);
   return rows.sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
@@ -1589,12 +3147,28 @@ export async function applyOptimisticLocalMutation(
     const price = Math.max(0, Number(body.price) || 0);
     const wearCount = Math.max(0, Number(body.wear_count) || 0);
     const closetOwner = String(body.closet_owner || (isDemo ? 'sample' : 'husband'));
+    const rawSaveTarget = String(body.save_target || '').trim().toLowerCase();
+    const isWishlistOwner =
+      closetOwner.includes('__wishlist') || /^wishlist_u\d+$/i.test(closetOwner);
+    const isWishlist =
+      isWishlistOwner ||
+      rawSaveTarget === 'wishlist' ||
+      (rawSaveTarget !== 'closet' &&
+        (body.is_wishlist === true ||
+          body.is_wishlist === 1 ||
+          body.is_wishlist === 'true' ||
+          String(body.status || '').trim().toLowerCase() === 'wishlist'));
+    const effectiveSaveTarget: 'wishlist' | 'closet' = isWishlist ? 'wishlist' : 'closet';
+    const effectiveWearCount = isWishlist ? 0 : wearCount;
     const imageSource = String(
       body.image_data || body.image_url || getStudioSeedImageForGarment(category, subcategory)
     );
     const resolvedNotes = String(body.memo !== undefined ? body.memo : body.notes || '');
 
-    const fakeGarment: GarmentRecord = {
+    const fakeGarment: GarmentRecord & {
+      is_wishlist: boolean;
+      save_target: 'wishlist' | 'closet';
+    } = {
       id,
       closet_owner: closetOwner,
       name: String(body.name || '신규 등록 의류'),
@@ -1611,10 +3185,12 @@ export async function applyOptimisticLocalMutation(
       brand: String(body.brand || ''),
       size: String(body.size || ''),
       price,
-      wear_count: wearCount,
-      cpw: costPerWear(price, wearCount),
+      wear_count: effectiveWearCount,
+      cpw: costPerWear(price, effectiveWearCount),
       is_favorite: false,
-      status: String(body.status || 'active'),
+      is_wishlist: isWishlist,
+      save_target: effectiveSaveTarget,
+      status: isWishlist ? 'wishlist' : String(body.status || 'active'),
       image_url: imageSource,
       notes: resolvedNotes,
       memo: resolvedNotes,
@@ -1625,19 +3201,59 @@ export async function applyOptimisticLocalMutation(
       offlinePending: shouldQueue,
     };
 
-    const entries = await listCacheEntriesByPrefix('/garments', isDemo, closetOwner);
-    for (const row of entries) {
-      const prev = Array.isArray(row.data?.garments) ? (row.data.garments as GarmentRecord[]) : [];
-      await writeOptimisticCache(row.key, {
-        ...row.data,
-        garments: [fakeGarment, ...prev],
-      });
-    }
-    if (entries.length === 0) {
-      await writeOptimisticCache(
-        cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
-        { garments: [fakeGarment] }
-      );
+    if (isWishlist) {
+      // Keep offline wishlist items out of owned closet cache rows (including `?closet=all`).
+      const allGarmentEntries = await listCacheEntriesByPrefix('/garments', isDemo);
+      let wroteDirectWishlistCache = false;
+      for (const row of allGarmentEntries) {
+        const qIdx = row.key.indexOf('?');
+        const params = new URLSearchParams(qIdx >= 0 ? row.key.slice(qIdx + 1) : '');
+        const rowCloset = params.get('closet') || '';
+        if (isWishlistOwner && rowCloset === closetOwner) {
+          const prev = Array.isArray(row.data?.garments)
+            ? (row.data.garments as GarmentRecord[])
+            : [];
+          await writeOptimisticCache(row.key, {
+            ...row.data,
+            garments: [fakeGarment, ...prev],
+          });
+          wroteDirectWishlistCache = true;
+        } else if (
+          params.get('include_wishlist') === '1' ||
+          Array.isArray(row.data?.wishlistGarments)
+        ) {
+          const prevWish = Array.isArray(row.data?.wishlistGarments)
+            ? (row.data.wishlistGarments as GarmentRecord[])
+            : [];
+          await writeOptimisticCache(row.key, {
+            ...row.data,
+            wishlistGarments: [fakeGarment, ...prevWish],
+          });
+        }
+      }
+      if (isWishlistOwner && !wroteDirectWishlistCache) {
+        await writeOptimisticCache(
+          cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
+          { garments: [fakeGarment] }
+        );
+      }
+    } else {
+      const entries = await listCacheEntriesByPrefix('/garments', isDemo, closetOwner);
+      for (const row of entries) {
+        const prev = Array.isArray(row.data?.garments)
+          ? (row.data.garments as GarmentRecord[])
+          : [];
+        await writeOptimisticCache(row.key, {
+          ...row.data,
+          garments: [fakeGarment, ...prev],
+        });
+      }
+      if (entries.length === 0) {
+        await writeOptimisticCache(
+          cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
+          { garments: [fakeGarment] }
+        );
+      }
     }
     return { garment: fakeGarment, offlineQueued: shouldQueue };
   }
@@ -2249,6 +3865,17 @@ async function runLocalPurge(
   deletedMemberId = deletedMemberId || GUEST_DEVICE_OWNER_ID;
   purgeGeneration += 1;
   authGeneration += 1;
+  inFlightClosetPurges.clear();
+  purgedClosetKeyGen.clear();
+  mixedPurgedGenByScope.clear();
+  lastOverviewValidSnapshotByScope.clear();
+  memoryLostClosetsFallback.clear();
+  lostClosetsStorageWriteFailed.clear();
+  memoryClosetGenFallback.clear();
+  closetGenStorageWriteFailed.clear();
+  memoryDefaultClosetByBucket.clear();
+  confirmedClosetsByBucket.clear();
+  offlineCacheDisabledBuckets.clear();
   memoryUserScope = 'default';
   memoryCacheStore.clear();
   memoryQueueStore.clear();
@@ -2313,19 +3940,30 @@ async function runLocalPurge(
       if (!isStillSignedOut()) {
         return { finished: false };
       }
-      if (!idb) break;
-      cleared = await new Promise<boolean>((resolve) => {
-        try {
-          const tx = idb.transaction([STORE_CACHE, STORE_QUEUE], 'readwrite');
-          tx.objectStore(STORE_CACHE).clear();
-          tx.objectStore(STORE_QUEUE).clear();
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
-          tx.onabort = () => resolve(false);
-        } catch {
-          resolve(false);
+      if (!idb) {
+        dbPromise = null;
+        idbUnavailableForSession = false;
+        break;
+      }
+      cleared = await withIdbTimeout<boolean>((finish) => {
+        const storesToClear = [STORE_CACHE, STORE_QUEUE].filter((name) =>
+          hasObjectStore(idb, name)
+        );
+        if (storesToClear.length === 0) {
+          finish(true);
+          return;
         }
-      });
+        const tx = idb.transaction(storesToClear, 'readwrite');
+        for (const name of storesToClear) {
+          const req = tx.objectStore(name).clear();
+          if (req && typeof req === 'object') {
+            req.onerror = () => finish(false);
+          }
+        }
+        tx.oncomplete = () => finish(true);
+        tx.onerror = () => finish(false);
+        tx.onabort = () => finish(false);
+      }, false);
       if (!isStillSignedOut()) {
         return { finished: false };
       }

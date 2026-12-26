@@ -11,7 +11,7 @@ import {
   buildDemoOutfitItemsMap,
   deleteDemoCalendarLog,
   listDemoCalendarLogs,
-  saveDemoCalendarLog,
+  saveDemoCalendarLogWithResult,
   hasDemoOutfitOnlyWearLogs,
   withDemoWearLogs,
 } from '../services/demoCalendarStore.ts';
@@ -52,7 +52,7 @@ import {
   FUTURE_WORN_ERROR_KO,
   isFutureWornDisallowed,
 } from '../shared/calendarDateRules.js';
-import { filterActiveClosetGarments } from '../shared/garmentStatus.js';
+import { filterActiveClosetGarments, isActiveClosetGarment } from '../shared/garmentStatus.js';
 import {
   buildGoogleCalendarUrl,
   selectPrimaryCalendarEntry,
@@ -60,6 +60,8 @@ import {
 import { hasPremiumFeatureAccess } from '../shared/premiumFeatures.js';
 import CalendarLookbookGrid from './calendar/CalendarLookbookGrid.jsx';
 import {
+  ALL_INACTIVE_OUTFIT_EN,
+  ALL_INACTIVE_OUTFIT_KO,
   buildCalendarGarmentMap,
   formatIsoDateLocal,
   isUsableLiveWeather,
@@ -699,10 +701,41 @@ export default function CalendarView({
     const matchedOutfit = hasOutfit
       ? outfits.find((o) => Number(o.id) === Number(outfit_id)) || null
       : null;
+    const keepInactive = Boolean(existingEntry);
+    const outfitSplit = matchedOutfit
+      ? splitOutfitWishlistItemIds(matchedOutfit, garmentMap, { keepInactive })
+      : { ownedIds: [], wishlistIds: [], inactiveIds: [] };
     const wishlistSelectedIds = rawSelectedItemIds.filter((id) =>
       Boolean(garmentMap.get(id)?.is_wishlist)
     );
-    let selectedItemIds = rawSelectedItemIds.filter((id) => !garmentMap.get(id)?.is_wishlist);
+    const inactiveSelectedIds = keepInactive
+      ? []
+      : rawSelectedItemIds.filter((id) => {
+          const item = garmentMap.get(id);
+          return Boolean(item && !item.is_wishlist && !isActiveClosetGarment(item));
+        });
+    let selectedItemIds = rawSelectedItemIds.filter((id) => {
+      const item = garmentMap.get(id);
+      if (item?.is_wishlist) return false;
+      if (!keepInactive && item && !isActiveClosetGarment(item)) return false;
+      return true;
+    });
+    const outfitIdSet = new Set([
+      ...outfitSplit.ownedIds,
+      ...outfitSplit.wishlistIds,
+      ...outfitSplit.inactiveIds,
+    ]);
+    const outfitContributed =
+      Boolean(matchedOutfit) &&
+      (rawSelectedItemIds.length === 0 || rawSelectedItemIds.some((id) => outfitIdSet.has(id)));
+    const clientSkippedInactiveIds = keepInactive
+      ? []
+      : Array.from(
+          new Set([
+            ...inactiveSelectedIds,
+            ...(outfitContributed ? outfitSplit.inactiveIds : []),
+          ])
+        );
     if (selectedItemIds.length === 0 && wishlistSelectedIds.length > 0) {
       setDrawerError(
         tx(
@@ -713,21 +746,27 @@ export default function CalendarView({
       );
       return;
     }
+    if (selectedItemIds.length === 0 && inactiveSelectedIds.length > 0) {
+      setDrawerError(tx(lang, ALL_INACTIVE_OUTFIT_KO, ALL_INACTIVE_OUTFIT_EN));
+      return;
+    }
     if (selectedItemIds.length === 0 && matchedOutfit) {
-      const { ownedIds: outfitOwnedIds, wishlistIds: outfitWishlistIds } =
-        splitOutfitWishlistItemIds(matchedOutfit, garmentMap);
-      if (outfitWishlistIds.length > 0) {
-        if (outfitOwnedIds.length === 0) {
-          setDrawerError(
-            tx(
-              lang,
-              '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
-              'Wishlist items cannot be logged on your wear calendar.'
-            )
-          );
-          return;
-        }
-        selectedItemIds = outfitOwnedIds;
+      if (outfitSplit.ownedIds.length === 0 && outfitSplit.wishlistIds.length > 0) {
+        setDrawerError(
+          tx(
+            lang,
+            '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
+            'Wishlist items cannot be logged on your wear calendar.'
+          )
+        );
+        return;
+      }
+      if (outfitSplit.ownedIds.length === 0 && outfitSplit.inactiveIds.length > 0) {
+        setDrawerError(tx(lang, ALL_INACTIVE_OUTFIT_KO, ALL_INACTIVE_OUTFIT_EN));
+        return;
+      }
+      if (outfitSplit.wishlistIds.length > 0 || outfitSplit.inactiveIds.length > 0) {
+        selectedItemIds = outfitSplit.ownedIds;
       }
     }
     const savedIsSample = Boolean(!user || user.isSampleDemo || isSiteDemoUser(user));
@@ -735,21 +774,18 @@ export default function CalendarView({
     const savedClosetOwner = String(activeCloset || 'sample').trim() || 'sample';
     const savedIsBrowserOnly = browserOnlyCalendar;
     const savedStatus = status === 'planned' ? 'planned' : 'worn';
-    const savedIsEdit = Boolean(existingEntry);
+    const savedIsEdit = keepInactive;
     const savedWornDate = String(worn_date || '').slice(0, 10);
     const savedTodayDate = String(todayStr || '').slice(0, 10);
 
     setSaving(true);
     setDrawerError('');
     let didSave = false;
+    let serverSkippedInactiveIds = [];
     let beforeGarmentsSnapshot = activeGarments;
     let afterGarmentsSnapshot = null;
     const resolvedSavedItemIds =
-      selectedItemIds.length > 0
-        ? selectedItemIds
-        : matchedOutfit
-          ? splitOutfitWishlistItemIds(matchedOutfit, garmentMap).ownedIds
-          : [];
+      selectedItemIds.length > 0 ? selectedItemIds : outfitSplit.ownedIds;
     try {
       if (savedIsBrowserOnly) {
         const dateChanged =
@@ -785,33 +821,48 @@ export default function CalendarView({
                   ])
                 )
               : resolvedSavedItemIds;
-        const savedRow = saveDemoCalendarLog({
-          id: existingEntry ? existingEntry.id : null,
-          closet_owner: savedClosetOwner,
-          worn_date: savedWornDate,
-          outfit_id:
-            existingEntry && !hasOutfitChanged
-              ? existingEntry.outfit_id ?? null
-              : hasOutfit
-                ? Number(outfit_id)
-                : null,
-          item_ids: preservedDemoItemIds,
-          status: savedStatus,
-          weather_summary,
-          temp_c,
-          note,
-        });
-        if (!savedRow) {
+        /** @type {{ ok: boolean; code?: string; skipped_inactive_ids: number[] }} */
+        const demoSave = saveDemoCalendarLogWithResult(
+          {
+            id: existingEntry ? existingEntry.id : null,
+            closet_owner: savedClosetOwner,
+            worn_date: savedWornDate,
+            outfit_id:
+              existingEntry && !hasOutfitChanged
+                ? existingEntry.outfit_id ?? null
+                : hasOutfit
+                  ? Number(outfit_id)
+                  : null,
+            item_ids: preservedDemoItemIds,
+            status: savedStatus,
+            weather_summary,
+            temp_c,
+            note,
+          },
+          { garmentMap, outfitItemsById: outfitItemsMap }
+        );
+        if (!demoSave.ok) {
           triggerHaptic('warning');
           setDrawerError(
-            tx(
-              lang,
-              '이 브라우저에 저장하지 못했어요. 저장 공간이나 사생활 보호 설정을 확인해 주세요.',
-              'Could not save in this browser. Check storage space or privacy settings.'
-            )
+            demoSave.code === 'GARMENT_INACTIVE'
+              ? tx(lang, ALL_INACTIVE_OUTFIT_KO, ALL_INACTIVE_OUTFIT_EN)
+              : demoSave.code === 'FUTURE_WORN'
+                ? tx(lang, FUTURE_WORN_ERROR_KO, FUTURE_WORN_ERROR_EN)
+                : demoSave.code === 'WISHLIST'
+                  ? tx(
+                      lang,
+                      '사고 싶은 옷은 착용 캘린더에 기록할 수 없습니다.',
+                      'Wishlist items cannot be logged on your wear calendar.'
+                    )
+                  : tx(
+                      lang,
+                      '이 브라우저에 저장하지 못했어요. 저장 공간이나 사생활 보호 설정을 확인해 주세요.',
+                      'Could not save in this browser. Check storage space or privacy settings.'
+                    )
           );
           return;
         }
+        serverSkippedInactiveIds = demoSave.skipped_inactive_ids;
         // 코디 번호만 있는 옛 기록은 코디 목록 없이는 셀 수 없습니다. 그때는 전후 숫자를 말하지 않습니다.
         const wearCountsKnown =
           outfitsCheckedCloset === savedClosetOwner || !hasDemoOutfitOnlyWearLogs(savedClosetOwner);
@@ -819,7 +870,8 @@ export default function CalendarView({
           ? withDemoWearLogs(activeGarments, savedClosetOwner, outfitItemsMap)
           : null;
       } else if (existingEntry) {
-        await apiFetch(`/calendar/${existingEntry.id}`, {
+        /** @type {Record<string, any>} */
+        const patchRes = await apiFetch(`/calendar/${existingEntry.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             worn_date: savedWornDate,
@@ -836,8 +888,12 @@ export default function CalendarView({
               : {}),
           }),
         });
+        if (Array.isArray(patchRes?.skipped_inactive_ids)) {
+          serverSkippedInactiveIds = patchRes.skipped_inactive_ids;
+        }
       } else {
-        await apiFetch('/calendar', {
+        /** @type {Record<string, any>} */
+        const postRes = await apiFetch('/calendar', {
           method: 'POST',
           body: JSON.stringify({
             closet_owner: savedClosetOwner,
@@ -850,6 +906,9 @@ export default function CalendarView({
             note,
           }),
         });
+        if (Array.isArray(postRes?.skipped_inactive_ids)) {
+          serverSkippedInactiveIds = postRes.skipped_inactive_ids;
+        }
         if (savedStatus === 'worn') {
           trackProductEvent('wear_logged', { status: savedStatus, source: 'calendar' });
         }
@@ -866,14 +925,30 @@ export default function CalendarView({
       setDrawerOpen(false);
     } catch (err) {
       setDrawerError(
-        localizeApiMessage(err?.message, lang) ||
-          tx(lang, '일정 저장에 실패했습니다.', 'Failed to save calendar entry.')
+        err?.data?.code === 'GARMENT_INACTIVE'
+          ? tx(lang, ALL_INACTIVE_OUTFIT_KO, ALL_INACTIVE_OUTFIT_EN)
+          : localizeApiMessage(err?.message, lang) ||
+              tx(lang, '일정 저장에 실패했습니다.', 'Failed to save calendar entry.')
       );
     } finally {
       setSaving(false);
     }
 
     if (didSave) {
+      const skippedInactiveCount = new Set(
+        [...clientSkippedInactiveIds, ...serverSkippedInactiveIds]
+          .map(Number)
+          .filter((n) => Number.isFinite(n) && n > 0)
+      ).size;
+      if (skippedInactiveCount > 0) {
+        showToast?.(
+          tx(
+            lang,
+            `기부하거나 정리한 옷 ${skippedInactiveCount}벌은 빼고 저장했어요.`,
+            `Saved without ${skippedInactiveCount} ${skippedInactiveCount === 1 ? 'item' : 'items'} you donated, sold or archived.`
+          )
+        );
+      }
       void onEntrySaved?.({
         memberId: savedMemberId,
         isSample: savedIsSample,

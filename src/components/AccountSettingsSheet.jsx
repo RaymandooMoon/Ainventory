@@ -21,6 +21,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
+import { clearPushSignedOut } from '../services/pushSubscription.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { canAccessAdminMegascansLab } from '../three/megascans/megascansCatalog.ts';
 import {
@@ -343,7 +344,10 @@ function AccountSettingsContent({
             platform: 'web',
           }),
         });
-        return Boolean(subRes?.ok === true && !subRes?.offlineQueued);
+        const subscribed = Boolean(subRes?.ok === true && !subRes?.offlineQueued);
+        // The server now ties this device to the signed-in member, so an old sign-out mark ends here.
+        if (subscribed) await clearPushSignedOut();
+        return subscribed;
       }
       return false;
     } catch {

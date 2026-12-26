@@ -137,6 +137,7 @@ import {
   wrapSignedAngleDeg,
 } from '../utils/turnaroundPhysics.ts';
 import { computeVtonStageProgress } from '../utils/vtonStageProgress.ts';
+import { vtonQuotaNotice } from '../utils/vtonQuotaNotice.ts';
 import { STYLING_DENSITY_OPTIONS } from '../services/stylingPreferenceStore.ts';
 import { buildOutfitRationaleNote } from '../utils/outfitRationaleEngine.ts';
 import { isIosSafariRuntime } from '../utils/iosSafariCompat.ts';
@@ -834,6 +835,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [frontOnlyDegraded, setFrontOnlyDegraded] = useState(false);
   const [frontOnlyToastVisible, setFrontOnlyToastVisible] = useState(false);
   const [frontOnlyPopupInfo, setFrontOnlyPopupInfo] = useState(null);
+  const [frontOnlyQuotaPayload, setFrontOnlyQuotaPayload] = useState(null);
   const frontOnlyToastTimerRef = useRef(null);
   const clearFrontOnlyFallbackState = useCallback(() => {
     if (frontOnlyToastTimerRef.current) {
@@ -843,6 +845,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     setFrontOnlyDegraded(false);
     setFrontOnlyToastVisible(false);
     setFrontOnlyPopupInfo(null);
+    setFrontOnlyQuotaPayload(null);
   }, []);
   const [storedStylePref, setStoredStylePref] = useState(() =>
     getStoredVtonStylePreference()
@@ -1453,12 +1456,12 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     onClosePlaceMapAdjuster,
   ]);
 
-  const showToast = useCallback((reason) => {
+  const showToast = useCallback((reason, quotaPayload = null) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
       toastTimerRef.current = null;
     }
-    setStatusToast({ reason, ts: Date.now() });
+    setStatusToast({ reason, quotaPayload, ts: Date.now() });
     if (!isKeyActionableReason(reason)) {
       toastTimerRef.current = setTimeout(() => {
         setStatusToast(null);
@@ -2695,6 +2698,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               Math.min(8000, Number(outcome.notificationPopup?.durationMs) || 3000)
             );
             setFrontOnlyPopupInfo(outcome.notificationPopup || null);
+            setFrontOnlyQuotaPayload(isDemoAccount ? null : outcome);
             commitAngleDeg(0);
             setFrontOnlyToastVisible(true);
             frontOnlyToastTimerRef.current = setTimeout(() => {
@@ -2703,6 +2707,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             }, toastDurationMs);
           } else {
             setFrontOnlyPopupInfo(null);
+            setFrontOnlyQuotaPayload(null);
             setFrontOnlyToastVisible(false);
           }
           setAiState({
@@ -2716,7 +2721,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           return;
         } else {
           setAiLoading(false);
-          showToast(outcome.reason || 'gemini_unavailable');
         }
 
         if (demoShowcaseEnabled && outcome.reason !== 'aborted') {
@@ -2734,9 +2738,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           ) {
             configBlockedRef.current = true;
           }
-          showToast(outcome.reason || 'gemini_unavailable');
+          showToast(outcome.reason || 'gemini_unavailable', isDemoAccount ? null : outcome);
         }
-      } catch {
+      } catch (err) {
         if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
         forceBypassCacheRef.current = false;
         userApprovedGenRef.current = false;
@@ -2747,7 +2751,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           return;
         }
         setAiLoading(false);
-        showToast('network_or_runtime_error');
+        showToast('network_or_runtime_error', isDemoAccount ? null : err);
       }
     };
 
@@ -3091,19 +3095,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           setFixModalOpen(false);
           setFixFeedbackMsg('');
         } else {
-          setFixFeedbackMsg(
-            isEn
-              ? 'Single-angle repair failed. Try regenerating all 8 angles.'
-              : '단일 각도 교정에 실패했습니다. 전체 8각도 재생성을 시도해 주세요.'
-          );
+          const quotaNote = vtonQuotaNotice(res, isEn ? 'en' : 'ko');
+          const baseRepairFailMsg = isEn
+            ? 'Single-angle repair failed. Try regenerating all 8 angles.'
+            : '단일 각도 교정에 실패했습니다. 전체 8각도 재생성을 시도해 주세요.';
+          setFixFeedbackMsg(quotaNote ? `${baseRepairFailMsg} ${quotaNote}` : baseRepairFailMsg);
         }
-      } catch {
+      } catch (err) {
         if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        setFixFeedbackMsg(
-          isEn
-            ? 'Repair request failed. Please try again.'
-            : '교정 요청 중 오류가 발생했습니다. 다시 시도해 주세요.'
-        );
+        const quotaNote = vtonQuotaNotice(err, isEn ? 'en' : 'ko');
+        const baseRepairErrMsg = isEn
+          ? 'Repair request failed. Please try again.'
+          : '교정 요청 중 오류가 발생했습니다. 다시 시도해 주세요.';
+        setFixFeedbackMsg(quotaNote ? `${baseRepairErrMsg} ${quotaNote}` : baseRepairErrMsg);
       } finally {
         setIsRepairingAngle(false);
       }
@@ -3631,12 +3635,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           showToast(
             outcome.reason && surfaceReasons.has(outcome.reason)
               ? outcome.reason
-              : 'turnaround_360_failed'
+              : 'turnaround_360_failed',
+            outcome
           );
         }
-      } catch {
+      } catch (err) {
         if (getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        showToast('turnaround_360_failed');
+        showToast('turnaround_360_failed', err);
       } finally {
         expanding360Ref.current = false;
         setProgressiveBgAnglesLoading(false);
@@ -5217,7 +5222,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             }}
           >
             <span className="studio-status-capsule-dot" aria-hidden="true" />
-            <span className="studio-vton-toast-text">{statusCapsuleSpec.message}</span>
+            <span className="studio-vton-toast-text">
+              {(() => {
+                const quotaNote = isDemoAccount
+                  ? ''
+                  : vtonQuotaNotice(statusToast.quotaPayload, resolvedLang);
+                return quotaNote
+                  ? `${statusCapsuleSpec.message} ${quotaNote}`
+                  : statusCapsuleSpec.message;
+              })()}
+            </span>
             {statusCapsuleSpec.action === 'activate' && (
               <button
                 type="button"
@@ -5810,11 +5824,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           aria-live="polite"
         >
           <span>
-            {isEn
-              ? frontOnlyPopupInfo?.messageEn ||
-                'Due to a temporary connection issue, only the front view is shown.'
-              : frontOnlyPopupInfo?.messageKo ||
-                '일시적인 통신 오류로 정면 모습만 표시됩니다.'}
+            {(() => {
+              const baseFrontOnlyMsg = isEn
+                ? frontOnlyPopupInfo?.messageEn ||
+                  'Due to a temporary connection issue, only the front view is shown.'
+                : frontOnlyPopupInfo?.messageKo ||
+                  '일시적인 통신 오류로 정면 모습만 표시됩니다.';
+              const quotaNote = isDemoAccount
+                ? ''
+                : vtonQuotaNotice(frontOnlyQuotaPayload, resolvedLang);
+              return quotaNote ? `${baseFrontOnlyMsg} ${quotaNote}` : baseFrontOnlyMsg;
+            })()}
           </span>
         </div>
       )}
