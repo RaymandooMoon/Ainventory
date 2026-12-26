@@ -339,6 +339,13 @@ export async function createCheckoutOrder(
   };
 }
 
+async function lockUserBillingRow(txDb, userId) {
+  // Serialize concurrent confirms, cancels, and refunds per member on Postgres.
+  if (txDb?.dialect === 'postgres') {
+    await txDb.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(userId);
+  }
+}
+
 export async function confirmCheckoutPayment(
   db,
   { userId, orderId, paymentKey = '', eventId = null }
@@ -414,6 +421,8 @@ export async function confirmCheckoutPayment(
   let wasReusedPayment = false;
   try {
     await db.transaction(async (txDb) => {
+      await lockUserBillingRow(txDb, Number(subRow.user_id));
+
       if (providerPaymentId) {
         const reusedInTx = await txDb
           .prepare(
@@ -531,9 +540,19 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
     return !isProd; // Fail closed in production; allow dev/test webhook fixtures when unset
   }
   if (!signatureHeader) return false;
+  let payloadBytes = null;
+  if (Buffer.isBuffer(rawBody)) {
+    payloadBytes = rawBody;
+  } else if (typeof rawBody === 'string') {
+    payloadBytes = Buffer.from(rawBody, 'utf8');
+  } else if (rawBody && typeof rawBody === 'object' && !isProd) {
+    // Allow legacy non-production unit callers passing objects; production requires raw bytes.
+    payloadBytes = Buffer.from(JSON.stringify(rawBody), 'utf8');
+  }
+  if (!payloadBytes || payloadBytes.length === 0) return false;
   const expected = crypto
     .createHmac('sha256', secret)
-    .update(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody || {}))
+    .update(payloadBytes)
     .digest('hex');
   const provided = String(signatureHeader).replace(/^sha256=/i, '').trim();
   const expectedBuf = Buffer.from(expected, 'utf8');
@@ -542,45 +561,119 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
-async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload }) {
+function isSameWebhookEventType(storedEventType, incomingEventType) {
+  const stored = String(storedEventType || '').trim().toLowerCase();
+  const incoming = String(incomingEventType || '').trim().toLowerCase();
+  if (!stored || !incoming) return false;
+  if (stored === incoming) return true;
+  // Earlier paid webhooks persisted event_type = 'payment.confirmed' via confirmCheckoutPayment.
+  return stored === 'payment.confirmed' && /paid|confirmed|completed/i.test(incoming);
+}
+
+async function hasProcessedWebhookEvent(dbOrTx, { eventId, legacyFallbackId, eventType }) {
+  const existing = await dbOrTx
+    .prepare('SELECT id FROM payment_events WHERE event_id = ?')
+    .get(eventId);
+  if (existing) return true;
+  if (legacyFallbackId && legacyFallbackId !== eventId) {
+    const legacyRow = await dbOrTx
+      .prepare('SELECT id, event_type FROM payment_events WHERE event_id = ?')
+      .get(legacyFallbackId);
+    if (legacyRow && isSameWebhookEventType(legacyRow.event_type, eventType)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function applyRefundWebhookRevocation(
+  db,
+  { subRow, eventId, legacyFallbackId = '', eventType, payload }
+) {
   const nowIso = new Date().toISOString();
   const uid = Number(subRow.user_id);
+  let refunded = false;
+  let canceled = false;
+  let missing = false;
+  let duplicateEvent = false;
   await db.transaction(async (txDb) => {
-    await txDb
-      .prepare(
-        `UPDATE subscriptions
-         SET status = 'refunded', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
-         WHERE id = ?`
-      )
-      .run(nowIso, nowIso, subRow.id);
-
-    await txDb
+    await lockUserBillingRow(txDb, uid);
+    if (await hasProcessedWebhookEvent(txDb, { eventId, legacyFallbackId, eventType })) {
+      duplicateEvent = true;
+      return;
+    }
+    const currentSub = await txDb
+      .prepare('SELECT * FROM subscriptions WHERE id = ?')
+      .get(subRow.id);
+    if (!currentSub) {
+      missing = true;
+      return;
+    }
+    const eventIns = await txDb
       .prepare(
         `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)
+         ON CONFLICT(event_id) DO NOTHING`
       )
       .run(
         eventId,
-        subRow.provider || 'toss_portone',
+        currentSub.provider || 'toss_portone',
         eventType,
         uid,
-        subRow.order_id,
-        Math.max(0, Number(payload.amountKrw || payload.amount || subRow.amount_krw || 0)),
+        currentSub.order_id,
+        Math.max(0, Number(payload.amountKrw || payload.amount || currentSub.amount_krw || 0)),
         JSON.stringify(payload).slice(0, 2000),
         nowIso
       );
+    if (Number(eventIns?.changes ?? 1) === 0) {
+      duplicateEvent = true;
+      return;
+    }
 
+    const wasNeverPaid =
+      currentSub.status === 'pending' ||
+      (!currentSub.current_period_start && !currentSub.current_period_end);
+
+    await txDb
+      .prepare(
+        `UPDATE subscriptions
+         SET status = ?, canceled_at = COALESCE(canceled_at, ?), updated_at = ?
+         WHERE id = ?`
+      )
+      .run(wasNeverPaid ? 'canceled' : 'refunded', nowIso, nowIso, currentSub.id);
+
+    if (wasNeverPaid) {
+      canceled = true;
+      return;
+    }
+
+    refunded = true;
     const otherEntitled = await txDb
       .prepare(
-        `SELECT current_period_end FROM subscriptions
-         WHERE user_id = ? AND id != ? AND status IN ('active', 'canceled') AND current_period_end > ?
-         ORDER BY current_period_end DESC LIMIT 1`
+        `SELECT id, status, current_period_end FROM subscriptions
+         WHERE user_id = ? AND id != ?
+           AND status IN ('active', 'canceled', 'superseded')
+           AND current_period_end IS NOT NULL AND current_period_end > ?
+         ORDER BY current_period_end DESC, id DESC LIMIT 1`
       )
-      .get(uid, subRow.id, nowIso);
+      .get(uid, currentSub.id, nowIso);
 
     if (otherEntitled?.current_period_end) {
+      if (otherEntitled.status === 'superseded') {
+        await txDb
+          .prepare(
+            `UPDATE subscriptions
+             SET status = 'active', updated_at = ?
+             WHERE id = ? AND status = 'superseded'`
+          )
+          .run(nowIso, otherEntitled.id);
+      }
       await txDb
-        .prepare("UPDATE users SET subscription_expires_at = ? WHERE id = ? AND role != 'admin'")
+        .prepare(
+          `UPDATE users
+           SET subscription_tier = 'premium', subscription_expires_at = ?
+           WHERE id = ? AND role != 'admin'`
+        )
         .run(otherEntitled.current_period_end, uid);
     } else {
       await txDb
@@ -592,33 +685,50 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
         .run(uid);
     }
   });
-  return { ok: true, idempotent: false, refunded: true, subscription: await getUserSubscriptionStatus(db, uid) };
+  if (duplicateEvent) {
+    return { ok: true, idempotent: true };
+  }
+  if (missing) {
+    return { ok: true, idempotent: true, refunded: false, subscription: await getUserSubscriptionStatus(db, uid) };
+  }
+  return {
+    ok: true,
+    idempotent: false,
+    refunded,
+    ...(canceled ? { canceled: true } : {}),
+    subscription: await getUserSubscriptionStatus(db, uid),
+  };
 }
 
 export async function processPortoneWebhookEvent(db, payload = {}) {
   await ensureLazy(db);
-  const eventId = String(
-    payload.eventId || payload.event_id || payload.paymentId || payload.orderId || ''
+  const eventType = String(payload.type || payload.eventType || '').trim() || 'Transaction.Paid';
+  const orderId = String(payload.orderId || payload.data?.orderId || '').trim();
+  const paymentKey = String(payload.paymentId || payload.paymentKey || payload.data?.paymentId || '').trim();
+  const explicitEventId = String(payload.eventId || payload.event_id || '').trim();
+  const fallbackBase = String(
+    payload.paymentId || payload.data?.paymentId || payload.orderId || payload.data?.orderId || ''
   ).trim();
+  const legacyFallbackId = explicitEventId ? '' : fallbackBase;
+  const eventId = explicitEventId || (fallbackBase ? `${eventType.toLowerCase()}:${fallbackBase}` : '');
   if (!eventId) {
     return { ok: false, status: 400, error: 'eventId가 필요합니다.' };
   }
 
-  const existing = await db
-    .prepare('SELECT id FROM payment_events WHERE event_id = ?')
-    .get(eventId);
-  if (existing) {
+  if (await hasProcessedWebhookEvent(db, { eventId, legacyFallbackId, eventType })) {
     return { ok: true, idempotent: true };
   }
-
-  const eventType = String(payload.type || payload.eventType || 'Transaction.Paid').trim();
-  const orderId = String(payload.orderId || payload.data?.orderId || '').trim();
-  const paymentKey = String(payload.paymentId || payload.paymentKey || payload.data?.paymentId || '').trim();
 
   if (orderId && /refund|cancel|revok|chargeback/i.test(eventType)) {
     const subRow = await db.prepare('SELECT * FROM subscriptions WHERE order_id = ?').get(orderId);
     if (subRow) {
-      return applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload });
+      return applyRefundWebhookRevocation(db, {
+        subRow,
+        eventId,
+        legacyFallbackId,
+        eventType,
+        payload,
+      });
     }
   }
 
@@ -635,10 +745,11 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
     }
   }
 
-  await db
+  const insRes = await db
     .prepare(
       `INSERT INTO payment_events (event_id, provider, event_type, order_id, amount_krw, status, payload_json, processed_at)
-       VALUES (?, 'toss_portone', ?, ?, ?, 'logged', ?, ?)`
+       VALUES (?, 'toss_portone', ?, ?, ?, 'logged', ?, ?)
+       ON CONFLICT(event_id) DO NOTHING`
     )
     .run(
       eventId,
@@ -649,7 +760,7 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
       new Date().toISOString()
     );
 
-  return { ok: true, idempotent: false };
+  return { ok: true, idempotent: Number(insRes?.changes ?? 1) === 0 };
 }
 
 const SPECIAL_NON_PAID_SOURCES = new Set(['cbt_free', 'trial', 'promo', 'comp', 'gift', 'admin_grant', 'admin']);
@@ -877,7 +988,8 @@ export async function resolveEffectiveSubscription(
         db
           .prepare(
             `SELECT * FROM subscriptions
-             WHERE user_id = ? AND status IN ('active', 'canceled', 'expired', 'refunded')
+             WHERE user_id = ?
+               AND (status IN ('active', 'expired', 'refunded') OR (status = 'canceled' AND current_period_end IS NOT NULL))
              ORDER BY id DESC LIMIT 20`
           )
           .all(uid),
@@ -916,6 +1028,7 @@ export async function cancelUserSubscription(db, userId, { nowMs = Date.now() } 
   const nowIso = new Date(nowMs).toISOString();
 
   await db.transaction(async (txDb) => {
+    await lockUserBillingRow(txDb, uid);
     await txDb
       .prepare(
         `UPDATE subscriptions
