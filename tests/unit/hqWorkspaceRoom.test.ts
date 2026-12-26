@@ -196,7 +196,7 @@ test('[UPM-HQ-03] a full room refuses new sockets without burning the ticket', a
   assert.equal(((await full.json()) as { error: string }).error, 'ROOM_FULL');
 });
 
-test('[UPM-HQ-03] sockets older than one hour must renew; resume has its own 6/min budget', async () => {
+test('[UPM-HQ-03] sockets older than ten minutes must renew; resume has its own 6/min budget', async () => {
   const { env, ns, servers } = setup();
   await publish(env, 'ws1', evt('e1'));
   await connect(env, await ticketFor('ws1'));
@@ -205,9 +205,21 @@ test('[UPM-HQ-03] sockets older than one hour must renew; resume has its own 6/m
   for (let i = 0; i < 7; i += 1) await room.webSocketMessage(server as any, JSON.stringify({ kind: 'resume', after: 0 }));
   assert.deepEqual(server.sent.slice(-2).map((m) => m.kind ?? m.error), ['resume', 'error']);
   assert.equal(server.sent.at(-1).error, 'RESUME_LIMITED');
-  server.serializeAttachment({ ...server.deserializeAttachment(), connectedAt: Date.now() - 61 * 60_000 });
+  server.serializeAttachment({ ...server.deserializeAttachment(), connectedAt: Date.now() - 11 * 60_000 });
   await room.webSocketMessage(server as any, JSON.stringify({ kind: 'ping' }));
   assert.equal(server.closed?.code, 4001);
+});
+
+test('[UPM-HQ-03] an event never goes to a socket whose ten minutes are over, even when its page sends nothing', async () => {
+  const { env, servers } = setup();
+  await connect(env, await ticketFor('ws_1'));
+  await connect(env, await ticketFor('ws_1'));
+  const [old, fresh] = servers;
+  old.serializeAttachment({ ...old.deserializeAttachment(), connectedAt: Date.now() - 11 * 60_000 });
+  await publish(env, 'ws_1', { id: 'evt_1', type: 'office.event', at: new Date().toISOString(), data: {} });
+  assert.equal(old.closed?.code, 4001);
+  assert.equal(old.sent.some((m) => m.kind === 'event'), false);
+  assert.equal(fresh.sent.some((m) => m.kind === 'event'), true);
 });
 
 test('[UPM-HQ-03] a replayed event id is ignored without using a rate slot, even after the buffer rotates', async () => {

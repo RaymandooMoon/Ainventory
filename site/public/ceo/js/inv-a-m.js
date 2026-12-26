@@ -109,7 +109,7 @@ const draw=()=>{if(!ready||!geo||dead||!cv.width||!cv.height)return false;
 /* ---- frame clock, readout (?fps=1) and the one-way quality step ---- */
 const iv=[];let slow=0,bad=0,stepped=0,frozen=false;
 /* the rail wins while the middle of its canvas is inside the window; then this file draws nothing new */
-const mine=()=>!window.__invB?.own?.();
+const mine=()=>!window.__invB?.own?.()&&!window.__metal?.own;
 const reset=()=>{iv.length=0;slow=0;prev=0;lastDraw=0};
 const stats=()=>{const s=[...iv].sort((a,b)=>a-b);return{fps:s.length?Math.round(1e3/(iv.reduce((a,b)=>a+b,0)/iv.length)):0,med:s[s.length>>1]||0,worst:s[s.length-1]||0,px:cv.width*cv.height,K,idle,tris:NB/3*2,on:!dead&&lastDraw>0&&performance.now()-lastDraw<500}};
 const frame=now=>{raf=0;if(!vis||dead||document.hidden||ok&&(frozen||!mine())){prev=0;return}const ms=now-last,dt=Math.max(.001,Math.min(.05,ms/1e3||.016));last=now;

@@ -64,3 +64,22 @@ test('[UPM-OPS-06] in production anonymous reads are refused; the chairman sessi
     await office.close();
   }
 });
+
+test('[UPM-OPS-06] a view-only link opens the office it was made for and no other', async () => {
+  const office = await start();
+  const read = (tenant: string, token: string) =>
+    fetch(`${office.base}/tenants/${tenant}/state`, { headers: { 'x-office-read-token': token } }).then((r) => r.status);
+  const linkToken = async (tenant: string) => {
+    const link = await fetch(`${office.base}/tenants/${tenant}/read-link`, { headers: { 'x-test-chairman': '1' } });
+    return new URL(((await link.json()) as { url: string }).url).searchParams.get('token') || '';
+  };
+  try {
+    const [first, second] = [await linkToken('first-co'), await linkToken('second-co')];
+    const guessed = crypto.createHmac('sha256', derived).update('office-read-token.tenant.first-co').digest('hex');
+    assert.equal(await read('first-co', guessed), 401, 'our own link does not tell the others');
+    assert.deepEqual([await read('first-co', first), await read('second-co', second)], [200, 200]);
+    assert.deepEqual([await read('second-co', first), await read('invtry-hq', first), await read('first-co', derived)], [401, 401, 401]);
+  } finally {
+    await office.close();
+  }
+});
