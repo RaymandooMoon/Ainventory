@@ -165,7 +165,6 @@ const lostClosetsStorageWriteFailed = new Set<string>();
 const memoryClosetGenFallback = new Map<string, number>();
 const closetGenStorageWriteFailed = new Set<string>();
 const memoryDefaultClosetByBucket = new Map<string, string>();
-const metaReadConfirmedBuckets = new Set<string>();
 // Per-member, per-page-life confirmations from a fresh server overview or accepted invite
 // when IndexedDB clean-up failed; allows fresh server answers while saved copies stay blocked.
 const confirmedClosetsByBucket = new Map<string, Map<string, number>>();
@@ -336,7 +335,7 @@ export const closetAccessGeneration = {
   },
 };
 
-function resolveLostClosetBucketKey(scope = getOfflineUserScope()): string {
+export function resolveLostClosetBucketKey(scope = getOfflineUserScope()): string {
   const memberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
   if (isRealDeviceMemberId(memberId)) {
     return `m:${memberId}`;
@@ -458,7 +457,6 @@ function writeClosetSyncMarker(bucketKey: string, cleanSynced: boolean): boolean
   try {
     if (cleanSynced) {
       localStorage.setItem(markerKey, '1');
-      metaReadConfirmedBuckets.add(bucketKey);
     } else {
       localStorage.removeItem(markerKey);
     }
@@ -512,22 +510,37 @@ function readLocalClosetSyncState(bucketKey: string): {
 }
 
 function noteSuccessfulMetaRead(bucketKey: string, loaded: CacheRow | undefined): void {
-  if (metaReadConfirmedBuckets.has(bucketKey)) return;
   if (!loaded) {
     const local = readLocalClosetSyncState(bucketKey);
-    if (local.readable && local.state.keys.size === 0 && !local.state.blockMixedAndUnscoped) {
+    if (
+      local.readable &&
+      local.state.keys.size === 0 &&
+      !local.state.blockMixedAndUnscoped &&
+      !local.syncedClean
+    ) {
       writeClosetSyncMarker(bucketKey, true);
     }
     return;
   }
   const parsed = parseClosetMetaRow(loaded);
   const isEmpty = parsed.state.keys.size === 0 && !parsed.state.blockMixedAndUnscoped;
-  if (isEmpty && parsed.generation < readQuickGen(bucketKey)) {
+  if (!isEmpty) {
+    // A denial exists in IndexedDB: drop any stale clean marker and refresh localStorage on every good read.
+    writeClosetSyncMarker(bucketKey, false);
+    syncLostClosetsQuickCopy(bucketKey, parsed.state, parsed.generation);
     return;
   }
-  const synced = syncLostClosetsQuickCopy(bucketKey, parsed.state, parsed.generation);
-  if (synced) {
-    metaReadConfirmedBuckets.add(bucketKey);
+  const quickGen = readQuickGen(bucketKey);
+  if (parsed.generation < quickGen) {
+    return;
+  }
+  const local = readLocalClosetSyncState(bucketKey);
+  if (local.readable && (local.state.keys.size > 0 || local.state.blockMixedAndUnscoped)) {
+    writeClosetSyncMarker(bucketKey, false);
+    return;
+  }
+  if (!local.syncedClean || parsed.generation > quickGen) {
+    syncLostClosetsQuickCopy(bucketKey, parsed.state, parsed.generation);
   }
 }
 
@@ -732,9 +745,9 @@ function isValidClosetMetaRow(metaRow: CacheRow | undefined): boolean {
 export function confirmClosetMembershipFromServer(
   closetKeys: Iterable<string>,
   confirmedGeneration: number,
-  bucketKey = resolveLostClosetBucketKey()
+  bucketKey: string
 ): void {
-  if (!isValidClosetGeneration(confirmedGeneration)) return;
+  if (!bucketKey || !isValidClosetGeneration(confirmedGeneration)) return;
   const denied = readLostClosetsState(bucketKey).keys;
   if (denied.size === 0) return;
   let map = confirmedClosetsByBucket.get(bucketKey);
@@ -791,17 +804,18 @@ function clearConfirmedClosetsAfterCleanUp(
 
 export function filterDeniedClosets<
   T extends { closetKey?: unknown; isDefaultPersonal?: unknown }
->(realClosets: readonly T[]): T[] {
+>(realClosets: readonly T[], bucketKey = resolveLostClosetBucketKey()): T[] {
   if (!Array.isArray(realClosets) || realClosets.length === 0) return [];
-  const bucketKey = resolveLostClosetBucketKey();
   const denied = readLostClosetsState(bucketKey).keys;
   if (denied.size === 0) return [...realClosets];
+  const currentGen = readQuickGen(bucketKey);
   const confirmed = confirmedClosetsByBucket.get(bucketKey);
   return realClosets.filter((closet) => {
     const key = String(closet?.closetKey || '').trim();
     if (!key || key === 'sample' || closet?.isDefaultPersonal) return true;
     if (!denied.has(key)) return true;
-    return Boolean(confirmed?.has(key));
+    const confirmedGen = confirmed?.get(key);
+    return confirmedGen !== undefined && currentGen <= confirmedGen;
   });
 }
 
@@ -1235,7 +1249,15 @@ export async function checkClosetCacheAccess(
     singleKey && !isMixedOrUnscoped
       ? confirmedClosetsByBucket.get(writeBucket)?.get(singleKey)
       : undefined;
-  const isConfirmedFreshGet = confirmedGen !== undefined && writeClosetGen >= confirmedGen;
+  const hasValidConfirmation = (idbMeta?: Record<string, unknown> | null): boolean => {
+    if (confirmedGen === undefined || writeClosetGen < confirmedGen) return false;
+    if (readQuickGen(writeBucket) > confirmedGen) return false;
+    const liveBucket = resolveLostClosetBucketKey(getOfflineUserScope());
+    if (readQuickGen(liveBucket) > confirmedGen) return false;
+    if (hasHigherMetaGen(idbMeta, confirmedGen)) return false;
+    if (isClosetCacheWriteStale(key, writeClosetGen, writeScope)) return false;
+    return true;
+  };
   const evaluate = (
     idbMeta?: Record<string, unknown> | null,
     metaReadFailed = false
@@ -1248,7 +1270,7 @@ export async function checkClosetCacheAccess(
     if (isClosetCacheWriteStale(key, writeClosetGen, writeScope)) {
       return 'refused';
     }
-    if (isConfirmedFreshGet && !genChanged) {
+    if (hasValidConfirmation(idbMeta)) {
       return 'allowed';
     }
     if (isCacheKeyBlockedByLostClosets(key, writeScope, idbMeta, false)) {
@@ -1268,14 +1290,17 @@ export async function checkClosetCacheAccess(
   const idb = await openOfflineDb();
   if (evaluate() === 'refused') return 'refused';
   if (!idb) {
-    return typeof indexedDB === 'undefined' ? 'allowed' : 'unknown';
+    if (typeof indexedDB === 'undefined' || hasValidConfirmation()) {
+      return 'allowed';
+    }
+    return 'unknown';
   }
   if (!hasObjectStore(idb, STORE_CACHE)) {
-    return 'unknown';
+    return hasValidConfirmation() ? 'allowed' : 'unknown';
   }
 
   const metaKey = buildLostClosetsMetaKey(writeBucket);
-  return withIdbTimeout<ClosetCacheAccessVerdict>((finish) => {
+  const verdict = await withIdbTimeout<ClosetCacheAccessVerdict>((finish) => {
     const tx = idb.transaction(STORE_CACHE, 'readonly');
     const metaReq = tx.objectStore(STORE_CACHE).get(metaKey);
     metaReq.onsuccess = () => {
@@ -1295,6 +1320,11 @@ export async function checkClosetCacheAccess(
     tx.onerror = () => finish(evaluate(undefined, true));
     tx.onabort = () => finish(evaluate(undefined, true));
   }, 'unknown');
+  if (verdict === 'unknown') {
+    if (evaluate(undefined, true) === 'refused') return 'refused';
+    if (hasValidConfirmation()) return 'allowed';
+  }
+  return verdict;
 }
 
 export async function writeCachedResponse(
@@ -3756,7 +3786,6 @@ async function runLocalPurge(
   memoryClosetGenFallback.clear();
   closetGenStorageWriteFailed.clear();
   memoryDefaultClosetByBucket.clear();
-  metaReadConfirmedBuckets.clear();
   confirmedClosetsByBucket.clear();
   offlineCacheDisabledBuckets.clear();
   memoryUserScope = 'default';

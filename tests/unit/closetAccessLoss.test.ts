@@ -30,6 +30,7 @@ import {
   purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   readCachedResponse,
+  resolveLostClosetBucketKey,
   setOfflineDefaultClosetKey,
   setOfflineUserScope,
   writeCachedResponse,
@@ -739,6 +740,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
         isSame: (expected: number) => expected === genRef.value,
       },
       filterDeniedClosets: (list: unknown[]) => list,
+      resolveLostClosetBucketKey: () => 'm:7',
       purgeLostClosetsOfflineCache: (
         valid: string[],
         known: string[],
@@ -1679,6 +1681,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       confirmClosetMembershipFromServer,
       filterDeniedClosets,
       purgeLostClosetsOfflineCache,
+      resolveLostClosetBucketKey,
       setRefreshKey: (updater: (k: number) => number) => {
         refreshCount = updater(refreshCount);
       },
@@ -2357,6 +2360,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       confirmClosetMembershipFromServer,
       filterDeniedClosets,
       purgeLostClosetsOfflineCache,
+      resolveLostClosetBucketKey,
       setRefreshKey: (updater: (k: number) => number) => {
         refreshCount = updater(refreshCount);
       },
@@ -2440,6 +2444,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       filterDeniedClosets: typeof filterDeniedClosets;
       purgeDeniedClosetOfflineCache: typeof purgeDeniedClosetOfflineCache;
       purgeLostClosetsOfflineCache: typeof purgeLostClosetsOfflineCache;
+      resolveLostClosetBucketKey: typeof resolveLostClosetBucketKey;
       setOfflineDefaultClosetKey: typeof setOfflineDefaultClosetKey;
       purgeAllLocalUserData: typeof purgeAllLocalUserData;
     };
@@ -2452,6 +2457,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       confirmClosetMembershipFromServer: isolated.confirmClosetMembershipFromServer,
       filterDeniedClosets: isolated.filterDeniedClosets,
       purgeLostClosetsOfflineCache: isolated.purgeLostClosetsOfflineCache,
+      resolveLostClosetBucketKey: isolated.resolveLostClosetBucketKey,
       setClosetsOverview: (next: { realClosets: Array<{ closetKey: string }> }) => {
         failOverviewUpdates.push(next);
       },
@@ -2851,6 +2857,7 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       confirmClosetMembershipFromServer,
       filterDeniedClosets,
       purgeLostClosetsOfflineCache,
+      resolveLostClosetBucketKey,
       setRefreshKey: () => {},
       setClosetsOverview: (next: { realClosets: Array<{ closetKey: string }> }) => {
         overviewUpdates.push(next);
@@ -2979,6 +2986,465 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       );
     } finally {
       idbState.failDeletes = false;
+      Object.defineProperty(globalThis, 'fetch', {
+        value: originalFetch,
+        configurable: true,
+        writable: true,
+      });
+      setStoredToken(null);
+    }
+  });
+
+  it('does not leak a server confirmation into another account when the member switches during purge await', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(107);
+    setOfflineUserScope('token_switch_107');
+    fakeStorage.setItem(
+      'ainventory_lost_closets_v1_m%3A207',
+      JSON.stringify({ keys: ['shared_cross_acct'], blockMixedAndUnscoped: true, updatedAt: Date.now() })
+    );
+
+    const repoRoot = path.resolve(import.meta.dirname, '../..');
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+    const retryStart = appSrc.indexOf('  const requestFreshClosetsOverviewOnce = useCallback(');
+    const helperEnd = appSrc.indexOf('\n  useEffect(() => {\n    if (!authReady || !isAuthenticatedMember) {', retryStart);
+    const updatedStart = appSrc.indexOf('  const handleClosetsOverviewUpdated = useCallback(');
+    const inviteStart = appSrc.indexOf('  const handleInviteAccepted = useCallback(', updatedStart);
+    const updatedEnd = appSrc.indexOf('\n  const handleClosetUpdated = useCallback(', inviteStart);
+
+    const activeUserRef = { current: { id: 107, defaultCloset: 'personal_107', wishlistClosetKey: 'wishlist_u107' } };
+    const overviewUpdates: unknown[] = [];
+    const switchedKeys: string[] = [];
+    const baseCtx = {
+      useCallback: (fn: unknown) => fn,
+      activeUserRef,
+      closetsOverviewRef: {
+        current: {
+          realClosets: [{ closetKey: 'personal_107', closetType: 'personal', isDefaultPersonal: true }],
+          wishlistCloset: { closetKey: 'wishlist_u107' },
+        },
+      },
+      staleOverviewRetryGenRef: { current: -1 },
+      accessLossHandledClosetRef: { current: '' },
+      lastRecoveryTargetClosetRef: { current: '' },
+      activeRealClosetKeyRef: { current: 'personal_107' },
+      closetAccessGeneration,
+      confirmClosetMembershipFromServer,
+      filterDeniedClosets,
+      resolveLostClosetBucketKey,
+      purgeLostClosetsOfflineCache: async (
+        _valid: string[],
+        _known: string[],
+        _opts: { expectedGeneration?: number },
+        onResult?: (status: { confirmed: boolean; skippedStale: boolean; committedGeneration?: number }) => void
+      ) => {
+        // Member switches from 107 to 207 while both share generation 0.
+        activeUserRef.current = { id: 207, defaultCloset: 'personal_207', wishlistClosetKey: 'wishlist_u207' };
+        setCurrentDeviceMemberId(207);
+        onResult?.({ confirmed: false, skippedStale: false, committedGeneration: 0 });
+        return { removedCount: 0, lostClosetKeys: [] };
+      },
+      setRefreshKey: () => {},
+      setClosetsOverview: (next: unknown) => {
+        overviewUpdates.push(next);
+      },
+      setActiveRealClosetKey: (key: string) => {
+        switchedKeys.push(key);
+      },
+      saveStoredRealClosetKey: () => {},
+      setWardrobeMode: () => {},
+      setActiveTab: () => {},
+      clearPendingInviteToken: () => {},
+      setPendingInviteToken: () => {},
+      isEmbedMode: true,
+      appBasePath: '/app',
+      lang: 'ko',
+      tx: (_lang: string, ko: string) => ko,
+      showToast: () => {},
+      user: { id: 107 },
+    };
+    const helpers = vm.runInNewContext(
+      `${appSrc.slice(retryStart, helperEnd)}\n({ requestFreshClosetsOverviewOnce, purgeLostClosetsFromOverview })`,
+      baseCtx
+    ) as {
+      requestFreshClosetsOverviewOnce: () => boolean;
+      purgeLostClosetsFromOverview: (...args: unknown[]) => Promise<unknown>;
+    };
+    const handlers = vm.runInNewContext(
+      `${appSrc.slice(updatedStart, updatedEnd)}\n({ handleClosetsOverviewUpdated, handleInviteAccepted })`,
+      { ...baseCtx, ...helpers }
+    ) as {
+      handleInviteAccepted: (
+        res: { realClosets: Array<{ closetKey: string }>; closet?: { closetKey: string } },
+        expectedGeneration?: number
+      ) => Promise<void>;
+    };
+
+    await handlers.handleInviteAccepted(
+      {
+        realClosets: [
+          { closetKey: 'personal_107' },
+          { closetKey: 'shared_cross_acct' },
+        ],
+        closet: { closetKey: 'shared_cross_acct' },
+      },
+      0
+    );
+
+    assert.equal(overviewUpdates.length, 0);
+    assert.equal(switchedKeys.length, 0);
+    assert.deepEqual(
+      filterDeniedClosets([{ closetKey: 'shared_cross_acct' }], 'm:207'),
+      []
+    );
+  });
+
+  it('ignores a prior confirmation after a newer cross-tab 403 bumps the generation', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const fakeIdb = createFakeIndexedDb();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: fakeIdb.factory,
+      configurable: true,
+      writable: true,
+    });
+    const originalFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () =>
+        new Response(JSON.stringify({ garments: [{ id: 1080 }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(108);
+    setSampleDemoMode(false);
+    setStoredToken('token_newer_403_108');
+    setOfflineDefaultClosetKey('personal_108');
+
+    try {
+      fakeStorage.setItem(
+        'ainventory_lost_closets_v1_m%3A108',
+        JSON.stringify({ keys: ['shared_c108'], blockMixedAndUnscoped: true, updatedAt: Date.now() })
+      );
+      fakeStorage.setItem('ainventory_closet_gen_v1_m%3A108', '2');
+      confirmClosetMembershipFromServer(['shared_c108'], 2, 'm:108');
+      assert.deepEqual(
+        filterDeniedClosets([{ closetKey: 'personal_108' }, { closetKey: 'shared_c108' }], 'm:108').map(
+          (c) => c.closetKey
+        ),
+        ['personal_108', 'shared_c108']
+      );
+      assert.deepEqual(await apiFetch('/garments?closet=shared_c108'), { garments: [{ id: 1080 }] });
+
+      // Another tab records a newer 403 at generation 3 without touching this tab's in-memory map.
+      fakeStorage.setItem('ainventory_closet_gen_v1_m%3A108', '3');
+      assert.deepEqual(
+        filterDeniedClosets([{ closetKey: 'personal_108' }, { closetKey: 'shared_c108' }], 'm:108').map(
+          (c) => c.closetKey
+        ),
+        ['personal_108']
+      );
+      await assert.rejects(
+        () => apiFetch('/garments?closet=shared_c108'),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 403 &&
+          err.data?.code === 'CLOSET_ACCESS_REVOKED'
+      );
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', {
+        value: originalFetch,
+        configurable: true,
+        writable: true,
+      });
+      setStoredToken(null);
+    }
+  });
+
+  it('shows a fresh 200 for a rejoined closet when indexedDB.open fails while keeping saved copies shut', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const openFailFactory = {
+      open: () => {
+        const req: {
+          result: IDBDatabase | null;
+          onupgradeneeded: ((ev: Event) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onblocked: ((ev: Event) => void) | null;
+        } = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+        queueMicrotask(() => req.onerror?.(new Event('error')));
+        return req;
+      },
+      deleteDatabase: () => ({ onsuccess: null, onerror: null, onblocked: null }),
+    } as unknown as IDBFactory;
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: openFailFactory,
+      configurable: true,
+      writable: true,
+    });
+    const originalFetch = globalThis.fetch;
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () =>
+        new Response(JSON.stringify({ garments: [{ id: 1090 }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(109);
+    setSampleDemoMode(false);
+    setStoredToken('token_open_fail_rejoin_109');
+    setOfflineDefaultClosetKey('personal_109');
+
+    const repoRoot = path.resolve(import.meta.dirname, '../..');
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+    const retryStart = appSrc.indexOf('  const requestFreshClosetsOverviewOnce = useCallback(');
+    const helperEnd = appSrc.indexOf('\n  useEffect(() => {\n    if (!authReady || !isAuthenticatedMember) {', retryStart);
+    const updatedStart = appSrc.indexOf('  const handleClosetsOverviewUpdated = useCallback(');
+    const inviteStart = appSrc.indexOf('  const handleInviteAccepted = useCallback(', updatedStart);
+    const updatedEnd = appSrc.indexOf('\n  const handleClosetUpdated = useCallback(', inviteStart);
+    const overviewUpdates: Array<{ realClosets: Array<{ closetKey: string }> }> = [];
+    const switchedKeys: string[] = [];
+    const baseCtx = {
+      useCallback: (fn: unknown) => fn,
+      activeUserRef: { current: { id: 109, defaultCloset: 'personal_109', wishlistClosetKey: 'wishlist_u109' } },
+      closetsOverviewRef: {
+        current: {
+          realClosets: [{ closetKey: 'personal_109', closetType: 'personal', isDefaultPersonal: true }],
+          wishlistCloset: { closetKey: 'wishlist_u109' },
+        },
+      },
+      staleOverviewRetryGenRef: { current: -1 },
+      accessLossHandledClosetRef: { current: '' },
+      lastRecoveryTargetClosetRef: { current: '' },
+      activeRealClosetKeyRef: { current: 'personal_109' },
+      closetAccessGeneration,
+      confirmClosetMembershipFromServer,
+      filterDeniedClosets,
+      purgeLostClosetsOfflineCache,
+      resolveLostClosetBucketKey,
+      setRefreshKey: () => {},
+      setClosetsOverview: (next: { realClosets: Array<{ closetKey: string }> }) => {
+        overviewUpdates.push(next);
+      },
+      setActiveRealClosetKey: (key: string) => {
+        switchedKeys.push(key);
+      },
+      saveStoredRealClosetKey: () => {},
+      setWardrobeMode: () => {},
+      setActiveTab: () => {},
+      clearPendingInviteToken: () => {},
+      setPendingInviteToken: () => {},
+      isEmbedMode: true,
+      appBasePath: '/app',
+      lang: 'ko',
+      tx: (_lang: string, ko: string) => ko,
+      showToast: () => {},
+      user: { id: 109 },
+    };
+    const helpers = vm.runInNewContext(
+      `${appSrc.slice(retryStart, helperEnd)}\n({ requestFreshClosetsOverviewOnce, purgeLostClosetsFromOverview })`,
+      baseCtx
+    ) as {
+      requestFreshClosetsOverviewOnce: () => boolean;
+      purgeLostClosetsFromOverview: (...args: unknown[]) => Promise<unknown>;
+    };
+    const handlers = vm.runInNewContext(
+      `${appSrc.slice(updatedStart, updatedEnd)}\n({ handleClosetsOverviewUpdated, handleInviteAccepted })`,
+      { ...baseCtx, ...helpers }
+    ) as {
+      handleInviteAccepted: (
+        res: { realClosets: Array<{ closetKey: string }>; closet?: { closetKey: string } },
+        expectedGeneration?: number
+      ) => Promise<void>;
+    };
+
+    try {
+      await purgeDeniedClosetOfflineCache('shared_open_109');
+      await handlers.handleInviteAccepted(
+        {
+          realClosets: [
+            { closetKey: 'personal_109' },
+            { closetKey: 'shared_open_109' },
+          ],
+          closet: { closetKey: 'shared_open_109' },
+        },
+        closetAccessGeneration.get()
+      );
+      assert.deepEqual(
+        overviewUpdates[0].realClosets.map((c) => c.closetKey),
+        ['personal_109', 'shared_open_109']
+      );
+      assert.deepEqual(switchedKeys, ['shared_open_109']);
+      assert.deepEqual(await apiFetch('/garments?closet=shared_open_109'), {
+        garments: [{ id: 1090 }],
+      });
+      assert.equal(await readCachedResponse('/garments?closet=shared_open_109'), null);
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', {
+        value: originalFetch,
+        configurable: true,
+        writable: true,
+      });
+      setStoredToken(null);
+    }
+  });
+
+  it('removes the clean synced marker and refreshes localStorage when a later meta read finds a denial', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const originalFetch = globalThis.fetch;
+    const rows = new Map<string, Record<string, unknown>>([
+      [
+        '/garments?closet=personal_110',
+        {
+          key: '/garments?closet=personal_110',
+          data: { garments: [{ id: 110 }] },
+          userScope: 'token_marker_refresh_110',
+          updatedAt: Date.now(),
+        },
+      ],
+    ]);
+    let hangMeta = false;
+    const mutableMetaFactory = {
+      open: () => {
+        const req: {
+          result: IDBDatabase | null;
+          onupgradeneeded: ((ev: Event) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onblocked: ((ev: Event) => void) | null;
+        } = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+        queueMicrotask(() => {
+          req.result = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => ({}),
+            close: () => {},
+            transaction: (_names: string | string[], mode?: IDBTransactionMode) => {
+              const tx: {
+                oncomplete: ((ev: Event) => void) | null;
+                onerror: ((ev: Event) => void) | null;
+                onabort: ((ev: Event) => void) | null;
+                objectStore: () => Record<string, unknown>;
+              } = {
+                oncomplete: null,
+                onerror: null,
+                onabort: null,
+                objectStore: () => ({
+                  get: (key: IDBValidKey) => {
+                    const opReq: {
+                      result: unknown;
+                      onsuccess: ((ev: Event) => void) | null;
+                      onerror: ((ev: Event) => void) | null;
+                    } = { result: undefined, onsuccess: null, onerror: null };
+                    const k = String(key);
+                    if (hangMeta && mode === 'readonly' && k.startsWith('__lost_closets_meta__:')) {
+                      return opReq;
+                    }
+                    queueMicrotask(() => {
+                      opReq.result = rows.get(k);
+                      opReq.onsuccess?.(new Event('success'));
+                    });
+                    return opReq;
+                  },
+                  clear: () => {
+                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                    return {};
+                  },
+                }),
+              };
+              return tx;
+            },
+          } as unknown as IDBDatabase;
+          req.onsuccess?.(new Event('success'));
+        });
+        return req;
+      },
+      deleteDatabase: () => ({ onsuccess: null, onerror: null, onblocked: null }),
+    } as unknown as IDBFactory;
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: mutableMetaFactory,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () =>
+        new Response(JSON.stringify({ garments: [{ id: 1100 }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(110);
+    setSampleDemoMode(false);
+    setStoredToken('token_marker_refresh_110');
+    setOfflineDefaultClosetKey('personal_110');
+
+    try {
+      // First good meta read finds nothing denied and writes the clean marker.
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_110'), {
+        garments: [{ id: 110 }],
+      });
+      assert.equal(fakeStorage.getItem('ainventory_closet_sync_v1_m%3A110'), '1');
+
+      // Another tab records a denial only in IndexedDB.
+      rows.set('__lost_closets_meta__:m%3A110', {
+        key: '__lost_closets_meta__:m%3A110',
+        data: { keys: ['shared_tab_b'], blockMixedAndUnscoped: false, generation: 1 },
+        userScope: 'system',
+        updatedAt: Date.now(),
+      });
+
+      // Later good meta read must remove the clean marker and refresh localStorage.
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_110'), {
+        garments: [{ id: 110 }],
+      });
+      assert.equal(fakeStorage.getItem('ainventory_closet_sync_v1_m%3A110'), null);
+      const refreshedLocal = JSON.parse(
+        fakeStorage.getItem('ainventory_lost_closets_v1_m%3A110') || '{}'
+      ) as { keys?: string[] };
+      assert.deepEqual(refreshedLocal.keys, ['shared_tab_b']);
+
+      // Subsequent timeout closes instead of trusting the removed clean marker.
+      hangMeta = true;
+      await assert.rejects(
+        () => apiFetch('/garments?closet=shared_tab_b'),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 403 &&
+          err.data?.code === 'CLOSET_ACCESS_REVOKED'
+      );
+      await assert.rejects(
+        () => apiFetch('/garments?closet=shared_other_110'),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 0 &&
+          err.data?.code === 'CLOSET_ACCESS_UNCONFIRMED'
+      );
+    } finally {
       Object.defineProperty(globalThis, 'fetch', {
         value: originalFetch,
         configurable: true,
