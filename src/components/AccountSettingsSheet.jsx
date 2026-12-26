@@ -21,7 +21,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
-import { clearPushSignedOut } from '../services/pushSubscription';
+import { clearPushSignedOut } from '../services/pushSubscription.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { canAccessAdminMegascansLab } from '../three/megascans/megascansCatalog.ts';
 import {
