@@ -221,6 +221,44 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
     assert.equal(noIdOnPage.identifier_matched, false);
   });
 
+  it('accepts the redirect sources that Google Search really returns, and still needs the page', () => {
+    const redirect = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC-1';
+    const check = (productPageUrl: string, title: string, uri = redirect, sourceText = '품번: AB-123') =>
+      verifyOfficialCandidateMatch({
+        parsed: { product_page_url: productPageUrl, product_code: 'AB-123', color_name: '블랙' },
+        tagInfo: { brand: 'TAGBRAND', product_code: 'AB-123', color_name: '블랙' },
+        sources: [{ uri, title }],
+        sourceText,
+      }) as Record<string, any>;
+
+    const page = 'https://www.musinsa.com/products/AB-123';
+    const found = check(page, 'musinsa.com');
+    assert.equal(found.url_grounded, true);
+    assert.equal(found.primary_url, page);
+    assert.equal(found.confirmed, true);
+    assert.equal(check('https://global.musinsa.com/products/AB-123', 'musinsa.com').confirmed, true);
+
+    // The site alone proves nothing: the page has to show the code.
+    assert.equal(check(page, 'musinsa.com', redirect, 'TAGBRAND shirt').confirmed, false);
+
+    // A domain that carries the brand's name can belong to anyone: it stays a suggestion.
+    assert.equal(check('https://tagbrand.xyz/AB-123', 'tagbrand.xyz').confirmed, false);
+    assert.equal(check('https://tagbrand.com/AB-123', 'tagbrand.com').confirmed, false);
+    assert.equal(check('https://tagbrand.freehost.io/AB-123', 'freehost.io').url_grounded, false);
+    assert.equal(check('https://notmusinsa.com/AB-123', 'notmusinsa.com').url_grounded, false);
+    assert.equal(check('https://musinsa.com.shop.example/AB-123', 'musinsa.com').url_grounded, false);
+    assert.equal(check(page, 'uniqlo.com').url_grounded, false);
+    assert.equal(check(page, 'MUSINSA shirt').url_grounded, false);
+    assert.equal(check(page, 'com').url_grounded, false);
+    // A site name counts only from Google's own redirect address.
+    assert.equal(check(page, 'musinsa.com', 'https://blog.example/post').url_grounded, false);
+    assert.equal(
+      check(page, 'musinsa.com', 'https://vertexaisearch.cloud.google.com.example/grounding-api-redirect/a')
+        .url_grounded,
+      false
+    );
+  });
+
   it('flags mismatched or missing candidate product_code, barcode, or colorway when tag knows them', () => {
     const codeMismatch = verifyOfficialCandidateMatch({
       parsed: {
