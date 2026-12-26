@@ -509,13 +509,7 @@ describe('Deploy result of an approved CBT fix', () => {
   }
 
   test('stores deployed only when every changed target was deployed', async () => {
-    const { result, stored, email } = await record({
-      backendChanged: 'true',
-      backendResult: 'success',
-      frontendChanged: 'true',
-      frontendResult: 'success',
-      pageUrl: 'https://pages.example.com/app/',
-    });
+    const { result, stored, email } = await record({ backendChanged: 'true', backendResult: 'success' });
     assert.equal(result.ok, true);
     assert.equal(stored.length, 1);
     assert.equal(stored[0].status, 'deployed');
@@ -523,9 +517,7 @@ describe('Deploy result of an approved CBT fix', () => {
     assert.equal(stored[0].deployCommitSha, sha);
     assert.ok(Date.parse(String(stored[0].deployedAt)) > 0);
     assert.match(email.subject, /배포 반영 완료/);
-    assert.match(email.text, /Cloud Run\): 배포 성공, 웹\(GitHub Pages\): 배포 성공/);
-    assert.match(email.text, /ainvtry\.com 웹 화면 반영은 이 실행에서 확인하지 않음/);
-    assert.match(email.html, /https:\/\/pages\.example\.com\/app\//);
+    assert.match(email.text, /Cloud Run\): 배포 성공/);
   });
 
   test('a failed, skipped, cancelled or unknown deploy is never stored as deployed', async () => {
@@ -536,6 +528,9 @@ describe('Deploy result of an approved CBT fix', () => {
       [{ frontendChanged: 'true', frontendResult: '' }, /결과를 알 수 없음/],
       [{ backendChanged: 'true', backendResult: 'success', commitSha: '' }, /병합 커밋 번호 없음/],
       [{}, /배포할 대상 없음/],
+      // GitHub Pages is a copy: this run cannot know whether ainvtry.com shows the web change.
+      [{ backendChanged: 'true', backendResult: 'success', frontendChanged: 'true', frontendResult: 'success' },
+        /웹\(GitHub Pages\): 배포 성공, ainvtry\.com 웹 화면 반영은 이 실행에서 확인하지 않음/],
     ];
     for (const [options, reason] of cases) {
       const { result, stored, email } = await record(options);
@@ -598,21 +593,34 @@ describe('Deploy result of an approved CBT fix', () => {
       .replace(/^ {10}/gm, '')
       .replace(/\$\{\{[^}]*\}\}/g, 'image');
     const calls = path.join(dir, 'calls');
+    // `run deploy` moves the visitors to the approved commit unless the revision is stuck.
     fs.writeFileSync(
       path.join(bin, 'gcloud'),
-      `#!/bin/bash\n[ "$1 $2" = "run deploy" ] && echo deploy >> "${calls}"\ncase "$*" in *--format=json*) cat "${dir}/service.json";; esac\nexit 0\n`,
+      `#!/bin/bash
+case "$1 $2 $3" in
+  "run deploy "*) echo deploy >> "${calls}"; [ -e "${dir}/stuck" ] || cp "${dir}/after.json" "${dir}/revision.json";;
+  "run services describe") [ -e "${dir}/unreadable" ] && exit 1; case "$*" in *--format=json*) cat "${dir}/service.json";; esac;;
+  "run revisions describe") [ "$4" = r1 ] && cat "${dir}/revision.json";;
+esac
+exit 0
+`,
       { mode: 0o755 }
     );
     for (const name of ['node', 'curl']) fs.writeFileSync(path.join(bin, name), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
 
-    const deploy = (liveSha: string, ready = 'r2') => {
+    const revision = (sha: string) => JSON.stringify({ spec: { containers: [{ image: `host/project/repo/api:${sha}` }] } });
+    const deploy = (liveSha: string, flags: string[] = [], traffic = [{ revisionName: 'r1', percent: 100 }]) => {
       fs.rmSync(calls, { force: true });
+      for (const flag of ['stuck', 'unreadable']) {
+        if (flags.includes(flag)) fs.writeFileSync(path.join(dir, flag), '');
+        else fs.rmSync(path.join(dir, flag), { force: true });
+      }
+      fs.writeFileSync(path.join(dir, 'revision.json'), revision(liveSha));
+      fs.writeFileSync(path.join(dir, 'after.json'), revision(shas[1]));
+      // The template names a newer image: what counts is the revision that the visitors get.
       fs.writeFileSync(
         path.join(dir, 'service.json'),
-        JSON.stringify({
-          status: { latestReadyRevisionName: ready, latestCreatedRevisionName: 'r2' },
-          spec: { template: { spec: { containers: [{ image: `host/project/repo/api:${liveSha}` }] } } },
-        })
+        JSON.stringify({ status: { traffic }, spec: { template: { spec: { containers: [{ image: `host/project/repo/api:${shas[2]}` }] } } } })
       );
       const run = spawnSync('bash', ['-c', script], {
         cwd: work,
@@ -627,8 +635,11 @@ describe('Deploy result of an approved CBT fix', () => {
 
     assert.deepEqual(deploy(shas[0]), { code: 0, deployed: true, stderr: '' });
     assert.deepEqual(deploy(shas[2]), { code: 0, deployed: false, stderr: '' });
-    assert.deepEqual(deploy(shas[2], 'r1'), { code: 0, deployed: true, stderr: '' }, 'the later one never became ready');
     assert.deepEqual(deploy('b'.repeat(40)), { code: 1, deployed: false, stderr: '' }, 'unknown live commit');
+    assert.deepEqual(deploy(shas[0], ['unreadable']), { code: 1, deployed: false, stderr: '' }, 'the service could not be read');
+    assert.deepEqual(deploy('latest'), { code: 1, deployed: false, stderr: '' }, 'an image without a commit');
+    assert.equal(deploy(shas[0], [], [{ revisionName: 'r1', percent: 50 }, { revisionName: 'r0', percent: 50 }]).code, 1, 'split visitors');
+    assert.deepEqual(deploy(shas[0], ['stuck']), { code: 1, deployed: true, stderr: '' }, 'the visitors stayed on the old one');
   });
 });
 

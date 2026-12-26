@@ -216,11 +216,10 @@ test('hourly workflow requires a send or a matching prior dispatch and fails clo
   }
 });
 
-test('the direct script takes over only when the server surely never tried', () => {
+test('the direct script takes over only when the server says that it has no mail key', () => {
   const call = (httpCode: string, curlExit = '0', body = '{}') => checkHourlyCall({ httpCode, curlExit, readBody: () => body });
-  for (const code of ['401', '403', '404']) assert.equal(call(code), 'not_tried');
-  for (const exit of ['6', '7']) assert.equal(call('000', exit), 'not_tried');
-  for (const [code, exit] of [['000', '28'], ['200', '18'], ['500', '0'], ['503', '0']]) {
+  assert.equal(call('200', '0', JSON.stringify({ status: 'skipped', skipReason: 'RESEND_API_KEY_NOT_CONFIGURED' })), 'not_tried');
+  for (const [code, exit] of [['401', '0'], ['403', '0'], ['404', '0'], ['409', '0'], ['000', '6'], ['000', '7'], ['000', '28'], ['200', '18'], ['500', '0'], ['503', '0']]) {
     assert.throws(() => call(code, exit), /UNCONFIRMED_HOURLY_REPORT/, `${code} ${exit}`);
   }
   assert.throws(() => call('200', '0', 'private detail'), /^Error: INVALID_RESPONSE$/);

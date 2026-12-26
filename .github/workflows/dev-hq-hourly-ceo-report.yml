@@ -64,8 +64,8 @@ jobs:
               -H "X-Ops-Token: ${CBT_BATCH_API_TOKEN}" \
               -d "${BODY}") || CURL_EXIT=$?
             echo "[hourly-ceo-report] Cloud Run idempotency endpoint HTTP ${HTTP_CODE} (curl ${CURL_EXIT})"
-            # Exit 0: sent now or earlier this hour. Exit 3: the server never tried, so the direct script may send.
-            # Anything else: it failed, or a lost answer may hide a sent e-mail, so it is not sent again.
+            # Exit 0: sent now or earlier this hour. Exit 3: the server has no mail key, so the direct script may send.
+            # Anything else: it failed, or this hour's report may already be out, so it is not sent again.
             CHECK=0
             node scripts/send-dev-hq-hourly-report.mjs --check-response "${HTTP_CODE}" "${CURL_EXIT}" \
               /tmp/cloudrun-hourly.json || CHECK=$?

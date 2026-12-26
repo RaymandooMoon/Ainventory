@@ -133,6 +133,10 @@ jobs:
       vars.GCP_PROJECT_ID != '' &&
       vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' &&
       vars.GCP_CLOUD_RUN_DEPLOY_SA != ''
+    # Same queue as deploy-cloud-run.yml: never two API deploys at once.
+    concurrency:
+      group: gcp-cloud-run-prod
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -187,15 +191,23 @@ jobs:
           set -euo pipefail
           SERVICE_JSON_TMP="$(mktemp)"
           trap 'rm -f "${SERVICE_JSON_TMP}"' EXIT
-          gcloud run services describe "${RUN_SERVICE}" \
-            --project="${GCP_PROJECT_ID}" \
-            --region="${GCP_REGION}" \
-            --format=json > "${SERVICE_JSON_TMP}" || : > "${SERVICE_JSON_TMP}"
+          # The commit of the revision that gets all visitors, also when a newer one failed or waits.
+          read_live_sha() {
+            gcloud run services describe "${RUN_SERVICE}" --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+              --format=json > "${SERVICE_JSON_TMP}"
+            REVISION="$(jq -r '[.status.traffic[]? | select(.percent == 100) | .revisionName][0] // ""' "${SERVICE_JSON_TMP}")"
+            [[ -n "${REVISION}" ]] || return 1
+            gcloud run revisions describe "${REVISION}" --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" \
+              --format=json | jq -r '.spec.containers[0].image // ""' | sed -nE 's/.*:([0-9a-f]{40})$/\1/p' | grep .
+          }
+          APPROVED_SHA="$(git rev-parse HEAD)"
 
           # A later commit may already be live. It holds this change too, so never go back to the older one.
-          LIVE_SHA="$(jq -r 'select(.status.latestReadyRevisionName == .status.latestCreatedRevisionName)
-            | .spec.template.spec.containers[0].image // ""' "${SERVICE_JSON_TMP}" | sed -nE 's/.*:([0-9a-f]{40})$/\1/p')"
-          if [[ -n "${LIVE_SHA}" && "${LIVE_SHA}" != "$(git rev-parse HEAD)" ]]; then
+          if ! LIVE_SHA="$(read_live_sha)"; then
+            echo "::error::Could not read which commit is live, so nothing was deployed."
+            exit 1
+          fi
+          if [[ "${LIVE_SHA}" != "${APPROVED_SHA}" ]]; then
             git fetch --quiet origin main
             if ! git cat-file -e "${LIVE_SHA}^{commit}" 2>/dev/null; then
               echo "::error::The live commit is not in main's history, so nothing was deployed."
@@ -252,12 +264,18 @@ jobs:
           gcloud "${DEPLOY_ARGS[@]}"
           SERVICE_URL="$(gcloud run services describe "${RUN_SERVICE}" --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" --format='value(status.url)')"
           curl -fsS --max-time 15 "${SERVICE_URL}/api/build-info"
+          # A healthy answer can come from the old revision: check what the visitors get.
+          if [[ "$(read_live_sha)" != "${APPROVED_SHA}" ]]; then
+            echo "::error::The deploy finished, but the approved commit does not get the visitors."
+            exit 1
+          fi
 
   deploy-pages:
     name: Deploy Updated Web Atelier to GitHub Pages
     needs: antigravity-dev
     permissions:
       contents: read
+      deployments: read
       pages: write
       id-token: write
     if: >-
@@ -269,6 +287,10 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # Same queue as deploy-pages.yml.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -276,6 +298,27 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.antigravity-dev.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Look for a later commit that is already live
+        id: live
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Newest first; the first one that succeeded is what the site shows.
+          while read -r DEPLOYMENT_ID LIVE_SHA; do
+            STATE="$(gh api "repos/${REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses?per_page=1" --jq '.[0].state // ""')"
+            [[ "${STATE}" == "success" ]] || continue
+            git fetch --quiet origin main
+            if [[ "${LIVE_SHA}" != "$(git rev-parse HEAD)" ]] && git cat-file -e "${LIVE_SHA}^{commit}" 2>/dev/null \
+              && git merge-base --is-ancestor HEAD "${LIVE_SHA}"; then
+              echo "A later commit that holds this change is already live. Nothing to deploy."
+              echo "newer=true" >> "${GITHUB_OUTPUT}"
+            fi
+            break
+          done < <(gh api "repos/${REPOSITORY}/deployments?environment=github-pages&per_page=10" --jq '.[] | "\(.id) \(.sha)"')
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -284,9 +327,11 @@ jobs:
           cache: 'npm'
 
       - name: Configure GitHub Pages
+        if: steps.live.outputs.newer != 'true'
         uses: actions/configure-pages@v5
 
       - name: Build static web bundle
+        if: steps.live.outputs.newer != 'true'
         env:
           VITE_STATIC_STANDALONE: '1'
         run: |
@@ -297,12 +342,14 @@ jobs:
           touch dist/.nojekyll
 
       - name: Upload GitHub Pages artifact
+        if: steps.live.outputs.newer != 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.live.outputs.newer != 'true'
         uses: actions/deploy-pages@v4
 
   record-deploy:

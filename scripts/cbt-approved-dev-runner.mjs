@@ -1348,6 +1348,8 @@ export async function runApprovedDevPipeline(options = {}) {
             body: JSON.stringify({
               commit_title: `${commitMessage} (#${prNumber})`,
               merge_method: 'squash',
+              // Only the commit that passed the checks: GitHub refuses when the branch has moved.
+              sha: git(['rev-parse', 'HEAD']),
             }),
           },
           15000
@@ -1360,6 +1362,12 @@ export async function runApprovedDevPipeline(options = {}) {
           git(['fetch', 'origin', 'main']);
           git(['rebase', 'origin/main']);
           // The rebased commit is a new one, so it is checked again before it is pushed.
+          const rebasedGate = await verifyGate();
+          if (!rebasedGate.ok) {
+            dropBranch();
+            const reason = `다른 변경과 합친 뒤 검증 단계(${rebasedGate.failedStep})를 통과하지 못해 병합하지 않았습니다.`;
+            return finalizeFailure(reason, reason);
+          }
           const kinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'origin/main..HEAD', repoRoot });
           if (kinds.length > 0) {
             dropBranch();
@@ -1505,7 +1513,8 @@ export async function recordDeployOutcome(options = {}) {
       result: String(options.frontendResult ?? env.FRONTEND_RESULT ?? ''),
     },
   ].filter((target) => target.changed);
-  const deployed = Boolean(commitSha) && targets.length > 0 && targets.every((t) => t.result === 'success');
+  // This run does not deploy the web part of ainvtry.com, so a web change is never confirmed here.
+  const deployed = Boolean(commitSha) && !frontendChanged && targets.length > 0 && targets.every((t) => t.result === 'success');
   const status = deployed ? 'deployed' : 'deploy_unconfirmed';
   const workflowRunUrl = sanitizeHttpUrl(
     env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY && env.GITHUB_RUN_ID
@@ -1534,8 +1543,7 @@ export async function recordDeployOutcome(options = {}) {
   const targetText = targets
     .map((t) => `${t.label}: ${DEPLOY_RESULT_KO[t.result] || '결과를 알 수 없음'}`)
     .join(', ');
-  // This run does not deploy the web part of ainvtry.com, so it must not claim it.
-  const webNote = frontendChanged ? ' · ainvtry.com 웹 화면 반영은 이 실행에서 확인하지 않음' : '';
+  const webNote = frontendChanged ? 'ainvtry.com 웹 화면 반영은 이 실행에서 확인하지 않음' : '';
   const email = renderDevOutcomeEmail({
     report: { ...report, id: reportId },
     status,
@@ -1545,8 +1553,8 @@ export async function recordDeployOutcome(options = {}) {
     workflowRunUrl,
     failureReason: deployed
       ? ''
-      : [commitSha ? '' : '병합 커밋 번호 없음', targetText || '배포할 대상 없음'].filter(Boolean).join(', '),
-    deployedTargets: deployed ? `${targetText}${webNote}` : '',
+      : [commitSha ? '' : '병합 커밋 번호 없음', targetText || '배포할 대상 없음', webNote].filter(Boolean).join(', '),
+    deployedTargets: deployed ? targetText : '',
     ...(frontendChanged ? { liveUrl: String(options.pageUrl ?? env.PAGE_URL ?? '') } : {}),
   });
   await sendOutcomeEmail({

@@ -257,12 +257,11 @@ export function checkHourlyResponse(body, now = new Date()) {
 }
 
 /**
- * The same for the whole call: no connection (curl 6, 7) or a refusal at the door means the server never tried.
+ * The same for the whole call. Without an answer from the server nobody knows whether it already sent this
+ * hour's report, so only its own word that it cannot send ('not_tried') lets the direct script take over.
  * @param {{ httpCode: string, curlExit: string, readBody: () => string, now?: Date }} call
  */
 export function checkHourlyCall({ httpCode, curlExit, readBody, now }) {
-  if (['6', '7'].includes(curlExit)) return 'not_tried';
-  if (curlExit === '0' && ['401', '403', '404'].includes(httpCode)) return 'not_tried';
   if (curlExit !== '0' || httpCode !== '200') throw new Error('UNCONFIRMED_HOURLY_REPORT');
   let body;
   try {

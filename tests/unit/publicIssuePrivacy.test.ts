@@ -182,7 +182,9 @@ describe('CBT reports on GitHub', () => {
     // The deploy jobs run after this step, so a merge must not read as deployed anywhere.
     assert.equal(outcome.status, 'merged');
     assert.equal(outcome.merged, true);
-    assert.deepEqual(JSON.parse(stored[stored.length - 1]), {
+    // On GitHub the run adds its own link.
+    const { workflowRunUrl: _runLink, ...lastState } = JSON.parse(stored[stored.length - 1]);
+    assert.deepEqual(lastState, {
       status: 'in_progress',
       approvalStatus: 'running',
       githubPrUrl: 'https://github.com/o/r/pull/99',
@@ -190,6 +192,7 @@ describe('CBT reports on GitHub', () => {
     assert.match(JSON.parse(email).subject, /병합 완료 \(배포 확인 전\)/);
     assert.match(github[2], /배포는 아직 확인되지 않았습니다/);
     assert.equal(github.length, 4, 'PR, merge, comment, close');
+    assert.equal(JSON.parse(github[1]).sha, git('rev-parse', 'antigravity/cbt-12').trim(), 'merges only the checked commit');
     assert.doesNotMatch(github.join('\n'), PRIVATE);
     assert.match(github[0], /Closes #888/);
     assert.doesNotMatch(git('log', '--format=%B', 'antigravity/cbt-12'), PRIVATE);
