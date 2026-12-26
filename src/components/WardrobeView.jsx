@@ -102,7 +102,7 @@ export default function WardrobeView({
   garments = [],
   wishlistGarments: _wishlistGarments = [],
   realClosets = [],
-  wishlistClosetKey: _wishlistClosetKey = null,
+  wishlistClosetKey = null,
   wardrobeMode = 'real',
   onChangeWardrobeMode,
   onSelectRealCloset,
@@ -412,6 +412,7 @@ export default function WardrobeView({
   const hasActiveFilterOrSearch =
     activeCategory !== 'all' ||
     activeSubPart !== 'all' ||
+    rarityFilter !== 'all' ||
     ownerFilter !== 'all' ||
     searchQuery.trim().length > 0;
 
@@ -792,7 +793,7 @@ export default function WardrobeView({
           {filteredGarments.length === 0 ? (
             <div className="hig-minimal-empty" style={{ gridColumn: '1 / -1' }}>
               <span>
-                {searchQuery.trim()
+                {hasActiveFilterOrSearch
                   ? tx(lang, '검색 조건에 맞는 의류가 없습니다', 'No matching items found')
                   : isWishlistMode
                     ? tx(
@@ -944,12 +945,13 @@ export default function WardrobeView({
         open={addModalOpen}
         activeCloset={targetAddClosetKey}
         realClosetKey={activeCloset}
+        wishlistClosetKey={wishlistClosetKey}
         isWishlistMode={false}
         isSharedCloset={isSharedCloset}
         lang={lang}
         onClose={() => setAddModalOpen(false)}
-        onRegistered={(created, _savedToWishlist, xpAwards) => {
-          onGarmentRegistered?.(created, false, xpAwards);
+        onRegistered={(created, savedToWishlist, xpAwards) => {
+          onGarmentRegistered?.(created, Boolean(savedToWishlist && wishlistClosetKey), xpAwards);
         }}
         showToast={showToast}
       />

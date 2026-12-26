@@ -102,3 +102,20 @@ test('counts every equipped piece including socks and only says Bag included whe
   assert.equal(koWithBag.equippedCount, 6);
   assert.ok(koWithBag.items[2].summary.includes('가방 포함'));
 });
+
+test('says which temperature was compared and never claims the outfit handles it in the headline', () => {
+  const weather = { cityName, currentTemp: -12, feelsLikeTemp: -15 };
+  const outer = { id: 3, name: '패딩', category: 'outer', min_temp: -20 };
+  const thin = { id: 2, name: '코트', category: 'outer', min_temp: -5 };
+  const cold = buildOutfitRationaleNote({ slots: { outer: thin }, weather, lang: 'ko' });
+  assert.match(cold.items[1].summary, /추울 수 있어요/);
+  assert.ok(cold.headline.includes('-12°C(체감 -15°C)'));
+  assert.equal(cold.headline.includes('대응'), false);
+
+  const warm = buildOutfitRationaleNote({ slots: { outer }, weather, lang: 'ko' });
+  assert.match(warm.items[1].summary, /실제 기온과 옷에 적힌 최저 기온을 비교해/);
+  const warmEn = buildOutfitRationaleNote({ slots: { outer }, weather, lang: 'en' });
+  assert.match(warmEn.items[1].summary, /checked against the actual temperature\.$/);
+  const feelsOnly = buildOutfitRationaleNote({ slots: { outer }, weather: { cityName, feelsLikeTemp: -15 }, lang: 'ko' });
+  assert.match(feelsOnly.items[1].summary, /체감온도와 옷에/);
+});

@@ -475,7 +475,7 @@ async function rawNetworkFetchOnce(
   const defaultTimeoutMs = normalizedPath.startsWith('/vton/synthesize')
     ? 120_000
     : normalizedPath === '/auth/onboarding/analyze-photo' ||
-        normalizedPath === '/garments/vision-analyze' ||
+        SERVER_ONLY_LOOKUP_PATHS.has(normalizedPath) ||
         normalizedPath === '/shopping/analyze' ||
         normalizedPath === '/ai/closet-chat' ||
         normalizedPath === '/ai/closet-chat/stream'
@@ -628,6 +628,15 @@ function coerceApiPayload<T>(payload: Record<string, unknown>): T {
  * - Falls back to `handleStandaloneApiFallback` on Capacitor APK / static hosts without Express backend
  */
 const ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE = '연결된 뒤에 기록할 수 있어요.';
+const SERVER_ONLY_LOOKUP_PATHS = new Set([
+  '/garments/vision-analyze',
+  '/garments/web-lookup',
+  '/garments/studio-cutout',
+  '/garments/tag-inspect',
+  '/garments/url-ingest',
+  '/garments/screenshot-ingest',
+]);
+const SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE = '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.';
 
 function normalizeRequestPathname(path: string): string {
   const withSlash = path.startsWith('/') ? path : `/${path}`;
@@ -716,6 +725,9 @@ export async function apiFetch<T = Record<string, unknown>>(
     path === '/garments/vision-analyze' ||
     path === '/garments/web-lookup' ||
     path === '/garments/studio-cutout' ||
+    path === '/garments/tag-inspect' ||
+    path === '/garments/url-ingest' ||
+    path === '/garments/screenshot-ingest' ||
     path === '/shopping/analyze' ||
     path === '/shopping-check' ||
     path === '/vton/preview' ||
@@ -918,6 +930,31 @@ export async function apiFetch<T = Record<string, unknown>>(
           return coerceApiPayload<T>({ ok: false, logged: false });
         }
         throw err;
+      }
+    }
+    if (SERVER_ONLY_LOOKUP_PATHS.has(path)) {
+      if (isBrowserOffline) {
+        throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
+          status: 0,
+          isBackendUnavailable: true,
+        });
+      }
+      try {
+        return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+      } catch (err) {
+        if (options.signal?.aborted) {
+          throw err;
+        }
+        if (
+          err instanceof ApiError &&
+          (err.isTimeout || !isNetworkOrBackendUnavailable(err) || err.data !== undefined)
+        ) {
+          throw err;
+        }
+        throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
+          status: err instanceof ApiError ? err.status ?? 0 : 0,
+          isBackendUnavailable: true,
+        });
       }
     }
     if (isBrowserOffline) {
