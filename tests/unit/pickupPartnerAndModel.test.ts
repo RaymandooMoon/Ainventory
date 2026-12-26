@@ -158,7 +158,10 @@ describe('server/pickupPartners — adapter contract and test adapter', () => {
 
       // Verify PII is never stored in pickup_partner_test_jobs and never logged.
       const rawJobs = await db.prepare('SELECT * FROM pickup_partner_test_jobs').all();
-      const serialized = JSON.stringify(rawJobs);
+      // A random job number can hold four of the same digits by chance, so it is taken out first.
+      const serialized = JSON.stringify(rawJobs)
+        .replaceAll(submitted.partnerRef, '')
+        .replaceAll(completedJob.partnerRef, '');
       assert.equal(serialized.includes(secretAddress), false);
       assert.equal(serialized.includes('4444'), false);
       assert.equal(serialized.includes('4321'), false);
