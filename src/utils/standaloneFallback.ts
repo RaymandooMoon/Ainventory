@@ -45,6 +45,8 @@ const LOCAL_SESSION_KEY = 'ainventory_standalone_session_v1';
 const LOCAL_CUSTOM_GARMENTS_KEY = 'ainventory_standalone_custom_garments_v1';
 const LOCAL_PROFILE_HANDEDNESS_KEY = 'ainventory_server_handedness_v1';
 const LOCAL_PROFILE_SAVED_KEY = 'ainventory_standalone_profile_saved_v1';
+const LOCAL_PROFILE_OWNER_KEY = 'ainventory_standalone_profile_owner_v1';
+const AUTH_TOKEN_STORAGE_KEY = 'ainventory_auth_token';
 
 interface StoredStandaloneUser extends UserProfile {
   passwordHash?: string;
@@ -785,7 +787,18 @@ function sanitizeUser(u: StoredStandaloneUser | null | undefined): UserProfile |
   return copy;
 }
 
-function getActiveSessionUser(): UserProfile | null {
+function clearStandaloneProfileKeys(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(LOCAL_PROFILE_HANDEDNESS_KEY);
+    localStorage.removeItem(LOCAL_PROFILE_SAVED_KEY);
+    localStorage.removeItem(LOCAL_PROFILE_OWNER_KEY);
+  } catch {
+    // ignore storage remove error
+  }
+}
+
+function readStoredStandaloneSessionRaw(): UserProfile | null {
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(LOCAL_SESSION_KEY);
@@ -797,16 +810,110 @@ function getActiveSessionUser(): UserProfile | null {
   return null;
 }
 
+function getHeaderValueCaseInsensitive(
+  headers: Record<string, string> | undefined,
+  targetName: string
+): string {
+  if (!headers) return '';
+  const targetLower = targetName.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === targetLower && typeof v === 'string') {
+      return v.trim();
+    }
+  }
+  return '';
+}
+
+function resolveCallerBearerToken(headers?: Record<string, string>): string {
+  const authHeader = getHeaderValueCaseInsensitive(headers, 'authorization');
+  if (authHeader) {
+    return authHeader.replace(/^Bearer\s+/i, '').trim();
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return String(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '').trim();
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return '';
+}
+
+function doesTokenMatchSessionUser(token: string, user: UserProfile): boolean {
+  if (!token) return true;
+  if (!token.startsWith('standalone')) return false;
+  const tokIdMatch = token.match(/^standalone_tok_(\d+)_/);
+  if (tokIdMatch) return Number(tokIdMatch[1]) === Number(user.id);
+  const regIdMatch = token.match(/^standalone_reg_(\d+)$/);
+  if (regIdMatch) return Number(regIdMatch[1]) === Number(user.id);
+  if (token.startsWith('standalone_site_demo_')) {
+    return user.role === 'site_demo' || user.username === 'site_demo';
+  }
+  if (token.startsWith('standalone_apple_')) {
+    return String(user.username || '').startsWith('apple_');
+  }
+  if (token.startsWith('standalone_google_')) {
+    return String(user.username || '').startsWith('google_');
+  }
+  if (token.startsWith('standalone-')) {
+    const prefixLen = 'standalone-'.length;
+    const lastDash = token.lastIndexOf('-');
+    if (lastDash > prefixLen && /^\d+$/.test(token.slice(lastDash + 1))) {
+      return String(user.username || '') === token.slice(prefixLen, lastDash);
+    }
+  }
+  return false;
+}
+
+function getActiveSessionUser(headers?: Record<string, string>): UserProfile | null {
+  if (getHeaderValueCaseInsensitive(headers, 'x-demo-mode') === 'sample') {
+    return null;
+  }
+  const stored = readStoredStandaloneSessionRaw();
+  if (!stored) return null;
+  const token = resolveCallerBearerToken(headers);
+  if (token && !doesTokenMatchSessionUser(token, stored)) {
+    return null;
+  }
+  return stored;
+}
+
 function setActiveSessionUser(user: StoredStandaloneUser | UserProfile | null): void {
   try {
     if (typeof localStorage === 'undefined') return;
     if (user) {
-      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(sanitizeUser(user as StoredStandaloneUser)));
+      const prev = readStoredStandaloneSessionRaw();
+      const next = sanitizeUser(user as StoredStandaloneUser)!;
+      if (
+        prev &&
+        (String(prev.id) !== String(next.id) || String(prev.username || '') !== String(next.username || ''))
+      ) {
+        clearStandaloneProfileKeys();
+      }
+      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(next));
     } else {
       localStorage.removeItem(LOCAL_SESSION_KEY);
+      clearStandaloneProfileKeys();
     }
   } catch {
     // ignore
+  }
+}
+
+function resolveStandaloneProfileOwner(
+  sessionUser: UserProfile | null,
+  headerKey: string
+): string {
+  return sessionUser ? `user:${sessionUser.id}` : `guest:${headerKey || 'default'}`;
+}
+
+function isStoredProfileOwnerMatch(expectedOwner: string): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const storedOwner = String(localStorage.getItem(LOCAL_PROFILE_OWNER_KEY) || '').trim();
+    return Boolean(storedOwner) && storedOwner === expectedOwner;
+  } catch {
+    return false;
   }
 }
 
@@ -1473,7 +1580,7 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/auth/providers' && method === 'GET') {
-    const u = getActiveSessionUser();
+    const u = getActiveSessionUser(options?.headers);
     if (!u) {
       throw createHttpError('로그인이 필요합니다.', 401);
     }
@@ -1488,7 +1595,7 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/auth/me' && method === 'GET') {
-    const u = getActiveSessionUser();
+    const u = getActiveSessionUser(options?.headers);
     if (!u) {
       throw createHttpError('로그인이 필요합니다.', 401);
     }
@@ -1501,7 +1608,7 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/auth/cbt-upgrade-premium' && method === 'POST') {
-    const activeUser = getActiveSessionUser();
+    const activeUser = getActiveSessionUser(options?.headers);
     if (!activeUser || activeUser.isSampleDemo) {
       throw createHttpError('로그인이 필요합니다.', 401);
     }
@@ -1531,7 +1638,7 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/auth/password' && (method === 'POST' || method === 'PUT')) {
-    const activeUser = getActiveSessionUser();
+    const activeUser = getActiveSessionUser(options?.headers);
     if (!activeUser || activeUser.isSampleDemo) {
       throw createHttpError('로그인이 필요합니다.', 401);
     }
@@ -1576,7 +1683,10 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/auth/closet-setup' && method === 'POST') {
-    const u = getActiveSessionUser() || sanitizeUser(DEFAULT_STANDALONE_USERS[0])!;
+    const u = getActiveSessionUser(options?.headers);
+    if (!u) {
+      throw createHttpError('로그인이 필요합니다.', 401);
+    }
     const updated: UserProfile = {
       ...u,
       closetName: String(body.closet_name || body.closetName || '내 옷장'),
@@ -1589,7 +1699,10 @@ export async function handleStandaloneApiFallback(
     (pathname === '/auth/profile-setup' || pathname === '/auth/profile') &&
     (method === 'POST' || method === 'PATCH')
   ) {
-    const u = getActiveSessionUser() || sanitizeUser(DEFAULT_STANDALONE_USERS[0])!;
+    const u = getActiveSessionUser(options?.headers);
+    if (!u) {
+      throw createHttpError('로그인이 필요합니다.', 401);
+    }
     const pcKey = String(body.personal_color || body.personalColor || u.personalColor || 'autumn_warm');
     const pcLabels = getPersonalColorLabels(pcKey);
     const rawHandedness = body.handedness ?? body.dominant_hand ?? body.dominantHand;
@@ -1630,6 +1743,7 @@ export async function handleStandaloneApiFallback(
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(LOCAL_PROFILE_HANDEDNESS_KEY, resolvedHandedness);
         localStorage.setItem(LOCAL_PROFILE_SAVED_KEY, '1');
+        localStorage.setItem(LOCAL_PROFILE_OWNER_KEY, `user:${updated.id}`);
       }
     } catch {
       // ignore storage write error
@@ -1638,7 +1752,7 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/profile/config') {
-    const sessionUser = getActiveSessionUser();
+    const sessionUser = getActiveSessionUser(options?.headers);
     const headerKey = String(
       options?.headers?.['X-Profile-Key'] ||
         options?.headers?.['x-profile-key'] ||
@@ -1646,11 +1760,20 @@ export async function handleStandaloneApiFallback(
         body.profileKey ||
         (sessionUser ? `user:${sessionUser.id}` : 'default')
     );
+    if (headerKey.startsWith('user:')) {
+      if (!sessionUser) {
+        throw createHttpError('로그인이 필요합니다.', 401);
+      }
+      if (headerKey !== `user:${sessionUser.id}`) {
+        throw createHttpError('다른 사용자의 프로필 설정에는 접근할 수 없습니다.', 403);
+      }
+    }
+    const profileOwnerKey = resolveStandaloneProfileOwner(sessionUser, headerKey);
     if (method === 'GET') {
       let storedHand = sessionUser?.handedness || sessionUser?.dominantHand || null;
       let hasStoredRecord = false;
       try {
-        if (typeof localStorage !== 'undefined') {
+        if (typeof localStorage !== 'undefined' && isStoredProfileOwnerMatch(profileOwnerKey)) {
           const fromStorage = localStorage.getItem(LOCAL_PROFILE_HANDEDNESS_KEY);
           if (fromStorage) storedHand = fromStorage;
           hasStoredRecord = localStorage.getItem(LOCAL_PROFILE_SAVED_KEY) === '1';
@@ -1688,6 +1811,7 @@ export async function handleStandaloneApiFallback(
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(LOCAL_PROFILE_HANDEDNESS_KEY, handedness);
           localStorage.setItem(LOCAL_PROFILE_SAVED_KEY, '1');
+          localStorage.setItem(LOCAL_PROFILE_OWNER_KEY, profileOwnerKey);
         }
       } catch {
         // ignore storage write error
@@ -1716,7 +1840,7 @@ export async function handleStandaloneApiFallback(
   }
 
   if (pathname === '/auth/account' && method === 'DELETE') {
-    const u = getActiveSessionUser();
+    const u = getActiveSessionUser(options?.headers);
     if (u) {
       const next = loadUsers().filter((item) => item.username !== u.username);
       saveUsers(next);
@@ -1748,7 +1872,7 @@ export async function handleStandaloneApiFallback(
   }
 
   // ---------------- DATA ENDPOINTS ----------------
-  const activeUser = getActiveSessionUser();
+  const activeUser = getActiveSessionUser(options?.headers);
   const closet = String(
     params.get('closet') || body.closet_owner || activeUser?.defaultCloset || 'sample'
   );
