@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Check, Gem, Gift, Lock, Sparkles, Store } from 'lucide-react';
 import {
   GUARANTEED_PRISM_TIERS,
@@ -83,7 +83,7 @@ function filterAndSortInventory(filterKey, unlockedSet, ownedCounts) {
   return withCounts.map((entry) => entry.bg);
 }
 
-function SynthesisPrismVault({ lang, guaranteedPrisms, disabled, onUsePrism }) {
+function SynthesisPrismVault({ lang, guaranteedPrisms, disabled, pendingAction, onUsePrism }) {
   return (
     <section
       className="stage-prism-vault"
@@ -98,8 +98,8 @@ function SynthesisPrismVault({ lang, guaranteedPrisms, disabled, onUsePrism }) {
         <span className="stage-prism-vault-note">
           {tx(
             lang,
-            '동일 배경 10개마다 상위 기본 등급 프리즘 1개 생성',
-            'Every 10 copies of a stage craft 1 higher base-tier prism'
+            '같은 배경 10개마다 상위 기본 등급 프리즘 1개가 생겨요 (S, S+는 S 프리즘)',
+            'Every 10 copies of a stage craft 1 higher base-tier prism (S and S+ give an S prism)'
           )}
         </span>
       </div>
@@ -108,6 +108,7 @@ function SynthesisPrismVault({ lang, guaranteedPrisms, disabled, onUsePrism }) {
         {GUARANTEED_PRISM_TIERS.map((tier) => {
           const count = Math.max(0, Math.floor(Number(guaranteedPrisms?.[tier]) || 0));
           const hasStock = count > 0;
+          const isThisPending = pendingAction === `prism:${tier}`;
           const meta = PRISM_SLOT_META[tier];
           const tierSlug = tier.toLowerCase();
           return (
@@ -140,10 +141,15 @@ function SynthesisPrismVault({ lang, guaranteedPrisms, disabled, onUsePrism }) {
                 type="button"
                 data-prism-use-btn={tier}
                 disabled={disabled || !hasStock}
+                aria-busy={isThisPending ? 'true' : undefined}
                 className={`btn ${hasStock ? 'btn-primary' : 'btn-secondary'} btn-sm stage-prism-use-btn`}
                 onClick={() => onUsePrism(tier)}
               >
-                <span>{tx(lang, '사용하기', 'Use Prism')}</span>
+                <span>
+                  {isThisPending
+                    ? tx(lang, '확인 중...', 'Confirming...')
+                    : tx(lang, '사용하기', 'Use Prism')}
+                </span>
               </button>
             </div>
           );
@@ -267,12 +273,19 @@ export default function StoreModal({
   const [activeBatch, setActiveBatch] = useState(null);
   const [lastOutcome, setLastOutcome] = useState(null);
   const [inventoryFilter, setInventoryFilter] = useState('all');
+  const [pendingAction, setPendingAction] = useState(null);
+  const [storeError, setStoreError] = useState('');
+  const drawInFlightRef = useRef(false);
+  const openRef = useRef(open);
+  const isBusy = pendingAction !== null;
 
   useEffect(() => {
+    openRef.current = open;
     if (!open) {
       setPortalOpen(false);
       setActiveOutcome(null);
       setActiveBatch(null);
+      setStoreError('');
     }
   }, [open]);
 
@@ -294,12 +307,7 @@ export default function StoreModal({
     [inventoryFilter, unlockedSet, economyState?.ownedCounts]
   );
 
-  const launchCinematicOutcome = (res) => {
-    if (!res) return;
-    if (!res.ok) {
-      triggerHaptic('warning');
-      return;
-    }
+  const applySingleOutcome = (res) => {
     triggerHaptic('selection');
     setActiveBatch(null);
     setActiveOutcome(res);
@@ -307,16 +315,8 @@ export default function StoreModal({
     setPortalOpen(true);
   };
 
-  const handleTriggerDraw = () => {
-    unlockGachaAudio();
-    launchCinematicOutcome(onPerformDraw?.());
-  };
-
-  const handleTriggerMultiDraw = () => {
-    unlockGachaAudio();
-    const res = onPerformMultiDraw?.();
-    if (!res) return;
-    if (!res.ok || !res.highlightOutcome) {
+  const applyMultiOutcome = (res) => {
+    if (!res.highlightOutcome) {
       triggerHaptic('warning');
       return;
     }
@@ -331,10 +331,76 @@ export default function StoreModal({
     setPortalOpen(true);
   };
 
-  const handleUsePrism = (prismTier) => {
-    unlockGachaAudio();
-    launchCinematicOutcome(onConsumePrism?.(prismTier));
+  const handleActionFailure = (res) => {
+    triggerHaptic('warning');
+    setPortalOpen(false);
+    setActiveOutcome(null);
+    setActiveBatch(null);
+    if (res?.errorMessage) {
+      setStoreError(res.errorMessage);
+    } else if (res?.txStatus === 'unreachable') {
+      setStoreError(
+        tx(
+          lang,
+          '서버에 연결하지 못해 결과를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
+          'Could not reach the server to confirm this result. Please check your connection and try again.'
+        )
+      );
+    } else if (res?.txStatus === 'refused') {
+      setStoreError(
+        tx(
+          lang,
+          '서버가 요청을 받아들이지 않아 아무것도 쓰지 않았어요. 최신 상태로 되돌렸어요.',
+          'The server did not accept this request, so nothing was used. Your state has been restored to the server state.'
+        )
+      );
+    }
   };
+
+  const runStoreAction = (actionKey, invokeAction, onAccepted) => {
+    if (drawInFlightRef.current) return;
+    unlockGachaAudio();
+    const maybeResult = invokeAction?.();
+    if (!maybeResult) return;
+    if (typeof maybeResult.then !== 'function') {
+      setStoreError('');
+      if (!maybeResult.ok) {
+        handleActionFailure(maybeResult);
+        return;
+      }
+      onAccepted(maybeResult);
+      return;
+    }
+    drawInFlightRef.current = true;
+    setPendingAction(actionKey);
+    setStoreError('');
+    Promise.resolve(maybeResult)
+      .then((res) => {
+        if (!openRef.current || !res) return;
+        if (!res.ok) {
+          handleActionFailure(res);
+          return;
+        }
+        onAccepted(res);
+      })
+      .catch(() => {
+        if (!openRef.current) return;
+        handleActionFailure({ txStatus: 'unreachable' });
+      })
+      .finally(() => {
+        drawInFlightRef.current = false;
+        setPendingAction(null);
+      });
+  };
+
+  const handleTriggerDraw = () =>
+    runStoreAction('single', () => onPerformDraw?.(), applySingleOutcome);
+
+  const handleTriggerMultiDraw = () =>
+    runStoreAction('multi', () => onPerformMultiDraw?.(), applyMultiOutcome);
+
+  const handleUsePrism = (prismTier) =>
+    runStoreAction(`prism:${prismTier}`, () => onConsumePrism?.(prismTier), applySingleOutcome);
 
   const handleEquipFromPortal = (backgroundId) => {
     triggerHaptic('selection');
@@ -433,11 +499,31 @@ export default function StoreModal({
             </div>
           </div>
 
+          {storeError ? (
+            <div
+              role="alert"
+              aria-live="assertive"
+              data-store-error="true"
+              style={{
+                padding: '10px 12px',
+                borderRadius: '12px',
+                fontSize: '0.82rem',
+                lineHeight: 1.45,
+                color: 'var(--ink-primary, #f5f5f7)',
+                background: 'rgba(220, 38, 38, 0.12)',
+                border: '1px solid rgba(220, 38, 38, 0.4)',
+              }}
+            >
+              {storeError}
+            </div>
+          ) : null}
+
           {/* Guaranteed Synthesis Prism Vault */}
           <SynthesisPrismVault
             lang={lang}
             guaranteedPrisms={guaranteedPrisms}
-            disabled={portalOpen}
+            disabled={portalOpen || isBusy}
+            pendingAction={pendingAction}
             onUsePrism={handleUsePrism}
           />
 
@@ -471,8 +557,8 @@ export default function StoreModal({
                 <p>
                   {tx(
                     lang,
-                    `매일 1회 무료 뽑기와 출석으로 모은 i 코인으로 ${STAGE_BACKGROUNDS.length}종의 배경을 수집하세요. 10연속 뽑기는 10% 할인된 ${STORE_MULTI_DRAW_COST_I} i로 이용할 수 있고, 같은 배경 10개마다 상위 기본 등급 확정 프리즘이 생깁니다.`,
-                    `Claim 1 free draw each day or spend i coins to collect all ${STAGE_BACKGROUNDS.length} backdrops. Draw 10× for ${STORE_MULTI_DRAW_COST_I} i (10% off), and every 10 copies of a stage craft a higher base-tier Guaranteed Prism.`
+                    `매일 1회 무료 뽑기와 출석으로 모은 i 코인으로 ${STAGE_BACKGROUNDS.length}종의 배경을 모아 보세요. 10연속 뽑기는 10% 할인된 ${STORE_MULTI_DRAW_COST_I} i로 이용할 수 있고, 같은 배경 10개마다 상위 기본 등급 확정 프리즘이 생겨요 (S, S+는 S 프리즘).`,
+                    `Claim 1 free draw each day or spend i coins to collect all ${STAGE_BACKGROUNDS.length} backdrops. Draw 10× for ${STORE_MULTI_DRAW_COST_I} i (10% off), and every 10 copies of a stage craft a higher base-tier Guaranteed Prism (S and S+ give an S prism).`
                   )}
                 </p>
               </div>
@@ -481,8 +567,10 @@ export default function StoreModal({
             <div className="stage-store-action-footer">
               <div className="stage-store-odds-row tabular-nums" aria-label="Drop rates">
                 {(['S', 'A', 'B', 'C']).map((t) => {
+                  const plusTier =
+                    t === 'S' ? 'S+' : t === 'A' ? 'A+' : t === 'B' ? 'B+' : null;
                   const plusEligible =
-                    t !== 'C' && isPlusTierEligibleForDraw(`${t}+`, unlockedSet);
+                    plusTier !== null && isPlusTierEligibleForDraw(plusTier, unlockedSet);
                   return (
                     <span key={t} className={`stage-odds-chip is-tier-${t.toLowerCase()}`}>
                       <strong>{plusEligible ? `${t}/${t}+` : t}</strong> {TIER_DROP_RATES[t]}%
@@ -495,13 +583,19 @@ export default function StoreModal({
                 <button
                   type="button"
                   data-store-draw-btn="true"
-                  disabled={portalOpen || (!freeAvailable && !canPaidDraw)}
+                  disabled={portalOpen || isBusy || (!freeAvailable && !canPaidDraw)}
+                  aria-busy={pendingAction === 'single' ? 'true' : undefined}
                   className={`btn btn-primary stage-store-draw-btn tabular-nums ${
                     freeAvailable ? 'is-free-draw' : ''
                   }`}
                   onClick={handleTriggerDraw}
                 >
-                  {freeAvailable ? (
+                  {pendingAction === 'single' ? (
+                    <>
+                      <Sparkles size={16} aria-hidden="true" />
+                      <span>{tx(lang, '확인 중...', 'Confirming...')}</span>
+                    </>
+                  ) : freeAvailable ? (
                     <>
                       <Gift size={16} aria-hidden="true" />
                       <span>{tx(lang, '오늘의 무료 뽑기 (0 i)', 'Free Daily Draw (0 i)')}</span>
@@ -524,25 +618,30 @@ export default function StoreModal({
                   <button
                     type="button"
                     data-store-multi-draw-btn="true"
-                    disabled={portalOpen || !canMultiDraw}
+                    disabled={portalOpen || isBusy || !canMultiDraw}
+                    aria-busy={pendingAction === 'multi' ? 'true' : undefined}
                     className="btn btn-secondary stage-store-multi-draw-btn tabular-nums"
                     onClick={handleTriggerMultiDraw}
                   >
                     <Sparkles size={15} aria-hidden="true" />
                     <span>
-                      {tx(
-                        lang,
-                        `10연속 뽑기 · ${STORE_MULTI_DRAW_COST_I} i`,
-                        `Draw 10× · ${STORE_MULTI_DRAW_COST_I} i`
-                      )}
+                      {pendingAction === 'multi'
+                        ? tx(lang, '확인 중...', 'Confirming...')
+                        : tx(
+                            lang,
+                            `10연속 뽑기 · ${STORE_MULTI_DRAW_COST_I} i`,
+                            `Draw 10× · ${STORE_MULTI_DRAW_COST_I} i`
+                          )}
                     </span>
-                    <span className="stage-store-discount-badge">
-                      {tx(lang, '10% 할인', '10% OFF')}
-                    </span>
+                    {pendingAction !== 'multi' ? (
+                      <span className="stage-store-discount-badge">
+                        {tx(lang, '10% 할인', '10% OFF')}
+                      </span>
+                    ) : null}
                   </button>
                 ) : null}
 
-                {!portalOpen && !freeAvailable && !canPaidDraw && (
+                {!portalOpen && !isBusy && !freeAvailable && !canPaidDraw && (
                   <button
                     type="button"
                     data-store-go-calendar="true"
@@ -573,8 +672,8 @@ export default function StoreModal({
             <span className="tabular-nums">
               {tx(
                 lang,
-                '동일 배경 10개 수집 시 상위 기본 등급 확정 프리즘 변환',
-                '10 copies of a stage craft a higher base-tier Guaranteed Prism'
+                '같은 배경 10개를 모으면 상위 기본 등급 확정 프리즘으로 바뀌어요 (S, S+는 S 프리즘)',
+                '10 copies of a stage craft a higher base-tier Guaranteed Prism (S and S+ give an S prism)'
               )}
             </span>
           </div>
