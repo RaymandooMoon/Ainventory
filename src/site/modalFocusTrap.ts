@@ -120,6 +120,7 @@ export function isFocusOutsideElements(
 interface ModalLayerEntry {
   readonly id: number;
   readonly priority: number;
+  readonly getContainer?: () => ContainsLike | null;
 }
 
 const activeModalLayers: ModalLayerEntry[] = [];
@@ -130,25 +131,34 @@ export interface ModalLayerHandle {
   readonly dispose: () => void;
 }
 
-export function registerModalLayer(priority: number): ModalLayerHandle {
-  const entry: ModalLayerEntry = { id: nextModalLayerId++, priority };
+function topModalLayer(): ModalLayerEntry | null {
+  return activeModalLayers.reduce<ModalLayerEntry | null>(
+    (top, layer) =>
+      !top || layer.priority > top.priority || (layer.priority === top.priority && layer.id > top.id)
+        ? layer
+        : top,
+    null
+  );
+}
+
+/** Focuses an element only while no other dialog covers it: a late answer must not pull focus below. */
+export function focusInTopLayer(el: RestorableFocusLike | null | undefined): boolean {
+  if (!el || !el.isConnected) return false;
+  const cover = topModalLayer()?.getContainer?.();
+  if (cover && !cover.contains(el as unknown as Node)) return false;
+  el.focus();
+  return true;
+}
+
+export function registerModalLayer(
+  priority: number,
+  getContainer?: () => ContainsLike | null
+): ModalLayerHandle {
+  const entry: ModalLayerEntry = { id: nextModalLayerId++, priority, getContainer };
   activeModalLayers.push(entry);
 
   return {
-    isTop: () => {
-      if (activeModalLayers.length === 0) return false;
-      let top = activeModalLayers[0];
-      for (let i = 1; i < activeModalLayers.length; i += 1) {
-        const candidate = activeModalLayers[i];
-        if (
-          candidate.priority > top.priority ||
-          (candidate.priority === top.priority && candidate.id > top.id)
-        ) {
-          top = candidate;
-        }
-      }
-      return top.id === entry.id;
-    },
+    isTop: () => topModalLayer()?.id === entry.id,
     dispose: () => {
       const idx = activeModalLayers.findIndex((item) => item.id === entry.id);
       if (idx >= 0) {
@@ -170,7 +180,7 @@ export function createModalKeydownController(options: ModalKeydownOptions): {
   readonly onKeyDown: (e: FocusKeyEventLike) => void;
   readonly dispose: () => void;
 } {
-  const layer = registerModalLayer(options.priority);
+  const layer = registerModalLayer(options.priority, options.getContainer);
 
   const onKeyDown = (e: FocusKeyEventLike) => {
     if (!layer.isTop()) return;

@@ -14,8 +14,8 @@ import { triggerHaptic } from '../utils/nativeBridge.ts';
 import {
   MODAL_LAYER_PRIORITY,
   createModalKeydownController,
+  focusInTopLayer,
   resolveNewsletterFocusTarget,
-  restoreFocusSafely,
   type NewsletterFocusState,
 } from './modalFocusTrap.ts';
 import {
@@ -104,13 +104,13 @@ export function SiteNewsletterForm({
 
   useEffect(() => {
     if (autoFocusEmail && !savedSub && !pendingVerify) {
-      inputRef.current?.focus();
+      focusInTopLayer(inputRef.current);
     }
   }, [autoFocusEmail, savedSub, pendingVerify]);
 
   useEffect(() => {
     if (pendingVerify) {
-      otpInputRef.current?.focus();
+      focusInTopLayer(otpInputRef.current);
     }
   }, [pendingVerify]);
 
@@ -123,11 +123,11 @@ export function SiteNewsletterForm({
     const target = resolveNewsletterFocusTarget(prevFocusStateRef.current, nextState);
     prevFocusStateRef.current = nextState;
     if (target === 'done_heading') {
-      doneHeadingRef.current?.focus();
+      focusInTopLayer(doneHeadingRef.current);
     } else if (target === 'unsub_heading') {
-      unsubHeadingRef.current?.focus();
+      focusInTopLayer(unsubHeadingRef.current);
     } else if (target === 'notice') {
-      noticeRef.current?.focus();
+      focusInTopLayer(noticeRef.current);
     }
   }, [savedSub, unsubRequestSent, unsubTargetEmail]);
 
@@ -165,7 +165,7 @@ export function SiteNewsletterForm({
     const normalized = normalizeClientEmail(email);
     if (!normalized) {
       setErrorMsg(copy.invalidEmailError);
-      inputRef.current?.focus();
+      focusInTopLayer(inputRef.current);
       return;
     }
     if (!consent) {
@@ -228,7 +228,7 @@ export function SiteNewsletterForm({
     const cleanCode = otpCode.replace(/\D+/g, '').slice(0, 6);
     if (cleanCode.length !== 6) {
       setErrorMsg(copy.invalidCodeError);
-      otpInputRef.current?.focus();
+      focusInTopLayer(otpInputRef.current);
       return;
     }
 
@@ -315,7 +315,7 @@ export function SiteNewsletterForm({
       setNowTs(now);
       setOtpCode('');
       setNoticeMsg(copy.resentNotice);
-      otpInputRef.current?.focus();
+      focusInTopLayer(otpInputRef.current);
     } else if (result.status === 'already_subscribed') {
       setPendingVerify(null);
       setSavedSub({
@@ -418,7 +418,7 @@ export function SiteNewsletterForm({
     const normalized = normalizeClientEmail(email);
     if (!normalized) {
       setErrorMsg(copy.invalidEmailError);
-      inputRef.current?.focus();
+      focusInTopLayer(inputRef.current);
       return;
     }
     await runUnsubscribeRequest(normalized, false);
@@ -931,7 +931,7 @@ export default function SiteNewsletterModal({
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && prev.isConnected) {
-        window.requestAnimationFrame(() => restoreFocusSafely(prev));
+        window.requestAnimationFrame(() => focusInTopLayer(prev));
       }
     };
   }, [isOpen]);

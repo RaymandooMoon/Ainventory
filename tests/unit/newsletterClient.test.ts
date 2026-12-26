@@ -4,8 +4,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   getNewsletterErrorMessage,
+  resendNewsletterVerification,
   resolveNewsletterEndpoints,
   subscribeToNewsletter,
+  unsubscribeFromNewsletter,
   verifyNewsletterEmail,
   type NewsletterErrorCopy,
 } from '../../src/site/newsletterClient.ts';
@@ -347,5 +349,41 @@ describe('Newsletter Client Double Opt-In Resilience, CSV Export & Cloudflare Wo
     assert.ok(getNewsletterErrorMessage({ code: 'NEWSLETTER_STORAGE_FAILED' }, 'en', enCopy).includes('not saved'));
     assert.ok(getNewsletterErrorMessage({ code: 'UPSTREAM_UNAVAILABLE', error: '한글' }, 'en', enCopy).includes('not saved'));
     assert.ok(getNewsletterErrorMessage({ code: 'SERVER_ERROR' }, 'ko', koCopy).includes('저장되지 않았어요'));
+  });
+
+  it('says saved, subscribed or unsubscribed only when that really happened', async () => {
+    const email = 'reader@example.com';
+    const options = (reply: unknown) => ({
+      hostnameOverride: 'ainvtry.com',
+      fetchImpl: (async () => {
+        if (reply === 'offline') throw new TypeError('Network down');
+        return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch,
+    });
+    const params = { email, consent: true, lang: 'ko', source: 'site_modal' } as const;
+    const failed = { ok: false, code: 'SERVER_ERROR' };
+    for (const reply of [{ ok: true }, { ok: true, status: 'ready' }]) {
+      assert.deepEqual(await subscribeToNewsletter(params, options(reply)), failed);
+      assert.deepEqual(await verifyNewsletterEmail({ email, code: '123456' }, options(reply)), failed);
+      assert.deepEqual(await resendNewsletterVerification(params, options(reply)), failed);
+      assert.deepEqual(await unsubscribeFromNewsletter(email, options(reply)), failed);
+    }
+    assert.equal((await unsubscribeFromNewsletter(email, options({ ok: true, status: 'unsubscribed' }))).ok, true);
+
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const storage = (setItem: () => void) => ({ getItem: () => null, setItem, removeItem: () => {} });
+    const saveWith = async (setItem: () => void) => {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true, writable: true, value: { localStorage: storage(setItem), sessionStorage: storage(() => {}) },
+      });
+      try {
+        return await subscribeToNewsletter(params, options('offline'));
+      } finally {
+        if (descriptor) Object.defineProperty(globalThis, 'window', descriptor);
+        else delete (globalThis as { window?: unknown }).window;
+      }
+    };
+    assert.deepEqual(await saveWith(() => {}), { ok: true, status: 'offline_saved', email });
+    assert.deepEqual(await saveWith(() => { throw new Error('QuotaExceededError'); }), { ok: false, code: 'DEVICE_STORAGE_FAILED' });
   });
 });

@@ -37,7 +37,7 @@ export async function fetchInvestorBrief(
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { ok?: boolean; brief?: InvestorBriefData } | null;
-    if (data?.ok && data.brief) {
+    if (data?.ok === true && data.brief) {
       return data.brief;
     }
     return null;
@@ -52,7 +52,9 @@ export async function lockInvestorSession(fetchImpl: typeof fetch = fetch): Prom
       method: 'POST',
       credentials: 'same-origin',
     });
-    return res.ok;
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean } | null;
+    return data?.ok === true;
   } catch {
     return false;
   }

@@ -371,6 +371,8 @@ export function AboutStageHud({
   const [investorUnlockError, setInvestorUnlockError] = useState<string>('');
   const [investorGateConfigured, setInvestorGateConfigured] = useState<boolean>(true);
   const journeyIdxRef = useRef<number>(interaction.aboutJourneyIndex);
+  // Locking makes every answer that is still on its way out of date.
+  const investorAccessRef = useRef(0);
 
   useEffect(() => {
     journeyIdxRef.current = interaction.aboutJourneyIndex;
@@ -379,24 +381,26 @@ export function AboutStageHud({
   useEffect(() => {
     if (interaction.aboutSubtab !== 'founder') return undefined;
     let cancelled = false;
+    const access = investorAccessRef.current;
+    const isStale = () => cancelled || access !== investorAccessRef.current;
     void (async () => {
       try {
         const res = await fetch('/api/investor/status', { credentials: 'same-origin' });
-        if (!res.ok || cancelled) return;
+        if (!res.ok || isStale()) return;
         const data = (await res.json()) as {
           ok?: boolean;
           unlocked?: boolean;
           configured?: boolean;
         };
-        if (cancelled) return;
+        if (isStale()) return;
         if (typeof data.configured === 'boolean') {
           setInvestorGateConfigured(data.configured);
         }
         if (data.unlocked) {
           const brief = await fetchInvestorBrief(lang);
-          if (cancelled) return;
+          if (isStale()) return;
+          setInvestorBrief(brief);
           if (brief) {
-            setInvestorBrief(brief);
             setInvestorUnlockError('');
           } else {
             setInvestorUnlockError(getInvestorBriefLoadError(lang, false));
@@ -440,7 +444,9 @@ export function AboutStageHud({
         triggerHaptic('selection');
         setInvestorPasscode('');
         setInvestorLabel('');
+        const access = investorAccessRef.current;
         const brief = await fetchInvestorBrief(lang);
+        if (access !== investorAccessRef.current) return;
         if (brief) {
           setInvestorBrief(brief);
           setInvestorUnlockError('');
@@ -469,6 +475,7 @@ export function AboutStageHud({
   const handleInvestorLock = async () => {
     triggerHaptic('selection');
     setInvestorUnlockError('');
+    investorAccessRef.current += 1;
     const locked = await lockInvestorSession();
     if (locked) {
       setInvestorBrief(null);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   fetchInvestorBrief,
@@ -85,7 +86,7 @@ describe('Investor Data Room brief fetch & lock helpers', () => {
     assert.ok(enReopen.includes('Could not load'));
   });
 
-  it('locks the session only on 2xx responses from POST /api/investor/logout', async () => {
+  it('locks the session only when POST /api/investor/logout answers { ok: true }', async () => {
     let seenUrl = '';
     let seenMethod = '';
     let seenCreds: RequestCredentials | undefined;
@@ -104,10 +105,9 @@ describe('Investor Data Room brief fetch & lock helpers', () => {
     assert.equal(seenMethod, 'POST');
     assert.equal(seenCreds, 'same-origin');
 
-    assert.equal(
-      await lockInvestorSession(async () => new Response(null, { status: 204 })),
-      true
-    );
+    for (const body of [null, '<!doctype html>', '{}', '{"ok":false}', '{"ok":"true"}']) {
+      assert.equal(await lockInvestorSession(async () => new Response(body, { status: 200 })), false, String(body));
+    }
     assert.equal(
       await lockInvestorSession(async () => new Response('fail', { status: 500 })),
       false
@@ -128,5 +128,16 @@ describe('Investor Data Room brief fetch & lock helpers', () => {
     assert.ok(getInvestorLockError('ko').includes('잠그지 못했어요'));
     assert.ok(getInvestorLockError('ko').includes('주세요.'));
     assert.ok(getInvestorLockError('en').includes('Could not lock'));
+  });
+
+  it('drops every answer that was asked for before the lock, and clears what could not be loaded', () => {
+    const hud = readFileSync(new URL('../../src/site/hud/SpecsAboutHud.tsx', import.meta.url), 'utf8');
+    const lock = hud.split('const handleInvestorLock')[1].split('};')[0];
+    assert.ok(lock.indexOf('investorAccessRef.current += 1') < lock.indexOf('await lockInvestorSession()'));
+    const load = hud.split("fetch('/api/investor/status'")[1].split('}, [interaction.aboutSubtab, lang]')[0];
+    assert.equal(load.split('if (isStale()) return;').length, 3);
+    assert.ok(load.indexOf('setInvestorBrief(brief);') < load.indexOf('if (brief)'));
+    const unlock = hud.split('const handleInvestorUnlockSubmit')[1].split('const handleInvestorLock')[0];
+    assert.match(unlock, /await fetchInvestorBrief\(lang\);\s*if \(access !== investorAccessRef\.current\) return;/);
   });
 });

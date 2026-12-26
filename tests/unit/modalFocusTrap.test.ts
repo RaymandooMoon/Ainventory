@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   MODAL_LAYER_PRIORITY,
   createModalKeydownController,
+  focusInTopLayer,
   getFocusableElements,
   isFocusOutsideElements,
   resolveNewsletterFocusTarget,
@@ -386,5 +387,31 @@ describe('modalFocusTrap shared modal layering & focus helpers', () => {
       ),
       null
     );
+  });
+
+  it('keeps a late answer in a covered dialog from pulling focus below the dialog on top', () => {
+    const makeTarget = (isConnected = true) => {
+      const el = { isConnected, count: 0, focus: () => { el.count += 1; } };
+      return el;
+    };
+    const code = makeTarget();
+    const play = makeTarget();
+    const page = makeTarget();
+    const layer = (priority: number, items: unknown[]) => createModalKeydownController({
+      priority, getContainer: () => makeContainer([], items), onEscape: () => {},
+    });
+    assert.equal(focusInTopLayer(page), true);
+    const newsletter = layer(MODAL_LAYER_PRIORITY.standard, [code]);
+    assert.equal(focusInTopLayer(code), true);
+    assert.equal(focusInTopLayer(page), false);
+    const game = layer(MODAL_LAYER_PRIORITY.offline, [play]);
+    assert.equal(focusInTopLayer(code), false);
+    assert.equal(focusInTopLayer(play), true);
+    game.dispose();
+    assert.equal(focusInTopLayer(code), true);
+    newsletter.dispose();
+    assert.equal(focusInTopLayer(makeTarget(false)), false);
+    assert.equal(focusInTopLayer(null), false);
+    assert.deepEqual([code.count, play.count, page.count], [2, 1, 1]);
   });
 });
