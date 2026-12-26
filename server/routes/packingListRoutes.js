@@ -22,18 +22,36 @@ import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
 import {
   buildClosetWriteOptions,
+  buildWishlistClosetKey,
+  createClosetAccessRevokedError,
+  getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
+  isSharedClosetKey,
+  isWishlistClosetKey,
   withClosetWrite,
 } from '../closetService.js';
 import db from '../db.js';
 import { buildTripPackingList } from '../engine.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import { findReadableUploadRow } from '../uploadAccess.js';
 
 const ALLOWED_CLIMATES = new Set(['mild', 'cool', 'cold', 'warm', 'rainy']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_PACKING_IMAGE_RE =
   /^\/(?:uploads|seed|assets)\/[A-Za-z0-9_./-]{1,220}\.(?:jpg|jpeg|png|webp|avif)$/i;
 const MAX_PACKING_WRITES_PER_WINDOW = 60;
+const MAX_PACKING_ITEMS = 60;
+const READABLE_CLOSET_ROLES = new Set(['viewer', 'editor', 'owner']);
+const WRITABLE_CLOSET_ROLES = new Set(['editor', 'owner']);
+
+class PackingListMovedError extends Error {
+  /** @param {string} nextClosetKey */
+  constructor(nextClosetKey) {
+    super('PACKING_LIST_MOVED');
+    this.name = 'PackingListMovedError';
+    this.nextClosetKey = nextClosetKey;
+  }
+}
 
 function hasControlCharacter(input) {
   for (let i = 0; i < input.length; i += 1) {
@@ -138,7 +156,6 @@ export function registerPackingListRoutes(router, deps) {
     if (!Array.isArray(rawList)) return [];
     return rawList
       .filter((it) => Boolean(it && typeof it === 'object'))
-      .slice(0, 60)
       .map((it, idx) => {
         const isPacked = Boolean(
           it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
@@ -192,6 +209,299 @@ export function registerPackingListRoutes(router, deps) {
       });
   }
 
+  function parsePositiveGarmentId(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+    const num = Number(raw);
+    return Number.isSafeInteger(num) && num > 0 ? num : null;
+  }
+
+  /**
+   * Merges a full-list PATCH against the stored list:
+   *   - Existing items keep their stored reference (garment_id/image_url/name/category) untouched.
+   *   - New items may reference any garment the member can read via `readableGarmentMap`;
+   *     all other garment references collapse to plain names without image_url.
+   *   - Stored items hidden from GET and not named by the request are appended unchanged
+   *     in their original order so a round-trip from GET never deletes them.
+   */
+  function mergePatchedPackingItems(
+    rawIncomingList,
+    rawStoredList,
+    readableGarmentMap,
+    hiddenStoredItems = []
+  ) {
+    const storedByKey = new Map();
+    if (Array.isArray(rawStoredList)) {
+      for (const stored of rawStoredList) {
+        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) continue;
+        const key = sanitizeSafeToken(stored.key, '', 64);
+        if (key && !storedByKey.has(key)) {
+          storedByKey.set(key, stored);
+        }
+      }
+    }
+    const hiddenKeys = new Set();
+    for (const hidden of hiddenStoredItems) {
+      const key = sanitizeSafeToken(hidden?.key, '', 64);
+      if (key) hiddenKeys.add(key);
+    }
+    const matchedStoredItems = new Set();
+    let addedCount = 0;
+
+    const merged = rawIncomingList
+      .filter((it) => Boolean(it && typeof it === 'object' && !Array.isArray(it)))
+      // The key of an item that this member can't see is never matched or replaced: it stays as stored.
+      .filter((it) => !hiddenKeys.has(sanitizeSafeToken(it.key, '', 64)))
+      .map((it, idx) => {
+        const incomingGid = parsePositiveGarmentId(it.garment_id);
+        const rawIncomingKey = sanitizeSafeToken(it.key, '', 64);
+        const defaultKey = incomingGid ? `g-${incomingGid}` : `item-${idx}`;
+        const itemKey = rawIncomingKey || defaultKey;
+        // Match unkeyed incoming items only by matching garment_id so a new plain item
+        // cannot accidentally adopt a hidden stored item that used a fallback `item-N` key.
+        const candidateStored = rawIncomingKey
+          ? storedByKey.get(rawIncomingKey)
+          : incomingGid !== null
+            ? storedByKey.get(`g-${incomingGid}`)
+            : undefined;
+        const stored =
+          candidateStored &&
+          !hiddenStoredItems.includes(candidateStored) &&
+          (rawIncomingKey || parsePositiveGarmentId(candidateStored.garment_id) === incomingGid)
+            ? candidateStored
+            : undefined;
+        if (!stored || matchedStoredItems.has(stored)) {
+          addedCount += 1;
+        }
+        if (stored) {
+          matchedStoredItems.add(stored);
+        }
+        const hasIncomingGidField = it.garment_id !== undefined;
+        const storedGid = stored ? parsePositiveGarmentId(stored.garment_id) : null;
+        const storedHasNonNumericGid = Boolean(
+          stored &&
+            storedGid === null &&
+            stored.garment_id !== undefined &&
+            stored.garment_id !== null &&
+            String(stored.garment_id).trim() !== ''
+        );
+        const rawIncomingGidEmpty =
+          it.garment_id === null || String(it.garment_id ?? '').trim() === '';
+        const keepsStoredRef = Boolean(
+          stored &&
+            (!hasIncomingGidField ||
+              it.garment_id === stored.garment_id ||
+              (incomingGid !== null && incomingGid === storedGid) ||
+              (storedGid === null && !storedHasNonNumericGid && rawIncomingGidEmpty))
+        );
+
+        if (keepsStoredRef) {
+          const isPacked = Boolean(
+            it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
+          );
+          const safeDay =
+            Number.isFinite(Number(it.day)) && Number(it.day) >= 1
+              ? Math.min(21, Math.round(Number(it.day)))
+              : undefined;
+          const safeQty =
+            Number.isFinite(Number(it.qty)) && Number(it.qty) >= 1
+              ? Math.min(20, Math.round(Number(it.qty)))
+              : undefined;
+          const storedHasRef =
+            storedGid !== null ||
+            storedHasNonNumericGid ||
+            (typeof stored.image_url === 'string' && stored.image_url.trim() !== '');
+          const nextName = storedHasRef
+            ? stored.name
+            : stripControlChars(String(it.name || stored.name || '')).trim().slice(0, 120) ||
+              stored.name ||
+              `Item ${idx + 1}`;
+          const nextCategory = storedHasRef
+            ? stored.category
+            : it.category !== undefined
+              ? sanitizeSafeToken(it.category, '', 40) || undefined
+              : stored.category;
+          const next = {
+            ...stored,
+            key: itemKey,
+            name: nextName,
+            checked: isPacked,
+            packed: isPacked,
+            ...(safeDay !== undefined ? { day: safeDay } : {}),
+            ...(safeQty !== undefined ? { qty: safeQty } : {}),
+          };
+          if (nextCategory !== undefined) {
+            next.category = nextCategory;
+          } else {
+            delete next.category;
+          }
+          return next;
+        }
+
+        const [normalized] = normalizePackingItems([it], readableGarmentMap);
+        if (!rawIncomingKey && normalized.key === 'item-0' && idx !== 0) {
+          normalized.key = `item-${idx}`;
+        }
+        if (!rawIncomingKey && hiddenKeys.has(normalized.key)) {
+          let suffix = idx;
+          while (hiddenKeys.has(`item-${suffix}`) || storedByKey.has(`item-${suffix}`)) {
+            suffix += 1;
+          }
+          normalized.key = `item-${suffix}`;
+        }
+        return normalized;
+      });
+
+    for (const hidden of hiddenStoredItems) {
+      if (!matchedStoredItems.has(hidden)) {
+        merged.push(hidden);
+      }
+    }
+    return {
+      items: merged,
+      limitExceeded: addedCount > 0 && merged.length > MAX_PACKING_ITEMS,
+    };
+  }
+
+  function isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset) {
+    return (
+      (closetKey === 'husband' || closetKey === 'wife') &&
+      (userRole === 'admin' || defaultCloset === 'husband' || defaultCloset === 'wife')
+    );
+  }
+
+  /**
+   * Resolves the list's closet and all other readable closets inside the write transaction,
+   * sorts them by `closets.id` ascending (matching the leave path), and takes `FOR SHARE OF cm`
+   * on every membership row in that order before any `packing_lists` row lock.
+   * Requires write (`editor`+) access on `primaryCloset`; drops other closets whose
+   * membership was withdrawn before the lock.
+   */
+  async function loadLockedReadableClosetKeys(conn, req, primaryCloset) {
+    const baseKey = String(primaryCloset || '').trim();
+    const user = req.user;
+    if (!baseKey || !user) {
+      throw createClosetAccessRevokedError();
+    }
+    const uid = Number(user.id || 0);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw createClosetAccessRevokedError();
+    }
+    const userRole = String(user.role || 'member').trim();
+    const defaultCloset = String(user.defaultCloset || user.default_closet || '').trim();
+    const freshAuth = await getAuthorizedClosetsForUser(conn, user, userRole);
+
+    const candidateKeys = Array.from(
+      new Set(
+        [baseKey, ...(freshAuth?.realClosets || [])]
+          .map((k) => String(k || '').trim())
+          .filter((key) => key && key !== 'sample' && (!isWishlistClosetKey(key) || key === baseKey))
+      )
+    );
+
+    const closetByKey = new Map();
+    const lookupKeys = candidateKeys.filter((key) => !isWishlistClosetKey(key));
+    if (lookupKeys.length > 0) {
+      const inSpec = buildClosetInClause(lookupKeys, 'closet_key');
+      const closetRows = await conn
+        .prepare(
+          `SELECT id, closet_key, closet_type, created_by_user_id FROM closets WHERE ${inSpec.clause}`
+        )
+        .all(...inSpec.params);
+      for (const row of closetRows) {
+        closetByKey.set(String(row.closet_key || '').trim(), row);
+      }
+    }
+
+    candidateKeys.sort((a, b) => {
+      const idA = closetByKey.has(a) ? Number(closetByKey.get(a).id) : Number.POSITIVE_INFINITY;
+      const idB = closetByKey.has(b) ? Number(closetByKey.get(b).id) : Number.POSITIVE_INFINITY;
+      if (idA !== idB) return idA - idB;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+
+    const memberLockClause = conn?.dialect === 'postgres' ? ' FOR SHARE OF cm' : '';
+    const allowed = [];
+    let primaryAllowed = false;
+
+    for (const closetKey of candidateKeys) {
+      const isPrimary = closetKey === baseKey;
+      if (isWishlistClosetKey(closetKey)) {
+        if (isPrimary && closetKey === buildWishlistClosetKey(uid)) {
+          primaryAllowed = true;
+          allowed.push(closetKey);
+          continue;
+        }
+        if (isPrimary) throw createClosetAccessRevokedError();
+        continue;
+      }
+
+      const memberRow = await conn
+        .prepare(
+          `SELECT cm.closet_id, cm.user_id, cm.role, c.closet_type, c.created_by_user_id
+           FROM closet_members cm
+           JOIN closets c ON c.id = cm.closet_id
+           WHERE c.closet_key = ? AND cm.user_id = ?${memberLockClause}`
+        )
+        .get(closetKey, uid);
+      if (memberRow) {
+        if (memberRow.closet_type === 'wishlist') {
+          if (isPrimary) throw createClosetAccessRevokedError();
+          continue;
+        }
+        const isPersonalOwner =
+          memberRow.closet_type === 'personal' &&
+          Number(memberRow.created_by_user_id) === uid;
+        const roleToken = String(memberRow.role || '').trim().toLowerCase();
+        const roleAllowed = isPrimary
+          ? WRITABLE_CLOSET_ROLES.has(roleToken)
+          : READABLE_CLOSET_ROLES.has(roleToken);
+        if (isPersonalOwner || roleAllowed) {
+          if (isPrimary) primaryAllowed = true;
+          allowed.push(closetKey);
+        } else if (isPrimary) {
+          throw createClosetAccessRevokedError();
+        }
+        continue;
+      }
+
+      const closetRow = closetByKey.get(closetKey);
+      if (closetRow) {
+        if (closetRow.closet_type === 'shared' || closetRow.closet_type === 'wishlist') {
+          if (isPrimary) throw createClosetAccessRevokedError();
+          continue;
+        }
+        const fallbackAllowed =
+          (closetRow.closet_type === 'personal' &&
+            Number(closetRow.created_by_user_id) === uid) ||
+          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset);
+        if (fallbackAllowed) {
+          if (isPrimary) primaryAllowed = true;
+          allowed.push(closetKey);
+        } else if (isPrimary) {
+          throw createClosetAccessRevokedError();
+        }
+        continue;
+      }
+
+      const legacyAllowed =
+        !isSharedClosetKey(closetKey) &&
+        (closetKey === defaultCloset ||
+          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset));
+      if (legacyAllowed) {
+        if (isPrimary) primaryAllowed = true;
+        allowed.push(closetKey);
+      } else if (isPrimary) {
+        throw createClosetAccessRevokedError();
+      }
+    }
+
+    if (!primaryAllowed) {
+      throw createClosetAccessRevokedError();
+    }
+
+    return allowed;
+  }
+
   async function loadClosetContextForPacking(closetOwner) {
     const garments = (
       await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
@@ -211,6 +521,114 @@ export function registerPackingListRoutes(router, deps) {
     return { garments, ownedMap, unwashedGarmentIds };
   }
 
+  async function loadReadableGarmentAccess(
+    req,
+    baseClosets,
+    conn = db,
+    closetAuth = req.userClosetAuth
+  ) {
+    const readableGarmentClosets = Array.from(
+      new Set([...baseClosets, ...(closetAuth?.realClosets || [])])
+    );
+    const readableUploadClosets = readableGarmentClosets.filter(
+      (key) => key && key !== 'sample'
+    );
+    const garmentInSpec = buildClosetInClause(readableGarmentClosets, 'closet_owner');
+    const readableGarmentRows = await conn
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
+    const readableGarmentMap = new Map(
+      readableGarmentRows.map((g) => [Number(g.id), parseGarmentRow(g)])
+    );
+    return { readableGarmentMap, readableUploadClosets };
+  }
+
+  async function classifyStoredPackingItems(
+    rawList,
+    readableGarmentMap,
+    readableUploadClosets,
+    uploadCache,
+    conn = db
+  ) {
+    if (!Array.isArray(rawList)) return { visibleRaw: [], hiddenRaw: [] };
+    const visibleRaw = [];
+    const hiddenRaw = [];
+    for (const it of rawList) {
+      if (!it || typeof it !== 'object' || Array.isArray(it)) continue;
+      const hasGarmentRef =
+        it.garment_id !== undefined &&
+        it.garment_id !== null &&
+        String(it.garment_id).trim() !== '';
+      if (hasGarmentRef) {
+        const gid = Number(it.garment_id);
+        if (!Number.isSafeInteger(gid) || gid <= 0 || !readableGarmentMap.has(gid)) {
+          hiddenRaw.push(it);
+          continue;
+        }
+        visibleRaw.push(it);
+        continue;
+      }
+      if (typeof it.image_url === 'string' && /^\/uploads\//i.test(it.image_url.trim())) {
+        const uploadPath = it.image_url.trim().split(/[?#]/)[0];
+        if (!uploadCache.has(uploadPath)) {
+          const check =
+            readableUploadClosets.length > 0
+              ? findReadableUploadRow(conn, readableUploadClosets, uploadPath).then(Boolean)
+              : Promise.resolve(false);
+          uploadCache.set(uploadPath, check);
+        }
+        if (!(await uploadCache.get(uploadPath))) {
+          hiddenRaw.push(it);
+          continue;
+        }
+      }
+      visibleRaw.push(it);
+    }
+    return { visibleRaw, hiddenRaw };
+  }
+
+  async function filterReadablePackingItems(
+    rawList,
+    readableGarmentMap,
+    readableUploadClosets,
+    uploadCache,
+    conn = db
+  ) {
+    const { visibleRaw, hiddenRaw } = await classifyStoredPackingItems(
+      rawList,
+      readableGarmentMap,
+      readableUploadClosets,
+      uploadCache,
+      conn
+    );
+    return {
+      items: normalizePackingItems(visibleRaw, readableGarmentMap),
+      missingItemCount: hiddenRaw.length,
+    };
+  }
+
+  function buildPackingListResponse(row, safeClimate, items, missingItemCount, ctx, reqLang) {
+    const listObj = {
+      id: row.id,
+      title: row.title,
+      destination: row.destination,
+      start_date: row.start_date,
+      end_date: row.end_date,
+      climate: safeClimate,
+      items,
+      missing_item_count: missingItemCount,
+    };
+    return {
+      ...listObj,
+      a2uiMessages: buildTravelPackingA2uiSurface({
+        list: listObj,
+        garments: ctx.garments,
+        unwashedGarmentIds: ctx.unwashedGarmentIds,
+        lang: reqLang,
+      }),
+    };
+  }
+
   // Trip Packing Lists CRUD (Requirement 7.a)
   router.get('/packing-lists', async (req, res) => {
     const authz = resolveAuthorizedClosets(req, req.query.closet, { mode: 'read' });
@@ -222,8 +640,14 @@ export function registerPackingListRoutes(router, deps) {
       .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC LIMIT 30`)
       .all(...inSpec.params);
 
+    const { readableGarmentMap, readableUploadClosets } = await loadReadableGarmentAccess(
+      req,
+      authz.closets
+    );
+
     const reqLang = String(req.query.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
     const contextCache = new Map();
+    const uploadCache = new Map();
 
     const lists = [];
     for (const r of rows) {
@@ -232,25 +656,22 @@ export function registerPackingListRoutes(router, deps) {
         contextCache.set(ownerKey, await loadClosetContextForPacking(ownerKey));
       }
       const ctx = contextCache.get(ownerKey);
-      const normalizedItems = normalizePackingItems(
+      const { items, missingItemCount } = await filterReadablePackingItems(
         safeParseJsonArray(r.items_json, []),
-        ctx.ownedMap
+        readableGarmentMap,
+        readableUploadClosets,
+        uploadCache
       );
-      const safeClimate = sanitizeSafeClimate(r.climate);
-      const listObj = {
-        ...r,
-        climate: safeClimate,
-        items: normalizedItems,
-      };
-      lists.push({
-        ...listObj,
-        a2uiMessages: buildTravelPackingA2uiSurface({
-          list: listObj,
-          garments: ctx.garments,
-          unwashedGarmentIds: ctx.unwashedGarmentIds,
-          lang: reqLang,
-        }),
-      });
+      lists.push(
+        buildPackingListResponse(
+          r,
+          sanitizeSafeClimate(r.climate),
+          items,
+          missingItemCount,
+          ctx,
+          reqLang
+        )
+      );
     }
     res.json({ lists });
   });
@@ -379,6 +800,19 @@ export function registerPackingListRoutes(router, deps) {
         stripControlChars(String(destination || '도쿄')).trim().slice(0, 80) || '도쿄';
       const ctx = await loadClosetContextForPacking(targetCloset);
 
+      if (Array.isArray(items)) {
+        const incomingCount = items.filter(
+          (it) => Boolean(it && typeof it === 'object' && !Array.isArray(it))
+        ).length;
+        if (incomingCount > MAX_PACKING_ITEMS) {
+          return res.status(400).json({
+            error: `패킹 목록에는 최대 ${MAX_PACKING_ITEMS}개까지 담을 수 있어요.`,
+            code: 'PACKING_LIST_LIMIT_EXCEEDED',
+            maxItems: MAX_PACKING_ITEMS,
+          });
+        }
+      }
+
       let finalItems = Array.isArray(items)
         ? normalizePackingItems(items, ctx.ownedMap)
         : null;
@@ -428,22 +862,9 @@ export function registerPackingListRoutes(router, deps) {
         }
         throw err;
       }
-      const listObj = {
-        ...created,
-        climate: safeClimate,
-        items: finalItems,
-      };
       const reqLang = String(lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
       res.status(201).json({
-        list: {
-          ...listObj,
-          a2uiMessages: buildTravelPackingA2uiSurface({
-            list: listObj,
-            garments: ctx.garments,
-            unwashedGarmentIds: ctx.unwashedGarmentIds,
-            lang: reqLang,
-          }),
-        },
+        list: buildPackingListResponse(created, safeClimate, finalItems, 0, ctx, reqLang),
       });
     }
   );
@@ -464,64 +885,160 @@ export function registerPackingListRoutes(router, deps) {
       }
 
       const ctx = await loadClosetContextForPacking(existing.closet_owner);
+      const runTx =
+        typeof db?.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+      let targetCloset = String(existing.closet_owner || '').trim();
       let patchOutcome;
-      try {
-        patchOutcome = await withClosetWrite(
-          db,
-          buildClosetWriteOptions(req, existing.closet_owner, 'editor'),
-          async (conn) => {
-            const fresh = await conn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id);
-            if (!fresh) return { notFound: true };
-            if (fresh.closet_owner !== existing.closet_owner) {
-              await withClosetWrite(
-                db,
-                buildClosetWriteOptions(req, fresh.closet_owner, 'editor', { tx: conn }),
-                () => {}
-              );
-            }
-            let items = normalizePackingItems(
-              safeParseJsonArray(fresh.items_json, []),
-              ctx.ownedMap
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          // `db.transaction` (dbAdapter.js) already retries Postgres 40P01/40001 up to 3 times.
+          patchOutcome = await runTx(async (conn) => {
+            const txConn = conn || db;
+            const lockedClosetKeys = await loadLockedReadableClosetKeys(
+              txConn,
+              req,
+              targetCloset
             );
+            const packingLockClause = txConn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+            const fresh = await txConn
+              .prepare(`SELECT * FROM packing_lists WHERE id = ?${packingLockClause}`)
+              .get(id);
+            if (!fresh) return { notFound: true };
+            const freshClosetOwner = String(fresh.closet_owner || '').trim();
+            if (freshClosetOwner !== targetCloset) {
+              throw new PackingListMovedError(freshClosetOwner);
+            }
+            const { readableGarmentMap, readableUploadClosets } = await loadReadableGarmentAccess(
+              req,
+              lockedClosetKeys,
+              txConn,
+              { realClosets: [] }
+            );
+            const uploadCache = new Map();
+            const rawStoredItems = safeParseJsonArray(fresh.items_json, []);
+            let items = rawStoredItems;
+            let shouldUpdateDb = false;
 
             if (Array.isArray(req.body?.items)) {
-              items = normalizePackingItems(req.body.items, ctx.ownedMap);
+              const { hiddenRaw } = await classifyStoredPackingItems(
+                rawStoredItems,
+                readableGarmentMap,
+                readableUploadClosets,
+                uploadCache,
+                txConn
+              );
+              const mergeResult = mergePatchedPackingItems(
+                req.body.items,
+                rawStoredItems,
+                readableGarmentMap,
+                hiddenRaw
+              );
+              if (mergeResult.limitExceeded) {
+                return { limitExceeded: true };
+              }
+              items = mergeResult.items;
+              shouldUpdateDb = true;
             } else if (req.body?.toggleKey) {
               const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
               if (toggleKey) {
-                items = items.map((it) => {
-                  if (it.key !== toggleKey) return it;
-                  const nextChecked = !(it.checked ?? it.packed);
-                  return { ...it, checked: nextChecked, packed: nextChecked };
-                });
+                const { items: visibleStored } = await filterReadablePackingItems(
+                  rawStoredItems,
+                  readableGarmentMap,
+                  readableUploadClosets,
+                  uploadCache,
+                  txConn
+                );
+                const visibleKeys = new Set(visibleStored.map((it) => it.key));
+                if (visibleKeys.has(toggleKey)) {
+                  let toggled = false;
+                  items = rawStoredItems.map((it) => {
+                    if (!it || typeof it !== 'object' || Array.isArray(it)) return it;
+                    if (sanitizeSafeToken(it.key, '', 64) !== toggleKey) return it;
+                    toggled = true;
+                    const nextChecked = !(it.packed !== undefined ? it.packed : it.checked);
+                    return { ...it, checked: nextChecked, packed: nextChecked };
+                  });
+                  shouldUpdateDb = toggled;
+                }
               }
             }
 
-            await conn
-              .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
-              .run(JSON.stringify(items), id);
-            return { notFound: false, fresh, items };
+            if (shouldUpdateDb) {
+              await txConn
+                .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
+                .run(JSON.stringify(items), id);
+            }
+            const storedAfter = shouldUpdateDb
+              ? await txConn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id)
+              : fresh;
+            const storedRow = storedAfter || fresh;
+            const { items: visibleItems, missingItemCount } = await filterReadablePackingItems(
+              safeParseJsonArray(storedRow.items_json, []),
+              readableGarmentMap,
+              readableUploadClosets,
+              uploadCache,
+              txConn
+            );
+            return {
+              notFound: false,
+              fresh: storedRow,
+              visibleItems,
+              missingItemCount,
+            };
+          });
+          break;
+        } catch (err) {
+          if (err instanceof PackingListMovedError) {
+            if (attempt < 3 && err.nextClosetKey) {
+              targetCloset = err.nextClosetKey;
+              continue;
+            }
+            return res.status(409).json({
+              error: '패킹 리스트가 다른 옷장으로 옮겨져 저장하지 못했어요. 다시 시도해 주세요.',
+              code: 'PACKING_LIST_MOVED_CONFLICT',
+            });
           }
-        );
-      } catch (err) {
-        if (isClosetAccessRevokedError(err)) {
-          return res.status(403).json({ error: err.message, code: err.code });
+          if (isClosetAccessRevokedError(err)) {
+            return res.status(403).json({ error: err.message, code: err.code });
+          }
+          throw err;
         }
-        throw err;
       }
       if (patchOutcome.notFound) {
         return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
       }
+      if (patchOutcome.limitExceeded) {
+        return res.status(400).json({
+          error: `패킹 목록에는 볼 수 없는 항목을 포함해 최대 ${MAX_PACKING_ITEMS}개까지 담을 수 있어요.`,
+          code: 'PACKING_LIST_LIMIT_EXCEEDED',
+          maxItems: MAX_PACKING_ITEMS,
+        });
+      }
 
+      const { visibleItems, missingItemCount } = patchOutcome;
+      const responseCtx =
+        patchOutcome.fresh.closet_owner !== existing.closet_owner
+          ? await loadClosetContextForPacking(patchOutcome.fresh.closet_owner)
+          : ctx;
       const safeClimate = sanitizeSafeClimate(patchOutcome.fresh.climate);
       const reqLang = String(req.body?.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
       res.json({
         ok: true,
-        items: patchOutcome.items,
+        items: visibleItems,
+        missing_item_count: missingItemCount,
         a2uiMessages: buildTravelPackingA2uiSurface({
-          list: { ...patchOutcome.fresh, climate: safeClimate, items: patchOutcome.items },
-          garments: ctx.garments,
-          unwashedGarmentIds: ctx.unwashedGarmentIds,
+          list: {
+            id: patchOutcome.fresh.id,
+            title: patchOutcome.fresh.title,
+            destination: patchOutcome.fresh.destination,
+            start_date: patchOutcome.fresh.start_date,
+            end_date: patchOutcome.fresh.end_date,
+            climate: safeClimate,
+            items: visibleItems,
+            missing_item_count: missingItemCount,
+          },
+          garments: responseCtx.garments,
+          unwashedGarmentIds: responseCtx.unwashedGarmentIds,
           lang: reqLang,
         }),
       });

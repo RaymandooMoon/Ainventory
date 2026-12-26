@@ -117,6 +117,7 @@ function AccountSettingsContent({
   const [weatherSurface, setWeatherSurface] = useState(() => getCurrentWeatherSurfaceState());
   const [queueCount, setQueueCount] = useState(0);
   const [confirmDeleteStep, setConfirmDeleteStep] = useState(false);
+  const [hasSharedClosetGarments, setHasSharedClosetGarments] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const canToggleWeatherGlass = canDisableWeatherGlass(user);
@@ -230,6 +231,34 @@ function AccountSettingsContent({
     vapidPublicKey: null,
     webPushConfigured: false,
   }));
+
+  useEffect(() => {
+    if (!canDeleteAccount || !user || !(Number(user?.id) > 0)) {
+      setHasSharedClosetGarments(false);
+      return undefined;
+    }
+    let active = true;
+    setHasSharedClosetGarments(false);
+    apiFetch('/closets', { timeoutMs: 3500 })
+      .then((res) => {
+        if (!active || !res || typeof res !== 'object') return;
+        const found =
+          Array.isArray(res.realClosets) &&
+          res.realClosets.some(
+            (c) =>
+              c?.closetType === 'shared' &&
+              Number(c?.memberCount || 0) > 1 &&
+              Number(c?.myItemCount || 0) > 0
+          );
+        setHasSharedClosetGarments(Boolean(found));
+      })
+      .catch(() => {
+        if (active) setHasSharedClosetGarments(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canDeleteAccount, user?.id]);
 
   useEffect(() => {
     let active = true;
@@ -1985,6 +2014,15 @@ function AccountSettingsContent({
               'Deleting your account erases your garments, profile, outfits and calendar logs from our servers right away, and this cannot be undone. Photo files are deleted right away and, if that fails, retried regularly. We also try to clear the app data saved on this device.'
             )}
           </p>
+          {hasSharedClosetGarments && (
+            <p className="hig-caption" data-account-delete-shared-notice="true">
+              {tx(
+                lang,
+                '공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요.',
+                'Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted.'
+              )}
+            </p>
+          )}
 
           {!confirmDeleteStep ? (
             <button

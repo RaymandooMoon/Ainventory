@@ -35,6 +35,7 @@ import {
   solveMarbleClothAnchor,
   type MarbleClothAnchorOut,
 } from './marbleClothAnchor.ts';
+import { RING_SPEED, simulatedWaveSpeed, type WaveSpeed } from './logoWaveLink.ts';
 
 export {
   DEFAULT_LOGIN_THREE_VARIANT,
@@ -134,6 +135,12 @@ export interface LoginThreeController {
   getDiagnostics?: () => LoginThreeDiagnostics;
   requestRender?: () => void;
   triggerPulse: (nx: number, ny: number, strength?: number) => void;
+  /** Draws a wave that a touch on the logo started (0..1 across and up); it is not reported back to the logo. */
+  pulseFromLogo: (u: number, v: number, strength: number) => void;
+  /** One gentle wave from where the marble is. */
+  pulseFromMarble: () => void;
+  /** How fast the drawn wave runs now (it follows the grid and the shape of the screen). */
+  getWaveSpeed: () => WaveSpeed;
   triggerLoginSurge: (nx: number, ny: number) => void;
   resize: (width: number, height: number) => void;
   dispose: () => void;
@@ -1598,6 +1605,8 @@ export function createLoginThreeController(
   let welcomeBurstElapsed = -1;
   let welcomeRestartLeft = true;
   let lastRollWaveElapsed = -1;
+  // 로고에서 시작한 물결은 로고가 이미 그렸으니 다시 알리지 않아요. 물결을 예약하는 곳마다 어디서 왔는지 같이 적어요.
+  let pendingBurstFromLogo = false;
   let queuedMarbleWaveU = 0.5;
   let queuedMarbleWaveV = 0.36;
   let queuedMarbleWaveStrength = 0;
@@ -1657,6 +1666,18 @@ export function createLoginThreeController(
     if (tHit <= 0) return false;
     out.set(rayLocalOrigin.x + rayLocalDir.x * tHit, rayLocalOrigin.y + rayLocalDir.y * tHit);
     return true;
+  };
+
+  const startPulse = (u: number, v: number, strength: number, fromLogo = false) => {
+    markPacerActivity(pacer, performance.now(), true);
+    pendingBurstU = clamp(u, 0.02, 0.98);
+    pendingBurstV = clamp(v, 0.02, 0.98);
+    pendingBurstStrength = clamp(strength, 0.22, 1.05);
+    pendingBurstRadius = 0.026;
+    pendingBurstFromLogo = fromLogo;
+    if (reducedMotion) {
+      safeRenderFrame(0.016);
+    }
   };
 
   const resize = (width: number, height: number) => {
@@ -1915,6 +1936,7 @@ export function createLoginThreeController(
         pendingBurstV = worldToUvV(marbleY);
         pendingBurstStrength = clamp(bouncedImpact * 0.68, 0.30, 0.98);
         pendingBurstRadius = marbleR * 1.22;
+        pendingBurstFromLogo = false;
         marbleSinkVel += clamp(bouncedImpact * 2.15, 0.65, 2.9);
       }
     }
@@ -2052,7 +2074,7 @@ export function createLoginThreeController(
 
     const needsMarblePass = !isExternalMarbleHidden && marbleOpacity > 0.01;
     if (onWave && needsMarblePass) {
-      if (pendingBurstStrength > 0.001) {
+      if (pendingBurstStrength > 0.001 && !pendingBurstFromLogo) {
         onWave(pendingBurstU, pendingBurstV, Math.min(1, pendingBurstStrength));
       }
       if (marbleWaveStrength >= 0.31 && elapsed - lastRollWaveElapsed >= 0.26) {
@@ -2060,6 +2082,7 @@ export function createLoginThreeController(
         onWave(marbleU, marbleV, marbleWaveStrength * 0.85);
       }
     }
+    pendingBurstFromLogo = false;
     const trailActive = needsMarblePass && maxAliveStrength > 0.004;
     clothMat.uniforms.uTrailActive.value = trailActive ? 1.0 : 0.0;
     if (trailActive) {
@@ -2699,6 +2722,7 @@ export function createLoginThreeController(
         pendingBurstV = v;
         pendingBurstStrength = 0.92;
         pendingBurstRadius = 0.038;
+        pendingBurstFromLogo = false;
         // Gentle sympathetic nudge on the marble when the theme wave starts
         const [btnWx, btnWy] = nxNyToWorld(u * 2 - 1, v * 2 - 1);
         const dx = marbleX - btnWx;
@@ -2771,6 +2795,7 @@ export function createLoginThreeController(
         pendingBurstV = sv;
         pendingBurstStrength = 0.44;
         pendingBurstRadius = marbleR * 1.05;
+        pendingBurstFromLogo = false;
         marbleSinkVel += 0.85;
       }
 
@@ -2883,6 +2908,7 @@ export function createLoginThreeController(
           pendingBurstV = v;
           pendingBurstStrength = 0.78;
           pendingBurstRadius = 0.028;
+          pendingBurstFromLogo = false;
 
           if (reducedMotion && !isExternalMarbleHidden) {
             marbleX = clampedX;
@@ -2934,6 +2960,7 @@ export function createLoginThreeController(
             pendingBurstV = v;
             pendingBurstStrength = 0.72;
             pendingBurstRadius = 0.026;
+            pendingBurstFromLogo = false;
             const dx = pointerDownWorldX - marbleX;
             const dy = pointerDownWorldY - marbleY;
             const dist = Math.hypot(dx, dy);
@@ -3052,6 +3079,7 @@ export function createLoginThreeController(
       pendingBurstV = bv;
       pendingBurstStrength = clamp(impactStrength, 0.35, 1.05);
       pendingBurstRadius = marbleR * 1.38;
+      pendingBurstFromLogo = false;
       marbleSinkVel += clamp(impactStrength * 2.1, 0.75, 2.6);
       fboEnergyTimer = 4.5;
     },
@@ -3096,6 +3124,7 @@ export function createLoginThreeController(
         pendingBurstU = -1;
         pendingBurstStrength = 0.55;
         pendingBurstRadius = 0.032;
+        pendingBurstFromLogo = false;
         welcomeRestartLeft = false;
         welcomeBurstElapsed = -1;
         fboEnergyTimer = Math.max(fboEnergyTimer, 3.2);
@@ -3195,16 +3224,24 @@ export function createLoginThreeController(
       }
     },
     triggerPulse(nx: number, ny: number, strength = 0.72) {
+      startPulse(nx * 0.5 + 0.5, ny * 0.5 + 0.5, strength);
+    },
+    pulseFromLogo(u: number, v: number, strength: number) {
+      startPulse(u, v, strength, true);
+    },
+    getWaveSpeed() {
+      return useHalfFloat && simRead && simWrite
+        ? simulatedWaveSpeed(simW, simH, currentAspect)
+        : { across: RING_SPEED, up: RING_SPEED };
+    },
+    pulseFromMarble() {
+      if (pendingBurstStrength > 0.001) return;
       markPacerActivity(pacer, performance.now(), true);
-      const u = clamp(nx * 0.5 + 0.5, 0.02, 0.98);
-      const v = clamp(ny * 0.5 + 0.5, 0.02, 0.98);
-      pendingBurstU = u;
-      pendingBurstV = v;
-      pendingBurstStrength = clamp(strength, 0.22, 1.05);
-      pendingBurstRadius = 0.026;
-      if (reducedMotion) {
-        safeRenderFrame(0.016);
-      }
+      pendingBurstU = worldToUvU(marbleX);
+      pendingBurstV = worldToUvV(marbleY);
+      pendingBurstStrength = 0.55;
+      pendingBurstRadius = 0.032;
+      pendingBurstFromLogo = false;
     },
     triggerLoginSurge(_nx: number, _ny: number) {
       // Calmly fade marble during logo flight without emitting a duplicate pre-flight FBO ripple
