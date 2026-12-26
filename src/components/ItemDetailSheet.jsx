@@ -23,7 +23,6 @@ import {
 import {
   CARBON_DOM_CONTRACT,
   WARDROBE_CATEGORY_OPTIONS,
-  normalizeWardrobeCategoryKey,
 } from '../contracts/carbonDesignContract.ts';
 import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
@@ -44,7 +43,9 @@ import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import { getAuthenticityAction } from './authenticity/authenticityAction.ts';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
+import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -63,6 +64,7 @@ import {
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import {
   BAG_CARRY_STYLES,
+  CATEGORIES,
   inferBagCarrySpec,
   resolveStudioSeedUrl,
 } from '../shared/garmentTaxonomy.js';
@@ -172,6 +174,45 @@ const CARE_WASH_METHOD_OPTIONS = [
   { key: 'spot_clean', ko: '부분 케어', en: 'Spot Care' },
 ];
 
+function hasStoredCareValues(stored) {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false;
+  return [
+    'washMethod',
+    'wash_method',
+    'waterTempC',
+    'water_temp_c',
+    'tumbleDry',
+    'tumble_dry',
+    'bleach',
+    'iron',
+    'colorBleedRisk',
+    'color_bleed_risk',
+    'colorGroup',
+    'color_group',
+    'needsLaundryNet',
+    'needs_laundry_net',
+    'source',
+  ].some((key) => stored[key] !== undefined && stored[key] !== null && stored[key] !== '');
+}
+
+function extractStoredCareProfile(garment) {
+  let details = garment?.garment_details;
+  if (typeof details === 'string') {
+    try {
+      details = JSON.parse(details);
+    } catch {
+      details = null;
+    }
+  }
+  const stored =
+    (details && typeof details === 'object'
+      ? details.care_profile || details.careProfile
+      : null) ||
+    garment?.care_profile ||
+    null;
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : null;
+}
+
 const CARE_TUMBLE_OPTIONS = [
   { key: 'no_tumble_flat', ko: '뉘어 건조 (건조기 불가)', en: 'Flat Dry' },
   { key: 'no_tumble_hang', ko: '그늘 건조 (건조기 불가)', en: 'Line Dry' },
@@ -232,10 +273,36 @@ function ItemDetailContent({
   const initialDisplayMemo = localizeGarmentMemo(rawMemoSource, lang);
 
   const initialBagSpec = inferBagCarrySpec(garment);
+  const initialCategory = String(garment.category ?? '').trim();
+  const initialCategoryLower = initialCategory.toLowerCase();
+  /** @type {Array<{ key: string; label: string; defaultSubcategory: string }>} */
+  const categoryOptions = [
+    ...WARDROBE_CATEGORY_OPTIONS,
+    { key: 'dress', label: tx(lang, '원피스', 'Dress'), defaultSubcategory: 'dress' },
+    { key: 'jewelry', label: tx(lang, '주얼리', 'Jewelry'), defaultSubcategory: 'necklace' },
+  ];
+  if (
+    initialCategoryLower &&
+    !categoryOptions.some((opt) => opt.key.toLowerCase() === initialCategoryLower)
+  ) {
+    const matchedTaxonomy = CATEGORIES.find(
+      (opt) => opt.key !== 'all' && opt.key.toLowerCase() === initialCategoryLower
+    );
+    categoryOptions.push({
+      key: initialCategory,
+      label: matchedTaxonomy
+        ? tx(lang, matchedTaxonomy.label, matchedTaxonomy.labelEn)
+        : initialCategoryLower === 'bag'
+          ? tx(lang, '가방', 'Bag')
+          : initialCategory,
+      defaultSubcategory: initialCategoryLower === 'bag' ? 'bag' : '',
+    });
+  }
   const [viewMode, setViewMode] = useState('front'); // front | back | original
   const [name, setName] = useState(() => initialDisplayName);
   const [brand, setBrand] = useState(() => initialDisplayBrand);
-  const [category, setCategory] = useState(() => normalizeWardrobeCategoryKey(garment.category));
+  const [category, setCategory] = useState(() => initialCategory);
+  const [categoryChanged, setCategoryChanged] = useState(false);
   // 소재 선택 박스가 첫 항목으로 잘못 떨어지지 않도록 표준 키로 정규화합니다.
   const initialNormalizedFabric = normalizeGarmentMaterialKey(garment.fabric);
   const [fabric, setFabric] = useState(() => initialNormalizedFabric);
@@ -255,7 +322,22 @@ function ItemDetailContent({
   );
   const [careTip, setCareTip] = useState(() => garment.care_tip || '');
   const [garmentDetails, setGarmentDetails] = useState(() => garment.garment_details || {});
-  const [careProfile, setCareProfile] = useState(() => resolveGarmentCareProfile(garment));
+  const [storedCareProfile, setStoredCareProfile] = useState(() =>
+    hasStoredCareValues(extractStoredCareProfile(garment))
+      ? resolveGarmentCareProfile(garment)
+      : null
+  );
+  const [careProfileEdited, setCareProfileEdited] = useState(false);
+  // 저장된 세탁 프로필이 없을 때만 현재 소재·관리 문구 기준으로 추정값을 보여 줍니다.
+  const careProfile = storedCareProfile
+    ? storedCareProfile
+    : resolveGarmentCareProfile({
+        ...garment,
+        fabric: effectiveFabric,
+        material_composition: materialComposition,
+        care_tip: careTip,
+        garment_details: garmentDetails,
+      });
   const [ownershipScope, setOwnershipScope] = useState(
     () => garment.ownership_scope || 'personal'
   );
@@ -292,7 +374,25 @@ function ItemDetailContent({
   );
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const savingRef = useRef(false);
+  const deletingRef = useRef(false);
+  const saveIdempotencyKeyRef = useRef('');
+  const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
+
+  const updateCareProfile = (buildPatch) => {
+    if (isOfficialLocked) return;
+    triggerHaptic('selection');
+    setCareProfileEdited(true);
+    setStoredCareProfile((prev) => {
+      const base = prev || careProfile;
+      return {
+        ...base,
+        ...buildPatch(base),
+        source: 'user_edited',
+      };
+    });
+  };
 
   useEffect(() => {
     const cleanCloset = String(laundryClosetKey || '').trim();
@@ -617,7 +717,11 @@ function ItemDetailContent({
   const handleSave = async (e) => {
     e.preventDefault();
     if (!guardUserPermission(user, 'btn:closet:edit_delete')) return;
+    if (savingRef.current || deletingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
+    const idempotencyKey = saveIdempotencyKeyRef.current || generateClientMutationId();
+    saveIdempotencyKeyRef.current = idempotencyKey;
     try {
       const trimmedMemo = memo.trim();
       const resolvedMemo =
@@ -637,10 +741,13 @@ function ItemDetailContent({
           notes: resolvedMemo,
         };
       } else {
-        const catOpt =
-          WARDROBE_CATEGORY_OPTIONS.find((opt) => opt.key === category) ||
-          WARDROBE_CATEGORY_OPTIONS[0];
-        const currentNormCat = normalizeWardrobeCategoryKey(garment.category);
+        const catOpt = categoryOptions.find(
+          (opt) => opt.key.toLowerCase() === String(category || '').trim().toLowerCase()
+        );
+        const shouldSendCategory =
+          categoryChanged &&
+          Boolean(catOpt) &&
+          catOpt.key.toLowerCase() !== initialCategoryLower;
         const trimmedName = name.trim();
         const trimmedBrand = brand.trim();
 
@@ -652,8 +759,12 @@ function ItemDetailContent({
         payload = {
           name: resolvedName,
           brand: resolvedBrand,
-          category: catOpt.key,
-          ...(catOpt.key !== currentNormCat ? { subcategory: catOpt.defaultSubcategory } : {}),
+          ...(shouldSendCategory
+            ? {
+                category: catOpt.key,
+                ...(catOpt.defaultSubcategory ? { subcategory: catOpt.defaultSubcategory } : {}),
+              }
+            : {}),
           fabric: effectiveFabric,
           fit,
           size: size.trim(),
@@ -667,7 +778,7 @@ function ItemDetailContent({
           wishlist_url: wishlistUrl.trim(),
           garment_details: {
             ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            care_profile: careProfile,
+            ...(careProfileEdited && storedCareProfile ? { care_profile: storedCareProfile } : {}),
           },
           fit_note: resolvedMemo,
           memo: resolvedMemo,
@@ -683,8 +794,10 @@ function ItemDetailContent({
 
       const res = await apiFetch(`/garments/${garment.id}`, {
         method: 'PATCH',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
         body: JSON.stringify(payload),
       });
+      saveIdempotencyKeyRef.current = '';
       triggerHaptic('selection');
       onUpdated?.(res?.garment || { ...garment, ...payload });
       showToast?.(
@@ -693,30 +806,46 @@ function ItemDetailContent({
           : tx(lang, '아이템 정보가 저장되었습니다.', 'Item details saved.')
       );
     } catch (err) {
+      if (isDefiniteClientRefusal(err)) {
+        saveIdempotencyKeyRef.current = '';
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '저장에 실패했습니다.', 'Failed to save changes.')
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
     if (!guardUserPermission(user, 'btn:closet:edit_delete')) return;
+    if (deletingRef.current || savingRef.current) return;
+    deletingRef.current = true;
     setDeleting(true);
+    const idempotencyKey = deleteIdempotencyKeyRef.current || generateClientMutationId();
+    deleteIdempotencyKeyRef.current = idempotencyKey;
     try {
-      await apiFetch(`/garments/${garment.id}`, { method: 'DELETE' });
+      await apiFetch(`/garments/${garment.id}`, {
+        method: 'DELETE',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+      });
+      deleteIdempotencyKeyRef.current = '';
       triggerHaptic('medium');
       onDeleted?.(garment.id, isWishlistItem);
       onClose?.();
       showToast?.(tx(lang, '아이템이 삭제되었습니다.', 'Item deleted.'));
     } catch (err) {
+      if (isDefiniteClientRefusal(err)) {
+        deleteIdempotencyKeyRef.current = '';
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '삭제에 실패했습니다.', 'Failed to delete item.')
       );
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   };
@@ -1754,8 +1883,9 @@ function ItemDetailContent({
         <div className="hig-field-group">
           <label className="hig-field-label">{tx(lang, '카테고리', 'Category')}</label>
           <div className="hig-pill-row" role="radiogroup" aria-label="Item Category">
-            {WARDROBE_CATEGORY_OPTIONS.map((opt) => {
-              const active = category === opt.key;
+            {categoryOptions.map((opt) => {
+              const active =
+                String(category || '').trim().toLowerCase() === opt.key.toLowerCase();
               return (
                 <button
                   key={opt.key}
@@ -1766,7 +1896,13 @@ function ItemDetailContent({
                   className={`hig-filter-pill ${active ? 'active' : ''}`}
                   onClick={() => {
                     if (isOfficialLocked) return;
-                    setCategory(opt.key);
+                    if (opt.key.toLowerCase() === initialCategoryLower) {
+                      setCategory(initialCategory);
+                      setCategoryChanged(false);
+                    } else {
+                      setCategory(opt.key);
+                      setCategoryChanged(true);
+                    }
                   }}
                 >
                   {opt.label}
@@ -1933,6 +2069,7 @@ function ItemDetailContent({
               type="number"
               inputMode="numeric"
               min={0}
+              step={1}
               className="hig-native-input tabular-nums"
               placeholder="89000"
               value={price}
@@ -2084,16 +2221,12 @@ function ItemDetailContent({
                     aria-checked={active}
                     disabled={isOfficialLocked}
                     onClick={() => {
-                      if (isOfficialLocked) return;
-                      triggerHaptic('selection');
-                      setCareProfile((prev) => ({
-                        ...prev,
+                      updateCareProfile((prev) => ({
                         washMethod: opt.key,
                         waterTempC:
                           opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
                             ? 0
                             : prev.waterTempC || 30,
-                        source: 'user_edited',
                       }));
                     }}
                     className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
@@ -2118,12 +2251,8 @@ function ItemDetailContent({
                     aria-pressed={active}
                     disabled={isOfficialLocked}
                     onClick={() => {
-                      if (isOfficialLocked) return;
-                      triggerHaptic('selection');
-                      setCareProfile((prev) => ({
-                        ...prev,
+                      updateCareProfile(() => ({
                         tumbleDry: opt.key,
-                        source: 'user_edited',
                       }));
                     }}
                     className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
@@ -2142,12 +2271,8 @@ function ItemDetailContent({
                 aria-pressed={careProfile.needsLaundryNet}
                 disabled={isOfficialLocked}
                 onClick={() => {
-                  if (isOfficialLocked) return;
-                  triggerHaptic('selection');
-                  setCareProfile((prev) => ({
-                    ...prev,
+                  updateCareProfile((prev) => ({
                     needsLaundryNet: !prev.needsLaundryNet,
-                    source: 'user_edited',
                   }));
                 }}
                 className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
@@ -2164,12 +2289,8 @@ function ItemDetailContent({
                 aria-pressed={careProfile.colorBleedRisk === 'high'}
                 disabled={isOfficialLocked}
                 onClick={() => {
-                  if (isOfficialLocked) return;
-                  triggerHaptic('selection');
-                  setCareProfile((prev) => ({
-                    ...prev,
+                  updateCareProfile((prev) => ({
                     colorBleedRisk: prev.colorBleedRisk === 'high' ? 'low' : 'high',
-                    source: 'user_edited',
                   }));
                 }}
                 className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${

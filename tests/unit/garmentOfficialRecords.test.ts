@@ -1,0 +1,391 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+
+const ISOLATED_TEST_DB_PATH = path.join(
+  os.tmpdir(),
+  `ainventory-official-records-test-${Date.now()}-${Math.random().toString(16).slice(2)}.db`
+);
+process.env.AINVENTORY_DB_PATH = ISOLATED_TEST_DB_PATH;
+process.env.FORCE_SQLJS = '1';
+
+const {
+  buildAuthoritativeOfficialGarmentData,
+  buildTagCandidateRawPayload,
+  isAcceptableScreenshotExtraction,
+  normalizeSnapshotPayload,
+  resolveFrontAndBackOfficialImages,
+  resolveScreenshotCutoutImages,
+  verifyOfficialCandidateMatch,
+} = await import('../../server/officialAcquisitionService.js');
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '../../');
+const WIZARD_PATH = path.join(REPO_ROOT, 'src/components/NewAcquisitionWizard.jsx');
+const SERVICE_PATH = path.join(REPO_ROOT, 'server/officialAcquisitionService.js');
+
+after(() => {
+  if (fs.existsSync(ISOLATED_TEST_DB_PATH)) {
+    fs.rmSync(ISOLATED_TEST_DB_PATH, { force: true });
+  }
+});
+
+describe('STEP 2 (1): honest official snapshot normalization without fabricated defaults', () => {
+  it('leaves missing season, fabric, color, sizes, and care empty and excludes them from locked_fields', () => {
+    const snap = normalizeSnapshotPayload(
+      {
+        official_name: 'Plain Shirt',
+        brand: 'TESTBRAND',
+      },
+      { acquisitionType: 'new_offline_tag' }
+    ) as Record<string, any>;
+
+    assert.equal(snap.official_locked, true);
+    assert.equal(snap.category, '');
+    assert.equal(snap.subcategory, '');
+    assert.deepEqual(snap.seasons, []);
+    assert.equal(snap.fabric, '');
+    assert.equal(snap.color_name, '');
+    assert.equal(snap.color_hex, '');
+    assert.deepEqual(snap.available_sizes, []);
+    assert.equal(snap.texture_feel, '');
+    assert.equal(snap.thickness, '');
+    assert.equal(snap.style_mood, '');
+    assert.equal(snap.formality, '');
+    assert.equal(snap.min_temp, null);
+    assert.equal(snap.max_temp, null);
+    assert.equal('care_profile' in snap.garment_details, false);
+    assert.equal(snap.cutout_source, '');
+
+    assert.ok(snap.locked_fields.includes('official_name'));
+    assert.ok(snap.locked_fields.includes('brand'));
+    for (const missingKey of [
+      'category',
+      'subcategory',
+      'seasons',
+      'fabric',
+      'color_name',
+      'color_hex',
+      'available_sizes',
+      'care_profile',
+      'min_temp',
+      'max_temp',
+    ]) {
+      assert.equal(snap.locked_fields.includes(missingKey), false, `${missingKey} must not be locked`);
+      assert.ok(snap.missing_fields.includes(missingKey), `${missingKey} must be in missing_fields`);
+    }
+  });
+
+  it('stores only care fields stated by the source under official_web without inferring missing fields', () => {
+    const snap = normalizeSnapshotPayload(
+      {
+        official_name: 'Merino Knit',
+        care_profile: {
+          wash_method: 'hand_wash',
+          water_temp_c: 0,
+        },
+      },
+      { acquisitionType: 'new_online_url' }
+    ) as Record<string, any>;
+
+    assert.deepEqual(snap.garment_details.care_profile, {
+      washMethod: 'hand_wash',
+      waterTempC: 0,
+      source: 'official_web',
+    });
+    assert.ok(snap.locked_fields.includes('care_profile'));
+
+    const invalidCareSnap = normalizeSnapshotPayload({
+      official_name: 'Jacket',
+      care_profile: { wash_method: 'not_real' },
+    }) as Record<string, any>;
+    assert.equal('care_profile' in invalidCareSnap.garment_details, false);
+    assert.ok(invalidCareSnap.missing_fields.includes('care_profile'));
+  });
+
+  it('preserves empty/null fields and official_locked=false in buildAuthoritativeOfficialGarmentData', () => {
+    const snap = normalizeSnapshotPayload(
+      {
+        official_name: 'Minimal Coat',
+        brand: 'BRAND',
+        available_sizes: ['M'],
+      },
+      { officialLocked: false, acquisitionType: 'new_offline_tag' }
+    ) as Record<string, any>;
+
+    assert.equal(snap.official_locked, false);
+    assert.deepEqual(snap.locked_fields, []);
+
+    const built = buildAuthoritativeOfficialGarmentData(snap, 'M') as Record<string, any>;
+    assert.equal(built.official_locked, 0);
+    assert.equal(built.category, '');
+    assert.equal(built.subcategory, '');
+    assert.equal(built.color_name, '');
+    assert.equal(built.color_hex, '');
+    assert.equal(built.fabric, '');
+    assert.equal(built.texture_feel, '');
+    assert.equal(built.thickness, '');
+    assert.equal(built.style_mood, '');
+    assert.equal(built.formality, '');
+    assert.deepEqual(built.seasons, []);
+    assert.equal(built.min_temp, null);
+    assert.equal(built.max_temp, null);
+  });
+});
+
+describe('STEP 2 (2): grounding URL and tag identifier verification before locking', () => {
+  const sources = [
+    { uri: 'https://shop.example.com/item/465185', title: 'Example Shop' },
+  ];
+
+  it('rejects a product_page_url that is not among the search grounding sources', () => {
+    const check = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://ungrounded.example.com/fake',
+        product_code: '465185',
+        barcode: '8801234567890',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        product_code: '465185',
+        barcode: '8801234567890',
+        color_name: '블랙',
+      },
+      sources,
+    }) as Record<string, any>;
+
+    assert.equal(check.confirmed, false);
+    assert.equal(check.url_grounded, false);
+    assert.equal(check.primary_url, '');
+  });
+
+  it('flags mismatched product_code, barcode, or colorway when both sides are known', () => {
+    const codeMismatch = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://shop.example.com/item/465185',
+        product_code: '999999',
+        color_name: '블랙',
+      },
+      tagInfo: {
+        product_code: '465-185',
+        color_name: '블랙',
+      },
+      sources,
+    }) as Record<string, any>;
+    assert.equal(codeMismatch.confirmed, false);
+    assert.ok(codeMismatch.mismatches.includes('product_code'));
+
+    const barcodeMismatch = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://shop.example.com/item/465185',
+        barcode: '8800000000000',
+      },
+      tagInfo: {
+        barcode: '880 1234567890',
+      },
+      sources,
+    }) as Record<string, any>;
+    assert.equal(barcodeMismatch.confirmed, false);
+    assert.ok(barcodeMismatch.mismatches.includes('barcode'));
+
+    const colorMismatch = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://shop.example.com/item/465185',
+        product_code: '465185',
+        color_name: '화이트',
+        official_name: 'White Shirt',
+      },
+      tagInfo: {
+        product_code: '465185',
+        color_name: '블랙',
+      },
+      sources,
+    }) as Record<string, any>;
+    assert.equal(colorMismatch.confirmed, false);
+    assert.equal(colorMismatch.color_mismatch, true);
+    assert.ok(colorMismatch.mismatches.includes('color_name'));
+  });
+
+  it('confirms matching grounded candidate and keeps tag values when unconfirmed', () => {
+    const tagInfo = {
+      brand: 'TAGBRAND',
+      product_code: 'AB-123',
+      barcode: '8801234567890',
+      color_name: '블랙',
+      detected_size: 'L',
+      material_composition: '면 100%',
+      care_tip: '찬물 세탁',
+      retail_price_krw: 59000,
+    };
+    const confirmedCheck = verifyOfficialCandidateMatch({
+      parsed: {
+        product_page_url: 'https://shop.example.com/item/465185',
+        product_code: 'AB123',
+        barcode: '880-1234567890',
+        color_name: '제트 블랙',
+      },
+      tagInfo,
+      sources,
+    }) as Record<string, any>;
+    assert.equal(confirmedCheck.confirmed, true);
+    assert.equal(confirmedCheck.primary_url, 'https://shop.example.com/item/465185');
+
+    const unconfirmedCheck = { confirmed: false, color_mismatch: true, primary_url: '' };
+    const merged = buildTagCandidateRawPayload(
+      {
+        brand: 'OTHER',
+        product_code: 'OTHER-999',
+        barcode: '1111111111111',
+        color_name: '화이트',
+        color_hex: '#FFFFFF',
+        material_composition: '폴리 100%',
+        care_tip: '드라이클리닝',
+        retail_price_krw: 99000,
+      },
+      tagInfo,
+      unconfirmedCheck
+    ) as Record<string, any>;
+
+    assert.equal(merged.brand, 'TAGBRAND');
+    assert.equal(merged.product_code, 'AB-123');
+    assert.equal(merged.barcode, '8801234567890');
+    assert.equal(merged.color_name, '블랙');
+    assert.equal(merged.color_hex, '');
+    assert.equal(merged.material_composition, '면 100%');
+    assert.equal(merged.care_tip, '찬물 세탁');
+    assert.equal(merged.retail_price_krw, 59000);
+
+    const serviceSrc = fs.readFileSync(SERVICE_PATH, 'utf8');
+    assert.ok(serviceSrc.includes('official_lookup_token: null'));
+    assert.ok(serviceSrc.includes('confirmed: false'));
+  });
+});
+
+describe('STEP 2 (3): screenshot rejection and no raw screenshot fallback', () => {
+  it('rejects found:false, missing found, and low-confidence screenshot extractions', () => {
+    assert.equal(
+      isAcceptableScreenshotExtraction({
+        found: false,
+        confidence: 'high',
+        official_name: 'Coat',
+        brand: 'BRAND',
+        category: 'outer',
+      }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({
+        found: true,
+        confidence: 'low',
+        official_name: 'Coat',
+        brand: 'BRAND',
+        category: 'outer',
+      }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({
+        confidence: 'high',
+        official_name: 'Coat',
+        brand: 'BRAND',
+        category: 'outer',
+      }),
+      false
+    );
+    assert.equal(
+      isAcceptableScreenshotExtraction({
+        found: true,
+        confidence: 'medium',
+        official_name: 'Coat',
+        brand: 'BRAND',
+        category: 'outer',
+      }),
+      true
+    );
+  });
+
+  it('returns null official photos instead of raw screenshots when studio cut-out fails', async () => {
+    const rawFront = 'data:image/jpeg;base64,RAWFRONT';
+    const rawBack = 'data:image/jpeg;base64,RAWBACK';
+    const failed = (await resolveScreenshotCutoutImages({
+      validRawUrls: [rawFront, rawBack],
+      frontIdx: 0,
+      backIdx: 1,
+      parsed: { category: 'top', color_name: 'Black', material: 'Cotton' },
+      cutoutFn: async () => {
+        throw new Error('cutout unavailable');
+      },
+    })) as Record<string, any>;
+
+    assert.equal(failed.frontImageData, null);
+    assert.equal(failed.backImageData, null);
+    assert.equal(failed.cutoutSource, '');
+
+    const studioFront = 'data:image/png;base64,STUDIOFRONT';
+    const frontOnly = (await resolveScreenshotCutoutImages({
+      validRawUrls: [rawFront, rawBack],
+      frontIdx: 0,
+      backIdx: 1,
+      parsed: { category: 'top' },
+      cutoutFn: async ({ side }: { side: string }) => {
+        if (side === 'front') return { studioImageDataUrl: studioFront };
+        return { studioImageDataUrl: '' };
+      },
+    })) as Record<string, any>;
+    assert.equal(frontOnly.frontImageData, studioFront);
+    assert.equal(frontOnly.backImageData, null);
+    assert.equal(frontOnly.cutoutSource, 'ai_studio');
+  });
+});
+
+describe('STEP 2 (4): resolveFrontAndBackOfficialImages returns no back photo on failure', () => {
+  it('sets backImageData to null when the image picker call throws', async () => {
+    const frontUrl = 'data:image/jpeg;base64,IMG0';
+    const secondUrl = 'data:image/jpeg;base64,IMG1';
+    const mockAi = {
+      models: {
+        generateContent: async () => {
+          throw new Error('picker failed');
+        },
+      },
+    };
+    const result = (await resolveFrontAndBackOfficialImages(
+      mockAi,
+      ['https://cdn.example.com/0.jpg', 'https://cdn.example.com/1.jpg'],
+      '블랙',
+      async (url: string) => ({ dataUrl: url.endsWith('0.jpg') ? frontUrl : secondUrl })
+    )) as Record<string, any>;
+
+    assert.equal(result.frontImageData, frontUrl);
+    assert.equal(result.backImageData, null);
+  });
+});
+
+describe('STEP 2 (5): NewAcquisitionWizard barcode clear, hidden link, and stale lookup guards', () => {
+  it('clears the slot barcode on tag photo replace/remove, avoids sending hidden link in capture mode, and ignores stale lookup responses', () => {
+    const src = fs.readFileSync(WIZARD_PATH, 'utf8');
+
+    // Barcode tracking & clearing on replace and both remove buttons
+    assert.ok(src.includes('const tagBarcodeBySlotRef = useRef({ primary: \'\', secondary: \'\' });'));
+    assert.ok(src.includes('const clearSlotBarcode = (slot) => {'));
+    assert.ok(src.includes("clearSlotBarcode(slotKey);"));
+    assert.ok(src.includes("clearSlotBarcode('primary');"));
+    assert.ok(src.includes("clearSlotBarcode('secondary');"));
+
+    // Capture mode does not send hidden productUrl
+    const shotStart = src.indexOf('const handleRunScreenshotIngest = async () => {');
+    assert.ok(shotStart > -1);
+    const shotBlock = src.slice(shotStart, src.indexOf('const selectedMeasurements =', shotStart));
+    assert.equal(shotBlock.includes('productUrl.trim()'), false);
+    assert.ok(shotBlock.includes("source_url: '',"));
+
+    // Stale lookup sequence guard across offline, online URL, and screenshot lookups
+    assert.ok(src.includes('const lookupSeqRef = useRef(0);'));
+    assert.ok(src.includes('const invalidatePendingLookup = () => {'));
+    const seqGuards = src.match(/lookupSeqRef\.current !== seq/g) || [];
+    assert.ok(seqGuards.length >= 6, `Expected >= 6 stale-response guards, got ${seqGuards.length}`);
+    assert.ok(src.includes('const tagPhotoSeqRef = useRef({ primary: 0, secondary: 0 });'));
+    assert.equal(src.includes('누끼'), false);
+  });
+});

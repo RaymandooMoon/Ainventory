@@ -189,8 +189,42 @@ export default function NewAcquisitionWizard({
   const tagSecondaryRef = useRef(null);
   const receiptInputRef = useRef(null);
   const shotInputRefs = useRef({});
+  const mountedRef = useRef(true);
+  const lookupSeqRef = useRef(0);
+  const tagPhotoSeqRef = useRef({ primary: 0, secondary: 0 });
+  const tagBarcodeBySlotRef = useRef({ primary: '', secondary: '' });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      lookupSeqRef.current += 1;
+      tagPhotoSeqRef.current.primary += 1;
+      tagPhotoSeqRef.current.secondary += 1;
+    };
+  }, []);
+
+  const invalidatePendingLookup = () => {
+    lookupSeqRef.current += 1;
+    setBusy(false);
+  };
+
+  const clearSlotBarcode = (slot) => {
+    const slotKey = slot === 'primary' ? 'primary' : 'secondary';
+    const otherKey = slotKey === 'primary' ? 'secondary' : 'primary';
+    const prevSlotBarcode = tagBarcodeBySlotRef.current[slotKey];
+    tagBarcodeBySlotRef.current[slotKey] = '';
+    const otherBarcode = tagBarcodeBySlotRef.current[otherKey] || '';
+    setDetectedBarcode((curr) => {
+      if (otherBarcode && (curr === prevSlotBarcode || !curr)) return otherBarcode;
+      if (prevSlotBarcode && curr === prevSlotBarcode) return '';
+      if (!prevSlotBarcode && !otherBarcode) return '';
+      return curr;
+    });
+  };
 
   const resetResult = () => {
+    invalidatePendingLookup();
     setLookupToken('');
     setSnapshot(null);
     setDuplicateCheck(null);
@@ -215,16 +249,24 @@ export default function NewAcquisitionWizard({
 
   const handleTagPhotoFile = async (slot, file) => {
     if (!file) return;
+    const slotKey = slot === 'primary' ? 'primary' : 'secondary';
+    const slotSeq = tagPhotoSeqRef.current[slotKey] + 1;
+    tagPhotoSeqRef.current[slotKey] = slotSeq;
+    invalidatePendingLookup();
+    clearSlotBarcode(slotKey);
     setErrorMsg('');
     try {
       const dataUrl = await compressUploadedImage(file, 1440, 0.88);
-      if (slot === 'primary') {
+      if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
+      if (slotKey === 'primary') {
         setTagPrimaryImg(dataUrl);
       } else {
         setTagSecondaryImg(dataUrl);
       }
       const barcodeRes = await detectBarcodeFromImageDataUrl(dataUrl);
+      if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
       if (barcodeRes?.rawValue) {
+        tagBarcodeBySlotRef.current[slotKey] = barcodeRes.rawValue;
         setDetectedBarcode(barcodeRes.rawValue);
         showToast?.(
           tx(
@@ -235,6 +277,7 @@ export default function NewAcquisitionWizard({
         );
       }
     } catch (err) {
+      if (!mountedRef.current || tagPhotoSeqRef.current[slotKey] !== slotSeq) return;
       setErrorMsg(err?.message || tx(lang, '사진을 불러오지 못했어요.', 'Failed to read photo.'));
     }
   };
@@ -251,6 +294,7 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
+    const seq = ++lookupSeqRef.current;
     triggerHaptic('selection');
     setBusy(true);
     setErrorMsg('');
@@ -264,6 +308,7 @@ export default function NewAcquisitionWizard({
           lang,
         }),
       });
+      if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       if (res?.found && res?.official_lookup_token && res?.snapshot) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
@@ -278,12 +323,15 @@ export default function NewAcquisitionWizard({
         );
       }
     } catch (err) {
+      if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '공식 정보를 조회하지 못했어요.', 'Official lookup failed.')
       );
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lookupSeqRef.current === seq) {
+        setBusy(false);
+      }
     }
   };
 
@@ -313,6 +361,7 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
+    const seq = ++lookupSeqRef.current;
     triggerHaptic('selection');
     setBusy(true);
     setErrorMsg('');
@@ -322,6 +371,7 @@ export default function NewAcquisitionWizard({
         method: 'POST',
         body: JSON.stringify({ url: trimmed, lang }),
       });
+      if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       if (res?.status === 'ready' && res?.official_lookup_token && res?.snapshot) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
@@ -342,22 +392,28 @@ export default function NewAcquisitionWizard({
         setOnlineInputMode('capture');
       }
     } catch (err) {
+      if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '링크를 분석하지 못했어요.', 'Could not analyze link.')
       );
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lookupSeqRef.current === seq) {
+        setBusy(false);
+      }
     }
   };
 
   const handleScreenshotFile = async (slotKey, file) => {
     if (!file) return;
+    invalidatePendingLookup();
     setErrorMsg('');
     try {
       const dataUrl = await compressUploadedImage(file, 1440, 0.86);
+      if (!mountedRef.current) return;
       setScreenshots((prev) => ({ ...prev, [slotKey]: dataUrl }));
     } catch (err) {
+      if (!mountedRef.current) return;
       setErrorMsg(err?.message || tx(lang, '캡처 이미지를 불러오지 못했어요.', 'Failed to load screenshot.'));
     }
   };
@@ -375,6 +431,7 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
+    const seq = ++lookupSeqRef.current;
     triggerHaptic('selection');
     setBusy(true);
     setErrorMsg('');
@@ -383,10 +440,12 @@ export default function NewAcquisitionWizard({
         method: 'POST',
         body: JSON.stringify({
           screenshots: orderedShots,
-          source_url: productUrl.trim(),
+          // Capture mode has no link input, so do not send a hidden URL from link mode.
+          source_url: '',
           lang,
         }),
       });
+      if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       if (res?.found && res?.official_lookup_token && res?.snapshot) {
         applyLookupSuccess(res.official_lookup_token, res.snapshot, res.duplicate_check);
         triggerHaptic('medium');
@@ -401,12 +460,15 @@ export default function NewAcquisitionWizard({
         );
       }
     } catch (err) {
+      if (!mountedRef.current || lookupSeqRef.current !== seq) return;
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '캡처 분석 중 오류가 발생했어요.', 'Screenshot analysis failed.')
       );
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lookupSeqRef.current === seq) {
+        setBusy(false);
+      }
     }
   };
 
@@ -1053,6 +1115,7 @@ export default function NewAcquisitionWizard({
           disabled={busy}
           onClick={() => {
             triggerHaptic('selection');
+            invalidatePendingLookup();
             setChannel('offline');
             setErrorMsg('');
           }}
@@ -1069,6 +1132,7 @@ export default function NewAcquisitionWizard({
           disabled={busy}
           onClick={() => {
             triggerHaptic('selection');
+            invalidatePendingLookup();
             setChannel('online');
             setErrorMsg('');
           }}
@@ -1138,6 +1202,9 @@ export default function NewAcquisitionWizard({
                     aria-label={isEn ? 'Remove tag photo' : '택 사진 삭제'}
                     onClick={(e) => {
                       e.stopPropagation();
+                      tagPhotoSeqRef.current.primary += 1;
+                      invalidatePendingLookup();
+                      clearSlotBarcode('primary');
                       setTagPrimaryImg(null);
                     }}
                   >
@@ -1175,6 +1242,9 @@ export default function NewAcquisitionWizard({
                     aria-label={isEn ? 'Remove second tag photo' : '보조 택 사진 삭제'}
                     onClick={(e) => {
                       e.stopPropagation();
+                      tagPhotoSeqRef.current.secondary += 1;
+                      invalidatePendingLookup();
+                      clearSlotBarcode('secondary');
                       setTagSecondaryImg(null);
                     }}
                   >
@@ -1292,6 +1362,7 @@ export default function NewAcquisitionWizard({
             disabled={busy}
             onClick={() => {
               triggerHaptic('selection');
+              invalidatePendingLookup();
               setCaptureNotice('');
               setErrorMsg('');
               setOnlineInputMode('capture');
@@ -1317,6 +1388,7 @@ export default function NewAcquisitionWizard({
               className="acq-back-link"
               style={{ minHeight: 30, fontSize: 11.5 }}
               onClick={() => {
+                invalidatePendingLookup();
                 setOnlineInputMode('url');
                 setErrorMsg('');
               }}
@@ -1379,6 +1451,7 @@ export default function NewAcquisitionWizard({
                           aria-label={isEn ? `Remove ${slot.en}` : `${slot.ko} 삭제`}
                           onClick={(e) => {
                             e.stopPropagation();
+                            invalidatePendingLookup();
                             setScreenshots((prev) => ({ ...prev, [slot.key]: null }));
                           }}
                         >

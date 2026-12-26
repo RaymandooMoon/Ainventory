@@ -38,7 +38,10 @@ import {
   normalizeDraftScopeKey,
   saveGarmentDraft,
 } from '../services/garmentDraftStore.ts';
+import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
+import { COLOR_PALETTE } from '../shared/colorMath.js';
 import { apiFetch } from '../utils/api.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
@@ -106,6 +109,68 @@ const ACCESSORY_SUBTYPE_OPTIONS = [
   { key: 'neckwear', ko: '목 · 머플러', en: 'Neckwear' },
   { key: 'belt', ko: '허리 · 벨트', en: 'Belt' },
 ];
+
+const MAX_CARE_LABEL_URL_CHARS = 120000;
+const CARE_LABEL_COMPRESSION_STEPS = [
+  { maxSide: 960, quality: 0.78 },
+  { maxSide: 800, quality: 0.7 },
+  { maxSide: 640, quality: 0.62 },
+  { maxSide: 480, quality: 0.54 },
+  { maxSide: 360, quality: 0.45 },
+];
+const CARE_LABEL_UPLOAD_PATH_RE = /^\/uploads\/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)$/i;
+const CARE_LABEL_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+
+function normalizeRestoredCutoutStatus(rawStatus, hasCutout) {
+  const status = typeof rawStatus === 'string' ? rawStatus : '';
+  if (!status) return 'idle';
+  if (status.startsWith('processing')) {
+    return status === 'processing_studio' && hasCutout ? 'ready_local' : 'idle';
+  }
+  return status;
+}
+
+function resolveOfficialColorHex(rawColorName) {
+  const key = String(rawColorName ?? '').trim().toLowerCase();
+  if (!key) return '';
+  const swatch = GARMENT_COLOR_SWATCHES.find(
+    (entry) => entry.nameKo.toLowerCase() === key || entry.nameEn.toLowerCase() === key
+  );
+  if (swatch) return swatch.hex;
+  const paletteEntry = COLOR_PALETTE.find(
+    (entry) => entry.name.toLowerCase() === key
+  );
+  return paletteEntry ? paletteEntry.hex : '';
+}
+
+function isValidCareLabelForServer(url) {
+  return (
+    typeof url === 'string' &&
+    url.length > 0 &&
+    url.length <= MAX_CARE_LABEL_URL_CHARS &&
+    (CARE_LABEL_DATA_URL_RE.test(url) || CARE_LABEL_UPLOAD_PATH_RE.test(url))
+  );
+}
+
+// 서버가 보관하는 care_profile.careLabelImageUrl 120,000자 제한에 맞춰 단계별로 줄입니다.
+async function fitCareLabelImageForServer(rawUrl, compress = prepareUploadPreview) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+  const trimmed = rawUrl.trim();
+  if (isValidCareLabelForServer(trimmed)) return trimmed;
+  if (!CARE_LABEL_DATA_URL_RE.test(trimmed)) return '';
+
+  for (const step of CARE_LABEL_COMPRESSION_STEPS) {
+    try {
+      const candidate = await compress(trimmed, step.maxSide, step.quality);
+      if (isValidCareLabelForServer(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // 다음 단계 크기로 다시 시도합니다.
+    }
+  }
+  return '';
+}
 
 const JEWELRY_SUBTYPE_OPTIONS = [
   { key: 'necklace', ko: '목걸이 · 펜던트', en: 'Necklace' },
@@ -222,14 +287,16 @@ function AddGarmentForm({
   const [frontCutout, setFrontCutout] = useState(() => initialDraft?.frontCutout ?? null);
   const [backCutout, setBackCutout] = useState(() => initialDraft?.backCutout ?? null);
   const [cutoutStatusFront, setCutoutStatusFront] = useState(() =>
-    initialDraft?.cutoutStatusFront === 'processing'
-      ? 'idle'
-      : initialDraft?.cutoutStatusFront ?? 'idle'
+    normalizeRestoredCutoutStatus(
+      initialDraft?.cutoutStatusFront,
+      Boolean(initialDraft?.frontCutout)
+    )
   );
   const [cutoutStatusBack, setCutoutStatusBack] = useState(() =>
-    initialDraft?.cutoutStatusBack === 'processing'
-      ? 'idle'
-      : initialDraft?.cutoutStatusBack ?? 'idle'
+    normalizeRestoredCutoutStatus(
+      initialDraft?.cutoutStatusBack,
+      Boolean(initialDraft?.backCutout)
+    )
   );
   const [needsStudioFront, setNeedsStudioFront] = useState(() =>
     Boolean(initialDraft?.needsStudioFront)
@@ -244,13 +311,17 @@ function AddGarmentForm({
 
   // AI analysis + Official Brand DB Lookup & Sync Modal state
   const [analysisStatus, setAnalysisStatus] = useState(() =>
-    initialDraft?.analysisStatus === 'analyzing'
+    initialDraft?.analysisStatus === 'analyzing' ||
+    (typeof initialDraft?.analysisStatus === 'string' &&
+      initialDraft.analysisStatus.startsWith('processing'))
       ? 'idle'
       : initialDraft?.analysisStatus ?? 'idle'
   ); // idle | analyzing | ready | fallback
   const [analysisNote, setAnalysisNote] = useState(() => initialDraft?.analysisNote ?? '');
   const [webLookupStatus, setWebLookupStatus] = useState(() =>
-    initialDraft?.webLookupStatus === 'searching'
+    initialDraft?.webLookupStatus === 'searching' ||
+    (typeof initialDraft?.webLookupStatus === 'string' &&
+      initialDraft.webLookupStatus.startsWith('processing'))
       ? 'idle'
       : initialDraft?.webLookupStatus ?? 'idle'
   ); // idle | searching | found | not_found | applied_all | applied_info_only | dismissed
@@ -341,6 +412,8 @@ function AddGarmentForm({
     () => initialDraft?.officialSourceUrl ?? ''
   );
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const submitIdempotencyKeyRef = useRef('');
 
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
@@ -1256,6 +1329,7 @@ function AddGarmentForm({
     if (webMatch.color_name) {
       markOfficial('color');
       setColorName(webMatch.color_name);
+      setColorHex(resolveOfficialColorHex(webMatch.color_name));
     }
     if (webMatch.material) {
       markOfficial('material');
@@ -1325,6 +1399,7 @@ function AddGarmentForm({
     if (patch.colorName) {
       markOfficial('color');
       setColorName(patch.colorName);
+      setColorHex(resolveOfficialColorHex(patch.colorName));
     }
     if (patch.material) {
       markOfficial('material');
@@ -1439,7 +1514,11 @@ function AddGarmentForm({
     const fallbackLabel = `${colorName} ${material}`.trim() || tx(lang, '새 아이템', 'New Garment');
     const trimmedName = name.trim() || fallbackLabel;
 
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
+    const idempotencyKey = submitIdempotencyKeyRef.current || generateClientMutationId();
+    submitIdempotencyKeyRef.current = idempotencyKey;
     try {
       const resolvedSubcategory = subcategory.trim();
       const targetOwner = !activeCloset || activeCloset === 'all' ? 'sample' : activeCloset;
@@ -1455,8 +1534,16 @@ function AddGarmentForm({
         ? frontCutout?.cutoutDataUrl || frontPreview
         : null;
 
+      const fittedCareLabelUrl = careLabelPreview
+        ? await fitCareLabelImageForServer(careLabelPreview)
+        : '';
+      const careLabelDropped = Boolean(careLabelPreview && !fittedCareLabelUrl);
+
+      /** @type {Record<string, any> | null} */
       const resolvedCareProfileForSave = (() => {
-        if (!careProfileOverride || typeof careProfileOverride !== 'object') return null;
+        if (!careProfileOverride || typeof careProfileOverride !== 'object') {
+          return fittedCareLabelUrl ? { careLabelImageUrl: fittedCareLabelUrl } : null;
+        }
         const origins = seedCareOriginsFromProfile(
           careProfileOverride,
           dirtyFieldsRef.current,
@@ -1466,6 +1553,7 @@ function AddGarmentForm({
         /** @type {Record<string, any>} */
         const rest = { ...careProfileOverride };
         delete rest.analysisSource;
+        delete rest.careLabelImageUrl;
         return {
           ...rest,
           ...(derived
@@ -1474,12 +1562,13 @@ function AddGarmentForm({
                 ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
               }
             : {}),
-          ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
+          ...(fittedCareLabelUrl ? { careLabelImageUrl: fittedCareLabelUrl } : {}),
         };
       })();
 
       const res = await apiFetch('/garments', {
         method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
           closet_owner: targetOwner,
           name: trimmedName,
@@ -1509,11 +1598,7 @@ function AddGarmentForm({
           notes: fitNote.trim(),
           garment_details: {
             ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            ...(resolvedCareProfileForSave
-              ? { care_profile: resolvedCareProfileForSave }
-              : careLabelPreview
-                ? { care_label_image_url: careLabelPreview }
-                : {}),
+            ...(resolvedCareProfileForSave ? { care_profile: resolvedCareProfileForSave } : {}),
           },
           official_source_url: officialSourceUrl.trim(),
           ownership_scope: isSharedCloset && !isWishlistTarget ? ownershipScope : 'personal',
@@ -1542,6 +1627,16 @@ function AddGarmentForm({
         }),
       });
 
+      submitIdempotencyKeyRef.current = '';
+      if (careLabelDropped) {
+        showToast?.(
+          tx(
+            lang,
+            '세탁 라벨 사진 용량이 커서 저장하지 못했어요. 나머지 정보는 저장했어요.',
+            'The care label photo was too large and was not saved. Your other details were saved.'
+          )
+        );
+      }
       triggerHaptic('medium');
       trackProductEvent('garment_added', {
         category,
@@ -1551,12 +1646,16 @@ function AddGarmentForm({
       onRegistered?.(res?.garment, false, res?.xpAwards || null);
       onClose?.();
     } catch (err) {
+      if (isDefiniteClientRefusal(err)) {
+        submitIdempotencyKeyRef.current = '';
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '등록 중 오류가 발생했습니다.', 'Failed to save item.')
       );
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
@@ -2864,7 +2963,7 @@ function AddGarmentForm({
                     type="number"
                     inputMode="numeric"
                     min={0}
-                    step={1000}
+                    step={1}
                     className="hig-native-input tabular-nums"
                     placeholder="89000"
                     value={price}

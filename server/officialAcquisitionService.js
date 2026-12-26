@@ -19,8 +19,12 @@ import {
   normalizeSizeLabel,
   sanitizeOfficialSizeChart,
 } from '../src/shared/garmentAcquisition.js';
-import { inferGarmentCareProfile, sanitizeGarmentCareProfile } from '../src/utils/garmentCareEngine.ts';
-import { ensureColorInSearchSeed } from '../src/shared/garmentColorSearch.js';
+import {
+  areColorFamiliesCompatible,
+  classifyColorFamily,
+  detectColorFamilyInText,
+  ensureColorInSearchSeed,
+} from '../src/shared/garmentColorSearch.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 const MAX_TAG_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -45,6 +49,23 @@ const ALLOWED_THICKNESS = new Set(['thin', 'medium', 'thick']);
 const ALLOWED_MOODS = new Set(['minimal', 'casual', 'smart', 'formal', 'street', 'sporty']);
 const ALLOWED_FORMALITIES = new Set(['casual', 'smart', 'formal', 'sporty']);
 const ALLOWED_SEASONS = new Set(['봄', '여름', '가을', '겨울']);
+const ALLOWED_WASH_METHODS = new Set([
+  'dry_clean_only',
+  'hand_wash',
+  'wool_delicate',
+  'machine_normal',
+  'spot_clean',
+]);
+const ALLOWED_TUMBLE_DRY = new Set([
+  'allowed',
+  'low_heat',
+  'no_tumble_flat',
+  'no_tumble_hang',
+]);
+const ALLOWED_BLEACH = new Set(['allowed', 'oxygen_only', 'no_bleach']);
+const ALLOWED_IRON = new Set(['allowed', 'low_cloth', 'no_iron']);
+const ALLOWED_COLOR_BLEED = new Set(['high', 'medium', 'low']);
+const ALLOWED_COLOR_GROUPS = new Set(['white_light', 'dark_vivid', 'denim_indigo']);
 
 /** @type {Map<string, { userId: number, expiresAt: number, snapshot: Record<string, any> }>} */
 const officialSnapshotStore = new Map();
@@ -100,42 +121,190 @@ export function clearOfficialSnapshotStoreForTests() {
   officialSnapshotStore.clear();
 }
 
-function clampInt(val, min, max, fallback) {
+/**
+ * @param {any} val
+ * @param {number} min
+ * @param {number} max
+ * @returns {number | null}
+ */
+function parseOptionalClampedInt(val, min, max) {
+  if (val === null || val === undefined || typeof val === 'boolean' || Array.isArray(val)) {
+    return null;
+  }
+  if (typeof val === 'string' && !val.trim()) return null;
   const n = Math.round(Number(val));
-  if (!Number.isFinite(n)) return fallback;
+  if (!Number.isFinite(n)) return null;
   return Math.max(min, Math.min(max, n));
 }
 
-function defaultSubcategoryFor(category) {
-  const map = {
-    top: 'shirt',
-    bottom: 'slacks',
-    outer: 'jacket',
-    shoes: 'sneakers',
-    accessory: 'bag',
-    jewelry: 'necklace',
+/**
+ * @param {any} rawCare
+ * @returns {Record<string, any> | null}
+ */
+function extractOfficialCareProfile(rawCare) {
+  if (!rawCare || typeof rawCare !== 'object' || Array.isArray(rawCare)) return null;
+  const washMethod = String(rawCare.wash_method ?? rawCare.washMethod ?? '').trim();
+  const rawTemp = rawCare.water_temp_c ?? rawCare.waterTempC;
+  const hasValidTemp =
+    rawTemp !== null &&
+    rawTemp !== undefined &&
+    rawTemp !== '' &&
+    typeof rawTemp !== 'boolean' &&
+    !Array.isArray(rawTemp) &&
+    [0, 30, 40, 60].includes(Number(rawTemp));
+  const tumbleDry = String(rawCare.tumble_dry ?? rawCare.tumbleDry ?? '').trim();
+  const bleach = String(rawCare.bleach ?? '').trim();
+  const iron = String(rawCare.iron ?? '').trim();
+  const colorBleedRisk = String(rawCare.color_bleed_risk ?? rawCare.colorBleedRisk ?? '').trim();
+  const colorGroup = String(rawCare.color_group ?? rawCare.colorGroup ?? '').trim();
+  const needsLaundryNet = rawCare.needs_laundry_net ?? rawCare.needsLaundryNet;
+  const fields = {
+    ...(ALLOWED_WASH_METHODS.has(washMethod) ? { washMethod } : {}),
+    ...(hasValidTemp ? { waterTempC: Number(rawTemp) } : {}),
+    ...(ALLOWED_TUMBLE_DRY.has(tumbleDry) ? { tumbleDry } : {}),
+    ...(ALLOWED_BLEACH.has(bleach) ? { bleach } : {}),
+    ...(ALLOWED_IRON.has(iron) ? { iron } : {}),
+    ...(ALLOWED_COLOR_BLEED.has(colorBleedRisk) ? { colorBleedRisk } : {}),
+    ...(ALLOWED_COLOR_GROUPS.has(colorGroup) ? { colorGroup } : {}),
+    ...(typeof needsLaundryNet === 'boolean' ? { needsLaundryNet } : {}),
   };
-  return map[category] || 'shirt';
+  if (Object.keys(fields).length === 0) return null;
+  return { ...fields, source: 'official_web' };
 }
 
-function normalizeSnapshotPayload(raw, defaults = {}) {
-  const category = ALLOWED_CATEGORIES.has(String(raw?.category || '').trim().toLowerCase())
-    ? String(raw.category).trim().toLowerCase()
+function normalizeCodeForCompare(val) {
+  return String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizeBarcodeForCompare(val) {
+  const cleaned = normalizeBarcodeValue(val);
+  if (!cleaned) return '';
+  return cleaned.replace(/\D/g, '') || cleaned.toUpperCase();
+}
+
+/**
+ * Verifies that a tag-lookup candidate is grounded in the search sources and does not
+ * conflict with the tag's item code, barcode, or color family when both sides know them.
+ * @param {{ parsed?: Record<string, any>, tagInfo?: Record<string, any>, sources?: any[] }} params
+ */
+export function verifyOfficialCandidateMatch({ parsed = {}, tagInfo = {}, sources = [] }) {
+  const sourceUris = new Set(
+    (Array.isArray(sources) ? sources : [])
+      .map((s) => String(s?.uri || '').trim())
+      .filter((u) => u.startsWith('https://'))
+  );
+  const rawProductUrl =
+    typeof parsed?.product_page_url === 'string' ? parsed.product_page_url.trim() : '';
+  let urlGrounded = false;
+  let primaryUrl = '';
+  if (rawProductUrl) {
+    if (rawProductUrl.startsWith('https://') && sourceUris.has(rawProductUrl)) {
+      urlGrounded = true;
+      primaryUrl = rawProductUrl;
+    }
+  } else if (sourceUris.size > 0) {
+    const firstUri = sourceUris.values().next().value || '';
+    urlGrounded = Boolean(firstUri);
+    primaryUrl = firstUri;
+  }
+
+  /** @type {string[]} */
+  const mismatches = [];
+  const tagCode = normalizeCodeForCompare(tagInfo?.product_code);
+  const candCode = normalizeCodeForCompare(parsed?.product_code);
+  if (tagCode && candCode && tagCode !== candCode) {
+    mismatches.push('product_code');
+  }
+
+  const tagBarcode = normalizeBarcodeForCompare(tagInfo?.barcode);
+  const candBarcode = normalizeBarcodeForCompare(parsed?.barcode);
+  if (tagBarcode && candBarcode && tagBarcode !== candBarcode) {
+    mismatches.push('barcode');
+  }
+
+  const expectedColorFamily = classifyColorFamily(tagInfo?.color_name || '');
+  const candidateColorText = `${parsed?.color_name || ''} ${parsed?.official_name || ''}`.trim();
+  const candidateColorFamily =
+    classifyColorFamily(parsed?.color_name || '') ||
+    detectColorFamilyInText(parsed?.official_name || '');
+  const colorMismatch = Boolean(
+    expectedColorFamily &&
+      candidateColorFamily &&
+      !areColorFamiliesCompatible(expectedColorFamily, candidateColorFamily, {
+        candidateText: candidateColorText,
+      })
+  );
+  if (colorMismatch) {
+    mismatches.push('color_name');
+  }
+
+  return {
+    confirmed: urlGrounded && mismatches.length === 0,
+    url_grounded: urlGrounded,
+    primary_url: primaryUrl,
+    mismatches,
+    color_mismatch: colorMismatch,
+  };
+}
+
+/**
+ * Keeps tag-read values authoritative when a candidate is unconfirmed or for exact identifiers.
+ * @param {Record<string, any>} [parsed]
+ * @param {Record<string, any>} [tagInfo]
+ * @param {Record<string, any>} [verification]
+ */
+export function buildTagCandidateRawPayload(parsed = {}, tagInfo = {}, verification = {}) {
+  if (verification?.confirmed) {
+    return {
+      ...parsed,
+      ...(tagInfo?.product_code ? { product_code: tagInfo.product_code } : {}),
+      ...(tagInfo?.barcode ? { barcode: tagInfo.barcode } : {}),
+      ...(tagInfo?.detected_size ? { detected_size: tagInfo.detected_size } : {}),
+    };
+  }
+  return {
+    ...parsed,
+    ...(tagInfo?.brand ? { brand: tagInfo.brand } : {}),
+    ...(tagInfo?.product_code ? { product_code: tagInfo.product_code } : {}),
+    ...(tagInfo?.barcode ? { barcode: tagInfo.barcode } : {}),
+    ...(tagInfo?.color_name ? { color_name: tagInfo.color_name } : {}),
+    ...(verification?.color_mismatch || tagInfo?.color_name ? { color_hex: '' } : {}),
+    ...(tagInfo?.detected_size ? { detected_size: tagInfo.detected_size } : {}),
+    ...(tagInfo?.material_composition
+      ? { material_composition: tagInfo.material_composition }
+      : {}),
+    ...(tagInfo?.care_tip ? { care_tip: tagInfo.care_tip } : {}),
+    ...(Number(tagInfo?.retail_price_krw) > 0
+      ? { retail_price_krw: Number(tagInfo.retail_price_krw) }
+      : {}),
+    ...(tagInfo?.official_name_hint ? { official_name: tagInfo.official_name_hint } : {}),
+  };
+}
+
+/**
+ * @param {Record<string, any>} raw
+ * @param {Record<string, any>} [defaults]
+ */
+export function normalizeSnapshotPayload(raw, defaults = {}) {
+  const rawCategory = String(raw?.category || '').trim().toLowerCase();
+  const category = ALLOWED_CATEGORIES.has(rawCategory)
+    ? rawCategory
     : ALLOWED_CATEGORIES.has(defaults.category)
       ? defaults.category
-      : 'top';
-  const subcategory =
-    String(raw?.subcategory || defaults.subcategory || defaultSubcategoryFor(category))
-      .trim()
-      .toLowerCase()
-      .slice(0, 48) || defaultSubcategoryFor(category);
+      : '';
+  const subcategory = String(raw?.subcategory || defaults.subcategory || '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 48);
   const seasons = Array.isArray(raw?.seasons)
-    ? raw.seasons.filter((s) => ALLOWED_SEASONS.has(s))
+    ? [...new Set(raw.seasons.filter((s) => ALLOWED_SEASONS.has(s)))]
     : [];
-  const resolvedSeasons = seasons.length > 0 ? seasons : ['봄', '가을'];
-  const fabric = normalizeMaterial(raw?.material || raw?.fabric || defaults.fabric || 'Cotton');
-  const colorName = String(raw?.color_name || defaults.colorName || '네이비').trim().slice(0, 32);
-  const colorHex = normalizeHex(raw?.color_hex || defaults.colorHex, '#3B3D42');
+  const fabric = normalizeMaterial(raw?.material || raw?.fabric || defaults.fabric || '', '');
+  const colorName = String(raw?.color_name || defaults.colorName || '').trim().slice(0, 32);
+  const colorHex = normalizeHex(raw?.color_hex || defaults.colorHex, '');
   const materialComposition = String(raw?.material_composition || defaults.materialComposition || '')
     .trim()
     .slice(0, 140);
@@ -157,44 +326,74 @@ function normalizeSnapshotPayload(raw, defaults = {}) {
     ],
     sizeChart
   );
-  const finalSizes =
-    availableSizes.length > 0 ? availableSizes : ['XS', 'S', 'M', 'L', 'XL', 'FREE'];
+  const fit = ALLOWED_FITS.has(raw?.fit) ? raw.fit : '';
+  const textureFeel = ALLOWED_TEXTURES.has(raw?.texture_feel) ? raw.texture_feel : '';
+  const thickness = ALLOWED_THICKNESS.has(raw?.thickness) ? raw.thickness : '';
+  const styleMood = ALLOWED_MOODS.has(raw?.style_mood) ? raw.style_mood : '';
+  const formality = ALLOWED_FORMALITIES.has(raw?.formality) ? raw.formality : '';
+  let minTemp = parseOptionalClampedInt(raw?.min_temp, -15, 32);
+  let maxTemp = parseOptionalClampedInt(raw?.max_temp, 0, 42);
+  if (minTemp !== null && maxTemp !== null && minTemp > maxTemp) {
+    minTemp = null;
+    maxTemp = null;
+  }
+  const hasWaterResistant = typeof raw?.water_resistant === 'boolean';
+  const rawPrice = Number(raw?.retail_price_krw || raw?.price || 0);
+  const retailPriceKrw = Number.isFinite(rawPrice) ? Math.max(0, Math.round(rawPrice)) : 0;
 
-  const inferredCare = inferGarmentCareProfile({
-    name: officialName,
-    category,
-    subcategory,
-    fabric,
-    material_composition: materialComposition,
-    color_name: colorName,
-    color_hex: colorHex,
-    care_tip: careTip,
-  });
-  const careProfile = raw?.care_profile && typeof raw.care_profile === 'object'
-    ? sanitizeGarmentCareProfile(
-        {
-          washMethod: raw.care_profile.wash_method ?? raw.care_profile.washMethod,
-          waterTempC: raw.care_profile.water_temp_c ?? raw.care_profile.waterTempC,
-          tumbleDry: raw.care_profile.tumble_dry ?? raw.care_profile.tumbleDry,
-          bleach: raw.care_profile.bleach,
-          iron: raw.care_profile.iron,
-          colorBleedRisk: raw.care_profile.color_bleed_risk ?? raw.care_profile.colorBleedRisk,
-          colorGroup: raw.care_profile.color_group ?? raw.care_profile.colorGroup,
-          needsLaundryNet:
-            raw.care_profile.needs_laundry_net ?? raw.care_profile.needsLaundryNet,
-          source: 'official_web',
-        },
-        inferredCare
-      )
-    : { ...inferredCare, source: 'official_web' };
+  // Keep only care fields stated by the official source; never label inferred care as official_web.
+  const careProfile = extractOfficialCareProfile(raw?.care_profile);
+
+  const officialLocked = defaults.officialLocked !== false;
+  const fieldChecks = [
+    ['brand', Boolean(brand)],
+    ['official_name', Boolean(officialName)],
+    ['product_code', Boolean(productCode)],
+    ['barcode', Boolean(barcode)],
+    ['category', Boolean(category)],
+    ['subcategory', Boolean(subcategory)],
+    ['color_name', Boolean(colorName)],
+    ['color_hex', Boolean(colorHex)],
+    ['fabric', Boolean(fabric)],
+    ['material_composition', Boolean(materialComposition)],
+    ['fit', Boolean(fit)],
+    ['texture_feel', Boolean(textureFeel)],
+    ['thickness', Boolean(thickness)],
+    ['style_mood', Boolean(styleMood)],
+    ['formality', Boolean(formality)],
+    ['seasons', seasons.length > 0],
+    ['min_temp', minTemp !== null],
+    ['max_temp', maxTemp !== null],
+    ['water_resistant', hasWaterResistant],
+    ['care_tip', Boolean(careTip)],
+    ['care_profile', Boolean(careProfile)],
+    ['available_sizes', availableSizes.length > 0],
+    ['size_chart', Object.keys(sizeChart).length > 0],
+  ];
+  const lockedFields = officialLocked
+    ? fieldChecks.filter(([, present]) => present).map(([key]) => key)
+    : [];
+  const missingFields = fieldChecks.filter(([, present]) => !present).map(([key]) => key);
 
   const rawDetails = raw?.garment_details && typeof raw.garment_details === 'object'
     ? raw.garment_details
     : {};
+  const officialSourceUrl =
+    defaults.officialSourceUrl !== undefined
+      ? String(defaults.officialSourceUrl).trim().slice(0, 500)
+      : String(raw?.official_source_url || '').trim().slice(0, 500);
+  const cutoutSource =
+    defaults.cutoutSource !== undefined
+      ? defaults.cutoutSource
+      : defaults.frontImageData
+        ? 'official_web'
+        : '';
 
   return {
     acquisition_type: normalizeAcquisitionType(defaults.acquisitionType || raw?.acquisition_type),
-    official_locked: true,
+    official_locked: officialLocked,
+    locked_fields: lockedFields,
+    missing_fields: missingFields,
     brand,
     official_name: officialName,
     product_code: productCode,
@@ -205,22 +404,20 @@ function normalizeSnapshotPayload(raw, defaults = {}) {
     color_hex: colorHex,
     fabric,
     material_composition: materialComposition,
-    fit: ALLOWED_FITS.has(raw?.fit) ? raw.fit : '',
-    texture_feel: ALLOWED_TEXTURES.has(raw?.texture_feel) ? raw.texture_feel : 'soft',
-    thickness: ALLOWED_THICKNESS.has(raw?.thickness) ? raw.thickness : 'medium',
-    style_mood: ALLOWED_MOODS.has(raw?.style_mood) ? raw.style_mood : 'minimal',
-    formality: ALLOWED_FORMALITIES.has(raw?.formality) ? raw.formality : 'smart',
-    seasons: resolvedSeasons,
-    min_temp: clampInt(raw?.min_temp, -15, 32, 8),
-    max_temp: clampInt(raw?.max_temp, 0, 42, 22),
-    water_resistant: Boolean(raw?.water_resistant),
-    retail_price_krw: Math.max(0, Math.round(Number(raw?.retail_price_krw || raw?.price || 0))),
+    fit,
+    texture_feel: textureFeel,
+    thickness,
+    style_mood: styleMood,
+    formality,
+    seasons,
+    min_temp: minTemp,
+    max_temp: maxTemp,
+    water_resistant: hasWaterResistant ? raw.water_resistant : false,
+    retail_price_krw: retailPriceKrw,
     purchase_store: String(raw?.purchase_store || defaults.purchaseStore || '').trim().slice(0, 80),
     care_tip: careTip,
     fit_summary: String(raw?.fit_summary || '').trim().slice(0, 220),
-    official_source_url: String(raw?.official_source_url || defaults.officialSourceUrl || '')
-      .trim()
-      .slice(0, 500),
+    official_source_url: officialSourceUrl,
     garment_details: {
       ...(rawDetails.waist_type ? { waist_type: String(rawDetails.waist_type).trim().slice(0, 48) } : {}),
       ...(typeof rawDetails.belt_compatible === 'boolean'
@@ -240,14 +437,14 @@ function normalizeSnapshotPayload(raw, defaults = {}) {
       ...(rawDetails.back_detail
         ? { back_detail: String(rawDetails.back_detail).trim().slice(0, 120) }
         : {}),
-      care_profile: careProfile,
+      ...(careProfile ? { care_profile: careProfile } : {}),
     },
-    available_sizes: finalSizes,
+    available_sizes: availableSizes,
     detected_tag_size: detectedTagSize,
     size_chart: sizeChart,
     front_image_data: defaults.frontImageData || null,
     back_image_data: defaults.backImageData || null,
-    cutout_source: defaults.cutoutSource || 'official_web',
+    cutout_source: cutoutSource,
     sources: Array.isArray(defaults.sources) ? defaults.sources.slice(0, 4) : [],
   };
 }
@@ -494,12 +691,23 @@ export function extractStructuredProductFromHtml(html, baseUrl) {
  * Downloads up to 4 candidate official image URLs and selects the cleanest FRONT and BACK
  * garment images (falling back gracefully when only front is available).
  */
-async function resolveFrontAndBackOfficialImages(ai, candidateUrls = [], expectedColorName = '') {
+/**
+ * @param {any} ai
+ * @param {string[]} [candidateUrls]
+ * @param {string} [expectedColorName]
+ * @param {(url: string) => Promise<{ dataUrl?: string } | null>} [fetchImage]
+ */
+export async function resolveFrontAndBackOfficialImages(
+  ai,
+  candidateUrls = [],
+  expectedColorName = '',
+  fetchImage = fetchVerifiedImageAsDataUrl
+) {
   const uniqueUrls = [...new Set(candidateUrls.filter((u) => typeof u === 'string' && u.startsWith('https://')))].slice(0, 6);
   const fetched = [];
   for (const url of uniqueUrls) {
     if (fetched.length >= 4) break;
-    const img = await fetchVerifiedImageAsDataUrl(url);
+    const img = await fetchImage(url);
     if (img?.dataUrl) {
       fetched.push({ url, ...img });
     }
@@ -559,7 +767,7 @@ async function resolveFrontAndBackOfficialImages(ai, candidateUrls = [], expecte
   } catch {
     return {
       frontImageData: fetched[0].dataUrl,
-      backImageData: fetched.length > 1 ? fetched[1].dataUrl : null,
+      backImageData: null,
     };
   }
 }
@@ -614,6 +822,7 @@ function buildOfficialSpecJsonInstruction(lang = 'ko') {
     '}',
     'For size_chart keys use canonical metric keys in cm: total_length, shoulder, chest, sleeve, waist, hip, rise, thigh, hem, inseam, foot_length, heel_height, width, height, depth, strap_length.',
     'Only include real official measurements actually found in the source — leave size_chart as {} if no measurement chart exists (NEVER fabricate measurements).',
+    'Leave any field missing from the source empty ("" / null / []), and omit care_profile fields not explicitly stated in the source.',
     `Respond in ${lang === 'en' ? 'English' : 'Korean'} for descriptive strings.`,
   ].join('\n');
 }
@@ -795,11 +1004,59 @@ export async function inspectGarmentTagAndLookup({
     };
   }
 
-  // Step 3: Collect candidate official front + back images safely
-  const primaryUrl =
-    typeof parsed.product_page_url === 'string' && parsed.product_page_url.startsWith('https://')
-      ? parsed.product_page_url
-      : sources[0]?.uri || '';
+  // Step 3: Verify URL grounding and tag identifier compatibility before locking
+  const verification = verifyOfficialCandidateMatch({ parsed, tagInfo, sources });
+  const rawForSnapshot = buildTagCandidateRawPayload(parsed, tagInfo, verification);
+  const primaryUrl = verification.primary_url;
+
+  if (!verification.confirmed) {
+    const unconfirmedSnapshot = normalizeSnapshotPayload(rawForSnapshot, {
+      acquisitionType: 'new_offline_tag',
+      officialLocked: false,
+      brand: tagInfo.brand,
+      productCode: tagInfo.product_code,
+      barcode: tagInfo.barcode,
+      colorName: tagInfo.color_name,
+      detectedTagSize: tagInfo.detected_size,
+      materialComposition: tagInfo.material_composition,
+      careTip: tagInfo.care_tip,
+      officialSourceUrl: primaryUrl,
+      frontImageData: null,
+      backImageData: null,
+      cutoutSource: '',
+      sources,
+    });
+    if (!unconfirmedSnapshot.retail_price_krw && tagInfo.retail_price_krw > 0) {
+      unconfirmedSnapshot.retail_price_krw = tagInfo.retail_price_krw;
+    }
+    const reason = verification.color_mismatch
+      ? lang === 'en'
+        ? `Found a different colorway (${parsed.color_name || ''}) than the tag (${tagInfo.color_name || ''}). This result is not confirmed.`
+        : `택의 색상(${tagInfo.color_name || ''})과 다른 색상(${parsed.color_name || ''}) 상품이 검색되어 확정하지 않았어요.`
+      : verification.mismatches.length > 0
+        ? lang === 'en'
+          ? 'The item number or barcode did not match the tag. This result is not confirmed.'
+          : '택의 품번이나 바코드와 일치하지 않아 공식 정보로 확정하지 않았어요.'
+        : lang === 'en'
+          ? 'The product link was not verified among the search sources. This result is not confirmed.'
+          : '검색 출처에서 확인되지 않은 상품 주소여서 공식 정보로 확정하지 않았어요.';
+
+    return {
+      found: true,
+      confirmed: false,
+      unconfirmed: true,
+      official_locked: false,
+      confidence: 'low',
+      color_mismatch: verification.color_mismatch,
+      mismatch_fields: verification.mismatches,
+      url_grounded: verification.url_grounded,
+      tag_info: tagInfo,
+      sources: sources.slice(0, 4),
+      official_lookup_token: null,
+      reason,
+      snapshot: unconfirmedSnapshot,
+    };
+  }
 
   const candidateImageUrls = [
     ...(Array.isArray(parsed.candidate_front_image_urls) ? parsed.candidate_front_image_urls : []),
@@ -820,7 +1077,7 @@ export async function inspectGarmentTagAndLookup({
     tagInfo.color_name || parsed.color_name || ''
   );
 
-  const snapshot = normalizeSnapshotPayload(parsed, {
+  const snapshot = normalizeSnapshotPayload(rawForSnapshot, {
     acquisitionType: 'new_offline_tag',
     brand: tagInfo.brand,
     productCode: tagInfo.product_code,
@@ -832,7 +1089,7 @@ export async function inspectGarmentTagAndLookup({
     officialSourceUrl: primaryUrl,
     frontImageData,
     backImageData,
-    cutoutSource: frontImageData ? 'official_web' : 'local',
+    cutoutSource: frontImageData ? 'official_web' : '',
     sources,
   });
 
@@ -844,6 +1101,7 @@ export async function inspectGarmentTagAndLookup({
 
   return {
     found: true,
+    confirmed: true,
     confidence: parsed.confidence === 'high' ? 'high' : 'medium',
     tag_info: tagInfo,
     official_lookup_token: officialLookupToken,
@@ -1008,6 +1266,70 @@ export async function ingestOnlineProductUrl({ userId, url = '', lang = 'ko' }) 
 }
 
 /**
+ * @param {any} parsed
+ * @returns {boolean}
+ */
+export function isAcceptableScreenshotExtraction(parsed) {
+  return Boolean(
+    parsed &&
+      parsed.found === true &&
+      parsed.confidence !== 'low' &&
+      (parsed.official_name || parsed.brand || parsed.category)
+  );
+}
+
+/**
+ * @param {{ validRawUrls?: string[], frontIdx?: number, backIdx?: number, parsed?: Record<string, any>, cutoutFn?: (input: any) => Promise<any> }} params
+ */
+export async function resolveScreenshotCutoutImages({
+  validRawUrls = [],
+  frontIdx = 0,
+  backIdx = -1,
+  parsed = {},
+  cutoutFn = generateStudioCutoutImage,
+}) {
+  let frontImageData = null;
+  let backImageData = null;
+  let cutoutSource = '';
+
+  try {
+    const frontStudio = await cutoutFn({
+      imageData: validRawUrls[frontIdx],
+      category: parsed?.category || 'garment',
+      side: 'front',
+      colorName: parsed?.color_name || '',
+      material: parsed?.material || '',
+    });
+    if (frontStudio?.studioImageDataUrl) {
+      frontImageData = frontStudio.studioImageDataUrl;
+      cutoutSource = 'ai_studio';
+    }
+  } catch {
+    // Do not store the raw screenshot as an official photo when cut-out fails.
+  }
+
+  if (backIdx >= 0 && validRawUrls[backIdx]) {
+    try {
+      const backStudio = await cutoutFn({
+        imageData: validRawUrls[backIdx],
+        category: parsed?.category || 'garment',
+        side: 'back',
+        colorName: parsed?.color_name || '',
+        material: parsed?.material || '',
+      });
+      if (backStudio?.studioImageDataUrl) {
+        backImageData = backStudio.studioImageDataUrl;
+        if (!cutoutSource) cutoutSource = 'ai_studio';
+      }
+    } catch {
+      // Do not store the raw screenshot as an official photo when cut-out fails.
+    }
+  }
+
+  return { frontImageData, backImageData, cutoutSource };
+}
+
+/**
  * 3) Online New Acquisition (Path B): Multi-Screenshot Store Page Extraction + Studio Packshot Crop
  */
 export async function ingestOnlineScreenshots({
@@ -1070,13 +1392,14 @@ export async function ingestOnlineScreenshots({
   recordGeminiUsage({ feature: 'official_screenshot_extract', model: 'gemini-4-hydrogen', response: resp });
 
   const parsed = parseJsonLoose(resp.text);
-  if (!parsed || (!parsed.official_name && !parsed.brand && !parsed.category)) {
+  if (!isAcceptableScreenshotExtraction(parsed)) {
     return {
       found: false,
+      confidence: parsed?.confidence || 'low',
       reason:
         lang === 'en'
-          ? 'Could not recognize garment information from the screenshots. Include the main product photo and title.'
-          : '캡처 화면에서 의류 상품 정보를 충분히 읽지 못했어요. 상품 사진과 상품명이 잘 보이는 화면을 올려주세요.',
+          ? 'Could not confirm garment information from the screenshots. Include the main product photo and title.'
+          : '캡처 화면에서 의류 상품 정보를 확실하게 읽지 못했어요. 상품 사진과 상품명이 잘 보이는 화면을 올려주세요.',
     };
   }
 
@@ -1095,42 +1418,12 @@ export async function ingestOnlineScreenshots({
       : -1;
 
   // Cleanly isolate garment packshot from phone/browser screenshot chrome via studio cutout model
-  let frontImageData = validRawUrls[frontIdx];
-  let backImageData = backIdx >= 0 ? validRawUrls[backIdx] : null;
-  let cutoutSource = 'capture_crop';
-
-  try {
-    const frontStudio = await generateStudioCutoutImage({
-      imageData: validRawUrls[frontIdx],
-      category: parsed.category || 'garment',
-      side: 'front',
-      colorName: parsed.color_name || '',
-      material: parsed.material || '',
-    });
-    if (frontStudio?.studioImageDataUrl) {
-      frontImageData = frontStudio.studioImageDataUrl;
-      cutoutSource = 'ai_studio';
-    }
-  } catch {
-    // Graceful fallback: retain clean screenshot image if studio extraction is unavailable
-  }
-
-  if (backIdx >= 0) {
-    try {
-      const backStudio = await generateStudioCutoutImage({
-        imageData: validRawUrls[backIdx],
-        category: parsed.category || 'garment',
-        side: 'back',
-        colorName: parsed.color_name || '',
-        material: parsed.material || '',
-      });
-      if (backStudio?.studioImageDataUrl) {
-        backImageData = backStudio.studioImageDataUrl;
-      }
-    } catch {
-      // Keep original back screenshot fallback
-    }
-  }
+  const { frontImageData, backImageData, cutoutSource } = await resolveScreenshotCutoutImages({
+    validRawUrls,
+    frontIdx,
+    backIdx,
+    parsed,
+  });
 
   const snapshot = normalizeSnapshotPayload(parsed, {
     acquisitionType: 'new_online_capture',
@@ -1182,26 +1475,28 @@ export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw)
 
   return {
     acquisition_type: normalizeAcquisitionType(snapshot.acquisition_type),
-    official_locked: 1,
+    official_locked: snapshot.official_locked === false ? 0 : 1,
+    locked_fields: Array.isArray(snapshot.locked_fields) ? snapshot.locked_fields : [],
+    missing_fields: Array.isArray(snapshot.missing_fields) ? snapshot.missing_fields : [],
     barcode: normalizeBarcodeValue(snapshot.barcode),
     official_measurements_json: JSON.stringify(officialMeasurements),
-    name: snapshot.official_name || `${snapshot.brand} ${snapshot.subcategory}`.trim() || '공식 등록 아이템',
+    name: snapshot.official_name || `${snapshot.brand || ''} ${snapshot.subcategory || ''}`.trim(),
     brand: snapshot.brand || '',
     product_code: snapshot.product_code || '',
-    category: snapshot.category || 'top',
-    subcategory: snapshot.subcategory || defaultSubcategoryFor(snapshot.category || 'top'),
-    color_name: snapshot.color_name || '네이비',
-    color_hex: snapshot.color_hex || '#3B3D42',
-    fabric: snapshot.fabric || 'Cotton',
+    category: snapshot.category || '',
+    subcategory: snapshot.subcategory || '',
+    color_name: snapshot.color_name || '',
+    color_hex: snapshot.color_hex || '',
+    fabric: snapshot.fabric || '',
     material_composition: snapshot.material_composition || '',
     fit: snapshot.fit || '',
-    texture_feel: snapshot.texture_feel || 'soft',
-    thickness: snapshot.thickness || 'medium',
-    style_mood: snapshot.style_mood || 'minimal',
-    formality: snapshot.formality || 'smart',
-    seasons: Array.isArray(snapshot.seasons) && snapshot.seasons.length > 0 ? snapshot.seasons : ['봄', '가을'],
-    min_temp: Number.isFinite(Number(snapshot.min_temp)) ? Number(snapshot.min_temp) : 8,
-    max_temp: Number.isFinite(Number(snapshot.max_temp)) ? Number(snapshot.max_temp) : 22,
+    texture_feel: snapshot.texture_feel || '',
+    thickness: snapshot.thickness || '',
+    style_mood: snapshot.style_mood || '',
+    formality: snapshot.formality || '',
+    seasons: Array.isArray(snapshot.seasons) ? snapshot.seasons : [],
+    min_temp: parseOptionalClampedInt(snapshot.min_temp, -15, 32),
+    max_temp: parseOptionalClampedInt(snapshot.max_temp, 0, 42),
     water_resistant: Boolean(snapshot.water_resistant),
     size: selectedSize,
     price: Math.max(0, Number(snapshot.retail_price_krw || 0)),
@@ -1211,6 +1506,11 @@ export function buildAuthoritativeOfficialGarmentData(snapshot, selectedSizeRaw)
     official_source_url: snapshot.official_source_url || '',
     front_image_data: snapshot.front_image_data || null,
     back_image_data: snapshot.back_image_data || null,
-    cutout_source: snapshot.cutout_source || 'official_web',
+    cutout_source:
+      snapshot.cutout_source !== undefined
+        ? snapshot.cutout_source
+        : snapshot.front_image_data
+          ? 'official_web'
+          : '',
   };
 }
