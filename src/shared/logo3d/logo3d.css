@@ -1,0 +1,18 @@
+/* The host keeps the drawing's own frame (1120 x 394), so it drops in where the old logo picture stood.
+   The view inside is a little larger: room for swinging hems and the shadow. The still pictures and the canvas fill the same view. */
+.l3d { position: relative; display: block; width: 100%; aspect-ratio: 1120 / 394; touch-action: pan-y pinch-zoom; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+.l3d-view { position: absolute; left: -4.7321%; top: -16.7513%; width: 108.9286%; height: 133.5025%; pointer-events: none;
+  --x: linear-gradient(to right, transparent, #000 3%, #000 97%, transparent); --y: linear-gradient(transparent, #000 5%, #000 93%, transparent);          /* shadow, rain and snow fade out before the view ends */
+  -webkit-mask: var(--x), var(--y); -webkit-mask-composite: source-in; mask: var(--x), var(--y); mask-composite: intersect; }
+.l3d-still, .l3d-view > canvas { position: absolute; left: 0; top: 0; width: 100% !important; height: 100% !important; max-width: none; display: block; }
+.l3d-view > canvas { visibility: hidden; }
+.l3d.is-live canvas { visibility: visible; }
+.l3d.is-live .l3d-still { visibility: hidden; }
+.l3d.is-live { cursor: grab; }
+.l3d.is-live.on-cloth { cursor: pointer; }
+.l3d.is-live.dragging { cursor: grabbing; }
+/* which still: data-ground once the script runs, before that the page's theme, before that the system's */
+.l3d-light { display: none; }
+@media (prefers-color-scheme: light) { :root:not([data-theme]) .l3d:not([data-ground]) .l3d-light { display: block; } :root:not([data-theme]) .l3d:not([data-ground]) .l3d-dark { display: none; } }
+:root[data-theme="light"] .l3d:not([data-ground]) .l3d-light, .l3d[data-ground="light"] .l3d-light { display: block; }
+:root[data-theme="light"] .l3d:not([data-ground]) .l3d-dark, .l3d[data-ground="light"] .l3d-dark { display: none; }

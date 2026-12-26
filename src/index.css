@@ -427,6 +427,40 @@ img {
   background: var(--bg-canvas);
 }
 
+.hig-boot-screen--logo {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding:
+    max(68px, calc(env(safe-area-inset-top, 14px) + 54px))
+    clamp(16px, 4vw, 32px)
+    max(16px, calc(env(safe-area-inset-bottom, 12px) + 8px));
+}
+
+.hig-boot-logo-wrap {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 2px 8px 4px;
+  transform: translate3d(0, clamp(104px, 19dvh, 188px), 0) scale(1.16);
+}
+
+.hig-boot-logo {
+  position: relative;
+  display: inline-block;
+  width: clamp(174px, 44vw, 222px);
+  aspect-ratio: 1120 / 394;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .hig-native-shell {
   position: relative;
   min-height: 100dvh;
@@ -5072,7 +5106,7 @@ html[data-theme-transitioning='1'] *::after {
 }
 
 :root[data-theme='dark'] .atelier-logo-frame .atelier-logo-img--light {
-  opacity: 0;
+  display: none;
 }
 
 :root[data-theme='dark'] .atelier-logo-frame .atelier-logo-img--dark {
@@ -5080,15 +5114,11 @@ html[data-theme-transitioning='1'] *::after {
 }
 
 :root[data-theme='light'] .atelier-logo-frame .atelier-logo-img--dark {
-  opacity: 0;
+  display: none;
 }
 
 :root[data-theme='light'] .atelier-logo-frame .atelier-logo-img--light {
   opacity: 1;
-}
-
-:root[data-theme='dark'] .atelier-logo-frame.hig-shell-brand-logo .atelier-logo-img--dark {
-  filter: brightness(1.12) drop-shadow(0 0 0.6px rgba(255, 255, 255, 0.35));
 }
 
 .hig-wardrobe-meta-row {

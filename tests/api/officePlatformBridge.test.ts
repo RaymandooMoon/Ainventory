@@ -446,7 +446,10 @@ test('[UPM-OPS-06] OfficePlatformBridge: DB persistence across restarts + 6-Syst
     }
 
     // 5. Run Live Infrastructure Probe & verify GET /integrations endpoint
-    const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, { method: 'POST' });
+    const probeRes = await fetch(`${url1}/tenants/invtry-hq/telemetry/live-probe`, {
+      method: 'POST',
+      headers: { 'x-office-api-key': apiKey },
+    });
     assert.equal(probeRes.status, 200);
     const probeJson = (await probeRes.json()) as {
       integrations: Record<
@@ -748,8 +751,105 @@ test('[UPM-OPS-06] Wave 2: Live PR & CBT Approval Sync (idempotent) + 2-Step Con
     assert.equal(cbtPatches.length, 1);
     assert.equal(cbtPatches[0].patch.status, 'approved_for_dev');
     assert.equal(cbtPatches[0].patch.approvalStatus, 'approved');
+    assert.equal(cbtPatches[0].patch.founderNote, '개발 착수 승인');
   } finally {
     server.close();
+  }
+
+  // 5b. 2-step approval note is kept in both decisionNote and audit detail for merge, workflow and CBT (and ignored when blank)
+  const { server: sNote, baseUrl: noteUrl } = await startTestServer({
+    db,
+    dbDialect: 'sqlite',
+    apiKey,
+    env: { GITHUB_TOKEN: mockGhToken },
+    fetchImpl: async (url: string) => {
+      if (url.includes('/merge')) {
+        return { ok: true, status: 200, json: async () => ({ merged: true, sha: '1234567890abcdef' }) };
+      }
+      if (url.includes('/dispatches')) {
+        return { ok: true, status: 204, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+    cbtTriageUpdater: async (_db, id, patch) => {
+      cbtPatches.push({ id, patch });
+      return { ok: true };
+    },
+  });
+  try {
+    const cases = [
+      {
+        actionType: 'github_merge',
+        title: 'PR #201 Merge',
+        meta: { repo: 'RaymandooMoon/Ainventory', pullNumber: 201, headSha: 'a'.repeat(40) },
+        note: '릴리스 승인해요',
+        auditAction: 'EXECUTE_GITHUB_MERGE_OK',
+      },
+      {
+        actionType: 'github_workflow',
+        title: 'Workflow Deploy',
+        meta: { repo: 'RaymandooMoon/Ainventory', workflowFile: 'deploy.yml', ref: 'main' },
+        note: '배포 진행해요',
+        auditAction: 'EXECUTE_GITHUB_WORKFLOW_OK',
+      },
+      {
+        actionType: 'cbt_approve',
+        title: 'CBT #77 Approve',
+        meta: { feedbackId: 77 },
+        note: '개발 착수 승인해요',
+        auditAction: 'EXECUTE_CBT_APPROVE_OK',
+      },
+      {
+        actionType: 'github_workflow',
+        title: 'Workflow Blank Note',
+        meta: { repo: 'RaymandooMoon/Ainventory', workflowFile: 'blank.yml', ref: 'main' },
+        note: '   ',
+        auditAction: 'EXECUTE_GITHUB_WORKFLOW_OK',
+      },
+    ];
+    for (const tc of cases) {
+      const evRes = await fetch(`${noteUrl}/tenants/invtry-hq/events`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+        body: JSON.stringify({
+          agentId: 'exec-cto',
+          action: 'APPROVAL_REQUEST',
+          sourceApp: tc.actionType === 'cbt_approve' ? 'cbt' : 'github',
+          actionType: tc.actionType,
+          title: tc.title,
+          meta: tc.meta,
+          requiresApproval: true,
+        }),
+      });
+      const { approval } = (await evRes.json()) as { approval: { id: string } };
+      const execRes = await fetch(`${noteUrl}/tenants/invtry-hq/approvals/${approval.id}/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-office-api-key': apiKey },
+        body: JSON.stringify({ confirm: true, note: tc.note }),
+      });
+      assert.equal(execRes.status, 200);
+      const execJson = (await execRes.json()) as {
+        approval: { decisionNote: string };
+        execution: { summary: string };
+      };
+      const stJson = (await (await fetch(`${noteUrl}/tenants/invtry-hq/state`, {
+        headers: { 'x-office-api-key': apiKey },
+      })).json()) as { audit: Array<{ action: string; detail: string }> };
+      const auditEntry = stJson.audit.find((a) => a.action === tc.auditAction && a.detail.includes(execJson.execution.summary));
+      assert.ok(auditEntry);
+      if (tc.note.trim()) {
+        assert.equal(execJson.approval.decisionNote, `${execJson.execution.summary} · ${tc.note}`);
+        assert.ok(auditEntry.detail.includes(tc.note));
+        if (tc.actionType === 'cbt_approve') {
+          assert.equal(cbtPatches.at(-1)?.patch.founderNote, tc.note);
+        }
+      } else {
+        assert.equal(execJson.approval.decisionNote, execJson.execution.summary);
+        assert.equal(auditEntry.detail.endsWith('·'), false);
+      }
+    }
+  } finally {
+    sNote.close();
   }
 
   // 6. Missing GITHUB_TOKEN returns 422 with manualUrl fallback

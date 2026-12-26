@@ -42,6 +42,55 @@ export const DEFAULT_SIGNED_SCREENSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_SIGNED_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_DIAGNOSTICS_JSON_CHARS = 16 * 1024;
 const MAX_TRIAGE_PLAN_JSON_CHARS = 8 * 1024;
+const SAFE_IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function normalizeIdempotencyKey(rawKey) {
+  if (rawKey === null || rawKey === undefined) return { ok: true, key: null };
+  if (typeof rawKey !== 'string') {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_IDEMPOTENCY_KEY',
+      error: '유효하지 않은 요청 키입니다.',
+    };
+  }
+  const trimmed = rawKey.trim();
+  if (!trimmed) return { ok: true, key: null };
+  if (!SAFE_IDEMPOTENCY_KEY_RE.test(trimmed)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_IDEMPOTENCY_KEY',
+      error: '유효하지 않은 요청 키입니다.',
+    };
+  }
+  return { ok: true, key: trimmed };
+}
+
+async function getFeedbackByIdempotencyKey(db, userId, idempotencyKey) {
+  if (!idempotencyKey) return null;
+  const userScope = userId || '';
+  const row = await db
+    .prepare(
+      `SELECT * FROM cbt_feedback_reports
+       WHERE COALESCE(user_id, '') = ? AND idempotency_key = ?
+       LIMIT 1`
+    )
+    .get(userScope, idempotencyKey);
+  return formatFeedbackRow(row);
+}
+
+async function cleanupOrphanUploads(storage, keys) {
+  if (!storage || typeof storage.deleteUpload !== 'function') return;
+  for (const key of keys) {
+    if (!key) continue;
+    try {
+      await storage.deleteUpload(key);
+    } catch {
+      // Best-effort cleanup for losing concurrent submissions
+    }
+  }
+}
 
 function normalizeAttachmentIndex(rawIndex) {
   if (rawIndex === null || rawIndex === undefined || rawIndex === '') {
@@ -714,6 +763,7 @@ export async function ensureCbtFeedbackTable(db) {
       device_info TEXT,
       app_version TEXT,
       diagnostics_json TEXT,
+      idempotency_key TEXT,
       status TEXT NOT NULL DEFAULT 'new',
       triage_bucket TEXT,
       triage_summary TEXT,
@@ -743,6 +793,8 @@ export async function ensureCbtFeedbackTable(db) {
   // Safe idempotent migration for pre-existing SQLite & PostgreSQL databases
   // (dbAdapter.js translates SQLite ALTER TABLE ADD COLUMN to PG ADD COLUMN IF NOT EXISTS)
   const migrationColumns = [
+    'user_id TEXT',
+    'idempotency_key TEXT',
     'attachment_keys_json TEXT',
     'triage_plan_json TEXT',
     'approval_status TEXT',
@@ -764,9 +816,24 @@ export async function ensureCbtFeedbackTable(db) {
       }
     }
   }
+
+  // Created after column migrations so legacy databases without user_id or idempotency_key upgrade cleanly.
+  await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_cbt_feedback_user_idempotency
+      ON cbt_feedback_reports (COALESCE(user_id, ''), idempotency_key)
+      WHERE idempotency_key IS NOT NULL
+  `);
 }
 
 export async function createFeedbackReport(db, storage, payload = {}, options = {}) {
+  const idempotencyCheck = normalizeIdempotencyKey(
+    payload.idempotency_key ?? payload.idempotencyKey ?? payload.clientKey ?? null
+  );
+  if (!idempotencyCheck.ok) {
+    return idempotencyCheck;
+  }
+  const idempotencyKey = idempotencyCheck.key;
+
   const rawCategory = String(payload.category || 'bug').trim().toLowerCase();
   const category = FEEDBACK_CATEGORIES.has(rawCategory) ? rawCategory : 'bug';
 
@@ -840,6 +907,30 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     }
   }
 
+  const rawUserId =
+    payload.user_id !== undefined && payload.user_id !== null
+      ? String(payload.user_id).trim().slice(0, 64)
+      : payload.userId !== undefined && payload.userId !== null
+        ? String(payload.userId).trim().slice(0, 64)
+        : '';
+  const userId = rawUserId || null;
+
+  if (idempotencyKey) {
+    const existing = await getFeedbackByIdempotencyKey(db, userId, idempotencyKey);
+    if (existing) {
+      return {
+        ok: true,
+        id: existing.id,
+        notifiedImmediately: existing.notified_immediately,
+        screenshotKey: existing.screenshot_key,
+        attachmentCount: existing.attachmentCount,
+        attachmentKeys: existing.attachment_keys,
+        duplicate: true,
+        report: existing,
+      };
+    }
+  }
+
   let screenshotKey = null;
   if (decodedShot.buffer && storage && typeof storage.putUpload === 'function') {
     const filename = `cbt-fb-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${decodedShot.ext}`;
@@ -858,13 +949,6 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     }
   }
   const attachmentKeysJson = attachmentKeys.length > 0 ? JSON.stringify(attachmentKeys) : null;
-
-  const userId =
-    payload.user_id !== undefined && payload.user_id !== null
-      ? String(payload.user_id).slice(0, 64)
-      : payload.userId !== undefined && payload.userId !== null
-        ? String(payload.userId).slice(0, 64)
-        : null;
   const userEmail =
     String(payload.user_email || payload.userEmail || '').trim().toLowerCase().slice(0, 160) || null;
   const userDisplayName =
@@ -881,6 +965,7 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
 
   const shouldNotifyImmediately = category === 'crash' || severity === 'p0_crash';
   const nowIso = new Date().toISOString();
+  const conflictClause = idempotencyKey ? 'ON CONFLICT DO NOTHING' : '';
 
   const inserted = await db
     .prepare(`
@@ -888,8 +973,9 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
         user_id, user_email, user_display_name,
         category, severity, message, screenshot_key, attachment_keys_json,
         route, viewport, device_info, app_version, diagnostics_json,
-        status, notified_immediately, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+        idempotency_key, status, notified_immediately, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+      ${conflictClause}
     `)
     .run(
       userId,
@@ -905,10 +991,35 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
       deviceInfo,
       appVersion,
       diagnosticsJson,
+      idempotencyKey,
       shouldNotifyImmediately ? 1 : 0,
       nowIso,
       nowIso
     );
+
+  // Concurrent duplicate lost the unique index race; clean up its uploads and return the winning row.
+  if (idempotencyKey && Number(inserted?.changes || 0) === 0) {
+    await cleanupOrphanUploads(storage, [screenshotKey, ...attachmentKeys]);
+    const existing = await getFeedbackByIdempotencyKey(db, userId, idempotencyKey);
+    if (!existing) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'IDEMPOTENCY_CONFLICT',
+        error: '피드백을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+      };
+    }
+    return {
+      ok: true,
+      id: existing.id,
+      notifiedImmediately: existing.notified_immediately,
+      screenshotKey: existing.screenshot_key,
+      attachmentCount: existing.attachmentCount,
+      attachmentKeys: existing.attachment_keys,
+      duplicate: true,
+      report: existing,
+    };
+  }
 
   const reportId = Number(inserted?.lastInsertRowid || 0);
   const savedRow = reportId > 0 ? await getFeedbackById(db, reportId) : null;

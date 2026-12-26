@@ -619,7 +619,7 @@ export async function getMonthlyAuthCreditSummary(
     .get(uid, periodYm);
   const netDelta = Number(row?.net_delta || 0);
   const used = Math.max(0, -netDelta);
-  const remaining = Math.min(allowance.totalAllowance, Math.max(0, allowance.totalAllowance + netDelta));
+  const remaining = Math.max(0, allowance.totalAllowance + netDelta);
   return {
     periodYm,
     isPro: allowance.isPro,
@@ -1679,9 +1679,9 @@ export async function createAuthenticitySubmission(
           'SELECT COALESCE(SUM(delta), 0) AS net_delta FROM authenticity_credit_ledger WHERE user_id = ? AND period_ym = ?'
         )
         .get(uid, periodYm);
-      const proCreditsRemaining = Math.min(
-        allowance.totalAllowance,
-        Math.max(0, allowance.totalAllowance + Number(sumRow?.net_delta || 0))
+      const proCreditsRemaining = Math.max(
+        0,
+        allowance.totalAllowance + Number(sumRow?.net_delta || 0)
       );
 
       if (useProCredit && (cleanTier !== 'standard' || proCreditsRemaining <= 0)) {
@@ -1984,7 +1984,9 @@ export async function createAuthenticitySubmission(
     }
 
     // Transactional rollback of submission state + Pro credit refund + PG refund-pending ledger
-    const rollbackIso = new Date().toISOString();
+    const rollbackMs = Date.now();
+    const rollbackIso = new Date(rollbackMs).toISOString();
+    const refundPeriodYm = getCurrentPeriodYm(rollbackMs);
     let cancelledByRollback = false;
     let savedRefundPending = false;
     await runTx(async (tx) => {
@@ -2010,7 +2012,7 @@ export async function createAuthenticitySubmission(
                VALUES (?, ?, 1, 'partner_dispatch_refund', ?, ?)
                ON CONFLICT DO NOTHING`
             )
-            .run(uid, periodYm, txResult.submissionId, rollbackIso);
+            .run(uid, refundPeriodYm, txResult.submissionId, rollbackIso);
         }
         if (txResult.paymentOrderId) {
           await markPaidOrderRefundPending(conn, {
@@ -2336,18 +2338,19 @@ export async function applyAuthenticityVerdict(
       return handleZeroChanges();
     }
 
-    // Refund Pro credit into exact debit period on inconclusive or cancelled verdict
+    // Refund Pro credit into the month it is given back so a cross-month refund is not lost
     if (
       (cleanVerdict === 'inconclusive' || cleanVerdict === 'cancelled') &&
       row.payment_method === 'pro_monthly_credit'
     ) {
+      const refundPeriodYm = getCurrentPeriodYm(nowMs);
       await conn
         .prepare(
           `INSERT INTO authenticity_credit_ledger (user_id, period_ym, delta, reason, submission_id, created_at)
            VALUES (?, ?, 1, 'verdict_inconclusive_refund', ?, ?)
            ON CONFLICT DO NOTHING`
         )
-        .run(Number(row.user_id), row.period_ym, Number(row.id), nowIso);
+        .run(Number(row.user_id), refundPeriodYm, Number(row.id), nowIso);
     }
 
     if (

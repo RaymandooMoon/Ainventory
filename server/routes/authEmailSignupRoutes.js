@@ -66,7 +66,8 @@ async function allocateUniqueUsername(cleanEmail, sanitizeSafeSlug) {
 }
 
 function parseEmailSignupProfile(body, cleanUsername) {
-  const cleanGender = body?.gender === 'female' ? 'female' : 'male';
+  const cleanGender =
+    body?.gender === 'female' ? 'female' : body?.gender === 'male' ? 'male' : null;
   const cleanHeightCm = parseSignupNumber(body?.heightCm ?? body?.height_cm, 120, 220);
   const cleanWeightKg = parseSignupNumber(body?.weightKg ?? body?.weight_kg, 30, 180);
   const cleanBodyShape = normalizeBodyShapeKey(body?.bodyShape ?? body?.body_shape);

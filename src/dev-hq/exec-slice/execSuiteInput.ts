@@ -24,6 +24,11 @@ import {
 } from './stageCameraMath.ts';
 import { seatedHeightScale } from './execCrewSprites.ts';
 import { SPATIAL_ZONE_HINT_KO, hitTestSpatialInteractiveZone } from './execSpatialHotspots.ts';
+import {
+  isCoffeeBarLockedByBoard,
+  isDeskPropInteractive,
+  isSpatialZoneInteractive,
+} from './execSandboxGuard.ts';
 import type { ExecScene } from './execSuiteScene.ts';
 
 /** Pointer, pinch and wheel input for the exec-suite renderer. */
@@ -114,8 +119,9 @@ export function createExecInput(s: ExecScene) {
         pt.y >= st.portalHitBox.y &&
         pt.y <= st.portalHitBox.y + st.portalHitBox.h;
       const rect = computeStageRect(pt.vpW, pt.vpH);
-      const overProp = !overPortal && hitTestInteractiveDeskProp(pt.x, pt.y, rect) !== null;
-      const hoverZone =
+      const rawProp = !overPortal && st.interactivePropsEnabled ? hitTestInteractiveDeskProp(pt.x, pt.y, rect) : null;
+      const overProp = rawProp !== null && isDeskPropInteractive(rawProp.prop, st.interactivePropsEnabled);
+      const rawZone =
         !overPortal && !overProp && rect.drawW > 0 && rect.drawH > 0
           ? hitTestSpatialInteractiveZone(
               st.activeRoomId,
@@ -123,8 +129,16 @@ export function createExecInput(s: ExecScene) {
               (pt.y - rect.oy) / rect.drawH
             )
           : null;
-      canvas.style.cursor = speechAt(pt.x, pt.y) || overPortal || overProp || hoverZone !== null ? 'pointer' : 'grab';
-      canvas.title = hoverZone ? SPATIAL_ZONE_HINT_KO[hoverZone] : '';
+      const hoverZone =
+        rawZone && isSpatialZoneInteractive(rawZone, st.interactiveZonesEnabled) ? rawZone : null;
+      const coffeeLocked = hoverZone === 'coffee-bar' && isCoffeeBarLockedByBoard(agents, st.boardOffice);
+      canvas.style.cursor =
+        speechAt(pt.x, pt.y) || overPortal || overProp || (hoverZone !== null && !coffeeLocked) ? 'pointer' : 'grab';
+      canvas.title = hoverZone
+        ? coffeeLocked
+          ? '현황판 연동 중 · 커피바 이동 제한'
+          : SPATIAL_ZONE_HINT_KO[hoverZone]
+        : '';
       return;
     }
 
@@ -262,8 +276,8 @@ export function createExecInput(s: ExecScene) {
     const rect = computeStageRect(pt.vpW, pt.vpH);
 
     // 2. Spatial Affordance: Direct click on physical desk approval dossier or tablet!
-    const propHit = hitTestInteractiveDeskProp(cx, cy, rect);
-    if (propHit) {
+    const propHit = st.interactivePropsEnabled ? hitTestInteractiveDeskProp(cx, cy, rect) : null;
+    if (propHit && isDeskPropInteractive(propHit.prop, st.interactivePropsEnabled)) {
       st.selectedId = propHit.actor.bp.id;
       options.onSelectActor?.(toActorState(propHit.actor));
       options.onClickDeskProp?.(propHit.actor.bp.id, propHit.prop);
@@ -300,8 +314,11 @@ export function createExecInput(s: ExecScene) {
         (cx - rect.ox) / rect.drawW,
         (cy - rect.oy) / rect.drawH
       );
-      if (zone) {
-        soundscape.playCue(zone === 'coffee-bar' ? 'espresso' : 'command');
+      if (zone && isSpatialZoneInteractive(zone, st.interactiveZonesEnabled)) {
+        const coffeeLocked = zone === 'coffee-bar' && isCoffeeBarLockedByBoard(agents, st.boardOffice);
+        if (!coffeeLocked) {
+          soundscape.playCue(zone === 'coffee-bar' ? 'espresso' : 'command');
+        }
         options.onClickSpatialZone?.(zone);
         return;
       }

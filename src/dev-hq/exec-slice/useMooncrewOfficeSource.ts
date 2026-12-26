@@ -9,12 +9,11 @@ import type { MutableRefObject } from 'react';
 import { HQ_CLIENT_BRAND } from '../../hq/hqBrand.ts';
 import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import type { ExecSuiteController } from './execSuiteTypes.ts';
+import { createLatestPollGuard } from './execLiveTelemetryBridge.ts';
 import {
   MOONCREW_POLL_MS,
-  buildMooncrewOfficePack,
+  applyMooncrewOfficeLoad,
   isMooncrewRefreshMessage,
-  mooncrewBridgeEvents,
-  mooncrewStatusChips,
   type MooncrewOfficeAgent,
   type MooncrewOfficeApproval,
   type MooncrewOfficeSnapshot,
@@ -36,28 +35,53 @@ const HEADLINE_KO: Record<Exclude<MooncrewOfficeLoad['kind'], 'ready'>, string> 
 
 const hqUrl = (path: string) => `${HQ_CLIENT_BRAND.apiBase}${path}`;
 
-async function getJson<T>(fetchImpl: typeof fetch, path: string): Promise<{ status: number; body: T | null }> {
-  const res = await fetchImpl(hqUrl(path), { credentials: 'same-origin', cache: 'no-store' });
+async function getJson<T>(
+  fetchImpl: typeof fetch,
+  path: string,
+  signal?: AbortSignal
+): Promise<{ status: number; body: T | null }> {
+  const res = await fetchImpl(hqUrl(path), {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...(signal ? { signal } : {}),
+  });
   return { status: res.status, body: res.ok ? ((await res.json()) as T) : null };
 }
 
-export async function loadMooncrewOffice(fetchImpl: typeof fetch = fetch): Promise<MooncrewOfficeLoad> {
+export async function loadMooncrewOffice(
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal
+): Promise<MooncrewOfficeLoad> {
   try {
-    const me = await getJson<{ workspaces: Array<{ id: string }> }>(fetchImpl, '/me');
+    const me = await getJson<{ workspaces: Array<{ id: string }> }>(fetchImpl, '/me', signal);
     if (me.status === 404) return { kind: 'closed' };
     if (me.status === 401) return { kind: 'signed-out' };
     const workspaceId = me.body?.workspaces[0]?.id;
     if (!workspaceId) return { kind: 'error' };
     const base = `/workspaces/${encodeURIComponent(workspaceId)}`;
     const [agents, approvals] = await Promise.all([
-      getJson<{ agents: MooncrewOfficeAgent[] }>(fetchImpl, `${base}/agents`),
-      getJson<{ approvals: MooncrewOfficeApproval[] }>(fetchImpl, `${base}/approvals?status=pending`),
+      getJson<{ agents: MooncrewOfficeAgent[] }>(fetchImpl, `${base}/agents`, signal),
+      getJson<{ approvals: MooncrewOfficeApproval[] }>(fetchImpl, `${base}/approvals?status=pending`, signal),
     ]);
     if (!agents.body || !approvals.body) return { kind: 'error' };
     return { kind: 'ready', workspaceId, agents: agents.body.agents, approvals: approvals.body.approvals };
   } catch {
     return { kind: 'error' };
   }
+}
+
+/** Runs one Mooncrew load guarded against overlapping or canceled requests. */
+export async function runLatestMooncrewLoad(opts: {
+  readonly guard: ReturnType<typeof createLatestPollGuard>;
+  readonly load?: (fetchImpl?: typeof fetch, signal?: AbortSignal) => Promise<MooncrewOfficeLoad>;
+  readonly fetchImpl?: typeof fetch;
+  readonly onApply: (load: MooncrewOfficeLoad) => void;
+}): Promise<void> {
+  const token = opts.guard.next();
+  const loadFn = opts.load ?? loadMooncrewOffice;
+  const loaded = await loadFn(opts.fetchImpl, token.controller.signal);
+  if (!opts.guard.isCurrent(token)) return;
+  opts.onApply(loaded);
 }
 
 /**
@@ -129,9 +153,6 @@ function useMooncrewSocket(workspaceId: string | null, onNudge: () => void): boo
   return live;
 }
 
-const rosterKey = (agents: readonly MooncrewOfficeAgent[]) =>
-  agents.map((a) => `${a.id}:${a.displayName}:${a.toolKind}:${a.character ?? ''}`).join(',');
-
 export function useMooncrewOfficeSource(opts: {
   readonly enabled: boolean;
   readonly basePack: OfficePackManifest;
@@ -143,31 +164,41 @@ export function useMooncrewOfficeSource(opts: {
   const [office, setOffice] = useState<MooncrewOfficeLoad | null>(null);
   const prevRef = useRef<MooncrewOfficeSnapshot | null>(null);
   const rosterRef = useRef<string | null>(null);
+  const pollGuardRef = useRef(createLatestPollGuard());
+
+  useEffect(() => {
+    const guard = pollGuardRef.current;
+    if (!enabled) {
+      guard.cancel();
+      return undefined;
+    }
+    return () => {
+      guard.cancel();
+    };
+  }, [enabled]);
 
   const apply = useCallback(
     (load: MooncrewOfficeLoad) => {
       setOffice(load);
-      if (load.kind !== 'ready') return setLatestHeadline(HEADLINE_KO[load.kind]);
-      const now = new Date();
-      const ctrl = ctrlRef.current;
-      if (rosterKey(load.agents) !== rosterRef.current) {
-        rosterRef.current = rosterKey(load.agents);
-        const pack = buildMooncrewOfficePack(basePack, load, now);
-        setPack(pack);
-        ctrl?.applyOfficePack(pack);
-      }
-      if (!ctrl) return; // canvas not ready: diff again on the next read so no event is lost
-      for (const ev of mooncrewBridgeEvents(prevRef.current, load, now)) ctrl.handlePlatformBridgeEvent(ev);
-      ctrl.setActorStatusChips(mooncrewStatusChips(load, now));
-      prevRef.current = load;
-      if (load.agents.length === 0) setLatestHeadline('연결된 AI가 아직 없어요. /hq에서 첫 동료를 연결하세요');
+      const state = { prev: prevRef.current, rosterKey: rosterRef.current };
+      applyMooncrewOfficeLoad({
+        load,
+        basePack,
+        state,
+        ctrl: ctrlRef.current,
+        setPack,
+        setLatestHeadline,
+        headlines: HEADLINE_KO,
+      });
+      prevRef.current = state.prev;
+      rosterRef.current = state.rosterKey;
     },
     [basePack, ctrlRef, setPack, setLatestHeadline]
   );
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
-    apply(await loadMooncrewOffice());
+    await runLatestMooncrewLoad({ guard: pollGuardRef.current, onApply: apply });
   }, [enabled, apply]);
 
   const workspaceId = office?.kind === 'ready' ? office.workspaceId : null;

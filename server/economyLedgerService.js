@@ -370,8 +370,9 @@ async function applyAttendanceClaimInTx(db, uid, txId, txInput) {
 
 async function applySpendOrDrawInTx(db, uid, txId, txType, txInput) {
   const baseVersion = parseOptionalVersion(txInput.baseVersion);
-  const { state: current, wasLegacyZeroVersion } = await ensureEconomyRowMigratedInTx(db, uid);
-  assertBaseVersionMatches(baseVersion, current, wasLegacyZeroVersion);
+  const { state: current, wasLegacyZeroVersion, newlySeeded } = await ensureEconomyRowMigratedInTx(db, uid);
+  // A member's very first draw or purchase makes the row itself, so it comes from version 0.
+  assertBaseVersionMatches(baseVersion, current, wasLegacyZeroVersion || newlySeeded);
 
   const spec = resolveSpendOrDrawSpec(txType, txInput, current);
   if (current.iBalance < spec.costI) {

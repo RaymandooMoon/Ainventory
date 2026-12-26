@@ -10,6 +10,8 @@ import {
   type FirstScreenStateKey,
   type FirstScreenTheme,
   type FirstScreenWeatherKey,
+  buildApiRecommendationsPayload,
+  buildOpenMeteoFixturePayload,
   createRealMemberForFirstScreen,
   installSessionInitScript,
   installWeatherMocks,
@@ -66,11 +68,12 @@ async function captureAndVerify(
     lang: FirstScreenLang;
     theme: FirstScreenTheme;
     capture: boolean;
+    guideDismissed?: boolean;
   }
 ): Promise<void> {
   await waitForFirstScreenReady(page, options);
 
-  const label = `${options.state}-${options.weather}-${options.width}-${options.lang}-${options.theme}`;
+  const label = `${options.guideDismissed ? 'notice' : options.state}-${options.weather}-${options.width}-${options.lang}-${options.theme}`;
   if (options.capture) {
     ensureShotDir();
     await page.screenshot({
@@ -652,6 +655,90 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
+  test('face notice and first-steps bar together at 560 (ko light)', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    await installWeatherMocks(page, 'finished', 'cold');
+    await installSessionInitScript(page, {
+      state: 'finished',
+      token: finishedToken,
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+    await page.setViewportSize({ width: 560, height: 800 });
+    await page.goto('/app', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-device-face-banner="true"]')).toBeVisible({ timeout: 15000 });
+    await captureAndVerify(page, {
+      state: 'finished',
+      weather: 'cold',
+      width: 560,
+      height: 800,
+      lang: 'ko',
+      theme: 'light',
+      capture: true,
+    });
+  });
+
+  test('face notice open: the status bar stays clear of the tab bar from 360 to 430', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(150_000);
+    await installWeatherMocks(page, 'finished', 'cold');
+    await installSessionInitScript(page, {
+      state: 'finished',
+      token: finishedToken,
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+
+    const faceNotice = page.locator('[data-device-face-banner="true"]');
+    const statusBar = page.locator('[data-studio-status-capsule="true"]');
+    const views: ReadonlyArray<{
+      width: number;
+      height: number;
+      lang: FirstScreenLang;
+      theme: FirstScreenTheme;
+    }> = [
+      { width: 360, height: 740, lang: 'ko', theme: 'light' },
+      { width: 360, height: 640, lang: 'ko', theme: 'dark' },
+      { width: 390, height: 844, lang: 'ko', theme: 'dark' },
+      { width: 412, height: 846, lang: 'en', theme: 'light' },
+      { width: 430, height: 932, lang: 'ko', theme: 'light' },
+    ];
+    let loaded = false;
+    for (const view of views) {
+      if (!loaded) {
+        await page.setViewportSize({ width: view.width, height: view.height });
+        await page.goto('/app', { waitUntil: 'domcontentloaded' });
+        await page.locator('[data-testid="first-guide-skip-btn"]').click({ timeout: 20000 });
+        loaded = true;
+      } else {
+        await applyReloadPrefs(page, view.width, view.height, view.lang, view.theme);
+      }
+      await expect(faceNotice).toBeVisible({ timeout: 15000 });
+      await expect(statusBar).toBeVisible({ timeout: 20000 });
+      await statusBar.evaluate((el) =>
+        Promise.all(el.getAnimations().map((animation) => animation.finished.catch(() => null)))
+      );
+      await captureAndVerify(page, {
+        state: 'finished',
+        weather: 'cold',
+        ...view,
+        capture: true,
+        guideDismissed: true,
+      });
+    }
+
+    // Closing the notice gives its height back to the stage.
+    const stage = page.locator('#studio-25d-canvas');
+    const before = (await stage.boundingBox())?.height ?? 0;
+    await page.locator('[data-device-face-dismiss-btn="true"]').click();
+    await expect(faceNotice).toHaveCount(0);
+    await expect
+      .poll(async () => (await stage.boundingBox())?.height ?? 0, { timeout: 5000 })
+      .toBeGreaterThan(before);
+  });
+
   test('sample closet cold at 393 (ko dark & en light)', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
     await installWeatherMocks(page, 'sample', 'cold');
@@ -686,12 +773,435 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
-  test('sample closet outdoor snow, rain and clear on the street, five pictures', async ({
+  type StreetFixtureOverride = {
+    key: 'clear' | 'rain';
+    weatherCode: number;
+    temp: number;
+    tempMin: number;
+    tempMax: number;
+    precip: number;
+    precipProb: number;
+    cloudCover: number;
+    directRadiation: number;
+    windSpeed: number;
+    humidity: number;
+    conditionKo: string;
+    isRainy: boolean;
+    isRaining: boolean;
+    isSnowy: boolean;
+    isWindy: boolean;
+  };
+
+  const STREET_WIND_FIXTURE: StreetFixtureOverride = {
+    key: 'clear',
+    weatherCode: 1,
+    temp: 18,
+    tempMin: 12,
+    tempMax: 21,
+    precip: 0,
+    precipProb: 0,
+    cloudCover: 35,
+    directRadiation: 380,
+    windSpeed: 36,
+    humidity: 48,
+    conditionKo: '강풍',
+    isRainy: false,
+    isRaining: false,
+    isSnowy: false,
+    isWindy: true,
+  };
+
+  const STREET_LIGHT_RAIN_FIXTURE: StreetFixtureOverride = {
+    key: 'rain',
+    weatherCode: 63,
+    temp: 12,
+    tempMin: 9,
+    tempMax: 15,
+    precip: 0.4,
+    precipProb: 80,
+    cloudCover: 90,
+    directRadiation: 20,
+    windSpeed: 12,
+    humidity: 86,
+    conditionKo: '약한 비',
+    isRainy: true,
+    isRaining: true,
+    isSnowy: false,
+    isWindy: false,
+  };
+
+  const STREET_HEAVY_RAIN_FIXTURE: StreetFixtureOverride = {
+    key: 'rain',
+    weatherCode: 63,
+    temp: 12,
+    tempMin: 9,
+    tempMax: 15,
+    precip: 6.0,
+    precipProb: 95,
+    cloudCover: 100,
+    directRadiation: 5,
+    windSpeed: 12,
+    humidity: 90,
+    conditionKo: '강한 비',
+    isRainy: true,
+    isRaining: true,
+    isSnowy: false,
+    isWindy: false,
+  };
+
+  async function installStreetOverrideRoutes(
+    page: import('@playwright/test').Page,
+    getOverride: () => StreetFixtureOverride | null
+  ): Promise<void> {
+    await page.route('https://api.open-meteo.com/v1/forecast*', async (route) => {
+      const ov = getOverride();
+      if (!ov) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildOpenMeteoFixturePayload(ov)),
+      });
+    });
+    await page.route('**/api/weather/recommendations*', async (route) => {
+      const ov = getOverride();
+      if (!ov) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildApiRecommendationsPayload(ov, 'sample')),
+      });
+    });
+  }
+
+  async function captureFullPngOnce(
+    page: import('@playwright/test').Page,
+    label: string,
+    saveFiles = true
+  ): Promise<string> {
+    const buffer = await page.screenshot({ animations: 'disabled', fullPage: false });
+    const base64 = buffer.toString('base64');
+    if (saveFiles) {
+      ensureShotDir();
+      fs.writeFileSync(path.join(SCREENSHOT_DIR, `${label}.png`), buffer);
+      const jpgBase64 = await page.evaluate(async (pngBase64) => {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Failed to decode screenshot for JPEG'));
+          el.src = `data:image/png;base64,${pngBase64}`;
+        });
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(window.innerWidth));
+        c.height = Math.max(1, Math.round(window.innerHeight));
+        const ctx = c.getContext('2d');
+        if (!ctx) return '';
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const url = c.toDataURL('image/jpeg', 0.45);
+        return url.includes(',') ? url.split(',')[1] : '';
+      }, base64);
+      if (jpgBase64) {
+        fs.writeFileSync(
+          path.join(SMALL_SCREENSHOT_DIR, `${label}.jpg`),
+          Buffer.from(jpgBase64, 'base64')
+        );
+      }
+    }
+    return base64;
+  }
+
+  async function waitForStreetCanvas(
+    page: import('@playwright/test').Page,
+    weather: 'clear' | 'snow' | 'rain' | 'wind',
+    label: string
+  ): Promise<void> {
+    const stageLocator = page.locator('#studio-25d-canvas');
+    await expect(stageLocator, `[${label}] sample closet stage must be outdoor`).toHaveAttribute(
+      'data-stage-outdoor',
+      'true'
+    );
+    if (weather === 'snow' || weather === 'rain' || weather === 'wind') {
+      await expect
+        .poll(
+          async () =>
+            page.evaluate((expectedWeather) => {
+              const threeLayer = document.querySelector(
+                `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
+              );
+              const fallback2d = document.querySelector(
+                `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
+              );
+              return Boolean(threeLayer || fallback2d);
+            }, weather),
+          {
+            timeout: 15_000,
+            message: `[${label}] expected mounted ${weather} weather canvas layer`,
+          }
+        )
+        .toBe(true);
+    } else {
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() =>
+              Boolean(
+                document.querySelector(
+                  '[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"] .studio-three-stage-canvas'
+                )
+              )
+            ),
+          { timeout: 15_000, message: `[${label}] expected mounted clear stage canvas` }
+        )
+        .toBe(true);
+    }
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('ainvtry:before-screenshot'));
+    });
+  }
+
+  /**
+   * Share of small bright marks (drops, flakes, wisps) on the calm floor left and right of the figure.
+   * A pixel counts when it is clearly brighter than the median of its 13 px surroundings, so light,
+   * colour and a figure that turned a little do not count.
+   */
+  async function measureStageParticles(
+    page: import('@playwright/test').Page,
+    pngBase64: string,
+    stageBox: { x: number; y: number; width: number; height: number }
+  ): Promise<number> {
+    return page.evaluate(
+      async ({ base, box }) => {
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
+          img.src = `data:image/png;base64,${base}`;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('No 2D context');
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const luma = (x: number, y: number) => {
+          const p = (y * canvas.width + x) * 4;
+          return data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+        };
+        const y0 = Math.round(box.y + box.height * 0.41);
+        const y1 = Math.round(box.y + box.height * 0.84);
+        let bright = 0;
+        let total = 0;
+        for (const [from, to] of [
+          [0.16, 0.33],
+          [0.65, 0.79],
+        ]) {
+          const x0 = Math.round(box.x + box.width * from);
+          const x1 = Math.round(box.x + box.width * to);
+          for (let y = y0; y < y1; y += 1) {
+            for (let x = x0; x < x1; x += 1) {
+              const around: number[] = [];
+              for (let dy = -6; dy <= 6; dy += 1) {
+                for (let dx = -6; dx <= 6; dx += 1) around.push(luma(x + dx, y + dy));
+              }
+              around.sort((a, b) => a - b);
+              if (luma(x, y) - around[84] > 14) bright += 1;
+              total += 1;
+            }
+          }
+        }
+        return total > 0 ? bright / total : 0;
+      },
+      { base: pngBase64, box: stageBox }
+    );
+  }
+
+  async function checkTabLabelContrastInRain(
+    page: import('@playwright/test').Page,
+    fullPngBase64: string,
+    label: string
+  ): Promise<void> {
+    const result = await page.evaluate(async (pngBase64) => {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to decode tabbar rain screenshot'));
+        el.src = `data:image/png;base64,${pngBase64}`;
+      });
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return { checked: 0, failures: ['no 2d canvas context'] };
+      ctx.drawImage(img, 0, 0);
+      const sx = img.width / window.innerWidth;
+      const sy = img.height / window.innerHeight;
+      const toLin = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      const lum = (r: number, g: number, b: number) =>
+        0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      const parseRgba = (raw: string): [number, number, number, number] | null => {
+        const m = raw.match(/rgba?\(([^)]+)\)/i);
+        if (!m) return null;
+        const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+        if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return null;
+        return [parts[0], parts[1], parts[2], parts.length >= 4 && Number.isFinite(parts[3]) ? parts[3] : 1];
+      };
+      const blend = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => [
+        fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+        fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+        fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      ];
+
+      const labels = Array.from(
+        document.querySelectorAll<HTMLElement>('#floating-glass-tabbar .ui-bottom-tab-label')
+      );
+      const failures: string[] = [];
+      for (const el of labels) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 || r.height <= 1) continue;
+        const px = Math.max(0, Math.floor(r.left * sx));
+        const py = Math.max(0, Math.floor(r.top * sy));
+        const pw = Math.max(1, Math.min(img.width - px, Math.ceil(r.width * sx)));
+        const ph = Math.max(1, Math.min(img.height - py, Math.ceil(r.height * sy)));
+        const data = ctx.getImageData(px, py, pw, ph).data;
+        let minL = 1;
+        let maxL = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const l = lum(data[i], data[i + 1], data[i + 2]);
+          if (l < minL) minL = l;
+          if (l > maxL) maxL = l;
+        }
+        const pixelRatio = (maxL + 0.05) / (minL + 0.05);
+        if (pixelRatio < 4.5) {
+          failures.push(`tab "${el.textContent?.trim()}" rendered pixel contrast ${pixelRatio.toFixed(2)}:1 < 4.5:1`);
+        }
+
+        const cs = window.getComputedStyle(el);
+        const fg = parseRgba(cs.color);
+        if (fg) {
+          const layers: Array<[number, number, number, number]> = [];
+          for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
+            const bg = parseRgba(window.getComputedStyle(cur).backgroundColor);
+            if (bg && bg[3] > 0) {
+              layers.push(bg);
+              if (bg[3] >= 0.99) break;
+            }
+          }
+          let bgRgb: [number, number, number] =
+            document.documentElement.dataset.theme === 'dark' ? [0, 0, 0] : [255, 255, 255];
+          for (let i = layers.length - 1; i >= 0; i -= 1) bgRgb = blend(layers[i], bgRgb);
+          const fgRgb = blend(fg, bgRgb);
+          const l1 = lum(fgRgb[0], fgRgb[1], fgRgb[2]);
+          const l2 = lum(bgRgb[0], bgRgb[1], bgRgb[2]);
+          const domRatio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          if (domRatio < 4.5) {
+            failures.push(`tab "${el.textContent?.trim()}" computed contrast ${domRatio.toFixed(2)}:1 < 4.5:1`);
+          }
+        }
+      }
+      return { checked: labels.length, failures };
+    }, fullPngBase64);
+
+    expect(result.checked, `[${label}] expected tab bar labels`).toBeGreaterThanOrEqual(3);
+    expect(result.failures, `[${label}] tab bar label contrast failed in rain:\n${result.failures.join('\n')}`).toEqual([]);
+  }
+
+  test('sample closet outdoor clear, snow, rain and wind at 393 on the street', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
+    const weatherMock = await installWeatherMocks(page, 'sample', 'clear');
+    let overrideFixture: StreetFixtureOverride | null = null;
+    await installStreetOverrideRoutes(page, () => overrideFixture);
+    await installSessionInitScript(page, {
+      state: 'sample',
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+
+    const weathers: ReadonlyArray<'clear' | 'snow' | 'rain' | 'wind'> = [
+      'clear',
+      'snow',
+      'rain',
+      'wind',
+    ];
+    let clearPngBase64 = '';
+    let loaded = false;
+    for (const weather of weathers) {
+      overrideFixture = weather === 'wind' ? STREET_WIND_FIXTURE : null;
+      const baseFixture: FirstScreenWeatherKey = weather === 'wind' ? 'clear' : weather;
+      weatherMock.setFixture(baseFixture);
+      if (!loaded) {
+        await page.setViewportSize({ width: 393, height: 852 });
+        await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+        loaded = true;
+      } else {
+        await applyReloadPrefs(page, 393, 852, 'ko', 'light');
+      }
+      await waitForFirstScreenReady(page, {
+        state: 'sample',
+        weather: baseFixture,
+        lang: 'ko',
+        theme: 'light',
+      });
+      const label = `sample-${weather}-393-ko-light`;
+      await waitForStreetCanvas(page, weather, label);
+      const stageBox = await page.locator('#studio-25d-canvas').boundingBox();
+      expect(stageBox, `[${label}] stage bounding box missing`).not.toBeNull();
+      const fullPngBase64 = await captureFullPngOnce(page, label, true);
+
+      if (weather === 'clear') {
+        clearPngBase64 = fullPngBase64;
+      } else {
+        expect(clearPngBase64.length, 'missing clear baseline screenshot').toBeGreaterThan(0);
+        const clearShare = await measureStageParticles(page, clearPngBase64, stageBox!);
+        const minExtra = weather === 'wind' ? 0.006 : 0.001;
+        // One frame shows a random moment: up to three frames may show the particles.
+        let share = await measureStageParticles(page, fullPngBase64, stageBox!);
+        for (let extra = 0; extra < 2 && share < clearShare + minExtra; extra += 1) {
+          const next = await captureFullPngOnce(page, label, false);
+          share = Math.max(share, await measureStageParticles(page, next, stageBox!));
+        }
+        expect(
+          share,
+          `[${label}] ${(share * 100).toFixed(2)}% bright marks on the floor, clear has ${(clearShare * 100).toFixed(2)}%`
+        ).toBeGreaterThanOrEqual(clearShare + minExtra);
+      }
+
+      if (weather === 'rain') {
+        await checkTabLabelContrastInRain(page, fullPngBase64, label);
+      }
+
+      await runFirstScreenChecks(page, {
+        state: 'sample',
+        weather: baseFixture,
+        width: 393,
+        height: 852,
+        lang: 'ko',
+        theme: 'light',
+        label,
+      });
+    }
+  });
+
+  test('sample closet outdoor snow, rain and wind at 360 and 412 on the street', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(240_000);
     const weatherMock = await installWeatherMocks(page, 'sample', 'snow');
+    let overrideFixture: StreetFixtureOverride | null = null;
+    await installStreetOverrideRoutes(page, () => overrideFixture);
     await installSessionInitScript(page, {
       state: 'sample',
       initialLang: 'ko',
@@ -699,22 +1209,21 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     });
 
     const views: ReadonlyArray<{
-      weather: 'snow' | 'rain' | 'clear';
+      weather: 'snow' | 'rain' | 'wind';
       width: number;
       height: number;
       lang: FirstScreenLang;
       theme: FirstScreenTheme;
     }> = [
       { weather: 'snow', width: 360, height: 740, lang: 'ko', theme: 'dark' },
-      { weather: 'snow', width: 393, height: 852, lang: 'ko', theme: 'light' },
-      { weather: 'rain', width: 393, height: 852, lang: 'ko', theme: 'light' },
       { weather: 'rain', width: 412, height: 846, lang: 'en', theme: 'dark' },
-      { weather: 'clear', width: 393, height: 852, lang: 'ko', theme: 'light' },
+      { weather: 'wind', width: 360, height: 740, lang: 'ko', theme: 'dark' },
     ];
     let loaded = false;
     for (const vp of views) {
-      const { weather } = vp;
-      weatherMock.setFixture(weather);
+      overrideFixture = vp.weather === 'wind' ? STREET_WIND_FIXTURE : null;
+      const baseFixture: FirstScreenWeatherKey = vp.weather === 'wind' ? 'clear' : vp.weather;
+      weatherMock.setFixture(baseFixture);
       if (!loaded) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
@@ -724,45 +1233,106 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       }
       await waitForFirstScreenReady(page, {
         state: 'sample',
-        weather,
+        weather: baseFixture,
         lang: vp.lang,
         theme: vp.theme,
       });
-      const label = `sample-${weather}-${vp.width}-${vp.lang}-${vp.theme}`;
-      await expect(
-        page.locator('#studio-25d-canvas'),
-        `[${label}] sample closet stage must be outdoor`
-      ).toHaveAttribute('data-stage-outdoor', 'true');
-      if (weather === 'snow' || weather === 'rain') {
-        await expect
-          .poll(
-            async () =>
-              page.evaluate((expectedWeather) => {
-                const threeLayer = document.querySelector(
-                  `[data-testid="studio-three-stage-layer"][data-stage-outdoor="true"][data-weather-mode="${expectedWeather}"] .studio-three-stage-canvas`
-                );
-                const fallback2d = document.querySelector(
-                  `canvas[data-weather-foreground-canvas="true"][data-weather-mode="${expectedWeather}"]`
-                );
-                return Boolean(threeLayer || fallback2d);
-              }, weather),
-            {
-              timeout: 15_000,
-              message: `[${label}] expected mounted ${weather} weather canvas layer`,
-            }
-          )
-          .toBe(true);
+      const label = `sample-${vp.weather}-${vp.width}-${vp.lang}-${vp.theme}`;
+      await waitForStreetCanvas(page, vp.weather, label);
+      const fullPngBase64 = await captureFullPngOnce(page, label, true);
+
+      if (vp.weather === 'rain') {
+        await checkTabLabelContrastInRain(page, fullPngBase64, label);
       }
-      await captureAndVerify(page, {
+      if (vp.width === 360 && vp.lang === 'ko') {
+        const singleLine = await page.evaluate(() => {
+          const msg = document.querySelector<HTMLElement>('[data-testid="first-guide-message"]');
+          if (!msg || !msg.textContent?.trim()) return false;
+          const cs = window.getComputedStyle(msg);
+          const lh = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.3;
+          return msg.getBoundingClientRect().height <= lh * 1.45;
+        });
+        expect(singleLine, `[${label}] first-guide-message must fit on one line at 360`).toBe(true);
+      }
+
+      await runFirstScreenChecks(page, {
         state: 'sample',
-        weather,
+        weather: baseFixture,
         width: vp.width,
         height: vp.height,
         lang: vp.lang,
         theme: vp.theme,
-        capture: true,
+        label,
       });
     }
+  });
+
+  test('sample closet outdoor heavy rain shows more drops than light rain at 393', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(240_000);
+    const weatherMock = await installWeatherMocks(page, 'sample', 'clear');
+    let overrideFixture: StreetFixtureOverride | null = null;
+    await installStreetOverrideRoutes(page, () => overrideFixture);
+    await installSessionInitScript(page, {
+      state: 'sample',
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+
+    const stage = page.locator('#studio-25d-canvas');
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.goto('/outfits?try=sample', { waitUntil: 'domcontentloaded' });
+    await waitForFirstScreenReady(page, {
+      state: 'sample',
+      weather: 'clear',
+      lang: 'ko',
+      theme: 'light',
+    });
+    await waitForStreetCanvas(page, 'clear', 'sample-rain-compare-clear-393');
+    const stageBox = await stage.boundingBox();
+    expect(stageBox, 'clear stage bounding box missing').not.toBeNull();
+    const clearPngBase64 = await captureFullPngOnce(page, 'sample-rain-compare-clear-393', false);
+
+    const shares: Record<'light' | 'heavy', number> = { light: 0, heavy: 0 };
+    for (const [level, fixture] of [
+      ['light', STREET_LIGHT_RAIN_FIXTURE],
+      ['heavy', STREET_HEAVY_RAIN_FIXTURE],
+    ] as const) {
+      overrideFixture = fixture;
+      weatherMock.setFixture('rain');
+      await applyReloadPrefs(page, 393, 852, 'ko', 'light');
+      await waitForFirstScreenReady(page, {
+        state: 'sample',
+        weather: 'rain',
+        lang: 'ko',
+        theme: 'light',
+      });
+      const label = `sample-rain-${level}-393-ko-light`;
+      await waitForStreetCanvas(page, 'rain', label);
+      const pngBase64 = await captureFullPngOnce(page, label, true);
+      const frames = [await measureStageParticles(page, pngBase64, stageBox!)];
+      for (let extra = 0; extra < 2; extra += 1) {
+        const next = await captureFullPngOnce(page, label, false);
+        frames.push(await measureStageParticles(page, next, stageBox!));
+      }
+      shares[level] = frames.reduce((sum, value) => sum + value, 0) / frames.length;
+      await runFirstScreenChecks(page, {
+        state: 'sample',
+        weather: 'rain',
+        width: 393,
+        height: 852,
+        lang: 'ko',
+        theme: 'light',
+        label,
+      });
+    }
+
+    const clearShare = await measureStageParticles(page, clearPngBase64, stageBox!);
+    const text = `clear ${(clearShare * 100).toFixed(2)}%, light ${(shares.light * 100).toFixed(2)}%, heavy ${(shares.heavy * 100).toFixed(2)}%`;
+    expect(shares.heavy, `heavy rain must be plainly visible: ${text}`).toBeGreaterThan(clearShare + 0.008);
+    expect(shares.heavy, `heavy rain must show more than light rain: ${text}`).toBeGreaterThan(shares.light);
   });
 
   test('closet and add-clothes sheet control contrast at 393 (ko light & en dark)', async ({ page }, testInfo) => {

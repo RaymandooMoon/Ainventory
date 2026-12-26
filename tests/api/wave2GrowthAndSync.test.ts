@@ -558,4 +558,450 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
       t.mock.timers.reset();
     }
   });
+
+  it('drops unreadable garments and unused raw fields in packing list responses without modifying stored rows', async () => {
+    const owner = await registerUser('wave2-pack-owner@example.com', 'PackOwner');
+    const partner = await registerUser('wave2-pack-partner@example.com', 'PackPartner');
+    const partnerPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+
+    const createPhotoGarment = async (
+      token: string,
+      closetOwner: string,
+      name: string,
+      category: string,
+      imageData: string
+    ) => {
+      const res = await fetch(`${baseUrl}/api/garments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          closet_owner: closetOwner,
+          name,
+          category,
+          color_name: '차콜',
+          color_hex: '#333333',
+          image_data: imageData,
+        }),
+      });
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as { garment: { id: number; image_url: string } };
+      return { id: Number(body.garment.id), imageUrl: String(body.garment.image_url) };
+    };
+
+    const ownGarment = await createPhotoGarment(
+      owner.token,
+      owner.defaultCloset,
+      '내 니트',
+      'top',
+      TINY_PNG_DATA_URL
+    );
+
+    // 1. Own list created via POST omits items_json, closet_owner, and created_at.
+    const ownCreateRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        closet_owner: owner.defaultCloset,
+        title: '내 여행 짐',
+        destination: '제주',
+        start_date: '2026-12-10',
+        end_date: '2026-12-12',
+        climate: 'mild',
+      }),
+    });
+    assert.equal(ownCreateRes.status, 201);
+    const ownCreated = ((await ownCreateRes.json()) as { list: Record<string, unknown> }).list;
+    assert.equal('items_json' in ownCreated, false);
+    assert.equal('closet_owner' in ownCreated, false);
+    assert.equal('created_at' in ownCreated, false);
+    assert.equal(ownCreated.missing_item_count, 0);
+    assert.ok(
+      (ownCreated.items as Array<{ garment_id: number | null; image_url: string | null }>).some(
+        (it) => it.garment_id === ownGarment.id && it.image_url === ownGarment.imageUrl
+      )
+    );
+
+    // 2. Partner invites owner to a shared closet, adds a garment, and owner later leaves.
+    const invRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${partner.token}` },
+      body: JSON.stringify({
+        closetKey: partner.defaultCloset,
+        mode: 'invite',
+        channel: 'link',
+        inviteeEmail: owner.email,
+        lang: 'ko',
+      }),
+    });
+    assert.equal(invRes.status, 201);
+    const invBody = (await invRes.json()) as { inviteUrl: string; invitation?: { token?: string } };
+    const inviteToken =
+      invBody.invitation?.token ||
+      new URL(invBody.inviteUrl, baseUrl).searchParams.get('invite') ||
+      invBody.inviteUrl.split('/').pop() ||
+      '';
+    const accRes = await fetch(
+      `${baseUrl}/api/closets/invitations/${encodeURIComponent(inviteToken)}/accept`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      }
+    );
+    assert.equal(accRes.status, 200);
+    const sharedKey = ((await accRes.json()) as { closet: { closetKey: string } }).closet.closetKey;
+
+    const partnerCoat = await createPhotoGarment(
+      partner.token,
+      sharedKey,
+      '공유 코트',
+      'outer',
+      partnerPngDataUrl
+    );
+    assert.notEqual(partnerCoat.imageUrl, ownGarment.imageUrl);
+
+    const sharedItemsRaw = JSON.stringify([
+      {
+        key: `g-${ownGarment.id}`,
+        garment_id: ownGarment.id,
+        name: '내 니트',
+        category: 'top',
+        image_url: ownGarment.imageUrl,
+        checked: false,
+        packed: false,
+      },
+      {
+        key: `g-${partnerCoat.id}`,
+        garment_id: partnerCoat.id,
+        name: '공유 코트',
+        category: 'outer',
+        image_url: partnerCoat.imageUrl,
+        checked: false,
+        packed: false,
+      },
+      {
+        key: 'legacy-photo',
+        garment_id: null,
+        name: '공유 사진 메모',
+        image_url: partnerCoat.imageUrl,
+        checked: false,
+        packed: false,
+      },
+      {
+        key: 'essential-pouch',
+        garment_id: null,
+        name: '워시 파우치',
+        category: 'essential',
+        image_url: null,
+        checked: false,
+        packed: false,
+      },
+    ]);
+    const sharedListInsert = await db
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(owner.defaultCloset, '공유 옷 포함 목록', '도쿄', '2026-12-15', '2026-12-17', 'cool', sharedItemsRaw);
+    const sharedListId = Number(sharedListInsert.lastInsertRowid);
+
+    // 3. Broken items_json row returns an empty list cleanly without modifying DB.
+    const brokenInsert = await db
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(owner.defaultCloset, '깨진 목록', '부산', '2026-12-18', '2026-12-19', 'mild', '{broken-json');
+    const brokenListId = Number(brokenInsert.lastInsertRowid);
+
+    // Before leaving shared closet, both garments are visible.
+    const beforeLeaveRes = await fetch(
+      `${baseUrl}/api/packing-lists?closet=${encodeURIComponent(owner.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${owner.token}` } }
+    );
+    assert.equal(beforeLeaveRes.status, 200);
+    const beforeLeaveLists = ((await beforeLeaveRes.json()) as { lists: Array<Record<string, unknown>> }).lists;
+    const beforeShared = beforeLeaveLists.find((l) => Number(l.id) === sharedListId);
+    assert.ok(beforeShared);
+    assert.equal(beforeShared.missing_item_count, 0);
+    assert.equal((beforeShared.items as unknown[]).length, 4);
+
+    // Owner leaves the shared closet.
+    const leaveRes = await fetch(
+      `${baseUrl}/api/closets/${encodeURIComponent(sharedKey)}/leave`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+        body: JSON.stringify({}),
+      }
+    );
+    assert.equal(leaveRes.status, 200);
+
+    const afterLeaveRes = await fetch(
+      `${baseUrl}/api/packing-lists?closet=${encodeURIComponent(owner.defaultCloset)}`,
+      { headers: { Authorization: `Bearer ${owner.token}` } }
+    );
+    assert.equal(afterLeaveRes.status, 200);
+    const afterLeaveLists = ((await afterLeaveRes.json()) as { lists: Array<Record<string, unknown>> }).lists;
+
+    const afterShared = afterLeaveLists.find((l) => Number(l.id) === sharedListId);
+    assert.ok(afterShared);
+    assert.equal('items_json' in afterShared, false);
+    assert.equal('closet_owner' in afterShared, false);
+    assert.equal('created_at' in afterShared, false);
+    assert.equal(afterShared.missing_item_count, 2);
+    const afterSharedItems = afterShared.items as Array<{
+      key: string;
+      garment_id: number | null;
+      name: string;
+    }>;
+    assert.deepEqual(
+      afterSharedItems.map((it) => it.key),
+      [`g-${ownGarment.id}`, 'essential-pouch']
+    );
+    const serializedAfterShared = JSON.stringify(afterShared);
+    assert.equal(serializedAfterShared.includes('공유 코트'), false);
+    assert.equal(serializedAfterShared.includes('공유 사진 메모'), false);
+    assert.equal(serializedAfterShared.includes(partnerCoat.imageUrl), false);
+
+    const brokenList = afterLeaveLists.find((l) => Number(l.id) === brokenListId);
+    assert.ok(brokenList);
+    assert.equal('items_json' in brokenList, false);
+    assert.equal('closet_owner' in brokenList, false);
+    assert.equal('created_at' in brokenList, false);
+    assert.deepEqual(brokenList.items, []);
+    assert.equal(brokenList.missing_item_count, 0);
+
+    // Stored DB rows stay untouched.
+    const storedShared = (await db
+      .prepare('SELECT items_json FROM packing_lists WHERE id = ?')
+      .get(sharedListId)) as { items_json: string } | undefined;
+    const storedBroken = (await db
+      .prepare('SELECT items_json FROM packing_lists WHERE id = ?')
+      .get(brokenListId)) as { items_json: string } | undefined;
+    assert.equal(storedShared?.items_json, sharedItemsRaw);
+    assert.equal(storedBroken?.items_json, '{broken-json');
+  });
+
+  it('toggleKey PATCH preserves untouched garment references across closets and filters hidden garments like GET', async () => {
+    const owner = await registerUser('wave2-patch-owner@example.com', 'PatchOwner');
+    const readablePartner = await registerUser('wave2-patch-read@example.com', 'PatchRead');
+    const leftPartner = await registerUser('wave2-patch-left@example.com', 'PatchLeft');
+    const pngB =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+
+    const createPhotoGarment = async (
+      token: string,
+      closetOwner: string,
+      name: string,
+      category: string,
+      imageData: string
+    ) => {
+      const res = await fetch(`${baseUrl}/api/garments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          closet_owner: closetOwner,
+          name,
+          category,
+          color_name: '차콜',
+          color_hex: '#333333',
+          image_data: imageData,
+        }),
+      });
+      assert.equal(res.status, 201);
+      const body = (await res.json()) as { garment: { id: number; image_url: string } };
+      return { id: Number(body.garment.id), imageUrl: String(body.garment.image_url) };
+    };
+
+    const joinSharedCloset = async (hostToken: string, hostCloset: string, inviteeToken: string, inviteeEmail: string) => {
+      const invRes = await fetch(`${baseUrl}/api/closets/invitations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hostToken}` },
+        body: JSON.stringify({
+          closetKey: hostCloset,
+          mode: 'invite',
+          channel: 'link',
+          inviteeEmail,
+          lang: 'ko',
+        }),
+      });
+      assert.equal(invRes.status, 201);
+      const invBody = (await invRes.json()) as { inviteUrl: string; invitation?: { token?: string } };
+      const inviteToken =
+        invBody.invitation?.token ||
+        new URL(invBody.inviteUrl, baseUrl).searchParams.get('invite') ||
+        invBody.inviteUrl.split('/').pop() ||
+        '';
+      const accRes = await fetch(
+        `${baseUrl}/api/closets/invitations/${encodeURIComponent(inviteToken)}/accept`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${inviteeToken}` },
+        }
+      );
+      assert.equal(accRes.status, 200);
+      return ((await accRes.json()) as { closet: { closetKey: string } }).closet.closetKey;
+    };
+
+    const ownGarment = await createPhotoGarment(owner.token, owner.defaultCloset, '내 니트', 'top', TINY_PNG_DATA_URL);
+    const sharedReadableKey = await joinSharedCloset(readablePartner.token, readablePartner.defaultCloset, owner.token, owner.email);
+    const movedReadable = await createPhotoGarment(readablePartner.token, sharedReadableKey, '이동한 슬랙스', 'bottom', pngB);
+
+    const sharedLeftKey = await joinSharedCloset(leftPartner.token, leftPartner.defaultCloset, owner.token, owner.email);
+    const hiddenGarment = await createPhotoGarment(leftPartner.token, sharedLeftKey, '숨겨진 코트', 'outer', pngB);
+
+    const leaveRes = await fetch(`${baseUrl}/api/closets/${encodeURIComponent(sharedLeftKey)}/leave`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({}),
+    });
+    assert.equal(leaveRes.status, 200);
+
+    const initialItems = [
+      { key: `g-${ownGarment.id}`, garment_id: ownGarment.id, name: '내 니트', category: 'top', image_url: ownGarment.imageUrl, checked: false, packed: false },
+      { key: `g-${movedReadable.id}`, garment_id: movedReadable.id, name: '이동한 슬랙스', category: 'bottom', image_url: movedReadable.imageUrl, checked: false, packed: false },
+      { key: `g-${hiddenGarment.id}`, garment_id: hiddenGarment.id, name: '숨겨진 코트', category: 'outer', image_url: hiddenGarment.imageUrl, checked: false, packed: false },
+    ];
+    const ins = await db
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(owner.defaultCloset, '체크 테스트', '서울', '2026-12-20', '2026-12-22', 'cold', JSON.stringify(initialItems));
+    const listId = Number(ins.lastInsertRowid);
+
+    const toggleRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({ toggleKey: `g-${ownGarment.id}` }),
+    });
+    assert.equal(toggleRes.status, 200);
+    const toggleBody = (await toggleRes.json()) as {
+      ok: boolean;
+      items: Array<{ key: string; garment_id: number | null; image_url: string | null; checked: boolean; packed: boolean }>;
+      missing_item_count: number;
+    };
+    assert.equal(toggleBody.ok, true);
+    assert.equal(toggleBody.missing_item_count, 1);
+    assert.deepEqual(toggleBody.items.map((it) => it.key), [`g-${ownGarment.id}`, `g-${movedReadable.id}`]);
+    assert.equal(toggleBody.items[0].checked, true);
+    assert.equal(toggleBody.items[0].packed, true);
+    assert.equal(toggleBody.items[1].garment_id, movedReadable.id);
+    assert.equal(toggleBody.items[1].image_url, movedReadable.imageUrl);
+    assert.equal(JSON.stringify(toggleBody).includes('숨겨진 코트'), false);
+    assert.equal(JSON.stringify(toggleBody).includes(hiddenGarment.imageUrl), false);
+
+    // Stored DB row keeps untouched garment references verbatim.
+    const storedAfterToggle = (await db
+      .prepare('SELECT items_json FROM packing_lists WHERE id = ?')
+      .get(listId)) as { items_json: string };
+    const storedParsed = JSON.parse(storedAfterToggle.items_json) as Array<{ key: string; garment_id: number | null; image_url: string | null; checked: boolean; packed: boolean }>;
+    assert.deepEqual(storedParsed, [
+      { ...initialItems[0], checked: true, packed: true },
+      initialItems[1],
+      initialItems[2],
+    ]);
+
+    // PATCH with explicit items array also filters unreadable garments from the response.
+    const itemsPatchRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        items: [
+          { key: `g-${hiddenGarment.id}`, garment_id: hiddenGarment.id, name: '숨겨진 코트', checked: true },
+          { key: `g-${ownGarment.id}`, garment_id: ownGarment.id, name: '내 니트', checked: false },
+        ],
+      }),
+    });
+    assert.equal(itemsPatchRes.status, 200);
+    const itemsPatchBody = (await itemsPatchRes.json()) as {
+      items: Array<{ key: string }>;
+      missing_item_count: number;
+    };
+    assert.equal(itemsPatchBody.missing_item_count, 1);
+    assert.deepEqual(itemsPatchBody.items.map((it) => it.key), [`g-${ownGarment.id}`]);
+    assert.equal(JSON.stringify(itemsPatchBody).includes('숨겨진 코트'), false);
+  });
+
+  it('validates packing list dates on POST /api/packing-lists with Korean messages and error codes', async () => {
+    const traveler = await registerUser('wave2-dates@example.com', 'DateTester');
+
+    const invalidCases: Array<{ start_date: unknown; end_date: unknown }> = [
+      { start_date: '2026-02-30', end_date: '2026-03-02' },
+      { start_date: 'not-a-date', end_date: '2026-12-12' },
+      { start_date: '', end_date: '2026-12-12' },
+      { start_date: null, end_date: '2026-12-12' },
+      { start_date: 20261210, end_date: 20261212 },
+      { start_date: '2026-12-10T00:00:00Z', end_date: '2026-12-12' },
+      { start_date: '2026-12-10', end_date: '2026-13-01' },
+      { start_date: '2026-12-10', end_date: '2026-02-29' },
+    ];
+
+    for (const dates of invalidCases) {
+      const res = await fetch(`${baseUrl}/api/packing-lists`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+        body: JSON.stringify({
+          closet_owner: traveler.defaultCloset,
+          destination: '제주',
+          ...dates,
+        }),
+      });
+      assert.equal(res.status, 400);
+      const body = (await res.json()) as { error?: string; code?: string };
+      assert.equal(body.code, 'INVALID_DATE');
+      assert.equal(body.error, '올바른 날짜를 입력해 주세요.');
+    }
+
+    const reversedRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+      body: JSON.stringify({
+        closet_owner: traveler.defaultCloset,
+        destination: '오사카',
+        start_date: '2026-12-12',
+        end_date: '2026-12-10',
+      }),
+    });
+    assert.equal(reversedRes.status, 400);
+    const reversedBody = (await reversedRes.json()) as { error?: string; code?: string };
+    assert.equal(reversedBody.code, 'INVALID_DATE_RANGE');
+    assert.equal(reversedBody.error, '종료일은 시작일과 같거나 그 이후여야 해요.');
+
+    const rejectedCount = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM packing_lists WHERE closet_owner = ?')
+      .get(traveler.defaultCloset)) as { cnt: number };
+    assert.equal(Number(rejectedCount.cnt), 0);
+
+    const sameDayRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+      body: JSON.stringify({
+        closet_owner: traveler.defaultCloset,
+        destination: '서울',
+        start_date: '2026-12-10',
+        end_date: '2026-12-10',
+      }),
+    });
+    assert.equal(sameDayRes.status, 201);
+    const sameDayBody = (await sameDayRes.json()) as { list: { start_date: string; end_date: string } };
+    assert.equal(sameDayBody.list.start_date, '2026-12-10');
+    assert.equal(sameDayBody.list.end_date, '2026-12-10');
+
+    const leapYearRes = await fetch(`${baseUrl}/api/packing-lists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+      body: JSON.stringify({
+        closet_owner: traveler.defaultCloset,
+        destination: '파리',
+        start_date: '2028-02-29',
+        end_date: '2028-03-01',
+      }),
+    });
+    assert.equal(leapYearRes.status, 201);
+    const leapYearBody = (await leapYearRes.json()) as { list: { start_date: string; end_date: string } };
+    assert.equal(leapYearBody.list.start_date, '2028-02-29');
+    assert.equal(leapYearBody.list.end_date, '2028-03-01');
+  });
 });

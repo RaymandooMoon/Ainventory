@@ -23,6 +23,7 @@ import {
   toStageNormalizedCoords,
   type MarbleTargetHitResult,
 } from './marbleBackdropMath.ts';
+import type { LogoWaveLink } from './logoWaveLink.ts';
 
 interface DeviceSensorConstructorWithPermission {
   requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -111,6 +112,8 @@ export interface UseMarbleBackdropStageOptions {
   readonly listenDocumentScroll?: boolean;
   /** Optional website-only bottom floor rail selector for physical marble containment. */
   readonly floorRailSelector?: string;
+  /** Text the marble rests clear of until someone moves it. With several matches the last one shown counts. */
+  readonly restBelowSelector?: string;
   /** Optional single-canvas Pass 4 3D stage overlay callbacks (website-only; unused on Login). */
   readonly onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
   readonly onOverlayResize?: (
@@ -127,7 +130,11 @@ export interface UseMarbleBackdropStageOptions {
   readonly marbleControlMode?: MarbleControlMode;
   readonly deferBootUntilPaint?: boolean;
   readonly onFirstFrame?: (software: boolean) => void;
+  /** 천의 물결(첫 파동, 누르기, 구르기)이 시작된 화면 자리와 세기예요. 다른 그림이 같은 물결에 반응할 때 써요. */
+  readonly onWave?: (u: number, v: number, strength: number) => void;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
+  /** Lets the moving logo in front of the scene start waves here and read how fast they run. */
+  readonly waveLink?: LogoWaveLink;
   readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
   readonly onGyroStatusChange?: (status: MarbleGyroStatus, requiresPermission: boolean) => void;
@@ -144,6 +151,8 @@ export interface UseMarbleBackdropStageResult {
   readonly webglBootReason: string | null;
 }
 
+/** Clear space between the resting marble and the text above it. */
+const REST_GAP_PX = 32;
 const WEBGL_SAFE_MODE_SESSION_KEY = 'ainvtry_webgl_safe_mode';
 
 function readInitialWebglSafeMode(): boolean {
@@ -209,6 +218,7 @@ export function useMarbleBackdropStage(
     cooldownResetKey,
     cooldownResetMs = 680,
     floorRailSelector,
+    restBelowSelector,
     externalMarbleHidden,
     disableHeroMarbleInput = false,
     marbleControlMode = 'free',
@@ -914,6 +924,7 @@ export function useMarbleBackdropStage(
           initialExternalMarbleHidden: Boolean(initialOpts.externalMarbleHidden),
           initialMarbleControlMode: marbleControlModeRef.current,
           onMarbleStep: handleMarbleStep,
+          onWave: (u, v, strength) => optionsRef.current.onWave?.(u, v, strength),
           onFloorBounce: floorRailSelector ? handleFloorBounce : undefined,
           onOverlayRender: initialOpts.onOverlayRender
             ? (ctx) => optionsRef.current.onOverlayRender?.(ctx) ?? false
@@ -1000,6 +1011,13 @@ export function useMarbleBackdropStage(
       }
       controller.setMarbleControlMode?.(marbleControlModeRef.current);
       optionsRef.current.onControllerReady?.(controller);
+      const waveLink = initialOpts.waveLink;
+      if (waveLink) {
+        const scene = controller;
+        waveLink.pulseAt = (u, v, strength) => scene.pulseFromLogo(u, v, strength);
+        waveLink.pulseFromMarble = () => scene.pulseFromMarble();
+        waveLink.speed = () => scene.getWaveSpeed();
+      }
       optionsRef.current.onStrikeControllerReady?.(strikeController);
 
       // Auto-pause WebGL loop at 0fps whenever any modal dialog opens (shared across Login & Website)
@@ -1011,6 +1029,7 @@ export function useMarbleBackdropStage(
 
     // Website-only bottom floor rail physical containment (never runs when floorRailSelector is unset)
     let observedFloorEl: HTMLElement | null = null;
+    let observedTextEl: HTMLElement | null = null;
     let resizeObserver: ResizeObserver | null = null;
 
     const syncFloorBounds = () => {
@@ -1038,7 +1057,23 @@ export function useMarbleBackdropStage(
         stageRect.height,
         floorRect.top
       );
-      controller.setPlayBounds?.({ bottomInsetWorld });
+      const restBelowEls = restBelowSelector
+        ? [...(rootEl?.querySelectorAll<HTMLElement>(restBelowSelector) ?? [])]
+        : [];
+      // The whole text block: fonts, a language switch or a wrapped line move its last line.
+      const textEl = restBelowEls[0]?.parentElement?.parentElement ?? null;
+      if (resizeObserver && textEl !== observedTextEl) {
+        if (observedTextEl) resizeObserver.unobserve(observedTextEl);
+        if (textEl) resizeObserver.observe(textEl);
+        observedTextEl = textEl;
+      }
+      const restBelow = restBelowEls.map((el) => el.getBoundingClientRect()).findLast((r) => r.height > 0);
+      controller.setPlayBounds?.({
+        bottomInsetWorld,
+        ...(restBelow?.height
+          ? { restTopWorld: 1 - (2 * (restBelow.bottom + REST_GAP_PX - stageRect.top)) / stageRect.height }
+          : {}),
+      });
     };
 
     let lastNormX = 0;
@@ -1685,6 +1720,11 @@ export function useMarbleBackdropStage(
         stopModalObserver();
         modalPausedRef.current = false;
         optionsRef.current.onGyroRequesterReady?.(null);
+        if (waveLink) {
+          waveLink.pulseAt = null;
+          waveLink.pulseFromMarble = null;
+          waveLink.speed = null;
+        }
         optionsRef.current.onInputDiagnosticsReady?.(null);
         optionsRef.current.onStrikeControllerReady?.(null);
         optionsRef.current.onControllerReady?.(null);
@@ -1716,7 +1756,7 @@ export function useMarbleBackdropStage(
       cleanupRuntime?.();
       cleanupRuntime = null;
     };
-  }, [floorRailSelector, safeMode, canvasKey]);
+  }, [floorRailSelector, restBelowSelector, safeMode, canvasKey]);
 
   return { stageRef, canvasRef, canvasKey, webglFallback, webglBootReason };
 }
