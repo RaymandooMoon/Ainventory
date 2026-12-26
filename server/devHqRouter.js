@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import { AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS } from '../src/shared/ainTalkAttachment.js';
 import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../src/shared/ainTalkLength.js';
 import { deliverResendEmail } from '../scripts/send-founder-briefing-email.mjs';
 import {
@@ -1874,7 +1875,7 @@ export function registerDevHqRoutes(
   function sanitizeAinTalkAttachment(rawUrl, rawName) {
     const url = String(rawUrl || '').trim();
     if (!url) return { url: null, name: null, mime: null };
-    if (url.length > 680_000) return { url: null, name: null, mime: null };
+    if (url.length > AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS) return { url: null, name: null, mime: null };
     const match = url.match(
       /^data:(image\/(?:png|jpeg|jpg|webp|gif)|application\/pdf|text\/(?:plain|markdown|csv)|application\/json);base64,[A-Za-z0-9+/=]+$/i
     );
@@ -2300,13 +2301,15 @@ export function registerDevHqRoutes(
       for (const a2uiEnvelope of turn.a2uiMessages || []) {
         writeEvent('a2ui', a2uiEnvelope);
       }
+      const streamMessage = { ...turn.message };
+      delete streamMessage.attachmentUrl;
       writeEvent('done', {
         ok: true,
         aiPowered: turn.aiPowered,
         modelUsed: turn.modelUsed,
         approvalEmailSent: turn.approvalEmailSent,
         a2uiCatalogId: A2UI_OPS_CATALOG_ID,
-        message: turn.message,
+        message: streamMessage,
         reply: turn.reply,
       });
     } catch (err) {
@@ -3280,18 +3283,35 @@ export function registerDevHqRoutes(
 
     let directives = [];
     let pendingCount = 0;
+    let totalDirectives = 0;
+    let directivesTruncated = false;
     try {
-      const rows = await db
-        .prepare(
-          `SELECT m.id, m.room_id, m.body_ko, m.created_at, r.status AS run_status, r.commit_sha, r.evidence
-           FROM dev_hq_ain_talk_messages m
-           LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
-           WHERE m.sender_kind = 'chairman'
-           ORDER BY m.created_at_ms DESC, m.id DESC
-           LIMIT 20`
-        )
-        .all();
-      pendingCount = rows.filter((r) => !r.run_status || r.run_status === 'pending').length;
+      const [rows, countRow] = await Promise.all([
+        db
+          .prepare(
+            `SELECT m.id, m.room_id, m.body_ko, m.created_at, r.status AS run_status, r.commit_sha, r.evidence
+             FROM dev_hq_ain_talk_messages m
+             LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+             WHERE m.sender_kind = 'chairman'
+             ORDER BY m.created_at_ms DESC, m.id DESC
+             LIMIT 20`
+          )
+          .all(),
+        db
+          .prepare(
+            `SELECT COUNT(*) AS total_count,
+                    COALESCE(SUM(CASE WHEN r.status IS NULL OR r.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count
+             FROM dev_hq_ain_talk_messages m
+             LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+             WHERE m.sender_kind = 'chairman'`
+          )
+          .get(),
+      ]);
+      if (!countRow) {
+        throw new Error('COUNT_ROW_MISSING');
+      }
+      totalDirectives = Number(countRow.total_count || 0);
+      pendingCount = Number(countRow.pending_count || 0);
       if (access.authenticated) {
         directives = rows.map((r) => ({
           id: Number(r.id),
@@ -3302,6 +3322,7 @@ export function registerDevHqRoutes(
           evidence: String(r.evidence || ''),
           createdAt: String(r.created_at || ''),
         }));
+        directivesTruncated = totalDirectives > directives.length;
       }
     } catch {
       return res.status(503).json({
@@ -3318,6 +3339,8 @@ export function registerDevHqRoutes(
       sourceStatus,
       summary: {
         pendingDirectives: pendingCount,
+        totalDirectives: access.authenticated ? totalDirectives : null,
+        directivesTruncated: access.authenticated ? directivesTruncated : false,
         runningWorkflows:
           sourceStatus.runs === 'ok'
             ? workflowRuns.filter((r) => r.status !== 'completed').length

@@ -1,4 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import {
+  CHAIRMAN_DIRECTIVE_MAX_LENGTH,
+  getCommandStatusPresentation,
+} from './devHqHelpers';
 import type {
   DevHqChairmanLedgerDto,
   DevHqLocale,
@@ -41,7 +45,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
     'CEO_DIRECT_REPORT' | 'ALL_HANDS_MINUTES_REPORT'
   >('CEO_DIRECT_REPORT');
   const [sendEmailNow, setSendEmailNow] = useState(true);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -87,7 +91,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
       sendEmailNow,
     });
     setSubmitting(false);
-    setStatusMsg(res.message);
+    setStatusMsg({ ok: res.ok, message: res.message });
     if (res.ok) {
       setDirective('');
     }
@@ -272,6 +276,7 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
 
               <textarea
                 rows={2}
+                maxLength={CHAIRMAN_DIRECTIVE_MAX_LENGTH}
                 value={directive}
                 onChange={(e) => setDirective(e.target.value)}
                 aria-label={isKo ? '의장 지시사항 입력' : 'Chairman directive input'}
@@ -304,11 +309,14 @@ export const ChairmanCommandModal: React.FC<ChairmanCommandModalProps> = ({
                   {isKo ? '지시 전달 및 실행' : 'Dispatch Directive'}
                 </button>
               </div>
-              {statusMsg && (
-                <div className="devhq-ok-text" role="status">
-                  {statusMsg}
-                </div>
-              )}
+              {statusMsg && (() => {
+                const presentation = getCommandStatusPresentation(statusMsg);
+                return (
+                  <div className={presentation.className} role={presentation.role}>
+                    {statusMsg.message}
+                  </div>
+                );
+              })()}
             </form>
 
             <div className="devhq-minutes-list">

@@ -8,6 +8,12 @@ import {
   FALLBACK_PUBLIC_HQ_STATE,
   normalizeUnifiedLeaders,
 } from './devHqCopy';
+import {
+  focusActorFromDialogue,
+  getHudModeToggleState,
+  isLatestRequestSeq,
+  nextRequestSeq,
+} from './devHqHelpers';
 import type {
   DevHqCameraZone,
   DevHqLocale,
@@ -130,6 +136,7 @@ export const DevHqApp: React.FC = () => {
   const localeRef = useRef<DevHqLocale>(locale);
   const selectedIdRef = useRef<string>(selectedActorId);
   const chairmanTokenRef = useRef<string>('');
+  const requestSeqRef = useRef<number>(0);
   const isInitialMobile = typeof window !== 'undefined' && window.innerWidth < 768;
   const cameraRef = useRef<OfficeSimCamera>({
     x: 0,
@@ -183,6 +190,7 @@ export const DevHqApp: React.FC = () => {
 
   const fetchHqState = useCallback(
     async (tokenOverride?: string, signal?: AbortSignal): Promise<boolean> => {
+      const seq = nextRequestSeq(requestSeqRef);
       const activeToken =
         tokenOverride !== undefined ? tokenOverride : chairmanTokenRef.current;
       const stateHeaders: Record<string, string> = { Accept: 'application/json' };
@@ -195,9 +203,11 @@ export const DevHqApp: React.FC = () => {
           headers: stateHeaders,
           signal,
         });
-        if (!stateRes.ok || signal?.aborted) return false;
+        if (!stateRes.ok || signal?.aborted || !isLatestRequestSeq(requestSeqRef, seq)) {
+          return false;
+        }
         const stateJson = (await stateRes.json()) as DevHqStateResponseDto;
-        if (signal?.aborted) return false;
+        if (signal?.aborted || !isLatestRequestSeq(requestSeqRef, seq)) return false;
         setHqData(stateJson);
 
         const unified = normalizeUnifiedLeaders(stateJson.executives, stateJson.departments);
@@ -223,9 +233,13 @@ export const DevHqApp: React.FC = () => {
           headers: minHeaders,
           signal,
         });
-        if (minRes.ok && !signal?.aborted) {
+        if (minRes.ok && !signal?.aborted && isLatestRequestSeq(requestSeqRef, seq)) {
           const minJson = (await minRes.json()) as { minutes?: DevHqMinutesItemDto[] };
-          if (!signal?.aborted && Array.isArray(minJson.minutes)) {
+          if (
+            !signal?.aborted &&
+            isLatestRequestSeq(requestSeqRef, seq) &&
+            Array.isArray(minJson.minutes)
+          ) {
             setMinutes(minJson.minutes);
           }
         }
@@ -312,6 +326,7 @@ export const DevHqApp: React.FC = () => {
 
   const copy = DEV_HQ_COPY[locale];
   const isKo = locale === 'ko';
+  const hudToggleState = getHudModeToggleState(skin, hudMode, isKo);
 
   const handleZoneSelect = (zone: DevHqCameraZone) => {
     setActiveZone(zone);
@@ -624,9 +639,7 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handleFocusActorFromDialogue = (actorId: string) => {
-    const found = simRef.current.actors.find((actor) => actor.id === actorId);
-    if (!found) return;
-    setSelectedActorId(found.id);
+    focusActorFromDialogue(simRef.current.actors, actorId, focusOnActor);
   };
 
   return (
@@ -719,9 +732,12 @@ export const DevHqApp: React.FC = () => {
           >
             <button
               type="button"
-              className={`devhq-seg-btn ${hudMode === 'classic' ? 'devhq-seg-btn--active' : ''}`}
+              className={`devhq-seg-btn ${hudToggleState.effectiveMode === 'classic' ? 'devhq-seg-btn--active' : ''}`}
               data-devhq-hud-btn="classic"
-              aria-pressed={hudMode === 'classic'}
+              aria-pressed={hudToggleState.effectiveMode === 'classic'}
+              disabled={hudToggleState.disabled}
+              title={hudToggleState.title}
+              aria-label={hudToggleState.classicAriaLabel}
               onClick={() => {
                 setHudMode('classic');
                 try {
@@ -735,9 +751,12 @@ export const DevHqApp: React.FC = () => {
             </button>
             <button
               type="button"
-              className={`devhq-seg-btn ${hudMode === 'spatial' ? 'devhq-seg-btn--active' : ''}`}
+              className={`devhq-seg-btn ${hudToggleState.effectiveMode === 'spatial' ? 'devhq-seg-btn--active' : ''}`}
               data-devhq-hud-btn="spatial"
-              aria-pressed={hudMode === 'spatial'}
+              aria-pressed={hudToggleState.effectiveMode === 'spatial'}
+              disabled={hudToggleState.disabled}
+              title={hudToggleState.title}
+              aria-label={hudToggleState.spatialAriaLabel}
               onClick={() => {
                 setHudMode('spatial');
                 try {

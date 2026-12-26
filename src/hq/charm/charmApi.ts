@@ -18,7 +18,9 @@ export interface CharmData {
   approvals: CharmApproval[];
   usage: CharmUsageRow[];
   audit: CharmAuditEntry[];
+  auditForbidden?: boolean;
   workLog: CharmWorkLogEntry[];
+  workLogFailedAgentIds?: string[];
 }
 
 export type CharmLoadState =
@@ -35,11 +37,11 @@ async function readJson<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** Viewers cannot read the audit log (403); the Charm view then shows no activity instead of failing. */
-async function readAudit(res: Response): Promise<CharmAuditEntry[]> {
-  if (res.status === 403) return [];
+/** Viewers cannot read the audit log (403); flag it so the UI shows a permission notice instead of an empty list. */
+async function readAudit(res: Response): Promise<{ entries: CharmAuditEntry[]; forbidden: boolean }> {
+  if (res.status === 403) return { entries: [], forbidden: true };
   const json = await readJson<{ entries: CharmAuditEntry[] }>(res);
-  return json.entries.map(({ id, actor, action, at }) => ({ id, actor, action, at }));
+  return { entries: json.entries.map(({ id, actor, action, at }) => ({ id, actor, action, at })), forbidden: false };
 }
 
 async function readWorkLog(res: Response): Promise<CharmWorkLogEntry[]> {
@@ -57,12 +59,30 @@ async function loadWorkspaceData(fetchImpl: typeof fetch, workspaceId: string): 
     get(fetchImpl, `${base}/audit?limit=200`).then(readAudit),
   ]);
   const agentIds = [...new Set(agents.agents.map((agent) => agent.id))];
-  const workLogs = await Promise.all(
+  const workLogResults = await Promise.allSettled(
     agentIds.map((agentId) =>
       get(fetchImpl, `${base}/work-log?agentId=${encodeURIComponent(agentId)}&limit=10`).then(readWorkLog)
     )
   );
-  return { workspaceId, agents: agents.agents, approvals: approvals.approvals, usage: usage.usage, audit, workLog: workLogs.flat() };
+  const workLog: CharmWorkLogEntry[] = [];
+  const workLogFailedAgentIds: string[] = [];
+  workLogResults.forEach((result, i) => {
+    if (result.status === 'fulfilled') {
+      workLog.push(...result.value);
+    } else {
+      workLogFailedAgentIds.push(agentIds[i]);
+    }
+  });
+  return {
+    workspaceId,
+    agents: agents.agents,
+    approvals: approvals.approvals,
+    usage: usage.usage,
+    audit: audit.entries,
+    auditForbidden: audit.forbidden,
+    workLog,
+    workLogFailedAgentIds,
+  };
 }
 
 export async function loadCharmData(fetchImpl: typeof fetch = fetch): Promise<CharmLoadState> {

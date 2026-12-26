@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getDirectiveBadgeMeta } from './devHqHelpers';
 import type { DevHqLocale } from './devHqTypes';
 import { HqRetentionDryRunPanel } from './HqRetentionDryRunPanel';
 
@@ -49,6 +50,8 @@ interface DevMonitorResponse {
   sourceStatus?: DevMonitorSourceStatus;
   summary: {
     pendingDirectives: number;
+    totalDirectives?: number | null;
+    directivesTruncated?: boolean;
     runningWorkflows: number | null;
     failedWorkflows: number | null;
     openPrs: number | null;
@@ -388,54 +391,37 @@ export const ChairmanDevDashboard: React.FC<ChairmanDevDashboardProps> = ({
                 {isKo ? '등록된 AIN Talk 지시가 없습니다.' : 'No AIN Talk directives yet.'}
               </div>
             ) : (
-              (data?.directives || []).map((dir) => {
-                const hasCommit = Boolean(dir.commitSha);
-                const badgeKind =
-                  dir.status === 'completed' && hasCommit
-                    ? 'is-ok'
-                    : dir.status === 'failed'
-                      ? 'is-error'
-                      : dir.status === 'approved_dispatched'
-                        ? 'is-running'
-                        : 'is-muted';
-                const statusLabel =
-                  dir.status === 'completed'
-                    ? hasCommit
-                      ? isKo
-                        ? '완료 (자가 보고)'
-                        : 'Done (self-reported)'
-                      : isKo
-                        ? '보고됨, 확인 전'
-                        : 'Reported, not checked'
-                    : dir.status === 'reported'
-                      ? isKo
-                        ? '보고됨, 확인 전'
-                        : 'Reported, not checked'
-                      : dir.status === 'failed'
-                        ? isKo
-                          ? '실패'
-                          : 'Failed'
-                        : dir.status === 'approved_dispatched'
-                          ? isKo
-                            ? '승인·실행중'
-                            : 'Approved'
-                          : isKo
-                            ? '대기'
-                            : 'Pending';
-                return (
-                  <div key={dir.id} className="devhq-devmon-row">
-                    <div className="devhq-devmon-row-top">
-                      <span className={`devhq-devmon-badge ${badgeKind}`}>
-                        #{dir.id} · {statusLabel}
-                      </span>
-                      <span className="devhq-devmon-time">
-                        {dir.commitSha ? dir.commitSha.slice(0, 7) : dir.roomId}
-                      </span>
+              <>
+                {typeof data?.summary.totalDirectives === 'number' &&
+                  data.summary.totalDirectives > (data?.directives || []).length && (
+                    <div className="devhq-devmon-empty" data-devhq-directives-truncated="true">
+                      {isKo
+                        ? `전체 지시 ${data.summary.totalDirectives}건 중 최근 ${(data?.directives || []).length}건만 표시해요.`
+                        : `Showing the latest ${(data?.directives || []).length} of ${data.summary.totalDirectives} directives.`}
                     </div>
-                    <div className="devhq-devmon-row-title">{dir.bodyKo}</div>
-                  </div>
-                );
-              })
+                  )}
+                {(data?.directives || []).map((dir) => {
+                  const hasCommit = Boolean(dir.commitSha);
+                  const { badgeKind, statusLabel } = getDirectiveBadgeMeta(
+                    dir.status,
+                    hasCommit,
+                    isKo
+                  );
+                  return (
+                    <div key={dir.id} className="devhq-devmon-row">
+                      <div className="devhq-devmon-row-top">
+                        <span className={`devhq-devmon-badge ${badgeKind}`}>
+                          #{dir.id} · {statusLabel}
+                        </span>
+                        <span className="devhq-devmon-time">
+                          {dir.commitSha ? dir.commitSha.slice(0, 7) : dir.roomId}
+                        </span>
+                      </div>
+                      <div className="devhq-devmon-row-title">{dir.bodyKo}</div>
+                    </div>
+                  );
+                })}
+              </>
             )}
           </div>
         )}
