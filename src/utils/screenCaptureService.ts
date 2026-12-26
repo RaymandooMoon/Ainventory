@@ -5,7 +5,9 @@
 
 export const BEFORE_SCREENSHOT_EVENT = 'ainvtry:before-screenshot';
 export const OPEN_FEEDBACK_EVENT = 'ainvtry:open-feedback';
-export const CLOUD_POSITION_STORAGE_KEY = 'ainventory_cbt_cloud_pos_v1';
+export const CLOUD_POSITION_STORAGE_KEY = 'ainventory_cbt_cloud_pos_v2';
+export const LEGACY_CLOUD_POSITION_STORAGE_KEY = 'ainventory_cbt_cloud_pos_v1';
+export const TOUCH_HOLD_DELAY_MS = 350;
 export const DRAG_THRESHOLD_PX = 8;
 export const MAX_DIAGNOSTICS_ENTRIES = 20;
 export const MAX_CAPTURE_WIDTH_PX = 1280;
@@ -175,6 +177,56 @@ export function toCloudPositionRatio(
     xRatio: spanX > 0 ? Number(((clamped.x - minX) / spanX).toFixed(4)) : DEFAULT_CLOUD_POS_RATIO.xRatio,
     yRatio: spanY > 0 ? Number(((clamped.y - minY) / spanY).toFixed(4)) : DEFAULT_CLOUD_POS_RATIO.yRatio,
   };
+}
+
+/** Snaps a floating cloud position to the nearer horizontal edge while preserving clamped height. */
+export function snapCloudPositionToNearestEdge(
+  pos: CloudPosition,
+  bounds: ClampCloudBounds
+): CloudPosition {
+  const { minX, maxX, minY, maxY } = resolveAxisLimits(bounds);
+  const clampedX = Math.min(maxX, Math.max(minX, Number.isFinite(pos.x) ? pos.x : minX));
+  const clampedY = Math.min(maxY, Math.max(minY, Number.isFinite(pos.y) ? pos.y : maxY));
+  const snappedX = clampedX - minX <= maxX - clampedX ? minX : maxX;
+  return {
+    x: Math.round(snappedX),
+    y: Math.round(clampedY),
+  };
+}
+
+/** Snaps a persisted normalized ratio to the nearer left (0) or right (1) edge. */
+export function snapCloudRatioToEdge(
+  ratio: Partial<CloudPositionRatio> | null | undefined
+): CloudPositionRatio {
+  const rawX = clampUnit(Number(ratio?.xRatio), DEFAULT_CLOUD_POS_RATIO.xRatio);
+  const rawY = clampUnit(Number(ratio?.yRatio), DEFAULT_CLOUD_POS_RATIO.yRatio);
+  return {
+    xRatio: rawX <= 0.5 ? 0 : 1,
+    yRatio: rawY,
+  };
+}
+
+/** Returns true once a touch press has been held long enough to start dragging. */
+export function isTouchHoldReady(
+  downAtMs: number,
+  nowMs: number,
+  holdMs: number = TOUCH_HOLD_DELAY_MS
+): boolean {
+  if (!Number.isFinite(downAtMs) || !Number.isFinite(nowMs)) return false;
+  const safeHold = Number.isFinite(holdMs) && holdMs >= 0 ? holdMs : TOUCH_HOLD_DELAY_MS;
+  return nowMs - downAtMs >= safeHold;
+}
+
+/** Removes the legacy v1 cloud position key so existing devices reset to default bottom-left. */
+export function migrateLegacyCloudPositionStorage(
+  storage?: Pick<Storage, 'removeItem'> | null
+): void {
+  if (!storage || typeof storage.removeItem !== 'function') return;
+  try {
+    storage.removeItem(LEGACY_CLOUD_POSITION_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors in restricted environments
+  }
 }
 
 /**
