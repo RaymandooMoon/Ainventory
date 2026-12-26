@@ -470,6 +470,25 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
       );
       assert.deepEqual(await totals(), [101, 40]);
 
+      // Today's record goes into the plain list, not into the March that is open too.
+      const march = async () =>
+        ((await readCachedResponse('/calendar?closet=u1&from=2024-03-01&to=2024-03-31'))?.logs as Array<{
+          id: number;
+        }>).map((l) => l.id);
+      assert.deepEqual(await march(), [7]);
+
+      // Moved within March it stays; moved to April it leaves March and shows in April.
+      await writeCachedResponse('/calendar?closet=u1&from=2024-04-01&to=2024-04-30', { logs: [], totalCount: 101 });
+      const april = async () =>
+        ((await readCachedResponse('/calendar?closet=u1&from=2024-04-01&to=2024-04-30'))?.logs as Array<{
+          id: number;
+        }>).map((l) => l.id);
+      await applyOptimisticLocalMutation('/calendar/7', 'PATCH', { worn_date: '2024-03-20' }, true);
+      assert.deepEqual([await march(), await april()], [[7], []]);
+      await applyOptimisticLocalMutation('/calendar/7', 'PATCH', { worn_date: '2024-04-02' }, true);
+      assert.deepEqual([await march(), await april()], [[], [7]]);
+      assert.deepEqual(await totals(), [101, 40]);
+
       // A record that only an opened older month holds still lowers the closet's total.
       await applyOptimisticLocalMutation('/calendar/7', 'DELETE', {}, true);
       assert.deepEqual(await totals(), [100, 40]);

@@ -3032,6 +3032,14 @@ function findCachedCalendarLog(
   return null;
 }
 
+/** An opened month keeps only its own days (`from`, `to` in its address); the plain list takes every day. */
+export function calendarCacheCoversDate(cacheKey: string, date: string): boolean {
+  const query = new URLSearchParams(cacheKey.split('?')[1] || '');
+  const from = query.get('from');
+  const to = query.get('to');
+  return (!from || date >= from) && (!to || date <= to);
+}
+
 /** Keeps the closet's total of calendar records in step with a change made while offline. */
 export function withCalendarTotalChange(
   data: Record<string, unknown> | null | undefined,
@@ -3485,7 +3493,7 @@ export async function applyOptimisticLocalMutation(
       const prev = Array.isArray(row.data?.logs) ? row.data.logs : [];
       await writeOptimisticCache(row.key, {
         ...withCalendarTotalChange(row.data, 1),
-        logs: [logRow, ...prev],
+        logs: calendarCacheCoversDate(row.key, wornDate) ? [logRow, ...prev] : prev,
       });
     }
     if (entries.length === 0) {
@@ -3506,6 +3514,8 @@ export async function applyOptimisticLocalMutation(
     const garmentCaches =
       nextItemIds !== null ? await listCacheEntriesByPrefix('/garments', isDemo) : [];
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo);
+    let changedRow: Record<string, unknown> | null = null;
+    const nextLogsByKey = new Map<string, Array<Record<string, unknown>>>();
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs)
         ? (row.data.logs as Array<Record<string, unknown>>)
@@ -3557,8 +3567,25 @@ export async function applyOptimisticLocalMutation(
         if (body.note !== undefined) {
           next.note = String(body.note || '');
         }
+        changedRow = next;
         return next;
       });
+      nextLogsByKey.set(row.key, nextLogs);
+    }
+    const moved = changedRow as Record<string, unknown> | null;
+    const movedDate = String(moved?.worn_date || '').slice(0, 10);
+    const movedCloset = String(moved?.closet_owner || '').trim();
+    for (const row of entries) {
+      let nextLogs = nextLogsByKey.get(row.key) ?? [];
+      if (moved && movedDate) {
+        // A record moved to another month leaves the month it was in and shows in the one it went to.
+        const here = nextLogs.some((l) => Number(l.id) === logId);
+        const covers = calendarCacheCoversDate(row.key, movedDate);
+        const sameCloset = !movedCloset || matchesTargetClosetQuery(row.key, movedCloset);
+        const isMonth = /[?&]from=/.test(row.key);
+        if (here && !covers) nextLogs = nextLogs.filter((l) => Number(l.id) !== logId);
+        else if (!here && isMonth && covers && sameCloset) nextLogs = [moved, ...nextLogs];
+      }
       await writeOptimisticCache(row.key, { ...row.data, logs: nextLogs });
     }
     return { ok: true, status: updatedStatus, offlineQueued: shouldQueue };
