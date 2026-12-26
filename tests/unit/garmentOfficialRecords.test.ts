@@ -644,6 +644,23 @@ describe('numbers on a product page are compared by the field that states them',
     assert.equal(look({}, { product_code: '87654321' }, 'Style No: 12345678').confirmed, false);
   });
 
+  it('an item number never agrees with a number the page calls a barcode', () => {
+    const page = { sku: 'AB12345', gtin: '8801234567890' };
+    const swapped = look(page, { product_code: '8801234567890' });
+    assert.equal(swapped.confirmed, false);
+    assert.ok(swapped.mismatches.includes('product_code'));
+    assert.equal(look(page, { product_code: 'AB12345' }).confirmed, true);
+    assert.equal(look(page, { barcode: '8801234567890' }).confirmed, true);
+  });
+
+  it('a long number in the item number field may be the barcode', () => {
+    const page = { sku: '8801234567890' };
+    assert.equal(look(page, { barcode: '8801234567890' }).barcode_matched, true);
+    assert.equal(look(page, { product_code: '8801234567890' }).confirmed, true);
+    assert.equal(look(page, { product_code: 'AB12345' }).confirmed, true);
+    assert.equal(look(page, { barcode: '8800000000000' }).confirmed, false);
+  });
+
   it('an 8-digit barcode is no item number, also when the shop repeats it as its sku', () => {
     assert.equal(look({ gtin8: '12345678' }, { product_code: 'AB12345' }).confirmed, true);
     assert.equal(look({ gtin8: '12345678', sku: '12345678' }, { product_code: 'AB12345' }).confirmed, true);

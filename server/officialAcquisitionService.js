@@ -303,7 +303,7 @@ const MIN_CONFIRM_IDENTIFIER_LENGTH = 5;
 const JSONLD_IDENTIFIER_KEYS = ['sku', 'mpn', 'productID', 'gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14'];
 const BARCODE_KEY_RE = /^gtin/i;
 const BARCODE_LABEL_RE = /^(?:barcode|바코드|gtin)/i;
-// Shops often write the barcode into their sku field; 12 to 14 digits are read as a barcode wherever they stand.
+// Shops often write the barcode into their sku field.
 const LONG_BARCODE_RE = /^\d{12,14}$/;
 const NAME_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'official', 'store', 'shop', 'online', '공식', '온라인', '스토어']);
 const CODE_LABEL_RE =
@@ -329,7 +329,7 @@ function extractJsonLdIdentifiers(jsonLd, barcodes = new Set(), codes = new Set(
   const ids = new Set();
   const addId = (id, key) => {
     ids.add(id);
-    (BARCODE_KEY_RE.test(key) || LONG_BARCODE_RE.test(id) ? barcodes : codes).add(id);
+    (BARCODE_KEY_RE.test(key) ? barcodes : codes).add(id);
   };
   const addVal = (raw, key) => {
     if (Array.isArray(raw)) {
@@ -393,7 +393,7 @@ function extractLabeledIdentifiers(text, barcodes = new Set(), codes = new Set()
     const norm = normalizeCodeForCompare(combined);
     if (norm) {
       ids.add(norm);
-      (BARCODE_LABEL_RE.test(match[0]) || LONG_BARCODE_RE.test(norm) ? barcodes : codes).add(norm);
+      (BARCODE_LABEL_RE.test(match[0]) ? barcodes : codes).add(norm);
     }
   }
   return ids;
@@ -522,29 +522,31 @@ export function verifyOfficialCandidateMatch({
     const pageBarcodes = new Set();
     /** @type {Set<string>} */
     const pageCodes = new Set();
-    const jsonLdIds = extractJsonLdIdentifiers(pageData?.jsonLd, pageBarcodes, pageCodes);
-    const labeledIds = extractLabeledIdentifiers(
-      pageData?.mainProductText || sourceText || '',
-      pageBarcodes,
-      pageCodes
-    );
+    extractJsonLdIdentifiers(pageData?.jsonLd, pageBarcodes, pageCodes);
+    extractLabeledIdentifiers(pageData?.mainProductText || sourceText || '', pageBarcodes, pageCodes);
+    // 12 to 14 digits in an item number field are most often the shop's barcode: they can agree with either kind,
+    // but an item number that differs from them is no contradiction.
+    /** @type {Set<string>} */
+    const pageLongCodes = new Set();
+    for (const id of [...pageCodes]) {
+      if (LONG_BARCODE_RE.test(id) && !pageBarcodes.has(id)) pageLongCodes.add(id);
+    }
+    for (const id of pageLongCodes) pageBarcodes.add(id);
     // A number that the page also gives as its barcode is no item number.
     for (const id of pageBarcodes) pageCodes.delete(id);
-    const pageIds = new Set([...jsonLdIds, ...labeledIds]);
     const candCode = normalizeCodeForCompare(parsed?.product_code);
     const candBarcode = normalizeBarcodeForCompare(parsed?.barcode);
     const codeEligible = candCode.length >= MIN_CONFIRM_IDENTIFIER_LENGTH;
     const barcodeEligible = candBarcode.length >= MIN_CONFIRM_IDENTIFIER_LENGTH;
-    const codeAgrees = Boolean(
-      (codeEligible && pageIds.has(candCode)) ||
-        (barcodeEligible && pageIds.has(candBarcode))
-    );
+    // An item number is looked up among the page's item numbers only, a barcode among its barcodes only.
+    const codeMatched = codeEligible && (pageCodes.has(candCode) || pageLongCodes.has(candCode));
     // Any code the page itself states counts, from its product data or beside a code label.
     // Item numbers and barcodes are compared each with their own kind,
     // told apart by the field or label the page gives them, not by their length.
     const barcodeMatched = barcodeEligible && pageBarcodes.has(candBarcode);
+    const codeAgrees = codeMatched || barcodeMatched;
     const codeConflicts = Boolean(
-      (codeEligible && pageCodes.size > 0 && !pageIds.has(candCode)) ||
+      (codeEligible && pageCodes.size > 0 && !codeMatched) ||
         (barcodeEligible && pageBarcodes.size > 0 && !barcodeMatched)
     );
     const candName = String(parsed?.official_name || parsed?.name || '').trim();
