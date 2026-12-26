@@ -142,8 +142,12 @@ export async function ensureAiProcessingConsent(): Promise<boolean> {
 
 export function isAiConsentRequiredError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  const data = (err as { data?: { code?: unknown; error?: unknown } }).data;
-  return data?.code === AI_CONSENT_REQUIRED_CODE || data?.error === AI_CONSENT_REQUIRED_CODE;
+  const candidate = err as { status?: unknown; data?: { code?: unknown; error?: unknown } };
+  return (
+    candidate.data?.code === AI_CONSENT_REQUIRED_CODE ||
+    candidate.data?.error === AI_CONSENT_REQUIRED_CODE ||
+    candidate.status === 428
+  );
 }
 
 /** Test-only: resets module state and optionally swaps the clock. */

@@ -1,4 +1,9 @@
-import { getConfiguredApiBaseUrl } from '../utils/api.ts';
+import {
+  getConfiguredApiBaseUrl,
+  getStoredToken,
+  isCookieSessionActive,
+  isSampleDemoMode,
+} from '../utils/api.ts';
 import type { CareMapServiceType } from '../utils/garmentCareEngine.ts';
 import {
   PLACE_PHOTO_PROXY_MAX_HEIGHT,
@@ -44,6 +49,22 @@ export interface NearbyCareShop {
 }
 
 let cachedBrowserMapsKey: string | null | undefined;
+let cachedBrowserMapsKeyScope: string | null = null;
+let inflightBrowserMapsKey: { scope: string; promise: Promise<string | null> } | null = null;
+
+export function getGoogleMapsAuthScope(): string {
+  if (isSampleDemoMode()) return 'demo';
+  const token = getStoredToken();
+  if (token) return `bearer:${token}`;
+  if (isCookieSessionActive()) return 'cookie';
+  return 'visitor';
+}
+
+export function resetGoogleMapsBrowserKeyCache(): void {
+  cachedBrowserMapsKey = undefined;
+  cachedBrowserMapsKeyScope = null;
+  inflightBrowserMapsKey = null;
+}
 
 export function notifyGmpQuotaExceeded(): void {
   if (typeof window !== 'undefined') {
@@ -78,26 +99,82 @@ export function createPlacesSessionToken(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const MAPS_CONFIG_TIMEOUT_MS = 10_000;
+
 /** `retry` asks the server again after a failed answer was remembered. */
 export async function fetchGoogleMapsBrowserKey({ retry = false } = {}): Promise<string | null> {
-  const envKey = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
-  if (envKey) return envKey;
-  if (cachedBrowserMapsKey || (cachedBrowserMapsKey === null && !retry)) return cachedBrowserMapsKey;
+  // Always resolve through /maps/config so visitors, demos, and site_demo never receive a build-time key.
+  const scope = getGoogleMapsAuthScope();
+  if (
+    cachedBrowserMapsKeyScope === scope &&
+    cachedBrowserMapsKey !== undefined &&
+    !(retry && cachedBrowserMapsKey === null)
+  ) {
+    return cachedBrowserMapsKey;
+  }
+  if (inflightBrowserMapsKey && inflightBrowserMapsKey.scope === scope) {
+    return inflightBrowserMapsKey.promise;
+  }
 
-  try {
-    const res = await fetch(resolveApiUrl('/maps/config'));
-    if (!res.ok) {
-      cachedBrowserMapsKey = null;
+  const headers: Record<string, string> = {};
+  if (scope === 'demo') {
+    headers['X-Demo-Mode'] = 'sample';
+  } else if (scope.startsWith('bearer:')) {
+    headers.Authorization = `Bearer ${scope.slice('bearer:'.length)}`;
+  }
+
+  let timedOut = false;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<null>((resolve) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller?.abort();
+      resolve(null);
+    }, MAPS_CONFIG_TIMEOUT_MS);
+  });
+
+  const fetchPromise = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch(resolveApiUrl('/maps/config'), {
+        credentials: 'same-origin',
+        headers,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (!res.ok || timedOut) {
+        return null;
+      }
+      const data = await res.json();
+      if (timedOut) {
+        return null;
+      }
+      const key =
+        data?.configured !== false && typeof data?.apiKey === 'string' && data.apiKey.trim()
+          ? data.apiKey.trim()
+          : null;
+      // Scope check guards against caching a stale response across sign-in/sign-out.
+      const scopeNow = getGoogleMapsAuthScope();
+      if (scopeNow === scope) {
+        cachedBrowserMapsKey = key;
+        cachedBrowserMapsKeyScope = scope;
+        return key;
+      }
+      // Signed out meanwhile: no key. A renewed login of a member still gets the answer, uncached.
+      return scopeNow.startsWith('bearer:') ? key : null;
+    } catch {
       return null;
     }
-    const data = await res.json();
-    cachedBrowserMapsKey =
-      typeof data?.apiKey === 'string' && data.apiKey.trim() ? data.apiKey.trim() : null;
-    return cachedBrowserMapsKey ?? null;
-  } catch {
-    cachedBrowserMapsKey = null;
-    return null;
-  }
+  })();
+
+  const requestPromise = Promise.race([fetchPromise, timeoutPromise]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  inflightBrowserMapsKey = { scope, promise: requestPromise };
+  void requestPromise.then(() => {
+    if (inflightBrowserMapsKey?.promise === requestPromise) inflightBrowserMapsKey = null;
+  });
+  return requestPromise;
 }
 
 export async function autocompleteDestinationPlaces({

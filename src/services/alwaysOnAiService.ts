@@ -5,6 +5,10 @@ import {
 } from '../a2ui/index.ts';
 import { getLocalTodayIso } from '../shared/calendarDateRules.js';
 import {
+  isAiConsentRequiredError,
+  requestAiProcessingConsent,
+} from './aiConsentGate.ts';
+import {
   ApiError,
   apiFetch,
   getConfiguredApiBaseUrl,
@@ -102,6 +106,7 @@ export interface ClosetChatResponse {
   creditsRemaining?: number;
   creditsTotal?: number;
   suggestedGarmentIds: number[];
+  excludedGarmentCount?: number;
   a2uiSurfaceId?: string | null;
   a2uiMessages?: A2uiMessage[];
   closetItemCount: number;
@@ -238,8 +243,30 @@ export function parseSseFrames(buffer: string): {
  * validating every incoming A2UI 1.0 message fail-closed before surfacing it to the UI.
  * Falls back cleanly to JSON `POST /api/ai/closet-chat` in static standalone mode or
  * when an older backend responds with non-SSE JSON.
+ * Handles 428 AI_CONSENT_REQUIRED once (HTTP or SSE) because this path bypasses `apiFetch`.
  */
 export async function streamClosetAiChat(
+  params: {
+    message: string;
+    sessionId?: string | null;
+    history?: ClosetChatHistoryTurn[];
+    closetKey?: string;
+    weather?: { tempC?: number; condition?: string } | null;
+    lang?: 'ko' | 'en';
+  },
+  callbacks: ClosetChatStreamCallbacks = {}
+): Promise<ClosetChatResponse> {
+  try {
+    return await streamClosetAiChatOnce(params, callbacks);
+  } catch (err) {
+    if (!isAiConsentRequiredError(err) || callbacks.signal?.aborted) throw err;
+    const granted = await requestAiProcessingConsent();
+    if (!granted || callbacks.signal?.aborted) throw err;
+    return streamClosetAiChatOnce(params, callbacks);
+  }
+}
+
+async function streamClosetAiChatOnce(
   params: {
     message: string;
     sessionId?: string | null;

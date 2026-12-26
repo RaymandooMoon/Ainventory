@@ -37,6 +37,14 @@ describe('core garment registration flows', () => {
     ctx = await startCoreApiServer();
     alice = await ctx.registerUser('core-alice@example.com', 'Alice');
     bob = await ctx.registerUser('core-bob@example.com', 'Bob');
+    // Photo recognition, live capture and receipts reach the AI only with the member's consent.
+    for (const member of [alice, bob]) {
+      const consent = await ctx.request('POST', '/api/auth/ai-consent', {
+        token: member.token,
+        body: { granted: true },
+      });
+      assert.equal(consent.status, 200);
+    }
     siteDemoToken = await ctx.loginSiteDemo();
   });
 

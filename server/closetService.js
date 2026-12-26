@@ -651,6 +651,65 @@ export async function ensureUserPersonalAndWishlistClosets(db, userRow) {
   return { personalCloset, wishlistCloset };
 }
 
+function getUnconditionalReadableClosets(userRow, resolvedRoleCode = null) {
+  if (!userRow) return new Set(['sample']);
+  const role = String(resolvedRoleCode || userRow.role || 'member').trim();
+  if (role === SITE_DEMO_ROLE_CODE) return new Set(['sample']);
+
+  const defaultCloset = String(userRow.default_closet || userRow.defaultCloset || '').trim();
+  const userId = Number(userRow.id || 0);
+  const set = new Set(['sample']);
+
+  if (defaultCloset && defaultCloset !== 'sample') {
+    set.add(defaultCloset);
+  }
+  if (role === 'admin' || defaultCloset === 'husband' || defaultCloset === 'wife') {
+    set.add('husband');
+    set.add('wife');
+  }
+  const wishlistKey = userId > 0 ? buildWishlistClosetKey(userId) : null;
+  if (wishlistKey) {
+    set.add(wishlistKey);
+  }
+  return set;
+}
+
+/**
+ * Classifies read access for `closetKey` using the exact same rule as `getAuthorizedClosetsForUser`.
+ * Closets outside the unconditional set require a live `closet_members` row (`closet_type != 'wishlist'`).
+ * @param {any} userRow
+ * @param {string | null | undefined} closetKey
+ * @param {unknown} [resolvedRoleCode]
+ * @returns {{ allowed: boolean; requiresMembershipCheck: boolean }}
+ */
+export function getClosetReadAccessCheck(userRow, closetKey, resolvedRoleCode = null) {
+  const target = String(closetKey || '').trim();
+  if (!target) return { allowed: false, requiresMembershipCheck: false };
+  if (getUnconditionalReadableClosets(userRow, resolvedRoleCode).has(target)) {
+    return { allowed: true, requiresMembershipCheck: false };
+  }
+  const role = String(resolvedRoleCode || userRow?.role || 'member').trim();
+  const userId = Number(userRow?.id || 0);
+  if (!userRow || role === SITE_DEMO_ROLE_CODE || userId <= 0 || isWishlistClosetKey(target)) {
+    return { allowed: false, requiresMembershipCheck: false };
+  }
+  return { allowed: true, requiresMembershipCheck: true };
+}
+
+/**
+ * Checks live read access for `closetKey` via `getAuthorizedClosetsForUser`.
+ * @param {any} db
+ * @param {any} userRow
+ * @param {string | null | undefined} closetKey
+ * @param {unknown} [resolvedRoleCode]
+ */
+export async function canUserReadCloset(db, userRow, closetKey, resolvedRoleCode = null) {
+  const target = String(closetKey || '').trim();
+  if (!target) return false;
+  const authz = await getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode);
+  return authz.allReadable.includes(target);
+}
+
 /**
  * Single Source of Truth for closet access control across `api.js`, `vtonRouter.js`, and `start.js`.
  * Enforces:
@@ -698,25 +757,15 @@ export async function getAuthorizedClosetsForUser(db, userRow, resolvedRoleCode 
         .all(userId)
     : [];
 
+  const unconditionalReadable = getUnconditionalReadableClosets(userRow, resolvedRoleCode);
   const realSet = new Set();
   const sharedSet = new Set();
   const writableSet = new Set();
 
-  if (defaultCloset && defaultCloset !== 'sample') {
-    realSet.add(defaultCloset);
-    writableSet.add(defaultCloset);
-  }
-
-  if (role === 'admin') {
-    realSet.add('husband');
-    realSet.add('wife');
-    writableSet.add('husband');
-    writableSet.add('wife');
-  } else if (defaultCloset === 'husband' || defaultCloset === 'wife') {
-    realSet.add('husband');
-    realSet.add('wife');
-    writableSet.add('husband');
-    writableSet.add('wife');
+  for (const key of unconditionalReadable) {
+    if (key === 'sample' || (wishlistKey && key === wishlistKey)) continue;
+    realSet.add(key);
+    writableSet.add(key);
   }
 
   for (const row of memberClosets) {

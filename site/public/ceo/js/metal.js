@@ -110,10 +110,12 @@ const GL=()=>{
 /* ---- the silk behind, as a small picture the metal can reflect and the glass can bend ---- */
 const SW=128,SH=192,sc=document.createElement('canvas');sc.width=SW;sc.height=SH;const s2=sc.getContext('2d',{alpha:false});let silkNew=false,silkLive=false,silkPaint=0,silkVer=0;
 const WORLD=!!window.WORLD,WA=5.8e6,KQ=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2;
-/* ?3d=1&card=b&v=2: the page-tall picture cut into a few short canvases that lie in the page, so the page scrolls them with the text.
+/* phones, and ?3d=1&card=b&v=2 anywhere: the page-tall picture cut into a few short canvases that lie in the page, so the page scrolls them with the text.
    Only those at the window are kept and drawn, each at up to 2.5 pixels a CSS pixel; one that has left the window is laid where the reader is going. */
-const V2=WORLD&&root.classList.contains('cb')&&(()=>{const p=new URLSearchParams(location.search);return p.get('3d')==='1'&&p.get('card')==='b'&&p.get('v')==='2'})(),KV=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2.5;
-const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=V2?[1,1,1,.9,.8,.8,.8,.8]:[1,1,1,.85,.72,.6,.5,.5],QKEY=V2?'ceo:qstepv2':WORLD?'ceo:qstep3d':'ceo:qstep',lvl0=innerWidth>899?2:1;
+const V2=WORLD&&root.classList.contains('cb')&&!!window.BEADV2,KV=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2.5;
+const coarse=!!window.TOUCH||matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=V2?coarse?[1,1,1,.9,.8,.7,.6,.5]:[1,1,1,.9,.8,.8,.8,.8]:[1,1,1,.85,.72,.6,.5,.5],QKEY=V2?'ceo:qstepv2':WORLD?'ceo:qstep3d':'ceo:qstep',lvl0=innerWidth>899?2:1;
+/* slower than this at the last step, the still pictures come back: 24 a second on phones */
+const FLOOR=V2&&coarse?41.7:90;
 let qStep=0;try{const v=+sessionStorage.getItem(QKEY);if(v>0&&v<=QMAX)qStep=v|0}catch(e){}
 let copyMul=qStep>=1?2:1,capped=0,qMed=0,qLong=0;
 const applyStep=(s,save=true)=>{const prev=qStep;qStep=clamp(s|0,0,QMAX);copyMul=qStep>=1?2:1;lvl=qStep>=7?0:qStep>=2?Math.max(0,lvl0-1):lvl0;q=QS[qStep];
@@ -129,9 +131,13 @@ const slot=$('.slot'),bar=$('.bar'),pin=$('.pin'),stack=$('.stack'),marks=[...do
 let pc=document.createElement('canvas');pin.append(pc);const p2=V2?null:pc.getContext('2d');if(V2)cv.style.display='none';
 /* v=2: the short canvases. j is the place of each down the page, e says it is empty; TS is their height, a multiple of 4 so that the cuts fall on whole pixels */
 let TL=[],TS=0,pt=null,tc=null,vq=1,drawn=0;
+/* One scene at a time. While a clothes scene is in the window and no bead or big metal moves there, the metal keeps its last picture (yields);
+   while beads or the big metal are at work in the window, the clothes scenes wait (own). A canvas laid at a new place is always drawn. */
+let yields=false,own=false,barKey='';
+const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.()};
 const lay=vh=>{const ts=Math.ceil(vh/12)*4,n=Math.ceil(vh/ts)+2,w=Math.round(W*K),h=ts*K;if(!pt)pt=be.to(pc);
  while(TL.length<n){const c=document.createElement('canvas');c.style.cssText='position:absolute;left:0;top:-9999px';box.append(c);TL.push(Object.assign(be.to(c),{j:-9}))}
- for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w)t.c.width=w;if(t.c.height!==h)t.c.height=h;t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
+ for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w||t.c.height!==h){t.c.width=w;t.c.height=h}t.k='';/* new sizes clear the picture, and a new width moves the beads */t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
 /* another back end needs new canvases: one canvas takes one kind of picture only */
 const unlay=()=>{TL.forEach(t=>{t.c.width=0;t.c.height=0;t.c.remove()});TL=[];TS=0;if(pt){pc.width=0;pc.height=0;const n=pc.cloneNode();pc.replaceWith(n);pc=n;pt=null}};
 let G=null,started=false;
@@ -231,7 +237,7 @@ const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
- else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,.7,1.7],len=[.55,.85,1.3],c=[0,0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
+ else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1],len=[.85,1.3],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
  else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
   else{grp.fill(0);if(NEW&&from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
  else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};
@@ -329,17 +335,20 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
  let pr=null;if(V2){if(dry)return{busy,big:true};
   /* the canvases at the window, with half of one to spare above and below; each draws the part of the page it lies on */
   const y0=y-G.m0,j0=Math.max(0,Math.floor((y0-TS/2)/TS)),j1=Math.min(Math.ceil(CH/TS)-1,Math.floor((y0+vh+TS/2)/TS)),far=t=>t.j<j0?j0-t.j:t.j>j1?t.j-j1:0,bp=(n,a,b,c,d,e,f,g,h)=>{n*=8;pos[n]=a;pos[n+1]=b;pos[n+2]=c;pos[n+3]=d;pos[n+4]=e;pos[n+5]=f;pos[n+6]=g;pos[n+7]=h};
-  for(let j=j0;j<=j1;j++)if(!TL.some(t=>t.j===j)){const t=TL.reduce((a,b)=>far(b)>far(a)?b:a);if(!far(t))break;t.j=j;t.e=0;t.c.style.top=j*TS+'px'}
-  drawn=0;for(const t of TL){tc=t.c;us.length=1;cuts.length=0;if(far(t)){if(!t.e){fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,0,0,0,t);t.e=1}continue}
+  for(let j=j0;j<=j1;j++)if(!TL.some(t=>t.j===j)){const t=TL.reduce((a,b)=>far(b)>far(a)?b:a);if(!far(t))break;t.j=j;t.e=0;t.k='';t.c.style.top=j*TS+'px'}
+  {const h=yields,o=own;own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()}
+  const look=`${dark()?1:0},${silkVer},${K},${lvl}`;
+  drawn=0;for(const t of TL){tc=t.c;us.length=1;cuts.length=0;if(far(t)){if(!t.e){fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,0,0,0,t);t.e=1;t.k=''}continue}
    OY=G.m0+t.j*TS;CT=TS;for(const m of mets)put(metal(m[0],m[1]-OY,m[2],m[3],m[4],m[5],m[6]),rect(m[7],m[8]-OY,m[9],m[10]-OY));
-   let n=0,c=0;if(zs){for(const i of zs){const Y=B.Y[i]-OY;if(Y>-120&&Y<TS+120)c++}
+   let n=0,c=0,mv=false;if(zs){for(const i of zs){const Y=B.Y[i]-OY;if(Y>-120&&Y<TS+120){c++;if(B.S[i]!==KEEP)mv=true}}
+    if(yields&&!mv&&t.k===look)continue;
     if(c){for(let i=0;i<N-c;i++)bp(n++,-9e3,-9e3-i*99,0,1,0,0,0,1);for(const i of zs){const Y=B.Y[i]-OY;if(Y>-120&&Y<TS+120)bp(n++,B.X[i]*K,(CT-Y)*K,B.Z[i]*K,B.R[i]*(1+Math.max(0,GL_[i])*.05)*K,i<D.glass?gm[i]:mat(i),GL_[i],lo[i],hi[i])}}}
-   if(!cuts.length&&!c&&t.e)continue;fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,c?N:0,0,tc.height,t);t.e=cuts.length||c?0:1;drawn++}
+   if(!cuts.length&&!c&&t.e)continue;fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,c?N:0,0,tc.height,t);t.e=cuts.length||c?0:1;t.k=mv?'':look;drawn++}
   /* the small one in the bar has a canvas of its own: no copy out of the big picture */
-  us.length=1;cuts.length=0;tc=pc;CT=q0.height;if(doBar){const o=metal(q0.width/2,CT/2,u,pinFrom,pinTo,bm,0);o.vb=-(H-q0.bottom)*K;put(o,rect(0,0,q0.width,CT))}
+  us.length=1;cuts.length=0;tc=pc;CT=q0.height;const bk=`${look},${pinFrom},${bm},${u.toFixed(1)},${pw},${ph0}`;if(doBar&&!(yields&&barHad&&bk===barKey)){barKey=bk;const o=metal(q0.width/2,CT/2,u,pinFrom,pinTo,bm,0);o.vb=-(H-q0.bottom)*K;put(o,rect(0,0,q0.width,CT))}
   if(cuts.length||!u&&barHad){fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,0,0,0,pt);barAt=now;barSig=bs;barHad=!!cuts.length}
-  tc=null;OY=G.m0;const nq=zs?q:1;if(nq!==vq){vq=nq;busy=true}
-  return{busy,big:heroOn||nb>0||forgeOn}}
+  tc=null;OY=G.m0;const nq=zs||qStep>4?q:1;if(nq!==vq){vq=nq;busy=true}
+  return{busy,big:drawn>0&&!yields}}
  if(doBar){const s0=WORLD?(Math.round(CH*K)+1)/K:q0.top,cy=s0+q0.height/2;pr=rect(q0.left,s0,q0.right,s0+q0.height);
   if(pr){const o=metal(q0.left+q0.width/2,cy,u,pinFrom,pinTo,bm,0);if(WORLD)o.vb=(CT-cy)*K-(H-q0.top-q0.height/2)*K;put(o,pr)}}
  fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});
@@ -356,7 +365,10 @@ if(!be)try{be=GL()}catch(e){console.info('WebGL2 not used:',e.message);be=null}
 if(!be)return;
 applyStep(qStep,false);
 const FD=[];let dead=false;
-const drop=()=>{const b=be;be=null;b?.drop()},stop=()=>{dead=true;drop();unlay();root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g])};
+const drop=()=>{const b=be;be=null;b?.drop()},stop=()=>{dead=true;own=yields=false;wake();
+ /* the still pictures are shown first and the last drawing fades over them, so nothing blinks */
+ if(V2&&TL.length){root.classList.add('fade3d');drop();setTimeout(()=>{unlay();root.classList.remove('fade3d')},500)}else{drop();unlay()}
+ root.classList.remove('live','flow');if(cntOn)for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g])};
 /* a lost WebGPU goes on in WebGL2; a lost WebGL2 leaves the still pictures */
 const watch=b=>b.lost.then(()=>{if(b!==be)return;let n=null;if(b.name==='webgpu'){drop();unlay();fresh();try{n=GL()}catch(e){}}
  if(!n){stop();return}be=n;root.dataset.metal=n.name;FD.forEach((a,i)=>a&&n.field(i,a));silkNew=true;W=0;need=true;watch(n)});
@@ -366,7 +378,7 @@ if(WORLD&&!V2){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offs
 if(be.check&&!await be.check().catch(()=>false)){drop();unlay();fresh();try{be=GL()}catch(e){}if(!be){stop();return}W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
 watch(be);frame(0);if(WORLD&&be.short?.()){stop();return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;if(CARD==='b'){cntOn=true;syncCnt(scrollY,VH())}
 let jobs=[1,2,3,4,5,7];const rest=()=>{if(!dead&&jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
-let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2;
+let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2,low=0;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
 const stepQ=(n,raw)=>{
  /* another scene costs something else: measure afresh, and test a capped device again, twice at most */
@@ -376,9 +388,9 @@ const stepQ=(n,raw)=>{
  if(iv.length<45)return;
  /* A slower page tries one step at a time, each with fewer pixels or reflections. When none down to the last one helps, the device itself caps the rate (Low Power Mode): go back and leave it alone until the rate moves. */
  const go=(p,s)=>{probe=p;applyStep(s);iv.length=0;goodSince=0};
- if(probe){if(med>probe.med*.88&&med>19){if(qStep<QMAX)return go(probe,qStep+1);capped=med;if(med<=90)return go(null,probe.from)}probe=null}
+ if(probe){if(med>probe.med*.88&&med>19){if(qStep<QMAX)return go(probe,Math.min(QMAX,qStep+(V2&&med>FLOOR?2:1)));capped=med;if(med<=FLOOR)return go(null,probe.from)}probe=null}
  if(capped&&Math.abs(med-capped)>capped*.25)capped=0;
- if(med>90&&(capped||qStep===QMAX)){stop();return}
+ if(med>FLOOR&&(capped||qStep===QMAX)){if(V2&&++low<2){iv.length=0;return}if(window.BEADAUTO)try{sessionStorage.setItem('ceo:still','1')}catch(e){}stop();return}low=0;
  if(!capped&&med>19&&qStep<QMAX){if(upAt&&n-upAt<5000)upWait*=3;upAt=0;return go({from:qStep,med},qStep+1)}
  /* a while without a slow frame: one step back up. Each time that fails, the next try waits three times as long. */
  if(med<17.5&&qStep>0){if(!goodSince)goodSince=n;else if(n-goodSince>=upWait){upAt=n;go(null,qStep-1)}}
@@ -393,8 +405,9 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
  last=n;sy=scrollY;run+=Math.min(.1,raw/1000);need=false;info=frame(dt);
  if(hasLast&&wasBig&&info.big)stepQ(n,raw);else goodSince=0};
 requestAnimationFrame(loop);
+matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change',e=>{if(e.matches&&!dead)stop()});
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 const reveil=()=>{if(NEW&&G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
-window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
+window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden&&!(V2&&yields)},get own(){return !dead&&V2&&own},get yields(){return yields},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();

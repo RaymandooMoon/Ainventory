@@ -17,7 +17,9 @@ import {
   signHqRealtimeTicket,
 } from '../../src/shared/hqRealtimeTicket.js';
 import { isProductionRuntime } from '../authenticity/partnerRegistry.js';
-import { asyncRoute, loadWorkspace } from './hqHttp.js';
+import { hqSessionCookieName } from './hqConfig.js';
+import { asyncRoute, loadWorkspace, readCookie } from './hqHttp.js';
+import { hqSessionTag } from './hqUserStore.js';
 
 const PUBLISH_TIMEOUT_MS = 3000;
 
@@ -46,7 +48,8 @@ export function registerHqRealtimeRoutes(router, { db, env }) {
     const ws = await loadWorkspace(db, req);
     res.set('Cache-Control', 'no-store');
     if (!config) return res.json({ ok: true, realtime: false, reason: 'HQ_REALTIME_DISABLED', fallback: 'poll' });
-    const ticket = await signHqRealtimeTicket(config.key, { workspaceId: ws.id, userId: req.hqUser.id, role: ws.role });
+    const sessionTag = hqSessionTag(readCookie(req, hqSessionCookieName(env)));
+    const ticket = await signHqRealtimeTicket(config.key, { workspaceId: ws.id, userId: req.hqUser.id, role: ws.role, sessionTag });
     res.status(201).json({
       ok: true,
       realtime: true,
@@ -74,10 +77,13 @@ async function postSigned(config, { workspaceId, scope, body, fetchImpl, logger,
       redirect: 'error',
       signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
     });
-    if (!res.ok) await res.body?.cancel();
+    if (!res.ok) {
+      await res.body?.cancel();
+      if (label === 'session-revoke' && res.status !== 400) logger.warn('[hq-realtime] session revoke failed', res.status);
+    }
     return res.ok;
-  } catch (err) {
-    logger.warn('[hq-realtime] call failed', label, err instanceof Error ? err.name : 'unknown');
+  } catch {
+    logger.warn('[hq-realtime] call failed', label);
     return false;
   }
 }
@@ -99,6 +105,13 @@ export function createHqRealtimePublisher({ env, fetchImpl = fetch, logger = con
     const config = resolveHqRealtimeConfig(env);
     if (!config) return false;
     return postSigned(config, { workspaceId, scope: 'revoke', body: JSON.stringify({ userId }), fetchImpl, logger, label: 'revoke' });
+  };
+  publish.revokeSession = async function revokeSession(workspaceId, userId, sessionTag) {
+    const config = resolveHqRealtimeConfig(env);
+    if (!config) return false;
+    // Old workers require userId and reject this body before touching any socket.
+    const body = JSON.stringify({ sessionUserId: userId, sessionTag });
+    return postSigned(config, { workspaceId, scope: 'revoke', body, fetchImpl, logger, label: 'session-revoke' });
   };
   return publish;
 }

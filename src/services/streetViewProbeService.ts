@@ -97,7 +97,10 @@ async function ensureStreetViewLibrary(): Promise<GoogleMapsStreetViewGlobal | n
   if (!mapsJsLoadPromise) {
     mapsJsLoadPromise = (async () => {
       const apiKey = await fetchGoogleMapsBrowserKey();
-      if (!apiKey) return null;
+      if (!apiKey) {
+        mapsJsLoadPromise = null;
+        return null;
+      }
 
       // Re-check in case @vis.gl/react-google-maps already finished loading while awaiting key
       const loadedNow = getWindowGoogleMaps();

@@ -37,6 +37,7 @@ import {
   resolveOfficialSnapshotForUser,
 } from '../officialAcquisitionService.js';
 import { validateAndInspectReceipt } from '../possessionAntiSpoofService.js';
+import { AI_CONSENT_REQUIRED_CODE } from '../aiProcessingConsent.js';
 import { areUploadsUsableInCloset } from '../uploadAccess.js';
 import {
   computeBufferSha256,
@@ -474,6 +475,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       !targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
+    let receiptConsentMissing = false;
     let receiptMeta = {};
     let receiptExtractedStore = '';
     let receiptExtractedDate = '';
@@ -651,6 +653,8 @@ export function registerGarmentCrudRoutes(router, deps) {
           receiptImageData: rawReceiptData,
           purchaseStore: purchase_store,
           purchaseDate: purchase_date,
+          db,
+          userId: req.user?.id,
         });
         if (!receiptOutcome.ok) {
           return res.status(receiptOutcome.status || 400).json(receiptOutcome);
@@ -665,8 +669,9 @@ export function registerGarmentCrudRoutes(router, deps) {
         if (rawReceiptData.startsWith('data:') && savedReceiptUrl.startsWith('/uploads/')) {
           newlyUploadedUrls.push(savedReceiptUrl);
         }
-        receiptVerifiedAt = new Date().toISOString();
         receiptMeta = receiptOutcome.meta || {};
+        receiptConsentMissing = receiptMeta.inspectionMode === 'consent_missing';
+        receiptVerifiedAt = receiptConsentMissing ? null : new Date().toISOString();
         receiptExtractedStore = receiptOutcome.purchaseStore || '';
         receiptExtractedDate = receiptOutcome.purchaseDate || '';
         ownershipProofMethod = 'receipt';
@@ -900,6 +905,12 @@ export function registerGarmentCrudRoutes(router, deps) {
             garment: { ...parsedCreated, rarity: initialGrade },
             rarity: initialGrade,
             xpAwards: [],
+            ...(receiptConsentMissing
+              ? {
+                  inspectionMode: 'consent_missing',
+                  aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+                }
+              : {}),
           };
 
           if (idempotencyCtx) {
