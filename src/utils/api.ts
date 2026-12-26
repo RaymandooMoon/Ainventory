@@ -1051,14 +1051,12 @@ async function recoverVtonAsk(deps: {
         if (retryResult !== 'poll') return { kind: 'result', data: retryResult };
         continue;
       }
-      if (isNetworkOrBackendUnavailable(pollErr)) {
-        consecutivePollFailures += 1;
-        if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) {
-          return { kind: 'unresolved', askId: currentAskId };
-        }
-        continue;
+      // A question that got no usable answer says nothing about the ask itself.
+      consecutivePollFailures += 1;
+      if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) {
+        return { kind: 'unresolved', askId: currentAskId };
       }
-      throw pollErr;
+      continue;
     }
 
     if (signal?.aborted) return { kind: 'none' };
@@ -1079,11 +1077,9 @@ async function recoverVtonAsk(deps: {
       });
     }
     if (afterTimeout) return { kind: 'none' };
-    if (checkPending) {
-      return status === 'failed'
-        ? { kind: 'send_new' }
-        : { kind: 'unresolved', askId: currentAskId };
-    }
+    // A failure that kept the try is shown first; only a returned try is spent again unasked.
+    if (checkPending && status !== 'failed') return { kind: 'unresolved', askId: currentAskId };
+    if (checkPending && job?.quotaRefunded === true) return { kind: 'send_new' };
     if (status === 'failed') {
       const rawError = typeof job?.errorMessage === 'string' ? job.errorMessage : '';
       const isDisconnect = rawError === 'vton_client_disconnected';
@@ -1683,7 +1679,8 @@ async function sendApiRequest<T = Record<string, unknown>>(
         return coerceApiPayload<T>(pendingOutcome.data);
       }
       if (pendingOutcome.kind === 'send_new') {
-        forgetPendingAsk(matchedPending);
+        // A request sent again with the same number stays remembered until an answer comes.
+        if (!pendingOutcome.askId) forgetPendingAsk(matchedPending);
         if (isEffectivelyOffline()) {
           assertRequestAuthCurrent();
           const fallbackData = await runStandaloneFallback(path, options);
@@ -1720,7 +1717,9 @@ async function sendApiRequest<T = Record<string, unknown>>(
       });
     };
     try {
-      return coerceApiPayload<T>(await fetchForSameMember(path, vtonRequestOptions));
+      const answer = await fetchForSameMember(path, vtonRequestOptions);
+      if (vtonBodyKey) pendingVtonAsks.delete(vtonBodyKey);
+      return coerceApiPayload<T>(answer);
     } catch (err) {
       if (isAuthContextChangedError(err)) {
         throw err;
@@ -1748,6 +1747,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
             assertAuth: assertRequestAuthCurrent,
           });
           if (recovered.kind === 'result') {
+            if (vtonBodyKey) pendingVtonAsks.delete(vtonBodyKey);
             return coerceApiPayload<T>(recovered.data);
           }
           if (recovered.kind === 'unresolved') {
@@ -1758,7 +1758,7 @@ async function sendApiRequest<T = Record<string, unknown>>(
           throw err;
         }
       }
-      if (isNetworkOrBackendUnavailable(err)) {
+      if (isNetworkOrBackendUnavailable(err) || isRunningConflict) {
         assertRequestAuthCurrent();
         const fallbackData = await runStandaloneFallback(path, options);
         assertRequestAuthCurrent();

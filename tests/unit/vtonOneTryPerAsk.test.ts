@@ -1368,13 +1368,80 @@ describe('vtonOneTryPerAsk client', () => {
       setNavigatorOnline(true);
       await apiFetch('/vton/synthesize', { method: 'POST', body: bodyFailed });
 
+      // The try was not given back: the member hears of the failure before another one is spent.
       setNavigatorOnline(true);
+      await assert.rejects(apiFetch('/vton/synthesize', { method: 'POST', body: bodyFailed }), /boom/);
+      assert.equal(postsFailed, 1);
       assert.deepEqual(await apiFetch('/vton/synthesize', { method: 'POST', body: bodyFailed }), okResult);
       assert.deepEqual(
         callsFailed.map((c) => c.method),
         ['POST', 'GET', 'POST']
       );
       assert.notEqual(parseBody(callsFailed[2].body).askId, parseBody(callsFailed[0].body).askId);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('sends a new ask at once when the remembered one failed and gave its try back', async () => {
+    let posts = 0;
+    const askIds: unknown[] = [];
+    const body = JSON.stringify({ slots: { top: { name: 'FailedRefunded' } } });
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== 'POST') {
+        return Response.json({ job: { status: 'failed', errorMessage: 'boom', quotaRefunded: true } });
+      }
+      posts += 1;
+      askIds.push(parseBody(init?.body).askId);
+      if (posts > 1) return Response.json({ ok: true });
+      setNavigatorOnline(false);
+      throw new TypeError('Failed to fetch');
+    }) as typeof fetch;
+    setNavigatorOnline(true);
+    await apiFetch('/vton/synthesize', { method: 'POST', body });
+    setNavigatorOnline(true);
+    assert.deepEqual(await apiFetch('/vton/synthesize', { method: 'POST', body }), { ok: true });
+    assert.equal(posts, 2);
+    assert.notEqual(askIds[0], askIds[1]);
+  });
+
+  it('keeps the number when the request sent again ends without an answer as well', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const picture = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OQ==' };
+    const body = JSON.stringify({ slots: { top: { name: 'AgainNoAnswer' } } });
+    const askIds: unknown[] = [];
+    let gets = 0;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        askIds.push(parseBody(init?.body).askId);
+        if (askIds.length > 1) {
+          return Response.json({ error: 'running', code: 'VTON_ASK_RUNNING' }, { status: 409 });
+        }
+        setNavigatorOnline(false);
+        throw new TypeError('Failed to fetch');
+      }
+      gets += 1;
+      if (gets === 1) return Response.json({ error: 'missing' }, { status: 404 });
+      if (gets <= 4) return Response.json({ error: 'busy' }, { status: 429 });
+      return Response.json({ job: { status: 'completed', result: picture } });
+    }) as typeof fetch;
+    try {
+      setNavigatorOnline(true);
+      await apiFetch('/vton/synthesize', { method: 'POST', body });
+      setNavigatorOnline(true);
+      let done = false;
+      const second = apiFetch('/vton/synthesize', { method: 'POST', body });
+      void second.finally(() => {
+        done = true;
+      });
+      for (let i = 0; i < 30 && !done; i += 1) {
+        await flushAsync();
+        t.mock.timers.tick(1_000);
+      }
+      await second;
+      assert.deepEqual(await apiFetch('/vton/synthesize', { method: 'POST', body }), picture);
+      assert.equal(askIds.length, 2);
+      assert.equal(askIds[0], askIds[1]);
     } finally {
       t.mock.timers.reset();
     }
