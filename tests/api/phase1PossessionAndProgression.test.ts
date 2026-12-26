@@ -871,4 +871,180 @@ describe('[UPM-CLOSET-07] [UPM-CLOSET-08] Phase 1 API Integration: Proof of Phys
       await new Promise<void>((resolve) => d9Server.close(() => resolve()));
     }
   });
+
+  it('[UPM-CLOSET-07] records motion_match signals on verified captures without refusing on no, unclear, or invalid values', async () => {
+    const user = await registerUser('motion-check@example.com', 'Motion Check');
+    await grantAiConsent(user.token);
+
+    let activeChecker: (input: {
+      frameA: { mime: string; buffer: Buffer };
+      frameB: { mime: string; buffer: Buffer };
+      purpose?: string;
+      motionDelta?: number | null;
+      motionTelemetry?: Record<string, unknown> | null;
+      divergence?: number;
+      expectedMotionCode?: string;
+      db?: unknown;
+      userId?: number | string | null;
+    }) => Promise<Record<string, unknown>> = async () => ({
+      isSpoof: false,
+      reason: null,
+      signals: [],
+      motion_match: 'yes',
+    });
+
+    const motionApp = express();
+    motionApp.use(express.json({ limit: '5mb' }));
+    motionApp.use(
+      '/api',
+      createApiRouter({
+        antiSpoofChecker: async (input: {
+          frameA: { mime: string; buffer: Buffer };
+          frameB: { mime: string; buffer: Buffer };
+          purpose?: string;
+          motionDelta?: number | null;
+          motionTelemetry?: Record<string, unknown> | null;
+          divergence?: number;
+          expectedMotionCode?: string;
+          db?: unknown;
+          userId?: number | string | null;
+        }) => activeChecker(input),
+      })
+    );
+    const motionServer = motionApp.listen(0, '127.0.0.1');
+    if (!motionServer.listening) {
+      await new Promise<void>((resolve) => motionServer.once('listening', () => resolve()));
+    }
+    const motionBaseUrl = `http://127.0.0.1:${(motionServer.address() as AddressInfo).port}`;
+
+    const createSession = async () => {
+      const res = await fetch(`${motionBaseUrl}/api/capture-proof/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ purpose: 'closet_register' }),
+      });
+      assert.equal(res.status, 201);
+      return (await res.json()) as { challengeId: string; motionPromptCode: string };
+    };
+
+    const submitVerify = (challengeId: string) =>
+      fetch(`${motionBaseUrl}/api/capture-proof/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({
+          challengeId,
+          frameADataUrl: LIVE_FRAME_A,
+          frameBDataUrl: LIVE_FRAME_B,
+          cameraMeta: { deviceLabel: 'Rear Camera', liveStream: true },
+          motionDelta: 0.3,
+        }),
+      });
+
+    try {
+      // yes -> verified with empty signals
+      const yesSess = await createSession();
+      activeChecker = async () => ({ isSpoof: false, reason: null, signals: [], motion_match: 'yes' });
+      const yesRes = await submitVerify(yesSess.challengeId);
+      assert.equal(yesRes.status, 200);
+      const yesBody = (await yesRes.json()) as { ok: boolean; captureProofToken?: string };
+      assert.equal(yesBody.ok, true);
+      assert.ok(yesBody.captureProofToken?.startsWith('pop1.'));
+      const yesRow = (await db
+        .prepare('SELECT status, spoof_flags_json FROM capture_proof_challenges WHERE challenge_id = ?')
+        .get(yesSess.challengeId)) as { status: string; spoof_flags_json: string };
+      assert.equal(yesRow.status, 'verified');
+      assert.deepEqual(JSON.parse(yesRow.spoof_flags_json), []);
+
+      // no -> capture still passes and stores motion_not_seen
+      const noSess = await createSession();
+      const fakeEnv = { NODE_ENV: 'production', GEMINI_API_KEY: 'test-motion-check-key' };
+      activeChecker = antiSpoofMod.createGeminiAntiSpoofChecker({
+        env: fakeEnv,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        text: JSON.stringify({
+                          isSpoof: false,
+                          reason: 'ok',
+                          confidence: 90,
+                          signals: [],
+                          motion_match: 'no',
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      const noRes = await submitVerify(noSess.challengeId);
+      assert.equal(noRes.status, 200);
+      const noBody = (await noRes.json()) as {
+        ok: boolean;
+        captureProofToken?: string;
+      };
+      assert.equal(noBody.ok, true);
+      assert.ok(noBody.captureProofToken?.startsWith('pop1.'));
+      const noRow = (await db
+        .prepare('SELECT status, spoof_flags_json FROM capture_proof_challenges WHERE challenge_id = ?')
+        .get(noSess.challengeId)) as { status: string; spoof_flags_json: string };
+      assert.equal(noRow.status, 'verified');
+      assert.deepEqual(JSON.parse(noRow.spoof_flags_json), ['motion_not_seen']);
+
+      // unclear and invalid value -> verified with motion_unclear stored in signals column
+      for (const motionValue of ['unclear', 'not_a_valid_value']) {
+        const sess = await createSession();
+        activeChecker = async () => ({
+          isSpoof: false,
+          reason: null,
+          signals: [],
+          motion_match: motionValue,
+        });
+        const res = await submitVerify(sess.challengeId);
+        assert.equal(res.status, 200, String(motionValue));
+        const body = (await res.json()) as { ok: boolean; captureProofToken?: string };
+        assert.equal(body.ok, true, String(motionValue));
+        assert.ok(body.captureProofToken?.startsWith('pop1.'), String(motionValue));
+        const row = (await db
+          .prepare('SELECT status, spoof_flags_json FROM capture_proof_challenges WHERE challenge_id = ?')
+          .get(sess.challengeId)) as { status: string; spoof_flags_json: string };
+        assert.equal(row.status, 'verified', String(motionValue));
+        assert.deepEqual(JSON.parse(row.spoof_flags_json), ['motion_unclear'], String(motionValue));
+      }
+
+      // empty motion_prompt_code -> verified with empty signals
+      const emptyCodeSess = await createSession();
+      await db
+        .prepare("UPDATE capture_proof_challenges SET motion_prompt_code = '' WHERE challenge_id = ?")
+        .run(emptyCodeSess.challengeId);
+      activeChecker = async () => ({
+        isSpoof: false,
+        reason: null,
+        signals: [],
+        motion_match: 'no',
+      });
+      const emptyCodeRes = await submitVerify(emptyCodeSess.challengeId);
+      assert.equal(emptyCodeRes.status, 200);
+      const emptyCodeBody = (await emptyCodeRes.json()) as {
+        ok: boolean;
+        captureProofToken?: string;
+      };
+      assert.equal(emptyCodeBody.ok, true);
+      assert.ok(emptyCodeBody.captureProofToken?.startsWith('pop1.'));
+      const emptyCodeRow = (await db
+        .prepare('SELECT status, spoof_flags_json FROM capture_proof_challenges WHERE challenge_id = ?')
+        .get(emptyCodeSess.challengeId)) as { status: string; spoof_flags_json: string };
+      assert.equal(emptyCodeRow.status, 'verified');
+      assert.deepEqual(JSON.parse(emptyCodeRow.spoof_flags_json), []);
+    } finally {
+      await new Promise<void>((resolve) => motionServer.close(() => resolve()));
+    }
+  });
 });

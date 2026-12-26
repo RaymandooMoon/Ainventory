@@ -1,3 +1,4 @@
+import { getLocalTodayIso, isValidIsoCalendarDate } from '../shared/calendarDateRules.js';
 import { localizeApiMessage, tx } from './i18n.ts';
 
 export type WashMethod =
@@ -910,6 +911,30 @@ export function sortLaundryBasket(
   };
 }
 
+function parseJsonIdArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function addPositiveGarmentIds(values: unknown[], target: Set<number>): void {
+  for (const raw of values) {
+    const idVal = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).id : raw;
+    if (typeof idVal === 'boolean' || idVal === null || idVal === undefined || idVal === '') {
+      continue;
+    }
+    const n = Number(idVal);
+    if (Number.isFinite(n) && n > 0) target.add(n);
+  }
+}
+
 /**
  * Extracts unique garment IDs worn within the last `days` days from Calendar logs + outfits.
  */
@@ -923,51 +948,48 @@ export function extractRecentCalendarGarmentIds(
   const safeOutfits = Array.isArray(outfits) ? outfits : [];
   if (safeLogs.length === 0) return [];
 
-  const today = todayIso ? new Date(`${todayIso}T00:00:00`) : new Date();
-  const cutoffMs = today.getTime() - Math.max(1, days) * 24 * 60 * 60 * 1000;
+  const todayStr =
+    todayIso && isValidIsoCalendarDate(todayIso) ? String(todayIso).trim() : getLocalTodayIso();
+  const [ty, tm, td] = todayStr.split('-').map(Number);
+  const cutoffStr = new Date(Date.UTC(ty, tm - 1, td) - Math.max(1, days) * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
 
   const outfitById = new Map<number, Record<string, any>>();
   for (const o of safeOutfits) {
     const id = Number(o?.id);
-    if (Number.isFinite(id)) outfitById.set(id, o);
+    if (Number.isFinite(id) && id > 0) outfitById.set(id, o);
   }
 
   const garmentIds = new Set<number>();
   for (const log of safeLogs) {
-    const wornDate = String(log?.worn_date || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(wornDate)) continue;
-    const logTime = new Date(`${wornDate}T00:00:00`).getTime();
-    if (!Number.isFinite(logTime) || logTime < cutoffMs) continue;
+    if (!log || typeof log !== 'object') continue;
+    // Match /calendar and demoCalendarStore: blank status defaults to worn.
+    const status = String(log.status ?? '').trim().toLowerCase() || 'worn';
+    if (status !== 'worn') continue;
+    const wornDate = String(log.worn_date || '').trim();
+    if (!isValidIsoCalendarDate(wornDate)) continue;
+    if (wornDate < cutoffStr || wornDate > todayStr) continue;
 
-    // Direct garment_ids array on calendar log if present
-    const directIds = Array.isArray(log.garment_ids) ? log.garment_ids : [];
-    for (const gid of directIds) {
-      const n = Number(gid);
-      if (Number.isFinite(n)) garmentIds.add(n);
+    // What was worn that day comes first; the outfit is asked only when the day kept no garments,
+    // because the outfit may have been changed since.
+    const wornIds = new Set<number>();
+    addPositiveGarmentIds(parseJsonIdArray(log.garment_ids), wornIds);
+    addPositiveGarmentIds(parseJsonIdArray(log.item_ids), wornIds);
+    if (wornIds.size === 0 && Array.isArray(log.items)) {
+      addPositiveGarmentIds(log.items, wornIds);
     }
-
-    // Linked outfit's item_ids / items
-    const outfitId = Number(log.outfit_id);
-    const outfit = Number.isFinite(outfitId) ? outfitById.get(outfitId) : null;
-    if (outfit) {
-      let itemIds: unknown[] = [];
-      if (Array.isArray(outfit.item_ids)) {
-        itemIds = outfit.item_ids;
-      } else if (typeof outfit.item_ids === 'string') {
-        try {
-          const parsed = JSON.parse(outfit.item_ids);
-          if (Array.isArray(parsed)) itemIds = parsed;
-        } catch {
-          // ignore
+    if (wornIds.size === 0) {
+      const outfitId = Number(log.outfit_id);
+      const outfit = Number.isFinite(outfitId) && outfitId > 0 ? outfitById.get(outfitId) : null;
+      if (outfit) {
+        addPositiveGarmentIds(parseJsonIdArray(outfit.item_ids), wornIds);
+        if (wornIds.size === 0 && Array.isArray(outfit.items)) {
+          addPositiveGarmentIds(outfit.items, wornIds);
         }
-      } else if (Array.isArray(outfit.items)) {
-        itemIds = outfit.items.map((it: any) => it?.id ?? it);
-      }
-      for (const idVal of itemIds) {
-        const n = Number(idVal);
-        if (Number.isFinite(n)) garmentIds.add(n);
       }
     }
+    for (const id of wornIds) garmentIds.add(id);
   }
 
   return Array.from(garmentIds);

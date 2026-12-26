@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import {
+  calendarCountFromAnswer,
   countEffectiveCalendarLogs,
   hasDemoOutfitOnlyWearLogs,
   hasUnresolvedWearCounts,
@@ -94,7 +95,7 @@ export default function StatsView({
     }
     onSelectGarment?.(garment);
   };
-  const [wearLogCount, setWearLogCount] = useState(0);
+  const [wearLogCount, setWearLogCount] = useState(/** @type {any} */ (0));
   const [analytics, setAnalytics] = useState(null);
   const [resaleGarment, setResaleGarment] = useState(null);
   const [gapPanelOpen, setGapPanelOpen] = useState(true);
@@ -281,22 +282,16 @@ export default function StatsView({
           apiFetch(`/analytics?closet=${q}`).catch(() => null),
         ]);
         if (cancelled) return;
-        setWearLogCount(
-          countEffectiveCalendarLogs({
-            isSiteDemo,
-            closetOwner,
-            serverLogCount: Array.isArray(calRes?.logs) ? calRes.logs.length : 0,
-          })
-        );
+        const count = isSiteDemo
+          ? countEffectiveCalendarLogs({ isSiteDemo, closetOwner, serverLogCount: 0 })
+          : calendarCountFromAnswer(calRes);
+        setWearLogCount(count ?? '–');
         setAnalytics(analyticsRes || null);
       } catch {
         if (!cancelled) {
+          // An answer that did not come is no "0 records".
           setWearLogCount(
-            countEffectiveCalendarLogs({
-              isSiteDemo,
-              closetOwner,
-              serverLogCount: 0,
-            })
+            isSiteDemo ? countEffectiveCalendarLogs({ isSiteDemo, closetOwner, serverLogCount: 0 }) : '–'
           );
           setAnalytics(null);
         }

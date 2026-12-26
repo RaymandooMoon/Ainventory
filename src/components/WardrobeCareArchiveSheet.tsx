@@ -609,8 +609,8 @@ export default function WardrobeCareArchiveSheet({
               <p style={{ margin: '4px 0 0', fontSize: 11.5, lineHeight: 1.5, opacity: 0.7, wordBreak: 'keep-all' }}>
                 {tx(
                   lang,
-                  '모든 옷장 데이터는 언제든 내 기기에 안전하게 보관하거나 계정 설정에서 즉시 영구 삭제할 수 있어요.',
-                  'Keep a local copy of your wardrobe anytime, or permanently erase everything from Account Settings.'
+                  '모든 옷장 데이터는 언제든 내 기기에 안전하게 보관하거나 계정 설정에서 지울 수 있어요.',
+                  'Keep a local copy of your wardrobe anytime, or delete everything from Account Settings.'
                 )}
               </p>
             </div>

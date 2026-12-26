@@ -2001,17 +2001,24 @@ function AccountSettingsContent({
         </button>
       )}
 
-      {/* Mandatory Store Compliance: Immediate Permanent Account & Data Deletion */}
+      {/* Stores require account deletion inside the app. Backups keep copies until they expire, as the privacy page says. */}
       {canDeleteAccount && (
         <div className="hig-sheet-card" data-account-delete-card="true">
           <div className="hig-caption" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-            {tx(lang, '계정 및 개인 데이터 영구 삭제', 'Permanent Account & Data Deletion')}
+            {tx(lang, '회원 탈퇴', 'Delete account')}
           </div>
           <p className="hig-caption">
             {tx(
               lang,
               '탈퇴하면 서버의 옷, 프로필, 코디 기록, 캘린더 기록을 바로 삭제하며 복구할 수 없습니다. 사진 파일은 바로 삭제하고, 실패하면 정기적으로 다시 시도합니다. 이 기기에 저장된 앱 데이터도 삭제를 시도합니다.',
               'Deleting your account erases your garments, profile, outfits and calendar logs from our servers right away, and this cannot be undone. Photo files are deleted right away and, if that fails, retried regularly. We also try to clear the app data saved on this device.'
+            )}
+          </p>
+          <p className="hig-caption" data-account-delete-backup-notice="true">
+            {tx(
+              lang,
+              '클라우드 업체의 백업에는 백업이 만료될 때까지 사본이 남을 수 있습니다.',
+              "Our cloud provider's backups may hold a copy until they expire."
             )}
           </p>
           {hasSharedClosetGarments && (
@@ -2039,8 +2046,8 @@ function AccountSettingsContent({
               <span>
                 {tx(
                   lang,
-                  '회원 탈퇴 및 모든 개인 데이터 즉시 영구 삭제',
-                  'Delete Account & Erase All Data Immediately'
+                  '회원 탈퇴하고 내 정보 지우기',
+                  'Delete account and my data'
                 )}
               </span>
             </button>
@@ -2063,8 +2070,8 @@ function AccountSettingsContent({
                 <Trash2 size={14} />
                 <span>
                   {deleting
-                    ? tx(lang, '즉시 영구 삭제 중...', 'Deleting permanently...')
-                    : tx(lang, '영구 삭제 최종 확인', 'Confirm Permanent Deletion')}
+                    ? tx(lang, '지우는 중...', 'Deleting...')
+                    : tx(lang, '탈퇴 확인', 'Confirm deletion')}
                 </span>
               </button>
             </div>

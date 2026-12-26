@@ -345,6 +345,16 @@ export function countEffectiveCalendarLogs({
   return safeServerCount;
 }
 
+/** How many calendar records an answer stands for: null when it cannot tell (a list cut off without a total). */
+export function calendarCountFromAnswer(
+  answer: { logs?: unknown; totalCount?: unknown; truncated?: unknown } | null | undefined
+): number | null {
+  const total = answer?.totalCount;
+  if (typeof total === 'number' && Number.isInteger(total) && total >= 0) return total;
+  if (!Array.isArray(answer?.logs) || answer.truncated === true) return null;
+  return answer.logs.length;
+}
+
 export type DemoOutfitItemIdsLookup =
   | ReadonlyMap<number, readonly (number | string)[] | null | undefined>
   | ReadonlyMap<string, readonly (number | string)[] | null | undefined>

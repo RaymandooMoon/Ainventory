@@ -100,7 +100,7 @@ AI features and consent:
 All Google Gemini features send data only after the user agrees once in the app (the server checks the saved consent when each feature starts): onboarding estimate (uploaded photo including face and gender/age-group hints), realistic try-on (face photo, body and profile details, and garment photos), garment recognition (clothing photos, product links, neck and care tags, and screenshots), daily outfit advice (closet list, place name, weather, personal color, and body-shape category), closet chat (question, conversation history, closet list, and weather), item verification (live capture photos and receipt photos), and bug and feedback reports (report text and app diagnostics). An AI account the user connected themselves keeps working under that account. Without consent, users can still type in clothes by hand, remove backgrounds on-device, get rule-based looks from weather and their closet, and use the flat-lay lookbook; photo recognition, closet chat, realistic try-on, and live item verification do not work, and receipt photos are saved without being checked or marked verified. Consent can be withdrawn anytime in Account Settings.
 
 Account deletion:
-Tap the "Account Settings" (person) icon at the top -> scroll to "Permanent Account & Data Deletion" -> delete -> confirm.
+Tap the "Account Settings" (person) icon at the top -> scroll to "Delete account" -> delete -> confirm.
 On the temporary demo account, deletion removes that temporary account and all its data and signs you out; the next demo sign-in simply creates a new one. On a personal account, the account and its data are deleted immediately (payment records are kept for 5 years without identifiers, as Korean e-commerce law requires).
 Web: https://ainvtry.com/account-deletion/ (steps) and https://ainvtry.com/app/account/delete.
 
@@ -191,7 +191,7 @@ Privacy Policy: https://ainvtry.com/privacy/ · Support: https://ainvtry.com/sup
 ## 6. 계정 삭제 점검 결과
 
 ### 6-1. 삭제 경로
-- **앱 내**: 상단 `계정 설정`(사람+톱니 아이콘) → Account Settings 시트 → 하단 `계정 및 개인 데이터 영구 삭제` → `회원 탈퇴 및 모든 개인 데이터 즉시 영구 삭제` → `영구 삭제 최종 확인` (`DELETE /api/auth/account`)
+- **앱 내**: 상단 `계정 설정`(사람+톱니 아이콘) → Account Settings 시트 → 하단 `회원 탈퇴` → `회원 탈퇴하고 내 정보 지우기` → `탈퇴 확인` (`DELETE /api/auth/account`)
 - **웹**: `https://ainvtry.com/account-deletion/` (안내), `https://ainvtry.com/app/account/delete` (로그인 후 삭제 카드)
 
 ### 6-2. 즉시 삭제되는 항목

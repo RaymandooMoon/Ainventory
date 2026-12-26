@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+LOGO_LIGHT = REPO_ROOT / "public/assets/brand/cloth/logo-light-1120.webp"
 
 DARK_BG = (29, 29, 31)       # #1D1D1F Apple HIG Carbon Ink
 WHITE = (255, 255, 255)      # #FFFFFF Pure Gallery White
@@ -118,14 +119,14 @@ def render_app_icon(px: int, *, shape: str = "square", opaque_rgb: bool = False)
 
 
 def render_splash(width: int, height: int) -> Image.Image:
-    """Render clean Apple HIG monochrome #FFFFFF splash screen with centered iNVTRY badge."""
+    """Render a white splash screen with the iNVTRY logo in the middle."""
     img = Image.new("RGB", (width, height), WHITE)
     min_dim = min(width, height)
-    badge_size = max(96, int(round(min_dim * 0.24)))
-    badge = render_app_icon(badge_size, shape="rounded", opaque_rgb=False)
-    bx = (width - badge_size) // 2
-    by = (height - badge_size) // 2
-    img.paste(badge, (bx, by), badge)
+    # A square picture (iOS) is cut to the width of a phone, so the logo takes less of it.
+    logo_width = int(round(min_dim * (0.28 if width == height else 0.62)))
+    logo = Image.open(LOGO_LIGHT).convert("RGBA")
+    logo = logo.resize((logo_width, round(logo_width * logo.height / logo.width)), Image.Resampling.LANCZOS)
+    img.paste(logo, ((width - logo.width) // 2, (height - logo.height) // 2), logo)
     return img
 
 

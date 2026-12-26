@@ -361,22 +361,9 @@ body:has([role='dialog'][aria-modal='true']:not(.cbt-feedback-sheet)) .cbt-cloud
   color: inherit;
 }
 
-.cbt-sheet-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  background: rgba(29, 29, 31, 0.07);
-  color: #515154;
-}
-
-[data-theme='dark'] .cbt-sheet-badge,
-.cbt-feedback-backdrop[data-theme='dark'] .cbt-sheet-badge {
-  background: rgba(245, 245, 247, 0.1);
-  color: #aeaeb2;
+.atelier-logo-frame.cbt-sheet-logo {
+  flex: none;
+  width: 78px;
 }
 
 .cbt-sheet-close {

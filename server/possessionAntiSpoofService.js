@@ -18,6 +18,8 @@ import {
   CAPTURE_CHECK_UNAVAILABLE_CODE,
   computeBufferSha256,
   decodeImageDataUrl,
+  getMotionPromptSpec,
+  normalizeMotionMatch,
 } from './possessionProofService.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
@@ -203,14 +205,26 @@ export function createGeminiAntiSpoofChecker({
     ).trim();
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
 
-    const prompt = [
+    const motionSpec = getMotionPromptSpec(expectedMotionCode);
+    const promptLines = [
       'You are a physical-possession anti-spoofing inspector for a wardrobe authentication camera.',
       `Capture purpose: ${String(purpose || 'closet_register')}.`,
       'Compare Frame A and Frame B captured 450ms apart.',
       'Determine whether this is a spoofed re-photograph of a digital screen (monitor, smartphone, tablet showing visible screen bezels, RGB pixel grid/moire, browser or shopping app UI chrome) or a flat printed catalog page, rather than a real physical garment in a real environment.',
       'Be conservative: only set isSpoof=true when clear screen-replay or catalog-photo artifacts are visible (confidence >= 75).',
-      'Return ONLY compact JSON: {"isSpoof": boolean, "reason": "screen_replay_detected"|"catalog_photo_detected"|"ok", "confidence": number, "signals": string[]}',
-    ].join('\n');
+    ];
+    if (motionSpec) {
+      promptLines.push(
+        `Requested motion between Frame A and Frame B: ${motionSpec}.`,
+        'Set motion_match to "yes" if Frame B differs from Frame A as that motion would make it, "no" if the frames clearly show no such change or another motion, or "unclear" if it cannot be told from two frames.',
+        'Return ONLY compact JSON: {"isSpoof": boolean, "reason": "screen_replay_detected"|"catalog_photo_detected"|"ok", "confidence": number, "signals": string[], "motion_match": "yes"|"no"|"unclear"}'
+      );
+    } else {
+      promptLines.push(
+        'Return ONLY compact JSON: {"isSpoof": boolean, "reason": "screen_replay_detected"|"catalog_photo_detected"|"ok", "confidence": number, "signals": string[]}'
+      );
+    }
+    const prompt = promptLines.join('\n');
 
     try {
       const resp = await activeFetch(url, {
@@ -285,7 +299,16 @@ export function createGeminiAntiSpoofChecker({
             : 'screen_replay_detected';
         return { isSpoof: true, reason, confidence, signals };
       }
-      return { isSpoof: false, reason: null, confidence, signals };
+      if (!motionSpec) {
+        return { isSpoof: false, reason: null, confidence, signals };
+      }
+      const motionMatch = normalizeMotionMatch(verdict.motion_match);
+      if (motionMatch === 'no' && !signals.includes('motion_not_seen')) {
+        signals.push('motion_not_seen');
+      } else if (motionMatch === 'unclear' && !signals.includes('motion_unclear')) {
+        signals.push('motion_unclear');
+      }
+      return { isSpoof: false, reason: null, confidence, signals, motion_match: motionMatch };
     } catch (err) {
       const isTimeout =
         err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');

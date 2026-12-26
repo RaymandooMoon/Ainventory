@@ -268,7 +268,10 @@ describe('Wave A.1: CI/E2E Deploy Release Gate & Push Email Verdict', () => {
     const ci = fs.readFileSync(path.resolve(import.meta.dirname, '../../.github/workflows/ci-verify-ftl.yml'), 'utf8');
     const list = (key: string) => (ci.match(new RegExp(`${key}: \\[([^\\]]+)\\]`))?.[1] ?? '').replace(/'/g, '').split(', ');
     const parts = list('project').flatMap((project) => list('shard').map((shard) => `Playwright E2E (${project} shard ${shard})`));
-    assert.deepEqual(REQUIRED_CI_JOBS.slice(1), parts);
+    assert.deepEqual(REQUIRED_CI_JOBS.filter((name) => name.startsWith('Playwright')), parts);
+    for (const name of REQUIRED_CI_JOBS.filter((job) => !job.startsWith('Playwright'))) {
+      assert.ok(ci.includes(`    name: ${name}\n`), `${name} is a job of the workflow`);
+    }
 
     // 4. Superseded by a newer already-deployed commit on main -> BLOCK (no rollback deploy)
     const stale = evaluateDeployGate({
@@ -330,7 +333,11 @@ describe('Wave A.1: CI/E2E Deploy Release Gate & Push Email Verdict', () => {
     assert.match(cloudRunYml, /workflow_run:/);
     assert.match(cloudRunYml, /CI Verify & Firebase Test Lab Robo/);
     assert.match(cloudRunYml, /ref:\s*\$\{\{\s*needs\.release-gate\.outputs\.target_sha\s*\}\}/);
-    assert.match(ciYml, /WEB_E2E_RESULT:\s*\$\{\{\s*needs\.web-e2e\.result\s*\}\}/);
+    // The E2E result itself, or, when an earlier run is reused, that of the last job.
+    assert.match(
+      ciYml,
+      /WEB_E2E_RESULT:\s*\$\{\{ \(needs\.reuse\.outputs\.run_id != '' && needs\.all-checks\.result\) \|\| needs\.web-e2e\.result \}\}/
+    );
 
     const pyCheck = execFileSync(
       'python3',
