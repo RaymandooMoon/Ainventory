@@ -18,7 +18,7 @@ colors:
   # Light — "Atelier Daylight"
   canvas: "#FFFFFF"
   surface: "#F5F5F7"
-  surface-sunken: "#EDEDF0"
+  surface-sunken: "#E8E8ED"
   linen: "#F4F0E8"
   linen-mid: "#ECE7DD"
   linen-horizon: "#E6E0D5"
@@ -47,10 +47,10 @@ colors:
   sand: "#D8C3A5"
   sand-ink: "#7A5F3E"
   # Semantic (validation & destructive only)
-  danger: "#B42318"
-  danger-dark: "#FF6961"
-  success: "#1F6F43"
-  success-dark: "#4ADE80"
+  danger: "#D70015"
+  danger-dark: "#FF453A"
+  success: "#166534"
+  success-dark: "#32D74B"
   focus-ring: "#1D4ED8"
   focus-ring-dark: "#60A5FA"
   # Official Site Surface — "ainvtry.com · Spatial Editorial Noir" (src/site/styles/tokensAndShell.css)
@@ -166,11 +166,14 @@ rounded:
   md: "14px"
   squircle: "22px"
   lg: "26px"
+  sheet: "30px"
   pill: "9999px"
 spacing:
   "1": "4px"
   "2": "8px"
+  "3": "12px"
   "4": "16px"
+  "5": "20px"
   "6": "24px"
   "8": "32px"
   "10": "40px"
@@ -285,13 +288,13 @@ components:
     backgroundColor: "{colors.canvas}"
     textColor: "{colors.ink}"
     typography: "{typography.body}"
-    rounded: "{rounded.lg}"
+    rounded: "{rounded.sheet}"
     padding: "24px"
   bottom-sheet-dark:
     backgroundColor: "{colors.dark-surface}"
     textColor: "{colors.dark-ink}"
     typography: "{typography.body}"
-    rounded: "{rounded.lg}"
+    rounded: "{rounded.sheet}"
     padding: "24px"
   floating-tab-dock:
     backgroundColor: "rgba(255, 255, 255, 0.84)"
@@ -398,7 +401,7 @@ components:
 | :--- | :--- | :--- | :--- | :--- |
 | Canvas (벽) | `#FFFFFF` | `--bg-canvas` | 앱 배경, 시트 본문, 캘린더 셀 | `#1D1D1F` 16.83:1 |
 | Surface (바닥) | `#F5F5F7` | `--bg-surface` | 스쿼클 카드, 입력 필드, 비활성 필 | `#1D1D1F` 15.46:1 |
-| Surface Sunken | `#EDEDF0` | `--bg-tertiary` | 세그먼트 트랙, 스켈레톤 | — |
+| Surface Sunken | `#E8E8ED` | `--bg-tertiary` | 세그먼트 트랙, 스켈레톤 | — |
 | Atelier Linen | `#F4F0E8` | `--atelier-stage-warm-base` | Outfits 사이클로라마, 로그인 무대 | `#1D1C1A` 14.98:1 |
 | Linen Mid / Horizon | `#ECE7DD` / `#E6E0D5` | `--atelier-stage-warm-mid/shadow` | 호리존 그라디언트(바닥 접지선) | — |
 | Packshot | `#F7F7F5` | `--atelier-packshot-card-bg` | 드로어 의류 팩샷 카드 | `#55524C` 7.26:1 |
@@ -416,7 +419,7 @@ components:
 | :--- | :--- | :--- | :--- | :--- |
 | Canvas (OLED Off) | `#000000` | `--bg-canvas` | 앱 배경, 로그인 스테이지, Outfits 다크 스테이지 베이스 (OLED 완벽 소등) | `#F5F5F7` 19.56:1 |
 | Surface | `#121214` / `#1C1C1E` | `--bg-surface` | 카드, 입력, 시트 (순흑 위 절제된 구분) | `#F5F5F7` 15.63:1+ |
-| Elevated | `#2C2C2E` | `--bg-elevated` | 모달 내부 카드, 활성 세그먼트 | — |
+| Elevated | `#1C1C1E` | `--bg-elevated` | 모달 내부 카드, 활성 세그먼트 | — |
 | Studio Card | `#161618` | `--atelier-obsidian-card` | 드로어 카드 | `#D8C3A5` 10.6:1 |
 | Ink Primary | `#F5F5F7` | `--ink-primary` | 제목·본문·1차 CTA 배경 | — |
 | Ink Secondary | `#AEAEB2` | `--ink-secondary` | 보조 본문 | 9.2:1 on `#000000` |
@@ -430,8 +433,8 @@ components:
 | Role | Light | Dark | 규칙 |
 | :--- | :--- | :--- | :--- |
 | Sand (재단 줄자) | `#D8C3A5` 헤어라인 / 텍스트 시 `#7A5F3E` (5.23:1 on linen) | `#D8C3A5` (12.1:1 on `#000000`) | **채우기 금지.** 착용/포커스 링(2px), 날씨 큐레이션 점(6px), 진행 쉬머 하이라이트, 로고 오프셋 그림자에만 |
-| Danger | `#B42318` (6.57:1 on white) | `#FF6961` (6.03:1 on `#1C1C1E`) | 필드 검증 오류 텍스트, 삭제 확인 버튼에만. 정보성 상태 안내·API 키 미설정 안내에 사용 금지 |
-| Success | `#1F6F43` (6.15:1) | `#4ADE80` (9.76:1) | 인증 완료 체크, 저장 완료 캡슐 아이콘 |
+| Danger | `#D70015` (5.38:1 on white) | `#FF453A` (4.99:1 on `#1C1C1E`) | 필드 검증 오류 텍스트, 삭제 확인 버튼에만. 정보성 상태 안내·API 키 미설정 안내에 사용 금지 |
+| Success | `#166534` (7.13:1 on white) | `#32D74B` (8.88:1 on `#1C1C1E`) | 인증 완료 체크, 저장 완료 캡슐 아이콘 |
 | Focus Ring | `#1D4ED8` | `#60A5FA` | `:focus-visible` 2px 링 + 2px 오프셋. 유일하게 허용되는 유채색 UI 링 |
 
 ### Weather Overlay Legibility (WCAG AA ≥ 4.5:1)
@@ -484,7 +487,7 @@ components:
 ## Layout
 
 ### 8pt Grid
-- 기본 단위 `8px`. 허용 간격 스케일은 **`4 · 8 · 16 · 24 · 32 · 40 · 48`** (`--space-1 … --space-12`) 뿐이다. `2px/3px/5px/6px/10px/12px` 등 스케일 밖 간격 신규 도입 금지(4px는 아이콘-라벨 사이 등 미세 간격 전용).
+- 기본 단위 `8px`. 허용 간격 스케일은 **`4 · 8 · 12 · 16 · 20 · 24 · 32 · 40 · 48`** (`--space-1 … --space-12`) 뿐이다. `2px/3px/5px/6px/10px` 등 스케일 밖 간격 신규 도입 금지(4px는 아이콘-라벨 사이 등 미세 간격 전용).
 - 화면 거터: 모바일 `16px` / 태블릿 `24px` / 데스크톱 `40px`. Galaxy Z Fold 커버(`≤ 359px`)만 `12px` 예외.
 - 섹션 간 수직 리듬: 섹션 사이 `32px`, 섹션 제목과 내용 `16px`, 카드 내부 `16px`(통계 벤토 `24px`).
 
@@ -531,10 +534,11 @@ components:
 | L2 Small | `10px` | `--radius-sm` | 드로어 아이콘 버튼, 세그먼트 내부 thumb |
 | L3 Medium | `14px` | `--radius-md` | 입력 필드, 팩샷 카드, 캘린더 날짜 셀, 인라인 노트 |
 | L4 Squircle | `22px` | `--radius-squircle` | 옷장 스쿼클 카드(1:1), 통계 벤토 카드 — **시그니처 곡률** |
-| L5 Large | `26px` | `--radius-lg` | 바텀시트 상단 모서리, 모달, 분할 스튜디오 외곽 |
+| L5 Large | `26px` | `--radius-lg` | 개별 바텀시트(여행 짐싸기·일괄 등록·온보딩 등) 상단 모서리, 분할 스튜디오 외곽 |
+| Sheet | `30px` | — (`src/index.css`에 직접 지정) | 공용 시트·모달 `.ui-sheet-box`, `.modal-box` |
 | Pill | `9999px` | `--radius-pill` | CTA, 필, 탭 독, HUD 캡슐, 배지 |
 
-- 반경은 위 6단만 허용. `9px/11px/12px/13px/18px` 등 임의 값 금지.
+- 반경은 위 표의 값만 허용. `9px/11px/12px/13px/18px` 등 임의 값 금지.
 - 가능하면 `corner-shape: squircle` 점진 적용(미지원 브라우저는 일반 radius).
 
 ## Components
