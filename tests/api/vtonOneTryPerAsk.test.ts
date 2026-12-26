@@ -47,7 +47,7 @@ const { checkAndConsumeAiQuota, ensureAiQuotaTable, getUserAiQuotaSnapshot } = q
 await ensureAiQuotaTable(db);
 
 const jobMod = await import('../../server/vtonJobService.js');
-const { ensureVtonJobsTable, getVtonJobById, vtonAskJobId } = jobMod;
+const { claimVtonAsk, ensureVtonJobsTable, finishVtonAsk, getVtonJobById, vtonAskJobId } = jobMod;
 await ensureVtonJobsTable(db);
 
 const tokenMod = await import('../../server/sessionTokenStore.js');
@@ -629,5 +629,167 @@ describe('vtonOneTryPerAsk api', () => {
     assert.equal((await getVtonQuota(userB.userId)).used, 2);
     assert.equal(synthCalls, 5);
     assert.deepEqual(seenAskIds, [undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  function wrapDbForUpdate(baseDb: typeof db, onUpdateRun: () => Promise<void> | void) {
+    return {
+      dialect: baseDb.dialect,
+      driver: baseDb.driver,
+      exec: (...args: unknown[]) => (baseDb.exec as (...a: unknown[]) => unknown)(...args),
+      get: (...args: unknown[]) => (baseDb.get as (...a: unknown[]) => unknown)(...args),
+      all: (...args: unknown[]) => (baseDb.all as (...a: unknown[]) => unknown)(...args),
+      run: (...args: unknown[]) => (baseDb.run as (...a: unknown[]) => unknown)(...args),
+      transaction: (...args: unknown[]) =>
+        (baseDb.transaction as (...a: unknown[]) => unknown)(...args),
+      prepare(sql: string) {
+        const stmt = baseDb.prepare(sql);
+        if (!/^\s*UPDATE\s+vton_jobs\b/i.test(sql)) {
+          return stmt;
+        }
+        return {
+          get: (...args: unknown[]) => stmt.get(...args),
+          all: (...args: unknown[]) => stmt.all(...args),
+          run: async (...args: unknown[]) => {
+            await onUpdateRun();
+            return stmt.run(...args);
+          },
+        };
+      },
+    };
+  }
+
+  test('(j) finishVtonAsk retries once after a write throw, keeping completed and unrefunded', async () => {
+    let updateAttempts = 0;
+    const wrappedDb = wrapDbForUpdate(db, () => {
+      updateAttempts += 1;
+      if (updateAttempts === 1) {
+        throw new Error('transient_write_error');
+      }
+    });
+    const { baseUrl } = await startRouterServer({
+      db: wrappedDb,
+      synthesizeVtonLookImpl: async () => makeSuccessResult(),
+    });
+    const user = await seedConsentedMember('write_retry_once');
+    const askId = crypto.randomUUID();
+    const jobId = vtonAskJobId(askId);
+
+    const res = await postJson(
+      baseUrl,
+      '/api/vton/synthesize',
+      user.token,
+      makeLookPayload('Retry Once Tee', { askId })
+    );
+    assert.equal(res.status, 200);
+    assert.equal(updateAttempts, 2);
+    const job = await getVtonJobById(db, jobId);
+    assert.ok(job);
+    assert.equal(job.status, 'completed');
+    assert.equal(job.quotaRefunded, false);
+    assert.equal((job.result as Record<string, unknown>).compositeImageUrl, sampleJpegDataUrl);
+    const quota = await getVtonQuota(user.userId);
+    assert.equal(quota.used, 1);
+    assert.equal(quota.refunded, 0);
+  });
+
+  test('(k) when finishVtonAsk always throws and the client is gone, refunds and leaves row not completed', async () => {
+    let updateAttempts = 0;
+    let destroyed = false;
+    const serverSawClose = createDeferred<void>();
+    let clientReq!: http.ClientRequest;
+    const wrappedDb = wrapDbForUpdate(db, async () => {
+      updateAttempts += 1;
+      if (!destroyed) {
+        destroyed = true;
+        clientReq.destroy();
+        await serverSawClose.promise;
+      }
+      throw new Error('persistent_write_error');
+    });
+    const { port } = await startRouterServer(
+      {
+        db: wrappedDb,
+        synthesizeVtonLookImpl: async () => makeSuccessResult(),
+      },
+      () => serverSawClose.resolve()
+    );
+    const user = await seedConsentedMember('write_always_fails');
+    const askId = crypto.randomUUID();
+    const jobId = vtonAskJobId(askId);
+    const bodyBuf = Buffer.from(
+      JSON.stringify(makeLookPayload('Always Fail Tee', { askId })),
+      'utf8'
+    );
+
+    clientReq = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/api/vton/synthesize',
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${user.token}`,
+        'Content-Type': 'application/json',
+        'Content-Length': String(bodyBuf.length),
+      },
+    });
+    clientReq.on('error', () => {});
+    clientReq.end(bodyBuf);
+
+    let refundedQuota = await getVtonQuota(user.userId);
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      refundedQuota = await getVtonQuota(user.userId);
+      if (refundedQuota.used === 0 && refundedQuota.refunded === 1 && updateAttempts >= 3) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(updateAttempts, 3);
+    assert.equal(refundedQuota.used, 0);
+    assert.equal(refundedQuota.refunded, 1);
+    const row = await getVtonJobById(db, jobId);
+    assert.ok(row);
+    assert.notEqual(row.status, 'completed');
+    const countRow = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM vton_jobs WHERE id = ?')
+      .get(jobId);
+    assert.equal(Number((countRow as { cnt?: number })?.cnt || 0), 1);
+  });
+
+  test('(l) a row owned by another member stays untouched by finishVtonAsk and duplicate POST', async () => {
+    const { baseUrl } = await startRouterServer({
+      synthesizeVtonLookImpl: async () => makeSuccessResult(),
+    });
+    const owner = await seedConsentedMember('row_owner');
+    const other = await seedConsentedMember('row_other');
+    const askId = crypto.randomUUID();
+    const jobId = vtonAskJobId(askId);
+
+    assert.equal(await claimVtonAsk(db, { askId, userId: owner.userId, params: {} }), true);
+    assert.equal(
+      await finishVtonAsk(db, {
+        askId,
+        userId: other.userId,
+        status: 'completed',
+        stageLabel: 'hijack',
+        result: makeSuccessResult(),
+        errorMessage: null,
+        quotaRefunded: false,
+      }),
+      false
+    );
+
+    const dup = await postJson(
+      baseUrl,
+      '/api/vton/synthesize',
+      other.token,
+      makeLookPayload('Hijack Tee', { askId })
+    );
+    assert.equal(dup.status, 409);
+    assert.equal(dup.body.code, 'VTON_ASK_RUNNING');
+
+    const row = await getVtonJobById(db, jobId);
+    assert.ok(row);
+    assert.equal(row.userId, owner.userId);
+    assert.equal(row.status, 'running');
+    assert.equal(row.result, null);
+    assert.equal(row.quotaRefunded, false);
   });
 });

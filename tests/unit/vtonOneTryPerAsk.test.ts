@@ -798,4 +798,192 @@ describe('vtonOneTryPerAsk client', () => {
       }
     }
   });
+
+  it('polls state and returns the picture when 200 /vton/synthesize has a cut JSON body', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const expectedResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,AA==' };
+    const calls: RecordedCall[] = [];
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const call = recordCall(url, init);
+      calls.push(call);
+      if (call.method === 'POST' && call.url.endsWith('/vton/synthesize')) {
+        return new Response('{"ok":true,"compos', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (call.method === 'GET' && call.url.includes('/vton/jobs/ask-')) {
+        return Response.json({ job: { status: 'completed', result: expectedResult } });
+      }
+      return new Response('{"broken', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const pending = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ slots: { top: { name: 'CutBody' } } }),
+      });
+      await flushAsync();
+      assert.equal(calls.length, 1);
+
+      t.mock.timers.tick(1_500);
+      assert.deepEqual(await pending, expectedResult);
+      assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(calls.filter((c) => c.method === 'GET').length, 1);
+
+      // Other paths keep turning unreadable 200 JSON into {}
+      assert.deepEqual(await apiFetch('/garments'), {});
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it('polls for up to 30 s after a timeout without ever sending a second POST', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const expectedResult = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,BB==' };
+    try {
+      // 504 timeout -> running -> completed = picture, one POST
+      const callsOk: RecordedCall[] = [];
+      let getsOk = 0;
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        const call = recordCall(url, init);
+        callsOk.push(call);
+        if (call.method === 'POST') {
+          return Response.json(
+            { error: 'upstream timeout', code: 'UPSTREAM_TIMEOUT' },
+            { status: 504 }
+          );
+        }
+        getsOk += 1;
+        if (getsOk === 1) return Response.json({ job: { status: 'running' } });
+        return Response.json({ job: { status: 'completed', result: expectedResult } });
+      }) as typeof fetch;
+
+      const pendingOk = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ slots: { top: { name: 'TimeoutOk' } } }),
+      });
+      await flushAsync();
+      t.mock.timers.tick(1_500);
+      await flushAsync();
+      t.mock.timers.tick(5_000);
+      assert.deepEqual(await pendingOk, expectedResult);
+      assert.equal(callsOk.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(getsOk, 2);
+
+      // 504 timeout -> 404 = original timeout error, one POST
+      const calls404: RecordedCall[] = [];
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        const call = recordCall(url, init);
+        calls404.push(call);
+        if (call.method === 'POST') {
+          return Response.json(
+            { error: 'upstream timeout', code: 'UPSTREAM_TIMEOUT' },
+            { status: 504 }
+          );
+        }
+        return Response.json({ ok: false, error: 'not found' }, { status: 404 });
+      }) as typeof fetch;
+
+      const pending404 = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ slots: { top: { name: 'Timeout404' } } }),
+      });
+      await flushAsync();
+      t.mock.timers.tick(1_500);
+      await assert.rejects(
+        () => pending404,
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, 504);
+          assert.equal(err.isTimeout, true);
+          return true;
+        }
+      );
+      assert.equal(calls404.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(calls404.filter((c) => c.method === 'GET').length, 1);
+
+      // 504 timeout -> disconnected + refunded = original timeout error, still one POST
+      const callsDisc: RecordedCall[] = [];
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        const call = recordCall(url, init);
+        callsDisc.push(call);
+        if (call.method === 'POST') {
+          return Response.json(
+            { error: 'upstream timeout', code: 'UPSTREAM_TIMEOUT' },
+            { status: 504 }
+          );
+        }
+        return Response.json({
+          job: { status: 'failed', errorMessage: 'vton_client_disconnected', quotaRefunded: true },
+        });
+      }) as typeof fetch;
+
+      const pendingDisc = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ slots: { top: { name: 'TimeoutDisc' } } }),
+      });
+      await flushAsync();
+      t.mock.timers.tick(1_500);
+      await assert.rejects(
+        () => pendingDisc,
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, 504);
+          assert.equal(err.isTimeout, true);
+          return true;
+        }
+      );
+      assert.equal(callsDisc.filter((c) => c.method === 'POST').length, 1);
+
+      // Client 408 timeout -> stays running past 30 s = original 408 timeout error, one POST, 6 GETs
+      const calls408: RecordedCall[] = [];
+      globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+        const call = recordCall(url, init);
+        calls408.push(call);
+        if (call.method === 'POST') {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+              { once: true }
+            );
+          });
+        }
+        return Promise.resolve(Response.json({ job: { status: 'running' } }));
+      }) as typeof fetch;
+
+      const pending408 = apiFetch('/vton/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ slots: { top: { name: 'Timeout408' } } }),
+      });
+      await flushAsync();
+      t.mock.timers.tick(120_000);
+      await flushAsync();
+      t.mock.timers.tick(1_500);
+      await flushAsync();
+      for (let i = 0; i < 5; i += 1) {
+        t.mock.timers.tick(5_000);
+        await flushAsync();
+      }
+      t.mock.timers.tick(5_000);
+      await assert.rejects(
+        () => pending408,
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, 408);
+          assert.equal(err.isTimeout, true);
+          return true;
+        }
+      );
+      assert.equal(calls408.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(calls408.filter((c) => c.method === 'GET').length, 6);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
 });

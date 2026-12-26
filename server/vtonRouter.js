@@ -42,12 +42,12 @@ import {
   createVtonProviderCallTracker,
   enqueueVtonJob,
   ensureVtonJobsTable,
+  finishVtonAsk,
   getVtonJobById,
   isNoPictureVtonResult,
   releaseVtonAsk,
   resolveConsentWithdrawalRefund,
   subscribeVtonJobUpdates,
-  updateVtonJobState,
   vtonAskJobId,
 } from './vtonJobService.js';
 import {
@@ -803,16 +803,62 @@ export function createVtonRouter(options = {}) {
   async function settleVtonAsk(req, patch = {}) {
     if (!req?.vtonAskId || req.vtonAskSettled) return false;
     req.vtonAskSettled = true;
-    const jobId = vtonAskJobId(req.vtonAskId);
+    const askId = req.vtonAskId;
+    const jobId = vtonAskJobId(askId);
     const userId = req.vtonAskUserId ?? req.vtonAuth?.userRow?.id;
-    try {
-      if (patch.release) {
-        return await releaseVtonAsk(targetDb, req.vtonAskId, userId);
+    if (patch.release) {
+      try {
+        return await releaseVtonAsk(targetDb, askId, userId);
+      } catch {
+        return false;
       }
-      const updated = await updateVtonJobState(targetDb, jobId, patch);
-      return Boolean(updated);
+    }
+    const writeArgs = {
+      askId,
+      userId,
+      status: patch.status,
+      progressPct: patch.progressPct ?? 100,
+      stageLabel: patch.stageLabel,
+      result: patch.result ?? null,
+      errorMessage: patch.errorMessage ?? null,
+      quotaRefunded: Boolean(patch.quotaRefunded),
+    };
+    try {
+      return await finishVtonAsk(targetDb, writeArgs);
     } catch {
-      return false;
+      try {
+        return await finishVtonAsk(targetDb, writeArgs);
+      } catch {
+        let saved = false;
+        if (patch.status === 'completed') {
+          try {
+            const existing = await getVtonJobById(targetDb, jobId);
+            saved =
+              Boolean(existing) &&
+              Number(existing.userId) === Number(userId) &&
+              existing.status === 'completed';
+          } catch {
+            saved = false;
+          }
+          if (!saved) {
+            try {
+              await finishVtonAsk(targetDb, {
+                askId,
+                userId,
+                status: 'failed',
+                progressPct: 100,
+                stageLabel: '가상 피팅 결과를 저장하지 못했어요',
+                result: null,
+                errorMessage: '가상 피팅 결과를 저장하지 못했어요.',
+                quotaRefunded: Boolean(patch.quotaRefunded),
+              });
+            } catch {
+              // 행이 running 상태로 남지 않도록 하는 보조 시도라 오류는 무시한다.
+            }
+          }
+        }
+        return saved;
+      }
     }
   }
 
