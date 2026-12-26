@@ -90,7 +90,7 @@ async function runInbox(flags) {
       res.status === 503
         ? `불러오지 못했어요 / Couldn't load (${res.status}):`
         : `Inbox request failed (${res.status}):`,
-      data.error || data
+      data.error || data.code || 'no error text'
     );
     process.exit(1);
   }
@@ -174,7 +174,7 @@ async function runReply(flags) {
       res.status === 503
         ? `불러오지 못했어요 / Couldn't load (${res.status}):`
         : `Reply request failed (${res.status}):`,
-      data.error || data
+      data.error || data.code || 'no error text'
     );
     process.exit(1);
   }
