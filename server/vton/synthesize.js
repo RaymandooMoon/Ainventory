@@ -38,8 +38,26 @@ import { generateWithGeminiModelChain, isFatalCredentialReason } from './gemini.
 import { buildBaseModelParts } from './promptParts.js';
 import { buildCompositeLookParts } from './compositeLook.js';
 
-/** @type {Map<string, Promise<object>>} */
+/** @type {Map<string, { promise: Promise<object>, directClaims: number, jobClaims: number }>} */
 const inFlightSyntheses = new Map();
+
+function applyCachedQcWarningFields(qcWarning) {
+  if (!qcWarning || typeof qcWarning !== 'object') return {};
+  return {
+    qcStatus: qcWarning.qcStatus,
+    qcPassed: Boolean(qcWarning.qcPassed),
+    ...(qcWarning.softQcFailure ? { softQcFailure: true } : {}),
+    ...(qcWarning.fallbackReason ? { fallbackReason: qcWarning.fallbackReason } : {}),
+    ...(qcWarning.fallbackView ? { fallbackView: qcWarning.fallbackView } : {}),
+    ...(typeof qcWarning.frontOnlyDegraded === 'boolean'
+      ? { frontOnlyDegraded: qcWarning.frontOnlyDegraded }
+      : {}),
+    ...(Array.isArray(qcWarning.qcReasons) ? { qcReasons: [...qcWarning.qcReasons] } : {}),
+    ...(qcWarning.notificationPopup
+      ? { notificationPopup: { ...qcWarning.notificationPopup } }
+      : {}),
+  };
+}
 
 function hasNonEmptyValue(value) {
   if (value === undefined || value === null) return false;
@@ -362,6 +380,7 @@ export async function synthesizeVtonLook(params = {}) {
         geminiUsed: true,
         nativeAlpha: cachedNativeAlpha,
         cached: true,
+        cacheCheckLevel: cachedCombo.checkLevel || 'raster',
         comboHash,
         baseHash,
         cacheKey: comboCacheKey,
@@ -383,6 +402,7 @@ export async function synthesizeVtonLook(params = {}) {
         hasEquippedTopMid,
         bagHasStrap,
         bagCarryStyle,
+        ...applyCachedQcWarningFields(cachedCombo.qcWarning),
       };
     }
   }
@@ -420,19 +440,34 @@ export async function synthesizeVtonLook(params = {}) {
   const hintFingerprint = normalizedProfile.qcCorrectionHint
     ? sha256Hex(normalizedProfile.qcCorrectionHint).slice(0, 12)
     : 'nohint';
+  const ownerKind = params.cacheCommitOwner === 'direct' ? 'direct' : 'job';
   const flightKey = canCoalesce
     ? `${rawFlightUserId}:${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${skipCacheWrite ? 1 : 0}:${deferCacheWrite ? 1 : 0}:${hintFingerprint}:${keyFingerprint}`
     : '';
   if (canCoalesce && inFlightSyntheses.has(flightKey)) {
-    // 진행 중인 합성에 합류하기 전에도 실시간 동의를 확인한다.
-    if (assertLiveConsent) {
-      await assertLiveConsent();
-    }
     const existingFlight = inFlightSyntheses.get(flightKey);
     if (existingFlight) {
-      return existingFlight;
+      if (ownerKind === 'direct') existingFlight.directClaims += 1;
+      else existingFlight.jobClaims += 1;
+      try {
+        // 진행 중인 합성에 합류하기 전에도 실시간 동의를 확인한다.
+        if (assertLiveConsent) {
+          await assertLiveConsent();
+        }
+      } catch (err) {
+        if (ownerKind === 'direct') existingFlight.directClaims = Math.max(0, existingFlight.directClaims - 1);
+        else existingFlight.jobClaims = Math.max(0, existingFlight.jobClaims - 1);
+        throw err;
+      }
+      return existingFlight.promise;
     }
   }
+
+  const flight = {
+    promise: /** @type {Promise<object>} */ (/** @type {unknown} */ (null)),
+    directClaims: ownerKind === 'direct' ? 1 : 0,
+    jobClaims: ownerKind === 'job' ? 1 : 0,
+  };
 
   const runTask = (async () => {
     try {
@@ -546,7 +581,10 @@ export async function synthesizeVtonLook(params = {}) {
           equippedSlots,
         };
         if (pendingBaseWrites.length > 0) {
-          registerPendingCacheWrites(baseOnlyPayload, pendingBaseWrites);
+          registerPendingCacheWrites(baseOnlyPayload, pendingBaseWrites, {
+            directClaims: flight.directClaims,
+            jobClaims: flight.jobClaims,
+          });
         }
         return baseOnlyPayload;
       }
@@ -557,6 +595,8 @@ export async function synthesizeVtonLook(params = {}) {
             model: existingCombo.model,
             dataUrl: existingCombo.dataUrl,
             nativeAlpha: Boolean(existingCombo.nativeAlpha),
+            checkLevel: existingCombo.checkLevel || 'raster',
+            qcWarning: existingCombo.qcWarning || null,
             fromCache: true,
           })
         : generateWithGeminiModelChain(
@@ -731,6 +771,9 @@ export async function synthesizeVtonLook(params = {}) {
         geminiUsed: true,
         nativeAlpha: comboNativeAlpha,
         cached: Boolean(comboRes.fromCache && (!includeBaseModel || baseRes?.fromCache)),
+        ...(comboRes.fromCache
+          ? { cacheCheckLevel: comboRes.checkLevel || 'raster' }
+          : {}),
         comboHash,
         baseHash,
         cacheKey: finalComboCacheKey,
@@ -749,9 +792,13 @@ export async function synthesizeVtonLook(params = {}) {
         bagHasStrap,
         bagCarryStyle,
         latencyMs: Number(comboRes.latencyMs) || 0,
+        ...(comboRes.fromCache ? applyCachedQcWarningFields(comboRes.qcWarning) : {}),
       };
       if (pendingWrites.length > 0) {
-        registerPendingCacheWrites(compositePayload, pendingWrites);
+        registerPendingCacheWrites(compositePayload, pendingWrites, {
+          directClaims: flight.directClaims,
+          jobClaims: flight.jobClaims,
+        });
       }
       return compositePayload;
     } catch (err) {
@@ -761,14 +808,15 @@ export async function synthesizeVtonLook(params = {}) {
       }
       return buildFallbackResult('gemini_unexpected_error');
     } finally {
-      if (canCoalesce && inFlightSyntheses.get(flightKey) === runTask) {
+      if (canCoalesce && inFlightSyntheses.get(flightKey)?.promise === runTask) {
         inFlightSyntheses.delete(flightKey);
       }
     }
   })();
 
+  flight.promise = runTask;
   if (canCoalesce) {
-    inFlightSyntheses.set(flightKey, runTask);
+    inFlightSyntheses.set(flightKey, flight);
   }
   return runTask;
 }

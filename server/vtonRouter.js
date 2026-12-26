@@ -19,6 +19,7 @@ import {
   createVtonQcMiddleware,
   inspectUsablePicture,
   sanitizeQcLogString,
+  stripUnusableBasePicture,
 } from './vtonQcMiddleware.js';
 import {
   getUserRbacContext,
@@ -298,7 +299,11 @@ export function createVtonRouter(options = {}) {
   const vtonJsonParser = express.json({ limit: '15mb' });
   const rawSynthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
   const synthesizeLook = async (params) => {
-    const result = await rawSynthesizeLook({ ...params, deferCacheWrite: true });
+    const result = await rawSynthesizeLook({
+      ...params,
+      deferCacheWrite: true,
+      cacheCommitOwner: params?.cacheCommitOwner === 'direct' ? 'direct' : 'job',
+    });
     if (
       typeof params?.onProviderCall === 'function' &&
       result &&
@@ -928,16 +933,27 @@ export function createVtonRouter(options = {}) {
                 await synthParams.assertLiveConsent();
               }
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
-              const synthesized = await synthesizeLook({ ...synthParams, deferCacheWrite: true });
+              const synthesized = await synthesizeLook({
+                ...synthParams,
+                deferCacheWrite: true,
+                cacheCommitOwner: 'job',
+              });
               pendingResult = synthesized;
               let finalResult = synthesized;
               if (!isNoPictureVtonResult(synthesized)) {
                 const pictureCheck = inspectUsablePicture(synthesized);
                 if (pictureCheck.ok) {
-                  await commitPendingVtonCache(synthesized);
+                  const { result: checkedResult, droppedBase } =
+                    stripUnusableBasePicture(synthesized);
+                  await commitPendingVtonCache(synthesized, {
+                    owner: 'job',
+                    level: 'raster',
+                    excludeKinds: droppedBase ? ['base'] : [],
+                  });
                   pendingResult = null;
+                  finalResult = checkedResult;
                 } else {
-                  discardPendingVtonCache(synthesized);
+                  discardPendingVtonCache(synthesized, { owner: 'job' });
                   pendingResult = null;
                   if (typeof invalidateCache === 'function' && finalResult.cacheKey) {
                     try {
@@ -952,7 +968,7 @@ export function createVtonRouter(options = {}) {
                   finalResult = buildUnusablePictureFallback(finalResult, pictureCheck.reason);
                 }
               } else {
-                discardPendingVtonCache(synthesized);
+                discardPendingVtonCache(synthesized, { owner: 'job' });
                 pendingResult = null;
               }
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
@@ -974,7 +990,7 @@ export function createVtonRouter(options = {}) {
               throw err;
             } finally {
               if (pendingResult) {
-                discardPendingVtonCache(pendingResult);
+                discardPendingVtonCache(pendingResult, { owner: 'job' });
                 pendingResult = null;
               }
               await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});

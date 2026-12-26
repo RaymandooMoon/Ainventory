@@ -21,7 +21,10 @@ import {
 } from '../src/services/vton2DService.ts';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import { isAiConsentRequiredError } from './aiProcessingConsent.js';
-import { commitPendingVtonCache, discardPendingVtonCache } from './vton/cache.js';
+import {
+  commitOrPromoteVtonCache,
+  discardPendingVtonCache,
+} from './vton/cache.js';
 
 export const VISION_QC_MODEL = 'gemini-3.1-flash-lite';
 const VISION_QC_TIMEOUT_MS = 25000;
@@ -1066,6 +1069,30 @@ export function buildUnusablePictureFallback(result, reason) {
   };
 }
 
+/**
+ * Drops an unusable optional baseModelImageUrl while keeping a valid composite image intact.
+ * @param {any} result
+ * @returns {{ result: any, droppedBase: boolean }}
+ */
+export function stripUnusableBasePicture(result) {
+  if (!result || typeof result !== 'object' || !result.baseModelImageUrl) {
+    return { result, droppedBase: false };
+  }
+  if (result.baseModelImageUrl === result.compositeImageUrl) {
+    return { result, droppedBase: false };
+  }
+  if (inspectUsablePicture(result.baseModelImageUrl).ok) {
+    return { result, droppedBase: false };
+  }
+  return {
+    result: {
+      ...result,
+      baseModelImageUrl: null,
+    },
+    droppedBase: true,
+  };
+}
+
 function isUsableImageForFallback(url) {
   return inspectUsablePicture(url).ok;
 }
@@ -1657,13 +1684,14 @@ export function createVtonQcMiddleware({
         const result = await synthesizeLook({
           ...baseParams,
           deferCacheWrite: true,
+          cacheCommitOwner: 'direct',
           forceRefresh: attempt > 1 ? true : Boolean(baseParams.forceRefresh),
           ...(escalateToFallbackModel ? { preferFallbackModel: true } : {}),
           ...(correctionHint ? { qcCorrectionHint: correctionHint } : {}),
         });
         activePendingResult = result;
         if (isAborted()) {
-          discardPendingVtonCache(activePendingResult);
+          discardPendingVtonCache(activePendingResult, { owner: 'direct' });
           activePendingResult = null;
           return undefined;
         }
@@ -1671,7 +1699,7 @@ export function createVtonQcMiddleware({
 
         // Pass through immediate non-Gemini flatlay fallbacks without retrying or logging QC errors
         if (!result?.geminiUsed || result.provider === 'flatlay-fallback' || !result.compositeImageUrl) {
-          discardPendingVtonCache(activePendingResult);
+          discardPendingVtonCache(activePendingResult, { owner: 'direct' });
           activePendingResult = null;
           res.locals.vtonResult = {
             ...result,
@@ -1689,12 +1717,17 @@ export function createVtonQcMiddleware({
         if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
           const usableCheck = inspectUsablePicture(result);
           if (usableCheck.ok) {
-            await commitPendingVtonCache(result);
+            const { result: checkedResult, droppedBase } = stripUnusableBasePicture(result);
+            await commitOrPromoteVtonCache(result, {
+              owner: 'direct',
+              level: 'vision',
+              excludeKinds: droppedBase ? ['base'] : [],
+            });
             activePendingResult = null;
             res.locals.vtonResult = {
-              ...result,
+              ...checkedResult,
               effectiveBagHandedness: normalizeHandedness(
-                result.handedness || baseParams.handedness,
+                checkedResult.handedness || baseParams.handedness,
                 'right'
               ),
               qcStatus: 'single_shot_budget_pass',
@@ -1707,7 +1740,7 @@ export function createVtonQcMiddleware({
             return next();
           }
           // 형식이 잘못됐거나 깨졌거나 너무 작은 그림은 캐시에서 지우고 그림 없음으로 돌려준다.
-          discardPendingVtonCache(result);
+          discardPendingVtonCache(result, { owner: 'direct' });
           activePendingResult = null;
           const unusableReason = usableCheck.reason || 'invalid_image_payload';
           if (typeof invalidateCache === 'function' && result.cacheKey) {
@@ -1753,10 +1786,13 @@ export function createVtonQcMiddleware({
         // Run Multimodal Vision Orientation, Bag-Side, and No-Outerwear QC on all live non-0° angles
         // AND on 0° Master Anchor whenever a bag is equipped OR zero outerwear is equipped (so 0° NEVER
         // locks in a swapped-hand bag or hallucinated jacket over a standalone shirt!).
+        const hasVisionLevelCache = Boolean(
+          result.cached && result.cacheCheckLevel === 'vision'
+        );
         const shouldRunVisionQc =
           report.ok &&
           !baseParams.skipVisionQc &&
-          !result.cached &&
+          !hasVisionLevelCache &&
           (isSingleNonZeroAngle ||
             ((hasEquippedBagForQc || needsNoOuterwearQc) && !baseParams.turnaroundSheet)) &&
           (typeof visionQcImpl === 'function' || Boolean(getServerGeminiApiKey()));
@@ -1809,26 +1845,53 @@ export function createVtonQcMiddleware({
         }
 
         if (report.ok) {
-          await commitPendingVtonCache(result);
+          const { result: checkedResult, droppedBase } = stripUnusableBasePicture(result);
+          const isCachedSoftWarning =
+            hasVisionLevelCache &&
+            Boolean(
+              checkedResult.softQcFailure ||
+                checkedResult.qcStatus === 'passed_soft_bag_tolerance' ||
+                checkedResult.notificationPopup
+            );
+          if (!hasVisionLevelCache) {
+            await commitOrPromoteVtonCache(result, {
+              owner: 'direct',
+              level: 'vision',
+              excludeKinds: droppedBase ? ['base'] : [],
+            });
+          }
           activePendingResult = null;
-          res.locals.vtonResult = {
-            ...result,
-            effectiveBagHandedness: normalizeHandedness(
-              result.handedness || baseParams.handedness,
-              'right'
-            ),
-            qcStatus: 'passed',
-            qcPassed: true,
-            qcAttempts: attempt,
-            qcReasons: [],
-            failedAngles: [],
-            frontOnlyDegraded: false,
-          };
+          res.locals.vtonResult = isCachedSoftWarning
+            ? {
+                ...checkedResult,
+                effectiveBagHandedness: normalizeHandedness(
+                  checkedResult.handedness || baseParams.handedness,
+                  'right'
+                ),
+                qcAttempts: attempt,
+                failedAngles: [],
+                ...(checkedResult.notificationPopup
+                  ? { notificationPopup: { ...checkedResult.notificationPopup } }
+                  : {}),
+              }
+            : {
+                ...checkedResult,
+                effectiveBagHandedness: normalizeHandedness(
+                  checkedResult.handedness || baseParams.handedness,
+                  'right'
+                ),
+                qcStatus: 'passed',
+                qcPassed: true,
+                qcAttempts: attempt,
+                qcReasons: [],
+                failedAngles: [],
+                frontOnlyDegraded: false,
+              };
           return next();
         }
 
         if (attempt < effectiveAttemptLimit) {
-          discardPendingVtonCache(result);
+          discardPendingVtonCache(result, { owner: 'direct' });
           activePendingResult = null;
         }
 
@@ -1870,16 +1933,25 @@ export function createVtonQcMiddleware({
           bagCarryStyle: lastResult.bagCarryStyle ?? null,
         })
       ) {
-        await commitPendingVtonCache(lastResult);
-        activePendingResult = null;
-        res.locals.vtonResult = {
-          ...lastResult,
+        const { result: checkedLast, droppedBase } = stripUnusableBasePicture(lastResult);
+        const softBagWarning = {
           qcStatus: 'passed_soft_bag_tolerance',
           qcPassed: true,
-          qcAttempts: effectiveAttemptLimit,
           qcReasons: lastReport.reasons || [],
-          failedAngles: [],
           frontOnlyDegraded: false,
+        };
+        await commitOrPromoteVtonCache(lastResult, {
+          owner: 'direct',
+          level: 'vision',
+          qcWarning: softBagWarning,
+          excludeKinds: droppedBase ? ['base'] : [],
+        });
+        activePendingResult = null;
+        res.locals.vtonResult = {
+          ...checkedLast,
+          ...softBagWarning,
+          qcAttempts: effectiveAttemptLimit,
+          failedAngles: [],
         };
         return next();
       }
@@ -1894,12 +1966,17 @@ export function createVtonQcMiddleware({
         !hasUnusableImageReason(lastReport?.reasons) &&
         isUsableImageForFallback(lastResult.compositeImageUrl)
       ) {
-        await commitPendingVtonCache(lastResult);
+        const { result: checkedLast, droppedBase } = stripUnusableBasePicture(lastResult);
+        await commitOrPromoteVtonCache(lastResult, {
+          owner: 'direct',
+          level: 'vision',
+          excludeKinds: droppedBase ? ['base'] : [],
+        });
         activePendingResult = null;
         res.locals.vtonResult = {
-          ...lastResult,
+          ...checkedLast,
           effectiveBagHandedness: normalizeHandedness(
-            lastResult.handedness || baseParams.handedness,
+            checkedLast.handedness || baseParams.handedness,
             'right'
           ),
           qcStatus: 'single_shot_budget_pass',
@@ -1916,7 +1993,7 @@ export function createVtonQcMiddleware({
         effectiveAttemptLimit === 1 &&
         hasUnusableImageReason(lastReport?.reasons)
       ) {
-        discardPendingVtonCache(lastResult);
+        discardPendingVtonCache(lastResult, { owner: 'direct' });
         activePendingResult = null;
         res.locals.vtonResult = buildUnusablePictureFallback(
           lastResult,
@@ -1993,6 +2070,7 @@ export function createVtonQcMiddleware({
             forceRefresh: true,
             skipCacheWrite: true,
             deferCacheWrite: true,
+            cacheCommitOwner: 'direct',
             profile: {
               ...(baseParams.profile || {}),
               viewAngleDeg: 0,
@@ -2108,8 +2186,25 @@ export function createVtonQcMiddleware({
       });
 
       const isSoftSingleFrontFallback = Boolean(softFallbackReasons && !singleRescuePassed);
+      const softFallbackWarning = isSoftSingleFrontFallback
+        ? {
+            qcStatus: 'fallback_positive_only',
+            qcPassed: false,
+            softQcFailure: true,
+            fallbackReason: 'qc_soft_failure_fallback',
+            fallbackView: 'positive-only',
+            frontOnlyDegraded: true,
+            qcReasons: softFallbackReasons || lastReport?.reasons || ['qc_validation_failed'],
+            notificationPopup: { ...QC_SOFT_FAILURE_NOTIFICATION_POPUP },
+          }
+        : null;
       if (isSoftSingleFrontFallback && activePendingResult === lastResult) {
-        await commitPendingVtonCache(lastResult);
+        await commitOrPromoteVtonCache(lastResult, {
+          owner: 'direct',
+          level: 'vision',
+          qcWarning: softFallbackWarning,
+          excludeKinds: ['base'],
+        });
         activePendingResult = null;
       }
       res.locals.vtonResult = {
@@ -2145,7 +2240,7 @@ export function createVtonQcMiddleware({
       return next(err);
     } finally {
       if (activePendingResult) {
-        discardPendingVtonCache(activePendingResult);
+        discardPendingVtonCache(activePendingResult, { owner: 'direct' });
         activePendingResult = null;
       }
       if (typeof res?.off === 'function') {

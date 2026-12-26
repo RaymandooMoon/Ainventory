@@ -16,6 +16,7 @@ import { isAiConsentRequiredError } from './aiProcessingConsent.js';
 import {
   buildUnusablePictureFallback,
   inspectUsablePicture,
+  stripUnusableBasePicture,
 } from './vtonQcMiddleware.js';
 
 const initializedDbs = new WeakSet();
@@ -428,6 +429,8 @@ export async function enqueueVtonJob(
         const pictureCheck = inspectUsablePicture(finalResult);
         if (!pictureCheck.ok) {
           finalResult = buildUnusablePictureFallback(finalResult, pictureCheck.reason);
+        } else {
+          finalResult = stripUnusableBasePicture(finalResult).result;
         }
       }
 

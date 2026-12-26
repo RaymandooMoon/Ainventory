@@ -9,6 +9,7 @@ import express from 'express';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fv4-api-'));
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'fv4-api.db');
+process.env.VTON_CACHE_DIR = path.join(tmpDir, 'vton-cache');
 process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 process.env.GEMINI_API_KEY = 'fv4-fake-test-key';

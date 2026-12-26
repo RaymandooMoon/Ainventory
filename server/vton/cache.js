@@ -100,13 +100,65 @@ export function buildOwnerVtonCacheKey(ownerPrefix, cacheKey) {
   return `${cleanPrefix}/${cacheKey}`;
 }
 
-/** @type {Map<string, { cacheKey: string, kind: 'combo' | 'base', model: string, dataUrl: string, createdAt: number, lastAccessedAt: number }>} */
+/** @type {Map<string, { cacheKey: string, kind: 'combo' | 'base', model: string, nativeAlpha: boolean, checkLevel: 'raster' | 'vision', qcWarning: Record<string, any> | null, dataUrl: string, createdAt: number, lastAccessedAt: number }>} */
 const memCache = new Map();
 
+function normalizeCheckLevel(raw) {
+  return raw === 'vision' ? 'vision' : 'raster';
+}
+
+function sanitizeNotificationPopup(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const code = typeof raw.code === 'string' ? raw.code.trim().slice(0, 80) : '';
+  const messageKo = typeof raw.messageKo === 'string' ? raw.messageKo.trim().slice(0, 240) : '';
+  const messageEn = typeof raw.messageEn === 'string' ? raw.messageEn.trim().slice(0, 240) : '';
+  if (!code && !messageKo && !messageEn) return null;
+  const durationMs = Number(raw.durationMs);
+  return {
+    code,
+    durationMs: Number.isFinite(durationMs) && durationMs > 0 ? Math.round(durationMs) : 4000,
+    messageKo,
+    messageEn,
+  };
+}
+
+function sanitizeQcWarning(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const qcStatus = typeof raw.qcStatus === 'string' ? raw.qcStatus.trim().slice(0, 64) : '';
+  if (!qcStatus) return null;
+  const popup = sanitizeNotificationPopup(raw.notificationPopup);
+  const reasons = Array.isArray(raw.qcReasons)
+    ? raw.qcReasons
+        .map((r) => String(r || '').trim().slice(0, 120))
+        .filter(Boolean)
+        .slice(0, 24)
+    : [];
+  const fallbackReason =
+    typeof raw.fallbackReason === 'string' && raw.fallbackReason.trim()
+      ? raw.fallbackReason.trim().slice(0, 80)
+      : null;
+  const fallbackView =
+    typeof raw.fallbackView === 'string' && raw.fallbackView.trim()
+      ? raw.fallbackView.trim().slice(0, 64)
+      : null;
+  return {
+    qcStatus,
+    qcPassed: Boolean(raw.qcPassed),
+    ...(raw.softQcFailure ? { softQcFailure: true } : {}),
+    ...(fallbackReason ? { fallbackReason } : {}),
+    ...(fallbackView ? { fallbackView } : {}),
+    ...(typeof raw.frontOnlyDegraded === 'boolean'
+      ? { frontOnlyDegraded: raw.frontOnlyDegraded }
+      : {}),
+    qcReasons: reasons,
+    ...(popup ? { notificationPopup: popup } : {}),
+  };
+}
+
 const PENDING_CACHE_TTL_MS = 90_000;
-/** @type {Map<string, Set<{ settled: boolean, cancelled: boolean, items: Array<{ cacheKey: string, kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }>, keys: string[], promise: Promise<boolean>, resolve: (ok: boolean) => void, timer: ReturnType<typeof setTimeout> | null }>>} */
+/** @type {Map<string, Set<{ settled: boolean, cancelled: boolean, directClaims: number, jobClaims: number, items: Array<{ cacheKey: string, kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }>, keys: string[], promise: Promise<boolean>, resolve: (ok: boolean) => void, timer: ReturnType<typeof setTimeout> | null }>>} */
 const pendingCacheByKey = new Map();
-/** @type {WeakMap<object, { settled: boolean, cancelled: boolean, items: Array<{ cacheKey: string, kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }>, keys: string[], promise: Promise<boolean>, resolve: (ok: boolean) => void, timer: ReturnType<typeof setTimeout> | null }>} */
+/** @type {WeakMap<object, { settled: boolean, cancelled: boolean, directClaims: number, jobClaims: number, items: Array<{ cacheKey: string, kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }>, keys: string[], promise: Promise<boolean>, resolve: (ok: boolean) => void, timer: ReturnType<typeof setTimeout> | null }>} */
 const pendingResultWrites = new WeakMap();
 
 function removePendingTokenFromKeys(token) {
@@ -124,7 +176,7 @@ function removePendingTokenFromKeys(token) {
   }
 }
 
-function registerPendingCacheWrites(result, rawItems = []) {
+function registerPendingCacheWrites(result, rawItems = [], claims = {}) {
   if (!result || typeof result !== 'object' || !Array.isArray(rawItems) || rawItems.length === 0) {
     return false;
   }
@@ -145,6 +197,8 @@ function registerPendingCacheWrites(result, rawItems = []) {
   const token = {
     settled: false,
     cancelled: false,
+    directClaims: Math.max(0, Math.floor(Number(claims?.directClaims) || 0)),
+    jobClaims: Math.max(0, Math.floor(Number(claims?.jobClaims) || 0)),
     items: validItems,
     keys,
     promise,
@@ -179,19 +233,37 @@ async function waitForPendingCache(cacheKey) {
   await Promise.all(snapshot.map((token) => token.promise));
 }
 
-async function commitPendingVtonCache(result) {
+async function commitPendingVtonCache(result, options = {}) {
   if (!result || typeof result !== 'object') return false;
   const token = pendingResultWrites.get(result);
   if (!token || token.settled || token.cancelled) return false;
+  const owner = options?.owner === 'direct' ? 'direct' : 'job';
+  const checkLevel = owner === 'direct' ? normalizeCheckLevel(options?.level || 'vision') : 'raster';
+  if (owner === 'job') {
+    token.jobClaims = Math.max(0, token.jobClaims - 1);
+    // Do not commit a raster-checked entry while a direct check of the same result is pending.
+    if (token.directClaims > 0) {
+      return false;
+    }
+  } else {
+    token.directClaims = Math.max(0, token.directClaims - 1);
+  }
+  const excludedKinds = new Set(Array.isArray(options?.excludeKinds) ? options.excludeKinds : []);
+  const qcWarning = checkLevel === 'vision' ? sanitizeQcWarning(options?.qcWarning) : null;
   token.settled = true;
   let allCommitted = true;
   try {
     for (const item of token.items) {
+      if (excludedKinds.has(item.kind)) continue;
       if (token.cancelled) {
         allCommitted = false;
         break;
       }
-      const wrote = await setCacheEntry(item.cacheKey, item);
+      const wrote = await setCacheEntry(item.cacheKey, {
+        ...item,
+        checkLevel,
+        qcWarning: item.kind === 'combo' ? qcWarning : null,
+      });
       if (!wrote) {
         allCommitted = false;
       }
@@ -206,10 +278,42 @@ async function commitPendingVtonCache(result) {
   return allCommitted && !token.cancelled;
 }
 
-function discardPendingVtonCache(result) {
+async function commitOrPromoteVtonCache(result, options = {}) {
+  if (!result || typeof result !== 'object') return false;
+  if (pendingResultWrites.has(result)) {
+    return commitPendingVtonCache(result, options);
+  }
+  if (!result.cached || options?.owner !== 'direct' || !result.cacheKey) {
+    return false;
+  }
+  const existing = await getCacheEntryAsync(result.cacheKey);
+  if (!existing) return false;
+  const qcWarning = sanitizeQcWarning(options?.qcWarning);
+  return Boolean(
+    await setCacheEntry(result.cacheKey, {
+      kind: existing.kind,
+      model: existing.model,
+      dataUrl: existing.dataUrl,
+      nativeAlpha: Boolean(existing.nativeAlpha),
+      checkLevel: 'vision',
+      qcWarning: existing.kind === 'combo' ? qcWarning : null,
+    })
+  );
+}
+
+function discardPendingVtonCache(result, options = {}) {
   if (!result || typeof result !== 'object') return false;
   const token = pendingResultWrites.get(result);
   if (!token || token.settled) return false;
+  const owner = options?.owner === 'direct' ? 'direct' : 'job';
+  if (owner === 'job') {
+    token.jobClaims = Math.max(0, token.jobClaims - 1);
+    if (token.directClaims > 0) {
+      return false;
+    }
+  } else {
+    token.directClaims = Math.max(0, token.directClaims - 1);
+  }
   token.settled = true;
   token.cancelled = true;
   removePendingTokenFromKeys(token);
@@ -532,6 +636,8 @@ function getCacheEntry(cacheKey) {
       kind: parsed.kind === 'base' ? 'base' : 'combo',
       model: String(parsed.model || DEFAULT_GEMINI_VTON_MODEL),
       nativeAlpha: Boolean(parsed.nativeAlpha),
+      checkLevel: normalizeCheckLevel(parsed.checkLevel),
+      qcWarning: sanitizeQcWarning(parsed.qcWarning),
       dataUrl: parsed.dataUrl,
       createdAt: parsedCreatedAt,
       lastAccessedAt: now,
@@ -635,6 +741,8 @@ async function getCacheEntryAsync(cacheKey, deps = {}) {
       kind: parsed.kind === 'base' ? 'base' : 'combo',
       model: String(parsed.model || DEFAULT_GEMINI_VTON_MODEL),
       nativeAlpha: Boolean(parsed.nativeAlpha),
+      checkLevel: normalizeCheckLevel(parsed.checkLevel),
+      qcWarning: sanitizeQcWarning(parsed.qcWarning),
       dataUrl: parsed.dataUrl,
       createdAt: parsedCreatedAt,
       lastAccessedAt: now,
@@ -793,15 +901,22 @@ function sweepDiskCache() {
   });
 }
 
-function buildCachePayload(cacheKey, { kind, model, dataUrl, nativeAlpha = false }) {
+function buildCachePayload(
+  cacheKey,
+  { kind, model, dataUrl, nativeAlpha = false, checkLevel = 'raster', qcWarning = null }
+) {
   const now = Date.now();
   /** @type {'combo' | 'base'} */
   const entryKind = kind === 'base' ? 'base' : 'combo';
+  const normalizedCheckLevel = normalizeCheckLevel(checkLevel);
+  const cleanWarning = normalizedCheckLevel === 'vision' ? sanitizeQcWarning(qcWarning) : null;
   const entry = {
     cacheKey,
     kind: entryKind,
     model: String(model || DEFAULT_GEMINI_VTON_MODEL),
     nativeAlpha: Boolean(nativeAlpha),
+    checkLevel: normalizedCheckLevel,
+    qcWarning: cleanWarning,
     dataUrl,
     createdAt: now,
     lastAccessedAt: now,
@@ -811,6 +926,8 @@ function buildCachePayload(cacheKey, { kind, model, dataUrl, nativeAlpha = false
     kind: entry.kind,
     model: entry.model,
     nativeAlpha: entry.nativeAlpha,
+    checkLevel: entry.checkLevel,
+    ...(cleanWarning ? { qcWarning: cleanWarning } : {}),
     createdAt: entry.createdAt,
     dataUrl: entry.dataUrl,
   });
@@ -984,15 +1101,26 @@ async function writeMemberScopedCacheEntry(cacheKey, ownerPrefix, entry, payload
  * Writes a VTON cache entry. Member-prefixed keys (`u-<id>/...`) are gated by
  * `writeMemberScopedCacheEntry` and return a Promise; shared keys write synchronously.
  * @param {string} cacheKey
- * @param {{ kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }} entryData
+ * @param {{ kind: string, model: string, dataUrl: string, nativeAlpha?: boolean, checkLevel?: 'raster' | 'vision', qcWarning?: Record<string, any> | null }} entryData
  * @param {{ db?: any, storage?: any, cacheDir?: string, memberExists?: (ownerPrefix: string) => Promise<boolean> }} [deps]
  * @returns {boolean | Promise<boolean>}
  */
-function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, deps = {}) {
+function setCacheEntry(
+  cacheKey,
+  { kind, model, dataUrl, nativeAlpha = false, checkLevel = 'raster', qcWarning = null },
+  deps = {}
+) {
   if (!SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return false;
 
-  const { entry, payload } = buildCachePayload(cacheKey, { kind, model, dataUrl, nativeAlpha });
+  const { entry, payload } = buildCachePayload(cacheKey, {
+    kind,
+    model,
+    dataUrl,
+    nativeAlpha,
+    checkLevel,
+    qcWarning,
+  });
   const ownerPrefix = extractMemberCacheOwnerPrefix(cacheKey);
   if (ownerPrefix) {
     return writeMemberScopedCacheEntry(cacheKey, ownerPrefix, entry, payload, deps);
@@ -1166,6 +1294,7 @@ function countTotalCacheEntries() {
 
 // Internal to the VTON modules (not re-exported by server/vtonService.js).
 export {
+  commitOrPromoteVtonCache,
   commitPendingVtonCache,
   countTotalCacheEntries,
   discardPendingVtonCache,
