@@ -61,3 +61,11 @@
   Cache-Control: no-store, no-cache, must-revalidate
   X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noai, noimageai
 
+/cutout-speed
+  X-Robots-Tag: noindex, nofollow, noarchive, noai, noimageai
+  Cache-Control: no-cache
+
+/cutout-speed/*
+  X-Robots-Tag: noindex, nofollow, noarchive, noai, noimageai
+  Cache-Control: no-cache
+
