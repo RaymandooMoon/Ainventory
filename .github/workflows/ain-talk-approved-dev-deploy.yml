@@ -16,7 +16,7 @@ on:
           - 'auto_deploy'
           - 'pr_only'
       chairman_note:
-        description: '의장님 추가 지시사항 (선택)'
+        description: '사용하지 않음: 실행 입력값은 공개됩니다. 메모는 승인 화면에서 남기세요.'
         required: false
         default: ''
         type: string
@@ -56,10 +56,5 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DIRECTIVE_ID: ${{ inputs.directive_id }}
           APPROVAL_MODE: ${{ inputs.approval_mode }}
-          CHAIRMAN_NOTE: ${{ inputs.chairman_note }}
         run: |
-          ARGS=(--directive-id "$DIRECTIVE_ID" --approval-mode "$APPROVAL_MODE")
-          if [ -n "$CHAIRMAN_NOTE" ]; then
-            ARGS+=(--chairman-note "$CHAIRMAN_NOTE")
-          fi
-          node scripts/ain-talk-approved-dev-runner.mjs "${ARGS[@]}"
+          node scripts/ain-talk-approved-dev-runner.mjs --directive-id "$DIRECTIVE_ID" --approval-mode "$APPROVAL_MODE"

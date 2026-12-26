@@ -19,7 +19,7 @@ import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
 import { apiFetch, formatKRW, hasUserPermission, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
-import { tx } from '../utils/i18n.ts';
+import { localizeMaterialLabel, tx } from '../utils/i18n.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import { computeWardrobeUtilization } from '../utils/wardrobeUtilization.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
@@ -378,7 +378,8 @@ export default function StatsView({
                           aria-hidden="true"
                         />
                         <span className="stats-sleeper-cat">
-                          {lang === 'en' ? rec.colorNameEn : rec.colorNameKo} · {rec.fabric}
+                          {lang === 'en' ? rec.colorNameEn : rec.colorNameKo} ·{' '}
+                          {localizeMaterialLabel(rec.fabric, lang)}
                         </span>
                       </span>
                       <span className="stats-gap-unlock-pill">

@@ -105,7 +105,7 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
       assert.ok(['low', 'medium', 'high'].includes(triage.improvementPlan.riskLevel));
 
       const issueMd = buildIssueMarkdown(c, triage);
-      assert.match(issueMd, /### 안티 개선 방안 \(제안\)/);
+      assert.ok(!issueMd.includes(triage.improvementPlan.rootCauseKo), 'The plan stays out of the public issue');
       assert.match(issueMd, /antigravity:approved/);
     }
   });
@@ -201,9 +201,8 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
     }) as typeof fetch;
 
     const dispatchedOutcome = await dispatchAntigravityDevWorkflow({
-      report,
+      report: { ...report, founder_note: '하단 문구 즉시 반영해 주세요' },
       approvalMode: 'auto_deploy',
-      founderNote: '하단 문구 즉시 반영해 주세요',
       env: {
         GITHUB_REPOSITORY: 'RaymandooMoon/Ainventory',
         GITHUB_ACTIONS_DISPATCH_TOKEN: 'ghp_mock_dispatch_token',
@@ -218,12 +217,13 @@ describe('CBT improvement plan, approval tokens, and email CTA rendering', () =>
       inputs: {
         report_id: '22',
         approval_mode: 'auto_deploy',
-        founder_note: '하단 문구 즉시 반영해 주세요',
       },
     });
     assert.match(calls[1].url, /\/issues\/22\/labels$/);
     assert.deepEqual(calls[1].body, { labels: ['antigravity:dispatched'] });
     assert.match(calls[2].url, /\/issues\/22\/comments$/);
+    assert.doesNotMatch(String(calls[2].body.body), /하단 문구/, 'The founder note stays out of the public comment');
+    assert.doesNotMatch(JSON.stringify(calls), /하단 문구/, 'The founder note never leaves for GitHub');
   });
 });
 

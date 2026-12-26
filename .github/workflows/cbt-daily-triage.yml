@@ -89,6 +89,8 @@ jobs:
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.VITE_GEMINI_API_KEY }}
+          # Names that automatic patches must never hold, separated by ';'.
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
           GEMINI_TRIAGE_MODEL: ${{ vars.GEMINI_TRIAGE_MODEL || 'gemini-4-hydrogen' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -126,8 +128,8 @@ jobs:
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
-          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || vars.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
           ARGS=(--in /tmp/cbt-triage.json --out-html /tmp/cbt-daily-digest.html)
@@ -135,12 +137,3 @@ jobs:
             ARGS+=(--dry-run)
           fi
           node scripts/cbt-daily-digest.mjs "${ARGS[@]}"
-
-      - name: Upload dry-run digest HTML preview artifact
-        if: steps.config.outputs.configured == 'true' && inputs.dry_run == true
-        uses: actions/upload-artifact@v4
-        with:
-          name: cbt-daily-digest-preview
-          path: /tmp/cbt-daily-digest.html
-          retention-days: 7
-          if-no-files-found: ignore
