@@ -1162,11 +1162,19 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
 
   it('keeps receipt image and typed store/date without marking receipt verified when inspectionMode is magic_bytes_only', async () => {
     const { validateAndInspectReceipt } = await import('../../server/possessionAntiSpoofService.js');
+    // A member who agreed to AI processing: the check itself is what fails here, not the consent.
+    const consented = {
+      userId: 1,
+      db: {
+        prepare: () => ({ get: async () => ({ ai_processing_consent_at: '2026-12-01T00:00:00.000Z' }) }),
+      },
+    };
     const samplePng =
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
 
     const noKey = await validateAndInspectReceipt({
       receiptImageData: samplePng,
+      ...consented,
       purchaseStore: '성수 편집숍',
       purchaseDate: '2026-11-05',
       env: { NODE_ENV: 'production' },
@@ -1179,6 +1187,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
 
     const httpErr = await validateAndInspectReceipt({
       receiptImageData: samplePng,
+      ...consented,
       purchaseStore: '성수 편집숍',
       purchaseDate: '2026-11-05',
       env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
@@ -1189,6 +1198,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
 
     const timedOut = await validateAndInspectReceipt({
       receiptImageData: samplePng,
+      ...consented,
       purchaseStore: '성수 편집숍',
       purchaseDate: '2026-11-05',
       env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
@@ -1201,6 +1211,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
 
     const badAnswer = await validateAndInspectReceipt({
       receiptImageData: samplePng,
+      ...consented,
       purchaseStore: '성수 편집숍',
       purchaseDate: '2026-11-05',
       env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
@@ -1215,6 +1226,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
 
     const checked = await validateAndInspectReceipt({
       receiptImageData: samplePng,
+      ...consented,
       purchaseStore: '',
       purchaseDate: '',
       env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
@@ -1279,6 +1291,7 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
     // (8) Negative but unsure receipt verdict (isLikelyReceipt: false, confidence < 80) stays not verified.
     const unsureNegative = await validateAndInspectReceipt({
       receiptImageData: samplePng,
+      ...consented,
       purchaseStore: '성수 편집숍',
       purchaseDate: '2026-11-05',
       env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
