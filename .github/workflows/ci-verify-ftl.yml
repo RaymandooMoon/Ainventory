@@ -50,6 +50,7 @@ jobs:
       actions: read
     outputs:
       run_id: ${{ steps.find.outputs.run_id }}
+      build_id: ${{ steps.find.outputs.build_id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -58,6 +59,7 @@ jobs:
         id: find
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/ci-reuse.mjs
 
   web-build:
@@ -272,13 +274,14 @@ jobs:
       - name: Require every test job, or a reused run
         shell: bash
         env:
+          REUSE: ${{ needs.reuse.result }}
           REUSED_RUN: ${{ needs.reuse.outputs.run_id }}
           RESULTS: ${{ needs.web-build.result }} ${{ needs.web-verify.result }} ${{ needs.web-e2e.result }}
         run: |
           set -euo pipefail
-          echo "reused run: ${REUSED_RUN:-none}; build, verify, e2e: ${RESULTS}"
+          echo "reused run: ${REUSED_RUN:-none} (${REUSE}); build, verify, e2e: ${RESULTS}"
           if [[ "${RESULTS}" == "success success success" && -z "${REUSED_RUN}" ]]; then exit 0; fi
-          if [[ "${RESULTS}" == "skipped skipped skipped" && "${REUSED_RUN}" =~ ^[0-9]+$ ]]; then exit 0; fi
+          if [[ "${RESULTS}" == "skipped skipped skipped" && "${REUSE}" == "success" && "${REUSED_RUN}" =~ ^[0-9]+$ ]]; then exit 0; fi
           echo "::error::Not every check passed."
           exit 1
 
@@ -311,7 +314,7 @@ jobs:
     # With a reused run the build comes from there; otherwise this run's own checks have to be green first.
     if: >-
       ${{ !cancelled() && github.event_name != 'pull_request' &&
-      (needs.reuse.outputs.run_id != '' || needs.web-verify.result == 'success') }}
+      ((needs.reuse.result == 'success' && needs.reuse.outputs.run_id != '') || needs.web-verify.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -339,13 +342,34 @@ jobs:
         run: npm ci
 
       - name: Download web-dist artifact
+        if: needs.reuse.outputs.run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: web-dist
           # The artifact holds dist/ and dist-site/ (rooted at the repo), so it restores in place.
           path: .
-          run-id: ${{ needs.reuse.outputs.run_id || github.run_id }}
+
+      # The very build that was checked, by its number, and only its two folders.
+      - name: Download the build of the reused run
+        if: needs.reuse.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.reuse.outputs.build_id }}
+          path: /tmp/reused-build
+          run-id: ${{ needs.reuse.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Put the reused build in place
+        if: needs.reuse.outputs.run_id != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          from=/tmp/reused-build
+          if [[ -d "${from}/web-dist" ]]; then from="${from}/web-dist"; fi
+          test -f "${from}/dist/index.html"
+          test -f "${from}/dist-site/index.html"
+          mv "${from}/dist" dist
+          mv "${from}/dist-site" dist-site
 
       - name: Sync Capacitor Android, run JVM unit tests & build debug APK
         shell: bash

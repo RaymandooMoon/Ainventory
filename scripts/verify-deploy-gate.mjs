@@ -392,7 +392,8 @@ export async function resolveCiJobsForTarget({ repo, token, ciRunId, targetSha, 
       { fetchImpl }
     );
     const matching = (runs.data?.workflow_runs || []).find(
-      (r) => String(r.conclusion || '').toLowerCase() === 'success'
+      // A pull request run tested its merge with main, not this commit.
+      (r) => String(r.conclusion || '').toLowerCase() === 'success' && ['push', 'workflow_dispatch'].includes(r.event)
     );
     resolvedRunId = matching?.id ? String(matching.id) : '';
   }

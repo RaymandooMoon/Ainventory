@@ -11,8 +11,12 @@
  *   2. The tree of the pull request's own last commit is that tree too, so the workflow file that ran is the one
  *      in the commit, and a record from another branch can't stand in.
  *   3. It is a `pull_request` run of this workflow, of a branch in this repository (never a fork), finished as `success`.
- *   4. Every required job of it is `success`: a cancelled, failed or skipped job doesn't count.
- *   5. Its build (artifact `web-dist`) can still be downloaded, because the Android job needs it.
+ *   4. Every required job of it is `success`, and so is the step in it that runs the tests: a cancelled, failed or
+ *      skipped one doesn't count.
+ *   5. Its build (artifact `web-dist`) can still be downloaded, because the Android job needs it. The job takes it by
+ *      its number, which can't be given to another build.
+ *   6. The commit is the only new one and changes nothing that decides how things are tested (CHECK_FILES). Otherwise
+ *      a workflow that tests less on pull requests could also silence the push that would have shown it.
  * Anything else, a missing answer and an API error included, means: no reuse, test everything.
  */
 import fs from 'node:fs';
@@ -37,6 +41,24 @@ export const REQUIRED_CI_JOBS = Object.freeze([
   'Playwright E2E (android-foldable shard 3/4)',
   'Playwright E2E (android-foldable shard 4/4)',
   ALL_CHECKS_JOB_NAME,
+]);
+
+/** The step that does the testing in each kind of job. */
+export const TEST_STEPS = Object.freeze({
+  'Web Build': 'Build the app and the site',
+  'Web Lint, Typecheck & Unit/API Tests': 'Install, lint, typecheck and test',
+  'Playwright E2E': 'Run sharded Playwright Chromium E2E',
+  [ALL_CHECKS_JOB_NAME]: 'Require every test job, or a reused run',
+});
+
+/** Files and folders that decide what is tested and how. A commit that touches one is always tested in full. */
+export const CHECK_FILES = Object.freeze([
+  '.github/',
+  'package.json',
+  'playwright.config.ts',
+  'scripts/ci-reuse.mjs',
+  'scripts/verify-deploy-gate.mjs',
+  'scripts/deploy-recovery.mjs',
 ]);
 
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -70,17 +92,37 @@ export function inspectRequiredCiJobs(runJobs = []) {
   return { ok: missingOrFailed.length === 0, missingOrFailed };
 }
 
+/** True when the testing step itself ran and passed in every required job. */
+export function ranEveryTestStep(runJobs = []) {
+  const jobs = Array.isArray(runJobs) ? runJobs : [];
+  return REQUIRED_CI_JOBS.every((name) => {
+    const kind = Object.keys(TEST_STEPS).find((key) => name.startsWith(key));
+    const steps = jobs.filter((job) => job?.name === name).map((job) => job.steps);
+    return (
+      steps.length === 1 &&
+      Array.isArray(steps[0]) &&
+      steps[0].filter((step) => step?.name === TEST_STEPS[kind] && step.conclusion === 'success').length === 1
+    );
+  });
+}
+
 /**
  * True when a push run tested nothing itself because it reused a pull request run: both jobs of the reuse are green
- * and not one of the testing jobs ran. A run in which any of them started has to stand on its own results.
+ * and the testing jobs are all listed as skipped (GitHub lists a skipped matrix as one job).
  * @param {Array<{ name?: string, conclusion?: string }>} [runJobs]
  */
 export function claimsReuse(runJobs = []) {
   const jobs = Array.isArray(runJobs) ? runJobs : [];
-  const conclusionOf = (name) => String(jobs.find((job) => job?.name === name)?.conclusion || '').toLowerCase();
-  if (conclusionOf(REUSE_JOB_NAME) !== 'success' || conclusionOf(ALL_CHECKS_JOB_NAME) !== 'success') return false;
-  return REQUIRED_CI_JOBS.filter((name) => name !== ALL_CHECKS_JOB_NAME).every((name) =>
-    ['', 'skipped'].includes(conclusionOf(name))
+  const all = (kind, conclusion) => {
+    const found = jobs.filter((job) => String(job?.name || '').startsWith(kind));
+    return found.length > 0 && found.every((job) => String(job.conclusion || '').toLowerCase() === conclusion);
+  };
+  return (
+    all(REUSE_JOB_NAME, 'success') &&
+    all(ALL_CHECKS_JOB_NAME, 'success') &&
+    all('Web Build', 'skipped') &&
+    all('Web Lint, Typecheck & Unit/API Tests', 'skipped') &&
+    all('Playwright E2E', 'skipped')
   );
 }
 
@@ -101,16 +143,29 @@ async function getJson(apiPath, token, fetchImpl) {
 const sameRepo = (a, b) => Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase();
 
 /**
- * @param {{ repo: string, sha: string, token: string, fetchImpl?: typeof fetch }} params
- * @returns {Promise<{ runId: string, reason: string, tree?: string }>} runId '' = test everything
+ * @param {{ repo: string, sha: string, token: string, before?: string, fetchImpl?: typeof fetch }} params
+ *   before = the commit that the branch was on before the push, where the caller knows it
+ * @returns {Promise<{ runId: string, reason: string, tree?: string, buildId?: string }>} runId '' = test everything
  */
-export async function findReusableRun({ repo, sha, token, fetchImpl = fetch }) {
+export async function findReusableRun({ repo, sha, token, before = '', fetchImpl = fetch }) {
   const none = (reason, tree) => ({ runId: '', reason, ...(tree ? { tree } : {}) });
   if (!token || !repo || !SHA_RE.test(String(sha || ''))) return none('MISSING_INPUT');
   try {
-    const commit = await getJson(`/repos/${repo}/git/commits/${sha}`, token, fetchImpl);
-    const tree = String(commit?.tree?.sha || '');
+    const commit = await getJson(`/repos/${repo}/commits/${sha}?per_page=300`, token, fetchImpl);
+    const tree = String(commit?.commit?.tree?.sha || '');
     if (!SHA_RE.test(tree)) return none('UNKNOWN_TREE');
+    const parent = String(commit?.parents?.[0]?.sha || '');
+    if (commit?.parents?.length !== 1 || !SHA_RE.test(parent) || (before && before !== parent)) {
+      return none('NOT_ONE_NEW_COMMIT', tree);
+    }
+    // A longer list of files comes in parts, so its end isn't known here.
+    if (!Array.isArray(commit.files) || commit.files.length === 0 || commit.files.length >= 300) {
+      return none('UNKNOWN_FILES', tree);
+    }
+    const names = commit.files.flatMap((file) => [file?.filename, file?.previous_filename].filter(Boolean));
+    if (names.some((name) => CHECK_FILES.some((guard) => name === guard || (guard.endsWith('/') && name.startsWith(guard))))) {
+      return none('CHECKS_CHANGED', tree);
+    }
 
     const listed = await getJson(
       `/repos/${repo}/actions/artifacts?name=${testedTreeArtifactName(tree)}&per_page=20`,
@@ -133,7 +188,8 @@ export async function findReusableRun({ repo, sha, token, fetchImpl = fetch }) {
         run?.conclusion !== 'success' ||
         !sameRepo(run?.repository?.full_name, repo) ||
         !sameRepo(run?.head_repository?.full_name, repo) ||
-        !SHA_RE.test(String(run?.head_sha || ''))
+        !SHA_RE.test(String(run?.head_sha || '')) ||
+        !records.some((artifact) => String(artifact.workflow_run.id) === runId && artifact.workflow_run.head_sha === run.head_sha)
       ) {
         continue;
       }
@@ -143,7 +199,7 @@ export async function findReusableRun({ repo, sha, token, fetchImpl = fetch }) {
         continue;
       }
       const jobs = await getJson(`/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token, fetchImpl);
-      if (!inspectRequiredCiJobs(jobs?.jobs).ok) {
+      if (!inspectRequiredCiJobs(jobs?.jobs).ok || !ranEveryTestStep(jobs?.jobs)) {
         reason = 'REQUIRED_JOBS_INCOMPLETE';
         continue;
       }
@@ -152,14 +208,14 @@ export async function findReusableRun({ repo, sha, token, fetchImpl = fetch }) {
         token,
         fetchImpl
       );
-      const build = (Array.isArray(builds?.artifacts) ? builds.artifacts : []).find(
-        (artifact) => artifact?.name === BUILD_ARTIFACT_NAME && !artifact.expired
+      const usable = (Array.isArray(builds?.artifacts) ? builds.artifacts : []).filter(
+        (artifact) => artifact?.name === BUILD_ARTIFACT_NAME && !artifact.expired && artifact.id
       );
-      if (!build) {
-        reason = 'BUILD_EXPIRED';
+      if (usable.length !== 1) {
+        reason = 'BUILD_MISSING';
         continue;
       }
-      return { runId, reason: 'SAME_TREE_TESTED', tree };
+      return { runId, reason: 'SAME_TREE_TESTED', tree, buildId: String(usable[0].id) };
     }
     return none(reason, tree);
   } catch (err) {
@@ -173,8 +229,9 @@ async function main() {
     repo,
     sha: String(process.env.GITHUB_SHA || ''),
     token: String(process.env.GITHUB_TOKEN || '').trim(),
+    before: String(process.env.PUSH_BEFORE || ''),
   });
-  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `run_id=${found.runId}\n`, 'utf8');
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `run_id=${found.runId}\nbuild_id=${found.buildId || ''}\n`, 'utf8');
   const text = found.runId
     ? `Same files as pull request run ${found.runId} (https://github.com/${repo}/actions/runs/${found.runId}), which passed every check. Nothing is tested twice.`
     : `No reusable run (${found.reason}). Everything is tested.`;
