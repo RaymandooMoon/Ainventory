@@ -719,12 +719,17 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
       }),
     });
     assert.equal(receiptRes.status, 201);
-    const savedBody = (await receiptRes.json()) as { garment: Record<string, unknown> };
+    const savedBody = (await receiptRes.json()) as {
+      garment: Record<string, unknown>;
+      receiptCheck?: string;
+    };
     assert.equal(savedBody.garment.closet_owner, user.defaultCloset);
     assert.equal(savedBody.garment.is_wishlist, false);
     assert.equal(savedBody.garment.official_locked, true);
     assert.equal(savedBody.garment.name, '메리노 울 크루넥 니트');
-    assert.equal(savedBody.garment.ownership_proof_method, 'receipt');
+    assert.equal(savedBody.receiptCheck, 'not_checked');
+    assert.equal(savedBody.garment.ownership_proof_method, 'none');
+    assert.equal(savedBody.garment.receipt_verified_at, null);
     assert.ok(savedBody.garment.receipt_image_url);
 
     // 3) Batch upload of previously taken photos (`batch_existing_photo`) is permitted as basic grade
@@ -1059,5 +1064,215 @@ describe('Wave 1 Retention Core Backend (Indexes, Analytics Skip/Passed, Shared 
         assert.equal(Number(gRow.wear_count), exp.wear, `${tc.name} garment ${exp.id}`);
       }
     }
+  });
+
+  it('refuses wardrobe regeneration with 409 while an authenticity check is running and removes all 4 garment upload columns afterwards', async () => {
+    const user = await registerEmailUser('regen-cleanup@example.com', '재생성정리테스터');
+    const frontFile = `${user.defaultCloset}-regen-front.png`;
+    const backFile = `${user.defaultCloset}-regen-back.png`;
+    const origFile = `${user.defaultCloset}-regen-orig.png`;
+    const receiptFile = `${user.defaultCloset}-regen-receipt.png`;
+    const sharedCheckFile = `${user.defaultCloset}-regen-shared-check.png`;
+    for (const file of [frontFile, backFile, origFile, receiptFile, sharedCheckFile]) {
+      await dbMod.storage.putUpload(file, Buffer.from('png-mock'), 'image/png');
+    }
+
+    const gIns = await db
+      .prepare(
+        `INSERT INTO garments (
+          closet_owner, name, category, subcategory, color_name, color_hex,
+          image_url, back_image_url, original_front_url, receipt_image_url, status
+        ) VALUES (?, '정가품 진행 코트', 'outer', 'coat', '차콜', '#2F3136', ?, ?, ?, ?, 'active')`
+      )
+      .run(
+        user.defaultCloset,
+        `/uploads/${frontFile}`,
+        `/uploads/${backFile}`,
+        `/uploads/${origFile}`,
+        `/uploads/${receiptFile}`
+      );
+    const garmentId = Number(gIns.lastInsertRowid);
+    await db
+      .prepare(
+        `INSERT INTO garments (
+          closet_owner, name, category, subcategory, color_name, color_hex, image_url, status
+        ) VALUES (?, '공유파일 참조 코트', 'outer', 'coat', '블랙', '#111111', ?, 'active')`
+      )
+      .run(user.defaultCloset, `/uploads/${sharedCheckFile}`);
+    await db
+      .prepare(
+        `INSERT INTO shopping_checks (closet_owner, image_url, candidate_name, category, subcategory, color_name, color_hex, price, verdict, decision, picture_released)
+         VALUES (?, ?, '체크 참조', 'outer', 'coat', '블랙', '#111111', 100000, 'skip', 'skip', 0)`
+      )
+      .run(user.defaultCloset, `/uploads/${sharedCheckFile}`);
+
+    await db
+      .prepare(
+        `INSERT INTO authenticity_submissions (
+          submission_uid, user_id, garment_id, closet_owner, partner_id, partner_mode,
+          turnaround_tier, payment_method, period_ym, status
+        ) VALUES (?, ?, ?, ?, 'legitgrails', 'sandbox', 'standard', 'sandbox_preview', '2026-12', 'in_review')`
+      )
+      .run(`auth_regen_${Date.now()}`, user.id, garmentId, user.defaultCloset);
+
+    const blockedRegen = await fetch(`${baseUrl}/api/auth/profile`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({ height_cm: 181, regenerate_wardrobe: true }),
+    });
+    assert.equal(blockedRegen.status, 409);
+    const blockedJson = (await blockedRegen.json()) as { code?: string; error?: string };
+    assert.equal(blockedJson.code, 'AUTHENTICITY_CHECK_IN_PROGRESS');
+    assert.ok(String(blockedJson.error || '').includes('정가품 검사'));
+    assert.ok(await dbMod.storage.readUploadBuffer(frontFile));
+    const userUnchanged = (await db
+      .prepare('SELECT height_cm FROM users WHERE id = ?')
+      .get(user.id)) as { height_cm?: number | null };
+    assert.notEqual(Number(userUnchanged?.height_cm), 181);
+
+    await db
+      .prepare("UPDATE authenticity_submissions SET status = 'cancelled' WHERE garment_id = ?")
+      .run(garmentId);
+
+    const okRegen = await fetch(`${baseUrl}/api/auth/profile`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({ height_cm: 181, regenerate_wardrobe: true }),
+    });
+    assert.equal(okRegen.status, 200);
+    for (const removed of [frontFile, backFile, origFile, receiptFile]) {
+      assert.equal(
+        await dbMod.storage.readUploadBuffer(removed),
+        null,
+        `Expected ${removed} to be deleted on wardrobe regeneration`
+      );
+    }
+    assert.ok(
+      await dbMod.storage.readUploadBuffer(sharedCheckFile),
+      'Expected upload still referenced by shopping_checks to remain'
+    );
+  });
+
+  it('keeps receipt image and typed store/date without marking receipt verified when inspectionMode is magic_bytes_only', async () => {
+    const { validateAndInspectReceipt } = await import('../../server/possessionAntiSpoofService.js');
+    const samplePng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0X8AAAAASUVORK5CYII=';
+
+    const noKey = await validateAndInspectReceipt({
+      receiptImageData: samplePng,
+      purchaseStore: '성수 편집숍',
+      purchaseDate: '2026-11-05',
+      env: { NODE_ENV: 'production' },
+    });
+    assert.equal(noKey.ok, true);
+    assert.equal(noKey.meta?.inspectionMode, 'magic_bytes_only');
+    assert.equal(noKey.receiptCheck, 'not_checked');
+    assert.equal(noKey.purchaseStore, '성수 편집숍');
+    assert.equal(noKey.purchaseDate, '2026-11-05');
+
+    const httpErr = await validateAndInspectReceipt({
+      receiptImageData: samplePng,
+      purchaseStore: '성수 편집숍',
+      purchaseDate: '2026-11-05',
+      env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
+      fetchImpl: async () => new Response('boom', { status: 503 }),
+    });
+    assert.equal(httpErr.meta?.inspectionMode, 'magic_bytes_only');
+    assert.equal(httpErr.receiptCheck, 'not_checked');
+
+    const timedOut = await validateAndInspectReceipt({
+      receiptImageData: samplePng,
+      purchaseStore: '성수 편집숍',
+      purchaseDate: '2026-11-05',
+      env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
+      fetchImpl: async () => {
+        throw new DOMException('timeout', 'TimeoutError');
+      },
+    });
+    assert.equal(timedOut.meta?.inspectionMode, 'magic_bytes_only');
+    assert.equal(timedOut.receiptCheck, 'not_checked');
+
+    const badAnswer = await validateAndInspectReceipt({
+      receiptImageData: samplePng,
+      purchaseStore: '성수 편집숍',
+      purchaseDate: '2026-11-05',
+      env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    assert.equal(badAnswer.meta?.inspectionMode, 'magic_bytes_only');
+    assert.equal(badAnswer.receiptCheck, 'not_checked');
+
+    const checked = await validateAndInspectReceipt({
+      receiptImageData: samplePng,
+      purchaseStore: '',
+      purchaseDate: '',
+      env: { NODE_ENV: 'production', GEMINI_API_KEY: 'test-key-placeholder' },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        isLikelyReceipt: true,
+                        confidence: 95,
+                        storeName: 'COS',
+                        purchaseDate: '2026-11-05',
+                        totalAmountKrw: 135000,
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ),
+    });
+    assert.equal(checked.meta?.inspectionMode, 'gemini_vision');
+    assert.equal(checked.receiptCheck, 'checked');
+
+    const user = await registerEmailUser('receipt-honest@example.com', '영수증정직테스터');
+    const createRes = await fetch(`${baseUrl}/api/garments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${user.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: user.defaultCloset,
+        name: '영수증 미확인 자켓',
+        category: 'outer',
+        subcategory: 'jacket',
+        color_name: '네이비',
+        color_hex: '#1F2A44',
+        purchase_store: '성수 편집숍',
+        purchase_date: '2026-11',
+        receipt_image_data: samplePng,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as {
+      receiptCheck?: string;
+      garment: Record<string, unknown>;
+    };
+    assert.equal(created.receiptCheck, 'not_checked');
+    assert.equal(created.garment.ownership_proof_method, 'none');
+    assert.equal(created.garment.receipt_verified_at, null);
+    assert.ok(created.garment.receipt_image_url);
+    assert.equal(created.garment.purchase_store, '성수 편집숍');
+    assert.equal(created.garment.purchase_date, '2026-11');
   });
 });

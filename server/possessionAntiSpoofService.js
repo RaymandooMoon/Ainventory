@@ -347,7 +347,7 @@ export async function validateAndInspectReceipt({
           .map((p) => (typeof p?.text === 'string' ? p.text : ''))
           .join('');
         const parsed = parseJsonObjectLoose(rawText);
-        if (parsed) {
+        if (parsed && typeof parsed.isLikelyReceipt === 'boolean') {
           inspectionMode = 'gemini_vision';
           const confidence = Math.max(0, Math.min(100, Number(parsed.confidence) || 0));
           if (parsed.isLikelyReceipt === false && confidence >= 80) {
@@ -376,16 +376,19 @@ export async function validateAndInspectReceipt({
     }
   }
 
+  const receiptCheck = inspectionMode === 'gemini_vision' ? 'checked' : 'not_checked';
   return {
     ok: true,
     mime: decoded.mime,
     imageSha256,
     purchaseStore: extractedStore,
     purchaseDate: extractedDate,
+    receiptCheck,
     meta: {
       proofType: 'receipt',
       imageSha256,
       inspectionMode,
+      receiptCheck,
       storeName: extractedStore || null,
       purchaseDate: extractedDate || null,
       totalAmountKrw: extractedAmountKrw,

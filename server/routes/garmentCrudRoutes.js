@@ -426,6 +426,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       !targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
+    let receiptCheck = null;
     let receiptMeta = {};
     let receiptExtractedStore = '';
     let receiptExtractedDate = '';
@@ -617,11 +618,15 @@ export function registerGarmentCrudRoutes(router, deps) {
         if (rawReceiptData.startsWith('data:') && savedReceiptUrl.startsWith('/uploads/')) {
           newlyUploadedUrls.push(savedReceiptUrl);
         }
-        receiptVerifiedAt = new Date().toISOString();
+        const receiptVerified = receiptOutcome.meta?.inspectionMode === 'gemini_vision';
+        receiptCheck = receiptVerified ? 'checked' : 'not_checked';
+        receiptVerifiedAt = receiptVerified ? new Date().toISOString() : null;
         receiptMeta = receiptOutcome.meta || {};
         receiptExtractedStore = receiptOutcome.purchaseStore || '';
         receiptExtractedDate = receiptOutcome.purchaseDate || '';
-        ownershipProofMethod = 'receipt';
+        if (receiptVerified) {
+          ownershipProofMethod = 'receipt';
+        }
       }
 
       const finalPurchaseStore =
@@ -852,6 +857,7 @@ export function registerGarmentCrudRoutes(router, deps) {
             garment: { ...parsedCreated, rarity: initialGrade },
             rarity: initialGrade,
             xpAwards: [],
+            ...(receiptCheck ? { receiptCheck } : {}),
           };
 
           if (idempotencyCtx) {

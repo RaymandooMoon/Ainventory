@@ -465,8 +465,9 @@ async function purgeExtendedComplianceTables(userId, userEmail) {
   );
   await deleteOptionalUserTableRow(
     db,
-    `UPDATE payment_events SET payload_json = NULL
-     WHERE status = 'logged' AND order_id IN (SELECT order_id FROM subscriptions WHERE user_id = ?)`,
+    `UPDATE payment_events SET payload_json = NULL, user_id = NULL
+     WHERE user_id = ? OR order_id IN (SELECT order_id FROM subscriptions WHERE user_id = ?)`,
+    userId,
     userId
   );
   await deleteOptionalUserTableRow(
@@ -866,6 +867,34 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
     const merged = mergeNextProfileFields(prevRow, parsed);
     if (merged.errorStatus) return merged;
 
+    const closetKey = prevRow.default_closet;
+    const willRegenerate =
+      regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey);
+    if (willRegenerate) {
+      let activeAuthCheck = null;
+      try {
+        activeAuthCheck = await db
+          .prepare(
+            `SELECT 1 FROM authenticity_submissions
+             WHERE garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)
+               AND status IN ('submitted', 'in_review', 'additional_photos_needed')
+             LIMIT 1`
+          )
+          .get(closetKey);
+      } catch (err) {
+        const code = String(err?.code || '');
+        const msg = String(err?.message || '');
+        if (code !== '42P01' && !/no such table/i.test(msg)) throw err;
+      }
+      if (activeAuthCheck) {
+        return {
+          errorStatus: 409,
+          code: 'AUTHENTICITY_CHECK_IN_PROGRESS',
+          error: '정가품 검사가 진행 중인 옷이 있어 옷장을 다시 만들 수 없어요. 검사가 끝난 뒤 다시 시도해 주세요.',
+        };
+      }
+    }
+
     await updateProfileRow(req.user.id, merged);
     await saveServerProfileConfig({
       userId: req.user.id,
@@ -875,18 +904,24 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
     });
 
     const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    const closetKey = userAfter.default_closet;
+    const nextClosetKey = userAfter.default_closet;
     let generated = null;
-    if (regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey)) {
+    if (regenerateWardrobe && nextClosetKey && nextClosetKey !== 'sample' && canWriteClosetOwner(req, nextClosetKey)) {
       const priorGarments = await db
-        .prepare("SELECT image_url FROM garments WHERE closet_owner = ? AND image_url LIKE '/uploads/%'")
-        .all(closetKey);
+        .prepare(
+          'SELECT image_url, back_image_url, original_front_url, receipt_image_url FROM garments WHERE closet_owner = ?'
+        )
+        .all(nextClosetKey);
       for (const g of priorGarments) {
-        if (g.image_url) ownedUploadsToRemove.push(g.image_url);
+        for (const u of [g.image_url, g.back_image_url, g.original_front_url, g.receipt_image_url]) {
+          if (u && String(u).startsWith('/uploads/') && !ownedUploadsToRemove.includes(u)) {
+            ownedUploadsToRemove.push(u);
+          }
+        }
       }
-      await deleteGarmentLifeEventsForClosets(db, [closetKey]);
-      await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(closetKey);
-      generated = await generateStatisticalWardrobeForUser(db, closetKey, userAfter);
+      await deleteGarmentLifeEventsForClosets(db, [nextClosetKey]);
+      await db.prepare('DELETE FROM garments WHERE closet_owner = ?').run(nextClosetKey);
+      generated = await generateStatisticalWardrobeForUser(db, nextClosetKey, userAfter);
     }
     return { updated: userAfter, generatedWardrobe: generated, ownedUploadsToRemove };
   });
