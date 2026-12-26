@@ -37,37 +37,65 @@ export function decideMaintenanceAlert(state, result, now) {
 /** Longer than one mail attempt with its fallback sender (12 s each) and the writes around it. */
 export const HQ_MAINTENANCE_CLAIM_MS = 60 * 1000;
 
-/**
- * Takes the task's row for one pass, so that reading the state, sending the mail and storing the
- * result happen once. Refused while another pass holds it, and to a pass older than the stored
- * result. A pass that died gives the row up when its claim runs out.
- * @returns {Promise<string | null>} the claim token
- */
-async function claimTask(db, task, startedIso, nowMs) {
-  await db
-    .prepare('INSERT INTO hq_maintenance_state (task, updated_at) VALUES (?, ?) ON CONFLICT (task) DO NOTHING')
-    .run(task, new Date(0).toISOString());
-  const token = crypto.randomUUID();
-  const claimed = await db
-    .prepare(
-      `UPDATE hq_maintenance_state SET claim_token = ?, claim_expires_at_ms = ?
-       WHERE task = ? AND updated_at <= ? AND (claim_token IS NULL OR claim_expires_at_ms <= ?)`
-    )
-    .run(token, nowMs + HQ_MAINTENANCE_CLAIM_MS, task, startedIso, nowMs);
-  return Number(claimed?.changes || 0) === 1 ? token : null;
+// SQLite transactions already use BEGIN IMMEDIATE. Neither lock spans mail delivery.
+function lockTask(tx, task) {
+  const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  return tx.prepare(`SELECT * FROM hq_maintenance_state WHERE task = ?${lock}`).get(task);
 }
 
-/** Stores the result and gives the row back; false when the claim ran out and another pass took it. */
-async function saveState(db, task, token, { failingSince, lastError, lastAlertAt, lastOkAt }, startedIso) {
-  const saved = await db
-    .prepare(
-      `UPDATE hq_maintenance_state
-       SET failing_since = ?, last_error = ?, last_alert_at = ?, last_ok_at = ?, updated_at = ?,
-           claim_token = NULL, claim_expires_at_ms = NULL
-       WHERE task = ? AND claim_token = ?`
-    )
-    .run(failingSince, lastError, lastAlertAt, lastOkAt, startedIso, task, token);
-  return Number(saved?.changes || 0) === 1;
+/** Claim or queue under the same lock so a release cannot slip between the two. */
+async function claimTask(db, task, result, started, nowMs) {
+  const startedMs = started.getTime();
+  return db.transaction(async (tx) => {
+    await tx
+      .prepare('INSERT INTO hq_maintenance_state (task, updated_at) VALUES (?, ?) ON CONFLICT (task) DO NOTHING')
+      .run(task, new Date(0).toISOString());
+    const state = await lockTask(tx, task);
+    if (state.updated_at > started.toISOString() || state.observed_at_ms > startedMs) return null;
+    if (state.claim_token && state.claim_expires_at_ms > nowMs) {
+      await tx
+        .prepare(
+          `UPDATE hq_maintenance_state SET pending_ok = ?, pending_error = ?, pending_at_ms = ?
+           WHERE task = ? AND (pending_at_ms IS NULL OR pending_at_ms < ?)`
+        )
+        .run(result.ok ? 1 : 0, result.ok ? null : String(result.error || 'TASK_FAILED'), startedMs, task, startedMs);
+      return null;
+    }
+    if (state.pending_at_ms > startedMs) return null;
+    const token = crypto.randomUUID();
+    await tx
+      .prepare('UPDATE hq_maintenance_state SET claim_token = ?, claim_expires_at_ms = ? WHERE task = ?')
+      .run(token, nowMs + HQ_MAINTENANCE_CLAIM_MS, task);
+    return { token, state };
+  });
+}
+
+/** Keep the latest observation even when an identical failure leaves updated_at unchanged. */
+async function saveState(db, task, token, next, started) {
+  return db.transaction(async (tx) => {
+    const state = await lockTask(tx, task);
+    if (state?.claim_token !== token) return false;
+    const newer = state.pending_at_ms > started.getTime();
+    const observedMs = newer ? Number(state.pending_at_ms) : started.getTime();
+    const observedIso = new Date(observedMs).toISOString();
+    const pendingOk = newer && Boolean(state.pending_ok);
+    const lastError = newer ? state.pending_error : next.lastError;
+    const duplicateFailure = newer && !pendingOk && lastError === next.lastError;
+    const failingSince = newer ? (pendingOk ? null : next.failingSince || observedIso) : next.failingSince;
+    await tx
+      .prepare(
+        `UPDATE hq_maintenance_state
+         SET failing_since = ?, last_error = ?, last_alert_at = ?, last_ok_at = ?, updated_at = ?,
+             observed_at_ms = ?, notification_failing_since = ?, pending_ok = NULL, pending_error = NULL, pending_at_ms = NULL,
+             claim_token = NULL, claim_expires_at_ms = NULL
+         WHERE task = ? AND claim_token = ?`
+      )
+      .run(
+        failingSince, lastError, next.lastAlertAt, pendingOk ? observedIso : next.lastOkAt,
+        duplicateFailure ? started.toISOString() : observedIso, observedMs, next.notificationFailingSince, task, token
+      );
+    return true;
+  });
 }
 
 async function releaseClaim(db, task, token) {
@@ -105,15 +133,18 @@ function renderMail(kind, task, result, state, now, env) {
  * One claimed task: decide, send, store.
  * @returns {Promise<{ task: string, sent: 'alert' | 'reminder' | 'recovery', delivered: boolean } | null>}
  */
-async function recordClaimedTask(db, task, result, token, { env, now, fetchImpl, deliver, logger }) {
+async function recordClaimedTask(db, task, result, { token, state }, { env, now, fetchImpl, deliver, logger }) {
   const nowIso = now.toISOString();
-  const state = await db.prepare('SELECT * FROM hq_maintenance_state WHERE task = ?').get(task);
-  const kind = decideMaintenanceAlert(state, result, now);
+  // The mail decision follows the last processed result, even if a newer observation
+  // was folded into the row. Rows from before the migration have only failing_since.
+  const previousFailure = state.observed_at_ms == null ? state.failing_since : state.notification_failing_since;
+  const kind = decideMaintenanceAlert({ failing_since: previousFailure, last_alert_at: state.last_alert_at }, result, now);
   let delivered = false;
   let skippedMissingKey = false;
   if (kind) {
     if (kind !== 'recovery') logger.error('[hq-maintenance] task failed', task, String(result.error || 'TASK_FAILED'));
-    const mail = renderMail(kind, task, result, state, now, env);
+    const failingSince = kind === 'recovery' ? previousFailure : state.failing_since;
+    const mail = renderMail(kind, task, result, { failing_since: failingSince }, now, env);
     const outcome = await deliver({
       ...mail,
       toEmail: resolveOpsAlertRecipient(env),
@@ -126,32 +157,22 @@ async function recordClaimedTask(db, task, result, token, { env, now, fetchImpl,
   }
   const nextLastAlertAt = kind && delivered ? nowIso : state?.last_alert_at ?? null;
   const keepFailingForRecoveryRetry = result.ok && kind === 'recovery' && !delivered && !skippedMissingKey;
-  const saved = await saveState(
-    db,
-    task,
-    token,
-    result.ok
-      ? {
-          failingSince: keepFailingForRecoveryRetry ? state?.failing_since ?? null : null,
-          lastError: null,
-          lastAlertAt: nextLastAlertAt,
-          lastOkAt: nowIso,
-        }
-      : {
-          failingSince: state?.failing_since || nowIso,
-          lastError: String(result.error || 'TASK_FAILED'),
-          lastAlertAt: nextLastAlertAt,
-          lastOkAt: state?.last_ok_at ?? null,
-        },
-    nowIso
-  );
+  const failingSince = result.ok ? (keepFailingForRecoveryRetry ? previousFailure : null) : state.failing_since || nowIso;
+  const retryDeferredAlert = kind === 'alert' && state.failing_since && !delivered && !skippedMissingKey;
+  const saved = await saveState(db, task, token, {
+    failingSince,
+    notificationFailingSince: retryDeferredAlert ? null : failingSince,
+    lastError: result.ok ? null : String(result.error || 'TASK_FAILED'),
+    lastAlertAt: nextLastAlertAt,
+    lastOkAt: result.ok ? nowIso : state.last_ok_at,
+  }, now);
   if (!saved) logger.error('[hq-maintenance] claim ran out before the result was stored', task);
   return kind ? { task, sent: kind, delivered } : null;
 }
 
 /**
  * Records each task's outcome and sends what decideMaintenanceAlert asks for.
- * A task another pass is recording, or has recorded with a later start, is left as it is.
+ * A busy task keeps the newest observation for the holder to store.
  * Never throws: an alerting problem must not hide the task result.
  * @param {any} db
  * @param {Record<string, { ok: boolean, error?: string, [key: string]: unknown } | undefined>} results
@@ -165,16 +186,16 @@ export async function recordMaintenanceOutcome(db, results, { env = process.env,
     await ensureHqSchema(db);
     for (const [task, result] of Object.entries(results)) {
       if (!result) continue;
-      const token = await claimTask(db, task, now.toISOString(), clock());
-      if (!token) {
+      const claim = await claimTask(db, task, result, now, clock());
+      if (!claim) {
         if (!result.ok) logger.error('[hq-maintenance] task failed, state left to another pass', task, String(result.error || 'TASK_FAILED'));
         continue;
       }
       try {
-        const alert = await recordClaimedTask(db, task, result, token, { env, now, fetchImpl, deliver, logger });
+        const alert = await recordClaimedTask(db, task, result, claim, { env, now, fetchImpl, deliver, logger });
         if (alert) sent.push(alert);
       } catch (err) {
-        await releaseClaim(db, task, token);
+        await releaseClaim(db, task, claim.token);
         throw err;
       }
     }

@@ -175,7 +175,12 @@ const HQ_SCHEMA_SQL = `
     last_ok_at TEXT,
     updated_at TEXT NOT NULL,
     claim_token TEXT,
-    claim_expires_at_ms BIGINT
+    claim_expires_at_ms BIGINT,
+    pending_ok INTEGER,
+    pending_error TEXT,
+    pending_at_ms BIGINT,
+    observed_at_ms BIGINT,
+    notification_failing_since TEXT
   );
   CREATE INDEX IF NOT EXISTS hq_agent_progress_workspace_idx ON hq_agent_progress (workspace_id);
   CREATE INDEX IF NOT EXISTS hq_approvals_workspace_idx ON hq_approvals (workspace_id, status);
@@ -192,6 +197,11 @@ const ADDED_COLUMNS = Object.freeze([
   ['hq_connector_credentials', 'last_error_at TEXT'],
   ['hq_maintenance_state', 'claim_token TEXT'],
   ['hq_maintenance_state', 'claim_expires_at_ms BIGINT'],
+  ['hq_maintenance_state', 'pending_ok INTEGER'],
+  ['hq_maintenance_state', 'pending_error TEXT'],
+  ['hq_maintenance_state', 'pending_at_ms BIGINT'],
+  ['hq_maintenance_state', 'observed_at_ms BIGINT'],
+  ['hq_maintenance_state', 'notification_failing_since TEXT'],
 ]);
 
 async function ensureAddedColumns(db) {
