@@ -281,6 +281,7 @@ export function SiteNewsletterForm({
     triggerHaptic('selection');
     const result = await resendNewsletterVerification({
       email: pendingVerify.email,
+      challengeToken: pendingVerify.challengeToken,
       lang: pendingVerify.lang,
       source: pendingVerify.source,
     });

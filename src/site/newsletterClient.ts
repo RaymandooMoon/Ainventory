@@ -329,7 +329,9 @@ export function readPendingNewsletterVerification(): PendingNewsletterVerificati
     if (!parsed || typeof parsed.email !== 'string') return null;
     const email = normalizeClientEmail(parsed.email);
     if (!email) return null;
-    if (typeof parsed.expiresAt !== 'number' || Date.now() >= parsed.expiresAt) {
+    // Keep the signed proof for the worker's resend grace period. The code still expires at expiresAt.
+    const resendGraceMs = parsed.challengeToken ? 10 * 60 * 1000 : 0;
+    if (typeof parsed.expiresAt !== 'number' || Date.now() >= parsed.expiresAt + resendGraceMs) {
       window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
       return null;
     }
@@ -683,6 +685,7 @@ export async function resendNewsletterVerification(
     readonly email: string;
     readonly lang: SiteLang;
     readonly source: NewsletterSource;
+    readonly challengeToken?: string;
   },
   options?: NewsletterRequestOptions
 ): Promise<NewsletterSubscribeResult> {
@@ -699,6 +702,7 @@ export async function resendNewsletterVerification(
     email,
     lang: params.lang,
     source: params.source,
+    challengeToken: params.challengeToken,
   };
 
   for (let i = 0; i < resendUrls.length; i += 1) {

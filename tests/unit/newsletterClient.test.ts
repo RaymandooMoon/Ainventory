@@ -4,6 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   getNewsletterErrorMessage,
+  readPendingNewsletterVerification,
+  writePendingNewsletterVerification,
   resendNewsletterVerification,
   resolveNewsletterEndpoints,
   subscribeToNewsletter,
@@ -57,6 +59,42 @@ describe('Newsletter Client Double Opt-In Resilience, CSV Export & Cloudflare Wo
     const local = resolveNewsletterEndpoints({}, 'localhost');
     assert.deepEqual(local.subscribeUrls, ['/api/newsletter/subscribe']);
     assert.deepEqual(local.verifyUrls, ['/api/newsletter/verify']);
+  });
+
+  it('can reopen a recently expired challenge to request a new code without extending verification', (t) => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    let saved: string | null = null;
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { sessionStorage: {
+      getItem: () => saved,
+      setItem: (_key: string, value: string) => { saved = value; },
+      removeItem: () => { saved = null; },
+    } } });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, 'window', descriptor);
+      else Reflect.deleteProperty(globalThis, 'window');
+    });
+    const pending = {
+      email: 'pending@example.com', lang: 'ko', source: 'site_modal', cooldownUntil: 0,
+      expiresAt: Date.now() - 1000, challengeToken: crypto.randomUUID(),
+    } as const;
+    writePendingNewsletterVerification(pending);
+    assert.equal(readPendingNewsletterVerification()?.expiresAt, pending.expiresAt);
+    writePendingNewsletterVerification({ ...pending, expiresAt: Date.now() - 601_000 });
+    assert.equal(readPendingNewsletterVerification(), null);
+  });
+
+  it('passes the pending challenge from the open form to the resend request', async () => {
+    const challengeToken = crypto.randomUUID();
+    const email = 'pending@example.com';
+    const bodies: unknown[] = [];
+    await resendNewsletterVerification({ email, lang: 'en', source: 'site_modal', challengeToken }, {
+      hostnameOverride: 'localhost',
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ ok: true, status: 'pending_verification', email }, { status: 202 });
+      },
+    });
+    assert.deepEqual(bodies, [{ email, lang: 'en', source: 'site_modal', challengeToken }]);
   });
 
   it('completes 2-step subscribe (pending_verification) -> verifyNewsletterEmail with hosted fallback', async () => {

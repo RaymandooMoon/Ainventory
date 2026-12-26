@@ -653,13 +653,18 @@ async function ensureD1NewsletterTable(db) {
   initializedD1Instances.add(db);
 }
 
-async function startD1Verification(db, { email, lang, source }) {
+function canResend(record) {
+  return record?.status === 'pending' && Boolean(String(record.consent_at || '').trim());
+}
+
+async function startD1Verification(db, { email, lang, source, isResend }) {
   await ensureD1NewsletterTable(db);
   const existing = await db
-    .prepare('SELECT id, status, verification_sent_at FROM newsletter_subscribers WHERE email = ?')
+    .prepare('SELECT id, status, consent_at, verification_sent_at FROM newsletter_subscribers WHERE email = ?')
     .bind(email)
     .first();
 
+  if (isResend && !canResend(existing)) return { ignored: true };
   if (existing && existing.status === 'subscribed') {
     await db
       .prepare("UPDATE newsletter_subscribers SET lang = ?, source = ?, updated_at = datetime('now') WHERE id = ?")
@@ -681,7 +686,16 @@ async function startD1Verification(db, { email, lang, source }) {
   return { existing, alreadySubscribed: false, cooldown: false };
 }
 
-async function saveD1PendingChallenge(db, existing, { email, lang, source, codeHash, tokenHash, nowIso, expiresIso }) {
+async function saveD1PendingChallenge(db, existing, { email, lang, source, codeHash, tokenHash, nowIso, expiresIso, isResend }) {
+  if (isResend) {
+    return db.prepare(
+      `UPDATE newsletter_subscribers
+       SET verification_code_hash = ?, verification_token_hash = ?,
+           verification_expires_at = ?, verification_sent_at = ?,
+           verification_fail_count = 0, updated_at = datetime('now')
+       WHERE id = ? AND status = 'pending' AND consent_at = ? AND verification_sent_at IS ?`
+    ).bind(codeHash, tokenHash, expiresIso, nowIso, existing.id, existing.consent_at, existing.verification_sent_at).run();
+  }
   if (existing) {
     return db
       .prepare(
@@ -818,15 +832,20 @@ async function checkKvBeforeChallenge(kv, email) {
   return { alreadySubscribed: false, cooldown: false, raw };
 }
 
-async function saveKvPendingChallenge(kv, existing, { email, lang, source, codeHash, tokenHash, nowIso, expiresIso }) {
+async function saveKvPendingChallenge(kv, existing, { email, lang, source, codeHash, tokenHash, nowIso, expiresIso, isResend }) {
   const key = `${KV_SUB_PREFIX}${email}`;
+  if (isResend) {
+    const current = await kv.get(key, 'json');
+    if (!canResend(current) || current.consent_at !== existing.consent_at ||
+        current.verification_sent_at !== existing.verification_sent_at) return false;
+  }
   const record = {
     ...(existing || {}),
     email,
-    lang,
-    source,
+    lang: isResend ? existing.lang : lang,
+    source: isResend ? existing.source : source,
     status: 'pending',
-    consent_at: nowIso,
+    consent_at: isResend ? existing.consent_at : nowIso,
     created_at: existing?.created_at || nowIso,
     updated_at: nowIso,
     verification_code_hash: codeHash,
@@ -836,6 +855,7 @@ async function saveKvPendingChallenge(kv, existing, { email, lang, source, codeH
     verification_fail_count: 0,
   };
   await kv.put(key, JSON.stringify(record));
+  return true;
 }
 
 async function verifyInKv(kv, { email, code, token }) {
@@ -1105,13 +1125,26 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
     const expiresIso = new Date(expiresMs).toISOString();
     const siteOrigin = resolveSiteOrigin(env);
 
+    const pendingResponse = (storage, challengeToken) => buildJsonResponse({
+      ok: true,
+      status: 'pending_verification',
+      email,
+      expiresInSec: Math.floor(OTP_TTL_MS / 1000),
+      cooldownSec: Math.floor(RESEND_COOLDOWN_MS / 1000),
+      storage,
+      delivery: 'email',
+      challengeToken,
+    }, 202, request, env);
+
     // Tier 1: Cloudflare D1
     if (hasD1) {
       const check = await startD1Verification(env.NEWSLETTER_DB, {
         email,
         lang,
         source,
+        isResend,
       });
+      if (isResend && (check.ignored || check.cooldown)) return pendingResponse('d1');
       if (check.alreadySubscribed) {
         return buildJsonResponse({ ok: true, status: 'already_subscribed', email, storage: 'd1' }, 200, request, env);
       }
@@ -1139,8 +1172,9 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
       const db = env.NEWSLETTER_DB;
       try {
         const saved = await saveD1PendingChallenge(db, check.existing, {
-          email, lang, source, codeHash, tokenHash, nowIso, expiresIso,
+          email, lang, source, codeHash, tokenHash, nowIso, expiresIso, isResend,
         });
+        if (isResend && saved.meta?.changes === 0) return pendingResponse('d1');
         if (saved.meta?.changes !== 1) throw new Error('Challenge not saved');
       } catch {
         return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
@@ -1159,6 +1193,7 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         } catch {
           // Cleanup is best effort. Preserve the delivery error.
         }
+        if (isResend) return pendingResponse('d1');
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1167,25 +1202,13 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         );
       }
 
-      return buildJsonResponse(
-        {
-          ok: true,
-          status: 'pending_verification',
-          email,
-          expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-          cooldownSec: Math.floor(RESEND_COOLDOWN_MS / 1000),
-          storage: 'd1',
-          delivery: 'email',
-        },
-        202,
-        request,
-        env
-      );
+      return pendingResponse('d1');
     }
 
     // Tier 2: Cloudflare KV
     if (hasKv) {
       const check = await checkKvBeforeChallenge(env.NEWSLETTER_KV, email);
+      if (isResend && (!canResend(check.raw) || check.cooldown)) return pendingResponse('kv');
       if (check.alreadySubscribed) {
         return buildJsonResponse({ ok: true, status: 'already_subscribed', email, storage: 'kv' }, 200, request, env);
       }
@@ -1212,9 +1235,10 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
       ]);
       const kv = env.NEWSLETTER_KV;
       try {
-        await saveKvPendingChallenge(kv, check.raw, {
-          email, lang, source, codeHash, tokenHash, nowIso, expiresIso,
+        const saved = await saveKvPendingChallenge(kv, check.raw, {
+          email, lang, source, codeHash, tokenHash, nowIso, expiresIso, isResend,
         });
+        if (!saved) return pendingResponse('kv');
       } catch {
         return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
       }
@@ -1237,6 +1261,7 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         } catch {
           // Cleanup is best effort. Preserve the delivery error.
         }
+        if (isResend) return pendingResponse('kv');
         return buildJsonResponse(
           { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
           502,
@@ -1245,25 +1270,25 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
         );
       }
 
-      return buildJsonResponse(
-        {
-          ok: true,
-          status: 'pending_verification',
-          email,
-          expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-          cooldownSec: Math.floor(RESEND_COOLDOWN_MS / 1000),
-          storage: 'kv',
-          delivery: 'email',
-        },
-        202,
-        request,
-        env
-      );
+      return pendingResponse('kv');
     }
 
     // Tier 3A: Edge HMAC-SHA256 Signed Verification Challenge (Zero DB binding required!)
+    const secret = resolveSigningSecret(env);
+    const proof = isResend ? await verifyEdgeToken('nlc1', body.challengeToken, secret) : null;
+    // Match the response shape without granting a usable proof to an unconsented request.
+    const neutralResend = async () => pendingResponse('edge_hmac', await signEdgeToken('nlc1', {
+      e: email, l: lang, s: source, n: generateRandomHex(12), exp: expiresMs,
+      h: generateRandomHex(32), v: generateRandomHex(32),
+    }, generateRandomHex(32)));
+    // Allow one extra OTP lifetime to request a new code. Verification still checks exp.
+    if (isResend && (!proof || proof.e !== email || !proof.n || !proof.h ||
+        !Number.isFinite(proof.exp) || nowMs > proof.exp + OTP_TTL_MS || consumedEdgeNonces.has(proof.n))) {
+      return neutralResend();
+    }
     const cooldown = checkResendCooldown(email, nowMs);
     if (!cooldown.allowed) {
+      if (isResend) return pendingResponse('edge_hmac', body.challengeToken);
       return buildJsonResponse(
         {
           ok: false,
@@ -1283,17 +1308,25 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
       return buildJsonResponse({ ok: false, code: 'NEWSLETTER_STORAGE_FAILED' }, 503, request, env);
     }
 
-    const secret = resolveSigningSecret(env);
+    // Bind the challenge to the last opt-out without exposing that date to the browser.
+    const consentVersion = (nonce) => hmacHex(secret, `${nonce}:${sync.data.unsubscribedAt || ''}`);
+    if (isResend && (sync.data.subscribed || (proof.v
+      ? proof.v !== await consentVersion(proof.n)
+      : parseIsoMs(sync.data.unsubscribedAt) >= proof.exp - OTP_TTL_MS))) {
+      return neutralResend();
+    }
     const nonce = generateRandomHex(12);
+    const version = await consentVersion(nonce);
     const saltedCodeHash = await sha256Hex(`${email}:${code}:${nonce}`);
     const [challengeToken, linkToken] = await Promise.all([
-      signEdgeToken('nlc1', { e: email, l: lang, s: source, n: nonce, exp: expiresMs, h: saltedCodeHash }, secret),
+      signEdgeToken('nlc1', { e: email, l: lang, s: source, n: nonce, exp: expiresMs, h: saltedCodeHash, v: version }, secret),
       signEdgeToken('nlv1', { e: email, l: lang, s: source, n: nonce, exp: expiresMs, m: 'link' }, secret),
     ]);
 
     const verifyUrl = `${siteOrigin}/?nl_verify=${encodeURIComponent(linkToken)}&email=${encodeURIComponent(email)}`;
     const mail = await sendEdgeVerificationEmail({ email, lang, code, verifyUrl }, env, fetchImpl);
     if (!mail.sent) {
+      if (isResend) return pendingResponse('edge_hmac', body.challengeToken);
       return buildJsonResponse(
         { ok: false, error: '인증 메일 발송에 실패했습니다. 잠시 후 다시 시도해 주세요.', code: 'EMAIL_SEND_FAILED' },
         502,
@@ -1305,21 +1338,7 @@ async function handleNewsletterSubscribeOrResend(request, env, _ctx, fetchImpl, 
     markResendCooldown(email, nowMs);
     edgeVerifyFails.delete(nonce);
 
-    return buildJsonResponse(
-      {
-        ok: true,
-        status: 'pending_verification',
-        email,
-        expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-        cooldownSec: Math.floor(RESEND_COOLDOWN_MS / 1000),
-        challengeToken,
-        storage: 'edge_hmac',
-        delivery: 'email',
-      },
-      202,
-      request,
-      env
-    );
+    return pendingResponse('edge_hmac', challengeToken);
   }
 
   // Tier 3B: Transparent proxy to Render Express backend (when RESEND_API_KEY lives on Render)
@@ -1880,7 +1899,7 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
         { email, ...(sig ? { sig } : {}), ...(ts ? { ts } : {}) },
         env,
         fetchImpl,
-        { ...authForwardHeaders, 'X-Newsletter-Notify-Handled': '1' }
+        authForwardHeaders
       );
       if (!upstream.ok || upstream.data?.ok !== true || upstream.data.status !== 'unsubscribed') {
         return buildJsonResponse(
@@ -1890,7 +1909,6 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
           env
         );
       }
-      schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'upstream' }, env, fetchImpl));
       return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
     }
 
@@ -1947,18 +1965,17 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
       { email },
       env,
       fetchImpl,
-      { ...authForwardHeaders, 'X-Newsletter-Notify-Handled': '1' }
+      hasD1 || hasKv ? { ...authForwardHeaders, 'X-Newsletter-Notify-Handled': '1' } : authForwardHeaders
     );
     if (upstream.ok && upstream.data?.ok === true && upstream.data.status === 'unsubscribed') {
-      if (hasD1) await unsubscribeInD1(env.NEWSLETTER_DB, email);
-      else if (hasKv) await unsubscribeInKv(env.NEWSLETTER_KV, email);
-      schedule(
-        dispatchEdgeNotifications(
-          { type: 'unsubscribed', email, storage: hasD1 ? 'd1' : hasKv ? 'kv' : 'upstream' },
-          env,
-          fetchImpl
-        )
-      );
+      if (hasD1 || hasKv) {
+        const result = hasD1
+          ? await unsubscribeInD1(env.NEWSLETTER_DB, email)
+          : await unsubscribeInKv(env.NEWSLETTER_KV, email);
+        if (result.changed) {
+          schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: hasD1 ? 'd1' : 'kv' }, env, fetchImpl));
+        }
+      }
       return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
     }
     if (
@@ -2036,15 +2053,8 @@ async function handleNewsletterUnsubscribe(request, env, ctx, fetchImpl) {
     );
   }
 
-  const upstream = await forwardNewsletterToUpstream(
-    'unsubscribe',
-    { email },
-    env,
-    fetchImpl,
-    { 'X-Newsletter-Notify-Handled': '1' }
-  );
+  const upstream = await forwardNewsletterToUpstream('unsubscribe', { email }, env, fetchImpl);
   if (upstream.ok && upstream.data?.ok === true && upstream.data.status === 'unsubscribed') {
-    schedule(dispatchEdgeNotifications({ type: 'unsubscribed', email, storage: 'upstream' }, env, fetchImpl));
     return buildJsonResponse({ ok: true, status: 'unsubscribed' }, 200, request, env);
   }
   if (

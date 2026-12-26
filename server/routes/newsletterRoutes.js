@@ -454,9 +454,13 @@ export function registerNewsletterRoutes(router, deps) {
     const rawSource = typeof body.source === 'string' ? body.source.trim() : 'site_modal';
     const source = NEWSLETTER_ALLOWED_SOURCES.has(rawSource) ? rawSource : 'site_modal';
     const existing = await db
-      .prepare('SELECT id FROM newsletter_subscribers WHERE email = ?')
+      .prepare('SELECT id, status, unsubscribed_at FROM newsletter_subscribers WHERE email = ?')
       .get(email);
-    if (checkOnly) return res.json({ ok: true, status: 'ready' });
+    if (checkOnly) return res.json({
+      ok: true, status: 'ready',
+      subscribed: existing?.status === 'subscribed',
+      unsubscribedAt: existing?.unsubscribed_at || null,
+    });
     if (existing) {
       await db
         .prepare(

@@ -16,6 +16,7 @@ import {
   isFutureWornDisallowed,
   isValidIsoCalendarDate,
 } from '../shared/calendarDateRules.js';
+import { mergeGarmentDetails } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
@@ -3364,7 +3365,9 @@ export async function applyOptimisticLocalMutation(
         const nextRecord = next as unknown as Record<string, unknown>;
         for (const key of patchableExtraKeys) {
           if (body[key] !== undefined) {
-            nextRecord[key] = body[key];
+            nextRecord[key] = key === 'garment_details'
+              ? mergeGarmentDetails(nextRecord[key], body[key])
+              : body[key];
           }
         }
         updatedGarment = next;
