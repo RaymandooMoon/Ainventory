@@ -269,5 +269,41 @@ describe('Outdoor Celestial Sky System & Weather Glass Stage HUD Parity', () => 
     for (const phase of ['night', 'day']) {
       assert.ok(reach(phase) <= Math.min(clips[1].up, clips[1].down), phase);
     }
+    // Each phase's glow must sit where its cut is centred.
+    for (const [phase, centre] of [
+      ['sunset', '--celestial-horizon-y'],
+      ['sunrise', '--celestial-horizon-y'],
+      ['night', '--celestial-y'],
+      ['day', '--celestial-y'],
+    ]) {
+      const rule = css.match(
+        new RegExp(`\\.is-phase-${phase} \\.atelier-celestial-horizon-bloom \\{([^}]*background[^}]*)\\}`)
+      )![1];
+      for (const m of rule.matchAll(/ellipse \S+ \S+ at \S+(?: \d+%\))? var\((--[a-z-]+)/g)) {
+        assert.equal(m[1], centre, phase);
+      }
+    }
+
+    // Sky colour: cut exactly where its mask has become clear.
+    const grade = css.match(/\.atelier-celestial-sky-grade \{([^}]*)\}/)![1];
+    const gradeCut = grade.match(/clip-path: inset\(0 0 calc\((\d+)% - var\(--celestial-sky-bottom/);
+    const maskEnd = grade.match(/transparent calc\(var\(--celestial-sky-bottom, \d+%\) \+ (\d+)%\)/);
+    assert.ok(gradeCut && maskEnd);
+    assert.ok(100 - Number(gradeCut[1]) >= Number(maskEnd[1]));
+
+    // Ground light: cut above the first row any phase paints.
+    const groundCut = css.match(
+      /ground-bounce \{[^}]*?clip-path: inset\(min\((\d+)%, calc\(var\(--celestial-horizon-y, \d+%\) \+ (\d+)%\)\) 0 0 0\)/
+    );
+    assert.ok(groundCut);
+    const grounds = [...css.matchAll(/ \.atelier-celestial-ground-bounce \{([^}]*background[^}]*)\}/g)];
+    assert.equal(grounds.length, 3);
+    for (const [, body] of grounds) {
+      const start = body.match(/transparent calc\(var\(--celestial-horizon-y, \d+%\) \+ (\d+)%\)/);
+      assert.ok(start && Number(groundCut[2]) <= Number(start[1]));
+      for (const m of body.matchAll(/ellipse \S+ ([\d.]+)% at var\([^)]*\) ([\d.]+)%[\s\S]*?transparent ([\d.]+)%/g)) {
+        assert.ok(Number(groundCut[1]) <= Number(m[2]) - (Number(m[1]) * Number(m[3])) / 100);
+      }
+    }
   });
 });

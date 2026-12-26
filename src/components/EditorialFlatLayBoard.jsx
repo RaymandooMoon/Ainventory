@@ -883,22 +883,26 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
             ? null
             : prev
       );
-      return;
     }
-    const img = aiImgRef.current;
-    if (img?.complete && img.naturalWidth >= 16) {
-      measureAiImageEl(img, aiImageUrl);
-    }
-  }, [aiImageUrl, measureAiImageEl, relightIdentityKey]);
+  }, [aiImageUrl, relightIdentityKey]);
 
-  // First measurement of a picture: the figure takes its real size before the next paint and
-  // without the resize animation, which is for changes the member makes.
+  // While nothing is measured yet the figure stands at a default size. The first measurement
+  // replaces it before the next paint and without the resize animation, which is for changes
+  // the member makes. A turn to another angle keeps the last size and its animation.
+  const hasMeasuredSizeRef = useRef(false);
   const settleAiImageSize = useCallback(
     (img, src) => {
+      if (hasMeasuredSizeRef.current) {
+        measureAiImageEl(img, src);
+        return;
+      }
       img.style.transition = 'none';
-      flushSync(() => measureAiImageEl(img, src));
-      img.getBoundingClientRect();
-      img.style.transition = '';
+      try {
+        flushSync(() => measureAiImageEl(img, src));
+        img.getBoundingClientRect();
+      } finally {
+        img.style.transition = '';
+      }
     },
     [measureAiImageEl]
   );
@@ -906,7 +910,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
   // The load event waits its turn behind whatever keeps the page busy, and until then the
   // figure would stand at the default size. Look in every frame instead of waiting for it.
   useLayoutEffect(() => {
-    if (!aiImageUrl || typeof requestAnimationFrame !== 'function') return undefined;
+    if (!hasAiImage || !aiImageUrl || typeof requestAnimationFrame !== 'function') return undefined;
     let frame = 0;
     const tick = () => {
       const img = aiImgRef.current;
@@ -919,7 +923,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [aiImageUrl, settleAiImageSize]);
+  }, [aiImageUrl, hasAiImage, settleAiImageSize]);
 
   useEffect(() => {
     if (!canPinchZoom) {
@@ -969,6 +973,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     (aiContentBounds.src === aiImageUrl || aiContentBounds.identityKey === relightIdentityKey)
       ? aiContentBounds
       : null);
+  hasMeasuredSizeRef.current = Boolean(activeContentBounds);
 
   const floorPlacement = useMemo(
     () =>
