@@ -262,6 +262,27 @@ function normalizeUrlForExactPageCompare(rawUrl) {
   }
 }
 
+const SEARCH_REDIRECT_PREFIX = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/';
+const SITE_NAME_PATTERN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
+
+/**
+ * Google Search answers name a source by a Google redirect address, with the site's domain as
+ * its title. Such a source can only say that the search saw this site; the page itself is read
+ * and compared with the tag later, before anything counts as official.
+ */
+function isSearchSourceForUrl(source, productUrl) {
+  if (source.uri === productUrl) return true;
+  if (!source.uri.startsWith(SEARCH_REDIRECT_PREFIX)) return false;
+  const site = source.title.toLowerCase().replace(/^www\./, '');
+  if (!SITE_NAME_PATTERN.test(site)) return false;
+  try {
+    const host = new URL(productUrl).hostname.toLowerCase().replace(/^www\./, '');
+    return host === site || host.endsWith(`.${site}`);
+  } catch {
+    return false;
+  }
+}
+
 function isBrandOrShopDomain(urlStr, brandCandidates = []) {
   let hostname = '';
   try {
@@ -583,7 +604,7 @@ export function verifyOfficialCandidateMatch({
   // Do not fall back to the first search source when the candidate omits product_page_url.
   const matchedSource =
     rawProductUrl && rawProductUrl.startsWith('https://')
-      ? sourceEntries.find((s) => s.uri === rawProductUrl) || null
+      ? sourceEntries.find((s) => isSearchSourceForUrl(s, rawProductUrl)) || null
       : null;
   const urlGrounded = Boolean(matchedSource);
   const primaryUrl = matchedSource ? rawProductUrl : '';

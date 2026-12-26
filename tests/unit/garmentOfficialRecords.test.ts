@@ -221,6 +221,39 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
     assert.equal(noIdOnPage.identifier_matched, false);
   });
 
+  it('accepts the redirect sources that Google Search really returns, and still needs the page', () => {
+    const redirect = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC-1';
+    const check = (productPageUrl: string, title: string, uri = redirect, sourceText = '품번: AB-123') =>
+      verifyOfficialCandidateMatch({
+        parsed: { product_page_url: productPageUrl, product_code: 'AB-123', color_name: '블랙' },
+        tagInfo: { brand: 'TAGBRAND', product_code: 'AB-123', color_name: '블랙' },
+        sources: [{ uri, title }],
+        sourceText,
+      }) as Record<string, any>;
+
+    const page = 'https://www.tagbrand.com/item/AB-123';
+    const found = check(page, 'tagbrand.com');
+    assert.equal(found.url_grounded, true);
+    assert.equal(found.primary_url, page);
+    assert.equal(found.confirmed, true);
+    assert.equal(check('https://kr.tagbrand.com/item/AB-123', 'tagbrand.com').confirmed, true);
+
+    // The site alone proves nothing: the page has to show the code.
+    assert.equal(check(page, 'tagbrand.com', redirect, 'TAGBRAND shirt').confirmed, false);
+
+    assert.equal(check('https://nottagbrand.com/item/AB-123', 'tagbrand.com').url_grounded, false);
+    assert.equal(check('https://tagbrand.com.shop.example/AB-123', 'tagbrand.com').url_grounded, false);
+    assert.equal(check(page, 'TAGBRAND shirt').url_grounded, false);
+    assert.equal(check(page, 'com').url_grounded, false);
+    // A site name counts only from Google's own redirect address.
+    assert.equal(check(page, 'tagbrand.com', 'https://blog.example/post').url_grounded, false);
+    assert.equal(
+      check(page, 'tagbrand.com', 'https://vertexaisearch.cloud.google.com.example/grounding-api-redirect/a')
+        .url_grounded,
+      false
+    );
+  });
+
   it('flags mismatched or missing candidate product_code, barcode, or colorway when tag knows them', () => {
     const codeMismatch = verifyOfficialCandidateMatch({
       parsed: {
