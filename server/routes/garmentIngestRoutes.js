@@ -19,6 +19,11 @@ import {
   isWishlistClosetKey,
   withClosetWrite,
 } from '../closetService.js';
+import {
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  hasLiveAiProcessingConsent,
+} from '../aiProcessingConsent.js';
 import db from '../db.js';
 import { analyzeShoppingCandidate } from '../engine.js';
 import {
@@ -68,6 +73,14 @@ export function registerGarmentIngestRoutes(router, deps) {
     checkRateLimit,
     MAX_GARMENT_WRITES_PER_WINDOW,
   } = deps;
+
+  const requireLiveAiConsent = async (req, res, next) => {
+    if (!(await hasLiveAiProcessingConsent(db, req.user?.id))) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+    }
+    return next();
+  };
 
   // Selective Sample Import into Authorized Closet (Requirement 8.a)
   router.post(
@@ -174,6 +187,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/vision-analyze',
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 AI 의류 사진 분석을 사용할 수 없습니다.'),
+    requireLiveAiConsent,
     async (req, res) => {
     // Onboarding demo visitors share one bucket, as the single shared demo account did.
     const rate = checkRateLimit(
@@ -216,6 +230,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/web-lookup',
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 외부 의류 웹 조회를 사용할 수 없습니다.'),
+    requireLiveAiConsent,
     async (req, res) => {
     const rate = checkRateLimit(
       `garmentweblookup:${req.user?.id || req.ip || 'local'}`,
@@ -262,6 +277,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/studio-cutout',
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 AI 스튜디오 배경 제거를 사용할 수 없습니다.'),
+    requireLiveAiConsent,
     async (req, res) => {
     const rate = checkRateLimit(
       `garmentcutout:${req.user?.id || req.ip || 'local'}`,
@@ -346,6 +362,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/tag-inspect',
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 택·바코드 공식 조회를 사용할 수 없습니다.'),
+    requireLiveAiConsent,
     async (req, res) => {
       const rate = checkRateLimit(
         `garmenttaginspect:${req.user?.id || req.ip || 'local'}`,
@@ -389,6 +406,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/url-ingest',
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 쇼핑몰 링크 조회를 사용할 수 없습니다.'),
+    requireLiveAiConsent,
     async (req, res) => {
       const rate = checkRateLimit(
         `garmenturlingest:${req.user?.id || req.ip || 'local'}`,
@@ -426,6 +444,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/screenshot-ingest',
     requireStrictUserAuth,
     requirePermission('vision:analyze', '사이트 데모 권한에서는 쇼핑몰 캡처 분석을 사용할 수 없습니다.'),
+    requireLiveAiConsent,
     async (req, res) => {
       const rate = checkRateLimit(
         `garmentshot:${req.user?.id || req.ip || 'local'}`,

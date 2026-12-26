@@ -6,6 +6,7 @@
  */
 
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { AI_CONSENT_REQUIRED_CODE } from './aiProcessingConsent.js';
 import { sendClosetInviteEmail } from './closetInviteEmail.js';
 import {
   INVITATION_TTL_DAYS,
@@ -350,6 +351,7 @@ export function mountClosetRoutes(router, deps) {
       let resolvedPurchaseDate = String(req.body?.purchaseDate || req.body?.purchase_date || '').trim();
       let resolvedPurchaseStore = String(req.body?.purchaseStore || req.body?.purchase_store || '').trim();
       let xpAward = null;
+      let receiptConsentMissing = false;
       /** @type {string[]} */
       const newlyUploadedUrls = [];
       let result;
@@ -429,6 +431,8 @@ export function mountClosetRoutes(router, deps) {
             receiptImageData: rawReceiptData,
             purchaseStore: resolvedPurchaseStore,
             purchaseDate: resolvedPurchaseDate,
+            db,
+            userId: req.user?.id,
           });
           if (!receiptOutcome.ok) {
             return res.status(receiptOutcome.status || 400).json(receiptOutcome);
@@ -452,9 +456,10 @@ export function mountClosetRoutes(router, deps) {
           if (!resolvedPurchaseDate && receiptOutcome.purchaseDate) {
             resolvedPurchaseDate = receiptOutcome.purchaseDate;
           }
+          receiptConsentMissing = receiptOutcome.meta?.inspectionMode === 'consent_missing';
           ownershipProof = {
             method: 'receipt',
-            verifiedAt: new Date().toISOString(),
+            verifiedAt: receiptConsentMissing ? null : new Date().toISOString(),
             receiptUrl,
             receiptMeta: receiptOutcome.meta,
           };
@@ -489,6 +494,18 @@ export function mountClosetRoutes(router, deps) {
           .json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
       }
 
+      if (receiptConsentMissing && result?.garment?.id) {
+        // closetService defaults null verifiedAt to now, so clear it explicitly for unconsented receipts.
+        await db
+          .prepare(
+            'UPDATE garments SET receipt_verified_at = NULL, possession_verified = 0 WHERE id = ?'
+          )
+          .run(result.garment.id);
+        result.garment =
+          (await db.prepare('SELECT * FROM garments WHERE id = ?').get(result.garment.id)) ||
+          result.garment;
+      }
+
       if (ownershipProof?.method === 'live_camera') {
         try {
           xpAward = await awardProgressionXp(db, {
@@ -506,6 +523,12 @@ export function mountClosetRoutes(router, deps) {
         ok: true,
         garment: parseGarmentRow(result.garment),
         ownershipProofMethod: ownershipProof.method,
+        ...(receiptConsentMissing
+          ? {
+              inspectionMode: 'consent_missing',
+              aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+            }
+          : {}),
         ...(xpAward ? { xpAward } : {}),
       });
     }

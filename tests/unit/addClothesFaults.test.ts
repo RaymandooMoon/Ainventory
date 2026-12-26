@@ -83,7 +83,7 @@ describe('AddGarmentModal registration faults', () => {
     assert.equal((afterApi.match(/if \(isStale\(\)\) return null;/g) || []).length, 4);
     assert.match(
       lookupBlock,
-      /catch \{\s*if \(isStale\(\)\) return null;\s*setWebLookupStatus\('idle'\);/
+      /catch \(err\) \{\s*if \(isStale\(\)\) return null;[\s\S]*?setWebLookupStatus\('idle'\);/
     );
   });
 

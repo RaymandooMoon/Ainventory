@@ -381,8 +381,18 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
       )
       .run(userId, encryptCredentialSecret(syntheticOrKey, encEnv, `user:${userId}:openrouter`), nowIso, nowIso);
 
-    const look1Candidates = makeCandidates('C', 600);
-    const look2Candidates = makeCandidates('D', 700);
+    const withOwner = (candidates: ReturnType<typeof makeCandidates>) =>
+      candidates.map((cand) => ({
+        ...cand,
+        items: cand.items.map((item) => ({ ...item, owner_user_id: userId })),
+        loadoutBySlot: {
+          outer: { ...cand.loadoutBySlot.outer, owner_user_id: userId },
+          top: { ...cand.loadoutBySlot.top, owner_user_id: userId },
+          bottom: { ...cand.loadoutBySlot.bottom, owner_user_id: userId },
+        },
+      }));
+    const look1Candidates = withOwner(makeCandidates('C', 600));
+    const look2Candidates = withOwner(makeCandidates('D', 700));
     const calledUrls: string[] = [];
 
     const httpFailFetch = async (url: string) => {
