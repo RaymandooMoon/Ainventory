@@ -158,6 +158,8 @@ describe('Resume page at /ceo/', () => {
     // one scene at a time: the clothes scenes wait while beads or the big metal move, and the metal keeps its picture while they draw
     assert.ok(metal.includes('own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()'));
     assert.ok(metal.includes("t.j=j;t.e=0;t.k='';") && metal.includes("t.e=1;t.k=''}continue}") && metal.includes('if(yields&&!mv&&t.k===look)continue;'), 'a canvas laid anew is always drawn');
+    assert.match(metal, /t\.c\.height=h\}t\.k='';/, 'a canvas of a new size is drawn again');
+    assert.ok(metal.includes('const coarse=!!window.TOUCH||') && source.includes('P=window.TOUCH=window.STILL'), 'a tablet with a trackpad gets the limits of a tablet');
     for (const f of ['inv-a-m.js', 'inv-b-m.js']) assert.ok(fs.readFileSync(path.join(DIR, 'js', f), 'utf8').includes('!window.__metal?.own'));
     assert.ok(metal.includes("QKEY=V2?'ceo:qstepv2':"), 'the step B fell to is not carried over');
     assert.ok(metal.includes('if(WORLD&&!V2){const w=root.clientWidth'), 'no height limit');

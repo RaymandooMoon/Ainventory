@@ -113,7 +113,7 @@ const WORLD=!!window.WORLD,WA=5.8e6,KQ=+(/[?&]k=([\d.]+)/.exec(location.search)|
 /* phones, and ?3d=1&card=b&v=2 anywhere: the page-tall picture cut into a few short canvases that lie in the page, so the page scrolls them with the text.
    Only those at the window are kept and drawn, each at up to 2.5 pixels a CSS pixel; one that has left the window is laid where the reader is going. */
 const V2=WORLD&&root.classList.contains('cb')&&!!window.BEADV2,KV=+(/[?&]k=([\d.]+)/.exec(location.search)||[])[1]||2.5;
-const coarse=matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=V2?coarse?[1,1,1,.9,.8,.7,.6,.5]:[1,1,1,.9,.8,.8,.8,.8]:[1,1,1,.85,.72,.6,.5,.5],QKEY=V2?'ceo:qstepv2':WORLD?'ceo:qstep3d':'ceo:qstep',lvl0=innerWidth>899?2:1;
+const coarse=!!window.TOUCH||matchMedia('(pointer:coarse)').matches,maxA=coarse?1.6e6:5e6,QMAX=innerWidth>899?7:6,QS=V2?coarse?[1,1,1,.9,.8,.7,.6,.5]:[1,1,1,.9,.8,.8,.8,.8]:[1,1,1,.85,.72,.6,.5,.5],QKEY=V2?'ceo:qstepv2':WORLD?'ceo:qstep3d':'ceo:qstep',lvl0=innerWidth>899?2:1;
 /* slower than this at the last step, the still pictures come back: 24 a second on phones */
 const FLOOR=V2&&coarse?41.7:90;
 let qStep=0;try{const v=+sessionStorage.getItem(QKEY);if(v>0&&v<=QMAX)qStep=v|0}catch(e){}
@@ -137,7 +137,7 @@ let yields=false,own=false,barKey='';
 const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.()};
 const lay=vh=>{const ts=Math.ceil(vh/12)*4,n=Math.ceil(vh/ts)+2,w=Math.round(W*K),h=ts*K;if(!pt)pt=be.to(pc);
  while(TL.length<n){const c=document.createElement('canvas');c.style.cssText='position:absolute;left:0;top:-9999px';box.append(c);TL.push(Object.assign(be.to(c),{j:-9}))}
- for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w)t.c.width=w;if(t.c.height!==h)t.c.height=h;t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
+ for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w||t.c.height!==h){t.c.width=w;t.c.height=h}t.k='';/* new sizes clear the picture, and a new width moves the beads */t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
 /* another back end needs new canvases: one canvas takes one kind of picture only */
 const unlay=()=>{TL.forEach(t=>{t.c.width=0;t.c.height=0;t.c.remove()});TL=[];TS=0;if(pt){pc.width=0;pc.height=0;const n=pc.cloneNode();pc.replaceWith(n);pc=n;pt=null}};
 let G=null,started=false;
@@ -405,6 +405,7 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
  last=n;sy=scrollY;run+=Math.min(.1,raw/1000);need=false;info=frame(dt);
  if(hasLast&&wasBig&&info.big)stepQ(n,raw);else goodSince=0};
 requestAnimationFrame(loop);
+matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change',e=>{if(e.matches&&!dead)stop()});
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
 const reveil=()=>{if(NEW&&G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
