@@ -11,6 +11,7 @@ import {
   DEFAULT_STAGE_BACKGROUND_ID,
   DEMO_CYBERPUNK_LIGHTING_INTENSITY,
   DUPLICATE_REFUND_I,
+  ECONOMY_STORAGE_KEY,
   STAGE_BACKGROUNDS,
   STORE_DRAW_COST_I,
   STORE_MULTI_DRAW_COST_I,
@@ -25,16 +26,26 @@ import {
   getEligibleGachaPool,
   getStageTierRank,
   hasFreeDailyDrawRemaining,
+  hasOwnedStoredEconomyState,
   isPlusStageTier,
   isPlusTierEligibleForDraw,
+  loadStoredEconomyState,
   normalizeEconomyState,
   pickWeightedStageBackground,
   resolveSynthesisPrismTier,
   rollBackgroundGacha,
   rollBackgroundGachaMulti,
+  saveStoredEconomyState,
   shiftDateKeyDays,
   tierToCssSlug,
 } from '../../src/utils/stageBackgroundCatalog.ts';
+import {
+  DEVICE_LEGACY_ADOPTED_OWNER_STORAGE_KEY,
+  DEVICE_OWNER_STORAGE_KEY,
+  GUEST_DEVICE_OWNER_ID,
+  getCurrentDeviceMemberId,
+  setCurrentDeviceMemberId,
+} from '../../src/services/deviceOwner.ts';
 import {
   applyDemoStageBackgroundEquip,
   applyDemoStageLightingPatch,
@@ -43,6 +54,7 @@ import {
   executeMemberEconomyTx,
   formatEconomyTxErrorMessage,
   formatStageEquippedToast,
+  hydrateMemberEconomyFromCloud,
   isMemberEconomySyncEligible,
   resolveInitialStudioEconomyState,
   resolveStudioDefaultLightingIntensity,
@@ -1076,5 +1088,527 @@ describe('Draw results wait for server confirmation', () => {
     const craftedIdx = fallbackSrc.indexOf('if (entry.craftedPrismTier !== null)');
     const newIdx = fallbackSrc.indexOf('if (entry.isNewUnlock)');
     assert.ok(craftedIdx > -1 && newIdx > craftedIdx);
+  });
+});
+
+describe('Store state stays bound to the current device member', () => {
+  function createMemoryStorage(initial: Record<string, string> = {}) {
+    const map = new Map<string, string>(Object.entries(initial));
+    return {
+      getItem: (key: string) => (map.has(key) ? map.get(key)! : null),
+      setItem: (key: string, value: string) => {
+        map.set(key, String(value));
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+      clear: () => {
+        map.clear();
+      },
+      getRaw: (key: string) => (map.has(key) ? map.get(key)! : null),
+    };
+  }
+
+  function withEconomyBrowserEnv(
+    initial: Record<string, string>,
+    fn: (ctx: {
+      storage: ReturnType<typeof createMemoryStorage>;
+      events: Array<{ type: string; detail?: unknown }>;
+    }) => void | Promise<void>
+  ): Promise<void> {
+    const storage = createMemoryStorage(initial);
+    const events: Array<{ type: string; detail?: unknown }> = [];
+    const prevWindowDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const prevMember = getCurrentDeviceMemberId();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: storage,
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        localStorage: storage,
+        dispatchEvent: (ev: Event) => {
+          events.push({ type: ev.type, detail: (ev as CustomEvent).detail });
+          return true;
+        },
+      },
+    });
+    const restore = () => {
+      setCurrentDeviceMemberId(prevMember);
+      if (prevLocalStorageDesc) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorageDesc);
+      } else {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+      if (prevWindowDesc) {
+        Object.defineProperty(globalThis, 'window', prevWindowDesc);
+      } else {
+        delete (globalThis as { window?: unknown }).window;
+      }
+    };
+    return Promise.resolve()
+      .then(() => fn({ storage, events }))
+      .finally(restore);
+  }
+
+  it('(1) loads state only for its owner while signed-out and sample use keep their own state', async () => {
+    await withEconomyBrowserEnv({}, ({ storage }) => {
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      const memberA = normalizeEconomyState({
+        ...createInitialEconomyState(),
+        iBalance: 250,
+        unlockedIds: [DEFAULT_STAGE_BACKGROUND_ID, 's_grand_paris_atelier'],
+        ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 3, s_grand_paris_atelier: 1 },
+        guaranteedPrisms: { B: 2, A: 1, S: 0 },
+        totalDraws: 7,
+        lastFreeDrawDate: '2026-12-26',
+        version: 5,
+      });
+      const savedA = saveStoredEconomyState(memberA);
+      assert.equal('ownerId' in savedA, false);
+      const rawA = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as { ownerId?: string };
+      assert.equal(rawA.ownerId, '101');
+
+      const loadedA = loadStoredEconomyState();
+      assert.equal(loadedA.iBalance, 250);
+      assert.equal(loadedA.unlockedIds.includes('s_grand_paris_atelier'), true);
+      assert.deepEqual(loadedA.guaranteedPrisms, { B: 2, A: 1, S: 0 });
+      assert.equal(loadedA.totalDraws, 7);
+
+      setCurrentDeviceMemberId('202');
+      const loadedB = loadStoredEconomyState();
+      assert.deepEqual(loadedB, createInitialEconomyState());
+
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      const loadedGuestOnMemberDevice = loadStoredEconomyState();
+      assert.deepEqual(loadedGuestOnMemberDevice, createInitialEconomyState());
+
+      // Cross-tab owner change hides the previous tab member's stored state.
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      assert.deepEqual(loadStoredEconomyState(), createInitialEconomyState());
+    });
+
+    const legacyGuestRaw = JSON.stringify({
+      ...createInitialEconomyState(),
+      iBalance: 80,
+      totalDraws: 3,
+      unlockedIds: [DEFAULT_STAGE_BACKGROUND_ID, 'b_seoul_cafe_terrace'],
+    });
+    await withEconomyBrowserEnv({ [ECONOMY_STORAGE_KEY]: legacyGuestRaw }, ({ storage }) => {
+      setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+      const guestLoaded = loadStoredEconomyState();
+      assert.equal(guestLoaded.iBalance, 80);
+      assert.equal(guestLoaded.totalDraws, 3);
+      assert.equal(guestLoaded.unlockedIds.includes('b_seoul_cafe_terrace'), true);
+
+      saveStoredEconomyState({ ...guestLoaded, iBalance: 90 });
+      const rawGuest = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as { ownerId?: string };
+      assert.equal(rawGuest.ownerId, GUEST_DEVICE_OWNER_ID);
+      assert.equal(loadStoredEconomyState().iBalance, 90);
+
+      setCurrentDeviceMemberId('202');
+      assert.deepEqual(loadStoredEconomyState(), createInitialEconomyState());
+    });
+
+    await withEconomyBrowserEnv(
+      {
+        [DEVICE_OWNER_STORAGE_KEY]: '101',
+        [ECONOMY_STORAGE_KEY]: legacyGuestRaw,
+      },
+      ({ storage, events }) => {
+        setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+        assert.deepEqual(loadStoredEconomyState(), createInitialEconomyState());
+        saveStoredEconomyState({ ...createInitialEconomyState(), iBalance: 45 });
+        assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), legacyGuestRaw);
+        assert.equal(events.length, 0);
+      }
+    );
+  });
+
+  it('(2) old ownerless state is ignored by signed-in members and never sent to the server', async () => {
+    const legacyRaw = JSON.stringify({
+      ...createInitialEconomyState(),
+      iBalance: 500,
+      unlockedIds: [DEFAULT_STAGE_BACKGROUND_ID, 's_grand_paris_atelier'],
+      ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 4, s_grand_paris_atelier: 1 },
+      guaranteedPrisms: { B: 2, A: 1, S: 1 },
+      attendanceDates: ['2026-12-20'],
+      totalDraws: 12,
+      lastFreeDrawDate: '2026-12-20',
+      version: 0,
+    });
+
+    await withEconomyBrowserEnv(
+      {
+        [DEVICE_OWNER_STORAGE_KEY]: '202',
+        [DEVICE_LEGACY_ADOPTED_OWNER_STORAGE_KEY]: '202',
+        [ECONOMY_STORAGE_KEY]: legacyRaw,
+      },
+      async ({ storage }) => {
+        setCurrentDeviceMemberId('202');
+        assert.equal(hasOwnedStoredEconomyState(), false);
+        assert.deepEqual(loadStoredEconomyState(), createInitialEconomyState());
+
+        const requestsUnsynced: Array<{ path: string; method: string; body?: string }> = [];
+        let reactUnsynced = createInitialEconomyState();
+        const hydratedUnsyncedRef = { current: false };
+        const versionUnsyncedRef = { current: 9 };
+        await hydrateMemberEconomyFromCloud({
+          isCancelled: () => false,
+          expectedOwnerId: '202',
+          hydratedRef: hydratedUnsyncedRef,
+          latestVersionRef: versionUnsyncedRef,
+          setEconomyState: (updater) => {
+            reactUnsynced = typeof updater === 'function' ? updater(reactUnsynced) : updater;
+          },
+          requestApi: async (reqPath, init) => {
+            requestsUnsynced.push({
+              path: reqPath,
+              method: init?.method || 'GET',
+              body: typeof init?.body === 'string' ? init.body : undefined,
+            });
+            return {
+              state: {
+                iBalance: 0,
+                attendanceDates: [],
+                ownedBackgroundIds: [],
+                ownedCounts: {},
+                guaranteedPrisms: { B: 0, A: 0, S: 0 },
+                freeDrawDate: null,
+                version: 0,
+                synced: false,
+              },
+            };
+          },
+        });
+        assert.deepEqual(
+          requestsUnsynced.map((r) => `${r.method} ${r.path}`),
+          ['GET /user/economy']
+        );
+        assert.deepEqual(reactUnsynced, createInitialEconomyState());
+        assert.equal(versionUnsyncedRef.current, 0);
+        assert.equal(hydratedUnsyncedRef.current, true);
+
+        const requestsSynced: Array<{ path: string; method: string }> = [];
+        let reactSynced = createInitialEconomyState();
+        const hydratedSyncedRef = { current: false };
+        const versionSyncedRef = { current: 0 };
+        await hydrateMemberEconomyFromCloud({
+          isCancelled: () => false,
+          expectedOwnerId: '202',
+          hydratedRef: hydratedSyncedRef,
+          latestVersionRef: versionSyncedRef,
+          setEconomyState: (updater) => {
+            reactSynced = typeof updater === 'function' ? updater(reactSynced) : updater;
+          },
+          requestApi: async (reqPath, init) => {
+            requestsSynced.push({ path: reqPath, method: init?.method || 'GET' });
+            return {
+              state: {
+                iBalance: 75,
+                attendanceDates: [],
+                ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID],
+                ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+                guaranteedPrisms: { B: 0, A: 0, S: 0 },
+                freeDrawDate: null,
+                version: 4,
+                synced: true,
+              },
+            };
+          },
+        });
+        assert.deepEqual(
+          requestsSynced.map((r) => `${r.method} ${r.path}`),
+          ['GET /user/economy']
+        );
+        assert.equal(reactSynced.iBalance, 75);
+        assert.equal(reactSynced.version, 4);
+        assert.deepEqual(reactSynced.unlockedIds, [DEFAULT_STAGE_BACKGROUND_ID]);
+        assert.equal(versionSyncedRef.current, 4);
+        const savedJson = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as {
+          ownerId?: string;
+          iBalance?: number;
+        };
+        assert.equal(savedJson.ownerId, '202');
+        assert.equal(savedJson.iBalance, 75);
+      }
+    );
+  });
+
+  it('(3) saving after the account changed writes nothing', async () => {
+    await withEconomyBrowserEnv({}, ({ storage, events }) => {
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 120, version: 3 })
+      );
+      const originalRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      events.length = 0;
+
+      const blocked = saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 999, version: 9 }),
+        { expectedOwnerId: '101' }
+      );
+      assert.equal(blocked, null);
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), originalRaw);
+      assert.equal(events.length, 0);
+
+      // Cross-tab switch while this tab still holds the old member ID.
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      const blockedCrossTab = saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 777 }),
+        { expectedOwnerId: '101' }
+      );
+      assert.equal(blockedCrossTab, null);
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), originalRaw);
+      assert.equal(events.length, 0);
+    });
+  });
+
+  it('(4) late answers of a draw or hydration started under the old account change nothing', async () => {
+    await withEconomyBrowserEnv({}, async ({ storage }) => {
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      const memberA = normalizeEconomyState({
+        ...createInitialEconomyState(),
+        iBalance: 20,
+        version: 3,
+        lastFreeDrawDate: '2026-12-26',
+      });
+      saveStoredEconomyState(memberA);
+      const roll = rollBackgroundGacha(memberA, '2026-12-26', () => 0.01);
+      assert.equal(roll.ok, true);
+
+      let resolveAccepted!: (val: {
+        ok: boolean;
+        state: {
+          iBalance: number;
+          attendanceDates: string[];
+          ownedBackgroundIds: string[];
+          ownedCounts: Record<string, number>;
+          guaranteedPrisms: { B: number; A: number; S: number };
+          freeDrawDate: string | null;
+          version: number;
+          synced: boolean;
+        };
+      }) => void;
+      let reactState = memberA;
+      const latestVersionRef = { current: 3 };
+      const queueEpochRef = { current: 1 };
+      const toasts: string[] = [];
+
+      const lateAcceptPromise = executeMemberEconomyTx(
+        roll.nextState,
+        { txType: 'gacha_draw', usedFreeDraw: false, eventDate: '2026-12-26' },
+        {
+          requestTx: () =>
+            new Promise((resolve) => {
+              resolveAccepted = resolve;
+            }),
+          loadState: loadStoredEconomyState,
+          saveState: saveStoredEconomyState,
+          setEconomyState: (updater) => {
+            reactState = typeof updater === 'function' ? updater(reactState) : updater;
+          },
+          latestVersionRef,
+          queueEpochRef,
+          enqueuedEpoch: 1,
+          expectedOwnerId: '101',
+          lang: 'ko',
+          showToast: (msg) => {
+            toasts.push(msg);
+          },
+        }
+      );
+
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      const memberB = normalizeEconomyState({
+        ...createInitialEconomyState(),
+        iBalance: 40,
+        version: 2,
+      });
+      saveStoredEconomyState(memberB);
+      const memberBRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+      reactState = memberB;
+      latestVersionRef.current = 2;
+
+      resolveAccepted({
+        ok: true,
+        state: {
+          iBalance: 10,
+          attendanceDates: [],
+          ownedBackgroundIds: roll.nextState.unlockedIds,
+          ownedCounts: roll.nextState.ownedCounts,
+          guaranteedPrisms: { B: 0, A: 0, S: 1 },
+          freeDrawDate: '2026-12-26',
+          version: 4,
+          synced: true,
+        },
+      });
+
+      const lateAcceptRes = await lateAcceptPromise;
+      assert.equal(lateAcceptRes.ok, false);
+      assert.equal(lateAcceptRes.errorCode, 'ECONOMY_QUEUE_CANCELLED');
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(reactState.iBalance, 40);
+      assert.equal(latestVersionRef.current, 2);
+      assert.equal(queueEpochRef.current, 1);
+      assert.equal(toasts.length, 0);
+
+      // Late 409 conflict rejection under old member also leaves the new member untouched.
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      let rejectConflict!: (err: unknown) => void;
+      const lateRejectPromise = executeMemberEconomyTx(
+        roll.nextState,
+        { txType: 'gacha_draw', usedFreeDraw: false, eventDate: '2026-12-26' },
+        {
+          requestTx: () =>
+            new Promise((_resolve, reject) => {
+              rejectConflict = reject;
+            }),
+          loadState: loadStoredEconomyState,
+          saveState: saveStoredEconomyState,
+          setEconomyState: (updater) => {
+            reactState = typeof updater === 'function' ? updater(reactState) : updater;
+          },
+          latestVersionRef,
+          queueEpochRef,
+          enqueuedEpoch: 1,
+          expectedOwnerId: '101',
+          lang: 'ko',
+          showToast: (msg) => {
+            toasts.push(msg);
+          },
+        }
+      );
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      rejectConflict(
+        Object.assign(new Error('conflict'), {
+          status: 409,
+          data: {
+            code: 'ECONOMY_STALE_VERSION',
+            state: {
+              iBalance: 5,
+              attendanceDates: [],
+              ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID],
+              ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+              guaranteedPrisms: { B: 0, A: 0, S: 0 },
+              freeDrawDate: '2026-12-26',
+              version: 9,
+              synced: true,
+            },
+          },
+        })
+      );
+      const lateRejectRes = await lateRejectPromise;
+      assert.equal(lateRejectRes.ok, false);
+      assert.equal(lateRejectRes.errorCode, 'ECONOMY_QUEUE_CANCELLED');
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(reactState.iBalance, 40);
+      assert.equal(latestVersionRef.current, 2);
+      assert.equal(queueEpochRef.current, 1);
+      assert.equal(toasts.length, 0);
+
+      // Late hydration answer under old member writes nothing and leaves new member untouched.
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      let resolveHydrate!: (val: unknown) => void;
+      const oldHydratedRef = { current: false };
+      const lateHydratePromise = hydrateMemberEconomyFromCloud({
+        isCancelled: () => false,
+        expectedOwnerId: '101',
+        hydratedRef: oldHydratedRef,
+        latestVersionRef,
+        setEconomyState: (updater) => {
+          reactState = typeof updater === 'function' ? updater(reactState) : updater;
+        },
+        requestApi: () =>
+          new Promise((resolve) => {
+            resolveHydrate = resolve;
+          }),
+      });
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      resolveHydrate({
+        state: {
+          iBalance: 888,
+          attendanceDates: [],
+          ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID],
+          ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+          guaranteedPrisms: { B: 0, A: 0, S: 0 },
+          freeDrawDate: null,
+          version: 10,
+          synced: true,
+        },
+      });
+      await lateHydratePromise;
+      assert.equal(oldHydratedRef.current, false);
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(reactState.iBalance, 40);
+      assert.equal(latestVersionRef.current, 2);
+    });
+  });
+
+  it('(5) signing back in on the same device shows the server state', async () => {
+    await withEconomyBrowserEnv({}, async ({ storage }) => {
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 40, version: 2 })
+      );
+
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      assert.deepEqual(loadStoredEconomyState(), createInitialEconomyState());
+
+      let reactState = createInitialEconomyState();
+      const hydratedRef = { current: false };
+      const latestVersionRef = { current: 0 };
+      await hydrateMemberEconomyFromCloud({
+        isCancelled: () => false,
+        expectedOwnerId: '101',
+        hydratedRef,
+        latestVersionRef,
+        setEconomyState: (updater) => {
+          reactState = typeof updater === 'function' ? updater(reactState) : updater;
+        },
+        requestApi: async () => ({
+          state: {
+            iBalance: 85,
+            attendanceDates: ['2026-12-25'],
+            ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID, 'a_hannam_flagship'],
+            ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 2, a_hannam_flagship: 1 },
+            guaranteedPrisms: { B: 1, A: 0, S: 0 },
+            freeDrawDate: '2026-12-25',
+            version: 6,
+            synced: true,
+          },
+        }),
+      });
+      assert.equal(hydratedRef.current, true);
+      assert.equal(reactState.iBalance, 85);
+      assert.equal(reactState.version, 6);
+      assert.equal(reactState.unlockedIds.includes('a_hannam_flagship'), true);
+      assert.equal(latestVersionRef.current, 6);
+      const saved = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as {
+        ownerId?: string;
+        iBalance?: number;
+      };
+      assert.equal(saved.ownerId, '101');
+      assert.equal(saved.iBalance, 85);
+    });
   });
 });

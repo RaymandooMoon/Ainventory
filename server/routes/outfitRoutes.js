@@ -65,16 +65,18 @@ export function registerOutfitRoutes(router, deps) {
     const garmentRows = await db
       .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
       .all(...garmentInSpec.params);
-    const garmentMap = new Map(garmentRows.map((g) => [g.id, parseGarmentRow(g)]));
+    const garmentMap = new Map(garmentRows.map((g) => [Number(g.id), parseGarmentRow(g)]));
 
     const outfits = rows.map((o) => {
-      const ids = safeParseJsonArray(o.item_ids, []).map(Number).filter(Boolean);
-      const items = ids.map((id) => garmentMap.get(id)).filter(Boolean);
+      const rawIds = safeParseJsonArray(o.item_ids, []).map(Number).filter(Boolean);
+      const readableIds = rawIds.filter((id) => garmentMap.has(id));
+      const items = readableIds.map((id) => garmentMap.get(id));
       return {
         ...o,
         includes_wishlist: Boolean(o.includes_wishlist || items.some((it) => it.is_wishlist)),
-        item_ids: ids,
+        item_ids: readableIds,
         items,
+        missing_item_count: rawIds.length - readableIds.length,
       };
     });
 

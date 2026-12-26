@@ -8,6 +8,13 @@ import {
   normalizeAttendanceDates,
   shiftDateKeyDays,
 } from '../shared/economyAttendance.js';
+import {
+  GUEST_DEVICE_OWNER_ID,
+  getCurrentDeviceMemberId,
+  isGuestOnMemberDevice,
+  matchesExpectedDeviceOwner,
+  readStoredDeviceOwnerId,
+} from '../services/deviceOwner.ts';
 
 export type BaseStageBackgroundTier = 'S' | 'A' | 'B' | 'C';
 export type StageBackgroundTier = 'S+' | 'S' | 'A+' | 'A' | 'B+' | 'B' | 'C';
@@ -1501,24 +1508,76 @@ export function claimDailyAttendance(
   };
 }
 
-export function loadStoredEconomyState(): StageEconomyState {
+export interface SaveStoredEconomyOptions {
+  expectedOwnerId?: string;
+}
+
+function isEconomyRecordOwnedByCurrentMember(rawOwnerId: unknown): boolean {
+  const currentOwnerId = getCurrentDeviceMemberId();
+  const storedOwnerId = readStoredDeviceOwnerId(rawOwnerId);
+  if (storedOwnerId) {
+    if (storedOwnerId !== currentOwnerId) return false;
+    return currentOwnerId === GUEST_DEVICE_OWNER_ID || matchesExpectedDeviceOwner(currentOwnerId);
+  }
+  // An old state without an owner stays usable only for a pure signed-out/sample device.
+  return currentOwnerId === GUEST_DEVICE_OWNER_ID && !isGuestOnMemberDevice();
+}
+
+function readOwnedStoredEconomyRecord(): Partial<StageEconomyState> | null {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return createInitialEconomyState();
+    return null;
   }
   try {
     const raw = window.localStorage.getItem(ECONOMY_STORAGE_KEY);
-    if (!raw) return createInitialEconomyState();
-    return normalizeEconomyState(JSON.parse(raw));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    if (!isEconomyRecordOwnedByCurrentMember((parsed as { ownerId?: unknown }).ownerId)) {
+      return null;
+    }
+    return parsed as Partial<StageEconomyState>;
   } catch {
-    return createInitialEconomyState();
+    return null;
   }
 }
 
-export function saveStoredEconomyState(state: StageEconomyState): StageEconomyState {
+export function hasOwnedStoredEconomyState(): boolean {
+  return readOwnedStoredEconomyRecord() !== null;
+}
+
+export function loadStoredEconomyState(): StageEconomyState {
+  const record = readOwnedStoredEconomyRecord();
+  return record ? normalizeEconomyState(record) : createInitialEconomyState();
+}
+
+export function saveStoredEconomyState(state: StageEconomyState): StageEconomyState;
+export function saveStoredEconomyState(
+  state: StageEconomyState,
+  options?: SaveStoredEconomyOptions
+): StageEconomyState | null;
+export function saveStoredEconomyState(
+  state: StageEconomyState,
+  options?: SaveStoredEconomyOptions
+): StageEconomyState | null {
+  const hasExplicitOwner = options?.expectedOwnerId !== undefined;
+  const activeOwnerId = getCurrentDeviceMemberId();
+  const targetOwner =
+    options?.expectedOwnerId !== undefined ? options.expectedOwnerId : activeOwnerId;
+  if (!matchesExpectedDeviceOwner(targetOwner)) {
+    return hasExplicitOwner ? null : normalizeEconomyState(state);
+  }
   const normalized = normalizeEconomyState(state);
+  if (isGuestOnMemberDevice()) {
+    return normalized;
+  }
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage?.setItem(ECONOMY_STORAGE_KEY, JSON.stringify(normalized));
+      window.localStorage?.setItem(
+        ECONOMY_STORAGE_KEY,
+        JSON.stringify({ ...normalized, ownerId: activeOwnerId })
+      );
     } catch {
       // ignore storage quota errors
     }
