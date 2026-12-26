@@ -1033,7 +1033,10 @@ async function recoverVtonAsk(deps: {
         }
         continue;
       }
-      if (afterTimeout && isVtonAskNotFound(pollErr)) return { kind: 'none' };
+      // After a timeout nothing is sent again by itself, and a late first request may still arrive.
+      if (afterTimeout && isVtonAskNotFound(pollErr)) {
+        return { kind: 'unresolved', askId: currentAskId };
+      }
       if (isVtonAskNotFound(pollErr)) {
         consecutivePollFailures = 0;
         if (postSentAgain) return { kind: 'none' };
