@@ -8,8 +8,17 @@ import { walkCycle } from '../../src/dev-hq/exec-slice/execWalk.ts';
 
 test('site and app use the same chair-free plates in every light', () => {
   for (const light of ['day', 'golden', 'noir']) {
-    const path = `public/assets/dev-hq/exec-slice/suite-${light}-closed.webp`;
-    assert.ok(readFileSync(path).equals(readFileSync('site/' + path)), light);
+    for (const room of ['exec-slice/suite', 'boardroom-slice/boardroom']) {
+      const path = `public/assets/dev-hq/${room}-${light}-closed.webp`;
+      assert.ok(readFileSync(path).equals(readFileSync('site/' + path)), `${room} ${light}`);
+    }
+  }
+});
+
+test('the lit wall sign is the same picture on site and app', () => {
+  for (const room of ['exec-slice', 'boardroom-slice']) {
+    const path = `public/assets/dev-hq/${room}/light-logo-noir.webp`;
+    assert.ok(readFileSync(path).equals(readFileSync('site/' + path)), room);
   }
 });
 

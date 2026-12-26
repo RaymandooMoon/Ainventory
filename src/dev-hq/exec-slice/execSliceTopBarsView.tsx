@@ -3,6 +3,7 @@ import './execSuiteSlice.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
 import { PublicRoomTabs } from './PublicRoomTabs.tsx';
 import { resolvePublicRoomCounts } from './execSandboxGuard.ts';
+import { SliceBrand } from './SliceBrand.tsx';
 import { SourceMark } from './SourcedCount.tsx';
 import { countRealPending, readMarkLabel, resolveReadCount } from './sourcedCount.ts';
 import { hasRecentMooncrewSignal } from './mooncrewOfficeBridge.ts';
@@ -166,27 +167,7 @@ export function renderControlBar(
           {/* Tier 1: Primary Bar (Brand · Room Switch · Live Weather · Key Actions) */}
           <div className="exec-slice-header-primary">
             <div className="exec-slice-header-left">
-              <span
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 6,
-                  background: activePackKey !== 'invtry' ? pack.tenant.accentHex : isNoir ? '#FFFFFF' : '#18181B',
-                  color: activePackKey !== 'invtry' ? '#0E0F12' : isNoir ? '#18181B' : '#FFFFFF',
-                  fontWeight: 800,
-                  fontSize: 10.5,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                {pack.tenant.brandName.slice(0, 2)}
-              </span>
-              <strong data-testid="slice-brand-title" style={{ fontSize: 13, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
-                {pack.tenant.brandName}
-                <span className="exec-slice-brand-tagline"> · {pack.tenant.taglineKo}</span>
-              </strong>
+              <SliceBrand tenant={pack.tenant} accent={activePackKey !== 'invtry'} isNoir={isNoir} />
 
               {/* Seamless Multi-Room Switcher Segmented Control */}
               <div
