@@ -24,6 +24,7 @@ import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { canAccessAdminMegascansLab } from '../three/megascans/megascansCatalog.ts';
 import {
+  ACCOUNT_DELETE_UNCONFIRMED_MESSAGE,
   apiFetch,
   flushPendingOfflineSync,
   getConfiguredApiBaseUrl,
@@ -299,7 +300,7 @@ function AccountSettingsContent({
         }));
       const json = subscription.toJSON();
       if (json?.endpoint) {
-        await apiFetch('/notifications/push/subscribe', {
+        const subRes = await apiFetch('/notifications/push/subscribe', {
           method: 'POST',
           body: JSON.stringify({
             endpoint: json.endpoint,
@@ -307,7 +308,7 @@ function AccountSettingsContent({
             platform: 'web',
           }),
         });
-        return true;
+        return Boolean(subRes?.ok === true && !subRes?.offlineQueued);
       }
       return false;
     } catch {
@@ -336,6 +337,32 @@ function AccountSettingsContent({
     triggerHaptic('selection');
 
     let pushRegistered = false;
+    const revertNotifPrefs = () => {
+      setNotifPrefs((prev) => ({
+        ...prev,
+        saving: false,
+        dailyWeatherEnabled:
+          field === 'daily_weather' ? !nextDaily : prev.dailyWeatherEnabled,
+        sleeperWeeklyEnabled:
+          field === 'sleeper_weekly' ? !nextSleeper : prev.sleeperWeeklyEnabled,
+        ...(pushRegistered
+          ? { subscriptionCount: Math.max(1, Number(prev.subscriptionCount || 0)) }
+          : {}),
+      }));
+      triggerHaptic('warning');
+    };
+    const notUpdatedMessage = () =>
+      enabling
+        ? tx(
+            lang,
+            '연결되면 다시 시도해 주세요. 알림이 아직 켜지지 않았어요.',
+            'Try again when online. Alerts are not on yet.'
+          )
+        : tx(
+            lang,
+            '연결되면 다시 시도해 주세요. 알림 설정이 아직 바뀌지 않았어요.',
+            'Try again when online. Notification setting was not changed yet.'
+          );
     try {
       if (enabling && notifPrefs.vapidPublicKey) {
         pushRegistered = await registerWebPushIfAvailable(notifPrefs.vapidPublicKey);
@@ -347,6 +374,11 @@ function AccountSettingsContent({
           sleeperWeeklyEnabled: nextSleeper,
         }),
       });
+      if (res?.offlineQueued) {
+        revertNotifPrefs();
+        emitStatusCapsule(notUpdatedMessage());
+        return;
+      }
       const saved = res?.prefs || {};
       const savedSubscriptionCount = Number(
         saved.subscriptionCount ?? notifPrefs.subscriptionCount ?? 0
@@ -382,21 +414,12 @@ function AccountSettingsContent({
                 )
       );
     } catch (err) {
-      setNotifPrefs((prev) => ({
-        ...prev,
-        saving: false,
-        dailyWeatherEnabled:
-          field === 'daily_weather' ? !nextDaily : prev.dailyWeatherEnabled,
-        sleeperWeeklyEnabled:
-          field === 'sleeper_weekly' ? !nextSleeper : prev.sleeperWeeklyEnabled,
-        ...(pushRegistered
-          ? { subscriptionCount: Math.max(1, Number(prev.subscriptionCount || 0)) }
-          : {}),
-      }));
-      triggerHaptic('warning');
+      revertNotifPrefs();
       emitStatusCapsule(
-        localizeApiMessage(err?.message, lang) ||
-          tx(lang, '알림 설정을 저장하지 못했어요', 'Could not save notification preference')
+        err?.isBackendUnavailable
+          ? notUpdatedMessage()
+          : localizeApiMessage(err?.message, lang) ||
+              tx(lang, '알림 설정을 저장하지 못했어요', 'Could not save notification preference')
       );
     }
   };
@@ -684,10 +707,15 @@ function AccountSettingsContent({
     setDeleting(true);
     try {
       if (!user?.isSampleDemo) {
-        await apiFetch('/auth/account', {
+        const res = await apiFetch('/auth/account', {
           method: 'DELETE',
           body: JSON.stringify({ confirmPermanentDelete: true }),
         });
+        if (res?.ok !== true || res?.purged !== true) {
+          triggerHaptic('warning');
+          emitStatusCapsule(localizeApiMessage(ACCOUNT_DELETE_UNCONFIRMED_MESSAGE, lang));
+          return;
+        }
       }
       await purgeAllLocalUserData();
       triggerHaptic('heavy');

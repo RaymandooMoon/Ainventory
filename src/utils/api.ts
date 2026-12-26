@@ -9,12 +9,16 @@ import {
   getPersonalColorLabels,
 } from '../shared/garmentTaxonomy.js';
 import {
+  AUTH_CONTEXT_CHANGED_MESSAGE,
   applyOptimisticLocalMutation,
+  bumpOfflineAuthGeneration,
+  captureOfflineAuthContext,
   clearUserSessionOfflineCache,
   flushOfflineQueue,
   generateClientMutationId,
   getQueuedMutationCount,
   hasQueuedMutationAffectingPath,
+  isOfflineAuthContextCurrent,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
@@ -334,6 +338,7 @@ export function isCookieSessionActive(): boolean {
 
 export function setCookieSessionActive(active: boolean, userId?: number | string | null): void {
   resetGetFlushBackoff();
+  bumpOfflineAuthGeneration();
   cookieSessionActive = Boolean(active);
   if (isLiveAppEmbedSession()) return;
   if (active) {
@@ -354,6 +359,7 @@ export function setCookieSessionActive(active: boolean, userId?: number | string
 
 export function setStoredToken(token: string | null | undefined): void {
   resetGetFlushBackoff();
+  bumpOfflineAuthGeneration();
   if (isLiveAppEmbedSession()) {
     if (token) {
       inMemoryEmbedToken = token;
@@ -397,9 +403,16 @@ export function isSampleDemoMode(): boolean {
 }
 
 export function setSampleDemoMode(enabled: boolean): void {
+  const nextEnabled = Boolean(enabled);
   if (isLiveAppEmbedSession()) {
-    inMemoryEmbedSampleDemo = Boolean(enabled);
+    if (inMemoryEmbedSampleDemo !== nextEnabled) {
+      bumpOfflineAuthGeneration();
+    }
+    inMemoryEmbedSampleDemo = nextEnabled;
     return;
+  }
+  if (isSampleDemoMode() !== nextEnabled) {
+    bumpOfflineAuthGeneration();
   }
   if (enabled) {
     cookieSessionActive = false;
@@ -602,9 +615,22 @@ export function isEffectivelyOffline(): boolean {
   return true;
 }
 
+function isLiveTokenCompatibleWithScope(scope: string): boolean {
+  const token = getStoredToken();
+  if (token) {
+    const expectedScope = isLiveAppEmbedSession()
+      ? `embed_${token.slice(0, 20)}`
+      : token.slice(0, 24);
+    return scope === expectedScope;
+  }
+  return scope === 'default' || scope.startsWith('cookie_');
+}
+
 export function flushPendingOfflineSync(): Promise<number> {
   return flushOfflineQueue((p, opts) => rawNetworkFetch(p, opts), {
     isOfflineFn: isEffectivelyOffline,
+    getAuthTokenFn: getStoredToken,
+    isAuthContextValidFn: (ctx) => isLiveTokenCompatibleWithScope(ctx.userScope),
   });
 }
 
@@ -650,6 +676,10 @@ const SERVER_ONLY_LOOKUP_PATHS = new Set([
   '/garments/screenshot-ingest',
 ]);
 const SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE = '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.';
+const SERVER_ONLY_NO_QUEUE_PATHS = new Set([
+  '/notifications/push/subscribe',
+  '/notifications/prefs',
+]);
 
 function normalizeRequestPathname(path: string): string {
   const withSlash = path.startsWith('/') ? path : `/${path}`;
@@ -662,6 +692,7 @@ export async function apiFetch<T = Record<string, unknown>>(
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const method = String(options.method || 'GET').toUpperCase();
+  const requestAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
     if (isEffectivelyOffline()) {
       throw new ApiError(ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE, {
@@ -728,6 +759,35 @@ export async function apiFetch<T = Record<string, unknown>>(
     }
     return coerceApiPayload<T>(await rawNetworkFetch(path, options));
   }
+  if (method !== 'GET' && SERVER_ONLY_NO_QUEUE_PATHS.has(normalizeRequestPathname(path))) {
+    if (isEffectivelyOffline()) {
+      throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
+        status: 0,
+        isBackendUnavailable: true,
+      });
+    }
+    try {
+      return coerceApiPayload<T>(await rawNetworkFetch(path, options));
+    } catch (err) {
+      if (options.signal?.aborted) {
+        throw err;
+      }
+      if (isNetworkOrBackendUnavailable(err)) {
+        const candidateStatus =
+          err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
+            ? (err as { status: number }).status
+            : 0;
+        const candidateTimeout =
+          err && typeof err === 'object' && Boolean((err as { isTimeout?: unknown }).isTimeout);
+        throw new ApiError(SERVER_ONLY_LOOKUP_UNAVAILABLE_MESSAGE, {
+          status: candidateStatus,
+          isBackendUnavailable: true,
+          ...(candidateTimeout ? { isTimeout: true } : {}),
+        });
+      }
+      throw err;
+    }
+  }
   const sampleDemo = isSampleDemoMode();
   const isAuthEndpoint = path.startsWith('/auth/');
   const isProfileConfigEndpoint = path.startsWith('/profile/config');
@@ -783,9 +843,19 @@ export async function apiFetch<T = Record<string, unknown>>(
         }
       }
     }
+    if (!isOfflineAuthContextCurrent(requestAuthContext)) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
     markSampleDemoMutated();
     return coerceApiPayload<T>(
-      await applyOptimisticLocalMutation(path, method, options.body, false)
+      await applyOptimisticLocalMutation(
+        path,
+        method,
+        options.body,
+        false,
+        undefined,
+        requestAuthContext
+      )
     );
   }
 
@@ -1054,8 +1124,18 @@ export async function apiFetch<T = Record<string, unknown>>(
     !isEconomyEndpoint &&
     isBrowserOffline
   ) {
+    if (!isOfflineAuthContextCurrent(requestAuthContext)) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
     return coerceApiPayload<T>(
-      await applyOptimisticLocalMutation(path, method, options.body, true, clientMutationId)
+      await applyOptimisticLocalMutation(
+        path,
+        method,
+        options.body,
+        true,
+        clientMutationId,
+        requestAuthContext
+      )
     );
   }
   if (isProfileConfigEndpoint && isBrowserOffline) {
@@ -1064,6 +1144,16 @@ export async function apiFetch<T = Record<string, unknown>>(
 
   try {
     const data = await rawNetworkFetch(path, writeOptions);
+    if (
+      method === 'DELETE' &&
+      normalizeRequestPathname(path) === '/auth/account' &&
+      (!data || typeof data !== 'object' || data.ok !== true || data.purged !== true)
+    ) {
+      throw new ApiError(ACCOUNT_DELETE_UNCONFIRMED_MESSAGE, {
+        status: 200,
+        ...(data && typeof data === 'object' ? { data } : {}),
+      });
+    }
     return coerceApiPayload<T>(data);
   } catch (err) {
     if (isAiEndpoint || isEconomyEndpoint) {
@@ -1088,8 +1178,17 @@ export async function apiFetch<T = Record<string, unknown>>(
         });
       }
       if (isAuthEndpoint || isProfileConfigEndpoint || path === '/garments/import-samples') {
+        if (
+          path === '/garments/import-samples' &&
+          !isOfflineAuthContextCurrent(requestAuthContext)
+        ) {
+          throw err;
+        }
         const res = await runStandaloneFallback(path, options);
         if (path === '/garments/import-samples' && Array.isArray(res.garments)) {
+          if (!isOfflineAuthContextCurrent(requestAuthContext)) {
+            throw err;
+          }
           const first = res.garments[0] as GarmentRecord | undefined;
           const targetCloset = first?.closet_owner || 'sample';
           await writeCachedResponse(`/garments?closet=${encodeURIComponent(targetCloset)}`, {
@@ -1098,8 +1197,18 @@ export async function apiFetch<T = Record<string, unknown>>(
         }
         return coerceApiPayload<T>(res);
       }
+      if (!isOfflineAuthContextCurrent(requestAuthContext)) {
+        throw err;
+      }
       return coerceApiPayload<T>(
-        await applyOptimisticLocalMutation(path, method, options.body, true, clientMutationId)
+        await applyOptimisticLocalMutation(
+          path,
+          method,
+          options.body,
+          true,
+          clientMutationId,
+          requestAuthContext
+        )
       );
     }
     throw err;
