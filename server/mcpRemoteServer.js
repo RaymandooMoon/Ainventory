@@ -18,7 +18,6 @@ import {
   generateStyledLookCandidates,
   selectDistinctVariantsFromCandidates,
 } from '../src/shared/outfitStylingEngine.js';
-import { isWishlistClosetKey } from './closetService.js';
 import { analyzeShoppingCandidate } from './engine.js';
 import {
   MCP_A2UI_RESOURCES,
