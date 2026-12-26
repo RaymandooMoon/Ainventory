@@ -183,7 +183,7 @@ const grp=SPL.map(()=>0),cntB=CARD==='b'?SPL.map((_,g)=>document.querySelector(`
 /* the numbers are written after the frame's reads, all at once */
 let cntDue=false;const setCnt=(g,v)=>{if(!cntB[g])return;const n=clamp(v|0,0,SPL[g]);if(cntV[g]===n)return;cntV[g]=n;if(!cntDue){cntDue=true;queueMicrotask(()=>{cntDue=false;cntB.forEach((b,j)=>{if(b&&b.textContent!==String(cntV[j]))b.textContent=cntV[j]})})}};
 /* a bead counts once its place is the company's own: one still resting on the tray does not */
-const doneOf=g=>{let c=0;const at=G.at[g].s;for(let i=0;i<N;i++){if(R[i].g!==g||B.S[i]!==KEEP&&!(B.S[i]===DROP&&B.C[i]>.1))continue;const p=at[R[i].k];if(Math.abs(B.TX[i]-p[0])<1&&Math.abs(B.TY[i]-p[1])<1)c++}return c};
+const doneOf=g=>{let c=0;const at=G.at[g].s;for(let i=0;i<N;i++){if(R[i].g!==g||todo[i]||B.S[i]!==KEEP&&!(B.S[i]===DROP&&B.C[i]>.1))continue;const p=at[R[i].k];if(Math.abs(B.TX[i]-p[0])<1&&Math.abs(B.TY[i]-p[1])<1)c++}return c};
 const syncCnt=(y,vh)=>{if(!cntOn)return;if(zone>3){for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}
  if(zone<3){for(let g=0;g<SPL.length;g++)setCnt(g,0);return}
  G.at.forEach((_,g)=>setCnt(g,grp[g]===2?SPL[g]:!grp[g]?0:doneOf(g)))};
