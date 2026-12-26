@@ -106,6 +106,11 @@ class FakeWs {
   close() {}
 }
 
+/** A fixed pause is too short on a busy machine, and a failure here leaves a retry timer running. */
+async function until(done: () => boolean) {
+  for (let i = 0; i < 500 && !done(); i += 1) await new Promise((r) => setTimeout(r, 10));
+}
+
 test('[UPM-HQ-03] the page uses the room when a ticket is issued (token only in headers) and SSE when realtime is off', async () => {
   const calls: Array<{ url: string; headers: Record<string, string> }> = [];
   const ticketOn = (async (url: string, init: RequestInit) => {
@@ -116,7 +121,7 @@ test('[UPM-HQ-03] the page uses the room when a ticket is issued (token only in 
   const live = openOfficeLiveStream('invtry-hq', { 'x-office-read-token': 'r' }, { fetchImpl: ticketOn, WebSocketImpl: FakeWs as never, retryMs: [60_000] });
   live.addEventListener('connected', () => got.push('connected'));
   live.addEventListener('approval_update', (m) => got.push(`approval:${m.data}`));
-  await new Promise((r) => setTimeout(r, 10));
+  await until(() => got.includes('connected'));
   FakeWs.last!.onmessage?.({ data: JSON.stringify({ kind: 'event', event: { type: 'office.approval', data: { id: 'a9' } } }) });
   live.close();
   assert.deepEqual(got, ['connected', 'approval:{"id":"a9"}']);
@@ -142,7 +147,7 @@ test('[UPM-HQ-03] the page uses the room when a ticket is issued (token only in 
     close() {}
   }
   const fallback = openOfficeLiveStream('invtry-hq', { 'x-office-read-token': 'r' }, { fetchImpl: offFetch, WebSocketImpl: FakeWs as never, EventSourceImpl: Src as never, retryMs: [60_000] });
-  await new Promise((r) => setTimeout(r, 10));
+  await until(() => sources.length > 0);
   fallback.close();
   assert.deepEqual(seen, ['/api/office-platform/v1/tenants/invtry-hq/ws-ticket', '/api/office-platform/v1/tenants/invtry-hq/stream-ticket']);
   assert.deepEqual(sources, ['/api/office-platform/v1/tenants/invtry-hq/stream?ticket=st1']);
