@@ -169,6 +169,7 @@ void main() {
   float aaMask = 1.0 - smoothstep(-1.0, 0.5, dist);
   if (uMaskCount > 0.5) {
     vec2 topDownPx = vec2(px.x, uRectSize.y - px.y);
+    float wordDist = 1e4;
     for (int i = 0; i < 16; i++) {
       if (float(i) >= uMaskCount - 0.5) break;
       vec4 mr = uMaskRects[i];
@@ -176,9 +177,12 @@ void main() {
       vec2 mHalf = (mr.zw - mr.xy) * 0.5;
       if (mHalf.x > 0.0 && mHalf.y > 0.0) {
         float mSdf = sdRoundedBox(topDownPx - mCenter, mHalf, min(4.0, min(mHalf.x, mHalf.y)));
-        aaMask *= smoothstep(-0.5, 1.0, mSdf);
+        wordDist = min(wordDist, mSdf);
       }
     }
+    // Clear over the words, then a wide fade: a hard border shows as a box on frosted dark panes.
+    float fadePx = clamp(min(uRectSize.x, uRectSize.y) * 0.25, 4.0, 14.0);
+    aaMask *= smoothstep(0.0, fadePx, wordDist);
   }
   float edgeDist = max(0.0, -dist);
   float rimMask = 1.0 - smoothstep(0.0, 2.2, edgeDist);
