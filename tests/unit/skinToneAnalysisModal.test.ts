@@ -27,11 +27,11 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.match(body, /const isSiteDemo = isSiteDemoUser\(user\);/);
     assert.match(
       body,
-      /if \(!isSiteDemo\) \{\s*saveSteps\.push\(\{\s*key: 'handedness',\s*run: \(\) => saveServerHandednessConfig\(cleanedSpec\.dominantHand\),\s*\}\);\s*\}/
+      /if \(!isSiteDemo\) \{\s*saveSteps\.push\(\{\s*key: 'handedness',\s*run: \(\) => saveServerHandednessConfig\(cleanedSpec\.dominantHand, \{ skipQueue: true \}\),\s*\}\);\s*\}/
     );
     assert.match(
       body,
-      /setAvatarSpec\(cleanedSpec, \{ throwOnStorageError: !isSiteDemo, persist: !isSiteDemo \}\);/
+      /setAvatarSpec\(finalSpec, \{ throwOnStorageError: !isSiteDemo, persist: !isSiteDemo \}\);/
     );
     assert.match(body, /setAvatarSpec\(reconciledSpec, \{ persist: !isSiteDemo \}\);/);
   });
@@ -43,12 +43,18 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     assert.ok(commitStart >= 0 && commitEnd > commitStart);
     const body = src.slice(commitStart, commitEnd);
 
-    assert.match(body, /const savedStepKeys = \[\];/);
-    assert.match(body, /savedStepKeys\.push\(step\.key\);/);
+    const svcSrc = readText('src/services/profileConfigService.ts');
+    const runStart = svcSrc.indexOf('export async function runProfileStudioSave(');
+    assert.ok(runStart > 0);
+    const runBody = svcSrc.slice(runStart);
+
+    assert.match(body, /await runProfileStudioSave\(\{/);
+    assert.match(runBody, /const savedStepKeys: ProfileStudioSaveStepKey\[\] = \[\];/);
+    assert.match(runBody, /savedStepKeys\.push\(step\.key\);/);
     assert.match(body, /savedSet\.has\('handedness'\)/);
     assert.match(body, /savedSet\.has\('body'\)/);
     assert.match(body, /savedSet\.has\('skin'\)/);
-    assert.match(body, /if \(!savedSet\.has\('skin'\)\) \{\s*setStoredVtonStylePreference\(prevStylePref\);\s*\}/);
+    assert.match(body, /if \(savedSet\.has\('skin'\)\) \{\s*setStoredVtonStylePreference\(resolvedStyleToSave\);\s*\}/);
     assert.match(body, /if \(savedStepKeys\.length > 0\)/);
     assert.match(body, /일부 설정만 저장됐어요/);
     assert.match(body, /Only Part of Your Settings Was Saved/);
@@ -290,22 +296,37 @@ describe('SkinToneAnalysisModal demo preview, partial save recovery, and sample 
     }
 
     const modalSrc = readText('src/components/SkinToneAnalysisModal.jsx');
+    const svcSrc = readText('src/services/profileConfigService.ts');
     assert.match(modalSrc, /let nextProfileSaveId = 0;/);
     assert.match(modalSrc, /const activeSaveIdRef = useRef\(0\);/);
-    assert.match(modalSrc, /if \(!open\) activeSaveIdRef\.current = 0;/);
+    assert.match(
+      modalSrc,
+      /if \(!open\) \{\s*sheetSessionRef\.current \+= 1;\s*activeSaveIdRef\.current = 0;\s*\}/
+    );
     assert.match(modalSrc, /const saveId = \+\+nextProfileSaveId;/);
-    assert.match(modalSrc, /const isCurrentSave = \(\) => activeSaveIdRef\.current === saveId;/);
-    assert.match(modalSrc, /if \(!isCurrentSave\(\) \|\| getCurrentDeviceMemberId\(\) !== expectedOwnerId\) return;/);
-    assert.match(modalSrc, /PROFILE_HANDEDNESS_CACHE_STORAGE/);
-    assert.match(modalSrc, /setDraftStylePref\(submittedStylePref\);/);
+    assert.match(
+      modalSrc,
+      /const isUiActive = \(\) =>\s*sheetMountedRef\.current &&\s*sheetOpenRef\.current &&\s*sheetSessionRef\.current === capturedSession;/
+    );
+    assert.match(svcSrc, /export function enqueueMemberProfileSave<T>\(/);
 
-    const catchStart = modalSrc.indexOf('} catch (err) {', modalSrc.indexOf('const commitAvatarStudioChanges = async'));
-    const finallyStart = modalSrc.indexOf('} finally {', catchStart);
-    assert.ok(catchStart > 0 && finallyStart > catchStart);
-    const catchBlock = modalSrc.slice(catchStart, finallyStart);
-    assert.match(catchBlock, /if \(!isCurrentSave\(\) \|\| getCurrentDeviceMemberId\(\) !== expectedOwnerId\) return;/);
-    assert.equal(catchBlock.includes('setDraftSpec('), false);
-    assert.equal(catchBlock.includes('setHeightInputText('), false);
-    assert.equal(catchBlock.includes('onClose'), false);
+    const runStart = svcSrc.indexOf('export async function runProfileStudioSave(');
+    const runCatchStart = svcSrc.indexOf('} catch (err) {', runStart);
+    assert.ok(runStart > 0 && runCatchStart > runStart);
+    const runCatchBlock = svcSrc.slice(runCatchStart);
+    assert.match(
+      runCatchBlock,
+      /if \(!isOfflineAuthContextSameMember\(authContext\)\) \{\s*return \{ status: 'auth_changed', savedStepKeys \};\s*\}/
+    );
+    assert.match(runCatchBlock, /if \(isUiActive\(\)\) \{\s*params\.onUiError\?\.\(err, payload\);\s*\}/);
+
+    const commitStart = modalSrc.indexOf('const commitAvatarStudioChanges = async');
+    const onUiErrorStart = modalSrc.indexOf('onUiError: (err, { savedStepKeys }) => {', commitStart);
+    const onUiFinallyStart = modalSrc.indexOf('onUiFinally: () => {', onUiErrorStart);
+    assert.ok(commitStart > 0 && onUiErrorStart > commitStart && onUiFinallyStart > onUiErrorStart);
+    const onUiErrorBlock = modalSrc.slice(onUiErrorStart, onUiFinallyStart);
+    assert.equal(onUiErrorBlock.includes('setDraftSpec('), false);
+    assert.equal(onUiErrorBlock.includes('setHeightInputText('), false);
+    assert.equal(onUiErrorBlock.includes('onClose'), false);
   });
 });

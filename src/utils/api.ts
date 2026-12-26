@@ -1347,8 +1347,9 @@ async function sendApiRequest<T = Record<string, unknown>>(
       )
     );
   }
+  const isMemberWritePath = MEMBER_WRITE_PATH.test(normalizeRequestPathname(path));
   const assertMemberWriteCurrent = (): void => {
-    if (!MEMBER_WRITE_PATH.test(normalizeRequestPathname(path))) return;
+    if (!isMemberWritePath) return;
     if (!isGetAuthContextCurrent()) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
@@ -1372,12 +1373,17 @@ async function sendApiRequest<T = Record<string, unknown>>(
       });
     }
     assertMemberWriteCurrent();
-    if (!isAuthEndpoint && !isOfflineAuthContextCurrent(requestAuthContext)) {
+    if (
+      !isAuthEndpoint &&
+      !(isMemberWritePath
+        ? isGetAuthContextCurrent()
+        : isOfflineAuthContextCurrent(requestAuthContext))
+    ) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
     return coerceApiPayload<T>(data);
   } catch (err) {
-    if (isSignedInProfileWrite && !isOfflineAuthContextCurrent(requestAuthContext)) {
+    if (isSignedInProfileWrite && !isGetAuthContextCurrent()) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
     if (isAuthContextChangedError(err) || isAiEndpoint || isEconomyEndpoint || isSignedInProfileWrite) {
