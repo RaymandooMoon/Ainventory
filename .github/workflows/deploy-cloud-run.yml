@@ -85,9 +85,9 @@ jobs:
           DEPLOY_TARGET_SHA: ${{ steps.gate.outputs.target_sha }}
           DEPLOY_BLOCK_REASON: ${{ steps.gate.outputs.block_reason }}
           DEPLOY_BLOCK_DETAIL: ${{ steps.gate.outputs.block_detail }}
-          GMAIL_USER: ${{ secrets.GMAIL_USER || vars.GMAIL_USER }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL }}
         run: python3 scripts/send-github-push-email.py --mode deploy_blocked
 
   deploy:
@@ -146,7 +146,7 @@ jobs:
           CBT_BATCH_SECRET_ENABLED: ${{ vars.CBT_BATCH_SECRET_ENABLED || 'false' }}
           # Where HQ maintenance failures and Gemini cost alerts go. Kept in a repo secret
           # (not in this public file); empty keeps the existing NEWSLETTER_NOTIFY_EMAIL fallback.
-          HQ_OPS_ALERT_EMAIL: ${{ secrets.HQ_OPS_ALERT_EMAIL || vars.HQ_OPS_ALERT_EMAIL }}
+          HQ_OPS_ALERT_EMAIL: ${{ secrets.HQ_OPS_ALERT_EMAIL }}
         run: |
           set -euo pipefail
           SERVICE_JSON_TMP="$(mktemp)"

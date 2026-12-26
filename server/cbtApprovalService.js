@@ -201,7 +201,6 @@ export async function dispatchCbtInstantTriageWorkflow({
  * @param {{
  *   report: Record<string, any>,
  *   approvalMode: 'auto_deploy' | 'pr_only',
- *   founderNote?: string | null,
  *   env?: NodeJS.ProcessEnv,
  *   fetchImpl?: typeof fetch,
  * }} params
@@ -209,7 +208,6 @@ export async function dispatchCbtInstantTriageWorkflow({
 export async function dispatchAntigravityDevWorkflow({
   report,
   approvalMode = 'auto_deploy',
-  founderNote = '',
   env = process.env,
   fetchImpl = fetch,
 }) {
@@ -251,10 +249,11 @@ export async function dispatchAntigravityDevWorkflow({
         headers: ghHeaders,
         body: JSON.stringify({
           ref: String(env.CBT_DEV_WORKFLOW_REF || 'main').trim() || 'main',
+          // Runs of a public repository show their inputs. The runner reads the founder note,
+          // stored with the report, from the authenticated API.
           inputs: {
             report_id: String(report.id),
             approval_mode: approvalMode === 'pr_only' ? 'pr_only' : 'auto_deploy',
-            founder_note: String(founderNote || '').trim().slice(0, 600),
           },
         }),
       }
@@ -870,7 +869,6 @@ export function registerCbtApprovalRoutes(
     const dispatchOutcome = await dispatchAntigravityDevWorkflow({
       report: approvedReport,
       approvalMode,
-      founderNote,
       env,
       fetchImpl,
     });
