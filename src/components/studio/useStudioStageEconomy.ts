@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import {
+  getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
+  normalizeDeviceMemberId,
+} from '../../services/deviceOwner.ts';
+import {
   buildEconomyCloudPayload,
   createEconomyTxId,
+  isOfflineEconomyResponse,
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
   type CloudEconomyRemoteState,
 } from '../../services/economyCloudSync.ts';
 import { guardUserPermission } from '../../utils/accessControl.ts';
-import { apiFetch } from '../../utils/api.ts';
+import { apiFetch, type ApiRequestOptions } from '../../utils/api.ts';
 import { tx } from '../../utils/i18n.ts';
 import { triggerHaptic } from '../../utils/nativeBridge.ts';
 import {
@@ -22,6 +28,7 @@ import {
   equipStageBackground,
   getStageBackgroundById,
   hasFreeDailyDrawRemaining,
+  hasOwnedStoredEconomyState,
   loadStoredEconomyState,
   normalizeLightingPreset,
   rollBackgroundGacha,
@@ -33,6 +40,7 @@ import type {
   GachaRollOutcome,
   GuaranteedPrismTier,
   MultiGachaRollOutcome,
+  SaveStoredEconomyOptions,
   StageBackgroundItem,
   StageEconomyState,
   StageLightingPresetId,
@@ -109,6 +117,7 @@ interface EconomyCloudResponse {
   readonly code?: string;
   readonly state?: CloudEconomyRemoteState | null;
   readonly economy?: CloudEconomyRemoteState | null;
+  readonly _fromOfflineCache?: boolean; readonly offlineQueued?: boolean;
 }
 
 interface EconomyTxPayloadSpec {
@@ -122,11 +131,12 @@ interface EconomyTxPayloadSpec {
 export interface EconomyTxExecutionDeps {
   readonly requestTx: (body: string) => Promise<EconomyCloudResponse | null>;
   readonly loadState: () => StageEconomyState;
-  readonly saveState: (state: StageEconomyState) => StageEconomyState;
+  readonly saveState: (state: StageEconomyState, options?: SaveStoredEconomyOptions) => StageEconomyState | null;
   readonly setEconomyState: Dispatch<SetStateAction<StageEconomyState>>;
   readonly latestVersionRef: MutableRefObject<number>;
   readonly queueEpochRef: MutableRefObject<number>;
   readonly enqueuedEpoch: number;
+  readonly expectedOwnerId?: string;
   readonly lang: string;
   readonly showToast?: (message: string) => void;
 }
@@ -136,9 +146,11 @@ export type EconomyTxExecutionResult =
 
 interface HydrateMemberEconomyParams {
   readonly isCancelled: () => boolean;
+  readonly expectedOwnerId: string;
   readonly hydratedRef: MutableRefObject<boolean>;
   readonly latestVersionRef: MutableRefObject<number>;
   readonly setEconomyState: Dispatch<SetStateAction<StageEconomyState>>;
+  readonly requestApi?: (path: string, init?: ApiRequestOptions) => Promise<unknown>;
 }
 
 interface EquipActionParams {
@@ -257,7 +269,10 @@ function isUnreachableEconomyError(err: unknown): boolean {
   return !c.status || Boolean(c.isBackendUnavailable) || Boolean(c.isTimeout);
 }
 
-type EconomyStorageIO = { readonly loadState: () => StageEconomyState; readonly saveState: (state: StageEconomyState) => StageEconomyState };
+type EconomyStorageIO = {
+  readonly loadState: () => StageEconomyState;
+  readonly saveState: (state: StageEconomyState, options?: SaveStoredEconomyOptions) => StageEconomyState | null;
+};
 const DEFAULT_ECONOMY_STORAGE: EconomyStorageIO = { loadState: loadStoredEconomyState, saveState: saveStoredEconomyState };
 
 function adoptAuthoritativeServerEconomy(
@@ -265,18 +280,34 @@ function adoptAuthoritativeServerEconomy(
   latestVersionRef: MutableRefObject<number>,
   setEconomyState: Dispatch<SetStateAction<StageEconomyState>>,
   isCancelled: () => boolean = () => false,
-  storage: EconomyStorageIO = DEFAULT_ECONOMY_STORAGE
+  storage: EconomyStorageIO = DEFAULT_ECONOMY_STORAGE,
+  expectedOwnerId?: string
 ): StageEconomyState {
   const fallback = storage.loadState();
-  if (!remote || isCancelled()) return fallback;
-  const saved = storage.saveState(mergeRemoteEconomyState(fallback, remote));
+  if (!remote || remote._fromOfflineCache || remote.offlineQueued || isCancelled() || !matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return fallback;
+  }
+  const saved = storage.saveState(
+    mergeRemoteEconomyState(fallback, remote),
+    expectedOwnerId !== undefined ? { expectedOwnerId } : undefined
+  );
+  if (!saved || isCancelled() || !matchesExpectedDeviceOwner(expectedOwnerId)) {
+    return fallback;
+  }
   if (typeof saved.version === 'number') latestVersionRef.current = saved.version;
-  if (!isCancelled()) setEconomyState(saved);
+  setEconomyState(saved);
   return saved;
 }
 
-function restoreEconomySnapshot(snapshot: StageEconomyState, saveState: (s: StageEconomyState) => StageEconomyState, setEconomyState: Dispatch<SetStateAction<StageEconomyState>>): StageEconomyState {
-  const rolledBack = saveState(snapshot);
+function restoreEconomySnapshot(
+  snapshot: StageEconomyState,
+  saveState: EconomyStorageIO['saveState'],
+  setEconomyState: Dispatch<SetStateAction<StageEconomyState>>,
+  expectedOwnerId?: string
+): StageEconomyState {
+  if (!matchesExpectedDeviceOwner(expectedOwnerId)) return snapshot;
+  const rolledBack = saveState(snapshot, expectedOwnerId !== undefined ? { expectedOwnerId } : undefined);
+  if (!rolledBack || !matchesExpectedDeviceOwner(expectedOwnerId)) return snapshot;
   setEconomyState(rolledBack);
   return rolledBack;
 }
@@ -289,82 +320,105 @@ function failEconomyTx(deps: EconomyTxExecutionDeps, txStatus: 'refused' | 'unre
 
 function revertEconomyTx(deps: EconomyTxExecutionDeps, prevSnapshot: StageEconomyState, authoritative: CloudEconomyRemoteState | null | undefined): StageEconomyState {
   return authoritative
-    ? adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState })
-    : restoreEconomySnapshot(prevSnapshot, deps.saveState, deps.setEconomyState);
+    ? adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState }, deps.expectedOwnerId)
+    : restoreEconomySnapshot(prevSnapshot, deps.saveState, deps.setEconomyState, deps.expectedOwnerId);
 }
 
 export async function executeMemberEconomyTx(nextEconomy: StageEconomyState, txSpec: EconomyTxPayloadSpec, deps: EconomyTxExecutionDeps): Promise<EconomyTxExecutionResult> {
   const prevSnapshot = deps.loadState();
-  if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', prevSnapshot, 'ECONOMY_QUEUE_CANCELLED', false);
+  if (deps.queueEpochRef.current !== deps.enqueuedEpoch || !matchesExpectedDeviceOwner(deps.expectedOwnerId)) {
+    return failEconomyTx(deps, 'refused', prevSnapshot, 'ECONOMY_QUEUE_CANCELLED', false);
+  }
   const txId = createEconomyTxId(txSpec.txType);
   try {
     const res = await deps.requestTx(JSON.stringify({ txId, ...txSpec, baseVersion: deps.latestVersionRef.current, ownedBackgroundIds: nextEconomy.unlockedIds, ownedCounts: nextEconomy.ownedCounts, guaranteedPrisms: nextEconomy.guaranteedPrisms }));
-    if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
-    const authoritative = res?.state || res?.economy;
-    // Only an explicit yes with the server's own state counts as accepted.
-    if (res?.ok !== true || !authoritative) {
-      deps.queueEpochRef.current += 1;
-      return failEconomyTx(deps, res?.ok === false ? 'refused' : 'unreachable', revertEconomyTx(deps, prevSnapshot, authoritative), res?.code ? String(res.code) : undefined);
+    if (deps.queueEpochRef.current !== deps.enqueuedEpoch || !matchesExpectedDeviceOwner(deps.expectedOwnerId)) {
+      return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
     }
-    const saved = adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState });
+    const offline = isOfflineEconomyResponse(res);
+    // Only an explicit yes with the server's own state counts as accepted.
+    if (offline || res?.ok !== true || !(res?.state || res?.economy)) {
+      deps.queueEpochRef.current += 1;
+      return failEconomyTx(deps, !offline && res?.ok === false ? 'refused' : 'unreachable', offline ? prevSnapshot : revertEconomyTx(deps, prevSnapshot, res?.state || res?.economy), !offline && res?.code ? String(res.code) : undefined);
+    }
+    const saved = adoptAuthoritativeServerEconomy(res?.state || res?.economy, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState }, deps.expectedOwnerId);
     return { ok: true, txStatus: 'accepted', state: saved };
   } catch (err) {
-    if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
+    if (deps.queueEpochRef.current !== deps.enqueuedEpoch || !matchesExpectedDeviceOwner(deps.expectedOwnerId)) {
+      return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
+    }
     deps.queueEpochRef.current += 1;
     const conflict = err as { status?: number; data?: EconomyCloudResponse };
-    const unreachable = isUnreachableEconomyError(err);
-    const authoritative = !unreachable ? conflict?.data?.state || conflict?.data?.economy : undefined;
-    return failEconomyTx(deps, unreachable ? 'unreachable' : 'refused', revertEconomyTx(deps, prevSnapshot, authoritative), conflict?.data?.code ? String(conflict.data.code) : undefined);
+    const offline = isOfflineEconomyResponse(conflict?.data);
+    const unreachable = offline || isUnreachableEconomyError(err);
+    return failEconomyTx(deps, unreachable ? 'unreachable' : 'refused', offline ? prevSnapshot : revertEconomyTx(deps, prevSnapshot, !unreachable ? conflict?.data?.state || conflict?.data?.economy : undefined), !offline && conflict?.data?.code ? String(conflict.data.code) : undefined);
   }
 }
 
-async function hydrateMemberEconomyFromCloud({
+export async function hydrateMemberEconomyFromCloud({
   isCancelled,
+  expectedOwnerId,
   hydratedRef,
   latestVersionRef,
   setEconomyState,
+  requestApi = apiFetch,
 }: HydrateMemberEconomyParams): Promise<void> {
+  const isStale = () => isCancelled() || !matchesExpectedDeviceOwner(expectedOwnerId);
+  if (isStale()) return;
   try {
-    const res = (await apiFetch('/user/economy')) as EconomyCloudResponse | null;
+    const res = (await requestApi('/user/economy')) as EconomyCloudResponse | null;
+    if (isStale() || isOfflineEconomyResponse(res)) return;
     const remote = res?.state || res?.economy;
-    if (isCancelled()) return;
     if (remote) {
+      const hasOwnedLocal = hasOwnedStoredEconomyState();
       const local = loadStoredEconomyState();
       const merged = mergeRemoteEconomyState(local, remote);
-      const saved = saveStoredEconomyState(merged);
-      latestVersionRef.current = saved.version ?? 0;
-      if (!isCancelled()) setEconomyState(saved);
-      if (shouldPushMergedEconomyToCloud(saved, remote)) {
-        const payload = JSON.stringify(buildEconomyCloudPayload(saved, false));
-        const seeded = (await apiFetch('/user/economy', {
-          method: 'PUT',
-          headers: { 'X-Silent-Permission-Check': '1' },
-          body: payload,
-        }).catch(() => null)) as EconomyCloudResponse | null;
-        adoptAuthoritativeServerEconomy(
-          seeded?.state || seeded?.economy,
-          latestVersionRef,
-          setEconomyState,
-          isCancelled
-        );
+      const shouldSeed = shouldPushMergedEconomyToCloud(merged, remote) && hasOwnedLocal;
+      if (!remote.synced && !shouldSeed) {
+        latestVersionRef.current = merged.version ?? 0;
+        setEconomyState(merged);
+      } else {
+        const saved = saveStoredEconomyState(merged, { expectedOwnerId });
+        if (!saved || isStale()) return;
+        latestVersionRef.current = saved.version ?? 0;
+        setEconomyState(saved);
+        if (shouldSeed) {
+          const payload = JSON.stringify(buildEconomyCloudPayload(saved, false));
+          const seeded = (await requestApi('/user/economy', {
+            method: 'PUT',
+            headers: { 'X-Silent-Permission-Check': '1' },
+            body: payload,
+          }).catch(() => null)) as EconomyCloudResponse | null;
+          if (isStale() || isOfflineEconomyResponse(seeded)) return;
+          adoptAuthoritativeServerEconomy(
+            seeded?.state || seeded?.economy,
+            latestVersionRef,
+            setEconomyState,
+            isStale,
+            DEFAULT_ECONOMY_STORAGE,
+            expectedOwnerId
+          );
+        }
       }
     }
-    hydratedRef.current = true;
+    if (!isStale()) hydratedRef.current = true;
   } catch {
     // Offline fallback keeps local state; hydrated stays false until next mount
   }
 }
 
-function useEconomyStorageAndDemoSync(isDemoShowcaseAccount: boolean) {
+function useEconomyStorageAndDemoSync(
+  isDemoShowcaseAccount: boolean,
+  accountKey: string
+) {
   const [economyState, setEconomyState] = useState<StageEconomyState>(() =>
     resolveInitialStudioEconomyState(isDemoShowcaseAccount)
   );
-  const [trackedDemo, setTrackedDemo] = useState(isDemoShowcaseAccount);
-  if (trackedDemo !== isDemoShowcaseAccount) {
-    setTrackedDemo(isDemoShowcaseAccount);
-    setEconomyState((prev) =>
-      isDemoShowcaseAccount ? createDemoCyberpunkEconomyState(prev) : loadStoredEconomyState()
-    );
+  const currentKey = `${isDemoShowcaseAccount}:${accountKey}`;
+  const [trackedKey, setTrackedKey] = useState(currentKey);
+  if (trackedKey !== currentKey) {
+    setTrackedKey(currentKey);
+    setEconomyState(resolveInitialStudioEconomyState(isDemoShowcaseAccount));
   }
 
   useEffect(() => {
@@ -417,15 +471,18 @@ function useEconomyCloudSync(
 
   useEffect(() => {
     economyCloudHydratedRef.current = false;
+    latestVersionRef.current = loadStoredEconomyState().version ?? 0;
     queueEpochRef.current += 1;
     txRunIdRef.current += 1;
     txInFlightRef.current = false;
     if (!isMemberEconomyAccount) return undefined;
+    const expectedOwnerId = normalizeDeviceMemberId(userId) || getCurrentDeviceMemberId();
     let cancelled = false;
     economyPutQueueRef.current = economyPutQueueRef.current
       .then(() =>
         hydrateMemberEconomyFromCloud({
           isCancelled: () => cancelled,
+          expectedOwnerId,
           hydratedRef: economyCloudHydratedRef,
           latestVersionRef,
           setEconomyState,
@@ -441,7 +498,9 @@ function useEconomyCloudSync(
 
   const saveLocalEconomyChange = useCallback(
     (nextEconomy: StageEconomyState): StageEconomyState => {
-      const saved = saveStoredEconomyState(nextEconomy);
+      const expectedOwnerId = getCurrentDeviceMemberId();
+      const saved = saveStoredEconomyState(nextEconomy, { expectedOwnerId });
+      if (!saved) return nextEconomy;
       setEconomyState(saved);
       return saved;
     },
@@ -461,9 +520,20 @@ function useEconomyCloudSync(
       txInFlightRef.current = true;
       setTxPending(true);
       const enqueuedEpoch = queueEpochRef.current;
+      const expectedOwnerId = normalizeDeviceMemberId(userId) || getCurrentDeviceMemberId();
 
       const job = economyPutQueueRef.current.then(async () => {
         const baseState = loadStoredEconomyState();
+        if (queueEpochRef.current !== enqueuedEpoch || !matchesExpectedDeviceOwner(expectedOwnerId)) {
+          return {
+            ok: false as const,
+            txStatus: 'refused' as const,
+            state: baseState,
+            outcome: computeOutcome(baseState).outcome,
+            errorCode: 'ECONOMY_QUEUE_CANCELLED',
+            errorMessage: formatEconomyTxErrorMessage('refused', lang),
+          };
+        }
         const { outcome, txSpec } = computeOutcome(baseState);
         if (!outcome.ok || !txSpec) {
           const errorMessage = formatEconomyTxErrorMessage('refused', lang);
@@ -488,6 +558,7 @@ function useEconomyCloudSync(
           latestVersionRef,
           queueEpochRef,
           enqueuedEpoch,
+          expectedOwnerId,
           lang,
           showToast,
         });
@@ -502,7 +573,7 @@ function useEconomyCloudSync(
         }
       });
     },
-    [lang, showToast, setEconomyState]
+    [lang, showToast, setEconomyState, userId]
   );
 
   return { txPending, saveLocalEconomyChange, commitMemberEconomyTx };
@@ -672,8 +743,12 @@ export function useStudioStageEconomy({
   showToast,
   onRequestPremiumFeature,
 }: UseStudioStageEconomyOptions): UseStudioStageEconomyResult {
-  const { economyState, setEconomyState } = useEconomyStorageAndDemoSync(isDemoShowcaseAccount);
   const isMemberEconomyAccount = isMemberEconomySyncEligible(user, isDemoShowcaseAccount);
+  const accountKey = `${isMemberEconomyAccount}:${String(user?.id ?? '')}`;
+  const { economyState, setEconomyState } = useEconomyStorageAndDemoSync(
+    isDemoShowcaseAccount,
+    accountKey
+  );
   const { txPending, saveLocalEconomyChange, commitMemberEconomyTx } = useEconomyCloudSync(
     isMemberEconomyAccount,
     user?.id,

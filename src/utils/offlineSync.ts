@@ -30,6 +30,10 @@ import {
   setCurrentDeviceMemberId,
 } from '../services/deviceOwner.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
+import {
+  ECONOMY_STORAGE_KEY,
+  readEconomyStorageOwnerId,
+} from './stageBackgroundCatalog.ts';
 
 const DB_NAME = 'ainventory_offline_v1';
 const DB_VERSION = 1;
@@ -2092,7 +2096,57 @@ export interface PurgeAllLocalUserDataOptions {
 
 const LOCAL_PURGE_WAIT_MS = 10_000;
 const LOCAL_PURGE_LOCK = 'ainventory-local-purge';
+const PER_MEMBER_CLOSET_KEY_PREFIXES = [
+  'ainventory_laundry_basket_v1:',
+  'ainventory_first_guide_v1:',
+] as const;
+const CLOSET_AI_HISTORY_KEY_PREFIX = 'ainventory_closet_ai_history_v1:';
+const MORNING_SHOWN_KEY_PREFIX = 'ainventory_morning_shown_';
 let pendingLocalPurge: Promise<void> | null = null;
+
+function decodeSafeKeySegment(segment: string): string {
+  if (!segment) return '';
+  try {
+    return readStoredDeviceOwnerId(decodeURIComponent(segment));
+  } catch {
+    return '';
+  }
+}
+
+function readPerMemberLocalKeyOwnerId(key: string, rawValue: string | null): string | null {
+  const economyOwner = readEconomyStorageOwnerId(key, rawValue);
+  if (economyOwner !== null) return economyOwner;
+
+  for (const prefix of PER_MEMBER_CLOSET_KEY_PREFIXES) {
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const sepIdx = rest.indexOf(':');
+    if (sepIdx <= 0 || sepIdx >= rest.length - 1) return '';
+    return decodeSafeKeySegment(rest.slice(0, sepIdx));
+  }
+
+  if (key.startsWith(CLOSET_AI_HISTORY_KEY_PREFIX)) {
+    return readStoredDeviceOwnerId(key.slice(CLOSET_AI_HISTORY_KEY_PREFIX.length));
+  }
+
+  if (key.startsWith(MORNING_SHOWN_KEY_PREFIX)) {
+    return readStoredDeviceOwnerId(key.slice(MORNING_SHOWN_KEY_PREFIX.length));
+  }
+
+  return null;
+}
+
+function shouldKeepLocalKeyOnPurge(
+  key: string,
+  rawValue: string | null,
+  deletedMemberId: string
+): boolean {
+  const ownerId = readPerMemberLocalKeyOwnerId(key, rawValue);
+  if (!ownerId || ownerId === GUEST_DEVICE_OWNER_ID || ownerId === '0') {
+    return false;
+  }
+  return ownerId !== deletedMemberId;
+}
 
 function getWebLocks(): LockManager | null {
   return (typeof navigator !== 'undefined' && navigator.locks) || null;
@@ -2178,6 +2232,21 @@ async function runLocalPurge(
   }
 
   // (iii) Synchronous stretch (no await): detach from the deleted member and wipe memory/storage.
+  const activeMemberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  let deletedMemberId =
+    activeMemberId && activeMemberId !== GUEST_DEVICE_OWNER_ID ? activeMemberId : '';
+  if (!deletedMemberId) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        deletedMemberId = readStoredDeviceOwnerId(
+          localStorage.getItem(DEVICE_OWNER_STORAGE_KEY)
+        );
+      }
+    } catch {
+      // ignore storage read error
+    }
+  }
+  deletedMemberId = deletedMemberId || GUEST_DEVICE_OWNER_ID;
   purgeGeneration += 1;
   authGeneration += 1;
   memoryUserScope = 'default';
@@ -2191,7 +2260,14 @@ async function runLocalPurge(
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('ainventory')) keysToRemove.push(k);
+        if (!k || !k.startsWith('ainventory')) continue;
+        const rawValue =
+          k === ECONOMY_STORAGE_KEY || k.startsWith(`${ECONOMY_STORAGE_KEY}:`)
+            ? localStorage.getItem(k)
+            : null;
+        if (!shouldKeepLocalKeyOnPurge(k, rawValue, deletedMemberId)) {
+          keysToRemove.push(k);
+        }
       }
       keysToRemove.forEach((k) => localStorage.removeItem(k));
     }
