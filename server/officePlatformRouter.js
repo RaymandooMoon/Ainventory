@@ -55,7 +55,7 @@ import {
   planCommandDispatch,
 } from './officeCommandDispatch.js';
 import { createDevBoardService } from './devBoardService.js';
-import { AIN_TALK_PRIVATE_SET, isPrivateOfficeItem, isPrivateTalkMessage, toViewerIntegration, toViewerItem, toViewerWorkerStatus } from './officePrivateItems.js';
+import { AIN_TALK_PRIVATE_SET, isPrivateOfficeItem, isPrivateWorkerJob, isPrivateTalkMessage, toViewerIntegration, toViewerItem, toViewerWorkerStatus } from './officePrivateItems.js';
 import { createRealProjectTelemetryService, createUnlinkedProjectTelemetryService, isSecretsChecklistPath } from './realProjectTelemetryService.js';
 
 const ALLOWED_ACTIONS = new Set([
@@ -1203,7 +1203,10 @@ export function createOfficePlatformRouter(options = {}) {
 
   /** May this reader get items that come from private rooms? Always yes on a local office without a read lock. */
   async function canSeePrivateItems(req, tenantId) {
-    return (!failClosedInProduction && !readToken) || (await isVerifiedPrivateReader(req, tenantId));
+    if (await isVerifiedPrivateReader(req, tenantId)) return true;
+    // A key that was sent is judged as that key, also there: a view-only one stays view-only.
+    const sentKey = req.headers['x-office-read-token'] || req.headers['x-office-api-key'];
+    return !failClosedInProduction && !readToken && !sentKey;
   }
 
   function itemsFor(list, seesPrivate) {
@@ -1513,6 +1516,7 @@ export function createOfficePlatformRouter(options = {}) {
           source: 'office-command',
           autoMergeRequested: false,
           trigger: 'office-command',
+          publicInputsOnly: !isPrivateOfficeItem(cmd),
           profiles,
           roomHistory: [],
         },
@@ -3072,6 +3076,7 @@ export function createOfficePlatformRouter(options = {}) {
         promptText: intent.cleanPrompt,
         payload: {
           chairmanMessageId: chairmanMessage.id,
+          publicInputsOnly: !isPrivate,
           autoMergeRequested: intent.autoMergeRequested,
           trigger: intent.trigger,
           profiles,
@@ -3161,6 +3166,7 @@ export function createOfficePlatformRouter(options = {}) {
         promptText: intent.cleanPrompt,
         payload: {
           chairmanMessageId: chairmanMessage.id,
+          publicInputsOnly: !isPrivate,
           lang,
           profiles,
           roomHistory: roomHistory.slice(-8).map((m) => ({
@@ -3768,7 +3774,7 @@ export function createOfficePlatformRouter(options = {}) {
     const actorMeta = resolveAgentMeta(packRec?.pack, agentId);
     const profile = brainRegistry.getProfiles(tenantId)[agentId];
     const nowMs = Date.now();
-    const isPrivate = AIN_TALK_PRIVATE_SET.has(job.roomId);
+    const isPrivate = isPrivateWorkerJob(job);
 
     let message = null;
     if (req.body?.postToAinTalk !== false) {
@@ -3863,7 +3869,7 @@ export function createOfficePlatformRouter(options = {}) {
     const replyAgentId = sanitizeText(String(rawResult.agentId || job.agentId), 48);
     const actorMeta = resolveAgentMeta(packRec?.pack, replyAgentId);
     const profile = brainRegistry.getProfiles(tenantId)[replyAgentId];
-    const isPrivate = AIN_TALK_PRIVATE_SET.has(job.roomId);
+    const isPrivate = isPrivateWorkerJob(job);
     const nowMs = Date.now();
     let postedMessage = null;
     let approval = null;

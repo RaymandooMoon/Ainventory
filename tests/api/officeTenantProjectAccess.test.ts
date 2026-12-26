@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { isPrivateWorkerJob } from '../../server/officePrivateItems.js';
 import { createOfficePlatformRouter } from '../../server/officePlatformRouter.js';
 import { buildExecutiveProjectFocus } from '../../server/realProjectTelemetryService.js';
 
@@ -473,6 +474,24 @@ test('[UPM-OPS-06] a configured read token keeps private rooms closed outside pr
   } finally {
     await office.close();
   }
+});
+
+test('[UPM-OPS-06] a company\'s own view-only key stays view-only on an office without a global read key', async () => {
+  const office = await start({ failClosedInProduction: false, apiKey: '', env: {} });
+  try {
+    for (const [token, rooms] of [[ISSUED_READ, 1], [ISSUED_API, 4]] as const) {
+      const talk = (await (await fetch(`${office.base}/issued-co/ain-talk/messages`, { headers: { 'x-office-read-token': token } })).json()) as Talk;
+      assert.equal(talk.messages.length, rooms);
+    }
+  } finally {
+    await office.close();
+  }
+});
+
+test('[UPM-OPS-06] what a worker says is public only for a job that was given public notes only', () => {
+  assert.equal(isPrivateWorkerJob({ roomId: 'product', payload: { publicInputsOnly: true } }), false);
+  assert.equal(isPrivateWorkerJob({ roomId: 'audit', payload: { publicInputsOnly: true } }), true);
+  for (const payload of [undefined, {}, { publicInputsOnly: false }]) assert.equal(isPrivateWorkerJob({ roomId: 'product', payload }), true);
 });
 
 test('[UPM-OPS-06] our GitHub token reads our own repository only', async () => {
