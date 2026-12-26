@@ -36,6 +36,44 @@ export const BODY_ESTIMATE_FIELD_COPY = {
   },
 } as const;
 
+export const ONBOARDING_GENDER_REQUIRED_COPY = {
+  ko: '성별을 골라 주세요',
+  en: 'Please choose your gender.',
+} as const;
+
+export const ONBOARDING_ACCOUNT_CHANGED_COPY = {
+  ko: '다른 계정으로 바뀌었어요. 새로고침해 주세요.',
+  en: 'The signed-in account changed. Please refresh.',
+} as const;
+
+export function getInitialOnboardingGender(
+  userGender?: string | null
+): 'male' | 'female' | null {
+  return userGender === 'female' ? 'female' : userGender === 'male' ? 'male' : null;
+}
+
+export function buildOnboardingPhotoHintGender(
+  gender: 'male' | 'female' | null
+): { hintGender?: 'male' | 'female' } {
+  return gender ? { hintGender: gender } : {};
+}
+
+export function resolveOnboardingGenderPatch(
+  gender: 'male' | 'female' | null,
+  genderConfirmed: boolean
+): { gender: 'male' | 'female'; lockGender: true } | null {
+  if (!gender || !genderConfirmed) return null;
+  return { gender, lockGender: true };
+}
+
+export function resolveOnboardingSeasonPatch(
+  seasonChosen: boolean,
+  personalColor: string,
+  skinToneHex: string
+): { personalColor?: string; skinToneHex?: string } {
+  return seasonChosen ? { personalColor, skinToneHex } : {};
+}
+
 export type BodyFieldsSource =
   | 'default'
   | 'saved'
@@ -161,7 +199,7 @@ export interface OnboardingPhotoEstimateLike {
 export interface OnboardingPhotoProfileApplyResult<T extends OnboardingPhotoEstimateLike> {
   accepted: boolean;
   aiEstimate: T | null;
-  gender: 'male' | 'female';
+  gender: 'male' | 'female' | null;
   ageGroup: string;
   bodyFields: OnboardingBodyFieldsState;
   bodyFatPct: number;
@@ -170,7 +208,7 @@ export interface OnboardingPhotoProfileApplyResult<T extends OnboardingPhotoEsti
 export function applyOnboardingPhotoEstimate<T extends OnboardingPhotoEstimateLike>(params: {
   estimate: T | null | undefined;
   bodyEstimate: OnboardingBodyMeasurementEstimate | null | undefined;
-  prevGender: 'male' | 'female';
+  prevGender: 'male' | 'female' | null;
   prevAgeGroup: string;
   prevBodyFields: OnboardingBodyFieldsState;
   prevBodyFatPct: number;

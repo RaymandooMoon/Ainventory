@@ -74,6 +74,7 @@ export function registerGarmentIngestRoutes(router, deps) {
     '/garments/import-samples',
     requireStrictUserAuth,
     requirePermission('closet:write'),
+    requirePermission('btn:closet:sample_import'),
     async (req, res) => {
     const requestedCloset = req.body?.closet_owner || req.user.defaultCloset;
     const authz = resolveAuthorizedClosets(req, requestedCloset, { mode: 'write' });

@@ -620,7 +620,7 @@ export function mountOnboardingRoutes(
           ? prevRow.gender
           : incomingGender || prevRow.gender || null;
         const nextGenderLocked =
-          enforceLock && (Boolean(prevRow.gender_locked) || (lockGender && Boolean(nextGender)))
+          enforceLock && (Boolean(prevRow.gender_locked) || (lockGender && Boolean(incomingGender)))
             ? 1
             : Number(prevRow.gender_locked || 0);
 
@@ -847,11 +847,11 @@ export function mountOnboardingRoutes(
 
         const insertStmt = db.prepare(`
           INSERT INTO garments (
-            closet_owner, name, category, subcategory, color_name, color_hex,
+            closet_owner, owner_user_id, name, category, subcategory, color_name, color_hex,
             seasons, min_temp, max_temp, water_resistant, formality,
             brand, price, wear_count, status, image_url, notes,
             fabric, slot_key, base_glb, physics_preset, custom_texture
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, ?, ?, ?, ?, 0)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?, ?, ?, ?, ?, ?, 0)
         `);
 
         const insertedGarments = [];
@@ -860,6 +860,7 @@ export function mountOnboardingRoutes(
           const spec = resolveManifestSlotAndGlb(item.category, item.subcategory);
           const inserted = await insertStmt.run(
             closetOwner,
+            Number(req.user.id),
             item.name,
             item.category,
             item.subcategory,
@@ -954,11 +955,7 @@ export function mountOnboardingRoutes(
           ...(body.stepsPatch && typeof body.stepsPatch === 'object' ? body.stepsPatch : {}),
           first_tryon: true,
         };
-        const shouldLockGender =
-          isGenderLockEnforcedUser(prevRow) &&
-          (prevRow.gender === 'male' || prevRow.gender === 'female')
-            ? 1
-            : Number(prevRow.gender_locked || 0);
+        const shouldLockGender = Number(prevRow.gender_locked || 0) ? 1 : 0;
 
         await db
           .prepare(`
