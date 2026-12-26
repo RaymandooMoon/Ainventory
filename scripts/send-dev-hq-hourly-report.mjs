@@ -259,7 +259,7 @@ async function main() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((err) => {
-    console.error('[dev-hq-hourly-report] fatal:', err?.message || err);
+    console.error('[dev-hq-hourly-report] fatal:', err?.code || /\bHTTP \d{3}\b/.exec(String(err?.message))?.[0] || err?.name || 'UNKNOWN');
     process.exit(1);
   });
 }

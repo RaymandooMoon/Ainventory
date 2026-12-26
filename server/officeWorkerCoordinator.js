@@ -61,26 +61,8 @@ export function constantTimeTokenMatch(provided, expected) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-const MERGE_HOLD_RE =
-  /금지|하지\s*(?:마|말|않)|말고|말아|마세요|마라|말\s*것|않|없이|보류|대신|직접|안\s*(?:해|함|하|돼|되|됨)|(?:승인|확인|검토)\s*(?:후|뒤|받)|pr\s*(?:만|까지만)|[?？]|\b(?:no|not|never|without|don'?t|hold|only|until|unless|before|after)\b/i;
-const MERGE_COMMAND_KO_RE =
-  /(?:머지|병합)(?:까지)?(?:를|을)?\s*(?:진행\s*)?(?:해|하세요|하십시오|부탁)(?:\s*(?:줘|주세요|라|해|해요|합니다|드립니다|드려요))?(?:요)?\s*(?:[.!,~\n]|$)/;
-const MERGE_COMMAND_EN_RE =
-  /(?:^|[.,;!\n]\s*|\b(?:and|then|please)\s+)(?:auto[\s-]?)?merge\s+(?:it|this|the\s+pr|(?:in)?to\s+main)\b/i;
-
-/**
- * True only for an explicit command to merge. Pushing and deploying are not merging, and a
- * negation, a condition, a question or quoted words all mean false: the PR then waits for approval.
- * @param {string} text
- * @param {boolean} isShipCommand `/ship` is the merge command itself
- */
-function isMergeCommand(text, isShipCommand = false) {
-  const unquoted = text.replace(/[“"‘'「『`][^”"’'」』`]*[”"’'」』`]/g, ' ');
-  if (MERGE_HOLD_RE.test(text)) return false;
-  if (MERGE_COMMAND_KO_RE.test(unquoted) || MERGE_COMMAND_EN_RE.test(unquoted)) return true;
-  // `/ship` that talks about merging without a clear command is unsure.
-  return isShipCommand && !/머지|병합|merge/i.test(text);
-}
+// `/ship` text that itself speaks about merging, approval or waiting: unsure, so it does not merge.
+const SHIP_HOLD_RE = /머지|병합|승인|보류|금지|기다|pr\s*(?:만|까지만)|\b(?:merge|approv\w*|hold|wait|pr\s+only|only\s+(?:a\s+)?pr)\b/i;
 
 /**
  * Classifies an AIN Talk message into `chat`, `review`, or `dev` execution intent.
@@ -99,7 +81,8 @@ export function classifyAinTalkIntent(rawBody) {
     }
     return {
       kind: 'dev',
-      autoMergeRequested: isMergeCommand(rest, cmd === 'ship'),
+      // Only `/ship` merges by itself. Every other wording opens a PR that waits for approval.
+      autoMergeRequested: cmd === 'ship' && !SHIP_HOLD_RE.test(rest),
       cleanPrompt: rest,
       trigger: `/${cmd}`,
     };
@@ -112,7 +95,7 @@ export function classifyAinTalkIntent(rawBody) {
     /\b(implement|fix\s+the\s+bug|refactor|commit\s+and\s+push|open\s+a?\s*pr|ship\s+this)\b/i.test(lower);
 
   if (hasDevVerb) {
-    return { kind: 'dev', autoMergeRequested: isMergeCommand(text), cleanPrompt: text, trigger: 'natural-dev' };
+    return { kind: 'dev', autoMergeRequested: false, cleanPrompt: text, trigger: 'natural-dev' };
   }
 
   const hasReviewVerb = /(diff\s*리뷰|코드\s*리뷰해|보안\s*감사해|pr\s*리뷰)/i.test(text);

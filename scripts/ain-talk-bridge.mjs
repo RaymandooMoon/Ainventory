@@ -6,7 +6,7 @@
  * coding agent.
  *
  * Commands:
- *   node scripts/ain-talk-bridge.mjs inbox [--all]
+ *   node scripts/ain-talk-bridge.mjs inbox [--all] [--id N]
  *   node scripts/ain-talk-bridge.mjs reply --room <roomId> --outcome <completed|failed> --body-ko "<text>" \
  *     [--body-en "<text>"] [--directive-ids 1,2] [--commit <sha>] \
  *     [--sender-id exec-ceo] [--sender-name Anchor] [--sender-role CEO] \
@@ -76,7 +76,7 @@ async function runInbox(flags) {
     process.exit(1);
   }
   const status = flags.all ? 'all' : 'pending';
-  const url = `${getBaseUrl()}/api/dev-hq/ain-talk/agent-inbox?status=${encodeURIComponent(status)}`;
+  const url = `${getBaseUrl()}/api/dev-hq/ain-talk/agent-inbox?status=${encodeURIComponent(status)}${Number(flags.id) > 0 ? `&id=${Number(flags.id)}` : ''}`;
   const res = await fetch(url, {
     headers: {
       Accept: 'application/json',

@@ -1269,17 +1269,15 @@ export async function runApprovedDevPipeline(options = {}) {
   let commitSha = null;
 
   try {
-    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, files: changedFiles, repoRoot });
-    if (privateKinds.length > 0) {
-      rollbackOriginals(winningOriginals, repoRoot);
-      return finalizeFailure(describePrivateText(privateKinds), PRIVATE_TEXT_PUBLIC_REASON);
-    }
-
     git(['checkout', '-B', branchName]);
     git(['config', 'user.name', 'Antigravity Bot']);
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...changedFiles]);
     git(['commit', '-m', commitMessage]);
+    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'HEAD~1..HEAD', repoRoot });
+    if (privateKinds.length > 0) {
+      return finalizeFailure(describePrivateText(privateKinds), PRIVATE_TEXT_PUBLIC_REASON);
+    }
     git(['push', '--force', 'origin', branchName]);
 
     const issueMatch = String(report.github_issue_url || report.githubIssueUrl || '').match(/\/issues\/(\d+)/);
@@ -1350,6 +1348,9 @@ export async function runApprovedDevPipeline(options = {}) {
         try {
           git(['fetch', 'origin', 'main']);
           git(['rebase', 'origin/main']);
+          // The rebased commit is a new one, so it is checked again before it is pushed.
+          const kinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'origin/main..HEAD', repoRoot });
+          if (kinds.length > 0) return finalizeFailure(describePrivateText(kinds), PRIVATE_TEXT_PUBLIC_REASON);
           git(['push', '--force', 'origin', branchName]);
           mergeRes = await attemptSquashMerge();
         } catch {

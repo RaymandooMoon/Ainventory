@@ -2,13 +2,7 @@ name: Push Email Notification
 
 on:
   push: {}
-  workflow_dispatch:
-    inputs:
-      test_note:
-        description: '테스트 이메일에 함께 표시할 메모 (선택)'
-        required: false
-        default: '수동 테스트 발송 확인'
-        type: string
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -32,5 +26,4 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL }}
-          DISPATCH_TEST_NOTE: ${{ inputs.test_note || '' }}
         run: python3 scripts/send-github-push-email.py --mode push_immediate

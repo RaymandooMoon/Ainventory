@@ -374,7 +374,7 @@ test('workflows neither print the owner note as a step env value nor publish the
   ]) {
     const yml = read(name);
     assert.ok(!yml.includes(`\${{ inputs.${input}`), name);
-    assert.ok(yml.includes(`jq -r '.inputs.${input} // ""' "$GITHUB_EVENT_PATH"`), name);
+    assert.ok(!yml.includes(`.inputs.${input}`), name);
   }
   assert.doesNotMatch(read('cbt-daily-triage.yml'), /upload-artifact/);
   assert.doesNotMatch(read('ain-talk-directive-monitor.yml'), /dir\.(?:bodyKo|roomId)/);

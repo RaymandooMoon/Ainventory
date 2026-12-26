@@ -46,7 +46,7 @@ if (!Number.isInteger(directiveId) || directiveId <= 0) {
 let inboxData = {};
 try {
   inboxData = JSON.parse(
-    execFileSync('node', ['scripts/ain-talk-bridge.mjs', 'inbox', '--all'], { encoding: 'utf8' }) || '{}'
+    execFileSync('node', ['scripts/ain-talk-bridge.mjs', 'inbox', '--all', '--id', String(directiveId)], { encoding: 'utf8' }) || '{}'
   );
 } catch {
   // The error object can hold the captured inbox, so it is never printed.
@@ -60,8 +60,7 @@ if (!directive) {
   process.exit(1);
 }
 
-// The flag only carries the note of a run that was dispatched before the inbox returned it.
-const chairmanNote = String(directive.chairmanNote || flags['chairman-note'] || '').trim();
+const chairmanNote = String(directive.chairmanNote || '').trim();
 
 console.log(`Processing approved AIN Talk directive #${directiveId} [mode=${approvalMode}]`);
 

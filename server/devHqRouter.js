@@ -2359,9 +2359,18 @@ export function registerDevHqRoutes(
     }
 
     const statusFilter = String(req.query?.status || 'pending').trim().toLowerCase();
+    // One directive by number: the lists stop at the oldest 100.
+    const onlyId = Number(req.query?.id || 0);
     let rows = [];
     try {
       const sql =
+        Number.isInteger(onlyId) && onlyId > 0
+          ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
+                    r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
+             FROM dev_hq_ain_talk_messages m
+             LEFT JOIN dev_hq_ain_talk_directive_runs r ON r.message_id = m.id
+             WHERE m.sender_kind = 'chairman' AND m.id = ?`
+          :
         statusFilter === 'all'
           ? `SELECT m.id, m.room_id, m.sender_id, m.sender_name, m.recipient_id, m.body_ko, m.body_en, m.is_private, m.created_at_ms, m.created_at,
                     r.status AS run_status, r.commit_sha, r.evidence, r.chairman_note, r.processed_at_ms
@@ -2377,7 +2386,7 @@ export function registerDevHqRoutes(
              WHERE m.sender_kind = 'chairman' AND r.message_id IS NULL
              ORDER BY m.created_at_ms ASC, m.id ASC
              LIMIT 100`;
-      rows = await db.prepare(sql).all();
+      rows = await (Number.isInteger(onlyId) && onlyId > 0 ? db.prepare(sql).all(onlyId) : db.prepare(sql).all());
     } catch {
       return res.status(503).json({
         ok: false,

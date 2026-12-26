@@ -16,7 +16,7 @@ on:
           - 'auto_deploy'
           - 'pr_only'
       founder_note:
-        description: '대표님 추가 지시사항 (선택)'
+        description: '사용하지 않음: 실행 입력값은 공개됩니다. 메모는 승인 화면에서 남기세요.'
         required: false
         default: ''
         type: string
@@ -112,16 +112,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL || vars.RESEND_FROM_EMAIL }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           CBT_FOUNDER_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
         run: |
           set -euo pipefail
-          # Step env values are printed in the public log, so the note is read from the event file.
-          FOUNDER_NOTE="$(jq -r '.inputs.founder_note // ""' "$GITHUB_EVENT_PATH")"
           ARGS=(--report-id "${REPORT_ID}" --mode "${APPROVAL_MODE}" --out /tmp/antigravity-dev-outcome.json)
-          if [ -n "${FOUNDER_NOTE}" ]; then
-            ARGS+=(--founder-note "${FOUNDER_NOTE}")
-          fi
           if [ "${DRY_RUN}" = "true" ]; then
             ARGS+=(--dry-run)
           fi

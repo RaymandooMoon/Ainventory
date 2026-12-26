@@ -360,6 +360,9 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
     const inbox = (await (await fetch(inboxUrl, { headers: { 'X-Chairman-Token': chairmanToken } })).json()) as {
       directives: { id: number; chairmanNote: string }[];
     };
+    // One directive by number, so a directive past the oldest 100 is still found.
+    const one = (await (await fetch(`${inboxUrl}&id=${doneMsg.id}`, { headers: { 'X-Chairman-Token': chairmanToken } })).json()) as typeof inbox;
+    assert.deepEqual(one.directives.map((d) => d.id), [doneMsg.id]);
     const storedNote = inbox.directives.find((d) => d.id === doneMsg.id)?.chairmanNote || '';
     assert.match(storedNote, /^바로 .*배포/);
     assert.equal(/[`$"\\;|&<>]/.test(storedNote), false, `Unsafe shell chars in chairmanNote: ${storedNote}`);
@@ -371,9 +374,9 @@ describe('[UPM-OPS-05] Wave 2 AIN Talk SSE Stream, CISA Tier-1 Masking, CSRF & A
     );
     const runSection = workflowYaml.split('run: |')[1] || '';
     assert.equal(runSection.includes('${{ inputs.'), false, 'Workflow bash run block must not interpolate ${{ inputs.* }}');
-    // The public Actions log prints step env values, so the note comes from the event file.
+    // Run inputs and step env values are public, so the workflow never reads a note from them.
     assert.equal(workflowYaml.includes('${{ inputs.chairman_note'), false);
-    assert.ok(runSection.includes('.inputs.chairman_note // ""\' "$GITHUB_EVENT_PATH"'));
+    assert.equal(workflowYaml.includes('.inputs.chairman_note'), false);
 
     const seqRepeat = await fetch(`${baseUrl}/api/dev-hq/ain-talk/directives/${doneMsg.id}/approve`, {
       method: 'POST',

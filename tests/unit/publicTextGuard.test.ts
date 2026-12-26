@@ -20,7 +20,7 @@ const check = (added: string[], extra: Partial<Parameters<typeof findPrivateText
 
 describe('public text guard', () => {
   test('reads only added lines, also when an added line looks like a file header', () => {
-    assert.deepEqual(splitDiff(diffOf(['++ b/x', 'new'], ['old'])), { added: '++ b/x\nnew', before: 'const a = 1;\nold' });
+    assert.deepEqual(splitDiff(diffOf(['++ b/x', 'new'], ['old'])), { added: '++ b/x\nnew', before: 'const a = 1;\nold', removed: 'old' });
   });
 
   test('finds a made-up name, address, signed link and copied words', async () => {
@@ -65,6 +65,17 @@ describe('public text guard', () => {
     const isKnown = async (text: string) => asked.push(text) > 0;
     assert.deepEqual(await check([`// ${shown}`, "const to = 'tester9@private-mail.kr';"], { isKnown }), []);
     assert.deepEqual(asked, ['tester9@private-mail.kr', shown]);
+  });
+
+  test('a name in the lines around the change does not excuse a new copy', async () => {
+    const diffText = diffOf(['// 가나다님 요청']).replace(' const a = 1;', ' // 가나다');
+    assert.deepEqual(await findPrivateText({ diffText, names: ['가나다'] }), ['name']);
+    assert.deepEqual(await check(['// 가나다 (이동)'], {}, ['// 가나다']), []);
+  });
+
+  test("the reporter's own address is never known text", async () => {
+    const line = ["const to = 'tester9@private-mail.kr';"];
+    assert.deepEqual(await check(line, { privateTexts: ['tester9@private-mail.kr'], isKnown: () => true }), ['email']);
   });
 
   test('the reason names the kind, never the text', () => {

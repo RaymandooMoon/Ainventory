@@ -1268,20 +1268,22 @@ function runStrictPrVerificationGate() {
 }
 
 /**
- * Look for the tester's or owner's private text in an uncommitted patch.
+ * Look for the tester's or owner's private text in a patch: the uncommitted one, or with `range`
+ * (`origin/main..HEAD`) every change and file name in the commits about to be pushed.
  * Throws when git fails, so a patch that could not be read is never pushed.
- * @param {{ report: Record<string, any>, note?: string, files: string[], repoRoot: string }} params
+ * @param {{ report: Record<string, any>, note?: string, range?: string, repoRoot: string }} params
  * @returns {Promise<string[]>}
  */
-export async function findPrivateTextInPatch({ report, note = '', files, repoRoot }) {
+export async function findPrivateTextInPatch({ report, note = '', range = 'HEAD', repoRoot }) {
   const options = { cwd: repoRoot, encoding: /** @type {const} */ ('utf8'), timeout: 30000, maxBuffer: 64 * 1024 * 1024 };
   return findPrivateText({
-    diffText: execFileSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...files], options),
+    diffText: execFileSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', range], options),
+    paths: execFileSync('git', ['diff', '--name-only', '-z', range], options).split('\0'),
     names: [report?.userDisplayName, report?.user_display_name],
-    privateTexts: [report?.message, note, report?.founderNote, report?.founder_note],
+    privateTexts: [report?.message, note, report?.founderNote, report?.founder_note, report?.userEmail, report?.user_email],
     isKnown: (text) => {
       try {
-        execFileSync('git', gitKnownTextArgs(text), { ...options, stdio: 'ignore' });
+        execFileSync('git', gitKnownTextArgs(text, range.split('..')[0]), { ...options, stdio: 'ignore' });
         return true;
       } catch {
         return false;
@@ -1417,7 +1419,6 @@ async function attemptAutoPrProposal({
 
     const privateKinds = await findPrivateTextInPatch({
       report,
-      files: patchPlan.edits.map((e) => e.file),
       repoRoot: REPO_ROOT,
     });
     if (privateKinds.length > 0) {

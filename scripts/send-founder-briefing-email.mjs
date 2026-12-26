@@ -1435,7 +1435,7 @@ async function main() {
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   main().catch((err) => {
     // The mail service can repeat an address in its error text.
-    console.error('[founder-briefing] Fatal error:', String(err?.message || err).replace(/[^\s<>()"']+@[^\s<>()"']+/g, '[e-mail]'));
+    console.error('[founder-briefing] Fatal error:', err?.code || /\bHTTP \d{3}\b/.exec(String(err?.message))?.[0] || err?.name || 'UNKNOWN');
     process.exitCode = 1;
   });
 }

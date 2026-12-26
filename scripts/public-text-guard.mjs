@@ -53,12 +53,13 @@ function normalize(raw) {
 
 /**
  * Splits a unified diff into the added text (with the names of touched files) and the
- * text that was there before (removed and context lines).
+ * removed text and the text that was there before (removed and context lines).
  * @param {string} diffText
  */
 export function splitDiff(diffText) {
   const added = [];
   const before = [];
+  const removed = [];
   let inHunk = false;
   for (const line of String(diffText || '').split('\n')) {
     if (line.startsWith('diff --git ')) {
@@ -68,9 +69,10 @@ export function splitDiff(diffText) {
     } else if (inHunk) {
       if (line.startsWith('+')) added.push(line.slice(1));
       else if (line.startsWith('-') || line.startsWith(' ')) before.push(line.slice(1));
+      if (line.startsWith('-')) removed.push(line.slice(1));
     }
   }
-  return { added: added.join('\n'), before: before.join('\n') };
+  return { added: added.join('\n'), before: before.join('\n'), removed: removed.join('\n') };
 }
 
 /** @param {string} text @param {string} name */
@@ -155,19 +157,24 @@ export async function findPrivateText({ diffText, paths = [], names = [], privat
   const split = splitDiff(diffText);
   const addedText = normalize([split.added, ...paths].join('\n'));
   const beforeText = normalize(split.before);
+  // A name or address may only move: context lines that already hold it never excuse a new copy.
+  const removedText = normalize(split.removed);
+  const privateEmails = new Set(normalize([...names, ...privateTexts].join('\n')).match(EMAIL_RE) || []);
   const added = { text: addedText, windows: windowsOf(addedText) };
   const before = { text: beforeText, windows: windowsOf(beforeText) };
   const kinds = new Set();
 
   for (const raw of names) {
     const name = normalize(raw);
-    if (name.length >= 2 && name !== '익명 테스터' && countName(addedText, name) > countName(beforeText, name)) {
+    if (name.length >= 2 && name !== '익명 테스터' && countName(addedText, name) > countName(removedText, name)) {
       kinds.add('name');
     }
   }
   for (const email of new Set(addedText.match(EMAIL_RE) || [])) {
     if (PLACEHOLDER_EMAIL_RE.test(email) || IMAGE_NAME_RE.test(email)) continue;
-    if (!beforeText.includes(email) && !(await isKnown(email))) kinds.add('email');
+    if (removedText.includes(email)) continue;
+    // The reporter's own address is private even when the repository happens to hold it.
+    if (privateEmails.has(email) || !(await isKnown(email))) kinds.add('email');
   }
   if (SIGNED_LINK_RE.test(addedText)) kinds.add('signed_link');
   for (const privateText of privateTexts) {

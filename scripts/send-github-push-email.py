@@ -148,7 +148,6 @@ def collect_push_metadata(event: dict[str, Any]) -> dict[str, Any]:
     run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
     run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1").strip()
     workflow_name = os.environ.get("GITHUB_WORKFLOW", "GitHub Actions").strip()
-    dispatch_note = os.environ.get("DISPATCH_TEST_NOTE", "").strip()
 
     pusher = (
         (event.get("pusher") or {}).get("name")
@@ -261,7 +260,6 @@ def collect_push_metadata(event: dict[str, Any]) -> dict[str, Any]:
         "run_attempt": run_attempt,
         "workflow_name": workflow_name,
         "timestamp_str": timestamp_str,
-        "dispatch_note": dispatch_note,
     }
 
 
@@ -350,8 +348,6 @@ def build_push_immediate_email(meta: dict[str, Any]) -> tuple[str, str, str]:
         f"- 최신 커밋 : {meta['short_sha']} ({meta['commit_url']})",
         f"- 시각      : {meta['timestamp_str']}",
     ]
-    if meta["dispatch_note"]:
-        text_lines.append(f"- 메모      : {meta['dispatch_note']}")
     text_lines.extend(
         [
             f"- 변경 비교 : {meta['compare_url']}",
@@ -417,13 +413,6 @@ def build_push_immediate_email(meta: dict[str, Any]) -> tuple[str, str, str]:
         if meta["forced"]
         else ""
     )
-    note_row = (
-        f'<tr><td style="padding:6px 0;color:#6b7280;width:110px;">테스트 메모</td>'
-        f'<td style="padding:6px 0;color:#111827;font-weight:500;">{html.escape(meta["dispatch_note"])}</td></tr>'
-        if meta["dispatch_note"]
-        else ""
-    )
-
     html_body = f"""<!DOCTYPE html>
 <html lang="ko">
 <body style="margin:0;padding:16px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans KR',sans-serif;color:#111827;">
@@ -449,7 +438,7 @@ def build_push_immediate_email(meta: dict[str, Any]) -> tuple[str, str, str]:
           <td style="padding:6px 0;color:#6b7280;">푸시 시각</td>
           <td style="padding:6px 0;color:#111827;">{html.escape(meta['timestamp_str'])}</td>
         </tr>
-        {note_row}
+        
       </table>
 
       <div style="margin:18px 0 10px;font-size:14px;font-weight:700;color:#111827;">커밋 내역 ({len(commits)}건)</div>
@@ -685,7 +674,7 @@ def send_via_gmail_smtp(
         raise
     except (socket.timeout, OSError) as ssl_err:
         print(
-            f"::warning::Port {SMTP_SSL_PORT} SSL connection failed ({ssl_err}); retrying via STARTTLS port {SMTP_STARTTLS_PORT}..."
+            f"::warning::Port {SMTP_SSL_PORT} SSL connection failed ({type(ssl_err).__name__}); retrying via STARTTLS port {SMTP_STARTTLS_PORT}..."
         )
 
     with smtplib.SMTP(
@@ -748,7 +737,6 @@ def main() -> int:
         append_step_summary(
             "## Push Email Notification (Pending Gmail Secret Setup)\n\n"
             f"- **Mode:** `{args.mode}`\n"
-            f"- **Prepared Subject:** `{subject}`\n"
             "- **Delivery Status:** Skipped cleanly (`GMAIL_USER` / `GMAIL_APP_PASSWORD` 미등록)\n\n"
             "### 활성화 방법 (1회 설정)\n"
             "1. Google 계정 → **보안** → **2단계 인증** 활성화 후 **앱 비밀번호(App Passwords)** 에서 16자리 비밀번호 생성\n"
@@ -795,16 +783,15 @@ def main() -> int:
         )
         return 1
     except Exception as exc:
-        print(f"::error::Failed to send Gmail notification: {exc}")
+        print(f"::error::Failed to send Gmail notification ({type(exc).__name__}).")
         return 1
 
     print(
-        f"[OK] Sent {args.mode} email from {masked_sender} to {masked_recipients}: {subject}"
+        f"[OK] Sent {args.mode} email from {masked_sender} to {masked_recipients}"
     )
     append_step_summary(
         "## Push Email Notification Sent\n\n"
         f"- **Mode:** `{args.mode}`\n"
-        f"- **Subject:** `{subject}`\n"
         f"- **Sender:** `{masked_sender}`\n"
         f"- **Recipients:** `{masked_recipients}`\n"
         f"- **Timestamp:** `{meta['timestamp_str']}`"
