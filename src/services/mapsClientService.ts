@@ -153,11 +153,14 @@ export async function fetchGoogleMapsBrowserKey({ retry = false } = {}): Promise
           ? data.apiKey.trim()
           : null;
       // Scope check guards against caching a stale response across sign-in/sign-out.
-      if (getGoogleMapsAuthScope() === scope) {
+      const scopeNow = getGoogleMapsAuthScope();
+      if (scopeNow === scope) {
         cachedBrowserMapsKey = key;
         cachedBrowserMapsKeyScope = scope;
+        return key;
       }
-      return key;
+      // Signed out meanwhile: no key. A renewed login of a member still gets the answer, uncached.
+      return scopeNow.startsWith('bearer:') ? key : null;
     } catch {
       return null;
     }
