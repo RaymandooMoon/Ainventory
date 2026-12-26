@@ -4,6 +4,12 @@ import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import { DONATION_PARTNERS } from '../shared/donationPartners.js';
 import { isActiveClosetGarment } from '../shared/garmentStatus.js';
 import { apiFetch } from '../utils/api.ts';
+import type { DonationBatchOutcome, DonationItemResult } from '../utils/donationOutcome.ts';
+import {
+  formatDonationOutcomeMessage,
+  formatDonationStatusNotice,
+  summarizeDonationResults,
+} from '../utils/donationOutcome.ts';
 import {
   localizeApiMessage,
   localizeBrandName,
@@ -61,34 +67,35 @@ function buildInitialSelectedIds(targetGarment: GarmentRecord | null): ReadonlyS
   return new Set();
 }
 
-async function markGarmentsAsDonated(items: GarmentRecord[]): Promise<{
-  succeeded: GarmentRecord[];
-  failedIds: Set<number>;
-  firstError: string;
-}> {
-  const succeeded: GarmentRecord[] = [];
-  const failedIds = new Set<number>();
-  let firstError = '';
+async function markGarmentsAsDonated(items: GarmentRecord[]): Promise<DonationBatchOutcome> {
+  const results: DonationItemResult[] = [];
 
   for (const item of items) {
     try {
-      const res = await apiFetch<{ garment?: GarmentRecord }>(`/garments/${item.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: 'donated' }),
-      });
+      const res = await apiFetch<{ garment?: GarmentRecord; offlineQueued?: boolean }>(
+        `/garments/${item.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'donated' }),
+        }
+      );
       const updated: GarmentRecord = res?.garment
         ? { ...item, ...res.garment, status: res.garment.status || 'donated' }
         : { ...item, status: 'donated' };
-      succeeded.push(updated);
+      results.push({
+        status: res?.offlineQueued === true ? 'queued' : 'saved',
+        garment: updated,
+      });
     } catch (err) {
-      failedIds.add(Number(item.id));
-      if (!firstError && err instanceof Error && err.message) {
-        firstError = err.message;
-      }
+      results.push({
+        status: 'failed',
+        id: Number(item.id),
+        error: err instanceof Error && err.message ? err.message : '',
+      });
     }
   }
 
-  return { succeeded, failedIds, firstError };
+  return summarizeDonationResults(results);
 }
 
 export default function ResaleDonateTab({
@@ -104,7 +111,8 @@ export default function ResaleDonateTab({
     buildInitialSelectedIds(garment)
   );
   const [submitting, setSubmitting] = useState(false);
-  const [sessionDonatedCount, setSessionDonatedCount] = useState(0);
+  const [sessionSavedCount, setSessionSavedCount] = useState(0);
+  const [sessionQueuedCount, setSessionQueuedCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
 
   const targetId = garment ? Number(garment.id) : null;
@@ -114,7 +122,8 @@ export default function ResaleDonateTab({
     if (prevTargetIdRef.current === targetId) return;
     prevTargetIdRef.current = targetId;
     setExcludedIds(new Set());
-    setSessionDonatedCount(0);
+    setSessionSavedCount(0);
+    setSessionQueuedCount(0);
     setErrorMessage('');
     setSelectedIds(buildInitialSelectedIds(garment));
   }, [targetId, garment]);
@@ -145,44 +154,44 @@ export default function ResaleDonateTab({
     setSubmitting(true);
     setErrorMessage('');
     try {
-      const { succeeded, failedIds, firstError } = await markGarmentsAsDonated(selectedList);
-      if (succeeded.length > 0) {
-        const donatedIds = new Set(succeeded.map((g) => Number(g.id)));
-        setExcludedIds((prev) => new Set([...prev, ...donatedIds]));
+      const { saved, queued, failedIds, firstError } = await markGarmentsAsDonated(selectedList);
+      const updated = [...saved, ...queued];
+      if (updated.length > 0) {
+        const updatedIds = new Set(updated.map((g) => Number(g.id)));
+        setExcludedIds((prev) => new Set([...prev, ...updatedIds]));
         setSelectedIds((prev) => {
           const next = new Set(prev);
-          for (const id of donatedIds) next.delete(id);
+          for (const id of updatedIds) next.delete(id);
           return next;
         });
-        setSessionDonatedCount((prev) => prev + succeeded.length);
-        onGarmentsUpdated?.(succeeded);
+        if (saved.length > 0) {
+          setSessionSavedCount((prev) => prev + saved.length);
+        }
+        if (queued.length > 0) {
+          setSessionQueuedCount((prev) => prev + queued.length);
+        }
+        onGarmentsUpdated?.(updated);
         triggerHaptic('medium');
       }
 
-      if (failedIds.size === 0 && succeeded.length > 0) {
+      if (failedIds.size === 0 && updated.length > 0) {
         showToast?.(
-          tx(
-            lang,
-            `${succeeded.length}벌을 기부 완료로 표시했어요.`,
-            `Marked ${succeeded.length} ${succeeded.length === 1 ? 'item' : 'items'} as donated.`
+          formatDonationOutcomeMessage(
+            { saved: saved.length, queued: queued.length, failed: 0 },
+            lang
           )
         );
-      } else if (succeeded.length > 0 && failedIds.size > 0) {
-        const msg = tx(
-          lang,
-          `${succeeded.length}벌은 완료했고 ${failedIds.size}벌은 저장하지 못했어요. 다시 시도해 주세요.`,
-          `Updated ${succeeded.length} ${succeeded.length === 1 ? 'item' : 'items'}, but ${failedIds.size} could not be saved. Please try again.`
+      } else if (updated.length > 0 && failedIds.size > 0) {
+        const msg = formatDonationOutcomeMessage(
+          { saved: saved.length, queued: queued.length, failed: failedIds.size },
+          lang
         );
         setErrorMessage(msg);
         showToast?.(msg);
       } else if (failedIds.size > 0) {
         const msg =
           localizeApiMessage(firstError, lang) ||
-          tx(
-            lang,
-            '기부 상태를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
-            'Could not update donation status. Please try again.'
-          );
+          formatDonationOutcomeMessage({ saved: 0, queued: 0, failed: failedIds.size }, lang);
         setErrorMessage(msg);
         showToast?.(msg);
       }
@@ -196,19 +205,19 @@ export default function ResaleDonateTab({
   return (
     <>
       <div className="resale-kit-body" data-resale-donate-panel="true">
-        {sessionDonatedCount > 0 ? (
+        {sessionSavedCount > 0 || sessionQueuedCount > 0 ? (
           <div
             className="resale-donate-notice"
             role="status"
             aria-live="polite"
             data-donate-status-notice="true"
+            data-donate-queued-count={sessionQueuedCount}
           >
             <Check size={14} aria-hidden="true" />
             <span>
-              {tx(
-                lang,
-                `${sessionDonatedCount}벌을 기부 완료로 표시했어요. 옷장에서 정리되었고 기록에는 남아 있어요.`,
-                `Marked ${sessionDonatedCount} ${sessionDonatedCount === 1 ? 'item' : 'items'} as donated. Removed from your active closet and kept in history.`
+              {formatDonationStatusNotice(
+                { saved: sessionSavedCount, queued: sessionQueuedCount },
+                lang
               )}
             </span>
           </div>
@@ -232,17 +241,29 @@ export default function ResaleDonateTab({
 
           {pickableGarments.length === 0 ? (
             <div className="resale-donate-empty">
-              {sessionDonatedCount > 0
+              {sessionSavedCount > 0 && sessionQueuedCount === 0
                 ? tx(
                     lang,
                     '선택한 옷을 모두 기부 완료로 표시했어요. 지난 착용 기록에서는 계속 볼 수 있어요.',
                     'All picked items are marked as donated. You can still see them in your wear history.'
                   )
-                : tx(
-                    lang,
-                    '기부할 수 있는 보유 의류가 없어요.',
-                    'No active closet items available to donate.'
-                  )}
+                : sessionSavedCount === 0 && sessionQueuedCount > 0
+                  ? tx(
+                      lang,
+                      '선택한 옷은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.',
+                      'Picked items will be saved as donated once you are back online. Not saved on the server yet.'
+                    )
+                  : sessionSavedCount > 0 && sessionQueuedCount > 0
+                    ? tx(
+                        lang,
+                        '일부는 기부 완료로 표시했고, 나머지는 연결되면 저장돼요.',
+                        'Some items are marked as donated, and the rest will be saved once you are back online.'
+                      )
+                    : tx(
+                        lang,
+                        '기부할 수 있는 보유 의류가 없어요.',
+                        'No active closet items available to donate.'
+                      )}
             </div>
           ) : (
             <div

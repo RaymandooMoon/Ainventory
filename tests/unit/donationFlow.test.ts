@@ -17,6 +17,11 @@ import {
   normalizeGarmentStatus,
 } from '../../src/shared/garmentStatus.js';
 import {
+  formatDonationOutcomeMessage,
+  formatDonationStatusNotice,
+  summarizeDonationResults,
+} from '../../src/utils/donationOutcome.ts';
+import {
   STANDALONE_SAMPLE_GARMENTS,
   handleStandaloneApiFallback,
 } from '../../src/utils/standaloneFallback.ts';
@@ -455,5 +460,179 @@ describe('Standalone fallback garment PATCH persistence, status validation & act
         }
       );
     });
+  });
+});
+
+describe('Donation batch outcome summarization & offline-queued messages', () => {
+  const sampleA = { id: 1, name: 'Coat A', status: 'donated' } as GarmentRecord;
+  const sampleB = { id: 2, name: 'Knit B', status: 'donated' } as GarmentRecord;
+  const sampleC = { id: 3, name: 'Pants C', status: 'donated' } as GarmentRecord;
+
+  it('partitions saved, queued, and failed items while preserving the first error', () => {
+    assert.deepEqual(summarizeDonationResults([]), {
+      saved: [],
+      queued: [],
+      failedIds: new Set(),
+      firstError: '',
+    });
+
+    const savedOnly = summarizeDonationResults([{ status: 'saved', garment: sampleA }]);
+    assert.deepEqual(savedOnly.saved, [sampleA]);
+    assert.deepEqual(savedOnly.queued, []);
+    assert.deepEqual([...savedOnly.failedIds], []);
+    assert.equal(savedOnly.firstError, '');
+
+    const queuedOnly = summarizeDonationResults([
+      { status: 'queued', garment: sampleA },
+      { status: 'queued', garment: sampleB },
+    ]);
+    assert.deepEqual(queuedOnly.saved, []);
+    assert.deepEqual(queuedOnly.queued, [sampleA, sampleB]);
+    assert.deepEqual([...queuedOnly.failedIds], []);
+
+    const mixed = summarizeDonationResults([
+      { status: 'saved', garment: sampleA },
+      { status: 'failed', id: 10, error: '' },
+      { status: 'queued', garment: sampleB },
+      { status: 'failed', id: 11, error: '첫 번째 오류' },
+      { status: 'queued', garment: sampleC },
+      { status: 'failed', id: 12, error: '두 번째 오류' },
+    ]);
+    assert.deepEqual(
+      mixed.saved.map((g) => g.id),
+      [1]
+    );
+    assert.deepEqual(
+      mixed.queued.map((g) => g.id),
+      [2, 3]
+    );
+    assert.deepEqual([...mixed.failedIds], [10, 11, 12]);
+    assert.equal(mixed.firstError, '첫 번째 오류');
+  });
+
+  it('formats saved-only, queued-only, failed-only, and mixed messages with proper English singular/plural', () => {
+    assert.equal(formatDonationOutcomeMessage({ saved: 0, queued: 0, failed: 0 }, 'ko'), '');
+    assert.equal(formatDonationOutcomeMessage({ saved: 0, queued: 0, failed: 0 }, 'en'), '');
+
+    // Saved only (existing wording preserved)
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 2, queued: 0, failed: 0 }, 'ko'),
+      '2벌을 기부 완료로 표시했어요.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 1, queued: 0, failed: 0 }, 'en'),
+      'Marked 1 item as donated.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 3, queued: 0, failed: 0 }, 'en'),
+      'Marked 3 items as donated.'
+    );
+
+    // Queued only (never claims marked/saved on server)
+    for (const count of [1, 3]) {
+      const koMsg = formatDonationOutcomeMessage({ saved: 0, queued: count, failed: 0 }, 'ko');
+      const enMsg = formatDonationOutcomeMessage({ saved: 0, queued: count, failed: 0 }, 'en');
+      const koNotice = formatDonationStatusNotice({ saved: 0, queued: count }, 'ko');
+      const enNotice = formatDonationStatusNotice({ saved: 0, queued: count }, 'en');
+
+      assert.equal(
+        koMsg,
+        `${count}벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.`
+      );
+      assert.equal(
+        enMsg,
+        `${count} ${count === 1 ? 'item' : 'items'} will be saved as donated once you are back online. Not saved on the server yet.`
+      );
+      assert.equal(koNotice, koMsg);
+      assert.equal(enNotice, enMsg);
+
+      for (const text of [koMsg, enMsg, koNotice, enNotice]) {
+        assert.equal(text.includes('완료로 표시했어요'), false);
+        assert.equal(text.includes('Marked'), false);
+        assert.equal(text.includes('옷장에서 정리되었고'), false);
+        assert.equal(text.includes('Removed from your active closet'), false);
+      }
+    }
+
+    // Failed only (existing wording preserved)
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 0, queued: 0, failed: 2 }, 'ko'),
+      '기부 상태를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 0, queued: 0, failed: 2 }, 'en'),
+      'Could not update donation status. Please try again.'
+    );
+
+    // Saved + failed (existing wording preserved)
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 2, queued: 0, failed: 1 }, 'ko'),
+      '2벌은 완료했고 1벌은 저장하지 못했어요. 다시 시도해 주세요.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 1, queued: 0, failed: 2 }, 'en'),
+      'Updated 1 item, but 2 could not be saved. Please try again.'
+    );
+
+    // Mixed saved + queued
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 1, queued: 2, failed: 0 }, 'ko'),
+      '1벌을 기부 완료로 표시했어요. 2벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 1, queued: 2, failed: 0 }, 'en'),
+      'Marked 1 item as donated. 2 items will be saved as donated once you are back online. Not saved on the server yet.'
+    );
+
+    // Mixed queued + failed
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 0, queued: 1, failed: 2 }, 'ko'),
+      '1벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요. 2벌은 저장하지 못했어요. 다시 시도해 주세요.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 0, queued: 1, failed: 2 }, 'en'),
+      '1 item will be saved as donated once you are back online. Not saved on the server yet. 2 items could not be saved. Please try again.'
+    );
+
+    // Mixed saved + queued + failed
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 2, queued: 1, failed: 1 }, 'ko'),
+      '2벌을 기부 완료로 표시했어요. 1벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요. 1벌은 저장하지 못했어요. 다시 시도해 주세요.'
+    );
+    assert.equal(
+      formatDonationOutcomeMessage({ saved: 2, queued: 1, failed: 1 }, 'en'),
+      'Marked 2 items as donated. 1 item will be saved as donated once you are back online. Not saved on the server yet. 1 item could not be saved. Please try again.'
+    );
+  });
+
+  it('keeps saved and queued counts as separate sentences in the status notice', () => {
+    assert.equal(formatDonationStatusNotice({ saved: 0, queued: 0 }, 'ko'), '');
+    assert.equal(formatDonationStatusNotice({ saved: 0, queued: 0 }, 'en'), '');
+
+    assert.equal(
+      formatDonationStatusNotice({ saved: 2, queued: 0 }, 'ko'),
+      '2벌을 기부 완료로 표시했어요. 옷장에서 정리되었고 기록에는 남아 있어요.'
+    );
+    assert.equal(
+      formatDonationStatusNotice({ saved: 1, queued: 0 }, 'en'),
+      'Marked 1 item as donated. Removed from your active closet and kept in history.'
+    );
+    assert.equal(
+      formatDonationStatusNotice({ saved: 2, queued: 1 }, 'ko'),
+      '2벌을 기부 완료로 표시했어요. 옷장에서 정리되었고 기록에는 남아 있어요. 1벌은 연결되면 기부 완료로 저장돼요. 아직 서버에는 저장되지 않았어요.'
+    );
+    assert.equal(
+      formatDonationStatusNotice({ saved: 2, queued: 1 }, 'en'),
+      'Marked 2 items as donated. Removed from your active closet and kept in history. 1 item will be saved as donated once you are back online. Not saved on the server yet.'
+    );
+
+    const donateSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ResaleDonateTab.tsx'),
+      'utf8'
+    );
+    assert.match(donateSrc, /data-donate-status-notice="true"/);
+    assert.match(donateSrc, /data-donate-queued-count=\{sessionQueuedCount\}/);
+    assert.match(donateSrc, /res\?\.offlineQueued === true \? 'queued' : 'saved'/);
+    assert.match(donateSrc, /onGarmentsUpdated\?\.\(updated\)/);
   });
 });
