@@ -1054,7 +1054,6 @@ export function createOfficePlatformRouter(options = {}) {
     const next = {
       ...prev,
       ...patch,
-      measuredByProbe: patch.measuredByProbe === true,
       updatedAtIso: patch.updatedAtIso || new Date().toISOString(),
     };
     store.integrations[patch.id] = next;
@@ -1303,7 +1302,9 @@ export function createOfficePlatformRouter(options = {}) {
           : undefined,
       deskProps,
       createdAtIso: new Date().toISOString(),
-      isPrivate: false,
+      // The reporter may have read a private order, and nothing links its words to one.
+      isPrivate: true,
+      showMotion: true,
     };
 
     if (typeof ev.curtainsClosed === 'boolean') store.roomControls.curtainsClosed = ev.curtainsClosed;
@@ -1340,7 +1341,7 @@ export function createOfficePlatformRouter(options = {}) {
         createdAtIso: ev.createdAtIso,
         decidedAtIso: null,
         decisionNote: null,
-        isPrivate: false,
+        isPrivate: true,
       };
       store.approvals.unshift(approval);
       if (store.approvals.length > 40) store.approvals.length = 40;
@@ -1358,7 +1359,7 @@ export function createOfficePlatformRouter(options = {}) {
       });
     }
 
-    appendAudit(store, `${sourceApp}:${agentId}`, action, title, false);
+    appendAudit(store, `${sourceApp}:${agentId}`, action, title, true);
     broadcastSse(store, 'office_event', ev);
     await persistTenant(tenantId, store);
     return { ev, approval };
@@ -2243,8 +2244,8 @@ export function createOfficePlatformRouter(options = {}) {
         createdAtIso: nowIso,
         decidedAtIso: null,
         decisionNote: null,
-        // A CBT item quotes a tester's own words.
-        isPrivate: c.sourceApp !== 'github',
+        // It quotes a tester, or a pull request of a repository that may be private.
+        isPrivate: true,
       };
       store.approvals.unshift(item);
       existingKeys.add(c.externalKey);
@@ -2254,7 +2255,7 @@ export function createOfficePlatformRouter(options = {}) {
 
     if (store.approvals.length > 40) store.approvals.length = 40;
     if (added.length > 0) {
-      appendAudit(store, 'live-sync', 'SYNC_APPROVALS', `실데이터 결재 항목 ${added.length}건 동기화 (${resolvedRepo || tenantId})`, false);
+      appendAudit(store, 'live-sync', 'SYNC_APPROVALS', `실데이터 결재 항목 ${added.length}건 동기화 (${resolvedRepo || tenantId})`, true);
       await persistTenant(tenantId, store);
     }
 
@@ -2591,14 +2592,14 @@ export function createOfficePlatformRouter(options = {}) {
     });
 
     for (const patch of Object.values(updates)) {
-      updateIntegration(store, { ...patch, measuredByProbe: true });
+      updateIntegration(store, patch);
     }
     appendAudit(
       store,
       'live-probe',
       'INFRA_PROBE',
       `6대 커넥터 실시간 상태 점검 완료 (${resolvedRepo || tenantId})`,
-      false
+      true
     );
     await persistTenant(tenantId, store);
 
@@ -2875,7 +2876,8 @@ export function createOfficePlatformRouter(options = {}) {
     }
     const nextId =
       store.ainTalkMessages.reduce((max, m) => (Number(m.id) > max ? Number(m.id) : max), 0) + 1;
-    const created = { id: nextId, ...msg };
+    // Answers in public rooms are written from public notes only (`readableContext`).
+    const created = { id: nextId, ...msg, fromPublicOnly: !msg.isPrivate };
     store.ainTalkMessages.push(created);
     if (store.ainTalkMessages.length > 80) {
       store.ainTalkMessages = store.ainTalkMessages.slice(-80);
@@ -2948,7 +2950,7 @@ export function createOfficePlatformRouter(options = {}) {
     const profiles = brainRegistry.getProfiles(tenantId);
     const targetProfile = profiles[targetAgentId] || brainRegistry.updateProfile(tenantId, targetAgentId, {});
     const assignedEngine = targetProfile.modelId;
-    const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId);
+    const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId && (isPrivate || !isPrivateTalkMessage(m)));
     const workerStatus = workerAllowed ? await workerCoordinator.getWorkerStatus(tenantId) : { online: false };
     const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
 

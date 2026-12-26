@@ -14,21 +14,35 @@ export function isPrivateOfficeItem(item) {
 }
 
 /**
- * The item as a view-only reader gets it: null when it is private.
- * @template T
- * @param {T} item
- * @returns {T | null}
+ * The item as a view-only reader gets it: null when it is private. An event that a connector reported may
+ * quote a private order, so only its motion is shown (`showMotion`): who moved how, without its words.
+ * @param {any} item
+ * @returns {any}
  */
 export function toViewerItem(item) {
-  return isPrivateOfficeItem(item) ? null : item;
+  if (!isPrivateOfficeItem(item)) return item;
+  if (item?.showMotion !== true) return null;
+  const { id, tenantId, agentId, action, workIntensity, curtainsClosed, lightsMode, deskProps, createdAtIso } = item;
+  return {
+    id, tenantId, agentId, action, workIntensity, curtainsClosed, lightsMode, deskProps, createdAtIso,
+    sourceApp: 'live',
+    title: '작업 소식 (내용은 비공개) / Update (words not shown)',
+    summary: '',
+    externalUrl: null,
+  };
 }
 
-/** A message always names its room, so an unmarked one is judged by the room. @param {any} message */
+/**
+ * Not for a view-only reader, nor for the prompt of a public answer. An AI answer counts as public only with
+ * `fromPublicOnly`: answers stored before that mark could be written with private notes at hand.
+ * @param {any} message
+ */
 export function isPrivateTalkMessage(message) {
-  return !message?.roomId || Boolean(message.isPrivate) || AIN_TALK_PRIVATE_SET.has(message.roomId);
+  if (!message?.roomId || message.isPrivate || AIN_TALK_PRIVATE_SET.has(message.roomId)) return true;
+  return message.senderKind !== 'chairman' && message.fromPublicOnly !== true;
 }
 
-/** Card fields that are states, counts and times. Everything else may hold a command's or a worker's words. */
+/** Card fields that are states, counts and times. Everything else may hold a command, a run title or an address. */
 const CARD_FACT_KEYS = Object.freeze([
   'id',
   'labelKo',
@@ -47,12 +61,10 @@ const CARD_FACT_KEYS = Object.freeze([
 const CONNECTION_TEXT = Object.freeze({ ok: '연결됨 / Connected', failed: '연결 실패 / Not connected' });
 
 /**
- * An integration card as a view-only reader gets it. The text and link of a card stay only when our own
- * probe measured them (`measuredByProbe`); cards stored before that mark are shown without them.
+ * An integration card as a view-only reader gets it: fixed words and counts, never its text or link.
  * @param {any} card
  */
 export function toViewerIntegration(card) {
-  if (card?.measuredByProbe === true) return card;
   const facts = Object.fromEntries(CARD_FACT_KEYS.filter((key) => card?.[key] !== undefined).map((key) => [key, card[key]]));
   return {
     ...facts,
