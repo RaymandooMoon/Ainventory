@@ -149,6 +149,29 @@ describe('Resume page at /ceo/', () => {
     assert.ok(envLine(shaders), 'metal-shaders.js must define vec3 env(');
     assert.equal(envLine(invA), envLine(shaders));
 
+    const invBPath = path.join(DIR, 'js', 'inv-b.js');
+    assert.ok(fs.existsSync(invBPath), 'inv-b.js is missing');
+    const invB = fs.readFileSync(invBPath, 'utf8');
+    assert.ok(Buffer.byteLength(invB, 'utf8') < 24 * 1024, 'inv-b.js must be under 24 KB');
+    assert.doesNotMatch(invB, /\bimport\b|http|\beval\b|texImage2D|img\//);
+    assert.equal(envLine(invB), envLine(shaders));
+
+    const css = source.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    assert.ok(css.includes('.invb .st3{align-self:end}'));
+    assert.ok(css.includes('.st3.rail3d h3{position:relative;padding-left:18px}'));
+    for (const rule of css.match(/[^}]*\.invb[^{]*\{/g) ?? []) {
+      assert.ok(rule.includes('.st3'), `CSS rule with .invb must also include .st3: ${rule}`);
+    }
+    const st3 = source.match(/<ol class="st3">([\s\S]*?)<\/ol>/)?.[1] ?? '';
+    assert.deepEqual(
+      [...st3.matchAll(/<h3>([\s\S]*?)<\/h3>/g)].map((m) => m[1]),
+      [
+        '<span lang="ko">사기 전</span><span lang="en">Before buying</span>',
+        '<span lang="ko">입기 전</span><span lang="en">Before wearing</span>',
+        '<span lang="ko">팔기 전</span><span lang="en">Before selling</span>',
+      ]
+    );
+
     assert.equal(source.match(/<img\b[^>]*\bsrc="img\/p-[^"]+\.webp"[^>]*>/g)?.length, 8);
     assert.equal(source.match(/<figcaption>[\s\S]*?<\/figcaption>/g)?.length, 2);
   });
