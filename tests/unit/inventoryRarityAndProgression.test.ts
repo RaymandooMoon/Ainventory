@@ -227,6 +227,70 @@ describe('[UPM-CLOSET-08] Atelier Mastery Level-Up & 3-Branch Skill Tree Engine'
     assert.equal(perks.cpwInsight, true);
     assert.equal(perks.runewordForging, false);
   });
+
+  it('removes unimplemented reward promises in both Korean and English skill descriptions', () => {
+    const removedKoAndEn = [
+      '+30 i',
+      '2배',
+      'Doubles',
+      'S/S+',
+      '드로우',
+      'free draw',
+      '페르소나',
+      'personas',
+      '사파이어',
+      'sapphire',
+      '아키비스트 스펙 카드',
+      'resale spec cards',
+      '본전 회수',
+      'break-even',
+      '계절 보관 알림',
+      'care alerts',
+      '통계 리포트 내보내기',
+      'archive reports',
+      '전용 360°',
+      'signature 360°',
+      '프리셋 슬롯',
+      'outfit presets',
+    ];
+    for (const node of SKILL_TREE_NODES) {
+      const combined = `${node.descKo}\n${node.descEn}`;
+      for (const phrase of removedKoAndEn) {
+        assert.equal(
+          combined.toLowerCase().includes(phrase.toLowerCase()),
+          false,
+          `Removed promise "${phrase}" still present in ${node.id}: ${combined}`
+        );
+      }
+      assert.equal(combined.includes('—'), false, `Em dash found in ${node.id}`);
+    }
+
+    const noEffectIds = [
+      'curator_palette_eye',
+      'curator_weather_oracle',
+      'curator_runway_muse',
+      'economist_cpw_insight',
+      'economist_impulse_shield',
+      'economist_fabric_alchemist',
+      'economist_vault_patron',
+    ];
+    for (const id of noEffectIds) {
+      const node = SKILL_TREE_NODES.find((n) => n.id === id);
+      assert.ok(node, `Missing node ${id}`);
+      assert.match(node.descKo, /추가 보너스는 없어요/);
+      assert.match(node.descEn, /no bonus/i);
+    }
+
+    const byId = Object.fromEntries(SKILL_TREE_NODES.map((n) => [n.id, n]));
+    assert.match(byId.curator_ai_synergy.descKo, /20개/);
+    assert.match(byId.curator_ai_synergy.descEn, /\+20/);
+    assert.match(byId.archivist_tactile_proof.descKo, /25%/);
+    assert.match(byId.archivist_tactile_proof.descEn, /25%/);
+    assert.match(byId.archivist_master_appraiser.descKo, /20%/);
+    assert.match(byId.archivist_master_appraiser.descEn, /20%/);
+    assert.match(byId.archivist_runeword_forging.descKo, /Crafted/);
+    assert.match(byId.archivist_runeword_forging.descEn, /Crafted/);
+  });
 });
 
 describe('[UPM-CLOSET-07] Proof of Physical Possession Cryptographic & Spoof Guard Primitives', () => {
