@@ -695,4 +695,64 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       }
     });
   });
+
+  describe('draft preservation and dialog keyboard focus', () => {
+    it('keeps added images when closing and reopening the sheet and clears them on successful send', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+
+      const closeStart = widgetSrc.indexOf('const closeSheet = useCallback');
+      const closeEnd = widgetSrc.indexOf('}, []);', closeStart);
+      assert.ok(closeStart >= 0 && closeEnd > closeStart);
+      const closeBody = widgetSrc.slice(closeStart, closeEnd);
+      assert.equal(closeBody.includes('setExtraImages('), false);
+      assert.equal(closeBody.includes('extraImagesRef.current = []'), false);
+      assert.equal(closeBody.includes('setIsProcessingImages(false)'), false);
+
+      const openStart = widgetSrc.indexOf('const openFeedbackSheet = useCallback');
+      const openEnd = widgetSrc.indexOf('}, []);', openStart);
+      assert.ok(openStart >= 0 && openEnd > openStart);
+      const openBody = widgetSrc.slice(openStart, openEnd);
+      assert.equal(openBody.includes('setExtraImages('), false);
+      assert.equal(openBody.includes('extraImagesRef.current = []'), false);
+      assert.equal(openBody.includes('setIsProcessingImages(false)'), false);
+
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitEnd = widgetSrc.indexOf('if (isEmbedded) {', submitStart);
+      assert.ok(submitStart >= 0 && submitEnd > submitStart);
+      const submitBody = widgetSrc.slice(submitStart, submitEnd);
+      assert.ok(submitBody.includes('extraImagesRef.current = [];'));
+      assert.ok(submitBody.includes('setExtraImages([]);'));
+    });
+
+    it('uses useModalA11y for the sheet and enlarged picture, labels the preview dialog, and restores focus to the button', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const cssSrc = readText('src/components/CbtFloatingCloudWidget.css');
+
+      assert.match(widgetSrc, /import\s*\{\s*useModalA11y\s*\}\s*from\s*'\.\.\/hooks\/useModalA11y\.ts';/);
+      assert.match(
+        widgetSrc,
+        /useModalA11y\(\{\s*open:\s*isOpen,\s*containerRef:\s*sheetRef,\s*onClose:\s*closeSheet,\s*closeDisabled:\s*submitting,\s*paused:\s*Boolean\(expandedPreviewUrl\),\s*\}\);/
+      );
+      assert.match(
+        widgetSrc,
+        /useModalA11y\(\{\s*open:\s*Boolean\(expandedPreviewUrl\),\s*containerRef:\s*lightboxRef,\s*onClose:\s*closePreviewLightbox,\s*initialFocusRef:\s*lightboxCloseRef,\s*\}\);/
+      );
+      assert.doesNotMatch(widgetSrc, /addEventListener\('keydown'/);
+
+      assert.match(
+        widgetSrc,
+        /ref=\{lightboxRef\}\s*className="cbt-preview-lightbox"\s*role="dialog"\s*aria-modal="true"\s*aria-label=\{previewLabel\}\s*tabIndex=\{-1\}/
+      );
+      assert.match(
+        widgetSrc,
+        /ref=\{lightboxCloseRef\}\s*type="button"\s*className="cbt-preview-lightbox-close"/
+      );
+      assert.match(widgetSrc, /openedFromFabRef\.current\s*=\s*true;/);
+      assert.match(widgetSrc, /if\s*\(!isOpenRef\.current\)\s*\{\s*openedFromFabRef\.current\s*=\s*false;\s*\}/);
+      assert.match(widgetSrc, /fabRef\.current\?\.focus\(\{\s*preventScroll:\s*true\s*\}\);/);
+
+      assert.match(cssSrc, /\.cbt-preview-lightbox\s*\{[\s\S]*?outline:\s*none;/);
+      assert.match(cssSrc, /\.cbt-preview-lightbox-close:focus-visible\s*\{[\s\S]*?outline:\s*2px solid #f5f5f7;/);
+    });
+  });
 });

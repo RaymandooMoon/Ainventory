@@ -64,6 +64,44 @@ function renderSkillIcon(skillId: string, unlocked: boolean) {
   }
 }
 
+const HANGUL_RE = /[\uAC00-\uD7A3\u3131-\u318E]/;
+
+function resolveSkillErrorMessage(
+  rawError: string | undefined,
+  isEn: boolean,
+  fallbackEn: string,
+  fallbackKo: string
+): string {
+  const trimmed = String(rawError || '').trim();
+  if (!trimmed) return isEn ? fallbackEn : fallbackKo;
+  if (isEn && HANGUL_RE.test(trimmed)) return fallbackEn;
+  return trimmed;
+}
+
+function resolveNodeLockReason(
+  node: ProgressionSkillNodeView,
+  progression: ProgressionSnapshot,
+  isEn: boolean
+): string {
+  if (!isEn) {
+    return node.lockReasonKo || '조건 미충족';
+  }
+  if (progression.availableSkillPoints <= 0) {
+    return 'Not enough skill points.';
+  }
+  if (progression.level < node.minLevel) {
+    return `Reach Lv.${node.minLevel} to unlock.`;
+  }
+  if (node.requires) {
+    const reqNode = progression.nodes.find((item) => item.id === node.requires);
+    const reqUnlocked = Boolean(reqNode?.unlocked || progression.allocations?.[node.requires]);
+    if (!reqUnlocked) {
+      return `Unlock ${reqNode?.nameEn || node.requires} first.`;
+    }
+  }
+  return 'Locked';
+}
+
 export default function AtelierMasterySheet({
   open,
   progression,
@@ -119,7 +157,14 @@ export default function AtelierMasterySheet({
           isEn ? 'Skill unlocked.' : '스킬을 해금했습니다.'
         );
       } else {
-        setStatusMessage(res.error || (isEn ? 'Could not unlock skill.' : '스킬을 해금하지 못했습니다.'));
+        setStatusMessage(
+          resolveSkillErrorMessage(
+            res.error,
+            isEn,
+            'Could not unlock skill.',
+            '스킬을 해금하지 못했습니다.'
+          )
+        );
       }
     } catch {
       setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
@@ -145,7 +190,14 @@ export default function AtelierMasterySheet({
           isEn ? 'All skill points have been refunded.' : '투자한 스킬 포인트를 모두 되돌렸습니다.'
         );
       } else {
-        setStatusMessage(res.error || (isEn ? 'Could not reset skills.' : '스킬을 초기화하지 못했습니다.'));
+        setStatusMessage(
+          resolveSkillErrorMessage(
+            res.error,
+            isEn,
+            'Could not reset skills.',
+            '스킬을 초기화하지 못했습니다.'
+          )
+        );
       }
     } catch {
       setStatusMessage(isEn ? 'Network error. Try again.' : '잠시 후 다시 시도해 주세요.');
@@ -334,7 +386,7 @@ export default function AtelierMasterySheet({
                     ? isEn
                       ? 'Ready to unlock (1 SP)'
                       : '1 SP로 해금할 수 있습니다'
-                    : selectedNode.lockReasonKo || (isEn ? 'Locked' : '조건 미충족')}
+                    : resolveNodeLockReason(selectedNode, progression, isEn)}
               </span>
               {!selectedNode.unlocked && (
                 <button

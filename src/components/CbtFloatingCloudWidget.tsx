@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Camera, CameraOff, Check, Plus, ShieldCheck, X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y.ts';
 import {
   getConfiguredApiBaseUrl,
   getStoredToken,
@@ -205,7 +206,12 @@ export default function CbtFloatingCloudWidget({
 
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
+  const lightboxCloseRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isOpenRef = useRef<boolean>(false);
+  const wasOpenRef = useRef<boolean>(false);
+  const openedFromFabRef = useRef<boolean>(false);
   const ratioRef = useRef<CloudPositionRatio>(readPersistedRatio());
   const posRef = useRef<CloudPosition>(position);
   const dragSessionRef = useRef<DragSession | null>(null);
@@ -283,11 +289,8 @@ export default function CbtFloatingCloudWidget({
       autoCloseTimerRef.current = null;
     }
     latestAutoShotRef.current = null;
-    extraImagesRef.current = [];
     setExpandedPreviewUrl(null);
     setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
     setImageAttachNotice(null);
     setIncludeScreenshot(false);
     setIsCapturing(false);
@@ -488,14 +491,11 @@ export default function CbtFloatingCloudWidget({
     ) {
       setCategory(initialCategory);
     }
-    extraImagesRef.current = [];
     latestAutoShotRef.current = null;
     setSubmitted(false);
     setSubmitError(null);
     setExpandedPreviewUrl(null);
     setExpandedPreviewAlt('');
-    setExtraImages([]);
-    setIsProcessingImages(false);
     setImageAttachNotice(null);
     setCaptureWarning(null);
     // 시트가 열릴 때는 캡처 스위치를 꺼 두고 바로 캡처하지 않습니다.
@@ -511,6 +511,9 @@ export default function CbtFloatingCloudWidget({
 
     const handleProgrammaticOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ category?: FeedbackCategory }> | undefined)?.detail;
+      if (!isOpenRef.current) {
+        openedFromFabRef.current = false;
+      }
       openFeedbackSheet(detail?.category);
     };
 
@@ -520,24 +523,34 @@ export default function CbtFloatingCloudWidget({
     };
   }, [isEmbedded, openFeedbackSheet]);
 
-  // Focus dialog surface on open, support Escape dismissal, and catch window-level clipboard image paste
+  useModalA11y({
+    open: isOpen,
+    containerRef: sheetRef,
+    onClose: closeSheet,
+    closeDisabled: submitting,
+    paused: Boolean(expandedPreviewUrl),
+  });
+
+  useModalA11y({
+    open: Boolean(expandedPreviewUrl),
+    containerRef: lightboxRef,
+    onClose: closePreviewLightbox,
+    initialFocusRef: lightboxCloseRef,
+  });
+
+  // The floating button unmounts while the sheet is open, so useModalA11y cannot restore focus to it directly.
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+    if (wasOpenRef.current && !isOpen && openedFromFabRef.current) {
+      openedFromFabRef.current = false;
+      fabRef.current?.focus({ preventScroll: true });
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Catch window-level clipboard image paste while the sheet is open
   useEffect(() => {
     if (!isOpen) return undefined;
-
-    const focusTimer = window.setTimeout(() => {
-      sheetRef.current?.focus();
-    }, 30);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (expandedPreviewUrl) {
-        closePreviewLightbox();
-        return;
-      }
-      if (!submitting) {
-        closeSheet();
-      }
-    };
 
     const handleWindowPaste = (event: ClipboardEvent) => {
       if (submitted || submitting) return;
@@ -554,22 +567,11 @@ export default function CbtFloatingCloudWidget({
       void appendImageFiles(imageFiles);
     };
 
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('paste', handleWindowPaste);
     return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handleWindowPaste);
     };
-  }, [
-    isOpen,
-    expandedPreviewUrl,
-    submitted,
-    submitting,
-    closePreviewLightbox,
-    closeSheet,
-    appendImageFiles,
-  ]);
+  }, [isOpen, submitted, submitting, appendImageFiles]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -653,6 +655,7 @@ export default function CbtFloatingCloudWidget({
     if (Date.now() < suppressClickUntilRef.current) {
       return;
     }
+    openedFromFabRef.current = true;
     openFeedbackSheet();
   };
 
@@ -752,6 +755,9 @@ export default function CbtFloatingCloudWidget({
   if (isEmbedded) {
     return null;
   }
+
+  const previewLabel =
+    expandedPreviewAlt || (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기');
 
   const screenshotSubLabel = isCapturing
     ? isEn
@@ -1119,7 +1125,12 @@ export default function CbtFloatingCloudWidget({
 
           {expandedPreviewUrl && (
             <div
+              ref={lightboxRef}
               className="cbt-preview-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label={previewLabel}
+              tabIndex={-1}
               data-cbt-feedback-sheet="true"
               data-feedback-capture-ignore="true"
               onClick={closePreviewLightbox}
@@ -1131,12 +1142,10 @@ export default function CbtFloatingCloudWidget({
                 <img
                   className="cbt-preview-lightbox-img"
                   src={expandedPreviewUrl}
-                  alt={
-                    expandedPreviewAlt ||
-                    (isEn ? 'Enlarged image preview' : '확대된 이미지 미리보기')
-                  }
+                  alt={previewLabel}
                 />
                 <button
+                  ref={lightboxCloseRef}
                   type="button"
                   className="cbt-preview-lightbox-close"
                   onClick={closePreviewLightbox}
