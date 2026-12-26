@@ -404,7 +404,9 @@ export function renderApprovalCard(
               >
                 {topApproval.actionType && topApproval.actionType !== 'standard'
                   ? '2단계 안전 확인 →'
-                  : v.locale === 'en' ? 'Approve and run' : '승인하고 실행'}
+                  : topApproval.isSimulated
+                    ? v.locale === 'en' ? 'Practice approval' : '연습 승인'
+                    : v.locale === 'en' ? 'Approve' : '승인'}
               </button>
               <button
                 type="button"

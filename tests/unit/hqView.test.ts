@@ -99,7 +99,11 @@ it('labels recent reports independently of the socket', () => {
   const props = { ...bar, nowMs, mooncrewMode: true, publicViewMode: true, mooncrew };
   assert.match(renderToStaticMarkup(renderPublicTopBar(props as unknown as Bar)), /최근 보고 있음/);
   const older = { ...props, nowMs: nowMs + 121_000, mooncrew: { ...mooncrew, live: true } };
-  assert.match(renderToStaticMarkup(renderPublicTopBar(older as unknown as Bar)), /연출/);
+  const olderHtml = renderToStaticMarkup(renderPublicTopBar(older as unknown as Bar));
+  assert.match(olderHtml, /최근 보고 없음 · 내 AI 동료들/);
+  assert.doesNotMatch(olderHtml, /연출 · 내 AI 동료들/, 'a real team is never called staged');
+  const nobody = { ...older, mooncrew: { ...older.mooncrew, office: { kind: 'ready', agents: [] } } };
+  assert.match(renderToStaticMarkup(renderPublicTopBar(nobody as unknown as Bar)), /연출 · 내 AI 동료들/);
 });
 
 it('uses the linked project read when there is no development board', () => {

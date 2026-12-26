@@ -208,7 +208,7 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div>
           <div style={{ fontSize: 12.5, fontWeight: 800, letterSpacing: '-0.01em' }}>
-            SaaS 온보딩 · 공유 · 스킨
+            {en ? 'Setup · Share · Skins' : '설정 · 공유 · 스킨'}
           </div>
           <div style={{ fontSize: 10.5, opacity: 0.65 }}>
             {en ? 'Project setup · Public badge · Themes' : '프로젝트 설정 · 공개 배지 · 테마'}
@@ -241,8 +241,8 @@ export const SaasOnboardingShareDrawer: React.FC<SaasOnboardingShareDrawerProps>
         {(
           [
             { id: 'onboard', label: en ? '1. Setup' : '1. 설정' },
-            { id: 'share', label: '2. 공유·배지' },
-            { id: 'skins', label: '3. 스킨' },
+            { id: 'share', label: en ? '2. Share' : '2. 공유·배지' },
+            { id: 'skins', label: en ? '3. Skins' : '3. 스킨' },
           ] as const
         ).map((item) => {
           const active = tab === item.id;

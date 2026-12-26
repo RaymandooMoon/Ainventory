@@ -28,6 +28,7 @@ export function renderPublicTopBar(
   const hasMeasured = liveOpsTasks.activeTasks.some((t) => t.evidence === 'measured');
   const hasSelfReported = liveOpsTasks.activeTasks.some((t) => t.evidence === 'self_reported');
   const pillSource = hasMeasured ? 'measured' : hasSelfReported ? 'self_reported' : 'staged';
+  const hasOwnTeam = mooncrew.office?.kind === 'ready' && mooncrew.office.agents.length > 0;
   const hasRecentReport =
     mooncrew.office?.kind === 'ready' && hasRecentMooncrewSignal(mooncrew.office.agents, nowMs);
   const pillCutout = isNoir ? '#0E0F12' : '#FFFFFF';
@@ -88,6 +89,8 @@ export function renderPublicTopBar(
               {mooncrewMode ? (
                 hasRecentReport ? (
                   v.locale === 'en' ? 'Recent report · My AI team' : '최근 보고 있음 · 내 AI 동료들'
+                ) : hasOwnTeam ? (
+                  v.locale === 'en' ? 'No recent report · My AI team' : '최근 보고 없음 · 내 AI 동료들'
                 ) : (
                   <>
                     <SourceShapeSvg kind="staged" size={11} cutoutColor={pillCutout} />
@@ -301,7 +304,7 @@ export function renderControlBar(
                     ? '● 자동문 열림'
                     : activeRoomId === 'boardroom-suite' && snapshot?.boardroomOledActive
                       ? '● OLED 워룸 가동'
-                      : `${bridgeConnected ? '● LIVE ' : ''}${hourDisplay} · ${liveWeatherBadge}`}
+                      : `${bridgeConnected ? (v.locale === 'en' ? '● Connected ' : '● 연결됨 ') : ''}${hourDisplay} · ${liveWeatherBadge}`}
                 </span>
                 <span className="exec-slice-label-mobile">
                   {snapshot?.doorOpen
