@@ -111,6 +111,8 @@ export interface UseMarbleBackdropStageOptions {
   readonly listenDocumentScroll?: boolean;
   /** Optional website-only bottom floor rail selector for physical marble containment. */
   readonly floorRailSelector?: string;
+  /** Text the marble rests clear of until someone moves it. */
+  readonly restBelowSelector?: string;
   /** Optional single-canvas Pass 4 3D stage overlay callbacks (website-only; unused on Login). */
   readonly onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
   readonly onOverlayResize?: (
@@ -144,6 +146,8 @@ export interface UseMarbleBackdropStageResult {
   readonly webglBootReason: string | null;
 }
 
+/** Clear space between the resting marble and the text above it. */
+const REST_GAP_PX = 32;
 const WEBGL_SAFE_MODE_SESSION_KEY = 'ainvtry_webgl_safe_mode';
 
 function readInitialWebglSafeMode(): boolean {
@@ -209,6 +213,7 @@ export function useMarbleBackdropStage(
     cooldownResetKey,
     cooldownResetMs = 680,
     floorRailSelector,
+    restBelowSelector,
     externalMarbleHidden,
     disableHeroMarbleInput = false,
     marbleControlMode = 'free',
@@ -1038,7 +1043,15 @@ export function useMarbleBackdropStage(
         stageRect.height,
         floorRect.top
       );
-      controller.setPlayBounds?.({ bottomInsetWorld });
+      const restBelow = restBelowSelector
+        ? rootEl?.querySelector<HTMLElement>(restBelowSelector)?.getBoundingClientRect()
+        : undefined;
+      controller.setPlayBounds?.({
+        bottomInsetWorld,
+        ...(restBelow?.height
+          ? { restTopWorld: 1 - (2 * (restBelow.bottom + REST_GAP_PX - stageRect.top)) / stageRect.height }
+          : {}),
+      });
     };
 
     let lastNormX = 0;
@@ -1716,7 +1729,7 @@ export function useMarbleBackdropStage(
       cleanupRuntime?.();
       cleanupRuntime = null;
     };
-  }, [floorRailSelector, safeMode, canvasKey]);
+  }, [floorRailSelector, restBelowSelector, safeMode, canvasKey]);
 
   return { stageRef, canvasRef, canvasKey, webglFallback, webglBootReason };
 }

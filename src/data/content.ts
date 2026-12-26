@@ -491,7 +491,8 @@ export interface SiteCopy {
     readonly headline: string;
     readonly tryCta: string;
     readonly irCta: string;
-    readonly overviewCta: string;
+    readonly irPublic: string;
+    readonly irPrivate: string;
     readonly heroTech: string;
     readonly previewAlt: string;
     readonly kicker: string;
@@ -836,7 +837,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: 'Put your wardrobe in your phone and try it on before you wear it',
       tryCta: 'Try without signing in',
-      irCta: 'IR Deck',
+      irCta: 'IR',
+      irPublic: 'Public',
+      irPrivate: 'Private',
       previewAlt: 'Outfit preview in the iNVTRY app',
       kicker: 'The CyberTrunk',
       titleLead: 'Welcome to your',
@@ -844,7 +847,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
       heroTech: 'Built with Gemini on Google Cloud',
-      overviewCta: 'Overview',
       marbleHint: 'Roll the marble or select a stage below.',
       primaryCta: 'Launch Live Studio',
       secondaryCta: 'Contact Founder',
@@ -2321,7 +2323,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: '내 옷장을 폰에 담고, 입기 전에 입어보세요',
       tryCta: '로그인 없이 체험하기',
-      irCta: 'IR 자료',
+      irCta: 'IR',
+      irPublic: '공개',
+      irPrivate: '비공개',
       previewAlt: 'iNVTRY 앱의 코디 미리보기',
       kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
@@ -2329,7 +2333,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.',
       heroTech: 'Gemini · Google Cloud 기반',
-      overviewCta: '소개 1장',
       marbleHint: '구슬을 굴리거나 하단 스테이지를 선택하세요.',
       primaryCta: '라이브 스튜디오 체험',
       secondaryCta: '창업자 문의',

@@ -271,8 +271,9 @@ describe('ainvtry.com official site content & icon-first architecture contract',
         : 'Put your wardrobe in your phone and try it on before you wear it');
       assert.equal(copy.hero.tryCta, isKo ? '로그인 없이 체험하기' : 'Try without signing in');
       assert.equal(copy.hero.heroTech, HERO_TECH[lang]);
-      assert.equal(copy.hero.overviewCta, isKo ? '소개 1장' : 'Overview');
-      assert.equal(copy.hero.irCta, isKo ? 'IR 자료' : 'IR Deck');
+      assert.equal(copy.hero.irCta, 'IR');
+      assert.equal(copy.hero.irPublic, isKo ? '공개' : 'Public');
+      assert.equal(copy.hero.irPrivate, isKo ? '비공개' : 'Private');
       assert.equal(
         copy.hero.previewAlt,
         isKo ? 'iNVTRY 앱의 코디 미리보기' : 'Outfit preview in the iNVTRY app'

@@ -52,6 +52,7 @@ import {
   verifyNewsletterEmail,
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
+import HeroIrMenu from './hud/HeroIrMenu.tsx';
 import { getTopControlsDockKind } from './hud/topControlsDockState.ts';
 import { isLowEndDevice } from '../utils/webglCapabilities.ts';
 import { useSnowLevel } from '../hooks/useSnowLevel.ts';
@@ -1783,43 +1784,14 @@ export default function AinvtrySiteApp() {
                   )}
 
                   {!isIrCoverEmbed && (
-                    <div className="site-hero-actions" data-no-marble="true">
-                      <a
-                        id="site-hero-ir-deck-btn"
-                        href={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="site-hero-cta site-hero-cta--secondary"
-                        data-testid="site-hero-ir-deck"
-                        data-marble-target="true"
-                        data-marble-action="click"
-                        onClick={(e) =>
-                          runLinkWithMarbleStrike(e, (href) => {
-                            const opened = window.open(href, '_blank', 'noopener,noreferrer');
-                            if (!opened) {
-                              window.location.assign(href);
-                            }
-                          })
-                        }
-                        aria-label={
-                          lang === 'ko' ? 'iNVTRY IR 자료 열기' : 'Open iNVTRY IR Deck'
-                        }
-                      >
-                        <span>{copy.hero.irCta}</span>
-                        <ArrowRight size={14} aria-hidden="true" />
-                      </a>
-                      <a
-                        href={`/overview/?lang=${lang}&theme=${theme}`}
-                        className="site-hero-cta site-hero-cta--secondary"
-                        data-testid="site-hero-overview-link"
-                        data-marble-target="true"
-                        data-marble-action="click"
-                        onClick={(e) => runLinkWithMarbleStrike(e, (href) => window.location.assign(href))}
-                      >
-                        <span>{copy.hero.overviewCta}</span>
-                        <ArrowRight size={14} aria-hidden="true" />
-                      </a>
-                    </div>
+                    <HeroIrMenu
+                      lang={lang}
+                      theme={theme}
+                      deckHref={`${SITE_IR_DECK_HREF}?lang=${lang}&theme=${theme}&mood=${motionVariant}&visual=${visualStyle}`}
+                      reducedMotion={effectiveReducedMotion}
+                      onOpen={(el) => snowLayerRef.current?.impact(el)}
+                      runLinkWithMarbleStrike={runLinkWithMarbleStrike}
+                    />
                   )}
 
                   <div

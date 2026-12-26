@@ -70,15 +70,98 @@
 }
 
 .site-landing .site-hero-actions {
-  gap: 8px;
-  /* Leaves room for the snow resting on the buttons. */
+  /* Reserve only the closed pill's space, including while it expands. */
+  position: relative;
+  width: 88px;
+  height: 48px;
   margin-top: 28px;
 }
 
-.site-landing .site-hero-cta {
-  min-height: 48px;
-  padding-inline: 24px;
-  gap: 8px;
+.site-landing .site-hero-ir {
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 24px;
+  overflow: hidden;
+  transition: width 320ms var(--site-ease);
+}
+
+.site-hero-ir[data-ir-open='true'] {
+  width: 264px;
+  background: var(--bg-canvas);
+}
+
+.site-hero-ir dialog {
+  /* Keep the nonmodal popup in the pill during the closing fade. */
+  all: unset;
+  display: block;
+}
+
+/* The pill widens from its middle; IR keeps its own cell at the start. */
+.site-hero-ir button {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 88px;
+}
+
+.site-hero-ir dialog {
+  position: absolute;
+  inset: 0 auto 0 88px;
+  width: 176px;
+}
+
+.site-hero-ir button,
+.site-hero-ir a {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.site-root .site-hero-ir :is(button, a):focus-visible {
+  outline-offset: -4px;
+  border-radius: 24px;
+}
+
+.site-hero-ir dialog {
+  transition: opacity 160ms var(--site-ease);
+}
+
+.site-hero-ir dialog[inert] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--site-ease), visibility 0s 160ms;
+}
+
+.site-hero-ir [role='group'] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 100%;
+}
+
+.site-hero-ir a {
+  border-inline-start: 1px solid var(--hairline-strong);
+}
+
+.site-hero-ir a:is(:hover, :focus-visible) {
+  background: var(--bg-surface);
+}
+
+.site-landing .site-hero-ir[data-reduced-motion='true'],
+.site-hero-ir[data-reduced-motion='true'] dialog {
+  transition: none;
 }
 
 .site-landing .site-hero-inception {
@@ -122,10 +205,6 @@
   .site-landing .site-hero-inception {
     margin-top: 16px;
     justify-content: center;
-  }
-
-  .site-landing .site-hero-cta {
-    padding-inline: 16px;
   }
 }
 
@@ -297,6 +376,7 @@
 @media (prefers-reduced-motion: reduce) {
   .site-landing,
   .site-landing .site-hero-cta,
+  .site-landing .site-hero-ir dialog,
   [data-marble-unavailable] .site-hud-panel {
     animation: none;
     transition: none;

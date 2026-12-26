@@ -10,7 +10,9 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 describe('Public /overview/ one-page overview', () => {
   it('links the hero pill in the same tab and tags each Blueprint helper as AI', () => {
     const app = read('src/site/AinvtrySiteApp.tsx');
-    const link = app.match(/<a\s[^>]*data-testid="site-hero-overview-link"[\s\S]*?<\/a>/)?.[0];
+    assert.ok(app.includes('<HeroIrMenu'));
+    const menu = read('src/site/hud/HeroIrMenu.tsx');
+    const link = menu.match(/<a\s[^>]*data-testid="site-hero-overview-link"[\s\S]*?<\/a>/)?.[0];
     assert.ok(link?.includes('href={`/overview/?lang=${lang}&theme=${theme}`}'));
     assert.doesNotMatch(link ?? '', /\starget=|window\.open/);
     assert.ok(app.includes('{copy.hero.heroTech}'));
