@@ -83,7 +83,10 @@ function toAgent(row) {
     appearanceProposal: row.appearance_proposal_json
       ? { appearance: readStoredLook(row.appearance_proposal_json), reason: String(row.appearance_proposal_reason || '') }
       : null,
-    reportedStatus: toReportedStatus(row),
+    // A status that came with a replaced key no longer describes the AI; its past work stays in the log.
+    reportedStatus: ['none', 'report'].includes(row.key_report_state) ? null : toReportedStatus(row),
+    // Undefined for a key made before this was recorded: the page then goes by all earlier activity.
+    checkedInWithCurrentKey: row.key_report_state ? row.key_report_state !== 'none' : undefined,
     character: row.character_value ? String(row.character_value) : null,
     progress: toHqAgentProgress(row),
     createdAt: String(row.created_at),
@@ -211,8 +214,10 @@ export async function listAgents(db, workspaceId) {
   const rows = await db
     .prepare(
       `SELECT a.*, s.status AS status_value, s.note AS status_note, s.updated_at AS status_updated_at, c.character_key AS character_value,
+              t.report_state AS key_report_state,
               p.tasks_total AS progress_tasks, p.streak_days AS progress_streak, p.best_streak AS progress_best, p.last_active_day AS progress_day
        FROM hq_agents a LEFT JOIN hq_agent_status s ON s.agent_id = a.id AND s.workspace_id = a.workspace_id
+       LEFT JOIN hq_agent_tokens t ON t.agent_id = a.id AND t.workspace_id = a.workspace_id
        LEFT JOIN hq_agent_character c ON c.agent_id = a.id AND c.workspace_id = a.workspace_id
        LEFT JOIN hq_agent_progress p ON p.agent_id = a.id AND p.workspace_id = a.workspace_id
        WHERE a.workspace_id = ? ORDER BY a.created_at ASC, a.id ASC`

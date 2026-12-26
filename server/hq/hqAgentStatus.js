@@ -29,7 +29,7 @@ const cleanText = (value, max) => clean(value, max).replace(/\s+/g, ' ') || null
  * }} HqAgentWorkLogEntry `result` is the AI's own words, not verified by the server.
  */
 
-/** @returns {Promise<{ status: string, note: string | null, updatedAt: string }>} */
+/** A stop with a runId applies only while that run is the newest one. Older clients omit it. */
 export async function setHqAgentStatus(db, agent, input, now = new Date()) {
   const status = String(input?.status || '');
   if (!HQ_AGENT_STATUSES.includes(status)) throw new HqError('HQ_STATUS_INVALID', 400);
@@ -37,13 +37,36 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
   const result = cleanText(input?.result, HQ_AGENT_STATUS_RESULT_MAX);
   await ensureHqSchema(db);
   let updatedAt = now.toISOString();
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockHqWorkspace(tx, agent.workspaceId);
+    await agent.key?.assertCurrent(tx);
     // Lock the agent row on Postgres so parallel calls cannot both see no open run.
     // No row means that the account was deleted after the token check: write nothing.
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agent.agentId, agent.workspaceId);
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    await agent.key?.markReported(tx);
+    const newest = await tx
+      .prepare(
+        `SELECT id, note, ended_at FROM hq_agent_work_log
+         WHERE agent_id = ? AND workspace_id = ?
+         ORDER BY CASE WHEN ended_at IS NULL THEN 0 ELSE 1 END, started_at DESC, id DESC LIMIT 1`
+      )
+      .get(agent.agentId, agent.workspaceId);
+    const open = newest && !newest.ended_at ? newest : null;
+
+    if (status !== 'working' && input.runId !== undefined) {
+      const ownRun = typeof input.runId === 'string' && /^wrk_[\w-]{1,128}$/.test(input.runId);
+      if (ownRun && result) {
+        await tx
+          .prepare(`UPDATE hq_agent_work_log SET result = ? WHERE id = ? AND agent_id = ? AND workspace_id = ?
+                    AND ended_at IS NOT NULL AND result IS NULL`)
+          .run(result, input.runId, agent.agentId, agent.workspaceId);
+      }
+      // The newest run may already have ended: blocked, then break is one AI changing its own state.
+      if (!ownRun || input.runId !== newest?.id) return { applied: false, reason: 'RUN_NOT_CURRENT' };
+    }
+
     // Calls can get the lock in another order than they arrived: time never goes back for one agent.
     const last = await tx.prepare('SELECT updated_at FROM hq_agent_status WHERE agent_id = ? AND workspace_id = ?').get(agent.agentId, agent.workspaceId);
     // One millisecond apart, so that paging by time never skips an entry of the same agent.
@@ -56,33 +79,28 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
          WHERE hq_agent_status.workspace_id = excluded.workspace_id`
       )
       .run(agent.agentId, agent.workspaceId, status, note, updatedAt);
-    if (Number(statusRes?.changes ?? 1) === 0) return;
-
-    const open = await tx
-      .prepare(
-        `SELECT id, note FROM hq_agent_work_log
-         WHERE agent_id = ? AND workspace_id = ? AND ended_at IS NULL
-         ORDER BY started_at DESC, id DESC LIMIT 1`
-      )
-      .get(agent.agentId, agent.workspaceId);
+    if (Number(statusRes?.changes ?? 1) === 0) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    await agent.key?.markStatusReported(tx);
+    const applied = { applied: true, status, note, updatedAt, runId: null };
 
     if (status === 'working') {
-      if (open && (!note || (open.note ?? null) === note)) return;
+      if (open && (!note || (open.note ?? null) === note)) return { ...applied, runId: open.id };
       if (open) {
         await tx
           .prepare('UPDATE hq_agent_work_log SET ended_at = ?, end_status = ? WHERE agent_id = ? AND workspace_id = ? AND ended_at IS NULL')
           .run(updatedAt, 'next', agent.agentId, agent.workspaceId);
       }
+      const runId = `wrk_${crypto.randomUUID()}`;
       await tx
         .prepare(
           `INSERT INTO hq_agent_work_log (id, workspace_id, agent_id, note, started_at, ended_at, end_status, result)
            VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)`
         )
-        .run(`wrk_${crypto.randomUUID()}`, agent.workspaceId, agent.agentId, note, updatedAt);
-      return;
+        .run(runId, agent.workspaceId, agent.agentId, note, updatedAt);
+      return { ...applied, runId };
     }
 
-    if (!open) return;
+    if (!open) return applied;
     // A break says the AI stopped, not that the work is finished.
     const endStatus = status === 'break' ? 'stopped' : 'blocked';
     await tx
@@ -90,8 +108,8 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
         'UPDATE hq_agent_work_log SET ended_at = ?, end_status = ?, result = ? WHERE agent_id = ? AND workspace_id = ? AND ended_at IS NULL'
       )
       .run(updatedAt, endStatus, result, agent.agentId, agent.workspaceId);
+    return applied;
   });
-  return { status, note, updatedAt };
 }
 
 /**

@@ -33,7 +33,7 @@ export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
     await tx.prepare('DELETE FROM hq_agent_tokens WHERE agent_id = ?').run(agentId);
     await tx
-      .prepare('INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at) VALUES (?, ?, ?, ?)')
+      .prepare("INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at, report_state) VALUES (?, ?, ?, ?, 'none')")
       .run(hashToken(rawToken), agentId, workspaceId, now.toISOString());
     if (auditActor) {
       await appendHqAudit(
@@ -52,17 +52,19 @@ export async function resolveHqAgentToken(db, rawToken) {
   const token = String(rawToken || '').trim();
   if (!TOKEN_RE.test(token)) return null;
   await ensureHqSchema(db);
-  const row = await db
+  const hash = hashToken(token);
+  const lookup = (client) => client
     .prepare(
       `SELECT t.agent_id, t.workspace_id, t.last_used_at, a.display_name, a.tool_kind, a.appearance_json
        FROM hq_agent_tokens t JOIN hq_agents a ON a.id = t.agent_id AND a.workspace_id = t.workspace_id
        WHERE t.token_hash = ?`
     )
-    .get(hashToken(token));
+    .get(hash);
+  const row = await lookup(db);
   if (!row) return null;
   const lastUsedMs = row.last_used_at ? Date.parse(String(row.last_used_at)) : 0;
   if (Date.now() - lastUsedMs > 60_000) {
-    await db.prepare('UPDATE hq_agent_tokens SET last_used_at = ? WHERE token_hash = ?').run(new Date().toISOString(), hashToken(token));
+    await db.prepare('UPDATE hq_agent_tokens SET last_used_at = ? WHERE token_hash = ?').run(new Date().toISOString(), hash);
   }
   return {
     agentId: String(row.agent_id),
@@ -70,6 +72,22 @@ export async function resolveHqAgentToken(db, rawToken) {
     displayName: String(row.display_name),
     toolKind: String(row.tool_kind),
     hasAppearance: Boolean(row.appearance_json),
+    // Used inside write transactions that hold the workspace lock. The digest stays private to this closure.
+    key: {
+      async assertCurrent(tx) {
+        const current = await lookup(tx);
+        if (!current || current.agent_id !== row.agent_id || current.workspace_id !== row.workspace_id) {
+          throw new HqError('HQ_AGENT_KEY_REPLACED', 409);
+        }
+      },
+      /** Kept with the key and in the same transaction, so clocks cannot credit an older key's report to it. */
+      async markReported(tx) {
+        await tx.prepare("UPDATE hq_agent_tokens SET report_state = 'report' WHERE token_hash = ? AND report_state = 'none'").run(hash);
+      },
+      async markStatusReported(tx) {
+        await tx.prepare("UPDATE hq_agent_tokens SET report_state = 'status' WHERE token_hash = ? AND (report_state IS NULL OR report_state <> 'status')").run(hash);
+      },
+    },
   };
 }
 
