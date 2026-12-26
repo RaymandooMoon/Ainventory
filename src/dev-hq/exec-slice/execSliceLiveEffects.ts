@@ -1,4 +1,5 @@
 import { applyApprovalUpdate } from './execSliceCommandActions.ts';
+import { projectReadForTenant } from './liveProjectMonitor.ts';
 import { useDevLiveBoard } from './useDevLiveBoard.ts';
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
@@ -49,7 +50,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     solarHour, weather, setWeather, weatherLevel, setWeatherLevel, setLiveWeatherBadge, setCurtainsClosed,
     lightsMode, showWalkmask, setRightDrawer, setInboxInitialTab, hudHidden, chairmanAuthenticated,
     setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks,
-    setSpatialToast, setProjectSnapshot, setProjectRefreshing, setActivityLog, publicViewMode, selected,
+    setSpatialToast, setProjectRead, setActivityLog, publicViewMode, selected,
     setSelected, snapshot, setSnapshot, setBridgeConnected, setAllApprovals, officeStateRead,
     setOfficeStateRead, setApprovalHighlight, commands, setCommands, setCommandSending, setCommandFeedback,
     setGlobalCommandNotice, integrations, setIntegrations, integrationsRead, setIntegrationsRead,
@@ -485,7 +486,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         readOfficeReadToken();
       const gen = tenantGenerationRef.current;
       const seq = ++snapshotSeqRef.current;
-      setProjectRefreshing(true);
+      setProjectRead((prev) => ({ ...projectReadForTenant(prev, tenantId), refreshing: true }));
+      let snapshot: RealProjectSnapshotDto | undefined;
       try {
         const res = await fetch(
           `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/project/snapshot${forceRefresh ? '?refresh=1' : ''}`,
@@ -506,14 +508,16 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         };
         if (gen !== tenantGenerationRef.current || seq !== snapshotSeqRef.current) return;
         if (data.ok) {
-          if (data.snapshot) setProjectSnapshot(data.snapshot);
+          snapshot = data.snapshot;
           if (Array.isArray(data.activityLog)) setActivityLog(data.activityLog);
         }
       } catch {
         // Keep last project snapshot if offline
       } finally {
         if (gen === tenantGenerationRef.current && seq === snapshotSeqRef.current) {
-          setProjectRefreshing(false);
+          setProjectRead((prev) => ({
+            tenantId, snapshot: snapshot ?? projectReadForTenant(prev, tenantId).snapshot, refreshing: false,
+          }));
         }
       }
     },
@@ -559,7 +563,6 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setGlobalCommandNotice(null);
     setActivityLog([]);
     setProbing(false);
-    setProjectRefreshing(false);
     setSyncingApprovals(false);
     setIntegrations(
       createTenantDefaultIntegrations(

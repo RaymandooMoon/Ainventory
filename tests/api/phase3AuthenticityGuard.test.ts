@@ -69,6 +69,13 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       token: string;
       user: { id: number; email: string; defaultCloset: string };
     };
+    // Live capture pictures go to the AI check only with the member's consent.
+    const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${body.token}` },
+      body: JSON.stringify({ granted: true }),
+    });
+    assert.equal(consentRes.status, 200);
     if (makePro) {
       await db
         .prepare("UPDATE users SET subscription_tier = 'premium' WHERE id = ?")

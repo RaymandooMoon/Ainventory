@@ -17,6 +17,12 @@ import {
   isWishlistClosetKey,
   withGarmentWrite,
 } from './closetService.js';
+import {
+  AI_CONSENT_REQUIRED_CODE,
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  hasLiveAiProcessingConsent,
+} from './aiProcessingConsent.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
 import {
   getCategoryPriceBenchmarks,
@@ -96,10 +102,42 @@ export function registerPhase1Routes(
     '/capture-proof/verify',
     requireStrictUserAuth,
     rejectSiteDemo,
+    async (req, res, next) => {
+      if (!(await hasLiveAiProcessingConsent(db, req.user?.id))) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+      }
+      return next();
+    },
     enforcePhase1RateLimit('capture_verify', 25),
     async (req, res) => {
       const { challengeId, frameADataUrl, frameBDataUrl, cameraMeta, motionDelta, motionTelemetry } =
         req.body || {};
+      let consentMissingDuringCheck = false;
+      const consentedAntiSpoofChecker =
+        typeof antiSpoofChecker === 'function'
+          ? async (input) => {
+              // Re-check live consent after challenge lookup and frame decoding.
+              if (!(await hasLiveAiProcessingConsent(db, req.user?.id))) {
+                consentMissingDuringCheck = true;
+                return {
+                  isSpoof: false,
+                  reason: null,
+                  signals: ['ai_consent_required'],
+                  aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+                };
+              }
+              const verdict = await antiSpoofChecker({
+                ...input,
+                db,
+                userId: req.user?.id,
+              });
+              if (verdict?.aiSkippedReason === AI_CONSENT_REQUIRED_CODE) {
+                consentMissingDuringCheck = true;
+              }
+              return verdict;
+            }
+          : null;
       const outcome = await verifyCaptureProof(db, {
         userId: req.user.id,
         challengeId,
@@ -108,8 +146,19 @@ export function registerPhase1Routes(
         cameraMeta: cameraMeta && typeof cameraMeta === 'object' ? cameraMeta : {},
         motionDelta: motionDelta ?? null,
         motionTelemetry: motionTelemetry && typeof motionTelemetry === 'object' ? motionTelemetry : null,
-        antiSpoofChecker,
+        antiSpoofChecker: consentedAntiSpoofChecker,
       });
+      if (consentMissingDuringCheck) {
+        // Revert a challenge marked verified before the swallowed mid-check withdrawal signal.
+        await db
+          .prepare(
+            "UPDATE capture_proof_challenges SET status = 'issued', image_sha256 = NULL, liveness_score = NULL WHERE challenge_id = ? AND user_id = ? AND status = 'verified'"
+          )
+          .run(String(challengeId || '').trim(), req.user.id)
+          .catch(() => {});
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(AI_CONSENT_REQUIRED_STATUS).json(buildAiConsentRequiredBody());
+      }
       if (!outcome.ok) {
         return res.status(outcome.status || 422).json(outcome);
       }

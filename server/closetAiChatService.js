@@ -43,6 +43,17 @@ import {
 import { buildClosetA2uiMessages, sanitizeA2uiStreamError } from './a2uiClosetBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
+import {
+  AI_CONSENT_REQUIRED_CODE,
+  AI_CONSENT_REQUIRED_STATUS,
+  buildAiConsentRequiredBody,
+  getClosetConsentMeta,
+  getConsentedUserIdSet,
+  hasLiveAiProcessingConsent,
+  isProvenPersonalSoloCloset,
+  parseConsentUserId,
+} from './aiProcessingConsent.js';
+import { canUserReadCloset, getClosetReadAccessCheck } from './closetService.js';
 import { getServerGeminiApiKey } from './geminiClient.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
@@ -418,12 +429,20 @@ async function callManagedGemini({
   return { ok: true, text };
 }
 
-async function runOpenRouterRoute(ctx) {
+async function runOpenRouterRoute({ prepareOutgoing, cred }) {
   try {
-    let out = await callOpenRouter(ctx);
+    let activeCtx = await prepareOutgoing({ managed: false, includeHistory: true, cred });
+    if (!activeCtx?.ok) {
+      return activeCtx?.accessRevoked ? buildClosetChatForbidden() : buildClosetChatConsentRefusal();
+    }
+    let out = await callOpenRouter(activeCtx);
     if (!out.ok && out.reason === 'repetitive_loop') {
       console.warn('[closetAiChat] OpenRouter repetitive loop detected — retrying once');
-      out = await callOpenRouter({ ...ctx, safeHistory: [], temperature: 0.75 });
+      activeCtx = await prepareOutgoing({ managed: false, includeHistory: false, cred });
+      if (!activeCtx?.ok) {
+        return activeCtx?.accessRevoked ? buildClosetChatForbidden() : buildClosetChatConsentRefusal();
+      }
+      out = await callOpenRouter({ ...activeCtx, safeHistory: [], temperature: 0.75 });
     }
     if (out.ok) {
       return {
@@ -433,8 +452,12 @@ async function runOpenRouterRoute(ctx) {
         providerUsed: 'openrouter_pkce',
         modelUsed: out.model,
         creditsCharged: 0,
-        suggestedGarmentIds: extractCitedGarmentIds(out.text, ctx.validIds),
-        closetItemCount: ctx.digest.totalItems,
+        suggestedGarmentIds: extractCitedGarmentIds(out.text, activeCtx.validIds),
+        closetItemCount: activeCtx.digest.totalItems,
+        excludedGarmentCount: activeCtx.excludedGarmentCount,
+        _finalGarments: activeCtx.garments,
+        _finalDigest: activeCtx.digest,
+        _isSoloPersonalAtCall: activeCtx._isSoloPersonalAtCall,
       };
     }
     console.warn('[closetAiChat] OpenRouter upstream failed', { status: out.status, reason: out.reason || 'http_error' });
@@ -505,11 +528,29 @@ function resolveManagedGeminiApiKey(env) {
   );
 }
 
-async function runManagedGeminiRoute(db, ctx, debit) {
-  const { env, creditUid } = ctx;
+const CLOSET_FORBIDDEN_CODE = 'CLOSET_FORBIDDEN';
+
+function buildClosetChatForbidden() {
+  return {
+    ok: false,
+    status: 403,
+    code: CLOSET_FORBIDDEN_CODE,
+    error: '접근 권한이 없는 옷장입니다.',
+  };
+}
+
+function buildClosetChatConsentRefusal() {
+  return {
+    ...buildAiConsentRequiredBody(),
+    status: AI_CONSENT_REQUIRED_STATUS,
+  };
+}
+
+async function runManagedGeminiRoute(db, { env, creditUid, prepareOutgoing }, debit) {
   const { state, refundOnce } = createManagedCreditRefunder(db, { userId: creditUid, debit });
   const geminiKey = resolveManagedGeminiApiKey(env);
   let fallbackReason = 'managed_model_not_configured';
+  let activeCtx = null;
   if (geminiKey && env.NODE_ENV !== 'test') {
     const candidateModels = buildManagedGeminiCandidateModels(env);
     let lastStatus = 0;
@@ -517,9 +558,19 @@ async function runManagedGeminiRoute(db, ctx, debit) {
       for (let i = 0; i < candidateModels.length; i += 1) {
         const modelName = candidateModels[i];
         const isRetry = i > 0;
+        const prepared = await prepareOutgoing({ managed: true, includeHistory: !isRetry });
+        if (!prepared?.ok) {
+          if (prepared?.accessRevoked) {
+            await refundOnce('closet_access_revoked', { code: CLOSET_FORBIDDEN_CODE });
+            return buildClosetChatForbidden();
+          }
+          await refundOnce('ai_consent_withdrawn', { reason: AI_CONSENT_REQUIRED_CODE });
+          return buildClosetChatConsentRefusal();
+        }
+        activeCtx = prepared;
         const out = await callManagedGemini({
-          ...ctx,
-          safeHistory: isRetry ? [] : ctx.safeHistory,
+          ...activeCtx,
+          safeHistory: isRetry ? [] : activeCtx.safeHistory,
           temperature: isRetry ? 0.72 : 0.65,
           geminiKey,
           modelName,
@@ -534,8 +585,13 @@ async function runManagedGeminiRoute(db, ctx, debit) {
             creditsCharged: 1,
             creditsRemaining: debit.remaining,
             creditsTotal: debit.totalAllowance,
-            suggestedGarmentIds: extractCitedGarmentIds(out.text, ctx.validIds),
-            closetItemCount: ctx.digest.totalItems,
+            suggestedGarmentIds: extractCitedGarmentIds(out.text, activeCtx.validIds),
+            closetItemCount: activeCtx.digest.totalItems,
+            excludedGarmentCount: activeCtx.excludedGarmentCount,
+            _finalGarments: activeCtx.garments,
+            _finalDigest: activeCtx.digest,
+            _isSoloPersonalAtCall: activeCtx._isSoloPersonalAtCall,
+            _refundOnce: refundOnce,
           };
         }
         lastStatus = out.status;
@@ -554,6 +610,16 @@ async function runManagedGeminiRoute(db, ctx, debit) {
       await refundOnce('managed_gemini_network_refund', { error: describeError(err) });
     }
   } else {
+    const prepared = await prepareOutgoing({ managed: true, includeHistory: false });
+    if (!prepared?.ok) {
+      if (prepared?.accessRevoked) {
+        await refundOnce('closet_access_revoked', { code: CLOSET_FORBIDDEN_CODE });
+        return buildClosetChatForbidden();
+      }
+      await refundOnce('ai_consent_withdrawn', { reason: AI_CONSENT_REQUIRED_CODE });
+      return buildClosetChatConsentRefusal();
+    }
+    activeCtx = prepared;
     // Refund immediately when no AI call is attempted (missing key or test mode).
     fallbackReason = geminiKey ? 'managed_test_mode' : 'managed_model_not_configured';
     await refundOnce(
@@ -561,7 +627,15 @@ async function runManagedGeminiRoute(db, ctx, debit) {
       { reason: fallbackReason }
     );
   }
-  return buildManagedFallback(ctx, debit, state.refunded, fallbackReason);
+  if (!activeCtx) {
+    return {
+      ok: false,
+      status: 500,
+      code: 'CLOSET_CHAT_FAILED',
+      error: '옷장 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    };
+  }
+  return { ...buildManagedFallback(activeCtx, debit, state.refunded, fallbackReason), _refundOnce: refundOnce };
 }
 
 function buildManagedFallback(ctx, debit, wasRefunded, fallbackReason) {
@@ -579,7 +653,40 @@ function buildManagedFallback(ctx, debit, wasRefunded, fallbackReason) {
     creditsTotal: debit.totalAllowance,
     suggestedGarmentIds: fallback.suggestedGarmentIds,
     closetItemCount: ctx.digest.totalItems,
+    excludedGarmentCount: ctx.excludedGarmentCount,
+    _finalGarments: ctx.garments,
+    _finalDigest: ctx.digest,
+    _isSoloPersonalAtCall: ctx._isSoloPersonalAtCall,
   };
+}
+
+function scrubHistoryTurns(messages) {
+  // Scrub any previously corrupted/repetitive assistant turns so they cannot re-poison future prompts.
+  return (Array.isArray(messages) ? messages : [])
+    .slice(-MAX_HISTORY_TURNS)
+    .filter(
+      (m) =>
+        m &&
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.content === 'string' &&
+        (m.role === 'user' || !detectRepetitiveDegeneration(m.content))
+    )
+    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 800) }));
+}
+
+function selectMarkedSoloHistory(storedSession, closetKey) {
+  if (!storedSession?.session || !Array.isArray(storedSession.messages) || storedSession.messages.length === 0) {
+    return [];
+  }
+  const cleanClosetKey = String(closetKey || '');
+  if (String(storedSession.session.closetKey || '') !== cleanClosetKey) {
+    return [];
+  }
+  const msgs = storedSession.messages;
+  if (!msgs.every((m) => String(m?.closetKey || '') === cleanClosetKey && m?.isSoloPersonal === true)) {
+    return [];
+  }
+  return scrubHistoryTurns(msgs);
 }
 
 async function loadProgressionSafe(db, uid) {
@@ -613,7 +720,6 @@ export async function runAlwaysOnClosetChat(
     closetKey,
     sessionId = null,
     message,
-    history = [],
     weather = null,
     lang = 'ko',
     fetchImpl = globalThis.fetch,
@@ -627,60 +733,166 @@ export async function runAlwaysOnClosetChat(
 
   const uid = Number(user?.id);
   const resolvedClosetKey = String(closetKey || user?.defaultCloset || 'sample');
+  const readAccess = getClosetReadAccessCheck(user, resolvedClosetKey, user?.role);
+  if (!readAccess.allowed) {
+    return buildClosetChatForbidden();
+  }
+  if (
+    readAccess.requiresMembershipCheck &&
+    !(await canUserReadCloset(db, user, resolvedClosetKey, user?.role))
+  ) {
+    return buildClosetChatForbidden();
+  }
   const inactivePlaceholders = INACTIVE_CLOSET_STATUSES.map(() => '?').join(', ');
-  const rawGarments = await db
-    .prepare(
-      `SELECT * FROM garments
-       WHERE closet_owner = ?
-         AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') NOT IN (${inactivePlaceholders})
-       ORDER BY is_favorite DESC, id DESC
-       LIMIT 60`
-    )
-    .all(resolvedClosetKey, ...INACTIVE_CLOSET_STATUSES);
   const benchmarks = await getCategoryPriceBenchmarks(db);
   const progression = await loadProgressionSafe(db, uid);
 
-  const digest = buildClosetContextDigest(rawGarments, {
-    benchmarks,
-    activePerks: progression?.activePerks || {},
-  });
-  const validIds = new Set(digest.items.map((i) => i.id));
-  const systemPrompt = buildSystemPrompt(digest, {
-    lang,
-    weather,
-    atelierLevel: progression?.level || 1,
-  });
-
-  let effectiveHistory = Array.isArray(history) ? history : [];
-  if (effectiveHistory.length === 0 && sessionId && Number.isSafeInteger(uid) && uid > 0) {
-    const stored = await getClosetAiSessionWithMessages(db, uid, sessionId);
-    if (stored?.messages?.length) {
-      effectiveHistory = stored.messages.map((m) => ({ role: m.role, content: m.content }));
-    }
-  }
-
-  // Scrub any previously corrupted/repetitive assistant turns so they cannot re-poison future prompts
-  const safeHistory = effectiveHistory
-    .slice(-MAX_HISTORY_TURNS)
-    .filter(
-      (m) =>
-        m &&
-        (m.role === 'user' || m.role === 'assistant') &&
-        typeof m.content === 'string' &&
-        (m.role === 'user' || !detectRepetitiveDegeneration(m.content))
-    )
-    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 800) }));
+  // Never trust client-supplied history; only verified stored turns from this session qualify.
+  const storedSession =
+    sessionId && Number.isSafeInteger(uid) && uid > 0
+      ? await getClosetAiSessionWithMessages(db, uid, sessionId)
+      : null;
 
   // Onboarding demo visitors share one monthly credit allowance (the shared demo account's).
   const creditUid = await resolveCreditUserIdForUser(user);
-  const ctx = { uid, creditUid, env, lang, fetchImpl, systemPrompt, safeHistory, cleanMessage, digest, validIds };
+  const ctx = { uid, creditUid, env, lang, fetchImpl, cleanMessage };
+
+  // Single builder invoked directly before every model call so nothing stale can go out.
+  const prepareOutgoing = async ({ managed = true, includeHistory = false, cred = null } = {}) => {
+    // 1. Read the closet and its members.
+    const closetMeta = await getClosetConsentMeta(db, resolvedClosetKey);
+    const isSoloNow = await isProvenPersonalSoloCloset(db, closetMeta, uid);
+
+    // 2. Read the garments and their owners fresh, gated in the same SQL statement when membership is required.
+    let freshGarments;
+    if (readAccess.requiresMembershipCheck) {
+      const authRows = await db
+        .prepare(
+          `SELECT g.*, 1 AS _can_read
+           FROM (
+             SELECT c.closet_key
+             FROM closet_members cm
+             JOIN closets c ON c.id = cm.closet_id
+             WHERE c.closet_key = ?
+               AND cm.user_id = ?
+               AND c.closet_type != 'wishlist'
+             LIMIT 1
+           ) auth
+           LEFT JOIN garments g
+             ON g.closet_owner = auth.closet_key
+            AND COALESCE(NULLIF(LOWER(TRIM(g.status)), ''), 'active') NOT IN (${inactivePlaceholders})
+           ORDER BY g.is_favorite DESC, g.id DESC
+           LIMIT 60`
+        )
+        .all(resolvedClosetKey, uid, ...INACTIVE_CLOSET_STATUSES);
+      if (!Array.isArray(authRows) || authRows.length === 0) {
+        return { ok: false, accessRevoked: true };
+      }
+      freshGarments = authRows.filter((row) => row && row.id !== null && row.id !== undefined);
+    } else {
+      freshGarments = await db
+        .prepare(
+          `SELECT * FROM garments
+           WHERE closet_owner = ?
+             AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') NOT IN (${inactivePlaceholders})
+           ORDER BY is_favorite DESC, id DESC
+           LIMIT 60`
+        )
+        .all(resolvedClosetKey, ...INACTIVE_CLOSET_STATUSES);
+    }
+    const list = Array.isArray(freshGarments) ? freshGarments : [];
+    const requesterId = parseConsentUserId(uid);
+
+    const ownerIds = list.map((g) => parseConsentUserId(g?.owner_user_id));
+    const remainingGarments = [];
+    const remainingOwnerIds = [];
+    let excludedCount = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const ownerId = ownerIds[i];
+      if (ownerId === 0 && !isSoloNow) {
+        excludedCount += 1;
+        continue;
+      }
+      remainingGarments.push(list[i]);
+      remainingOwnerIds.push(ownerId);
+    }
+
+    // 3. ONE consent query for all remaining owners and, when managed, the caller.
+    const userIdsToCheck = new Set();
+    for (const ownerId of remainingOwnerIds) {
+      if (ownerId > 0 && (managed || ownerId !== requesterId)) {
+        userIdsToCheck.add(ownerId);
+      }
+    }
+    if (managed && requesterId > 0) {
+      userIdsToCheck.add(requesterId);
+    }
+    const consentedIds = await getConsentedUserIdSet(db, userIdsToCheck);
+
+    // Nothing else is awaited after the consent query before the model call.
+    if (managed && (requesterId <= 0 || !consentedIds.has(requesterId))) {
+      return { ok: false, consentRefused: true };
+    }
+
+    const allowedGarments = [];
+    let heldOtherOwnerGarment = false;
+    for (let i = 0; i < remainingGarments.length; i += 1) {
+      const ownerId = remainingOwnerIds[i];
+      const keep =
+        ownerId === 0
+          ? isSoloNow
+          : ownerId === requesterId || consentedIds.has(ownerId);
+      if (keep) {
+        allowedGarments.push(remainingGarments[i]);
+        if (ownerId > 0 && ownerId !== requesterId) {
+          heldOtherOwnerGarment = true;
+        }
+      } else {
+        excludedCount += 1;
+      }
+    }
+
+    // 4. Build digest, ids, prompt, and history from these exact rows.
+    const nextDigest = buildClosetContextDigest(allowedGarments, {
+      benchmarks,
+      activePerks: progression?.activePerks || {},
+    });
+    const nextValidIds = new Set(nextDigest.items.map((i) => i.id));
+    const nextSystemPrompt = buildSystemPrompt(nextDigest, {
+      lang,
+      weather,
+      atelierLevel: progression?.level || 1,
+    });
+    const isSoloContext = Boolean(isSoloNow && !heldOtherOwnerGarment && excludedCount === 0);
+    const nextHistory =
+      includeHistory && isSoloContext
+        ? selectMarkedSoloHistory(storedSession, resolvedClosetKey)
+        : [];
+
+    return {
+      ok: true,
+      ...ctx,
+      ...(cred ? { cred } : {}),
+      garments: allowedGarments,
+      excludedGarmentCount: excludedCount,
+      digest: nextDigest,
+      validIds: nextValidIds,
+      systemPrompt: nextSystemPrompt,
+      safeHistory: nextHistory,
+      _isSoloPersonalAtCall: isSoloContext,
+    };
+  };
 
   let outcome;
   // Route 1: Track A — User's OpenRouter OAuth PKCE key (0 managed credits)
   const openRouterCred = await decryptUserOpenRouterKey(db, uid, env);
   if (openRouterCred?.apiKey) {
-    outcome = await runOpenRouterRoute({ ...ctx, cred: openRouterCred });
+    outcome = await runOpenRouterRoute({ prepareOutgoing, cred: openRouterCred });
   } else {
+    // Check live consent before debiting managed credits or persisting a session row.
+    if (!(await hasLiveAiProcessingConsent(db, uid))) {
+      return buildClosetChatConsentRefusal();
+    }
     // Route 2: Managed AI Credits (Pro 200/mo + Skill Bonus / Free 10/mo starter)
     const debit = await consumeManagedAiCredit(db, {
       userId: creditUid,
@@ -695,21 +907,30 @@ export async function runAlwaysOnClosetChat(
     if (!debit.ok) {
       return debit;
     }
-    outcome = await runManagedGeminiRoute(db, ctx, debit);
+    outcome = await runManagedGeminiRoute(db, { env, creditUid, prepareOutgoing }, debit);
   }
 
   if (outcome?.ok) {
+    const {
+      _finalGarments = [],
+      _finalDigest = { totalItems: 0, byCategory: {}, items: [] },
+      _isSoloPersonalAtCall = false,
+      _refundOnce = null,
+      ...publicOutcome
+    } = outcome;
+    const isSoloPersonalForWrite = Boolean(_isSoloPersonalAtCall);
     const a2uiPayload = buildClosetA2uiMessages({
-      replyText: outcome.reply,
-      digest,
-      rawGarments,
-      suggestedGarmentIds: outcome.suggestedGarmentIds,
+      replyText: publicOutcome.reply,
+      digest: _finalDigest,
+      rawGarments: _finalGarments,
+      suggestedGarmentIds: publicOutcome.suggestedGarmentIds,
       message: cleanMessage,
       weather,
       lang,
     });
     const enrichedOutcome = {
-      ...outcome,
+      ...publicOutcome,
+      excludedGarmentCount: publicOutcome.excludedGarmentCount ?? 0,
       a2uiSurfaceId: a2uiPayload.surfaceId,
       a2uiMessages: a2uiPayload.messages,
     };
@@ -726,11 +947,28 @@ export async function runAlwaysOnClosetChat(
         providerUsed: enrichedOutcome.providerUsed,
         modelUsed: enrichedOutcome.modelUsed,
         creditsCharged: enrichedOutcome.creditsCharged,
+        isSoloPersonal: isSoloPersonalForWrite,
+        requireMembershipCheck: readAccess.requiresMembershipCheck,
       });
+      if (persisted?.accessRevoked) {
+        if (typeof _refundOnce === 'function') {
+          await _refundOnce('closet_access_revoked', { code: CLOSET_FORBIDDEN_CODE });
+        }
+        return buildClosetChatForbidden();
+      }
       if (persisted) {
         return { ...enrichedOutcome, ...persisted };
       }
     } catch (err) {
+      if (readAccess.requiresMembershipCheck) {
+        const stillAllowed = await canUserReadCloset(db, user, resolvedClosetKey, user?.role);
+        if (!stillAllowed) {
+          if (typeof _refundOnce === 'function') {
+            await _refundOnce('closet_access_revoked', { code: CLOSET_FORBIDDEN_CODE });
+          }
+          return buildClosetChatForbidden();
+        }
+      }
       console.warn('[closetAiChat] failed to persist chat turn', {
         userId: uid,
         error: describeError(err),
@@ -767,6 +1005,7 @@ export async function streamAlwaysOnClosetChat(db, opts, emit) {
         status: outcome?.status || 400,
         code: outcome?.code || 'CLOSET_CHAT_FAILED',
         error: outcome?.error || sanitizeA2uiStreamError(null, safeLang),
+        ...(outcome?.message ? { message: outcome.message } : {}),
       });
       return outcome;
     }

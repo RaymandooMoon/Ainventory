@@ -2159,6 +2159,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       '브라우저가 hq-realtime 워커 /ws에 접속하며 티켓을 Sec-WebSocket-Protocol(ticket.<t>)로 전달 → 워커가 서명·만료·출처 확인 → WorkspaceRoom이 티켓 jti를 소모(재사용 401)',
       '방이 최근 이벤트 200건을 hello로 보내고, resume(after)로 이어 받기. 클라이언트 메시지 소켓당 분당 120건·1KB 제한',
       'Express가 에이전트 생성·외형 제안/확정·승인 요청/결정·사용량 보고 때 HMAC 서명 이벤트를 /internal/workspaces/:id/events로 발송 → 워크스페이스당 분당 120건 제한 후 같은 방 소켓에만 전달',
+      '로그아웃하면 각 워크스페이스에서 해당 세션의 연결만 닫도록 요청(4001). 다른 기기는 연결 유지',
       '계정 삭제 시 서버가 별도 서명 범위(revoke)로 /internal/workspaces/:id/revoke를 호출 → 방이 그 사용자의 소켓을 4003으로 닫음. 소켓은 최대 10분 후 새 티켓 필요(4001)',
     ],
     exit: {

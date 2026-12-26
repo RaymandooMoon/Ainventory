@@ -384,8 +384,20 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.match(wizardSrc, /사진에서 추정할 수 있을 때/);
     assert.match(wizardSrc, /when the photo allows it/);
 
-    assert.match(AI_CONSENT_COPY.desc.ko, /사진에서 추정할 수 있을 때/);
-    assert.match(AI_CONSENT_COPY.desc.en, /when the photo allows it/i);
+    const combinedConsentKo = [
+      AI_CONSENT_COPY.title.ko,
+      AI_CONSENT_COPY.desc.ko,
+      ...AI_CONSENT_COPY.sentItems.map((item) => item.ko),
+    ].join(' ');
+    const combinedConsentEn = [
+      AI_CONSENT_COPY.title.en,
+      AI_CONSENT_COPY.desc.en,
+      ...AI_CONSENT_COPY.sentItems.map((item) => item.en),
+    ].join(' ');
+    assert.match(AI_CONSENT_COPY.desc.ko, /Google/);
+    assert.match(AI_CONSENT_COPY.desc.en, /Google/);
+    assert.match(combinedConsentKo, /사진에서 추정할 수 있을 때/);
+    assert.match(combinedConsentEn, /when the photo allows it/i);
     assert.match(AI_CONSENT_COPY.sentItems[0].ko, /온보딩.*힌트/);
     assert.match(AI_CONSENT_COPY.sentItems[0].en, /Onboarding.*hints/i);
     assert.match(AI_CONSENT_COPY.sentItems[1].ko, /피팅.*옷 사진/);
@@ -398,18 +410,18 @@ describe('Onboarding photo height/weight estimation bounds, confidence & editabl
     assert.doesNotMatch(settingRowSrc, /Nothing is sent/i);
 
     const privacyHtml = fs.readFileSync(path.join(ROOT, 'site/public/privacy/index.html'), 'utf8');
-    assert.match(privacyHtml, /온보딩 성별·연령대·키·몸무게·체지방률·체형 추정이나 실사 가상 피팅을 요청하고 앱에서 동의한 경우에만/);
-    assert.match(privacyHtml, /onboarding gender, age group, height, weight, body fat and body-shape estimation or a realistic try-on/);
+    assert.match(privacyHtml, /아래 2절의 모든 AI 기능은 앱에서 동의한 경우에만/);
+    assert.match(privacyHtml, /all AI features listed in section 2 send data through our server to Google Gemini only after you agree in the app/);
     assert.match(
       privacyHtml,
-      /온보딩 성별·연령대·키·몸무게·체지방률·체형 추정<\/strong>:[^<]*성별·연령대 힌트/
+      /온보딩 추정<\/strong>:[^<]*성별·연령대 힌트[^<]*성별·연령대·키·몸무게·체지방률·체형/
     );
-    assert.match(privacyHtml, /실사 가상 피팅<\/strong>:[^<]*신체 치수[^<]*옷 사진/);
+    assert.match(privacyHtml, /실사 피팅<\/strong>:[^<]*신체·프로필 정보[^<]*옷 사진/);
     assert.match(
       privacyHtml,
-      /Onboarding gender, age group, height, weight, body fat and body-shape estimate<\/strong>:[^<]*gender and age-group hints/i
+      /Onboarding estimate<\/strong>:[^<]*gender\/age-group hints[^<]*gender, age group, height, weight, body fat and build/i
     );
-    assert.match(privacyHtml, /Realistic virtual try-on<\/strong>:[^<]*body measurements[^<]*garment photos/i);
+    assert.match(privacyHtml, /Realistic try-on<\/strong>:[^<]*body and profile details[^<]*clothes to try on/i);
 
     const appUiSrc = fs.readFileSync(path.join(ROOT, 'src/components/common/AppUI.jsx'), 'utf8');
     assert.doesNotMatch(appUiSrc, /Raw face photos are never uploaded|원본 얼굴 사진은 외부 서버로 업로드되지 않습니다|서버로 전송·저장되지 않고/);
