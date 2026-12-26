@@ -72,7 +72,7 @@ it('HQ-022 counts all open reports while keeping recent reports bounded', async 
     assert.equal((await service.collectSnapshot()).cbt.openCount, 0);
     const insert = db.prepare('INSERT INTO cbt_feedback_reports (status, created_at) VALUES (?, ?)');
     ['new', 'triaged', 'needs_founder', 'new', 'new', 'new', 'new', 'closed'].forEach((s, i) => insert.run(s, i));
-    db.exec("UPDATE cbt_feedback_reports SET severity = 'urgent P0' WHERE created_at IN (0, 7)");
+    db.exec("UPDATE cbt_feedback_reports SET severity = 'p0_crash' WHERE created_at IN (0, 7)");
     db.exec("UPDATE cbt_feedback_reports SET severity = 'p0_crash' WHERE created_at = 6");
     const { cbt } = await service.collectSnapshot({ forceRefresh: true });
     assert.equal(cbt.openCount, 7);
