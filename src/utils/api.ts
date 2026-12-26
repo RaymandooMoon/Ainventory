@@ -12,6 +12,7 @@ import {
   AUTH_CONTEXT_CHANGED_MESSAGE,
   applyOptimisticLocalMutation,
   bumpOfflineAuthGeneration,
+  canRetryUnknownClosetAccess,
   captureOfflineAuthContext,
   checkClosetCacheAccess,
   clearUserSessionOfflineCache,
@@ -1135,16 +1136,27 @@ async function sendApiRequest<T = Record<string, unknown>>(
           return coerceApiPayload<T>({ ...pendingCached, _fromOfflineCache: true });
         }
       }
-      if (!skipStaleIdbCache && !shouldPreservePendingCache) {
+      if (!skipStaleIdbCache) {
         if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
           throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
         }
         if (isClosetScopedCacheKey(cacheKey)) {
-          const accessVerdict = await checkClosetCacheAccess(cacheKey, {
+          let accessVerdict = await checkClosetCacheAccess(cacheKey, {
             authContext: requestAuthContext,
           });
           if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
             throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+          }
+          if (
+            accessVerdict === 'unknown' &&
+            canRetryUnknownClosetAccess(cacheKey, { authContext: requestAuthContext })
+          ) {
+            accessVerdict = await checkClosetCacheAccess(cacheKey, {
+              authContext: requestAuthContext,
+            });
+            if (!isAuthEndpoint && !isGetAuthContextCurrent()) {
+              throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+            }
           }
           if (accessVerdict === 'refused') {
             throw new ApiError('이 공유 옷장을 더 볼 수 없어요.', {
@@ -1164,7 +1176,9 @@ async function sendApiRequest<T = Record<string, unknown>>(
             });
           }
         }
-        writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
+        if (!shouldPreservePendingCache) {
+          writeCachedResponse(cacheKey, data, getCacheWriteOptions).catch(() => {});
+        }
       }
       return coerceApiPayload<T>(data);
     } catch (err) {
