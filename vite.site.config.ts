@@ -91,6 +91,8 @@ function rootPublicAssetFallbackPlugin(): Plugin {
           req.url = `/dev-office/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/dev-compare' || pathname === '/dev-compare/') {
           req.url = `/dev-compare/index.html${search ? `?${search}` : ''}`;
+        } else if (pathname === '/cutout-speed' || pathname === '/cutout-speed/') {
+          req.url = `/cutout-speed/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/dev-slice' || pathname === '/dev-slice/') {
           req.url = `/dev-slice/index.html${search ? `?${search}` : ''}`;
         } else if (pathname === '/office-studio' || pathname === '/office-studio/') {
@@ -233,6 +235,8 @@ export default defineConfig(({ mode }) => {
           devHq: path.resolve(rootDir, 'dev/index.html'),
           devOffice: path.resolve(rootDir, 'dev-office/index.html'),
           devCompare: path.resolve(rootDir, 'dev-compare/index.html'),
+          cutoutSpeed: path.resolve(rootDir, 'cutout-speed/index.html'),
+          cutoutSpeedRunner: path.resolve(rootDir, 'cutout-speed/runner.html'),
           devSlice: path.resolve(rootDir, 'dev-slice/index.html'),
           officeStudio: path.resolve(rootDir, 'office-studio/index.html'),
           hq: path.resolve(rootDir, 'hq/index.html'),

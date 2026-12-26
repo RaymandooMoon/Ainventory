@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <title>배경 지우기 속도 비교</title>
+    <style>
+      :root {
+        --bg: #f5f5f7;
+        --surface: #ffffff;
+        --surface-muted: #ececef;
+        --border: #d8d8de;
+        --text: #111113;
+        --text-muted: #52525b;
+        --accent: #111113;
+        --accent-text: #ffffff;
+        --danger-bg: #fef2f2;
+        --danger-border: #fecaca;
+        --danger-text: #991b1b;
+        --warn-bg: #fffbeb;
+        --warn-border: #fde68a;
+        --warn-text: #92400e;
+        --checker-a: #e4e4e7;
+        --checker-b: #f4f4f5;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c0c0e;
+          --surface: #16161a;
+          --surface-muted: #222228;
+          --border: #2f2f37;
+          --text: #f4f4f5;
+          --text-muted: #a1a1aa;
+          --accent: #f4f4f5;
+          --accent-text: #111113;
+          --danger-bg: #2a1215;
+          --danger-border: #5c2026;
+          --danger-text: #fca5a5;
+          --warn-bg: #271f0e;
+          --warn-border: #5c4619;
+          --warn-text: #fcd34d;
+          --checker-a: #27272a;
+          --checker-b: #1c1c20;
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+        line-height: 1.5;
+        overflow-x: hidden;
+        -webkit-text-size-adjust: 100%;
+      }
+
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 20px 16px 40px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      header h1 {
+        margin: 0 0 6px;
+        font-size: 24px;
+        line-height: 1.25;
+        letter-spacing: -0.02em;
+      }
+
+      .lead {
+        margin: 0 0 10px;
+        font-size: 15px;
+        color: var(--text);
+      }
+
+      .notices {
+        margin: 0;
+        padding: 12px 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .card h2 {
+        margin: 0;
+        font-size: 16px;
+        letter-spacing: -0.01em;
+      }
+
+      .banner {
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .banner-warn {
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-border);
+        color: var(--warn-text);
+      }
+
+      .banner-error {
+        background: var(--danger-bg);
+        border: 1px solid var(--danger-border);
+        color: var(--danger-text);
+      }
+
+      .samples {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .sample-btn {
+        appearance: none;
+        border: 2px solid var(--border);
+        background: var(--surface-muted);
+        color: var(--text);
+        border-radius: 12px;
+        padding: 8px;
+        min-height: 44px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        font: inherit;
+        font-size: 13px;
+      }
+
+      .sample-btn[aria-pressed='true'] {
+        border-color: var(--accent);
+        background: var(--surface);
+        font-weight: 600;
+      }
+
+      .sample-btn img {
+        width: 100%;
+        aspect-ratio: 4 / 5;
+        object-fit: cover;
+        border-radius: 8px;
+        display: block;
+      }
+
+      .btn {
+        appearance: none;
+        border: 1px solid var(--border);
+        background: var(--surface-muted);
+        color: var(--text);
+        border-radius: 12px;
+        min-height: 44px;
+        padding: 10px 16px;
+        font: inherit;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+
+      .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: var(--accent-text);
+        border-color: var(--accent);
+        width: 100%;
+      }
+
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .file-label {
+        width: 100%;
+      }
+
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .photo-meta {
+        margin: 0;
+        font-size: 13px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progress-box {
+        padding: 12px;
+        background: var(--surface-muted);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .progress-text {
+        margin: 0;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ratio-line {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .order-line {
+        margin: 0;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      table.result-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+        font-size: 13px;
+      }
+
+      table.result-table th,
+      table.result-table td {
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+        vertical-align: top;
+      }
+
+      table.result-table th {
+        font-size: 12px;
+        color: var(--text-muted);
+        font-weight: 600;
+      }
+
+      table.result-table tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      @media (max-width: 560px) {
+        table.result-table thead {
+          display: none;
+        }
+
+        table.result-table,
+        table.result-table tbody {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        table.result-table tbody tr {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px 10px;
+          padding: 12px;
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          background: var(--bg);
+        }
+
+        table.result-table td {
+          border: 0;
+          padding: 0;
+          min-width: 0;
+        }
+
+        table.result-table td::before {
+          content: attr(data-label);
+          display: block;
+          font-size: 11px;
+          color: var(--text-muted);
+          margin-bottom: 2px;
+        }
+      }
+
+      .cutouts-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .preview-figure {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .preview-figure figcaption {
+        font-size: 12px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .checker {
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+        background-color: var(--checker-b);
+        background-image:
+          linear-gradient(45deg, var(--checker-a) 25%, transparent 25%),
+          linear-gradient(-45deg, var(--checker-a) 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, var(--checker-a) 75%),
+          linear-gradient(-45deg, transparent 75%, var(--checker-a) 75%);
+        background-size: 16px 16px;
+        background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .checker img,
+      .checker canvas {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+
+      .diff-wrap {
+        max-width: 320px;
+        width: 100%;
+      }
+
+      .fallback-copy {
+        width: 100%;
+        min-height: 44px;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+      }
+
+      .copy-status {
+        margin: 0;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .hidden {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>배경 지우기 속도 비교</h1>
+        <p class="lead">같은 사진으로 이 휴대폰의 CPU(WASM)와 WebGPU 처리 속도를 비교해요.</p>
+        <ul class="notices">
+          <li>사진은 이 휴대폰 안에서만 처리하고, 보내거나 저장하지 않아요.</li>
+          <li id="download-notice">처음에는 약 100MB를 받아요. 와이파이에서 하세요.</li>
+        </ul>
+      </header>
+
+      <section id="crash-banner" class="banner banner-warn hidden" aria-live="polite">
+        <span id="crash-text"></span>
+        <button id="retry-other-btn" type="button" class="btn"></button>
+      </section>
+
+      <section class="card" aria-labelledby="photo-heading">
+        <h2 id="photo-heading">사진 고르기</h2>
+        <div class="samples">
+          <button
+            type="button"
+            class="sample-btn"
+            data-sample-url="/seed/beige-trench.jpg"
+            data-sample-label="베이지 트렌치"
+            aria-pressed="true"
+          >
+            <img src="/seed/beige-trench.jpg" alt="베이지 트렌치 샘플 사진" />
+            <span>베이지 트렌치</span>
+          </button>
+          <button
+            type="button"
+            class="sample-btn"
+            data-sample-url="/seed/cream-knit.jpg"
+            data-sample-label="크림 니트"
+            aria-pressed="false"
+          >
+            <img src="/seed/cream-knit.jpg" alt="크림 니트 샘플 사진" />
+            <span>크림 니트</span>
+          </button>
+        </div>
+
+        <label class="btn file-label" for="photo-input">내 사진 고르기</label>
+        <input id="photo-input" class="visually-hidden" type="file" accept="image/*" />
+        <p id="photo-meta" class="photo-meta">선택한 사진: 베이지 트렌치 (준비 전)</p>
+      </section>
+
+      <section class="card" aria-labelledby="run-heading">
+        <h2 id="run-heading" class="visually-hidden">비교 실행</h2>
+        <button id="run-btn" type="button" class="btn btn-primary">두 방식 비교하기</button>
+
+        <div id="progress-box" class="progress-box hidden" aria-live="polite">
+          <p id="progress-text" class="progress-text">준비 중이에요.</p>
+          <button id="stop-btn" type="button" class="btn">멈추기</button>
+        </div>
+
+        <div id="error-box" class="banner banner-error hidden" aria-live="polite"></div>
+      </section>
+
+      <section id="result-section" class="card hidden" aria-labelledby="result-heading">
+        <h2 id="result-heading">비교 결과</h2>
+        <p id="ratio-line" class="ratio-line hidden"></p>
+        <p id="order-line" class="order-line"></p>
+
+        <table class="result-table">
+          <thead>
+            <tr>
+              <th scope="col">방식</th>
+              <th scope="col">첫 실행</th>
+              <th scope="col">그다음 3번의 중간값</th>
+              <th scope="col">실제로 쓴 방식</th>
+              <th scope="col">받은 크기</th>
+              <th scope="col">받고 준비한 시간</th>
+            </tr>
+          </thead>
+          <tbody id="result-tbody"></tbody>
+        </table>
+
+        <p class="order-line">나중에 한 방식은 이미 받은 모델을 다시 쓸 수 있어, 받고 준비한 시간이 짧게 나올 수 있어요. 한 번 더 누르면 순서가 바뀌어요.</p>
+
+        <div id="previews-wrap" class="hidden">
+          <div class="cutouts-grid">
+            <figure class="preview-figure">
+              <div class="checker">
+                <img id="cpu-img" alt="CPU 배경 제거 결과" class="hidden" />
+              </div>
+              <figcaption>CPU 결과</figcaption>
+            </figure>
+            <figure class="preview-figure">
+              <div class="checker">
+                <img id="gpu-img" alt="WebGPU 배경 제거 결과" class="hidden" />
+              </div>
+              <figcaption>WebGPU 결과</figcaption>
+            </figure>
+          </div>
+
+          <figure id="diff-figure" class="preview-figure diff-wrap hidden" style="margin-top: 12px;">
+            <div class="checker">
+              <canvas id="diff-canvas" width="512" height="512"></canvas>
+            </div>
+            <figcaption id="diff-caption">다른 픽셀 0%</figcaption>
+          </figure>
+        </div>
+
+        <div class="btn-row">
+          <button id="copy-btn" type="button" class="btn">결과 복사</button>
+          <p id="copy-status" class="copy-status" aria-live="polite"></p>
+        </div>
+        <input
+          id="copy-fallback"
+          type="text"
+          readonly
+          class="fallback-copy hidden"
+          aria-label="복사할 결과 텍스트"
+        />
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
