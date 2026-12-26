@@ -50,6 +50,7 @@ import {
 } from './services/deviceMemberData.ts';
 import {
   apiFetch,
+  getConfiguredApiBaseUrl,
   getPrefetchedSampleGarments,
   getStoredToken,
   hasUserPermission,
@@ -57,12 +58,14 @@ import {
   isEffectivelyOffline,
   isLiveAppEmbedSession,
   isSiteDemoUser,
+  isStaticStandaloneWithoutApi,
   loadInstantSampleGarmentsFallback,
   prefetchSampleGarments,
   setCookieSessionActive,
   setSampleDemoMode,
   setStoredToken,
 } from './utils/api.ts';
+import { unregisterPushOnLogout } from './services/pushSubscription.ts';
 import { isSampleDemoRequest } from './utils/authStage.ts';
 import {
   buildAppLoginPath,
@@ -2907,6 +2910,17 @@ export default function App() {
     setOnboardingOpen(false);
     onboardingAutoPromptedRef.current = false;
     clearCachedClosetAiHistory(user?.id);
+    try {
+      if (user && !user.isSampleDemo && !isSiteDemoUser(user)) {
+        await unregisterPushOnLogout(user, {
+          apiBaseUrl: getConfiguredApiBaseUrl(),
+          authToken: getStoredToken(),
+          skipServerDelete: isStaticStandaloneWithoutApi(),
+        });
+      }
+    } catch {
+      // ignore push cleanup error
+    }
     try {
       if (!user?.isSampleDemo) {
         await apiFetch('/auth/logout', { method: 'POST' });
