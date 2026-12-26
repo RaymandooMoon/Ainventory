@@ -13,6 +13,7 @@ import {
 import {
   buildEconomyCloudPayload,
   createEconomyTxId,
+  isOfflineEconomyResponse,
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../../src/services/economyCloudSync.ts';
@@ -22,6 +23,7 @@ import {
   DEFAULT_STAGE_BACKGROUND_ID,
   ECONOMY_STORAGE_KEY,
   createInitialEconomyState,
+  getEconomyStorageKeyForOwner,
   hasOwnedStoredEconomyState,
   loadStoredEconomyState,
   normalizeEconomyState,
@@ -82,6 +84,7 @@ function loadCalendarEconomyHelpers(): CalendarEconomyHelpers {
       hasOwnedStoredEconomyState,
       matchesExpectedDeviceOwner,
       mergeRemoteEconomyState,
+      isOfflineEconomyResponse,
       shouldPushMergedEconomyToCloud,
       buildEconomyCloudPayload,
       createEconomyTxId,
@@ -329,7 +332,8 @@ describe('CalendarView keeps attendance and store state bound to the current dev
       saveStoredEconomyState(
         normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 40, version: 2 })
       );
-      const memberBRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+      const memberBKey = getEconomyStorageKeyForOwner('202');
+      const memberBRaw = storage.getRaw(memberBKey);
 
       resolveGet({
         state: {
@@ -347,7 +351,7 @@ describe('CalendarView keeps attendance and store state bound to the current dev
 
       assert.deepEqual(calls, ['GET /user/economy']);
       assert.equal(setCalls, 0);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(storage.getRaw(memberBKey), memberBRaw);
     });
 
     await withEconomyBrowserEnv({ [DEVICE_OWNER_STORAGE_KEY]: '202' }, async ({ storage }) => {
@@ -355,7 +359,8 @@ describe('CalendarView keeps attendance and store state bound to the current dev
       saveStoredEconomyState(
         normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 30, version: 1 })
       );
-      const member202Raw = storage.getRaw(ECONOMY_STORAGE_KEY);
+      const member202Key = getEconomyStorageKeyForOwner('202');
+      const member202Raw = storage.getRaw(member202Key);
       let resolvePut!: (val: unknown) => void;
       const seenBalances: number[] = [];
 
@@ -406,7 +411,7 @@ describe('CalendarView keeps attendance and store state bound to the current dev
       await putPromise;
 
       assert.deepEqual(seenBalances, [30]);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), member202Raw);
+      assert.equal(storage.getRaw(member202Key), member202Raw);
     });
   });
 
@@ -447,7 +452,8 @@ describe('CalendarView keeps attendance and store state bound to the current dev
       saveStoredEconomyState(
         normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 55, version: 4 })
       );
-      const memberBRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+      const memberBKey = getEconomyStorageKeyForOwner('202');
+      const memberBRaw = storage.getRaw(memberBKey);
 
       resolveTx({
         ok: true,
@@ -470,7 +476,7 @@ describe('CalendarView keeps attendance and store state bound to the current dev
       assert.equal(setCalls, 0);
       assert.equal(rewardCalls, 0);
       assert.equal(toasts.length, 0);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(storage.getRaw(memberBKey), memberBRaw);
 
       // Late 409 conflict after member switch also leaves member B and toasts untouched.
       setCurrentDeviceMemberId('101');
@@ -520,7 +526,7 @@ describe('CalendarView keeps attendance and store state bound to the current dev
       assert.equal(setCalls, 0);
       assert.equal(rewardCalls, 0);
       assert.equal(toasts.length, 0);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(storage.getRaw(memberBKey), memberBRaw);
     });
 
     // When saveStoredEconomyState returns null, nothing is updated and no reward or error toast is shown.
@@ -574,9 +580,191 @@ describe('CalendarView keeps attendance and store state bound to the current dev
     });
   });
 
+  it('ignores cached and queued economy answers on calendar startup read and seed write', async () => {
+    const staleCached = {
+      iBalance: 5,
+      attendanceDates: [],
+      ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID],
+      ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+      guaranteedPrisms: { B: 0, A: 0, S: 0 },
+      freeDrawDate: null,
+      version: 1,
+      synced: true,
+    };
+
+    for (const answer of [
+      { ok: true, _fromOfflineCache: true, state: staleCached },
+      { ok: true, offlineQueued: true, state: staleCached },
+      { ok: true, state: { ...staleCached, _fromOfflineCache: true } },
+      { ok: true, state: { ...staleCached, offlineQueued: true } },
+    ]) {
+      await withEconomyBrowserEnv({ [DEVICE_OWNER_STORAGE_KEY]: '202' }, async ({ storage }) => {
+        setCurrentDeviceMemberId('202');
+        saveStoredEconomyState(
+          normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 90, version: 4 })
+        );
+        const memberKey = getEconomyStorageKeyForOwner('202');
+        const beforeRaw = storage.getRaw(memberKey);
+        let setCalls = 0;
+
+        await helpers.hydrateCalendarEconomyFromCloud({
+          isCancelled: () => false,
+          expectedOwnerId: '202',
+          setEconomyState: () => {
+            setCalls += 1;
+          },
+          requestApi: async () => answer,
+        });
+
+        assert.equal(setCalls, 0);
+        assert.equal(storage.getRaw(memberKey), beforeRaw);
+        assert.equal(loadStoredEconomyState().iBalance, 90);
+      });
+    }
+
+    for (const putAnswer of [
+      { ok: true, _fromOfflineCache: true, state: staleCached },
+      { ok: true, offlineQueued: true, state: staleCached },
+    ]) {
+      await withEconomyBrowserEnv({ [DEVICE_OWNER_STORAGE_KEY]: '202' }, async ({ storage }) => {
+        setCurrentDeviceMemberId('202');
+        saveStoredEconomyState(
+          normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 90, version: 1 })
+        );
+        const memberKey = getEconomyStorageKeyForOwner('202');
+        const beforeRaw = storage.getRaw(memberKey);
+        const seenBalances: number[] = [];
+
+        await helpers.hydrateCalendarEconomyFromCloud({
+          isCancelled: () => false,
+          expectedOwnerId: '202',
+          setEconomyState: (next) => {
+            seenBalances.push(next.iBalance);
+          },
+          requestApi: async (_reqPath, init) =>
+            init?.method === 'PUT'
+              ? putAnswer
+              : {
+                  state: {
+                    iBalance: 0,
+                    attendanceDates: [],
+                    ownedBackgroundIds: [],
+                    ownedCounts: {},
+                    guaranteedPrisms: { B: 0, A: 0, S: 0 },
+                    freeDrawDate: null,
+                    version: 0,
+                    synced: false,
+                  },
+                },
+        });
+
+        assert.deepEqual(seenBalances, [90]);
+        assert.equal(storage.getRaw(memberKey), beforeRaw);
+      });
+    }
+  });
+
+  it('only shows and saves an attendance reward when ok is true, state is present, and awarded amount is explicit', async () => {
+    const serverState = {
+      iBalance: 20,
+      attendanceDates: ['2026-12-26'],
+      ownedBackgroundIds: [DEFAULT_STAGE_BACKGROUND_ID],
+      ownedCounts: { [DEFAULT_STAGE_BACKGROUND_ID]: 1 },
+      guaranteedPrisms: { B: 0, A: 0, S: 0 },
+      freeDrawDate: null,
+      version: 2,
+      synced: true,
+    };
+
+    const unconfirmedAnswers: unknown[] = [
+      {},
+      { ok: true },
+      { ok: true, state: serverState },
+      { ok: true, state: serverState, totalAwardedI: '10' },
+      { ok: true, state: serverState, totalAwardedI: 0 },
+      { ok: false, state: serverState, totalAwardedI: 10 },
+      { ok: true, _fromOfflineCache: true, state: serverState, totalAwardedI: 10 },
+      { ok: true, offlineQueued: true, state: serverState, totalAwardedI: 10 },
+    ];
+
+    for (const lang of ['ko', 'en'] as const) {
+      for (const answer of unconfirmedAnswers) {
+        await withEconomyBrowserEnv({ [DEVICE_OWNER_STORAGE_KEY]: '101' }, async ({ storage }) => {
+          setCurrentDeviceMemberId('101');
+          saveStoredEconomyState(
+            normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 10, version: 1 })
+          );
+          const memberKey = getEconomyStorageKeyForOwner('101');
+          const beforeRaw = storage.getRaw(memberKey);
+          let setCalls = 0;
+          let rewardCalls = 0;
+          const toasts: string[] = [];
+
+          await helpers.claimCalendarAttendanceForMember({
+            expectedOwnerId: '101',
+            todayStr: '2026-12-26',
+            waitForHydration: Promise.resolve(),
+            setEconomyState: () => {
+              setCalls += 1;
+            },
+            showAttendanceToast: () => {
+              rewardCalls += 1;
+            },
+            lang,
+            showToast: (msg) => {
+              toasts.push(msg);
+            },
+            requestApi: async () => answer,
+          });
+
+          assert.equal(setCalls, 0);
+          assert.equal(rewardCalls, 0);
+          assert.equal(storage.getRaw(memberKey), beforeRaw);
+          assert.deepEqual(toasts, [
+            lang === 'ko'
+              ? '보상을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.'
+              : 'Could not confirm the reward. Please try again shortly.',
+          ]);
+        });
+      }
+    }
+
+    // Valid confirmed reward still saves and shows the reward toast.
+    await withEconomyBrowserEnv({ [DEVICE_OWNER_STORAGE_KEY]: '101' }, async () => {
+      setCurrentDeviceMemberId('101');
+      let savedBalance = -1;
+      let awarded = -1;
+      await helpers.claimCalendarAttendanceForMember({
+        expectedOwnerId: '101',
+        todayStr: '2026-12-26',
+        waitForHydration: Promise.resolve(),
+        setEconomyState: (next) => {
+          savedBalance = next.iBalance;
+        },
+        showAttendanceToast: (reward) => {
+          awarded = reward.totalAwardedI;
+        },
+        lang: 'ko',
+        requestApi: async () => ({
+          ok: true,
+          alreadyClaimed: false,
+          dailyRewardI: 10,
+          streak7BonusI: 0,
+          streak30BonusI: 0,
+          totalAwardedI: 10,
+          newStreak: 1,
+          state: serverState,
+        }),
+      });
+      assert.equal(savedBalance, 20);
+      assert.equal(awarded, 10);
+    });
+  });
+
   it('wires member-change reload and expectedOwnerId guards in CalendarView.jsx', () => {
     const src = fs.readFileSync(CALENDAR_VIEW_PATH, 'utf8');
     assert.match(src, /hasOwnedStoredEconomyState/);
+    assert.match(src, /isOfflineEconomyResponse/);
     assert.match(src, /getCurrentDeviceMemberId/);
     assert.match(src, /matchesExpectedDeviceOwner/);
     assert.match(src, /trackedMemberKey !== memberKey/);

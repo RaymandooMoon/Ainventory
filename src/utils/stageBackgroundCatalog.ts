@@ -1523,21 +1523,58 @@ function isEconomyRecordOwnedByCurrentMember(rawOwnerId: unknown): boolean {
   return currentOwnerId === GUEST_DEVICE_OWNER_ID && !isGuestOnMemberDevice();
 }
 
+export function getEconomyStorageKeyForOwner(
+  ownerId: string = getCurrentDeviceMemberId()
+): string {
+  const clean = readStoredDeviceOwnerId(ownerId) || GUEST_DEVICE_OWNER_ID;
+  return `${ECONOMY_STORAGE_KEY}:${encodeURIComponent(clean)}`;
+}
+
+function parseEconomyRecordObject(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function readOwnedStoredEconomyRecord(): Partial<StageEconomyState> | null {
   if (typeof window === 'undefined' || !window.localStorage) {
     return null;
   }
+  const currentOwnerId = getCurrentDeviceMemberId();
+  if (
+    currentOwnerId !== GUEST_DEVICE_OWNER_ID &&
+    !matchesExpectedDeviceOwner(currentOwnerId)
+  ) {
+    return null;
+  }
+  const memberKey = getEconomyStorageKeyForOwner(currentOwnerId);
   try {
-    const raw = window.localStorage.getItem(ECONOMY_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const memberParsed = parseEconomyRecordObject(window.localStorage.getItem(memberKey));
+    if (memberParsed) {
+      return isEconomyRecordOwnedByCurrentMember(memberParsed.ownerId)
+        ? (memberParsed as Partial<StageEconomyState>)
+        : null;
+    }
+    const legacyParsed = parseEconomyRecordObject(
+      window.localStorage.getItem(ECONOMY_STORAGE_KEY)
+    );
+    if (!legacyParsed || !isEconomyRecordOwnedByCurrentMember(legacyParsed.ownerId)) {
       return null;
     }
-    if (!isEconomyRecordOwnedByCurrentMember((parsed as { ownerId?: unknown }).ownerId)) {
-      return null;
+    const migrated = { ...legacyParsed, ownerId: currentOwnerId };
+    // Move the old single slot once for its tagged owner; never touch another member's slot.
+    if (!isGuestOnMemberDevice()) {
+      try {
+        window.localStorage.setItem(memberKey, JSON.stringify(migrated));
+        window.localStorage.removeItem(ECONOMY_STORAGE_KEY);
+      } catch {
+        // ignore storage quota errors
+      }
     }
-    return parsed as Partial<StageEconomyState>;
+    return migrated as Partial<StageEconomyState>;
   } catch {
     return null;
   }
@@ -1575,7 +1612,7 @@ export function saveStoredEconomyState(
   if (typeof window !== 'undefined') {
     try {
       window.localStorage?.setItem(
-        ECONOMY_STORAGE_KEY,
+        getEconomyStorageKeyForOwner(activeOwnerId),
         JSON.stringify({ ...normalized, ownerId: activeOwnerId })
       );
     } catch {

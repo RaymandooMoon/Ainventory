@@ -43,6 +43,7 @@ import { syncLiveWeatherSurface } from '../utils/weatherSurfaceTheme.ts';
 import {
   buildEconomyCloudPayload,
   createEconomyTxId,
+  isOfflineEconomyResponse,
   mergeRemoteEconomyState,
   shouldPushMergedEconomyToCloud,
 } from '../services/economyCloudSync.ts';
@@ -122,8 +123,9 @@ async function hydrateCalendarEconomyFromCloud({
   try {
     /** @type {any} */
     const res = await requestApi('/user/economy');
+    if (isStale() || isOfflineEconomyResponse(res)) return;
     const remote = res?.state || res?.economy;
-    if (isStale() || !remote) return;
+    if (!remote) return;
     const hasOwnedLocal = hasOwnedState();
     const local = loadState();
     const merged = mergeRemoteEconomyState(local, remote);
@@ -141,8 +143,9 @@ async function hydrateCalendarEconomyFromCloud({
         headers: { 'X-Silent-Permission-Check': '1' },
         body: JSON.stringify(buildEconomyCloudPayload(saved, false)),
       }).catch(() => null);
+      if (isStale() || isOfflineEconomyResponse(seeded)) return;
       const seededRemote = seeded?.state || seeded?.economy;
-      if (isStale() || !seededRemote) return;
+      if (!seededRemote) return;
       const reconciled = saveState(
         mergeRemoteEconomyState(loadState(), seededRemote),
         { expectedOwnerId }
@@ -168,6 +171,16 @@ async function claimCalendarAttendanceForMember({
   saveState = saveStoredEconomyState,
 }) {
   const isStale = () => !matchesExpectedDeviceOwner(expectedOwnerId);
+  const showUnconfirmedReward = () => {
+    triggerHaptic('warning');
+    showToast?.(
+      tx(
+        lang,
+        '보상을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+        'Could not confirm the reward. Please try again shortly.'
+      )
+    );
+  };
   try {
     await waitForHydration;
     if (isStale()) return;
@@ -187,30 +200,64 @@ async function claimCalendarAttendanceForMember({
       }),
     });
     if (isStale()) return;
+    if (isOfflineEconomyResponse(res)) {
+      showUnconfirmedReward();
+      return;
+    }
     const remote = res?.state || res?.economy;
-    if (remote) {
+    if (res?.ok !== true || !remote) {
+      showUnconfirmedReward();
+      return;
+    }
+    if (res.alreadyClaimed) {
       const reconciled = saveState(
         mergeRemoteEconomyState(loadState(), remote),
         { expectedOwnerId }
       );
       if (!reconciled || isStale()) return;
       setEconomyState(reconciled);
-    }
-    if (res?.alreadyClaimed) {
       triggerHaptic('warning');
       showToast?.(tx(lang, '오늘의 출석 체크를 이미 완료했습니다.', 'Already checked in today.'));
       return;
     }
+    if (
+      typeof res.totalAwardedI !== 'number' ||
+      !Number.isFinite(res.totalAwardedI) ||
+      res.totalAwardedI <= 0
+    ) {
+      showUnconfirmedReward();
+      return;
+    }
+    const reconciled = saveState(
+      mergeRemoteEconomyState(loadState(), remote),
+      { expectedOwnerId }
+    );
+    if (!reconciled || isStale()) return;
+    setEconomyState(reconciled);
     showAttendanceToast({
-      dailyRewardI: Number(res?.dailyRewardI) || ATTENDANCE_DAILY_REWARD_I,
-      streak7BonusI: Number(res?.streak7BonusI) || 0,
-      streak30BonusI: Number(res?.streak30BonusI) || 0,
-      totalAwardedI: Number(res?.totalAwardedI) || ATTENDANCE_DAILY_REWARD_I,
-      newStreak: Number(res?.newStreak) || 1,
+      dailyRewardI:
+        typeof res.dailyRewardI === 'number' && Number.isFinite(res.dailyRewardI)
+          ? res.dailyRewardI
+          : 0,
+      streak7BonusI:
+        typeof res.streak7BonusI === 'number' && Number.isFinite(res.streak7BonusI)
+          ? res.streak7BonusI
+          : 0,
+      streak30BonusI:
+        typeof res.streak30BonusI === 'number' && Number.isFinite(res.streak30BonusI)
+          ? res.streak30BonusI
+          : 0,
+      totalAwardedI: res.totalAwardedI,
+      newStreak:
+        typeof res.newStreak === 'number' && Number.isFinite(res.newStreak)
+          ? res.newStreak
+          : reconciled.attendanceStreak,
     });
   } catch (err) {
     if (isStale()) return;
-    const conflictRemote = err?.data?.state || err?.data?.economy;
+    const conflictRemote = !isOfflineEconomyResponse(err?.data)
+      ? err?.data?.state || err?.data?.economy
+      : null;
     if (conflictRemote) {
       const reconciled = saveState(
         mergeRemoteEconomyState(loadState(), conflictRemote),

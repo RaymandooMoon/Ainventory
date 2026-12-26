@@ -202,6 +202,23 @@ export function registerPackingListRoutes(router, deps) {
     return { garments, ownedMap, unwashedGarmentIds };
   }
 
+  async function loadReadableGarmentAccess(req, baseClosets) {
+    const readableGarmentClosets = Array.from(
+      new Set([...baseClosets, ...(req.userClosetAuth?.realClosets || [])])
+    );
+    const readableUploadClosets = readableGarmentClosets.filter(
+      (key) => key && key !== 'sample'
+    );
+    const garmentInSpec = buildClosetInClause(readableGarmentClosets, 'closet_owner');
+    const readableGarmentRows = await db
+      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
+      .all(...garmentInSpec.params);
+    const readableGarmentMap = new Map(
+      readableGarmentRows.map((g) => [Number(g.id), parseGarmentRow(g)])
+    );
+    return { readableGarmentMap, readableUploadClosets };
+  }
+
   async function filterReadablePackingItems(
     rawList,
     readableGarmentMap,
@@ -281,18 +298,9 @@ export function registerPackingListRoutes(router, deps) {
       .prepare(`SELECT * FROM packing_lists WHERE ${inSpec.clause} ORDER BY id DESC LIMIT 30`)
       .all(...inSpec.params);
 
-    const readableGarmentClosets = Array.from(
-      new Set([...authz.closets, ...(req.userClosetAuth?.realClosets || [])])
-    );
-    const readableUploadClosets = readableGarmentClosets.filter(
-      (key) => key && key !== 'sample'
-    );
-    const garmentInSpec = buildClosetInClause(readableGarmentClosets, 'closet_owner');
-    const readableGarmentRows = await db
-      .prepare(`SELECT * FROM garments WHERE ${garmentInSpec.clause}`)
-      .all(...garmentInSpec.params);
-    const readableGarmentMap = new Map(
-      readableGarmentRows.map((g) => [Number(g.id), parseGarmentRow(g)])
+    const { readableGarmentMap, readableUploadClosets } = await loadReadableGarmentAccess(
+      req,
+      authz.closets
     );
 
     const reqLang = String(req.query.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
@@ -426,6 +434,11 @@ export function registerPackingListRoutes(router, deps) {
       }
 
       const ctx = await loadClosetContextForPacking(existing.closet_owner);
+      const { readableGarmentMap, readableUploadClosets } = await loadReadableGarmentAccess(
+        req,
+        [existing.closet_owner]
+      );
+      const uploadCache = new Map();
       let patchOutcome;
       try {
         patchOutcome = await withClosetWrite(
@@ -441,28 +454,46 @@ export function registerPackingListRoutes(router, deps) {
                 () => {}
               );
             }
-            let items = normalizePackingItems(
-              safeParseJsonArray(fresh.items_json, []),
-              ctx.ownedMap
-            );
+            const rawStoredItems = safeParseJsonArray(fresh.items_json, []);
+            let items = rawStoredItems;
+            let responseRawItems = rawStoredItems;
+            let shouldUpdateDb = false;
 
             if (Array.isArray(req.body?.items)) {
+              responseRawItems = req.body.items;
               items = normalizePackingItems(req.body.items, ctx.ownedMap);
+              shouldUpdateDb = true;
             } else if (req.body?.toggleKey) {
               const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
               if (toggleKey) {
-                items = items.map((it) => {
-                  if (it.key !== toggleKey) return it;
-                  const nextChecked = !(it.checked ?? it.packed);
-                  return { ...it, checked: nextChecked, packed: nextChecked };
-                });
+                const { items: visibleStored } = await filterReadablePackingItems(
+                  rawStoredItems,
+                  readableGarmentMap,
+                  readableUploadClosets,
+                  uploadCache
+                );
+                const visibleKeys = new Set(visibleStored.map((it) => it.key));
+                if (visibleKeys.has(toggleKey)) {
+                  let toggled = false;
+                  items = rawStoredItems.map((it) => {
+                    if (!it || typeof it !== 'object' || Array.isArray(it)) return it;
+                    if (sanitizeSafeToken(it.key, '', 64) !== toggleKey) return it;
+                    toggled = true;
+                    const nextChecked = !(it.packed !== undefined ? it.packed : it.checked);
+                    return { ...it, checked: nextChecked, packed: nextChecked };
+                  });
+                  responseRawItems = items;
+                  shouldUpdateDb = toggled;
+                }
               }
             }
 
-            await conn
-              .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
-              .run(JSON.stringify(items), id);
-            return { notFound: false, fresh, items };
+            if (shouldUpdateDb) {
+              await conn
+                .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
+                .run(JSON.stringify(items), id);
+            }
+            return { notFound: false, fresh, responseRawItems };
           }
         );
       } catch (err) {
@@ -475,13 +506,29 @@ export function registerPackingListRoutes(router, deps) {
         return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
       }
 
+      const { items: visibleItems, missingItemCount } = await filterReadablePackingItems(
+        patchOutcome.responseRawItems,
+        readableGarmentMap,
+        readableUploadClosets,
+        uploadCache
+      );
       const safeClimate = sanitizeSafeClimate(patchOutcome.fresh.climate);
       const reqLang = String(req.body?.lang || 'ko').toLowerCase() === 'en' ? 'en' : 'ko';
       res.json({
         ok: true,
-        items: patchOutcome.items,
+        items: visibleItems,
+        missing_item_count: missingItemCount,
         a2uiMessages: buildTravelPackingA2uiSurface({
-          list: { ...patchOutcome.fresh, climate: safeClimate, items: patchOutcome.items },
+          list: {
+            id: patchOutcome.fresh.id,
+            title: patchOutcome.fresh.title,
+            destination: patchOutcome.fresh.destination,
+            start_date: patchOutcome.fresh.start_date,
+            end_date: patchOutcome.fresh.end_date,
+            climate: safeClimate,
+            items: visibleItems,
+            missing_item_count: missingItemCount,
+          },
           garments: ctx.garments,
           unwashedGarmentIds: ctx.unwashedGarmentIds,
           lang: reqLang,

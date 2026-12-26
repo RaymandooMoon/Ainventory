@@ -23,6 +23,7 @@ import {
   consumeGuaranteedPrism,
   createInitialEconomyState,
   getBaseStageTier,
+  getEconomyStorageKeyForOwner,
   getEligibleGachaPool,
   getStageTierRank,
   hasFreeDailyDrawRemaining,
@@ -1171,7 +1172,9 @@ describe('Store state stays bound to the current device member', () => {
       });
       const savedA = saveStoredEconomyState(memberA);
       assert.equal('ownerId' in savedA, false);
-      const rawA = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as { ownerId?: string };
+      const rawA = JSON.parse(
+        storage.getRaw(getEconomyStorageKeyForOwner('101')) || '{}'
+      ) as { ownerId?: string };
       assert.equal(rawA.ownerId, '101');
 
       const loadedA = loadStoredEconomyState();
@@ -1208,7 +1211,9 @@ describe('Store state stays bound to the current device member', () => {
       assert.equal(guestLoaded.unlockedIds.includes('b_seoul_cafe_terrace'), true);
 
       saveStoredEconomyState({ ...guestLoaded, iBalance: 90 });
-      const rawGuest = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as { ownerId?: string };
+      const rawGuest = JSON.parse(
+        storage.getRaw(getEconomyStorageKeyForOwner(GUEST_DEVICE_OWNER_ID)) || '{}'
+      ) as { ownerId?: string };
       assert.equal(rawGuest.ownerId, GUEST_DEVICE_OWNER_ID);
       assert.equal(loadStoredEconomyState().iBalance, 90);
 
@@ -1331,7 +1336,9 @@ describe('Store state stays bound to the current device member', () => {
         assert.equal(reactSynced.version, 4);
         assert.deepEqual(reactSynced.unlockedIds, [DEFAULT_STAGE_BACKGROUND_ID]);
         assert.equal(versionSyncedRef.current, 4);
-        const savedJson = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as {
+        const savedJson = JSON.parse(
+          storage.getRaw(getEconomyStorageKeyForOwner('202')) || '{}'
+        ) as {
           ownerId?: string;
           iBalance?: number;
         };
@@ -1348,7 +1355,8 @@ describe('Store state stays bound to the current device member', () => {
       saveStoredEconomyState(
         normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 120, version: 3 })
       );
-      const originalRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+      const memberAKey = getEconomyStorageKeyForOwner('101');
+      const originalRaw = storage.getRaw(memberAKey);
 
       setCurrentDeviceMemberId('202');
       storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
@@ -1359,7 +1367,7 @@ describe('Store state stays bound to the current device member', () => {
         { expectedOwnerId: '101' }
       );
       assert.equal(blocked, null);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), originalRaw);
+      assert.equal(storage.getRaw(memberAKey), originalRaw);
       assert.equal(events.length, 0);
 
       // Cross-tab switch while this tab still holds the old member ID.
@@ -1370,7 +1378,7 @@ describe('Store state stays bound to the current device member', () => {
         { expectedOwnerId: '101' }
       );
       assert.equal(blockedCrossTab, null);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), originalRaw);
+      assert.equal(storage.getRaw(memberAKey), originalRaw);
       assert.equal(events.length, 0);
     });
   });
@@ -1439,7 +1447,8 @@ describe('Store state stays bound to the current device member', () => {
         version: 2,
       });
       saveStoredEconomyState(memberB);
-      const memberBRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+      const memberBKey = getEconomyStorageKeyForOwner('202');
+      const memberBRaw = storage.getRaw(memberBKey);
       reactState = memberB;
       latestVersionRef.current = 2;
 
@@ -1460,7 +1469,7 @@ describe('Store state stays bound to the current device member', () => {
       const lateAcceptRes = await lateAcceptPromise;
       assert.equal(lateAcceptRes.ok, false);
       assert.equal(lateAcceptRes.errorCode, 'ECONOMY_QUEUE_CANCELLED');
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(storage.getRaw(memberBKey), memberBRaw);
       assert.equal(reactState.iBalance, 40);
       assert.equal(latestVersionRef.current, 2);
       assert.equal(queueEpochRef.current, 1);
@@ -1516,7 +1525,7 @@ describe('Store state stays bound to the current device member', () => {
       const lateRejectRes = await lateRejectPromise;
       assert.equal(lateRejectRes.ok, false);
       assert.equal(lateRejectRes.errorCode, 'ECONOMY_QUEUE_CANCELLED');
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(storage.getRaw(memberBKey), memberBRaw);
       assert.equal(reactState.iBalance, 40);
       assert.equal(latestVersionRef.current, 2);
       assert.equal(queueEpochRef.current, 1);
@@ -1556,7 +1565,7 @@ describe('Store state stays bound to the current device member', () => {
       });
       await lateHydratePromise;
       assert.equal(oldHydratedRef.current, false);
-      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+      assert.equal(storage.getRaw(memberBKey), memberBRaw);
       assert.equal(reactState.iBalance, 40);
       assert.equal(latestVersionRef.current, 2);
     });
@@ -1603,7 +1612,9 @@ describe('Store state stays bound to the current device member', () => {
       assert.equal(reactState.version, 6);
       assert.equal(reactState.unlockedIds.includes('a_hannam_flagship'), true);
       assert.equal(latestVersionRef.current, 6);
-      const saved = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as {
+      const saved = JSON.parse(
+        storage.getRaw(getEconomyStorageKeyForOwner('101')) || '{}'
+      ) as {
         ownerId?: string;
         iBalance?: number;
       };
@@ -1660,7 +1671,7 @@ describe('Store state stays bound to the current device member', () => {
           assert.equal(reactState.iBalance, 0);
           assert.equal(reactState.unlockedIds.includes('s_grand_paris_atelier'), false);
           assert.equal(latestVersionRef.current, 0);
-          assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), null);
+          assert.equal(storage.getRaw(getEconomyStorageKeyForOwner('202')), null);
           assert.equal(events.length, 0);
         }
       );
@@ -1717,7 +1728,9 @@ describe('Store state stays bound to the current device member', () => {
           assert.equal(reactState.iBalance, 15);
           assert.equal(reactState.unlockedIds.includes('s_grand_paris_atelier'), false);
           assert.equal(latestVersionRef.current, 1);
-          const saved = JSON.parse(storage.getRaw(ECONOMY_STORAGE_KEY) || '{}') as {
+          const saved = JSON.parse(
+            storage.getRaw(getEconomyStorageKeyForOwner('202')) || '{}'
+          ) as {
             ownerId?: string;
             iBalance?: number;
             unlockedIds?: string[];
@@ -1757,7 +1770,8 @@ describe('Store state stays bound to the current device member', () => {
           lastFreeDrawDate: '2026-12-26',
         });
         saveStoredEconomyState(memberB);
-        const memberBRaw = storage.getRaw(ECONOMY_STORAGE_KEY);
+        const memberBKey = getEconomyStorageKeyForOwner('202');
+        const memberBRaw = storage.getRaw(memberBKey);
         const roll = rollBackgroundGacha(memberB, '2026-12-26', () => 0.01);
         assert.equal(roll.ok, true);
 
@@ -1794,12 +1808,70 @@ describe('Store state stays bound to the current device member', () => {
         assert.equal(res.errorCode, undefined);
         assert.equal(saveCalls, 0);
         assert.equal(setCalls, 0);
-        assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), memberBRaw);
+        assert.equal(storage.getRaw(memberBKey), memberBRaw);
         assert.equal(reactState.iBalance, 20);
         assert.equal(reactState.unlockedIds.includes('s_grand_paris_atelier'), false);
         assert.equal(latestVersionRef.current, 2);
         assert.equal(queueEpochRef.current, 2);
       });
     }
+  });
+
+  it('(7) keeps one local slot per member and reads the old single slot once for its tagged owner', async () => {
+    await withEconomyBrowserEnv({}, ({ storage }) => {
+      const keyA = getEconomyStorageKeyForOwner('101');
+      const keyB = getEconomyStorageKeyForOwner('202');
+      assert.notEqual(keyA, keyB);
+
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 250, version: 3 })
+      );
+      const rawA = storage.getRaw(keyA);
+
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 40, version: 1 })
+      );
+
+      assert.equal(storage.getRaw(keyA), rawA);
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      assert.equal(loadStoredEconomyState().iBalance, 250);
+    });
+
+    const legacyTaggedA = JSON.stringify({
+      ...createInitialEconomyState(),
+      ownerId: '101',
+      iBalance: 333,
+      version: 2,
+    });
+    await withEconomyBrowserEnv({ [ECONOMY_STORAGE_KEY]: legacyTaggedA }, ({ storage }) => {
+      setCurrentDeviceMemberId('202');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '202');
+      assert.deepEqual(loadStoredEconomyState(), createInitialEconomyState());
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), legacyTaggedA);
+
+      saveStoredEconomyState(
+        normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 50, version: 1 })
+      );
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), legacyTaggedA);
+      const rawB = storage.getRaw(getEconomyStorageKeyForOwner('202'));
+
+      setCurrentDeviceMemberId('101');
+      storage.setItem(DEVICE_OWNER_STORAGE_KEY, '101');
+      assert.equal(loadStoredEconomyState().iBalance, 333);
+      assert.equal(storage.getRaw(ECONOMY_STORAGE_KEY), null);
+      assert.equal(storage.getRaw(getEconomyStorageKeyForOwner('202')), rawB);
+
+      // Re-populating the old single slot is ignored once the member slot exists.
+      storage.setItem(
+        ECONOMY_STORAGE_KEY,
+        JSON.stringify({ ...createInitialEconomyState(), ownerId: '101', iBalance: 999 })
+      );
+      assert.equal(loadStoredEconomyState().iBalance, 333);
+    });
   });
 });
