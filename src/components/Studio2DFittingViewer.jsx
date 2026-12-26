@@ -1262,6 +1262,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const forceBypassCacheRef = useRef(/** @type {{ key: string, value: boolean } | null} */ (null));
   const pendingStyleApproveRef = useRef(false);
   const pendingHandednessApproveRef = useRef(/** @type {string | null} */ (null));
+  // The outfit, scene, style and hand that a style or hand change asked a new picture for. It stays until that
+  // picture is there: the body record arrives a moment later and restarts the run, which must not lose the ask.
+  const approvedLookRef = useRef(/** @type {string | null} */ (null));
   const isShowingPinnedHistoryRef = useRef(false);
   const manualDemoRef = useRef(false);
   const configBlockedRef = useRef(false);
@@ -1725,6 +1728,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const cancelInitialBackgroundPreGenToStaged = useCallback(() => {
     if (!firstLookPreGenActiveRef.current) return false;
     abortControllerRef.current?.abort();
+    approvedLookRef.current = null;
     clearFirstLookCountdown();
     userCanceledPreGenRef.current = true;
     hasInitialAutoRunRef.current = true;
@@ -1743,11 +1747,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       clearScopedGenFlags();
       pendingStyleApproveRef.current = false;
       pendingHandednessApproveRef.current = null;
+      approvedLookRef.current = null;
       if (!isDemoAccount) {
-        sampleModeComboRef.current = null;
         manualDemoRef.current = false;
-        setDemoShowcaseEnabled(false);
         setDemoShowcaseOutfitId(null);
+        if (isDemoVtonShowcaseActive()) {
+          // The page itself was opened as a sample: it goes on with the outfit that the weather picks a moment later.
+          sampleModeComboRef.current = undefined;
+        } else {
+          sampleModeComboRef.current = null;
+          setDemoShowcaseEnabled(false);
+        }
         setAiState((prev) => (prev?.isSample ? null : prev));
       }
       clearFrontOnlyFallbackState();
@@ -1983,24 +1993,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       prevScenarioVtonKeyRef.current = scenarioVtonKey;
       clearScopedGenFlags();
     }
+    const currentLookKey = `${normalizedScenarioKey}|${isStageOutdoor}|${outfitComboId}|${styleMode}|${activeHandedness}|${vtonEffectiveWeather}`;
     const styleModeChanged = prevStyleModeRef.current !== styleMode;
     if (styleModeChanged) {
       prevStyleModeRef.current = styleMode;
     }
-    const styleJustApproved = Boolean(styleModeChanged && pendingStyleApproveRef.current);
+    if (pendingStyleApproveRef.current && styleModeChanged) {
+      approvedLookRef.current = currentLookKey;
+    }
     if (pendingStyleApproveRef.current && (styleModeChanged || scenarioKeyChanged)) {
       pendingStyleApproveRef.current = false;
     }
-    const handednessJustApproved = Boolean(
-      pendingHandednessApproveRef.current &&
-        pendingHandednessApproveRef.current === activeHandedness
-    );
-    if (
-      handednessJustApproved ||
-      (scenarioKeyChanged && pendingHandednessApproveRef.current !== activeHandedness)
-    ) {
+    if (pendingHandednessApproveRef.current && pendingHandednessApproveRef.current === activeHandedness) {
+      approvedLookRef.current = currentLookKey;
       pendingHandednessApproveRef.current = null;
     }
+    if (approvedLookRef.current !== currentLookKey) approvedLookRef.current = null;
+    const lookJustApproved = approvedLookRef.current !== null;
     const ownedBypassRef =
       forceBypassCacheRef.current?.key === scenarioVtonKey ? forceBypassCacheRef.current : null;
     const ownedApprovedRef =
@@ -2019,6 +2028,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       if (ownedHintRef && pendingCorrectionHintRef.current === ownedHintRef) {
         pendingCorrectionHintRef.current = null;
       }
+    };
+
+    const finishAsk = () => {
+      clearIfOwned();
+      if (approvedLookRef.current === currentLookKey) approvedLookRef.current = null;
     };
 
     if (demoShowcaseEnabled && !isDemoAccount && sampleModeComboRef.current === undefined) {
@@ -2116,8 +2130,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     const isUserApproved = Boolean(
       isForceBypass ||
         (ownedApprovedRef && ownedApprovedRef.value) ||
-        styleJustApproved ||
-        handednessJustApproved ||
+        lookJustApproved ||
         facePhotoJustApplied ||
         weatherTabJustChanged
     );
@@ -2153,7 +2166,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         demoShowcaseEnabled: demoShowcaseActiveForRun,
         allowBackgroundResume: false,
       });
-      clearIfOwned();
+      finishAsk();
       pendingFacePhotoApproveRef.current = null;
       pendingWeatherApproveRef.current = null;
       pendingScenarioApproveRef.current = null;
@@ -2240,7 +2253,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         siblingMap,
         foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : null
       );
-      clearIfOwned();
+      finishAsk();
       pendingFacePhotoApproveRef.current = null;
       pendingWeatherApproveRef.current = null;
       pendingScenarioApproveRef.current = null;
@@ -2285,7 +2298,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         }
       );
       if (cachedDemoUrl) {
-        clearIfOwned();
+        finishAsk();
         pendingFacePhotoApproveRef.current = null;
         pendingWeatherApproveRef.current = null;
         pendingScenarioApproveRef.current = null;
@@ -2394,7 +2407,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             allowBackgroundResume: false,
           });
 
-          clearIfOwned();
+          finishAsk();
           pendingFacePhotoApproveRef.current = null;
           pendingWeatherApproveRef.current = null;
           pendingScenarioApproveRef.current = null;
@@ -2476,8 +2489,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       const isExplicitUserTrigger = Boolean(
         isForceBypass ||
           (ownedApprovedRef && ownedApprovedRef.value) ||
-          styleJustApproved ||
-          handednessJustApproved ||
+          lookJustApproved ||
           facePhotoJustApplied
       );
       const isInitialRecommendedPreGen = Boolean(
@@ -2567,7 +2579,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           })
           .then((slices) => {
             if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            clearIfOwned();
+            finishAsk();
             pendingFacePhotoApproveRef.current = null;
             pendingWeatherApproveRef.current = null;
             pendingScenarioApproveRef.current = null;
@@ -2606,7 +2618,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           })
           .catch(() => {
             if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            clearIfOwned();
+            finishAsk();
             pendingFacePhotoApproveRef.current = null;
             pendingWeatherApproveRef.current = null;
             pendingScenarioApproveRef.current = null;
@@ -2744,7 +2756,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           clearIfOwned();
           return;
         }
-        clearIfOwned();
+        finishAsk();
         pendingFacePhotoApproveRef.current = null;
         pendingWeatherApproveRef.current = null;
         pendingScenarioApproveRef.current = null;
@@ -2832,7 +2844,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           clearIfOwned();
           return;
         }
-        clearIfOwned();
+        finishAsk();
         clearFirstLookCountdown();
         setProgressiveBgAnglesLoading(false);
         if (demoShowcaseActiveForRun) {
@@ -3298,6 +3310,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     (item) => {
       abortControllerRef.current?.abort();
       clearScopedGenFlags();
+      approvedLookRef.current = null;
       setFixModalOpen(false);
       if (!isDemoAccount) {
         sampleModeComboRef.current = null;
