@@ -345,7 +345,10 @@ describe('charm copy', () => {
   });
 
   it('fills placeholders and labels states and activity in both languages', () => {
-    assert.equal(fillCharmCopy(CHARM_COPY.en.subtitle, { tasks: 12, streak: 4 }), '12 done · 4-day streak');
+    assert.equal(fillCharmCopy(CHARM_COPY.en.subtitle, { tasks: 12, streak: 4 }), '12 requests and suggestions sent · 4-day streak');
+    assert.equal(fillCharmCopy(CHARM_COPY.ko.subtitle, { tasks: 12, streak: 4 }), 'AI가 보낸 요청과 제안 12건 · 4일 연속');
+    assert.equal(fillCharmCopy(CHARM_COPY.en.tasksLeft, { n: 3 }), 'About 3 more requests or suggestions');
+    assert.equal(fillCharmCopy(CHARM_COPY.ko.tasksLeft, { n: 3 }), '요청이나 제안 약 3건 더');
     assert.equal(fillCharmCopy('{missing} stays', {}), '{missing} stays');
     assert.equal(charmStateLabel('ko', 'WORKING'), '일하는 중');
     assert.equal(charmWatchStateLabel('en', 'APPROVAL_REQUEST'), 'WAIT');

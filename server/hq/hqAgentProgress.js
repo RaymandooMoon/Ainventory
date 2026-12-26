@@ -1,5 +1,5 @@
 /**
- * Lifetime progress per AI for the Charm view: total tasks and the day streak.
+ * Lifetime progress per AI for the Charm view: approval requests and look proposals sent, plus the day streak.
  * The audit log is kept for 7 days only, so level and streak would shrink without
  * this counter. One row per agent, updated in a single upsert so parallel tool
  * calls cannot lose an increment. Days are UTC (YYYY-MM-DD).
@@ -44,7 +44,7 @@ export async function upsertHqAgentActivity(tx, { workspaceId, agentId, task }, 
 /**
  * @param {any} db
  * @param {{ workspaceId: string, agentId: string, task: boolean }} activity
- *   task=true for finished work (approval requests, appearance proposals); false marks an active day only.
+ *   task=true counts an approval request or appearance proposal sent by the AI. False marks an active day only.
  * @param {Date} [now]
  * @returns {Promise<boolean>} false when the workspace or agent no longer exists
  */
