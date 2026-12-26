@@ -479,7 +479,7 @@ describe('Resume page at /ceo/', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     assert.ok(metal.includes('get running(){return !dead&&!document.hidden&&!(V2&&yields)}'));
     const fps = fs.readFileSync(path.join(DIR, 'js', 'fps.js'), 'utf8');
-    assert.ok(fps.includes('(window.__invA||window.__invB)?.stats?.()'));
+    assert.ok(fps.includes('sts.find(v=>v.on)||sts[0]'), 'whichever scene is drawing');
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const runFps = new Function(
       'lang',
