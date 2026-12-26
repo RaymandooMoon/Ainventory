@@ -11,12 +11,14 @@
  */
 
 import crypto from 'node:crypto';
+import { INACTIVE_CLOSET_STATUSES } from '../src/shared/garmentStatus.js';
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
 import {
   LOOK_STYLE_PRESETS,
   generateStyledLookCandidates,
   selectDistinctVariantsFromCandidates,
 } from '../src/shared/outfitStylingEngine.js';
+import { isWishlistClosetKey } from './closetService.js';
 import { analyzeShoppingCandidate } from './engine.js';
 import {
   MCP_A2UI_RESOURCES,
@@ -24,6 +26,7 @@ import {
   buildMcpOutfitA2uiResource,
   buildMcpSearchA2uiResource,
   buildMcpStatsA2uiResource,
+  filterMcpGarmentForScopes,
   getMcpA2uiStaticResource,
   resolveMcpGarmentListWithThumbnails,
 } from './mcpA2uiBuilder.js';
@@ -948,6 +951,13 @@ const MCP_GARMENT_SELECT_COLUMNS = [
   'created_at',
 ].join(', ');
 
+// Exclude archived/sold/donated garments and wishlist items even if stored in a closet row.
+const MCP_EXCLUDED_STATUSES = Object.freeze([...INACTIVE_CLOSET_STATUSES, 'wishlist']);
+const MCP_EXCLUDED_STATUS_PLACEHOLDERS = MCP_EXCLUDED_STATUSES.map(() => '?').join(', ');
+const MCP_ACTIVE_CLOSET_WHERE = `closet_owner = ? AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') NOT IN (${MCP_EXCLUDED_STATUS_PLACEHOLDERS})`;
+const MCP_MAX_GARMENTS_LOADED = 1000;
+const MCP_PARTIAL_NOTE = `Only the first ${MCP_MAX_GARMENTS_LOADED} garments were checked.`;
+
 const TRUSTED_MCP_HOST_PATTERNS = [
   /^ainvtry\.com$/i,
   /^www\.ainvtry\.com$/i,
@@ -1130,28 +1140,33 @@ function mapMcpOccasionToPresetKey(rawOccasion) {
   return 'minimal_daily';
 }
 
-function projectDuplicateGarmentItem(hydratedItem, rawItem) {
-  const out = {
-    id: hydratedItem.id,
-    name: hydratedItem.name,
-    brand: hydratedItem.brand,
-    category: hydratedItem.category,
-    color: hydratedItem.color,
-    grade: hydratedItem.grade,
-    wearCount: hydratedItem.wearCount,
-    price: hydratedItem.price,
-    ...(hydratedItem.imageUrl ? { imageUrl: hydratedItem.imageUrl } : {}),
+// Give closet:style-only callers constant read/wear/purchase fields so neither
+// outfit ranking nor duplicate-check prose depends on them (wear_count > 2 keeps
+// engine.js from picking its unworn-item summary branch or low-wear boost).
+function neutralizeGarmentForStyleScope(garment) {
+  return {
+    ...garment,
+    price: 0,
+    wear_count: 999,
+    last_worn_date: null,
+    acquisition_type: null,
+    official_locked: 0,
+    possession_verified: 0,
+    authenticity_status: null,
+    inventory_grade: null,
+    created_at: null,
   };
-  if (rawItem && Number.isFinite(Number(rawItem.similarity))) {
-    out.similarity = Math.round(Number(rawItem.similarity));
-  }
-  if (rawItem && rawItem.cpw != null && Number.isFinite(Number(rawItem.cpw))) {
-    out.cpw = Math.round(Number(rawItem.cpw));
-  }
-  return out;
 }
 
-async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts) {
+function projectDuplicateGarmentItem(hydratedItem, rawItem, canReadCloset = false) {
+  return filterMcpGarmentForScopes(hydratedItem, {
+    canRead: canReadCloset,
+    mode: 'duplicate',
+    rawItem,
+  });
+}
+
+async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts, canReadCloset = false) {
   const rawSimilar = Array.isArray(analysis?.similarItems) ? analysis.similarItems.slice(0, 8) : [];
   const rawClosest = Array.isArray(analysis?.closestOtherItems)
     ? analysis.closestOtherItems.slice(0, 6)
@@ -1174,7 +1189,9 @@ async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts) {
       return {
         title: stripMcpControlChars(String(outfit?.label || outfit?.title || ''), 80),
         score: Number.isFinite(Number(outfit?.score)) ? Math.round(Number(outfit.score)) : 0,
-        existingItems: hydratedExisting.map((h, idx) => projectDuplicateGarmentItem(h, existingRaw[idx])),
+        existingItems: hydratedExisting.map((h, idx) =>
+          projectDuplicateGarmentItem(h, existingRaw[idx], canReadCloset)
+        ),
       };
     })
   );
@@ -1191,9 +1208,11 @@ async function buildSanitizedDuplicateAnalysisDto(analysis, thumbOpts) {
     maxSimilarity: Math.max(0, Math.min(100, Math.round(Number(analysis?.maxSimilarity) || 0))),
     compatibleCount: Math.max(0, Number(analysis?.compatibleCount) || 0),
     estimatedCpw10Wears: Math.max(0, Math.round(Number(analysis?.estimatedCpw10Wears) || 0)),
-    similarItems: hydratedSimilar.map((h, idx) => projectDuplicateGarmentItem(h, rawSimilar[idx])),
+    similarItems: hydratedSimilar.map((h, idx) =>
+      projectDuplicateGarmentItem(h, rawSimilar[idx], canReadCloset)
+    ),
     closestOtherItems: hydratedClosest.map((h, idx) =>
-      projectDuplicateGarmentItem(h, rawClosest[idx])
+      projectDuplicateGarmentItem(h, rawClosest[idx], canReadCloset)
     ),
     pairingOutfits: sanitizedPairings,
   };
@@ -1220,7 +1239,9 @@ export async function handleMcpJsonRpcRequest(
       ? rpcBody.params
       : {};
   const grantedScopes = new Set(Array.isArray(authCtx?.scopes) ? authCtx.scopes : []);
+  const canReadCloset = grantedScopes.has('closet:read');
   const thumbOpts = { storage, publicOrigin };
+  const styleThumbOpts = canReadCloset ? thumbOpts : { ...thumbOpts, includeThumbnails: false };
 
   if (method === 'initialize') {
     return {
@@ -1373,17 +1394,36 @@ export async function handleMcpJsonRpcRequest(
   const closetKey = typeof authCtx?.user?.default_closet === 'string'
     ? authCtx.user.default_closet.trim()
     : '';
-  const rawGarments = closetKey
+  const hasUsableCloset = Boolean(closetKey) && !isWishlistClosetKey(closetKey);
+  const activeClosetParams = hasUsableCloset ? [closetKey, ...MCP_EXCLUDED_STATUSES] : [];
+  const rawGarments = hasUsableCloset
     ? await db
         .prepare(
-          `SELECT ${MCP_GARMENT_SELECT_COLUMNS} FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC LIMIT 120`
+          `SELECT ${MCP_GARMENT_SELECT_COLUMNS} FROM garments WHERE ${MCP_ACTIVE_CLOSET_WHERE} ORDER BY is_favorite DESC, id DESC LIMIT ${MCP_MAX_GARMENTS_LOADED}`
         )
-        .all(closetKey)
+        .all(...activeClosetParams)
     : [];
-  const benchmarks = rawGarments.length > 0 ? await getCategoryPriceBenchmarks(db) : new Map();
-  const enriched = rawGarments.map((g) => ({
+  const totalCountRow =
+    hasUsableCloset && rawGarments.length >= MCP_MAX_GARMENTS_LOADED
+      ? await db
+          .prepare(`SELECT COUNT(*) AS cnt FROM garments WHERE ${MCP_ACTIVE_CLOSET_WHERE}`)
+          .get(...activeClosetParams)
+      : null;
+  const totalGarments = totalCountRow !== null ? Number(totalCountRow?.cnt || 0) : rawGarments.length;
+  const partialFields =
+    totalGarments > MCP_MAX_GARMENTS_LOADED
+      ? { partial: true, partialNote: MCP_PARTIAL_NOTE }
+      : {};
+  const workingGarments = canReadCloset
+    ? rawGarments
+    : rawGarments.map(neutralizeGarmentForStyleScope);
+  const benchmarks =
+    canReadCloset && workingGarments.length > 0 ? await getCategoryPriceBenchmarks(db) : new Map();
+  const enriched = workingGarments.map((g) => ({
     ...g,
-    rarity: computeGarmentInventoryGrade(g, rawGarments, { benchmarks }),
+    rarity: canReadCloset
+      ? computeGarmentInventoryGrade(g, workingGarments, { benchmarks })
+      : { tier: 'normal' },
   }));
 
   if (method === 'resources/read') {
@@ -1401,7 +1441,8 @@ export async function handleMcpJsonRpcRequest(
             uri: 'ainventory://closet/summary',
             mimeType: 'application/json',
             text: JSON.stringify({
-              totalGarments: enriched.length,
+              totalGarments,
+              ...partialFields,
               atelierLevel: progression.level,
               activeTitle: progression.activeTitle.nameEn,
               items: hydratedSummaryItems.map((g) => ({
@@ -1459,6 +1500,7 @@ export async function handleMcpJsonRpcRequest(
               type: 'text',
               text: JSON.stringify({
                 count: matched.length,
+                ...partialFields,
                 items: hydrated.map((g) => ({
                   id: g.id,
                   name: g.name,
@@ -1521,7 +1563,7 @@ export async function handleMcpJsonRpcRequest(
         );
       }
 
-      const hydratedPieces = await resolveMcpGarmentListWithThumbnails(chosenGarments, thumbOpts);
+      const hydratedPieces = await resolveMcpGarmentListWithThumbnails(chosenGarments, styleThumbOpts);
       const ensembleScore = topVariant?.ensembleScore ?? null;
       const a2uiResource = buildMcpOutfitA2uiResource({
         occasion,
@@ -1531,6 +1573,7 @@ export async function handleMcpJsonRpcRequest(
         presetLabel: presetMeta.en,
         ensembleScore,
         pieces: hydratedPieces,
+        canRead: canReadCloset,
       });
 
       return {
@@ -1547,15 +1590,10 @@ export async function handleMcpJsonRpcRequest(
                 presetKey: presetMeta.key,
                 engine: topVariant ? 'outfitStylingEngine' : 'categoryFallback',
                 ...(ensembleScore !== null ? { ensembleScore } : {}),
-                pieces: hydratedPieces.map((g) => ({
-                  id: g.id,
-                  name: g.name,
-                  brand: g.brand,
-                  category: g.category,
-                  color: g.color,
-                  grade: g.grade,
-                  ...(g.imageUrl ? { imageUrl: g.imageUrl } : {}),
-                })),
+                ...partialFields,
+                pieces: hydratedPieces.map((g) =>
+                  filterMcpGarmentForScopes(g, { canRead: canReadCloset, mode: 'outfit' })
+                ),
               }),
             },
             a2uiResource,
@@ -1582,7 +1620,7 @@ export async function handleMcpJsonRpcRequest(
         }));
       const verifiedPhysicalCount = enriched.filter((g) => Number(g.possession_verified || 0) === 1).length;
       const a2uiResource = buildMcpStatsA2uiResource({
-        totalGarments: enriched.length,
+        totalGarments,
         verifiedPhysicalCount,
         atelierLevel: progression.level,
         atelierTitle: progression.activeTitle.nameEn,
@@ -1597,7 +1635,8 @@ export async function handleMcpJsonRpcRequest(
             {
               type: 'text',
               text: JSON.stringify({
-                totalGarments: enriched.length,
+                totalGarments,
+                ...partialFields,
                 verifiedPhysicalCount,
                 gradeCounts,
                 atelierLevel: progression.level,
@@ -1633,7 +1672,11 @@ export async function handleMcpJsonRpcRequest(
         price: cleanPrice,
       };
       const rawAnalysis = analyzeShoppingCandidate(candidateObj, enriched);
-      const safeAnalysis = await buildSanitizedDuplicateAnalysisDto(rawAnalysis, thumbOpts);
+      const safeAnalysis = await buildSanitizedDuplicateAnalysisDto(
+        rawAnalysis,
+        styleThumbOpts,
+        canReadCloset
+      );
       const a2uiResource = buildMcpDuplicateA2uiResource({
         candidate: candidateObj,
         analysis: safeAnalysis,
@@ -1643,7 +1686,7 @@ export async function handleMcpJsonRpcRequest(
         id,
         result: {
           content: [
-            { type: 'text', text: JSON.stringify(safeAnalysis) },
+            { type: 'text', text: JSON.stringify({ ...safeAnalysis, ...partialFields }) },
             a2uiResource,
           ],
         },
