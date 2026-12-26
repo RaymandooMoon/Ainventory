@@ -202,3 +202,204 @@ it('skips removed photos during preparation and aborts only the removed request'
   handleRemoveItem(third);
   assert.equal(requests[1].aborted, true);
 });
+
+it('resets unedited analysis fields and colorHex on front photo retake while keeping member values', () => {
+  const src = readRepoFile('src/components/AddGarmentModal.jsx');
+  const start = src.indexOf('const clearOfficialInfo = () => {');
+  const end = src.indexOf('const handlePickPhoto = async (', start);
+  assert.ok(start > 0 && end > start, 'Expected clearOfficialInfo and invalidatePhotoAnalysis block');
+
+  const createState = (overrides: Record<string, unknown> = {}) => {
+    const state: Record<string, unknown> = {
+      webMatch: { found: true },
+      officialImageCutout: 'data:image/png;base64,official',
+      usingOfficialPhoto: true,
+      webLookupStatus: 'applied_all',
+      syncModalOpen: true,
+      officialSourceUrl: 'https://example.com/item',
+      cutoutSource: 'official_web',
+      analysisStatus: 'ready',
+      analysisNote: 'Pre-filled',
+      labelSearchBusy: true,
+      studioBusySide: 'front',
+      cutoutStatusFront: 'processing_studio',
+      cutoutStatusBack: 'ready_local',
+      category: 'bottom',
+      subcategory: 'trousers',
+      name: 'Photo A Pants',
+      colorName: 'Olive',
+      colorHex: '#4E5E3A',
+      material: 'Corduroy',
+      textureFeel: 'structured',
+      fit: 'wide',
+      seasons: ['가을', '겨울'],
+      thickness: 'thick',
+      waterResistant: true,
+      styleMood: 'casual',
+      formality: 'casual',
+      garmentDetails: {
+        waist_type: 'elastic',
+        belt_compatible: false,
+        size_system: 'inch',
+        waist_inch: 32,
+      },
+      fitNote: 'Photo A note',
+      brand: 'LEMAIRE',
+      productCode: 'PA1042',
+      price: '1480000',
+      purchaseStore: 'Official Store',
+      size: '32',
+      materialComposition: 'Cotton 98%',
+      careTip: 'Cold wash',
+      careProfileOverride: { washMethod: 'hand_wash' },
+      ...overrides,
+    };
+    const set = (key: string) => (next: unknown) => {
+      state[key] =
+        typeof next === 'function' ? (next as (prev: unknown) => unknown)(state[key]) : next;
+    };
+    const dirtyFieldsRef = { current: new Set<string>() };
+    const officialFieldsRef = { current: new Set<string>() };
+    const photoSeqRef = { current: 0 };
+    const { clearOfficialInfo, invalidatePhotoAnalysis } = runInNewContext(
+      `${src.slice(start, end)}\n;({ clearOfficialInfo, invalidatePhotoAnalysis })`,
+      {
+        dirtyFieldsRef,
+        officialFieldsRef,
+        photoSeqRef,
+        frontCutout: null,
+        backCutout: null,
+        setWebMatch: set('webMatch'),
+        setOfficialImageCutout: set('officialImageCutout'),
+        setUsingOfficialPhoto: set('usingOfficialPhoto'),
+        setWebLookupStatus: set('webLookupStatus'),
+        setSyncModalOpen: set('syncModalOpen'),
+        setOfficialSourceUrl: set('officialSourceUrl'),
+        setCutoutSource: set('cutoutSource'),
+        setAnalysisStatus: set('analysisStatus'),
+        setAnalysisNote: set('analysisNote'),
+        setLabelSearchBusy: set('labelSearchBusy'),
+        setStudioBusySide: set('studioBusySide'),
+        setCutoutStatusFront: set('cutoutStatusFront'),
+        setCutoutStatusBack: set('cutoutStatusBack'),
+        setCategory: set('category'),
+        setSubcategory: set('subcategory'),
+        setName: set('name'),
+        setColorName: set('colorName'),
+        setColorHex: set('colorHex'),
+        setMaterial: set('material'),
+        setTextureFeel: set('textureFeel'),
+        setFit: set('fit'),
+        setSeasons: set('seasons'),
+        setThickness: set('thickness'),
+        setWaterResistant: set('waterResistant'),
+        setStyleMood: set('styleMood'),
+        setFormality: set('formality'),
+        setGarmentDetails: set('garmentDetails'),
+        setFitNote: set('fitNote'),
+        setBrand: set('brand'),
+        setProductCode: set('productCode'),
+        setPrice: set('price'),
+        setPurchaseStore: set('purchaseStore'),
+        setSize: set('size'),
+        setMaterialComposition: set('materialComposition'),
+        setCareTip: set('careTip'),
+        setCareProfileOverride: set('careProfileOverride'),
+      }
+    ) as {
+      clearOfficialInfo: () => void;
+      invalidatePhotoAnalysis: (opts?: { replaced?: boolean }) => void;
+    };
+    return {
+      state,
+      dirtyFieldsRef,
+      officialFieldsRef,
+      photoSeqRef,
+      clearOfficialInfo,
+      invalidatePhotoAnalysis,
+    };
+  };
+
+  const fullReset = createState();
+  for (const field of ['color', 'price', 'purchaseStore']) {
+    fullReset.officialFieldsRef.current.add(field);
+    fullReset.dirtyFieldsRef.current.add(field);
+  }
+  fullReset.invalidatePhotoAnalysis({ replaced: true });
+
+  assert.equal(fullReset.photoSeqRef.current, 1);
+  assert.equal(fullReset.state.analysisStatus, 'idle');
+  assert.equal(fullReset.state.analysisNote, '');
+  assert.equal(fullReset.state.category, '');
+  assert.equal(fullReset.state.subcategory, '');
+  assert.equal(fullReset.state.name, '');
+  assert.equal(fullReset.state.colorName, '');
+  assert.equal(fullReset.state.colorHex, '');
+  assert.equal(fullReset.state.material, '');
+  assert.equal(fullReset.state.textureFeel, 'soft');
+  assert.equal(fullReset.state.fit, 'relaxed');
+  assert.deepEqual(JSON.parse(JSON.stringify(fullReset.state.seasons)), []);
+  assert.equal(fullReset.state.thickness, 'medium');
+  assert.equal(fullReset.state.waterResistant, false);
+  assert.equal(fullReset.state.styleMood, 'minimal');
+  assert.equal(fullReset.state.formality, 'smart');
+  assert.deepEqual(JSON.parse(JSON.stringify(fullReset.state.garmentDetails)), {});
+  assert.equal(fullReset.state.fitNote, '');
+  assert.equal(fullReset.state.brand, '');
+  assert.equal(fullReset.state.productCode, '');
+  assert.equal(fullReset.state.price, '');
+  assert.equal(fullReset.state.purchaseStore, '');
+  assert.equal(fullReset.state.size, '');
+  assert.equal(fullReset.state.materialComposition, '');
+  assert.equal(fullReset.state.careTip, '');
+  assert.equal(fullReset.state.careProfileOverride, null);
+  assert.equal(fullReset.state.cutoutStatusFront, 'idle');
+
+  const keepDirty = createState({
+    category: 'outer',
+    name: 'Member Name',
+    colorName: 'Black',
+    colorHex: '#1D1D1F',
+    styleMood: 'formal',
+    formality: 'formal',
+  });
+  for (const field of ['category', 'name', 'color', 'styleMood', 'size']) {
+    keepDirty.dirtyFieldsRef.current.add(field);
+  }
+  keepDirty.invalidatePhotoAnalysis({ replaced: true });
+
+  assert.equal(keepDirty.state.category, 'outer');
+  assert.equal(keepDirty.state.subcategory, '');
+  assert.equal(keepDirty.state.name, 'Member Name');
+  assert.equal(keepDirty.state.colorName, 'Black');
+  assert.equal(keepDirty.state.colorHex, '#1D1D1F');
+  assert.equal(keepDirty.state.material, '');
+  assert.equal(keepDirty.state.fit, 'relaxed');
+  assert.equal(keepDirty.state.styleMood, 'formal');
+  assert.equal(keepDirty.state.formality, 'formal');
+  assert.equal(keepDirty.state.size, '32');
+  assert.deepEqual(JSON.parse(JSON.stringify(keepDirty.state.garmentDetails)), {
+    size_system: 'inch',
+    waist_inch: 32,
+  });
+  assert.equal(keepDirty.state.brand, '');
+
+  const officialOnly = createState();
+  officialOnly.officialFieldsRef.current.add('color');
+  officialOnly.dirtyFieldsRef.current.add('color');
+  officialOnly.clearOfficialInfo();
+  assert.equal(officialOnly.state.colorName, '');
+  assert.equal(officialOnly.state.colorHex, '');
+
+  const noReplace = createState();
+  noReplace.invalidatePhotoAnalysis({ replaced: false });
+  assert.equal(noReplace.photoSeqRef.current, 1);
+  assert.equal(noReplace.state.analysisStatus, 'idle');
+  assert.equal(noReplace.state.category, 'bottom');
+  assert.equal(noReplace.state.colorHex, '#4E5E3A');
+
+  assert.match(
+    src,
+    /\{category && \(\s*<button\s+type="submit"\s+className="hig-capture-save-btn"\s+data-step0-save-btn="true"/
+  );
+});
