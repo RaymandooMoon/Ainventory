@@ -102,7 +102,7 @@ export async function listDecidedApprovalsForAgent(db, agent, limit = 10) {
  * @param {any} db
  * @param {string} workspaceId
  * @param {string} approvalId
- * @param {{ decision: unknown, note?: unknown, actor: string, auditActor?: string | null }} input
+ * @param {{ decision: any, note?: unknown, actor: string, auditActor?: string | null }} input
  * @param {Date} [now]
  */
 export async function decideHqApproval(db, workspaceId, approvalId, { decision, note, actor, auditActor = null }, now = new Date()) {
