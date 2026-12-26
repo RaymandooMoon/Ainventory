@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, RotateCcw, Sparkles, X } from 'lucide-react';
 import A2uiSurfaceRenderer, {
@@ -7,6 +7,7 @@ import A2uiSurfaceRenderer, {
 import { canInvokeAtelierFunction, isSafeSwapSlotKey } from '../../a2ui/a2uiCatalogSpec.ts';
 import type { A2uiActionEvent } from '../../a2ui/AtelierCatalog.tsx';
 import type { GarmentRecord } from '../../contracts/carbonDesignContract.ts';
+import { useModalA11y } from '../../hooks/useModalA11y.ts';
 import {
   buildOutfitNotesA2uiMessages,
   buildStudioSwapSuggestions,
@@ -84,17 +85,8 @@ export default function OutfitExplanationPopup({
   const isEn = lang === 'en';
   const [swapAccordionOpen, setSwapAccordionOpen] = useState(true);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y({ open: open && Boolean(data), containerRef: dialogRef, onClose });
 
   const garmentById = useMemo(() => {
     const map = new Map<number, GarmentRecord>();
@@ -165,6 +157,7 @@ export default function OutfitExplanationPopup({
       }}
     >
       <div
+        ref={dialogRef}
         className="outfit-explain-dialog"
         data-outfit-explanation-popup="true"
         data-custom-edited={data.isCustomEdited ? 'true' : 'false'}

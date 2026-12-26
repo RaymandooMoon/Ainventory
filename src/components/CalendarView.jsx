@@ -107,6 +107,7 @@ export default function CalendarView({
   user,
   activeCloset,
   garments = [],
+  garmentsCloset,
   theme = 'light',
   lang = 'ko',
   skinProfile,
@@ -124,6 +125,7 @@ export default function CalendarView({
 }) {
   const [logs, setLogs] = useState([]);
   const [outfits, setOutfits] = useState([]);
+  const [ownGarmentsState, setOwnGarmentsState] = useState({ closet: '', list: [] });
   // 코디 목록을 서버에서 확인한 옷장. 기기에 남은 옛 목록이나 실패는 넣지 않습니다.
   const [outfitsCheckedCloset, setOutfitsCheckedCloset] = useState('');
   const [loading, setLoading] = useState(true);
@@ -427,14 +429,46 @@ export default function CalendarView({
     };
   }, [fetchCalendarData, refreshKey, lang, showToast]);
 
+  const needsOwnGarments = Boolean(
+    garmentsCloset && activeCloset && garmentsCloset !== activeCloset
+  );
+
+  useEffect(() => {
+    if (!needsOwnGarments) return undefined;
+    let cancelled = false;
+    const targetCloset = activeCloset;
+    const q = encodeURIComponent(targetCloset);
+    apiFetch(`/garments?closet=${q}`)
+      .then((res) => {
+        if (cancelled) return;
+        setOwnGarmentsState({
+          closet: targetCloset,
+          list: Array.isArray(res?.garments) ? res.garments : [],
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOwnGarmentsState({ closet: targetCloset, list: [] });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsOwnGarments, activeCloset, refreshKey]);
+
+  const resolvedGarments = useMemo(() => {
+    if (!needsOwnGarments) return garments;
+    return ownGarmentsState.closet === activeCloset ? ownGarmentsState.list : [];
+  }, [needsOwnGarments, garments, ownGarmentsState, activeCloset]);
+
   const activeGarments = useMemo(
-    () => filterActiveClosetGarments(garments),
-    [garments]
+    () => filterActiveClosetGarments(resolvedGarments),
+    [resolvedGarments]
   );
 
   const garmentMap = useMemo(
-    () => buildCalendarGarmentMap({ garments, logs, outfits }),
-    [garments, logs, outfits]
+    () => buildCalendarGarmentMap({ garments: resolvedGarments, logs, outfits }),
+    [resolvedGarments, logs, outfits]
   );
 
   const primaryCalendarEntry = useMemo(
@@ -659,6 +693,10 @@ export default function CalendarView({
       triggerHaptic('selection');
       await reloadCalendar();
       onClosetUpdated?.();
+      if (savedWornDate && savedWornDate !== selectedDate) {
+        setSelectedDate(savedWornDate);
+        setCursorDate(savedWornDate);
+      }
       setDrawerOpen(false);
     } catch (err) {
       setDrawerError(

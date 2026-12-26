@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  fetchGoogleWeatherSnapshot,
+  formatDateKeyInTimeZone,
+  googleWeatherBudget,
   normalizeGoogleWeatherResponses,
   sanitizeAuthorityUrl,
   classifyUvLevel,
@@ -267,19 +270,20 @@ test('buildUvSmartSuggestion suggests sunglasses & hat at UV >= 6 daytime withou
   const highUv = buildUvSmartSuggestion({
     weather: { uvIndex: 8, isDay: true },
     garments,
-    slots: { acc_eye: null, acc_head: null },
+    slots: { acc_eyes: null, acc_head: null },
   });
   assert.equal(highUv.shouldSuggest, true);
   assert.equal(highUv.uvLevel, 'very_high');
   assert.equal(highUv.candidates.length, 2);
   assert.equal(highUv.candidates[0].garment.id, 101);
+  assert.equal(highUv.candidates[0].slotKey, 'acc_eyes');
   assert.equal(highUv.candidates[1].garment.id, 102);
 
   // When both are already equipped, hide suggestion banner
   const alreadyEquipped = buildUvSmartSuggestion({
     weather: { uvIndex: 8, isDay: true },
     garments,
-    slots: { acc_eye: garments[0], acc_head: garments[1] },
+    slots: { acc_eyes: garments[0], acc_head: garments[1] },
   });
   assert.equal(alreadyEquipped.shouldSuggest, false);
 
@@ -342,4 +346,99 @@ test('applyStylingDensityFilter and outfitRationaleEngine respect feels-like tem
   assert.match(weatherRow.summary, /체감 9°C/);
   assert.match(weatherRow.summary, /UV 7/);
   assert.match(weatherRow.summary, /강풍주의보/);
+});
+
+test('fetchGoogleWeatherSnapshot reuses cached [yesterday, today, tomorrow] forecast', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalTake = googleWeatherBudget.take;
+  const originalApiKey = process.env.GOOGLE_MAPS_API_KEY;
+  const nowMs = Date.now();
+  const todayKey = formatDateKeyInTimeZone(nowMs, 'Asia/Seoul', 'today');
+  assert.ok(todayKey);
+
+  const shiftDateKey = (dateKey: string, deltaDays: number) => {
+    const [year, month, day] = dateKey.split('-').map(Number);
+    const dt = new Date(Date.UTC(year, month - 1, day + deltaDays));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  };
+  const toDisplayDate = (dateKey: string) => {
+    const [year, month, day] = dateKey.split('-').map(Number);
+    return { year, month, day };
+  };
+
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const tomorrowKey = shiftDateKey(todayKey, 1);
+
+  const currentPayload = {
+    timeZone: { id: 'Asia/Seoul' },
+    isDaytime: true,
+    temperature: { degrees: 12, unit: 'CELSIUS' },
+    feelsLikeTemperature: { degrees: 10, unit: 'CELSIUS' },
+    relativeHumidity: 50,
+    uvIndex: 3,
+    weatherCondition: { type: 'CLEAR', description: { text: '맑음' } },
+    precipitation: { probability: { percent: 0, type: 'NONE' } },
+    wind: { speed: { value: 10, unit: 'KILOMETERS_PER_HOUR' } },
+  };
+  const dailyPayload = {
+    timeZone: { id: 'Asia/Seoul' },
+    forecastDays: [yesterdayKey, todayKey, tomorrowKey].map((dateKey, idx) => ({
+      displayDate: toDisplayDate(dateKey),
+      minTemperature: { degrees: 1 + idx, unit: 'CELSIUS' },
+      maxTemperature: { degrees: 10 + idx, unit: 'CELSIUS' },
+      daytimeForecast: {
+        uvIndex: 3,
+        relativeHumidity: 50,
+        precipitation: { probability: { percent: 0, type: 'NONE' } },
+        wind: { speed: { value: 10, unit: 'KILOMETERS_PER_HOUR' } },
+        weatherCondition: { type: 'CLEAR', description: { text: '맑음' } },
+      },
+    })),
+  };
+
+  let fetchCalls = 0;
+  process.env.GOOGLE_MAPS_API_KEY = 'test-google-key';
+  googleWeatherBudget.take = async () => true;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    fetchCalls += 1;
+    const url = String(input);
+    const body = url.includes('/currentConditions:lookup')
+      ? currentPayload
+      : url.includes('/forecast/days:lookup')
+        ? dailyPayload
+        : { weatherAlerts: [] };
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const params = {
+      lat: 37.56,
+      lon: 126.98,
+      cityKey: 'seoul',
+      cityName: '서울',
+      dayTarget: 'today',
+      targetDateStr: undefined,
+      languageCode: 'ko',
+    };
+    const first = await fetchGoogleWeatherSnapshot(params);
+    assert.equal(fetchCalls, 3);
+    assert.equal(first.weather?.date, todayKey);
+    assert.equal(first.weather?.tempMin, 2);
+
+    const second = await fetchGoogleWeatherSnapshot(params);
+    assert.equal(fetchCalls, 3);
+    assert.equal(second.weather?.date, todayKey);
+    assert.equal(second.weather?.tempMin, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    googleWeatherBudget.take = originalTake;
+    if (originalApiKey === undefined) {
+      delete process.env.GOOGLE_MAPS_API_KEY;
+    } else {
+      process.env.GOOGLE_MAPS_API_KEY = originalApiKey;
+    }
+  }
 });

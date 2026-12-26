@@ -42,6 +42,7 @@ export interface AddGarmentExistingDraft {
   readonly officialImageCutout?: string | null;
   readonly usingOfficialPhoto?: boolean;
   readonly dirtyFields?: readonly string[];
+  readonly officialFields?: readonly string[];
   readonly category?: string;
   readonly subcategory?: string;
   readonly name?: string;
@@ -71,6 +72,8 @@ export interface AddGarmentExistingDraft {
   readonly materialComposition?: string;
   readonly careTip?: string;
   readonly careProfileOverride?: Record<string, unknown> | null;
+  readonly careFieldOrigins?: Readonly<Partial<Record<string, 'label' | 'photo' | 'hand'>>>;
+  readonly legacyCareRetakeWarning?: boolean;
   readonly officialSourceUrl?: string;
 }
 
