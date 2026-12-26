@@ -264,11 +264,17 @@ export function createGcsUploadHandler({
         ? ownedGarment
         : await targetDb
             .prepare(
+              // No garment in the member's closets uses the picture. When one elsewhere does, it moved out
+              // with that garment, and an old shopping check no longer opens it.
               `SELECT id FROM shopping_checks
                WHERE closet_owner IN (${placeholders}) AND image_url = ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM garments
+                   WHERE image_url = ? OR back_image_url = ? OR original_front_url = ?
+                 )
                LIMIT 1`
             )
-            .get(...allowedClosets, uploadUrl);
+            .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
 
       if (!ownedCheck) {
         res.status(404).type('text/plain').send('Not Found');

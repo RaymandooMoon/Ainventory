@@ -156,8 +156,16 @@ async function findAuthorizedUploadOwner(closets, uploadUrl, buildClosetInClause
     .get(...inSpec.params, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
   if (garmentOwner) return garmentOwner;
   return db
-    .prepare(`SELECT id FROM shopping_checks WHERE ${inSpec.clause} AND image_url = ? LIMIT 1`)
-    .get(...inSpec.params, uploadUrl);
+    .prepare(
+      `SELECT id FROM shopping_checks
+       WHERE ${inSpec.clause} AND image_url = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM garments
+           WHERE image_url = ? OR back_image_url = ? OR original_front_url = ?
+         )
+       LIMIT 1`
+    )
+    .get(...inSpec.params, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
 }
 
 async function handleGetSignedUploadUrl(req, res, deps) {

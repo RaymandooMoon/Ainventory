@@ -17,6 +17,9 @@ import {
   resolveManifestSlotAndGlb,
 } from '../../src/shared/garmentTaxonomy.js';
 import {
+  CLOSET_ACCESS_REVOKED_CODE,
+  CLOSET_ACCESS_REVOKED_MESSAGE_EN,
+  CLOSET_ACCESS_REVOKED_MESSAGE_KO,
   buildClosetWriteOptions,
   getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
@@ -125,6 +128,29 @@ export function registerShoppingRoutes(router, deps) {
     let checkId = null;
 
     try {
+      // The picture work above can take a while. Read the member's closets again, so someone who was
+      // removed in the meantime gets nothing from the shared closet.
+      const closetAuth =
+        !isSampleGuestMode && Number(req.user?.id) > 0
+          ? await getAuthorizedClosetsForUser(
+              db,
+              /** @type {any} */ (req).userRow || req.user,
+              req.user.role
+            )
+          : null;
+      if (
+        closetAuth &&
+        (req.userClosetAuth?.sharedClosets || []).includes(closetOwner) &&
+        !closetAuth.sharedClosets.includes(closetOwner)
+      ) {
+        await enqueuePendingUploadUrls(db, [newlyUploadedUrl]);
+        return res.status(403).json({
+          error: CLOSET_ACCESS_REVOKED_MESSAGE_KO,
+          errorEn: CLOSET_ACCESS_REVOKED_MESSAGE_EN,
+          code: CLOSET_ACCESS_REVOKED_CODE,
+        });
+      }
+
       /** @type {any[]} */
       const closetItems = filterActiveClosetGarments(
         (
@@ -169,9 +195,6 @@ export function registerShoppingRoutes(router, deps) {
 
         // 2) Also check other shared closets the caller is a member of (never a co-member's private default_closet)
         try {
-          const closetAuth =
-            req.userClosetAuth ||
-            (await getAuthorizedClosetsForUser(db, /** @type {any} */ (req).userRow || req.user, req.user.role));
           const partnerClosetKeys = Array.from(
             new Set(
               (Array.isArray(closetAuth?.sharedClosets) ? closetAuth.sharedClosets : [])
