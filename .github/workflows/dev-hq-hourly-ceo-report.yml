@@ -43,10 +43,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Coordinate hourly CEO report via Cloud Run idempotency guard (fallback to direct Resend)
+      - name: Ask the server to send this hour's report once
         env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
           CHAIRMAN_EMAIL: ${{ secrets.CBT_FOUNDER_EMAIL || secrets.NOTIFY_TO_EMAIL }}
           CBT_API_BASE_URL: ${{ secrets.CBT_API_BASE_URL || vars.CBT_API_BASE_URL || 'https://ainvtry.com' }}
           CBT_BATCH_API_TOKEN: ${{ secrets.CBT_BATCH_API_TOKEN }}
@@ -54,27 +52,21 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
           FORCE_SEND: ${{ inputs.force || false }}
         run: |
-          BASE_URL="${CBT_API_BASE_URL%/}"
-          if [ -n "${CBT_BATCH_API_TOKEN}" ] && [ "${DRY_RUN}" != "true" ]; then
-            BODY="{\"force\":${FORCE_SEND}}"
-            CURL_EXIT=0
-            HTTP_CODE=$(curl -sS -o /tmp/cloudrun-hourly.json -w "%{http_code}" \
-              -X POST "${BASE_URL}/api/ops/dev-hq-hourly-report" \
-              -H "Content-Type: application/json" \
-              -H "X-Ops-Token: ${CBT_BATCH_API_TOKEN}" \
-              -d "${BODY}") || CURL_EXIT=$?
-            echo "[hourly-ceo-report] Cloud Run idempotency endpoint HTTP ${HTTP_CODE} (curl ${CURL_EXIT})"
-            # Exit 0: sent now or earlier this hour. Exit 3: the server has no mail key, so the direct script may send.
-            # Anything else: it failed, or this hour's report may already be out, so it is not sent again.
-            CHECK=0
-            node scripts/send-dev-hq-hourly-report.mjs --check-response "${HTTP_CODE}" "${CURL_EXIT}" \
-              /tmp/cloudrun-hourly.json || CHECK=$?
-            if [ "${CHECK}" != "3" ]; then
-              exit "${CHECK}"
-            fi
-          fi
-          ARGS=()
           if [ "${DRY_RUN}" = "true" ]; then
-            ARGS+=(--dry-run)
+            exec node scripts/send-dev-hq-hourly-report.mjs --dry-run
           fi
-          node scripts/send-dev-hq-hourly-report.mjs "${ARGS[@]}"
+          # Only the server sends: it takes the hour first, so two calls never send twice.
+          if [ -z "${CBT_BATCH_API_TOKEN}" ]; then
+            echo "::error::CBT_BATCH_API_TOKEN is not set, so the server cannot be asked and nothing was sent."
+            exit 1
+          fi
+          BASE_URL="${CBT_API_BASE_URL%/}"
+          CURL_EXIT=0
+          HTTP_CODE=$(curl -sS -o /tmp/cloudrun-hourly.json -w "%{http_code}" \
+            -X POST "${BASE_URL}/api/ops/dev-hq-hourly-report" \
+            -H "Content-Type: application/json" \
+            -H "X-Ops-Token: ${CBT_BATCH_API_TOKEN}" \
+            -d "{\"force\":${FORCE_SEND}}") || CURL_EXIT=$?
+          echo "[hourly-ceo-report] Cloud Run answered HTTP ${HTTP_CODE} (curl ${CURL_EXIT})"
+          # Green only when the report went out now or earlier this hour.
+          node scripts/send-dev-hq-hourly-report.mjs --check-response "${HTTP_CODE}" "${CURL_EXIT}" /tmp/cloudrun-hourly.json

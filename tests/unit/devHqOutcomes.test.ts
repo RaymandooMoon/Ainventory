@@ -208,7 +208,7 @@ test('hourly workflow requires a send or a matching prior dispatch and fails clo
   assert.equal(checkHourlyResponse(prior, new Date('2026-12-08T16:02:00Z')), 'already_sent', 'the hour turned meanwhile');
   const skipped = (skipReason: string) => ({ok:true, status:'skipped', emailSent:false, skipReason});
   assert.throws(() => check(skipped('DELIVERY_FAILED')), /DELIVERY_FAILED/);
-  assert.equal(check(skipped('RESEND_API_KEY_NOT_CONFIGURED')), 'not_tried');
+  assert.throws(() => check(skipped('RESEND_API_KEY_NOT_CONFIGURED')), /^Error: RESEND_API_KEY_NOT_CONFIGURED$/);
   for (const body of [null, {}, {...sent, ok:false}, {...sent, emailSent:false},
     {...prior, dispatchKey:'dev-hq-hourly:2026-12-08:23'},
     {...prior, status:'skipped', skipReason:'private detail'}]) {
@@ -216,23 +216,22 @@ test('hourly workflow requires a send or a matching prior dispatch and fails clo
   }
 });
 
-test('the direct script takes over only when the server says that it has no mail key', () => {
+test('no answer from the server is never read as sent', () => {
   const call = (httpCode: string, curlExit = '0', body = '{}') => checkHourlyCall({ httpCode, curlExit, readBody: () => body });
-  assert.equal(call('200', '0', JSON.stringify({ status: 'skipped', skipReason: 'RESEND_API_KEY_NOT_CONFIGURED' })), 'not_tried');
   for (const [code, exit] of [['401', '0'], ['403', '0'], ['404', '0'], ['409', '0'], ['000', '6'], ['000', '7'], ['000', '28'], ['200', '18'], ['500', '0'], ['503', '0']]) {
     assert.throws(() => call(code, exit), /UNCONFIRMED_HOURLY_REPORT/, `${code} ${exit}`);
   }
   assert.throws(() => call('200', '0', 'private detail'), /^Error: INVALID_RESPONSE$/);
 });
 
-test('the response check exits 0, 3 or 1 and never logs the answer', t => {
+test('the response check exits 0 or 1 and never logs the answer', t => {
   const dir = fs.mkdtempSync(join(tmpdir(), 'hourly-'));
   t.after(() => fs.rmSync(dir, { recursive: true }));
   const input = join(dir, 'input');
   const answer = (rest: object) => JSON.stringify({ ok: true, emailSent: false, detail: 'private detail', ...rest });
   for (const [body, code, line] of [
     [answer({ status: 'sent', emailSent: true, skipReason: null }), 0, 'sent'],
-    [answer({ status: 'skipped', skipReason: 'RESEND_API_KEY_NOT_CONFIGURED' }), 3, 'not_tried'],
+    [answer({ status: 'skipped', skipReason: 'RESEND_API_KEY_NOT_CONFIGURED' }), 1, 'RESEND_API_KEY_NOT_CONFIGURED'],
     [answer({ status: 'skipped', skipReason: 'DELIVERY_FAILED' }), 1, 'DELIVERY_FAILED'],
   ] as const) {
     fs.writeFileSync(input, body);

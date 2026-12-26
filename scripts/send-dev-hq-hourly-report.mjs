@@ -237,7 +237,7 @@ const dispatchKeyAt = (when) => {
 };
 
 /**
- * What the server's answer proves: 'sent', 'already_sent' (this hour) or 'not_tried'. Throws on a failed send
+ * What the server's answer proves: 'sent' or 'already_sent' (this hour). Throws on a failed send
  * and on any answer that leaves it open.
  * @param {any} body
  */
@@ -250,7 +250,7 @@ export function checkHourlyResponse(body, now = new Date()) {
       return 'already_sent';
     }
   }
-  if (body?.status === 'skipped' && body.skipReason === 'RESEND_API_KEY_NOT_CONFIGURED') return 'not_tried';
+  if (body?.status === 'skipped' && body.skipReason === 'RESEND_API_KEY_NOT_CONFIGURED') throw new Error('RESEND_API_KEY_NOT_CONFIGURED');
   if (body?.status === 'skipped' && body.skipReason === 'DELIVERY_FAILED') throw new Error('DELIVERY_FAILED');
   if (body?.status === 'dry_run') throw new Error('UNEXPECTED_DRY_RUN');
   throw new Error('UNCONFIRMED_HOURLY_REPORT');
@@ -258,7 +258,7 @@ export function checkHourlyResponse(body, now = new Date()) {
 
 /**
  * The same for the whole call. Without an answer from the server nobody knows whether it already sent this
- * hour's report, so only its own word that it cannot send ('not_tried') lets the direct script take over.
+ * hour's report, so nothing else sends it.
  * @param {{ httpCode: string, curlExit: string, readBody: () => string, now?: Date }} call
  */
 export function checkHourlyCall({ httpCode, curlExit, readBody, now }) {
@@ -278,7 +278,6 @@ async function main() {
     try {
       const outcome = checkHourlyCall({ httpCode, curlExit, readBody: () => fs.readFileSync(bodyPath, 'utf8') });
       console.log('[hourly-ceo-report]', outcome);
-      process.exitCode = outcome === 'not_tried' ? 3 : 0;
     } catch (error) {
       console.error('[hourly-ceo-report]', error.message);
       process.exitCode = 1;
