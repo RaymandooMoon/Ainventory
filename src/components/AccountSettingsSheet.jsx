@@ -213,6 +213,7 @@ function AccountSettingsContent({
   const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
   const [notifPrefs, setNotifPrefs] = useState(() => ({
     loaded: false,
+    prefsKnown: false,
     saving: false,
     dailyWeatherEnabled: false,
     dailyWeatherHourKst: 7,
@@ -245,6 +246,7 @@ function AccountSettingsContent({
         const p = res.prefs || {};
         setNotifPrefs({
           loaded: true,
+          prefsKnown: true,
           saving: false,
           dailyWeatherEnabled: Boolean(p.dailyWeatherEnabled),
           dailyWeatherHourKst: Number(p.dailyWeatherHourKst ?? 7),
@@ -263,15 +265,24 @@ function AccountSettingsContent({
   }, [showNotificationSettings]);
 
   const registerWebPushIfAvailable = async (vapidPublicKey) => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return false;
+    let timerId;
     try {
       let permission = window.Notification.permission;
       if (permission === 'default') {
         permission = await window.Notification.requestPermission();
       }
-      if (permission !== 'granted') return;
-      if (!vapidPublicKey || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
-      const registration = await navigator.serviceWorker.ready;
+      if (permission !== 'granted') return false;
+      if (!vapidPublicKey || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        return false;
+      }
+      const registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((resolve) => {
+          timerId = window.setTimeout(() => resolve(null), 3000);
+        }),
+      ]);
+      if (!registration) return false;
       const padding = '='.repeat((4 - (vapidPublicKey.length % 4)) % 4);
       const base64 = (vapidPublicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
       const raw = window.atob(base64);
@@ -296,9 +307,14 @@ function AccountSettingsContent({
             platform: 'web',
           }),
         });
+        return true;
       }
+      return false;
     } catch {
       // Preference still saves cleanly even when browser push or VAPID is unavailable
+      return false;
+    } finally {
+      if (timerId !== undefined) window.clearTimeout(timerId);
     }
   };
 
@@ -319,9 +335,10 @@ function AccountSettingsContent({
     }));
     triggerHaptic('selection');
 
+    let pushRegistered = false;
     try {
       if (enabling && notifPrefs.vapidPublicKey) {
-        await registerWebPushIfAvailable(notifPrefs.vapidPublicKey);
+        pushRegistered = await registerWebPushIfAvailable(notifPrefs.vapidPublicKey);
       }
       const res = await apiFetch('/notifications/prefs', {
         method: 'PUT',
@@ -331,20 +348,38 @@ function AccountSettingsContent({
         }),
       });
       const saved = res?.prefs || {};
+      const savedSubscriptionCount = Number(
+        saved.subscriptionCount ?? notifPrefs.subscriptionCount ?? 0
+      );
       setNotifPrefs((prev) => ({
         ...prev,
         loaded: true,
+        prefsKnown: true,
         saving: false,
         dailyWeatherEnabled:
           saved.dailyWeatherEnabled !== undefined ? Boolean(saved.dailyWeatherEnabled) : nextDaily,
         sleeperWeeklyEnabled:
           saved.sleeperWeeklyEnabled !== undefined ? Boolean(saved.sleeperWeeklyEnabled) : nextSleeper,
-        subscriptionCount: Number(saved.subscriptionCount ?? prev.subscriptionCount ?? 0),
+        subscriptionCount: pushRegistered
+          ? Math.max(1, savedSubscriptionCount)
+          : savedSubscriptionCount,
       }));
       emitStatusCapsule(
-        enabling
-          ? tx(lang, '알림 설정을 켰어요', 'Notification enabled')
-          : tx(lang, '알림 설정을 껐어요', 'Notification paused')
+        !enabling
+          ? tx(lang, '알림 설정을 껐어요', 'Notification paused')
+          : pushRegistered || savedSubscriptionCount > 0
+            ? tx(lang, '알림 설정을 켰어요', 'Notification enabled')
+            : !notifPrefs.webPushConfigured
+              ? tx(
+                  lang,
+                  '설정은 저장했지만 알림 발송이 아직 열리지 않았어요',
+                  'Saved, but alerts are not being sent yet'
+                )
+              : tx(
+                  lang,
+                  '설정은 저장했지만 이 기기로는 알림이 오지 않아요. 브라우저 알림 권한을 확인해 주세요.',
+                  'Saved, but alerts cannot reach this device. Check the browser notification permission.'
+                )
       );
     } catch (err) {
       setNotifPrefs((prev) => ({
@@ -354,6 +389,9 @@ function AccountSettingsContent({
           field === 'daily_weather' ? !nextDaily : prev.dailyWeatherEnabled,
         sleeperWeeklyEnabled:
           field === 'sleeper_weekly' ? !nextSleeper : prev.sleeperWeeklyEnabled,
+        ...(pushRegistered
+          ? { subscriptionCount: Math.max(1, Number(prev.subscriptionCount || 0)) }
+          : {}),
       }));
       triggerHaptic('warning');
       emitStatusCapsule(
@@ -624,7 +662,15 @@ function AccountSettingsContent({
       await flushPendingOfflineSync();
       const left = await getOfflineQueueCount();
       setQueueCount(left);
-      emitStatusCapsule(tx(lang, '동기화 완료', 'Sync complete'));
+      emitStatusCapsule(
+        left > 0
+          ? tx(
+              lang,
+              `아직 ${left}건을 보내지 못했어요. 잠시 후 다시 시도해 주세요.`,
+              `${left} change(s) not sent yet. Try again in a moment.`
+            )
+          : tx(lang, '동기화 완료', 'Sync complete')
+      );
     } catch (err) {
       emitStatusCapsule(
         localizeApiMessage(err?.message, lang) || tx(lang, '동기화 오류', 'Sync failed')
@@ -1462,6 +1508,25 @@ function AccountSettingsContent({
               </div>
             ))}
           </div>
+          {notifPrefs.loaded &&
+            notifPrefs.prefsKnown &&
+            !notifPrefs.saving &&
+            (notifPrefs.dailyWeatherEnabled || notifPrefs.sleeperWeeklyEnabled) &&
+            Number(notifPrefs.subscriptionCount) === 0 && (
+              <div className="hig-caption" style={{ marginTop: 10, wordBreak: 'keep-all' }}>
+                {!notifPrefs.webPushConfigured
+                  ? tx(
+                      lang,
+                      '알림 발송이 아직 열리지 않았어요. 설정만 저장돼 있어요.',
+                      'Alerts are not being sent yet. Only the setting is saved.'
+                    )
+                  : tx(
+                      lang,
+                      '연결된 기기가 없어 알림이 오지 않아요. 브라우저 알림을 허용한 뒤 껐다가 다시 켜 주세요.',
+                      'No device is connected, so no alert will arrive. Allow browser notifications, then turn this off and on.'
+                    )}
+              </div>
+            )}
         </div>
       )}
 

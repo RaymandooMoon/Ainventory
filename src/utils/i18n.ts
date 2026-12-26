@@ -1167,6 +1167,7 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
   '사이트 데모 계정은 비밀번호를 변경할 수 없습니다.': 'Site demo account password cannot be changed.',
   '현재 비밀번호를 입력해 주세요.': 'Please enter your current password.',
   '현재 비밀번호가 일치하지 않습니다.': 'Current password is incorrect.',
+  '비밀번호는 6자 이상 128자 이하로 입력해 주세요.': 'Password must be 6–128 characters.',
   '새 비밀번호는 6자 이상 128자 이하로 입력해 주세요.': 'New password must be 6–128 characters.',
   '새 비밀번호는 현재 비밀번호와 다르게 설정해 주세요.':
     'New password must differ from current password.',
@@ -1232,6 +1233,8 @@ const API_ERROR_KO_TO_EN: Readonly<Record<string, string>> = {
   '유효하지 않은 의류 상태입니다.': 'Invalid garment status.',
   '지금은 연결할 수 없어요. 잠시 후 다시 시도해 주세요.':
     "Can't connect right now. Please try again shortly.",
+  '계정이 삭제됐는지 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.':
+    "Couldn't confirm that the account was deleted. Check your connection and try again.",
 };
 
 export function localizeApiMessage(

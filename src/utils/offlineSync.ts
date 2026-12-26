@@ -21,7 +21,7 @@ import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
 } from '../shared/garmentTaxonomy.js';
-import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
+import { GUEST_DEVICE_OWNER_ID, getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
 const DB_NAME = 'ainventory_offline_v1';
@@ -520,11 +520,18 @@ function isRecordForActiveScope(recordScope: string | undefined, activeScope: st
   );
 }
 
+function isRealDeviceMemberId(memberId: string | undefined): memberId is string {
+  return Boolean(memberId && memberId !== GUEST_DEVICE_OWNER_ID);
+}
+
 function isQueueRecordEligibleForActiveSession(
   item: QueuedMutationRecord,
   activeScope: string,
   activeMemberId: string
 ): boolean {
+  if (isRealDeviceMemberId(item.memberId) && isRealDeviceMemberId(activeMemberId)) {
+    return item.memberId === activeMemberId;
+  }
   if (!isRecordForActiveScope(item.userScope, activeScope)) return false;
   if (item.method === 'PUT' && item.path === '/laundry-basket') {
     if (item.memberId !== undefined) {
@@ -700,6 +707,8 @@ export async function enqueueOfflineMutation(entry: {
       ? entry.mutationId.trim()
       : generateClientMutationId();
   const isLaundryPut = entry.method.toUpperCase() === 'PUT' && entry.path === '/laundry-basket';
+  const currentMemberId = getCurrentDeviceMemberId();
+  const shouldStampMemberId = isLaundryPut || isRealDeviceMemberId(currentMemberId);
   const record: QueuedMutationRecord = {
     mutationId,
     path: entry.path,
@@ -708,7 +717,7 @@ export async function enqueueOfflineMutation(entry: {
     tempId: entry.tempId,
     retryCount: 0,
     userScope: getOfflineUserScope(),
-    ...(isLaundryPut ? { memberId: getCurrentDeviceMemberId() } : {}),
+    ...(shouldStampMemberId ? { memberId: currentMemberId } : {}),
     createdAt: Date.now(),
   };
 
@@ -729,21 +738,58 @@ export async function enqueueOfflineMutation(entry: {
   return mutationId;
 }
 
-export async function getQueuedMutationCount(): Promise<number> {
+async function readEligibleQueuedRecords(): Promise<QueuedMutationRecord[]> {
   const activeScope = getOfflineUserScope();
   const activeMemberId = getCurrentDeviceMemberId();
   const idb = await openOfflineDb();
-  if (!idb) {
-    let count = 0;
-    for (const item of memoryQueueStore.values()) {
-      if (isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)) count += 1;
-    }
-    return count;
-  }
   const rows = await readAllQueueRecords(idb);
   return rows.filter((item) =>
     isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)
-  ).length;
+  );
+}
+
+export async function getQueuedMutationCount(): Promise<number> {
+  return (await readEligibleQueuedRecords()).length;
+}
+
+const GARMENT_WEAR_PATH_RE = /^\/garments\/[^/]+\/wear(?:\/|$)/;
+
+function normalizeQueuePath(rawPath: string): string {
+  const withSlash = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  return withSlash.split('?')[0].split('#')[0];
+}
+
+function getFirstPathSegment(pathname: string): string {
+  const match = /^\/([^/]+)/.exec(pathname);
+  return match ? `/${match[1]}` : '';
+}
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function doesMutationAffectGetPath(mutationPath: string, getPathname: string): boolean {
+  const recordPathname = normalizeQueuePath(mutationPath);
+  const prefix = resolveCachePrefixForMutationPath(recordPathname);
+  if (prefix === null) {
+    const recordSeg = getFirstPathSegment(recordPathname);
+    return Boolean(recordSeg && recordSeg === getFirstPathSegment(getPathname));
+  }
+  if (matchesPathPrefix(getPathname, prefix)) return true;
+  if (
+    GARMENT_WEAR_PATH_RE.test(recordPathname) ||
+    recordPathname.startsWith('/calendar') ||
+    recordPathname.startsWith('/wear-logs')
+  ) {
+    return matchesPathPrefix(getPathname, '/garments') || matchesPathPrefix(getPathname, '/calendar');
+  }
+  return false;
+}
+
+export async function hasQueuedMutationAffectingPath(getPath: string): Promise<boolean> {
+  const getPathname = normalizeQueuePath(getPath);
+  const eligible = await readEligibleQueuedRecords();
+  return eligible.some((item) => doesMutationAffectGetPath(item.path, getPathname));
 }
 
 function rewritePathWithIdMap(path: string, idMap: Map<number, number>): string {
@@ -1361,6 +1407,21 @@ export async function applyOptimisticLocalMutation(
       shoes: 'sneakers',
       accessory: 'bag',
     };
+    const patchableExtraKeys = [
+      'fit_note',
+      'fabric',
+      'fit',
+      'purchase_date',
+      'purchase_store',
+      'product_code',
+      'material_composition',
+      'care_tip',
+      'ownership_scope',
+      'wishlist_url',
+      'garment_details',
+      'has_strap',
+      'bag_carry_style',
+    ] as const;
 
     for (const row of entries) {
       const garments = Array.isArray(row.data?.garments)
@@ -1403,6 +1464,12 @@ export async function applyOptimisticLocalMutation(
           cpw: costPerWear(nextPrice, nextWear),
           offlinePending: shouldQueue,
         };
+        const nextRecord = next as unknown as Record<string, unknown>;
+        for (const key of patchableExtraKeys) {
+          if (body[key] !== undefined) {
+            nextRecord[key] = body[key];
+          }
+        }
         updatedGarment = next;
         return next;
       });
@@ -1563,6 +1630,9 @@ export async function applyOptimisticLocalMutation(
     const logId = Number(calPathname.split('/')[2]);
     let updatedStatus =
       body.status === 'planned' || body.status === 'worn' ? body.status : 'worn';
+    const nextItemIds = Array.isArray(body.item_ids) ? body.item_ids.map(Number) : null;
+    const garmentCaches =
+      nextItemIds !== null ? await listCacheEntriesByPrefix('/garments', isDemo) : [];
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs)
@@ -1579,7 +1649,43 @@ export async function applyOptimisticLocalMutation(
             ? String(body.worn_date).trim()
             : l.worn_date;
         updatedStatus = rowStatus;
-        return { ...l, status: rowStatus, worn_date: rowDate };
+        const next: Record<string, unknown> = {
+          ...l,
+          status: rowStatus,
+          worn_date: rowDate,
+          offlinePending: shouldQueue,
+        };
+        if (body.outfit_id !== undefined) {
+          next.outfit_id = body.outfit_id ? Number(body.outfit_id) : null;
+        }
+        if (nextItemIds !== null) {
+          const rowCloset = String(l.closet_owner || '').trim() || undefined;
+          const allItems = garmentCaches
+            .filter((c) => matchesTargetClosetQuery(c.key, rowCloset))
+            .flatMap((c) =>
+              Array.isArray(c.data?.garments) ? (c.data.garments as GarmentRecord[]) : []
+            );
+          const byId = new Map(allItems.map((g) => [Number(g.id), g]));
+          const existingById = new Map(
+            (Array.isArray(l.items) ? (l.items as Array<Record<string, unknown>>) : [])
+              .filter((it) => it && typeof it === 'object')
+              .map((it): [number, Record<string, unknown>] => [Number(it.id), it])
+          );
+          next.item_ids = nextItemIds;
+          next.items = nextItemIds
+            .map((gid) => byId.get(gid) ?? existingById.get(gid))
+            .filter(Boolean);
+        }
+        if (body.weather_summary !== undefined) {
+          next.weather_summary = String(body.weather_summary || '');
+        }
+        if (body.temp_c !== undefined) {
+          next.temp_c = body.temp_c ?? null;
+        }
+        if (body.note !== undefined) {
+          next.note = String(body.note || '');
+        }
+        return next;
       });
       await writeCachedResponse(row.key, { ...row.data, logs: nextLogs });
     }

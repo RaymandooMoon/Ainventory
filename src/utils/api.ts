@@ -14,6 +14,7 @@ import {
   flushOfflineQueue,
   generateClientMutationId,
   getQueuedMutationCount,
+  hasQueuedMutationAffectingPath,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
@@ -319,12 +320,20 @@ if (initialBootstrapToken) {
 }
 
 let cookieSessionActive = false;
+let nextGetFlushAt = 0;
+let getFlushFailures = 0;
+
+function resetGetFlushBackoff(): void {
+  nextGetFlushAt = 0;
+  getFlushFailures = 0;
+}
 
 export function isCookieSessionActive(): boolean {
   return cookieSessionActive;
 }
 
 export function setCookieSessionActive(active: boolean, userId?: number | string | null): void {
+  resetGetFlushBackoff();
   cookieSessionActive = Boolean(active);
   if (isLiveAppEmbedSession()) return;
   if (active) {
@@ -344,6 +353,7 @@ export function setCookieSessionActive(active: boolean, userId?: number | string
 }
 
 export function setStoredToken(token: string | null | undefined): void {
+  resetGetFlushBackoff();
   if (isLiveAppEmbedSession()) {
     if (token) {
       inMemoryEmbedToken = token;
@@ -604,6 +614,7 @@ if (typeof window !== 'undefined') {
   });
   window.addEventListener('online', () => {
     explicitlyOffline = false;
+    resetGetFlushBackoff();
     if (!isSampleDemoMode() && (getStoredToken() || isCookieSessionActive())) {
       flushPendingOfflineSync().catch(() => {});
     }
@@ -628,6 +639,8 @@ function coerceApiPayload<T>(payload: Record<string, unknown>): T {
  * - Falls back to `handleStandaloneApiFallback` on Capacitor APK / static hosts without Express backend
  */
 const ONLINE_ONLY_CALENDAR_OFFLINE_MESSAGE = '연결된 뒤에 기록할 수 있어요.';
+export const ACCOUNT_DELETE_UNCONFIRMED_MESSAGE =
+  '계정이 삭제됐는지 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.';
 const SERVER_ONLY_LOOKUP_PATHS = new Set([
   '/garments/vision-analyze',
   '/garments/web-lookup',
@@ -846,9 +859,19 @@ export async function apiFetch<T = Record<string, unknown>>(
         await waitForOfflineSyncSettled();
         const queuedCount = await getQueuedMutationCount().catch(() => 0);
         if (queuedCount > 0) {
-          await flushPendingOfflineSync().catch(() => 0);
-          await waitForOfflineSyncSettled();
-          remainingQueuedAfterFlush = await getQueuedMutationCount().catch(() => 0);
+          if (Date.now() < nextGetFlushAt) {
+            remainingQueuedAfterFlush = queuedCount;
+          } else {
+            await flushPendingOfflineSync().catch(() => 0);
+            await waitForOfflineSyncSettled();
+            remainingQueuedAfterFlush = await getQueuedMutationCount().catch(() => 0);
+            if (remainingQueuedAfterFlush > 0) {
+              getFlushFailures += 1;
+              nextGetFlushAt = Date.now() + Math.min(30000 * 2 ** (getFlushFailures - 1), 600000);
+            } else {
+              resetGetFlushBackoff();
+            }
+          }
         }
       }
       let data = await rawNetworkFetch(path, options);
@@ -863,13 +886,17 @@ export async function apiFetch<T = Record<string, unknown>>(
           fetchedAt: Date.now(),
         };
       }
-      if (!skipStaleIdbCache && remainingQueuedAfterFlush > 0) {
+      const shouldPreservePendingCache =
+        !skipStaleIdbCache &&
+        remainingQueuedAfterFlush > 0 &&
+        (await hasQueuedMutationAffectingPath(path).catch(() => true));
+      if (shouldPreservePendingCache) {
         const pendingCached = await readCachedResponse<Record<string, unknown>>(cacheKey);
         if (pendingCached) {
           return coerceApiPayload<T>({ ...pendingCached, _fromOfflineCache: true });
         }
       }
-      if (!skipStaleIdbCache && remainingQueuedAfterFlush === 0) {
+      if (!skipStaleIdbCache && !shouldPreservePendingCache) {
         writeCachedResponse(cacheKey, data).catch(() => {});
       }
       return coerceApiPayload<T>(data);
@@ -1043,6 +1070,23 @@ export async function apiFetch<T = Record<string, unknown>>(
       throw err;
     }
     if (isNetworkOrBackendUnavailable(err)) {
+      if (
+        method === 'DELETE' &&
+        normalizeRequestPathname(path) === '/auth/account' &&
+        !getStoredToken().startsWith('standalone')
+      ) {
+        const candidateStatus =
+          err && typeof err === 'object' && typeof (err as { status?: unknown }).status === 'number'
+            ? (err as { status: number }).status
+            : 0;
+        const candidateTimeout =
+          err && typeof err === 'object' && Boolean((err as { isTimeout?: unknown }).isTimeout);
+        throw new ApiError(ACCOUNT_DELETE_UNCONFIRMED_MESSAGE, {
+          status: candidateStatus,
+          isBackendUnavailable: true,
+          ...(candidateTimeout ? { isTimeout: true } : {}),
+        });
+      }
       if (isAuthEndpoint || isProfileConfigEndpoint || path === '/garments/import-samples') {
         const res = await runStandaloneFallback(path, options);
         if (path === '/garments/import-samples' && Array.isArray(res.garments)) {
