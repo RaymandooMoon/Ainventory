@@ -43,6 +43,9 @@ import {
 } from './sourcedCount.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 
+/** For the public view: the read link's token alone opens the door, never the operator's sign-in cookie. */
+const fetchSignedOut: typeof fetch = (input, init) => fetch(input, { ...init, credentials: 'omit' });
+
 const EMPTY_LIVE_OPS_TASKS: {
   readonly activeTasks: readonly DevHqLiveTaskDto[];
   readonly recentCompletedTasks: readonly DevHqLiveTaskDto[];
@@ -488,7 +491,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     setProbing(true);
     let readOk = false;
     try {
-      const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/telemetry/live-probe`, {
+      const read = publicViewMode ? fetchSignedOut : fetch;
+      const res = await read(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/telemetry/live-probe`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -537,7 +541,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         setInitialProbeDone(true);
       }
     }
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, tenantGenerationRef, locale]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, publicViewMode, tenantGenerationRef, locale]);
 
   const loadRealProjectSnapshot = useCallback(
     async (forceRefresh = false) => {
@@ -578,6 +582,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     if (mooncrewMode) return undefined;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
     const readTok = readOfficeReadToken();
+    const fetchImpl = publicViewMode ? fetchSignedOut : fetch;
     let closed = false;
     tenantGenerationRef.current += 1;
     let stateReadStatus: ReadState = 'pending';
@@ -649,7 +654,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       const seq = ++hydrateSeq;
       const liveChangesAtStart = liveChanges;
       lastHydrateAt = Date.now();
-      void fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
+      void fetchImpl(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/state`, {
         cache: 'no-store',
         headers: readTok ? { 'x-office-read-token': readTok } : undefined,
       })
@@ -828,11 +833,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
     function switchToRoom() {
       if (closed) return;
       es?.close();
-      es = openOfficeLiveStream(tenantId, officeReadHeaders(readTok));
+      es = openOfficeLiveStream(tenantId, officeReadHeaders(readTok), { fetchImpl });
       attach(es);
     }
     try {
-      es = openOfficeEventStream(streamUrl, officeReadHeaders(readTok));
+      es = openOfficeEventStream(streamUrl, officeReadHeaders(readTok), { fetchImpl });
       attach(es);
     } catch {
       // EventSource unavailable

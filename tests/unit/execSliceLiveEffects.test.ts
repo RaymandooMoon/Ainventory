@@ -350,8 +350,12 @@ test('brain models/profiles reset per company and access change, replace instead
   const brainReads: Array<{ url: string; signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
   const workerReads: Array<{ url: string; signal?: AbortSignal | null; resolve: (r: Response) => void }> = [];
   const officeReads: string[] = [];
+  const officeCredentials: Array<string | undefined> = [];
   t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
-    if (/\/(state|live-probe)$/.test(url)) officeReads.push(url);
+    if (/\/(state|live-probe|stream-ticket)$/.test(url)) {
+      officeReads.push(url);
+      officeCredentials.push(init?.credentials);
+    }
     return new Promise<Response>(resolve => {
       if (url.endsWith('/agent-brains')) brainReads.push({ url, signal: init?.signal, resolve });
       else if (url.endsWith('/worker/status')) workerReads.push({ url, signal: init?.signal, resolve });
@@ -478,6 +482,16 @@ test('brain models/profiles reset per company and access change, replace instead
   Page('company-c', true);
   assert.equal(openStreams, 1);
   assert.equal(officeReads.length, 2);
+
+  // With a read link's token the public view reads with that token alone, not with the operator's cookie.
+  Object.assign(window, { sessionStorage: { getItem: () => 'read-link-token', setItem() {} }, history: { replaceState() {} } });
+  officeReads.length = 0;
+  officeCredentials.length = 0;
+  state.publicViewMode = true;
+  Page('company-c', true);
+  await flush();
+  assert.deepEqual((officeReads as string[]).map(url => url.split('/').at(-1)).sort(), ['live-probe', 'state', 'stream-ticket']);
+  assert.deepEqual(officeCredentials, ['omit', 'omit', 'omit']);
 });
 
 test('/api/dev-hq/state fills only our own board and is cleared on scope change', async t => {
