@@ -22,6 +22,7 @@ export interface BoardRepo {
   readonly reason: string | null;
   readonly stale?: boolean;
   readonly measuredAtIso: string;
+  readonly openPrsTruncated?: boolean;
   readonly openPrs?: readonly {
     readonly number: number;
     readonly title: string;
@@ -176,6 +177,7 @@ export interface BoardCounts {
   readonly working: number | null;
   readonly needsYou: number | null;
   readonly openPrs: number | null;
+  readonly openPrsPartial?: boolean;
   readonly failing: number | null;
   /** Repositories with something unread, so the PR or failure counts do not cover them fully. */
   readonly missingRepos: readonly string[];
@@ -566,15 +568,25 @@ export function computePublicKeyCounts(input: {
   return counter.result();
 }
 
+export function formatOpenPrCount(counts: BoardCounts, locale: DevHqLocale): string {
+  if (counts.openPrs === null) return '–';
+  if (!counts.openPrsPartial) return String(counts.openPrs);
+  return locale === 'ko' ? `${counts.openPrs}건 이상` : `${counts.openPrs} or more`;
+}
+
 export function boardCounts(board: DevBoardDto): BoardCounts {
   const claude = board.claude ?? NO_CLAUDE;
   const readable = board.github.repos.filter((r) => r.status === 'ok');
+  const prRepos = readable.filter(r => Array.isArray(r.openPrs));
+  const partial = prRepos.length !== board.github.repos.length || prRepos.some(r => r.openPrsTruncated);
+  const total = prRepos.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0);
   const withChecks = readable.filter((r) => !r.failuresReason);
   return {
     working: claude.status === 'ok' ? claude.tasks.filter((t) => t.state === 'working').length : null,
     needsYou:
       claude.status === 'ok' ? claude.tasks.filter((t) => t.state === 'needs_you').length + board.approvals.count : null,
-    openPrs: readable.length > 0 ? readable.reduce((n, r) => n + (r.openPrs?.length ?? 0), 0) : null,
+    openPrs: prRepos.length && (!partial || total > 0) ? total : null,
+    ...(partial && total > 0 ? { openPrsPartial: true } : {}),
     failing: withChecks.length > 0 ? withChecks.reduce((n, r) => n + (r.failures?.length ?? 0), 0) : null,
     missingRepos: board.github.repos.filter((r) => !withChecks.includes(r)).map((r) => r.labelKo),
     missingReasons: board.github.repos

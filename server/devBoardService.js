@@ -177,7 +177,8 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
         const limited = res.status === 429 || (res.status === 403 && res.headers?.get?.('x-ratelimit-remaining') === '0');
         return { ok: false, status: res.status, limited, data: null };
       }
-      return { ok: true, status: res.status, limited: false, data: await res.json() };
+      const hasNext = /<[^>]+>;\s*rel="?next"?(?:\s|,|$)/i.test(res.headers?.get?.('link') ?? '');
+      return { ok: true, status: res.status, limited: false, data: await res.json(), hasNext };
     } catch {
       return { ok: false, status: 0, limited: false, data: null };
     }
@@ -193,11 +194,11 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
       const open = await request(path, false);
       if (open.ok) {
         trace.anonymous = true;
-        return { ok: true, data: open.data, reason: null };
+        return { ok: true, data: open.data, hasNext: open.hasNext, reason: null };
       }
     }
     return first.ok
-      ? { ok: true, data: first.data, reason: null }
+      ? { ok: true, data: first.data, hasNext: first.hasNext, reason: null }
       : { ok: false, data: null, reason: reasonFor({ ...first, hasToken: Boolean(token) }) };
   }
 
@@ -235,6 +236,8 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
     const measuredAtIso = new Date(now()).toISOString();
     const head = { id: entry.id, repo: entry.repo, labelKo: entry.labelKo, measuredAtIso };
     if (!open.ok) return { ...head, status: 'error', reason: open.reason };
+
+    if (!Array.isArray(open.data)) return { ...head, status: 'error', reason: 'UNREACHABLE' };
 
     const [closed, mainRuns, prRuns, commits, ...deploys] = await Promise.all([
       get(`${base}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=30`, trace),
@@ -299,7 +302,7 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
     }
 
     const prRunList = Array.isArray(prRuns.data?.workflow_runs) ? prRuns.data.workflow_runs : [];
-    const openPrs = (Array.isArray(open.data) ? open.data : []).map((/** @type {any} */ pr) => ({
+    const openPrs = open.data.map((/** @type {any} */ pr) => ({
       number: Number(pr?.number),
       title: text(pr?.title, 140),
       url: githubUrl(pr?.html_url),
@@ -331,6 +334,7 @@ export function createDevBoardService({ env = process.env, fetchImpl = null, now
       status: 'ok',
       reason: null,
       openPrs,
+      openPrsTruncated: open.hasNext,
       merged,
       mergedReason: closed.ok ? null : closed.reason,
       production,
