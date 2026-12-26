@@ -256,6 +256,8 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const search = typeof window === 'undefined' ? '' : window.location.search;
   const signupNotice = ageAnswer === 'failed' ? t.authFailed : signupNoticeFor(search, lang);
   const askAge = asksForAge(search) && ageAnswer !== 'failed';
+  // The server asks only under the new texts, so link those even when this device's clock runs behind.
+  const askedVersion = askAge ? '&version=next' : '';
   const confirmAge = async () => {
     setAgeAnswer('sending');
     const next = await confirmSignupAge();
@@ -270,7 +272,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         <span className="hq-connect-brand"><span className="hq-connect-mark" aria-hidden="true">☾</span>{HQ_CLIENT_BRAND.productName}</span>
         <span className="hq-connect-beta">{t.beta}</span>
       </header>
-      <PolicyNotice lang={lang} />
+      {askAge ? null : <PolicyNotice lang={lang} />}
       <ConnectOpeningStage lang={lang} agents={agents} />
       <h1 className="hq-connect-visually-hidden">{t.title}</h1>
       <p className="hq-connect-demo-row">
@@ -413,8 +415,8 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         />
       ) : null}
       <nav className="hq-connect-legal" aria-label={`${t.privacy} · ${t.terms}`}>
-        <a href={`/hq/?view=privacy&lang=${lang}`} data-testid="hq-connect-privacy">{t.privacy}</a>
-        <a href={`/hq/?view=terms&lang=${lang}`}>{t.terms}</a>
+        <a href={`/hq/?view=privacy&lang=${lang}${askedVersion}`} data-testid="hq-connect-privacy">{t.privacy}</a>
+        <a href={`/hq/?view=terms&lang=${lang}${askedVersion}`}>{t.terms}</a>
       </nav>
     </main>
   );

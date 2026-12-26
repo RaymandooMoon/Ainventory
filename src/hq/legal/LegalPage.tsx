@@ -15,6 +15,7 @@ import { HQ_COPY } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { parseLegalMarkdown, pickLegalLang } from './legalMarkdown.ts';
 import type { LegalBlock } from './legalMarkdown.ts';
+import { usePolicyInForce } from '../usePolicyInForce.ts';
 import { resolveLegalVersion } from './legalVersion.ts';
 import '../connect/connect.css';
 import './legal.css';
@@ -53,7 +54,7 @@ function Block({ block }: { block: LegalBlock }) {
 export function LegalPage({ doc, search }: { doc: LegalDoc; search: string }) {
   const lang = pickLegalLang(search, typeof navigator === 'undefined' ? 'en' : navigator.language);
   const other: HqLang = lang === 'ko' ? 'en' : 'ko';
-  const version = resolveLegalVersion(search);
+  const version = resolveLegalVersion(search, usePolicyInForce());
   const blocks = parseLegalMarkdown((version === 'current' ? SOURCES : NEXT_SOURCES)[doc][lang], lang);
   const t = HQ_COPY[lang];
   return (

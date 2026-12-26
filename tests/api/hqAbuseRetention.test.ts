@@ -1,6 +1,7 @@
 // [UPM-HQ-01] HQ cost and abuse guards: signup pause, risk scoring, per-IP limit, retention purge (masterplan H·I)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { refreshHqUser, upsertHqUser } from '../../server/hq/hqUserStore.js';
 import { HQ_TEST_ENV, hqClient, startHqServer } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
@@ -249,6 +250,11 @@ test('[UPM-HQ-01] until the new policy is in force a first sign-up is not asked 
   }
 });
 
+test('[UPM-HQ-01] production ignores the test date for the age question', async () => {
+  const source = await readFile(new URL('../../server/hq/hqAuthRoutes.js', import.meta.url), 'utf8');
+  assert.match(source, /!isProductionRuntime\(env\) && env\.HQ_AGE_GATE_FROM/);
+});
+
 test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; no account is made before the answer', async () => {
   const fakeFetch = async (url: string) => {
     const body = url.includes('access_token')
@@ -302,10 +308,12 @@ test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; no
     assert.deepEqual(await signIn(), ASKED);
     // The answer belongs to the provider the person started with.
     assert.deepEqual(await (await answer()).json(), { ok: true, provider: 'github' });
-    assert.deepEqual(await signIn(), { to: '/hq/', session: true });
+    const pressedBy = Date.now();
+    assert.deepEqual(await signIn('', '', () => new Promise((done) => setTimeout(done, 30))), { to: '/hq/', session: true });
     assert.equal(jar.has('hq_age'), false);
+    // Kept: the moment of the press, not of the sign-in after it.
     const [created] = await users();
-    assert.ok(Number.isFinite(Date.parse(String(created.age_confirmed_at))));
+    assert.ok(Date.parse(String(created.age_confirmed_at)) <= pressedBy);
     // A member is not asked again.
     assert.deepEqual(await signIn(), { to: '/hq/', session: true });
     assert.deepEqual(await users(), [created]);

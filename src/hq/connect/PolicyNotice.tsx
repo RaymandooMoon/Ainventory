@@ -1,10 +1,10 @@
-import { isNewHqPolicyInForce } from '../../shared/hqPolicyDate.js';
+import { usePolicyInForce } from '../usePolicyInForce.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { POLICY_NOTICE_COPY } from './policyNoticeCopy.ts';
 
 /** The seven-day notice the terms and the privacy policy promise (section 11). Goes away when the new texts are in force. */
-export function PolicyNotice({ lang, nowMs = Date.now() }: { lang: HqLang; nowMs?: number }) {
-  if (isNewHqPolicyInForce(nowMs)) return null;
+export function PolicyNotice({ lang }: { lang: HqLang }) {
+  if (usePolicyInForce()) return null;
   const t = POLICY_NOTICE_COPY[lang];
   return (
     <section className="hq-policy-notice" data-testid="hq-policy-notice" aria-labelledby="hq-policy-notice-title">
