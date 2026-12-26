@@ -4,6 +4,11 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, Download, Share2, X } from 'lucide-react';
 import type { GarmentRecord } from '../contracts/carbonDesignContract.ts';
 import {
+  type GarmentLifeApiPayload,
+  isValidGarmentLifeResponse,
+  normalizeIsoDateKey,
+} from '../services/garmentLife.ts';
+import {
   LAUNDRY_BASKET_EVENT,
   loadLaundryBasket,
   syncLaundryBasketWithServer,
@@ -52,6 +57,49 @@ export interface ResaleListingKitModalProps {
   onGarmentsUpdated?: (garments: GarmentRecord[]) => void;
 }
 
+interface LoadedLifeProofState {
+  careEvents: Array<{ type: string; date: string }>;
+  repairs: Array<{ date: string }>;
+  lastWashedDate: string | null;
+}
+
+function mapLifeEventsToResaleProof(payload: GarmentLifeApiPayload): LoadedLifeProofState {
+  const careEvents: Array<{ type: string; date: string }> = [];
+  const repairs: Array<{ date: string }> = [];
+  for (const ev of payload.events) {
+    if (!ev) continue;
+    const date = normalizeIsoDateKey(ev.eventDate);
+    if (!date) continue;
+    if (ev.kind === 'repair') {
+      repairs.push({ date });
+    } else if (ev.kind === 'wash') {
+      const token = String(ev.method ?? '').trim().toLowerCase();
+      // garmentLife의 세탁 방식 값을 buildResaleListingProof가 인식하는 키로 맞춥니다.
+      const type = token === 'dry_clean' ? 'dry_clean' : token === 'hand' ? 'hand_wash' : 'wash';
+      careEvents.push({ type, date });
+    }
+  }
+  return {
+    careEvents,
+    repairs,
+    lastWashedDate: normalizeIsoDateKey(payload.lastWashedDate),
+  };
+}
+
+function pickLatestDateKey(a: string | null, b: string | null): string | null {
+  const isoA = normalizeIsoDateKey(a);
+  const isoB = normalizeIsoDateKey(b);
+  if (isoA && isoB) return isoA >= isoB ? isoA : isoB;
+  return isoA || isoB || a || b || null;
+}
+
+function formatWearCountHeader(wearCount: number | null | undefined): string {
+  if (typeof wearCount === 'number' && Number.isInteger(wearCount) && wearCount >= 0) {
+    return `WEAR ${String(wearCount).padStart(2, '0')}`;
+  }
+  return 'WEAR --';
+}
+
 export default function ResaleListingKitModal({
   open,
   onClose,
@@ -82,18 +130,36 @@ export default function ResaleListingKitModal({
 
   const targetGarment: ResaleGarmentInput | null = garment || outfitGarments[0] || null;
   const targetClosetKey = String(targetGarment?.closet_owner || '').trim();
+  const targetGarmentId = Number(targetGarment?.id || 0);
   const storedLastWashed =
     targetGarment?.id != null ? lastWashedByGarmentId[String(targetGarment.id)] || null : null;
+
+  const lifeRequestSeqRef = useRef(0);
+  const [lifeProofState, setLifeProofState] = useState<{
+    garmentId: number;
+    data: LoadedLifeProofState | null;
+    failed: boolean;
+  }>({ garmentId: 0, data: null, failed: false });
+  const activeLifeProof =
+    lifeProofState.garmentId === targetGarmentId ? lifeProofState.data : null;
+  const lifeLoadFailed =
+    lifeProofState.garmentId === targetGarmentId && lifeProofState.failed;
+  const effectiveLastWashed = useMemo(
+    () => pickLatestDateKey(storedLastWashed, activeLifeProof?.lastWashedDate ?? null),
+    [storedLastWashed, activeLifeProof]
+  );
 
   const proofBundle = useMemo(
     () =>
       targetGarment
         ? buildResaleListingProof(targetGarment, {
             lang,
-            lastWashedDate: storedLastWashed,
+            lastWashedDate: effectiveLastWashed,
+            careEvents: activeLifeProof?.careEvents ?? null,
+            repairs: activeLifeProof?.repairs ?? null,
           })
         : null,
-    [targetGarment, lang, storedLastWashed]
+    [targetGarment, lang, effectiveLastWashed, activeLifeProof]
   );
 
   const generated = useMemo(
@@ -102,10 +168,20 @@ export default function ResaleListingKitModal({
         ? generateResaleListingCopy(targetGarment, platform, lang, {
             includePurchaseProof,
             includeCareHistory,
-            lastWashedDate: storedLastWashed,
+            lastWashedDate: effectiveLastWashed,
+            careEvents: activeLifeProof?.careEvents ?? null,
+            repairs: activeLifeProof?.repairs ?? null,
           })
         : { title: '', body: '', recommendedPrice: 0 },
-    [targetGarment, platform, lang, includePurchaseProof, includeCareHistory, storedLastWashed]
+    [
+      targetGarment,
+      platform,
+      lang,
+      includePurchaseProof,
+      includeCareHistory,
+      effectiveLastWashed,
+      activeLifeProof,
+    ]
   );
   const [editableCopy, setEditableCopy] = useState(generated.body);
   const [draftEdited, setDraftEdited] = useState(false);
@@ -174,6 +250,54 @@ export default function ResaleListingKitModal({
     };
   }, [open, targetClosetKey]);
 
+  useEffect(() => {
+    if (!open) {
+      lifeRequestSeqRef.current += 1;
+      setLifeProofState({ garmentId: 0, data: null, failed: false });
+      return undefined;
+    }
+
+    const canLoadLife =
+      Number.isSafeInteger(targetGarmentId) &&
+      targetGarmentId > 0 &&
+      targetClosetKey !== 'sample' &&
+      !isSampleDemoMode() &&
+      Boolean(getStoredToken() || isCookieSessionActive());
+
+    if (!canLoadLife) {
+      lifeRequestSeqRef.current += 1;
+      setLifeProofState({ garmentId: 0, data: null, failed: false });
+      return undefined;
+    }
+
+    const seq = ++lifeRequestSeqRef.current;
+    let active = true;
+    setLifeProofState({ garmentId: targetGarmentId, data: null, failed: false });
+
+    void apiFetch<unknown>(`/garments/${targetGarmentId}/life`)
+      .then((res) => {
+        if (!active || seq !== lifeRequestSeqRef.current) return;
+        if (!isValidGarmentLifeResponse(res)) {
+          setLifeProofState({ garmentId: targetGarmentId, data: null, failed: true });
+          return;
+        }
+        setLifeProofState({
+          garmentId: targetGarmentId,
+          data: mapLifeEventsToResaleProof(res),
+          failed: false,
+        });
+      })
+      .catch(() => {
+        if (!active || seq !== lifeRequestSeqRef.current) return;
+        setLifeProofState({ garmentId: targetGarmentId, data: null, failed: true });
+      });
+
+    return () => {
+      active = false;
+      lifeRequestSeqRef.current += 1;
+    };
+  }, [open, targetGarmentId, targetClosetKey]);
+
   const sheetRef = useRef<HTMLDivElement>(null);
   useModalA11y({ open, containerRef: sheetRef, onClose });
 
@@ -190,7 +314,7 @@ export default function ResaleListingKitModal({
     [targetGarment, lang]
   );
   const condition = useMemo(
-    () => computeConditionGrade(Number(targetGarment?.wear_count) || 0),
+    () => computeConditionGrade(targetGarment?.wear_count),
     [targetGarment]
   );
 
@@ -388,9 +512,7 @@ export default function ResaleListingKitModal({
               <div className="resale-spec-card" data-resale-spec-card="true">
                 <div className="resale-spec-head">
                   <span>{getResaleSpecCardHeaderLabel(targetGarment)}</span>
-                  <span>
-                    WEAR {String(Number(targetGarment.wear_count) || 0).padStart(2, '0')}
-                  </span>
+                  <span>{formatWearCountHeader(targetGarment.wear_count)}</span>
                 </div>
                 <div className="resale-spec-stage">
                   {targetGarment.image_url ? (
@@ -408,7 +530,7 @@ export default function ResaleListingKitModal({
                         .filter(Boolean)
                         .join(' · ') || 'ARCHIVE'}
                     </span>
-                    <span className="resale-spec-chip is-dark">{condition.code}</span>
+                    <span className="resale-spec-chip is-dark">{tx(lang, condition.ko, condition.en)}</span>
                   </div>
                 </div>
 
@@ -464,7 +586,7 @@ export default function ResaleListingKitModal({
                 ) : null}
               </div>
 
-              {proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData) ? (
+              {proofBundle && (proofBundle.purchase.hasData || proofBundle.care.hasData || lifeLoadFailed) ? (
                 <div className="resale-proof-options" data-resale-proof-options="true">
                   {proofBundle.purchase.hasData ? (
                     <label
@@ -520,6 +642,27 @@ export default function ResaleListingKitModal({
                         ) : null}
                       </span>
                     </label>
+                  ) : null}
+
+                  {lifeLoadFailed ? (
+                    <p
+                      className="resale-proof-preview"
+                      role="status"
+                      data-resale-life-error="true"
+                      style={{ margin: 0, padding: '0 4px' }}
+                    >
+                      {effectiveLastWashed?.trim()
+                        ? tx(
+                            lang,
+                            '관리 기록을 불러오지 못해 마지막 세탁만 넣었어요.',
+                            'Care records could not be loaded, so only the last wash is included.'
+                          )
+                        : tx(
+                            lang,
+                            '관리 기록을 불러오지 못해 판매 글에 넣지 못했어요.',
+                            'Care records could not be loaded, so none are included.'
+                          )}
+                    </p>
                   ) : null}
                 </div>
               ) : null}
@@ -639,6 +782,17 @@ export default function ResaleListingKitModal({
 
         {activeTab !== 'donate' && (
         <footer className="resale-kit-footer">
+          <p
+            className="resale-proof-preview"
+            data-resale-export-warning="true"
+            style={{ gridColumn: '1 / -1', margin: 0 }}
+          >
+            {tx(
+              lang,
+              '저장하거나 공유한 그림은 나중에 회수할 수 없어요. 그림에 실측과 가격이 들어 있는지 확인해 주세요.',
+              'A picture you save or share cannot be taken back. Check whether it shows measurements and price.'
+            )}
+          </p>
           {activeTab === 'resale' ? (
             <>
               <button

@@ -472,4 +472,70 @@ describe('Resale listing purchase proof & care history', () => {
     assert.ok(modalSrc.includes('formatResaleFabricLabel(targetGarment.fabric, lang)'));
     assert.ok(modalSrc.includes('formatResaleColorLabel(targetGarment.color_name, lang)'));
   });
+
+  it('loads garment life events, guards stale replies, shows export warning, and displays wear record badge in modal', () => {
+    const modalSrc = fs.readFileSync(path.join(ROOT, 'src/components/ResaleListingKitModal.tsx'), 'utf8');
+    assert.ok(modalSrc.includes('isValidGarmentLifeResponse'));
+    assert.ok(modalSrc.includes('apiFetch<unknown>(`/garments/${targetGarmentId}/life`)'));
+    assert.ok(modalSrc.includes('careEvents: activeLifeProof?.careEvents ?? null'));
+    assert.ok(modalSrc.includes('repairs: activeLifeProof?.repairs ?? null'));
+    assert.ok(modalSrc.includes('lifeRequestSeqRef'));
+    assert.ok(modalSrc.includes('lifeProofState.garmentId === targetGarmentId'));
+    assert.ok(modalSrc.includes('data-resale-life-error="true"'));
+    assert.ok(modalSrc.includes('관리 기록을 불러오지 못해 마지막 세탁만 넣었어요.'));
+    assert.ok(modalSrc.includes('Care records could not be loaded, so only the last wash is included.'));
+    assert.ok(modalSrc.includes('data-resale-export-warning="true"'));
+    assert.ok(modalSrc.includes('저장하거나 공유한 그림은 나중에 회수할 수 없어요. 그림에 실측과 가격이 들어 있는지 확인해 주세요.'));
+    assert.ok(modalSrc.includes('A picture you save or share cannot be taken back. Check whether it shows measurements and price.'));
+    assert.ok(modalSrc.includes("gridColumn: '1 / -1'"));
+    assert.ok(modalSrc.includes('computeConditionGrade(targetGarment?.wear_count)'));
+    assert.equal(modalSrc.includes('condition.code'), false);
+    assert.ok(modalSrc.includes('tx(lang, condition.ko, condition.en)'));
+    assert.ok(modalSrc.includes('formatWearCountHeader(targetGarment.wear_count)'));
+  });
+
+  it('formats mapped garment life events and avoids claiming zero repairs when loading failed', () => {
+    const garment: ResaleGarmentInput = { id: 801, name: '울 재킷', brand: 'COS' };
+    const loadedKo = buildResaleListingProof(garment, {
+      lang: 'ko',
+      lastWashedDate: '2026-10-05',
+      careEvents: [
+        { type: 'dry_clean', date: '2026-10-01' },
+        { type: 'dry_clean', date: '2026-11-01' },
+      ],
+      repairs: [{ date: '2026-10-15' }],
+    });
+    assert.deepEqual([...loadedKo.care.lines], [
+      '드라이클리닝 2회, 마지막 2026-11',
+      '수선 1회 (마지막 2026-10)',
+    ]);
+
+    const handWashEn = buildResaleListingProof(garment, {
+      lang: 'en',
+      careEvents: [{ type: 'hand_wash', date: '2026-09-12' }],
+      repairs: [],
+    });
+    assert.deepEqual([...handWashEn.care.lines], [
+      'Hand washed 1 time, last 2026-09',
+      'No repairs recorded',
+    ]);
+
+    const failedKo = buildResaleListingProof(garment, {
+      lang: 'ko',
+      lastWashedDate: '2026-10-05',
+      careEvents: null,
+      repairs: null,
+    });
+    assert.deepEqual([...failedKo.care.lines], ['최근 세탁: 2026-10']);
+    assert.equal(failedKo.care.lines.join(' ').includes('수선'), false);
+
+    const failedEn = buildResaleListingProof(garment, {
+      lang: 'en',
+      lastWashedDate: '2026-10-05',
+      careEvents: null,
+      repairs: null,
+    });
+    assert.deepEqual([...failedEn.care.lines], ['Last cleaned: 2026-10']);
+    assert.equal(failedEn.care.lines.join(' ').toLowerCase().includes('repair'), false);
+  });
 });

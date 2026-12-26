@@ -37,12 +37,42 @@ const SAMPLE_GARMENT: ResaleGarmentInput = {
 
 describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT Analytics Contracts', () => {
   it('computes resale condition grade, price depreciation, and measurement rows accurately', () => {
-    const newGrade = computeConditionGrade(0);
-    assert.equal(newGrade.code, 'S GRADE');
+    const noWears = computeConditionGrade(0);
+    assert.deepEqual(noWears, {
+      code: 'WEAR LOG',
+      ko: '옷장에 착용 기록 없음',
+      en: 'No wears recorded in the closet',
+    });
+    const wornOnce = computeConditionGrade(1);
+    assert.deepEqual(wornOnce, {
+      code: 'WEAR LOG',
+      ko: '옷장 기록 기준 착용 1회',
+      en: '1 recorded wear',
+    });
     const wornTwice = computeConditionGrade(2);
-    assert.equal(wornTwice.code, 'A++ CONDITION');
+    assert.deepEqual(wornTwice, {
+      code: 'WEAR LOG',
+      ko: '옷장 기록 기준 착용 2회',
+      en: '2 recorded wears',
+    });
     const wornMany = computeConditionGrade(15);
-    assert.equal(wornMany.code, 'A CONDITION');
+    assert.deepEqual(wornMany, {
+      code: 'WEAR LOG',
+      ko: '옷장 기록 기준 착용 15회',
+      en: '15 recorded wears',
+    });
+    assert.deepEqual(computeConditionGrade('3'), {
+      code: 'WEAR LOG',
+      ko: '옷장 기록 기준 착용 3회',
+      en: '3 recorded wears',
+    });
+    for (const unknown of [null, undefined, '', '   ', 'abc', -1, NaN, Infinity, 1.5]) {
+      assert.deepEqual(computeConditionGrade(unknown), {
+        code: 'WEAR LOG',
+        ko: '착용 횟수 미확인',
+        en: 'Wear count not known',
+      });
+    }
 
     const est = estimateResalePriceKrw(SAMPLE_GARMENT);
     assert.ok(est > 100000 && est < 250000, `Expected depreciated price, got ${est}`);
@@ -63,6 +93,79 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
       const en = generateResaleListingCopy(SAMPLE_GARMENT, platform, 'en');
       assert.ok(en.title.includes('COS'));
       assert.ok(en.body.length > 40);
+    }
+  });
+
+  it('never inserts unverified condition or transaction claims across wear counts, platforms, and languages', () => {
+    const wearCounts: ReadonlyArray<number | null> = [0, 1, 5, 20, null];
+    const platforms = ['danggeun', 'bunjang', 'kream'] as const;
+    const langs = ['ko', 'en'] as const;
+    const forbiddenClaims = [
+      '새 상품',
+      '최상',
+      '양호',
+      '정품 보관',
+      '번개페이',
+      'Mint',
+      'Like New',
+      'Excellent',
+      'Good Pre-Owned',
+    ];
+    const expectedWearLine = {
+      ko: new Map<number | null, string>([
+        [0, '• 착용 기록: 옷장에 착용 기록 없음'],
+        [1, '• 착용 기록: 옷장 기록 기준 착용 1회'],
+        [5, '• 착용 기록: 옷장 기록 기준 착용 5회'],
+        [20, '• 착용 기록: 옷장 기록 기준 착용 20회'],
+        [null, '• 착용 기록: 착용 횟수 미확인'],
+      ]),
+      en: new Map<number | null, string>([
+        [0, '- Wear record: No wears recorded in the closet'],
+        [1, '- Wear record: 1 recorded wear'],
+        [5, '- Wear record: 5 recorded wears'],
+        [20, '- Wear record: 20 recorded wears'],
+        [null, '- Wear record: Wear count not known'],
+      ]),
+    };
+
+    for (const wearCount of wearCounts) {
+      const garment: ResaleGarmentInput = { ...SAMPLE_GARMENT, wear_count: wearCount };
+      for (const platform of platforms) {
+        for (const lang of langs) {
+          const { body } = generateResaleListingCopy(garment, platform, lang);
+          const lowerBody = body.toLowerCase();
+          for (const claim of forbiddenClaims) {
+            assert.equal(
+              lowerBody.includes(claim.toLowerCase()),
+              false,
+              `Unexpected claim "${claim}" for wear=${String(wearCount)}, platform=${platform}, lang=${lang}`
+            );
+          }
+          assert.ok(body.includes(expectedWearLine[lang].get(wearCount) ?? ''));
+          if (lang === 'ko') {
+            assert.equal(body.includes('옷장 기록을 바탕으로 정리한 판매 글이에요.'), false);
+            const conditionLine = '• 상태: (얼룩, 보풀, 수선 흔적을 직접 확인하고 적어 주세요)';
+            const deliveryLine = '• 거래 방법: (직거래, 택배 가운데 가능한 것을 적어 주세요)';
+            const authLine = '• 정품 여부: (확인한 근거를 직접 적어 주세요)';
+            assert.ok(body.includes(conditionLine));
+            assert.ok(body.includes(deliveryLine));
+            assert.ok(body.includes(authLine));
+            assert.ok(body.indexOf(conditionLine) < body.indexOf(deliveryLine));
+            assert.ok(body.indexOf(deliveryLine) < body.indexOf(authLine));
+          } else {
+            assert.equal(body.includes('Prepared from closet records.'), false);
+            const conditionLine =
+              '- Condition: (check for stains, pilling and repairs, then describe it yourself)';
+            const deliveryLine = '- Delivery: (add the options you offer)';
+            const authLine = '- Authenticity: (add your own proof)';
+            assert.ok(body.includes(conditionLine));
+            assert.ok(body.includes(deliveryLine));
+            assert.ok(body.includes(authLine));
+            assert.ok(body.indexOf(conditionLine) < body.indexOf(deliveryLine));
+            assert.ok(body.indexOf(deliveryLine) < body.indexOf(authLine));
+          }
+        }
+      }
     }
   });
 
