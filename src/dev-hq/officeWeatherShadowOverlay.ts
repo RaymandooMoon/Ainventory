@@ -13,6 +13,8 @@
 import type { StageDrawTransform } from './officeStageAssets.ts';
 import {
   getCurrentWeatherSurfaceState,
+  resolveScenarioWeatherSurface,
+  type WeatherScenarioKey,
   type WeatherSurfaceState,
 } from '../utils/weatherSurfaceTheme.ts';
 
@@ -28,6 +30,18 @@ export interface SunShadowVector {
 
 export function createDefaultWeatherState(): DevHqWeatherState {
   return getCurrentWeatherSurfaceState();
+}
+
+export const officeWeatherPresets = [
+  'live', 'crisp_autumn', 'golden_hour', 'yellow_dust', 'rainy_cool',
+  'sunshower', 'snowy_winter', 'fog_mist', 'thunderstorm', 'clear_night',
+] as const satisfies readonly ('live' | WeatherScenarioKey)[];
+
+export function resolveOfficeWeather(
+  key: typeof officeWeatherPresets[number],
+  live: DevHqWeatherState
+): DevHqWeatherState {
+  return key === 'live' ? live : resolveScenarioWeatherSurface(key);
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
