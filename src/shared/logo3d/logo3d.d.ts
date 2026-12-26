@@ -14,6 +14,7 @@ export interface Logo3DOptions {
 export interface Logo3DHandle {
   readonly status: '' | 'loading' | 'live' | 'still' | 'gone'; readonly live: boolean; readonly stats: { fps: number; pixelRatio: number; simMs: number };
   setGround(dark: boolean): void; setWeather(w: Logo3DWeather): void; emit(u: number, v: number, strength?: number): void; nudge(amount?: number): void;
+  setWaveSpeed(across: number, up: number): void;
   freeze(on: boolean): void;
   pause(): void; resume(): void; destroy(): void;
 }

@@ -23,6 +23,7 @@ import {
   toStageNormalizedCoords,
   type MarbleTargetHitResult,
 } from './marbleBackdropMath.ts';
+import type { LogoWaveLink } from './logoWaveLink.ts';
 
 interface DeviceSensorConstructorWithPermission {
   requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -132,6 +133,8 @@ export interface UseMarbleBackdropStageOptions {
   /** 천의 물결(첫 파동, 누르기, 구르기)이 시작된 화면 자리와 세기예요. 다른 그림이 같은 물결에 반응할 때 써요. */
   readonly onWave?: (u: number, v: number, strength: number) => void;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
+  /** Lets the moving logo in front of the scene start waves here and read how fast they run. */
+  readonly waveLink?: LogoWaveLink;
   readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
   readonly onGyroStatusChange?: (status: MarbleGyroStatus, requiresPermission: boolean) => void;
@@ -1008,6 +1011,13 @@ export function useMarbleBackdropStage(
       }
       controller.setMarbleControlMode?.(marbleControlModeRef.current);
       optionsRef.current.onControllerReady?.(controller);
+      const waveLink = initialOpts.waveLink;
+      if (waveLink) {
+        const scene = controller;
+        waveLink.pulseAt = (u, v, strength) => scene.pulseFromLogo(u, v, strength);
+        waveLink.pulseFromMarble = () => scene.pulseFromMarble();
+        waveLink.speed = () => scene.getWaveSpeed();
+      }
       optionsRef.current.onStrikeControllerReady?.(strikeController);
 
       // Auto-pause WebGL loop at 0fps whenever any modal dialog opens (shared across Login & Website)
@@ -1710,6 +1720,11 @@ export function useMarbleBackdropStage(
         stopModalObserver();
         modalPausedRef.current = false;
         optionsRef.current.onGyroRequesterReady?.(null);
+        if (waveLink) {
+          waveLink.pulseAt = null;
+          waveLink.pulseFromMarble = null;
+          waveLink.speed = null;
+        }
         optionsRef.current.onInputDiagnosticsReady?.(null);
         optionsRef.current.onStrikeControllerReady?.(null);
         optionsRef.current.onControllerReady?.(null);

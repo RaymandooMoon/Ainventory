@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { ShieldCheck } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from './contracts/carbonDesignContract.ts';
 import { SampleImportSheet, StatusCapsule } from './components/common/AppUI.jsx';
+import BootScreen from './components/common/BootScreen.tsx';
 import PermissionDeniedModal from './components/PermissionDeniedModal.jsx';
 import AiConsentPromptHost from './components/common/AiConsentModal.tsx';
 import { syncAiConsentFromUser } from './services/aiConsentGate.ts';
@@ -3318,7 +3319,7 @@ export default function App() {
   }, [lang, premiumPrompt, showToast, upgradingPremium]);
 
   if (!authReady) {
-    return <div className="hig-boot-screen" aria-busy="true" />;
+    return <BootScreen effectiveTheme={resolvedTheme} embed={isEmbedMode} />;
   }
 
   const isOnboardingLoginGate = Boolean(onboardingOpen && user && !showAuthScreen && !pendingInviteToken);
@@ -3406,7 +3407,9 @@ export default function App() {
           aria-hidden={Boolean(loginPortal) || undefined}
         >
           {!loginPortal && <StatusCapsule />}
-          <Suspense fallback={<div className="hig-boot-screen" aria-busy="true" />}>
+          <Suspense
+            fallback={<BootScreen effectiveTheme={resolvedTheme} embed={isEmbedMode} loadingFiles />}
+          >
             <LoginView
               onLoginSuccess={handleLoginSuccess}
               onEnterSampleDemo={handleEnterSampleCloset}
