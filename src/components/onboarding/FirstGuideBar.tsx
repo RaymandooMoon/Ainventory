@@ -48,6 +48,7 @@ export default function FirstGuideBar({
 
   // Announce step transitions politely without moving focus.
   const prevStepRef = useRef<string | null>(step);
+  const barWrapRef = useRef<HTMLDivElement | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   useEffect(() => {
@@ -62,12 +63,49 @@ export default function FirstGuideBar({
     prevStepRef.current = step;
   }, [step, progressLabel, messageText, sampleText]);
 
+  // Publish exact rendered strip height so the mobile stage and feedback button yield cleanly
+  // even when text wraps at 320px or 130% font scale.
+  useEffect(() => {
+    const el = barWrapRef.current;
+    if (!step || !el || typeof window === 'undefined') return undefined;
+    const shell = el.closest('.hig-native-shell') as HTMLElement | null;
+    if (!shell) return undefined;
+
+    let active = true;
+    const syncStripHeight = () => {
+      if (!active) return;
+      if (window.innerWidth > 520) {
+        shell.style.removeProperty('--first-guide-strip-h');
+        return;
+      }
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0) {
+        shell.style.setProperty('--first-guide-strip-h', `${height + 16}px`);
+      }
+    };
+
+    syncStripHeight();
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncStripHeight) : null;
+    resizeObserver?.observe(el);
+    window.addEventListener('resize', syncStripHeight, { passive: true });
+    document.fonts?.ready?.then(syncStripHeight).catch(() => {});
+
+    return () => {
+      active = false;
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', syncStripHeight);
+      shell.style.removeProperty('--first-guide-strip-h');
+    };
+  }, [step, messageText, sampleText]);
+
   if (!presentation) {
     return null;
   }
 
   return (
     <div
+      ref={barWrapRef}
       className="fg-bar-wrap"
       data-testid="first-guide-bar"
       data-first-guide-step={presentation.step}

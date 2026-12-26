@@ -318,6 +318,9 @@ export default function WeatherGlassThreeOverlay() {
     let activeDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
     const elementSeeds = new WeakMap<HTMLElement, number>();
+    const paneOcclusion = new WeakMap<HTMLElement, boolean>();
+    let occlusionDirty = true;
+    let lastOcclusionCheckMs = -Infinity;
     let nextSeedId = 1;
 
     const syncThemeAndAlphaCache = () => {
@@ -444,6 +447,7 @@ export default function WeatherGlassThreeOverlay() {
       }
 
       trackedPanes = next;
+      occlusionDirty = true;
 
       // If a newly mounted modal/sheet is currently fading in from opacity:0, run one post-transition rescan
       if (sawFadingInPane && !fadeRetryTimer) {
@@ -577,6 +581,12 @@ export default function WeatherGlassThreeOverlay() {
       uniforms.uCutoutRect.value.set(0, 0, 0, 0);
       uniforms.uCutoutRadii.value.set(0, 0, 0, 0);
 
+      const checkOcclusion = occlusionDirty || nowMs - lastOcclusionCheckMs >= 500;
+      if (checkOcclusion) {
+        occlusionDirty = false;
+        lastOcclusionCheckMs = nowMs;
+      }
+
       for (let i = 0; i < trackedPanes.length; i += 1) {
         const pane = trackedPanes[i];
         if (!pane.el.isConnected) continue;
@@ -595,6 +605,20 @@ export default function WeatherGlassThreeOverlay() {
         ) {
           continue;
         }
+
+        let occluded = paneOcclusion.get(pane.el) ?? false;
+        if (checkOcclusion && typeof document.elementFromPoint === 'function') {
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * 0.5;
+          if (cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight) {
+            const hit = document.elementFromPoint(cx, cy);
+            occluded = Boolean(hit && hit !== pane.el && !pane.el.contains(hit));
+          } else {
+            occluded = false;
+          }
+          paneOcclusion.set(pane.el, occluded);
+        }
+        if (occluded) continue;
 
         const clipLeft = Math.max(0, Math.floor(localLeft));
         const clipTop = Math.max(0, Math.floor(localTop));

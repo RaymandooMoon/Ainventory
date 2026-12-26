@@ -2673,7 +2673,7 @@ export default function OutfitStudioView({
   };
 
   return (
-    <section className="hig-screen-container hig-outfits-screen" aria-label="Outfits">
+    <section className="hig-screen-container hig-outfits-screen" aria-label={tx(lang, '코디', 'Outfits')}>
       <StudioTopHeaderBar
         theme={theme}
         lang={lang}

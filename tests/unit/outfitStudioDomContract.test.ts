@@ -25,7 +25,7 @@ describe('OutfitStudioView Step 4 extracted UI DOM contracts & boundaries', () =
     assert.match(src, /<header id="hig-top-bar" className="hig-top-bar atelier-top-bar">/);
     assert.match(src, /className="hig-top-bar-left"/);
     assert.match(src, /className="hig-top-bar-titles"/);
-    assert.match(src, /<h1 className="sr-only">Outfits<\/h1>/);
+    assert.match(src, /<h1 className="sr-only">\{tx\(lang, '코디', 'Outfits'\)\}<\/h1>/);
     assert.match(src, /className="hig-top-bar-actions"/);
     assert.match(src, /data-outfit-theme-toggle="true"/);
     assert.match(src, /data-open-store-btn="true"/);

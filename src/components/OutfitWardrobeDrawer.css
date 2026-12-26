@@ -288,6 +288,42 @@
   }
 }
 
+/* While the first-guide bar is visible on phones, shorten the stage by the guide strip height
+ * (and resume banner when present) so the 360° rail, + button, left controls, and tab bar stay clear. */
+@media (max-width: 520px) {
+  .hig-native-shell[data-first-guide-visible='true'] .hig-outfits-screen .studio-25d-canvas,
+  .hig-native-shell[data-first-guide-visible='true']
+    .hig-outfits-screen
+    .studio-25d-canvas.studio-2d-vton-viewer {
+    min-height: 260px;
+    height: clamp(
+      260px,
+      calc(
+        100dvh - 158px - max(0px, env(safe-area-inset-bottom, 0px)) -
+          var(--first-guide-strip-h, 96px)
+      ),
+      620px
+    );
+  }
+
+  .hig-native-shell[data-first-guide-visible='true']:has(.ob-resume-banner-wrap)
+    .hig-outfits-screen
+    .studio-25d-canvas,
+  .hig-native-shell[data-first-guide-visible='true']:has(.ob-resume-banner-wrap)
+    .hig-outfits-screen
+    .studio-25d-canvas.studio-2d-vton-viewer {
+    min-height: 260px;
+    height: clamp(
+      260px,
+      calc(
+        100dvh - 246px - max(0px, env(safe-area-inset-bottom, 0px)) -
+          var(--first-guide-strip-h, 96px)
+      ),
+      620px
+    );
+  }
+}
+
 /* While the first-guide bar is visible above 520px, yield bottom height equal to
  * the bottom tab bar top offset plus --first-guide-strip-h so the bar sits cleanly
  * in its own strip between the studio panel and the tab bar. */

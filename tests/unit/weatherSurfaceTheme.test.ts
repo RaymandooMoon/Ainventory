@@ -14,14 +14,20 @@ import {
   WEATHER_SURFACE_CACHE_KEY,
   canDisableWeatherGlass,
   classifyWeatherSurface,
+  describeWeatherSurfaceReason,
   enforceWeatherGlassEntitlement,
   formatWeatherSurfaceBadge,
   getCurrentWeatherSurfaceState,
+  getWeatherGlassScope,
   previewScenarioWeatherSurface,
+  resolveWeatherGlassSurface,
   setWeatherGlassDisabled,
+  setWeatherGlassScope,
   simulateDisasterWeatherSurface,
   syncLiveWeatherSurface,
+  weatherSurfaceUsesWebGlOverlay,
 } from '../../src/utils/weatherSurfaceTheme.ts';
+import { resolveAppGlassPreset } from '../../src/utils/weatherSimulationEngine.ts';
 
 const ROOT = process.cwd();
 
@@ -343,11 +349,19 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
         assert.ok(Math.min(...dropXs) <= 15 && Math.max(...dropXs) >= 85, `${st.surface} compact=${compact} drops must span left-to-right`);
 
         if (st.surface === 'sleet_freezing') {
-          assert.ok(layout.aboveSeeds.length > 0, 'sleet keeps above-bar snowflakes');
+          assert.equal(layout.aboveSeeds.length, 0, 'app sleet renders plain rain with no above-bar snowflakes');
         } else {
           assert.equal(layout.aboveSeeds.length, 0, `${st.surface} must have zero above-bar rain strip`);
         }
       }
+    }
+
+    setWeatherGlassScope('site');
+    try {
+      const siteSleet = selectWeatherParticleLayout(rainStates[5], false, false);
+      assert.ok(siteSleet.aboveSeeds.length > 0, 'site sleet keeps above-bar snowflakes');
+    } finally {
+      setWeatherGlassScope('app');
     }
 
     // Pro Clean Glass OFF yields zero particles everywhere
@@ -509,25 +523,52 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.equal(earthquake.mode, 7);
     assert.equal(earthquake.animate, true);
 
-    const sleet = resolveWeatherGlassShaderProfile(
+    // In default app scope, sleet renders plain rain without frost and snow/coldwave/frost stay quiet
+    const appSleet = resolveWeatherGlassShaderProfile(
       classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 })
     );
-    assert.equal(sleet.mode, 1);
-    assert.equal(sleet.sleetFrost, 1);
+    assert.equal(appSleet.mode, 1);
+    assert.equal(appSleet.sleetFrost, 0);
 
-    const snow = resolveWeatherGlassShaderProfile(
+    const appSnow = resolveWeatherGlassShaderProfile(
       classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 })
     );
-    assert.equal(snow.mode, 2);
-    assert.equal(snow.snowfall, 1);
-    assert.ok(snow.freezeDepth >= 1.0);
+    assert.equal(appSnow.mode, 0);
+    assert.equal(appSnow.snowfall, 0);
+    assert.equal(appSnow.animate, false);
 
-    const coldwave = resolveWeatherGlassShaderProfile(
+    const appColdwave = resolveWeatherGlassShaderProfile(
       classifyWeatherSurface({ weatherCode: 75, tempC: -10, windSpeed: 30 })
     );
-    assert.equal(coldwave.mode, 2);
-    assert.equal(coldwave.snowfall, 1);
-    assert.ok(coldwave.freezeDepth > 1.2);
+    assert.equal(appColdwave.mode, 0);
+    assert.equal(appColdwave.snowfall, 0);
+    assert.equal(appColdwave.animate, false);
+
+    // In site scope (marketing homepage), icy weather keeps full frost/snow/sleet shader profiles
+    setWeatherGlassScope('site');
+    try {
+      const sleet = resolveWeatherGlassShaderProfile(
+        classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 })
+      );
+      assert.equal(sleet.mode, 1);
+      assert.equal(sleet.sleetFrost, 1);
+
+      const snow = resolveWeatherGlassShaderProfile(
+        classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 })
+      );
+      assert.equal(snow.mode, 2);
+      assert.equal(snow.snowfall, 1);
+      assert.ok(snow.freezeDepth >= 1.0);
+
+      const coldwave = resolveWeatherGlassShaderProfile(
+        classifyWeatherSurface({ weatherCode: 75, tempC: -10, windSpeed: 30 })
+      );
+      assert.equal(coldwave.mode, 2);
+      assert.equal(coldwave.snowfall, 1);
+      assert.ok(coldwave.freezeDepth > 1.2);
+    } finally {
+      setWeatherGlassScope('app');
+    }
 
     const dust = resolveWeatherGlassShaderProfile(
       classifyWeatherSurface({ weatherCode: 1, tempC: 14, isDay: true, cloudCover: 25, airQuality: { pm10: 142, pm25: 54, dust: 118, grade: 'bad' } })
@@ -651,7 +692,9 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.match(studioSrc, /evalStudioLightningFlash/);
     assert.match(studioSrc, /evalStudioSeismicJitter/);
     assert.match(studioSrc, /precipUniforms\.uTyphoon\.value/);
-    assert.match(studioSrc, /precipUniforms\.uMode\.value = 3/);
+    assert.match(studioSrc, /resolveAppStageWeatherMode/);
+    assert.doesNotMatch(studioSrc, /precipUniforms\.uMode\.value = 1/);
+    assert.doesNotMatch(studioSrc, /precipUniforms\.uMode\.value = 3/);
     assert.match(studioSrc, /subscribeWeatherSurface/);
     assert.doesNotMatch(studioSrc, /new THREE\.CylinderGeometry\(/);
     assert.doesNotMatch(studioSrc, /new THREE\.RingGeometry\(/);
@@ -756,6 +799,7 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
       syncLiveWeatherSurface(weather, { force: true });
       assert.ok(readTime() >= beforeFetch);
     } finally {
+      setWeatherGlassScope('app');
       if (prevWindowDescriptor) {
         Object.defineProperty(globalThis, 'window', prevWindowDescriptor);
       } else {
@@ -803,5 +847,68 @@ describe('High-Precision 20-State Live Weather, Air Quality & Disaster Glass Sur
     assert.equal(placeB.dustOverlay, 'none');
     assert.equal(placeB.pm10, null);
     assert.equal(placeB.dustUgM3, null);
+  });
+
+  it('keeps app scope quiet for icy weather while site scope keeps snow, frost, and sleet glass', () => {
+    setWeatherGlassScope('app');
+    assert.equal(getWeatherGlassScope(), 'app');
+
+    const coldwave = classifyWeatherSurface({ weatherCode: 75, tempC: -8, windSpeed: 28 });
+    const snow = classifyWeatherSurface({ weatherCode: 73, tempC: -2, windSpeed: 8 });
+    const frost = classifyWeatherSurface({ weatherCode: 0, tempC: 1, humidity: 86, isDay: true });
+    const sleet = classifyWeatherSurface({ weatherCode: 61, currentPrecipitation: 1.1, tempC: 1, isDay: true, cloudCover: 95 });
+
+    // True weather metadata and text stay intact in app scope
+    assert.equal(coldwave.surface, 'blizzard_coldwave');
+    assert.equal(coldwave.tempC, -8);
+    assert.equal(snow.surface, 'snow');
+    assert.equal(frost.surface, 'frost_morning');
+    assert.equal(sleet.surface, 'sleet_freezing');
+
+    for (const icy of [coldwave, snow, frost]) {
+      const glass = resolveWeatherGlassSurface(icy);
+      assert.equal(glass.surface, 'cloudy_overcast');
+      assert.equal(glass.rim, 'soft-matte');
+      assert.equal(glass.veil, 'mist-halo');
+      assert.equal(glass.particles, 'none');
+      assert.equal(glass.accent, 'none');
+      assert.equal(glass.tempC, icy.tempC);
+      assert.equal(glass.labelKo, icy.labelKo);
+      assert.equal(weatherSurfaceUsesWebGlOverlay(icy), false);
+
+      const ko = describeWeatherSurfaceReason(icy, 'ko', 'live');
+      assert.doesNotMatch(ko.reason, /한파 효과가 적용|눈송이 효과가 켜|서리 효과가 적용|빙결 효과가 켜/);
+    }
+
+    const appSleetGlass = resolveWeatherGlassSurface(sleet);
+    assert.equal(appSleetGlass.surface, 'rain');
+    assert.equal(appSleetGlass.veil, 'condensation-beads');
+    assert.equal(appSleetGlass.particles, 'rain-streaks');
+    assert.equal(weatherSurfaceUsesWebGlOverlay(sleet), true);
+    assert.doesNotMatch(describeWeatherSurfaceReason(sleet, 'ko', 'live').reason, /빙결 효과가 켜|서리 효과가 적용/);
+
+    assert.equal(resolveAppGlassPreset('snow'), 'cloudy');
+    assert.equal(resolveAppGlassPreset('coldwave'), 'cloudy');
+    assert.equal(resolveAppGlassPreset('sleet'), 'rain');
+    assert.equal(resolveAppGlassPreset('rain'), 'rain');
+
+    setWeatherGlassScope('site');
+    try {
+      assert.equal(resolveWeatherGlassSurface(snow).surface, 'snow');
+      assert.equal(resolveWeatherGlassSurface(coldwave).surface, 'blizzard_coldwave');
+      assert.equal(resolveWeatherGlassSurface(sleet).surface, 'sleet_freezing');
+      assert.equal(weatherSurfaceUsesWebGlOverlay(snow), true);
+      assert.equal(weatherSurfaceUsesWebGlOverlay(coldwave), true);
+      assert.equal(weatherSurfaceUsesWebGlOverlay(frost), true);
+      assert.equal(resolveAppGlassPreset('snow'), 'snow');
+      assert.equal(resolveAppGlassPreset('coldwave'), 'coldwave');
+      assert.equal(resolveAppGlassPreset('sleet'), 'sleet');
+    } finally {
+      setWeatherGlassScope('app');
+    }
+
+    const css = fs.readFileSync(path.join(ROOT, 'src/styles/weatherGlassSurface.css'), 'utf8');
+    assert.match(css, /html:not\(\[data-weather-glass-scope='site'\]\) :is\(\.wg-p-snow, \.wg-p-diamond\)/);
+    assert.match(css, /html\[data-weather-glass-scope='site'\]\[data-weather-veil='frost-veins'\]/);
   });
 });

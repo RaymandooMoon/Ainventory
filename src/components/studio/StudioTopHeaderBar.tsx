@@ -116,7 +116,7 @@ export default function StudioTopHeaderBar(props: StudioTopHeaderBarProps) {
       </div>
 
       <div className="hig-top-bar-titles">
-        <h1 className="sr-only">Outfits</h1>
+        <h1 className="sr-only">{tx(lang, '코디', 'Outfits')}</h1>
         <AppHeaderBrand effectiveTheme={theme} lang={lang} />
       </div>
 

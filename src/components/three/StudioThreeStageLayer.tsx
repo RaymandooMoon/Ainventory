@@ -41,6 +41,10 @@ import {
   createStudioRippleSystem,
 } from '../../three/studioWeatherShaders.ts';
 import { subscribeWeatherSurface } from '../../utils/weatherSurfaceTheme.ts';
+import {
+  isSuppressedIcyStageWeather,
+  resolveAppStageWeatherMode,
+} from '../../utils/weatherCanvasPolicy.ts';
 
 export interface StudioThreeStageLayerProps {
   isOutdoor: boolean;
@@ -796,24 +800,26 @@ export default function StudioThreeStageLayer({
         const prefersReduced = Boolean(reducedMotionMq?.matches);
 
         const weatherEffectsOff = Boolean(p.suppressWeatherEffects);
+        const stageWeatherMode = p.isOutdoor ? resolveAppStageWeatherMode(p.weatherMode) : 'clear';
+        const isSuppressedIcy = isSuppressedIcyStageWeather(p.weatherMode);
         const liveSurface =
           !weatherEffectsOff && typeof document !== 'undefined'
-            ? document.documentElement?.dataset.weatherSurface || ''
+            ? resolveAppStageWeatherMode(document.documentElement?.dataset.weatherSurface || '')
             : '';
         const liveDust =
           !weatherEffectsOff && typeof document !== 'undefined'
             ? document.documentElement?.dataset.weatherDust || 'none'
             : 'none';
         const isDisasterTyphoon =
-          !weatherEffectsOff && (p.weatherMode === 'typhoon' || liveSurface === 'typhoon');
+          !weatherEffectsOff && (stageWeatherMode === 'typhoon' || liveSurface === 'typhoon');
         const isDisasterQuake =
-          !weatherEffectsOff && (p.weatherMode === 'earthquake' || liveSurface === 'earthquake');
+          !weatherEffectsOff && (stageWeatherMode === 'earthquake' || liveSurface === 'earthquake');
         const isDryLightning =
           !weatherEffectsOff &&
-          (p.weatherMode === 'dry_lightning' || liveSurface === 'dry_lightning');
+          (stageWeatherMode === 'dry_lightning' || liveSurface === 'dry_lightning');
         const isThunder =
           !weatherEffectsOff &&
-          (p.weatherMode === 'thunderstorm' || liveSurface === 'thunderstorm' || isDisasterTyphoon);
+          (stageWeatherMode === 'thunderstorm' || liveSurface === 'thunderstorm' || isDisasterTyphoon);
         const hasLightningEvent =
           p.isOutdoor && !isSoftwareGl && !prefersReduced && (isThunder || isDryLightning);
         const lightningFlash = hasLightningEvent ? evalStudioLightningFlash(nowSec) : 0;
@@ -1061,35 +1067,28 @@ export default function StudioThreeStageLayer({
           mieHazeMat.uniforms.uFocusY.value = lf.hazeFocusY;
         }
 
-        // Wet vs dry floor surface calibration (including Sunshower wet stone specular glint & Typhoon / Sleet!)
+        // Wet vs dry floor surface calibration (no snow or frost floor inside the app; sleet renders as rain)
         const isSunshower =
           !weatherEffectsOff && (lf.opticalRegime === 'sunshower' || liveSurface === 'sunshower');
-        const isOutdoorSleet =
-          !weatherEffectsOff &&
-          p.isOutdoor &&
-          (p.weatherMode === 'sleet' || liveSurface === 'sleet_freezing');
         const isOutdoorRain =
           !weatherEffectsOff &&
           p.isOutdoor &&
           !isDryLightning &&
-          (p.weatherMode === 'rain' ||
+          !isSuppressedIcy &&
+          (stageWeatherMode === 'rain' ||
             lf.opticalRegime === 'rain' ||
+            lf.opticalRegime === 'sleet' ||
             isSunshower ||
             isDisasterTyphoon ||
             liveSurface === 'thunderstorm');
-        const isOutdoorSnow =
-          !weatherEffectsOff &&
-          p.isOutdoor &&
-          !isOutdoorSleet &&
-          (p.weatherMode === 'snow' || lf.opticalRegime === 'snow');
         const isDustWeather =
           !weatherEffectsOff && (liveSurface === 'yellow_dust' || liveDust !== 'none');
         const isOutdoorWind =
           !weatherEffectsOff &&
           p.isOutdoor &&
-          (p.weatherMode === 'wind' ||
-            p.weatherMode === 'coldwave' ||
-            lf.opticalRegime === 'wind' ||
+          !isSuppressedIcy &&
+          (stageWeatherMode === 'wind' ||
+            (lf.opticalRegime === 'wind' && liveSurface !== 'cloudy_overcast') ||
             isDustWeather);
 
         if (floorMat instanceof THREE.MeshStandardMaterial) {
@@ -1098,32 +1097,22 @@ export default function StudioThreeStageLayer({
             ? hasOrm
               ? 0.22
               : 0.11
-            : isOutdoorRain || isOutdoorSleet
+            : isOutdoorRain
               ? hasOrm
                 ? 0.28
                 : 0.16
-              : isOutdoorSnow
-                ? hasOrm
-                  ? 0.96
-                  : 0.84
-                : hasOrm
-                  ? 1.0
-                  : 0.72;
-          floorMat.metalness = isSunshower
-            ? 0.68
-            : isOutdoorRain || isOutdoorSleet
-              ? 0.52
-              : 0.14;
+              : hasOrm
+                ? 1.0
+                : 0.72;
+          floorMat.metalness = isSunshower ? 0.68 : isOutdoorRain ? 0.52 : 0.14;
         }
-        // Keep dry outdoor stone paving 100% crisp at human scale; enable wet/snow/sunshower floor sheen
-        floorDisc.visible = !p.isOutdoor || isOutdoorRain || isOutdoorSnow || isOutdoorSleet;
+        // Keep dry outdoor stone paving 100% crisp at human scale; enable wet/sunshower floor sheen
+        floorDisc.visible = !p.isOutdoor || isOutdoorRain;
         floorMat.opacity = isSunshower
           ? 0.34 * Math.max(0.5, lf.intensityScale)
-          : isOutdoorRain || isOutdoorSleet
+          : isOutdoorRain
             ? 0.28
-            : isOutdoorSnow
-              ? 0.22
-              : (isDark ? 0.16 : 0.12) * Math.max(0.4, lf.intensityScale);
+            : (isDark ? 0.16 : 0.12) * Math.max(0.4, lf.intensityScale);
         floorMat.color.copy(
           isSunshower ? _targetBeamColor : p.isOutdoor ? _targetSkyColor : _targetKeyColor
         );
@@ -1171,9 +1160,8 @@ export default function StudioThreeStageLayer({
           rimLight.intensity = 1.38 * shimmerWave * lf.rimScale;
         }
 
-        // 3D Photorealistic GPU Weather Precipitation (3 parallax depth layers, hair-thin filaments, mixed sleet & typhoon)
-        const showPrecip =
-          p.isOutdoor && (isOutdoorRain || isOutdoorSnow || isOutdoorSleet || isOutdoorWind);
+        // 3D Photorealistic GPU Weather Precipitation (rain, typhoon, wind, dust; no snow/sleet mix inside app)
+        const showPrecip = p.isOutdoor && (isOutdoorRain || isOutdoorWind);
         precipMesh.visible = showPrecip;
         if (showPrecip) {
           precipUniforms.uTime.value = nowSec;
@@ -1182,12 +1170,7 @@ export default function StudioThreeStageLayer({
           precipUniforms.uDustMix.value = isDustWeather ? 1 : 0;
           precipUniforms.uTyphoon.value = isDisasterTyphoon ? 1 : 0;
 
-          if (isOutdoorSleet) {
-            precipUniforms.uMode.value = 3;
-            precipUniforms.uWindTilt.value = 0.16;
-            precipUniforms.uTintColor.value.setHex(0xd4e8ff);
-            precipUniforms.uOpacity.value = isDark ? 0.54 : 0.45;
-          } else if (isOutdoorRain) {
+          if (isOutdoorRain) {
             precipUniforms.uMode.value = 0;
             precipUniforms.uWindTilt.value = isDisasterTyphoon
               ? 0.68
@@ -1208,11 +1191,6 @@ export default function StudioThreeStageLayer({
                 : isDark
                   ? 0.42
                   : 0.33;
-          } else if (isOutdoorSnow) {
-            precipUniforms.uMode.value = 1;
-            precipUniforms.uWindTilt.value = 0.0;
-            precipUniforms.uTintColor.value.setHex(0xf4f9ff);
-            precipUniforms.uOpacity.value = isDark ? 0.62 : 0.54;
           } else {
             precipUniforms.uMode.value = 2;
             precipUniforms.uWindTilt.value = 0.0;
@@ -1228,7 +1206,7 @@ export default function StudioThreeStageLayer({
         }
 
         // Photorealistic Dual-Concentric Exponentially-Fading Wet Floor Ripples + Micro Impact Glint
-        const showRipples = isOutdoorRain || isOutdoorSleet;
+        const showRipples = isOutdoorRain;
         rippleMesh.visible = showRipples;
         if (showRipples) {
           rippleUniforms.uTime.value = nowSec;
@@ -1245,9 +1223,9 @@ export default function StudioThreeStageLayer({
               : 0.24;
         }
 
-        // Soft Circular Optical Lens-Bokeh Motes (cleanly attenuated during outdoor rain/sleet to prevent glare)
+        // Soft Circular Optical Lens-Bokeh Motes (cleanly attenuated during outdoor rain to prevent glare)
         const showMotes =
-          (isTierS || isTierA) && lf.intensityScale > 0.05 && !isOutdoorRain && !isOutdoorSleet;
+          (isTierS || isTierA) && lf.intensityScale > 0.05 && !isOutdoorRain;
         moteMesh.visible = showMotes;
         if (showMotes) {
           const geo = moteMesh.geometry as THREE.InstancedBufferGeometry;

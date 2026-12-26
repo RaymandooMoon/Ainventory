@@ -7,9 +7,11 @@ import {
 } from '../utils/api.ts';
 import {
   CLOUD_POSITION_STORAGE_KEY,
+  DEFAULT_CLOUD_MARGINS,
   DEFAULT_CLOUD_POS_RATIO,
   MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
+  TOUCH_HOLD_DELAY_MS,
   type ClampCloudBounds,
   type CloudPosition,
   type CloudPositionRatio,
@@ -19,7 +21,10 @@ import {
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
+  migrateLegacyCloudPositionStorage,
   resolveCloudPositionFromRatio,
+  snapCloudPositionToNearestEdge,
+  snapCloudRatioToEdge,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
 import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
@@ -43,6 +48,9 @@ interface ExtraFeedbackImage {
 
 interface DragSession {
   pointerId: number;
+  pointerType: string;
+  downAtMs: number;
+  holdReady: boolean;
   startClientX: number;
   startClientY: number;
   startPosX: number;
@@ -53,7 +61,10 @@ interface DragSession {
 const MAX_MESSAGE_LENGTH = 600;
 const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
+const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
+
+let legacyPositionCleared = false;
 
 function resolveApiUrl(path: string): string {
   const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
@@ -63,6 +74,10 @@ function resolveApiUrl(path: string): string {
 function readPersistedRatio(): CloudPositionRatio {
   if (typeof localStorage === 'undefined') {
     return { ...DEFAULT_CLOUD_POS_RATIO };
+  }
+  if (!legacyPositionCleared) {
+    legacyPositionCleared = true;
+    migrateLegacyCloudPositionStorage(localStorage);
   }
   try {
     const raw = localStorage.getItem(CLOUD_POSITION_STORAGE_KEY);
@@ -75,10 +90,11 @@ function readPersistedRatio(): CloudPositionRatio {
       typeof parsed.yRatio === 'number' &&
       Number.isFinite(parsed.yRatio)
     ) {
-      return {
-        xRatio: Math.min(1, Math.max(0, parsed.xRatio)),
-        yRatio: Math.min(1, Math.max(0, parsed.yRatio)),
-      };
+      const snapped = snapCloudRatioToEdge(parsed);
+      if (snapped.xRatio !== parsed.xRatio) {
+        persistRatio(snapped);
+      }
+      return snapped;
     }
   } catch {
     // Ignore malformed or blocked storage reads
@@ -95,6 +111,23 @@ function persistRatio(ratio: CloudPositionRatio): void {
   }
 }
 
+function readPhoneGuideBottomMargin(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  if (window.innerWidth > 520) {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  const shell = document.querySelector<HTMLElement>('.hig-native-shell[data-first-guide-visible="true"]');
+  if (!shell) {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  const raw = window.getComputedStyle(shell).getPropertyValue('--first-guide-strip-h').trim();
+  const parsed = Number.parseFloat(raw);
+  const stripH = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PHONE_GUIDE_STRIP_H;
+  return Math.round(DEFAULT_CLOUD_MARGINS.bottom + stripH);
+}
+
 function getViewportBounds(el: HTMLElement | null, marginTop?: number): ClampCloudBounds {
   const rect = el?.getBoundingClientRect();
   const viewportWidth =
@@ -106,6 +139,7 @@ function getViewportBounds(el: HTMLElement | null, marginTop?: number): ClampClo
     viewportHeight,
     buttonWidth: rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width,
     buttonHeight: rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height,
+    marginBottom: readPhoneGuideBottomMargin(),
     ...(typeof marginTop === 'number' && Number.isFinite(marginTop) ? { marginTop } : {}),
   };
 }
@@ -211,6 +245,7 @@ export default function CbtFloatingCloudWidget({
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
   const settleTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
   const autoCloseTimerRef = useRef<number | null>(null);
   const captureSeqRef = useRef<number>(0);
   const latestAutoShotRef = useRef<string | null>(null);
@@ -224,6 +259,9 @@ export default function CbtFloatingCloudWidget({
       mountedRef.current = false;
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
+      }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
       }
       if (autoCloseTimerRef.current !== null) {
         window.clearTimeout(autoCloseTimerRef.current);
@@ -245,7 +283,7 @@ export default function CbtFloatingCloudWidget({
     return installDiagnosticsCollector();
   }, [isEmbedded]);
 
-  // Re-clamp floating cloud after mount (using exact rendered dimensions) and on viewport resize
+  // Re-clamp floating cloud after mount, on viewport resize, and when the mobile guide bar toggles.
   useEffect(() => {
     if (isEmbedded) return undefined;
 
@@ -259,12 +297,43 @@ export default function CbtFloatingCloudWidget({
     window.addEventListener('resize', syncPositionToViewport, { passive: true });
     window.addEventListener('orientationchange', syncPositionToViewport);
 
+    let shellObserver: MutationObserver | null = null;
+    let bodyObserver: MutationObserver | null = null;
+    const attachShellObserver = (shell: HTMLElement) => {
+      shellObserver?.disconnect();
+      shellObserver = new MutationObserver(syncPositionToViewport);
+      shellObserver.observe(shell, {
+        attributes: true,
+        attributeFilter: ['data-first-guide-visible', 'style'],
+      });
+    };
+
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      const existingShell = document.querySelector<HTMLElement>('.hig-native-shell');
+      if (existingShell) {
+        attachShellObserver(existingShell);
+      } else {
+        bodyObserver = new MutationObserver(() => {
+          const shell = document.querySelector<HTMLElement>('.hig-native-shell');
+          if (shell) {
+            bodyObserver?.disconnect();
+            bodyObserver = null;
+            attachShellObserver(shell);
+            syncPositionToViewport();
+          }
+        });
+        bodyObserver.observe(document.body, { childList: true });
+      }
+    }
+
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncPositionToViewport);
       window.removeEventListener('orientationchange', syncPositionToViewport);
+      shellObserver?.disconnect();
+      bodyObserver?.disconnect();
     };
-  }, [isEmbedded, lang]);
+  }, [isEmbedded, lang, marginTop]);
 
   const openPreviewLightbox = useCallback((url: string, altText: string) => {
     setExpandedPreviewUrl(url);
@@ -571,13 +640,25 @@ export default function CbtFloatingCloudWidget({
     appendImageFiles,
   ]);
 
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointer id
+    clearHoldTimer();
+    const isTouch = event.pointerType === 'touch';
+
+    if (!isTouch) {
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore synthetic events without active pointer id
+      }
     }
 
     if (settleTimerRef.current !== null) {
@@ -586,19 +667,48 @@ export default function CbtFloatingCloudWidget({
       setIsSettling(false);
     }
 
+    const pointerId = event.pointerId;
     dragSessionRef.current = {
-      pointerId: event.pointerId,
+      pointerId,
+      pointerType: event.pointerType,
+      downAtMs: performance.now(),
+      holdReady: !isTouch,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startPosX: posRef.current.x,
       startPosY: posRef.current.y,
       exceeded: false,
     };
+
+    if (isTouch) {
+      const targetEl = event.currentTarget;
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        const active = dragSessionRef.current;
+        if (!active || active.pointerId !== pointerId) return;
+        active.holdReady = true;
+        active.exceeded = true;
+        try {
+          targetEl.setPointerCapture?.(pointerId);
+        } catch {
+          // Ignore capture failures if touch ended just before timer fired
+        }
+        setIsDragging(true);
+      }, TOUCH_HOLD_DELAY_MS);
+    }
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
+
+    if (session.pointerType === 'touch' && !session.holdReady) {
+      if (isDragExceeded(session.startClientX, session.startClientY, event.clientX, event.clientY)) {
+        clearHoldTimer();
+        dragSessionRef.current = null;
+      }
+      return;
+    }
 
     if (
       !session.exceeded &&
@@ -622,6 +732,7 @@ export default function CbtFloatingCloudWidget({
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
 
+    clearHoldTimer();
     dragSessionRef.current = null;
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -634,7 +745,10 @@ export default function CbtFloatingCloudWidget({
     if (session.exceeded) {
       suppressClickUntilRef.current = Date.now() + 280;
       const bounds = getViewportBounds(fabRef.current, marginTop);
-      const nextRatio = toCloudPositionRatio(posRef.current, bounds);
+      const snapped = snapCloudPositionToNearestEdge(posRef.current, bounds);
+      posRef.current = snapped;
+      setPosition(snapped);
+      const nextRatio = snapCloudRatioToEdge(toCloudPositionRatio(snapped, bounds));
       ratioRef.current = nextRatio;
       persistRatio(nextRatio);
 

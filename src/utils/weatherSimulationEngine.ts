@@ -1,3 +1,5 @@
+import { getWeatherGlassScope } from './weatherSurfaceTheme.ts';
+
 export type WeatherGlassPresetId =
   | 'clear'
   | 'cloudy'
@@ -204,8 +206,8 @@ export const WEATHER_SIMULATION_PRESETS: ReadonlyArray<WeatherSimulationPresetMe
     en: 'Sleet',
     shortKo: '진눈깨비',
     shortEn: 'Sleet',
-    descKo: '차가운 빗줄기와 젖은 눈송이가 동시에 섞여 내리는 강수',
-    descEn: 'True mixed precipitation combining falling rain streaks and wet snowflakes',
+    descKo: '차가운 빗줄기와 진눈깨비 날씨(앱에서는 서리 없이 빗방울만 표시)',
+    descEn: 'Cold sleet weather (plain rain droplets in the app, without frost)',
     tempMin: -1,
     tempMax: 3,
     avgTemp: 1,
@@ -226,8 +228,8 @@ export const WEATHER_SIMULATION_PRESETS: ReadonlyArray<WeatherSimulationPresetMe
     en: 'Snow',
     shortKo: '눈',
     shortEn: 'Snow',
-    descKo: '다층 함박눈과 유리 가장자리 방사형 결정 서리',
-    descEn: 'Layered drifting snowfall with radiating dendritic edge frost',
+    descKo: '눈이 오는 날씨(앱에서는 차분한 흐림 톤만 유지)',
+    descEn: 'Snowy weather (calm overcast glass in the app, without snow or frost)',
     tempMin: -4,
     tempMax: 1,
     avgTemp: -1,
@@ -248,8 +250,8 @@ export const WEATHER_SIMULATION_PRESETS: ReadonlyArray<WeatherSimulationPresetMe
     en: 'Coldwave',
     shortKo: '한파',
     shortEn: 'Coldwave',
-    descKo: '영하권 칼바람, 다이아몬드 더스트와 짙은 결정 성에',
-    descEn: 'Sub-zero arctic gale, ice shards, and deep crystalline frost',
+    descKo: '매우 추운 한파 날씨(앱에서는 차분한 흐림 톤만 유지)',
+    descEn: 'Sub-zero cold wave weather (calm overcast glass in the app, without frost)',
     tempMin: -10,
     tempMax: -4,
     avgTemp: -7,
@@ -690,16 +692,30 @@ export function saveStoredWeatherGlassEnabled(enabled: boolean): boolean {
   return safe;
 }
 
+export function resolveAppGlassPreset(preset: WeatherGlassPresetId): WeatherGlassPresetId {
+  if (getWeatherGlassScope() === 'site') return preset;
+  if (preset === 'snow' || preset === 'coldwave') return 'cloudy';
+  if (preset === 'sleet') return 'rain';
+  return preset;
+}
+
 export function getActiveWeatherGlassState(): ActiveWeatherGlassState {
-  return currentActiveGlassState;
+  const effectivePreset = resolveAppGlassPreset(currentActiveGlassState.glassPreset);
+  if (effectivePreset === currentActiveGlassState.glassPreset) {
+    return currentActiveGlassState;
+  }
+  return { ...currentActiveGlassState, glassPreset: effectivePreset };
 }
 
 export function publishActiveWeatherGlassState(
   patch: Partial<ActiveWeatherGlassState>
 ): ActiveWeatherGlassState {
+  const rawPreset = patch.glassPreset ?? currentActiveGlassState.glassPreset;
+  const resolvedPreset = resolveAppGlassPreset(rawPreset);
   const next: ActiveWeatherGlassState = {
     ...currentActiveGlassState,
     ...patch,
+    glassPreset: resolvedPreset,
     enabled:
       patch.enabled !== undefined ? Boolean(patch.enabled) : getStoredWeatherGlassEnabled(),
   };

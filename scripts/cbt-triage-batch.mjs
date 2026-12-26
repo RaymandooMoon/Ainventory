@@ -949,7 +949,7 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
   return { ...heuristic, fallbackReason: lastFallbackReason };
 }
 
-/** Tabs of `src/App.jsx` (FLOATING_TABS and the admin tab); a unit test compares the two. */
+/** Tabs of the app (`src/components/ui/navigationTabs.ts` and the admin tab); a unit test compares the two. */
 export const PUBLIC_APP_TABS = Object.freeze(['outfits', 'closet', 'calendar', 'stats', 'admin']);
 const PUBLIC_SCREEN_PATHS = new Set([
   '/',

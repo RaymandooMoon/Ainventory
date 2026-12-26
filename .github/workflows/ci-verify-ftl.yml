@@ -176,6 +176,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: first-screen-${{ strategy.job-index }}
+          path: test-results/first-screen/
+          if-no-files-found: ignore
+          retention-days: 7
+
   firebase-test-lab:
     name: Android Unit Tests, Debug APK & Firebase Test Lab Robo
     needs: web-verify
