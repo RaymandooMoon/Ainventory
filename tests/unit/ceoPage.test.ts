@@ -437,7 +437,7 @@ describe('Resume page at /ceo/', () => {
     };
     assert.match(invAM, /K=2;stepped=1;size\(\);if\(!draw\(\)\)/, 'a lower quality step must redraw in the same frame');
     assert.match(invBM, /K=1\.5;size\(\);if\(!draw\(now\)\)/, 'a lower quality step must redraw in the same frame');
-    for (const body of [invAM, invBM]) assert.match(body, /new ResizeObserver\(\(\)=>\{size\(\);if\(!ok&&ready&&vis&&[^;]*\)draw\(/);
+    for (const body of [invAM, invBM]) assert.match(body, /new ResizeObserver\(\(\)=>\{size\(\);if\(!ok&&(?:!off&&)?ready&&vis&&[^;]*\)draw\(/);
     for (const lazy of [false, true]) {
       const a = runA(600, lazy);
       assert.deepEqual(a.afterFirst, { first: true, ok: true, dead: false, K: 1.5, w: 600, h: 300, vis: '', on: true });
