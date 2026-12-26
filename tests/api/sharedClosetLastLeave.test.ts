@@ -722,6 +722,15 @@ describe('Last member leaving a shared closet', () => {
     const guestItemId = Number((guestItem.body.garment as Record<string, unknown>).id);
     await leaveCloset(guest.token, owner.defaultCloset);
 
+    // The last guest's leave turns the host's default closet private at once; closets left shared before that rule remain.
+    const afterGuest = (await db
+      .prepare('SELECT closet_type FROM closets WHERE closet_key = ?')
+      .get(owner.defaultCloset)) as { closet_type: string };
+    assert.equal(afterGuest.closet_type, 'personal');
+    await db
+      .prepare("UPDATE closets SET closet_type = 'shared' WHERE closet_key = ?")
+      .run(owner.defaultCloset);
+
     const leaveRes = await leaveCloset(owner.token, owner.defaultCloset);
     assert.equal(leaveRes.status, 200);
     assert.equal(leaveRes.body.keptAsPersonal, true);

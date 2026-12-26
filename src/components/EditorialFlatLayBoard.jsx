@@ -185,11 +185,11 @@ const FlatLayLookbookSurface = memo(function FlatLayLookbookSurface({
   const isEn = resolvedLang === 'en';
   const titleInputRef = useRef(null);
   const [isCompactPhone, setIsCompactPhone] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 430 : false
+    typeof window !== 'undefined' ? window.innerWidth < 460 : false
   );
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
-    const mq = window.matchMedia('(max-width: 429px)');
+    const mq = window.matchMedia('(max-width: 459px)');
     const sync = () => setIsCompactPhone(mq.matches);
     sync();
     mq.addEventListener?.('change', sync);

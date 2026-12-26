@@ -179,7 +179,9 @@ export async function repairSingleVtonAngle(
         avatarConfigHash: effectiveProfile.avatarConfigHash,
         portraitDataUrl: effectivePortraitUrl,
         profile: {
-          gender: effectiveProfile.gender,
+          ...(effectiveProfile.gender === 'male' || effectiveProfile.gender === 'female'
+            ? { gender: effectiveProfile.gender }
+            : {}),
           dominantHand: effectiveProfile.dominantHand,
           handedness: effectiveProfile.dominantHand,
           skinToneHex: effectiveProfile.skinToneHex,

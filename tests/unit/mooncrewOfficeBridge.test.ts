@@ -5,18 +5,24 @@ import { createDefaultInvtryOfficePack } from '../../src/office-platform/default
 import { validateOfficePackManifest } from '../../src/office-platform/officePackSchema.ts';
 import {
   MOONCREW_MAX_SEATS,
+  MOONCREW_PANEL_APPROVAL_LIMIT,
+  applyMooncrewOfficeLoad,
+  buildMooncrewOledSummary,
   buildMooncrewOfficePack,
   isMooncrewOfficeSource,
   assignCrewSpriteKeys,
   isMooncrewRefreshMessage,
   mooncrewBridgeEvents,
+  mooncrewHeadlineKo,
+  mooncrewHiddenApprovalsCount,
   mooncrewStatusChips,
   mooncrewStatusKo,
   type MooncrewOfficeAgent,
+  type MooncrewOfficeSnapshot,
 } from '../../src/dev-hq/exec-slice/mooncrewOfficeBridge.ts';
 import { CREW_CHARACTERS, CREW_SPRITE_KEYS, resolveCrewFrame, seatedHeightScale, spriteFramePaths, toActorSpriteKey } from '../../src/dev-hq/exec-slice/execCrewSprites.ts';
 import { mooncrewCharacterError, saveMooncrewCharacter } from '../../src/dev-hq/exec-slice/mooncrewCharacterApi.ts';
-import { clipChipText } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
+import { clipChipText, resolveChipSource } from '../../src/dev-hq/exec-slice/execStatusChips.ts';
 
 const NOW = new Date('2026-12-12T10:00:00.000Z');
 const fresh = (status: 'working' | 'break' | 'blocked', note: string | null = null) => ({
@@ -194,10 +200,12 @@ describe('mooncrewStatusChips', () => {
       { agents: [agent('a', { reportedStatus: fresh('working') }), agent('b', { reportedStatus: fresh('blocked', 'CI 실패') }), agent('c')], approvals: [ap] },
       NOW
     );
+    const sources = ['mc-a', 'mc-b', 'mc-c'].map((id) => resolveChipSource(chips[id]));
+    assert.deepEqual(sources, ['measured', 'self_reported', 'not_connected']);
     assert.deepEqual(chips, {
-      'mc-a': { tone: 'approval', text: '승인 요청 1건' },
-      'mc-b': { tone: 'blocked', text: 'CI 실패' },
-      'mc-c': { tone: 'idle', text: '연결 안 됨' },
+      'mc-a': { tone: 'approval', text: '승인 요청 1건', source: 'measured' },
+      'mc-b': { tone: 'blocked', text: 'CI 실패', source: 'self_reported' },
+      'mc-c': { tone: 'idle', text: '연결 안 됨', source: 'not_connected' },
     });
   });
 
@@ -214,5 +222,135 @@ describe('isMooncrewRefreshMessage', () => {
     assert.equal(isMooncrewRefreshMessage(JSON.stringify({ kind: 'pong' })), false);
     assert.equal(isMooncrewRefreshMessage('not json'), false);
     assert.equal(isMooncrewRefreshMessage(new ArrayBuffer(4)), false);
+  });
+});
+
+describe('applyMooncrewOfficeLoad and hidden approval count', () => {
+  const base = createDefaultInvtryOfficePack();
+  const headlines = {
+    closed: 'closed',
+    'signed-out': 'signed-out',
+    error: 'error',
+  } as const;
+
+  it('clears canvas pack, chips, and refs when load leaves ready state', () => {
+    const state: { prev: MooncrewOfficeSnapshot | null; rosterKey: string | null } = { prev: null, rosterKey: null };
+    const packs: Array<{ packId: string; agentCount: number }> = [];
+    const ctrlPacks: Array<{ packId: string; agentCount: number }> = [];
+    const chipHistory: Array<Readonly<Record<string, unknown>>> = [];
+    const events: unknown[] = [];
+    const shownHeadlines: string[] = [];
+    const ctrl = {
+      applyOfficePack: (p: typeof base) => ctrlPacks.push({ packId: p.packId, agentCount: p.agents.length }),
+      handlePlatformBridgeEvent: (ev: unknown) => events.push(ev),
+      setActorStatusChips: (chips: Readonly<Record<string, unknown>>) => chipHistory.push(chips),
+    };
+    const readyLoad = {
+      kind: 'ready' as const,
+      workspaceId: 'ws_1',
+      agents: [agent('a', { reportedStatus: fresh('working', 'PR 작업') })],
+      approvals: [{ id: 'ap1', agentId: 'a', title: '승인 대기', status: 'pending' }],
+    };
+
+    applyMooncrewOfficeLoad({
+      load: readyLoad,
+      basePack: base,
+      state,
+      ctrl,
+      setPack: (p) => packs.push({ packId: p.packId, agentCount: p.agents.length }),
+      setLatestHeadline: (h) => shownHeadlines.push(h),
+      headlines,
+      now: NOW,
+    });
+    assert.equal(packs.at(-1)?.agentCount, 1);
+    assert.equal(shownHeadlines.at(-1), mooncrewHeadlineKo(readyLoad, NOW));
+    assert.match(shownHeadlines.at(-1) ?? '', /^AI 1명 · 승인 요청 1건 · 작업 중 1명$/);
+    assert.ok(state.prev && state.rosterKey);
+    assert.ok(Object.keys(chipHistory.at(-1) ?? {}).length > 0);
+
+    for (const kind of ['signed-out', 'closed', 'error'] as const) {
+      applyMooncrewOfficeLoad({
+        load: { kind },
+        basePack: base,
+        state,
+        ctrl,
+        setPack: (p) => packs.push({ packId: p.packId, agentCount: p.agents.length }),
+        setLatestHeadline: (h) => shownHeadlines.push(h),
+        headlines,
+        now: NOW,
+      });
+      assert.equal(state.prev, null);
+      assert.equal(state.rosterKey, null);
+      assert.deepEqual(packs.at(-1), { packId: 'mooncrew-none', agentCount: 0 });
+      assert.deepEqual(ctrlPacks.at(-1), { packId: 'mooncrew-none', agentCount: 0 });
+      assert.deepEqual(chipHistory.at(-1), {});
+      assert.equal(shownHeadlines.at(-1), headlines[kind]);
+    }
+
+    // Re-entering ready with the same roster rebuilds the pack without replaying old approvals.
+    events.length = 0;
+    applyMooncrewOfficeLoad({
+      load: readyLoad,
+      basePack: base,
+      state,
+      ctrl,
+      setPack: (p) => packs.push({ packId: p.packId, agentCount: p.agents.length }),
+      setLatestHeadline: (h) => shownHeadlines.push(h),
+      headlines,
+      now: NOW,
+    });
+    assert.equal(packs.at(-1)?.agentCount, 1);
+    assert.equal(events.some((ev) => (ev as { action?: string }).action === 'APPROVAL_REQUEST'), false);
+  });
+
+  it('never calls an AI connected in the headline while its chip says it is not', () => {
+    const agents = [agent('a', { reportedStatus: fresh('working') }), agent('b')];
+    assert.equal(mooncrewHeadlineKo({ agents, approvals: [] }, NOW), 'AI 2명 · 작업 중 1명 · 연결 안 됨 1명');
+    assert.equal(mooncrewHeadlineKo({ agents: [agent('b')], approvals: [] }, NOW), 'AI 1명 · 연결 안 됨 1명');
+  });
+
+  it('gives the canvas the same empty pack on every failing poll', () => {
+    const stamps: unknown[] = [];
+    for (const at of [NOW, new Date(NOW.getTime() + 15_000)]) {
+      applyMooncrewOfficeLoad({
+        load: { kind: 'error' },
+        basePack: base,
+        state: { prev: null, rosterKey: null },
+        ctrl: null,
+        setPack: (p) => stamps.push(p.updatedAtIso),
+        setLatestHeadline: () => {},
+        headlines,
+        now: at,
+      });
+    }
+    assert.equal(stamps[0], stamps[1]);
+  });
+
+  it('reports how many pending approvals are hidden beyond the panel limit', () => {
+    assert.equal(MOONCREW_PANEL_APPROVAL_LIMIT, 5);
+    assert.equal(mooncrewHiddenApprovalsCount(0), 0);
+    assert.equal(mooncrewHiddenApprovalsCount(5), 0);
+    assert.equal(mooncrewHiddenApprovalsCount(6), 1);
+    assert.equal(mooncrewHiddenApprovalsCount(9), 4);
+  });
+
+  it('builds a Mooncrew OLED summary with real counts and seated statuses', () => {
+    const summary = buildMooncrewOledSummary(
+      {
+        agents: [
+          agent('a', { reportedStatus: fresh('working', 'PR 검토') }),
+          agent('b', { reportedStatus: fresh('blocked', '권한 필요') }),
+          agent('c'),
+        ],
+        approvals: [{ id: 'ap1', agentId: 'a', title: '배포 승인', status: 'pending' }],
+      },
+      NOW,
+    );
+    assert.equal(summary.connectedAgents, 3);
+    assert.equal(summary.pendingApprovals, 1);
+    assert.equal(summary.workingCount, 1);
+    assert.equal(summary.blockedCount, 1);
+    assert.equal(summary.notConnectedCount, 1);
+    assert.deepEqual(summary.items.map((item) => item.tone), ['approval', 'blocked', 'idle']);
   });
 });
