@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getKstNowParts } from './send-founder-briefing-email.mjs';
 import {
   buildDualChannelReportEmail,
   dispatchDualChannelReportEmail,
@@ -76,7 +77,7 @@ function collectLocalRecentCommits() {
   }
 }
 
-async function fetchGitHubJson(endpoint, token, fetchImpl = fetch) {
+async function fetchGitHubJson(endpoint, token, fetchImpl = fetch, includePage = false) {
   if (!token) return null;
   try {
     const res = await fetchImpl(`https://api.github.com${endpoint}`, {
@@ -89,10 +90,19 @@ async function fetchGitHubJson(endpoint, token, fetchImpl = fetch) {
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
-    return await res.json();
+    const body = await res.json();
+    if (!includePage) return body;
+    const hasNext = /rel="next"/i.test(res.headers?.get?.('link') ?? '');
+    return { body, hasNext };
   } catch {
     return null;
   }
+}
+
+function pageCount(page) {
+  if (!Array.isArray(page?.body)) return '–';
+  const count = page.body.length;
+  return page.hasNext ? `${count}건 이상 / ${count} or more` : `${count}건`;
 }
 
 async function fetchCbtFeedbackSummary(env, fetchImpl = fetch) {
@@ -126,12 +136,13 @@ export async function buildHourlyCeoReportPayload({
 
   const [recentCommitsApi, runsApi, openPrsApi, cbtHealth] = await Promise.all([
     fetchGitHubJson(
-      `/repos/${repoSlug}/commits?since=${encodeURIComponent(oneHourAgoIso)}&per_page=5`,
+      `/repos/${repoSlug}/commits?since=${encodeURIComponent(oneHourAgoIso)}&per_page=100`,
       ghToken,
-      fetchImpl
+      fetchImpl,
+      true
     ),
     fetchGitHubJson(`/repos/${repoSlug}/actions/runs?per_page=8`, ghToken, fetchImpl),
-    fetchGitHubJson(`/repos/${repoSlug}/pulls?state=open&per_page=5`, ghToken, fetchImpl),
+    fetchGitHubJson(`/repos/${repoSlug}/pulls?state=open&per_page=100`, ghToken, fetchImpl, true),
     fetchCbtFeedbackSummary(env, fetchImpl),
   ]);
 
@@ -159,15 +170,15 @@ export async function buildHourlyCeoReportPayload({
     ? secretItems.filter((i) => i.status !== 'registered').length
     : null;
 
-  const commitsLoaded = Array.isArray(recentCommitsApi);
-  const lastHourCommits = commitsLoaded ? recentCommitsApi : [];
+  const commitsLoaded = Array.isArray(recentCommitsApi?.body);
+  const lastHourCommits = commitsLoaded ? recentCommitsApi.body : [];
   const localCommits = collectLocalRecentCommits();
   const latestCommitLine = !commitsLoaded
     ? localCommits.length > 0
       ? `최근 1시간 원격 커밋 확인 전 · 로컬 최신: ${localCommits[0].sha} "${localCommits[0].message}"`
       : '최근 1시간 신규 커밋: 확인 전'
     : lastHourCommits.length > 0
-      ? `최근 1시간 신규 커밋 ${lastHourCommits.length}건 — 최신: ${String(lastHourCommits[0]?.sha || '').slice(0, 7)} "${String(lastHourCommits[0]?.commit?.message || '').split('\n')[0]}"`
+      ? `최근 1시간 신규 커밋 ${pageCount(recentCommitsApi)} — 최신: ${String(lastHourCommits[0]?.sha || '').slice(0, 7)} "${String(lastHourCommits[0]?.commit?.message || '').split('\n')[0]}"`
       : localCommits.length > 0
         ? `최근 1시간 신규 커밋 0건 · 로컬 최신: ${localCommits[0].sha} "${localCommits[0].message}"`
         : '최근 1시간 신규 커밋 0건';
@@ -180,7 +191,6 @@ export async function buildHourlyCeoReportPayload({
       ? `CI · 배포 파이프라인: 최근 ${workflowRuns.length}건 중 진행 중 ${inProgressRuns}건 · 실패 ${failedRuns}건`
       : 'CI · 배포 파이프라인: 확인 전';
 
-  const openPrCount = Array.isArray(openPrsApi) ? openPrsApi.length : null;
   const totalOpen = cbtHealth?.totalOpen ?? '–';
   const p0Open = cbtHealth?.p0OpenCount ?? '–';
   const cbtLine = `CBT 미처리 ${totalOpen}건 · P0 긴급 ${p0Open}건 / Open reports ${totalOpen} · Open P0 reports ${p0Open}`;
@@ -198,9 +208,9 @@ export async function buildHourlyCeoReportPayload({
   const secretsText =
     registeredSecrets !== null && pendingSecrets !== null
       ? `${registeredSecrets}건 등록 / ${pendingSecrets}건 대기`
-      : '확인 전';
+      : '–';
   const leaderText = leaderCount !== null ? `${leaderCount}인` : '–';
-  const prText = openPrCount !== null ? `${openPrCount}건` : '확인 전';
+  const prText = pageCount(openPrsApi);
 
   const summaryLines = [
     `[전사 코드 · 배포 현황] ${latestCommitLine}`,
@@ -221,7 +231,61 @@ export async function buildHourlyCeoReportPayload({
   };
 }
 
+const dispatchKeyAt = (when) => {
+  const { dateStr, hour } = getKstNowParts(when);
+  return `dev-hq-hourly:${dateStr}:${String(hour).padStart(2, '0')}`;
+};
+
+/**
+ * What the server's answer proves: 'sent', 'already_sent' (this hour) or 'not_tried'. Throws on a failed send
+ * and on any answer that leaves it open.
+ * @param {any} body
+ */
+export function checkHourlyResponse(body, now = new Date()) {
+  if (body?.ok === true && body.skipReason == null) {
+    if (body.status === 'sent' && body.emailSent === true) return 'sent';
+    // The hour may turn between the server's answer and this check.
+    const keys = [dispatchKeyAt(now), dispatchKeyAt(new Date(now.getTime() - 5 * 60 * 1000))];
+    if (body.status === 'already_sent' && body.emailSent === false && keys.includes(body.dispatchKey)) {
+      return 'already_sent';
+    }
+  }
+  if (body?.status === 'skipped' && body.skipReason === 'RESEND_API_KEY_NOT_CONFIGURED') return 'not_tried';
+  if (body?.status === 'skipped' && body.skipReason === 'DELIVERY_FAILED') throw new Error('DELIVERY_FAILED');
+  if (body?.status === 'dry_run') throw new Error('UNEXPECTED_DRY_RUN');
+  throw new Error('UNCONFIRMED_HOURLY_REPORT');
+}
+
+/**
+ * The same for the whole call: no connection (curl 6, 7) or a refusal at the door means the server never tried.
+ * @param {{ httpCode: string, curlExit: string, readBody: () => string, now?: Date }} call
+ */
+export function checkHourlyCall({ httpCode, curlExit, readBody, now }) {
+  if (['6', '7'].includes(curlExit)) return 'not_tried';
+  if (curlExit === '0' && ['401', '403', '404'].includes(httpCode)) return 'not_tried';
+  if (curlExit !== '0' || httpCode !== '200') throw new Error('UNCONFIRMED_HOURLY_REPORT');
+  let body;
+  try {
+    body = JSON.parse(readBody());
+  } catch {
+    throw new Error('INVALID_RESPONSE');
+  }
+  return checkHourlyResponse(body, now);
+}
+
 async function main() {
+  if (process.argv[2] === '--check-response') {
+    const [httpCode, curlExit, bodyPath] = process.argv.slice(3);
+    try {
+      const outcome = checkHourlyCall({ httpCode, curlExit, readBody: () => fs.readFileSync(bodyPath, 'utf8') });
+      console.log('[hourly-ceo-report]', outcome);
+      process.exitCode = outcome === 'not_tried' ? 3 : 0;
+    } catch (error) {
+      console.error('[hourly-ceo-report]', error.message);
+      process.exitCode = 1;
+    }
+    return;
+  }
   const args = parseArgs(process.argv.slice(2));
   const payload = await buildHourlyCeoReportPayload({ env: process.env });
   const built = buildDualChannelReportEmail(payload, { env: process.env });

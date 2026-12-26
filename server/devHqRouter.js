@@ -93,7 +93,10 @@ function loadAllMinutesFiles() {
 
 function loadPendingSecretsCountsSafe() {
   const parsed = readJsonFileSafe(SECRETS_CHECKLIST_PATH, null);
-  const items = Array.isArray(parsed?.items) ? parsed.items : [];
+  if (!Array.isArray(parsed?.items)) {
+    return { pendingTotal: null, pendingP0: null, registeredTotal: null };
+  }
+  const items = parsed.items;
   let pendingTotal = 0;
   let pendingP0 = 0;
   let registeredTotal = 0;

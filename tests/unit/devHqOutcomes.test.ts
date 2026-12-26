@@ -1,13 +1,17 @@
+import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { ensureDevHqTables, registerDevHqRoutes } from '../../server/devHqRouter.js';
 import { ensureCbtFeedbackTable, getCbtDailyHealthStats } from '../../server/cbtFeedbackService.js';
-import { buildHourlyCeoReportPayload } from '../../scripts/send-dev-hq-hourly-report.mjs';
+import { buildHourlyCeoReportPayload, checkHourlyCall, checkHourlyResponse } from '../../scripts/send-dev-hq-hourly-report.mjs';
 import { runTriageBatch } from '../../scripts/cbt-triage-batch.mjs';
 import { renderDailyDigestEmail } from '../../scripts/cbt-daily-digest.mjs';
-import { formatCbtHealthStats, renderFounderBriefingEmail } from '../../scripts/send-founder-briefing-email.mjs';
+import { loadPendingSecretsSummary, formatCbtHealthStats, renderFounderBriefingEmail } from '../../scripts/send-founder-briefing-email.mjs';
 
 
 async function request(db: DatabaseSync, approval?: string, duplicate = false, json = false) {
@@ -133,3 +137,128 @@ for (const [status, label, color] of [
     db.close();
   });
 }
+
+test('chairman state and daily briefing distinguish unread checklists from empty lists', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  let contents: string | undefined;
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (path: fs.PathOrFileDescriptor, encoding: BufferEncoding) => {
+    if (!String(path).endsWith('PRODUCTION_SECRETS_CHECKLIST.json')) return read(path, encoding);
+    if (contents === undefined) throw new Error('missing');
+    return contents;
+  });
+  for (contents of [undefined, '{', '{}', '{"items":false}']) {
+    const state = await request(db);
+    assert.deepEqual(state.chairmanLedger.secretsReadiness, {
+      pendingTotal: null, pendingP0: null, registeredTotal: null,
+    });
+    const hourly = await buildHourlyCeoReportPayload({ env: {} });
+    assert.match(hourly.summaryLines.join('\n'), /운영 시크릿 –/);
+    const secrets = loadPendingSecretsSummary();
+    assert.equal(secrets.totalCount, null);
+    assert.equal(secrets.pendingCount, null);
+    assert.deepEqual(secrets.byPriority, {P0: null, P1: null, P2: null, P3: null});
+    const report = renderFounderBriefingEmail({
+      health: { criticalHealthy: true, checks: [] }, github: {}, secrets, cbt: formatCbtHealthStats(null),
+    });
+    for (const body of [report.html, report.text]) {
+      assert.match(body, /미등록 운영 시크릿.*총 –건/);
+      assert.match(body, /P0:(?:<\/strong>)?\s*–/);
+      assert.doesNotMatch(body, /모두 정상 운영/);
+    }
+  }
+  contents = '{"items":[]}';
+  assert.deepEqual((await request(db)).chairmanLedger.secretsReadiness, {
+    pendingTotal: 0, pendingP0: 0, registeredTotal: 0,
+  });
+  assert.equal(loadPendingSecretsSummary().pendingCount, 0);
+});
+
+test('hourly report counts up to 100 and marks only lists with another page', async () => {
+  for (const next of ['commits', 'pulls', 'neither']) {
+    const report = await buildHourlyCeoReportPayload({
+      env: { GITHUB_TOKEN: randomUUID() },
+      fetchImpl: async url => {
+        const { pathname, searchParams } = new URL(String(url));
+        const limit = Number(searchParams.get('per_page'));
+        if (pathname.endsWith('/runs')) return Response.json({workflow_runs: Array(limit).fill({})});
+        const count = next === 'neither' ? 12 : 100;
+        const link = pathname.endsWith('/' + next) ? '<page2>; rel="next", <end>; rel="last"' : '<page1>; rel="prev"';
+        return Response.json(Array(Math.min(count, limit)).fill({sha:'abcdef0'}), {headers: {link}});
+      },
+    });
+    const exact = next === 'neither' ? '12건' : '100건';
+    const lower = '100건 이상 / 100 or more';
+    const [commits, ci] = report.summaryLines;
+    assert.ok(commits.includes(`신규 커밋 ${next === 'commits' ? lower : exact} —`));
+    assert.ok(ci.endsWith(`오픈 PR ${next === 'pulls' ? lower : exact}`));
+    assert.match(ci, /최근 8건 중/);
+  }
+});
+
+test('hourly workflow requires a send or a matching prior dispatch and fails closed', () => {
+  const now = new Date('2026-12-08T15:15:00Z');
+  const prior = {ok:true, status:'already_sent', emailSent:false, dispatchKey:'dev-hq-hourly:2026-12-09:00'};
+  const sent = {ok:true, status:'sent', emailSent:true, skipReason:null};
+  const check = (body: unknown) => checkHourlyResponse(body, now);
+  assert.equal(check(sent), 'sent');
+  assert.equal(check(prior), 'already_sent');
+  assert.throws(() => check({...prior, status:'dry_run', skipReason:'DRY_RUN'}), /UNEXPECTED_DRY_RUN/);
+  assert.equal(checkHourlyResponse(prior, new Date('2026-12-08T16:02:00Z')), 'already_sent', 'the hour turned meanwhile');
+  const skipped = (skipReason: string) => ({ok:true, status:'skipped', emailSent:false, skipReason});
+  assert.throws(() => check(skipped('DELIVERY_FAILED')), /DELIVERY_FAILED/);
+  assert.equal(check(skipped('RESEND_API_KEY_NOT_CONFIGURED')), 'not_tried');
+  for (const body of [null, {}, {...sent, ok:false}, {...sent, emailSent:false},
+    {...prior, dispatchKey:'dev-hq-hourly:2026-12-08:23'},
+    {...prior, status:'skipped', skipReason:'private detail'}]) {
+    assert.throws(() => check(body), /^Error: UNCONFIRMED_HOURLY_REPORT$/);
+  }
+});
+
+test('the direct script takes over only when the server surely never tried', () => {
+  const call = (httpCode: string, curlExit = '0', body = '{}') => checkHourlyCall({ httpCode, curlExit, readBody: () => body });
+  for (const code of ['401', '403', '404']) assert.equal(call(code), 'not_tried');
+  for (const exit of ['6', '7']) assert.equal(call('000', exit), 'not_tried');
+  for (const [code, exit] of [['000', '28'], ['200', '18'], ['500', '0'], ['503', '0']]) {
+    assert.throws(() => call(code, exit), /UNCONFIRMED_HOURLY_REPORT/, `${code} ${exit}`);
+  }
+  assert.throws(() => call('200', '0', 'private detail'), /^Error: INVALID_RESPONSE$/);
+});
+
+test('the response check exits 0, 3 or 1 and never logs the answer', t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'hourly-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const input = join(dir, 'input');
+  const answer = (rest: object) => JSON.stringify({ ok: true, emailSent: false, detail: 'private detail', ...rest });
+  for (const [body, code, line] of [
+    [answer({ status: 'sent', emailSent: true, skipReason: null }), 0, 'sent'],
+    [answer({ status: 'skipped', skipReason: 'RESEND_API_KEY_NOT_CONFIGURED' }), 3, 'not_tried'],
+    [answer({ status: 'skipped', skipReason: 'DELIVERY_FAILED' }), 1, 'DELIVERY_FAILED'],
+  ] as const) {
+    fs.writeFileSync(input, body);
+    const result = spawnSync(process.execPath, ['scripts/send-dev-hq-hourly-report.mjs', '--check-response', '200', '0', input], {
+      env: {}, encoding: 'utf8',
+    });
+    assert.equal(result.status, code, line);
+    assert.equal(`${result.stdout}${result.stderr}`.trim(), `[hourly-ceo-report] ${line}`);
+  }
+});
+
+test('direct hourly script exits 1 on Resend refusal without logging provider details', t => {
+  const path = join(tmpdir(), randomUUID());
+  const log = fs.openSync(path, 'wx+');
+  t.after(() => {
+    fs.closeSync(log);
+    fs.unlinkSync(path);
+  });
+  const stub = 'globalThis.fetch = async () => Response.json({message:"private detail"}, {status:429})';
+  const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(stub),
+    'scripts/send-dev-hq-hourly-report.mjs'], {
+    env: {PATH: process.env.PATH, RESEND_API_KEY: randomUUID()}, stdio: ['ignore', log, log],
+  });
+  const output = fs.readFileSync(path, 'utf8');
+  assert.equal(result.status, 1, output);
+  assert.match(output, /DELIVERY_FAILED/);
+  assert.doesNotMatch(output, /private detail/);
+});
