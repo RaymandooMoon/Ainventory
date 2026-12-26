@@ -38,7 +38,7 @@ describe('NearbyCareMapModal shop card interactive structure', () => {
     assert.match(src, /Could not load the map\. You can still browse the list below\./);
     assert.match(src, /data-nearby-map-retry="true"/);
     assert.match(src, /onClick=\{handleRetryMapKey\}/);
-    assert.match(src, /\{!requestFailed && \(\s*<div className="space-y-1\.5">/);
+    assert.match(src, /\{!requestFailed && !isSampleAccount && \(\s*<div className="space-y-1\.5">/);
   });
 
   it('ignores late geolocation answers after closing and separates permission-off from timeout errors', () => {

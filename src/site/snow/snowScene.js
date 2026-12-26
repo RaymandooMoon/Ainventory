@@ -1,6 +1,8 @@
 // Reusable Three.js snow overlay (caps, snowman, particles) with 2D canvas fallback.
 // Coordinates are relative to the stage root; the caller owns DOM, theme and marble.
 
+import { SWAP_FADE_MS } from './snowTiming.ts';
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -16,6 +18,16 @@ const MAX_FLAKES_COMPACT = 40;
 
 // Adult model bounds in scene units, including the hook and both mittens.
 const MAN_HEIGHT = 100;
+
+// Cells of the snowman pictures (snowmanStills.ts), in snowman units: feet in
+// the middle of the bottom edge.
+const STILL_W = 269 / 3.2;
+const STILL_H = 339 / 3.2;
+// Growth of each cell with the snowman's own width and height in it (px).
+const GROW_STEPS = [
+  [.2, 41, 40], [.45, 81, 100], [.7, 114, 174], [1, 124, 203], [1.3, 126, 214], [1.6, 132, 238],
+  [2, 138, 257], [2.25, 142, 265], [2.5, 152, 284], [2.75, 161, 303], [3, 165, 311],
+];
 const MAN_WIDTH = 74;
 const PANEL_REST = 12;
 
@@ -344,6 +356,7 @@ const KEEP_CLEAR = [
  *   theme?: SnowTheme,
  *   level?: number | string,
  *   showFlakes?: boolean,
+ *   stills?: import("./snowmanStills.ts").SnowmanStills | null,
  *   onFirstFrame?: () => void
  * }} SnowSceneOptions
  * @typedef {{
@@ -387,6 +400,7 @@ export function createSnowScene({
   theme = 'dark',
   level = 3,
   showFlakes = false,
+  stills = null,
   onFirstFrame
 }) {
   let isReducedMotion = Boolean(reducedMotion);
@@ -400,6 +414,10 @@ export function createSnowScene({
   let firstAdultWaved = false;
   let wantsDock = true;
   let manOpacity = 1;
+  // The still snowman fades in when its picture arrives; the live one starts
+  // from the same pose and comes alive over the first second.
+  let stillAlpha = 0;
+  let alive = 0;
   let atDock = true;
   let dockAnchor = null;
   let footCap = null;
@@ -461,7 +479,7 @@ export function createSnowScene({
   // --- Scene State ---
   const state = {
     level: parseLevel(level),
-    theme: theme === 'light' ? 'light' : 'dark',
+    theme: /** @type {SnowTheme} */ (theme === 'light' ? 'light' : 'dark'),
     showFlakes: Boolean(showFlakes),
     W: 0, H: 0, dockRect: { x: 0, y: 0, w: 0, h: 0 },
     el: 0,
@@ -650,6 +668,12 @@ export function createSnowScene({
     eyeX: 0, eyeY: 0,
     glintX: 0, glintY: 0
   };
+
+  function stillReady() {
+    if (!stills) return false;
+    const g = renderedGrowth();
+    return Boolean(stills.get(state.theme, 'adult') && (g >= 3 || g < .01 || stills.get(state.theme, 'grow')));
+  }
 
   function snowmanAnchor() {
     const btns = getDockButtons ? getDockButtons() : [];
@@ -1884,7 +1908,7 @@ export function createSnowScene({
         const lean = .66 * Math.tanh(man.angle / .66);
         manPivot.position.y = (-.6 + lerp(13, 19, smoothstep(1, 3, g)) * (1 - Math.cos(lean))) * k;
         manPivot.scale.set(k * spread * (1 + (1 - sq) * .5), k * meltY * sq, k);
-        manPivot.rotation.set(.09, -.1 + Math.sin(state.el * .8) * .035, lean);
+        manPivot.rotation.set(.09, -.1 + Math.sin(state.el * .8) * .035 * alive, lean);
         const feet = contact(g, k * manRoot.scale.x);
         manShadow.scale.set(feet.width * k, feet.height * k, 1);
         manShadow.position.set(0, feet.y * k, atDock ? 60 : -40);
@@ -1892,7 +1916,7 @@ export function createSnowScene({
         key.position.copy(key.target.position).add(KEY_DIR);
 
         const hs = cur.hdR / HR;
-        headG.position.set(-man.angVel * .12, cur.hdY + Math.sin(state.el * 1.6) * .18, 0);
+        headG.position.set(-man.angVel * .12, cur.hdY + Math.sin(state.el * 1.6) * .18 * alive, 0);
         headG.scale.setScalar(hs);
         headG.rotation.set(
           man.headPitch - .02,
@@ -1935,7 +1959,7 @@ export function createSnowScene({
           const w = lerp(.91, 1, ad);
           scarfG.position.set(0, cur.neck, 0); scarfG.scale.set(lerp(.78, 1, sc), sc, lerp(.78, 1, sc));
           wrap.scale.set(w, lerp(.84, 1, ad), w);
-          const flut = Math.sin(state.el * 2.1) * .03, len = lerp(17.5, 29.5, ad), curl = clamp(-man.scarfVel * .14, -.7, .7);
+          const flut = Math.sin(state.el * 2.1) * .03 * alive, len = lerp(17.5, 29.5, ad), curl = clamp(-man.scarfVel * .14, -.7, .7);
           const tot = bendTail(tailMain, lerp(8.6, 10.4, ad), lerp(4.8, 5.9, ad), len, .1 + man.scarfAngle * .8 + flut, curl, .15, cur.neck); writeTail(tailMain, len, tot);
           label.visible = ad > .25;
           if (label.visible) {
@@ -2021,10 +2045,6 @@ export function createSnowScene({
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     let dpr = getDpr(state.W || innerWidth);
-    const tmpProj = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
-    const tmpSmileL = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
-    const tmpSmileM = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
-    const tmpSmileR = { x: 0, y: 0, z: 0, scaleX: 1, scaleY: 1 };
     const roundRectPath = (x, y, w, h, r) => {
       if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, r);
       else ctx.rect(x, y, w, h);
@@ -2081,99 +2101,74 @@ export function createSnowScene({
       ctx.restore();
     }
 
+    function drawSnowman(g, alpha) {
+      const adult = stills.get(state.theme, 'adult');
+      const cell = (img, i, a) => {
+        ctx.globalAlpha = alpha * a;
+        ctx.drawImage(img, i * 269, 0, 269, 339, -STILL_W / 2, -STILL_H, STILL_W, STILL_H);
+      };
+      const size = man.scale * lerp(.8, 1, manOpacity);
+      const lean = .66 * Math.tanh(man.angle / .66);
+      const sq = 1 - clamp(man.squash, -.18, .22);
+      ctx.save();
+      ctx.imageSmoothingQuality = 'high';
+      ctx.translate(man.x + man.recoilX, -man.y);
+      ctx.scale(size, size);
+      ctx.beginPath(); ctx.rect(-60, -120, 120, 120); ctx.clip();
+      ctx.translate(0, -lerp(13, 19, smoothstep(1, 3, g)) * (1 - Math.cos(lean)));
+      ctx.rotate(-lean);
+      ctx.scale(1 + (1 - sq) * .5, sq);
+      const arm = smoothstep(2.1, 2.95, g);
+      if (arm > .02) for (let s = -1; s <= 1; s += 2) {
+        ctx.save();
+        ctx.translate(s * (15.5 - 9 * (1 - arm)), -36.3 + lerp(8.6, 0, smoothstep(2, 3, g)));
+        ctx.rotate(-s * (s < 0 ? man.leftLift : man.rightLift));
+        ctx.scale(lerp(.3, 1, arm), lerp(.3, 1, arm));
+        ctx.translate(-s * 15.5, 36.3);
+        cell(adult, s < 0 ? 1 : 2, 1);
+        ctx.restore();
+      }
+      if (g >= 3) cell(adult, 0, 1);
+      else {
+        const grow = stills.get(state.theme, 'grow');
+        let i = 0;
+        while (i < GROW_STEPS.length - 2 && GROW_STEPS[i + 1][0] <= g) i++;
+        const from = GROW_STEPS[i], to = GROW_STEPS[i + 1];
+        const t = clamp((g - from[0]) / (to[0] - from[0]), 0, 1);
+        const small = Math.min(1, g / from[0]);
+        // Both cells take the size in between, so only their details cross over.
+        const between = (step, img, index, a) => {
+          ctx.save();
+          ctx.scale(lerp(from[1], to[1], t) / step[1] * small, lerp(from[2], to[2], t) / step[2] * small);
+          cell(img, index, a);
+          ctx.restore();
+        };
+        between(from, grow, i, 1);
+        if (t > 0) between(to, i < 9 ? grow : adult, i < 9 ? i + 1 : 0, t);
+      }
+      ctx.restore();
+    }
+
     function render() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, state.W, state.H);
       const isLight = state.theme === 'light';
 
-      // Snowman (2D fallback, same character as the 3D one)
+      // Snowman: pictures of the 3D one, so nothing changes when it takes over
       const g = renderedGrowth();
       const k = man.scale * lerp(.8, 1, manOpacity) * lerp(.16, 1, smoothstep(0, .9, g));
-      if (g > .05 && manOpacity > 0) {
-        const tBC = smoothstep(1, 2, g), tCA = smoothstep(2, 3, g), L3 = (a, b, c) => lerp(lerp(a, b, tBC), c, tCA);
-        const loY = L3(12.8, 15.8, 18.8), loR = L3(17.8, 21.6, 25.8), hY = L3(36, 47.4, 59.4), hR = L3(18.6, 20.2, 21.6), nk = L3(24, 32.4, 41);
-        const snowFill = (cx, cy, r) => { const gr = ctx.createRadialGradient(cx - r * .4, cy - r * .5, r * .1, cx, cy, r * 1.15); gr.addColorStop(0, '#ffffff'); gr.addColorStop(.55, isLight ? '#f3f1ee' : '#edf2fa'); gr.addColorStop(1, isLight ? '#d9d6d3' : '#b8c7e2'); return gr; };
-        const disc = (cx, cy, r, fill) => { ctx.fillStyle = fill || snowFill(cx, cy, r); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.29); ctx.fill(); };
-        const yarn = isLight ? '#4a4b50' : '#5d5e64', yarnD = isLight ? '#38393d' : '#47484d', gold = '#cfa34e';
-        ctx.save(); ctx.globalAlpha = manOpacity; ctx.translate(man.x + man.recoilX, -man.y); ctx.scale(k, k);
-        ctx.save(); ctx.beginPath(); ctx.rect(-60, -120, 120, 120); ctx.clip(); ctx.rotate(-.66 * Math.tanh(man.angle / .66));
-        const arm = smoothstep(2.1, 2.95, g);
-        if (arm > .05) for (let s = -1; s <= 1; s += 2) {
-          const lift = s < 0 ? man.leftLift : man.rightLift;
-          ctx.save(); ctx.translate(s * 15.5, -nk + 4.6); ctx.scale(arm, arm); ctx.rotate(-s * lift); ctx.strokeStyle = gold; ctx.lineCap = 'round';
-          ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-s * 3, -1); ctx.quadraticCurveTo(s * 12, .5, s * 17.6, 11.6); ctx.stroke();
-          ctx.lineWidth = 3.4; ctx.beginPath(); ctx.moveTo(s * 17.2, 10.8); ctx.lineTo(s * 18.6, 13.6); ctx.stroke(); ctx.restore();
-        }
-        disc(0, -loY, loR); disc(0, -hY, hR);
-        const headUnit = hR / 15;
-        const blink = man.blink;
-        ctx.save();
-        ctx.translate(0, -hY);
-        if (man.headRoll) ctx.rotate(-man.headRoll);
-        const hs = L3(.8, 1.05, 1.32), top = -hR + .5;
-        ctx.strokeStyle = gold; ctx.lineWidth = 2 * hs; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, top); ctx.lineTo(0, top - 4 * hs); ctx.arc(0, top - 8.6 * hs, 3.9 * hs, 1.3, 2.95, true); ctx.stroke();
-        for (let s = -1; s <= 1; s += 2) {
-          const baseEx = (s * 6.9 + man.eyeX) * headUnit;
-          const baseEy = .4 + man.eyeY * headUnit;
-          projectFacePoint(baseEx, baseEy, hR, man.headYaw, man.headPitch, tmpProj);
-          if (tmpProj.z > 0) {
-            ctx.fillStyle = '#0d0e12';
-            ctx.beginPath();
-            ctx.ellipse(tmpProj.x, tmpProj.y, 3.2 * tmpProj.scaleX, 3.4 * tmpProj.scaleY * Math.max(.08, blink), 0, 0, 6.29);
-            ctx.fill();
-            if (blink > .25) {
-              let gx = -1.1 + man.glintX * headUnit;
-              let gy = -1.2 + man.glintY * headUnit;
-              const gr = Math.hypot(gx / 2.1, gy / 2.25);
-              if (gr > 1) { gx /= gr; gy /= gr; }
-              disc(tmpProj.x + gx * tmpProj.scaleX, tmpProj.y + gy * tmpProj.scaleY * blink, .95 * Math.min(blink, tmpProj.scaleX), '#fff');
-            }
-          }
-          projectFacePoint(s * 13.4, 6.4, hR, man.headYaw, man.headPitch, tmpProj);
-          if (tmpProj.z > 0) {
-            ctx.fillStyle = 'rgba(232,149,110,.22)';
-            ctx.beginPath();
-            ctx.ellipse(tmpProj.x, tmpProj.y, 2.7 * tmpProj.scaleX, 1.8 * tmpProj.scaleY, 0, 0, 6.29);
-            ctx.fill();
-          }
-        }
-        projectFacePoint(-2.34, 5.33, hR, man.headYaw, man.headPitch, tmpSmileL);
-        projectFacePoint(0, 6.8, hR, man.headYaw, man.headPitch, tmpSmileM);
-        projectFacePoint(2.34, 5.33, hR, man.headYaw, man.headPitch, tmpSmileR);
-        if (tmpSmileM.z > 0) {
-          const ctrlX = 2 * tmpSmileM.x - .5 * (tmpSmileL.x + tmpSmileR.x);
-          const ctrlY = 2 * tmpSmileM.y - .5 * (tmpSmileL.y + tmpSmileR.y);
-          ctx.strokeStyle = '#0d0e12'; ctx.lineWidth = 1; ctx.beginPath();
-          ctx.moveTo(tmpSmileL.x, tmpSmileL.y);
-          ctx.quadraticCurveTo(ctrlX, ctrlY, tmpSmileR.x, tmpSmileR.y);
-          ctx.stroke();
-        }
-        ctx.restore();
-        const sc = smoothstep(1.15, 1.95, g);
-        if (sc > .05) {
-          disc(-1.4, -lerp(19, 25.2, tCA), 3.4 * sc, gold);
-          const tail = (x, w, len, a, c) => {
-            ctx.save(); ctx.translate(x, -nk + 2); ctx.rotate(-a - man.scarfAngle); ctx.fillStyle = c; ctx.beginPath(); roundRectPath(-w / 2, 0, w, len, 1.5); ctx.fill();
-            ctx.strokeStyle = c; ctx.lineWidth = 1.1; ctx.beginPath(); for (let i = 0; i < 8; i++) { const fx = lerp(-w * .43, w * .43, i / 7); ctx.moveTo(fx, len - .5); ctx.lineTo(fx, len + 5.4); } ctx.stroke();
-            if (w > 11 && tCA > .5) { ctx.fillStyle = '#f6f3ec'; ctx.fillRect(-w * .38, len * .78, w * .76, 4); ctx.fillStyle = '#15161a'; ctx.font = '800 2.5px Arial,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('iNVTRY', 0, len * .78 + 2.1); } ctx.restore();
-          };
-          const wr = lerp(19.4, 21.3, tCA) * sc;
-          ctx.fillStyle = yarnD; ctx.beginPath(); roundRectPath(-wr, -nk - 6.4, wr * 2, 12.8, 5.5); ctx.fill(); ctx.strokeStyle = yarn; ctx.lineWidth = 1; for (const o of [-2.2, 2.2]) { ctx.beginPath(); ctx.moveTo(-wr + 1, -nk + o); ctx.lineTo(wr - 1, -nk + o); ctx.stroke(); }
-          ctx.save(); ctx.translate(0, -8); tail(lerp(8.6, 10.4, tCA), 13.2, lerp(17.5, 29.5, tCA) * sc, .1, yarn); ctx.restore();
-        }
-        ctx.restore();
-        ctx.restore();
-      }
+      const shown = isReducedMotion && stillReady() ? 1 : stillReady() ? stillAlpha : 0;
+      if (g > .05 && manOpacity > 0 && shown > 0) drawSnowman(g, manOpacity * shown);
 
       // Use the same cap edge in front of 04 as on the GPU. The footer
       // snowman is outside the dock and gets only the small contact shadow.
       for (const cap of caps) drawCap(cap, isLight);
-      if (g > .05 && manOpacity > 0) {
+      if (g > .05 && manOpacity > 0 && shown > 0) {
         const feet = contact(g, k);
         ctx.save();
         ctx.translate(man.x + man.recoilX, -man.y - feet.y * k);
         ctx.scale(feet.width * k / 2, feet.height * k / 2);
-        ctx.globalAlpha = manOpacity * .12;
+        ctx.globalAlpha = manOpacity * shown * .12;
         const shade = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
         shade.addColorStop(0, isLight ? '#665c54' : '#20293c');
         shade.addColorStop(1, isLight ? 'rgba(102,92,84,0)' : 'rgba(32,41,60,0)');
@@ -2227,6 +2222,7 @@ export function createSnowScene({
   // =========================================================================
   function isIdle() {
     if (atDock !== wantsDock || manOpacity < 1) return false;
+    if (stillAlpha < 1 && !rendererApi?.isWebGL && stillReady()) return false;
     if (state.showFlakes && state.level > 0) return false;
     if (state.intro.active || expectTimer > 0 || reactionTimer > 0 || man.waveTimer > 0) return false;
     if (postHitWaveTimer > 0 || lookAroundTimer > 0 || man.blink < 1) return false;
@@ -2321,6 +2317,9 @@ export function createSnowScene({
     if (idle) stepIdleGesture(dt, g >= 2.5);
     else lookAroundTimer = 0;
     if (live && lookAroundTimer <= 0 && man.waveTimer <= 0) aimAtTarget(g);
+    const isStill = Boolean(stills) && !rendererApi?.isWebGL;
+    alive = isStill ? 0 : Math.min(1, alive + dt / 1.2);
+    if (isStill) targetGazeX = targetGazeY = targetHeadTilt = 0;
 
     stepDamped(man.gazeX, man.gazeVelX, targetGazeX, GAZE_SMOOTH_TIME, dt, tmpDamp);
     man.gazeX = tmpDamp.value;
@@ -2340,9 +2339,9 @@ export function createSnowScene({
       : tmpPose.eyeY;
     man.glintX = tmpPose.glintX;
     man.glintY = tmpPose.glintY;
-    man.headRoll = Math.sin(state.el * 1.1) * .022 - man.angVel * .012 + man.headTilt;
+    man.headRoll = Math.sin(state.el * 1.1) * .022 * alive - man.angVel * .012 + man.headTilt;
     const bl = state.el % 4.3;
-    man.blink = bl < .16 ? Math.abs(bl / .08 - 1) : 1;
+    man.blink = bl < .16 && alive >= 1 ? Math.abs(bl / .08 - 1) : 1;
     const sway = Math.sin(state.el * 1.4) * .03 - man.angVel * .02;
     man.leftLift = man.armLift + man.waveAngle - sway;
     man.rightLift = man.armLift * .12 + sway;
@@ -2359,6 +2358,8 @@ export function createSnowScene({
     } else {
       manOpacity = Math.min(1, manOpacity + dt / .18);
     }
+
+    if (stillAlpha < 1 && stillReady()) stillAlpha = Math.min(1, stillAlpha + dt / .2);
 
     // 1. Intro choreography (~4.35s: baby -> child -> adult -> wave)
     if (state.intro.active) {
@@ -2661,7 +2662,7 @@ export function createSnowScene({
     fadeTimer = window.setTimeout(() => {
       fading?.dispose();
       fading = null;
-    }, 300);
+    }, SWAP_FADE_MS + 200);
   }
 
   function fallback() {
@@ -2708,6 +2709,11 @@ export function createSnowScene({
     c.dirty = true;
   }
   updateManButton();
+  if (stills) stills.onReady = () => {
+    if (disposed) return;
+    if (isReducedMotion) drawFrame();
+    else resumeLoop();
+  };
 
   /** @param {PointerEvent} event */
   function onPointerMove(event) {
@@ -2800,6 +2806,7 @@ export function createSnowScene({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (stills) stills.onReady = null;
     resetBubble();
     stop();
     stage.removeEventListener('pointerdown', onStagePointerDown, true);

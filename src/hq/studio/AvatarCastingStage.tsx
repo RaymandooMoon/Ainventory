@@ -18,6 +18,7 @@ interface Props {
   readonly activeIndex: number;
   readonly pose: CastingPose;
   readonly canAddSlots: boolean;
+  readonly disabled?: boolean;
   readonly onSelectSlot: (index: number) => void;
   readonly onAddSlot: () => void;
   readonly onChangePose: (pose: CastingPose) => void;
@@ -52,6 +53,7 @@ export const AvatarCastingStage: React.FC<Props> = ({
   activeIndex,
   pose,
   canAddSlots,
+  disabled = false,
   onSelectSlot,
   onAddSlot,
   onChangePose,
@@ -92,9 +94,10 @@ export const AvatarCastingStage: React.FC<Props> = ({
           <button
             key={`empty-${emptyIdx}`}
             type="button"
+            disabled={disabled}
             data-testid={`casting-add-slot-${emptyIdx}`}
             className="acs-slot-card is-empty"
-            onClick={onAddSlot}
+            onClick={() => { if (!disabled) onAddSlot(); }}
           >
             {lang === 'ko' ? `+ ${emptyIdx + 1}번 책상 추가` : `+ Add desk ${emptyIdx + 1}`}
           </button>

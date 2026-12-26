@@ -26,6 +26,7 @@ export interface MorningLookVariantInput {
   readonly titleEn?: string | null;
   readonly directorTitleKo?: string | null;
   readonly directorTitleEn?: string | null;
+  readonly aiSkippedReason?: string | null;
   readonly presetLabelKo?: string | null;
   readonly presetLabelEn?: string | null;
   readonly badge?: string | null;
@@ -283,11 +284,12 @@ function resolveLookTitle(
   primary: MorningLookVariantInput,
   fallbackRec: MorningLookRecInput
 ): string {
+  const aiSkipped = Boolean(primary.aiSkippedReason || fallbackRec.aiSkippedReason);
   return String(
     primary.title ??
-      primary.directorTitleKo ??
+      (aiSkipped ? null : primary.directorTitleKo) ??
       fallbackRec.title ??
-      fallbackRec.directorTitleKo ??
+      (aiSkipped ? null : fallbackRec.directorTitleKo) ??
       primary.presetLabelKo ??
       fallbackRec.presetLabelKo ??
       ''
@@ -327,13 +329,18 @@ export function buildMorningLooks(
     if (sig && seenSigs.has(sig)) return;
     if (sig) seenSigs.add(sig);
 
+    const aiSkipped = Boolean(source.aiSkippedReason || parentRec.aiSkippedReason);
     looks.push({
       key,
       recId,
       variantIndex,
       title: resolveLookTitle(source, parentRec),
       titleEn: String(
-        source.titleEn || source.directorTitleEn || parentRec.titleEn || parentRec.directorTitleEn || ''
+        source.titleEn ||
+          (aiSkipped ? '' : source.directorTitleEn) ||
+          parentRec.titleEn ||
+          (aiSkipped ? '' : parentRec.directorTitleEn) ||
+          ''
       ).trim(),
       occasionLabel: resolveOccasionLabel(source, parentRec),
       occasionLabelEn: String(source.presetLabelEn || parentRec.presetLabelEn || '').trim(),

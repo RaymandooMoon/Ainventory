@@ -16,6 +16,11 @@ export function hashSessionToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken), 'utf8').digest('hex');
 }
 
+// Hash the stored session id again so it never leaves the server.
+export function hqSessionTag(rawToken) {
+  return hashSessionToken(hashSessionToken(rawToken)).slice(0, 32);
+}
+
 function normalizeProfile(profile) {
   const provider = String(profile?.provider || '');
   const subject = String(profile?.subject || '').trim().slice(0, 128);
@@ -57,23 +62,23 @@ export async function hqUserExists(db, provider, subject) {
 export async function upsertHqUser(db, profile, now = new Date()) {
   await ensureHqSchema(db);
   const p = normalizeProfile(profile);
-  const existing = await db
-    .prepare('SELECT * FROM hq_users WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL')
-    .get(p.provider, p.subject);
-  if (existing) {
-    await db
-      .prepare('UPDATE hq_users SET email = ?, display_name = ? WHERE id = ?')
-      .run(p.email, p.displayName, existing.id);
-    return { user: toPublicUser({ ...existing, email: p.email, display_name: p.displayName }), created: false };
-  }
   const id = `usr_${crypto.randomUUID()}`;
-  await db
-    .prepare(
-      'INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    )
-    .run(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString());
-  const row = await db.prepare('SELECT * FROM hq_users WHERE id = ?').get(id);
-  return { user: toPublicUser(row), created: true };
+  // The transaction also flushes the sql.js adapter after a write read via get().
+  const row = await db.transaction((tx) =>
+    tx
+      .prepare(
+        `INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (provider, provider_subject) DO UPDATE SET
+           email = excluded.email,
+           display_name = excluded.display_name
+         WHERE hq_users.deleted_at IS NULL
+         RETURNING *`
+      )
+      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString())
+  );
+  if (!row) throw new HqError('HQ_ACCOUNT_DELETED', 403);
+  return { user: toPublicUser(row), created: String(row.id) === id };
 }
 
 /**
@@ -122,5 +127,9 @@ export async function resolveHqSession(db, rawToken, nowMs = Date.now()) {
 export async function revokeHqSession(db, rawToken) {
   if (!rawToken || typeof rawToken !== 'string') return;
   await ensureHqSchema(db);
-  await db.prepare('DELETE FROM hq_sessions WHERE token_hash = ?').run(hashSessionToken(rawToken));
+  // The transaction also flushes the sql.js adapter after a write read via get().
+  const row = await db.transaction(tx =>
+    tx.prepare('DELETE FROM hq_sessions WHERE token_hash = ? RETURNING user_id').get(hashSessionToken(rawToken))
+  );
+  return row?.user_id;
 }

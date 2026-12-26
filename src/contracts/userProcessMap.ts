@@ -1397,7 +1397,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     id: 'UPM-ACCT-01',
     domain: 'account',
     priority: 'P0',
-    titleKo: 'iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드',
+    titleKo: 'iNVTRY Pro 기간 결제/해지 · 자동 갱신 없음 및 환불 안내 · 네이티브 IAP 3.1.1 가드',
     titleEn: 'iNVTRY Pro Subscription Checkout, Refund Disclosure & Native IAP Guard',
     actor: 'member',
     entry: {
@@ -1407,11 +1407,11 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
     },
     steps: [
       'ProSubscriptionModal(Stitch UI-5 A) 오픈 -> 실시간 VTON/Vision 잔여 할당량([data-pro-usage-meter="true"]) 조회',
-      '웹: Toss v2 / PortOne v2 결제 + 7일 청약철회 고지 / 네이티브 앱: 외부 결제 숨김 + CBT 무료 체험 오픈',
+      '웹: Toss v2 / PortOne v2 단건 기간 결제(월간 30일, 연간 365일, 자동 갱신 없음, 기간 종료 시 종료, 법령에 따라 raymond@ainvtry.com 환불 요청 안내) / 네이티브 앱: 외부 결제 숨김 + CBT 무료 체험 오픈',
       'POST /api/billing/checkout -> confirm -> cancel 생명주기',
     ],
     exit: {
-      outcomeKo: '할당량·7일 청약철회 고지 노출 및 체크아웃 호출 응답 상태 메시지 표시',
+      outcomeKo: '할당량·단건 결제(자동 갱신 없음) 및 법령 기준 메일 환불 안내 노출, 체크아웃 호출 응답 상태 메시지 표시',
       selector: '[data-pro-status-message="true"]',
       apiEndpoints: ['GET /api/billing/status', 'POST /api/billing/checkout', 'POST /api/billing/confirm', 'POST /api/billing/cancel'],
       telemetryEvent: 'pro_checkout_started',
@@ -2159,6 +2159,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       '브라우저가 hq-realtime 워커 /ws에 접속하며 티켓을 Sec-WebSocket-Protocol(ticket.<t>)로 전달 → 워커가 서명·만료·출처 확인 → WorkspaceRoom이 티켓 jti를 소모(재사용 401)',
       '방이 최근 이벤트 200건을 hello로 보내고, resume(after)로 이어 받기. 클라이언트 메시지 소켓당 분당 120건·1KB 제한',
       'Express가 에이전트 생성·외형 제안/확정·승인 요청/결정·사용량 보고 때 HMAC 서명 이벤트를 /internal/workspaces/:id/events로 발송 → 워크스페이스당 분당 120건 제한 후 같은 방 소켓에만 전달',
+      '로그아웃하면 각 워크스페이스에서 해당 세션의 연결만 닫도록 요청(4001). 다른 기기는 연결 유지',
       '계정 삭제 시 서버가 별도 서명 범위(revoke)로 /internal/workspaces/:id/revoke를 호출 → 방이 그 사용자의 소켓을 4003으로 닫음. 소켓은 최대 10분 후 새 티켓 필요(4001)',
     ],
     exit: {

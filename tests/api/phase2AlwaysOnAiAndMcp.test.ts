@@ -75,6 +75,13 @@ describe('[UPM-AI-01] [UPM-AI-02] Phase 2 API Integration: OpenRouter PKCE, Mana
       token: string;
       user: { id: number; email: string; defaultCloset: string };
     };
+    // Managed closet chat reaches the AI only with the member's consent.
+    const consentRes = await fetch(`${baseUrl}/api/auth/ai-consent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${body.token}` },
+      body: JSON.stringify({ granted: true }),
+    });
+    assert.equal(consentRes.status, 200);
     return {
       id: body.user.id,
       token: body.token,

@@ -159,7 +159,7 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
  G.side={};for(const s of['a','b'])G.side[s]=D.side[s].place.map(([u,row,col])=>[w.left+(u+.5+col+(row%2)*.5)*td,G.tb-td/2-row*td*.8661]);
  G.top=sheet.getBoundingClientRect().bottom+y0;G.end=trail.getBoundingClientRect().bottom+y0;G.hb=$('.ht').getBoundingClientRect().bottom+y0;G.tr=e/2;G.cr=big?7.4:5.4;
  G.t0=Math.max(G.top-vh,G.tb-G.bh);G.p0=NEW?Math.min(G.t0,G.tb-vh*.3):G.t0;
- G.at=SPL.map((n,g)=>{const w=g===5,q=w?G.cr*2:e,c=w?10:per,ny=w?dt.top+y0+dt.height/2:nodes[g].top+y0+18,by=w?ny-14:CARD==='b'&&big?Math.max(ny+24,stops[g].querySelector('.cnt').getBoundingClientRect().bottom+y0+4):ny+24,x0=w?big?dt.left+q/2:pr.right-q*(c+.5)+q/2:big?G.lx-36-q*(c+.5)+q/2:G.lx-q*(c+.5)/2+q/2,ty=w?big?dt.bottom+y0+q/2+3:ny-q*.43:by+4+(big?0:-1)+q/2,rows=Math.ceil(n/c);
+ G.at=SPL.map((n,g)=>{const w=g===5,q=w?G.cr*2:e,c=w?10:per,ny=w?dt.top+y0+dt.height/2:nodes[g].top+y0+18,by=w?ny-14:big?Math.max(ny+24,stops[g].querySelector('.cnt').getBoundingClientRect().bottom+y0+4):ny+24,x0=w?big?dt.left+q/2:pr.right-q*(c+.5)+q/2:big?G.lx-36-q*(c+.5)+q/2:G.lx-q*(c+.5)/2+q/2,ty=w?big?dt.bottom+y0+q/2+3:ny-q*.43:by+4+(big?0:-1)+q/2,rows=Math.ceil(n/c);
   if(!w)stops[g].style.setProperty('--bh',Math.round(rows*q*.8661+16)+'px');
   return{ny,by,n,s:Array.from({length:n},(_,k)=>{const r=Math.floor(k/c);return[x0+(k%c)*q+(r%2)*q/2,ty+r*q*.8661]})}});
  const f=forge.getBoundingClientRect(),fy=f.top+y0;G.fu=Math.min(f.height*.31,f.width*.225);G.fx=f.left+f.width/2;G.fy=fy+f.height/2+G.fu*.31;G.fb=[Math.min(f.left,G.fx-G.fu*2.8),fy,Math.max(f.right,G.fx+G.fu*2.9),fy+f.height+(big?60:38)];
@@ -189,7 +189,7 @@ const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(
 /* ---- the show: who sends the balls where. The scroll only starts each part; after that they fall in their own time ---- */
 const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL,FLOW}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
 /* [selector, kind]; LIM[kind]=[lowest bead brightness in light, highest in dark]; kinds 1 and 2 have a solid plate without ?card */
-const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sl .cnt',3],['.sign',3]]:[])],NEW=WORLD||!!CARD/* the rain and the dimming; the plain computer page stays as it was */,
+const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sl .cnt',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sign',3]]:[])],NEW=WORLD||!!CARD/* the rain and the dimming; the plain computer page stays as it was */,
  LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.62,.46],2:[.62,.46],3:[.74,.30]}:WORLD?{3:[.87,.22]}:{},lo=new Float32Array(N),hi=new Float32Array(N).fill(1);
 /* only where letters are: a bead beside or between the lines keeps its full light */
 const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,dk=dark(),near=B.S[i]===KEEP||B.S[i]===DROP?0:12;
@@ -237,7 +237,7 @@ const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
- else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,.7,1.7],len=[.55,.85,1.3],c=[0,0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
+ else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1],len=[.85,1.3],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
  else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
   else{grp.fill(0);if(NEW&&from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
  else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};

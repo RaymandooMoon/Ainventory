@@ -38,6 +38,47 @@ const FALLBACK_TRIAGE_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'g
 const DEFAULT_TIMEOUT_MS = 20000;
 const GITHUB_API_BASE = 'https://api.github.com';
 
+/**
+ * Re-checks the reporter's live AI-processing consent right before a model call.
+ * With `useFixture === true`, reads the fixture report's own boolean value.
+ * Only strictly `true` passes; any error or unexpected response returns `false`.
+ */
+export async function checkLiveReportAiConsent({
+  report,
+  apiBaseUrl = '',
+  batchApiToken = '',
+  useFixture = false,
+  fetchImpl = fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+}) {
+  if (useFixture) {
+    return report?.aiProcessingConsent === true;
+  }
+  const reportId = Number(report?.id);
+  const base = String(apiBaseUrl || '').trim().replace(/\/+$/, '');
+  const token = String(batchApiToken || '').trim();
+  if (!Number.isInteger(reportId) || reportId <= 0 || !base || !token) {
+    return false;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      `${base}/api/admin/cbt-feedback/${encodeURIComponent(String(reportId))}`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      },
+      timeoutMs
+    );
+    if (!res.ok) return false;
+    const data = await res.json();
+    const target = data && typeof data === 'object' ? (data.report ?? data) : null;
+    return target?.aiProcessingConsent === true;
+  } catch {
+    return false;
+  }
+}
+
 const POLICY_PRICING_PATTERNS = [
   /요금|가격|결제|환불|구독|플랜|정책|약관|과금|영수증|해지|크레딧|유료|무료\s*한도|결제수단/,
   /\b(pricing|price|billing|payment|refund|subscription|plan|policy|terms|charge|invoice|quota|tier|paywall)\b/i,
@@ -769,7 +810,7 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs = DEFAULT_TIMEOU
  *
  * @param {Record<string, any>} report
  * @param {string | undefined | null} apiKey
- * @param {{ fetchImpl?: typeof fetch, model?: string, timeoutMs?: number }} [options]
+ * @param {{ fetchImpl?: typeof fetch, model?: string, timeoutMs?: number, confirmAiConsent?: (() => Promise<boolean> | boolean) | null }} [options]
  * @returns {Promise<{
  *   bucket: 'founder_required' | 'agent_auto',
  *   summaryKo: string,
@@ -852,8 +893,13 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
       : []),
   ].join('\n');
 
+  const confirmAiConsent =
+    typeof options.confirmAiConsent === 'function' ? options.confirmAiConsent : null;
   let lastFallbackReason = 'gemini_no_models';
   for (const model of candidateModels) {
+    if (confirmAiConsent && !(await confirmAiConsent())) {
+      return { ...heuristic, fallbackReason: 'ai_consent_withdrawn' };
+    }
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     try {
       const res = await fetchWithTimeout(
@@ -949,7 +995,7 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
   return { ...heuristic, fallbackReason: lastFallbackReason };
 }
 
-/** Tabs of `src/App.jsx` (FLOATING_TABS and the admin tab); a unit test compares the two. */
+/** Tabs of the app (`src/components/ui/navigationTabs.ts` and the admin tab); a unit test compares the two. */
 export const PUBLIC_APP_TABS = Object.freeze(['outfits', 'closet', 'calendar', 'stats', 'admin']);
 const PUBLIC_SCREEN_PATHS = new Set([
   '/',
@@ -1156,8 +1202,9 @@ function isSafeAutoFixTarget(filePath) {
  * @param {typeof fetch} fetchImpl
  * @returns {Promise<{ edits: Array<{ file: string, find: string, replace: string }> } | null>}
  */
-async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl) {
+async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl, confirmAiConsent = null) {
   if (!apiKey) return null;
+  if (typeof confirmAiConsent === 'function' && !(await confirmAiConsent())) return null;
   const candidateFiles = sanitizeSuspectedFiles(triage?.suspectedFiles).filter(isSafeAutoFixTarget);
   if (candidateFiles.length === 0) return null;
 
@@ -1341,6 +1388,7 @@ async function attemptAutoPrProposal({
   githubToken,
   githubRepository,
   geminiApiKey,
+  confirmAiConsent = null,
   enableAutoPr,
   dryRun,
   fetchImpl,
@@ -1351,6 +1399,9 @@ async function attemptAutoPrProposal({
   }
   if (!enableAutoPr || dryRun || triage?.bucket !== 'agent_auto') {
     return { prUrl: null, verified: false, skippedReason: 'disabled_or_not_eligible' };
+  }
+  if (typeof confirmAiConsent === 'function' && !(await confirmAiConsent())) {
+    return { prUrl: null, verified: false, skippedReason: 'ai_consent_required' };
   }
 
   const repoSlug = sanitizeRepoSlug(githubRepository);
@@ -1409,7 +1460,7 @@ async function attemptAutoPrProposal({
 
     // Public commit and PR title: never the model's wording, it can quote the tester.
     const commitMessage = `fix(cbt): resolve feedback #${reportId}`;
-    const patchPlan = await requestScopedGeminiPatch(report, triage, geminiApiKey, fetchImpl);
+    const patchPlan = await requestScopedGeminiPatch(report, triage, geminiApiKey, fetchImpl, confirmAiConsent);
     if (!patchPlan) {
       restoreWorkspace();
       return { prUrl: null, verified: false, skippedReason: 'no_safe_patch_proposed' };
@@ -1796,6 +1847,14 @@ export async function runTriageBatch(options = {}) {
   const processedReportIds = [];
 
   for (const report of reports) {
+    const canSendReportToGemini = () =>
+      checkLiveReportAiConsent({
+        report,
+        apiBaseUrl,
+        batchApiToken,
+        useFixture: Boolean(fixturePath),
+        fetchImpl,
+      });
     const alreadyTriagedBucket =
       report?.triageBucket === 'founder_required' || report?.triageBucket === 'agent_auto'
         ? report.triageBucket
@@ -1817,10 +1876,15 @@ export async function runTriageBatch(options = {}) {
           improvementPlan: existingPlan,
           source: 'existing',
         }
-      : await classifyFeedbackWithGemini(report, dryRun ? '' : geminiApiKey, {
-          fetchImpl,
-          model: geminiModel,
-        });
+      : await classifyFeedbackWithGemini(
+          report,
+          dryRun ? '' : geminiApiKey,
+          {
+            fetchImpl,
+            model: geminiModel,
+            confirmAiConsent: canSendReportToGemini,
+          }
+        );
 
     if (triage.fallbackReason) {
       process.stderr.write(
@@ -1844,7 +1908,8 @@ export async function runTriageBatch(options = {}) {
       issueNumber,
       githubToken,
       githubRepository,
-      geminiApiKey,
+      geminiApiKey: dryRun ? '' : geminiApiKey,
+      confirmAiConsent: canSendReportToGemini,
       enableAutoPr,
       dryRun,
       fetchImpl,

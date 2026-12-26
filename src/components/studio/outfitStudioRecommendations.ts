@@ -44,6 +44,11 @@ export interface StudioRecommendationVariant extends WeatherRecommendationLike {
   readonly titleEn?: string | null;
   readonly directorTitleKo?: string | null;
   readonly directorTitleEn?: string | null;
+  readonly directorRationaleKo?: string | null;
+  readonly directorRationaleEn?: string | null;
+  readonly directorItemNotes?: Record<string, unknown> | null;
+  readonly directorUsed?: boolean;
+  readonly aiSkippedReason?: string | null;
   readonly itemIds?: readonly number[];
   readonly rationale?: string;
   readonly [key: string]: unknown;
@@ -55,6 +60,11 @@ export interface StudioRecommendationLike extends WeatherRecommendationLike {
   readonly titleEn?: string | null;
   readonly directorTitleKo?: string | null;
   readonly directorTitleEn?: string | null;
+  readonly directorRationaleKo?: string | null;
+  readonly directorRationaleEn?: string | null;
+  readonly directorItemNotes?: Record<string, unknown> | null;
+  readonly directorUsed?: boolean;
+  readonly aiSkippedReason?: string | null;
   readonly rationale?: string;
   readonly stylePreset?: string;
   readonly presetKey?: string;
@@ -88,6 +98,7 @@ export interface CurateStyledRecommendationsInput {
   readonly personalColorKey?: string;
   readonly tpoCategory?: string;
   readonly gender?: string | null;
+  readonly aiSkippedReason?: string | null;
 }
 
 export interface ActiveVariantCustomEditedInput {
@@ -167,22 +178,49 @@ export function writeStoredLookStyleConfig(nextConfig: LookStyleConfig): void {
   }
 }
 
+function normalizeAiSkippedReason(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+export function stripDirectorFields<T extends Record<string, unknown>>(
+  rec: T,
+  aiSkippedReason: string
+): T {
+  return {
+    ...rec,
+    directorTitleKo: null,
+    directorTitleEn: null,
+    directorRationaleKo: null,
+    directorRationaleEn: null,
+    directorItemNotes: null,
+    directorUsed: false,
+    aiSkippedReason,
+  } as T;
+}
+
 export function normalizeServerVariants(
   rawRec: StudioRecommendationLike | null | undefined,
   preset: LookPresetMeta,
-  isPremium: boolean
+  isPremium: boolean,
+  aiSkippedReason: string | null = null
 ): StudioRecommendationVariant[] {
+  const effectiveSkip =
+    normalizeAiSkippedReason(aiSkippedReason) || normalizeAiSkippedReason(rawRec?.aiSkippedReason);
+  const sanitizeVariant = (v: StudioRecommendationVariant): StudioRecommendationVariant => {
+    const reason = effectiveSkip || normalizeAiSkippedReason(v?.aiSkippedReason);
+    return reason ? stripDirectorFields(v, reason) : v;
+  };
   const rawVariants = Array.isArray(rawRec?.variants) ? rawRec.variants : [];
   if (rawVariants.length >= 3) {
     const paywalled = applyPaywallToRecommendations(
       [{ ...rawRec, variants: rawVariants }],
       isPremium
     ) as Array<{ variants: StudioRecommendationVariant[] }>;
-    return paywalled[0].variants;
+    return paywalled[0].variants.map(sanitizeVariant);
   }
 
   const rawItems = Array.isArray(rawRec?.items) ? rawRec.items : [];
-  const primary: StudioRecommendationVariant = {
+  const primaryBase: StudioRecommendationVariant = {
     id: `${rawRec?.id || 'look'}_v1`,
     variantIndex: 0,
     slotNumber: 1,
@@ -192,20 +230,21 @@ export function normalizeServerVariants(
     tagEn: VARIANT_SLOT_META[0].tagEn,
     title: rawRec?.title || preset.ko,
     titleEn: rawRec?.titleEn || preset.en,
-    directorTitleKo: rawRec?.directorTitleKo || null,
-    directorTitleEn: rawRec?.directorTitleEn || null,
+    directorTitleKo: effectiveSkip ? null : rawRec?.directorTitleKo || null,
+    directorTitleEn: effectiveSkip ? null : rawRec?.directorTitleEn || null,
     items: rawItems,
     itemIds: rawItems.map((it) => Number(it?.id)),
     loadoutBySlot: rawRec?.loadoutBySlot || {},
     rationale: rawRec?.rationale || '',
   };
+  const primary = sanitizeVariant(primaryBase);
 
   return VARIANT_SLOT_META.map((meta, idx): StudioRecommendationVariant =>
     idx === 0
       ? primary
       : rawVariants[idx]
-        ? { ...rawVariants[idx], locked: !isPremium }
-        : {
+        ? sanitizeVariant({ ...rawVariants[idx], locked: !isPremium })
+        : sanitizeVariant({
             id: `${rawRec?.id || 'look'}_v${meta.slotNumber}`,
             variantIndex: idx,
             slotNumber: meta.slotNumber,
@@ -213,7 +252,7 @@ export function normalizeServerVariants(
             locked: !isPremium,
             tagKo: meta.tagKo,
             tagEn: meta.tagEn,
-          }
+          })
   );
 }
 
@@ -306,6 +345,7 @@ interface LocalFallbackLookParams {
   readonly tpoCategory: string;
   readonly allowOutdoorUmbrella: boolean;
   readonly isPremium: boolean;
+  readonly aiSkippedReason: string | null;
 }
 
 function extractGarmentIdSet(
@@ -332,9 +372,12 @@ function buildEmptyLookFallback(
   idx: number,
   styleKey: string,
   preset: LookPresetMeta,
-  isPremium: boolean
+  isPremium: boolean,
+  aiSkippedReason: string | null = null
 ): CuratedStudioRecommendation {
-  return {
+  const effectiveSkip =
+    normalizeAiSkippedReason(aiSkippedReason) || normalizeAiSkippedReason(rawRec?.aiSkippedReason);
+  const base: CuratedStudioRecommendation = {
     ...(rawRec || {}),
     id: rawRec?.id || `look_${idx + 1}`,
     title: preset.ko,
@@ -346,19 +389,23 @@ function buildEmptyLookFallback(
     items: [],
     itemIds: [],
     loadoutBySlot: {},
-    variants: normalizeServerVariants(rawRec, preset, isPremium),
+    variants: normalizeServerVariants(rawRec, preset, isPremium, effectiveSkip),
   };
+  return effectiveSkip ? stripDirectorFields(base, effectiveSkip) : base;
 }
 
 function buildEmptyClosetRecommendations(
   safeRaw: readonly StudioRecommendationLike[],
   lookStyles: readonly string[],
-  isPremium: boolean
+  isPremium: boolean,
+  aiSkippedReason: string | null = null
 ): CuratedStudioRecommendation[] {
   return safeRaw.slice(0, 2).map((rec, idx) => {
     const styleKey = lookStyles[idx] || DEFAULT_LOOK_STYLE_CONFIG.look1Style;
     const preset = LOOK_STYLE_PRESETS.find((p) => p.key === styleKey) || LOOK_STYLE_PRESETS[0];
-    return {
+    const effectiveSkip =
+      normalizeAiSkippedReason(aiSkippedReason) || normalizeAiSkippedReason(rec?.aiSkippedReason);
+    const base: CuratedStudioRecommendation = {
       ...rec,
       id: rec?.id || `look_${idx + 1}`,
       stylePreset: styleKey,
@@ -366,8 +413,9 @@ function buildEmptyClosetRecommendations(
       styleKey,
       presetLabelKo: preset.ko,
       presetLabelEn: preset.en,
-      variants: normalizeServerVariants(rec, preset, isPremium),
+      variants: normalizeServerVariants(rec, preset, isPremium, effectiveSkip),
     };
+    return effectiveSkip ? stripDirectorFields(base, effectiveSkip) : base;
   });
 }
 
@@ -378,19 +426,22 @@ function tryPreserveServerDirectorRec(
   preset: LookPresetMeta,
   normalizedGender: 'female' | 'male' | null,
   genderWearableCount: number,
-  isPremium: boolean
+  isPremium: boolean,
+  aiSkippedReason: string | null = null
 ): CuratedStudioRecommendation | null {
   if (!rawRec || !Array.isArray(rawRec.items) || rawRec.items.length === 0) return null;
   if (normalizeRecommendationPresetKey(rawRec, '') !== styleKey) return null;
   if (!isRawRecGenderSafe(rawRec, normalizedGender, genderWearableCount)) return null;
 
-  const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium);
+  const effectiveSkip =
+    normalizeAiSkippedReason(aiSkippedReason) || normalizeAiSkippedReason(rawRec?.aiSkippedReason);
+  const normalizedVariants = normalizeServerVariants(rawRec, preset, isPremium, effectiveSkip);
   const hasHydratedPremiumVariants =
     !isPremium ||
     normalizedVariants.every((v, vIdx) => vIdx === 0 || !v.available || Array.isArray(v.items));
   if (!hasHydratedPremiumVariants) return null;
 
-  return {
+  const preserved: CuratedStudioRecommendation = {
     ...rawRec,
     id: rawRec.id || (idx === 0 ? 'commute' : 'daily'),
     stylePreset: styleKey,
@@ -400,10 +451,13 @@ function tryPreserveServerDirectorRec(
     presetLabelEn: preset.en,
     variants: normalizedVariants,
   };
+  return effectiveSkip ? stripDirectorFields(preserved, effectiveSkip) : preserved;
 }
 
 function buildLocalFallbackLook(params: LocalFallbackLookParams): CuratedStudioRecommendation {
-  const { rawRec, idx, styleKey, preset, weatherCtx, wearable, isPremium } = params;
+  const { rawRec, idx, styleKey, preset, weatherCtx, wearable, isPremium, aiSkippedReason } = params;
+  const effectiveSkip =
+    normalizeAiSkippedReason(aiSkippedReason) || normalizeAiSkippedReason(rawRec?.aiSkippedReason);
   const lookId = rawRec?.id || (idx === 0 ? 'commute' : 'daily');
 
   const { candidates } = generateStyledLookCandidates({
@@ -443,7 +497,17 @@ function buildLocalFallbackLook(params: LocalFallbackLookParams): CuratedStudioR
     isPremium,
   }) as CuratedStudioRecommendation | null;
 
-  return built || buildEmptyLookFallback(rawRec, idx, styleKey, preset, isPremium);
+  if (!built) {
+    return buildEmptyLookFallback(rawRec, idx, styleKey, preset, isPremium, effectiveSkip);
+  }
+  if (!effectiveSkip) return built;
+  return stripDirectorFields(
+    {
+      ...built,
+      variants: (built.variants || []).map((v) => stripDirectorFields(v, effectiveSkip)),
+    },
+    effectiveSkip
+  );
 }
 
 function resolveCuratedLook(params: {
@@ -461,6 +525,7 @@ function resolveCuratedLook(params: {
   tpoCategory: string;
   allowOutdoorUmbrella: boolean;
   isPremium: boolean;
+  aiSkippedReason: string | null;
 }): CuratedStudioRecommendation {
   const preset = LOOK_STYLE_PRESETS.find((p) => p.key === params.styleKey) || LOOK_STYLE_PRESETS[0];
   const preserved = tryPreserveServerDirectorRec(
@@ -470,7 +535,8 @@ function resolveCuratedLook(params: {
     preset,
     params.normalizedGender,
     params.genderWearableCount,
-    params.isPremium
+    params.isPremium,
+    params.aiSkippedReason
   );
   return preserved || buildLocalFallbackLook({ ...params, preset });
 }
@@ -503,6 +569,7 @@ export function curateStyledRecommendations(
 ): CuratedStudioRecommendation[] {
   const safeRaw = Array.isArray(input.rawRecs) ? input.rawRecs : [];
   const isPremium = input.isPremium ?? true;
+  const globalAiSkippedReason = normalizeAiSkippedReason(input.aiSkippedReason);
   const lookStyles = [
     input.lookStyleConfig?.look1Style || DEFAULT_LOOK_STYLE_CONFIG.look1Style,
     input.lookStyleConfig?.look2Style || DEFAULT_LOOK_STYLE_CONFIG.look2Style,
@@ -512,7 +579,7 @@ export function curateStyledRecommendations(
     input.gender
   );
   if (wearable.length === 0) {
-    return buildEmptyClosetRecommendations(safeRaw, lookStyles, isPremium);
+    return buildEmptyClosetRecommendations(safeRaw, lookStyles, isPremium, globalAiSkippedReason);
   }
 
   const weatherCtx = buildStylingWeatherContext(input.weather, input.fallbackAvgTemp);
@@ -527,6 +594,7 @@ export function curateStyledRecommendations(
     tpoCategory: input.tpoCategory ?? 'daily',
     allowOutdoorUmbrella: input.allowOutdoorUmbrella ?? true,
     isPremium,
+    aiSkippedReason: globalAiSkippedReason,
   };
   const look1 = resolveCuratedLook({
     ...shared,
