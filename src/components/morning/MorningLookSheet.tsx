@@ -428,23 +428,27 @@ export default function MorningLookSheet({
         return;
       }
 
+      const todayCheckErrorText = () =>
+        tx(
+          activeLang,
+          '오늘 기록이 있는지 확인하지 못했어요.',
+          'Could not check if today is already logged.'
+        );
+
       setCheckingToday(true);
-      apiFetch<{ logs?: CalendarLogRow[] }>(`/calendar?closet=${encodeURIComponent(activeOwner)}`)
+      apiFetch<{ logs?: CalendarLogRow[]; _fromOfflineCache?: boolean }>(
+        `/calendar?closet=${encodeURIComponent(activeOwner)}`
+      )
         .then((res) => {
           if (!openRef.current || seq !== checkSeqRef.current || savingRef.current) return;
           const rows = Array.isArray(res?.logs) ? res.logs : [];
           const existing = pickTodayWornLog(rows, nextDayKey);
           if (existing) applyExistingLog(existing, activeGarments, initialLooks, activeLang);
+          else if (res?._fromOfflineCache) setCheckError(todayCheckErrorText());
         })
         .catch(() => {
           if (!openRef.current || seq !== checkSeqRef.current || savingRef.current) return;
-          setCheckError(
-            tx(
-              activeLang,
-              '오늘 기록이 있는지 확인하지 못했어요.',
-              'Could not check if today is already logged.'
-            )
-          );
+          setCheckError(todayCheckErrorText());
         })
         .finally(() => {
           if (openRef.current && seq === checkSeqRef.current) setCheckingToday(false);
@@ -1225,7 +1229,17 @@ export default function MorningLookSheet({
                 checked={autoOpen}
                 onChange={(e) => {
                   const next = e.target.checked;
-                  if (writeMorningAutoOpen(next)) setAutoOpen(next);
+                  if (writeMorningAutoOpen(next)) {
+                    setAutoOpen(next);
+                  } else {
+                    showToast?.(
+                      tx(
+                        lang,
+                        '이 브라우저에 설정을 저장하지 못했어요.',
+                        'Could not save this setting in this browser.'
+                      )
+                    );
+                  }
                 }}
               />
             </label>

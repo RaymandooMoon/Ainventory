@@ -2071,25 +2071,30 @@ export default function OutfitStudioView({
         }),
       });
 
+      let calendarFailed = false;
       if (ownedForCalendar.length > 0) {
         // 기록에는 실제로 읽은 그날의 날씨만 남깁니다. 연출 날씨나 다른 날의 예보는 남기지 않습니다.
         const { weather_summary, temp_c } = resolveCalendarWeatherRecord(weather, {
           recordDateKey: targetDate,
           todayKey,
         });
-        await apiFetch('/calendar', {
-          method: 'POST',
-          body: JSON.stringify({
-            closet_owner: activeCloset || 'sample',
-            worn_date: targetDate,
-            outfit_id: savedOutfitRes?.id ?? null,
-            item_ids: ownedForCalendar.map((g) => g.id),
-            weather_summary,
-            temp_c,
-            status: dayTarget === 'tomorrow' ? 'planned' : 'worn',
-            note: title,
-          }),
-        });
+        try {
+          await apiFetch('/calendar', {
+            method: 'POST',
+            body: JSON.stringify({
+              closet_owner: activeCloset || 'sample',
+              worn_date: targetDate,
+              outfit_id: savedOutfitRes?.id ?? null,
+              item_ids: ownedForCalendar.map((g) => g.id),
+              weather_summary,
+              temp_c,
+              status: dayTarget === 'tomorrow' ? 'planned' : 'worn',
+              note: title,
+            }),
+          });
+        } catch {
+          calendarFailed = true;
+        }
       }
 
       markTodayOutfitGenerated();
@@ -2109,6 +2114,17 @@ export default function OutfitStudioView({
             lang,
             '코디는 저장했어요. 위시리스트 옷만 있어 캘린더 기록은 건너뛰었어요.',
             'Saved the outfit. Skipped the calendar entry because it only has wishlist items.'
+          )
+        );
+        return;
+      }
+
+      if (calendarFailed) {
+        showToast?.(
+          tx(
+            lang,
+            '코디는 저장했어요. 캘린더에는 기록하지 못했어요.',
+            'Saved the outfit. It was not added to the calendar.'
           )
         );
         return;

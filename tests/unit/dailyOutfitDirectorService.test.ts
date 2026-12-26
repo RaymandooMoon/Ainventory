@@ -1,5 +1,6 @@
 // UPM-STUDIO-03 — 1x/Day DB-Cached Hybrid AI Outfit Director unit tests
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,10 @@ process.env.NODE_ENV = 'test';
 
 // Load after AINVENTORY_DB_PATH is set: a static import opens the shared data/ DB, so a second local run hit its cache.
 const dbMod = await import('../../server/db.js');
+const {
+  encryptCredentialSecret,
+  ensureAiCredentialTables,
+} = await import('../../server/aiCredentialService.js');
 const {
   buildDailyDirectorCacheKey,
   curateDailyOutfitsWithDirector,
@@ -356,5 +361,85 @@ describe('Daily Outfit Director Service — 1x/Day DB Cache, Allowlist Validatio
       buildDailyDirectorCacheKey({ ...baseKeyArgs, userId: 11, bodyShapeShort: '표준 밸런스형' }),
       'Different shared-closet requesters or body profiles must produce distinct director cache keys'
     );
+  });
+
+  it('never falls back to shared Google AI when a user-connected OpenRouter request fails', async () => {
+    await ensureAiCredentialTables(db);
+    const encEnv = {
+      NODE_ENV: 'production',
+      AI_CREDENTIAL_ENCRYPTION_KEY: crypto.randomBytes(32).toString('hex'),
+      GEMINI_API_KEY: ['shared', 'gemini', 'key'].join('-'),
+    };
+    const syntheticOrKey = ['sk', 'or', 'v1', 'director', 'test', '1122334455667788'].join('-');
+    const nowIso = new Date().toISOString();
+    const userId = 9901;
+    await db
+      .prepare(
+        `INSERT INTO user_ai_credentials (
+          user_id, provider, encrypted_key_json, key_prefix, key_label, preferred_model, status, connected_at, updated_at
+        ) VALUES (?, 'openrouter', ?, 'sk-or-v1-••••test', 'OpenRouter PKCE', 'openrouter/auto', 'connected', ?, ?)`
+      )
+      .run(userId, encryptCredentialSecret(syntheticOrKey, encEnv, `user:${userId}:openrouter`), nowIso, nowIso);
+
+    const look1Candidates = makeCandidates('C', 600);
+    const look2Candidates = makeCandidates('D', 700);
+    const calledUrls: string[] = [];
+
+    const httpFailFetch = async (url: string) => {
+      calledUrls.push(String(url));
+      return { ok: false, status: 502, json: async () => ({ error: 'openrouter_down' }) };
+    };
+
+    const httpFailRes = await curateDailyOutfitsWithDirector({
+      db,
+      userId,
+      closetOwner: 'openrouter_no_fallback_http',
+      targetDate: '2026-12-07',
+      look1Style: 'street',
+      look2Style: 'hiphop',
+      look1Candidates,
+      look2Candidates,
+      weatherCtx: { avgTemp: 10, cityKey: 'seoul', cityName: '서울', needOuter: true },
+      locationLabel: '성수동 미팅 장소',
+      personalColorLabel: '겨울 쿨톤',
+      fetchImpl: httpFailFetch,
+      env: encEnv,
+      allowLiveInTest: true,
+    });
+    assert.deepEqual(calledUrls, ['https://openrouter.ai/api/v1/chat/completions']);
+    assert.equal(httpFailRes.directorMeta.directorUsed, false);
+    assert.equal(httpFailRes.directorMeta.providerUsed, 'ensemble_fallback');
+    assert.equal(httpFailRes.directorMeta.modelUsed, 'ensemble-v1');
+    assert.equal(httpFailRes.look1Variants.length, 3);
+    assert.equal(httpFailRes.look2Variants.length, 3);
+
+    const thrownUrls: string[] = [];
+    const throwFetch = async (url: string) => {
+      thrownUrls.push(String(url));
+      throw new Error('network timeout');
+    };
+
+    const throwRes = await curateDailyOutfitsWithDirector({
+      db,
+      userId,
+      closetOwner: 'openrouter_no_fallback_throw',
+      targetDate: '2026-12-08',
+      look1Style: 'street',
+      look2Style: 'hiphop',
+      look1Candidates,
+      look2Candidates,
+      weatherCtx: { avgTemp: 10, cityKey: 'seoul', cityName: '서울', needOuter: true },
+      locationLabel: '여의도 미팅 장소',
+      personalColorLabel: '겨울 쿨톤',
+      fetchImpl: throwFetch,
+      env: encEnv,
+      allowLiveInTest: true,
+    });
+    assert.deepEqual(thrownUrls, ['https://openrouter.ai/api/v1/chat/completions']);
+    assert.equal(throwRes.directorMeta.directorUsed, false);
+    assert.equal(throwRes.directorMeta.providerUsed, 'ensemble_fallback');
+    assert.equal(throwRes.directorMeta.modelUsed, 'ensemble-v1');
+    assert.equal(throwRes.look1Variants.length, 3);
+    assert.equal(throwRes.look2Variants.length, 3);
   });
 });

@@ -16,6 +16,7 @@
  */
 
 import express from 'express';
+import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../src/shared/ainTalkLength.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -3384,8 +3385,10 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     const attachment = sanitizeTalkAttachment(req.body?.attachmentUrl, req.body?.attachmentName);
+    const lengthError = ainTalkLengthError(req.body?.body, req.body?.lang);
+    if (lengthError) return res.status(400).json({ ok: false, error: lengthError });
     const rawBody =
-      sanitizeText(String(req.body?.body || ''), 1000) ||
+      sanitizeText(String(req.body?.body || ''), AIN_TALK_MAX_LENGTH) ||
       (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
     if (!rawBody) {
       res.status(400).json({ ok: false, error: '메시지를 입력해 주세요.' });
@@ -3420,8 +3423,10 @@ export function createOfficePlatformRouter(options = {}) {
       return;
     }
     const attachment = sanitizeTalkAttachment(req.body?.attachmentUrl, req.body?.attachmentName);
+    const lengthError = ainTalkLengthError(req.body?.body, req.body?.lang);
+    if (lengthError) return res.status(400).json({ ok: false, error: lengthError });
     const rawBody =
-      sanitizeText(String(req.body?.body || ''), 1000) ||
+      sanitizeText(String(req.body?.body || ''), AIN_TALK_MAX_LENGTH) ||
       (attachment.name ? `[첨부 파일] ${attachment.name}` : '');
     if (!rawBody) {
       res.status(400).json({ ok: false, error: '메시지를 입력해 주세요.' });
