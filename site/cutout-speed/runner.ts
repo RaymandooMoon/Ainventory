@@ -23,7 +23,7 @@ interface GpuAdapterLike {
   requestAdapterInfo?(): Promise<GpuAdapterInfo>;
 }
 
-interface NavigatorWithGpu extends Navigator {
+interface NavigatorWithGpu extends Omit<Navigator, 'gpu'> {
   gpu?: {
     requestAdapter?(): Promise<GpuAdapterLike | null>;
   };
@@ -86,7 +86,7 @@ async function probeWebGpu(): Promise<AdapterProbe> {
     vendor: '',
     architecture: '',
   };
-  const nav = navigator as NavigatorWithGpu;
+  const nav = navigator as unknown as NavigatorWithGpu;
   if (!nav.gpu || typeof nav.gpu.requestAdapter !== 'function') {
     return empty;
   }
