@@ -933,4 +933,136 @@ describe('API: Password Reset Atomic Consumption & Session Revocation (H-09)', (
     }
     assert.ok(await authenticateMcpBearerToken(db, `Bearer ${tok1.access_token}`));
   });
+
+  it('refuses MCP approval with 401 when password change ends the session before the user lock, keeping consent pending until re-login', async () => {
+    const db = dbMod.default;
+    const createDeferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+    const email = 'mcp_approve_race@example.com';
+    const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, lang: 'ko' }),
+    });
+    const { devOtpCode } = (await otpRes.json()) as { devOtpCode?: string };
+    const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        code: String(devOtpCode || ''),
+        password: 'InitialPassword123!',
+        displayName: 'ApproveRace',
+        gender: 'male',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const { token: initialToken } = (await regRes.json()) as { token: string };
+    const userRow = (await db
+      .prepare('SELECT id FROM users WHERE lower(email) = ?')
+      .get(email)) as { id: number };
+    const userId = Number(userRow.id);
+
+    const redirectUri = 'http://127.0.0.1:42003/callback';
+    const client = await registerMcpOAuthClient(db, {
+      clientName: 'Approval Session Race App',
+      redirectUris: [redirectUri],
+      scope: 'closet:read',
+    });
+    assert.equal(client.ok, true);
+
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier, 'utf8').digest('base64url');
+    const authzRes = await fetch(
+      `${baseUrl}/oauth/authorize?response_type=code&client_id=${encodeURIComponent(String(client.client_id))}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&state=race1`,
+      { redirect: 'manual' }
+    );
+    assert.equal(authzRes.status, 302);
+    const consentRequestId =
+      new URL(authzRes.headers.get('location') || '').searchParams.get('mcp_oauth_req') || '';
+    assert.ok(consentRequestId.startsWith('mcp_req_'));
+
+    // Force password change to delete the approving session after requireAuth passes
+    // and before issueMcpAuthorizationCode acquires its user row lock.
+    const origTx = db.transaction.bind(db);
+    const paused = createDeferred();
+    const release = createDeferred();
+    let armed = true;
+    let newToken = '';
+    db.transaction = (fn: (tx: unknown) => Promise<unknown>) => {
+      if (armed && fn.name === 'runIssue') {
+        armed = false;
+        return (async () => {
+          paused.resolve();
+          await release.promise;
+          return origTx(fn);
+        })();
+      }
+      return origTx(fn);
+    };
+    try {
+      const approvePromise = fetch(`${baseUrl}/api/ai/mcp/authorize`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${initialToken}`,
+        },
+        body: JSON.stringify({ consentRequestId }),
+      });
+      await paused.promise;
+      const pwRes = await fetch(`${baseUrl}/api/auth/password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${initialToken}`,
+        },
+        body: JSON.stringify({
+          currentPassword: 'InitialPassword123!',
+          newPassword: 'UpdatedPassword123!',
+        }),
+      });
+      assert.equal(pwRes.status, 200);
+      newToken = String(((await pwRes.json()) as { token?: string }).token || '');
+      assert.ok(newToken.length > 10);
+      release.resolve();
+      const approveRes = await approvePromise;
+      assert.equal(approveRes.status, 401);
+      assert.deepEqual(await approveRes.json(), { error: '로그인이 필요합니다.' });
+    } finally {
+      db.transaction = origTx;
+    }
+
+    assert.equal(
+      (await db.prepare('SELECT code_hash FROM mcp_oauth_codes WHERE user_id = ?').all(userId)).length,
+      0
+    );
+    const consentAfterFail = (await db
+      .prepare('SELECT status FROM mcp_oauth_consent_requests WHERE request_id = ?')
+      .get(consentRequestId)) as { status: string };
+    assert.equal(consentAfterFail.status, 'pending');
+
+    // Normal approval with the new active session succeeds and consumes the waiting request
+    const okRes = await fetch(`${baseUrl}/api/ai/mcp/authorize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${newToken}`,
+      },
+      body: JSON.stringify({ consentRequestId }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { ok: boolean; code: string };
+    assert.equal(okBody.ok, true);
+    assert.ok(okBody.code.startsWith('mcp_code_'));
+
+    const consentAfterOk = (await db
+      .prepare('SELECT status FROM mcp_oauth_consent_requests WHERE request_id = ?')
+      .get(consentRequestId)) as { status: string };
+    assert.equal(consentAfterOk.status, 'consumed');
+  });
 });

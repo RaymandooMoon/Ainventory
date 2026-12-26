@@ -32,6 +32,7 @@ import { getProgressionSnapshot } from './progressionService.js';
 import { resolveEffectiveSubscription } from './billingService.js';
 import { isSharedClosetKey, isWishlistClosetKey } from './closetService.js';
 import { SITE_DEMO_ROLE_CODE, getUserRbacContext, hasPermission } from './rbac.js';
+import { sessionTokenLookupKeys } from './sessionTokenStore.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const MCP_ALLOWED_SCOPES = Object.freeze(['closet:read', 'closet:style']);
@@ -543,27 +544,43 @@ async function checkMcpUserAccess(conn, userRow) {
 
 /**
  * Issue single-use OAuth 2.1 PKCE S256 authorization code after authenticated user approval.
+ * A route must always pass `sessionToken` ('' when there is none, which is refused).
+ * @param {any} db
+ * @param {{ clientId?: string, userId: number | string, redirectUri?: string, codeChallenge?: string,
+ *   codeChallengeMethod?: string, scope?: string, sessionToken?: string, consentRequestId?: string, nowMs?: number }} params
  */
 export async function issueMcpAuthorizationCode(
   db,
-  { clientId, userId, redirectUri, codeChallenge, codeChallengeMethod = 'S256', scope, nowMs = Date.now() }
+  {
+    clientId,
+    userId,
+    redirectUri,
+    codeChallenge,
+    codeChallengeMethod = 'S256',
+    scope,
+    sessionToken,
+    consentRequestId,
+    nowMs = Date.now(),
+  }
 ) {
   await ensureLazy(db);
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) {
-    return { ok: false, status: 401, error: 'access_denied', error_description: 'Authentication required.' };
+    return { ok: false, status: 401, error: '로그인이 필요합니다.' };
   }
-  if (String(codeChallengeMethod || '').toUpperCase() !== 'S256') {
-    return {
-      ok: false,
-      status: 400,
-      error: 'invalid_request',
-      error_description: 'OAuth 2.1 requires PKCE S256 code_challenge_method.',
-    };
-  }
-  const cleanChallenge = String(codeChallenge || '').trim();
-  if (!isValidPkceS256Challenge(cleanChallenge)) {
-    return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+  const cleanConsentId = String(consentRequestId || '').trim();
+  if (!cleanConsentId) {
+    if (String(codeChallengeMethod || '').toUpperCase() !== 'S256') {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_request',
+        error_description: 'OAuth 2.1 requires PKCE S256 code_challenge_method.',
+      };
+    }
+    if (!isValidPkceS256Challenge(String(codeChallenge || '').trim())) {
+      return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+    }
   }
 
   const runIssue = async (tx) => {
@@ -572,14 +589,69 @@ export async function issueMcpAuthorizationCode(
     const userRow = await conn
       .prepare(`SELECT id, role, default_closet FROM users WHERE id = ?${isPostgres ? ' FOR SHARE' : ''}`)
       .get(uid);
+    // Re-check the approving session under the user row lock so a password change or logout
+    // between auth middleware and this transaction cannot mint a new authorization code.
+    if (sessionToken !== undefined) {
+      const rawSessionToken = typeof sessionToken === 'string' ? sessionToken.trim() : '';
+      if (!rawSessionToken) {
+        return { ok: false, status: 401, error: '로그인이 필요합니다.' };
+      }
+      const sessionRow = await conn
+        .prepare(
+          `SELECT user_id, expires_at FROM sessions WHERE token IN (?, ?)${isPostgres ? ' FOR SHARE' : ''}`
+        )
+        .get(...sessionTokenLookupKeys(rawSessionToken));
+      const sessionExpMs = sessionRow ? Date.parse(sessionRow.expires_at) : NaN;
+      if (
+        !sessionRow ||
+        Number(sessionRow.user_id) !== uid ||
+        !Number.isFinite(sessionExpMs) ||
+        sessionExpMs < nowMs
+      ) {
+        return { ok: false, status: 401, error: '로그인이 필요합니다.' };
+      }
+    }
     const access = await checkMcpUserAccess(conn, userRow);
     if (!access.ok) {
       return { ok: false, status: 403, error: 'access_denied', error_description: access.reason };
     }
 
+    const nowIso = new Date(nowMs).toISOString();
+    let targetClientId = clientId;
+    let targetRedirectUri = redirectUri;
+    let targetChallenge = String(codeChallenge || '').trim();
+    let targetScope = scope;
+
+    if (cleanConsentId) {
+      const consentRow = await conn
+        .prepare(
+          `SELECT * FROM mcp_oauth_consent_requests WHERE request_id = ?${isPostgres ? ' FOR UPDATE' : ''}`
+        )
+        .get(cleanConsentId);
+      if (
+        !consentRow ||
+        consentRow.status !== 'pending' ||
+        Date.parse(consentRow.expires_at) < nowMs
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'invalid_request',
+          error_description: 'Consent request is invalid, already used, or expired.',
+        };
+      }
+      targetClientId = consentRow.client_id;
+      targetRedirectUri = consentRow.redirect_uri;
+      targetChallenge = String(consentRow.code_challenge || '').trim();
+      targetScope = consentRow.scope;
+      if (!isValidPkceS256Challenge(targetChallenge)) {
+        return { ok: false, status: 400, error: 'invalid_request', error_description: 'Invalid PKCE code_challenge.' };
+      }
+    }
+
     const client = await conn
       .prepare('SELECT * FROM mcp_oauth_clients WHERE client_id = ?')
-      .get(String(clientId || '').trim());
+      .get(String(targetClientId || '').trim());
     if (!client) {
       return { ok: false, status: 400, error: 'invalid_client', error_description: 'Unknown MCP client_id.' };
     }
@@ -590,13 +662,30 @@ export async function issueMcpAuthorizationCode(
     } catch {
       allowedUris = [];
     }
-    const cleanRedirect = String(redirectUri || '').trim();
+    const cleanRedirect = String(targetRedirectUri || '').trim();
     if (!allowedUris.includes(cleanRedirect) || !isValidOAuthRedirectUri(cleanRedirect)) {
       return { ok: false, status: 400, error: 'invalid_redirect_uri', error_description: 'Unregistered redirect_uri.' };
     }
 
-    const grant = resolveGrantedMcpScopes(scope, client.scope);
+    const grant = resolveGrantedMcpScopes(targetScope, client.scope);
     if (!grant.ok) return invalidScopeError();
+
+    if (cleanConsentId) {
+      const consentConsumed = await conn
+        .prepare(
+          "UPDATE mcp_oauth_consent_requests SET status = 'consumed' WHERE request_id = ? AND status = 'pending' AND expires_at >= ?"
+        )
+        .run(cleanConsentId, nowIso);
+      if (Number(consentConsumed?.changes ?? 0) === 0) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'invalid_request',
+          error_description: 'Consent request is invalid, already used, or expired.',
+        };
+      }
+    }
+
     const rawCode = `mcp_code_${crypto.randomBytes(24).toString('base64url')}`;
     const codeHash = hashMcpSecretToken(rawCode);
     const normalizedScope = grant.scopes.join(' ');
@@ -608,7 +697,7 @@ export async function issueMcpAuthorizationCode(
           code_hash, client_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, status, expires_at
         ) VALUES (?, ?, ?, ?, ?, ?, 'S256', 'issued', ?)`
       )
-      .run(codeHash, client.client_id, uid, cleanRedirect, normalizedScope, cleanChallenge, expiresAt);
+      .run(codeHash, client.client_id, uid, cleanRedirect, normalizedScope, targetChallenge, expiresAt);
 
     return {
       ok: true,

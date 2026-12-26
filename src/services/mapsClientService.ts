@@ -99,10 +99,10 @@ export function createPlacesSessionToken(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
-  const envKey = String(import.meta.env?.VITE_GOOGLE_MAPS_API_KEY || '').trim();
-  if (envKey) return envKey;
+const MAPS_CONFIG_TIMEOUT_MS = 10_000;
 
+export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
+  // Always resolve through /maps/config so visitors, demos, and site_demo never receive a build-time key.
   const scope = getGoogleMapsAuthScope();
   if (cachedBrowserMapsKeyScope === scope && cachedBrowserMapsKey !== undefined) {
     return cachedBrowserMapsKey;
@@ -118,16 +118,31 @@ export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
     headers.Authorization = `Bearer ${scope.slice('bearer:'.length)}`;
   }
 
-  const requestPromise = (async (): Promise<string | null> => {
+  let timedOut = false;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<null>((resolve) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller?.abort();
+      resolve(null);
+    }, MAPS_CONFIG_TIMEOUT_MS);
+  });
+
+  const fetchPromise = (async (): Promise<string | null> => {
     try {
       const res = await fetch(resolveApiUrl('/maps/config'), {
         credentials: 'same-origin',
         headers,
+        ...(controller ? { signal: controller.signal } : {}),
       });
-      if (!res.ok) {
+      if (!res.ok || timedOut) {
         return null;
       }
       const data = await res.json();
+      if (timedOut) {
+        return null;
+      }
       const key =
         data?.configured !== false && typeof data?.apiKey === 'string' && data.apiKey.trim()
           ? data.apiKey.trim()
@@ -142,6 +157,10 @@ export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
       return null;
     }
   })();
+
+  const requestPromise = Promise.race([fetchPromise, timeoutPromise]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
 
   inflightBrowserMapsKey = { scope, promise: requestPromise };
   void requestPromise.then(() => {

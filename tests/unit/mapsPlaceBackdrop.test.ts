@@ -894,3 +894,64 @@ test('fetchGoogleMapsBrowserKey scopes key cache by auth state, reloads on sign-
     }
   }
 });
+
+test('fetchGoogleMapsBrowserKey never bypasses /maps/config with VITE key and times out after 10 seconds', async () => {
+  const clientSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src/services/mapsClientService.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(clientSrc, /VITE_GOOGLE_MAPS_API_KEY/);
+
+  const prevFetch = globalThis.fetch;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const capturedTimers: Array<{ fn: () => void; ms: number | undefined }> = [];
+  const capturedSignals: Array<AbortSignal | undefined> = [];
+  let clearedCount = 0;
+
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    capturedTimers.push({ fn, ms });
+    return 12345 as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    if (id === (12345 as unknown as ReturnType<typeof setTimeout>)) {
+      clearedCount += 1;
+    }
+  }) as typeof clearTimeout;
+
+  let fetchCount = 0;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    fetchCount += 1;
+    capturedSignals.push(init?.signal as AbortSignal | undefined);
+    if (fetchCount === 1) {
+      // Simulate a /maps/config request that never answers (even ignoring AbortSignal)
+      return new Promise<Response>(() => {});
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify({ configured: false, apiKey: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  }) as typeof fetch;
+
+  try {
+    resetGoogleMapsBrowserKeyCache();
+    const pending = fetchGoogleMapsBrowserKey();
+    assert.equal(capturedTimers.length, 1);
+    assert.equal(capturedTimers[0].ms, 10_000);
+    capturedTimers[0].fn();
+    assert.equal(await pending, null);
+    assert.equal(capturedSignals[0]?.aborted, true);
+    assert.equal(clearedCount, 1);
+
+    // Timeout must not be cached as null, so a later call retries cleanly
+    assert.equal(await fetchGoogleMapsBrowserKey(), null);
+    assert.equal(fetchCount, 2);
+  } finally {
+    resetGoogleMapsBrowserKeyCache();
+    globalThis.fetch = prevFetch;
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+  }
+});
