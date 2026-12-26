@@ -53,8 +53,20 @@ describe('Security hardening — MCP OAuth 2.1 (PKCE, scopes, redirect_uri)', ()
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainv-sec-mcp-'));
     const adapter = await createDatabaseAdapter({ databaseUrl: '', dbPath: path.join(tmpDir, 'mcp.db') });
     db = adapter.db;
-    await db.exec('CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT \'member\')');
-    await db.prepare('INSERT INTO users (id, role) VALUES (?, ?)').run(1, 'member');
+    await db.exec(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT NOT NULL DEFAULT 'member', default_closet TEXT)"
+    );
+    await db.exec(
+      'CREATE TABLE closets (id INTEGER PRIMARY KEY, closet_key TEXT, closet_type TEXT, created_by_user_id INTEGER)'
+    );
+    await db.exec('CREATE TABLE closet_members (closet_id INTEGER, user_id INTEGER, role TEXT)');
+    await db
+      .prepare('INSERT INTO users (id, role, default_closet) VALUES (?, ?, ?)')
+      .run(1, 'member', 'closet_mcp_test');
+    await db
+      .prepare('INSERT INTO closets (id, closet_key, closet_type, created_by_user_id) VALUES (1, ?, ?, 1)')
+      .run('closet_mcp_test', 'personal');
+    await db.prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (1, 1, ?)').run('owner');
   });
 
   after(async () => {

@@ -70,6 +70,7 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'closet_ai_sessions',
   'mcp_oauth_codes',
   'mcp_oauth_tokens',
+  'mcp_oauth_revoked_families',
   'authenticity_credit_ledger',
   'authenticity_submissions',
   'user_economy_transactions',
