@@ -18,7 +18,10 @@ import db, {
   storage,
   verifyPassword,
 } from '../db.js';
-import { buildWishlistClosetKey } from '../closetService.js';
+import {
+  buildWishlistClosetKey,
+  settleSharedClosetsForDeletedMember,
+} from '../closetService.js';
 import { SITE_DEMO_ROLE_CODE, getAdminContactEmail, hasPermission } from '../rbac.js';
 import {
   generateStatisticalWardrobeForUser,
@@ -267,10 +270,84 @@ async function collectClosetUploadUrls(closetsToPurge) {
   return Array.from(txUploads);
 }
 
+const ACCOUNT_PURGE_RETRY_DELAYS_MS = [50, 150];
+const ACCOUNT_BUSY_ERROR_MESSAGE = '계정 정보가 바뀌고 있어요. 잠시 후 다시 시도해 주세요.';
+
+function createAccountBusyError() {
+  return Object.assign(new Error(ACCOUNT_BUSY_ERROR_MESSAGE), {
+    status: 409,
+    code: 'ACCOUNT_BUSY',
+  });
+}
+
+function isRetryableAccountPurgeError(err) {
+  const code = String(err?.code || '');
+  return code === '40P01' || code === '40001' || code === 'ACCOUNT_BUSY';
+}
+
+async function runAccountPurgeWithRetry(runAttempt) {
+  for (let attempt = 0; attempt <= ACCOUNT_PURGE_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await runAttempt();
+    } catch (err) {
+      if (!isRetryableAccountPurgeError(err)) throw err;
+      if (attempt < ACCOUNT_PURGE_RETRY_DELAYS_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, ACCOUNT_PURGE_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw createAccountBusyError();
+    }
+  }
+  throw createAccountBusyError();
+}
+
 async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEmail, sanitizeOwnerPrefix) {
   return db.transaction(async () => {
+    // Lock order: closets -> users -> members -> garments.
+    const isPostgres = db?.dialect === 'postgres';
+    const cleanDefaultCloset = String(closetKey || '').trim();
+    const lockClosetsSql = cleanDefaultCloset
+      ? `SELECT id, closet_key, closet_type FROM closets
+         WHERE closet_key = ?
+            OR (closet_type = 'shared' AND id IN (SELECT closet_id FROM closet_members WHERE user_id = ?))
+         ORDER BY id ASC${isPostgres ? ' FOR UPDATE' : ''}`
+      : `SELECT id, closet_key, closet_type FROM closets
+         WHERE closet_type = 'shared' AND id IN (SELECT closet_id FROM closet_members WHERE user_id = ?)
+         ORDER BY id ASC${isPostgres ? ' FOR UPDATE' : ''}`;
+    const lockedClosetRows = await db
+      .prepare(lockClosetsSql)
+      .all(...(cleanDefaultCloset ? [cleanDefaultCloset, userId] : [userId]));
+    const lockedClosetIds = new Set(
+      (lockedClosetRows || [])
+        .map((r) => Number(r.id))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    );
+
+    await db
+      .prepare(`SELECT id FROM users WHERE id = ?${isPostgres ? ' FOR UPDATE' : ''}`)
+      .get(userId);
+
+    const currentSharedClosets = await db
+      .prepare(
+        `SELECT c.id
+         FROM closets c
+         JOIN closet_members cm ON cm.closet_id = c.id
+         WHERE cm.user_id = ? AND c.closet_type = 'shared'
+         ORDER BY c.id ASC`
+      )
+      .all(userId);
+    if ((currentSharedClosets || []).some((r) => !lockedClosetIds.has(Number(r.id)))) {
+      throw createAccountBusyError();
+    }
+
     const dedicated = await checkIsDedicatedCloset(closetKey, userId);
-    const closetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
+    const baseClosetsToPurge = [...(dedicated ? [closetKey] : []), ...(wishlistKey ? [wishlistKey] : [])];
+    const { emptiedClosetKeys } = await settleSharedClosetsForDeletedMember(db, {
+      userId,
+      skipClosetKeys: baseClosetsToPurge,
+      lockedClosetIds,
+    });
+    const closetsToPurge = Array.from(new Set([...baseClosetsToPurge, ...emptiedClosetKeys]));
     const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
 
     await deleteGarmentLifeEventsForClosets(db, closetsToPurge);
@@ -290,10 +367,22 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     await deleteOptionalUserTableRow(db, 'UPDATE laundry_basket_items SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', userId);
     await db.prepare('DELETE FROM closet_invitations WHERE inviter_user_id = ?').run(userId);
     await purgeInvitationsAddressedToUser(userId, userEmail);
+    for (const emptiedKey of emptiedClosetKeys) {
+      await db
+        .prepare(
+          "DELETE FROM closet_invitations WHERE closet_id IN (SELECT id FROM closets WHERE closet_key = ? AND closet_type = 'shared')"
+        )
+        .run(emptiedKey);
+    }
     await db.prepare('DELETE FROM closet_members WHERE user_id = ?').run(userId);
     if (wishlistKey) await db.prepare('DELETE FROM closets WHERE closet_key = ?').run(wishlistKey);
     if (dedicated) {
       await db.prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'personal'").run(closetKey);
+    }
+    for (const emptiedKey of emptiedClosetKeys) {
+      await db
+        .prepare("DELETE FROM closets WHERE closet_key = ? AND closet_type = 'shared'")
+        .run(emptiedKey);
     }
     await deleteOptionalUserTableRow(
       db,
@@ -313,7 +402,10 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
       feedbackFileKeys: feedbackFileKeysToCleanup,
       vtonCacheKeys: vtonCacheKeysToCleanup,
       vtonOwnerPrefix: dedicated ? sanitizeOwnerPrefix(closetKey) : null,
-      vtonOwnerPrefixes: userVtonOwnerPrefix ? [userVtonOwnerPrefix] : [],
+      vtonOwnerPrefixes: [
+        ...(userVtonOwnerPrefix ? [userVtonOwnerPrefix] : []),
+        ...emptiedClosetKeys.map((key) => sanitizeOwnerPrefix(key)),
+      ],
     });
     await enqueuePendingStorageDeletions(db, storageKeysToDelete, new Date().toISOString());
     await db.prepare('DELETE FROM user_identities WHERE user_id = ?').run(userId);
@@ -458,12 +550,14 @@ async function purgeUserAccountData(userRow, deps) {
   const appleRevocation = await revokeStoredAppleTokenForUser(db, userId);
 
   const closetKey = userRow.default_closet;
-  const { isDedicatedCloset, storageKeysToDelete } = await purgeAccountTransactional(
-    userId,
-    closetKey,
-    buildWishlistClosetKey(userId),
-    userRow.email,
-    deps.sanitizeOwnerPrefix
+  const { isDedicatedCloset, storageKeysToDelete } = await runAccountPurgeWithRetry(() =>
+    purgeAccountTransactional(
+      userId,
+      closetKey,
+      buildWishlistClosetKey(userId),
+      userRow.email,
+      deps.sanitizeOwnerPrefix
+    )
   );
   // 커밋 직후 파일 삭제를 시도하고 실패한 키는 재시도 테이블에 남긴다.
   await processPendingStorageDeletionKeys(db, storageKeysToDelete, { storage });
@@ -523,7 +617,21 @@ async function handleDeleteAccount(req, res, deps) {
     return resetSharedOnboardingDemoOnDelete(req, res, deps, userRow);
   }
 
-  const { isDedicatedCloset, closetKey, appleRevocation } = await purgeUserAccountData(userRow, deps);
+  let purgeResult;
+  try {
+    purgeResult = await purgeUserAccountData(userRow, deps);
+  } catch (err) {
+    if (err?.code === 'ACCOUNT_BUSY') {
+      return res.status(409).json({
+        ok: false,
+        error: err.message,
+        errorEn: 'Your account details are changing right now. Please try again in a moment.',
+        code: 'ACCOUNT_BUSY',
+      });
+    }
+    throw err;
+  }
+  const { isDedicatedCloset, closetKey, appleRevocation } = purgeResult;
   deps.clearSessionCookie(req, res);
 
   return res.json({

@@ -408,19 +408,13 @@ export function formatCbtHealthStats(rawStats) {
   }
   const stats = rawStats.stats || rawStats.healthStats || rawStats;
   const users = stats.users || {};
-  const bySeverity = stats.bySeverity || {};
-  const openCriticalFromSeverity =
-    Number(bySeverity.p0_crash || 0) + Number(bySeverity.high || 0);
+  const count = (value) => value != null && Number.isFinite(Number(value)) ? Number(value) : '–';
   return {
     available: true,
-    totalUsers: Number(stats.totalUsers ?? stats.usersTotal ?? users.totalUsers ?? 0),
-    newUsers24h: Number(stats.newUsers24h ?? stats.usersLast24h ?? users.newUsersSince ?? 0),
-    newFeedback24h: Number(
-      stats.newFeedback24h ?? stats.feedbackLast24h ?? stats.totalReportsSince ?? 0
-    ),
-    openCriticalFeedback: Number(
-      stats.openCritical ?? stats.criticalOpen ?? openCriticalFromSeverity
-    ),
+    totalUsers: count(stats.totalUsers ?? stats.usersTotal ?? users.totalUsers),
+    newUsers24h: count(stats.newUsers24h ?? stats.usersLast24h ?? users.newUsersSince),
+    newFeedback24h: count(stats.newFeedback24h ?? stats.feedbackLast24h ?? stats.totalReportsSince),
+    openCriticalFeedback: count(stats.openCritical ?? stats.criticalOpen),
   };
 }
 
@@ -674,7 +668,7 @@ export function renderFounderBriefingEmail({
           <td style="width:6px;"></td>
           <td style="width:25%;padding:10px;background:#F5F5F7;border-radius:10px;text-align:center;">
             <div style="font-size:11px;color:#6E6E73;">24h 신규</div>
-            <div style="font-size:18px;font-weight:700;color:#1D1D1F;margin-top:3px;">+${cbt.newUsers24h}</div>
+            <div style="font-size:18px;font-weight:700;color:#1D1D1F;margin-top:3px;">${cbt.newUsers24h === '–' ? '–' : '+' + cbt.newUsers24h}</div>
           </td>
           <td style="width:6px;"></td>
           <td style="width:25%;padding:10px;background:#F5F5F7;border-radius:10px;text-align:center;">
@@ -688,7 +682,7 @@ export function renderFounderBriefingEmail({
           </td>
         </tr>
       </table>`
-    : `<p style="margin:0;font-size:12.5px;line-height:1.55;color:#6E6E73;">CBT 실시간 회원·피드백 수치 연동을 위해 GitHub Secrets에 <code style="background:#F2F2F7;padding:1px 5px;border-radius:4px;">CBT_BATCH_API_TOKEN</code> 등록 시 자동 표시됩니다.</p>`;
+    : `<p style="margin:0;font-size:12.5px;line-height:1.55;color:#6E6E73;">CBT 수치 – / CBT data unavailable</p>`;
 
   const secretsTopHtml =
     secrets?.topPriorityItems?.length > 0
@@ -801,8 +795,8 @@ export function renderFounderBriefingEmail({
     ...(github?.recentCommits || []).map((c) => `- ${c.sha} ${c.message} (${c.author})`),
     '',
     cbt?.available
-      ? `[4. CBT 사용자 · 피드백] 누적 회원 ${cbt.totalUsers}명 · 24h 신규 +${cbt.newUsers24h}명 · 24h 피드백 ${cbt.newFeedback24h}건 · 주요 미해결 ${cbt.openCriticalFeedback}건`
-      : '[4. CBT 사용자 · 피드백] CBT_BATCH_API_TOKEN 미등록 또는 DB 직접 조회 비활성화',
+      ? `[4. CBT 사용자 · 피드백] 누적 회원 ${cbt.totalUsers}명 · 24h 신규 ${cbt.newUsers24h === '–' ? '–' : '+' + cbt.newUsers24h}명 · 24h 피드백 ${cbt.newFeedback24h}건 · 주요 미해결 ${cbt.openCriticalFeedback}건`
+      : '[4. CBT 사용자 · 피드백] CBT 수치 – / CBT data unavailable',
     `[5. 미등록 운영 시크릿] 총 ${secrets?.pendingCount ?? 0}건 (P0:${secrets?.byPriority?.P0 ?? 0}, P1:${secrets?.byPriority?.P1 ?? 0}, P2:${secrets?.byPriority?.P2 ?? 0}, P3:${secrets?.byPriority?.P3 ?? 0})`,
     ...(upm?.available
       ? [
