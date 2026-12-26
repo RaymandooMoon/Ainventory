@@ -79,6 +79,41 @@ describe('appRouter & base-path routing (/app, /, /Ainventory)', () => {
     assert.match(formatOAuthErrorMessage('access_denied', 'en'), /cancelled/i);
   });
 
+  it('formats CBT invite OAuth error codes in Korean and English', () => {
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_required', 'ko'),
+      '지금은 초대받은 분만 가입할 수 있어요. 회원가입 탭에 초대 코드를 입력한 뒤 Google로 계속하기를 다시 눌러 주세요.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_required', 'en'),
+      'Sign-up is invite-only for now. Enter your invite code on the Sign Up tab, then tap Continue with Google again.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_invalid', 'ko'),
+      '초대 코드가 맞지 않아요. 회원가입 탭에서 코드를 확인해 주세요.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_invalid', 'en'),
+      'That invite code is not valid. Check it on the Sign Up tab.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_expired', 'ko'),
+      '초대 코드의 기한이 지났어요.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_expired', 'en'),
+      'That invite code has expired.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_exhausted', 'ko'),
+      '초대 코드의 사용 횟수가 모두 찼어요.'
+    );
+    assert.equal(
+      formatOAuthErrorMessage('cbt_invite_exhausted', 'en'),
+      'That invite code has no uses left.'
+    );
+  });
+
   it('detects social in-app browsers and builds safe external browser links without flagging Chrome/Safari', () => {
     const chromeUa =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';

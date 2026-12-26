@@ -21,7 +21,14 @@ import {
   getStudioSeedImageForGarment,
   resolveManifestSlotAndGlb,
 } from '../shared/garmentTaxonomy.js';
-import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
+import {
+  DEVICE_OWNER_STORAGE_KEY,
+  GUEST_DEVICE_OWNER_ID,
+  getCurrentDeviceMemberId,
+  matchesExpectedDeviceOwner,
+  readStoredDeviceOwnerId,
+  setCurrentDeviceMemberId,
+} from '../services/deviceOwner.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
 const DB_NAME = 'ainventory_offline_v1';
@@ -30,7 +37,18 @@ const STORE_CACHE = 'kv_cache';
 const STORE_QUEUE = 'mutation_queue';
 const DEAD_LETTER_KEY = '__dead_letter_mutations__';
 const USER_SCOPE_STORAGE_KEY = 'ainventory_offline_user_scope';
+const AUTH_TOKEN_STORAGE_KEY = 'ainventory_auth_token';
 const MAX_MUTATION_RETRIES = 5;
+export const AUTH_CONTEXT_CHANGED_MESSAGE = '계정이 바뀌어 저장을 중단했어요.';
+
+export interface OfflineAuthContext {
+  memberId: string;
+  userScope: string;
+  authGeneration: number;
+  authToken?: string;
+  deviceOwnerId?: string;
+  getAuthTokenFn?: () => string;
+}
 
 export interface SyncStateSnapshot {
   isOnline: boolean;
@@ -54,6 +72,8 @@ export type OfflineSendFn = (
 
 export interface FlushQueueOptions {
   isOfflineFn?: () => boolean;
+  getAuthTokenFn?: () => string;
+  isAuthContextValidFn?: (context: OfflineAuthContext) => boolean;
 }
 
 interface CacheRow {
@@ -113,6 +133,7 @@ let idbUnavailableForSession = false;
 const IDB_OP_TIMEOUT_MS = 1000;
 const syncListeners = new Set<SyncStateListener>();
 let memoryUserScope = '';
+let authGeneration = 0;
 const memoryCacheStore = new Map<string, CacheRow>();
 const memoryQueueStore = new Map<number, QueuedMutationRecord>();
 let memoryQueueAutoId = 1;
@@ -145,29 +166,125 @@ function withIdbTimeout<T>(
 }
 
 function readInitialUserScope(): string {
-  if (memoryUserScope) return memoryUserScope;
   try {
     if (typeof localStorage !== 'undefined') {
       const saved = localStorage.getItem(USER_SCOPE_STORAGE_KEY);
-      if (saved) {
-        memoryUserScope = saved;
-        return saved;
-      }
+      return String(saved || '').trim() || 'default';
     }
   } catch {
     // ignore storage read error
   }
-  return 'default';
+  return memoryUserScope || 'default';
 }
 
 export function getOfflineUserScope(): string {
   return readInitialUserScope();
 }
 
+export function getOfflineAuthGeneration(): number {
+  return authGeneration;
+}
+
+export function bumpOfflineAuthGeneration(): number {
+  authGeneration += 1;
+  return authGeneration;
+}
+
+function readStoredAuthTokenFallback(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '';
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return '';
+}
+
+function readStoredDeviceOwnerFallback(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return readStoredDeviceOwnerId(localStorage.getItem(DEVICE_OWNER_STORAGE_KEY));
+    }
+  } catch {
+    // ignore storage read error
+  }
+  return '';
+}
+
+export function captureOfflineAuthContext(
+  overrides?: { getAuthTokenFn?: () => string }
+): OfflineAuthContext {
+  const getAuthTokenFn = overrides?.getAuthTokenFn;
+  return {
+    memberId: getCurrentDeviceMemberId(),
+    userScope: getOfflineUserScope(),
+    authGeneration,
+    authToken: getAuthTokenFn ? getAuthTokenFn() : readStoredAuthTokenFallback(),
+    deviceOwnerId: readStoredDeviceOwnerFallback(),
+    ...(getAuthTokenFn ? { getAuthTokenFn } : {}),
+  };
+}
+
+export function isOfflineAuthContextCurrent(expected: OfflineAuthContext): boolean {
+  if (expected.authGeneration !== authGeneration) return false;
+  const expectedMemberId = readStoredDeviceOwnerId(expected.memberId);
+  const currentMemberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  if (!expectedMemberId || currentMemberId !== expectedMemberId) return false;
+  if (!matchesExpectedDeviceOwner(expectedMemberId)) return false;
+  if (getOfflineUserScope() !== expected.userScope) return false;
+  if (expected.authToken !== undefined) {
+    const currentToken = expected.getAuthTokenFn
+      ? expected.getAuthTokenFn()
+      : readStoredAuthTokenFallback();
+    if (currentToken !== expected.authToken) return false;
+  }
+  if (expected.deviceOwnerId !== undefined) {
+    if (readStoredDeviceOwnerFallback() !== expected.deviceOwnerId) return false;
+  }
+  return true;
+}
+
+export function isOfflineAuthContextSameMember(expected: OfflineAuthContext): boolean {
+  const expectedMemberId = readStoredDeviceOwnerId(expected.memberId);
+  const currentMemberId = readStoredDeviceOwnerId(getCurrentDeviceMemberId());
+  if (!expectedMemberId || currentMemberId !== expectedMemberId) return false;
+  if (!matchesExpectedDeviceOwner(expectedMemberId)) return false;
+  if (expected.deviceOwnerId !== undefined) {
+    if (readStoredDeviceOwnerFallback() !== expected.deviceOwnerId) return false;
+  }
+  if (isRealDeviceMemberId(expectedMemberId)) {
+    const currentScope = getOfflineUserScope();
+    const currentToken = expected.getAuthTokenFn
+      ? expected.getAuthTokenFn()
+      : readStoredAuthTokenFallback();
+    // Sign-out clears the token or resets a cookie scope to default; a same-member refresh keeps a live session.
+    if (expected.authToken && !currentToken) return false;
+    if (
+      expected.userScope.startsWith('cookie_') &&
+      currentScope !== expected.userScope &&
+      !currentToken
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return isOfflineAuthContextCurrent(expected);
+}
+
+function assertOfflineAuthContextCurrent(expected: OfflineAuthContext): void {
+  if (!isOfflineAuthContextCurrent(expected)) {
+    throw new Error(AUTH_CONTEXT_CHANGED_MESSAGE);
+  }
+}
+
 export function setOfflineUserScope(scope: string | null | undefined): void {
   const nextScope = String(scope || '').trim() || 'default';
   const prevScope = readInitialUserScope();
   memoryUserScope = nextScope;
+  if (prevScope !== nextScope) {
+    authGeneration += 1;
+  }
   try {
     if (typeof localStorage !== 'undefined') {
       if (scope) {
@@ -257,12 +374,17 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
+export interface WriteCachedResponseOptions {
+  authContext?: OfflineAuthContext;
+  allowSameMemberRefresh?: boolean;
+}
+
 export async function readCachedResponse<T = Record<string, unknown>>(
   key: string
 ): Promise<T | null> {
   const isDemoKey = key.startsWith('demo:');
-  const activeScope = getOfflineUserScope();
   const idb = await openOfflineDb();
+  const activeScope = getOfflineUserScope();
 
   if (!idb) {
     const row = memoryCacheStore.get(key);
@@ -272,7 +394,6 @@ export async function readCachedResponse<T = Record<string, unknown>>(
       !isDemoKey &&
       row.userScope &&
       row.userScope !== 'default' &&
-      activeScope !== 'default' &&
       row.userScope !== activeScope
     ) {
       return null;
@@ -290,11 +411,11 @@ export async function readCachedResponse<T = Record<string, unknown>>(
         return;
       }
       if (key !== DEAD_LETTER_KEY && !isDemoKey) {
+        const liveScope = getOfflineUserScope();
         if (
           row.userScope &&
           row.userScope !== 'default' &&
-          activeScope !== 'default' &&
-          row.userScope !== activeScope
+          row.userScope !== liveScope
         ) {
           finish(null);
           return;
@@ -309,9 +430,21 @@ export async function readCachedResponse<T = Record<string, unknown>>(
 
 export async function writeCachedResponse(
   key: string,
-  data: unknown
+  data: unknown,
+  options?: WriteCachedResponseOptions
 ): Promise<void> {
+  const expectedAuth = options?.authContext;
+  const isWriteAuthCurrent = (): boolean =>
+    !expectedAuth ||
+    (options?.allowSameMemberRefresh
+      ? isOfflineAuthContextSameMember(expectedAuth)
+      : isOfflineAuthContextCurrent(expectedAuth));
+  if (!isWriteAuthCurrent()) return;
+
   const isDemoKey = key.startsWith('demo:');
+  const idb = await openOfflineDb();
+  if (!isWriteAuthCurrent()) return;
+
   const userScope =
     key === DEAD_LETTER_KEY ? 'system' : isDemoKey ? 'demo' : getOfflineUserScope();
   const row: CacheRow = {
@@ -321,7 +454,6 @@ export async function writeCachedResponse(
     updatedAt: Date.now(),
   };
 
-  const idb = await openOfflineDb();
   if (!idb) {
     memoryCacheStore.set(key, row);
     return;
@@ -511,26 +643,33 @@ async function writeQueueRecordToIdb(
   );
 }
 
-function isRecordForActiveScope(recordScope: string | undefined, activeScope: string): boolean {
-  return !(
-    recordScope &&
-    recordScope !== 'default' &&
-    activeScope !== 'default' &&
-    recordScope !== activeScope
-  );
+function isRealDeviceMemberId(memberId: string | undefined): memberId is string {
+  return Boolean(memberId && memberId !== GUEST_DEVICE_OWNER_ID);
 }
 
 function isQueueRecordEligibleForActiveSession(
   item: QueuedMutationRecord,
   activeScope: string,
-  activeMemberId: string
+  activeMemberId: string,
+  getAuthTokenFn?: () => string
 ): boolean {
-  if (!isRecordForActiveScope(item.userScope, activeScope)) return false;
-  if (item.method === 'PUT' && item.path === '/laundry-basket') {
-    if (item.memberId !== undefined) {
-      return item.memberId === activeMemberId;
-    }
-    return Boolean(item.userScope && item.userScope !== 'default' && item.userScope === activeScope);
+  const recordMemberId = readStoredDeviceOwnerId(item.memberId);
+  const currentMemberId = readStoredDeviceOwnerId(activeMemberId);
+  // 소유자를 알 수 없는 기존 대기열 항목은 보내지 않고 그대로 보관한다.
+  if (!recordMemberId || !currentMemberId) return false;
+  if (recordMemberId !== currentMemberId) return false;
+  if (isRealDeviceMemberId(currentMemberId)) {
+    // 같은 회원이 새 토큰으로 다시 로그인해도 대기 중인 변경사항을 계속 보여 주고 전송한다.
+    return matchesExpectedDeviceOwner(currentMemberId);
+  }
+  const storedOwnerId = readStoredDeviceOwnerFallback();
+  if (storedOwnerId && storedOwnerId !== GUEST_DEVICE_OWNER_ID) return false;
+  const recordScope = String(item.userScope || '').trim() || 'default';
+  const currentScope = String(activeScope || '').trim() || 'default';
+  if (recordScope !== currentScope) return false;
+  if (recordScope === 'default') {
+    const currentToken = getAuthTokenFn ? getAuthTokenFn() : readStoredAuthTokenFallback();
+    if (currentToken) return false;
   }
   return true;
 }
@@ -631,19 +770,22 @@ function mergeQueuedLaundryBody(
 async function tryCoalesceLaundryMutation(
   idb: IDBDatabase | null,
   record: QueuedMutationRecord,
+  authContext: OfflineAuthContext,
   timeoutMs?: number
 ): Promise<boolean> {
   if (record.method !== 'PUT' || record.path !== '/laundry-basket') return false;
   const closet = String(record.body?.closet_owner || '').trim();
-  if (!closet) return false;
+  const recordMemberId = readStoredDeviceOwnerId(record.memberId);
+  if (!closet || !recordMemberId) return false;
   const existing = await readAllQueueRecords(idb);
+  assertOfflineAuthContextCurrent(authContext);
   const match = existing.find(
     (item) =>
       item.id !== undefined &&
       item.method === 'PUT' &&
       item.path === '/laundry-basket' &&
       item.userScope === record.userScope &&
-      (item.memberId ?? '') === (record.memberId ?? '') &&
+      readStoredDeviceOwnerId(item.memberId) === recordMemberId &&
       String(item.body?.closet_owner || '').trim() === closet
   );
   if (!match || match.id === undefined) return false;
@@ -653,6 +795,7 @@ async function tryCoalesceLaundryMutation(
     body: mergeQueuedLaundryBody(match.body, record.body),
     createdAt: record.createdAt,
   };
+  assertOfflineAuthContextCurrent(authContext);
   if (!idb) {
     memoryQueueStore.set(match.id, mergedRecord);
     return true;
@@ -691,15 +834,17 @@ export async function enqueueOfflineMutation(entry: {
   tempId?: number;
   mutationId?: string;
   timeoutMs?: number;
+  authContext?: OfflineAuthContext;
 }): Promise<string> {
   if (isOnlineOnlyCalendarRequest(entry.path, entry.method, entry.body)) {
     throw new Error('연결된 뒤에 기록할 수 있어요.');
   }
+  const authContext = entry.authContext ?? captureOfflineAuthContext();
+  assertOfflineAuthContextCurrent(authContext);
   const mutationId =
     typeof entry.mutationId === 'string' && entry.mutationId.trim()
       ? entry.mutationId.trim()
       : generateClientMutationId();
-  const isLaundryPut = entry.method.toUpperCase() === 'PUT' && entry.path === '/laundry-basket';
   const record: QueuedMutationRecord = {
     mutationId,
     path: entry.path,
@@ -707,14 +852,16 @@ export async function enqueueOfflineMutation(entry: {
     body: entry.body,
     tempId: entry.tempId,
     retryCount: 0,
-    userScope: getOfflineUserScope(),
-    ...(isLaundryPut ? { memberId: getCurrentDeviceMemberId() } : {}),
+    userScope: authContext.userScope,
+    memberId: authContext.memberId,
     createdAt: Date.now(),
   };
 
   const idb = await openOfflineDb();
-  const coalesced = await tryCoalesceLaundryMutation(idb, record, entry.timeoutMs);
+  assertOfflineAuthContextCurrent(authContext);
+  const coalesced = await tryCoalesceLaundryMutation(idb, record, authContext, entry.timeoutMs);
   if (!coalesced) {
+    assertOfflineAuthContextCurrent(authContext);
     if (!idb) {
       const assignedId = memoryQueueAutoId;
       memoryQueueAutoId += 1;
@@ -729,21 +876,58 @@ export async function enqueueOfflineMutation(entry: {
   return mutationId;
 }
 
-export async function getQueuedMutationCount(): Promise<number> {
+async function readEligibleQueuedRecords(): Promise<QueuedMutationRecord[]> {
+  const idb = await openOfflineDb();
+  const rows = await readAllQueueRecords(idb);
   const activeScope = getOfflineUserScope();
   const activeMemberId = getCurrentDeviceMemberId();
-  const idb = await openOfflineDb();
-  if (!idb) {
-    let count = 0;
-    for (const item of memoryQueueStore.values()) {
-      if (isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)) count += 1;
-    }
-    return count;
-  }
-  const rows = await readAllQueueRecords(idb);
   return rows.filter((item) =>
     isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)
-  ).length;
+  );
+}
+
+export async function getQueuedMutationCount(): Promise<number> {
+  return (await readEligibleQueuedRecords()).length;
+}
+
+const GARMENT_WEAR_PATH_RE = /^\/garments\/[^/]+\/wear(?:\/|$)/;
+
+function normalizeQueuePath(rawPath: string): string {
+  const withSlash = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  return withSlash.split('?')[0].split('#')[0];
+}
+
+function getFirstPathSegment(pathname: string): string {
+  const match = /^\/([^/]+)/.exec(pathname);
+  return match ? `/${match[1]}` : '';
+}
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function doesMutationAffectGetPath(mutationPath: string, getPathname: string): boolean {
+  const recordPathname = normalizeQueuePath(mutationPath);
+  const prefix = resolveCachePrefixForMutationPath(recordPathname);
+  if (prefix === null) {
+    const recordSeg = getFirstPathSegment(recordPathname);
+    return Boolean(recordSeg && recordSeg === getFirstPathSegment(getPathname));
+  }
+  if (matchesPathPrefix(getPathname, prefix)) return true;
+  if (
+    GARMENT_WEAR_PATH_RE.test(recordPathname) ||
+    recordPathname.startsWith('/calendar') ||
+    recordPathname.startsWith('/wear-logs')
+  ) {
+    return matchesPathPrefix(getPathname, '/garments') || matchesPathPrefix(getPathname, '/calendar');
+  }
+  return false;
+}
+
+export async function hasQueuedMutationAffectingPath(getPath: string): Promise<boolean> {
+  const getPathname = normalizeQueuePath(getPath);
+  const eligible = await readEligibleQueuedRecords();
+  return eligible.some((item) => doesMutationAffectGetPath(item.path, getPathname));
 }
 
 function rewritePathWithIdMap(path: string, idMap: Map<number, number>): string {
@@ -1044,29 +1228,52 @@ async function runFlushQueuePass(
   options: FlushQueueOptions
 ): Promise<number> {
   const gen = purgeGeneration;
+  const flushAuthContext = captureOfflineAuthContext(
+    options.getAuthTokenFn ? { getAuthTokenFn: options.getAuthTokenFn } : undefined
+  );
+  const isFlushContextCurrent = (): boolean =>
+    gen === purgeGeneration &&
+    isOfflineAuthContextCurrent(flushAuthContext) &&
+    (options.isAuthContextValidFn ? options.isAuthContextValidFn(flushAuthContext) : true);
   const idb = await openOfflineDb();
-  if (gen !== purgeGeneration) return 0;
+  if (!isFlushContextCurrent()) return 0;
   let flushed = 0;
   let deadLettered = 0;
   const idMap = new Map<number, number>();
-  const activeScope = getOfflineUserScope();
-  const activeMemberId = getCurrentDeviceMemberId();
   const deferredIds = new Set<number>();
 
   for (let pass = 0; pass < MAX_FLUSH_DRAIN_PASSES; pass += 1) {
-    if (gen !== purgeGeneration || options.isOfflineFn?.()) break;
+    if (!isFlushContextCurrent()) return flushed;
+    if (options.isOfflineFn?.()) break;
     const items = await readAllQueueRecords(idb);
-    if (gen !== purgeGeneration) return flushed;
+    if (!isFlushContextCurrent()) return flushed;
+    const liveScope = getOfflineUserScope();
+    const liveMemberId = getCurrentDeviceMemberId();
     const eligible = items.filter(
       (item) =>
         !(item.id !== undefined && deferredIds.has(item.id)) &&
-        isQueueRecordEligibleForActiveSession(item, activeScope, activeMemberId)
+        isQueueRecordEligibleForActiveSession(
+          item,
+          liveScope,
+          liveMemberId,
+          flushAuthContext.getAuthTokenFn
+        )
     );
     if (eligible.length === 0) break;
 
     let hitRetryableError = false;
     for (const item of eligible) {
-      if (gen !== purgeGeneration) return flushed;
+      if (!isFlushContextCurrent()) return flushed;
+      if (
+        !isQueueRecordEligibleForActiveSession(
+          item,
+          getOfflineUserScope(),
+          getCurrentDeviceMemberId(),
+          flushAuthContext.getAuthTokenFn
+        )
+      ) {
+        return flushed;
+      }
       const resolvedPath = rewritePathWithIdMap(item.path, idMap);
       const resolvedBody = rewriteBodyWithIdMap(item.body, idMap);
       if (item.method === 'PUT' && item.path === '/laundry-basket') {
@@ -1079,7 +1286,7 @@ async function runFlushQueuePass(
       }
       try {
         const response = await sendFn(resolvedPath, buildFlushSendPayload(item, resolvedBody));
-        if (gen !== purgeGeneration) return flushed;
+        if (!isFlushContextCurrent()) return flushed;
         if (item.method === 'PUT' && item.path === '/laundry-basket') {
           const sentCompletions = collectQueuedLaundryCompletions(resolvedBody || item.body);
           const confirmedIds = extractConfirmedLaundryCompletionIds(response);
@@ -1101,6 +1308,7 @@ async function runFlushQueuePass(
               response?.completions,
               sentCompletions
             );
+            if (!isFlushContextCurrent()) return flushed;
           }
           if (remainingCompletions.length > 0 && item.id !== undefined) {
             const nextBody: Record<string, unknown> = {
@@ -1124,6 +1332,7 @@ async function runFlushQueuePass(
         if (item.id !== undefined) await deleteQueueRecord(idb, item.id);
         flushed += 1;
       } catch (err) {
+        if (!isFlushContextCurrent()) return flushed;
         const outcome = await handleFlushItemError(
           idb,
           item,
@@ -1147,8 +1356,9 @@ async function runFlushQueuePass(
     if (hitRetryableError) break;
   }
 
-  if (gen !== purgeGeneration) return flushed;
+  if (!isFlushContextCurrent()) return flushed;
   const remaining = await getQueuedMutationCount();
+  if (!isFlushContextCurrent()) return flushed;
   notifySyncListeners({
     isOnline: !(options.isOfflineFn?.() ?? false),
     queuedCount: remaining,
@@ -1221,8 +1431,24 @@ export async function applyOptimisticLocalMutation(
   method: string,
   rawBody: unknown,
   shouldQueue = true,
-  mutationId?: string
+  mutationId?: string,
+  authContext?: OfflineAuthContext
 ): Promise<Record<string, unknown>> {
+  const expectedAuth = authContext ?? captureOfflineAuthContext();
+  const ensureAuthCurrent = (): void => {
+    if (shouldQueue || authContext) {
+      assertOfflineAuthContextCurrent(expectedAuth);
+    }
+  };
+  const writeOptimisticCache = async (key: string, data: unknown): Promise<void> => {
+    ensureAuthCurrent();
+    await writeCachedResponse(
+      key,
+      data,
+      shouldQueue || authContext ? { authContext: expectedAuth } : undefined
+    );
+  };
+  ensureAuthCurrent();
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const calPathname = normalizedPath.split('?')[0];
   if (/^\/garments\/[^/?#]+\/life(?:[/?#]|$)/i.test(normalizedPath)) {
@@ -1267,6 +1493,7 @@ export async function applyOptimisticLocalMutation(
     }
     const logId = Number(calPathname.split('/')[2]);
     const existingEntries = await listCacheEntriesByPrefix('/calendar', isDemo);
+    ensureAuthCurrent();
     const existing = findCachedCalendarLog(existingEntries, logId);
     const prevDate = String(existing?.worn_date || '').slice(0, 10);
     const prevStatus = existing ? String(existing.status || 'worn') : 'planned';
@@ -1281,8 +1508,17 @@ export async function applyOptimisticLocalMutation(
   }
   const tempId = upperMethod === 'POST' ? nextTempNegativeId() : undefined;
 
+  ensureAuthCurrent();
   if (shouldQueue) {
-    await enqueueOfflineMutation({ path, method: upperMethod, body, tempId, mutationId });
+    await enqueueOfflineMutation({
+      path,
+      method: upperMethod,
+      body,
+      tempId,
+      mutationId,
+      authContext: expectedAuth,
+    });
+    ensureAuthCurrent();
   }
 
   const cachePrefixKey = (subPath: string) => (isDemo ? `demo:${subPath}` : subPath);
@@ -1335,13 +1571,13 @@ export async function applyOptimisticLocalMutation(
     const entries = await listCacheEntriesByPrefix('/garments', isDemo, closetOwner);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.garments) ? (row.data.garments as GarmentRecord[]) : [];
-      await writeCachedResponse(row.key, {
+      await writeOptimisticCache(row.key, {
         ...row.data,
         garments: [fakeGarment, ...prev],
       });
     }
     if (entries.length === 0) {
-      await writeCachedResponse(
+      await writeOptimisticCache(
         cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
         { garments: [fakeGarment] }
       );
@@ -1361,6 +1597,21 @@ export async function applyOptimisticLocalMutation(
       shoes: 'sneakers',
       accessory: 'bag',
     };
+    const patchableExtraKeys = [
+      'fit_note',
+      'fabric',
+      'fit',
+      'purchase_date',
+      'purchase_store',
+      'product_code',
+      'material_composition',
+      'care_tip',
+      'ownership_scope',
+      'wishlist_url',
+      'garment_details',
+      'has_strap',
+      'bag_carry_style',
+    ] as const;
 
     for (const row of entries) {
       const garments = Array.isArray(row.data?.garments)
@@ -1403,10 +1654,16 @@ export async function applyOptimisticLocalMutation(
           cpw: costPerWear(nextPrice, nextWear),
           offlinePending: shouldQueue,
         };
+        const nextRecord = next as unknown as Record<string, unknown>;
+        for (const key of patchableExtraKeys) {
+          if (body[key] !== undefined) {
+            nextRecord[key] = body[key];
+          }
+        }
         updatedGarment = next;
         return next;
       });
-      await writeCachedResponse(row.key, { ...row.data, garments: nextGarments });
+      await writeOptimisticCache(row.key, { ...row.data, garments: nextGarments });
     }
     return { garment: updatedGarment, offlineQueued: shouldQueue };
   }
@@ -1414,7 +1671,7 @@ export async function applyOptimisticLocalMutation(
   // 1c. POST /garments/:id/wear
   if (/^\/garments\/-?\d+\/wear$/.test(path) && upperMethod === 'POST') {
     const garmentId = Number(path.split('/')[2]);
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = localToday;
     const entries = await listCacheEntriesByPrefix('/garments', isDemo);
     let updatedGarment: GarmentRecord | null = null;
 
@@ -1436,7 +1693,7 @@ export async function applyOptimisticLocalMutation(
         updatedGarment = next;
         return next;
       });
-      await writeCachedResponse(row.key, { ...row.data, garments: nextGarments });
+      await writeOptimisticCache(row.key, { ...row.data, garments: nextGarments });
     }
     return { garment: updatedGarment, offlineQueued: shouldQueue };
   }
@@ -1449,7 +1706,7 @@ export async function applyOptimisticLocalMutation(
       const garments = Array.isArray(row.data?.garments)
         ? (row.data.garments as GarmentRecord[])
         : [];
-      await writeCachedResponse(row.key, {
+      await writeOptimisticCache(row.key, {
         ...row.data,
         garments: garments.filter((g) => Number(g.id) !== garmentId),
       });
@@ -1482,10 +1739,10 @@ export async function applyOptimisticLocalMutation(
     const entries = await listCacheEntriesByPrefix('/outfits', isDemo, closetOwner);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.outfits) ? row.data.outfits : [];
-      await writeCachedResponse(row.key, { ...row.data, outfits: [newOutfit, ...prev] });
+      await writeOptimisticCache(row.key, { ...row.data, outfits: [newOutfit, ...prev] });
     }
     if (entries.length === 0) {
-      await writeCachedResponse(
+      await writeOptimisticCache(
         cachePrefixKey(`/outfits?closet=${encodeURIComponent(closetOwner)}`),
         { outfits: [newOutfit] }
       );
@@ -1501,7 +1758,7 @@ export async function applyOptimisticLocalMutation(
       const prev = Array.isArray(row.data?.outfits)
         ? (row.data.outfits as Array<{ id: number }>)
         : [];
-      await writeCachedResponse(row.key, {
+      await writeOptimisticCache(row.key, {
         ...row.data,
         outfits: prev.filter((o) => Number(o.id) !== outfitId),
       });
@@ -1547,10 +1804,10 @@ export async function applyOptimisticLocalMutation(
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo, closetOwner);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs) ? row.data.logs : [];
-      await writeCachedResponse(row.key, { ...row.data, logs: [logRow, ...prev] });
+      await writeOptimisticCache(row.key, { ...row.data, logs: [logRow, ...prev] });
     }
     if (entries.length === 0) {
-      await writeCachedResponse(
+      await writeOptimisticCache(
         cachePrefixKey(`/calendar?closet=${encodeURIComponent(closetOwner)}`),
         { logs: [logRow] }
       );
@@ -1563,6 +1820,9 @@ export async function applyOptimisticLocalMutation(
     const logId = Number(calPathname.split('/')[2]);
     let updatedStatus =
       body.status === 'planned' || body.status === 'worn' ? body.status : 'worn';
+    const nextItemIds = Array.isArray(body.item_ids) ? body.item_ids.map(Number) : null;
+    const garmentCaches =
+      nextItemIds !== null ? await listCacheEntriesByPrefix('/garments', isDemo) : [];
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs)
@@ -1579,9 +1839,45 @@ export async function applyOptimisticLocalMutation(
             ? String(body.worn_date).trim()
             : l.worn_date;
         updatedStatus = rowStatus;
-        return { ...l, status: rowStatus, worn_date: rowDate };
+        const next: Record<string, unknown> = {
+          ...l,
+          status: rowStatus,
+          worn_date: rowDate,
+          offlinePending: shouldQueue,
+        };
+        if (body.outfit_id !== undefined) {
+          next.outfit_id = body.outfit_id ? Number(body.outfit_id) : null;
+        }
+        if (nextItemIds !== null) {
+          const rowCloset = String(l.closet_owner || '').trim() || undefined;
+          const allItems = garmentCaches
+            .filter((c) => matchesTargetClosetQuery(c.key, rowCloset))
+            .flatMap((c) =>
+              Array.isArray(c.data?.garments) ? (c.data.garments as GarmentRecord[]) : []
+            );
+          const byId = new Map(allItems.map((g) => [Number(g.id), g]));
+          const existingById = new Map(
+            (Array.isArray(l.items) ? (l.items as Array<Record<string, unknown>>) : [])
+              .filter((it) => it && typeof it === 'object')
+              .map((it): [number, Record<string, unknown>] => [Number(it.id), it])
+          );
+          next.item_ids = nextItemIds;
+          next.items = nextItemIds
+            .map((gid) => byId.get(gid) ?? existingById.get(gid))
+            .filter(Boolean);
+        }
+        if (body.weather_summary !== undefined) {
+          next.weather_summary = String(body.weather_summary || '');
+        }
+        if (body.temp_c !== undefined) {
+          next.temp_c = body.temp_c ?? null;
+        }
+        if (body.note !== undefined) {
+          next.note = String(body.note || '');
+        }
+        return next;
       });
-      await writeCachedResponse(row.key, { ...row.data, logs: nextLogs });
+      await writeOptimisticCache(row.key, { ...row.data, logs: nextLogs });
     }
     return { ok: true, status: updatedStatus, offlineQueued: shouldQueue };
   }
@@ -1594,7 +1890,7 @@ export async function applyOptimisticLocalMutation(
       const prev = Array.isArray(row.data?.logs)
         ? (row.data.logs as Array<{ id: number }>)
         : [];
-      await writeCachedResponse(row.key, {
+      await writeOptimisticCache(row.key, {
         ...row.data,
         logs: prev.filter((l) => Number(l.id) !== logId),
       });
@@ -1605,7 +1901,7 @@ export async function applyOptimisticLocalMutation(
   // 4. POST /packing-lists (Canonical PackingListItem schema: { key, garment_id, name, category, image_url, qty, checked })
   if (path === '/packing-lists' && upperMethod === 'POST') {
     const id = tempId!;
-    const start = String(body.start_date || new Date().toISOString().slice(0, 10));
+    const start = String(body.start_date || localToday);
     const end = String(body.end_date || start);
     const owner = String(body.closet_owner || body.owner || (isDemo ? 'sample' : 'husband'));
     const destination = String(body.destination || '서울');
@@ -1666,10 +1962,10 @@ export async function applyOptimisticLocalMutation(
     const entries = await listCacheEntriesByPrefix('/packing-lists', isDemo, owner);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.lists) ? (row.data.lists as PackingListRecord[]) : [];
-      await writeCachedResponse(row.key, { ...row.data, lists: [newList, ...prev] });
+      await writeOptimisticCache(row.key, { ...row.data, lists: [newList, ...prev] });
     }
     if (entries.length === 0) {
-      await writeCachedResponse(
+      await writeOptimisticCache(
         cachePrefixKey(`/packing-lists?closet=${encodeURIComponent(owner)}`),
         { lists: [newList] }
       );
@@ -1696,7 +1992,7 @@ export async function applyOptimisticLocalMutation(
         updatedItems = nextItems;
         return { ...lst, items: nextItems };
       });
-      await writeCachedResponse(row.key, { ...row.data, lists });
+      await writeOptimisticCache(row.key, { ...row.data, lists });
     }
     return { ok: true, items: updatedItems, offlineQueued: shouldQueue };
   }
@@ -1709,7 +2005,7 @@ export async function applyOptimisticLocalMutation(
       const prevLists = Array.isArray(row.data?.lists)
         ? (row.data.lists as PackingListRecord[])
         : [];
-      await writeCachedResponse(row.key, {
+      await writeOptimisticCache(row.key, {
         ...row.data,
         lists: prevLists.filter((lst) => Number(lst.id) !== listId),
       });
@@ -1726,7 +2022,7 @@ export async function applyOptimisticLocalMutation(
       const prev = Array.isArray(row.data?.history)
         ? (row.data.history as Array<Record<string, unknown>>)
         : [];
-      await writeCachedResponse(row.key, {
+      await writeOptimisticCache(row.key, {
         ...row.data,
         history: prev.map((c) => (Number(c.id) === checkId ? { ...c, decision } : c)),
       });
@@ -1737,67 +2033,106 @@ export async function applyOptimisticLocalMutation(
   return { ok: true, offlineQueued: shouldQueue };
 }
 
+export interface PurgeAllLocalUserDataOptions {
+  isTarget?: () => boolean;
+}
+
+const LOCAL_PURGE_WAIT_MS = 10_000;
+const LOCAL_PURGE_LOCK = 'ainventory-local-purge';
+let pendingLocalPurge: Promise<void> | null = null;
+
+function getWebLocks(): LockManager | null {
+  return (typeof navigator !== 'undefined' && navigator.locks) || null;
+}
+
+/**
+ * A sign-in waits here, so that clearing a deleted member's data never runs into the next member.
+ * The lock covers other tabs. Answers false when the clearing has not ended after 10 s: then the
+ * sign-in must not be sent.
+ */
+export async function waitForLocalPurge(): Promise<boolean> {
+  const locks = getWebLocks();
+  const pending = pendingLocalPurge;
+  if (!pending && !locks) return true;
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      resolve(false);
+    }, LOCAL_PURGE_WAIT_MS);
+  });
+  const cleared = (async (): Promise<boolean> => {
+    if (pending) await pending;
+    if (locks) {
+      try {
+        await locks.request(
+          LOCAL_PURGE_LOCK,
+          { mode: 'shared', signal: abort.signal },
+          async () => undefined
+        );
+      } catch {
+        // Aborted by the timeout, or locks are not allowed here: this tab's own wait still counts.
+      }
+    }
+    return true;
+  })();
+  try {
+    return await Promise.race([cleared, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Requirement 10.a: Immediate, complete local data purge upon account deletion.
- * Explicitly clears both object stores BEFORE closing & deleting the database so even if
- * `deleteDatabase` is temporarily blocked by another open handle, zero user data remains.
+ * Loads the media helper first, checks `isTarget` before mutating state, clears synchronous
+ * session/memory/storage state in one uninterrupted stretch, then awaits media and IndexedDB
+ * cleanup only while no new member has signed in since that signed-out snapshot.
  */
-export async function purgeAllLocalUserData(): Promise<void> {
+export function purgeAllLocalUserData(
+  options?: PurgeAllLocalUserDataOptions
+): Promise<{ finished: boolean }> {
+  const locks = getWebLocks();
+  const run: Promise<{ finished: boolean }> = locks
+    ? Promise.resolve(locks.request(LOCAL_PURGE_LOCK, () => runLocalPurge(options)))
+    : runLocalPurge(options);
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  pendingLocalPurge = settled;
+  void settled.then(() => {
+    if (pendingLocalPurge === settled) pendingLocalPurge = null;
+  });
+  return run;
+}
+
+async function runLocalPurge(
+  options?: PurgeAllLocalUserDataOptions
+): Promise<{ finished: boolean }> {
+  // (i) Load the dynamic import before touching any state.
+  let deviceMemberData: typeof import('../services/deviceMemberData.ts') | null = null;
+  try {
+    deviceMemberData = await import('../services/deviceMemberData.ts');
+  } catch {
+    // 기기 미디어 정리 모듈 로드 실패로 나머지 로컬 삭제가 중단되지 않게 한다.
+  }
+
+  // (ii) Abort untouched when the caller says the target account is no longer active.
+  if (options?.isTarget && !options.isTarget()) {
+    return { finished: false };
+  }
+
+  // (iii) Synchronous stretch (no await): detach from the deleted member and wipe memory/storage.
   purgeGeneration += 1;
+  authGeneration += 1;
   memoryUserScope = 'default';
   memoryCacheStore.clear();
   memoryQueueStore.clear();
   memoryQueueAutoId = 1;
   activeFlushPromise = null;
-  try {
-    const idb = await openOfflineDb();
-    if (idb) {
-      await new Promise<void>((resolve) => {
-        try {
-          const tx = idb.transaction([STORE_CACHE, STORE_QUEUE], 'readwrite');
-          tx.objectStore(STORE_CACHE).clear();
-          tx.objectStore(STORE_QUEUE).clear();
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-          tx.onabort = () => resolve();
-        } catch {
-          resolve();
-        }
-      });
-      idb.close();
-    }
-    dbPromise = null;
-    idbUnavailableForSession = false;
-    if (typeof indexedDB !== 'undefined') {
-      await new Promise<void>((resolve) => {
-        try {
-          const delReq = indexedDB.deleteDatabase(DB_NAME);
-          delReq.onsuccess = () => resolve();
-          delReq.onerror = () => resolve();
-          delReq.onblocked = () => resolve();
-        } catch {
-          resolve();
-        }
-      });
-    }
-  } catch {
-    dbPromise = null;
-    idbUnavailableForSession = false;
-  }
-
-  try {
-    // 순환 참조를 피하기 위해 동적 임포트로 기기 회원 미디어를 먼저 비운다.
-    const {
-      GUEST_DEVICE_OWNER_ID,
-      purgeDeviceMemberMedia,
-      setCurrentDeviceMemberId,
-    } = await import('../services/deviceMemberData.ts');
-    setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
-    await purgeDeviceMemberMedia();
-  } catch {
-    // 기기 미디어 정리 오류로 나머지 로컬 삭제가 중단되지 않게 한다.
-  }
-
+  setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
   try {
     if (typeof localStorage !== 'undefined') {
       const keysToRemove: string[] = [];
@@ -1814,7 +2149,74 @@ export async function purgeAllLocalUserData(): Promise<void> {
     // ignore storage clear error
   }
 
+  // (iv) Snapshot signed-out state so late async steps never wipe a newly signed-in member.
+  // If another member signs in before the async cleanups complete, we return { finished: false }
+  // and may leave uncompleted media stores (face memory, garment drafts, cached VTON slices)
+  // or ainventory_offline_v1 rows on the device (still isolated by userScope/memberId).
+  const signedOutPurgeGen = purgeGeneration;
+  const signedOutContext = captureOfflineAuthContext();
+  const isStillSignedOut = (): boolean =>
+    purgeGeneration === signedOutPurgeGen &&
+    isOfflineAuthContextCurrent(signedOutContext);
+
+  if (!isStillSignedOut()) {
+    return { finished: false };
+  }
+
+  if (deviceMemberData) {
+    try {
+      await deviceMemberData.purgeDeviceMemberMedia();
+    } catch {
+      // 기기 미디어 정리 오류로 나머지 로컬 삭제가 중단되지 않게 한다.
+    }
+  }
+
+  if (!isStillSignedOut()) {
+    return { finished: false };
+  }
+
+  // Both stores are emptied, twice if the first try fails. No deleteDatabase: a blocked one stays queued
+  // in the browser, can't be cancelled, and would later take the rows of the next member.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let cleared = false;
+    try {
+      const idb = await openOfflineDb();
+      if (!isStillSignedOut()) {
+        return { finished: false };
+      }
+      if (!idb) break;
+      cleared = await new Promise<boolean>((resolve) => {
+        try {
+          const tx = idb.transaction([STORE_CACHE, STORE_QUEUE], 'readwrite');
+          tx.objectStore(STORE_CACHE).clear();
+          tx.objectStore(STORE_QUEUE).clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+      if (!isStillSignedOut()) {
+        return { finished: false };
+      }
+      idb.close();
+    } catch {
+      if (!isStillSignedOut()) {
+        return { finished: false };
+      }
+    }
+    dbPromise = null;
+    idbUnavailableForSession = false;
+    if (cleared) break;
+  }
+
+  if (!isStillSignedOut()) {
+    return { finished: false };
+  }
+
   notifySyncListeners({ isOnline: true, queuedCount: 0, flushed: 0 });
+  return { finished: true };
 }
 
 export const getOfflineQueueCount = getQueuedMutationCount;
