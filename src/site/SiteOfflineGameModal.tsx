@@ -39,9 +39,11 @@ export default function SiteOfflineGameModal({
 
   const isOverlayActive = isOpen || isPlayingInline;
   const onDismissRef = useRef(onDismiss);
+  const onExitRef = useRef(onExitInline);
   useEffect(() => {
     onDismissRef.current = onDismiss;
-  }, [onDismiss]);
+    onExitRef.current = onExitInline;
+  }, [onDismiss, onExitInline]);
 
   useEffect(() => {
     if (!isOverlayActive) return undefined;
@@ -76,7 +78,15 @@ export default function SiteOfflineGameModal({
     if (!isPlayingInline) return undefined;
     const layer = registerModalLayer(MODAL_LAYER_PRIORITY.offline, () => gameRef.current);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (layer.isTop() && gameRef.current) trapFocusInContainer(e, gameRef.current);
+      if (!layer.isTop() || !gameRef.current) return;
+      // Until the game is here, nothing else answers Escape.
+      if (e.key === 'Escape' && gameRef.current.querySelector('.site-offline-loading')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onExitRef.current();
+        return;
+      }
+      trapFocusInContainer(e, gameRef.current);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
@@ -96,6 +106,9 @@ export default function SiteOfflineGameModal({
                 <p className="site-offline-loading">
                   {lang === 'ko' ? 'APPLE 10 // 3D 준비 중…' : 'Loading APPLE 10 // 3D…'}
                 </p>
+                <button type="button" className="site-offline-route-btn" onClick={onExitInline}>
+                  {lang === 'ko' ? '그만두기' : 'Cancel'}
+                </button>
               </div>
             </div>
           </div>

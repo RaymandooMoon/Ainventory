@@ -399,6 +399,21 @@ describe('Newsletter Client Double Opt-In Resilience, CSV Export & Cloudflare Wo
       }
     };
     assert.deepEqual(await saveWith(() => {}), { ok: true, status: 'offline_saved', email });
+    // A page without a server only clears this device, and says so; what could not be cleared is a failure.
+    const removeWith = async (removeItem: () => void) => {
+      const kept = { getItem: () => null, setItem: () => {}, removeItem };
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true, writable: true, value: { localStorage: kept, sessionStorage: kept },
+      });
+      try {
+        return await unsubscribeFromNewsletter(email, { hostnameOverride: 'example.github.io', envOverride: { VITE_STATIC_STANDALONE: '1' } });
+      } finally {
+        if (descriptor) Object.defineProperty(globalThis, 'window', descriptor);
+        else delete (globalThis as { window?: unknown }).window;
+      }
+    };
+    assert.deepEqual(await removeWith(() => {}), { ok: true, status: 'device_only' });
+    assert.deepEqual(await removeWith(() => { throw new Error('SecurityError'); }), { ok: false, code: 'DEVICE_STORAGE_FAILED' });
     assert.deepEqual(await saveWith(() => { throw new Error('QuotaExceededError'); }), { ok: false, code: 'DEVICE_STORAGE_FAILED' });
   });
 });

@@ -490,6 +490,8 @@ export function AboutStageHud({
     investorCallRef.current = request;
     const locked = await request;
     if (locked) {
+      // What was asked for while the lock was on its way is out of date as well.
+      investorAccessRef.current += 1;
       setInvestorBrief(null);
     } else {
       setInvestorUnlockError(getInvestorLockError(lang));

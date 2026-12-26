@@ -63,7 +63,7 @@ import SiteStartHud from './SiteStartHud.tsx';
 import type { SiteSnowHandle } from './snow/SiteSnowLayer.tsx';
 import { createLogoWaveLink } from '../components/auth/logoWaveLink.ts';
 import SiteHeroLogo from './heroLogo/SiteHeroLogo.tsx';
-import { HERO_LOGO_SHOWN, heroLogoPlace, heroLogoSnow } from './heroLogo/heroLogoPlace.ts';
+import { heroLogoPlace, heroLogoSnow } from './heroLogo/heroLogoPlace.ts';
 import {
   HERO_LOGO_SNOW_WAIT_MS,
   glassOverlayMayRun,
@@ -737,7 +737,7 @@ export default function AinvtrySiteApp() {
   }, [stageTracker]);
 
   const copy = SITE_COPY[lang];
-  const heroLogoAt = HERO_LOGO_SHOWN && !isIrCoverEmbed ? heroLogoPlace(lang) : null;
+  const heroLogoAt = heroLogoPlace(lang);
   const snowExpected = !isIrCoverEmbed && snowLevel > 0;
   const heroLogoCanStart =
     !isIrCoverEmbed && heroLogoMayStart({ baseFrame, snowExpected, snowRenderer, snowWaitOver });
@@ -750,7 +750,7 @@ export default function AinvtrySiteApp() {
       logoHolds: heroLogoHolds,
     })
   );
-  const heroLogo = heroLogoAt ? (
+  const heroLogo = (
     <span className="site-hero-logo-line">
       {heroLogoAt === 'below' && ' '}
       <SiteHeroLogo
@@ -766,9 +766,9 @@ export default function AinvtrySiteApp() {
       />
       {heroLogoAt === 'above' && ' '}
     </span>
-  ) : null;
+  );
   // The first screen shows one logo at a time: the small one of the header waits for the other stages.
-  const brandPillHidden = heroLogoAt !== null && activeStage === 'hero';
+  const brandPillHidden = !isIrCoverEmbed && activeStage === 'hero';
   // A snow layer that comes back later (the season, the weather) decides anew what it draws with.
   useEffect(() => {
     if (!snowExpected) setSnowRenderer('pending');
@@ -1881,7 +1881,7 @@ export default function AinvtrySiteApp() {
                       )}
                     </h1>
                   ) : (
-                    <h1 className="site-landing-title" data-logo={heroLogoAt ?? undefined}>
+                    <h1 className="site-landing-title" data-logo={heroLogoAt}>
                       {heroLogoAt === 'above' && heroLogo}
                       {(() => {
                         const lead = copy.hero.titleLead;
@@ -1906,12 +1906,6 @@ export default function AinvtrySiteApp() {
                         );
                       })()}
                       {heroLogoAt === 'below' && heroLogo}
-                      {lang === 'en' && !heroLogoAt && (
-                        <>
-                          {' '}
-                          <span className="site-hero-title-highlight">{copy.hero.titleAccent}</span>
-                        </>
-                      )}
                     </h1>
                   )}
 

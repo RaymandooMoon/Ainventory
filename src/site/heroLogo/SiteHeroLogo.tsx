@@ -20,12 +20,8 @@ export const HERO_LOGO_BACK = { dark: '#000000', light: '#f6f3ec' } as const;
  */
 export const HERO_LOGO_SIZES = 'min(77vw, 523px)';
 
-/** The small still is the one of the app's start screen; the page adds one for sharp screens. */
-export const HERO_LOGO_STILL_PATH = '/assets/logo3d-hero/v1/';
-const smallStill = (ground: 'dark' | 'light') =>
-  withPublicBaseUrl(`${START_LOGO_BASE_PATH}first-${ground}-680.webp`);
-const largeStill = (ground: 'dark' | 'light') =>
-  withPublicBaseUrl(`${HERO_LOGO_STILL_PATH}first-${ground}-1220.webp`);
+const stillUrl = (ground: Ground, width: 680 | 1220) =>
+  withPublicBaseUrl(`${START_LOGO_BASE_PATH}first-${ground}-${width}.webp`);
 
 // `?logo3d=1` lets the logo move where a graphics chip is missing (test browsers). Read once.
 const LOGO_FORCED = typeof window !== 'undefined' && isStartLogoForced(window.location.search);
@@ -37,16 +33,6 @@ function rememberedSlow(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Loses the contexts of the canvases that stand in the logo now, also when they have left the page since. */
-function holdContexts(host: HTMLElement): () => void {
-  const canvases = Array.from(host.querySelectorAll('canvas'));
-  return () => {
-    for (const canvas of canvases) {
-      canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
-    }
-  };
 }
 
 type Ground = 'dark' | 'light';
@@ -145,7 +131,6 @@ export default function SiteHeroLogo({
       }),
       whenIdle: (task) => scheduleIdleTask(task, 900),
       waveLink,
-      holdContexts,
       onGiveUp: () => setGaveUp(true),
     });
     sessionRef.current = session;
@@ -175,8 +160,8 @@ export default function SiteHeroLogo({
             alt=""
             width={1220}
             height={526}
-            src={largeStill(of)}
-            srcSet={`${smallStill(of)} 680w, ${largeStill(of)} 1220w`}
+            src={stillUrl(of, 1220)}
+            srcSet={`${stillUrl(of, 680)} 680w, ${stillUrl(of, 1220)} 1220w`}
             sizes={HERO_LOGO_SIZES}
             loading="eager"
             decoding="async"

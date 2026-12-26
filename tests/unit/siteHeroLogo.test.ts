@@ -7,11 +7,7 @@ import {
   createHeroLogoSession,
   type HeroLogoSessionDeps,
 } from '../../src/site/heroLogo/heroLogoSession.ts';
-import {
-  heroLogoPlace,
-  heroLogoSnow,
-  isHeroLogoAddress,
-} from '../../src/site/heroLogo/heroLogoPlace.ts';
+import { heroLogoPlace, heroLogoSnow } from '../../src/site/heroLogo/heroLogoPlace.ts';
 import {
   SITE_WEBGL_CONTEXT_LIMIT,
   countSiteWebglHolders,
@@ -197,30 +193,9 @@ test('stopping takes the canvas down once and unhooks the waves', async () => {
   assert.equal(session.mounted, false);
 });
 
-test('the context goes with the logo, also while it is still being built', async () => {
-  const host = {};
-  const order: string[] = [];
-  const { deps, mod, runIdle } = sessionDeps({
-    host: () => host,
-    holdContexts: (on) => {
-      assert.equal(on, host);
-      order.push(`held after ${mod.logos[0].calls.length} calls`);
-      return () => order.push(`lost after ${mod.logos[0].calls.join()}`);
-    },
-  });
-  const session = createHeroLogoSession(deps);
-  session.stop();
-  assert.deepEqual(order, [], 'nothing stands there before the mount');
-  const second = createHeroLogoSession(deps);
-  second.start();
-  runIdle();
-  await tick();
-  second.stop();
-  assert.deepEqual(order, ['held after 0 calls', 'lost after destroy']);
-
-  // The page gives the place back only after that.
-  const logo = read('src/site/heroLogo/SiteHeroLogo.tsx');
-  assert.match(logo, /getExtension\('WEBGL_lose_context'\)\?\.loseContext\(\)/);
+test('a logo that leaves while it is being built gives its context back at once', () => {
+  const module = read('src/shared/logo3d/logo3d.js');
+  assert.match(module, /else if \(logo\) \{ logo\.gone = true; logo\.renderer\.forceContextLoss\(\);/);
 });
 
 test('a session stopped before its code arrives never mounts', async () => {
@@ -303,20 +278,14 @@ test('a logo that cannot be fetched or built leaves the picture and gives its pl
   assert.equal(b.mounted, false);
 });
 
-test('the big logo shows on its own address only, under the English title and above the Korean one', () => {
-  assert.equal(isHeroLogoAddress('?logo=big&lang=ko'), true);
-  for (const search of ['', '?logo=', '?logo=small', '?lang=ko', '?logo3d=1']) {
-    assert.equal(isHeroLogoAddress(search), false, search);
-  }
+test('the big logo stands under the English title and above the Korean one, and speaks for the brand', () => {
   assert.equal(heroLogoPlace('en'), 'below');
   assert.equal(heroLogoPlace('ko'), 'above');
   assert.equal(SITE_COPY.en.hero.titleAccent, 'iNVTRY');
 
   const app = read('src/site/AinvtrySiteApp.tsx');
   assert.match(app, /label=\{copy\.hero\.titleAccent\}/);
-  // Without the address the page keeps its written brand word and its header logo.
-  assert.match(app, /lang === 'en' && !heroLogoAt && \(/);
-  assert.match(app, /const brandPillHidden = heroLogoAt !== null && activeStage === 'hero';/);
+  assert.match(app, /const brandPillHidden = !isIrCoverEmbed && activeStage === 'hero';/);
   assert.match(app, /data-marble-target=\{brandPillHidden \? undefined : 'true'\}/);
 });
 

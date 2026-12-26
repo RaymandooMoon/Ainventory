@@ -140,6 +140,7 @@ export type NewsletterUnsubscribeResult =
         | 'INVALID_EMAIL'
         | 'INVALID_UNSUBSCRIBE_SIGNATURE'
         | 'RATE_LIMITED'
+        | 'DEVICE_STORAGE_FAILED'
         | 'SERVER_ERROR';
       readonly error?: string;
       readonly errorEn?: string;
@@ -308,12 +309,14 @@ function isSubscribedStatus(status: unknown): status is 'subscribed' | 'already_
   return status === 'subscribed' || status === 'already_subscribed';
 }
 
-export function clearStoredNewsletterSubscription(): void {
-  if (typeof window === 'undefined') return;
+/** False when the browser would not let the device's copy be removed. */
+export function clearStoredNewsletterSubscription(): boolean {
+  if (typeof window === 'undefined') return true;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    return true;
   } catch {
-    // Ignore storage errors
+    return false;
   }
 }
 
@@ -359,12 +362,14 @@ export function writePendingNewsletterVerification(pending: PendingNewsletterVer
   }
 }
 
-export function clearPendingNewsletterVerification(): void {
-  if (typeof window === 'undefined') return;
+/** False when the browser would not let the device's copy be removed. */
+export function clearPendingNewsletterVerification(): boolean {
+  if (typeof window === 'undefined') return true;
   try {
     window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+    return true;
   } catch {
-    // Ignore sessionStorage errors
+    return false;
   }
 }
 
@@ -798,8 +803,10 @@ export async function unsubscribeFromNewsletter(
     options?.hostnameOverride
   );
   const finish = (status: 'unsubscribed' | 'device_only'): NewsletterUnsubscribeResult => {
-    clearStoredNewsletterSubscription();
-    clearPendingNewsletterVerification();
+    const removed = [clearStoredNewsletterSubscription(), clearPendingNewsletterVerification()];
+    if (status === 'device_only' && removed.includes(false)) {
+      return { ok: false, code: 'DEVICE_STORAGE_FAILED' };
+    }
     return { ok: true, status };
   };
   if (isStaticOnly) return finish('device_only');

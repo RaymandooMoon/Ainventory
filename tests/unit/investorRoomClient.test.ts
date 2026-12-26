@@ -140,6 +140,7 @@ describe('Investor Data Room brief fetch & lock helpers', () => {
     const unlock = hud.split('const handleInvestorUnlockSubmit')[1].split('const handleInvestorLock')[0];
     assert.ok(unlock.indexOf('const access = investorAccessRef.current;') < unlock.indexOf("fetch('/api/investor/unlock'"));
     assert.match(unlock, /if \(!res \|\| access !== investorAccessRef\.current\) return;/);
+    assert.equal(lock.split('investorAccessRef.current += 1').length, 3, 'before the call and once it is locked');
     // One at a time: a session opened late would outlive the lock.
     assert.match(unlock, /investorCallRef\.current\.then\(/);
     assert.match(lock, /investorCallRef\.current\.then\(\(\) => lockInvestorSession\(\)\)/);
