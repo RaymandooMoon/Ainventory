@@ -18,6 +18,27 @@ export interface CloudEconomyRemoteState {
   version?: number;
   synced?: boolean;
   _fromOfflineCache?: boolean;
+  offlineQueued?: boolean;
+}
+
+export interface CloudEconomyResponseLike {
+  readonly state?: CloudEconomyRemoteState | null;
+  readonly economy?: CloudEconomyRemoteState | null;
+  readonly _fromOfflineCache?: boolean;
+  readonly offlineQueued?: boolean;
+}
+
+export function isOfflineEconomyResponse(
+  res: CloudEconomyResponseLike | null | undefined
+): boolean {
+  if (!res || typeof res !== 'object') return false;
+  const nested = res.state || res.economy;
+  return (
+    res._fromOfflineCache === true ||
+    res.offlineQueued === true ||
+    nested?._fromOfflineCache === true ||
+    nested?.offlineQueued === true
+  );
 }
 
 export interface CloudEconomySyncPayload {
@@ -108,7 +129,7 @@ export function mergeRemoteEconomyState(
   remote: CloudEconomyRemoteState | null | undefined
 ): StageEconomyState {
   const normLocal = normalizeEconomyState(local);
-  if (!remote || remote._fromOfflineCache || !remote.synced) {
+  if (!remote || remote._fromOfflineCache || remote.offlineQueued || !remote.synced) {
     return normLocal;
   }
 
@@ -146,6 +167,6 @@ export function shouldPushMergedEconomyToCloud(
   _merged: StageEconomyState,
   remote: CloudEconomyRemoteState | null | undefined
 ): boolean {
-  if (remote?._fromOfflineCache) return false;
+  if (remote?._fromOfflineCache || remote?.offlineQueued) return false;
   return !remote || !remote.synced;
 }
