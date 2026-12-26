@@ -421,19 +421,11 @@ export async function unregisterPushOnLogout(
       ? rawTimeout
       : PUSH_LOGOUT_TIMEOUT_MS;
 
-  // Mark signed out before cleanup starts so lookup throws or timeouts never leave notices enabled.
-  const preMark = await writePushSignedOutState({
-    caches: deps.caches,
-    indexedDB: deps.indexedDB,
-    endpoint: null,
-    userId: user?.id ?? null,
-  });
-  let markSaved = preMark.saved;
-  let storageAttempted = preMark.storageAttempted;
-
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timerId: ReturnType<typeof setTimeout> | undefined;
   let didTimeout = false;
+  let markSaved = false;
+  let storageAttempted = false;
   let knownEndpoint = '';
   let confirmedNoSubscription = false;
 
@@ -446,67 +438,65 @@ export async function unregisterPushOnLogout(
     }, timeoutMs);
   });
 
-  const cleanupTask = (async (): Promise<'done'> => {
+  // One deadline covers the entire sequence (mark, cleanup, clearing/refining).
+  const fullSequenceTask = (async (): Promise<'done'> => {
+    const preMark = await writePushSignedOutState({
+      caches: deps.caches,
+      indexedDB: deps.indexedDB,
+      endpoint: null,
+      userId: user?.id ?? null,
+    });
+    markSaved = preMark.saved;
+    storageAttempted = preMark.storageAttempted;
+    if (didTimeout) return 'done';
+
     const registration = await (typeof serviceWorker.getRegistration === 'function'
       ? serviceWorker.getRegistration()
       : serviceWorker.ready);
     if (didTimeout) return 'done';
     if (!registration || !registration.pushManager) {
       confirmedNoSubscription = true;
-      return 'done';
-    }
-    if (typeof registration.pushManager.getSubscription !== 'function') {
-      return 'done';
-    }
+    } else if (typeof registration.pushManager.getSubscription === 'function') {
+      const subscription = await registration.pushManager.getSubscription();
+      if (didTimeout) return 'done';
+      if (!subscription) {
+        confirmedNoSubscription = true;
+      } else {
+        result.attempted = true;
+        const endpoint = readSubscriptionEndpoint(subscription);
+        knownEndpoint = endpoint;
 
-    const subscription = await registration.pushManager.getSubscription();
-    if (didTimeout) return 'done';
-    if (!subscription) {
-      confirmedNoSubscription = true;
-      return 'done';
-    }
+        // Start the server removal first, and unsubscribe locally in parallel so an
+        // unreachable server never delays or prevents clearing this device's subscription.
+        const serverPromise = deletePushEndpointFromServer(endpoint, deps, controller?.signal).then(
+          (ok) => {
+            result.serverDeleted = ok;
+          }
+        );
+        const browserPromise = Promise.resolve()
+          .then(() => subscription.unsubscribe())
+          .then(
+            (ok) => {
+              result.browserUnsubscribed = Boolean(ok);
+            },
+            () => {
+              result.browserUnsubscribed = false;
+            }
+          );
 
-    result.attempted = true;
-    const endpoint = readSubscriptionEndpoint(subscription);
-    knownEndpoint = endpoint;
-
-    // Start the server removal first, and unsubscribe locally in parallel so an
-    // unreachable server never delays or prevents clearing this device's subscription.
-    const serverPromise = deletePushEndpointFromServer(endpoint, deps, controller?.signal).then(
-      (ok) => {
-        result.serverDeleted = ok;
+        await Promise.allSettled([serverPromise, browserPromise]);
       }
-    );
-    const browserPromise = Promise.resolve()
-      .then(() => subscription.unsubscribe())
-      .then(
-        (ok) => {
-          result.browserUnsubscribed = Boolean(ok);
-        },
-        () => {
-          result.browserUnsubscribed = false;
-        }
-      );
+    }
+    if (didTimeout) return 'done';
 
-    await Promise.allSettled([serverPromise, browserPromise]);
-    return 'done';
-  })().catch((): 'done' => 'done');
-
-  try {
-    await Promise.race([cleanupTask, timeoutPromise]);
-  } finally {
-    if (timerId !== undefined) clearTimeout(timerId);
-  }
-  const fullySucceeded =
-    !result.timedOut &&
-    ((confirmedNoSubscription && !result.attempted) ||
+    const fullySucceeded =
+      (confirmedNoSubscription && !result.attempted) ||
       (result.attempted &&
         result.browserUnsubscribed &&
-        (Boolean(deps.skipServerDelete) || result.serverDeleted)));
-  if (fullySucceeded) {
-    await clearPushSignedOut({ caches: deps.caches, indexedDB: deps.indexedDB });
-  } else {
-    if (knownEndpoint || !markSaved) {
+        (Boolean(deps.skipServerDelete) || result.serverDeleted));
+    if (fullySucceeded) {
+      await clearPushSignedOut({ caches: deps.caches, indexedDB: deps.indexedDB });
+    } else if (knownEndpoint || !markSaved) {
       const refined = await writePushSignedOutState({
         caches: deps.caches,
         indexedDB: deps.indexedDB,
@@ -516,9 +506,23 @@ export async function unregisterPushOnLogout(
       markSaved = markSaved || refined.saved;
       storageAttempted = storageAttempted || refined.storageAttempted;
     }
-    if (storageAttempted && !markSaved) {
-      result.markFailed = true;
-    }
+    return 'done';
+  })().catch((): 'done' => 'done');
+
+  try {
+    await Promise.race([fullSequenceTask, timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+  const fullySucceeded =
+    !result.timedOut &&
+    ((confirmedNoSubscription && !result.attempted) ||
+      (result.attempted &&
+        result.browserUnsubscribed &&
+        (Boolean(deps.skipServerDelete) || result.serverDeleted)));
+  const storageConfigured = resolveCaches(deps) !== null || resolveIndexedDb(deps) !== null;
+  if (!fullySucceeded && !markSaved && (storageAttempted || (result.timedOut && storageConfigured))) {
+    result.markFailed = true;
   }
   return result;
 }

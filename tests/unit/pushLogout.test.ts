@@ -900,6 +900,124 @@ describe('signed-out push suppression marker and service worker', () => {
     assert.equal(bothFailedRes.markFailed, true);
   });
 
+  it('bounds the entire sequence (mark, cleanup, clearing) with one timeout', async () => {
+    // 1) Hanging cache.put during the initial mark finishes within the limit and sets markFailed.
+    const hangingPutCaches: CacheStorageLike = {
+      async open() {
+        return {
+          async match() {
+            return undefined;
+          },
+          put: () => new Promise<void>(() => {}),
+          async delete() {
+            return false;
+          },
+        };
+      },
+    };
+    const putStart = Date.now();
+    const putRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        timeoutMs: 30,
+        caches: hangingPutCaches,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: SAMPLE_ENDPOINT,
+          async unsubscribe() {
+            return true;
+          },
+        }),
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(putRes.timedOut, true);
+    assert.equal(putRes.markFailed, true);
+    assert.ok(Date.now() - putStart < 1000);
+
+    // 2) Hanging cache.delete during final clearing finishes within the limit and keeps the mark.
+    const backing = new Map<string, Response>();
+    const hangingDeleteCaches: CacheStorageLike = {
+      async open() {
+        return {
+          async match(key: string) {
+            return backing.get(key)?.clone();
+          },
+          async put(key: string, response: Response) {
+            backing.set(key, response);
+          },
+          delete: () => new Promise<boolean>(() => {}),
+        };
+      },
+    };
+    const deleteStart = Date.now();
+    const deleteRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        timeoutMs: 30,
+        caches: hangingDeleteCaches,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: SAMPLE_ENDPOINT,
+          async unsubscribe() {
+            return true;
+          },
+        }),
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(deleteRes.timedOut, true);
+    assert.equal(deleteRes.markFailed, undefined);
+    assert.ok(Date.now() - deleteStart < 1000);
+    const keptMark = (await backing.get(PUSH_SIGNED_OUT_CACHE_KEY)?.clone().json()) as {
+      signedOut?: boolean;
+    };
+    assert.equal(keptMark?.signedOut, true);
+
+    // 3) Failing cache.put with hanging indexedDB.open finishes within the limit and sets markFailed.
+    const failingCaches: CacheStorageLike = {
+      async open() {
+        return {
+          async match() {
+            return undefined;
+          },
+          async put() {
+            throw new Error('put failed');
+          },
+          async delete() {
+            return false;
+          },
+        };
+      },
+    };
+    const hangingIdb = {
+      open: () => ({
+        result: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      }),
+    } as unknown as IDBFactory;
+    const idbStart = Date.now();
+    const idbRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        timeoutMs: 30,
+        caches: failingCaches,
+        indexedDB: hangingIdb,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: SAMPLE_ENDPOINT,
+          async unsubscribe() {
+            return true;
+          },
+        }),
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(idbRes.timedOut, true);
+    assert.equal(idbRes.markFailed, true);
+    assert.ok(Date.now() - idbStart < 1000);
+  });
+
   it('clears the signed-out marker only when a new subscription endpoint is present', async () => {
     const fakeCaches = createFakeCacheStorage();
     await markPushSignedOut({ caches: fakeCaches.storage, endpoint: SAMPLE_ENDPOINT, userId: 7 });

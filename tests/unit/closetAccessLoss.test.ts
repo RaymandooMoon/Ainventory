@@ -23,6 +23,7 @@ import {
   getQueuedMutationCount,
   purgeAllLocalUserData,
   purgeClosetOfflineCache,
+  purgeDeniedClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   readCachedResponse,
   setOfflineUserScope,
@@ -736,6 +737,8 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       document: { visibilityState: 'visible' },
       isEffectivelyOffline: () => false,
       lastVisibilityOverviewAtRef: { current: 0 },
+      closetsOverviewSeqRef: { current: 0 },
+      latestAppliedOverviewSeqRef: { current: 0 },
       apiFetch: async () => ({
         realClosets: [{ closetKey: 'personal_a', closetType: 'personal', isDefaultPersonal: true }],
         wishlistCloset: { closetKey: 'wishlist_u7' },
@@ -773,13 +776,14 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
     assert.ok(loadStart > 0 && loadEnd > loadStart);
     const loadBlock = appSrc.slice(loadStart, loadEnd);
     assert.match(loadBlock, /if \(!isEffectivelyOffline\(\) && !res\?\._fromOfflineCache && realClosets\.length > 0\)/);
-    assert.match(loadBlock, /purgeLostClosetsFromOverview\(res, \[activeRealClosetKeyRef\.current\]\)/);
+    assert.match(loadBlock, /purgeLostClosetsFromOverview\(res, \[activeRealClosetKeyRef\.current\], overviewSeq\)/);
 
     const lossStart = appSrc.indexOf('  const handleSharedClosetAccessLost = useCallback(');
     const lossEnd = appSrc.indexOf('    [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]', lossStart);
     assert.ok(lossStart > 0 && lossEnd > lossStart);
     const lossBlock = appSrc.slice(lossStart, lossEnd);
-    assert.match(lossBlock, /purgeLostClosetsOfflineCache\(validClosetKeys, \[\.\.\.prevRealClosetKeys, lostClosetKey\]\)/);
+    assert.match(lossBlock, /purgeDeniedClosetOfflineCache\(lostClosetKey\)/);
+    assert.doesNotMatch(lossBlock, /purgeLostClosetsOfflineCache\(/);
     assert.doesNotMatch(lossBlock, /purgeClosetOfflineCache\(/);
   });
 
@@ -872,5 +876,186 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
       configurable: true,
       writable: true,
     });
+  });
+
+  it('keeps Y denied after 403 recovery for X and ignores an older overview arriving late', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const fakeIdb = createFakeIndexedDb();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: fakeIdb.factory,
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(55);
+    setOfflineUserScope('token_seq');
+
+    await writeCachedResponse('/garments?closet=personal_55', { garments: [{ id: 1 }] });
+    await writeCachedResponse('/garments?closet=closet_x', { garments: [{ id: 2 }] });
+    await writeCachedResponse('/garments?closet=closet_y', { garments: [{ id: 3 }] });
+
+    // Newer overview (seq 2) denies both X and Y.
+    await purgeLostClosetsOfflineCache(
+      ['personal_55', 'sample'],
+      ['personal_55', 'closet_x', 'closet_y'],
+      { overviewSeq: 2 }
+    );
+    // 403 recovery for X only adds X and must never re-allow Y.
+    await purgeDeniedClosetOfflineCache('closet_x');
+    // Older overview (seq 1) arriving late must not re-allow Y.
+    await purgeLostClosetsOfflineCache(
+      ['personal_55', 'closet_y', 'sample'],
+      ['personal_55', 'closet_x', 'closet_y'],
+      { overviewSeq: 1 }
+    );
+
+    // Even if rows reappear in IDB, both X and Y remain denied.
+    fakeIdb.seedRow('kv_cache', {
+      key: '/garments?closet=closet_x',
+      data: { garments: [{ id: 20 }] },
+      userScope: 'token_seq',
+      updatedAt: Date.now(),
+    });
+    fakeIdb.seedRow('kv_cache', {
+      key: '/garments?closet=closet_y',
+      data: { garments: [{ id: 30 }] },
+      userScope: 'token_seq',
+      updatedAt: Date.now(),
+    });
+    assert.equal(await readCachedResponse('/garments?closet=closet_x'), null);
+    assert.equal(await readCachedResponse('/garments?closet=closet_y'), null);
+    assert.deepEqual(await readCachedResponse('/garments?closet=personal_55'), { garments: [{ id: 1 }] });
+
+    // A newer overview (seq 3) may bring Y back.
+    await purgeLostClosetsOfflineCache(
+      ['personal_55', 'closet_y', 'sample'],
+      ['personal_55'],
+      { overviewSeq: 3 }
+    );
+    assert.equal(await readCachedResponse('/garments?closet=closet_x'), null);
+    assert.deepEqual(await readCachedResponse('/garments?closet=closet_y'), { garments: [{ id: 30 }] });
+  });
+
+  it('shares the denied list live across two module instances (two tabs)', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const seed = createFakeIndexedDb();
+    seed.seedRow('kv_cache', {
+      key: '/garments?closet=shared_tab',
+      data: { garments: [{ id: 77 }] },
+      userScope: 'token_tabs',
+      updatedAt: Date.now(),
+    });
+    seed.seedRow('kv_cache', {
+      key: '/garments?closet=all',
+      data: { garments: [{ id: 88 }] },
+      userScope: 'token_tabs',
+      updatedAt: Date.now(),
+    });
+    seed.seedRow('kv_cache', {
+      key: '/garments?closet=personal_77',
+      data: { garments: [{ id: 99 }] },
+      userScope: 'token_tabs',
+      updatedAt: Date.now(),
+    });
+    const idbState = { failDeletes: true };
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: createFailingDeleteIndexedDb(seed, idbState),
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(77);
+    setOfflineUserScope('token_tabs');
+
+    const tabBUrl = new URL('../../src/utils/offlineSync.ts?step3-tab-b=1', import.meta.url).href;
+    const tabB = (await import(tabBUrl)) as {
+      readCachedResponse: typeof readCachedResponse;
+    };
+
+    // Tab B reads before Tab A denies (warms any in-memory state if it were cached).
+    assert.deepEqual(await tabB.readCachedResponse('/garments?closet=shared_tab'), { garments: [{ id: 77 }] });
+    assert.deepEqual(await tabB.readCachedResponse('/garments?closet=all'), { garments: [{ id: 88 }] });
+
+    // Tab A denies shared_tab while IDB delete fails.
+    await purgeLostClosetsOfflineCache(['personal_77', 'sample'], ['personal_77', 'shared_tab']);
+
+    // Tab B must immediately see the denial written by Tab A.
+    assert.equal(await tabB.readCachedResponse('/garments?closet=shared_tab'), null);
+    assert.equal(await tabB.readCachedResponse('/garments?closet=all'), null);
+    assert.deepEqual(await tabB.readCachedResponse('/garments?closet=personal_77'), { garments: [{ id: 99 }] });
+
+    // Once Tab A completes a fresh overview bringing shared_tab back, Tab B sees it too.
+    idbState.failDeletes = false;
+    await purgeLostClosetsOfflineCache(
+      ['personal_77', 'shared_tab', 'sample'],
+      ['personal_77', 'shared_tab']
+    );
+    assert.deepEqual(await tabB.readCachedResponse('/garments?closet=shared_tab'), { garments: [{ id: 77 }] });
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: seed.factory,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it('keeps the mixed/unscoped denial when indexedDB.open fails', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const openFailFactory = {
+      open: () => {
+        const req: {
+          result: IDBDatabase | null;
+          onupgradeneeded: ((ev: Event) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onblocked: ((ev: Event) => void) | null;
+        } = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+        queueMicrotask(() => req.onerror?.(new Event('error')));
+        return req;
+      },
+      deleteDatabase: () => ({ onsuccess: null, onerror: null, onblocked: null }),
+    } as unknown as IDBFactory;
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: openFailFactory,
+      configurable: true,
+      writable: true,
+    });
+    setCurrentDeviceMemberId(88);
+    setOfflineUserScope('token_open_fail');
+
+    const isolatedUrl = new URL('../../src/utils/offlineSync.ts?step3-open-fail=1', import.meta.url).href;
+    const isolated = (await import(isolatedUrl)) as {
+      purgeLostClosetsOfflineCache: typeof purgeLostClosetsOfflineCache;
+      purgeAllLocalUserData: typeof purgeAllLocalUserData;
+    };
+
+    try {
+      const res = await isolated.purgeLostClosetsOfflineCache(
+        ['personal_88', 'sample'],
+        ['personal_88', 'shared_88']
+      );
+      assert.deepEqual(res.lostClosetKeys, ['shared_88']);
+
+      const storedRaw = fakeStorage.getItem('ainventory_lost_closets_v1_m%3A88');
+      assert.ok(storedRaw, 'Expected denied state persisted when indexedDB.open fails');
+      const stored = JSON.parse(storedRaw) as { keys: string[]; blockMixedAndUnscoped: boolean };
+      assert.deepEqual(stored.keys, ['shared_88']);
+      assert.equal(stored.blockMixedAndUnscoped, true);
+    } finally {
+      await isolated.purgeAllLocalUserData();
+    }
   });
 });
