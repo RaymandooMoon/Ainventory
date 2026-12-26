@@ -394,7 +394,7 @@ async function getCacheEntryAsync(cacheKey, deps = {}) {
       (!(await buildMemberExistsChecker(targetDb, deps.memberExists)(ownerPrefix)) ||
         deletedOwnerPrefixes.has(ownerPrefix));
     if (gone) {
-      invalidateVtonCacheEntry(cacheKey);
+      invalidateVtonCacheEntry(cacheKey, { includeCloud: false });
       return null;
     }
     return localHit;
@@ -811,8 +811,7 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, 
   return true;
 }
 
-export function invalidateVtonCacheEntry(cacheKey) {
-  if (typeof cacheKey !== 'string' || !SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+function removeLocalVtonCacheEntry(cacheKey) {
   let removed = memCache.delete(cacheKey);
   if (ensureDiskCacheDir()) {
     const cacheRoot = path.resolve(VTON_CACHE_DIR);
@@ -827,6 +826,47 @@ export function invalidateVtonCacheEntry(cacheKey) {
     }
   }
   return removed;
+}
+
+async function deleteCloudVtonCacheEntry(cacheKey, targetStorage) {
+  if (!targetStorage?.scratchBucket || typeof targetStorage.deleteVtonCacheKey !== 'function') {
+    return false;
+  }
+  const cloudKey = `${cacheKey}.json`;
+  try {
+    return Boolean(await targetStorage.deleteVtonCacheKey(cloudKey));
+  } catch (err) {
+    console.warn('[VTON Cache] Failed to delete cloud cache entry:', err?.message || err);
+    return false;
+  }
+}
+
+/**
+ * Invalidates one VTON cache entry from memory, local disk, and (when configured)
+ * cloud storage without affecting any other storage object.
+ * @param {string} cacheKey
+ * @param {{ storage?: any, includeCloud?: boolean }} [deps]
+ */
+export function invalidateVtonCacheEntry(cacheKey, deps = {}) {
+  if (typeof cacheKey !== 'string' || !SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+  const removed = removeLocalVtonCacheEntry(cacheKey);
+  if (deps?.includeCloud !== false) {
+    void deleteCloudVtonCacheEntry(cacheKey, deps?.storage ?? storage);
+  }
+  return removed;
+}
+
+/**
+ * Invalidates one VTON cache entry from memory, local disk, and cloud storage,
+ * awaiting cloud removal while logging and swallowing cloud deletion failures.
+ * @param {string} cacheKey
+ * @param {{ storage?: any }} [deps]
+ */
+async function invalidateVtonCacheEntryAsync(cacheKey, deps = {}) {
+  if (typeof cacheKey !== 'string' || !SAFE_CACHE_KEY_RE.test(cacheKey)) return false;
+  const removedLocal = removeLocalVtonCacheEntry(cacheKey);
+  const removedCloud = await deleteCloudVtonCacheEntry(cacheKey, deps?.storage ?? storage);
+  return removedLocal || removedCloud;
 }
 
 /**
@@ -888,5 +928,6 @@ function countTotalCacheEntries() {
 export {
   countTotalCacheEntries,
   getCacheEntryAsync,
+  invalidateVtonCacheEntryAsync,
   setCacheEntry,
 };

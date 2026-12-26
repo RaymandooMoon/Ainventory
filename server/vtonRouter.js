@@ -5,10 +5,10 @@ import {
   DEFAULT_ISO_VIEW_ANGLE,
   VTON_MODE,
   getVtonServiceStatus,
-  invalidateVtonCacheEntry,
   normalizeIsoViewAngleDeg,
   synthesizeVtonLook,
 } from './vtonService.js';
+import { invalidateVtonCacheEntryAsync } from './vton/cache.js';
 import {
   appendVtonQcFailureLog,
   createVtonQcMiddleware,
@@ -305,7 +305,7 @@ export function createVtonRouter(options = {}) {
     }
     return result;
   };
-  const invalidateCache = options.invalidateVtonCacheImpl || invalidateVtonCacheEntry;
+  const invalidateCache = options.invalidateVtonCacheImpl || invalidateVtonCacheEntryAsync;
   const vtonQualityControlMiddleware = createVtonQcMiddleware({
     synthesizeLook,
     invalidateCache,
@@ -794,6 +794,9 @@ export function createVtonRouter(options = {}) {
     },
     async (req, res) => {
       const result = res.locals.vtonResult || {};
+      if (res.writableEnded) {
+        return undefined;
+      }
       // 이미지가 없는 flatlay-fallback 응답이면 일일 환불 한도 안에서 한 번만 돌려준다.
       const isNoPictureFallback = isNoPictureVtonResult(result);
       const refundOutcome = isNoPictureFallback
@@ -802,6 +805,13 @@ export function createVtonRouter(options = {}) {
             String(result.fallbackReason || result.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
           )
         : null;
+      // 최종 응답 직전에 연결이 끊어졌으면 보내지 않고 차감한 횟수를 한 번만 환불한다.
+      if (res.destroyed || res.writableEnded || req.aborted) {
+        if (!res.writableEnded) {
+          await refundConsumedVtonQuota(req, 'vton_client_disconnected');
+        }
+        return undefined;
+      }
       const responsePayload = refundOutcome
         ? {
             ...result,

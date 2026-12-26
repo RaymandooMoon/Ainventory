@@ -454,4 +454,115 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
       vtonCacheMod.invalidateVtonCacheByOwnerPrefix('u-1-extra');
     }
   });
+
+  it('invalidates only the single broken VTON cache entry across memory, disk, and cloud storage and logs failed cloud deletes', async () => {
+    const brokenHash = crypto.randomBytes(32).toString('hex');
+    const otherHash = crypto.randomBytes(32).toString('hex');
+    const brokenKey = `combo-${brokenHash}`;
+    const otherKey = `combo-${otherHash}`;
+    const cacheDir = path.join(dbMod.DATA_DIR, 'vton-cache');
+    const brokenDiskFile = path.join(cacheDir, `${brokenKey}.json`);
+    const otherDiskFile = path.join(cacheDir, `${otherKey}.json`);
+    cacheFilesToCleanup.push(brokenDiskFile, otherDiskFile);
+
+    const cloudObjects = new Map<string, string>();
+    const deletedCloudObjects: string[] = [];
+    let listCalls = 0;
+    let shouldFailDelete = false;
+    const fakeStorageClient = {
+      bucket: () => ({
+        getFiles: async () => {
+          listCalls += 1;
+          throw new Error('must_not_list_storage_bucket');
+        },
+        file: (name: string) => ({
+          save: async (buf: Buffer) => {
+            cloudObjects.set(name, buf.toString('utf8'));
+          },
+          exists: async () => [cloudObjects.has(name)],
+          download: async () => [Buffer.from(cloudObjects.get(name) || '', 'utf8')],
+          delete: async () => {
+            deletedCloudObjects.push(name);
+            if (shouldFailDelete) {
+              throw new Error('cloud_delete_boom');
+            }
+            cloudObjects.delete(name);
+          },
+        }),
+      }),
+    };
+
+    const adapter = storageAdapterMod.createStorageAdapter({
+      scratchBucket: 'test-scratch-bucket',
+      storageClient: fakeStorageClient,
+    });
+
+    const createdAt = Date.now();
+    const brokenPayload = JSON.stringify({
+      cacheKey: brokenKey,
+      kind: 'combo',
+      model: 'mock-model',
+      createdAt,
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    const otherPayload = JSON.stringify({
+      cacheKey: otherKey,
+      kind: 'combo',
+      model: 'mock-model',
+      createdAt,
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+
+    vtonCacheMod.setCacheEntry(brokenKey, {
+      kind: 'combo',
+      model: 'mock-model',
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    vtonCacheMod.setCacheEntry(otherKey, {
+      kind: 'combo',
+      model: 'mock-model',
+      dataUrl: TINY_PNG_DATA_URL,
+    });
+    cloudObjects.set(`vton-cache/${brokenKey}.json`, brokenPayload);
+    cloudObjects.set(`vton-cache/${otherKey}.json`, otherPayload);
+
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+    try {
+      const removed = await vtonCacheMod.invalidateVtonCacheEntryAsync(brokenKey, {
+        storage: adapter,
+      });
+      assert.equal(removed, true);
+      assert.equal(listCalls, 0, 'must delete only the single cache entry without listing');
+      assert.deepEqual(deletedCloudObjects, [`vton-cache/${brokenKey}.json`]);
+      assert.equal(fs.existsSync(brokenDiskFile), false);
+      assert.equal(cloudObjects.has(`vton-cache/${brokenKey}.json`), false);
+      assert.equal(
+        await vtonCacheMod.getCacheEntryAsync(brokenKey, { storage: adapter }),
+        null
+      );
+      assert.equal(fs.existsSync(otherDiskFile), true);
+      assert.equal(cloudObjects.has(`vton-cache/${otherKey}.json`), true);
+      assert.ok(await vtonCacheMod.getCacheEntryAsync(otherKey, { storage: adapter }));
+
+      // Cloud delete failure is logged and swallowed while local memory/disk are still removed.
+      shouldFailDelete = true;
+      deletedCloudObjects.length = 0;
+      const failRemoved = await vtonCacheMod.invalidateVtonCacheEntryAsync(otherKey, {
+        storage: adapter,
+      });
+      assert.equal(failRemoved, true);
+      assert.deepEqual(deletedCloudObjects, [`vton-cache/${otherKey}.json`]);
+      assert.equal(fs.existsSync(otherDiskFile), false);
+      assert.equal(cloudObjects.has(`vton-cache/${otherKey}.json`), true);
+      assert.match(warnLines.join('\n'), /cloud_delete_boom/);
+    } finally {
+      console.warn = origWarn;
+      vtonCacheMod.invalidateVtonCacheEntry(brokenKey, { includeCloud: false });
+      vtonCacheMod.invalidateVtonCacheEntry(otherKey, { includeCloud: false });
+    }
+  });
 });

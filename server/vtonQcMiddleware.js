@@ -1464,7 +1464,7 @@ export function appendVtonQcFailureLog(entry, logFilePath) {
 /**
  * @param {object} options
  * @param {(params: any) => Promise<any>} options.synthesizeLook
- * @param {(cacheKey: string) => void} [options.invalidateCache]
+ * @param {(cacheKey: string) => void | Promise<unknown>} [options.invalidateCache]
  * @param {string} [options.logFilePath]
  * @param {number} [options.maxAttempts]
  * @param {((args: any) => Promise<{ ok: boolean; reasons: string[]; skipped?: boolean }>) | null} [options.visionQcImpl]
@@ -1485,6 +1485,10 @@ export function createVtonQcMiddleware({
 
   return async function vtonQualityControlMiddleware(req, res, next) {
     const requestAbortController = new AbortController();
+    const isClientDisconnected = () =>
+      Boolean(res?.destroyed || res?.writableEnded || req?.aborted);
+    const isAborted = () =>
+      requestAbortController.signal.aborted || isClientDisconnected();
     const handleClientClose = () => {
       if (!res?.writableEnded && !requestAbortController.signal.aborted) {
         requestAbortController.abort(new Error('client_disconnected'));
@@ -1495,6 +1499,13 @@ export function createVtonQcMiddleware({
     }
 
     try {
+      // 할당량 차감 중 이미 연결이 끊어졌으면 close 리스너가 놓치므로 바로 중단한다.
+      if (isClientDisconnected()) {
+        if (!requestAbortController.signal.aborted) {
+          requestAbortController.abort(new Error('client_disconnected'));
+        }
+        return undefined;
+      }
       const baseParams = req.vtonSynthesisParams;
       if (!baseParams || typeof baseParams !== 'object') {
         return next(new Error('Missing vtonSynthesisParams before QC middleware'));
@@ -1531,13 +1542,13 @@ export function createVtonQcMiddleware({
         typeof baseParams.correctionHint === 'string' ? baseParams.correctionHint.trim() : '';
 
       for (let attempt = 1; attempt <= effectiveAttemptLimit; attempt += 1) {
-        if (requestAbortController.signal.aborted) {
+        if (isAborted()) {
           return undefined;
         }
         // 매 합성 시도와 재시도 전에 회원의 최신 AI 처리 동의를 확인한다.
         if (assertLiveConsent) {
           await assertLiveConsent();
-          if (requestAbortController.signal.aborted) {
+          if (isAborted()) {
             return undefined;
           }
         }
@@ -1555,7 +1566,7 @@ export function createVtonQcMiddleware({
           ...(escalateToFallbackModel ? { preferFallbackModel: true } : {}),
           ...(correctionHint ? { qcCorrectionHint: correctionHint } : {}),
         });
-        if (requestAbortController.signal.aborted) {
+        if (isAborted()) {
           return undefined;
         }
         lastResult = result;
@@ -1600,10 +1611,16 @@ export function createVtonQcMiddleware({
           if (parsedFast && !fastDims) {
             if (typeof invalidateCache === 'function' && result.cacheKey) {
               try {
-                invalidateCache(result.cacheKey);
-              } catch {
-                // ignore cache invalidation error
+                await invalidateCache(result.cacheKey);
+              } catch (err) {
+                console.warn(
+                  '[VTON QC] Failed to invalidate cache entry:',
+                  err?.message || err
+                );
               }
+            }
+            if (isAborted()) {
+              return undefined;
             }
             res.locals.vtonResult = {
               ...result,
@@ -1662,7 +1679,7 @@ export function createVtonQcMiddleware({
           // 비전 품질 검사 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
           if (assertLiveConsent) {
             await assertLiveConsent();
-            if (requestAbortController.signal.aborted) {
+            if (isAborted()) {
               return undefined;
             }
           }
@@ -1682,7 +1699,7 @@ export function createVtonQcMiddleware({
             ...(assertLiveConsent ? { assertLiveConsent } : {}),
             ...(onProviderCall ? { onProviderCall } : {}),
           });
-          if (requestAbortController.signal.aborted) {
+          if (isAborted()) {
             return undefined;
           }
           if (visionReport && 'verdict' in visionReport && visionReport.verdict) {
@@ -1729,9 +1746,12 @@ export function createVtonQcMiddleware({
         // Skip invalidation for single-shot 4x2 budget passes so cached sheets remain reusable at $0 cost.
         if (typeof invalidateCache === 'function' && result.cacheKey && !willPassSingleShotBudget) {
           try {
-            invalidateCache(result.cacheKey);
-          } catch {
-            // ignore cache invalidation error
+            await invalidateCache(result.cacheKey);
+          } catch (err) {
+            console.warn(
+              '[VTON QC] Failed to invalidate cache entry:',
+              err?.message || err
+            );
           }
         }
 
@@ -1838,7 +1858,7 @@ export function createVtonQcMiddleware({
         // 정면 복구 합성 호출 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
         if (assertLiveConsent) {
           await assertLiveConsent();
-          if (requestAbortController.signal.aborted) {
+          if (isAborted()) {
             return undefined;
           }
         }
@@ -1856,6 +1876,9 @@ export function createVtonQcMiddleware({
             },
             ...(correctionHint ? { qcCorrectionHint: correctionHint } : {}),
           });
+          if (isAborted()) {
+            return undefined;
+          }
           if (singleRescue?.geminiUsed && singleRescue.compositeImageUrl) {
             const singleQc = validateSynthesizedVtonPayload({
               ...singleRescue,
@@ -1965,7 +1988,7 @@ export function createVtonQcMiddleware({
       };
       return next();
     } catch (err) {
-      if (requestAbortController.signal.aborted) {
+      if (isAborted()) {
         return undefined;
       }
       return next(err);
