@@ -39,6 +39,16 @@ export interface AinTalkServerMessage {
   createdAt?: string;
 }
 
+function messageIdentity(message: AinTalkServerMessage): string {
+  return JSON.stringify([message.id, message.createdAt ?? message.createdAtMs, message.senderId]);
+}
+
+export function mergeAinTalkMessages(previous: AinTalkServerMessage[], incoming: AinTalkServerMessage[]) {
+  const messages = new Map<string, AinTalkServerMessage>();
+  for (const message of [...previous, ...incoming]) messages.set(messageIdentity(message), message);
+  return Array.from(messages.values());
+}
+
 export interface AinTalkRoomMeta {
   id: AinTalkRoomId;
   badge: string;
@@ -373,10 +383,11 @@ export function buildAinTalkMessagesByRoom(params: {
     }
   }
 
-  const seenServerIds = new Set<number>();
+  const seenServerIds = new Set<string>();
   for (const srv of serverMessages) {
-    if (seenServerIds.has(srv.id)) continue;
-    seenServerIds.add(srv.id);
+    const identity = messageIdentity(srv);
+    if (seenServerIds.has(identity)) continue;
+    seenServerIds.add(identity);
     if (!map[srv.roomId]) continue;
     const isPrivateSrv =
       srv.isPrivate ||
@@ -385,7 +396,7 @@ export function buildAinTalkMessagesByRoom(params: {
       srv.roomId === 'ceo-dm';
     if (isPrivateSrv && !chairmanAuthenticated) continue;
     const srvMsg: UnifiedChatMessage = {
-      key: `srv-${srv.id}`,
+      key: `srv-${identity}`,
       roomId: srv.roomId,
       senderId: srv.senderId,
       senderName: srv.senderName,
@@ -405,7 +416,7 @@ export function buildAinTalkMessagesByRoom(params: {
     };
     map[srv.roomId].push(srvMsg);
     if (!isPrivateSrv && srv.roomId !== 'all-hands') {
-      map['all-hands'].push({ ...srvMsg, key: `srv-all-${srv.id}`, roomId: 'all-hands' });
+      map['all-hands'].push({ ...srvMsg, key: `srv-all-${identity}`, roomId: 'all-hands' });
     }
   }
 
