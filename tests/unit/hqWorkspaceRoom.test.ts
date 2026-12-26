@@ -247,23 +247,23 @@ test('[UPM-HQ-03] client message size is measured in bytes', async () => {
 
 test('[UPM-HQ-03] office SSE names map to room types; unknown, private or oversized payloads become content-free nudges', () => {
   assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'approval_update', { id: 'a1' }), {
-    roomId: 'office_invtry-hq',
+    roomId: 'officeview2_invtry-hq',
     type: 'office.approval',
     data: { id: 'a1' },
   });
   assert.deepEqual(toOfficeRealtimeEvent('invtry-hq', 'ain_talk_message', { body: 'private room text' }), {
-    roomId: 'office_invtry-hq',
+    roomId: 'officeview2_invtry-hq',
     type: 'office.nudge',
     data: { kind: 'ain_talk_message' },
   });
   const big = toOfficeRealtimeEvent('invtry-hq', 'office_event', { title: 'x'.repeat(5000) });
   assert.deepEqual(big, {
-    roomId: 'office_invtry-hq',
+    roomId: 'officeview2_invtry-hq',
     type: 'office.nudge',
     data: { kind: 'office_event', tooLarge: true },
   });
   assert.equal(toOfficeRealtimeEvent('../evil', 'office_event', {}), null);
-  assert.equal(officeRoomId('acme'), 'office_acme');
+  assert.equal(officeRoomId('acme'), 'officeview2_acme');
 });
 
 test('[UPM-HQ-03] the office bridge is a no-op when realtime is off and signs viewer tickets for the office room when on', async () => {
@@ -283,14 +283,14 @@ test('[UPM-HQ-03] the office bridge is a no-op when realtime is off and signs vi
     publisher,
   });
   assert.equal(await on.publish('invtry-hq', 'command_update', { id: 'c1' }), true);
-  assert.deepEqual(sent[0], ['office_invtry-hq', 'office.command', { id: 'c1' }]);
+  assert.deepEqual(sent[0], ['officeview2_invtry-hq', 'office.command', { id: 'c1' }]);
   const issued = await on.issueTicket('invtry-hq');
   assert.ok(issued);
   assert.equal(issued.url, 'wss://rt.example/ws');
   assert.equal(issued.protocols[0], 'hq.v1');
   const verdict = await verifyHqRealtimeTicket(KEY, issued.ticket);
   assert.equal(verdict.ok, true);
-  assert.equal(verdict.claims?.workspaceId, 'office_invtry-hq');
+  assert.equal(verdict.claims?.workspaceId, 'officeview2_invtry-hq');
   assert.equal(verdict.claims?.role, 'viewer');
 });
 

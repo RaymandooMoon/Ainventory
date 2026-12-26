@@ -40,11 +40,10 @@ import {
 } from './isometricModularHqRenderer';
 import {
   bootstrapLiveWeatherSurface,
-  previewScenarioWeatherSurface,
   subscribeWeatherSurface,
   type WeatherSurfaceState,
 } from '../utils/weatherSurfaceTheme';
-import { createDefaultWeatherState } from './officeWeatherShadowOverlay';
+import { createDefaultWeatherState, officeWeatherPresets, resolveOfficeWeather } from './officeWeatherShadowOverlay';
 import './devHq.css';
 
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
@@ -108,15 +107,19 @@ export const DevHqApp: React.FC = () => {
     )
   );
 
-  const [weatherState, setWeatherState] = useState<WeatherSurfaceState>(() => createDefaultWeatherState());
-  const [weatherPreviewIdx, setWeatherPreviewIdx] = useState<number>(0);
-  const weatherRef = useRef<WeatherSurfaceState>(weatherState);
+  const [liveWeather, setLiveWeather] = useState<WeatherSurfaceState>(createDefaultWeatherState);
+  const [weatherPreviewIdx, setWeatherPreviewIdx] = useState(0);
+  const weatherState = useMemo(
+    () => resolveOfficeWeather(officeWeatherPresets[weatherPreviewIdx], liveWeather),
+    [weatherPreviewIdx, liveWeather]
+  );
+  const weatherRef = useRef(weatherState);
+  React.useLayoutEffect(() => {
+    weatherRef.current = weatherState;
+  }, [weatherState]);
 
   useEffect(() => {
-    const unsubscribe = subscribeWeatherSurface((next) => {
-      weatherRef.current = next;
-      setWeatherState(next);
-    });
+    const unsubscribe = subscribeWeatherSurface(setLiveWeather);
     void bootstrapLiveWeatherSurface();
     return unsubscribe;
   }, []);
@@ -803,24 +806,7 @@ export const DevHqApp: React.FC = () => {
                 : '1:1 synced with /app live weather & yellow dust (click to preview scenarios or return to Live)'
             }
             onClick={() => {
-              const presets = [
-                'live',
-                'clear_day',
-                'golden_hour',
-                'yellow_dust',
-                'rain',
-                'sunshower',
-                'snow',
-                'fog_mist',
-                'thunderstorm',
-                'clear_night',
-              ] as const;
-              const nextIdx = (weatherPreviewIdx + 1) % presets.length;
-              setWeatherPreviewIdx(nextIdx);
-              const nextKey = presets[nextIdx];
-              const nextState = previewScenarioWeatherSurface(nextKey);
-              weatherRef.current = nextState;
-              setWeatherState(nextState);
+              setWeatherPreviewIdx(index => (index + 1) % officeWeatherPresets.length);
             }}
           >
             {isKo ? weatherState.labelKo : weatherState.labelEn}
