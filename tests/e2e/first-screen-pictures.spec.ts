@@ -653,6 +653,29 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
+  test('face notice and first-steps bar together at 560 (ko light)', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    await installWeatherMocks(page, 'finished', 'cold');
+    await installSessionInitScript(page, {
+      state: 'finished',
+      token: finishedToken,
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+    await page.setViewportSize({ width: 560, height: 800 });
+    await page.goto('/app', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-device-face-banner="true"]')).toBeVisible({ timeout: 15000 });
+    await captureAndVerify(page, {
+      state: 'finished',
+      weather: 'cold',
+      width: 560,
+      height: 800,
+      lang: 'ko',
+      theme: 'light',
+      capture: true,
+    });
+  });
+
   test('face notice open: the status bar stays clear of the tab bar from 360 to 430', async ({
     page,
   }, testInfo) => {

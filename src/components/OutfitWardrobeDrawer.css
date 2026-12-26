@@ -353,11 +353,16 @@
     .hig-outfits-screen
     .studio-25d-canvas.studio-2d-vton-viewer {
     min-height: 300px;
+    /* The second value is the measured room (hooks/useStageRoom.ts) and wins with a notice open;
+     * without one both are equal (26px: the feedback button may stand on the stage here). */
     height: clamp(
       300px,
-      calc(
-        100dvh - 156px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
-          var(--first-guide-strip-h, 116px)
+      min(
+        calc(
+          100dvh - 156px - max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) -
+            var(--first-guide-strip-h, 116px)
+        ),
+        calc(var(--stage-room, 100dvh) + 26px - var(--first-guide-strip-h, 116px))
       ),
       620px
     );

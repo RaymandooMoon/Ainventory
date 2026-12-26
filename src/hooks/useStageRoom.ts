@@ -40,8 +40,10 @@ export function useStageRoom(stageRef: RefObject<HTMLElement | null>): void {
               tabBarTop: tabRect.top,
               tabBarHeight: tabRect.height,
             });
-      if (room === null) shell.style.removeProperty(STAGE_ROOM_VAR);
-      else shell.style.setProperty(STAGE_ROOM_VAR, `${room}px`);
+      const next = room === null ? '' : `${room}px`;
+      if (shell.style.getPropertyValue(STAGE_ROOM_VAR) === next) return;
+      if (next) shell.style.setProperty(STAGE_ROOM_VAR, next);
+      else shell.style.removeProperty(STAGE_ROOM_VAR);
     };
 
     publish();
@@ -53,6 +55,8 @@ export function useStageRoom(stageRef: RefObject<HTMLElement | null>): void {
       sizes?.observe(viewport);
       notices?.observe(viewport, { childList: true });
     }
+    const tabBarEl = document.querySelector('#floating-glass-tabbar');
+    if (tabBarEl) sizes?.observe(tabBarEl);
     window.addEventListener('resize', publish, { passive: true });
     window.visualViewport?.addEventListener('resize', publish, { passive: true });
     document.fonts?.ready?.then(publish).catch(() => {});
