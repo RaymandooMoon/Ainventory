@@ -493,9 +493,9 @@ export function createAgentBrainRegistry() {
           `[실제 프로젝트 라이브 현황: ${projectSnapshot.project?.name || 'ainventory'} v${projectSnapshot.project?.version || '0.1.0'}]`,
           `- 내 담당 핵심 실무 요약: ${roleFocus?.briefKo || '전사 운영 점검'}`,
           `- 최근 수정된 실제 파일: ${recentFilesList || '없음'}`,
-          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): 준비율 ${projectSnapshot.secrets?.readinessPct ?? 0}%, P0 미등록 ${projectSnapshot.secrets?.pendingP0Count ?? 0}건 (${p0SecretKeys || '없음'})`,
+          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): ${projectSnapshot.secrets?.available ? `준비율 ${projectSnapshot.secrets.readinessPct}%, P0 미등록 ${projectSnapshot.secrets.pendingP0Count}건 (${p0SecretKeys || '없음'})` : '읽지 못함'}`,
           `- Google Stitch(.stitch/metadata.json): 스크린 ${projectSnapshot.stitch?.screenCount ?? 0}개, DESIGN.md=${projectSnapshot.stitch?.hasDesignMd ? '존재' : '없음'}, UPM 플로우 ${projectSnapshot.upm?.flowCount ?? 0}개`,
-          `- 실시간 운영 큐: 결재 대기 ${projectSnapshot.liveOps?.pendingApprovalsCount ?? 0}건, Antigravity 명령 큐 ${projectSnapshot.liveOps?.pendingCommandsCount ?? 0}건, CBT 오픈 ${projectSnapshot.cbt?.openCount ?? 0}건`,
+          `- 실시간 운영 큐: 결재 대기 ${projectSnapshot.liveOps?.pendingApprovalsCount ?? 0}건, Antigravity 명령 큐 ${projectSnapshot.liveOps?.pendingCommandsCount ?? 0}건, CBT 오픈 ${projectSnapshot.cbt?.available ? projectSnapshot.cbt.openCount : '–'}건`,
         ].join('\n')
       : '';
 
@@ -726,9 +726,9 @@ export function createAgentBrainRegistry() {
           `\n[실제 프로젝트 실시간 데이터: ${projectSnapshot.project?.name || 'ainventory'} v${projectSnapshot.project?.version || '0.1.0'}]`,
           `- 워크스페이스 추적 파일: 총 ${projectSnapshot.workspace?.totalTrackedFiles ?? 0}개 (src ${projectSnapshot.workspace?.fileCounts?.src ?? 0}, server ${projectSnapshot.workspace?.fileCounts?.server ?? 0}, tests ${projectSnapshot.workspace?.fileCounts?.tests ?? 0})`,
           `- 최근 수정 파일 Top 6: ${recentFilesSummary || '없음'}`,
-          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): 총 ${projectSnapshot.secrets?.total ?? 0}개 중 ${projectSnapshot.secrets?.registered ?? 0}개 등록 (${projectSnapshot.secrets?.readinessPct ?? 0}%), 미등록 P0 ${projectSnapshot.secrets?.pendingP0Count ?? 0}건: ${p0SecretList || '없음'}`,
+          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): ${projectSnapshot.secrets?.available ? `총 ${projectSnapshot.secrets.total}개 중 ${projectSnapshot.secrets.registered}개 등록 (${projectSnapshot.secrets.readinessPct}%), 미등록 P0 ${projectSnapshot.secrets.pendingP0Count}건: ${p0SecretList || '없음'}` : '읽지 못함'}`,
           `- Stitch 디자인(.stitch/metadata.json): 스크린 ${projectSnapshot.stitch?.screenCount ?? 0}개, DESIGN.md=${projectSnapshot.stitch?.hasDesignMd ? 'OK' : '없음'}, UPM 플로우 ${projectSnapshot.upm?.flowCount ?? 0}개`,
-          `- 실시간 운영 현황: 결재 대기 ${projectSnapshot.liveOps?.pendingApprovalsCount ?? 0}건, 명령 큐 ${projectSnapshot.liveOps?.pendingCommandsCount ?? 0}건, CBT 오픈 ${projectSnapshot.cbt?.openCount ?? 0}건`,
+          `- 실시간 운영 현황: 결재 대기 ${projectSnapshot.liveOps?.pendingApprovalsCount ?? 0}건, 명령 큐 ${projectSnapshot.liveOps?.pendingCommandsCount ?? 0}건, CBT 오픈 ${projectSnapshot.cbt?.available ? projectSnapshot.cbt.openCount : '–'}건`,
         ].join('\n')
       : '';
 

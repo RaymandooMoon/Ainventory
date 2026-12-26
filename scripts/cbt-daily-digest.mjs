@@ -277,20 +277,24 @@ function normalizeHealth(rawStats) {
     ai.byFeature && typeof ai.byFeature === 'object' && !Array.isArray(ai.byFeature)
       ? ai.byFeature
       : {};
-  const totalCalls = Number(ai.totalCalls ?? 0) || 0;
-  const uniqueUsers = Number(ai.uniqueUsers ?? 0) || 0;
-  const avgCallsPerUser = uniqueUsers > 0 ? (totalCalls / uniqueUsers).toFixed(1) : '0.0';
+  const count = (value) => value != null && Number.isFinite(Number(value)) ? Number(value) : '–';
+  const totalCalls = count(ai.totalCalls ?? ai.totalCallsSince);
+  const uniqueUsers = count(ai.uniqueUsers);
+  const crashCount24h = count(rawStats?.crashCount24h ?? rawStats?.bySeverity?.p0_crash ?? rawStats?.byCategory?.crash);
   return {
-    totalReports24h: Number(rawStats?.totalReports24h ?? 0) || 0,
-    crashCount24h: Number(rawStats?.crashCount24h ?? 0) || 0,
-    activeTesters24h: Number(rawStats?.activeTesters24h ?? 0) || 0,
+    crashCount24h,
+    crashLabel: crashCount24h === '–'
+      ? '크래시 –건 / Crash count unavailable'
+      : crashCount24h === 0 ? '정상 운영 (크래시 0건)' : `주의 필요 (크래시 ${crashCount24h}건)`,
+    crashColor: crashCount24h === '–' ? '#52525b' : crashCount24h === 0 ? '#166534' : '#991b1b',
+    activeTesters24h: count(rawStats?.activeTesters24h),
     aiUsage: {
       totalCalls,
       byFeature,
       uniqueUsers,
-      avgCallsPerUser,
-      vtonCalls: Number(byFeature.vton_synthesize ?? 0) || 0,
-      visionCalls: Number(byFeature.garment_vision ?? 0) || 0,
+      avgCallsPerUser: uniqueUsers > 0 && totalCalls !== '–' ? (totalCalls / uniqueUsers).toFixed(1) : '–',
+      vtonCalls: count(byFeature.vton_synthesize),
+      visionCalls: count(byFeature.garment_vision),
     },
   };
 }
@@ -494,12 +498,8 @@ function renderHealthSectionHtml(health) {
           .join('')
       : `<tr>
           <td class="text-muted" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;color:#52525b;">가상 피팅 / 의류 분석 호출</td>
-          <td class="text-primary" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;font-weight:600;color:#111114;text-align:right;font-variant-numeric:tabular-nums;">0회</td>
+          <td class="text-primary" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;font-weight:600;color:#111114;text-align:right;font-variant-numeric:tabular-nums;">–회</td>
         </tr>`;
-
-  const serverStatusLabel =
-    health.crashCount24h === 0 ? '정상 운영 (크래시 0건)' : `주의 필요 (크래시 ${health.crashCount24h}건)`;
-  const serverStatusColor = health.crashCount24h === 0 ? '#166534' : '#991b1b';
 
   return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="item-card" style="background:#fafafa;border:1px solid #e4e4e7;border-radius:12px;">
     <tr>
@@ -507,7 +507,7 @@ function renderHealthSectionHtml(health) {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
           <tr>
             <td class="text-muted" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;color:#52525b;">서버 상태</td>
-            <td style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;font-weight:700;color:${serverStatusColor};text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(serverStatusLabel)}</td>
+            <td style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;font-weight:700;color:${health.crashColor};text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(health.crashLabel)}</td>
           </tr>
           <tr>
             <td class="text-muted" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;color:#52525b;">최근 24시간 활성 테스터</td>
@@ -790,15 +790,9 @@ export function renderDailyDigestEmail({
 
   // Case 1: 0 new reports -> 1-screen daily health summary (Founder Choice #4)
   if (total === 0) {
-    const subject = `[iNVTRY CBT] ${dateKst} 오전 8시 브리핑 · 신규 제보 0건 (정상)`;
-    const title =
-      health.crashCount24h === 0
-        ? '지난 24시간 신규 제보가 없습니다.'
-        : `신규 제보는 없지만 크래시 ${health.crashCount24h}건이 확인되었습니다.`;
-    const lead =
-      health.crashCount24h === 0
-        ? '밤사이 들어온 신규 제보는 없고, 서버와 AI 기능도 이상 없이 동작했습니다.'
-        : '밤사이 신규 테스터 제보는 없었으나 크래시 로그가 기록되었습니다. 아래 헬스 요약을 확인해 주세요.';
+    const subject = `[iNVTRY CBT] ${dateKst} 오전 8시 브리핑 · 신규 제보 0건${health.crashCount24h === 0 ? ' (정상)' : ''}`;
+    const title = '이번 집계에 신규 제보가 없습니다. / No new reports in this batch.';
+    const lead = health.crashLabel;
 
     const kpiRowHtml = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:18px;border-collapse:separate;border-spacing:6px 0;">
       <tr>
@@ -808,7 +802,7 @@ export function renderDailyDigestEmail({
         </td>
         <td class="kpi-cell" width="25%" style="padding:12px 10px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
           <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">크래시</div>
-          <div style="font-size:20px;font-weight:700;color:${health.crashCount24h === 0 ? '#166534' : '#991b1b'};font-variant-numeric:tabular-nums;">${health.crashCount24h}건</div>
+          <div style="font-size:20px;font-weight:700;color:${health.crashColor};font-variant-numeric:tabular-nums;">${health.crashCount24h}건</div>
         </td>
         <td class="kpi-cell" width="25%" style="padding:12px 10px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
           <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">활성 테스터</div>
@@ -839,7 +833,7 @@ export function renderDailyDigestEmail({
       lead,
       '',
       '[전일 CBT 헬스 & AI 비용 가드 요약]',
-      `- 서버 상태: ${health.crashCount24h === 0 ? '정상 운영 (크래시 0건)' : `주의 필요 (크래시 ${health.crashCount24h}건)`}`,
+      `- 서버 상태: ${health.crashLabel}`,
       `- 신규 제보: 0건`,
       `- 최근 24시간 활성 테스터: ${health.activeTesters24h}명`,
       `- 전일 AI 총 호출량: ${health.aiUsage.totalCalls}회 (이용자 ${health.aiUsage.uniqueUsers}명 · 1인 평균 ${health.aiUsage.avgCallsPerUser}회)`,
@@ -882,7 +876,7 @@ export function renderDailyDigestEmail({
       </td>
       <td class="kpi-cell" width="20%" style="padding:11px 6px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
         <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">크래시</div>
-        <div style="font-size:18px;font-weight:700;color:${health.crashCount24h === 0 ? '#166534' : '#991b1b'};font-variant-numeric:tabular-nums;">${health.crashCount24h}건</div>
+        <div style="font-size:18px;font-weight:700;color:${health.crashColor};font-variant-numeric:tabular-nums;">${health.crashCount24h}건</div>
       </td>
       <td class="kpi-cell" width="20%" style="padding:11px 6px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
         <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">AI 호출량</div>
@@ -1018,7 +1012,7 @@ export function renderDailyDigestEmail({
   textLines.push(
     '',
     '[전일 CBT 헬스 & AI 비용 가드 요약]',
-    `- 서버 상태: ${health.crashCount24h === 0 ? '정상 운영 (크래시 0건)' : `주의 필요 (크래시 ${health.crashCount24h}건)`}`,
+    `- 서버 상태: ${health.crashLabel}`,
     `- 활성 테스터: ${health.activeTesters24h}명`,
     `- AI 총 호출량: ${health.aiUsage.totalCalls}회 (이용자 ${health.aiUsage.uniqueUsers}명 · 1인 평균 ${health.aiUsage.avgCallsPerUser}회)`,
     `- 가상 피팅 (vton_synthesize): ${health.aiUsage.vtonCalls}회`,
