@@ -638,7 +638,11 @@ describe('A server user is applied only to the member it names', () => {
   });
 
   it('merges an answer about the same member and leaves everybody else alone', () => {
-    const current = { id: 7, displayName: 'A', isPremium: false };
+    const current: { id?: unknown; displayName?: string; isPremium?: boolean } = {
+      id: 7,
+      displayName: 'A',
+      isPremium: false,
+    };
     assert.deepEqual(mergeServerUser(current, { id: 7, isPremium: true }), {
       id: 7,
       displayName: 'A',
@@ -647,7 +651,7 @@ describe('A server user is applied only to the member it names', () => {
     assert.equal(mergeServerUser(current, { id: 8, displayName: 'B' }), current);
     assert.equal(mergeServerUser(current, { displayName: 'no id' }), current);
     assert.equal(mergeServerUser(current, null), current);
-    assert.equal(mergeServerUser(null, { id: 8, displayName: 'B' }), null);
+    assert.equal(mergeServerUser(null, { id: 8 }), null);
   });
 
   it('App.jsx checks both profile saves and never spreads a server user unchecked', () => {
