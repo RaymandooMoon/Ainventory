@@ -13,6 +13,7 @@ import { createVtonRouter } from './vtonRouter.js';
 import { sweepExpiredVtonJobResults } from './vtonJobService.js';
 import { sweepPendingStorageDeletions } from './pendingStorageDeletionService.js';
 import { sessionTokenLookupKeys } from './sessionTokenStore.js';
+import { findReadableUploadRow, releaseDepartedCheckPictures } from './uploadAccess.js';
 import { missingAppleRevocationSettings } from './appleTokenRevocation.js';
 import { sweepExpiredRetainedPaymentOrders } from './authenticity/paymentOrderRetention.js';
 import { sweepPickupRequestRetention } from './pickupService.js';
@@ -238,39 +239,9 @@ export function createGcsUploadHandler({
         return;
       }
       const uploadUrl = `/uploads/${filename}`;
-      const placeholders = allowedClosets.map(() => '?').join(', ');
-      let ownedGarment = null;
-      try {
-        ownedGarment = await targetDb
-          .prepare(
-            `SELECT id FROM garments
-             WHERE closet_owner IN (${placeholders})
-               AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
-             LIMIT 1`
-          )
-          .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
-      } catch (err) {
-        if (!/receipt_image_url/i.test(String(err?.message || ''))) throw err;
-        ownedGarment = await targetDb
-          .prepare(
-            `SELECT id FROM garments
-             WHERE closet_owner IN (${placeholders})
-               AND (image_url = ? OR back_image_url = ? OR original_front_url = ?)
-             LIMIT 1`
-          )
-          .get(...allowedClosets, uploadUrl, uploadUrl, uploadUrl);
-      }
-      const ownedCheck = ownedGarment
-        ? ownedGarment
-        : await targetDb
-            .prepare(
-              `SELECT id FROM shopping_checks
-               WHERE closet_owner IN (${placeholders}) AND image_url = ?
-               LIMIT 1`
-            )
-            .get(...allowedClosets, uploadUrl);
+      const readableRow = await findReadableUploadRow(targetDb, allowedClosets, uploadUrl);
 
-      if (!ownedCheck) {
+      if (!readableRow) {
         res.status(404).type('text/plain').send('Not Found');
         return;
       }
@@ -481,6 +452,16 @@ if (isDirectEntrypoint()) {
     }
   }, SESSION_SWEEP_INTERVAL_MS);
   sessionSweepTimer.unref();
+
+  // Shopping checks saved before a garment left a shared closet can still point at its picture.
+  // Departures release them now, so this only finds older ones.
+  releaseDepartedCheckPictures(db)
+    .then((count) => {
+      if (count > 0) console.log(`[Server] Released departed garment pictures from ${count} shopping checks`);
+    })
+    .catch((err) => {
+      console.warn('[Server] Departed picture release warning:', err?.message || err);
+    });
 
   // Temporary onboarding demo accounts go 24 hours after they were made, even with no new
   // visitor (each demo login also sweeps). Hourly, so none outlives 25 hours while running.
