@@ -685,6 +685,27 @@ export async function getUserRbacContext(db, userRow) {
   };
 }
 
+/** One permission of a stored user in one query, with the rules of getUserRbacContext. Asked for every closet picture. */
+export async function storedUserHasPermission(db, userRow, permissionCode) {
+  const userId = Number(userRow?.id);
+  let row;
+  try {
+    row = await db
+      .prepare(
+        `SELECT
+           (SELECT effect FROM user_permission_overrides WHERE user_id = ? AND permission_code = ? LIMIT 1) AS effect,
+           (SELECT COUNT(*) FROM role_permissions
+             WHERE permission_code = ?
+               AND role_code = COALESCE((SELECT NULLIF(role_code, '') FROM user_roles WHERE user_id = ? LIMIT 1), ?)) AS granted`
+      )
+      .get(userId, permissionCode, permissionCode, userId, String(userRow?.role || '').trim() || 'member');
+  } catch {
+    // A table that is not there yet: the longer way below knows the fallbacks.
+  }
+  if (!row) return hasPermission((await getUserRbacContext(db, userRow)).permissions, permissionCode);
+  return row.effect === 'grant' || (row.effect !== 'deny' && Number(row.granted) > 0);
+}
+
 export function hasPermission(userOrPermissions, permissionCode) {
   if (!permissionCode) return false;
   if (Array.isArray(userOrPermissions)) {

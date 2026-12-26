@@ -12,7 +12,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
-import { getUserRbacContext, hasPermission, SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { hasPermission, SITE_DEMO_ROLE_CODE, storedUserHasPermission } from './rbac.js';
 import { getSeoulTodayIso } from '../src/shared/garmentLifePolicy.js';
 import { areUploadsUsableInCloset, releaseDepartedCheckPictures } from './uploadAccess.js';
 
@@ -715,8 +715,9 @@ export async function canUserReadCloset(db, userRow, closetKey, resolvedRoleCode
 
 // Uploads and overview requests can supply a database row without resolved permissions.
 async function canReadMemberClosets(db, userRow) {
-  const user = Array.isArray(userRow.permissions) ? userRow : await getUserRbacContext(db, userRow);
-  return hasPermission(user, 'closet:read_own');
+  return Array.isArray(userRow.permissions)
+    ? hasPermission(userRow, 'closet:read_own')
+    : storedUserHasPermission(db, userRow, 'closet:read_own');
 }
 
 /**

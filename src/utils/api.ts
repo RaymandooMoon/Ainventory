@@ -754,6 +754,13 @@ async function assertLocalPurgeOver(): Promise<void> {
   }
 }
 
+/** A change that failed after a newer one was already on its way: the newer answer holds the list. */
+export class PackingWriteSupersededError extends Error {
+  constructor(cause: unknown) {
+    super('A newer change to this packing list follows.', { cause });
+  }
+}
+
 const packingWrites = new Map<number, Promise<unknown>>();
 
 // Each list has its own tail. A superseded response must not replace newer optimistic edits.
@@ -774,8 +781,8 @@ export async function writePackingList<T = Record<string, unknown>>(
     const reply = await current;
     return packingWrites.get(id) === current ? reply : undefined;
   } catch (error) {
-    if (packingWrites.get(id) === current) throw error;
-    return undefined;
+    // The person hears about every change that was not saved, also when a newer one follows.
+    throw packingWrites.get(id) === current ? error : new PackingWriteSupersededError(error);
   } finally {
     if (packingWrites.get(id) === current) packingWrites.delete(id);
   }

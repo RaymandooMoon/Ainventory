@@ -33,7 +33,7 @@ import {
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { getLocalTodayIso } from '../shared/calendarDateRules.js';
-import { apiFetch, writePackingList } from '../utils/api.ts';
+import { apiFetch, PackingWriteSupersededError, writePackingList } from '../utils/api.ts';
 import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
@@ -293,7 +293,7 @@ export default function TravelPackingSheet({
           setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
         }
         return true;
-      } catch {
+      } catch (err) {
         showToast?.(
           tx(
             lang,
@@ -301,7 +301,7 @@ export default function TravelPackingSheet({
             'Could not save changes to the packing list.'
           )
         );
-        void loadLists({ id: listId, items: nextItems });
+        if (!(err instanceof PackingWriteSupersededError)) void loadLists({ id: listId, items: nextItems });
         return false;
       }
     },

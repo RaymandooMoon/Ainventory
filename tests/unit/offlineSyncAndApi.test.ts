@@ -11,6 +11,7 @@ import {
   setCookieSessionActive,
   setSampleDemoMode,
   setStoredToken,
+  PackingWriteSupersededError,
   writePackingList,
 } from '../../src/utils/api.ts';
 import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
@@ -258,13 +259,15 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     assert.deepEqual(sent, ['5/a/true', '6/c/true', '5/b/true', '5/b/false']);
   });
 
-  it('continues after an older packing write fails without triggering a stale reload', async () => {
+  it('continues after an older packing write fails, and says so without a stale reload', async () => {
     let calls = 0;
     globalThis.fetch = async () => ++calls === 1
       ? Response.json({ error: 'Invalid item' }, { status: 422 })
       : Response.json({ items: [] });
     const edit = () => writePackingList(5, { method: 'PATCH', body: '{"items":[]}' });
-    assert.deepEqual(await Promise.all([edit(), edit()]), [undefined, { items: [] }]);
+    const [older, newer] = await Promise.allSettled([edit(), edit()]);
+    assert.ok(older.status === 'rejected' && older.reason instanceof PackingWriteSupersededError);
+    assert.deepEqual(newer, { status: 'fulfilled', value: { items: [] } });
     assert.equal(calls, 2);
   });
 
