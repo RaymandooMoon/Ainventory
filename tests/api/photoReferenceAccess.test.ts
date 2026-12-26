@@ -246,7 +246,7 @@ describe('Photo reference access and wishlist error parity', () => {
     assert.equal(await fetchUpload(departedPhotoUrl, memberB.token), 404);
     assert.equal(await fetchUpload(departedPhotoUrl, memberA.token), 200);
 
-    // A picture that no garment elsewhere uses stays usable for its first closet (fresh upload, undo).
+    // The closet name inside a file name is no permission.
     const fakeUuidUrl = `/uploads/${sharedClosetKey}-12345678-1234-4234-8234-1234567890ab.png`;
     const helperPrefixCheck = (await saveDataUrlImage(fakeUuidUrl, sharedClosetKey, '')) as {
       ok: boolean;
@@ -254,7 +254,8 @@ describe('Photo reference access and wishlist error parity', () => {
       url?: string;
       error?: string;
     };
-    assert.equal(helperPrefixCheck.ok, true);
+    assert.equal(helperPrefixCheck.ok, false);
+    assert.equal(helperPrefixCheck.status, 403);
     const departedCheck = (await saveDataUrlImage(departedPhotoUrl, sharedClosetKey, '')) as {
       ok: boolean;
       status?: number;
@@ -475,7 +476,18 @@ describe('Photo reference access and wishlist error parity', () => {
 
       // Deleting the garment later doesn't bring the picture back for the people who stayed.
       const garmentId = Number((created.json.garment as GarmentDto).id);
-      assert.equal((await api('DELETE', `/garments/${garmentId}`, leaving.token)).status, 200);
+      const storage = dbMod.storage as unknown as { deleteUpload: (name: string) => Promise<unknown> };
+      const deleteUpload = storage.deleteUpload;
+      storage.deleteUpload = async () => {
+        throw new Error('storage is down');
+      };
+      try {
+        assert.equal((await api('DELETE', `/garments/${garmentId}`, leaving.token)).status, 200);
+      } finally {
+        storage.deleteUpload = deleteUpload;
+      }
+      const reuseLater = await createGarment(staying.token, key, 'Reuse later', { image_url: photo });
+      assert.equal(reuseLater.status, 403);
       assert.equal(await fetchUpload(photo, staying.token), 404);
       assert.equal((await api('GET', signed, staying.token)).status, 404);
       assert.match(await historyPhoto(), /^\/seed\//);
@@ -537,16 +549,12 @@ describe('Photo reference access and wishlist error parity', () => {
       image_url: garment.image_url,
       save_history: true,
     });
-    const picture = async () =>
-      String(
-        (
-          (await dbMod.default
-            .prepare('SELECT image_url FROM shopping_checks WHERE id = ?')
-            .get(check.json.checkId)) as { image_url: string }
-        ).image_url
-      );
+    const saved = async () =>
+      (await dbMod.default
+        .prepare('SELECT image_url, picture_released FROM shopping_checks WHERE id = ?')
+        .get(check.json.checkId)) as { image_url: string; picture_released: number };
     await uploadAccess.releaseDepartedCheckPictures(dbMod.default);
-    assert.equal(await picture(), garment.image_url);
+    assert.equal(Number((await saved()).picture_released), 0);
 
     // The garment moved out before departures released the pictures.
     await dbMod.default
@@ -561,7 +569,9 @@ describe('Photo reference access and wishlist error parity', () => {
     const history = await api('GET', `/shopping/history?closet=${key}`, memberB.token);
     assert.equal(JSON.stringify(history.json).includes(garment.image_url), false);
     assert.equal(await uploadAccess.releaseDepartedCheckPictures(dbMod.default), 1);
-    assert.match(await picture(), /^\/seed\//);
+    // The record itself stays as it was saved.
+    assert.equal((await saved()).image_url, garment.image_url);
+    assert.equal(Number((await saved()).picture_released), 1);
     assert.equal(await uploadAccess.releaseDepartedCheckPictures(dbMod.default), 0);
   });
 

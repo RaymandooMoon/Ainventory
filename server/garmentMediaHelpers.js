@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
-import { isUploadUsableInCloset, sanitizeOwnerPrefix } from './uploadAccess.js';
+import { findReadableUploadRow } from './uploadAccess.js';
 import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
@@ -26,8 +26,6 @@ import {
   normalizeAcquisitionType,
   normalizeOfficialMeasurementsPayload,
 } from '../src/shared/garmentAcquisition.js';
-
-export { sanitizeOwnerPrefix };
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_DETAIL_STRING_KEYS = [
@@ -110,6 +108,16 @@ export function detectImageMagicExt(buffer) {
   return null;
 }
 
+export function sanitizeOwnerPrefix(ownerPrefix) {
+  return (
+    String(ownerPrefix || 'closet')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 40) || 'closet'
+  );
+}
+
 export function validateAndDecodeDataUrl(dataUrl) {
   const match = String(dataUrl).match(
     /^data:image\/(webp|png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i
@@ -168,7 +176,7 @@ async function resolveOwnedUploadUrl(trimmed, ownerPrefix) {
   if (trimmed !== `/uploads/${base}` || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/.test(base)) {
     return { ok: false, status: 400, error: '유효하지 않은 업로드 경로입니다.' };
   }
-  if (!(await isUploadUsableInCloset(db, String(ownerPrefix || ''), trimmed))) {
+  if (!(await findReadableUploadRow(db, [String(ownerPrefix || '')], trimmed))) {
     return { ok: false, status: 403, error: '다른 사용자의 업로드 이미지를 참조할 수 없습니다.' };
   }
   return { ok: true, url: trimmed };
@@ -229,7 +237,7 @@ export async function unlinkUploadIfUnreferenced(imageUrl) {
   if (stillReferencedByGarment) return;
 
   const stillReferencedByCheck = await db
-    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? LIMIT 1')
+    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
     .get(imageUrl);
   if (stillReferencedByCheck) return;
 

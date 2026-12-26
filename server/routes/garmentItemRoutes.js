@@ -269,6 +269,7 @@ export function registerGarmentItemRoutes(router, deps) {
         id,
         async (conn, _fresh, closetOwner) => {
           if (
+            !newlyUploadedUrl &&
             nextImageUrl !== existing.image_url &&
             !(await areUploadsUsableInCloset(conn, closetOwner, [nextImageUrl]))
           ) {

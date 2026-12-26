@@ -276,7 +276,7 @@ export function registerShoppingRoutes(router, deps) {
           db,
           buildClosetWriteOptions(req, closetOwner, 'editor'),
           async (conn) => {
-            if (!(await areUploadsUsableInCloset(conn, closetOwner, [savedUrl]))) {
+            if (!newlyUploadedUrl && !(await areUploadsUsableInCloset(conn, closetOwner, [savedUrl]))) {
               throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
             }
             const insert = await conn
@@ -351,7 +351,7 @@ export function registerShoppingRoutes(router, deps) {
     // A picture that left the closet with its garment is shown as the studio image.
     const readableClosets = [...authz.closets, ...(req.userClosetAuth?.allReadable || [])];
     const history = [];
-    for (const row of rows) {
+    for (const { picture_released: _released, ...row } of rows) {
       const imageUrl = String(row.image_url || '');
       const hidden =
         imageUrl.startsWith('/uploads/') &&

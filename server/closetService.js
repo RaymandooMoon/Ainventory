@@ -13,7 +13,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
-import { areUploadsUsableInCloset, releaseDepartedCheckPictures } from './uploadAccess.js';
+import { releaseDepartedCheckPictures } from './uploadAccess.js';
 
 export const CLOSET_ACCESS_REVOKED_CODE = 'CLOSET_ACCESS_REVOKED';
 export const CLOSET_ACCESS_REVOKED_MESSAGE_KO =
@@ -2045,15 +2045,6 @@ export async function promoteWishlistGarmentToCloset(
             code: WISHLIST_PROMOTE_CONFLICT_CODE,
             error: WISHLIST_PROMOTE_CONFLICT_MESSAGE_KO,
           };
-        }
-
-        if (
-          !(await areUploadsUsableInCloset(conn, resolvedTarget, [
-            ownershipProof?.receiptUrl,
-            ownershipProof?.originalFrontUrl,
-          ]))
-        ) {
-          return { ok: false, status: 403, error: '다른 사용자의 업로드 이미지를 참조할 수 없습니다.' };
         }
 
         const moveRes = await conn

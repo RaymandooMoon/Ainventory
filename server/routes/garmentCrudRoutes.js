@@ -90,7 +90,7 @@ export function registerGarmentCrudRoutes(router, deps) {
         const checkRef = garmentRef
           ? garmentRef
           : await db
-              .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? LIMIT 1')
+              .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
               .get(url);
         referenced = Boolean(checkRef);
       } catch {
@@ -745,12 +745,13 @@ export function registerGarmentCrudRoutes(router, deps) {
           }
 
           if (
-            !(await areUploadsUsableInCloset(conn, targetCloset, [
-              savedUrl,
-              savedBackUrl,
-              savedOriginalFrontUrl,
-              savedReceiptUrl,
-            ]))
+            !(await areUploadsUsableInCloset(
+              conn,
+              targetCloset,
+              [savedUrl, savedBackUrl, savedOriginalFrontUrl, savedReceiptUrl].filter(
+                (url) => !newlyUploadedUrls.includes(url)
+              )
+            ))
           ) {
             throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
           }

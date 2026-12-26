@@ -3,13 +3,9 @@
  *
  * A garment in one of the closets uses the picture, or a shopping check there does and no garment
  * in another closet uses it. A picture that moved out with its garment is not opened again by an old
- * shopping check.
+ * shopping check, and the closet name inside a file name counts for nothing.
  */
 
-import { getStudioSeedImageForGarment } from '../src/shared/garmentTaxonomy.js';
-
-const UPLOAD_UUID_SUFFIX_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
 const GARMENT_PHOTO_COLUMNS = ['image_url', 'back_image_url', 'original_front_url', 'receipt_image_url'];
 
 /**
@@ -39,7 +35,7 @@ export async function findReadableUploadRow(
       (await conn
         .prepare(
           `SELECT id FROM shopping_checks
-           WHERE ${inClosets} AND image_url = ?
+           WHERE ${inClosets} AND image_url = ? AND picture_released = 0
              AND NOT EXISTS (SELECT 1 FROM garments WHERE ${usesPicture})
            LIMIT 1`
         )
@@ -59,45 +55,10 @@ export async function findReadableUploadRow(
   }
 }
 
-/** @param {unknown} ownerPrefix */
-export function sanitizeOwnerPrefix(ownerPrefix) {
-  return (
-    String(ownerPrefix || 'closet')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 40) || 'closet'
-  );
-}
-
 /**
- * May a record in this closet point at this uploaded picture? Yes when a garment or shopping check
- * there already does (see findReadableUploadRow), or when the closet made the file and no garment
- * in another closet uses it (fresh upload, undo of a delete). A file name keeps the prefix of its
- * first closet after the garment moves out, so the prefix alone is not enough.
- *
- * @param {any} conn
- * @param {string} closetKey
- * @param {string} uploadUrl
- */
-export async function isUploadUsableInCloset(conn, closetKey, uploadUrl) {
-  if (await findReadableUploadRow(conn, [closetKey], uploadUrl)) return true;
-  const base = String(uploadUrl || '').slice('/uploads/'.length);
-  const prefix = `${sanitizeOwnerPrefix(closetKey)}-`;
-  if (!base.toLowerCase().startsWith(prefix) || !UPLOAD_UUID_SUFFIX_RE.test(base.slice(prefix.length))) {
-    return false;
-  }
-  const usedByGarment = await conn
-    .prepare(
-      'SELECT 1 FROM garments WHERE image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ? LIMIT 1'
-    )
-    .get(uploadUrl, uploadUrl, uploadUrl, uploadUrl);
-  return !usedByGarment;
-}
-
-/**
- * Same question inside a closet write. The closet row is locked there, so a garment can't leave
- * between this check and the insert.
+ * Asks again inside a closet write about pictures that were already stored before this request.
+ * Storing a new picture can take a while, and the garment that uses the old one can leave meanwhile.
+ * Pictures stored by the request itself don't belong in `urls`: nothing points at them yet.
  *
  * @param {any} conn
  * @param {string} closetKey
@@ -106,40 +67,39 @@ export async function isUploadUsableInCloset(conn, closetKey, uploadUrl) {
 export async function areUploadsUsableInCloset(conn, closetKey, urls) {
   for (const url of urls) {
     if (!String(url || '').startsWith('/uploads/')) continue;
-    if (!(await isUploadUsableInCloset(conn, closetKey, String(url)))) return false;
+    if (!(await findReadableUploadRow(conn, [closetKey], String(url)))) return false;
   }
   return true;
 }
 
 /**
- * Shopping checks in a shared closet can point at the picture of a garment that has since moved to
- * another closet. Those checks get the studio image, so the picture can't come back when that
- * garment is deleted later. The rest of the check stays.
+ * Marks the shopping checks of a shared closet whose picture belongs to a garment that has moved to
+ * another closet. A marked check no longer opens or keeps the picture, also after that garment is
+ * deleted. The check and its address stay as they were saved.
  *
  * @param {any} conn
  * @param {string | null} [closetKey] one shared closet, or every shared closet when left out
- * @returns {Promise<number>} how many checks changed
+ * @returns {Promise<number>} how many checks were marked
  */
 export async function releaseDepartedCheckPictures(conn, closetKey = null) {
-  const usesPicture = `(${GARMENT_PHOTO_COLUMNS.map((column) => `g.${column} = c.image_url`).join(' OR ')})`;
-  const rows = await conn
+  const usesPicture = `(${GARMENT_PHOTO_COLUMNS.map((column) => `g.${column} = shopping_checks.image_url`).join(' OR ')})`;
+  const result = await conn
     .prepare(
-      `SELECT c.id, c.category, c.subcategory FROM shopping_checks c
-       WHERE ${
-         closetKey
-           ? 'c.closet_owner = ?'
-           : "c.closet_owner IN (SELECT closet_key FROM closets WHERE closet_type = 'shared')"
-       }
-         AND c.image_url LIKE '/uploads/%'
-         AND EXISTS (SELECT 1 FROM garments g WHERE g.closet_owner <> c.closet_owner AND ${usesPicture})
-         AND NOT EXISTS (SELECT 1 FROM garments g WHERE g.closet_owner = c.closet_owner AND ${usesPicture})
-       ORDER BY c.id`
+      `UPDATE shopping_checks SET picture_released = 1
+       WHERE picture_released = 0
+         AND ${
+           closetKey
+             ? 'closet_owner = ?'
+             : "closet_owner IN (SELECT closet_key FROM closets WHERE closet_type = 'shared')"
+         }
+         AND image_url LIKE '/uploads/%'
+         AND EXISTS (
+           SELECT 1 FROM garments g WHERE g.closet_owner <> shopping_checks.closet_owner AND ${usesPicture}
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM garments g WHERE g.closet_owner = shopping_checks.closet_owner AND ${usesPicture}
+         )`
     )
-    .all(...(closetKey ? [closetKey] : []));
-  for (const row of rows) {
-    await conn
-      .prepare('UPDATE shopping_checks SET image_url = ? WHERE id = ?')
-      .run(getStudioSeedImageForGarment(row.category, row.subcategory), row.id);
-  }
-  return rows.length;
+    .run(...(closetKey ? [closetKey] : []));
+  return Number(result?.changes || 0);
 }
