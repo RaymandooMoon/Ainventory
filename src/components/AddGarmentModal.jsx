@@ -467,7 +467,10 @@ function AddGarmentForm({
     const dirty = dirtyFieldsRef.current;
     for (const field of official) dirty.delete(field);
     if (official.has('name')) setName('');
-    if (official.has('color')) setColorName('');
+    if (official.has('color')) {
+      setColorName('');
+      setColorHex('');
+    }
     if (official.has('material')) setMaterial('');
     if (official.has('fit')) setFit('relaxed');
     if (official.has('price')) setPrice('');
@@ -483,7 +486,36 @@ function AddGarmentForm({
   };
 
   const invalidatePhotoAnalysis = ({ replaced = false } = {}) => {
-    if (replaced) clearOfficialInfo();
+    if (replaced) {
+      clearOfficialInfo();
+      const dirty = dirtyFieldsRef.current;
+      if (!dirty.has('category')) setCategory('');
+      if (!dirty.has('subcategory')) setSubcategory('');
+      if (!dirty.has('name')) setName('');
+      if (!dirty.has('color')) {
+        setColorName('');
+        setColorHex('');
+      }
+      if (!dirty.has('material')) setMaterial('');
+      if (!dirty.has('textureFeel')) setTextureFeel('soft');
+      if (!dirty.has('fit')) setFit('relaxed');
+      if (!dirty.has('seasons')) setSeasons([]);
+      if (!dirty.has('thickness')) setThickness('medium');
+      if (!dirty.has('waterResistant')) setWaterResistant(false);
+      if (!dirty.has('styleMood')) setStyleMood('minimal');
+      if (!dirty.has('formality') && !dirty.has('styleMood')) setFormality('smart');
+      if (!dirty.has('garmentDetails')) {
+        setGarmentDetails((prev) => {
+          if (!dirty.has('size') || !prev || typeof prev !== 'object') return {};
+          const details = /** @type {Record<string, any>} */ (prev);
+          return {
+            ...('size_system' in details ? { size_system: details.size_system } : {}),
+            ...('waist_inch' in details ? { waist_inch: details.waist_inch } : {}),
+          };
+        });
+      }
+      if (!dirty.has('fitNote')) setFitNote('');
+    }
     photoSeqRef.current += 1;
     setAnalysisStatus('idle');
     setAnalysisNote('');
