@@ -43,13 +43,12 @@ import {
   type ConnectionHealth,
 } from '../utils/offlineGameBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
+import { isFocusOutsideElements } from './modalFocusTrap.ts';
 import SiteLegalModal from './SiteLegalModal.tsx';
 import SiteNewsletterModal from './SiteNewsletterModal.tsx';
 import SiteOfflineGameModal from './SiteOfflineGameModal.tsx';
 import {
   normalizeClientEmail,
-  readStoredNewsletterSubscription,
-  syncOfflineNewsletterSubscription,
   unsubscribeFromNewsletter,
   verifyNewsletterEmail,
 } from './newsletterClient.ts';
@@ -62,6 +61,16 @@ import { importSceneChunk } from '../utils/lazyWithChunkRetry.ts';
 import { startLog } from './startLog.ts';
 import SiteStartHud from './SiteStartHud.tsx';
 import type { SiteSnowHandle } from './snow/SiteSnowLayer.tsx';
+import { createLogoWaveLink } from '../components/auth/logoWaveLink.ts';
+import SiteHeroLogo from './heroLogo/SiteHeroLogo.tsx';
+import { heroLogoPlace, heroLogoSnow } from './heroLogo/heroLogoPlace.ts';
+import {
+  HERO_LOGO_SNOW_WAIT_MS,
+  glassOverlayMayRun,
+  heroLogoMayStart,
+  resolveSiteWebglHolders,
+  type SnowRenderer,
+} from './heroLogo/webglBudget.ts';
 
 let minigamePrefetched = false;
 
@@ -421,6 +430,19 @@ export default function AinvtrySiteApp() {
   }, []);
   const [snowReady, setSnowReady] = useState(false);
   const [heroThreeReady, setHeroThreeReady] = useState(false);
+  // The moving logo of the first screen shares the page's WebGL budget with the marble, the snow and the glass.
+  const [heroWaveLink] = useState(createLogoWaveLink);
+  const [snowRenderer, setSnowRenderer] = useState<SnowRenderer>('pending');
+  const [heroLogoHolds, setHeroLogoHolds] = useState(false);
+  const [snowWaitOver, setSnowWaitOver] = useState(false);
+  useEffect(() => {
+    if (typeof baseFrame !== 'number') return undefined;
+    const timer = window.setTimeout(
+      () => setSnowWaitOver(true),
+      Math.max(0, baseFrame + HERO_LOGO_SNOW_WAIT_MS - performance.now())
+    );
+    return () => window.clearTimeout(timer);
+  }, [baseFrame]);
   const lastSyncedCoverStateRef = useRef<{
     lang: SiteLang;
     theme: SiteTheme;
@@ -715,6 +737,42 @@ export default function AinvtrySiteApp() {
   }, [stageTracker]);
 
   const copy = SITE_COPY[lang];
+  const heroLogoAt = heroLogoPlace(lang);
+  const snowExpected = !isIrCoverEmbed && snowLevel > 0;
+  const heroLogoCanStart =
+    !isIrCoverEmbed && heroLogoMayStart({ baseFrame, snowExpected, snowRenderer, snowWaitOver });
+  const glassMayRun = glassOverlayMayRun(
+    resolveSiteWebglHolders({
+      baseFrame,
+      marbleMounted: heroThreeReady,
+      snowExpected,
+      snowRenderer,
+      logoHolds: heroLogoHolds,
+    })
+  );
+  const heroLogo = (
+    <span className="site-hero-logo-line">
+      {heroLogoAt === 'below' && ' '}
+      <SiteHeroLogo
+        label={copy.hero.titleAccent}
+        ground={theme === 'dark' ? 'dark' : 'light'}
+        snowLevel={heroLogoSnow(snowLevel)}
+        canStart={heroLogoCanStart}
+        granted={heroLogoHolds}
+        onHold={setHeroLogoHolds}
+        reducedMotion={systemReducedMotion}
+        lowEnd={lowEnd}
+        waveLink={heroWaveLink}
+      />
+      {heroLogoAt === 'above' && ' '}
+    </span>
+  );
+  // The first screen shows one logo at a time: the small one of the header waits for the other stages.
+  const brandPillHidden = !isIrCoverEmbed && activeStage === 'hero';
+  // A snow layer that comes back later (the season, the weather) decides anew what it draws with.
+  useEffect(() => {
+    if (!snowExpected) setSnowRenderer('pending');
+  }, [snowExpected]);
   const langRef = useRef(lang);
   useEffect(() => {
     langRef.current = lang;
@@ -1361,15 +1419,10 @@ export default function AinvtrySiteApp() {
       return undefined;
     }
 
-    return scheduleAfterFirstPaint(() => {
-      const saved = readStoredNewsletterSubscription();
-      if (saved && saved.status === 'offline_saved') {
-        void syncOfflineNewsletterSubscription(saved, 'site_about');
-      }
-    });
+    return undefined;
   }, []);
 
-  // Display settings popover: focus moves in on open; outside press or Escape closes it
+  // Display settings popover: focus moves in on open; outside press, Tab-out, or Escape closes it
   useEffect(() => {
     if (!settingsOpen) return undefined;
     settingsPanelRef.current?.querySelector<HTMLElement>('button, input')?.focus();
@@ -1380,15 +1433,23 @@ export default function AinvtrySiteApp() {
       if (settingsTriggerRef.current?.contains(target)) return;
       setSettingsOpen(false);
     };
+    const onFocusIn = (e: FocusEvent) => {
+      if (!settingsPanelRef.current) return;
+      if (isFocusOutsideElements(e.target, [settingsPanelRef.current, settingsTriggerRef.current])) {
+        setSettingsOpen(false);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setSettingsOpen(false);
       settingsTriggerRef.current?.focus();
     };
     window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [settingsOpen]);
@@ -1450,6 +1511,7 @@ export default function AinvtrySiteApp() {
               onStrikeControllerReady={handleMarbleStrikeReady}
               onGyroStatusChange={handleGyroStatusChange}
               onGyroRequesterReady={handleGyroRequesterReady}
+              waveLink={heroWaveLink}
             />
           </MarbleErrorBoundary>
         </Suspense>
@@ -1486,8 +1548,10 @@ export default function AinvtrySiteApp() {
             <div className="site-topbar-center">
               <button
                 type="button"
-                className={`site-brand-pill ${activeStage === 'hero' ? 'is-home-active' : ''}`}
-                data-marble-target="true"
+                className={`site-brand-pill ${activeStage === 'hero' ? 'is-home-active' : ''} ${
+                  brandPillHidden ? 'is-away' : ''
+                }`}
+                data-marble-target={brandPillHidden ? undefined : 'true'}
                 data-marble-action="click"
                 onClick={(e) => runWithMarbleStrike(e, () => handleSelectStage('hero', 'brand'))}
                 title={
@@ -1817,7 +1881,8 @@ export default function AinvtrySiteApp() {
                       )}
                     </h1>
                   ) : (
-                    <h1 className="site-landing-title">
+                    <h1 className="site-landing-title" data-logo={heroLogoAt}>
+                      {heroLogoAt === 'above' && heroLogo}
                       {(() => {
                         const lead = copy.hero.titleLead;
                         const cut = lead.lastIndexOf(', ');
@@ -1840,12 +1905,7 @@ export default function AinvtrySiteApp() {
                           </>
                         );
                       })()}
-                      {lang === 'en' && (
-                        <>
-                          {' '}
-                          <span className="site-hero-title-highlight">{copy.hero.titleAccent}</span>
-                        </>
-                      )}
+                      {heroLogoAt === 'below' && heroLogo}
                     </h1>
                   )}
 
@@ -2001,26 +2061,28 @@ export default function AinvtrySiteApp() {
                       onSelectPrivacyShield={handleSelectPrivacyShield}
                       onUpdateInteraction={handleUpdateInteraction}
                       onOpenLiveStudio={handleOpenLiveStudio}
+                      motionBanner={
+                        systemReducedMotion && !motionOverrideEnabled ? (
+                          <div className="site-stage-motion-banner" data-no-marble="true">
+                            <button
+                              type="button"
+                              className="site-motion-pill"
+                              data-testid="site-stage-enable-3d-motion-btn"
+                              onClick={handleEnableSite3dMotion}
+                            >
+                              <Sparkles size={13} aria-hidden="true" />
+                              <span>
+                                {lang === 'ko'
+                                  ? '동작 줄이기 · 3D 모션 켜기'
+                                  : 'Reduced Motion · Enable 3D'}
+                              </span>
+                            </button>
+                          </div>
+                        ) : null
+                      }
                     />
                   )}
                 </StageErrorBoundary>
-              )}
-              {activeStage !== 'studio' && systemReducedMotion && !motionOverrideEnabled && (
-                <div className="site-stage-motion-banner" data-no-marble="true">
-                  <button
-                    type="button"
-                    className="site-motion-pill"
-                    data-testid="site-stage-enable-3d-motion-btn"
-                    onClick={handleEnableSite3dMotion}
-                  >
-                    <Sparkles size={13} aria-hidden="true" />
-                    <span>
-                      {lang === 'ko'
-                        ? '동작 줄이기 · 3D 모션 켜기'
-                        : 'Reduced Motion · Enable 3D'}
-                    </span>
-                  </button>
-                </div>
               )}
             </>
           )}
@@ -2230,6 +2292,7 @@ export default function AinvtrySiteApp() {
               activeStage={activeStage}
               reducedMotion={effectiveReducedMotion}
               onSnowmanGreet={handleSnowmanGreet}
+              onRendererChange={setSnowRenderer}
             />
           </Suspense>
         </SnowErrorBoundary>
@@ -2288,7 +2351,7 @@ export default function AinvtrySiteApp() {
               setOfflineModalOpen(false);
             }}
           />
-          <WeatherGlassThreeHost ready={heroThreeReady} />
+          <WeatherGlassThreeHost ready={heroThreeReady && glassMayRun} />
         </>
       )}
     </div>
