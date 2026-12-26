@@ -1659,6 +1659,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }),
     [vtonSlots, activeHandedness, saggingFit, effectiveTopTuckMode]
   );
+  // With a bag on, the outfit id also names the hand that carries it. This one names the clothes alone.
+  const { outfitComboId: clothesOnlyComboId } = useMemo(
+    () =>
+      computeOutfitComboId(vtonSlots, 'right', {
+        saggingFit: Boolean(saggingFit),
+        topTuckMode: effectiveTopTuckMode,
+      }),
+    [vtonSlots, saggingFit, effectiveTopTuckMode]
+  );
   const scenarioVtonKey = `${normalizedScenarioKey}|${isStageOutdoor ? 'outdoor' : 'indoor'}|${outfitComboId}|${styleMode}|${resolvedAvatarHash}|${vtonEffectiveWeather}`;
   const demoShowcaseEnabled = isDemoAccount
     ? isDemoShowcaseOutfitEquipped
@@ -1727,6 +1736,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const pendingScenarioHydrationUntilRef = useRef(0);
   const prevRefreshNonceRef = useRef(forceRefreshNonce);
   const prevOutfitComboRef = useRef(outfitComboId);
+  const prevClothesOnlyComboRef = useRef(clothesOnlyComboId);
   const keepFlatLayOpenOnNextComboRef = useRef(false);
 
   const cancelInitialBackgroundPreGenToStaged = useCallback(() => {
@@ -1749,9 +1759,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     if (prevOutfitComboRef.current !== outfitComboId) {
       prevOutfitComboRef.current = outfitComboId;
       clearScopedGenFlags();
-      pendingStyleApproveRef.current = false;
-      pendingHandednessApproveRef.current = null;
-      approvedLookRef.current = null;
+      if (prevClothesOnlyComboRef.current !== clothesOnlyComboId) {
+        prevClothesOnlyComboRef.current = clothesOnlyComboId;
+        // Other clothes end the ask for a new picture. The other hand carrying the same bag is that ask itself.
+        pendingStyleApproveRef.current = false;
+        pendingHandednessApproveRef.current = null;
+        approvedLookRef.current = null;
+      }
       if (!isDemoAccount) {
         manualDemoRef.current = false;
         setDemoShowcaseOutfitId(null);
@@ -1788,6 +1802,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
   }, [
     outfitComboId,
+    clothesOnlyComboId,
     normalizedScenarioKey,
     isDemoAccount,
     clearScopedGenFlags,
@@ -2688,7 +2703,6 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             isDemoAccount,
             demoShowcaseEnabled: false,
           });
-        if (approvedLookRef.current === currentLookKey) approvedLookRef.current = null;
         const outcome = await synthesizeProgressiveMultiAngleVton(
           {
             slots: liveSnap.slots,
@@ -2711,6 +2725,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             signal: controller.signal,
           },
           {
+            // Profile, consent and garment photos are read first; a restart before this point keeps the ask.
+            onRequestSent: () => {
+              if (approvedLookRef.current === currentLookKey) approvedLookRef.current = null;
+            },
             onAngleReady: (payload) => {
               if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
                 return;
