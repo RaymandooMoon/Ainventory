@@ -2254,7 +2254,16 @@ export function createOfficePlatformRouter(options = {}) {
     const existingKeys = new Set(store.approvals.map((a) => a.externalKey).filter(Boolean));
     const added = [];
     for (const c of candidates) {
-      if (c.externalKey && existingKeys.has(c.externalKey)) continue;
+      let outdated = null;
+      if (c.externalKey && existingKeys.has(c.externalKey)) {
+        // A PR approval holds for one commit: when the head moved (or was never recorded), close it and ask again.
+        const prior = store.approvals.find((a) => a.externalKey === c.externalKey);
+        const headSha = c.meta?.headSha;
+        const priorSha = prior?.meta?.headSha;
+        if (!headSha || !prior || prior.executionStatus === 'executed') continue;
+        if (priorSha ? priorSha === headSha : prior.status === 'rejected') continue;
+        outdated = prior;
+      }
       const nowIso = new Date().toISOString();
       const item = {
         id: `apr_${crypto.randomUUID().slice(0, 10)}`,
@@ -2279,6 +2288,15 @@ export function createOfficePlatformRouter(options = {}) {
       existingKeys.add(c.externalKey);
       added.push(item);
       broadcastSse(store, 'approval_update', item);
+      // The claim keeps a decision or merge already under way on the old approval untouched.
+      if (outdated?.status === 'pending' && (await acquireApprovalExecutionClaim(tenantId, outdated.id, 'deciding'))) {
+        outdated.status = 'rejected';
+        outdated.decidedAtIso = nowIso;
+        outdated.decisionNote =
+          '검토한 커밋이 PR의 지금 커밋과 같은지 확인되지 않아 닫았습니다. 새 결재에서 다시 검토해 주세요. / Closed: the reviewed commit is not confirmed as the current PR head. Please review the new approval.';
+        await finalizeApprovalExecutionClaim(outdated.id, true).catch(() => {});
+        broadcastSse(store, 'approval_update', outdated);
+      }
     }
 
     if (store.approvals.length > 40) store.approvals.length = 40;

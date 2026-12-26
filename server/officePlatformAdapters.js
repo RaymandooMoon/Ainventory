@@ -1047,18 +1047,21 @@ export async function collectLiveApprovalCandidates({
           for (const pr of pulls) {
             const num = Number(pr?.number);
             if (!Number.isInteger(num) || num <= 0) continue;
+            // The merge approval holds for this commit only. Unread stays undefined, and the executor then refuses to merge.
+            const headSha = /^[a-f0-9]{40}$/i.test(String(pr?.head?.sha || '')) ? String(pr.head.sha).toLowerCase() : undefined;
             candidates.push({
               externalKey: `gh-pr:${githubRepo}#${num}`,
               actionType: 'github_merge',
               agentId: 'exec-aro',
               sourceApp: 'github',
               title: `PR #${num}: ${clean(pr?.title || 'Pull Request', 96)}`,
-              summary: `${githubRepo} · ${clean(pr?.user?.login || 'author', 36)} · ${clean(pr?.head?.ref || '', 32)} → ${clean(pr?.base?.ref || 'main', 24)}`,
+              summary: `${githubRepo} · ${clean(pr?.user?.login || 'author', 36)} · ${clean(pr?.head?.ref || '', 32)}${headSha ? `@${headSha.slice(0, 7)}` : ''} → ${clean(pr?.base?.ref || 'main', 24)}`,
               externalUrl: safeHttpUrl(pr?.html_url) || `https://github.com/${githubRepo}/pull/${num}`,
               meta: {
                 repo: githubRepo,
                 pullNumber: num,
                 headRef: clean(pr?.head?.ref || '', 64),
+                headSha,
                 baseRef: clean(pr?.base?.ref || 'main', 64),
               },
             });
