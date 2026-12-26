@@ -8,6 +8,7 @@ import {
   resolveStartLogoGround,
   resolveStartLogoStillUrl,
   shouldStartLogo3d,
+  isStartLogoForced,
 } from '../../src/components/auth/useStartLogo3d.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -140,4 +141,10 @@ test('shouldStartLogo3d enforces every gate condition case by case', () => {
     shouldStartLogo3d({ ...open, weakDevice: true, waitedMs: 5000, minWaitMs: 1500 }),
     false
   );
+});
+
+test('the logo is forced on only by its own address option', () => {
+  assert.equal(isStartLogoForced('?logo3d=1'), true);
+  assert.equal(isStartLogoForced('?logo3d=0'), false);
+  assert.equal(isStartLogoForced(''), false);
 });

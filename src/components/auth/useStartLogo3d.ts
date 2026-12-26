@@ -23,6 +23,13 @@ export const START_LOGO_BACK = {
   light: '#ffffff',
 } as const;
 
+/** `?logo3d=1` lets the logo move also where a graphics chip is missing (test browsers, a check on a weak phone). */
+export function isStartLogoForced(search: string): boolean {
+  return new URLSearchParams(search).get('logo3d') === '1';
+}
+// Read once: the address changes while the app starts.
+const LOGO_FORCED = typeof window !== 'undefined' && isStartLogoForced(window.location.search);
+
 export type StartLogoGround = 'dark' | 'light';
 
 export interface StartLogo3dGateOptions {
@@ -78,7 +85,8 @@ function readLogo3dRuntimeFlags(): {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   const saveData = Boolean(connection?.saveData);
   const hidden = document.visibilityState !== 'visible';
-  const weakDevice = isLowEndDevice(navigator) || peekCachedSoftwareWebGl() === true;
+  const weakDevice =
+    !LOGO_FORCED && (isLowEndDevice(navigator) || peekCachedSoftwareWebGl() === true);
   return { reducedMotion, saveData, hidden, weakDevice };
 }
 
@@ -215,6 +223,7 @@ export function useStartLogo3d({
           water: false,
           interactive: true,
           turn: true,
+          fallback: !LOGO_FORCED,
           touchRipple: Boolean(waveLink),
           onRipple: waveLink ? (u, v, strength) => waveLink.pulseAt?.(u, v, strength) : undefined,
           // The first wave ran before the clothes could move, so the marble sends one more once they can.

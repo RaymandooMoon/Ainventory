@@ -1,3 +1,5 @@
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
 
 /**
@@ -75,4 +77,63 @@ test('cold signed-out start at phone speed', async ({ browser }, testInfo) => {
   );
   console.log(`START ${testInfo.project.name} ${JSON.stringify({ median, runs })}`);
   expect(runs).toHaveLength(4);
+});
+
+test('small pictures of the start screen, and the moving logo riding on a wave', async ({ page }, testInfo) => {
+  test.skip(process.env.START_MEASURE !== '1', 'Set START_MEASURE=1 to take the pictures');
+  test.skip(testInfo.project.name !== 'ios-notch', 'One set of pictures is enough');
+  test.setTimeout(240_000);
+  const dir = path.join(process.cwd(), 'test-results', 'first-screen-small');
+  await mkdir(dir, { recursive: true });
+  const shot = async (name: string, clip?: { x: number; y: number; width: number; height: number }) =>
+    page.screenshot({ path: path.join(dir, `${name}.jpg`), type: 'jpeg', quality: 60, scale: 'css', clip });
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.addInitScript((next) => window.localStorage.setItem('ainventory_theme_pref', next), theme);
+    for (const [width, height] of [
+      [360, 740],
+      [390, 844],
+      [412, 846],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/app', { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#intro-get-started-btn')).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(1500);
+      await shot(`start-${width}-${theme}`);
+    }
+  }
+
+  // The logo itself, live on this browser's software drawing. The scene behind it is hidden, not stopped.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/app?logo3d=1', { waitUntil: 'domcontentloaded' });
+  const logo = page.locator('.atelier-auth-root .l3d');
+  const still = await page.locator('.atelier-auth-root .l3d-still').boundingBox();
+  await expect(logo).toHaveClass(/is-live/, { timeout: 60_000 });
+  await page.addStyleTag({ content: '.atelier-backdrop-stage{opacity:0 !important}' });
+  const clip = {
+    x: Math.round(still!.x),
+    y: Math.round(still!.y),
+    width: Math.round(still!.width),
+    height: Math.round(still!.height),
+  };
+  let before = await shot('logo-0-rest', clip);
+  await expect
+    .poll(
+      async () => {
+        const next = await shot('logo-0-rest', clip);
+        const same = next.equals(before);
+        before = next;
+        return same;
+      },
+      { timeout: 60_000, intervals: [1200] }
+    )
+    .toBe(true);
+
+  await page.touchscreen.tap(195, 560);
+  const frames: Buffer[] = [];
+  for (let i = 1; i <= 6; i += 1) {
+    await page.waitForTimeout(500);
+    frames.push(await shot(`logo-${i}-wave`, clip));
+  }
+  expect(frames.some((frame) => !frame.equals(before)), 'the clothes move on a wave from below').toBe(true);
 });
