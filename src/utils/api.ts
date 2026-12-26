@@ -1033,16 +1033,7 @@ async function recoverVtonAsk(deps: {
         }
         continue;
       }
-      if (afterTimeout) {
-        if (isNetworkOrBackendUnavailable(pollErr)) {
-          consecutivePollFailures += 1;
-          if (consecutivePollFailures >= VTON_ASK_MAX_POLL_FAILURES) {
-            return { kind: 'unresolved', askId: currentAskId };
-          }
-          continue;
-        }
-        return { kind: 'none' };
-      }
+      if (afterTimeout && isVtonAskNotFound(pollErr)) return { kind: 'none' };
       if (isVtonAskNotFound(pollErr)) {
         consecutivePollFailures = 0;
         if (postSentAgain) return { kind: 'none' };

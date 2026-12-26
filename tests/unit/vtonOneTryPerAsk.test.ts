@@ -1447,6 +1447,39 @@ describe('vtonOneTryPerAsk client', () => {
     }
   });
 
+  it('remembers an ask that timed out and whose state answers were unusable', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+    const picture = { ok: true, compositeImageUrl: 'data:image/jpeg;base64,OR==' };
+    const body = JSON.stringify({ slots: { top: { name: 'TimeoutThenBusy' } } });
+    let posts = 0;
+    let gets = 0;
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts += 1;
+        return Response.json({ error: 'slow', code: 'UPSTREAM_TIMEOUT' }, { status: 504 });
+      }
+      gets += 1;
+      if (gets <= 3) return Response.json({ error: 'busy' }, { status: 429 });
+      return Response.json({ job: { status: 'completed', result: picture } });
+    }) as typeof fetch;
+    try {
+      let done = false;
+      const first = apiFetch('/vton/synthesize', { method: 'POST', body });
+      const failed = assert.rejects(first, /slow/).finally(() => {
+        done = true;
+      });
+      for (let i = 0; i < 40 && !done; i += 1) {
+        await flushAsync();
+        t.mock.timers.tick(1_000);
+      }
+      await failed;
+      assert.deepEqual(await apiFetch('/vton/synthesize', { method: 'POST', body }), picture);
+      assert.equal(posts, 1);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
   it('polls state instead of throwing when the first ordinary POST answers 409 VTON_ASK_RUNNING', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
     const calls: RecordedCall[] = [];
