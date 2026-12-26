@@ -52,10 +52,8 @@ function pushedPx(rings: number): number {
     v0: 1 - (225 + height) / 844,
     v1: 1 - 225 / 844,
     aspect: 390 / 844,
-    kx: up / across,
-    ky: 1,
   });
-  ripple.slow = SPEED / up;
+  ripple.pace(SPEED / up, up / across);
   const start = Float32Array.from(world.X);
   let most = 0;
   for (let frame = 0; frame < 60 * 5; frame += 1) {
@@ -102,8 +100,21 @@ describe('the logo rides on the wave of the scene behind it', () => {
   it('a rolling marble starts rings no faster than the logo can hold them', () => {
     const scene = read('src/components/auth/loginThreeScenes.ts');
     const gap = Number(/lastRollWaveElapsed >= ([\d.]+)/.exec(scene)?.[1]);
-    const { up } = simulatedWaveSpeed(160, 256, 393 / 852);
-    assert.ok(gap * RINGS >= (LIFE * SPEED) / up - 0.05, String(gap));
+    // The finest grid the scene uses has the slowest wave, so its rings live longest.
+    const finest = Number(/isIosSafari \? 256 : (\d+);/.exec(scene)?.[1]);
+    assert.ok(finest >= 256, String(finest));
+    const { up } = simulatedWaveSpeed(finest, finest, 1);
+    assert.ok(gap * RINGS >= (LIFE * SPEED) / up, `${gap * RINGS} s against ${(LIFE * SPEED) / up} s`);
+  });
+
+  it('a scene that starts over with another grid takes its old rings off the logo', () => {
+    const ripple = new Ripple();
+    ripple.pace(1.6, 1.35);
+    ripple.emit(0.5, 0.36, 0.7);
+    ripple.pace(1.6, 1.35);
+    assert.equal(ripple.alive, true);
+    ripple.pace(1.9, 1.35);
+    assert.equal(ripple.alive, false);
   });
 
   it('starts unlinked, so a scene without a moving logo sends nothing', () => {

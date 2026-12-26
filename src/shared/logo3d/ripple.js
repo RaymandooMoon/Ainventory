@@ -5,11 +5,13 @@
    A page whose wave runs at another speed sets slow (the ring lives and travels that much longer, with the same shape and the
    same strength on its way) and, where across and up differ, kx and ky. */
 export const SPEED = 0.62 / 2.1;
-export const RINGS = 14, LIFE = 2.1;
+export const RINGS = 20, LIFE = 2.1;
 export class Ripple {
   constructor() { this.a = new Float32Array(RINGS * 4); this.next = 0; this.slow = 1; this.frame = { u0: 0, v0: 0, u1: 1, v1: 1, aspect: 2.5, kx: 1, ky: 1 }; this.onEmit = null; }
   emit(u, v, strength = 0.72, own = false) { const i = this.next * 4; this.a[i] = u; this.a[i + 1] = v; this.a[i + 2] = 0; this.a[i + 3] = strength; this.next = (this.next + 1) % RINGS; if (own && this.onEmit) this.onEmit(u, v, strength); }
   step(dt) { const a = this.a; for (let i = 0; i < RINGS; i++) if (a[i * 4 + 3] > 0) { a[i * 4 + 2] += dt / (LIFE * this.slow); if (a[i * 4 + 2] >= 1) a[i * 4 + 3] = 0; } }
+  /* a page whose wave starts anew at another speed: rings of the old one are gone too */
+  pace(slow, kx) { if (Math.abs(slow - this.slow) < 1e-4 && Math.abs(kx - this.frame.kx) < 1e-4) return; this.slow = slow; this.frame.kx = kx; this.a.fill(0); }
   get alive() { for (let i = 0; i < RINGS; i++) if (this.a[i * 4 + 3] > 0) return true; return false; }
   /* height and slope at a place; out = [h, du, dv] */
   at(u, v, out) {
