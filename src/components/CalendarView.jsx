@@ -718,6 +718,11 @@ export default function CalendarView({
         ) {
           return;
         }
+        if (reloadSeqRef.current !== reqReloadSeq) {
+          inFlightRangesRef.current.delete(inFlightKey);
+          setRangeRetryNonce((n) => n + 1);
+          return;
+        }
         setRangeError({ scopeKey, monthKey: reqMonthKey });
       })
       .finally(() => {
