@@ -362,10 +362,12 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       {activeKey ? (
         <>
           <p className="hq-connect-note">{t.keyNote}</p>
+          <p className="hq-connect-note" id="hq-key-replaces">{t.keyReplaces}</p>
           <button
             type="button"
             className="hq-connect-btn is-ghost"
             data-testid="hq-connect-make-key"
+            aria-describedby="hq-key-replaces"
             disabled={issuingKey || copyingSnippet}
             onClick={requestKey}
           >
