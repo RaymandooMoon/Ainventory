@@ -1,3 +1,4 @@
+import { BRAND_LOGO_WAIT_MS } from '../../src/utils/brandLogoCanvas.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
@@ -43,6 +44,9 @@ async function runWithShareEnv(
   opts: {
     noDocument?: boolean;
     hasShare?: boolean;
+    failSrc?: string;
+    logoNeverComes?: boolean;
+    textWidth?: number;
     canShare?: boolean;
     shareError?: Error;
   },
@@ -58,7 +62,7 @@ async function runWithShareEnv(
     fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: 'left',
     createLinearGradient: () => ({ addColorStop: noop }),
     fillRect: noop, beginPath: noop, roundRect: noop, arc: noop, stroke: noop, fill: noop,
-    measureText: (text: string) => ({ width: text.length * 14 }),
+    measureText: (text: string) => ({ width: text.length * (opts.textWidth ?? 14) }),
     fillText: (text: string) => { log.fillTexts.push(text); },
     drawImage: () => { log.drawImageCalls += 1; },
   };
@@ -79,8 +83,9 @@ async function runWithShareEnv(
     onerror: (() => void) | null = null;
     set src(val: string) {
       log.loadedSrcs.push(val);
+      if (opts.logoNeverComes && val.includes('/assets/brand/cloth/')) return;
       queueMicrotask(() => {
-        if (val.includes('fail')) this.onerror?.();
+        if (val.includes('fail') || (opts.failSrc && val.includes(opts.failSrc))) this.onerror?.();
         else { this.width = 100; this.height = 200; this.onload?.(); }
       });
     }
@@ -113,7 +118,13 @@ async function runWithShareEnv(
         document: opts.noDocument ? undefined : fakeDoc,
         Image: FakeImage,
         navigator: fakeNav,
-        setTimeout: (cb: () => void, ms?: number) => { pendingDelay = ms ?? 0; cb(); return 1; },
+        setTimeout: (cb: () => void, ms?: number) => {
+          // The wait for the logo ends by itself only in the case of a logo that never comes.
+          if (ms === BRAND_LOGO_WAIT_MS && !opts.logoNeverComes) return 2;
+          pendingDelay = ms ?? 0;
+          cb();
+          return 1;
+        },
       },
       () => fn(log)
     );
@@ -136,7 +147,7 @@ describe('core OOTD share card options, Blob type, and share hand-over (stub can
       { name: 'invalid ratio falls back to 9:16', ratio: '1:1' as OotdCardRatio, width: 1080, height: 1920, wantTexts: ['TODAY LOOK'], forbidTexts: [] },
       { name: 'hide weather', showWeather: false, weatherLabel: '숨길날씨', garmentTags: ['보일태그'], width: 1080, height: 1920, wantTexts: ['보일태그'], forbidTexts: ['숨길날씨'] },
       { name: 'hide tags', showTags: false, weatherLabel: '보일날씨', garmentTags: ['숨길태그'], width: 1080, height: 1920, wantTexts: ['보일날씨'], forbidTexts: ['숨길태그'] },
-      { name: 'hide both', showWeather: false, showTags: false, weatherLabel: 'W', garmentTags: ['T'], width: 1080, height: 1920, wantTexts: ['iNVTRY'], forbidTexts: ['W', 'T'] },
+      { name: 'hide both', showWeather: false, showTags: false, weatherLabel: 'W', garmentTags: ['T'], width: 1080, height: 1920, wantTexts: ['TODAY LOOK'], forbidTexts: ['W', 'T'] },
       { name: 'caps weather 32, tag 24, count 5', weatherLabel: 'W'.repeat(40), garmentTags: ['t1', 't2', 't3', 't4', 'x'.repeat(30), 't6'], width: 1080, height: 1920, wantTexts: ['W'.repeat(32), 'x'.repeat(24)], forbidTexts: ['W'.repeat(33), 'x'.repeat(25), 't6'] },
     ];
     for (const tc of cases) {
@@ -147,6 +158,9 @@ describe('core OOTD share card options, Blob type, and share hand-over (stub can
       assert.equal(log.width, tc.width, tc.name);
       assert.equal(log.height, tc.height, tc.name);
       assert.equal(log.blobMime, 'image/png', tc.name);
+      // The logo is a picture, drawn once; the name is not typed beside it.
+      assert.equal(log.drawImageCalls, 1, tc.name);
+      assert.equal(log.fillTexts.includes('iNVTRY'), false, tc.name);
       for (const t of tc.wantTexts) assert.ok(log.fillTexts.includes(t), `${tc.name} missing ${t}`);
       for (const t of tc.forbidTexts) assert.equal(log.fillTexts.includes(t), false, `${tc.name} drew ${t}`);
     }
@@ -167,9 +181,28 @@ describe('core OOTD share card options, Blob type, and share hand-over (stub can
         const blob = await renderOotdShareCardPng(tc);
         assert.ok(blob instanceof Blob, tc.name);
       });
-      assert.equal(log.drawImageCalls, tc.draws, tc.name);
-      assert.equal(log.loadedSrcs.length, tc.loads, tc.name);
+      const logoLoads = log.loadedSrcs.filter((src) => src.includes('/assets/brand/cloth/logo-dark-'));
+      assert.equal(logoLoads.length, 1, tc.name);
+      assert.equal(log.drawImageCalls, tc.draws + 1, tc.name);
+      assert.equal(log.loadedSrcs.length, tc.loads + 1, tc.name);
     }
+    for (const opts of [{ failSrc: '/assets/brand/cloth/' }, { logoNeverComes: true }]) {
+      const noLogo = await runWithShareEnv(opts, async () => {
+        assert.ok((await renderOotdShareCardPng({ ratio: '4:5' })) instanceof Blob);
+      });
+      assert.equal(noLogo.drawImageCalls, 0);
+      assert.ok(noLogo.fillTexts.includes('iNVTRY'), 'the name is written when the logo picture is missing or late');
+    }
+  });
+
+  it('27. cuts a long title before it reaches the logo', async () => {
+    const title = '가'.repeat(60);
+    const log = await runWithShareEnv({ textWidth: 26 }, async () => {
+      assert.ok(await renderOotdShareCardPng({ title }));
+    });
+    const drawn = log.fillTexts.find((text) => text.startsWith('가가')) || '';
+    assert.ok(drawn.endsWith('…'), drawn);
+    assert.ok(76 + drawn.length * 26 < 746, `${drawn.length}`);
   });
 
   it('27. shares via navigator.share when supported and downloads only when sharing is unavailable', async () => {

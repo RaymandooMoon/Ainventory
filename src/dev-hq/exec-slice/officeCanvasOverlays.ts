@@ -277,7 +277,7 @@ export function renderBoardroomLiveOledWall(
     const headerLabel = anyStale
       ? `${telemetry.brandName} · 마지막으로 읽은 값`
       : hasState && hasIntegrations
-        ? `${telemetry.brandName} · LIVE OPS WAR ROOM`
+        ? `${telemetry.brandName} · OPS WAR ROOM`
         : hasState || hasIntegrations
           ? `${telemetry.brandName} · 일부만 읽음`
           : `${telemetry.brandName} · 연결 안 됨`;

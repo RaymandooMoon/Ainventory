@@ -470,6 +470,8 @@ describe('core garment registration flows', () => {
         assert.equal(res.status, 403, route);
         assert.equal(res.body.requiredPermission, 'closet:read_own', route);
       }
+      // An empty edit answers with the stored day, so it needs the read permission as well.
+      assert.equal((await ctx.request('PATCH', '/api/calendar/1', { ...auth, body: {} })).body.requiredPermission, 'closet:read_own');
       // A member keeps the right to a copy of their own data.
       assert.equal((await ctx.request('GET', '/api/account/export', auth)).status, 200);
       for (const token of [undefined, siteDemoToken, member.token]) {

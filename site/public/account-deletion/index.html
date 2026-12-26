@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/tab-v-32.png" />
+  <link rel="icon" type="image/svg+xml" href="/icons/tab-v.svg" />
   <title>iNVTRY 계정 삭제 안내 · Delete your iNVTRY account</title>
-  <meta name="description" content="iNVTRY 계정과 개인 데이터를 앱 또는 웹에서 영구 삭제하는 방법입니다." />
+  <meta name="description" content="iNVTRY 계정과 개인 데이터를 앱 또는 웹에서 삭제하는 방법입니다." />
   <link rel="canonical" href="https://ainvtry.com/account-deletion/" />
   <style>
     :root { color-scheme: light dark; --ink: #111; --muted: #6b6b6b; --line: #e5e5e5; --bg: #fff; }
@@ -32,8 +34,8 @@
     <h2>웹에서 삭제하기</h2>
     <ol>
       <li>아래 버튼으로 iNVTRY 웹 앱을 열고 Google로 로그인합니다. Apple 로그인은 준비 중입니다.</li>
-      <li>로그인하면 계정 설정의 <strong>계정 및 개인 데이터 영구 삭제</strong> 카드가 열립니다.</li>
-      <li><strong>회원 탈퇴 및 모든 개인 데이터 즉시 영구 삭제</strong>를 누르고 <strong>영구 삭제 최종 확인</strong>을 누릅니다.</li>
+      <li>로그인하면 계정 설정의 <strong>회원 탈퇴</strong> 카드가 열립니다.</li>
+      <li><strong>회원 탈퇴하고 내 정보 지우기</strong>를 누르고 <strong>탈퇴 확인</strong>을 누릅니다.</li>
     </ol>
     <a class="cta" href="/app/account/delete">웹에서 계정 삭제하기</a>
     <p class="muted">비밀번호가 기억나지 않으면 로그인 화면의 비밀번호 재설정으로 먼저 로그인해 주세요.</p>
@@ -42,7 +44,7 @@
     <h2>앱에서 삭제하기</h2>
     <ol>
       <li>iNVTRY 앱 위쪽의 <strong>계정 설정</strong> 버튼(사람 모양 아이콘)을 누릅니다.</li>
-      <li>맨 아래 <strong>계정 및 개인 데이터 영구 삭제</strong>에서 삭제를 누르고 한 번 더 확인합니다.</li>
+      <li>맨 아래 <strong>회원 탈퇴</strong>에서 버튼을 누르고 한 번 더 확인합니다.</li>
     </ol>
 
     <h2>바로 삭제되는 데이터</h2>
@@ -65,6 +67,7 @@
 
     <h2>남거나 따로 처리되는 데이터</h2>
     <ul>
+      <li>클라우드 업체의 백업에는 백업이 만료될 때까지 사본이 남을 수 있습니다.</li>
       <li>결제·구독·진품감정 결제 주문 기록은 전자상거래법에 따라 5년 동안 보관합니다. 구독 기록은 결제사 고객 번호만 지우고 내부 계정 번호·요금제·주문번호·금액·상태·결제사 구독 번호는 남기며, 상태가 logged인 결제 이벤트의 원본만 지웁니다. 진품감정 결제 주문(미결제 삭제)은 내부 계정·상품 번호를 0으로 바꾸고 신청·혜택 정보와 연결된 결제 이벤트의 원본·계정 번호를 지웁니다.</li>
       <li>공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요.</li>
       <li>보내 주신 오류 제보는 이름·이메일·첨부 파일을 지운 익명 기록으로만 남습니다.</li>
@@ -85,8 +88,8 @@
       <h2>On the web</h2>
       <ol>
         <li>Open the iNVTRY web app with the button below and sign in with Google. Apple sign-in is in preparation.</li>
-        <li>Account Settings opens at <strong>Permanent Account &amp; Data Deletion</strong>.</li>
-        <li>Tap <strong>Delete Account &amp; Erase All Data Immediately</strong>, then <strong>Confirm Permanent Deletion</strong>.</li>
+        <li>Account Settings opens at <strong>Delete account</strong>.</li>
+        <li>Tap <strong>Delete account and my data</strong>, then <strong>Confirm deletion</strong>.</li>
       </ol>
       <a class="cta" href="/app/account/delete">Delete my account on the web</a>
       <p class="muted">Forgot your password? Use password reset on the sign-in screen first.</p>
@@ -94,7 +97,7 @@
       <h2>In the app</h2>
       <ol>
         <li>Tap the <strong>Account Settings</strong> button (person icon) at the top of the app.</li>
-        <li>Scroll to <strong>Permanent Account &amp; Data Deletion</strong>, tap delete and confirm.</li>
+        <li>Scroll to <strong>Delete account</strong>, tap delete and confirm.</li>
       </ol>
       <h2>What is deleted right away</h2>
       <ul>
@@ -114,6 +117,7 @@
       </ul>
       <h2>What is kept</h2>
       <ul>
+        <li>Our cloud provider's backups may hold a copy until they expire.</li>
         <li>Payment, subscription and authenticity-check payment records are kept for 5 years as Korean e-commerce law requires. Subscription records remove only the payment company's customer ID and keep the internal account number, plan, order ID, amount, status and payment-company subscription ID, clearing the payload only on payment events with status "logged". Authenticity-check payment orders (unpaid ones are deleted) set internal account and item IDs to 0 and clear submission/perk details plus linked payment-event payloads and account IDs.</li>
         <li>Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted.</li>
         <li>Bug reports you sent are kept only as anonymous records without your name, email or attachments.</li>

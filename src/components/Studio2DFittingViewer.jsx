@@ -104,7 +104,7 @@ import {
   getWeatherStageBadgeMeta,
   resolveEffectiveWeatherFromRaw,
 } from '../services/weatherPromptBuilder.ts';
-import { getStoredLang, localizeGarmentName } from '../utils/i18n.ts';
+import { getStoredLang, localizeGarmentName, tx } from '../utils/i18n.ts';
 import { isDemoVtonAccount } from '../utils/api.ts';
 import { guardUserPermission, notifyPermissionDenied } from '../utils/accessControl.ts';
 import { consumePostLoginReveal } from '../utils/logoTransition.ts';
@@ -878,7 +878,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [fixCustomNote, setFixCustomNote] = useState('');
   const [isRepairingAngle, setIsRepairingAngle] = useState(false);
   const [fixFeedbackMsg, setFixFeedbackMsg] = useState('');
-  const pendingCorrectionHintRef = useRef('');
+  const pendingCorrectionHintRef = useRef(
+    /** @type {{ key: string, value: string } | null} */ (null)
+  );
 
   const firstLookDeadlineRef = useRef(0);
   const firstLookTimerRef = useRef(null);
@@ -959,7 +961,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const [demoShowcaseRequested, setDemoShowcaseEnabled] = useState(
     () => isDemoVtonShowcaseActive() || isDemoAccount
   );
-  const demoShowcaseEnabled = isDemoAccount ? isDemoShowcaseOutfitEquipped : demoShowcaseRequested;
+  const [demoShowcaseOutfitId, setDemoShowcaseOutfitId] = useState(
+    /** @type {string | null} */ (null)
+  );
+  const [sampleSlicesVersion, setSampleSlicesVersion] = useState(0);
+  const sampleModeComboRef = useRef(/** @type {string | null | undefined} */ (undefined));
   const [hasServerConfiguredKey, setHasServerConfiguredKey] = useState(false);
   const hasServerConfiguredKeyRef = useRef(false);
   hasServerConfiguredKeyRef.current = hasServerConfiguredKey;
@@ -1255,11 +1261,23 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const abortControllerRef = useRef(null);
   const toastTimerRef = useRef(null);
   const hasInitialAutoRunRef = useRef(false);
-  const userApprovedGenRef = useRef(false);
-  const forceBypassCacheRef = useRef(false);
+  const userApprovedGenRef = useRef(/** @type {{ key: string, value: boolean } | null} */ (null));
+  const forceBypassCacheRef = useRef(/** @type {{ key: string, value: boolean } | null} */ (null));
+  const pendingStyleApproveRef = useRef(false);
+  const pendingHandednessApproveRef = useRef(/** @type {string | null} */ (null));
+  // The outfit, scene, style and hand that a style or hand change asked a new picture for. The body record arrives a
+  // moment later and restarts the run, which must not lose the ask. It is used up when the request goes out, so that
+  // one ask never becomes two paid requests.
+  const approvedLookRef = useRef(/** @type {string | null} */ (null));
+  const isShowingPinnedHistoryRef = useRef(false);
   const manualDemoRef = useRef(false);
   const configBlockedRef = useRef(false);
   const restoringFromHistoryRef = useRef(false);
+  const clearScopedGenFlags = useCallback(() => {
+    forceBypassCacheRef.current = null;
+    userApprovedGenRef.current = null;
+    pendingCorrectionHintRef.current = null;
+  }, []);
 
   const refreshHistoryList = useCallback(() => {
     const expectedOwnerId = getCurrentDeviceMemberId();
@@ -1356,13 +1374,20 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setHistoryOverrideStyle(null);
       setPinnedHistoryItem(null);
       clearFrontOnlyFallbackState();
-      userApprovedGenRef.current = true;
-      forceBypassCacheRef.current = false;
+      clearScopedGenFlags();
+      pendingStyleApproveRef.current = true;
+      if (!isDemoAccount) {
+        sampleModeComboRef.current = null;
+        manualDemoRef.current = false;
+        setDemoShowcaseEnabled(false);
+        setDemoShowcaseOutfitId(null);
+        setAiState((prev) => (prev?.isSample ? null : prev));
+      }
       setStageMode('ai-vton');
     };
     window.addEventListener(VTON_STYLE_PREF_EVENT, handleStylePrefUpdated);
     return () => window.removeEventListener(VTON_STYLE_PREF_EVENT, handleStylePrefUpdated);
-  }, [clearFrontOnlyFallbackState]);
+  }, [clearFrontOnlyFallbackState, clearScopedGenFlags, isDemoAccount]);
 
   // Sync server-side profile configuration (`handedness`) updates immediately into VTON pipeline
   useEffect(() => {
@@ -1378,15 +1403,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       patchAvatarSpec({ dominantHand: nextHand });
       setPinnedHistoryItem(null);
       clearFrontOnlyFallbackState();
-      userApprovedGenRef.current = true;
-      forceBypassCacheRef.current = false;
+      clearScopedGenFlags();
+      pendingHandednessApproveRef.current = nextHand;
+      if (!isDemoAccount) {
+        sampleModeComboRef.current = null;
+        manualDemoRef.current = false;
+        setDemoShowcaseEnabled(false);
+        setDemoShowcaseOutfitId(null);
+        setAiState((prev) => (prev?.isSample ? null : prev));
+      }
       setStageMode('ai-vton');
       setRetryNonce((n) => n + 1);
     };
     window.addEventListener(PROFILE_CONFIG_UPDATED_EVENT, handleProfileConfigUpdated);
     return () =>
       window.removeEventListener(PROFILE_CONFIG_UPDATED_EVENT, handleProfileConfigUpdated);
-  }, [resolvedAvatarSpec?.dominantHand, clearFrontOnlyFallbackState]);
+  }, [resolvedAvatarSpec?.dominantHand, clearFrontOnlyFallbackState, clearScopedGenFlags, isDemoAccount]);
 
   // Dismiss open `기록`, `Look 1/2`, `밀도`, `스타일 노트` popover, bottom Google Map adjuster, `원본 보기`, or `교정` modal cleanly on Escape key
   useEffect(() => {
@@ -1627,7 +1659,22 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }),
     [vtonSlots, activeHandedness, saggingFit, effectiveTopTuckMode]
   );
+  // With a bag on, the outfit id also names the hand that carries it. This one names the clothes alone.
+  const { outfitComboId: clothesOnlyComboId } = useMemo(
+    () =>
+      computeOutfitComboId(vtonSlots, 'right', {
+        saggingFit: Boolean(saggingFit),
+        topTuckMode: effectiveTopTuckMode,
+      }),
+    [vtonSlots, saggingFit, effectiveTopTuckMode]
+  );
   const scenarioVtonKey = `${normalizedScenarioKey}|${isStageOutdoor ? 'outdoor' : 'indoor'}|${outfitComboId}|${styleMode}|${resolvedAvatarHash}|${vtonEffectiveWeather}`;
+  const demoShowcaseEnabled = isDemoAccount
+    ? isDemoShowcaseOutfitEquipped
+    : demoShowcaseRequested &&
+      (demoShowcaseOutfitId === null || demoShowcaseOutfitId === outfitComboId);
+  const prevScenarioVtonKeyRef = useRef(scenarioVtonKey);
+  const prevStyleModeRef = useRef(styleMode);
 
   const activeProgressPhaseKey = isRepairingAngle
     ? `repair:${canonicalSliceAngle}`
@@ -1689,11 +1736,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const pendingScenarioHydrationUntilRef = useRef(0);
   const prevRefreshNonceRef = useRef(forceRefreshNonce);
   const prevOutfitComboRef = useRef(outfitComboId);
+  const prevClothesOnlyComboRef = useRef(clothesOnlyComboId);
   const keepFlatLayOpenOnNextComboRef = useRef(false);
 
   const cancelInitialBackgroundPreGenToStaged = useCallback(() => {
     if (!firstLookPreGenActiveRef.current) return false;
     abortControllerRef.current?.abort();
+    approvedLookRef.current = null;
     clearFirstLookCountdown();
     userCanceledPreGenRef.current = true;
     hasInitialAutoRunRef.current = true;
@@ -1709,6 +1758,26 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   useEffect(() => {
     if (prevOutfitComboRef.current !== outfitComboId) {
       prevOutfitComboRef.current = outfitComboId;
+      clearScopedGenFlags();
+      if (prevClothesOnlyComboRef.current !== clothesOnlyComboId) {
+        prevClothesOnlyComboRef.current = clothesOnlyComboId;
+        // Other clothes end the ask for a new picture. The other hand carrying the same bag is that ask itself.
+        pendingStyleApproveRef.current = false;
+        pendingHandednessApproveRef.current = null;
+        approvedLookRef.current = null;
+      }
+      if (!isDemoAccount) {
+        manualDemoRef.current = false;
+        setDemoShowcaseOutfitId(null);
+        if (isDemoVtonShowcaseActive()) {
+          // The page itself was opened as a sample: it goes on with the outfit that the weather picks a moment later.
+          sampleModeComboRef.current = undefined;
+        } else {
+          sampleModeComboRef.current = null;
+          setDemoShowcaseEnabled(false);
+        }
+        setAiState((prev) => (prev?.isSample ? null : prev));
+      }
       clearFrontOnlyFallbackState();
       const shouldKeepFlatLay = keepFlatLayOpenOnNextComboRef.current;
       keepFlatLayOpenOnNextComboRef.current = false;
@@ -1733,7 +1802,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
   }, [
     outfitComboId,
+    clothesOnlyComboId,
     normalizedScenarioKey,
+    isDemoAccount,
+    clearScopedGenFlags,
     clearFrontOnlyFallbackState,
     cancelInitialBackgroundPreGenToStaged,
   ]);
@@ -1791,25 +1863,25 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     historyCount,
   ]);
 
-  const demoSliceUrl = useMemo(
-    () =>
-      demoShowcaseEnabled && equippedCount > 0
-        ? peekShowcaseDemoVtonSlice(styleMode, canonicalSliceAngle, {
-            handedness: activeHandedness,
-            hasEquippedBag,
-            bagGarment: equippedBagEntry?.garment || null,
-          })
-        : null,
-    [
-      demoShowcaseEnabled,
-      equippedCount,
-      styleMode,
-      canonicalSliceAngle,
-      activeHandedness,
-      hasEquippedBag,
-      equippedBagEntry,
-    ]
-  );
+  const demoSliceUrl = useMemo(() => {
+    void sampleSlicesVersion;
+    return demoShowcaseEnabled && equippedCount > 0
+      ? peekShowcaseDemoVtonSlice(styleMode, canonicalSliceAngle, {
+          handedness: activeHandedness,
+          hasEquippedBag,
+          bagGarment: equippedBagEntry?.garment || null,
+        })
+      : null;
+  }, [
+    sampleSlicesVersion,
+    demoShowcaseEnabled,
+    equippedCount,
+    styleMode,
+    canonicalSliceAngle,
+    activeHandedness,
+    hasEquippedBag,
+    equippedBagEntry,
+  ]);
 
   const fallbackSameComboMemorySlice = useMemo(() => {
     void historyCount;
@@ -1935,6 +2007,60 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   useEffect(() => {
     abortControllerRef.current?.abort();
 
+    const scenarioKeyChanged = prevScenarioVtonKeyRef.current !== scenarioVtonKey;
+    if (scenarioKeyChanged) {
+      prevScenarioVtonKeyRef.current = scenarioVtonKey;
+      clearScopedGenFlags();
+    }
+    const currentLookKey = `${normalizedScenarioKey}|${isStageOutdoor}|${outfitComboId}|${styleMode}|${activeHandedness}|${vtonEffectiveWeather}`;
+    const styleModeChanged = prevStyleModeRef.current !== styleMode;
+    if (styleModeChanged) {
+      prevStyleModeRef.current = styleMode;
+    }
+    if (pendingStyleApproveRef.current && styleModeChanged) {
+      approvedLookRef.current = currentLookKey;
+    }
+    if (pendingStyleApproveRef.current && (styleModeChanged || scenarioKeyChanged)) {
+      pendingStyleApproveRef.current = false;
+    }
+    if (pendingHandednessApproveRef.current && pendingHandednessApproveRef.current === activeHandedness) {
+      approvedLookRef.current = currentLookKey;
+      pendingHandednessApproveRef.current = null;
+    }
+    if (approvedLookRef.current !== currentLookKey) approvedLookRef.current = null;
+    const lookJustApproved = approvedLookRef.current !== null;
+    const ownedBypassRef =
+      forceBypassCacheRef.current?.key === scenarioVtonKey ? forceBypassCacheRef.current : null;
+    const ownedApprovedRef =
+      userApprovedGenRef.current?.key === scenarioVtonKey ? userApprovedGenRef.current : null;
+    const ownedHintRef =
+      pendingCorrectionHintRef.current?.key === scenarioVtonKey
+        ? pendingCorrectionHintRef.current
+        : null;
+    const clearIfOwned = () => {
+      if (ownedBypassRef && forceBypassCacheRef.current === ownedBypassRef) {
+        forceBypassCacheRef.current = null;
+      }
+      if (ownedApprovedRef && userApprovedGenRef.current === ownedApprovedRef) {
+        userApprovedGenRef.current = null;
+      }
+      if (ownedHintRef && pendingCorrectionHintRef.current === ownedHintRef) {
+        pendingCorrectionHintRef.current = null;
+      }
+    };
+
+    const finishAsk = () => {
+      clearIfOwned();
+      if (approvedLookRef.current === currentLookKey) approvedLookRef.current = null;
+    };
+
+    if (demoShowcaseEnabled && !isDemoAccount && sampleModeComboRef.current === undefined) {
+      sampleModeComboRef.current = outfitComboId;
+    }
+    const demoShowcaseActiveForRun = isDemoAccount
+      ? isDemoShowcaseOutfitEquipped
+      : demoShowcaseEnabled && sampleModeComboRef.current === outfitComboId;
+
     if (prevFacePhotoRef.current !== activeFacePhotoUrl) {
       prevFacePhotoRef.current = activeFacePhotoUrl;
       pendingFacePhotoApproveRef.current = activeFacePhotoUrl || null;
@@ -1985,7 +2111,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         clearFirstLookCountdown();
         setAiState(null);
         if (!isDemoAccount && !isDemoVtonShowcaseActive()) {
+          sampleModeComboRef.current = null;
           setDemoShowcaseEnabled(false);
+          setDemoShowcaseOutfitId(null);
         }
         setPinnedHistoryItem(null);
         setStageMode('flatlay');
@@ -2013,14 +2141,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     }
 
     const snap = latestInputsRef.current;
-    const isForceBypass = Boolean(snap.forceRefresh || forceBypassCacheRef.current);
+    const isForceBypass = Boolean(snap.forceRefresh || (ownedBypassRef && ownedBypassRef.value));
     if (isForceBypass) {
       delete scenarioVtonSnapshotsRef.current[scenarioVtonKey];
       completedProgressiveKeysRef.current.delete(scenarioVtonKey);
     }
     const isUserApproved = Boolean(
       isForceBypass ||
-        userApprovedGenRef.current ||
+        (ownedApprovedRef && ownedApprovedRef.value) ||
+        lookJustApproved ||
         facePhotoJustApplied ||
         weatherTabJustChanged
     );
@@ -2028,7 +2157,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     if (
       isProvisionalInitialSlots &&
       !isDemoAccount &&
-      !demoShowcaseEnabled &&
+      !demoShowcaseActiveForRun &&
       !isUserApproved &&
       !manualDemoRef.current
     ) {
@@ -2053,11 +2182,10 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         cachedSlices: scenarioEntry?.angleSlices,
         frontOnlyDegraded: Boolean(scenarioEntry?.frontOnlyDegraded),
         alreadyExhaustedRun: alreadyCompletedRun,
-        demoShowcaseEnabled,
+        demoShowcaseEnabled: demoShowcaseActiveForRun,
         allowBackgroundResume: false,
       });
-      forceBypassCacheRef.current = false;
-      userApprovedGenRef.current = false;
+      finishAsk();
       pendingFacePhotoApproveRef.current = null;
       pendingWeatherApproveRef.current = null;
       pendingScenarioApproveRef.current = null;
@@ -2134,7 +2262,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       const needsRemainingAngles = shouldResumeIncompleteTurnaround({
         cachedSlices: siblingMap,
         alreadyExhaustedRun: alreadyCompletedRun,
-        demoShowcaseEnabled,
+        demoShowcaseEnabled: demoShowcaseActiveForRun,
         allowBackgroundResume: false,
       });
       recordScenarioVtonSnapshot(
@@ -2144,8 +2272,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         siblingMap,
         foundSheetUrl ? { sheetImageUrl: foundSheetUrl } : null
       );
-      forceBypassCacheRef.current = false;
-      userApprovedGenRef.current = false;
+      finishAsk();
       pendingFacePhotoApproveRef.current = null;
       pendingWeatherApproveRef.current = null;
       pendingScenarioApproveRef.current = null;
@@ -2174,7 +2301,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       resumingIncompleteCache = true;
     }
 
-    if (demoShowcaseEnabled && !isForceBypass) {
+    if (demoShowcaseActiveForRun && !isForceBypass) {
       const activeDemoStyle = normalizeVtonStyleMode(snap.styleMode);
       const snapHandedness = normalizeHandedness(
         snap.resolvedAvatarSpec?.dominantHand,
@@ -2190,13 +2317,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         }
       );
       if (cachedDemoUrl) {
-        recordScenarioVtonSnapshot(
-          scenarioVtonKey,
-          snap.canonicalSliceAngle,
-          cachedDemoUrl
-        );
-        forceBypassCacheRef.current = false;
-        userApprovedGenRef.current = false;
+        finishAsk();
         pendingFacePhotoApproveRef.current = null;
         pendingWeatherApproveRef.current = null;
         pendingScenarioApproveRef.current = null;
@@ -2215,6 +2336,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           })}|sc:${snap.normalizedScenarioKey}|${snap.isStageOutdoor ? 'outdoor' : 'indoor'}`,
           imageUrl: cachedDemoUrl,
           fromCache: true,
+          isSample: true,
           provider: 'gemini-vton',
         });
         setStatusToast(null);
@@ -2300,12 +2422,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             cachedSlices: siblingMap,
             frontOnlyDegraded: Boolean(existingSnap?.frontOnlyDegraded),
             alreadyExhaustedRun: alreadyCompletedRun,
-            demoShowcaseEnabled,
+            demoShowcaseEnabled: demoShowcaseActiveForRun,
             allowBackgroundResume: false,
           });
 
-          forceBypassCacheRef.current = false;
-          userApprovedGenRef.current = false;
+          finishAsk();
           pendingFacePhotoApproveRef.current = null;
           pendingWeatherApproveRef.current = null;
           pendingScenarioApproveRef.current = null;
@@ -2359,7 +2480,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         ((hasInitialAutoRunRef.current && !firstLookPreGenActiveRef.current) ||
           userCanceledPreGenRef.current) &&
         !autoGenEnabled &&
-        !demoShowcaseEnabled
+        !demoShowcaseActiveForRun
       ) {
         clearFirstLookCountdown();
         setAiLoading(false);
@@ -2371,7 +2492,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
 
       if (
         configBlockedRef.current &&
-        !demoShowcaseEnabled &&
+        !demoShowcaseActiveForRun &&
         !isForceBypass &&
         !facePhotoJustApplied &&
         !isDirectDemoClick
@@ -2385,14 +2506,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
 
       const isExplicitUserTrigger = Boolean(
-        isForceBypass || userApprovedGenRef.current || facePhotoJustApplied
+        isForceBypass ||
+          (ownedApprovedRef && ownedApprovedRef.value) ||
+          lookJustApproved ||
+          facePhotoJustApplied
       );
       const isInitialRecommendedPreGen = Boolean(
         (!hasInitialAutoRunRef.current || firstLookPreGenActiveRef.current) &&
           !userCanceledPreGenRef.current &&
           !isExplicitUserTrigger &&
           !isDirectDemoClick &&
-          !demoShowcaseEnabled &&
+          !demoShowcaseActiveForRun &&
           !autoGenEnabled &&
           !postLoginRevealActiveRef.current
       );
@@ -2401,17 +2525,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         isInitialRecommendedPreGen ||
         isDirectDemoClick ||
         isForceBypass ||
-        demoShowcaseEnabled
+        demoShowcaseActiveForRun
           ? 0
           : weatherTabJustChanged
             ? 210
             : facePhotoJustApplied
               ? 90
-              : isUserApproved
-                ? 30
-                : autoGenEnabled && hasInitialAutoRunRef.current
-                  ? 850
-                  : 110;
+              : lookJustApproved
+                ? 240
+                : isUserApproved
+                  ? 30
+                  : autoGenEnabled && hasInitialAutoRunRef.current
+                    ? 850
+                    : 110;
 
       if (delayMs > 0) {
         await new Promise((resolve) => {
@@ -2474,8 +2600,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           })
           .then((slices) => {
             if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            forceBypassCacheRef.current = false;
-            userApprovedGenRef.current = false;
+            finishAsk();
             pendingFacePhotoApproveRef.current = null;
             pendingWeatherApproveRef.current = null;
             pendingScenarioApproveRef.current = null;
@@ -2492,12 +2617,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             }
             if (targetUrl) {
               clearFrontOnlyFallbackState();
-              recordScenarioVtonSnapshot(
-                liveSnap.scenarioVtonKey,
-                liveSnap.canonicalSliceAngle,
-                targetUrl,
-                slices || null
-              );
+              setSampleSlicesVersion((n) => n + 1);
               configBlockedRef.current = false;
               setAiState({
                 cacheKey: `${buildAiVtonCacheKey({
@@ -2509,23 +2629,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 })}|sc:${liveSnap.normalizedScenarioKey}|${liveSnap.isStageOutdoor ? 'outdoor' : 'indoor'}`,
                 imageUrl: targetUrl,
                 fromCache: true,
+                isSample: true,
                 provider: 'gemini-vton',
               });
               setStatusToast(null);
-              liveSnap.onAiLookGenerated?.({
-                imageUrl: targetUrl,
-                styleMode: liveSnap.styleMode,
-                fromCache: true,
-                slots: liveSnap.slots,
-              });
               return;
             }
             showToast('gemini_unavailable');
           })
           .catch(() => {
             if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-            forceBypassCacheRef.current = false;
-            userApprovedGenRef.current = false;
+            finishAsk();
             pendingFacePhotoApproveRef.current = null;
             pendingWeatherApproveRef.current = null;
             pendingScenarioApproveRef.current = null;
@@ -2560,11 +2674,17 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       }
 
       if (
-        demoShowcaseEnabled &&
+        demoShowcaseActiveForRun &&
         (isDemoAccount || isDirectDemoClick || !hasServerConfiguredKeyRef.current)
       ) {
         applyShowcaseDemoSlices();
         return;
+      }
+
+      if (!isDemoAccount && demoShowcaseActiveForRun) {
+        sampleModeComboRef.current = null;
+        setDemoShowcaseEnabled(false);
+        setDemoShowcaseOutfitId(null);
       }
 
       const zeroCacheKeyForCombo = `${buildAiVtonCacheKey({
@@ -2581,7 +2701,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           resolveInitialVtonSynthesisStrategy({
             user: liveSnap.user,
             isDemoAccount,
-            demoShowcaseEnabled,
+            demoShowcaseEnabled: false,
           });
         const outcome = await synthesizeProgressiveMultiAngleVton(
           {
@@ -2600,11 +2720,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             legacyMode: liveSnap.rawLegacyMode,
             saggingFit: Boolean(liveSnap.saggingFit),
             topTuckMode: normalizeTopTuckMode(liveSnap.topTuckMode),
-            correctionHint: pendingCorrectionHintRef.current || null,
+            correctionHint: ownedHintRef?.value || null,
             forceRefresh: isForceBypass,
             signal: controller.signal,
           },
           {
+            // Profile, consent and garment photos are read first; a restart before this point keeps the ask.
+            onRequestSent: () => {
+              if (approvedLookRef.current === currentLookKey) approvedLookRef.current = null;
+            },
             onAngleReady: (payload) => {
               if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
                 return;
@@ -2653,10 +2777,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             },
           }
         );
-        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        forceBypassCacheRef.current = false;
-        pendingCorrectionHintRef.current = '';
-        userApprovedGenRef.current = false;
+        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+          clearIfOwned();
+          return;
+        }
+        finishAsk();
         pendingFacePhotoApproveRef.current = null;
         pendingWeatherApproveRef.current = null;
         pendingScenarioApproveRef.current = null;
@@ -2723,7 +2848,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           setAiLoading(false);
         }
 
-        if (demoShowcaseEnabled && outcome.reason !== 'aborted') {
+        if (demoShowcaseActiveForRun && outcome.reason !== 'aborted') {
           applyShowcaseDemoSlices();
           return;
         }
@@ -2741,12 +2866,14 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
           showToast(outcome.reason || 'gemini_unavailable', isDemoAccount ? null : outcome);
         }
       } catch (err) {
-        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) return;
-        forceBypassCacheRef.current = false;
-        userApprovedGenRef.current = false;
+        if (controller.signal.aborted || getCurrentDeviceMemberId() !== expectedOwnerId) {
+          clearIfOwned();
+          return;
+        }
+        finishAsk();
         clearFirstLookCountdown();
         setProgressiveBgAnglesLoading(false);
-        if (demoShowcaseEnabled) {
+        if (demoShowcaseActiveForRun) {
           applyShowcaseDemoSlices();
           return;
         }
@@ -2762,6 +2889,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         clearTimeout(delayTimerId);
       }
       controller.abort();
+      clearIfOwned();
     };
   }, [
     isVtonPipelineActive,
@@ -2771,6 +2899,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     normalizedScenarioKey,
     outfitComboId,
     resolvedAvatarHash,
+    activeHandedness,
     activeFacePhotoUrl,
     vtonEffectiveWeather,
     styleMode,
@@ -2778,9 +2907,11 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     retryNonce,
     demoShowcaseEnabled,
     isDemoAccount,
+    isDemoShowcaseOutfitEquipped,
     isProvisionalInitialSlots,
     autoGenEnabled,
     pinnedHistoryItem,
+    clearScopedGenFlags,
     clearFirstLookCountdown,
     startFirstLookCountdown,
     flashJustLitAngle,
@@ -2805,16 +2936,18 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         return;
       }
       configBlockedRef.current = false;
+      sampleModeComboRef.current = outfitComboId;
       manualDemoRef.current = true;
       clearFrontOnlyFallbackState();
       setPinnedHistoryItem(null);
       setStagedNeedsApply(false);
+      setDemoShowcaseOutfitId(outfitComboId);
       setDemoShowcaseEnabled(true);
       setStatusToast(null);
       setStageMode('ai-vton');
       setRetryNonce((n) => n + 1);
     },
-    [equippedCount, clearFrontOnlyFallbackState, showToast, showSampleFlatLayNotice]
+    [equippedCount, outfitComboId, clearFrontOnlyFallbackState, showToast, showSampleFlatLayNotice]
   );
 
   const runApprovedStagedSynthesis = useCallback(
@@ -2828,6 +2961,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         return;
       }
       clearAiConsentDeclineCooldown();
+      if (!isDemoAccount) {
+        sampleModeComboRef.current = null;
+        manualDemoRef.current = false;
+        setDemoShowcaseEnabled(false);
+        setDemoShowcaseOutfitId(null);
+        setAiState((prev) => (prev?.isSample ? null : prev));
+      }
       if (forceBypass) {
         delete scenarioVtonSnapshotsRef.current[scenarioVtonKey];
         completedProgressiveKeysRef.current.delete(scenarioVtonKey);
@@ -2839,14 +2979,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       setPinnedHistoryItem(null);
       setStagedNeedsApply(false);
       setStatusToast(null);
-      userApprovedGenRef.current = true;
-      forceBypassCacheRef.current = Boolean(forceBypass);
+      userApprovedGenRef.current = { key: scenarioVtonKey, value: true };
+      forceBypassCacheRef.current = forceBypass ? { key: scenarioVtonKey, value: true } : null;
+      pendingCorrectionHintRef.current = null;
       setStageMode('ai-vton');
       setRetryNonce((n) => n + 1);
     },
     [
       user,
       equippedCount,
+      isDemoAccount,
       scenarioVtonKey,
       clearFirstLookCountdown,
       clearFrontOnlyFallbackState,
@@ -2951,9 +3093,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         manualDemoRef.current = true;
         setDemoShowcaseEnabled(true);
       } else {
+        sampleModeComboRef.current = null;
+        manualDemoRef.current = false;
         setDemoShowcaseEnabled(false);
-        userApprovedGenRef.current = true;
-        forceBypassCacheRef.current = true;
+        setDemoShowcaseOutfitId(null);
+        setAiState((prev) => (prev?.isSample ? null : prev));
+        userApprovedGenRef.current = { key: scenarioVtonKey, value: true };
+        forceBypassCacheRef.current = { key: scenarioVtonKey, value: true };
       }
       setStatusToast(null);
       setStageMode('ai-vton');
@@ -2998,6 +3144,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       e?.stopPropagation?.();
       setOriginalModalOpen(false);
       setOriginalModalZoomed(false);
+      if (isShowingPinnedHistoryRef.current) return;
       if (showSampleFlatLayNotice()) return;
       // 샘플 계정에서는 이미지 재생성 창 대신 회원가입 안내를 표시합니다.
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) {
@@ -3025,16 +3172,28 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const handleRegenerateAllWithFix = useCallback(
     (e) => {
       e?.stopPropagation?.();
-      pendingCorrectionHintRef.current = buildCombinedFixDirective();
+      if (isShowingPinnedHistoryRef.current) return;
+      if (showSampleFlatLayNotice()) return;
+      if (!guardUserPermission(user, 'btn:outfits:ai_vton') || equippedCount === 0) return;
+      const hint = buildCombinedFixDirective();
+      pendingCorrectionHintRef.current = hint ? { key: scenarioVtonKey, value: hint } : null;
       setFixModalOpen(false);
       handleRetryAiSynthesis(e);
     },
-    [buildCombinedFixDirective, handleRetryAiSynthesis]
+    [
+      buildCombinedFixDirective,
+      handleRetryAiSynthesis,
+      scenarioVtonKey,
+      showSampleFlatLayNotice,
+      user,
+      equippedCount,
+    ]
   );
 
   const handleRepairCurrentAngle = useCallback(
     async (e) => {
       e?.stopPropagation?.();
+      if (isShowingPinnedHistoryRef.current) return;
       if (!guardUserPermission(user, 'btn:outfits:ai_vton')) return;
       if (isDemoAccount || isRepairingAngle || equippedCount === 0) return;
       const expectedOwnerId = getCurrentDeviceMemberId();
@@ -3176,6 +3335,16 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const handleSelectHistoryItem = useCallback(
     (item) => {
       abortControllerRef.current?.abort();
+      clearScopedGenFlags();
+      approvedLookRef.current = null;
+      setFixModalOpen(false);
+      if (!isDemoAccount) {
+        sampleModeComboRef.current = null;
+        manualDemoRef.current = false;
+        setDemoShowcaseEnabled(false);
+        setDemoShowcaseOutfitId(null);
+        setAiState((prev) => (prev?.isSample ? null : prev));
+      }
       setAiLoading(false);
       setStatusToast(null);
       setStagedNeedsApply(false);
@@ -3217,6 +3386,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       outfitComboId,
       resolvedAvatarHash,
       vtonEffectiveWeather,
+      isDemoAccount,
+      clearScopedGenFlags,
       clearFrontOnlyFallbackState,
       onRestoreHistorySlots,
     ]
@@ -3305,6 +3476,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const isShowingPinnedHistory = Boolean(
     !isDemoAccount && stageMode === 'ai-vton' && hasPinnedHistoryOverride
   );
+  isShowingPinnedHistoryRef.current = isShowingPinnedHistory;
 
   const pinnedHistorySliceUrl = useMemo(() => {
     if (!hasPinnedHistoryOverride || !pinnedHistoryItem) return null;
@@ -3343,7 +3515,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         (isDemoAccount ? null : pinnedHistorySliceUrl) ||
         scenarioSnapSliceUrl ||
         memorySlice?.imageUrl ||
-        (aiState?.cacheKey === currentAiCacheKey ? aiState.imageUrl : null) ||
+        (aiState?.cacheKey === currentAiCacheKey && (!aiState.isSample || demoShowcaseEnabled)
+          ? aiState.imageUrl
+          : null) ||
         demoSliceUrl ||
         fallbackSameComboMemorySlice?.imageUrl ||
         null
@@ -3416,6 +3590,19 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     !resolvedAiImageUrl &&
     Boolean(availableAiImageUrl) &&
     !isHoldingForFirstLookCountdown;
+  const isShowingSampleModel = Boolean(
+    demoShowcaseEnabled &&
+      stageMode === 'ai-vton' &&
+      equippedCount > 0 &&
+      !isShowingPinnedHistory &&
+      !canReturnToCharacter &&
+      !postLoginRevealActive
+  );
+  const pinnedFixDisabledReason = tx(
+    resolvedLang,
+    '지금 입은 옷에서만 고칠 수 있어요',
+    'You can only fix the outfit you are wearing now'
+  );
 
   const weatherHintEligible =
     !weatherPopupOpen &&
@@ -3712,7 +3899,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
     async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (!originalModalImageUrl || typeof document === 'undefined') return;
+      if (!originalModalImageUrl || isShowingSampleModel || typeof document === 'undefined') return;
       try {
         const resp = await fetch(originalModalImageUrl);
         const blob = await resp.blob();
@@ -3733,7 +3920,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
         // Ignore download failure on restricted environments
       }
     },
-    [originalModalImageUrl]
+    [originalModalImageUrl, isShowingSampleModel]
   );
 
   const showStageBgPickerBtn = Boolean(stageMode !== 'flatlay' && !canReturnToCharacter);
@@ -4255,7 +4442,8 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
       data-has-top-banner={
         isHoldingForFirstLookCountdown ||
         aiLoading ||
-        hasPinnedBannerVisible
+        hasPinnedBannerVisible ||
+        isShowingSampleModel
           ? 'true'
           : 'false'
       }
@@ -4994,16 +5182,25 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
               data-vton-fix-trigger="true"
               aria-haspopup="dialog"
               aria-expanded={fixModalOpen}
-              aria-label={isEn ? 'Fix generated fitting image' : '생성 이미지 교정'}
+              aria-describedby={isShowingPinnedHistory ? 'studio-vton-fix-disabled-reason' : undefined}
+              aria-label={
+                isShowingPinnedHistory
+                  ? pinnedFixDisabledReason
+                  : isEn
+                    ? 'Fix generated fitting image'
+                    : '생성 이미지 교정'
+              }
               title={
-                isEn
-                  ? 'Fix generated fitting image'
-                  : '이미지 교정'
+                isShowingPinnedHistory
+                  ? pinnedFixDisabledReason
+                  : isEn
+                    ? 'Fix generated fitting image'
+                    : '이미지 교정'
               }
               className={`studio-vton-original-link studio-vton-fix-btn ${
                 isRepairingAngle ? 'is-busy' : ''
               }`.trim()}
-              disabled={aiLoading || isRepairingAngle}
+              disabled={aiLoading || isRepairingAngle || isShowingPinnedHistory}
               onClick={handleOpenFixModal}
             >
               <Wrench size={15} strokeWidth={2.05} aria-hidden="true" />
@@ -5187,6 +5384,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                 ? `Saved fit: ${pinnedHistoryItem.outfitLabel}`
                 : `보관함 피팅: ${pinnedHistoryItem.outfitLabel}`}
             </span>
+            <span
+              id="studio-vton-fix-disabled-reason"
+              className="studio-vton-pinned-label"
+              data-vton-fix-disabled-reason="true"
+            >
+              {pinnedFixDisabledReason}
+            </span>
             <button
               type="button"
               data-vton-unpin-btn="true"
@@ -5199,6 +5403,27 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             >
               <span>{isEn ? 'Current Outfit' : '현재 코디 보기'}</span>
             </button>
+          </div>
+        )}
+
+      {isShowingSampleModel &&
+        !hasPinnedBannerVisible &&
+        !effectiveCompareActive &&
+        !historyOpen && (
+          <div
+            className="studio-vton-pinned-banner"
+            data-vton-sample-banner="true"
+            role="status"
+            aria-live="polite"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="studio-vton-pinned-label">
+              {tx(
+                resolvedLang,
+                '샘플 모델 사진이에요. 내 옷이 아니에요.',
+                'This is a sample model photo. It is not your clothes.'
+              )}
+            </span>
           </div>
         )}
 
@@ -6203,8 +6428,21 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     type="button"
                     className="studio-original-lightbox-btn"
                     data-vton-original-fix="true"
-                    aria-label={isEn ? 'Fix generated image' : '이미지 교정'}
-                    title={isEn ? 'Fix generated image' : '잘못 생성된 이미지 교정'}
+                    disabled={aiLoading || isRepairingAngle || isShowingPinnedHistory}
+                    aria-label={
+                      isShowingPinnedHistory
+                        ? pinnedFixDisabledReason
+                        : isEn
+                          ? 'Fix generated image'
+                          : '이미지 교정'
+                    }
+                    title={
+                      isShowingPinnedHistory
+                        ? pinnedFixDisabledReason
+                        : isEn
+                          ? 'Fix generated image'
+                          : '잘못 생성된 이미지 교정'
+                    }
                     onClick={handleOpenFixModal}
                   >
                     <Wrench size={14} aria-hidden="true" />
@@ -6214,6 +6452,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                     type="button"
                     className="studio-original-lightbox-btn"
                     data-vton-original-download="true"
+                    disabled={isShowingSampleModel}
                     aria-label={isEn ? 'Download original image' : '원본 이미지 저장'}
                     title={isEn ? 'Download original image' : '원본 이미지 저장'}
                     onClick={handleDownloadOriginalImage}
@@ -6232,6 +6471,15 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
                   </button>
                 </div>
               </div>
+
+              {isShowingPinnedHistory && (
+                <div
+                  className="studio-original-lightbox-note"
+                  data-vton-original-fix-disabled-reason="true"
+                >
+                  {pinnedFixDisabledReason}
+                </div>
+              )}
 
               {!hasRawOriginalSheet && (
                 <div className="studio-original-lightbox-note">

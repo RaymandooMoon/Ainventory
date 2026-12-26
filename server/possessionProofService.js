@@ -34,6 +34,21 @@ export const ALLOWED_CAPTURE_PURPOSES = Object.freeze([
 
 const MOTION_PROMPT_CODES = Object.freeze(['tilt_left', 'tilt_right', 'move_closer']);
 
+const MOTION_PROMPT_SPECS = Object.freeze({
+  tilt_left: 'tilt the garment slightly to the left',
+  tilt_right: 'tilt the garment slightly to the right',
+  move_closer: 'move the camera slightly closer to the garment',
+});
+
+export function getMotionPromptSpec(code) {
+  const clean = String(code || '').trim();
+  return clean && Object.hasOwn(MOTION_PROMPT_SPECS, clean) ? MOTION_PROMPT_SPECS[clean] : null;
+}
+
+export function normalizeMotionMatch(value) {
+  return value === 'yes' || value === 'no' || value === 'unclear' ? value : 'unclear';
+}
+
 const VIRTUAL_CAMERA_PATTERNS = [
   /\bobs\b/i,
   /obs\s*virtual/i,
@@ -397,6 +412,7 @@ export async function verifyCaptureProof(
   }
 
   const spoofFlags = [];
+  let motionSignal = null;
   if (isVirtualCameraLabel(cameraMeta?.deviceLabel || cameraMeta?.label)) {
     spoofFlags.push('virtual_camera_detected');
   }
@@ -486,6 +502,13 @@ export async function verifyCaptureProof(
       if (!spoofFlags.includes(flag)) {
         spoofFlags.push(flag);
       }
+    } else if (row.motion_prompt_code) {
+      const motionMatch = normalizeMotionMatch(visionVerdict.motion_match);
+      if (motionMatch === 'no') {
+        motionSignal = 'motion_not_seen';
+      } else if (motionMatch === 'unclear') {
+        motionSignal = 'motion_unclear';
+      }
     }
   }
 
@@ -522,11 +545,12 @@ export async function verifyCaptureProof(
     env
   );
 
+  const verifiedSignals = motionSignal ? [motionSignal] : [];
   const verifyUpdate = await db
     .prepare(
-      "UPDATE capture_proof_challenges SET status = 'verified', image_sha256 = ?, liveness_score = ?, spoof_flags_json = '[]' WHERE challenge_id = ? AND status = 'issued'"
+      "UPDATE capture_proof_challenges SET status = 'verified', image_sha256 = ?, liveness_score = ?, spoof_flags_json = ? WHERE challenge_id = ? AND status = 'issued'"
     )
-    .run(imageSha256, divergence, cleanId);
+    .run(imageSha256, divergence, JSON.stringify(verifiedSignals), cleanId);
 
   if (Number(verifyUpdate?.changes ?? 0) === 0) {
     return {

@@ -39,6 +39,8 @@ const { hashSessionToken } = tokenMod;
 const routerMod = await import('../../server/vtonRouter.js');
 const { createVtonRouter } = routerMod;
 
+const { encodeRgbaToPngDataUrl } = await import('../../server/vtonQcMiddleware.js');
+
 const consentMod = await import('../../server/aiProcessingConsent.js');
 const { createAiConsentRequiredError } = consentMod;
 
@@ -48,8 +50,12 @@ const { generateWithGeminiModelChain } = geminiVtonMod;
 const jobMod = await import('../../server/vtonJobService.js');
 const { createVtonProviderCallTracker } = jobMod;
 
-const TINY_PNG_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+// The smallest picture the server takes for a real one: 64x64.
+const TINY_PNG_DATA_URL = encodeRgbaToPngDataUrl(
+  64,
+  64,
+  new Uint8ClampedArray(64 * 64 * 4).fill(255)
+);
 
 const servers: http.Server[] = [];
 

@@ -544,8 +544,8 @@ function drawSpecialRoomProps(
   ctx.font = `700 ${Math.max(9.5, Math.round(10.5 * z))}px -apple-system, BlinkMacSystemFont, sans-serif`;
   const qText = state.boardVote.active
     ? locale === 'ko'
-      ? '회의 진행 중'
-      : 'Meeting Live'
+      ? '회의 연출'
+      : 'Staged meeting'
     : locale === 'ko'
       ? '대회의실'
       : 'Boardroom';
@@ -1195,8 +1195,8 @@ function renderStitchIllustratedStage(
   ctx.font = `700 ${Math.max(10, Math.round(11 * z))}px -apple-system, BlinkMacSystemFont, 'Pretendard', sans-serif`;
   const qText = state.boardVote.active
     ? locale === 'ko'
-      ? '● 회의 진행 중'
-      : '● Meeting Live'
+      ? '● 회의 연출'
+      : '● Staged meeting'
     : locale === 'ko'
       ? '● 대회의실'
       : '● Boardroom';

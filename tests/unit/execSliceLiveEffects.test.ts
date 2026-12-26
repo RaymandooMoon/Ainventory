@@ -271,7 +271,7 @@ test('onClickSpatialZone reads latest publicViewMode and mooncrewMode for oled-w
   Page(false, false);
   opts.onClickSpatialZone('oled-wall');
   assert.equal(values.setRightDrawer, 'monitor');
-  assert.equal(values.setSpatialToast, '실시간 프로젝트 모니터를 열었어요.');
+  assert.equal(values.setSpatialToast, '모니터를 열었어요.');
   assert.equal(scheduledToasts, 1);
 
   delete values.setRightDrawer;

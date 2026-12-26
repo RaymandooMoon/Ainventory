@@ -23,7 +23,6 @@ import {
 import {
   CARBON_DOM_CONTRACT,
   WARDROBE_CATEGORY_OPTIONS,
-  normalizeWardrobeCategoryKey,
 } from '../contracts/carbonDesignContract.ts';
 import { keyStudioWhiteCutout } from '../services/backgroundRemovalService.ts';
 import { promoteWishlistGarmentApi } from '../services/closetService.ts';
@@ -44,7 +43,9 @@ import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
 import { getAuthenticityAction } from './authenticity/authenticityAction.ts';
 import AuthenticityGuardModal from './authenticity/AuthenticityGuardModal.tsx';
 import AuthenticityCertificateSheet from './authenticity/AuthenticityCertificateSheet.tsx';
+import { isDefiniteClientRefusal, isOfflineQueuedGarmentResponse } from '../services/batchUploadRows.ts';
 import { apiFetch, getConfiguredApiBaseUrl, getStoredToken, isSiteDemoUser } from '../utils/api.ts';
+import { generateClientMutationId } from '../utils/offlineSync.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import {
   formatCareSummaryTokens,
@@ -64,6 +65,7 @@ import {
 import { triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import {
   BAG_CARRY_STYLES,
+  CATEGORIES,
   inferBagCarrySpec,
   resolveStudioSeedUrl,
 } from '../shared/garmentTaxonomy.js';
@@ -77,6 +79,8 @@ import {
 import {
   formatMeasurementEntries,
   getAcquisitionBadgeLabel,
+  isGarmentFieldLocked,
+  parseLockedFields,
 } from '../shared/garmentAcquisition.js';
 import { parseSafePriceKrw } from '../shared/resaleListingProof.js';
 import GarmentObject25D from './GarmentObject25D.jsx';
@@ -173,6 +177,45 @@ const CARE_WASH_METHOD_OPTIONS = [
   { key: 'spot_clean', ko: '부분 케어', en: 'Spot Care' },
 ];
 
+function hasStoredCareValues(stored) {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return false;
+  return [
+    'washMethod',
+    'wash_method',
+    'waterTempC',
+    'water_temp_c',
+    'tumbleDry',
+    'tumble_dry',
+    'bleach',
+    'iron',
+    'colorBleedRisk',
+    'color_bleed_risk',
+    'colorGroup',
+    'color_group',
+    'needsLaundryNet',
+    'needs_laundry_net',
+    'source',
+  ].some((key) => stored[key] !== undefined && stored[key] !== null && stored[key] !== '');
+}
+
+function extractStoredCareProfile(garment) {
+  let details = garment?.garment_details;
+  if (typeof details === 'string') {
+    try {
+      details = JSON.parse(details);
+    } catch {
+      details = null;
+    }
+  }
+  const stored =
+    (details && typeof details === 'object'
+      ? details.care_profile || details.careProfile
+      : null) ||
+    garment?.care_profile ||
+    null;
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : null;
+}
+
 const CARE_TUMBLE_OPTIONS = [
   { key: 'no_tumble_flat', ko: '뉘어 건조 (건조기 불가)', en: 'Flat Dry' },
   { key: 'no_tumble_hang', ko: '그늘 건조 (건조기 불가)', en: 'Line Dry' },
@@ -200,6 +243,11 @@ function ItemDetailContent({
 }) {
   const isWishlistItem = Boolean(garment.is_wishlist);
   const isOfficialLocked = Boolean(garment.official_locked);
+  const lockedFieldsList = parseLockedFields(garment.locked_fields ?? garment.locked_fields_json);
+  const isFieldLocked = (field) => isGarmentFieldLocked(garment, field);
+  const isCareLocked = isFieldLocked('garment_details') || isFieldLocked('care_profile');
+  const hasAnyLockedField =
+    isOfficialLocked && (lockedFieldsList === null ? true : lockedFieldsList.length > 0);
   const isPossessionVerified = Boolean(garment.possession_verified);
   const rarity =
     garment.rarity && garment.rarity.tokens
@@ -233,10 +281,36 @@ function ItemDetailContent({
   const initialDisplayMemo = localizeGarmentMemo(rawMemoSource, lang);
 
   const initialBagSpec = inferBagCarrySpec(garment);
+  const initialCategory = String(garment.category ?? '').trim();
+  const initialCategoryLower = initialCategory.toLowerCase();
+  /** @type {Array<{ key: string; label: string; defaultSubcategory: string }>} */
+  const categoryOptions = [
+    ...WARDROBE_CATEGORY_OPTIONS,
+    { key: 'dress', label: tx(lang, '원피스', 'Dress'), defaultSubcategory: 'dress' },
+    { key: 'jewelry', label: tx(lang, '주얼리', 'Jewelry'), defaultSubcategory: 'necklace' },
+  ];
+  if (
+    initialCategoryLower &&
+    !categoryOptions.some((opt) => opt.key.toLowerCase() === initialCategoryLower)
+  ) {
+    const matchedTaxonomy = CATEGORIES.find(
+      (opt) => opt.key !== 'all' && opt.key.toLowerCase() === initialCategoryLower
+    );
+    categoryOptions.push({
+      key: initialCategory,
+      label: matchedTaxonomy
+        ? tx(lang, matchedTaxonomy.label, matchedTaxonomy.labelEn)
+        : initialCategoryLower === 'bag'
+          ? tx(lang, '가방', 'Bag')
+          : initialCategory,
+      defaultSubcategory: initialCategoryLower === 'bag' ? 'bag' : '',
+    });
+  }
   const [viewMode, setViewMode] = useState('front'); // front | back | original
   const [name, setName] = useState(() => initialDisplayName);
   const [brand, setBrand] = useState(() => initialDisplayBrand);
-  const [category, setCategory] = useState(() => normalizeWardrobeCategoryKey(garment.category));
+  const [category, setCategory] = useState(() => initialCategory);
+  const [categoryChanged, setCategoryChanged] = useState(false);
   // 소재 선택 박스가 첫 항목으로 잘못 떨어지지 않도록 표준 키로 정규화합니다.
   const initialNormalizedFabric = normalizeGarmentMaterialKey(garment.fabric);
   const [fabric, setFabric] = useState(() => initialNormalizedFabric);
@@ -256,7 +330,22 @@ function ItemDetailContent({
   );
   const [careTip, setCareTip] = useState(() => garment.care_tip || '');
   const [garmentDetails, setGarmentDetails] = useState(() => garment.garment_details || {});
-  const [careProfile, setCareProfile] = useState(() => resolveGarmentCareProfile(garment));
+  const [storedCareProfile, setStoredCareProfile] = useState(() =>
+    hasStoredCareValues(extractStoredCareProfile(garment))
+      ? resolveGarmentCareProfile(garment)
+      : null
+  );
+  const [careProfileEdited, setCareProfileEdited] = useState(false);
+  // 저장된 세탁 프로필이 없을 때만 현재 소재·관리 문구 기준으로 추정값을 보여 줍니다.
+  const careProfile = storedCareProfile
+    ? storedCareProfile
+    : resolveGarmentCareProfile({
+        ...garment,
+        fabric: effectiveFabric,
+        material_composition: materialComposition,
+        care_tip: careTip,
+        garment_details: garmentDetails,
+      });
   const [ownershipScope, setOwnershipScope] = useState(
     () => garment.ownership_scope || 'personal'
   );
@@ -292,8 +381,27 @@ function ItemDetailContent({
     () => initialBagSpec.bag_carry_style || 'hand_only'
   );
   const [saving, setSaving] = useState(false);
+  const [savePending, setSavePending] = useState(() => Boolean(garment.offlinePending));
   const [deleting, setDeleting] = useState(false);
+  const savingRef = useRef(false);
+  const deletingRef = useRef(false);
+  const saveIdempotencyKeyRef = useRef('');
+  const deleteIdempotencyKeyRef = useRef('');
   const [refiningStudio, setRefiningStudio] = useState(false);
+
+  const updateCareProfile = (buildPatch) => {
+    if (isCareLocked) return;
+    triggerHaptic('selection');
+    setCareProfileEdited(true);
+    setStoredCareProfile((prev) => {
+      const base = prev || careProfile;
+      return {
+        ...base,
+        ...buildPatch(base),
+        source: 'user_edited',
+      };
+    });
+  };
 
   useEffect(() => {
     const cleanCloset = String(laundryClosetKey || '').trim();
@@ -325,7 +433,7 @@ function ItemDetailContent({
   const hasOriginalFront = Boolean(garment.original_front_url);
 
   const handleReRefineStudioCutout = async () => {
-    if (refiningStudio || isOfficialLocked) return;
+    if (refiningStudio || isFieldLocked('image_url')) return;
     if (!guardUserPermission(user, 'vision:analyze')) return;
     if (!guardUserPermission(user, 'closet:write')) return;
 
@@ -618,106 +726,156 @@ function ItemDetailContent({
   const handleSave = async (e) => {
     e.preventDefault();
     if (!guardUserPermission(user, 'btn:closet:edit_delete')) return;
+    if (savingRef.current || deletingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
+    const idempotencyKey = saveIdempotencyKeyRef.current || generateClientMutationId();
+    saveIdempotencyKeyRef.current = idempotencyKey;
     try {
       const trimmedMemo = memo.trim();
       const resolvedMemo =
         trimmedMemo === initialDisplayMemo ? rawMemoSource : trimmedMemo;
 
-      let payload;
-      if (isOfficialLocked) {
-        // Official-locked items: send ONLY personal management fields (Policy 1)
-        payload = {
-          price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
-          purchase_date: purchaseDate.trim(),
-          purchase_store: purchaseStore.trim(),
-          ownership_scope: ownershipScope,
-          wishlist_url: wishlistUrl.trim(),
-          fit_note: resolvedMemo,
-          memo: resolvedMemo,
-          notes: resolvedMemo,
-        };
-      } else {
-        const catOpt =
-          WARDROBE_CATEGORY_OPTIONS.find((opt) => opt.key === category) ||
-          WARDROBE_CATEGORY_OPTIONS[0];
-        const currentNormCat = normalizeWardrobeCategoryKey(garment.category);
-        const trimmedName = name.trim();
-        const trimmedBrand = brand.trim();
+      const isNameLocked = isFieldLocked('name');
+      const isBrandLocked = isFieldLocked('brand');
+      const isCategoryLocked = isFieldLocked('category');
+      const isFabricLocked = isFieldLocked('fabric');
+      const isFitLocked = isFieldLocked('fit');
+      const isSizeLocked = isFieldLocked('size');
+      const isProductCodeLocked = isFieldLocked('product_code');
+      const isCompositionLocked = isFieldLocked('material_composition');
+      const isCareTipLocked = isFieldLocked('care_tip');
+      const isDetailsLocked = isFieldLocked('garment_details');
+      const isBagLocked = isFieldLocked('has_strap') && isFieldLocked('bag_carry_style');
 
-        const resolvedName =
-          trimmedName === initialDisplayName ? garment.name : trimmedName || garment.name;
-        const resolvedBrand =
-          trimmedBrand === initialDisplayBrand ? garment.brand || '' : trimmedBrand;
+      const catOpt = categoryOptions.find(
+        (opt) => opt.key.toLowerCase() === String(category || '').trim().toLowerCase()
+      );
+      const shouldSendCategory =
+        !isCategoryLocked &&
+        categoryChanged &&
+        Boolean(catOpt) &&
+        catOpt.key.toLowerCase() !== initialCategoryLower;
+      const trimmedName = name.trim();
+      const trimmedBrand = brand.trim();
 
-        payload = {
-          name: resolvedName,
-          brand: resolvedBrand,
-          category: catOpt.key,
-          ...(catOpt.key !== currentNormCat ? { subcategory: catOpt.defaultSubcategory } : {}),
-          fabric: effectiveFabric,
-          fit,
-          size: size.trim(),
-          price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
-          purchase_date: purchaseDate.trim(),
-          purchase_store: purchaseStore.trim(),
-          product_code: productCode.trim(),
-          material_composition: materialComposition.trim(),
-          care_tip: careTip.trim(),
-          ownership_scope: ownershipScope,
-          wishlist_url: wishlistUrl.trim(),
-          garment_details: {
-            ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            care_profile: careProfile,
-          },
-          fit_note: resolvedMemo,
-          memo: resolvedMemo,
-          notes: resolvedMemo,
-          ...(isBagItem
-            ? {
-                has_strap: hasStrap,
-                bag_carry_style: hasStrap ? bagCarryStyle : 'hand_only',
-              }
-            : {}),
-        };
-      }
+      const resolvedName =
+        trimmedName === initialDisplayName ? garment.name : trimmedName || garment.name;
+      const resolvedBrand =
+        trimmedBrand === initialDisplayBrand ? garment.brand || '' : trimmedBrand;
+
+      const payload = {
+        ...(!isNameLocked ? { name: resolvedName } : {}),
+        ...(!isBrandLocked ? { brand: resolvedBrand } : {}),
+        ...(shouldSendCategory
+          ? {
+              category: catOpt.key,
+              ...(catOpt.defaultSubcategory ? { subcategory: catOpt.defaultSubcategory } : {}),
+            }
+          : {}),
+        ...(!isFabricLocked ? { fabric: effectiveFabric } : {}),
+        ...(!isFitLocked ? { fit } : {}),
+        ...(!isSizeLocked ? { size: size.trim() } : {}),
+        price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
+        purchase_date: purchaseDate.trim(),
+        purchase_store: purchaseStore.trim(),
+        ...(!isProductCodeLocked ? { product_code: productCode.trim() } : {}),
+        ...(!isCompositionLocked ? { material_composition: materialComposition.trim() } : {}),
+        ...(!isCareTipLocked ? { care_tip: careTip.trim() } : {}),
+        ownership_scope: ownershipScope,
+        wishlist_url: wishlistUrl.trim(),
+        ...(!isDetailsLocked
+          ? {
+              garment_details: {
+                ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
+                ...(careProfileEdited && storedCareProfile && !isCareLocked
+                  ? { care_profile: storedCareProfile }
+                  : {}),
+              },
+            }
+          : {}),
+        fit_note: resolvedMemo,
+        memo: resolvedMemo,
+        notes: resolvedMemo,
+        ...(isBagItem && !isBagLocked
+          ? {
+              ...(!isFieldLocked('has_strap') ? { has_strap: hasStrap } : {}),
+              ...(!isFieldLocked('bag_carry_style')
+                ? { bag_carry_style: hasStrap ? bagCarryStyle : 'hand_only' }
+                : {}),
+            }
+          : {}),
+      };
 
       const res = await apiFetch(`/garments/${garment.id}`, {
         method: 'PATCH',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
         body: JSON.stringify(payload),
       });
+      if (isOfflineQueuedGarmentResponse(res)) {
+        saveIdempotencyKeyRef.current = '';
+        setSavePending(true);
+        triggerHaptic('selection');
+        onUpdated?.(res?.garment || { ...garment, ...payload, offlinePending: true });
+        showToast?.(
+          tx(
+            lang,
+            '연결을 기다리고 있어요. 인터넷에 연결되면 변경 내용이 저장돼요.',
+            'Waiting for a connection. Changes will be saved once you are back online.'
+          )
+        );
+        return;
+      }
+      saveIdempotencyKeyRef.current = '';
+      setSavePending(false);
       triggerHaptic('selection');
-      onUpdated?.(res?.garment || { ...garment, ...payload });
+      onUpdated?.(res?.garment || { ...garment, ...payload, offlinePending: false });
       showToast?.(
-        isOfficialLocked
+        hasAnyLockedField
           ? tx(lang, '개인 메모와 구매 정보를 저장했어요.', 'Personal notes and purchase details saved.')
           : tx(lang, '아이템 정보가 저장되었습니다.', 'Item details saved.')
       );
     } catch (err) {
+      if (isDefiniteClientRefusal(err)) {
+        saveIdempotencyKeyRef.current = '';
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '저장에 실패했습니다.', 'Failed to save changes.')
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
     if (!guardUserPermission(user, 'btn:closet:edit_delete')) return;
+    if (deletingRef.current || savingRef.current) return;
+    deletingRef.current = true;
     setDeleting(true);
+    const idempotencyKey = deleteIdempotencyKeyRef.current || generateClientMutationId();
+    deleteIdempotencyKeyRef.current = idempotencyKey;
     try {
-      await apiFetch(`/garments/${garment.id}`, { method: 'DELETE' });
+      await apiFetch(`/garments/${garment.id}`, {
+        method: 'DELETE',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+      });
+      deleteIdempotencyKeyRef.current = '';
       triggerHaptic('medium');
       onDeleted?.(garment.id, isWishlistItem);
       onClose?.();
       showToast?.(tx(lang, '아이템이 삭제되었습니다.', 'Item deleted.'));
     } catch (err) {
+      if (isDefiniteClientRefusal(err)) {
+        deleteIdempotencyKeyRef.current = '';
+      }
       showToast?.(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '삭제에 실패했습니다.', 'Failed to delete item.')
       );
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   };
@@ -1660,8 +1818,8 @@ function ItemDetailContent({
       )}
 
       {/* Editable Metadata Form */}
-      <form onSubmit={handleSave} className="hig-detail-edit-form" data-official-locked={isOfficialLocked ? 'true' : 'false'}>
-        {isOfficialLocked && (
+      <form onSubmit={handleSave} className="hig-detail-edit-form" data-official-locked={hasAnyLockedField ? 'true' : 'false'}>
+        {hasAnyLockedField && (
           <div className="acq-notice-box" data-item-detail-lock-notice="true">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
               <Lock size={13} aria-hidden="true" />
@@ -1670,8 +1828,19 @@ function ItemDetailContent({
             <span>
               {tx(
                 lang,
-                '공식 정보로 등록된 옷이라 사진, 상품명, 사이즈, 실측, 소재, 세탁 정보는 바꿀 수 없어요. 가격과 구매처, 개인 메모만 수정할 수 있어요.',
-                'Official details (photos, name, size, measurements, fabric, and care) are read-only. You can still edit price, store, and personal notes.'
+                '잠긴 공식 정보는 바꿀 수 없고, 직접 입력한 항목이나 비어 있던 사이즈와 개인 메모·구매 정보만 수정할 수 있어요.',
+                'Locked official details are read-only. You can edit unlocked entries, fill in an empty size, and update personal notes and purchase details.'
+              )}
+            </span>
+          </div>
+        )}
+        {savePending && (
+          <div className="acq-notice-box" role="status" data-item-detail-pending="true">
+            <span>
+              {tx(
+                lang,
+                '연결을 기다리고 있어요. 인터넷에 연결되면 변경 내용이 저장돼요.',
+                'Waiting for a connection. Changes will be saved once you are back online.'
               )}
             </span>
           </div>
@@ -1730,7 +1899,7 @@ function ItemDetailContent({
               className="hig-native-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              disabled={isOfficialLocked}
+              disabled={isFieldLocked('name')}
               maxLength={120}
             />
           </div>
@@ -1746,7 +1915,7 @@ function ItemDetailContent({
               placeholder="Brand"
               value={brand}
               onChange={(e) => setBrand(e.target.value)}
-              disabled={isOfficialLocked}
+              disabled={isFieldLocked('brand')}
               maxLength={80}
             />
           </div>
@@ -1755,19 +1924,26 @@ function ItemDetailContent({
         <div className="hig-field-group">
           <label className="hig-field-label">{tx(lang, '카테고리', 'Category')}</label>
           <div className="hig-pill-row" role="radiogroup" aria-label="Item Category">
-            {WARDROBE_CATEGORY_OPTIONS.map((opt) => {
-              const active = category === opt.key;
+            {categoryOptions.map((opt) => {
+              const active =
+                String(category || '').trim().toLowerCase() === opt.key.toLowerCase();
               return (
                 <button
                   key={opt.key}
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  disabled={isOfficialLocked}
+                  disabled={isFieldLocked('category')}
                   className={`hig-filter-pill ${active ? 'active' : ''}`}
                   onClick={() => {
-                    if (isOfficialLocked) return;
-                    setCategory(opt.key);
+                    if (isFieldLocked('category')) return;
+                    if (opt.key.toLowerCase() === initialCategoryLower) {
+                      setCategory(initialCategory);
+                      setCategoryChanged(false);
+                    } else {
+                      setCategory(opt.key);
+                      setCategoryChanged(true);
+                    }
                   }}
                 >
                   {opt.label}
@@ -1786,7 +1962,7 @@ function ItemDetailContent({
               id="detail-material-select"
               className="hig-native-input"
               value={fabric}
-              disabled={isOfficialLocked}
+              disabled={isFieldLocked('fabric')}
               onChange={(e) => setFabric(e.target.value)}
             >
               <option value="">{tx(lang, '선택 안 함', 'Unspecified')}</option>
@@ -1806,7 +1982,7 @@ function ItemDetailContent({
               id="detail-fit-select"
               className="hig-native-input"
               value={fit}
-              disabled={isOfficialLocked}
+              disabled={isFieldLocked('fit')}
               onChange={(e) => setFit(e.target.value)}
             >
               <option value="">{tx(lang, '선택 안 함', 'Unspecified')}</option>
@@ -1829,10 +2005,10 @@ function ItemDetailContent({
                 <button
                   key={opt.key}
                   type="button"
-                  disabled={isOfficialLocked}
+                  disabled={isFieldLocked('garment_details')}
                   className={`hig-filter-pill ${garmentDetails.waist_type === opt.key ? 'active' : ''}`}
                   onClick={() => {
-                    if (isOfficialLocked) return;
+                    if (isFieldLocked('garment_details')) return;
                     setGarmentDetails((prev) => ({
                       ...prev,
                       waist_type: opt.key,
@@ -1845,10 +2021,10 @@ function ItemDetailContent({
               ))}
               <button
                 type="button"
-                disabled={isOfficialLocked}
+                disabled={isFieldLocked('garment_details')}
                 className={`hig-filter-pill ${garmentDetails.belt_compatible === false ? 'active' : ''}`}
                 onClick={() => {
-                  if (isOfficialLocked) return;
+                  if (isFieldLocked('garment_details')) return;
                   setGarmentDetails((prev) => ({
                     ...prev,
                     belt_compatible: prev.belt_compatible === false ? true : false,
@@ -1871,11 +2047,11 @@ function ItemDetailContent({
             <div className="hig-grid-2" style={{ marginBottom: 8 }}>
               <button
                 type="button"
-                disabled={isOfficialLocked}
+                disabled={isFieldLocked('has_strap')}
                 className={`hig-filter-pill ${hasStrap ? 'active' : ''}`}
                 aria-pressed={hasStrap}
                 onClick={() => {
-                  if (isOfficialLocked) return;
+                  if (isFieldLocked('has_strap')) return;
                   setHasStrap(true);
                   if (bagCarryStyle === 'hand_only') setBagCarryStyle('shoulder');
                 }}
@@ -1884,11 +2060,11 @@ function ItemDetailContent({
               </button>
               <button
                 type="button"
-                disabled={isOfficialLocked}
+                disabled={isFieldLocked('has_strap')}
                 className={`hig-filter-pill ${!hasStrap ? 'active' : ''}`}
                 aria-pressed={!hasStrap}
                 onClick={() => {
-                  if (isOfficialLocked) return;
+                  if (isFieldLocked('has_strap')) return;
                   setHasStrap(false);
                   setBagCarryStyle('hand_only');
                 }}
@@ -1908,10 +2084,10 @@ function ItemDetailContent({
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        disabled={isOfficialLocked}
+                        disabled={isFieldLocked('bag_carry_style')}
                         className={`hig-filter-pill ${active ? 'active' : ''}`}
                         onClick={() => {
-                          if (isOfficialLocked) return;
+                          if (isFieldLocked('bag_carry_style')) return;
                           setBagCarryStyle(styleOpt.key);
                         }}
                       >
@@ -1934,6 +2110,7 @@ function ItemDetailContent({
               type="number"
               inputMode="numeric"
               min={0}
+              step={1}
               className="hig-native-input tabular-nums"
               placeholder="89000"
               value={price}
@@ -1985,7 +2162,7 @@ function ItemDetailContent({
               className="hig-native-input tabular-nums"
               placeholder="SKU / Code"
               value={productCode}
-              disabled={isOfficialLocked}
+              disabled={isFieldLocked('product_code')}
               onChange={(e) => setProductCode(e.target.value)}
               maxLength={64}
             />
@@ -2003,7 +2180,7 @@ function ItemDetailContent({
               className="hig-native-input hig-size-input"
               placeholder="M / 100 / 270"
               value={size}
-              disabled={isOfficialLocked}
+              disabled={isFieldLocked('size')}
               onChange={(e) => setSize(e.target.value)}
               maxLength={32}
             />
@@ -2012,10 +2189,10 @@ function ItemDetailContent({
                 <button
                   key={sz}
                   type="button"
-                  disabled={isOfficialLocked}
+                  disabled={isFieldLocked('size')}
                   className={`hig-mini-chip ${size === sz ? 'active' : ''}`}
                   onClick={() => {
-                    if (isOfficialLocked) return;
+                    if (isFieldLocked('size')) return;
                     setSize(sz);
                   }}
                 >
@@ -2036,7 +2213,7 @@ function ItemDetailContent({
             className="hig-native-input"
             placeholder={tx(lang, '면 98%, 폴리우레탄 2%', '98% Cotton, 2% Elastane')}
             value={materialComposition}
-            disabled={isOfficialLocked}
+            disabled={isFieldLocked('material_composition')}
             onChange={(e) => setMaterialComposition(e.target.value)}
             maxLength={140}
           />
@@ -2048,7 +2225,7 @@ function ItemDetailContent({
               {tx(lang, '세탁 · 케어 가이드', 'Washing & Care Guide')}
             </label>
             <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              {isOfficialLocked
+              {isCareLocked
                 ? tx(lang, '공식 세탁 정보 잠금', 'Locked official care')
                 : careProfile.source === 'care_label_scan'
                   ? tx(lang, '세탁탭 분석 반영', 'From care label')
@@ -2083,11 +2260,9 @@ function ItemDetailContent({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    disabled={isOfficialLocked}
+                    disabled={isCareLocked}
                     onClick={() => {
-                      if (isOfficialLocked) return;
-                      triggerHaptic('selection');
-                      setCareProfile((prev) => selectCareWashMethod(prev, opt.key));
+                      updateCareProfile((prev) => selectCareWashMethod(prev, opt.key));
                     }}
                     className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
                       active
@@ -2109,14 +2284,10 @@ function ItemDetailContent({
                     key={opt.key}
                     type="button"
                     aria-pressed={active}
-                    disabled={isOfficialLocked}
+                    disabled={isCareLocked}
                     onClick={() => {
-                      if (isOfficialLocked) return;
-                      triggerHaptic('selection');
-                      setCareProfile((prev) => ({
-                        ...prev,
+                      updateCareProfile(() => ({
                         tumbleDry: opt.key,
-                        source: 'user_edited',
                       }));
                     }}
                     className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
@@ -2133,14 +2304,10 @@ function ItemDetailContent({
               <button
                 type="button"
                 aria-pressed={careProfile.needsLaundryNet}
-                disabled={isOfficialLocked}
+                disabled={isCareLocked}
                 onClick={() => {
-                  if (isOfficialLocked) return;
-                  triggerHaptic('selection');
-                  setCareProfile((prev) => ({
-                    ...prev,
+                  updateCareProfile((prev) => ({
                     needsLaundryNet: !prev.needsLaundryNet,
-                    source: 'user_edited',
                   }));
                 }}
                 className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
@@ -2155,14 +2322,10 @@ function ItemDetailContent({
               <button
                 type="button"
                 aria-pressed={careProfile.colorBleedRisk === 'high'}
-                disabled={isOfficialLocked}
+                disabled={isCareLocked}
                 onClick={() => {
-                  if (isOfficialLocked) return;
-                  triggerHaptic('selection');
-                  setCareProfile((prev) => ({
-                    ...prev,
+                  updateCareProfile((prev) => ({
                     colorBleedRisk: prev.colorBleedRisk === 'high' ? 'low' : 'high',
-                    source: 'user_edited',
                   }));
                 }}
                 className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
@@ -2273,7 +2436,7 @@ function ItemDetailContent({
             className="hig-native-input"
             placeholder={tx(lang, '드라이클리닝 또는 찬물 단독 세탁', 'Dry clean or cold gentle wash')}
             value={careTip}
-            disabled={isOfficialLocked}
+            disabled={isFieldLocked('care_tip')}
             onChange={(e) => setCareTip(e.target.value)}
             maxLength={240}
           />
@@ -2322,7 +2485,7 @@ function ItemDetailContent({
             <span>
               {saving
                 ? tx(lang, '저장 중...', 'Saving...')
-                : isOfficialLocked
+                : hasAnyLockedField && isFieldLocked('name') && isFieldLocked('size')
                   ? tx(lang, '개인 정보 저장', 'Save Personal Info')
                   : tx(lang, '정보 저장', 'Save Details')}
             </span>

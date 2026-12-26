@@ -252,4 +252,6 @@ export interface ProgressiveAngleReadyPayload {
 
 export interface ProgressiveVtonCallbacks {
   onAngleReady?: (payload: ProgressiveAngleReadyPayload) => void;
+  /** Called once, right before the request that can cost a try leaves the device. */
+  onRequestSent?: () => void;
 }

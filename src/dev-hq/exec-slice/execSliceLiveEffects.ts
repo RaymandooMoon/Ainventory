@@ -128,7 +128,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         } else if (zone === 'oled-wall') {
           if (mooncrewModeRef.current || publicViewModeRef.current) return;
           setRightDrawer('monitor');
-          setSpatialToast('실시간 프로젝트 모니터를 열었어요.');
+          setSpatialToast(locale === 'en' ? 'Monitor opened.' : '모니터를 열었어요.');
         }
         window.setTimeout(() => setSpatialToast(null), 2400);
       },
@@ -707,7 +707,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
             setActivityLog(data.activityLog);
           }
           if (Array.isArray(data.events) && data.events.length > 0) {
-            setLatestHeadline(`[${data.events[0].sourceApp || 'live'}] ${data.events[0].title}`);
+            setLatestHeadline(`[${data.events[0].sourceApp || (locale === 'en' ? 'Event' : '이벤트')}] ${data.events[0].title}`);
             if (firstApplied) ctrlRef.current?.hydrateExternalEvents(data.events);
           }
         })

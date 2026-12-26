@@ -406,7 +406,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             cursor: 'pointer',
           }}
         >
-          {devBoard ? '사무실 동작' : '실시간 동작 · 의미'} ({actors.length})
+          {boardLocale === 'en' ? 'Office activity' : '사무실 동작'} ({actors.length})
         </button>
         <button
           type="button"
@@ -702,7 +702,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
           {/* Chronological Movement & Decision Audit Timeline */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, fontWeight: 700 }}>실시간 이동 · VM 세션 로그</span>
+              <span style={{ fontSize: 11, fontWeight: 700 }}>{boardLocale === 'en' ? 'Movement and VM session log' : '이동 및 VM 세션 기록'}</span>
               <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
                 {[
                   { id: 'ALL', label: '전체' },
@@ -764,7 +764,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               >
                 {vmOnly
                   ? '표시할 VM 세션 로그가 아직 없습니다. AIN Talk이나 직접 지시를 보내면 담당자별 로그가 기록됩니다.'
-                  : '임원진의 실무 판단이나 AIN Talk 지시가 발생하면 동작과 VM 세션 로그가 이곳에 실시간 기록됩니다.'}
+                  : boardLocale === 'en' ? 'No activity to show yet.' : '아직 표시할 활동이 없어요.'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 230, overflowY: 'auto' }}>
@@ -908,7 +908,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                 <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: mutedText }}>
                     <SourceShapeSvg kind={projectSnapshot.collectedAtIso ? 'measured' : 'unknown'} size={11} cutoutColor={cutout} label={boardCopy.sourceKey.labels[projectSnapshot.collectedAtIso ? 'measured' : 'unknown']} />
-                    <span>실시간 운영 큐</span>
+                    <span>{boardLocale === 'en' ? 'Operations queue' : '운영 대기열'}</span>
                   </div>
                   <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>
                     결재 {projectSnapshot.liveOps.pendingApprovalsCount} · 큐 {projectSnapshot.liveOps.pendingCommandsCount}

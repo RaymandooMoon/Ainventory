@@ -615,6 +615,7 @@ describe('demoData', () => {
       assert.ok(s5Pending.event.unknown.includes('time'));
       assert.ok(s5Pending.event.unknown.includes('decision'));
       assert.equal(s5Done.event.state, 'done');
+      assert.equal(DEMO_COPY[lang].stepTitles[s5Done.key], lang === 'ko' ? '시연에서 승인함' : 'Approved in the demo');
       assert.ok(s5Done.event.unknown.includes('evidence'));
       assert.deepEqual(getDemoVisibleUnknowns(s5Done.event), []);
       assert.equal(
@@ -634,6 +635,7 @@ describe('demoData', () => {
         assert.equal(DEMO_COPY[lang].unknownLabels[key], HQ_AGENT_UNKNOWN_LABELS[key][lang], `${lang}:${key}`);
       }
       assert.equal(DEMO_COPY[lang].banner, lang === 'ko' ? '시연 · 가짜 자료' : 'Demo · made-up data');
+      assert.equal(DEMO_COPY[lang].shortBanner, lang === 'ko' ? '시연' : 'Demo');
     }
   });
 

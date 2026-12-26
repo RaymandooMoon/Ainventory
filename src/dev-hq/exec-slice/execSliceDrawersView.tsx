@@ -31,6 +31,7 @@ export function renderDrawers(
         {/* SaaS Stage 1 & 3 Onboarding, Privacy-Masked Share & Office Skins Drawer */}
         {!hudHidden && !publicViewMode && rightDrawer === 'saas' && (
           <SaasOnboardingShareDrawer
+            locale={v.locale}
             isNoir={isNoir}
             tenantId={pack.tenant.tenantId || 'invtry-hq'}
             brandName={pack.tenant.brandName}
@@ -78,6 +79,7 @@ export function renderDrawers(
         {/* 6-System Live Integrations Hub Drawer */}
         {!hudHidden && !publicViewMode && rightDrawer === 'integrations' && (
           <OfficeIntegrationsDrawer
+            locale={v.locale}
             isNoir={isNoir}
             tenantId={pack.tenant.tenantId || 'invtry-hq'}
             brandName={pack.tenant.brandName}
@@ -95,6 +97,7 @@ export function renderDrawers(
         {/* Unified Approval & Command Inbox Drawer (with 2-Step Confirmation Modal!) */}
         {!hudHidden && !publicViewMode && rightDrawer === 'inbox' && (
           <ApprovalCommandInboxDrawer
+            locale={v.locale}
             isNoir={isNoir}
             brandName={pack.tenant.brandName}
             initialTab={inboxInitialTab}
@@ -133,7 +136,7 @@ export function renderDrawers(
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.85 }}>실시간 자율 판단 & 외부 연동 로그</span>
+              <span style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.85 }}>{v.locale === 'en' ? 'Decision and integration log' : '판단 및 외부 연동 기록'}</span>
               <button
                 type="button"
                 onClick={() => setRightDrawer('none')}
