@@ -133,6 +133,12 @@ describe('Resume page at /ceo/', () => {
     assert.equal(shaders.match(/(?:vec3f\(lm\.x\)|lm\.x)\+\(lm\.y-lm\.x\)/g)?.length, 2);
   });
 
+  it('shows the bead count of every company on computers too, not only on phones', () => {
+    assert.equal(/\.cnt\{[^}]*display:none/.test(html), false);
+    assert.equal(/\.cb \.(pre \.)?cnt/.test(html), false, 'no count rule waits for the phone look');
+    const counts = [...html.matchAll(/data-cnt="(\d)"><b aria-hidden="true">(\d+)<\/b>/g)].map((m) => Number(m[2]));
+    assert.deepEqual(counts, [16, 19, 16, 13, 40, 19]);
+  });
   it('draws short canvases on phones and at ?3d=1&card=b&v=2, and nowhere else', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const fps = fs.readFileSync(path.join(DIR, 'js', 'fps.js'), 'utf8');
