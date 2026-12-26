@@ -80,12 +80,17 @@ interface ObstacleRect {
   readonly right: number;
   readonly bottom: number;
   readonly pad: number;
+  /** Never covered, even when the stage has no free spot left. */
+  readonly keepClear: boolean;
 }
 
 const STAGE_BOTTOM_BAR_SELECTOR = [
   '.studio-angle-scroll-dock:not(.is-hidden)',
   '[data-studio-status-capsule="true"]',
 ].join(',');
+
+const GUIDE_CARD_SELECTOR = '[data-testid="first-guide-bar"]';
+const KEEP_CLEAR_SELECTOR = `${GUIDE_CARD_SELECTOR}, #floating-glass-tabbar, #floating-ai-chat-btn`;
 
 const STAGE_CONTROL_OBSTACLE_SELECTOR = [
   '.studio-bottom-left-hud-stack button',
@@ -169,7 +174,7 @@ function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boo
 function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
   if (typeof document === 'undefined' || typeof window === 'undefined') return [];
   const results: ObstacleRect[] = [];
-  const pushIfVisible = (el: Element, pad: number) => {
+  const pushIfVisible = (el: Element, pad: number, keepClear = el.matches(KEEP_CLEAR_SELECTOR)) => {
     if (!(el instanceof HTMLElement)) return;
     if (el.getAttribute('data-testid') === 'cbt-cloud-fab') return;
     const style = window.getComputedStyle(el);
@@ -178,7 +183,7 @@ function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return;
     if (r.bottom <= 0 || r.top >= viewportHeight) return;
-    results.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, pad });
+    results.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, pad, keepClear });
   };
 
   document.querySelectorAll(STAGE_BOTTOM_BAR_SELECTOR).forEach((el) => pushIfVisible(el, 8));
@@ -186,7 +191,7 @@ function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
   document.querySelectorAll(CLOSET_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   document.querySelectorAll(OTHER_SCREEN_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
   // The guide card has a sentence to read, so the button keeps off it wherever the card stands.
-  document.querySelectorAll('[data-testid="first-guide-bar"]').forEach((el) => pushIfVisible(el, 8));
+  document.querySelectorAll(GUIDE_CARD_SELECTOR).forEach((el) => pushIfVisible(el, 8));
   return results;
 }
 
@@ -255,16 +260,41 @@ function findSpotBesideEdgeControls(
   maxX: number,
   maxY: number,
   bounds: ClampCloudBounds,
-  obstacles: readonly ObstacleRect[]
+  obstacles: readonly ObstacleRect[],
+  maxStepAside: number
 ): CloudPosition | null {
-  const maxInset = Math.min(MAX_EDGE_STEP_ASIDE_PX, (maxX - minX) / 2);
-  for (let inset = 8; inset <= maxInset; inset += 8) {
+  const maxInset = Math.min(maxStepAside, (maxX - minX) / 2);
+  for (let inset = 0; inset <= maxInset; inset += 8) {
     for (const x of [minX + inset, maxX - inset]) {
       const y = findLowestFreeYOnEdge(x, maxY, bounds, obstacles);
       if (y !== null) return { x: Math.round(x), y };
     }
   }
   return null;
+}
+
+/**
+ * A crowded stage has no free spot at its edges. Then the button steps aside, further if it must,
+ * and at last covers a stage control rather than the guide card or the tab bar.
+ */
+function findCrowdedStagePosition(
+  minX: number,
+  maxX: number,
+  maxY: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): CloudPosition | null {
+  const wholeScreen: ClampCloudBounds = {
+    ...bounds,
+    marginTop: DEFAULT_CLOUD_MARGINS.top,
+    marginBottom: DEFAULT_CLOUD_MARGINS.bottom,
+  };
+  const lowestY = bounds.viewportHeight - DEFAULT_CLOUD_MARGINS.bottom - bounds.buttonHeight;
+  return (
+    findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, MAX_EDGE_STEP_ASIDE_PX) ??
+    findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles, bounds.viewportWidth) ??
+    findSpotBesideEdgeControls(minX, maxX, lowestY, wholeScreen, obstacles.filter((o) => o.keepClear), 0)
+  );
 }
 
 function resolveObstacleSafeCloudPosition(
@@ -297,7 +327,7 @@ function resolveObstacleSafeCloudPosition(
     if (primaryY !== null) return { x: Math.round(primaryEdge), y: primaryY };
     const altY = findLowestFreeYOnEdge(altEdge, desired.y, bounds, obstacles);
     if (altY !== null) return { x: Math.round(altEdge), y: altY };
-    return findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles) ?? desired;
+    return findCrowdedStagePosition(minX, maxX, maxY, bounds, obstacles) ?? desired;
   }
 
   const leftY = findLowestFreeYOnEdge(minX, maxY, bounds, obstacles);
@@ -309,7 +339,7 @@ function resolveObstacleSafeCloudPosition(
   }
   if (leftY !== null) return { x: Math.round(minX), y: leftY };
   if (rightY !== null) return { x: Math.round(maxX), y: rightY };
-  return findSpotBesideEdgeControls(minX, maxX, maxY, bounds, obstacles) ?? desired;
+  return findCrowdedStagePosition(minX, maxX, maxY, bounds, obstacles) ?? desired;
 }
 const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
 
@@ -717,6 +747,10 @@ export default function CbtFloatingCloudWidget({
     };
 
     scheduleSync();
+    // The card can also move or fade in with no change that an observer reports.
+    const guideTimer = window.setInterval(() => {
+      if (document.querySelector(GUIDE_CARD_SELECTOR)) scheduleSync();
+    }, 1000);
     window.addEventListener('resize', scheduleSync, { passive: true });
     window.addEventListener('scroll', scheduleSync, { passive: true });
     window.addEventListener('orientationchange', scheduleSync);
@@ -760,6 +794,7 @@ export default function CbtFloatingCloudWidget({
 
     return () => {
       if (scheduledRaf) window.cancelAnimationFrame(scheduledRaf);
+      window.clearInterval(guideTimer);
       window.removeEventListener('resize', scheduleSync);
       window.removeEventListener('scroll', scheduleSync);
       window.removeEventListener('orientationchange', scheduleSync);

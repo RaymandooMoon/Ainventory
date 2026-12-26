@@ -42,7 +42,15 @@ test.describe('First guide bar', () => {
         const f = (await feedback.boundingBox())!;
         const overlapW = Math.min(c.x + c.width, f.x + f.width) - Math.max(c.x, f.x);
         const overlapH = Math.min(c.y + c.height, f.y + f.height) - Math.max(c.y, f.y);
-        expect(Math.min(overlapW, overlapH), `button over the guide card at ${width}x${height}`).toBeLessThanOrEqual(0);
+        const place = await page.evaluate(() => {
+          const stage = document.getElementById('studio-25d-canvas')?.getBoundingClientRect();
+          const flow = document.querySelector('.hig-native-shell')?.getAttribute('data-first-guide-flow');
+          return `guide ${flow || 'fixed'}, stage ${Math.round(stage?.top ?? -1)}-${Math.round(stage?.bottom ?? -1)}, scrolled ${Math.round(window.scrollY)}, window ${window.innerWidth}x${window.innerHeight}`;
+        });
+        expect(
+          Math.min(overlapW, overlapH),
+          `button ${Math.round(f.x)},${Math.round(f.y)} over the guide card ${Math.round(c.y)}-${Math.round(c.y + c.height)} at ${width}x${height} (${place})`
+        ).toBeLessThanOrEqual(0);
         const a = (await account.boundingBox())!;
         expect(a.x + a.width, `account button cut at ${width}`).toBeLessThanOrEqual(width);
       }).toPass({ timeout: 8_000 });
