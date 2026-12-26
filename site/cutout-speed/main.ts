@@ -713,7 +713,7 @@ function getBestAdapter(): AdapterProbe {
   if (gpuSummary?.ok) return gpuSummary.adapter;
   const cpuSummary = runState.results.cpu;
   if (cpuSummary?.ok) return cpuSummary.adapter;
-  return { available: false, shaderF16: false, fallback: false, vendor: '', architecture: '' };
+  return { available: false, shaderF16: false, fallback: false, named: false, vendor: '', architecture: '' };
 }
 
 async function copyResults(): Promise<void> {

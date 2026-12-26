@@ -1,6 +1,13 @@
 export type CutoutWay = 'cpu' | 'gpu';
 
-export type BackendKind = 'webgpu' | 'webgpu-software' | 'wasm';
+/** 'mixed': not every measured run used the GPU. 'webgpu-unnamed': the browser doesn't say which chip. 'unknown': no proof. */
+export type BackendKind =
+  | 'webgpu'
+  | 'webgpu-software'
+  | 'webgpu-unnamed'
+  | 'mixed'
+  | 'wasm'
+  | 'unknown';
 
 export type FailureReason =
   | 'no-webgpu'
@@ -15,6 +22,7 @@ export interface AdapterProbe {
   available: boolean;
   shaderF16: boolean;
   fallback: boolean;
+  named: boolean;
   vendor: string;
   architecture: string;
 }
@@ -28,8 +36,15 @@ export interface FallbackProbeInput {
 }
 
 export interface BackendEvidence {
-  gpuSubmits: number;
+  /** The browser has WebGPU at all. */
+  gpuExists: boolean;
+  /** The page could count what is handed to the GPU. */
+  countable: boolean;
+  /** Hand-overs during each measured run. */
+  runSubmits: readonly number[];
   fallback: boolean;
+  /** The adapter gave its name or said that it is no fallback. */
+  adapterNamed: boolean;
 }
 
 export interface RunPhotoInfo {
@@ -147,15 +162,21 @@ export function isFallbackAdapter(input: FallbackProbeInput): boolean {
 }
 
 export function backendFromEvidence(evidence: BackendEvidence): BackendKind {
-  if (Number.isFinite(evidence.gpuSubmits) && evidence.gpuSubmits > 0) {
-    return evidence.fallback ? 'webgpu-software' : 'webgpu';
-  }
-  return 'wasm';
+  if (!evidence.gpuExists) return 'wasm';
+  if (!evidence.countable || evidence.runSubmits.length === 0) return 'unknown';
+  const onGpu = evidence.runSubmits.filter((count) => count > 0).length;
+  if (onGpu === 0) return 'wasm';
+  if (onGpu < evidence.runSubmits.length) return 'mixed';
+  if (evidence.fallback) return 'webgpu-software';
+  return evidence.adapterNamed ? 'webgpu' : 'webgpu-unnamed';
 }
 
 export function backendLabel(backend: BackendKind): string {
   if (backend === 'webgpu') return 'WebGPU';
   if (backend === 'webgpu-software') return 'WebGPU(소프트웨어)';
+  if (backend === 'webgpu-unnamed') return 'WebGPU(칩 확인 안 됨)';
+  if (backend === 'mixed') return '섞임(WebGPU와 CPU)';
+  if (backend === 'unknown') return '확인 안 됨';
   return 'CPU(WASM)';
 }
 
@@ -164,7 +185,7 @@ export function comparisonLine(cpu?: WaySummary, gpu?: WaySummary): string | nul
     return null;
   }
   if (cpu.backend !== 'wasm' || gpu.backend !== 'webgpu') {
-    return 'WebGPU로 처리되지 않아 속도를 비교하지 않아요.';
+    return 'WebGPU로 처리됐는지 확인되지 않아 속도를 비교하지 않아요.';
   }
   return ratioText(median(cpu.runsMs), median(gpu.runsMs));
 }

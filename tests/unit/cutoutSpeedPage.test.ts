@@ -51,11 +51,15 @@ describe('cutoutSpeedStats pure helpers', () => {
   });
 
   it('infers actual backend from GPUQueue submit evidence and fallback flag', () => {
-    assert.equal(backendFromEvidence({ gpuSubmits: 12, fallback: false }), 'webgpu');
-    assert.equal(backendFromEvidence({ gpuSubmits: 4, fallback: true }), 'webgpu-software');
-    assert.equal(backendFromEvidence({ gpuSubmits: 0, fallback: false }), 'wasm');
-    assert.equal(backendFromEvidence({ gpuSubmits: 0, fallback: true }), 'wasm');
-
+    const seen = { gpuExists: true, countable: true, fallback: false, adapterNamed: true };
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [4, 4, 4] }), 'webgpu');
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [4, 4, 4], fallback: true }), 'webgpu-software');
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [4, 4, 4], adapterNamed: false }), 'webgpu-unnamed');
+    // The first run may have used the GPU: only the measured ones count, and all of them.
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [4, 0, 0] }), 'mixed');
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [0, 0, 0] }), 'wasm');
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [0, 0, 0], countable: false }), 'unknown');
+    assert.equal(backendFromEvidence({ ...seen, runSubmits: [0, 0, 0], countable: false, gpuExists: false }), 'wasm');
     assert.equal(backendLabel('webgpu'), 'WebGPU');
     assert.equal(backendLabel('webgpu-software'), 'WebGPU(소프트웨어)');
     assert.equal(backendLabel('wasm'), 'CPU(WASM)');
@@ -74,6 +78,7 @@ describe('cutoutSpeedStats pure helpers', () => {
       available: true,
       shaderF16: true,
       fallback: false,
+      named: true,
       vendor: 'apple',
       architecture: 'metal-3',
     };
@@ -106,21 +111,21 @@ describe('cutoutSpeedStats pure helpers', () => {
         makeOk('cpu', 'wasm', [2000, 2000, 2000], 0),
         makeOk('gpu', 'wasm', [1900, 1900, 1900], 0)
       ),
-      'WebGPU로 처리되지 않아 속도를 비교하지 않아요.'
+      'WebGPU로 처리됐는지 확인되지 않아 속도를 비교하지 않아요.'
     );
     assert.equal(
       comparisonLine(
         makeOk('cpu', 'wasm', [2000, 2000, 2000], 0),
         makeOk('gpu', 'webgpu-software', [5000, 5000, 5000], 8)
       ),
-      'WebGPU로 처리되지 않아 속도를 비교하지 않아요.'
+      'WebGPU로 처리됐는지 확인되지 않아 속도를 비교하지 않아요.'
     );
     assert.equal(
       comparisonLine(
         makeOk('cpu', 'webgpu', [2000, 2000, 2000], 3),
         makeOk('gpu', 'webgpu', [800, 800, 800], 10)
       ),
-      'WebGPU로 처리되지 않아 속도를 비교하지 않아요.'
+      'WebGPU로 처리됐는지 확인되지 않아 속도를 비교하지 않아요.'
     );
     assert.equal(comparisonLine(makeOk('cpu', 'wasm', [2000, 2000, 2000], 0), undefined), null);
   });
@@ -175,6 +180,7 @@ describe('cutoutSpeedStats pure helpers', () => {
         available: true,
         shaderF16: true,
         fallback: false,
+        named: true,
         vendor: 'apple',
         architecture: 'metal-3',
       },
@@ -196,6 +202,7 @@ describe('cutoutSpeedStats pure helpers', () => {
             available: true,
             shaderF16: true,
             fallback: false,
+            named: true,
             vendor: 'apple',
             architecture: 'metal-3',
           },
@@ -229,6 +236,7 @@ describe('cutoutSpeedStats pure helpers', () => {
       available: true,
       shaderF16: true,
       fallback: false,
+      named: true,
       vendor: 'apple',
       architecture: 'metal-3',
     };

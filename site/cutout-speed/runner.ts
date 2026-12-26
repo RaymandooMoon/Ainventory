@@ -30,6 +30,7 @@ interface NavigatorWithGpu extends Navigator {
 }
 
 let gpuSubmitCount = 0;
+let gpuSubmitCountable = false;
 
 // Wrap before importing or calling the package so every GPU submission is counted.
 function installGpuSubmitCounter(): void {
@@ -42,6 +43,7 @@ function installGpuSubmitCounter(): void {
       gpuSubmitCount += 1;
       return originalSubmit.apply(this, args);
     };
+    gpuSubmitCountable = proto.submit !== originalSubmit;
   } catch {
     // Never throw when GPUQueue is missing or non-writable.
   }
@@ -80,6 +82,7 @@ async function probeWebGpu(): Promise<AdapterProbe> {
     available: false,
     shaderF16: false,
     fallback: false,
+    named: false,
     vendor: '',
     architecture: '',
   };
@@ -130,6 +133,7 @@ async function probeWebGpu(): Promise<AdapterProbe> {
       available: true,
       shaderF16,
       fallback,
+      named: Boolean(vendor || architecture || description) || adapter.isFallbackAdapter === false,
       vendor,
       architecture,
     };
@@ -201,8 +205,6 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
     await preload(config);
     const prepMs = performance.now() - prepStart;
 
-    const submitsBeforeFirst = gpuSubmitCount;
-
     currentStage = 'first';
     postToParent({ type: 'progress', way, stage: currentStage, bytes: totalBytes });
     const firstStart = performance.now();
@@ -214,15 +216,18 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
     await removeBackground(image, config);
 
     const runsMs: number[] = [];
+    const runSubmits: number[] = [];
     for (let i = 0; i < 3; i += 1) {
       currentStage = `run-${i + 1}`;
       postToParent({ type: 'progress', way, stage: currentStage, bytes: totalBytes });
+      const submitsBefore = gpuSubmitCount;
       const runStart = performance.now();
       finalBlob = await removeBackground(image, config);
       runsMs.push(performance.now() - runStart);
+      runSubmits.push(gpuSubmitCount - submitsBefore);
     }
 
-    const gpuSubmits = Math.max(0, gpuSubmitCount - submitsBeforeFirst);
+    const gpuSubmits = runSubmits.reduce((sum, count) => sum + count, 0);
 
     if (gpuLostDetected && way === 'gpu') {
       postToParent({
@@ -236,7 +241,13 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
       return;
     }
 
-    const backend = backendFromEvidence({ gpuSubmits, fallback: adapter.fallback });
+    const backend = backendFromEvidence({
+      gpuExists: 'gpu' in navigator,
+      countable: gpuSubmitCountable,
+      runSubmits,
+      fallback: adapter.fallback,
+      adapterNamed: adapter.named,
+    });
     postToParent({
       type: 'result',
       ok: true,
