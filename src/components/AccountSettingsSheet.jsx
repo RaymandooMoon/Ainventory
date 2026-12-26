@@ -609,6 +609,7 @@ function AccountSettingsContent({
       return;
     }
 
+    const passwordAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
     setChangingPassword(true);
     try {
       const res = await apiFetch('/auth/password', {
@@ -618,6 +619,7 @@ function AccountSettingsContent({
           newPassword,
         }),
       });
+      if (!isOfflineAuthContextSameMember(passwordAuthContext)) return;
       if (res?.token) {
         setStoredToken(res.token);
       }
@@ -635,6 +637,7 @@ function AccountSettingsContent({
         )
       );
     } catch (err) {
+      if (!isOfflineAuthContextSameMember(passwordAuthContext)) return;
       triggerHaptic('warning');
       setPasswordError(
         localizeApiMessage(err?.message, lang) ||
