@@ -41,7 +41,6 @@ import {
 } from './closetAiChatService.js';
 import { getAuthorizedClosetsForUser } from './closetService.js';
 import {
-  consumeMcpConsentRequest,
   getMcpConsentRequest,
   issueMcpAuthorizationCode,
   listUserMcpTokens,
@@ -415,38 +414,28 @@ export function registerPhase2Routes(
     async (req, res) => {
       const body = req.body || {};
       const consentRequestId = String(body.consentRequestId || body.request_id || '').trim();
-      let authParams;
-      if (consentRequestId) {
-        const verifiedConsent = await consumeMcpConsentRequest(db, consentRequestId);
-        if (!verifiedConsent) {
-          return res.status(400).json({
-            ok: false,
-            error: 'invalid_request',
-            error_description: 'Consent request is invalid, already used, or expired.',
-          });
-        }
-        authParams = {
-          clientId: verifiedConsent.client_id,
-          userId: req.user.id,
-          redirectUri: verifiedConsent.redirect_uri,
-          codeChallenge: verifiedConsent.code_challenge,
-          codeChallengeMethod: 'S256',
-          scope: verifiedConsent.scope,
-        };
-      } else {
-        authParams = {
-          clientId: body.client_id || body.clientId,
-          userId: req.user.id,
-          redirectUri: body.redirect_uri || body.redirectUri,
-          codeChallenge: body.code_challenge || body.codeChallenge,
-          codeChallengeMethod: body.code_challenge_method || body.codeChallengeMethod || 'S256',
-          scope: body.scope,
-        };
-      }
+      const sessionToken = typeof req.token === 'string' ? req.token : '';
+      const authParams = consentRequestId
+        ? {
+            consentRequestId,
+            userId: req.user.id,
+            sessionToken,
+          }
+        : {
+            clientId: body.client_id || body.clientId,
+            userId: req.user.id,
+            redirectUri: body.redirect_uri || body.redirectUri,
+            codeChallenge: body.code_challenge || body.codeChallenge,
+            codeChallengeMethod: body.code_challenge_method || body.codeChallengeMethod || 'S256',
+            scope: body.scope,
+            sessionToken,
+          };
 
       const outcome = await issueMcpAuthorizationCode(db, authParams);
       if (!outcome.ok) {
-        return res.status(outcome.status || 400).json(outcome);
+        return res
+          .status(outcome.status || 400)
+          .json(outcome.status === 401 ? { error: outcome.error } : outcome);
       }
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json(outcome);

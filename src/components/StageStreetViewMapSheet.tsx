@@ -7,7 +7,10 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { Compass, Loader2, MapPin, RotateCcw, RotateCw, X } from 'lucide-react';
-import { fetchGoogleMapsBrowserKey } from '../services/mapsClientService.ts';
+import {
+  fetchGoogleMapsBrowserKey,
+  getGoogleMapsAuthScope,
+} from '../services/mapsClientService.ts';
 import {
   type StreetViewPanoQuality,
   probeEyeLevelStreetView,
@@ -117,7 +120,10 @@ const StageStreetViewMapSheet = memo(function StageStreetViewMapSheet({
   hasCustomSpot = false,
 }: StageStreetViewMapSheetProps) {
   const isEn = lang === 'en';
+  const authScope = getGoogleMapsAuthScope();
+  const isVisitor = authScope === 'visitor' || authScope === 'demo';
   const [apiKey, setApiKey] = useState<string | null>(null);
+  const [keyLoading, setKeyLoading] = useState(true);
   const [pinPos, setPinPos] = useState<{ lat: number; lng: number }>({ lat, lng });
   const [probing, setProbing] = useState(false);
   const [statusKind, setStatusKind] = useState<
@@ -127,14 +133,30 @@ const StageStreetViewMapSheet = memo(function StageStreetViewMapSheet({
 
   useEffect(() => {
     if (!open) return undefined;
+    if (authScope === 'demo') {
+      setApiKey(null);
+      setKeyLoading(false);
+      return undefined;
+    }
     let active = true;
-    fetchGoogleMapsBrowserKey().then((key) => {
-      if (active) setApiKey(key);
-    });
+    setKeyLoading(true);
+    fetchGoogleMapsBrowserKey()
+      .then((key) => {
+        if (active) {
+          setApiKey(key);
+          setKeyLoading(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setApiKey(null);
+          setKeyLoading(false);
+        }
+      });
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, authScope]);
 
   useEffect(() => {
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
@@ -348,10 +370,19 @@ const StageStreetViewMapSheet = memo(function StageStreetViewMapSheet({
               </AdvancedMarker>
             </GoogleMap>
           </APIProvider>
-        ) : (
+        ) : keyLoading ? (
           <div className="studio-sv-map-loading">
             <Loader2 size={16} className="animate-spin" aria-hidden="true" />
             <span>{tx(lang, '구글 맵을 불러오는 중…', 'Loading Google Map…')}</span>
+          </div>
+        ) : (
+          <div className="studio-sv-map-loading" data-stage-sv-map-unavailable="true">
+            <MapPin size={16} aria-hidden="true" />
+            <span>
+              {isVisitor
+                ? tx(lang, '로그인 후 지도를 이용할 수 있어요.', 'Sign in to use the interactive map.')
+                : tx(lang, '지금은 지도를 표시할 수 없어요.', 'The map is unavailable right now.')}
+            </span>
           </div>
         )}
       </div>

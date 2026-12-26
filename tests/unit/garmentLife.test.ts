@@ -1353,6 +1353,17 @@ describe('laundryBasketStore per-member and per-closet completion isolation', ()
       assert.equal(consumeLaundryCompletionNotice('closet_a', 101), null);
     })
   );
+
+  it('gates wash and repair delete buttons in GarmentLifeSheet via canDeleteEvent', () => {
+    const sheetPath = path.resolve(
+      process.cwd(),
+      'src/components/life/GarmentLifeSheet.tsx'
+    );
+    const sheetSrc = fs.readFileSync(sheetPath, 'utf8');
+    const guards = sheetSrc.match(/showWriteControls && item\.deletable && (?:item\.id && )?canDeleteEvent\(item\.id\)/g) || [];
+    assert.equal(guards.length, 2);
+    assert.match(sheetSrc, /typeof ev\?\.canDelete === 'boolean'/);
+  });
 });
 
 function createFakeOfflineQueueIndexedDb() {

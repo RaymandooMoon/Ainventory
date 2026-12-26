@@ -18,6 +18,8 @@ import {
   HQ_REALTIME_BUFFER_SIZE,
   HQ_REALTIME_PROTOCOL,
   HQ_REALTIME_RATE_PER_MIN,
+  HQ_REALTIME_TICKET_TTL_MS,
+  isHqSessionTag,
 } from '../../../src/shared/hqRealtimeTicket.js';
 import { realtimeRuntime } from './runtime.js';
 
@@ -28,6 +30,7 @@ export const RESUMES_PER_MIN = 6;
 export const CLOSE_REVOKED = 4003;
 export const CLOSE_RENEW_TICKET = 4001;
 const SEEN_EVENT_TTL_MS = 10 * 60_000;
+const REVOCATION_TTL_MS = HQ_REALTIME_TICKET_TTL_MS + 5_000; // Allow for clock skew.
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
 const WINDOW_MS = 60_000;
 const encoder = new TextEncoder();
@@ -36,6 +39,7 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS seen_events (id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS used_tickets (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS revoked_sessions (tag TEXT PRIMARY KEY, exp INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS rate_window (name TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)',
 ];
 
@@ -47,6 +51,7 @@ const toEvent = (row) => ({ seq: row.seq, id: row.id, type: row.type, at: row.at
 
 /** @param {string} userId */
 const userTag = (userId) => `user:${userId}`;
+const sessionSocketTag = (userId, tag) => `session:${userId}:${tag}`;
 
 /**
  * Fixed-window counter. Returns a new state object (no mutation).
@@ -103,13 +108,22 @@ export class WorkspaceRoom {
     } catch {
       return json({ error: 'TICKET_MALFORMED' }, 400);
     }
-    // Check capacity first so a client turned away keeps its ticket for a retry.
-    if (this.ctx.getWebSockets().length >= ROOM_MAX_SOCKETS) return json({ error: 'ROOM_FULL' }, 503);
     const now = Date.now();
+    // Checked at the door too: the way here may have taken longer than the ticket lives.
+    if (!(Number(claims.exp) > now)) return json({ error: 'TICKET_EXPIRED' }, 401);
+    const session = claims.sessionTag && sessionSocketTag(claims.userId, claims.sessionTag);
+    this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
+    if (session && this.sql.exec('SELECT tag FROM revoked_sessions WHERE tag = ?', session).toArray().length > 0) {
+      return json({ error: 'SESSION_REVOKED' }, 401);
+    }
+    // Check capacity before consuming the ticket so a client turned away can retry.
+    if (this.ctx.getWebSockets().length >= ROOM_MAX_SOCKETS) return json({ error: 'ROOM_FULL' }, 503);
     if (!this.consumeTicket(claims, now)) return json({ error: 'TICKET_REUSED' }, 401);
     const runtime = realtimeRuntime();
     const [client, server] = runtime.createPair();
-    this.ctx.acceptWebSocket(server, [claims.role, userTag(claims.userId)]);
+    const tags = [claims.role, userTag(claims.userId)];
+    if (session) tags.push(session);
+    this.ctx.acceptWebSocket(server, tags);
     const events = this.eventsAfter(Math.max(0, Number.parseInt(url.searchParams.get('after') || '0', 10) || 0));
     server.serializeAttachment({ userId: claims.userId, role: claims.role, connectedAt: now, msg: null, resume: null });
     server.send(JSON.stringify({ kind: 'hello', events }));
@@ -147,12 +161,22 @@ export class WorkspaceRoom {
     return json({ ok: true, seq: stored.seq }, 202);
   }
 
-  /** @param {{ userId?: unknown }} body */
+  /** @param {{ userId?: unknown, sessionTag?: unknown }} body */
   revoke(body) {
     const userId = typeof body?.userId === 'string' ? body.userId : '';
-    if (!userId) return json({ error: 'REVOKE_INVALID' }, 400);
-    const sockets = this.ctx.getWebSockets(userTag(userId));
-    for (const ws of sockets) closeQuietly(ws, CLOSE_REVOKED, 'REVOKED');
+    const tag = body?.sessionTag;
+    if (!userId || (tag !== undefined && !isHqSessionTag(tag))) return json({ error: 'REVOKE_INVALID' }, 400);
+    const socketTag = tag ? sessionSocketTag(userId, tag) : userTag(userId);
+    if (tag) {
+      const now = Date.now();
+      this.sql.exec('DELETE FROM revoked_sessions WHERE exp <= ?', now);
+      this.sql.exec('INSERT OR REPLACE INTO revoked_sessions (tag, exp) VALUES (?, ?)', socketTag, now + REVOCATION_TTL_MS);
+    }
+    const sockets = this.ctx.getWebSockets(socketTag);
+    for (const ws of sockets) {
+      if (tag) closeQuietly(ws, CLOSE_RENEW_TICKET, 'RENEW_TICKET');
+      else closeQuietly(ws, CLOSE_REVOKED, 'REVOKED');
+    }
     return json({ ok: true, closed: sockets.length });
   }
 
