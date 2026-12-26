@@ -1530,6 +1530,45 @@ export function getEconomyStorageKeyForOwner(
   return `${ECONOMY_STORAGE_KEY}:${encodeURIComponent(clean)}`;
 }
 
+/**
+ * Returns `null` for unrelated keys, `''` for economy keys without a trustworthy owner
+ * (including ownerless/corrupt legacy records or mismatched record ownerId), or the owner ID.
+ */
+export function readEconomyStorageOwnerId(
+  key: string,
+  rawValue?: string | null
+): string | null {
+  if (key === ECONOMY_STORAGE_KEY) {
+    if (!rawValue) return '';
+    try {
+      const parsed = parseEconomyRecordObject(rawValue);
+      return parsed ? readStoredDeviceOwnerId(parsed.ownerId) : '';
+    } catch {
+      return '';
+    }
+  }
+  const prefix = `${ECONOMY_STORAGE_KEY}:`;
+  if (!key.startsWith(prefix)) return null;
+  const encodedOwner = key.slice(prefix.length);
+  if (!encodedOwner || encodedOwner.includes(':')) return '';
+  try {
+    const decodedOwner = readStoredDeviceOwnerId(decodeURIComponent(encodedOwner));
+    if (!decodedOwner) return '';
+    if (rawValue) {
+      try {
+        const parsed = parseEconomyRecordObject(rawValue);
+        const recordOwner = parsed ? readStoredDeviceOwnerId(parsed.ownerId) : '';
+        if (recordOwner && recordOwner !== decodedOwner) return '';
+      } catch {
+        // Keep the valid key owner when the JSON value cannot be parsed.
+      }
+    }
+    return decodedOwner;
+  } catch {
+    return '';
+  }
+}
+
 function parseEconomyRecordObject(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null;
   const parsed = JSON.parse(raw) as unknown;

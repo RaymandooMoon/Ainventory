@@ -183,6 +183,108 @@ export function registerPackingListRoutes(router, deps) {
       });
   }
 
+  function parsePositiveGarmentId(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+    const num = Number(raw);
+    return Number.isSafeInteger(num) && num > 0 ? num : null;
+  }
+
+  /**
+   * Merges a full-list PATCH against the stored list:
+   *   - Existing items keep their stored reference (garment_id/image_url/name/category) untouched.
+   *   - New items may reference any garment the member can read via `readableGarmentMap`;
+   *     all other garment references collapse to plain names without image_url.
+   */
+  function mergePatchedPackingItems(rawIncomingList, rawStoredList, readableGarmentMap) {
+    const storedByKey = new Map();
+    if (Array.isArray(rawStoredList)) {
+      for (const stored of rawStoredList) {
+        if (!stored || typeof stored !== 'object' || Array.isArray(stored)) continue;
+        const key = sanitizeSafeToken(stored.key, '', 64);
+        if (key && !storedByKey.has(key)) {
+          storedByKey.set(key, stored);
+        }
+      }
+    }
+    return rawIncomingList
+      .filter((it) => Boolean(it && typeof it === 'object' && !Array.isArray(it)))
+      .slice(0, 60)
+      .map((it, idx) => {
+        const incomingGid = parsePositiveGarmentId(it.garment_id);
+        const rawIncomingKey = sanitizeSafeToken(it.key, '', 64);
+        const defaultKey = incomingGid ? `g-${incomingGid}` : `item-${idx}`;
+        const itemKey = rawIncomingKey || defaultKey;
+        const stored = storedByKey.get(itemKey);
+        const hasIncomingGidField = it.garment_id !== undefined;
+        const storedGid = stored ? parsePositiveGarmentId(stored.garment_id) : null;
+        const storedHasNonNumericGid = Boolean(
+          stored &&
+            storedGid === null &&
+            stored.garment_id !== undefined &&
+            stored.garment_id !== null &&
+            String(stored.garment_id).trim() !== ''
+        );
+        const rawIncomingGidEmpty =
+          it.garment_id === null || String(it.garment_id ?? '').trim() === '';
+        const keepsStoredRef = Boolean(
+          stored &&
+            (!hasIncomingGidField ||
+              it.garment_id === stored.garment_id ||
+              (incomingGid !== null && incomingGid === storedGid) ||
+              (storedGid === null && !storedHasNonNumericGid && rawIncomingGidEmpty))
+        );
+
+        if (keepsStoredRef) {
+          const isPacked = Boolean(
+            it.packed !== undefined ? it.packed : it.checked !== undefined ? it.checked : false
+          );
+          const safeDay =
+            Number.isFinite(Number(it.day)) && Number(it.day) >= 1
+              ? Math.min(21, Math.round(Number(it.day)))
+              : undefined;
+          const safeQty =
+            Number.isFinite(Number(it.qty)) && Number(it.qty) >= 1
+              ? Math.min(20, Math.round(Number(it.qty)))
+              : undefined;
+          const storedHasRef =
+            storedGid !== null ||
+            storedHasNonNumericGid ||
+            (typeof stored.image_url === 'string' && stored.image_url.trim() !== '');
+          const nextName = storedHasRef
+            ? stored.name
+            : stripControlChars(String(it.name || stored.name || '')).trim().slice(0, 120) ||
+              stored.name ||
+              `Item ${idx + 1}`;
+          const nextCategory = storedHasRef
+            ? stored.category
+            : it.category !== undefined
+              ? sanitizeSafeToken(it.category, '', 40) || undefined
+              : stored.category;
+          const next = {
+            ...stored,
+            key: itemKey,
+            name: nextName,
+            checked: isPacked,
+            packed: isPacked,
+            ...(safeDay !== undefined ? { day: safeDay } : {}),
+            ...(safeQty !== undefined ? { qty: safeQty } : {}),
+          };
+          if (nextCategory !== undefined) {
+            next.category = nextCategory;
+          } else {
+            delete next.category;
+          }
+          return next;
+        }
+
+        const [normalized] = normalizePackingItems([it], readableGarmentMap);
+        if (!rawIncomingKey && normalized.key === 'item-0' && idx !== 0) {
+          normalized.key = `item-${idx}`;
+        }
+        return normalized;
+      });
+  }
+
   async function loadClosetContextForPacking(closetOwner) {
     const garments = (
       await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
@@ -456,12 +558,10 @@ export function registerPackingListRoutes(router, deps) {
             }
             const rawStoredItems = safeParseJsonArray(fresh.items_json, []);
             let items = rawStoredItems;
-            let responseRawItems = rawStoredItems;
             let shouldUpdateDb = false;
 
             if (Array.isArray(req.body?.items)) {
-              responseRawItems = req.body.items;
-              items = normalizePackingItems(req.body.items, ctx.ownedMap);
+              items = mergePatchedPackingItems(req.body.items, rawStoredItems, readableGarmentMap);
               shouldUpdateDb = true;
             } else if (req.body?.toggleKey) {
               const toggleKey = sanitizeSafeToken(req.body.toggleKey, '', 64);
@@ -482,7 +582,6 @@ export function registerPackingListRoutes(router, deps) {
                     const nextChecked = !(it.packed !== undefined ? it.packed : it.checked);
                     return { ...it, checked: nextChecked, packed: nextChecked };
                   });
-                  responseRawItems = items;
                   shouldUpdateDb = toggled;
                 }
               }
@@ -493,7 +592,15 @@ export function registerPackingListRoutes(router, deps) {
                 .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
                 .run(JSON.stringify(items), id);
             }
-            return { notFound: false, fresh, responseRawItems };
+            const storedAfter = shouldUpdateDb
+              ? await conn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id)
+              : fresh;
+            const storedRow = storedAfter || fresh;
+            return {
+              notFound: false,
+              fresh: storedRow,
+              responseRawItems: safeParseJsonArray(storedRow.items_json, []),
+            };
           }
         );
       } catch (err) {
