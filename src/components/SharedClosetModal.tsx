@@ -28,6 +28,7 @@ import {
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
+import { closetAccessGeneration } from '../utils/offlineSync.ts';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 
 interface SharedClosetModalProps {
@@ -36,7 +37,11 @@ interface SharedClosetModalProps {
   user: { id?: number; displayName?: string; username?: string } | null;
   activeCloset: RealClosetSummary | null;
   lang?: string;
-  onOverviewUpdated: (overview: ClosetsOverview, switchToClosetKey?: string) => void;
+  onOverviewUpdated: (
+    overview: ClosetsOverview,
+    switchToClosetKey?: string,
+    expectedGeneration?: number
+  ) => void;
   showToast?: (msg: string) => void;
 }
 
@@ -45,7 +50,11 @@ interface SharedClosetModalContentProps {
   user: { id?: number; displayName?: string; username?: string } | null;
   activeCloset: RealClosetSummary;
   lang: string;
-  onOverviewUpdated: (overview: ClosetsOverview, switchToClosetKey?: string) => void;
+  onOverviewUpdated: (
+    overview: ClosetsOverview,
+    switchToClosetKey?: string,
+    expectedGeneration?: number
+  ) => void;
   showToast?: (msg: string) => void;
 }
 
@@ -93,6 +102,7 @@ function SharedClosetModalContent({
   const beginRequest = () => {
     const memberId = getCurrentDeviceMemberId();
     const sheetInstance = sheetInstanceRef.current;
+    const expectedGeneration = closetAccessGeneration.get();
     const overviewSeq = (overviewIssuedSeqByMember.get(memberId) ?? 0) + 1;
     overviewIssuedSeqByMember.set(memberId, overviewSeq);
     const isSameMember = () => getCurrentDeviceMemberId() === memberId;
@@ -103,7 +113,11 @@ function SharedClosetModalContent({
       const appliedSeq = overviewAppliedSeqByMember.get(memberId) ?? 0;
       if (overviewSeq <= appliedSeq) return false;
       overviewAppliedSeqByMember.set(memberId, overviewSeq);
-      onOverviewUpdated(overview, isCurrentSheet() ? switchToClosetKey : undefined);
+      onOverviewUpdated(
+        overview,
+        isCurrentSheet() ? switchToClosetKey : undefined,
+        expectedGeneration
+      );
       return true;
     };
     return { isSameMember, isCurrentSheet, applyOverview };

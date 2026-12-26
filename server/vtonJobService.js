@@ -201,6 +201,9 @@ function serializeJobRow(row) {
       result = null;
     }
   }
+  const quotaUnits = Math.max(0, Number(row.quota_units) || 0);
+  const resultQuotaCharged =
+    result && typeof result.quotaCharged === 'boolean' ? result.quotaCharged : undefined;
   return {
     id: String(row.id),
     userId: row.user_id !== null && row.user_id !== undefined ? Number(row.user_id) : null,
@@ -210,7 +213,8 @@ function serializeJobRow(row) {
     payloadHash: row.payload_hash || null,
     result,
     errorMessage: row.error_message || null,
-    quotaUnits: Math.max(0, Number(row.quota_units) || 0),
+    quotaUnits,
+    quotaCharged: resultQuotaCharged !== undefined ? resultQuotaCharged : quotaUnits > 0,
     quotaRefunded: Boolean(Number(row.quota_refunded)),
     createdAt: row.created_at || null,
     updatedAt: row.updated_at || null,
@@ -340,6 +344,8 @@ export function resolveConsentWithdrawalRefund(providerCalled) {
  * background. On failure or no-picture `flatlay-fallback` completion, refunds
  * consumed AI quota units exactly once so unusable runs never burn the user's
  * allowance.
+ * @param {any} db
+ * @param {{ userId?: number | string | null, params?: Record<string, any>, quotaUnits?: number, quotaUserId?: number | string | null, quotaTier?: string | null, quotaRequestId?: string | null, providerCallTracker?: any, executor: (...args: any[]) => Promise<any> }} options
  */
 export async function enqueueVtonJob(
   db,
@@ -380,6 +386,7 @@ export async function enqueueVtonJob(
   setImmediate(async () => {
     let refundAttempted = false;
     let quotaRefunded = false;
+    let quotaRefundSkippedReason = null;
     const refundJobQuotaOnce = async (reason, { exemptFromRefundCap = false } = {}) => {
       if (refundAttempted) return quotaRefunded;
       refundAttempted = true;
@@ -398,8 +405,10 @@ export async function enqueueVtonJob(
             ...(isExempt ? {} : { maxRefundsPerDay: MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY }),
           });
           quotaRefunded = Boolean(refundRes?.refunded);
+          quotaRefundSkippedReason = refundRes?.skippedReason || null;
         } catch {
           quotaRefunded = false;
+          quotaRefundSkippedReason = 'refund_error';
         }
       }
       return quotaRefunded;
@@ -424,23 +433,44 @@ export async function enqueueVtonJob(
         throw new Error(String(result?.error || '가상 피팅 이미지를 생성하지 못했어요.'));
       }
 
-      let finalResult = result;
-      if (!isNoPictureVtonResult(finalResult)) {
-        const pictureCheck = inspectUsablePicture(finalResult);
+      let checkedResult = result;
+      if (!isNoPictureVtonResult(checkedResult)) {
+        const pictureCheck = inspectUsablePicture(checkedResult);
         if (!pictureCheck.ok) {
-          finalResult = buildUnusablePictureFallback(finalResult, pictureCheck.reason);
+          checkedResult = buildUnusablePictureFallback(checkedResult, pictureCheck.reason);
         } else {
-          finalResult = stripUnusableBasePicture(finalResult).result;
+          checkedResult = stripUnusableBasePicture(checkedResult).result;
         }
       }
 
-      const noPictureFallback = isNoPictureVtonResult(finalResult);
+      const noPictureFallback = isNoPictureVtonResult(checkedResult);
       let refunded = false;
       if (noPictureFallback) {
         refunded = await refundJobQuotaOnce(
-          String(finalResult.fallbackReason || finalResult.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
+          String(
+            checkedResult.fallbackReason || checkedResult.qcStatus || 'vton_flatlay_fallback'
+          ).slice(0, 120)
         );
       }
+
+      const finalQuotaCharged =
+        typeof checkedResult.quotaCharged === 'boolean'
+          ? checkedResult.quotaCharged
+          : cleanQuotaUnits > 0;
+      const finalResult = noPictureFallback
+        ? {
+            ...checkedResult,
+            quotaCharged: finalQuotaCharged,
+            quotaRefunded: refunded,
+            ...(quotaRefundSkippedReason ? { quotaRefundSkippedReason } : {}),
+          }
+        : checkedResult;
+      // Preserve refund outcome already applied on a late cache hit.
+      const effectiveQuotaRefunded = noPictureFallback
+        ? refunded
+        : typeof checkedResult.quotaRefunded === 'boolean'
+          ? checkedResult.quotaRefunded
+          : false;
 
       await updateVtonJobState(db, jobId, {
         status: 'completed',
@@ -452,7 +482,7 @@ export async function enqueueVtonJob(
           : '가상 피팅이 완료되었어요',
         result: finalResult,
         errorMessage: null,
-        quotaRefunded: refunded,
+        quotaRefunded: effectiveQuotaRefunded,
       });
     } catch (err) {
       const isConsentRefusal = isAiConsentRequiredError(err);

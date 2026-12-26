@@ -193,6 +193,8 @@ export interface AiVtonSynthesisOutcome {
   profile: NormalizedVtonProfile;
   handedness?: AvatarDominantHand;
   bagAssetMirrored?: boolean;
+  quotaRefunded?: boolean;
+  quotaRefundSkippedReason?: string | null;
   createdAt: number;
 }
 
@@ -225,6 +227,8 @@ export interface VtonServerResponse {
   latencyMs?: number;
   angleQcFailed?: boolean;
   effectiveBagHandedness?: 'right' | 'left' | null;
+  quotaRefunded?: boolean;
+  quotaRefundSkippedReason?: string | null;
 }
 
 export interface InFlightAiEntry {
