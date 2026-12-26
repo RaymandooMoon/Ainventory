@@ -301,6 +301,10 @@ function isBrandOrShopDomain(urlStr, brandCandidates = []) {
 
 const MIN_CONFIRM_IDENTIFIER_LENGTH = 5;
 const JSONLD_IDENTIFIER_KEYS = ['sku', 'mpn', 'productID', 'gtin', 'gtin8', 'gtin12', 'gtin13', 'gtin14'];
+const BARCODE_KEY_RE = /^gtin/i;
+const BARCODE_LABEL_RE = /^(?:barcode|바코드|gtin)/i;
+// Shops often write the barcode into their sku field; 12 to 14 digits are read as a barcode wherever they stand.
+const LONG_BARCODE_RE = /^\d{12,14}$/;
 const NAME_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'official', 'store', 'shop', 'online', '공식', '온라인', '스토어']);
 const CODE_LABEL_RE =
   /(?:품번|상품\s*코드|모델\s*번호|\bstyle(?:\s*(?:no|num|number|code))?|\bsku|\bitem(?:\s*(?:no|num|number|code))?|\bmodel\s*(?:no|num|number|code)|\bbarcode|바코드|\bgtin(?:[-\s]?(?:8|12|13|14))?)(?:\s*[:：#.=/-]|\s)+\s*([A-Za-z0-9]+(?:[-\s][A-Za-z0-9]+){0,4})/gi;
@@ -314,39 +318,46 @@ function isCodeContinuationChunk(chunk) {
 
 /**
  * Extracts normalized whole identifiers from JSON-LD Product fields (never related items).
+ * `barcodes` gets those stated in a barcode field.
  * @param {any} jsonLd
+ * @param {Set<string>} [barcodes]
+ * @param {Set<string>} [codes]
  * @returns {Set<string>}
  */
-function extractJsonLdIdentifiers(jsonLd) {
+function extractJsonLdIdentifiers(jsonLd, barcodes = new Set(), codes = new Set()) {
   /** @type {Set<string>} */
   const ids = new Set();
-  const addVal = (raw) => {
+  const addId = (id, key) => {
+    ids.add(id);
+    (BARCODE_KEY_RE.test(key) || LONG_BARCODE_RE.test(id) ? barcodes : codes).add(id);
+  };
+  const addVal = (raw, key) => {
     if (Array.isArray(raw)) {
-      for (const entry of raw) addVal(entry);
+      for (const entry of raw) addVal(entry, key);
       return;
     }
     if (typeof raw !== 'string' && typeof raw !== 'number') return;
     const text = String(raw).trim();
     if (!text) return;
     const whole = normalizeCodeForCompare(text);
-    if (whole) ids.add(whole);
+    if (whole) addId(whole, key);
     // Split multi-identifier strings only at explicit list delimiters so hyphenated/spaced codes stay intact.
     for (const part of text.split(/[,;/|()[\]{}<>"']+/)) {
       const norm = normalizeCodeForCompare(part);
-      if (norm) ids.add(norm);
+      if (norm) addId(norm, key);
     }
   };
   const visitProductNode = (node) => {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return;
     for (const key of JSONLD_IDENTIFIER_KEYS) {
-      if (node[key] !== undefined) addVal(node[key]);
+      if (node[key] !== undefined) addVal(node[key], key);
     }
     if (node.offers) {
       const offers = Array.isArray(node.offers) ? node.offers : [node.offers];
       for (const offer of offers) {
         if (!offer || typeof offer !== 'object') continue;
         for (const key of JSONLD_IDENTIFIER_KEYS) {
-          if (offer[key] !== undefined) addVal(offer[key]);
+          if (offer[key] !== undefined) addVal(offer[key], key);
         }
       }
     }
@@ -358,9 +369,11 @@ function extractJsonLdIdentifiers(jsonLd) {
 /**
  * Extracts normalized whole identifiers that appear beside an explicit code label in product text.
  * @param {any} text
+ * @param {Set<string>} [barcodes]
+ * @param {Set<string>} [codes]
  * @returns {Set<string>}
  */
-function extractLabeledIdentifiers(text) {
+function extractLabeledIdentifiers(text, barcodes = new Set(), codes = new Set()) {
   /** @type {Set<string>} */
   const ids = new Set();
   const clean = String(text || '');
@@ -378,7 +391,10 @@ function extractLabeledIdentifiers(text) {
       combined = `${combined} ${chunks[i]}`;
     }
     const norm = normalizeCodeForCompare(combined);
-    if (norm) ids.add(norm);
+    if (norm) {
+      ids.add(norm);
+      (BARCODE_LABEL_RE.test(match[0]) || LONG_BARCODE_RE.test(norm) ? barcodes : codes).add(norm);
+    }
   }
   return ids;
 }
@@ -502,8 +518,18 @@ export function verifyOfficialCandidateMatch({
               pageData?.mainProductText ||
               String(sourceText || '').trim()
           );
-    const jsonLdIds = extractJsonLdIdentifiers(pageData?.jsonLd);
-    const labeledIds = extractLabeledIdentifiers(pageData?.mainProductText || sourceText || '');
+    /** @type {Set<string>} */
+    const pageBarcodes = new Set();
+    /** @type {Set<string>} */
+    const pageCodes = new Set();
+    const jsonLdIds = extractJsonLdIdentifiers(pageData?.jsonLd, pageBarcodes, pageCodes);
+    const labeledIds = extractLabeledIdentifiers(
+      pageData?.mainProductText || sourceText || '',
+      pageBarcodes,
+      pageCodes
+    );
+    // A number that the page also gives as its barcode is no item number.
+    for (const id of pageBarcodes) pageCodes.delete(id);
     const pageIds = new Set([...jsonLdIds, ...labeledIds]);
     const candCode = normalizeCodeForCompare(parsed?.product_code);
     const candBarcode = normalizeBarcodeForCompare(parsed?.barcode);
@@ -514,9 +540,8 @@ export function verifyOfficialCandidateMatch({
         (barcodeEligible && pageIds.has(candBarcode))
     );
     // Any code the page itself states counts, from its product data or beside a code label.
-    // Item numbers and barcodes are compared each with their own kind.
-    const pageBarcodes = new Set([...pageIds].filter((id) => /^(?:\d{8}|\d{12,14})$/.test(id)));
-    const pageCodes = new Set([...pageIds].filter((id) => !pageBarcodes.has(id)));
+    // Item numbers and barcodes are compared each with their own kind,
+    // told apart by the field or label the page gives them, not by their length.
     const barcodeMatched = barcodeEligible && pageBarcodes.has(candBarcode);
     const codeConflicts = Boolean(
       (codeEligible && pageCodes.size > 0 && !pageIds.has(candCode)) ||

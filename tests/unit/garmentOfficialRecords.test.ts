@@ -626,6 +626,32 @@ describe('STEP 2 (2): grounding URL, domain, and tag identifier verification bef
   });
 });
 
+describe('numbers on a product page are compared by the field that states them', () => {
+  const PAGE_URL = 'https://www.tagbrand.com/item/1';
+  const look = (jsonLd: Record<string, unknown>, parsed: Record<string, unknown>, text = '') =>
+    verifyOfficialCandidateMatch({
+      lookupMode: 'url',
+      requestedUrl: PAGE_URL,
+      parsed: { product_page_url: PAGE_URL, official_name: 'Wool Blend Coat', confidence: 'high', ...parsed },
+      pageData: { readable: true, title: 'Wool Blend Coat', jsonLd: { name: 'Wool Blend Coat', ...jsonLd }, mainProductText: text },
+    }) as Record<string, any>;
+
+  it('an 8-digit item number is still an item number', () => {
+    const other = look({ sku: '12345678' }, { product_code: '87654321' });
+    assert.equal(other.confirmed, false);
+    assert.ok(other.mismatches.includes('product_code'));
+    assert.equal(look({ sku: '12345678' }, { product_code: '12345678' }).confirmed, true);
+    assert.equal(look({}, { product_code: '87654321' }, 'Style No: 12345678').confirmed, false);
+  });
+
+  it('an 8-digit barcode is no item number, also when the shop repeats it as its sku', () => {
+    assert.equal(look({ gtin8: '12345678' }, { product_code: 'AB12345' }).confirmed, true);
+    assert.equal(look({ gtin8: '12345678', sku: '12345678' }, { product_code: 'AB12345' }).confirmed, true);
+    assert.equal(look({ gtin8: '12345678' }, { barcode: '87654321' }).confirmed, false);
+    assert.equal(look({}, { barcode: '87654321' }, 'Barcode: 12345678').confirmed, false);
+  });
+});
+
 describe('STEP 2 (3): screenshot rejection and no raw screenshot fallback', () => {
   it('rejects found:false, missing found, and low-confidence screenshot extractions', () => {
     assert.equal(
