@@ -221,6 +221,34 @@ test('[UPM-HQ-01] the OAuth callback sends new users to ?signup=paused while sig
   }
 });
 
+test('[UPM-HQ-01] until the new policy is in force a first sign-up is not asked and nothing new is stored', async () => {
+  const fakeFetch = async (url: string) => {
+    const body = url.includes('access_token') ? { access_token: 'gh-test-access' } : url.endsWith('/user') ? { id: 11, login: 'early', created_at: '2018-05-01T00:00:00Z' } : [];
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const env = {
+    ...HQ_TEST_ENV,
+    HQ_GITHUB_OAUTH_CLIENT_ID: 'cid',
+    HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only',
+    HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests',
+    HQ_PUBLIC_ORIGIN: 'http://localhost:3000',
+    HQ_AGE_GATE_FROM: '2999-01-01T00:00:00Z',
+  };
+  const hq = await startHqServer(env, { fetchImpl: fakeFetch as typeof fetch });
+  try {
+    const start = await fetch(`${hq.base}/auth/github/start`, { redirect: 'manual' });
+    const stateCookie = /hq_oauth=([^;]*)/.exec(String(start.headers.get('set-cookie')))?.[1] || '';
+    const state = new URL(String(start.headers.get('location'))).searchParams.get('state');
+    const res = await fetch(`${hq.base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual', headers: { cookie: `hq_oauth=${stateCookie}` } });
+    assert.equal(res.headers.get('location'), '/hq/');
+    assert.doesNotMatch(String(res.headers.get('set-cookie')), /hq_age=[^;]/);
+    const [row] = (await hq.db.prepare('SELECT age_confirmed_at FROM hq_users').all()) as Array<{ age_confirmed_at: string | null }>;
+    assert.equal(row.age_confirmed_at, null);
+  } finally {
+    await hq.close();
+  }
+});
+
 test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; no account is made before the answer', async () => {
   const fakeFetch = async (url: string) => {
     const body = url.includes('access_token')
@@ -236,6 +264,7 @@ test('[UPM-HQ-01] a first sign-up is asked once whether they are 14 or older; no
     HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only',
     HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests',
     HQ_PUBLIC_ORIGIN: 'http://localhost:3000',
+    HQ_AGE_GATE_FROM: '2020-01-01T00:00:00Z',
   };
   const hq = await startHqServer(env, { fetchImpl: fakeFetch as typeof fetch });
   const jar = new Map<string, string>();

@@ -7,6 +7,7 @@
 |---|---|
 | [PRIVACY_POLICY.ko.md](PRIVACY_POLICY.ko.md) · [PRIVACY_POLICY.en.md](PRIVACY_POLICY.en.md) | 개인정보처리방침 (PIPA·GDPR) |
 | [TERMS_OF_SERVICE.ko.md](TERMS_OF_SERVICE.ko.md) · [TERMS_OF_SERVICE.en.md](TERMS_OF_SERVICE.en.md) | 이용약관 (무료 베타) |
+| [2027-01-04/](2027-01-04/) | 2027년 1월 4일부터 적용되는 방침과 약관 4개. 그 전까지 `/hq/`에 7일 전 공지를 띄우고 `&version=next`로 미리 보여 준다. 날짜는 `src/shared/hqPolicyDate.js` 한 곳에 있고, 그 시각에 글과 가입 나이 질문이 함께 바뀐다 |
 | [PLAY_DATA_SAFETY.md](PLAY_DATA_SAFETY.md) | Google Play Console 데이터 보안 양식 답변 |
 
 ## 채워야 할 자리
@@ -16,18 +17,18 @@
 | ~~제품명~~ | **Mooncrew**로 채움 | 결정 D1 |
 | ~~서비스 주소~~ | 문서 본문에는 없음. 게시 위치는 `https://ainvtry.com/hq/` | 결정 D12 |
 | ~~실시간 연결 업체~~ | Cloudflare, Inc.로 채움 | 결정 D7 |
-| ~~운영자~~ | Raymond Moon(개인 개발자)으로 채움. 법인을 설립하면 바꿈 | 2026-12-27 |
+| ~~운영자~~ | Raymond Moon(개인 개발자)으로 채움(2027-01-04 문서부터). 법인을 설립하면 바꿈 | 2026-12-27 |
 | `{{주소}}` / `{{ADDRESS}}` | 사업장 주소 | 법인 설립 때 |
 | ~~연락처~~ | 기존 공개 지원 메일 `raymond@ainvtry.com`으로 채움 (바꿀 경우 4개 문서 동시 수정) | 의장님 확인 |
-| ~~보호책임자~~ | Raymond Moon으로 채움 | 2026-12-27 |
-| ~~시행일~~ | 2026년 12월 27일로 채움 | 배포일 |
+| ~~보호책임자~~ | Raymond Moon으로 채움(2027-01-04 문서부터) | 2026-12-27 |
+| `{{시행일}}` / `{{EFFECTIVE_DATE}}` | 처음 게시본에는 시행일을 적지 않았음. 새 문서는 2027년 1월 4일 | 2026-12-27 |
 | `{{관할 법원}}` / `{{COURT}}` | 관할 법원 | 법인 설립 때 |
 
 ## 데이터 목록 (코드 기준, 2026-12-12)
 
 | 데이터 | 저장 위치 (`server/hq/hqSchema.js`) | 어디서 오나 | 보관 |
 |---|---|---|---|
-| 로그인 제공자, 제공자 사용자 ID, 이메일(제공자가 인증한 경우만), 표시 이름, 언어, 만 14세 이상이라고 확인한 시각 | `hq_users` | Google·GitHub 로그인 | 계정 삭제 시 즉시 삭제 |
+| 로그인 제공자, 제공자 사용자 ID, 이메일(제공자가 인증한 경우만), 표시 이름, 언어, 만 14세 이상이라고 확인한 시각(2027-01-04부터) | `hq_users` | Google·GitHub 로그인 | 계정 삭제 시 즉시 삭제 |
 | 로그인 세션 (토큰의 SHA-256 해시만) | `hq_sessions` | 로그인 | 30일 후 만료, 만료분은 정리 작업이 삭제 |
 | 워크스페이스 이름·템플릿·요금제·지역, 구성원 역할 | `hq_workspaces`, `hq_members` | 사용자 입력 | 계정 삭제 시 즉시 삭제 |
 | AI 이름·도구 종류·외형과 고른 이유 | `hq_agents` | 사용자 입력, AI가 MCP로 제안 | 계정 삭제 시 즉시 삭제 |

@@ -18,6 +18,7 @@ import {
 } from './connectQuest.ts';
 import type { ConnectAgentBadge } from './connectQuest.ts';
 import { QuestCard, StatusLegend } from './ConnectQuest.tsx';
+import { PolicyNotice } from './PolicyNotice.tsx';
 import { ConnectOpeningStage } from './ConnectOpeningStage.tsx';
 import { confirmSignupAge, issueAgentToken, loadConnectState, runSnippetAction } from './hqConnectApi.ts';
 import type { HqAgentSummary, HqLoadState } from './hqConnectApi.ts';
@@ -269,6 +270,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
         <span className="hq-connect-brand"><span className="hq-connect-mark" aria-hidden="true">☾</span>{HQ_CLIENT_BRAND.productName}</span>
         <span className="hq-connect-beta">{t.beta}</span>
       </header>
+      <PolicyNotice lang={lang} />
       <ConnectOpeningStage lang={lang} agents={agents} />
       <h1 className="hq-connect-visually-hidden">{t.title}</h1>
       <p className="hq-connect-demo-row">

@@ -3,6 +3,7 @@
  * /auth/logout, and a mock login that exists only outside production.
  */
 import { resolveOAuthStateSecret, resolvePublicOrigin, signOAuthStateCookie, verifyOAuthStateCookie } from '../googleOAuthService.js';
+import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
 import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import {
   HQ_AGE_COOKIE,
@@ -106,6 +107,9 @@ function readAgeCookie(req, env) {
   return saved?.purpose === 'age' && HQ_PROVIDERS.includes(saved.provider) ? saved : null;
 }
 
+/** The age question starts together with the policy that names it. */
+const asksAge = (env) => isNewHqPolicyInForce(Date.now(), env.HQ_AGE_GATE_FROM || HQ_POLICY_FROM);
+
 function askAge(res, env, provider) {
   writeAgeCookie(res, env, provider, false);
   return res.redirect(302, `${LOGIN_DONE_PATH}?signup=age`);
@@ -164,8 +168,9 @@ function callbackHandler(db, env, deps) {
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
     // A new member answers the age question once; until then no account or workspace is made.
     const ageConfirmed = saved.age14 === true;
-    if (gate.isNewUser && !ageConfirmed) return askAge(res, env, provider);
-    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmed, requireAge: true });
+    const requireAge = asksAge(env);
+    if (requireAge && gate.isNewUser && !ageConfirmed) return askAge(res, env, provider);
+    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmed, requireAge });
     // The account was deleted between the check and the sign-in, so this is a new sign-up after all.
     if (!login) return askAge(res, env, provider);
     return res.redirect(302, LOGIN_DONE_PATH);

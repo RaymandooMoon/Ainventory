@@ -248,6 +248,13 @@
 .hq-connect-legal { display:flex; justify-content:center; gap:24px; margin-top:32px; font:13px var(--q-mono); }
 .hq-connect-legal a { color:var(--q-ink3); text-decoration:underline; text-underline-offset:3px; min-height:44px; display:inline-flex; align-items:center; }
 
+.hq-policy-notice { margin:0 0 24px; padding:16px; background:var(--q-card); border:2px solid var(--q-ink); border-radius:6px; }
+.hq-policy-notice h2 { margin:0 0 8px; font-size:17px; line-height:1.35; }
+.hq-policy-notice ul { margin:0 0 8px; padding-left:20px; }
+.hq-policy-notice p { margin:0; }
+.hq-policy-notice-links { display:flex; flex-wrap:wrap; gap:0 20px; }
+.hq-policy-notice-links a, .hq-legal-note a { color:var(--q-ink); font-weight:700; text-decoration:underline; text-underline-offset:3px; min-height:44px; display:inline-flex; align-items:center; }
+
 @media (max-width:480px) {
   .hq-connect-pill { margin-left:0; white-space:normal; }
   .hq-quest { padding:16px; }

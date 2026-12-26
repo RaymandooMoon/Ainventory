@@ -7,10 +7,15 @@ import privacyEn from '../../../docs/legal/hq/PRIVACY_POLICY.en.md?raw';
 import privacyKo from '../../../docs/legal/hq/PRIVACY_POLICY.ko.md?raw';
 import termsEn from '../../../docs/legal/hq/TERMS_OF_SERVICE.en.md?raw';
 import termsKo from '../../../docs/legal/hq/TERMS_OF_SERVICE.ko.md?raw';
+import nextPrivacyEn from '../../../docs/legal/hq/2027-01-04/PRIVACY_POLICY.en.md?raw';
+import nextPrivacyKo from '../../../docs/legal/hq/2027-01-04/PRIVACY_POLICY.ko.md?raw';
+import nextTermsEn from '../../../docs/legal/hq/2027-01-04/TERMS_OF_SERVICE.en.md?raw';
+import nextTermsKo from '../../../docs/legal/hq/2027-01-04/TERMS_OF_SERVICE.ko.md?raw';
 import { HQ_COPY } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { parseLegalMarkdown, pickLegalLang } from './legalMarkdown.ts';
 import type { LegalBlock } from './legalMarkdown.ts';
+import { resolveLegalVersion } from './legalVersion.ts';
 import '../connect/connect.css';
 import './legal.css';
 
@@ -19,6 +24,12 @@ export type LegalDoc = 'privacy' | 'terms';
 const SOURCES: Record<LegalDoc, Record<HqLang, string>> = {
   privacy: { en: privacyEn, ko: privacyKo },
   terms: { en: termsEn, ko: termsKo },
+};
+
+/** In force from 4 January 2027 (src/shared/hqPolicyDate.js). */
+const NEXT_SOURCES: Record<LegalDoc, Record<HqLang, string>> = {
+  privacy: { en: nextPrivacyEn, ko: nextPrivacyKo },
+  terms: { en: nextTermsEn, ko: nextTermsKo },
 };
 
 const TEXT_TAGS = { h1: 'h1', h2: 'h2', h3: 'h3', p: 'p', note: 'p' } as const;
@@ -42,13 +53,21 @@ function Block({ block }: { block: LegalBlock }) {
 export function LegalPage({ doc, search }: { doc: LegalDoc; search: string }) {
   const lang = pickLegalLang(search, typeof navigator === 'undefined' ? 'en' : navigator.language);
   const other: HqLang = lang === 'ko' ? 'en' : 'ko';
-  const blocks = parseLegalMarkdown(SOURCES[doc][lang], lang);
+  const version = resolveLegalVersion(search);
+  const blocks = parseLegalMarkdown((version === 'current' ? SOURCES : NEXT_SOURCES)[doc][lang], lang);
+  const t = HQ_COPY[lang];
   return (
     <main className="hq-connect hq-legal" data-testid={`hq-legal-${doc}`} lang={lang}>
       <nav className="hq-legal-nav">
         <a href="/hq/">{HQ_COPY[lang].legalBack}</a>
-        <a href={`/hq/?view=${doc}&lang=${other}`} hrefLang={other} lang={other}>{HQ_COPY[other].legalLanguage}</a>
+        <a href={`/hq/?view=${doc}&lang=${other}${version === 'next' ? '&version=next' : ''}`} hrefLang={other} lang={other}>{HQ_COPY[other].legalLanguage}</a>
       </nav>
+      {version === 'updated' ? null : (
+        <p className="hq-legal-note" data-testid="hq-legal-version">
+          {version === 'next' ? t.legalIsNext : t.legalHasNext}{' '}
+          <a href={`/hq/?view=${doc}&lang=${lang}${version === 'next' ? '' : '&version=next'}`}>{version === 'next' ? t.legalShowCurrent : t.legalShowNext}</a>
+        </p>
+      )}
       {blocks.map((block, i) => <Block key={i} block={block} />)}
     </main>
   );

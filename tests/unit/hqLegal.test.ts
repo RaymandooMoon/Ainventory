@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { parseLegalMarkdown, fillLegalText, pickLegalLang } from '../../src/hq/legal/legalMarkdown.ts';
+import { resolveLegalVersion } from '../../src/hq/legal/legalVersion.ts';
+import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
+import { POLICY_NOTICE_COPY } from '../../src/hq/connect/policyNoticeCopy.ts';
 import { resolveHqView } from '../../src/hq/hqView.ts';
 
 describe('parseLegalMarkdown', () => {
@@ -41,7 +44,8 @@ describe('parseLegalMarkdown', () => {
   });
 
   it('parses every published document with a title and no raw placeholders', () => {
-    for (const name of ['PRIVACY_POLICY.ko', 'PRIVACY_POLICY.en', 'TERMS_OF_SERVICE.ko', 'TERMS_OF_SERVICE.en']) {
+    const names = ['PRIVACY_POLICY.ko', 'PRIVACY_POLICY.en', 'TERMS_OF_SERVICE.ko', 'TERMS_OF_SERVICE.en'];
+    for (const name of [...names, ...names.map((n) => `2027-01-04/${n}`)]) {
       const lang = name.endsWith('.ko') ? 'ko' : 'en';
       const blocks = parseLegalMarkdown(readFileSync(`docs/legal/hq/${name}.md`, 'utf8'), lang);
       assert.equal(blocks[0].kind, 'h1', name);
@@ -84,19 +88,20 @@ describe('resolveHqView legal pages', () => {
   });
 });
 
-it('lists web traffic as the Cloudflare service in both policies', () => {
+it('lists web traffic as the Cloudflare service in both new policies', () => {
   for (const lang of ['ko', 'en'] as const) {
-    const blocks = parseLegalMarkdown(readFileSync(`docs/legal/hq/PRIVACY_POLICY.${lang}.md`, 'utf8'), lang);
+    const blocks = parseLegalMarkdown(readFileSync(`docs/legal/hq/2027-01-04/PRIVACY_POLICY.${lang}.md`, 'utf8'), lang);
     const row = blocks.flatMap(b => b.kind === 'table' ? b.rows : []).find(r => r[0] === 'Cloudflare, Inc.');
     assert.equal(row?.[1], lang === 'ko' ? '웹 트래픽 전달' : 'Routing website traffic');
   }
 });
 
 it('names the operator, and leaves only the address, the court and the EU age rule open', () => {
-  const read = (name: string) => readFileSync(new URL(`../../docs/legal/hq/${name}`, import.meta.url), 'utf8');
+  const read = (name: string) => readFileSync(new URL(`../../docs/legal/hq/2027-01-04/${name}`, import.meta.url), 'utf8');
   const open = ['PRIVACY_POLICY.ko.md', 'PRIVACY_POLICY.en.md', 'TERMS_OF_SERVICE.ko.md', 'TERMS_OF_SERVICE.en.md'].map((name) => {
     const text = read(name);
     assert.match(text, /Raymond Moon/);
+    assert.match(text, /시행일: 2027년 1월 4일|Effective date: 4 January 2027/);
     return [...new Set([...text.matchAll(/\{\{([^}]*)\}\}/g)].map((m) => m[1]))];
   });
   assert.deepEqual(open, [
@@ -105,4 +110,21 @@ it('names the operator, and leaves only the address, the court and the EU age ru
     ['관할 법원', '주소'],
     ['COURT', 'ADDRESS'],
   ]);
+});
+
+it('keeps the present texts until the announced moment and switches every address then', () => {
+  const at = Date.parse(HQ_POLICY_FROM);
+  assert.equal(new Date(at).toISOString(), '2027-01-03T15:00:00.000Z');
+  assert.deepEqual([at - 1, at].map((ms) => isNewHqPolicyInForce(ms)), [false, true]);
+  assert.equal(resolveLegalVersion('?view=terms', at - 1), 'current');
+  assert.equal(resolveLegalVersion('?view=terms&version=next', at - 1), 'next');
+  assert.equal(resolveLegalVersion('?view=terms', at), 'updated');
+  assert.equal(resolveLegalVersion('?view=terms&version=next', at), 'updated');
+});
+
+it('announces the same date, changes and contact in both languages', () => {
+  assert.match(POLICY_NOTICE_COPY.ko.title, /2027년 1월 4일/);
+  assert.match(POLICY_NOTICE_COPY.en.title, /4 January 2027/);
+  assert.equal(POLICY_NOTICE_COPY.ko.changes.length, POLICY_NOTICE_COPY.en.changes.length);
+  for (const lang of ['ko', 'en'] as const) assert.match(POLICY_NOTICE_COPY[lang].until, /raymond@ainvtry\.com/);
 });

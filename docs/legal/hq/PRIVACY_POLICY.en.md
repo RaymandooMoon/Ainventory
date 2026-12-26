@@ -2,16 +2,15 @@
 
 > A draft published for the beta (decision D12). It may change after legal review; we will say so in the service when it does.
 
-Effective date: 27 December 2026
+Effective date: {{EFFECTIVE_DATE}}
 
-Raymond Moon, an individual developer ("we"), runs Mooncrew (the "Service") under Korea's Personal Information Protection Act (PIPA) and the EU General Data Protection Regulation (GDPR). This policy explains what we process and why, how long we keep it, and what you can do about it.
+{{OPERATOR}} ("we") runs Mooncrew (the "Service") under Korea's Personal Information Protection Act (PIPA) and the EU General Data Protection Regulation (GDPR). This policy explains what we process and why, how long we keep it, and what you can do about it.
 
 ## 1. What we process and why
 
 | Data | Purpose | Legal basis |
 |---|---|---|
 | Your sign-in provider (Google or GitHub) and your user ID there | Identify your account, sign you in | Contract |
-| The time you confirmed at sign-up that you are 14 or older | Check the sign-up age | Contract |
 | Email (only if the provider verified it), display name, language | Show your account, send service notices, pick the UI language | Contract |
 | Workspace and AI names, each AI's look and its reason, member roles | Run the Service | Contract |
 | Approval requests your AIs send (title and details) and your decisions | Run approvals | Contract |
@@ -32,12 +31,12 @@ Raymond Moon, an individual developer ("we"), runs Mooncrew (the "Service") unde
 
 | Data | Kept for |
 |---|---|
-| Account (including the time you confirmed your age), workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted immediately when you delete your account |
+| Account, workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted immediately when you delete your account |
 | Usage, approval requests, activity log | 7 days (during the beta) |
 | Past work logs reported by each AI (note, start and end times, end status, and the AI's own result text) | 90 days from the end, or from the start if no end was reported. Logs of workspaces you own are in your account export and are deleted immediately with your account; logs of a workspace someone else owns stay there |
 | Sign-in sessions | Expire after 30 days; expired ones are removed by a regular clean-up |
-| Refused sign-up records (provider name, type of refusal, risk score and reason codes) | 7 days |
-| Account deletion records (a salted hash of the user ID and the number of workspaces deleted with it) | 90 days, as proof of deletion |
+| Refused sign-up records (provider name and reason codes only) | 7 days |
+| Account deletion records (a salted hash of the user ID only) | 90 days, as proof of deletion |
 
 Deleting your account removes every workspace you own and everything in it in one step, and closes any live connections. It can't be undone.
 
@@ -50,7 +49,7 @@ We don't sell your personal data or share it for advertising. We use these provi
 | Google LLC (Google Cloud) | Servers and database | Seoul region, South Korea |
 | Google LLC, GitHub, Inc. | Sign-in (only the one you choose) | United States and elsewhere |
 | OpenAI, L.L.C., Anthropic, PBC | Usage lookups with a key you added | United States |
-| Cloudflare, Inc. | Routing website traffic | Worldwide, nearest to you |
+| Cloudflare, Inc. | Live screen updates | Worldwide, nearest to you |
 
 ## 4. International transfers
 
@@ -76,7 +75,7 @@ We score each new sign-up. If we turn blocking on, low-scoring sign-ups (for exa
 
 ## 7. Cookies
 
-We use one session cookie to keep you signed in and 10-minute cookies that protect the sign-in step against forgery and carry your answer to the sign-up age question. No advertising or tracking cookies.
+We use one session cookie to keep you signed in and one 10-minute cookie that protects the sign-in step against forgery. No advertising or tracking cookies.
 
 ## 8. Security
 
@@ -88,9 +87,9 @@ You must be at least 14 to sign up. {{Check the age threshold for GDPR countries
 
 ## 10. Contact
 
-- Privacy officer: Raymond Moon
+- Privacy officer: {{DPO}}
 - Contact: raymond@ainvtry.com
-- Operator: Raymond Moon (individual developer), address {{ADDRESS}}
+- Operator: {{OPERATOR}}, {{ADDRESS}}
 
 ## 11. Changes
 

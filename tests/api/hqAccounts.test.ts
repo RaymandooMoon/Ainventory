@@ -226,7 +226,7 @@ test('[UPM-HQ-01] GitHub callback verifies state, exchanges the code, and signs 
         : [{ email: 'octo@example.com', primary: true, verified: true }];
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   };
-  const env = { ...BASE_ENV, HQ_GITHUB_OAUTH_CLIENT_ID: 'cid', HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000' };
+  const env = { ...BASE_ENV, HQ_GITHUB_OAUTH_CLIENT_ID: 'cid', HQ_GITHUB_OAUTH_CLIENT_SECRET: 'test-only', HQ_OAUTH_STATE_SECRET: 'state-secret-for-tests', HQ_PUBLIC_ORIGIN: 'http://localhost:3000', HQ_AGE_GATE_FROM: '2020-01-01T00:00:00Z' };
   const hq = await startHq(env, fakeFetch);
   try {
     const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).exec(String(res.headers.get('set-cookie')))?.[1] || '';
