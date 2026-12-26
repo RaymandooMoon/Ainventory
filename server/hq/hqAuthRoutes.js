@@ -74,14 +74,15 @@ async function completeLogin(db, env, res, profile, risk = null) {
   const { user, created } = await upsertHqUser(db, profile);
   const existing = await listWorkspacesForUser(db, user.id);
   const workspace = existing[0] || (await createWorkspace(db, user.id, { name: 'My HQ' }));
-  const session = await createHqSession(db, user.id);
-  res.cookie(hqSessionCookieName(env), session.rawToken, cookieOptions(env, HQ_SESSION_TTL_MS));
-  await appendHqAudit(db, {
-    workspaceId: workspace.id,
-    actor: user.id,
-    action: created ? 'user.signup' : 'user.login',
-    meta: created && risk ? { provider: profile.provider, riskScore: risk.score, riskReasons: risk.reasons.join(',') } : { provider: profile.provider },
+  const session = await createHqSession(db, user.id, undefined, {
+    audit: {
+      workspaceId: workspace.id,
+      actor: user.id,
+      action: created ? 'user.signup' : 'user.login',
+      meta: created && risk ? { provider: profile.provider, riskScore: risk.score, riskReasons: risk.reasons.join(',') } : { provider: profile.provider },
+    },
   });
+  res.cookie(hqSessionCookieName(env), session.rawToken, cookieOptions(env, HQ_SESSION_TTL_MS));
   return { user, workspace };
 }
 

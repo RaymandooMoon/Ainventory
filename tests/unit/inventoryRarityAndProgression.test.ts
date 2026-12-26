@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   DEFAULT_CATEGORY_PRICE_BENCHMARKS,
@@ -280,5 +282,36 @@ describe('[UPM-CLOSET-07] Proof of Physical Possession Cryptographic & Spoof Gua
       testEnv
     );
     assert.equal(verifyPossessionProofToken(expired, testEnv), null);
+  });
+});
+
+describe('Live camera prompt wrapping and AtelierMasterySheet English messages', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+
+  it('allows .live-cam-prompt-pill to wrap within the viewport width on narrow screens', () => {
+    const css = fs.readFileSync(path.join(repoRoot, 'src/styles/inventoryRarity.css'), 'utf8');
+    const blockMatch = css.match(/\.live-cam-prompt-pill\s*\{([^}]*)\}/);
+    assert.ok(blockMatch);
+    const block = blockMatch[1];
+    assert.match(block, /max-width:\s*calc\(100% - 32px\);/);
+    assert.match(block, /width:\s*max-content;/);
+    assert.match(block, /white-space:\s*normal;/);
+    assert.doesNotMatch(block, /white-space:\s*nowrap;/);
+  });
+
+  it('builds English lock reasons from node data and hides Korean server errors in English mode', () => {
+    const src = fs.readFileSync(
+      path.join(repoRoot, 'src/components/progression/AtelierMasterySheet.tsx'),
+      'utf8'
+    );
+    assert.match(src, /function resolveNodeLockReason\(/);
+    assert.match(src, /Not enough skill points\./);
+    assert.match(src, /Reach Lv\.\$\{node\.minLevel\} to unlock\./);
+    assert.match(src, /Unlock \$\{reqNode\?\.nameEn \|\| node\.requires\} first\./);
+    assert.match(src, /resolveNodeLockReason\(selectedNode, progression, isEn\)/);
+    assert.match(src, /function resolveSkillErrorMessage\(/);
+    assert.match(src, /if \(isEn && HANGUL_RE\.test\(trimmed\)\) return fallbackEn;/);
+    assert.match(src, /resolveSkillErrorMessage\(\s*res\.error,\s*isEn,\s*'Could not unlock skill\.'/);
+    assert.match(src, /resolveSkillErrorMessage\(\s*res\.error,\s*isEn,\s*'Could not reset skills\.'/);
   });
 });
