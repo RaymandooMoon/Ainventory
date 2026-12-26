@@ -66,11 +66,12 @@ async function captureAndVerify(
     lang: FirstScreenLang;
     theme: FirstScreenTheme;
     capture: boolean;
+    guideDismissed?: boolean;
   }
 ): Promise<void> {
   await waitForFirstScreenReady(page, options);
 
-  const label = `${options.state}-${options.weather}-${options.width}-${options.lang}-${options.theme}`;
+  const label = `${options.guideDismissed ? 'notice' : options.state}-${options.weather}-${options.width}-${options.lang}-${options.theme}`;
   if (options.capture) {
     ensureShotDir();
     await page.screenshot({
@@ -650,6 +651,67 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         capture: true,
       });
     }
+  });
+
+  test('face notice open: the status bar stays clear of the tab bar from 360 to 430', async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
+    test.setTimeout(150_000);
+    await installWeatherMocks(page, 'finished', 'cold');
+    await installSessionInitScript(page, {
+      state: 'finished',
+      token: finishedToken,
+      initialLang: 'ko',
+      initialTheme: 'light',
+    });
+
+    const faceNotice = page.locator('[data-device-face-banner="true"]');
+    const statusBar = page.locator('[data-studio-status-capsule="true"]');
+    const views: ReadonlyArray<{
+      width: number;
+      height: number;
+      lang: FirstScreenLang;
+      theme: FirstScreenTheme;
+    }> = [
+      { width: 360, height: 740, lang: 'ko', theme: 'light' },
+      { width: 360, height: 640, lang: 'ko', theme: 'dark' },
+      { width: 390, height: 844, lang: 'ko', theme: 'dark' },
+      { width: 412, height: 846, lang: 'en', theme: 'light' },
+      { width: 430, height: 932, lang: 'ko', theme: 'light' },
+    ];
+    let loaded = false;
+    for (const view of views) {
+      if (!loaded) {
+        await page.setViewportSize({ width: view.width, height: view.height });
+        await page.goto('/app', { waitUntil: 'domcontentloaded' });
+        await page.locator('[data-testid="first-guide-skip-btn"]').click({ timeout: 20000 });
+        loaded = true;
+      } else {
+        await applyReloadPrefs(page, view.width, view.height, view.lang, view.theme);
+      }
+      await expect(faceNotice).toBeVisible({ timeout: 15000 });
+      await expect(statusBar).toBeVisible({ timeout: 20000 });
+      await statusBar.evaluate((el) =>
+        Promise.all(el.getAnimations().map((animation) => animation.finished.catch(() => null)))
+      );
+      await captureAndVerify(page, {
+        state: 'finished',
+        weather: 'cold',
+        ...view,
+        capture: true,
+        guideDismissed: true,
+      });
+    }
+
+    // Closing the notice gives its height back to the stage.
+    const stage = page.locator('#studio-25d-canvas');
+    const before = (await stage.boundingBox())?.height ?? 0;
+    await page.locator('[data-device-face-dismiss-btn="true"]').click();
+    await expect(faceNotice).toHaveCount(0);
+    await expect
+      .poll(async () => (await stage.boundingBox())?.height ?? 0, { timeout: 5000 })
+      .toBeGreaterThan(before);
   });
 
   test('sample closet cold at 393 (ko dark & en light)', async ({ page }, testInfo) => {

@@ -228,8 +228,10 @@
     box-sizing: border-box;
     margin: 0;
     margin-inline: 0;
-    min-height: 460px;
-    height: clamp(460px, calc(100dvh - 186px), 620px);
+    /* --stage-room is measured (hooks/useStageRoom.ts): with a notice above the stage, the status
+     * bar at the stage's foot stays clear of the tab bar. */
+    min-height: 260px;
+    height: clamp(260px, var(--stage-room, max(460px, calc(100dvh - 186px))), 620px);
     border-radius: 24px;
   }
 
