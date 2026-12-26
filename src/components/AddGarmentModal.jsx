@@ -75,6 +75,8 @@ import OfficialInfoSyncModal from './OfficialInfoSyncModal.jsx';
 import { ResponsiveSheetModal } from './common/AppUI.jsx';
 import { buildGarmentRegistrationStepperState } from '../utils/garmentRegistrationStepper.ts';
 import {
+  CARE_PROFILE_VALUE_KEYS,
+  deriveCareProfileSource,
   formatCareSummaryTokens,
   getCareFieldLabel,
   getCareFieldState,
@@ -113,16 +115,46 @@ const JEWELRY_SUBTYPE_OPTIONS = [
   { key: 'brooch', ko: '브로치 · 코사지', en: 'Brooch' },
 ];
 
-const CARE_PROFILE_VALUE_KEYS = [
-  'washMethod',
-  'waterTempC',
-  'tumbleDry',
-  'bleach',
-  'iron',
-  'colorBleedRisk',
-  'colorGroup',
-  'needsLaundryNet',
-];
+/**
+ * @param {Record<string, any> | null | undefined} profile
+ * @param {Set<string> | null | undefined} dirtySet
+ * @param {Record<string, any> | null | undefined} [existingOrigins]
+ * @returns {Record<string, 'label' | 'photo' | 'hand'>}
+ */
+function seedCareOriginsFromProfile(profile, dirtySet, existingOrigins = {}) {
+  /** @type {Record<string, 'label' | 'photo' | 'hand'>} */
+  const seeded = {};
+  if (existingOrigins && typeof existingOrigins === 'object') {
+    for (const key of CARE_PROFILE_VALUE_KEYS) {
+      const origin = existingOrigins[key];
+      if (origin === 'label' || origin === 'photo' || origin === 'hand') {
+        seeded[key] = origin;
+      }
+    }
+  }
+  if (!profile || typeof profile !== 'object') return seeded;
+  const isLegacyWholeDirty = Boolean(dirtySet?.has('careProfile'));
+  for (const key of CARE_PROFILE_VALUE_KEYS) {
+    const val = profile[key];
+    if (seeded[key] || val === undefined || val === null || val === '') continue;
+    if (isLegacyWholeDirty || dirtySet?.has(`careProfile.${key}`)) {
+      seeded[key] = 'hand';
+    } else if (
+      profile.source === 'care_label_scan' ||
+      (profile.source === 'mixed' && profile.analysisSource === 'care_label_scan')
+    ) {
+      seeded[key] = 'label';
+    } else if (profile.source === 'user_edited') {
+      seeded[key] = 'hand';
+    } else if (
+      profile.source === 'inferred' ||
+      (profile.source === 'mixed' && profile.analysisSource === 'inferred')
+    ) {
+      seeded[key] = 'photo';
+    }
+  }
+  return seeded;
+}
 
 function AddGarmentForm({
   activeCloset,
@@ -287,6 +319,21 @@ function AddGarmentForm({
   const [careProfileOverride, setCareProfileOverride] = useState(
     () => initialDraft?.careProfileOverride ?? null
   );
+  const [careFieldOrigins, setCareFieldOrigins] = useState(() =>
+    seedCareOriginsFromProfile(
+      initialDraft?.careProfileOverride,
+      new Set(Array.isArray(initialDraft?.dirtyFields) ? initialDraft.dirtyFields : []),
+      initialDraft?.careFieldOrigins
+    )
+  );
+  const careProfileOverrideRef = useRef(careProfileOverride);
+  const careFieldOriginsRef = useRef(careFieldOrigins);
+  useEffect(() => {
+    careProfileOverrideRef.current = careProfileOverride;
+  }, [careProfileOverride]);
+  useEffect(() => {
+    careFieldOriginsRef.current = careFieldOrigins;
+  }, [careFieldOrigins]);
   const [legacyCareRetakeWarning, setLegacyCareRetakeWarning] = useState(() =>
     Boolean(initialDraft?.legacyCareRetakeWarning)
   );
@@ -355,6 +402,7 @@ function AddGarmentForm({
       materialComposition,
       careTip,
       careProfileOverride,
+      careFieldOrigins,
       legacyCareRetakeWarning,
       officialSourceUrl,
     });
@@ -410,6 +458,7 @@ function AddGarmentForm({
     materialComposition,
     careTip,
     careProfileOverride,
+    careFieldOrigins,
     legacyCareRetakeWarning,
     officialSourceUrl,
   ]);
@@ -426,37 +475,39 @@ function AddGarmentForm({
   };
 
   const applyMemberCareEdit = (buildPatch) => {
-    setLegacyCareRetakeWarning(false);
-    setCareProfileOverride((prev) => {
-      /** @type {Record<string, any>} */
-      const base = prev && typeof prev === 'object' ? { ...prev } : {};
-      const prevSource = base.source;
-      const prevAnalysisRaw = base.analysisSource;
-      delete base.analysisSource;
-      const next = { ...base, ...buildPatch(base) };
-      const prevAnalysisSource =
-        prevSource === 'care_label_scan' || prevSource === 'inferred'
-          ? prevSource
-          : prevSource === 'mixed' &&
-              (prevAnalysisRaw === 'care_label_scan' || prevAnalysisRaw === 'inferred')
-            ? prevAnalysisRaw
-            : null;
-      const hasPrevAnalysis = prevAnalysisSource !== null || prevSource === 'mixed';
-      const dirty = dirtyFieldsRef.current;
-      const hasAnalysisValue =
-        hasPrevAnalysis &&
-        CARE_PROFILE_VALUE_KEYS.some(
-          (key) => next[key] !== undefined && !dirty.has(`careProfile.${key}`)
-        );
-      if (hasAnalysisValue) {
-        return {
-          ...next,
-          source: 'mixed',
-          ...(prevAnalysisSource ? { analysisSource: prevAnalysisSource } : {}),
-        };
+    const prev = careProfileOverrideRef.current;
+    /** @type {Record<string, any>} */
+    const base = prev && typeof prev === 'object' ? { ...prev } : {};
+    const patch = buildPatch(base);
+    const nextOrigins = seedCareOriginsFromProfile(
+      base,
+      dirtyFieldsRef.current,
+      careFieldOriginsRef.current
+    );
+    for (const key of CARE_PROFILE_VALUE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) {
+        if (patch[key] === undefined || patch[key] === null || patch[key] === '') {
+          delete nextOrigins[key];
+        } else {
+          nextOrigins[key] = 'hand';
+        }
       }
-      return { ...next, source: 'user_edited' };
-    });
+    }
+    careFieldOriginsRef.current = nextOrigins;
+    setCareFieldOrigins(nextOrigins);
+    delete base.analysisSource;
+    /** @type {Record<string, any>} */
+    const next = { ...base, ...patch };
+    const derived = deriveCareProfileSource(next, nextOrigins);
+    const nextCare = derived
+      ? {
+          ...next,
+          source: derived.source,
+          ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
+        }
+      : { ...next, source: 'user_edited' };
+    careProfileOverrideRef.current = nextCare;
+    setCareProfileOverride(nextCare);
   };
 
   const categoryOptions = [
@@ -533,13 +584,44 @@ function AddGarmentForm({
     if (!dirty.has('materialComposition')) setMaterialComposition('');
     if (!dirty.has('careTip')) setCareTip('');
     if (!dirty.has('careProfile')) {
-      setCareProfileOverride((prev) => {
-        if (!prev || typeof prev !== 'object') return null;
+      const prevCare = careProfileOverrideRef.current;
+      if (!prevCare || typeof prevCare !== 'object') {
+        careProfileOverrideRef.current = null;
+        careFieldOriginsRef.current = {};
+        setCareProfileOverride(null);
+        setCareFieldOrigins({});
+      } else {
+        /** @type {Record<string, any>} */
         const kept = Object.fromEntries(
-          Object.entries(prev).filter(([key]) => dirty.has(`careProfile.${key}`))
+          Object.entries(prevCare).filter(([key]) => dirty.has(`careProfile.${key}`))
         );
-        return Object.keys(kept).length > 0 ? kept : null;
-      });
+        /** @type {Record<string, 'label' | 'photo' | 'hand'>} */
+        const keptOrigins = {};
+        for (const key of CARE_PROFILE_VALUE_KEYS) {
+          if (
+            dirty.has(`careProfile.${key}`) &&
+            kept[key] !== undefined &&
+            kept[key] !== null &&
+            kept[key] !== ''
+          ) {
+            keptOrigins[key] = 'hand';
+          }
+        }
+        careFieldOriginsRef.current = keptOrigins;
+        setCareFieldOrigins(keptOrigins);
+        const hasKeptValue = Object.keys(keptOrigins).length > 0;
+        if (!hasKeptValue && Object.keys(kept).length === 0) {
+          careProfileOverrideRef.current = null;
+          setCareProfileOverride(null);
+        } else {
+          const nextCare =
+            hasKeptValue && !dirty.has('careProfile.source')
+              ? { ...kept, source: 'user_edited' }
+              : kept;
+          careProfileOverrideRef.current = nextCare;
+          setCareProfileOverride(nextCare);
+        }
+      }
     }
   };
 
@@ -989,28 +1071,46 @@ function AddGarmentForm({
               Object.entries(nextCare).filter(([key]) => !dirty.has(`careProfile.${key}`))
             );
             if (Object.keys(incomingCare).length > 0) {
-              setCareProfileOverride((prev) => {
-                /** @type {Record<string, any>} */
-                const prevObj = prev && typeof prev === 'object' ? prev : {};
-                const merged = { ...prevObj, ...incomingCare };
-                if (dirty.has('careProfile.source')) return merged;
+              /** @type {Record<string, any>} */
+              const prevObj =
+                careProfileOverrideRef.current && typeof careProfileOverrideRef.current === 'object'
+                  ? careProfileOverrideRef.current
+                  : {};
+              const rawFieldSources =
+                rawCp.fieldSources &&
+                typeof rawCp.fieldSources === 'object' &&
+                !Array.isArray(rawCp.fieldSources)
+                  ? rawCp.fieldSources
+                  : null;
+              const nextOrigins = seedCareOriginsFromProfile(
+                prevObj,
+                dirty,
+                careFieldOriginsRef.current
+              );
+              for (const key of Object.keys(incomingCare)) {
+                const fieldSource = rawFieldSources ? rawFieldSources[key] : undefined;
+                /* An answer without per-field evidence (an older server) counts as an estimate. */
+                nextOrigins[key] = fieldSource === 'label' ? 'label' : 'photo';
+              }
+              careFieldOriginsRef.current = nextOrigins;
+              setCareFieldOrigins(nextOrigins);
+              const merged = { ...prevObj, ...incomingCare };
+              if (dirty.has('careProfile.source')) {
+                careProfileOverrideRef.current = merged;
+                setCareProfileOverride(merged);
+              } else {
                 delete merged.analysisSource;
-                const analysisSource =
-                  rawCp.source === 'care_label_scan' ? 'care_label_scan' : 'inferred';
-                const hasMemberValue = [
-                  'washMethod',
-                  'waterTempC',
-                  'tumbleDry',
-                  'bleach',
-                  'iron',
-                  'colorBleedRisk',
-                  'colorGroup',
-                  'needsLaundryNet',
-                ].some((key) => merged[key] !== undefined && dirty.has(`careProfile.${key}`));
-                return hasMemberValue
-                  ? { ...merged, source: 'mixed', analysisSource }
-                  : { ...merged, source: analysisSource };
-              });
+                const derived = deriveCareProfileSource(merged, nextOrigins);
+                const nextCare = derived
+                  ? {
+                      ...merged,
+                      source: derived.source,
+                      ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
+                    }
+                  : merged;
+                careProfileOverrideRef.current = nextCare;
+                setCareProfileOverride(nextCare);
+              }
             }
           }
         }
@@ -1355,6 +1455,29 @@ function AddGarmentForm({
         ? frontCutout?.cutoutDataUrl || frontPreview
         : null;
 
+      const resolvedCareProfileForSave = (() => {
+        if (!careProfileOverride || typeof careProfileOverride !== 'object') return null;
+        const origins = seedCareOriginsFromProfile(
+          careProfileOverride,
+          dirtyFieldsRef.current,
+          careFieldOriginsRef.current
+        );
+        const derived = deriveCareProfileSource(careProfileOverride, origins);
+        /** @type {Record<string, any>} */
+        const rest = { ...careProfileOverride };
+        delete rest.analysisSource;
+        return {
+          ...rest,
+          ...(derived
+            ? {
+                source: derived.source,
+                ...(derived.analysisSource ? { analysisSource: derived.analysisSource } : {}),
+              }
+            : {}),
+          ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
+        };
+      })();
+
       const res = await apiFetch('/garments', {
         method: 'POST',
         body: JSON.stringify({
@@ -1386,13 +1509,8 @@ function AddGarmentForm({
           notes: fitNote.trim(),
           garment_details: {
             ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
-            ...(careProfileOverride
-              ? {
-                  care_profile: {
-                    ...careProfileOverride,
-                    ...(careLabelPreview ? { careLabelImageUrl: careLabelPreview } : {}),
-                  },
-                }
+            ...(resolvedCareProfileForSave
+              ? { care_profile: resolvedCareProfileForSave }
               : careLabelPreview
                 ? { care_label_image_url: careLabelPreview }
                 : {}),
@@ -2911,7 +3029,6 @@ function AddGarmentForm({
                   value={careTip}
                   onChange={(e) => {
                     markDirty('careTip');
-                    setLegacyCareRetakeWarning(false);
                     setCareTip(e.target.value);
                   }}
                   maxLength={240}
@@ -2919,18 +3036,32 @@ function AddGarmentForm({
               </div>
 
               {legacyCareRetakeWarning && (
-                <p
+                <div
                   className="acq-notice-box"
                   role="status"
                   aria-live="polite"
                   data-legacy-care-retake-warning="true"
                 >
-                  {tx(
-                    lang,
-                    '이전 사진의 세탁 정보가 남아 있을 수 있어요. 확인해 주세요.',
-                    'Care info from the earlier photo may remain. Please check it.'
-                  )}
-                </p>
+                  <span>
+                    {tx(
+                      lang,
+                      '이전 사진의 세탁 정보가 남아 있을 수 있어요. 확인해 주세요.',
+                      'Care info from the earlier photo may remain. Please check it.'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="acq-secondary-btn"
+                    style={{ marginTop: 4 }}
+                    data-legacy-care-retake-confirm="true"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setLegacyCareRetakeWarning(false);
+                    }}
+                  >
+                    {tx(lang, '확인했어요', 'Checked')}
+                  </button>
+                </div>
               )}
 
               {/* Structured Smart Laundry Care Profile */}
