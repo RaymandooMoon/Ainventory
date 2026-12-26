@@ -111,6 +111,12 @@ describe('[UPM-STUDIO-04][UPM-CAL-02] Wave C API: Server-authoritative economy l
     // Version 0 is good for the draw that made the record, not for a later one.
     const again = await draw('gacha_draw:second', 0);
     assert.equal(again.status, 409);
+
+    // Two first draws at the same moment: one makes the record, the other is refused.
+    const pair = await registerMember('wavec-first-pair@example.com', 'FirstPair');
+    headers.Authorization = `Bearer ${pair.token}`;
+    const both = await Promise.all([draw('gacha_draw:left', 0), draw('gacha_draw:right', 0)]);
+    assert.deepEqual(both.map((res) => res.status).sort(), [200, 409]);
   });
 
   it('losslessly migrates pre-ledger version=0 users, blocks stale Device B balance resurrection, and handles concurrent Day 7 single payout', async () => {
