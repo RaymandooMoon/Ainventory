@@ -3040,9 +3040,10 @@ export function calendarCacheCoversDate(cacheKey: string, date: string): boolean
   return (!from || date >= from) && (!to || date <= to);
 }
 
-/** The closet's total as any kept answer of it states it; empty when none does. */
-function knownCalendarTotal(entries: CacheRow[]): { totalCount?: number } {
+/** The closet's total as a kept answer for exactly this closet states it; empty when none does. */
+function knownCalendarTotal(entries: CacheRow[], closet: string): { totalCount?: number } {
   for (const row of entries) {
+    if (new URLSearchParams(row.key.split('?')[1] || '').get('closet') !== closet) continue;
     const total = row.data?.totalCount;
     if (typeof total === 'number' && Number.isInteger(total)) return { totalCount: total };
   }
@@ -3506,18 +3507,16 @@ export async function applyOptimisticLocalMutation(
       });
     }
     if (!entries.some((row) => calendarCacheCoversDate(row.key, wornDate))) {
-      // Only other months are kept here: the new day starts the plain list. It is marked as cut off at that day,
-      // so older months are still asked for.
+      // Nothing kept here takes this day: it starts the plain list, marked as cut off at that day, so older
+      // months are still asked for and one record is not taken for the whole calendar.
       await writeOptimisticCache(
         cachePrefixKey(`/calendar?closet=${encodeURIComponent(closetOwner)}`),
-        entries.length === 0
-          ? { logs: [logRow] }
-          : {
-              ...withCalendarTotalChange(knownCalendarTotal(entries), 1),
-              logs: [logRow],
-              truncated: true,
-              oldestDate: wornDate,
-            }
+        {
+          ...withCalendarTotalChange(knownCalendarTotal(entries, closetOwner), 1),
+          logs: [logRow],
+          truncated: true,
+          oldestDate: wornDate,
+        }
       );
     }
     return { ok: true, id, status, offlineQueued: shouldQueue };
@@ -3614,9 +3613,7 @@ export async function applyOptimisticLocalMutation(
       await writeOptimisticCache(
         cachePrefixKey(`/calendar?closet=${encodeURIComponent(movedCloset)}`),
         {
-          ...knownCalendarTotal(
-            entries.filter((row) => matchesTargetClosetQuery(row.key, movedCloset))
-          ),
+          ...knownCalendarTotal(entries, movedCloset),
           logs: [moved],
           truncated: true,
           oldestDate: movedDate,

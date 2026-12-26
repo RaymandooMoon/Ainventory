@@ -526,6 +526,18 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
       assert.equal(plain?.totalCount, 10);
       assert.equal(calendarCountFromAnswer(plain), 10);
 
+      // The total of all closets together says nothing about this one.
+      await purgeAllLocalUserData();
+      await writeCachedResponse('/calendar?closet=all&from=2024-03-01&to=2024-03-31', { logs: [oldRow], totalCount: 100 });
+      const today1 = { closet_owner: 'u1', worn_date: today, status: 'worn', item_ids: [1] };
+      await applyOptimisticLocalMutation('/calendar', 'POST', today1, true);
+      assert.equal(calendarCountFromAnswer(await readCachedResponse('/calendar?closet=u1')), null);
+
+      // Nothing kept at all: one new record is not the whole calendar.
+      await purgeAllLocalUserData();
+      await applyOptimisticLocalMutation('/calendar', 'POST', today1, true);
+      assert.equal(calendarCountFromAnswer(await readCachedResponse('/calendar?closet=u1')), null);
+
       // The plain list holds the newest rows only: an old record moved to today comes in.
       await purgeAllLocalUserData();
       await writeCachedResponse(MARCH, { logs: [oldRow], totalCount: 200 });
