@@ -1,6 +1,8 @@
 import '../devHq.css';
 import './execSuiteSlice.css';
 import { SourceShapeSvg } from '../../hq/AgentSymbols.tsx';
+import { PublicRoomTabs } from './PublicRoomTabs.tsx';
+import { resolvePublicRoomCounts } from './execSandboxGuard.ts';
 import { SourceMark } from './SourcedCount.tsx';
 import { countRealPending, readMarkLabel, resolveReadCount } from './sourcedCount.ts';
 import { hasRecentMooncrewSignal } from './mooncrewOfficeBridge.ts';
@@ -8,30 +10,21 @@ import type { RoomId } from './boardroomSceneData.ts';
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
+import { OfficeReadLinkButton } from './OfficeReadLinkButton.tsx';
 import type { createSliceCommandActions } from './execSliceCommandActions.ts';
 
 /** Public spectator top bar (Stitch HUD B: clean minimal showcase header). */
-/** Copies the view-only share link for the locked office (chairman session only). */
-async function copyOfficeReadLink(tenantId: string, button: HTMLButtonElement): Promise<void> {
-  const label = button.textContent;
-  try {
-    const res = await fetch(`/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/read-link`, { cache: 'no-store' });
-    const body = (await res.json().catch(() => ({}))) as { url?: unknown };
-    if (!res.ok || typeof body.url !== 'string') throw new Error('READ_LINK_UNAVAILABLE');
-    await navigator.clipboard.writeText(body.url);
-    button.textContent = '복사됨';
-  } catch {
-    button.textContent = '복사 실패';
-  }
-  window.setTimeout(() => {
-    button.textContent = label;
-  }, 2000);
-}
-
 export function renderPublicTopBar(
   v: ReturnType<typeof useSliceCoreState> & ReturnType<typeof useSliceLiveEffects> & ReturnType<typeof useSliceViewModel> & ReturnType<typeof createSliceCommandActions>,
 ) {
-  const { pack, activeRoomId, execCount, boardroomCount, liveWeatherBadge, hourDisplay, handleSwitchRoom, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode, mooncrew, liveOpsTasks, boardCopy, nowMs } = v;
+  const { pack, activeRoomId, execCount, boardroomCount, liveWeatherBadge, hourDisplay, handleSwitchRoom, hudHidden, publicViewMode, setPublicViewMode, activeSkin, isNoir, mooncrewMode, mooncrew, snapshot, liveOpsTasks, boardCopy, nowMs } = v;
+  const publicRooms = resolvePublicRoomCounts({
+    mooncrewMode,
+    mooncrewReady: mooncrew.office?.kind === 'ready',
+    snapshotRoomCounts: snapshot?.roomCounts ?? null,
+    fallbackExecCount: execCount,
+    fallbackBoardroomCount: boardroomCount,
+  });
   const hasMeasured = liveOpsTasks.activeTasks.some((t) => t.evidence === 'measured');
   const hasSelfReported = liveOpsTasks.activeTasks.some((t) => t.evidence === 'self_reported');
   const pillSource = hasMeasured ? 'measured' : hasSelfReported ? 'self_reported' : 'staged';
@@ -68,78 +61,15 @@ export function renderPublicTopBar(
               {pack.tenant.brandName.slice(0, 2)}
             </span>
             <strong style={{ fontSize: 13, letterSpacing: '-0.02em' }}>{pack.tenant.brandName} AI HQ</strong>
-            {!mooncrewMode && (
-              <div
-                role="tablist"
-                aria-label="사옥 공간 전환"
-                className="exec-slice-room-tabs"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  padding: 2,
-                  borderRadius: 999,
-                  background: isNoir ? 'rgba(255,255,255,0.08)' : 'rgba(24,24,27,0.08)',
-                  gap: 2,
-                }}
-              >
-                {([
-                  { id: 'exec-suite' as RoomId, label: '임원실', count: execCount },
-                  { id: 'boardroom-suite' as RoomId, label: '대회의실', count: boardroomCount },
-                ] as const).map((rm) => {
-                  const active = activeRoomId === rm.id;
-                  return (
-                    <button
-                      key={rm.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      aria-label={`${rm.label}, 연출 캐릭터 ${rm.count}명`}
-                      onClick={() => handleSwitchRoom(rm.id)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        padding: '3.5px 9px',
-                        borderRadius: 999,
-                        border: 'none',
-                        background: active ? (isNoir ? '#FFFFFF' : '#18181B') : 'transparent',
-                        color: active ? (isNoir ? '#0E0F12' : '#FFFFFF') : 'inherit',
-                        fontSize: 11,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      <span>{rm.label}</span>
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 3,
-                          padding: '0 5px',
-                          borderRadius: 999,
-                          background: active
-                            ? isNoir
-                              ? 'rgba(24,24,27,0.1)'
-                              : 'rgba(255,255,255,0.16)'
-                            : isNoir
-                              ? 'rgba(255,255,255,0.12)'
-                              : 'rgba(24,24,27,0.1)',
-                        }}
-                      >
-                        <SourceMark
-                          kind="staged"
-                          isNoir={isNoir}
-                          onLight={active ? isNoir : !isNoir}
-                          label={boardCopy.sourceKey.labels.staged}
-                        />
-                        <span>{rm.count}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <PublicRoomTabs
+              activeRoomId={activeRoomId}
+              execCount={publicRooms.execCount}
+              boardroomCount={publicRooms.boardroomCount}
+              isNoir={isNoir}
+              mooncrewMode={mooncrewMode}
+              stagedLabel={boardCopy.sourceKey.labels.staged}
+              onSwitchRoom={handleSwitchRoom}
+            />
             <span
               style={{
                 display: 'inline-flex',
@@ -491,25 +421,7 @@ export function renderControlBar(
 
               {chairmanAuthenticated ? (
                 <>
-                <button
-                  type="button"
-                  data-testid="slice-read-link-btn"
-                  title="토큰이 들어간 보기 전용 링크를 복사합니다 (비공개 대화방은 열리지 않음)"
-                  onClick={(e) => void copyOfficeReadLink(pack.tenant.tenantId || 'invtry-hq', e.currentTarget)}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: 999,
-                    background: 'transparent',
-                    border: `1px solid ${isNoir ? 'rgba(245,245,247,0.35)' : 'rgba(24,24,27,0.25)'}`,
-                    color: 'inherit',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    whiteSpace: 'nowrap',
-                    cursor: 'pointer',
-                  }}
-                >
-                  보기 링크 복사
-                </button>
+                <OfficeReadLinkButton tenantId={pack.tenant.tenantId || 'invtry-hq'} isNoir={isNoir} />
                 <span
                   data-testid="slice-chairman-auth-btn"
                   style={{

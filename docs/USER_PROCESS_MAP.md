@@ -62,7 +62,7 @@ flowchart TD
         UPM_CARE_02["UPM-CARE-02 [E2E] 환절기 의류 케어 체크리스트 · 방문수거 · JSON/CSV/룩북 백업"]
     end
     subgraph DOM_G["G. 구독 · 계정 · 알림 · PIPA 삭제 (13개)"]
-        UPM_ACCT_01["UPM-ACCT-01 [E2E] iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드"]
+        UPM_ACCT_01["UPM-ACCT-01 [E2E] iNVTRY Pro 기간 결제/해지 · 자동 갱신 없음 및 환불 안내 · 네이티브 IAP 3.1.1 가드"]
         UPM_ACCT_02["UPM-ACCT-02 [E2E] 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정"]
         UPM_ACCT_03["UPM-ACCT-03 [E2E] 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정"]
         UPM_ACCT_04["UPM-ACCT-04 [E2E] 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1)"]
@@ -163,7 +163,7 @@ flowchart TD
 
 | UPM-ID | 우선순위 | 여정 | 시작점 (Entry) | 끝점 (Exit) | 임플란트 테스트 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
-| `UPM-ACCT-01` | **P0** | iNVTRY Pro 구독 결제/해지 · 7일 청약철회 · 네이티브 IAP 3.1.1 가드 | `/stats`<br/>계정 설정 -> [멤버십 · AI 사용량 및 Pro 업그레이드] 탭<br/>`[data-account-pro-billing-btn="true"]` | 할당량·7일 청약철회 고지 노출 및 체크아웃 호출 응답 상태 메시지 표시<br/>`[data-pro-status-message="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave3VtonJobsAndBilling.test.ts`, `wave3AuthBillingErasureHardening.test.ts` |
+| `UPM-ACCT-01` | **P0** | iNVTRY Pro 기간 결제/해지 · 자동 갱신 없음 및 환불 안내 · 네이티브 IAP 3.1.1 가드 | `/stats`<br/>계정 설정 -> [멤버십 · AI 사용량 및 Pro 업그레이드] 탭<br/>`[data-account-pro-billing-btn="true"]` | 할당량·단건 결제(자동 갱신 없음) 및 법령 기준 메일 환불 안내 노출, 체크아웃 호출 응답 상태 메시지 표시<br/>`[data-pro-status-message="true"]` | **E2E**: `wave-commercial-flows.spec.ts`<br/>API/Unit: `wave3VtonJobsAndBilling.test.ts`, `wave3AuthBillingErasureHardening.test.ts` |
 | `UPM-ACCT-02` | **P1** | 매일 07:30 날씨 코디 · 잠자는 옷 주간 웹푸시 알림 설정 | `/stats`<br/>계정 설정 -> [알림 설정] 토글 스위치 탭<br/>`[data-account-notifications-card="true"]` | 알림 토글 상태(aria-checked) 서버 영속 저장(dailyWeatherEnabled) 및 재조회 일치<br/>`[data-notif-toggle="daily_weather"][aria-checked]` | **E2E**: `user-process-map-journeys.spec.ts`<br/>API/Unit: `wave4PushScaleAndAuth.test.ts`, `wave5LiveWiringAndLocks.test.ts` |
 | `UPM-ACCT-03` | **P2** | 비밀번호 변경 · Google 계정 연동/해제 · 화면 테마/투명도 조정 | `/stats`<br/>계정 설정에서 테마·투명도 슬라이더 또는 비밀번호/계정 연결 조작 | 테마·투명도 전 화면 동기화 및 보안 설정 안전 업데이트 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `googleAuth.test.ts`, `p0FrontendFixes.test.ts` |
 | `UPM-ACCT-04` | **P0** | 계정 및 모든 개인 데이터 즉시 영구 삭제 (PIPA / 스토어 5.1.1) | `/stats`<br/>계정 설정 최하단 [계정 영구 삭제] 2단계 확인 실행 | 계정 영구 삭제 완료 및 로그아웃/초기 화면 전환 | **E2E**: `mobile-flows.spec.ts`<br/>API/Unit: `accountErasureStoreGaps.test.ts`, `cbtAuthAndFeedback.test.ts` |

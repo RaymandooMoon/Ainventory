@@ -167,6 +167,7 @@ import StudioGarmentImage from './StudioGarmentImage.jsx';
 import WeatherCanvasOverlay from './WeatherCanvasOverlay.tsx';
 import { useModalA11y } from '../hooks/useModalA11y.ts';
 import { useStageParallaxRig } from '../hooks/useStageParallaxRig.ts';
+import { useStageRoom } from '../hooks/useStageRoom.ts';
 import { getStageParallaxSpec } from '../utils/stageParallaxCatalog.ts';
 import { resolveAppStageWeather, shouldRenderWeatherOverlay } from '../utils/weatherCanvasPolicy.ts';
 import {
@@ -4379,6 +4380,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const stageParallaxEnabled = Boolean(
     stageParallaxSpec && !placeBackdrop?.active && embedVisible
   );
+  useStageRoom(viewerRootRef);
   useStageParallaxRig({
     containerRef: viewerRootRef,
     enabled: stageParallaxEnabled && backdropParallaxReady,

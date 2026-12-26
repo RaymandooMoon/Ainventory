@@ -1,5 +1,5 @@
 import type { DevHqLocale } from '../devHqTypes.ts';
-import type { FilePreviewState, RealProjectSnapshotDto } from './LiveProjectMonitorDrawer.tsx';
+import type { ExecutiveActivityRecord, FilePreviewState, RealProjectSnapshotDto } from './LiveProjectMonitorDrawer.tsx';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
 
 export type MonitorTab = 'board' | 'movements' | 'project';
@@ -24,6 +24,33 @@ export interface ProjectRead {
   tenantId: string;
   snapshot: RealProjectSnapshotDto | null;
   refreshing: boolean;
+}
+
+export interface ProjectSnapshotPayload {
+  ok?: boolean;
+  tenantId?: string;
+  snapshot?: RealProjectSnapshotDto;
+  activityLog?: ExecutiveActivityRecord[];
+}
+
+export function parseProjectSnapshotResponse(
+  requestedTenantId: string,
+  data: ProjectSnapshotPayload | null | undefined,
+):
+  | { matched: true; snapshot: RealProjectSnapshotDto | null; activityLog: ExecutiveActivityRecord[] | null }
+  | { matched: false } {
+  const expected = requestedTenantId.trim().toLowerCase();
+  const received = typeof data?.tenantId === 'string' ? data.tenantId.trim().toLowerCase() : '';
+  if (!data?.ok || !received || received !== expected) return { matched: false };
+  return {
+    matched: true,
+    snapshot: data.snapshot ?? null,
+    activityLog: Array.isArray(data.activityLog) ? data.activityLog : null,
+  };
+}
+
+export function settleProjectRead(tenantId: string, snapshot: RealProjectSnapshotDto | null): ProjectRead {
+  return { tenantId, snapshot, refreshing: false };
 }
 
 export function projectReadForTenant(read: ProjectRead | null, tenantId: string): ProjectRead {

@@ -1,4 +1,14 @@
-import { apiFetch } from '../utils/api';
+import {
+  ApiError,
+  apiFetch,
+  getConfiguredApiBaseUrl,
+  getStoredToken,
+  isSampleDemoMode,
+} from '../utils/api';
+import {
+  isAiConsentRequiredError,
+  requestAiProcessingConsent,
+} from './aiConsentGate.ts';
 import type {
   CategoryPriceBenchmark,
   ComputedGarmentInventoryGrade,
@@ -124,25 +134,132 @@ export interface CaptureMotionTelemetry {
   durationMs: number;
 }
 
-export async function verifyCaptureProofBurst(params: {
-  challengeId: string;
-  frameADataUrl: string;
-  frameBDataUrl: string;
-  cameraMeta: {
-    deviceLabel: string;
-    facingMode?: string;
-    width?: number;
-    height?: number;
-    liveStream: boolean;
-  };
-  motionDelta?: number | null;
-  motionTelemetry?: CaptureMotionTelemetry | null;
-}): Promise<CaptureProofVerifyResponse> {
-  return apiFetch<CaptureProofVerifyResponse>('/capture-proof/verify', {
-    method: 'POST',
-    body: JSON.stringify(params),
-    timeoutMs: 15000,
-  });
+export const CAPTURE_CHECK_UNAVAILABLE_CODE = 'CAPTURE_CHECK_UNAVAILABLE';
+
+const EXPIRED_CHALLENGE_CODES = new Set([
+  'CHALLENGE_EXPIRED',
+  'CHALLENGE_NOT_FOUND',
+  'CHALLENGE_ALREADY_USED',
+]);
+
+export function isCaptureCheckUnavailableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { data?: { code?: unknown; error?: unknown } };
+  return (
+    candidate.data?.code === CAPTURE_CHECK_UNAVAILABLE_CODE ||
+    candidate.data?.error === CAPTURE_CHECK_UNAVAILABLE_CODE
+  );
+}
+
+export function isCaptureChallengeExpiredError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { status?: unknown; data?: { code?: unknown } };
+  if (candidate.status === 410) return true;
+  return typeof candidate.data?.code === 'string' && EXPIRED_CHALLENGE_CODES.has(candidate.data.code);
+}
+
+export function isCaptureSessionValid(
+  expiresAt: string | number | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (expiresAt === null || expiresAt === undefined || expiresAt === '') return true;
+  const parsedMs = typeof expiresAt === 'number' ? expiresAt : Date.parse(expiresAt);
+  if (!Number.isFinite(parsedMs)) return true;
+  return nowMs < parsedMs;
+}
+
+async function postCaptureVerifyOnce(
+  body: string,
+  fetchImpl: typeof globalThis.fetch,
+  timeoutMs: number
+): Promise<CaptureProofVerifyResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getStoredToken();
+  if (isSampleDemoMode()) {
+    headers['X-Demo-Mode'] = 'sample';
+  } else if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const controller =
+    typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null;
+  let didTimeout = false;
+  const timerId =
+    controller && timeoutMs > 0
+      ? setTimeout(() => {
+          didTimeout = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+  try {
+    const res = await fetchImpl(`${getConfiguredApiBaseUrl()}/capture-proof/verify`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body,
+      signal: controller ? controller.signal : undefined,
+    });
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => ({}))) as Record<string, unknown>)
+      : ({} as Record<string, unknown>);
+    if (!res.ok) {
+      const errorMessage =
+        typeof data.error === 'string' && data.error ? data.error : `요청 실패 (${res.status})`;
+      throw new ApiError(errorMessage, {
+        status: res.status,
+        data,
+        isBackendUnavailable:
+          !isJson || res.status === 502 || res.status === 503 || res.status === 504,
+      });
+    }
+    return data as unknown as CaptureProofVerifyResponse;
+  } catch (err) {
+    if (didTimeout) {
+      throw new ApiError('서버 응답 시간이 초과되었습니다.', {
+        status: 0,
+        isTimeout: true,
+        isBackendUnavailable: true,
+      });
+    }
+    throw err;
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+  }
+}
+
+export async function verifyCaptureProofBurst(
+  params: {
+    challengeId: string;
+    frameADataUrl: string;
+    frameBDataUrl: string;
+    cameraMeta: {
+      deviceLabel: string;
+      facingMode?: string;
+      width?: number;
+      height?: number;
+      liveStream: boolean;
+    };
+    motionDelta?: number | null;
+    motionTelemetry?: CaptureMotionTelemetry | null;
+  },
+  options?: {
+    fetchImpl?: typeof globalThis.fetch;
+    timeoutMs?: number;
+  }
+): Promise<CaptureProofVerifyResponse> {
+  // Call fetch directly so apiFetch never queues 503 dual-frame payloads into IndexedDB.
+  const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = options?.timeoutMs ?? 15000;
+  const body = JSON.stringify(params);
+  try {
+    return await postCaptureVerifyOnce(body, fetchImpl, timeoutMs);
+  } catch (err) {
+    if (!isAiConsentRequiredError(err)) throw err;
+    const granted = await requestAiProcessingConsent();
+    if (!granted) throw err;
+    return postCaptureVerifyOnce(body, fetchImpl, timeoutMs);
+  }
 }
 
 export async function verifyGarmentPossession(

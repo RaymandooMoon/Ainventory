@@ -69,3 +69,8 @@ export const OFFICE_SKINS: readonly OfficeSkinDefinition[] = [
 export function getOfficeSkin(id: string | null | undefined): OfficeSkinDefinition {
   return OFFICE_SKINS.find((s) => s.id === id) || OFFICE_SKINS[0];
 }
+
+/** Forces dark HUD chrome for OLED Warroom Noir even during daytime solar hours. */
+export function resolveOfficeIsNoir(solarHour: number, officeSkinId: OfficeSkinId): boolean {
+  return officeSkinId === 'oled-noir' || solarHour >= 18.2 || solarHour < 6.2;
+}

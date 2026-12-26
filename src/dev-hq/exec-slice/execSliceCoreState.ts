@@ -25,7 +25,13 @@ import { type QueuedCommandItem } from './OfficeIntegrationsDrawer.tsx';
 import { getOfficeSkin, OFFICE_SKIN_STORAGE_KEY, type OfficeSkinId } from './officeSkins.ts';
 import { projectReadForTenant, type ProjectRead } from './liveProjectMonitor.ts';
 import { type ExecutiveActivityRecord } from './LiveProjectMonitorDrawer.tsx';
-import { shouldDisableAutoBrainPolling } from './execBrainGuard.ts';
+import {
+  isCurrentKeyedRequest,
+  isCurrentSingleFlightRequest,
+  shouldDisableAutoBrainPolling,
+  startKeyedRequest,
+  startSingleFlightRequest,
+} from './execBrainGuard.ts';
 import { readOfficeReadToken } from './officeReadToken.ts';
 import { countRealPending, type ReadState } from './sourcedCount.ts';
 import {
@@ -37,12 +43,12 @@ import {
   type CastingSlot,
 } from '../../hq/studio/avatarCastingModel.ts';
 import {
-  AgentBrainModelOption,
-  AgentBrainProfileState,
+  type AgentBrainModelOption,
+  type AgentBrainProfileState,
   DEFAULT_BRAIN_MODELS,
   DEFAULT_BRAIN_PROFILES,
   STUDIO_PREVIEW_STORAGE_KEY,
-  WorkerStatusState,
+  type WorkerStatusState,
   createTenantDefaultIntegrations,
 } from './execSliceShared.ts';
 
@@ -138,7 +144,9 @@ export function useSliceCoreState() {
   );
   const [integrationsRead, setIntegrationsRead] = useState<ReadState>('pending');
   const [initialProbeDone, setInitialProbeDone] = useState<boolean>(false);
-  const [latestHeadline, setLatestHeadline] = useState<string>('연동 상태를 읽는 중');
+  const [latestHeadline, setLatestHeadline] = useState<string>(() =>
+    isMooncrewOfficeSource(window.location.search) ? 'AI 동료 상태를 읽는 중' : '연동 상태를 읽는 중'
+  );
   const [probing, setProbing] = useState<boolean>(false);
   const [syncingApprovals, setSyncingApprovals] = useState<boolean>(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -373,14 +381,41 @@ export function useSliceCoreState() {
 
   const nextThinkAtByAgentRef = useRef<Record<string, number>>({});
   const thinkingLockRef = useRef<boolean>(false);
+  const thinkSeqRef = useRef<number>(0);
+  const brainUpdateSeqByAgentRef = useRef<Record<string, number>>({});
   const brainAutoDisabledRef = useRef<boolean>(false);
 
+  const resetThinkingState = useCallback((clearBannerAndErrors = false) => {
+    thinkSeqRef.current += 1;
+    thinkingLockRef.current = false;
+    setBrainThinkingAgentId(null);
+    ctrlRef.current?.setThinkingAgent(null);
+    if (clearBannerAndErrors) {
+      setBrainErrorByAgent({});
+      setLastBrainBanner('');
+    }
+  }, []);
+
+  const prevChairmanAuthedRef = useRef<boolean>(chairmanAuthenticated);
+  useEffect(() => {
+    const signedOut = prevChairmanAuthedRef.current && !chairmanAuthenticated;
+    prevChairmanAuthedRef.current = chairmanAuthenticated;
+    if (signedOut) {
+      tenantGenerationRef.current += 1;
+      resetThinkingState(true);
+    }
+  }, [chairmanAuthenticated, resetThinkingState]);
+
   const triggerAgentBrainThink = useCallback(async (agentId: string) => {
+    if (thinkingLockRef.current) return;
     const ctxNow = latestThinkContextRef.current;
     const snap = ctrlRef.current?.getSnapshot();
     const selfActor = snap?.actors.find((a) => a.id === agentId);
     if (!snap || !selfActor) return;
 
+    const owner = startSingleFlightRequest(tenantGenerationRef.current, thinkSeqRef);
+    const isCurrent = () =>
+      isCurrentSingleFlightRequest(owner, tenantGenerationRef.current, thinkSeqRef.current);
     const profile = ctxNow.profiles[agentId];
     thinkingLockRef.current = true;
     setBrainThinkingAgentId(agentId);
@@ -426,6 +461,10 @@ export function useSliceCoreState() {
           }),
         }
       );
+      if (!isCurrent()) {
+        void res.body?.cancel();
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         code?: string;
@@ -433,6 +472,7 @@ export function useSliceCoreState() {
         decision?: ExternalBrainDecision;
         error?: string;
       };
+      if (!isCurrent()) return;
       if (res.ok && data.ok && data.decision) {
         brainAutoDisabledRef.current = false;
         const usedModel = data.modelId || profile?.modelId || 'gemini-4-hydrogen';
@@ -454,21 +494,27 @@ export function useSliceCoreState() {
         }));
       }
     } catch {
+      if (!isCurrent()) return;
       nextThinkAtByAgentRef.current[agentId] = Date.now() + 26_000;
       setBrainErrorByAgent((prev) => ({
         ...prev,
         [agentId]: '서버 AI 브레인 API에 연결할 수 없습니다.',
       }));
     } finally {
-      thinkingLockRef.current = false;
-      setBrainThinkingAgentId((cur) => (cur === agentId ? null : cur));
-      ctrlRef.current?.setThinkingAgent(null);
+      if (isCurrent()) {
+        thinkingLockRef.current = false;
+        setBrainThinkingAgentId((cur) => (cur === agentId ? null : cur));
+        ctrlRef.current?.setThinkingAgent(null);
+      }
     }
   }, []);
 
   const handleUpdateAgentBrain = useCallback(
     async (agentId: string, patch: { modelId?: string; autonomyEnabled?: boolean }) => {
       const tenantId = pack.tenant.tenantId || 'invtry-hq';
+      const owner = startKeyedRequest(tenantGenerationRef.current, agentId, brainUpdateSeqByAgentRef.current);
+      const isCurrent = () =>
+        isCurrentKeyedRequest(owner, tenantGenerationRef.current, brainUpdateSeqByAgentRef.current);
       const prevProfile = agentBrainProfiles[agentId] ?? {
         agentId,
         modelId: 'gemini-4-hydrogen',
@@ -496,8 +542,13 @@ export function useSliceCoreState() {
             body: JSON.stringify(patch),
           }
         );
+        if (!isCurrent()) {
+          void res.body?.cancel();
+          return;
+        }
         if (res.ok) {
           const data = (await res.json()) as { ok?: boolean; profile?: AgentBrainProfileState };
+          if (!isCurrent()) return;
           if (data.ok && data.profile) {
             setAgentBrainProfiles((prev) => ({ ...prev, [agentId]: data.profile! }));
           }
@@ -509,6 +560,7 @@ export function useSliceCoreState() {
           [agentId]: res.status === 401 || res.status === 503 ? '의장님 인증 후 변경이 저장됩니다.' : `모델 저장 실패 (HTTP ${res.status})`,
         }));
       } catch {
+        if (!isCurrent()) return;
         setAgentBrainProfiles((prev) => ({ ...prev, [agentId]: prevProfile }));
         setBrainErrorByAgent((prev) => ({
           ...prev,
@@ -520,5 +572,5 @@ export function useSliceCoreState() {
   );
 
   // Mount 2D Pre-Rendered Engine once and bind live pack & spatial prop click handler
-  return { canvasRef, ctrlRef, tenantGenerationRef, rehydrateStateRef, decidingApprovalRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, castingStudioOpen, setCastingStudioOpen, handleApplyExecutiveCasting, handleResetExecutiveCasting, chairmanAuthenticated, setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks, sourceKeyOpen, setSourceKeyOpen, spatialToast, setSpatialToast, projectSnapshot, projectRefreshing, setProjectRead, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, officeStateRead, setOfficeStateRead, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, integrationsRead, setIntegrationsRead, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, workerStatus, setWorkerStatus, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, triggerAgentBrainThink, handleUpdateAgentBrain };
+  return { canvasRef, ctrlRef, tenantGenerationRef, rehydrateStateRef, decidingApprovalRef, mooncrewMode, mooncrewBasePack, pack, setPack, activePackKey, setActivePackKey, activeRoomId, setActiveRoomId, solarHour, setSolarHour, weather, setWeather, weatherLevel, setWeatherLevel, liveWeatherBadge, setLiveWeatherBadge, curtainsClosed, setCurtainsClosed, lightsMode, setLightsMode, preset, setPreset, showWalkmask, setShowWalkmask, rightDrawer, setRightDrawer, inboxInitialTab, setInboxInitialTab, hudHidden, setHudHidden, ainTalkOpen, setAinTalkOpen, castingStudioOpen, setCastingStudioOpen, handleApplyExecutiveCasting, handleResetExecutiveCasting, chairmanAuthenticated, setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks, sourceKeyOpen, setSourceKeyOpen, spatialToast, setSpatialToast, projectSnapshot, projectRefreshing, setProjectRead, activityLog, setActivityLog, missionStripCollapsed, setMissionStripCollapsed, publicViewMode, setPublicViewMode, officeSkinId, notificationsEnabled, sandboxMode, setSandboxMode, selected, setSelected, snapshot, setSnapshot, bridgeConnected, setBridgeConnected, allApprovals, setAllApprovals, officeStateRead, setOfficeStateRead, approvalHighlight, setApprovalHighlight, commands, setCommands, integrations, setIntegrations, integrationsRead, setIntegrationsRead, initialProbeDone, setInitialProbeDone, latestHeadline, setLatestHeadline, probing, setProbing, syncingApprovals, setSyncingApprovals, syncNotice, setSyncNotice, commandInput, setCommandInput, commandSending, setCommandSending, commandFeedback, setCommandFeedback, globalCommandInput, setGlobalCommandInput, globalCommandNotice, setGlobalCommandNotice, brainModels, setBrainModels, agentBrainProfiles, setAgentBrainProfiles, workerStatus, setWorkerStatus, brainThinkingAgentId, brainErrorByAgent, lastBrainBanner, latestThinkContextRef, approvals, activeSkin, handleSelectOfficeSkin, toggleRightDrawer, loadPackByKeyOrUrl, notifyIfEnabled, handleToggleNotifications, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, resetThinkingState, triggerAgentBrainThink, handleUpdateAgentBrain };
 }

@@ -121,6 +121,18 @@ describe('Resume page at /ceo/', () => {
     assert.equal(run((step) => (step < 6 ? 60 : 33.3), 60, true).dead, false, 'the last step is enough');
   });
 
+  it('counts along with the beads and pours the rain on computers too', () => {
+    const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
+    assert.ok(metal.includes("CNT=CARD!=='a'"));
+    assert.ok(metal.includes('if(CNT){cntOn=true;'));
+    assert.ok(metal.includes('G.p0=Math.min(G.t0,G.tb-vh*.3);'));
+    // every page dims the beads that pass behind the words
+    assert.ok(metal.includes(':{3:[.87,.22]},'));
+    // the thin plates stay with ?card=b and the phones
+    assert.ok(source.includes("if(c==='a'||c==='b')R.classList.add('c'+c)"));
+    assert.ok(metal.includes("addEventListener('beforeprint'"));
+  });
+
   it('keeps the tall canvas flags and shader guards wired across the 3D files', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
