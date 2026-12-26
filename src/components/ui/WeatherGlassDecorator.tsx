@@ -1,5 +1,9 @@
-import { memo, useEffect, useState, type CSSProperties } from 'react';
-import { selectWeatherParticleLayout } from '../../utils/weatherParticleLayout.ts';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  buildGlassMaskSvgUrl,
+  collectPaneMaskRects,
+  selectWeatherParticleLayout,
+} from '../../utils/weatherParticleLayout.ts';
 import {
   getCurrentWeatherSurfaceState,
   resolveWeatherGlassSurface,
@@ -24,12 +28,14 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
   compact = false,
   hideParticles = false,
 }: WeatherGlassDecoratorProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<WeatherSurfaceState>(() =>
     getCurrentWeatherSurfaceState()
   );
   const [tabHidden, setTabHidden] = useState<boolean>(
     () => typeof document !== 'undefined' && document.hidden
   );
+  const [maskUrl, setMaskUrl] = useState<string | undefined>(undefined);
 
   useEffect(() => subscribeWeatherSurface(setState), []);
 
@@ -41,16 +47,65 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
   }, []);
 
   const glassState = resolveWeatherGlassSurface(state);
-  if (glassState.disabled) return null;
-
-  const isSunshower = glassState.surface === 'sunshower';
-  const hasDustCompound =
-    glassState.dustOverlay !== 'none' && glassState.surface !== 'yellow_dust';
   const { aboveSeeds, inGlassRainSeeds, windowDrops } = selectWeatherParticleLayout(
     glassState,
     compact,
     hideParticles
   );
+  const shouldMeasureMask = !glassState.disabled && inGlassRainSeeds.length > 0;
+
+  useLayoutEffect(() => {
+    const host = rootRef.current?.parentElement;
+    if (!shouldMeasureMask || !host || typeof window === 'undefined') {
+      setMaskUrl((prev) => (prev === undefined ? prev : undefined));
+      return undefined;
+    }
+
+    let cancelled = false;
+    const measure = () => {
+      if (cancelled) return;
+      const hostRect = host.getBoundingClientRect();
+      const rects = collectPaneMaskRects(host);
+      const next = buildGlassMaskSvgUrl(hostRect.width, hostRect.height, rects);
+      setMaskUrl((prev) => (prev === next ? prev : next));
+    };
+
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(host);
+    const mo =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver((records) => {
+            const own = rootRef.current;
+            const relevant = records.some(
+              (rec) => !own || (rec.target !== own && !own.contains(rec.target))
+            );
+            if (relevant) measure();
+          })
+        : null;
+    mo?.observe(host, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'data-active', 'aria-current'],
+    });
+    window.addEventListener('resize', measure, { passive: true });
+    document.fonts?.ready?.then(measure).catch(() => {});
+
+    return () => {
+      cancelled = true;
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [shouldMeasureMask]);
+
+  if (glassState.disabled) return null;
+
+  const isSunshower = glassState.surface === 'sunshower';
+  const hasDustCompound =
+    glassState.dustOverlay !== 'none' && glassState.surface !== 'yellow_dust';
   const aboveCount = aboveSeeds.length;
   const inGlassRainCount = inGlassRainSeeds.length;
 
@@ -59,15 +114,26 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
     : hasDustCompound
       ? ' wg-ig-tone--dust'
       : '';
+  const clipMaskStyle: CSSProperties | undefined = maskUrl
+    ? {
+        WebkitMaskImage: maskUrl,
+        maskImage: maskUrl,
+        WebkitMaskRepeat: 'no-repeat',
+        maskRepeat: 'no-repeat',
+        WebkitMaskSize: '100% 100%',
+        maskSize: '100% 100%',
+      }
+    : undefined;
 
   return (
     <div
+      ref={rootRef}
       className={`wg-decorator${compact ? ' wg-decorator--compact' : ''}${tabHidden ? ' is-paused' : ''}`}
       data-wg-surface={glassState.surface}
       aria-hidden="true"
     >
       {/* 1) Inside-Glass Clipped Zone: Corner Veil + In-Glass Rain Streaks & Rolling Droplets + Accents */}
-      <div className="wg-veil-clip">
+      <div className="wg-veil-clip" style={clipMaskStyle}>
         <div className="wg-veil-texture" data-veil={glassState.veil} />
         {hasDustCompound && <div className="wg-dust-compound" />}
 

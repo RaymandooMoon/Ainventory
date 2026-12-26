@@ -3,6 +3,46 @@ import {
   type WeatherSurfaceState,
 } from './weatherSurfaceTheme.ts';
 
+export type StageWeatherKind = 'none' | 'rain' | 'snow' | 'wind' | 'sleet';
+export type StageWeatherLevel = 'light' | 'medium' | 'heavy';
+export type StageWeatherDeviceTier = 'low' | 'mid' | 'high';
+
+export interface StageWeatherInput {
+  readonly weatherMode?: string | null;
+  readonly scenarioKey?: string | null;
+  readonly currentPrecipitation?: number | null;
+  readonly precipitation?: number | null;
+  readonly rainMm?: number | null;
+  readonly currentSnowfall?: number | null;
+  readonly snowfall?: number | null;
+  readonly currentIntervalSec?: number | null;
+  readonly windSpeed?: number | null;
+  readonly currentWindSpeed?: number | null;
+  readonly windSpeedMs?: number | null;
+  readonly windUnit?: 'kmh' | 'ms' | null;
+  readonly tier?: StageWeatherDeviceTier | null;
+}
+
+export interface StageWeatherProfile {
+  readonly kind: StageWeatherKind;
+  readonly level: StageWeatherLevel;
+  readonly count: number;
+  readonly size: number;
+  readonly speed: number;
+  readonly opacity: number;
+  readonly tilt: number;
+}
+
+export interface PaneMaskRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+export const MAX_GLASS_MASK_RECTS = 16;
+export const STAGE_FIGURE_WEATHER_OPACITY = 0.38;
+
 export interface ParticleSeed {
   readonly x: number;
   readonly y: number;
@@ -105,4 +145,485 @@ export function selectWeatherParticleLayout(
     inGlassRainSeeds: WEATHER_PARTICLE_SEEDS.slice(0, inGlassRainCount),
     windowDrops: WEATHER_WINDOW_DROP_SEEDS.slice(0, dropCount),
   };
+}
+
+function clampNum(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function toFiniteNonNeg(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+export function resolveWeatherDeviceTier(input?: {
+  isSoftwareGl?: boolean;
+  hardwareConcurrency?: number | null;
+  deviceMemory?: number | null;
+}): StageWeatherDeviceTier {
+  if (input?.isSoftwareGl) return 'low';
+  const mem = toFiniteNonNeg(input?.deviceMemory);
+  const cores = toFiniteNonNeg(input?.hardwareConcurrency);
+  if ((mem !== null && mem > 0 && mem <= 3) || (cores !== null && cores > 0 && cores <= 4)) {
+    return 'low';
+  }
+  if ((mem !== null && mem > 0 && mem <= 6) || (cores !== null && cores > 0 && cores <= 6)) {
+    return 'mid';
+  }
+  if (mem === null && cores === null) return 'mid';
+  return 'high';
+}
+
+function normalizeStageWeatherKind(mode: string, scenario: string): StageWeatherKind {
+  if (
+    mode === 'sleet' ||
+    scenario === 'sleet' ||
+    scenario === 'sleet_freezing'
+  ) {
+    return 'sleet';
+  }
+  if (
+    mode === 'rain' ||
+    mode === 'drizzle' ||
+    mode === 'sunshower' ||
+    mode === 'thunderstorm' ||
+    mode === 'mud_rain' ||
+    mode === 'typhoon' ||
+    scenario === 'rainy_cool' ||
+    scenario === 'drizzle' ||
+    scenario === 'sunshower' ||
+    scenario === 'thunderstorm' ||
+    scenario === 'mud_rain' ||
+    scenario === 'typhoon'
+  ) {
+    return 'rain';
+  }
+  if (
+    mode === 'snow' ||
+    scenario === 'snowy_winter' ||
+    scenario === 'snow'
+  ) {
+    return 'snow';
+  }
+  if (
+    mode === 'wind' ||
+    mode === 'coldwave' ||
+    mode === 'yellow_dust' ||
+    scenario === 'windy_gale' ||
+    scenario === 'winter_cold' ||
+    scenario === 'yellow_dust'
+  ) {
+    return 'wind';
+  }
+  return 'none';
+}
+
+function readHourlyRate(rawVal: unknown, intervalSec: number | null): number | null {
+  const v = toFiniteNonNeg(rawVal);
+  if (v === null) return null;
+  if (intervalSec !== null && intervalSec > 0) {
+    return v * (3600 / intervalSec);
+  }
+  return v;
+}
+
+function readWindMs(input: StageWeatherInput): number | null {
+  const explicitMs = toFiniteNonNeg(input.windSpeedMs);
+  if (explicitMs !== null) return explicitMs;
+  const raw = toFiniteNonNeg(input.currentWindSpeed ?? input.windSpeed);
+  if (raw === null) return null;
+  return input.windUnit === 'ms' ? raw : raw / 3.6;
+}
+
+function resolveScenarioDefaultLevel(mode: string, scenario: string): StageWeatherLevel {
+  if (
+    mode === 'typhoon' ||
+    mode === 'thunderstorm' ||
+    scenario === 'typhoon' ||
+    scenario === 'thunderstorm'
+  ) {
+    return 'heavy';
+  }
+  if (
+    mode === 'drizzle' ||
+    mode === 'sunshower' ||
+    scenario === 'drizzle' ||
+    scenario === 'sunshower'
+  ) {
+    return 'light';
+  }
+  return 'medium';
+}
+
+const LEVEL_INDEX: Readonly<Record<StageWeatherLevel, 0 | 1 | 2>> = {
+  light: 0,
+  medium: 1,
+  heavy: 2,
+};
+
+const COUNT_TABLE: Readonly<
+  Record<Exclude<StageWeatherKind, 'none'>, Readonly<Record<StageWeatherDeviceTier, readonly [number, number, number]>>>
+> = {
+  rain: {
+    low: [60, 96, 132],
+    mid: [96, 156, 216],
+    high: [120, 192, 260],
+  },
+  sleet: {
+    low: [60, 96, 132],
+    mid: [96, 156, 216],
+    high: [120, 192, 260],
+  },
+  snow: {
+    low: [56, 92, 128],
+    mid: [84, 138, 196],
+    high: [108, 174, 244],
+  },
+  wind: {
+    low: [18, 28, 40],
+    mid: [24, 38, 54],
+    high: [30, 48, 68],
+  },
+};
+
+/**
+ * Pure weather particle profile resolver for the outfit stage (3D WebGL & 2D fallback).
+ * Thresholds: rain <1 / 1..4 / >4 mm/h, snow <0.5 / 0.5..2 / >2 cm/h, wind <6 / 6..12 / >12 m/s.
+ */
+export function resolveStageWeatherProfile(input: StageWeatherInput): StageWeatherProfile {
+  const mode = String(input.weatherMode || '').trim().toLowerCase();
+  const scenario = String(input.scenarioKey || '').trim().toLowerCase();
+  const kind = normalizeStageWeatherKind(mode, scenario);
+
+  if (kind === 'none') {
+    return {
+      kind: 'none',
+      level: 'light',
+      count: 0,
+      size: 0,
+      speed: 0,
+      opacity: 0,
+      tilt: 0,
+    };
+  }
+
+  const tier: StageWeatherDeviceTier = input.tier || 'mid';
+  const isLive = !scenario || scenario === 'live';
+  const intervalSec = toFiniteNonNeg(input.currentIntervalSec);
+  const windMs = readWindMs(input);
+
+  const precipMmH = readHourlyRate(
+    input.currentPrecipitation ?? input.precipitation ?? input.rainMm,
+    intervalSec
+  );
+  const snowCmH = readHourlyRate(
+    input.currentSnowfall ?? input.snowfall ?? input.currentPrecipitation ?? input.precipitation,
+    intervalSec
+  );
+
+  let level: StageWeatherLevel;
+  if (kind === 'rain' || kind === 'sleet') {
+    if (precipMmH !== null && (isLive || precipMmH > 0)) {
+      level = precipMmH < 1 ? 'light' : precipMmH <= 4 ? 'medium' : 'heavy';
+    } else {
+      level = resolveScenarioDefaultLevel(mode, scenario);
+    }
+  } else if (kind === 'snow') {
+    if (snowCmH !== null && (isLive || snowCmH > 0)) {
+      level = snowCmH < 0.5 ? 'light' : snowCmH <= 2 ? 'medium' : 'heavy';
+    } else {
+      level = resolveScenarioDefaultLevel(mode, scenario);
+    }
+  } else {
+    if (windMs !== null && (isLive || windMs > 0)) {
+      level = windMs < 6 ? 'light' : windMs <= 12 ? 'medium' : 'heavy';
+    } else {
+      level = resolveScenarioDefaultLevel(mode, scenario);
+    }
+  }
+
+  const idx = LEVEL_INDEX[level];
+  const count = COUNT_TABLE[kind][tier][idx];
+  const isTyphoon = mode === 'typhoon' || scenario === 'typhoon';
+
+  if (kind === 'rain') {
+    const defaultTilt = ([0.1, 0.18, 0.32] as const)[idx];
+    const baseTilt =
+      windMs !== null ? clampNum(0.06 + windMs * 0.024, 0.06, 0.68) : defaultTilt;
+    return {
+      kind,
+      level,
+      count,
+      size: ([16, 21, 27] as const)[idx],
+      speed: ([0.85, 1.1, 1.42] as const)[idx],
+      opacity: ([0.56, 0.74, 0.88] as const)[idx],
+      tilt: round3(isTyphoon ? Math.max(0.56, baseTilt) : baseTilt),
+    };
+  }
+
+  if (kind === 'sleet') {
+    const defaultTilt = ([0.12, 0.2, 0.34] as const)[idx];
+    const baseTilt =
+      windMs !== null ? clampNum(0.08 + windMs * 0.024, 0.08, 0.62) : defaultTilt;
+    return {
+      kind,
+      level,
+      count,
+      size: ([15, 19, 24] as const)[idx],
+      speed: ([0.95, 1.2, 1.5] as const)[idx],
+      opacity: ([0.58, 0.75, 0.88] as const)[idx],
+      tilt: round3(baseTilt),
+    };
+  }
+
+  if (kind === 'snow') {
+    const defaultTilt = ([0.04, 0.1, 0.22] as const)[idx];
+    const baseTilt =
+      windMs !== null ? clampNum(0.02 + windMs * 0.022, 0.02, 0.52) : defaultTilt;
+    return {
+      kind,
+      level,
+      count,
+      size: ([5.4, 6.6, 7.8] as const)[idx],
+      speed: ([0.72, 0.95, 1.22] as const)[idx],
+      opacity: ([0.62, 0.78, 0.92] as const)[idx],
+      tilt: round3(baseTilt),
+    };
+  }
+
+  return {
+    kind: 'wind',
+    level,
+    count,
+    size: ([68, 94, 122] as const)[idx],
+    speed: ([0.8, 1.15, 1.55] as const)[idx],
+    opacity: ([0.38, 0.52, 0.68] as const)[idx],
+    tilt: 0.04,
+  };
+}
+
+/**
+ * Normalized top-down screen rectangles for the figure's face (upper fifth)
+ * and torso/middle clothes so weather fades to <= 45% opacity over both.
+ */
+export function computeStageFigureZones(soleStageTopPct?: number | null): {
+  faceRect: PaneMaskRect;
+  torsoRect: PaneMaskRect;
+} {
+  const pct =
+    typeof soleStageTopPct === 'number' && Number.isFinite(soleStageTopPct)
+      ? soleStageTopPct
+      : 85.5;
+  const soleY = clampNum(pct / 100, 0.72, 0.96);
+  const figH = clampNum(soleY - 0.16, 0.46, 0.74);
+  const topY = soleY - figH;
+  const faceBottomY = topY + figH * 0.2;
+  const torsoBottomY = topY + figH * 0.72;
+  return {
+    faceRect: {
+      left: 0.37,
+      top: round3(topY),
+      right: 0.63,
+      bottom: round3(faceBottomY),
+    },
+    torsoRect: {
+      left: 0.32,
+      top: round3(faceBottomY),
+      right: 0.68,
+      bottom: round3(torsoBottomY),
+    },
+  };
+}
+
+function isHiddenMaskNode(el: HTMLElement, stopAt: HTMLElement): boolean {
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    if (
+      cur.classList.contains('wg-decorator') ||
+      cur.classList.contains('wg-three-scissor-overlay') ||
+      cur.classList.contains('sr-only') ||
+      cur.classList.contains('fg-sr-only') ||
+      cur.hasAttribute('data-weather-scissor-glass-canvas')
+    ) {
+      return true;
+    }
+    const cs = window.getComputedStyle(cur);
+    if (
+      cs.display === 'none' ||
+      cs.visibility === 'hidden' ||
+      Number.parseFloat(cs.opacity || '1') <= 0.01
+    ) {
+      return true;
+    }
+    if (
+      cur.tagName !== 'svg' &&
+      cs.overflow === 'hidden' &&
+      cur.getBoundingClientRect().width <= 2 &&
+      cur.getBoundingClientRect().height <= 2
+    ) {
+      return true;
+    }
+    if (cur === stopAt) break;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function mergeOverlappingRects(rects: PaneMaskRect[], gapPx: number): PaneMaskRect[] {
+  const out: PaneMaskRect[] = rects.map((r) => ({ ...r }));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < out.length; i += 1) {
+      for (let j = i + 1; j < out.length; j += 1) {
+        const a = out[i];
+        const b = out[j];
+        const overlapsX = a.left - gapPx <= b.right && b.left - gapPx <= a.right;
+        const overlapsY = a.top - gapPx <= b.bottom && b.top - gapPx <= a.bottom;
+        if (overlapsX && overlapsY) {
+          out[i] = {
+            left: Math.min(a.left, b.left),
+            top: Math.min(a.top, b.top),
+            right: Math.max(a.right, b.right),
+            bottom: Math.max(a.bottom, b.bottom),
+          };
+          out.splice(j, 1);
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+  }
+  return out;
+}
+
+function compactRectsToLimit(rects: PaneMaskRect[], maxRects: number): PaneMaskRect[] {
+  const out = rects.slice();
+  while (out.length > maxRects) {
+    let bestI = 0;
+    let bestJ = 1;
+    let bestWaste = Infinity;
+    for (let i = 0; i < out.length; i += 1) {
+      const a = out[i];
+      const areaA = (a.right - a.left) * (a.bottom - a.top);
+      for (let j = i + 1; j < out.length; j += 1) {
+        const b = out[j];
+        const areaB = (b.right - b.left) * (b.bottom - b.top);
+        const mergedArea =
+          (Math.max(a.right, b.right) - Math.min(a.left, b.left)) *
+          (Math.max(a.bottom, b.bottom) - Math.min(a.top, b.top));
+        const waste = mergedArea - areaA - areaB;
+        if (waste < bestWaste) {
+          bestWaste = waste;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+    const a = out[bestI];
+    const b = out[bestJ];
+    out[bestI] = {
+      left: Math.min(a.left, b.left),
+      top: Math.min(a.top, b.top),
+      right: Math.max(a.right, b.right),
+      bottom: Math.max(a.bottom, b.bottom),
+    };
+    out.splice(bestJ, 1);
+  }
+  return out;
+}
+
+/**
+ * Measures tight text glyph, icon, and badge boxes inside a glass pane in pane-local CSS px.
+ * Call once per layout or content change, never inside an animation frame.
+ */
+export function collectPaneMaskRects(
+  root: HTMLElement,
+  options?: { padPx?: number; maxRects?: number }
+): PaneMaskRect[] {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return [];
+  const rootRect = root.getBoundingClientRect();
+  if (rootRect.width <= 1 || rootRect.height <= 1) return [];
+
+  const pad = options?.padPx ?? 2;
+  const maxRects = options?.maxRects ?? MAX_GLASS_MASK_RECTS;
+  const collected: PaneMaskRect[] = [];
+
+  const pushDomRect = (r: DOMRect) => {
+    if (r.width <= 0.5 || r.height <= 0.5) return;
+    const left = clampNum(r.left - rootRect.left - pad, 0, rootRect.width);
+    const top = clampNum(r.top - rootRect.top - pad, 0, rootRect.height);
+    const right = clampNum(r.right - rootRect.left + pad, 0, rootRect.width);
+    const bottom = clampNum(r.bottom - rootRect.top + pad, 0, rootRect.height);
+    if (right - left <= 1 || bottom - top <= 1) return;
+    collected.push({ left, top, right, bottom });
+  };
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const text = node.nodeValue;
+    const parent = node.parentElement;
+    if (text && text.trim().length > 0 && parent && !isHiddenMaskNode(parent, root)) {
+      const parentStyle = window.getComputedStyle(parent);
+      if (Number.parseFloat(parentStyle.fontSize || '12') > 0.1) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const rects = range.getClientRects();
+        for (let i = 0; i < rects.length; i += 1) {
+          pushDomRect(rects[i]);
+        }
+      }
+    }
+    node = walker.nextNode();
+  }
+
+  const iconNodes = root.querySelectorAll<Element>(
+    'svg, .ui-bottom-tab-badge, .ui-bottom-tab-indicator, .atelier-weather-capsule-hint-dot'
+  );
+  for (let i = 0; i < iconNodes.length; i += 1) {
+    const el = iconNodes[i];
+    const checkEl = el instanceof HTMLElement ? el : el.parentElement;
+    if (!checkEl || isHiddenMaskNode(checkEl, root)) continue;
+    pushDomRect(el.getBoundingClientRect());
+  }
+
+  if (collected.length === 0) return [];
+  const merged = mergeOverlappingRects(collected, 1.5);
+  return compactRectsToLimit(merged, maxRects);
+}
+
+/**
+ * Encodes pane-local exclusion boxes into a CSS alpha mask URL where empty glass stays
+ * opaque (alpha=1) and masked text/icon boxes become transparent (alpha=0).
+ */
+export function buildGlassMaskSvgUrl(
+  width: number,
+  height: number,
+  rects: readonly PaneMaskRect[]
+): string | undefined {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) {
+    return undefined;
+  }
+  if (!rects || rects.length === 0) return undefined;
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  const holes = rects
+    .map((r) => {
+      const rw = Math.max(0, r.right - r.left);
+      const rh = Math.max(0, r.bottom - r.top);
+      if (rw <= 0 || rh <= 0) return '';
+      const rad = Math.min(4, rw * 0.5, rh * 0.5);
+      return `<rect x='${round3(r.left)}' y='${round3(r.top)}' width='${round3(rw)}' height='${round3(rh)}' rx='${round3(rad)}' fill='black'/>`;
+    })
+    .join('');
+  if (!holes) return undefined;
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'><defs><mask id='m'><rect width='${w}' height='${h}' fill='white'/>${holes}</mask></defs><rect width='${w}' height='${h}' fill='white' mask='url(%23m)'/></svg>`;
+  return `url("data:image/svg+xml,${svg}")`;
 }

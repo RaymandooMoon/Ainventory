@@ -12,6 +12,10 @@ import {
   resolveAppGlassPreset,
 } from '../../utils/weatherSimulationEngine.ts';
 import { detectSoftwareWebGlFromContext } from '../../utils/webglCapabilities.ts';
+import {
+  MAX_GLASS_MASK_RECTS,
+  collectPaneMaskRects,
+} from '../../utils/weatherParticleLayout.ts';
 
 const PRESET_TO_SHADER_ID: Record<WeatherGlassPresetId, number> = {
   clear: 0,
@@ -50,6 +54,8 @@ uniform float uPreset;
 uniform float uDark;
 uniform float uLightning;
 uniform float uTremor;
+uniform float uMaskCount;
+uniform vec4 uMaskRects[16];
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -155,6 +161,19 @@ void main() {
   if (dist > 0.5) discard;
 
   float aaMask = 1.0 - smoothstep(-1.0, 0.5, dist);
+  if (uMaskCount > 0.5) {
+    vec2 topDownPx = vec2(px.x, uRectSize.y - px.y);
+    for (int i = 0; i < 16; i++) {
+      if (float(i) >= uMaskCount - 0.5) break;
+      vec4 mr = uMaskRects[i];
+      vec2 mCenter = (mr.xy + mr.zw) * 0.5;
+      vec2 mHalf = (mr.zw - mr.xy) * 0.5;
+      if (mHalf.x > 0.0 && mHalf.y > 0.0) {
+        float mSdf = sdRoundedBox(topDownPx - mCenter, mHalf, min(4.0, min(mHalf.x, mHalf.y)));
+        aaMask *= smoothstep(-0.5, 1.0, mSdf);
+      }
+    }
+  }
   float edgeDist = max(0.0, -dist);
   float rimMask = 1.0 - smoothstep(0.0, 2.2, edgeDist);
   float topBevel = (1.0 - smoothstep(0.0, 10.0, uRectSize.y - px.y)) * 0.35;
@@ -319,7 +338,22 @@ function initGlResources(gl: WebGLRenderingContext) {
   const uDark = gl.getUniformLocation(program, 'uDark');
   const uLightning = gl.getUniformLocation(program, 'uLightning');
   const uTremor = gl.getUniformLocation(program, 'uTremor');
-  return { program, quadBuffer, aPos, uTime, uRectSize, uRadius, uPreset, uDark, uLightning, uTremor };
+  const uMaskCount = gl.getUniformLocation(program, 'uMaskCount');
+  const uMaskRects = gl.getUniformLocation(program, 'uMaskRects[0]');
+  return {
+    program,
+    quadBuffer,
+    aPos,
+    uTime,
+    uRectSize,
+    uRadius,
+    uPreset,
+    uDark,
+    uLightning,
+    uTremor,
+    uMaskCount,
+    uMaskRects,
+  };
 }
 
 /**
@@ -396,7 +430,13 @@ export default function WeatherGlassScissorOverlay() {
     let disposed = false;
     const targets = new Map<
       HTMLElement,
-      { radius: number; style: CSSStyleDeclaration; occluded: boolean } | null
+      {
+        radius: number;
+        style: CSSStyleDeclaration;
+        occluded: boolean;
+        maskCount: number;
+        maskData: Float32Array;
+      } | null
     >();
     let targetsDirty = true;
     let occlusionDirty = true;
@@ -410,6 +450,16 @@ export default function WeatherGlassScissorOverlay() {
         if (entry.type === 'childList' || entry.attributeName === 'data-weather-glass') {
           targetsDirty = true;
           occlusionDirty = true;
+        } else if (entry.type === 'characterData') {
+          let cur: HTMLElement | null = entry.target.parentElement;
+          while (cur) {
+            if (targets.has(cur)) {
+              targets.set(cur, null);
+              occlusionDirty = true;
+              break;
+            }
+            cur = cur.parentElement;
+          }
         } else if (targets.has(entry.target as HTMLElement)) {
           targets.set(entry.target as HTMLElement, null);
           occlusionDirty = true;
@@ -419,8 +469,16 @@ export default function WeatherGlassScissorOverlay() {
     observer.observe(document.body, {
       subtree: true,
       childList: true,
+      characterData: true,
       attributeFilter: ['data-weather-glass', 'data-weather-glass-radius', 'class', 'style'],
     });
+    const markAllMasksDirty = () => {
+      for (const el of targets.keys()) {
+        targets.set(el, null);
+      }
+      occlusionDirty = true;
+    };
+    document.fonts?.ready?.then(markAllMasksDirty).catch(() => {});
 
     const syncTargets = () => {
       const nodes = document.querySelectorAll<HTMLElement>('[data-weather-glass="true"]');
@@ -487,7 +545,20 @@ export default function WeatherGlassScissorOverlay() {
       rafId = 0;
       if (disposed || !resources || document.hidden) return;
       rafId = window.requestAnimationFrame(render);
-      const { program, quadBuffer, aPos, uTime, uRectSize, uRadius, uPreset, uDark, uLightning, uTremor } = resources;
+      const {
+        program,
+        quadBuffer,
+        aPos,
+        uTime,
+        uRectSize,
+        uRadius,
+        uPreset,
+        uDark,
+        uLightning,
+        uTremor,
+        uMaskCount,
+        uMaskRects,
+      } = resources;
 
       // Throttle software WebGL (~12fps) so SwiftShader E2E stays fast and smooth
       if (isSoftwareGl && now - lastDrawTs < 85) return;
@@ -567,6 +638,8 @@ export default function WeatherGlassScissorOverlay() {
         const style = cached?.style ?? window.getComputedStyle(el);
         let radiusPx = cached?.radius;
         let occluded = cached?.occluded ?? false;
+        let maskCount = cached?.maskCount ?? 0;
+        let maskData = cached?.maskData;
         if (checkOcclusion && typeof document.elementFromPoint === 'function') {
           const cx = rect.left + rect.width * 0.5;
           const cy = rect.top + rect.height * 0.5;
@@ -577,7 +650,7 @@ export default function WeatherGlassScissorOverlay() {
             occluded = false;
           }
         }
-        if (radiusPx === undefined) {
+        if (radiusPx === undefined || !maskData) {
           const attrRadius = Number(el.getAttribute('data-weather-glass-radius'));
           const cssRadius = Number.parseFloat(style.borderTopLeftRadius || '20');
           radiusPx = Number.isFinite(attrRadius) && attrRadius > 0
@@ -585,9 +658,19 @@ export default function WeatherGlassScissorOverlay() {
             : Number.isFinite(cssRadius)
               ? cssRadius
               : 20;
-          targets.set(el, { radius: radiusPx, style, occluded });
+          const measured = collectPaneMaskRects(el);
+          maskCount = Math.min(MAX_GLASS_MASK_RECTS, measured.length);
+          maskData = new Float32Array(MAX_GLASS_MASK_RECTS * 4);
+          for (let m = 0; m < maskCount; m += 1) {
+            const mr = measured[m];
+            maskData[m * 4] = mr.left;
+            maskData[m * 4 + 1] = mr.top;
+            maskData[m * 4 + 2] = mr.right;
+            maskData[m * 4 + 3] = mr.bottom;
+          }
+          targets.set(el, { radius: radiusPx, style, occluded, maskCount, maskData });
         } else if (checkOcclusion && cached && cached.occluded !== occluded) {
-          targets.set(el, { radius: radiusPx, style, occluded });
+          targets.set(el, { radius: radiusPx, style, occluded, maskCount, maskData });
         }
         if (
           occluded ||
@@ -611,6 +694,10 @@ export default function WeatherGlassScissorOverlay() {
         gl.scissor(sx, sy, sw, sh);
         gl.uniform2f(uRectSize, rect.width, rect.height);
         gl.uniform1f(uRadius, radiusPx);
+        gl.uniform1f(uMaskCount, maskCount);
+        if (uMaskRects && maskData) {
+          gl.uniform4fv(uMaskRects, maskData);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
 
