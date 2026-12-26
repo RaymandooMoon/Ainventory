@@ -927,7 +927,7 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
       )
       .then((res) => {
         if (!res?.delivered && res?.provider === 'resend') {
-          console.error('[CBT Feedback] Immediate P0 alert delivery failed:', res.error || res.status);
+          console.error('[CBT Feedback] Immediate P0 alert delivery failed:', res.status ?? 'unknown');
         }
       })
       .catch((err) => {
