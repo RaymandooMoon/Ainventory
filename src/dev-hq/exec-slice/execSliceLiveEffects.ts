@@ -1,3 +1,5 @@
+import { applyApprovalUpdate } from './execSliceCommandActions.ts';
+import { projectReadForTenant } from './liveProjectMonitor.ts';
 import { useDevLiveBoard } from './useDevLiveBoard.ts';
 import { useMooncrewOfficeSource } from './useMooncrewOfficeSource.ts';
 import { officeReadHeaders, readOfficeReadToken } from './officeReadToken.ts';
@@ -44,75 +46,24 @@ import type { useSliceCoreState } from './execSliceCoreState.ts';
 /** Renderer mount, live bridge, probes and project-snapshot effects. */
 export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   const {
-    canvasRef,
-    ctrlRef,
-    tenantGenerationRef,
-    rehydrateStateRef,
-    pack,
-    activeRoomId,
-    setActiveRoomId,
-    solarHour,
-    weather,
-    setWeather,
-    weatherLevel,
-    setWeatherLevel,
-    setLiveWeatherBadge,
-    setCurtainsClosed,
-    lightsMode,
-    showWalkmask,
-    setRightDrawer,
-    setInboxInitialTab,
-    hudHidden,
-    chairmanAuthenticated,
-    setChairmanAuthenticated,
-    liveTelemetryChips,
-    setLiveTelemetryChips,
-    liveOpsTasks,
-    setLiveOpsTasks,
-    setSpatialToast,
-    setProjectSnapshot,
-    setProjectRefreshing,
-    setActivityLog,
-    publicViewMode,
-    selected,
-    setSelected,
-    snapshot,
-    setSnapshot,
-    setBridgeConnected,
-    setAllApprovals,
-    officeStateRead,
-    setOfficeStateRead,
-    setApprovalHighlight,
-    commands,
-    setCommands,
-    integrations,
-    setIntegrations,
-    integrationsRead,
-    setIntegrationsRead,
-    setInitialProbeDone,
-    latestHeadline,
-    setLatestHeadline,
-    setProbing,
-    setSyncingApprovals,
-    setBrainModels,
-    setAgentBrainProfiles,
-    setWorkerStatus,
-    brainThinkingAgentId,
-    latestThinkContextRef,
-    approvals,
-    notifyIfEnabled,
-    nextThinkAtByAgentRef,
-    thinkingLockRef,
-    brainAutoDisabledRef,
-    triggerAgentBrainThink,
-    mooncrewMode,
-    mooncrewBasePack,
-    setPack,
+    canvasRef, ctrlRef, tenantGenerationRef, rehydrateStateRef, pack, activeRoomId, setActiveRoomId,
+    solarHour, weather, setWeather, weatherLevel, setWeatherLevel, setLiveWeatherBadge, setCurtainsClosed,
+    lightsMode, showWalkmask, setRightDrawer, setInboxInitialTab, hudHidden, chairmanAuthenticated,
+    setChairmanAuthenticated, liveTelemetryChips, setLiveTelemetryChips, liveOpsTasks, setLiveOpsTasks,
+    setSpatialToast, setProjectRead, setActivityLog, publicViewMode, selected,
+    setSelected, snapshot, setSnapshot, setBridgeConnected, setAllApprovals, officeStateRead,
+    setOfficeStateRead, setApprovalHighlight, commands, setCommands, setCommandSending, setCommandFeedback,
+    setGlobalCommandNotice, integrations, setIntegrations, integrationsRead, setIntegrationsRead,
+    setInitialProbeDone, latestHeadline, setLatestHeadline, setProbing, setSyncingApprovals, setBrainModels,
+    setAgentBrainProfiles, setWorkerStatus, brainThinkingAgentId, latestThinkContextRef, approvals,
+    notifyIfEnabled, nextThinkAtByAgentRef, thinkingLockRef, brainAutoDisabledRef, triggerAgentBrainThink,
+    mooncrewMode, mooncrewBasePack, setPack,
   } = s;
 
   const probeSeqRef = useRef<number>(0);
   const snapshotSeqRef = useRef<number>(0);
-  const prevChairmanAuthedRef = useRef<boolean>(false);
+  const prevChairmanAuthedRef = useRef(chairmanAuthenticated);
+  const previousTenant = useRef(pack.tenant.tenantId || 'invtry-hq');
 
   const mooncrew = useMooncrewOfficeSource({ enabled: mooncrewMode, basePack: mooncrewBasePack, ctrlRef, setPack, setLatestHeadline });
   useEffect(() => {
@@ -297,7 +248,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         ) {
           return;
         }
-        setChairmanAuthenticated(false);
+        // No answer is not a sign-out: keep the last known state.
         applyStaleState(lastCheckedIso);
       }
     };
@@ -470,8 +421,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   // Live 6/6 Infrastructure Probe (Strictly Tenant-Isolated Repo & Probe URL)
   const handleRunLiveProbe = useCallback(async () => {
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    const readTok =
-      readOfficeReadToken();
+    const readTok = readOfficeReadToken();
     const gen = tenantGenerationRef.current;
     const seq = ++probeSeqRef.current;
     setProbing(true);
@@ -536,7 +486,8 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         readOfficeReadToken();
       const gen = tenantGenerationRef.current;
       const seq = ++snapshotSeqRef.current;
-      setProjectRefreshing(true);
+      setProjectRead((prev) => ({ ...projectReadForTenant(prev, tenantId), refreshing: true }));
+      let snapshot: RealProjectSnapshotDto | undefined;
       try {
         const res = await fetch(
           `/api/office-platform/v1/tenants/${encodeURIComponent(tenantId)}/project/snapshot${forceRefresh ? '?refresh=1' : ''}`,
@@ -557,14 +508,16 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         };
         if (gen !== tenantGenerationRef.current || seq !== snapshotSeqRef.current) return;
         if (data.ok) {
-          if (data.snapshot) setProjectSnapshot(data.snapshot);
+          snapshot = data.snapshot;
           if (Array.isArray(data.activityLog)) setActivityLog(data.activityLog);
         }
       } catch {
         // Keep last project snapshot if offline
       } finally {
         if (gen === tenantGenerationRef.current && seq === snapshotSeqRef.current) {
-          setProjectRefreshing(false);
+          setProjectRead((prev) => ({
+            tenantId, snapshot: snapshot ?? projectReadForTenant(prev, tenantId).snapshot, refreshing: false,
+          }));
         }
       }
     },
@@ -575,8 +528,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
   useEffect(() => {
     if (mooncrewMode) return undefined;
     const tenantId = pack.tenant.tenantId || 'invtry-hq';
-    const readTok =
-      readOfficeReadToken();
+    const readTok = readOfficeReadToken();
     let closed = false;
     tenantGenerationRef.current += 1;
     let stateReadStatus: ReadState = 'pending';
@@ -589,14 +541,28 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       (stateReadStatus === 'read' || stateReadStatus === 'stale' || stateReadStatus === 'unread');
 
     // Reset tenant-scoped telemetry immediately on tenant switch so external tenants never inherit iNVTRY metrics
+    const switched = previousTenant.current !== tenantId;
+    if (switched) {
+      previousTenant.current = tenantId;
+      s.setCommandInput('');
+      s.setGlobalCommandInput('');
+    }
+    if (switched || (prevChairmanAuthedRef.current && !chairmanAuthenticated)) {
+      setLatestHeadline('연동 상태를 읽는 중');
+      s.setSyncNotice(null);
+    }
+    prevChairmanAuthedRef.current = chairmanAuthenticated;
+    setBridgeConnected(false);
     setInitialProbeDone(false);
     setOfficeStateRead('pending');
     setIntegrationsRead('pending');
     setAllApprovals([]);
     setCommands([]);
+    setCommandSending(false);
+    setCommandFeedback(null);
+    setGlobalCommandNotice(null);
     setActivityLog([]);
     setProbing(false);
-    setProjectRefreshing(false);
     setSyncingApprovals(false);
     setIntegrations(
       createTenantDefaultIntegrations(
@@ -713,6 +679,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.addEventListener('office_event', (msg) => {
+        if (closed) return;
         try {
           const ev = JSON.parse(msg.data) as PlatformBridgeVisualEvent;
           setLatestHeadline(`[${ev.sourceApp || 'live'}] ${ev.title}`);
@@ -728,10 +695,11 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.addEventListener('approval_update', (msg) => {
+        if (closed) return;
         try {
           const item = JSON.parse(msg.data) as PendingApprovalItem;
           liveChanges += 1;
-          setAllApprovals((prev) => [item, ...prev.filter((p) => p.id !== item.id)].slice(0, 25));
+          setAllApprovals((prev) => applyApprovalUpdate(prev, item));
           if (item.status === 'pending') {
             notifyIfEnabled(`${pack.tenant.brandName} · 결재 요청`, item.title);
           }
@@ -740,6 +708,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.addEventListener('command_update', (msg) => {
+        if (closed) return;
         try {
           const cmd = JSON.parse(msg.data) as QueuedCommandItem;
           liveChanges += 1;
@@ -749,6 +718,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.addEventListener('integration_update', (msg) => {
+        if (closed) return;
         try {
           const item = JSON.parse(msg.data) as LiveIntegrationStatus;
           if (item?.id) {
@@ -759,6 +729,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.addEventListener('activity_log', (msg) => {
+        if (closed) return;
         try {
           const entry = JSON.parse(msg.data) as ExecutiveActivityRecord;
           if (entry?.id) {
@@ -769,6 +740,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
         }
       });
       stream.addEventListener('worker_status', (msg) => {
+        if (closed) return;
         try {
           const ws = JSON.parse(msg.data) as WorkerStatusState;
           if (ws && typeof ws === 'object') {
@@ -815,15 +787,7 @@ export function useSliceLiveEffects(s: ReturnType<typeof useSliceCoreState>) {
       window.clearInterval(refreshTimer);
       es?.close();
     };
-  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode, tenantGenerationRef, rehydrateStateRef]);
-
-  useEffect(() => {
-    const becameAuthenticated = chairmanAuthenticated && !prevChairmanAuthedRef.current;
-    prevChairmanAuthedRef.current = chairmanAuthenticated;
-    if (!becameAuthenticated || mooncrewMode) return;
-    rehydrateStateRef.current?.();
-    void handleRunLiveProbe();
-  }, [chairmanAuthenticated, mooncrewMode, handleRunLiveProbe, rehydrateStateRef]);
+  }, [pack.tenant.tenantId, pack.tenant.brandName, pack.tenant.githubRepo, pack.tenant.probeUrl, handleRunLiveProbe, notifyIfEnabled, mooncrewMode, chairmanAuthenticated, tenantGenerationRef, rehydrateStateRef]);
 
   useEffect(() => {
     if (publicViewMode) return;

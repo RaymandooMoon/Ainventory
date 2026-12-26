@@ -11,6 +11,7 @@ import {
   HQ_REALTIME_PROTOCOL,
   HQ_REALTIME_TICKET_PREFIX,
   isHqRealtimeKeyUsable,
+  isHqSessionTag,
   isHqRealtimeTimestampFresh,
   normalizeHqRealtimeEvent,
   verifyHqRealtimeEvent,
@@ -94,10 +95,14 @@ async function handleEvent(request, env, workspaceId) {
 async function handleRevoke(request, env, workspaceId) {
   const read = await readSignedBody(request, env, workspaceId, 'revoke');
   if (read.error) return read.error;
-  const userId = read.value?.userId;
+  const { sessionUserId, sessionTag } = read.value ?? {};
+  if ((sessionUserId !== undefined || sessionTag !== undefined) && !isHqSessionTag(sessionTag)) {
+    return json({ error: 'REVOKE_INVALID' }, 400);
+  }
+  const userId = sessionUserId === undefined ? read.value?.userId : sessionUserId;
   if (typeof userId !== 'string' || !/^[A-Za-z0-9_:-]{1,128}$/.test(userId)) return json({ error: 'REVOKE_INVALID' }, 400);
   return roomFor(env, workspaceId).fetch(
-    new Request('https://room/revoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId }) }),
+    new Request('https://room/revoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId, sessionTag }) }),
   );
 }
 

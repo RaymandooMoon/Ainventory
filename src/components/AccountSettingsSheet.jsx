@@ -634,11 +634,17 @@ function AccountSettingsContent({
       setPasswordSectionOpen(false);
       triggerHaptic('success');
       emitStatusCapsule(
-        tx(
-          lang,
-          '비밀번호가 변경되었습니다 · 기존 세션은 모두 만료되었습니다',
-          'Password updated · previous sessions signed out'
-        )
+        res?.mcpAppsRevoked
+          ? tx(
+              lang,
+              '비밀번호를 변경했어요. 다른 기기는 로그아웃되었고, 연결한 외부 AI 앱도 다시 연결해야 해요.',
+              'Password updated. Other devices were signed out, and connected AI apps need to be connected again.'
+            )
+          : tx(
+              lang,
+              '비밀번호를 변경했어요. 다른 기기는 로그아웃되었어요.',
+              'Password updated. Other devices were signed out.'
+            )
       );
     } catch (err) {
       if (!isOfflineAuthContextSameMember(passwordAuthContext)) return;

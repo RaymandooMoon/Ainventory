@@ -29,6 +29,10 @@ export const SLASH_COMMAND_SUGGESTIONS: readonly {
   { command: '/status', label: '/status 현황 브리핑', template: '/status' },
 ];
 
+export function prefixSlashCommand(draft: string, command: string): string {
+  return command + ' ' + draft.replace(/^\s*\/(goal|meeting|deploy)(?:\s+|$)/i, '');
+}
+
 export function parseExecSlashCommand(
   rawInput: string,
   fallbackAgentId: ExecId = 'exec-ceo'
