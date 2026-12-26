@@ -21,6 +21,7 @@ const [
   rateLimitMod,
   storageMod,
   reminderMod,
+  pushMod,
 ] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
@@ -28,12 +29,14 @@ const [
   import('../../server/rateLimitStore.js'),
   import('../../server/storageAdapter.js'),
   import('../../scripts/send-daily-reminders.mjs'),
+  import('../../server/pushNotificationService.js'),
 ]);
 
 interface TestUser {
   id: number;
   token: string;
   email: string;
+  defaultCloset: string;
 }
 
 function signTestAppleJwt(
@@ -78,8 +81,16 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
       }),
     });
     assert.equal(regRes.status, 201);
-    const regBody = (await regRes.json()) as { token: string; user: { id: number; email: string } };
-    return { id: regBody.user.id, token: regBody.token, email: regBody.user.email };
+    const regBody = (await regRes.json()) as {
+      token: string;
+      user: { id: number; email: string; defaultCloset: string };
+    };
+    return {
+      id: regBody.user.id,
+      token: regBody.token,
+      email: regBody.user.email,
+      defaultCloset: regBody.user.defaultCloset,
+    };
   }
 
   before(async () => {
@@ -342,6 +353,83 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     assert.equal(
       (await adapter.getVtonCache('user_99/look_front_xyz.webp'))?.toString('utf8'),
       'user99-img'
+    );
+  });
+
+  it('excludes never-worn garments registered under 30 days ago and applies the Seoul date cutoff', async () => {
+    const db = dbMod.default;
+    // 2026-12-25T16:00:00Z is 2026-12-26 01:00:00 in Asia/Seoul (Seoul cutoff: 2026-11-26, UTC cutoff: 2026-11-25)
+    const nowMs = Date.parse('2026-12-25T16:00:00Z');
+
+    const enableSleeper = async (user: TestUser, endpoint: string) => {
+      const prefRes = await fetch(`${baseUrl}/api/notifications/prefs`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ dailyWeatherEnabled: false, sleeperWeeklyEnabled: true }),
+      });
+      assert.equal(prefRes.status, 200);
+      const subRes = await fetch(`${baseUrl}/api/notifications/push/subscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({
+          endpoint,
+          keys: { p256dh: 'test-p256dh-sleeper', auth: 'test-auth-sleeper' },
+          platform: 'web',
+        }),
+      });
+      assert.equal(subRes.status, 201);
+    };
+
+    const insertGarment = async (
+      closetOwner: string,
+      name: string,
+      lastWornDate: string | null,
+      createdAt: string
+    ) => {
+      await db
+        .prepare(
+          `INSERT INTO garments (
+            closet_owner, name, category, subcategory, color_name, color_hex,
+            seasons, min_temp, max_temp, wear_count, last_worn_date, status, image_url, created_at
+          ) VALUES (?, ?, 'outer', 'coat', 'Black', '#111111', '["winter"]', -5, 10, 0, ?, 'active', '/seed/coat.webp', ?)`
+        )
+        .run(closetOwner, name, lastWornDate, createdAt);
+    };
+
+    const unwornUser = await registerUser('wave4.sleeper.unworn@example.com', 'Sleeper Unworn');
+    await enableSleeper(unwornUser, 'https://fcm.googleapis.com/fcm/send/wave4-sleeper-unworn');
+
+    // Registered 10 days ago and never worn -> must NOT trigger notice
+    await insertGarment(unwornUser.defaultCloset, 'Recent Unworn Knit', null, '2026-12-16 01:00:00');
+    // Registered at 2026-11-26 16:00:00 UTC = 2026-11-27 01:00:00 KST (29 Seoul days ago) -> must NOT trigger
+    await insertGarment(unwornUser.defaultCloset, 'Seoul 29d Unworn Coat', null, '2026-11-26 16:00:00');
+
+    const before30 = await pushMod.listDispatchCandidates(db, { kind: 'sleeper_weekly', nowMs });
+    assert.equal(
+      before30.find((c: { userId: number; sleeperGarmentName: string | null }) => c.userId === unwornUser.id)
+        ?.sleeperGarmentName,
+      null
+    );
+
+    // Registered at 2026-11-25 18:00:00 UTC = 2026-11-26 03:00:00 KST (30 Seoul days ago) -> MUST trigger
+    await insertGarment(unwornUser.defaultCloset, 'Seoul 30d Unworn Coat', null, '2026-11-25 18:00:00');
+    const at30 = await pushMod.listDispatchCandidates(db, { kind: 'sleeper_weekly', nowMs });
+    assert.equal(
+      at30.find((c: { userId: number; sleeperGarmentName: string | null }) => c.userId === unwornUser.id)
+        ?.sleeperGarmentName,
+      'Seoul 30d Unworn Coat'
+    );
+
+    // Seoul vs UTC boundary on last_worn_date: 2026-11-26 is 30 days ago in Seoul (29 days in UTC)
+    const boundaryUser = await registerUser('wave4.sleeper.seoul@example.com', 'Sleeper Seoul');
+    await enableSleeper(boundaryUser, 'https://fcm.googleapis.com/fcm/send/wave4-sleeper-seoul');
+    await insertGarment(boundaryUser.defaultCloset, 'Seoul Cutoff Coat', '2026-11-26', '2026-10-01 00:00:00');
+
+    const boundaryCands = await pushMod.listDispatchCandidates(db, { kind: 'sleeper_weekly', nowMs });
+    assert.equal(
+      boundaryCands.find((c: { userId: number; sleeperGarmentName: string | null }) => c.userId === boundaryUser.id)
+        ?.sleeperGarmentName,
+      'Seoul Cutoff Coat'
     );
   });
 });
