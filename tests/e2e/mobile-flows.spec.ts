@@ -132,13 +132,13 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     // 2. Exact 7 Pill Category Filters (single axis, Jewelry included)
     const pills = page.locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`);
     await expect(pills).toHaveText([
-      'All',
-      'Tops',
-      'Bottoms',
-      'Outerwear',
-      'Shoes',
-      'Accessories',
-      'Jewelry',
+      '전체',
+      '상의',
+      '하의',
+      '아우터',
+      '신발',
+      '액세서리',
+      '주얼리',
     ]);
 
     // 3. Squircle #F5F5F7 cards with zero SVG placeholder wireframes
@@ -346,7 +346,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await expect(page).toHaveURL(/\/closet$/);
     await expect(page.locator(`#${CARBON_DOM_CONTRACT.wardrobeItemCountId}`)).toBeVisible();
     await page
-      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: 'Outerwear' })
+      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: '아우터' })
       .click();
 
     const updatedCard = page
@@ -361,7 +361,7 @@ test.describe('Apple HIG Inventory-First IA & 2.5D Pipeline E2E', () => {
     await page.locator(`#${CARBON_DOM_CONTRACT.itemDetailDeleteBtnId}`).click();
 
     await page
-      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: 'All' })
+      .locator(`#${CARBON_DOM_CONTRACT.wardrobeCategoryRailId} button`, { hasText: '전체' })
       .click();
     await expect(countEl).toHaveText(`${initialCount}벌`);
   });
