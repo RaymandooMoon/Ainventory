@@ -48,7 +48,7 @@ We may change or stop the Service. If we shut it down, we'll tell you 30 days ah
 
 ## 8. Leaving
 
-You can delete your account from inside the Service at any time. That removes every workspace you own and everything in it immediately, and it can't be undone. See the Privacy Policy for details.
+You can delete your account from inside the Service at any time. That removes every workspace you own and everything in it from the Service immediately, and it can't be undone. Copies in automatic backups go when those backups expire. See the Privacy Policy for details.
 
 ## 9. Limits of liability
 

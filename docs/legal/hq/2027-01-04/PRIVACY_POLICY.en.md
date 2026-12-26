@@ -32,14 +32,14 @@ Raymond Moon, an individual developer ("we"), runs Mooncrew (the "Service") unde
 
 | Data | Kept for |
 |---|---|
-| Account (including the time you confirmed your age), workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted immediately when you delete your account |
+| Account (including the time you confirmed your age), workspaces, AI settings (including the chosen character) and last reported status, per-AI activity totals (task count and day streak), keys you added | Deleted from the Service immediately when you delete your account |
 | Usage, approval requests, activity log | 7 days (during the beta) |
-| Past work logs reported by each AI (note, start and end times, end status, and the AI's own result text) | 90 days from the end, or from the start if no end was reported. Logs of workspaces you own are in your account export and are deleted immediately with your account; logs of a workspace someone else owns stay there |
+| Past work logs reported by each AI (note, start and end times, end status, and the AI's own result text) | 90 days from the end, or from the start if no end was reported. Logs of workspaces you own are in your account export and are deleted from the Service immediately with your account; logs of a workspace someone else owns stay there |
 | Sign-in sessions | Expire after 30 days; expired ones are removed by a regular clean-up |
 | Refused sign-up records (provider name, type of refusal, risk score and reason codes) | 7 days |
 | Account deletion records (a salted hash of the user ID and the number of workspaces deleted with it) | 90 days, as proof of deletion |
 
-Deleting your account removes every workspace you own and everything in it in one step, and closes any live connections. It can't be undone.
+Deleting your account removes every workspace you own and everything in it from the Service in one step, and closes any live connections. It can't be undone. Copies in the automatic backups we keep in case of a failure are not removed right away; they go as those backups expire one after another.
 
 ## 3. Sharing and processors
 

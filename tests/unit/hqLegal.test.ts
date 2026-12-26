@@ -128,3 +128,11 @@ it('announces the same date, changes and contact in both languages', () => {
   assert.equal(POLICY_NOTICE_COPY.ko.changes.length, POLICY_NOTICE_COPY.en.changes.length);
   for (const lang of ['ko', 'en'] as const) assert.match(POLICY_NOTICE_COPY[lang].until, /raymond@ainvtry\.com/);
 });
+
+it('does not promise that backups are erased at once', () => {
+  for (const [name, backup] of [['PRIVACY_POLICY.ko', /자동 백업/], ['PRIVACY_POLICY.en', /automatic backups/], ['TERMS_OF_SERVICE.ko', /자동 백업/], ['TERMS_OF_SERVICE.en', /automatic backups/]] as const) {
+    const text = readFileSync(`docs/legal/hq/2027-01-04/${name}.md`, 'utf8');
+    assert.match(text, backup, name);
+    assert.doesNotMatch(text, /즉시 파기/, name);
+  }
+});
