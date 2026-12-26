@@ -1067,8 +1067,15 @@ export function registerCalendarRoutes(router, deps) {
           /** @type {Set<string>} */
           let writableClosets;
           if (touchedItems || touchedOutfit || touchedStatus || checkAllForInactive) {
+            const prevOutfitId = existing.outfit_id ? Number(existing.outfit_id) : null;
+            const outfitChanged = touchedOutfit && nextOutfitId !== prevOutfitId;
+            // The outfit's clothes are taken when another outfit is linked, or when the entry only
+            // named an outfit so far. Clothes already stored in the entry stay as they are.
             const canUseOutfitItems =
-              Boolean(nextOutfitId) && !sentNonEmptyItemIds && !(touchedItems && !touchedOutfit);
+              Boolean(nextOutfitId) &&
+              !sentNonEmptyItemIds &&
+              !(touchedItems && !touchedOutfit) &&
+              (outfitChanged || prevItemIds.length === 0);
             const outfitRow = !canUseOutfitItems
               ? null
               : validatedOutfitRow && Number(validatedOutfitRow.id) === Number(nextOutfitId)

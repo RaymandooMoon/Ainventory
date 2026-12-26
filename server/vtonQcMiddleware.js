@@ -21,6 +21,10 @@ import {
 } from '../src/services/vton2DService.ts';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import { isAiConsentRequiredError } from './aiProcessingConsent.js';
+import {
+  commitOrPromoteVtonCache,
+  discardPendingVtonCache,
+} from './vton/cache.js';
 
 export const VISION_QC_MODEL = 'gemini-3.1-flash-lite';
 const VISION_QC_TIMEOUT_MS = 25000;
@@ -35,6 +39,13 @@ export const QC_FRONT_ONLY_NOTIFICATION_POPUP = Object.freeze({
   durationMs: 3000,
   messageKo: '일시적인 통신 오류로 정면 모습만 표시됩니다.',
   messageEn: 'Due to a temporary connection issue, only the front view is shown.',
+});
+
+const QC_SOFT_FAILURE_NOTIFICATION_POPUP = Object.freeze({
+  code: 'QC_SOFT_FAILURE_FALLBACK',
+  durationMs: 4000,
+  messageKo: '가방 위치 등 일부 표현이 다를 수 있어요. 결과를 확인해 주세요.',
+  messageEn: 'Some minor details like bag placement may differ. Please check the result.',
 });
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -678,6 +689,16 @@ export function validateSynthesizedVtonPayload(result) {
       frontCutoutDataUrl: null,
     };
   }
+  if (decoded.width < 64 || decoded.height < 64) {
+    return {
+      ok: false,
+      skipped: false,
+      frontValid: false,
+      failedAngles: [0],
+      reasons: ['image_too_small'],
+      frontCutoutDataUrl: null,
+    };
+  }
 
   if (isTurnaround) {
     const slicedPanels = sliceTurnaroundPanelsInServerBuffer(
@@ -843,6 +864,34 @@ const EXPECTED_FACING_BY_ANGLE = Object.freeze({
   315: ['front_left'],
 });
 
+const VISION_VERDICT_TEXT_FIELDS = [
+  'noseAndToesImageDirection',
+  'facingDirection',
+  'bagObservedImageSide',
+  'defectCode',
+];
+const VISION_VERDICT_FLAG_FIELDS = [
+  'orientationValid',
+  'isRearNotFront',
+  'torsoBodyRotated',
+  'bagSideValid',
+  'armpitTuckDetected',
+  'strapMatchesSpec',
+  'outfitConsistent',
+  'hasTextOrLabels',
+  'hallucinatedOuterwear',
+];
+
+/** True only when every required field of the response schema is present with its type. */
+export function isCompleteVisionQcVerdict(verdict) {
+  if (!verdict || typeof verdict !== 'object' || Array.isArray(verdict)) return false;
+  return (
+    VISION_VERDICT_TEXT_FIELDS.every(
+      (key) => typeof verdict[key] === 'string' && verdict[key].trim() !== ''
+    ) && VISION_VERDICT_FLAG_FIELDS.every((key) => typeof verdict[key] === 'boolean')
+  );
+}
+
 /**
  * Pure deterministic server-side evaluator for Vision QC structured verdicts.
  * Prevents LLM boolean rubber-stamping (e.g. confusing anatomical-left with image-left at 45°)
@@ -976,6 +1025,105 @@ const SOFT_BAG_DEFECT_TOKENS = new Set([
   'bag_armpit_tuck',
   'bag_strap_mismatch',
 ]);
+
+const UNUSABLE_IMAGE_REASONS = new Set([
+  'invalid_image_data_url',
+  'invalid_image_payload',
+  'corrupt_png_image',
+  'corrupt_png',
+  'corrupt_non_png_image',
+  'image_too_small',
+]);
+
+function hasUnusableImageReason(reasons = []) {
+  if (!Array.isArray(reasons) || reasons.length === 0) return false;
+  return reasons.some((raw) => {
+    const token = String(raw || '').trim();
+    if (!token) return false;
+    const colonIdx = token.indexOf(':');
+    const code = colonIdx >= 0 ? token.slice(colonIdx + 1) : token;
+    return UNUSABLE_IMAGE_REASONS.has(code);
+  });
+}
+
+/**
+ * Verifies that a synthesized VTON result carries a usable, decodable raster image
+ * at least 64x64 pixels wide and tall.
+ * @param {any} result
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function inspectUsablePicture(result) {
+  const url =
+    typeof result === 'string'
+      ? result
+      : result && typeof result === 'object'
+        ? result.compositeImageUrl
+        : null;
+  const parsed = parseImageDataUrl(url);
+  if (!parsed) return { ok: false, reason: 'invalid_image_data_url' };
+  const dims = parseRasterHeaderDimensions(parsed.mimeType, parsed.buffer);
+  if (!dims) return { ok: false, reason: 'invalid_image_payload' };
+  if (dims.width < 64 || dims.height < 64) return { ok: false, reason: 'image_too_small' };
+  if (parsed.mimeType === 'image/png' && !decodePngBufferToRgba(parsed.buffer)) {
+    return { ok: false, reason: 'corrupt_png_image' };
+  }
+  return { ok: true, reason: null };
+}
+
+/**
+ * Converts a synthesized result with an unusable picture into the standard no-picture
+ * fallback payload so callers refund quota and avoid caching or displaying broken output.
+ * @param {any} result
+ * @param {string | null} [reason]
+ */
+export function buildUnusablePictureFallback(result, reason) {
+  const base = result && typeof result === 'object' ? result : {};
+  return {
+    ...base,
+    ok: true,
+    provider: 'flatlay-fallback',
+    geminiUsed: false,
+    fallbackToFlatLay: true,
+    compositeImageUrl: null,
+    baseModelImageUrl: null,
+    ...(base.panelImages !== undefined ? { panelImages: null } : {}),
+    qcStatus: 'sheet_unreadable',
+    qcPassed: false,
+    qcAttempts: 1,
+    qcReasons: [reason || 'invalid_image_payload'],
+    failedAngles: [],
+    frontOnlyDegraded: false,
+    fallbackReason: 'sheet_unreadable',
+  };
+}
+
+/**
+ * Drops an unusable optional baseModelImageUrl while keeping a valid composite image intact.
+ * @param {any} result
+ * @returns {{ result: any, droppedBase: boolean }}
+ */
+export function stripUnusableBasePicture(result) {
+  if (!result || typeof result !== 'object' || !result.baseModelImageUrl) {
+    return { result, droppedBase: false };
+  }
+  if (result.baseModelImageUrl === result.compositeImageUrl) {
+    return { result, droppedBase: false };
+  }
+  if (inspectUsablePicture(result.baseModelImageUrl).ok) {
+    return { result, droppedBase: false };
+  }
+  return {
+    result: {
+      ...result,
+      baseModelImageUrl: null,
+    },
+    droppedBase: true,
+  };
+}
+
+function isUsableImageForFallback(url) {
+  return inspectUsablePicture(url).ok;
+}
 
 /**
  * Returns true ONLY when every Vision QC failure reason is a non-fatal bag-placement nuance
@@ -1274,21 +1422,7 @@ export async function runGeminiVisionAngleQc({
           'One of: none, front_face_in_rear_view, reversed_horizontal_facing, head_only_turn, wrong_orientation, wrong_bag_side, bag_armpit_tuck, bag_strap_mismatch, hallucinated_outerwear, outfit_mismatch, cropped_body, text_overlay_in_image',
       },
     },
-    required: [
-      'noseAndToesImageDirection',
-      'facingDirection',
-      'orientationValid',
-      'isRearNotFront',
-      'torsoBodyRotated',
-      'bagObservedImageSide',
-      'bagSideValid',
-      'armpitTuckDetected',
-      'strapMatchesSpec',
-      'outfitConsistent',
-      'hasTextOrLabels',
-      'hallucinatedOuterwear',
-      'defectCode',
-    ],
+    required: [...VISION_VERDICT_TEXT_FIELDS, ...VISION_VERDICT_FLAG_FIELDS],
   };
 
   const invokeVisionQc = async (anchorToAttach, callTimeoutMs) => {
@@ -1354,6 +1488,17 @@ export async function runGeminiVisionAngleQc({
         hasEquippedTopMid,
         anatomy,
       });
+      if (evaluated.ok && !isCompleteVisionQcVerdict(verdict)) {
+        // An answer with missing or wrongly typed fields cannot pass a picture: handled like an empty answer.
+        if (canonicalAngle !== 0) {
+          return {
+            ok: false,
+            skipped: false,
+            reasons: [`${canonicalAngle}:vision_qc_incomplete_response`],
+          };
+        }
+        return { ok: true, skipped: true, reasons: [] };
+      }
       return {
         ok: evaluated.ok,
         skipped: false,
@@ -1484,6 +1629,34 @@ function resolveEffectiveQcAttemptLimit(baseParams, maxAttempts) {
 }
 
 /**
+ * True when only looking at the picture can tell whether it is right: a side view, a bag that has to hang on the
+ * right side, or a top without anything over it. A picture that a job stored has not been looked at yet.
+ * @param {any} result
+ * @param {any} [baseParams]
+ */
+export function needsVisionCheck(result, baseParams = {}) {
+  const angle = Number(baseParams.viewAngleDeg);
+  if (!baseParams.turnaroundSheet && Number.isFinite(angle) && angle !== 0) return true;
+  if (baseParams.turnaroundSheet) return false;
+  const slots = Array.isArray(result?.equippedSlots) ? result.equippedSlots : [];
+  if (result?.hasEquippedBag || slots.includes('accessory')) return true;
+  const hasOuter =
+    typeof result?.hasEquippedOuter === 'boolean'
+      ? result.hasEquippedOuter
+      : slots.length === 0 || slots.includes('outer') || slots.includes('outer_mid');
+  const hasTopMid =
+    typeof result?.hasEquippedTopMid === 'boolean' ? result.hasEquippedTopMid : slots.includes('top_mid');
+  return !hasOuter && !hasTopMid && ['top', 'onepiece', 'dress'].some((slot) => slots.includes(slot));
+}
+
+/** A picture that was kept with a warning keeps it: it may not come back as a clean pass. */
+function cachedSoftWarning(result) {
+  return Boolean(
+    result.softQcFailure || result.qcStatus === 'passed_soft_bag_tolerance' || result.notificationPopup
+  );
+}
+
+/**
  * Checks whether a cached VTON result passes the same server-side QC gate that
  * `createVtonQcMiddleware` applies on attempt 1, without retrying or mutating cache.
  * @param {any} result
@@ -1494,6 +1667,13 @@ export function evaluateCachedVtonQc(result, baseParams = {}, maxAttempts) {
   if (!result || !result.geminiUsed || result.provider === 'flatlay-fallback' || !result.compositeImageUrl) {
     return { accepted: false, qcFields: null };
   }
+  if (
+    result.cacheCheckLevel !== 'vision' &&
+    !baseParams.skipVisionQc &&
+    needsVisionCheck(result, baseParams)
+  ) {
+    return { accepted: false, qcFields: null };
+  }
   const { isSingleShot4x2Sheet, effectiveAttemptLimit } = resolveEffectiveQcAttemptLimit(
     baseParams,
     maxAttempts
@@ -1502,6 +1682,12 @@ export function evaluateCachedVtonQc(result, baseParams = {}, maxAttempts) {
     result.handedness || baseParams.handedness,
     'right'
   );
+
+  if (cachedSoftWarning(result)) {
+    return validateSynthesizedVtonPayload(result).ok
+      ? { accepted: true, qcFields: { effectiveBagHandedness, qcAttempts: 1, failedAngles: [] } }
+      : { accepted: false, qcFields: null };
+  }
 
   if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
     const parsedFast = parseImageDataUrl(result.compositeImageUrl);
@@ -1598,6 +1784,7 @@ export function createVtonQcMiddleware({
       res.on('close', handleClientClose);
     }
 
+    let activePendingResult = null;
     try {
       // 할당량 차감 중 이미 연결이 끊어졌으면 close 리스너가 놓치므로 바로 중단한다.
       if (isClientDisconnected()) {
@@ -1662,17 +1849,24 @@ export function createVtonQcMiddleware({
           (hadFrontBagFailure && attempt >= 2);
         const result = await synthesizeLook({
           ...baseParams,
+          deferCacheWrite: true,
+          cacheCommitOwner: 'direct',
           forceRefresh: attempt > 1 ? true : Boolean(baseParams.forceRefresh),
           ...(escalateToFallbackModel ? { preferFallbackModel: true } : {}),
           ...(correctionHint ? { qcCorrectionHint: correctionHint } : {}),
         });
+        activePendingResult = result;
         if (isAborted()) {
+          discardPendingVtonCache(activePendingResult, { owner: 'direct' });
+          activePendingResult = null;
           return undefined;
         }
         lastResult = result;
 
         // Pass through immediate non-Gemini flatlay fallbacks without retrying or logging QC errors
         if (!result?.geminiUsed || result.provider === 'flatlay-fallback' || !result.compositeImageUrl) {
+          discardPendingVtonCache(activePendingResult, { owner: 'direct' });
+          activePendingResult = null;
           res.locals.vtonResult = {
             ...result,
             qcStatus: 'skipped_fallback',
@@ -1687,15 +1881,19 @@ export function createVtonQcMiddleware({
         // Because single-shot mode never retries or evicts cache, verify raster header dimensions in <1ms
         // instead of running ~1-2s of pure-JS 4.1M-pixel PNG decoding, 8-panel slicing, and front PNG re-encoding.
         if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
-          const parsedFast = parseImageDataUrl(result.compositeImageUrl);
-          const fastDims = parsedFast
-            ? parseRasterHeaderDimensions(parsedFast.mimeType, parsedFast.buffer)
-            : null;
-          if (fastDims && fastDims.width >= 64 && fastDims.height >= 64) {
+          const usableCheck = inspectUsablePicture(result);
+          if (usableCheck.ok) {
+            const { result: checkedResult, droppedBase } = stripUnusableBasePicture(result);
+            await commitOrPromoteVtonCache(result, {
+              owner: 'direct',
+              level: 'vision',
+              excludeKinds: droppedBase ? ['base'] : [],
+            });
+            activePendingResult = null;
             res.locals.vtonResult = {
-              ...result,
+              ...checkedResult,
               effectiveBagHandedness: normalizeHandedness(
-                result.handedness || baseParams.handedness,
+                checkedResult.handedness || baseParams.handedness,
                 'right'
               ),
               qcStatus: 'single_shot_budget_pass',
@@ -1707,38 +1905,25 @@ export function createVtonQcMiddleware({
             };
             return next();
           }
-          // 크기조차 읽을 수 없는 깨진 그림은 통과시키지 않고 캐시에서도 지운다.
-          if (parsedFast && !fastDims) {
-            if (typeof invalidateCache === 'function' && result.cacheKey) {
-              try {
-                await invalidateCache(result.cacheKey);
-              } catch (err) {
-                console.warn(
-                  '[VTON QC] Failed to invalidate cache entry:',
-                  err?.message || err
-                );
-              }
+          // 형식이 잘못됐거나 깨졌거나 너무 작은 그림은 캐시에서 지우고 그림 없음으로 돌려준다.
+          discardPendingVtonCache(result, { owner: 'direct' });
+          activePendingResult = null;
+          const unusableReason = usableCheck.reason || 'invalid_image_payload';
+          if (typeof invalidateCache === 'function' && result.cacheKey) {
+            try {
+              await invalidateCache(result.cacheKey);
+            } catch (err) {
+              console.warn(
+                '[VTON QC] Failed to invalidate cache entry:',
+                err?.message || err
+              );
             }
-            if (isAborted()) {
-              return undefined;
-            }
-            res.locals.vtonResult = {
-              ...result,
-              provider: 'flatlay-fallback',
-              geminiUsed: false,
-              compositeImageUrl: null,
-              baseModelImageUrl: null,
-              ...(result.panelImages !== undefined ? { panelImages: null } : {}),
-              qcStatus: 'sheet_unreadable',
-              qcPassed: false,
-              qcAttempts: 1,
-              qcReasons: ['invalid_image_payload'],
-              failedAngles: [],
-              frontOnlyDegraded: false,
-              fallbackReason: 'sheet_unreadable',
-            };
-            return next();
           }
+          if (isAborted()) {
+            return undefined;
+          }
+          res.locals.vtonResult = buildUnusablePictureFallback(result, unusableReason);
+          return next();
         }
 
         const report = validateSynthesizedVtonPayload(result);
@@ -1757,23 +1942,21 @@ export function createVtonQcMiddleware({
           typeof result.hasEquippedTopMid === 'boolean'
             ? result.hasEquippedTopMid
             : equippedList.includes('top_mid');
-        const needsNoOuterwearQc =
-          !hasEquippedOuterForQc &&
-          !hasEquippedTopMidForQc &&
-          (equippedList.includes('top') ||
-            equippedList.includes('onepiece') ||
-            equippedList.includes('dress'));
-
         // Run Multimodal Vision Orientation, Bag-Side, and No-Outerwear QC on all live non-0° angles
         // AND on 0° Master Anchor whenever a bag is equipped OR zero outerwear is equipped (so 0° NEVER
         // locks in a swapped-hand bag or hallucinated jacket over a standalone shirt!).
+        const hasVisionLevelCache = Boolean(
+          result.cached && result.cacheCheckLevel === 'vision'
+        );
+        const needsVisionQc = needsVisionCheck(result, baseParams);
         const shouldRunVisionQc =
           report.ok &&
           !baseParams.skipVisionQc &&
-          !result.cached &&
-          (isSingleNonZeroAngle ||
-            ((hasEquippedBagForQc || needsNoOuterwearQc) && !baseParams.turnaroundSheet)) &&
+          !hasVisionLevelCache &&
+          needsVisionQc &&
           (typeof visionQcImpl === 'function' || Boolean(getServerGeminiApiKey()));
+        // A check that was needed but gave no verdict (no key, timeout) leaves the picture at raster level.
+        let visionConfirmed = !needsVisionQc;
 
         if (shouldRunVisionQc) {
           // 비전 품질 검사 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
@@ -1805,6 +1988,7 @@ export function createVtonQcMiddleware({
           if (visionReport && 'verdict' in visionReport && visionReport.verdict) {
             lastVisionVerdict = visionReport.verdict;
           }
+          visionConfirmed = Boolean(visionReport?.ok) && !visionReport.skipped;
           if (visionReport && visionReport.ok === false) {
             report.ok = false;
             report.frontValid = false;
@@ -1823,24 +2007,61 @@ export function createVtonQcMiddleware({
         }
 
         if (report.ok) {
-          res.locals.vtonResult = {
-            ...result,
-            effectiveBagHandedness: normalizeHandedness(
-              result.handedness || baseParams.handedness,
-              'right'
-            ),
-            qcStatus: 'passed',
-            qcPassed: true,
-            qcAttempts: attempt,
-            qcReasons: [],
-            failedAngles: [],
-            frontOnlyDegraded: false,
-          };
+          const { result: checkedResult, droppedBase } = stripUnusableBasePicture(result);
+          const isCachedSoftWarning =
+            hasVisionLevelCache &&
+            Boolean(
+              checkedResult.softQcFailure ||
+                checkedResult.qcStatus === 'passed_soft_bag_tolerance' ||
+                checkedResult.notificationPopup
+            );
+          if (!hasVisionLevelCache) {
+            await commitOrPromoteVtonCache(result, {
+              owner: 'direct',
+              level: visionConfirmed ? 'vision' : 'raster',
+              excludeKinds: droppedBase ? ['base'] : [],
+            });
+          }
+          activePendingResult = null;
+          res.locals.vtonResult = isCachedSoftWarning
+            ? {
+                ...checkedResult,
+                effectiveBagHandedness: normalizeHandedness(
+                  checkedResult.handedness || baseParams.handedness,
+                  'right'
+                ),
+                qcAttempts: attempt,
+                failedAngles: [],
+                ...(checkedResult.notificationPopup
+                  ? { notificationPopup: { ...checkedResult.notificationPopup } }
+                  : {}),
+              }
+            : {
+                ...checkedResult,
+                effectiveBagHandedness: normalizeHandedness(
+                  checkedResult.handedness || baseParams.handedness,
+                  'right'
+                ),
+                qcStatus: 'passed',
+                qcPassed: true,
+                qcAttempts: attempt,
+                qcReasons: [],
+                failedAngles: [],
+                frontOnlyDegraded: false,
+              };
           return next();
         }
 
+        if (attempt < effectiveAttemptLimit) {
+          discardPendingVtonCache(result, { owner: 'direct' });
+          activePendingResult = null;
+        }
+
         const willPassSingleShotBudget =
-          isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && Boolean(result.compositeImageUrl);
+          isSingleShot4x2Sheet &&
+          effectiveAttemptLimit === 1 &&
+          Boolean(result.compositeImageUrl) &&
+          !hasUnusableImageReason(report?.reasons);
 
         // Invalidate broken sheet/angle in server cache before retrying so defective images are never reused.
         // Skip invalidation for single-shot 4x2 budget passes so cached sheets remain reusable at $0 cost.
@@ -1874,14 +2095,25 @@ export function createVtonQcMiddleware({
           bagCarryStyle: lastResult.bagCarryStyle ?? null,
         })
       ) {
-        res.locals.vtonResult = {
-          ...lastResult,
+        const { result: checkedLast, droppedBase } = stripUnusableBasePicture(lastResult);
+        const softBagWarning = {
           qcStatus: 'passed_soft_bag_tolerance',
           qcPassed: true,
-          qcAttempts: effectiveAttemptLimit,
           qcReasons: lastReport.reasons || [],
-          failedAngles: [],
           frontOnlyDegraded: false,
+        };
+        await commitOrPromoteVtonCache(lastResult, {
+          owner: 'direct',
+          level: 'vision',
+          qcWarning: softBagWarning,
+          excludeKinds: droppedBase ? ['base'] : [],
+        });
+        activePendingResult = null;
+        res.locals.vtonResult = {
+          ...checkedLast,
+          ...softBagWarning,
+          qcAttempts: effectiveAttemptLimit,
+          failedAngles: [],
         };
         return next();
       }
@@ -1889,11 +2121,24 @@ export function createVtonQcMiddleware({
       // Cost-safe single-shot 4x2 Nano Banana 3 sheet: return the generated 8-panel sheet
       // directly so the client slices all 8 angles locally at $0 extra API cost instead of triggering
       // paid retries or single-angle rescue calls.
-      if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && lastResult?.compositeImageUrl) {
+      if (
+        isSingleShot4x2Sheet &&
+        effectiveAttemptLimit === 1 &&
+        lastResult?.compositeImageUrl &&
+        !hasUnusableImageReason(lastReport?.reasons) &&
+        isUsableImageForFallback(lastResult.compositeImageUrl)
+      ) {
+        const { result: checkedLast, droppedBase } = stripUnusableBasePicture(lastResult);
+        await commitOrPromoteVtonCache(lastResult, {
+          owner: 'direct',
+          level: 'vision',
+          excludeKinds: droppedBase ? ['base'] : [],
+        });
+        activePendingResult = null;
         res.locals.vtonResult = {
-          ...lastResult,
+          ...checkedLast,
           effectiveBagHandedness: normalizeHandedness(
-            lastResult.handedness || baseParams.handedness,
+            checkedLast.handedness || baseParams.handedness,
             'right'
           ),
           qcStatus: 'single_shot_budget_pass',
@@ -1903,6 +2148,19 @@ export function createVtonQcMiddleware({
           failedAngles: [],
           frontOnlyDegraded: false,
         };
+        return next();
+      }
+      if (
+        isSingleShot4x2Sheet &&
+        effectiveAttemptLimit === 1 &&
+        hasUnusableImageReason(lastReport?.reasons)
+      ) {
+        discardPendingVtonCache(lastResult, { owner: 'direct' });
+        activePendingResult = null;
+        res.locals.vtonResult = buildUnusablePictureFallback(
+          lastResult,
+          lastReport?.reasons?.[0] || 'invalid_image_payload'
+        );
         return next();
       }
 
@@ -1946,15 +2204,19 @@ export function createVtonQcMiddleware({
       }
 
       let positiveOnlyImageUrl = bestFrontCutoutUrl;
+      let singleRescuePassed = false;
+      let softFallbackReasons = null;
+      const isSingleFrontRequest =
+        !baseParams.turnaroundSheet && Number(baseParams.viewAngleDeg ?? 0) === 0;
+      const lastFailureIsSoft = isOnlySoftBagQcFailure(lastReport?.reasons);
       const isHallucinatedOuterwearSingleFront =
-        !baseParams.turnaroundSheet &&
-        Number(baseParams.viewAngleDeg ?? 0) === 0 &&
+        isSingleFrontRequest &&
         Array.isArray(lastReport?.reasons) &&
         lastReport.reasons.some((r) => String(r).includes('hallucinated_outerwear'));
 
       // If even 0° inside all sheets failed, request one dedicated 0° front single portrait rescue.
-      // Skip the un-QC'd 4th call when 0° already failed strictly on hallucinated_outerwear.
-      if (!positiveOnlyImageUrl && !isHallucinatedOuterwearSingleFront) {
+      // Single-front requests skip the un-QC'd rescue call: hard fails refund, soft fails warn directly.
+      if (!positiveOnlyImageUrl && !isHallucinatedOuterwearSingleFront && !isSingleFrontRequest) {
         // 정면 복구 합성 호출 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
         if (assertLiveConsent) {
           await assertLiveConsent();
@@ -1969,6 +2231,8 @@ export function createVtonQcMiddleware({
             turnaroundSheet: false,
             forceRefresh: true,
             skipCacheWrite: true,
+            deferCacheWrite: true,
+            cacheCommitOwner: 'direct',
             profile: {
               ...(baseParams.profile || {}),
               viewAngleDeg: 0,
@@ -1985,8 +2249,18 @@ export function createVtonQcMiddleware({
               layout: 'single',
               viewAngleDeg: 0,
             });
-            positiveOnlyImageUrl =
-              singleQc.frontCutoutDataUrl || singleRescue.compositeImageUrl;
+            if (singleQc.ok && singleQc.frontValid) {
+              positiveOnlyImageUrl =
+                singleQc.frontCutoutDataUrl || singleRescue.compositeImageUrl;
+              singleRescuePassed = true;
+            } else if (
+              singleQc.frontValid &&
+              singleQc.frontCutoutDataUrl &&
+              isOnlySoftBagQcFailure(singleQc.reasons)
+            ) {
+              positiveOnlyImageUrl = singleQc.frontCutoutDataUrl;
+              softFallbackReasons = singleQc.reasons;
+            }
           }
         } catch (err) {
           // 동의 철회 오류는 폴백으로 숨기지 않고 그대로 전달한다.
@@ -2036,8 +2310,11 @@ export function createVtonQcMiddleware({
               }
             }
           }
+        } else if (lastFailureIsSoft && isUsableImageForFallback(lastResult?.compositeImageUrl)) {
+          positiveOnlyImageUrl = lastResult.compositeImageUrl;
+          softFallbackReasons = lastReport?.reasons || [];
         } else {
-          positiveOnlyImageUrl = lastResult?.compositeImageUrl || null;
+          positiveOnlyImageUrl = null;
         }
       }
 
@@ -2054,10 +2331,12 @@ export function createVtonQcMiddleware({
           fallbackView: 'flatlay-fallback',
           qcStatus: 'failed_fallback_flatlay',
           qcPassed: false,
-          qcAttempts: attemptLimit,
+          qcAttempts: effectiveAttemptLimit,
           qcReasons: lastReport?.reasons || ['qc_validation_failed'],
           failedAngles: lastReport?.failedAngles || [0],
-          fallbackReason: 'qc_validation_failed',
+          fallbackReason: hasUnusableImageReason(lastReport?.reasons)
+            ? 'sheet_unreadable'
+            : 'qc_validation_failed',
         };
         return next();
       }
@@ -2068,6 +2347,28 @@ export function createVtonQcMiddleware({
         bagCarryStyle: lastResult?.bagCarryStyle ?? null,
       });
 
+      const isSoftSingleFrontFallback = Boolean(softFallbackReasons && !singleRescuePassed);
+      const softFallbackWarning = isSoftSingleFrontFallback
+        ? {
+            qcStatus: 'fallback_positive_only',
+            qcPassed: false,
+            softQcFailure: true,
+            fallbackReason: 'qc_soft_failure_fallback',
+            fallbackView: 'positive-only',
+            frontOnlyDegraded: true,
+            qcReasons: softFallbackReasons || lastReport?.reasons || ['qc_validation_failed'],
+            notificationPopup: { ...QC_SOFT_FAILURE_NOTIFICATION_POPUP },
+          }
+        : null;
+      if (isSoftSingleFrontFallback && activePendingResult === lastResult) {
+        await commitOrPromoteVtonCache(lastResult, {
+          owner: 'direct',
+          level: 'vision',
+          qcWarning: softFallbackWarning,
+          excludeKinds: ['base'],
+        });
+        activePendingResult = null;
+      }
       res.locals.vtonResult = {
         ...lastResult,
         ok: true,
@@ -2080,11 +2381,18 @@ export function createVtonQcMiddleware({
         fallbackView: 'positive-only',
         qcStatus: 'fallback_positive_only',
         qcPassed: false,
-        qcAttempts: attemptLimit,
-        qcReasons: lastReport?.reasons || ['qc_validation_failed'],
+        qcAttempts: effectiveAttemptLimit,
+        qcReasons: softFallbackReasons || lastReport?.reasons || ['qc_validation_failed'],
         failedAngles: lastReport?.failedAngles || [0],
-        fallbackReason: 'qc_front_only_fallback',
-        notificationPopup: { ...QC_FRONT_ONLY_NOTIFICATION_POPUP },
+        fallbackReason: isSoftSingleFrontFallback
+          ? 'qc_soft_failure_fallback'
+          : 'qc_front_only_fallback',
+        ...(isSoftSingleFrontFallback ? { softQcFailure: true } : {}),
+        notificationPopup: {
+          ...(isSoftSingleFrontFallback
+            ? QC_SOFT_FAILURE_NOTIFICATION_POPUP
+            : QC_FRONT_ONLY_NOTIFICATION_POPUP),
+        },
       };
       return next();
     } catch (err) {
@@ -2093,6 +2401,10 @@ export function createVtonQcMiddleware({
       }
       return next(err);
     } finally {
+      if (activePendingResult) {
+        discardPendingVtonCache(activePendingResult, { owner: 'direct' });
+        activePendingResult = null;
+      }
       if (typeof res?.off === 'function') {
         res.off('close', handleClientClose);
       } else if (typeof res?.removeListener === 'function') {

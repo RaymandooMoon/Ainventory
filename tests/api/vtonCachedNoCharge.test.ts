@@ -84,7 +84,7 @@ await ensureClosetSchemaAndBackfill(db);
 const quotaMod = await import('../../server/aiQuotaService.js');
 const {
   MAX_VTON_NO_PICTURE_REFUNDS_PER_DAY,
-  checkAndConsumeAiQuota,
+  REPEATED_REQUEST_WINDOW_MS, claimRepeatedAiRequest, checkAndConsumeAiQuota,
   ensureAiQuotaTable,
   getUserAiQuotaSnapshot,
 } = quotaMod;
@@ -99,6 +99,7 @@ const { createVtonRouter } = routerMod;
 const cacheMod = await import('../../server/vton/cache.js');
 const { setCacheEntry } = cacheMod;
 
+const { evaluateCachedVtonQc } = await import('../../server/vtonQcMiddleware.js');
 const synthMod = await import('../../server/vton/synthesize.js');
 const { resolveVtonCacheKeys } = synthMod;
 
@@ -279,6 +280,37 @@ after(async () => {
 });
 
 describe('vtonCachedNoCharge api', () => {
+  test('0: a request sent again after a broken connection costs one try, once, and only for the same picture', async () => {
+    const baseUrl = await startRouterServer();
+    const user = await seedConsentedMember('ask_twice', { heightCm: 171 });
+    const askId = crypto.randomUUID();
+    const look = { askId, ...makeLookPayload('Asked Tee', { forceRefresh: true }) };
+    const used = async () => (await getVtonQuota(user.userId)).used;
+
+    assert.equal((await postJson(baseUrl, '/api/vton/synthesize', user.token, look)).status, 200);
+    assert.equal(await used(), 1);
+    assert.equal((await postJson(baseUrl, '/api/vton/synthesize', user.token, look)).status, 200);
+    assert.equal(await used(), 1);
+    const third = await postJson(baseUrl, '/api/vton/synthesize', user.token, look);
+    assert.equal(third.status === 429 ? 2 : await used(), 2);
+
+    const other = await seedConsentedMember('ask_other', { heightCm: 172 });
+    await postJson(baseUrl, '/api/vton/synthesize', other.token, look);
+    await postJson(baseUrl, '/api/vton/synthesize', other.token, { askId, ...makeLookPayload('Another Tee') });
+    assert.equal((await getVtonQuota(other.userId)).used, 2);
+  });
+
+  test('0b: the free repeat ends after five minutes', async () => {
+    const user = await seedConsentedMember('ask_late', { heightCm: 173 });
+    const requestId = `ask.${crypto.randomUUID()}.x`;
+    const base = { userId: user.userId, feature: 'vton_synthesize', requestId };
+    const start = Date.now();
+    await checkAndConsumeAiQuota(db, { ...base, role: 'member', subscriptionTier: 'free', units: 1, nowMs: start });
+    assert.equal(await claimRepeatedAiRequest(db, { ...base, nowMs: start + REPEATED_REQUEST_WINDOW_MS + 1 }), false);
+    assert.equal(await claimRepeatedAiRequest(db, { ...base, nowMs: start + 1000 }), true);
+    assert.equal(await claimRepeatedAiRequest(db, { ...base, nowMs: start + 2000 }), false);
+  });
+
   test('1: direct route serves real cache hit without touching quota, even at zero tries left', async () => {
     const baseUrl = await startRouterServer();
     const user = await seedConsentedMember('direct_real', { heightCm: 175 });
@@ -513,6 +545,77 @@ describe('vtonCachedNoCharge api', () => {
     assert.equal(refusedAtZero.status, 429);
     assert.equal(refusedAtZero.body.code, 'DAILY_VTON_QUOTA_EXCEEDED');
     assert.equal(providerCalls, callsBefore + 2);
+    // The job lane looks the same picture up before the quota: it may not hand the broken one out either.
+    const refusedJob = await postJson(baseUrl, '/api/vton/jobs', user.token, look);
+    assert.equal(refusedJob.status, 429);
+    assert.equal(refusedJob.body.code, 'DAILY_VTON_QUOTA_EXCEEDED');
+  });
+
+  test('5b: a stored picture that nobody looked at takes the full check, and a warning stays with its picture', async () => {
+    const stored = (extra: Record<string, unknown>) => ({
+      ok: true,
+      provider: 'gemini-vton',
+      geminiUsed: true,
+      cached: true,
+      layout: 'single',
+      compositeImageUrl: sampleJpegDataUrl,
+      equippedSlots: ['top', 'outer', 'accessory'],
+      hasEquippedBag: true,
+      ...extra,
+    });
+    // A job stores without looking; a bag, a side view or a bare top can only be judged by looking.
+    assert.equal(evaluateCachedVtonQc(stored({ cacheCheckLevel: 'raster' }), {}).accepted, false);
+    assert.equal(evaluateCachedVtonQc(stored({}), {}).accepted, false);
+    assert.equal(evaluateCachedVtonQc(stored({ cacheCheckLevel: 'vision' }), {}).accepted, true);
+    const plain = { hasEquippedBag: false, equippedSlots: ['top', 'outer'], cacheCheckLevel: 'raster' };
+    assert.equal(evaluateCachedVtonQc(stored(plain), {}).accepted, true);
+    assert.equal(evaluateCachedVtonQc(stored(plain), { viewAngleDeg: 90 }).accepted, false);
+    assert.equal(evaluateCachedVtonQc(stored({ ...plain, equippedSlots: ['top'] }), {}).accepted, false);
+    const warned = evaluateCachedVtonQc(
+      stored({ cacheCheckLevel: 'vision', qcStatus: 'passed_soft_bag_tolerance', softQcFailure: true }),
+      {}
+    );
+    assert.equal(warned.accepted, true);
+    assert.equal('qcStatus' in (warned.qcFields as object), false, 'the warning is not written over');
+
+    const baseUrl = await startRouterServer();
+    const user = await seedConsentedMember('stored_level', { heightCm: 171 });
+    const look = {
+      turnaroundSheet: false,
+      singleAngleRepair: true,
+      viewAngleDeg: 90,
+      slots: {
+        top: { name: 'Level Tee', category: 'top' },
+        outer: { name: 'Level Coat', category: 'outer' },
+        accessory: { name: 'Level Bag', category: 'accessory' },
+      },
+    };
+    const first = await postJson(baseUrl, '/api/vton/synthesize', user.token, look);
+    assert.equal(first.status, 200);
+    const cacheKey = String(first.body.cacheKey || '');
+    const put = (extra: Record<string, unknown>) =>
+      setCacheEntry(cacheKey, {
+        kind: 'combo',
+        model: 'mock-model',
+        dataUrl: sampleJpegDataUrl,
+        nativeAlpha: false,
+        ...extra,
+      });
+    await put({
+      checkLevel: 'vision',
+      qcWarning: { qcStatus: 'passed_soft_bag_tolerance', qcPassed: true, softQcFailure: true },
+    });
+    const before = await getVtonQuota(user.userId);
+    const looked = await postJson(baseUrl, '/api/vton/synthesize', user.token, look);
+    assert.equal(looked.body.cached, true);
+    assert.equal(looked.body.softQcFailure, true);
+    assert.equal(looked.body.qcStatus, 'passed_soft_bag_tolerance');
+    assert.deepEqual(await getVtonQuota(user.userId), before, 'handed out before the quota');
+
+    await put({ checkLevel: 'raster' });
+    await exhaustFreeQuota(user.userId);
+    const unseen = await postJson(baseUrl, '/api/vton/synthesize', user.token, look);
+    assert.equal(unseen.status, 429, 'not handed out before somebody looked at it');
   });
 
   test('6: injected synthesizer cache-hit refunds exempt from daily cap while QC rejects and forceRefresh still charge', async () => {

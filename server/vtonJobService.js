@@ -13,6 +13,11 @@ import {
   refundAiQuotaUnit,
 } from './aiQuotaService.js';
 import { isAiConsentRequiredError } from './aiProcessingConsent.js';
+import {
+  buildUnusablePictureFallback,
+  inspectUsablePicture,
+  stripUnusableBasePicture,
+} from './vtonQcMiddleware.js';
 
 const initializedDbs = new WeakSet();
 const jobBus = new EventEmitter();
@@ -240,6 +245,11 @@ export async function getVtonJobById(db, jobId) {
   return serializeJobRow(row);
 }
 
+/**
+ * @param {any} db
+ * @param {string} jobId
+ * @param {{ status?: string, progressPct?: number, stageLabel?: string, result?: any, errorMessage?: string | null, quotaRefunded?: boolean }} patch
+ */
 export async function updateVtonJobState(
   db,
   jobId,
@@ -423,29 +433,43 @@ export async function enqueueVtonJob(
         throw new Error(String(result?.error || '가상 피팅 이미지를 생성하지 못했어요.'));
       }
 
-      const noPictureFallback = isNoPictureVtonResult(result);
+      let checkedResult = result;
+      if (!isNoPictureVtonResult(checkedResult)) {
+        const pictureCheck = inspectUsablePicture(checkedResult);
+        if (!pictureCheck.ok) {
+          checkedResult = buildUnusablePictureFallback(checkedResult, pictureCheck.reason);
+        } else {
+          checkedResult = stripUnusableBasePicture(checkedResult).result;
+        }
+      }
+
+      const noPictureFallback = isNoPictureVtonResult(checkedResult);
       let refunded = false;
       if (noPictureFallback) {
         refunded = await refundJobQuotaOnce(
-          String(result.fallbackReason || result.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
+          String(
+            checkedResult.fallbackReason || checkedResult.qcStatus || 'vton_flatlay_fallback'
+          ).slice(0, 120)
         );
       }
 
       const finalQuotaCharged =
-        typeof result.quotaCharged === 'boolean' ? result.quotaCharged : cleanQuotaUnits > 0;
+        typeof checkedResult.quotaCharged === 'boolean'
+          ? checkedResult.quotaCharged
+          : cleanQuotaUnits > 0;
       const finalResult = noPictureFallback
         ? {
-            ...result,
+            ...checkedResult,
             quotaCharged: finalQuotaCharged,
             quotaRefunded: refunded,
             ...(quotaRefundSkippedReason ? { quotaRefundSkippedReason } : {}),
           }
-        : result;
+        : checkedResult;
       // Preserve refund outcome already applied on a late cache hit.
       const effectiveQuotaRefunded = noPictureFallback
         ? refunded
-        : typeof result.quotaRefunded === 'boolean'
-          ? result.quotaRefunded
+        : typeof checkedResult.quotaRefunded === 'boolean'
+          ? checkedResult.quotaRefunded
           : false;
 
       await updateVtonJobState(db, jobId, {
