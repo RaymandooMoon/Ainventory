@@ -8,6 +8,16 @@ import {
   FALLBACK_PUBLIC_HQ_STATE,
   normalizeUnifiedLeaders,
 } from './devHqCopy';
+import {
+  describeStoredCommand,
+  type ChairmanCommandReply,
+  type ChairmanCommandResult,
+} from './chairmanCommandResult';
+import {
+  createHqRequestGate,
+  focusActorFromDialogue,
+  getHudModeToggleState,
+} from './devHqHelpers';
 import type {
   DevHqCameraZone,
   DevHqLocale,
@@ -49,6 +59,7 @@ import './devHq.css';
 const CbtFloatingCloudWidget = lazy(() => import('../components/CbtFloatingCloudWidget.tsx'));
 
 const OPACITY_PRESETS = [100, 80, 50, 25] as const;
+const LOGIN_TIMEOUT_MS = 15_000;
 
 function detectInitialLocale(): DevHqLocale {
   // Deterministic Korean default for Chairman & SSR/E2E parity (explicit EN/KO HUD switch available)
@@ -130,6 +141,7 @@ export const DevHqApp: React.FC = () => {
   const localeRef = useRef<DevHqLocale>(locale);
   const selectedIdRef = useRef<string>(selectedActorId);
   const chairmanTokenRef = useRef<string>('');
+  const [requestGate] = useState(createHqRequestGate);
   const isInitialMobile = typeof window !== 'undefined' && window.innerWidth < 768;
   const cameraRef = useRef<OfficeSimCamera>({
     x: 0,
@@ -183,6 +195,9 @@ export const DevHqApp: React.FC = () => {
 
   const fetchHqState = useCallback(
     async (tokenOverride?: string, signal?: AbortSignal): Promise<boolean> => {
+      // Only a sign-in passes a token of its own; every other read is a poll and waits for it.
+      const seq = requestGate.begin(tokenOverride !== undefined ? 'login' : 'poll');
+      if (seq === null) return false;
       const activeToken =
         tokenOverride !== undefined ? tokenOverride : chairmanTokenRef.current;
       const stateHeaders: Record<string, string> = { Accept: 'application/json' };
@@ -195,9 +210,11 @@ export const DevHqApp: React.FC = () => {
           headers: stateHeaders,
           signal,
         });
-        if (!stateRes.ok || signal?.aborted) return false;
+        if (!stateRes.ok || signal?.aborted || !requestGate.isCurrent(seq)) {
+          return false;
+        }
         const stateJson = (await stateRes.json()) as DevHqStateResponseDto;
-        if (signal?.aborted) return false;
+        if (signal?.aborted || !requestGate.isCurrent(seq)) return false;
         setHqData(stateJson);
 
         const unified = normalizeUnifiedLeaders(stateJson.executives, stateJson.departments);
@@ -218,23 +235,33 @@ export const DevHqApp: React.FC = () => {
         if (activeToken && stateJson.chairmanAuthenticated) {
           minHeaders['X-Chairman-Token'] = activeToken;
         }
-        const minRes = await fetch('/api/dev-hq/minutes', {
-          credentials: 'include',
-          headers: minHeaders,
-          signal,
-        });
-        if (minRes.ok && !signal?.aborted) {
-          const minJson = (await minRes.json()) as { minutes?: DevHqMinutesItemDto[] };
-          if (!signal?.aborted && Array.isArray(minJson.minutes)) {
-            setMinutes(minJson.minutes);
+        try {
+          const minRes = await fetch('/api/dev-hq/minutes', {
+            credentials: 'include',
+            headers: minHeaders,
+            signal,
+          });
+          if (minRes.ok && !signal?.aborted && requestGate.isCurrent(seq)) {
+            const minJson = (await minRes.json()) as { minutes?: DevHqMinutesItemDto[] };
+            if (
+              !signal?.aborted &&
+              requestGate.isCurrent(seq) &&
+              Array.isArray(minJson.minutes)
+            ) {
+              setMinutes(minJson.minutes);
+            }
           }
+        } catch {
+          // The minutes failed to load; what /state said about the sign-in still stands.
         }
         return Boolean(stateJson.chairmanAuthenticated);
       } catch {
         return false;
+      } finally {
+        requestGate.end(seq);
       }
     },
-    []
+    [requestGate]
   );
 
   useEffect(() => {
@@ -312,6 +339,7 @@ export const DevHqApp: React.FC = () => {
 
   const copy = DEV_HQ_COPY[locale];
   const isKo = locale === 'ko';
+  const hudToggleState = getHudModeToggleState(skin, hudMode, isKo);
 
   const handleZoneSelect = (zone: DevHqCameraZone) => {
     setActiveZone(zone);
@@ -503,7 +531,11 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handleApplyChairmanToken = async (tok: string): Promise<boolean> => {
-    const unlocked = await fetchHqState(tok);
+    // Polling waits for this answer, so it must end even when the network hangs.
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), LOGIN_TIMEOUT_MS);
+    const unlocked = await fetchHqState(tok, controller.signal);
+    window.clearTimeout(timer);
     const verifiedToken = unlocked ? tok : '';
     chairmanTokenRef.current = verifiedToken;
     setChairmanToken(verifiedToken);
@@ -515,7 +547,7 @@ export const DevHqApp: React.FC = () => {
     directive: string;
     reportChannel: 'CEO_DIRECT_REPORT' | 'ALL_HANDS_MINUTES_REPORT';
     sendEmailNow: boolean;
-  }): Promise<{ ok: boolean; message: string }> => {
+  }): Promise<ChairmanCommandResult> => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -531,13 +563,7 @@ export const DevHqApp: React.FC = () => {
         headers,
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        emailStatus?: 'sent' | 'failed' | 'not_configured' | 'not_requested';
-        emailStatusRecorded?: boolean;
-        emailResult?: { delivered?: boolean };
-      };
+      const data = (await res.json()) as ChairmanCommandReply & { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
         return {
           ok: false,
@@ -547,38 +573,7 @@ export const DevHqApp: React.FC = () => {
       simRef.current = injectChairmanDirective(simRef.current, payload.directive);
       setUiSnapshot(simRef.current);
       await fetchHqState();
-      const emailStatus =
-        data.emailStatus ?? (data.emailResult?.delivered ? 'sent' : 'not_requested');
-      const baseLabelKo =
-        emailStatus === 'sent'
-          ? '메일 서비스가 접수함'
-          : emailStatus === 'failed'
-            ? '저장됨 · 이메일 발송 실패'
-            : emailStatus === 'not_configured'
-              ? '저장됨 · 이메일 설정 전'
-              : '사옥 원장 저장됨';
-      const baseLabelEn =
-        emailStatus === 'sent'
-          ? 'accepted by the mail service'
-          : emailStatus === 'failed'
-            ? 'saved · email failed'
-            : emailStatus === 'not_configured'
-              ? 'saved · email not configured'
-              : 'saved to ledger';
-      const statusLabelKo =
-        data.emailStatusRecorded === false
-          ? `${baseLabelKo} · 메일 결과를 기록하지 못했어요`
-          : baseLabelKo;
-      const statusLabelEn =
-        data.emailStatusRecorded === false
-          ? `${baseLabelEn} · couldn't record email result`
-          : baseLabelEn;
-      return {
-        ok: true,
-        message: isKo
-          ? `지시 저장 완료 (${statusLabelKo})`
-          : `Directive saved (${statusLabelEn}).`,
-      };
+      return describeStoredCommand(data, payload.sendEmailNow, isKo);
     } catch {
       return {
         ok: false,
@@ -624,9 +619,7 @@ export const DevHqApp: React.FC = () => {
   };
 
   const handleFocusActorFromDialogue = (actorId: string) => {
-    const found = simRef.current.actors.find((actor) => actor.id === actorId);
-    if (!found) return;
-    setSelectedActorId(found.id);
+    focusActorFromDialogue(simRef.current.actors, actorId, focusOnActor);
   };
 
   return (
@@ -719,9 +712,12 @@ export const DevHqApp: React.FC = () => {
           >
             <button
               type="button"
-              className={`devhq-seg-btn ${hudMode === 'classic' ? 'devhq-seg-btn--active' : ''}`}
+              className={`devhq-seg-btn ${hudToggleState.effectiveMode === 'classic' ? 'devhq-seg-btn--active' : ''}`}
               data-devhq-hud-btn="classic"
-              aria-pressed={hudMode === 'classic'}
+              aria-pressed={hudToggleState.effectiveMode === 'classic'}
+              disabled={hudToggleState.disabled}
+              title={hudToggleState.title}
+              aria-label={hudToggleState.classicAriaLabel}
               onClick={() => {
                 setHudMode('classic');
                 try {
@@ -735,9 +731,12 @@ export const DevHqApp: React.FC = () => {
             </button>
             <button
               type="button"
-              className={`devhq-seg-btn ${hudMode === 'spatial' ? 'devhq-seg-btn--active' : ''}`}
+              className={`devhq-seg-btn ${hudToggleState.effectiveMode === 'spatial' ? 'devhq-seg-btn--active' : ''}`}
               data-devhq-hud-btn="spatial"
-              aria-pressed={hudMode === 'spatial'}
+              aria-pressed={hudToggleState.effectiveMode === 'spatial'}
+              disabled={hudToggleState.disabled}
+              title={hudToggleState.title}
+              aria-label={hudToggleState.spatialAriaLabel}
               onClick={() => {
                 setHudMode('spatial');
                 try {

@@ -9,6 +9,7 @@ import {
   getActiveWeatherGlassState,
   getStoredWeatherGlassEnabled,
   hasLightningWeather,
+  resolveAppGlassPreset,
 } from '../../utils/weatherSimulationEngine.ts';
 import { detectSoftwareWebGlFromContext } from '../../utils/webglCapabilities.ts';
 
@@ -358,7 +359,8 @@ export default function WeatherGlassScissorOverlay() {
   useEffect(() => {
     stateRef.current = glassState;
   }, [glassState]);
-  const clearWeather = glassState.glassPreset === 'clear';
+  const resolvedPreset = resolveAppGlassPreset(glassState.glassPreset);
+  const clearWeather = resolvedPreset === 'clear';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -392,17 +394,25 @@ export default function WeatherGlassScissorOverlay() {
     const seismicCtrl = new SeismicTremorController();
 
     let disposed = false;
-    const targets = new Map<HTMLElement, { radius: number; style: CSSStyleDeclaration } | null>();
+    const targets = new Map<
+      HTMLElement,
+      { radius: number; style: CSSStyleDeclaration; occluded: boolean } | null
+    >();
     let targetsDirty = true;
+    let occlusionDirty = true;
+    let lastOcclusionCheckTs = -Infinity;
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) targets.set(entry.target as HTMLElement, null);
+      occlusionDirty = true;
     });
     const observer = new MutationObserver((entries) => {
       for (const entry of entries) {
         if (entry.type === 'childList' || entry.attributeName === 'data-weather-glass') {
           targetsDirty = true;
+          occlusionDirty = true;
         } else if (targets.has(entry.target as HTMLElement)) {
           targets.set(entry.target as HTMLElement, null);
+          occlusionDirty = true;
         }
       }
     });
@@ -426,25 +436,32 @@ export default function WeatherGlassScissorOverlay() {
         resizeObserver.observe(el);
       }
       targetsDirty = false;
+      occlusionDirty = true;
     };
     let rafId = 0;
     let lastTs = performance.now();
     let elapsedSec = 0;
     let lastDrawTs = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2);
-    let viewW = Math.max(1, window.innerWidth);
-    let viewH = Math.max(1, window.innerHeight);
+    let viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
+    let viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
+    let originX = 0;
+    let originY = 0;
 
     const syncSize = () => {
+      const canvasRect = canvas.getBoundingClientRect();
       dpr = Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2);
-      viewW = Math.max(1, window.innerWidth);
-      viewH = Math.max(1, window.innerHeight);
+      viewW = Math.max(1, canvasRect.width || canvas.clientWidth || window.innerWidth);
+      viewH = Math.max(1, canvasRect.height || canvas.clientHeight || window.innerHeight);
+      originX = canvasRect.left;
+      originY = canvasRect.top;
       const targetW = Math.min(2560, Math.round(viewW * dpr));
       const targetH = Math.min(2560, Math.round(viewH * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      occlusionDirty = true;
     };
     syncSize();
 
@@ -481,13 +498,25 @@ export default function WeatherGlassScissorOverlay() {
       elapsedSec += dt;
 
       const cur = stateRef.current;
-      const presetId = PRESET_TO_SHADER_ID[cur.glassPreset] ?? 0;
+      const activePreset = resolveAppGlassPreset(cur.glassPreset);
+      const presetId = PRESET_TO_SHADER_ID[activePreset] ?? 0;
 
-      const lightningVal = hasLightningWeather(cur.glassPreset)
-        ? lightningCtrl.step(dt, cur.glassPreset === 'dry_lightning').flashIntensity
+      const lightningVal = hasLightningWeather(activePreset)
+        ? lightningCtrl.step(dt, activePreset === 'dry_lightning').flashIntensity
         : 0;
       const tremorState =
-        cur.glassPreset === 'earthquake' ? seismicCtrl.step(dt, false) : null;
+        activePreset === 'earthquake' ? seismicCtrl.step(dt, false) : null;
+
+      // Measure the canvas box each frame so Chrome address bar motion stays pixel-locked.
+      const liveCanvasRect = canvas.getBoundingClientRect();
+      if (
+        Math.abs(liveCanvasRect.width - viewW) > 0.5 ||
+        Math.abs(liveCanvasRect.height - viewH) > 0.5 ||
+        Math.abs(liveCanvasRect.left - originX) > 0.5 ||
+        Math.abs(liveCanvasRect.top - originY) > 0.5
+      ) {
+        syncSize();
+      }
 
       gl.disable(gl.SCISSOR_TEST);
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -496,6 +525,12 @@ export default function WeatherGlassScissorOverlay() {
 
       if (targetsDirty) syncTargets();
       if (!targets.size) return;
+
+      const checkOcclusion = occlusionDirty || now - lastOcclusionCheckTs >= 500;
+      if (checkOcclusion) {
+        occlusionDirty = false;
+        lastOcclusionCheckTs = now;
+      }
 
       gl.useProgram(program);
       gl.enable(gl.BLEND);
@@ -521,16 +556,27 @@ export default function WeatherGlassScissorOverlay() {
         if (
           rect.width < 12 ||
           rect.height < 12 ||
-          rect.bottom <= 0 ||
-          rect.top >= viewH ||
-          rect.right <= 0 ||
-          rect.left >= viewW
+          rect.bottom <= originY ||
+          rect.top >= originY + viewH ||
+          rect.right <= originX ||
+          rect.left >= originX + viewW
         ) {
           continue;
         }
         // The computed style object stays live during opacity transitions.
         const style = cached?.style ?? window.getComputedStyle(el);
         let radiusPx = cached?.radius;
+        let occluded = cached?.occluded ?? false;
+        if (checkOcclusion && typeof document.elementFromPoint === 'function') {
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * 0.5;
+          if (cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight) {
+            const hit = document.elementFromPoint(cx, cy);
+            occluded = Boolean(hit && hit !== el && !el.contains(hit));
+          } else {
+            occluded = false;
+          }
+        }
         if (radiusPx === undefined) {
           const attrRadius = Number(el.getAttribute('data-weather-glass-radius'));
           const cssRadius = Number.parseFloat(style.borderTopLeftRadius || '20');
@@ -539,16 +585,25 @@ export default function WeatherGlassScissorOverlay() {
             : Number.isFinite(cssRadius)
               ? cssRadius
               : 20;
-          targets.set(el, { radius: radiusPx, style });
+          targets.set(el, { radius: radiusPx, style, occluded });
+        } else if (checkOcclusion && cached && cached.occluded !== occluded) {
+          targets.set(el, { radius: radiusPx, style, occluded });
         }
-        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) {
+        if (
+          occluded ||
+          style.display === 'none' ||
+          style.visibility === 'hidden' ||
+          Number(style.opacity) < 0.05
+        ) {
           continue;
         }
 
         const jx = tremorState ? tremorState.offsetX * 0.45 : 0;
         const jy = tremorState ? tremorState.offsetY * 0.45 : 0;
-        const sx = Math.round((rect.left + jx) * scaleX);
-        const sy = Math.round((viewH - (rect.bottom + jy)) * scaleY);
+        const localLeft = rect.left - originX;
+        const localBottom = rect.bottom - originY;
+        const sx = Math.round((localLeft + jx) * scaleX);
+        const sy = Math.round((viewH - (localBottom + jy)) * scaleY);
         const sw = Math.max(1, Math.round(rect.width * scaleX));
         const sh = Math.max(1, Math.round(rect.height * scaleY));
 
@@ -563,6 +618,8 @@ export default function WeatherGlassScissorOverlay() {
     };
 
     window.addEventListener('resize', syncSize);
+    window.visualViewport?.addEventListener('resize', syncSize);
+    window.visualViewport?.addEventListener('scroll', syncSize);
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
     document.addEventListener('visibilitychange', syncVisibility);
@@ -575,6 +632,8 @@ export default function WeatherGlassScissorOverlay() {
       disposed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncSize);
+      window.visualViewport?.removeEventListener('resize', syncSize);
+      window.visualViewport?.removeEventListener('scroll', syncSize);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       if (resources) {
@@ -591,12 +650,12 @@ export default function WeatherGlassScissorOverlay() {
       ref={canvasRef}
       aria-hidden="true"
       data-weather-scissor-glass-canvas="true"
-      data-weather-glass-preset={glassState.glassPreset}
+      data-weather-glass-preset={resolvedPreset}
       style={{
         position: 'fixed',
         inset: 0,
-        width: '100vw',
-        height: '100vh',
+        width: '100%',
+        height: '100%',
         zIndex: 10025,
         pointerEvents: 'none',
         display: clearWeather ? 'none' : 'block',
