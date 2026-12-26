@@ -1080,6 +1080,7 @@ export function createApiRouter(options = {}) {
   const MAX_HQ_BODY_BYTES = 32 * 1024;
   const PARTNER_API_PATH_RE = /^\/(?:api\/)?partner\/v1(?:\/|$)/i;
   const MAX_PARTNER_API_BODY_BYTES = 7 * 1024 * 1024;
+  const OFFICE_PLATFORM_PATH_RE = /^\/(?:api\/)?office-platform\/v1(?:[/?]|$)/i;
   router.use(
     express.json({
       limit: '24mb',
@@ -1092,6 +1093,9 @@ export function createApiRouter(options = {}) {
         }
         if (PARTNER_API_PATH_RE.test(reqPath) && buf.length > MAX_PARTNER_API_BODY_BYTES) {
           throw Object.assign(new Error('Partner API payload too large'), { status: 413 });
+        }
+        if (OFFICE_PLATFORM_PATH_RE.test(reqPath)) {
+          (/** @type {{ rawBody?: Buffer }} */ (req)).rawBody = buf;
         }
         if (AUTH_WEBHOOK_PATH_RE.test(reqPath) || PORTONE_WEBHOOK_PATH_RE.test(reqPath)) {
           if (buf.length > MAX_AUTH_WEBHOOK_BYTES) {

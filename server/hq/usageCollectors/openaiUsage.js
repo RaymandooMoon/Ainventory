@@ -2,7 +2,7 @@
  * OpenAI organization Usage + Costs API collector (admin key, `sk-admin-…`).
  * Returns one row per UTC day: tokens from /usage/completions, USD from /costs.
  */
-import { fetchCollectorJson, mergeDailyRows, toDay } from './collectorHttp.js';
+import { fetchCollectorPages, mergeDailyRows, toDay } from './collectorHttp.js';
 
 const BASE = 'https://api.openai.com/v1/organization';
 
@@ -26,12 +26,12 @@ export function parseOpenAiCosts(body) {
 
 export async function collectOpenAiUsage({ adminKey, days = 7, now = new Date(), fetchImpl = fetch }) {
   const safeDays = Math.min(31, Math.max(1, Math.floor(Number(days) || 7)));
-  const start = Math.floor(now.getTime() / 1000) - safeDays * 86_400;
+  const start = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (safeDays - 1)) / 1000);
   const headers = { Authorization: `Bearer ${adminKey}`, 'Content-Type': 'application/json' };
   const qs = `start_time=${start}&bucket_width=1d&limit=${safeDays}`;
   const [usage, costs] = await Promise.all([
-    fetchCollectorJson(fetchImpl, `${BASE}/usage/completions?${qs}`, headers, 'OpenAI usage'),
-    fetchCollectorJson(fetchImpl, `${BASE}/costs?${qs}`, headers, 'OpenAI costs'),
+    fetchCollectorPages(fetchImpl, `${BASE}/usage/completions?${qs}`, headers, 'OpenAI usage', parseOpenAiCompletionsUsage),
+    fetchCollectorPages(fetchImpl, `${BASE}/costs?${qs}`, headers, 'OpenAI costs', parseOpenAiCosts),
   ]);
-  return mergeDailyRows(parseOpenAiCompletionsUsage(usage), parseOpenAiCosts(costs));
+  return mergeDailyRows(usage, costs);
 }
