@@ -125,4 +125,31 @@ describe('Resume page at /ceo/', () => {
     assert.equal(shaders.match(/pad\[0\]\.x/g)?.length, 2);
     assert.equal(shaders.match(/(?:vec3f\(lm\.x\)|lm\.x)\+\(lm\.y-lm\.x\)/g)?.length, 2);
   });
+
+  it('gates the optional ?inv=a 3D phone view and keeps it in sync with the page shaders', () => {
+    assert.equal(source.match(/js\/inv-/g)?.length, 1);
+    const invLoader = source.match(/<script>[^<]*js\/inv-[^<]*<\/script>/)?.[0] ?? '';
+    assert.match(invLoader, /\[\?&\]inv=\(\[ab\]\)/);
+    const invIf = invLoader.match(/if\(m&&[\s\S]*?\)\{/)?.[0] ?? '';
+    assert.ok(invIf.includes('!STILL'));
+    assert.ok(invIf.includes('!window.WORLD'));
+    assert.ok(invIf.includes('prefers-reduced-motion:reduce'));
+    assert.ok(invIf.includes("getContext('webgl2')"));
+    assert.ok(invLoader.indexOf(invIf) < invLoader.indexOf('js/inv-'));
+    assert.ok(source.includes('.shots.on3d img{opacity:0}'));
+
+    const invAPath = path.join(DIR, 'js', 'inv-a.js');
+    assert.ok(fs.existsSync(invAPath), 'inv-a.js is missing');
+    const invA = fs.readFileSync(invAPath, 'utf8');
+    assert.ok(Buffer.byteLength(invA, 'utf8') < 14 * 1024, 'inv-a.js must be under 14 KB');
+    assert.doesNotMatch(invA, /\bimport\b|http|\beval\b/);
+
+    const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
+    const envLine = (text: string) => text.split('\n').find((line) => line.startsWith('vec3 env('));
+    assert.ok(envLine(shaders), 'metal-shaders.js must define vec3 env(');
+    assert.equal(envLine(invA), envLine(shaders));
+
+    assert.equal(source.match(/<img\b[^>]*\bsrc="img\/p-[^"]+\.webp"[^>]*>/g)?.length, 8);
+    assert.equal(source.match(/<figcaption>[\s\S]*?<\/figcaption>/g)?.length, 2);
+  });
 });
