@@ -562,6 +562,11 @@
   -webkit-user-select: none;
 }
 
+.atelier-auth-root:not(.is-portal-exiting) .atelier-hero .l3d {
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
 .atelier-logo-img {
   display: block;
   width: 100%;

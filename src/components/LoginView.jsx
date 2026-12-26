@@ -36,7 +36,7 @@ import { openExternalOAuthUrl, triggerHaptic } from '../utils/nativeBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
 import AccountEmailConflictModal from './auth/AccountEmailConflictModal.tsx';
 import AuthFieldInput from './auth/AuthFieldInput.tsx';
-import BrandLogo from './auth/BrandLogo.tsx';
+import StartLogo from './auth/StartLogo.tsx';
 import GoogleSignInButton from './auth/GoogleSignInButton.tsx';
 import GoogleSignInFallbackModal from './auth/GoogleSignInFallbackModal.tsx';
 import { normalizeLoginThreeVariant } from './auth/loginThreeVariants.ts';
@@ -1432,10 +1432,12 @@ export default function LoginView({
           {/* Dual-Theme iNVTRY Logo — Centered in Intro, Glides Upward on Get Started */}
           <div className="atelier-hero">
             <h1 className="sr-only">{tr(lang, 'brandTitle')}</h1>
-            <BrandLogo
+            <StartLogo
               ref={brandLogoRef}
               effectiveTheme={effectiveTheme}
               alt={tr(lang, 'brandTitle')}
+              live={!isPortalExiting && backdropReady}
+              embed={isEmbedMode}
             />
           </div>
 
