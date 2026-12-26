@@ -561,14 +561,47 @@ export function verifyPortoneWebhookSignature(rawBody, signatureHeader) {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
-async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload }) {
+function isSameWebhookEventType(storedEventType, incomingEventType) {
+  const stored = String(storedEventType || '').trim().toLowerCase();
+  const incoming = String(incomingEventType || '').trim().toLowerCase();
+  if (!stored || !incoming) return false;
+  if (stored === incoming) return true;
+  // Earlier paid webhooks persisted event_type = 'payment.confirmed' via confirmCheckoutPayment.
+  return stored === 'payment.confirmed' && /paid|confirmed|completed/i.test(incoming);
+}
+
+async function hasProcessedWebhookEvent(dbOrTx, { eventId, legacyFallbackId, eventType }) {
+  const existing = await dbOrTx
+    .prepare('SELECT id FROM payment_events WHERE event_id = ?')
+    .get(eventId);
+  if (existing) return true;
+  if (legacyFallbackId && legacyFallbackId !== eventId) {
+    const legacyRow = await dbOrTx
+      .prepare('SELECT id, event_type FROM payment_events WHERE event_id = ?')
+      .get(legacyFallbackId);
+    if (legacyRow && isSameWebhookEventType(legacyRow.event_type, eventType)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function applyRefundWebhookRevocation(
+  db,
+  { subRow, eventId, legacyFallbackId = '', eventType, payload }
+) {
   const nowIso = new Date().toISOString();
   const uid = Number(subRow.user_id);
   let refunded = false;
   let canceled = false;
   let missing = false;
+  let duplicateEvent = false;
   await db.transaction(async (txDb) => {
     await lockUserBillingRow(txDb, uid);
+    if (await hasProcessedWebhookEvent(txDb, { eventId, legacyFallbackId, eventType })) {
+      duplicateEvent = true;
+      return;
+    }
     const currentSub = await txDb
       .prepare('SELECT * FROM subscriptions WHERE id = ?')
       .get(subRow.id);
@@ -576,22 +609,11 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
       missing = true;
       return;
     }
-    const wasNeverPaid =
-      currentSub.status === 'pending' ||
-      (!currentSub.current_period_start && !currentSub.current_period_end);
-
-    await txDb
-      .prepare(
-        `UPDATE subscriptions
-         SET status = ?, canceled_at = COALESCE(canceled_at, ?), updated_at = ?
-         WHERE id = ?`
-      )
-      .run(wasNeverPaid ? 'canceled' : 'refunded', nowIso, nowIso, currentSub.id);
-
-    await txDb
+    const eventIns = await txDb
       .prepare(
         `INSERT INTO payment_events (event_id, provider, event_type, user_id, order_id, amount_krw, status, payload_json, processed_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, 'processed', ?, ?)
+         ON CONFLICT(event_id) DO NOTHING`
       )
       .run(
         eventId,
@@ -603,6 +625,22 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
         JSON.stringify(payload).slice(0, 2000),
         nowIso
       );
+    if (Number(eventIns?.changes ?? 1) === 0) {
+      duplicateEvent = true;
+      return;
+    }
+
+    const wasNeverPaid =
+      currentSub.status === 'pending' ||
+      (!currentSub.current_period_start && !currentSub.current_period_end);
+
+    await txDb
+      .prepare(
+        `UPDATE subscriptions
+         SET status = ?, canceled_at = COALESCE(canceled_at, ?), updated_at = ?
+         WHERE id = ?`
+      )
+      .run(wasNeverPaid ? 'canceled' : 'refunded', nowIso, nowIso, currentSub.id);
 
     if (wasNeverPaid) {
       canceled = true;
@@ -647,6 +685,9 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
         .run(uid);
     }
   });
+  if (duplicateEvent) {
+    return { ok: true, idempotent: true };
+  }
   if (missing) {
     return { ok: true, idempotent: true, refunded: false, subscription: await getUserSubscriptionStatus(db, uid) };
   }
@@ -661,28 +702,33 @@ async function applyRefundWebhookRevocation(db, { subRow, eventId, eventType, pa
 
 export async function processPortoneWebhookEvent(db, payload = {}) {
   await ensureLazy(db);
-  const eventId = String(
-    payload.eventId || payload.event_id || payload.paymentId || payload.orderId || ''
+  const eventType = String(payload.type || payload.eventType || '').trim() || 'Transaction.Paid';
+  const orderId = String(payload.orderId || payload.data?.orderId || '').trim();
+  const paymentKey = String(payload.paymentId || payload.paymentKey || payload.data?.paymentId || '').trim();
+  const explicitEventId = String(payload.eventId || payload.event_id || '').trim();
+  const fallbackBase = String(
+    payload.paymentId || payload.data?.paymentId || payload.orderId || payload.data?.orderId || ''
   ).trim();
+  const legacyFallbackId = explicitEventId ? '' : fallbackBase;
+  const eventId = explicitEventId || (fallbackBase ? `${eventType.toLowerCase()}:${fallbackBase}` : '');
   if (!eventId) {
     return { ok: false, status: 400, error: 'eventId가 필요합니다.' };
   }
 
-  const existing = await db
-    .prepare('SELECT id FROM payment_events WHERE event_id = ?')
-    .get(eventId);
-  if (existing) {
+  if (await hasProcessedWebhookEvent(db, { eventId, legacyFallbackId, eventType })) {
     return { ok: true, idempotent: true };
   }
-
-  const eventType = String(payload.type || payload.eventType || 'Transaction.Paid').trim();
-  const orderId = String(payload.orderId || payload.data?.orderId || '').trim();
-  const paymentKey = String(payload.paymentId || payload.paymentKey || payload.data?.paymentId || '').trim();
 
   if (orderId && /refund|cancel|revok|chargeback/i.test(eventType)) {
     const subRow = await db.prepare('SELECT * FROM subscriptions WHERE order_id = ?').get(orderId);
     if (subRow) {
-      return applyRefundWebhookRevocation(db, { subRow, eventId, eventType, payload });
+      return applyRefundWebhookRevocation(db, {
+        subRow,
+        eventId,
+        legacyFallbackId,
+        eventType,
+        payload,
+      });
     }
   }
 
@@ -699,10 +745,11 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
     }
   }
 
-  await db
+  const insRes = await db
     .prepare(
       `INSERT INTO payment_events (event_id, provider, event_type, order_id, amount_krw, status, payload_json, processed_at)
-       VALUES (?, 'toss_portone', ?, ?, ?, 'logged', ?, ?)`
+       VALUES (?, 'toss_portone', ?, ?, ?, 'logged', ?, ?)
+       ON CONFLICT(event_id) DO NOTHING`
     )
     .run(
       eventId,
@@ -713,7 +760,7 @@ export async function processPortoneWebhookEvent(db, payload = {}) {
       new Date().toISOString()
     );
 
-  return { ok: true, idempotent: false };
+  return { ok: true, idempotent: Number(insRes?.changes ?? 1) === 0 };
 }
 
 const SPECIAL_NON_PAID_SOURCES = new Set(['cbt_free', 'trial', 'promo', 'comp', 'gift', 'admin_grant', 'admin']);

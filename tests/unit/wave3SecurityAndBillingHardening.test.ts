@@ -939,4 +939,323 @@ describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple 
       pgExpectedGap
     );
   });
+
+  it('scopes fallback webhook ids by event type, reads payload.data ids, and treats legacy same-type fallback ids as repeats', async () => {
+    enableSandboxBillingEnv();
+    const { db, cleanup } = await createIsolatedBillingDb();
+    try {
+      const u1 = await db
+        .prepare("INSERT INTO users (role, subscription_tier) VALUES ('member', 'free')")
+        .run();
+      const userId1 = Number(u1.lastInsertRowid);
+      const o1 = (await createCheckoutOrder(db, {
+        userId: userId1,
+        planKey: 'pro_monthly',
+        provider: 'toss_portone',
+      })) as CheckoutResult;
+      const order1Id = String(o1.checkout?.orderId);
+
+      // Paid webhook with no eventId and ids nested under payload.data.
+      const paidRes = (await processPortoneWebhookEvent(db, {
+        type: 'Transaction.Paid',
+        data: { orderId: order1Id, paymentId: 'pay_data_1' },
+      })) as WebhookResult & { idempotent?: boolean };
+      assert.equal(paidRes.ok, true);
+      assert.equal(paidRes.idempotent, false);
+      assert.equal(paidRes.subscription?.isPremium, true);
+
+      const paidEvt = (await db
+        .prepare('SELECT event_id, event_type FROM payment_events WHERE order_id = ?')
+        .get(order1Id)) as { event_id: string; event_type: string };
+      assert.equal(paidEvt.event_id, 'transaction.paid:pay_data_1');
+
+      // Refund webhook for the same order/payment with no eventId must not be dropped as a repeat.
+      const refundRes = (await processPortoneWebhookEvent(db, {
+        type: 'Transaction.Refunded',
+        data: { orderId: order1Id, paymentId: 'pay_data_1' },
+      })) as WebhookResult & { idempotent?: boolean };
+      assert.equal(refundRes.ok, true);
+      assert.equal(refundRes.idempotent, false);
+      assert.equal(refundRes.refunded, true);
+      assert.equal(refundRes.subscription?.isPremium, false);
+
+      const refundEvt = (await db
+        .prepare("SELECT event_id FROM payment_events WHERE order_id = ? AND event_type = 'Transaction.Refunded'")
+        .get(order1Id)) as { event_id: string } | undefined;
+      assert.equal(refundEvt?.event_id, 'transaction.refunded:pay_data_1');
+
+      // Legacy fallback id (without event type) blocks a repeat of the same event type
+      // (both 'payment.confirmed' and exact 'Transaction.Paid'), while still allowing a refund.
+      const u2 = await db
+        .prepare("INSERT INTO users (role, subscription_tier) VALUES ('member', 'free')")
+        .run();
+      const userId2 = Number(u2.lastInsertRowid);
+      const o2 = (await createCheckoutOrder(db, {
+        userId: userId2,
+        planKey: 'pro_monthly',
+        provider: 'toss_portone',
+      })) as CheckoutResult;
+      const order2Id = String(o2.checkout?.orderId);
+      await confirmCheckoutPayment(db, {
+        userId: userId2,
+        orderId: order2Id,
+        paymentKey: 'pay_legacy_1',
+        eventId: 'pay_legacy_1' as any,
+      });
+
+      const repeatPaid = (await processPortoneWebhookEvent(db, {
+        type: 'Transaction.Paid',
+        paymentId: 'pay_legacy_1',
+        orderId: order2Id,
+      })) as WebhookResult & { idempotent?: boolean };
+      assert.equal(repeatPaid.ok, true);
+      assert.equal(repeatPaid.idempotent, true);
+
+      await db
+        .prepare(
+          `INSERT INTO payment_events (event_id, provider, event_type, order_id, amount_krw, status, payload_json, processed_at)
+           VALUES ('pay_legacy_exact', 'toss_portone', 'Transaction.Paid', NULL, 0, 'logged', '{}', '2026-01-01T00:00:00.000Z')`
+        )
+        .run();
+      const repeatExact = (await processPortoneWebhookEvent(db, {
+        type: 'Transaction.Paid',
+        paymentId: 'pay_legacy_exact',
+      })) as WebhookResult & { idempotent?: boolean };
+      assert.equal(repeatExact.ok, true);
+      assert.equal(repeatExact.idempotent, true);
+
+      const refundAfterLegacyPaid = (await processPortoneWebhookEvent(db, {
+        type: 'Transaction.Refunded',
+        paymentId: 'pay_legacy_1',
+        orderId: order2Id,
+      })) as WebhookResult & { idempotent?: boolean };
+      assert.equal(refundAfterLegacyPaid.ok, true);
+      assert.equal(refundAfterLegacyPaid.idempotent, false);
+      assert.equal(refundAfterLegacyPaid.refunded, true);
+      assert.equal(refundAfterLegacyPaid.subscription?.isPremium, false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('handles concurrent duplicate refund and logged webhooks as repeats without unique violations', async () => {
+    enableSandboxBillingEnv();
+    const { db, cleanup } = await createIsolatedBillingDb();
+    try {
+      const u = await db
+        .prepare("INSERT INTO users (role, subscription_tier) VALUES ('member', 'free')")
+        .run();
+      const userId = Number(u.lastInsertRowid);
+      const o = (await createCheckoutOrder(db, {
+        userId,
+        planKey: 'pro_monthly',
+        provider: 'toss_portone',
+      })) as CheckoutResult;
+      const orderId = String(o.checkout?.orderId);
+      await confirmCheckoutPayment(db, { userId, orderId, paymentKey: 'pk_dup_ref_1' });
+
+      const [r1, r2] = (await Promise.all([
+        processPortoneWebhookEvent(db, { eventId: 'evt_dup_refund_sql', type: 'Transaction.Refunded', orderId }),
+        processPortoneWebhookEvent(db, { eventId: 'evt_dup_refund_sql', type: 'Transaction.Refunded', orderId }),
+      ])) as Array<WebhookResult & { idempotent?: boolean }>;
+      assert.equal(r1.ok, true);
+      assert.equal(r2.ok, true);
+      assert.equal([r1, r2].filter((r) => !r.idempotent).length, 1);
+      assert.equal([r1, r2].filter((r) => r.idempotent).length, 1);
+      const refundRows = (await db
+        .prepare("SELECT id FROM payment_events WHERE event_id = 'evt_dup_refund_sql'")
+        .all()) as Array<{ id: number }>;
+      assert.equal(refundRows.length, 1);
+
+      const [l1, l2] = (await Promise.all([
+        processPortoneWebhookEvent(db, { eventId: 'evt_dup_log_sql', type: 'Transaction.Logged' }),
+        processPortoneWebhookEvent(db, { eventId: 'evt_dup_log_sql', type: 'Transaction.Logged' }),
+      ])) as Array<{ ok: boolean; idempotent?: boolean }>;
+      assert.equal(l1.ok, true);
+      assert.equal(l2.ok, true);
+      assert.equal([l1, l2].filter((r) => !r.idempotent).length, 1);
+      assert.equal([l1, l2].filter((r) => r.idempotent).length, 1);
+      const logRows = (await db
+        .prepare("SELECT id FROM payment_events WHERE event_id = 'evt_dup_log_sql'")
+        .all()) as Array<{ id: number }>;
+      assert.equal(logRows.length, 1);
+    } finally {
+      cleanup();
+    }
+
+    // Postgres-dialect mock where both calls pass the pre-lock check and inserting a duplicate
+    // without ON CONFLICT DO NOTHING throws a 23505 unique violation.
+    const pgUser = {
+      id: 9,
+      role: 'member',
+      subscription_tier: 'premium',
+      subscription_source: 'toss_portone_sandbox',
+      premium_upgraded_at: '2026-01-01T00:00:00.000Z',
+      subscription_expires_at: '2099-01-01T00:00:00.000Z',
+    };
+    const pgSub = {
+      id: 11,
+      user_id: 9,
+      plan_key: 'pro_monthly',
+      billing_cycle: 'monthly',
+      provider: 'toss_portone',
+      order_id: 'pg_ref_ord_1',
+      status: 'active',
+      amount_krw: 6900,
+      current_period_start: '2026-01-01T00:00:00.000Z',
+      current_period_end: '2099-01-01T00:00:00.000Z',
+      canceled_at: null as string | null,
+      updated_at: '2026-01-01T00:00:00.000Z',
+    };
+    const pgEvents = new Map<string, { id: number; event_type: string }>();
+    const txLogs: string[][] = [];
+    const insertSqlSeen: string[] = [];
+    let lockChain: Promise<void> = Promise.resolve();
+
+    const makeExec = (log: string[] | null) => ({
+      dialect: 'postgres',
+      prepare(sql: string) {
+        return {
+          async get(...params: unknown[]) {
+            log?.push(sql);
+            if (sql.includes('FROM users') && sql.includes('FOR UPDATE')) {
+              return { id: pgUser.id };
+            }
+            if (sql.includes('FROM users WHERE id = ?')) {
+              return { ...pgUser };
+            }
+            if (sql.includes('FROM payment_events WHERE event_id = ?')) {
+              if (!log) await Promise.resolve();
+              return pgEvents.get(String(params[0]));
+            }
+            if (sql.includes('FROM subscriptions WHERE order_id = ?')) {
+              return params[0] === pgSub.order_id ? { ...pgSub } : undefined;
+            }
+            if (sql.includes('FROM subscriptions WHERE id = ?')) {
+              return Number(params[0]) === pgSub.id ? { ...pgSub } : undefined;
+            }
+            if (sql.includes("status IN ('active', 'canceled', 'superseded')")) {
+              return undefined;
+            }
+            if (sql.includes("status = 'pending'")) {
+              return undefined;
+            }
+            return undefined;
+          },
+          async all() {
+            log?.push(sql);
+            if (sql.includes('FROM subscriptions')) return [{ ...pgSub }];
+            return [];
+          },
+          async run(...params: unknown[]) {
+            log?.push(sql);
+            if (sql.includes('INSERT INTO payment_events')) {
+              insertSqlSeen.push(sql);
+              if (!log) await Promise.resolve();
+              const evtId = String(params[0]);
+              const isLogged = sql.includes("'logged'");
+              const evtType = String(isLogged ? params[1] : params[2]);
+              if (pgEvents.has(evtId)) {
+                if (/ON\s+CONFLICT[\s\S]*DO\s+NOTHING/i.test(sql)) {
+                  return { changes: 0 };
+                }
+                const err = new Error('duplicate key value violates unique constraint') as Error & {
+                  code?: string;
+                };
+                err.code = '23505';
+                throw err;
+              }
+              pgEvents.set(evtId, { id: pgEvents.size + 1, event_type: evtType });
+              return { changes: 1 };
+            }
+            if (sql.includes('UPDATE subscriptions')) {
+              pgSub.status = String(params[0]);
+              pgSub.canceled_at = pgSub.canceled_at || String(params[1]);
+              pgSub.updated_at = String(params[2]);
+              return { changes: 1 };
+            }
+            if (sql.includes('UPDATE users')) {
+              pgUser.subscription_tier = 'free';
+              pgUser.subscription_source = 'refunded';
+              pgUser.subscription_expires_at = '';
+              return { changes: 1 };
+            }
+            return { changes: 0 };
+          },
+        };
+      },
+    });
+
+    const pgMockDb = {
+      dialect: 'postgres',
+      async exec() {},
+      prepare: makeExec(null).prepare,
+      async transaction(fn: (txDb: unknown) => Promise<unknown>) {
+        const log: string[] = [];
+        txLogs.push(log);
+        let releaseLock: () => void = () => {};
+        const txBase = makeExec(log);
+        const txDb = {
+          dialect: 'postgres',
+          prepare(sql: string) {
+            const baseStmt = txBase.prepare(sql);
+            if (sql.includes('FROM users') && sql.includes('FOR UPDATE')) {
+              return {
+                ...baseStmt,
+                async get(...params: unknown[]) {
+                  const prev = lockChain;
+                  let unlocked = () => {};
+                  lockChain = new Promise<void>((resolve) => {
+                    unlocked = resolve;
+                  });
+                  await prev;
+                  releaseLock = unlocked;
+                  return baseStmt.get(...params);
+                },
+              };
+            }
+            return baseStmt;
+          },
+        };
+        try {
+          return await fn(txDb);
+        } finally {
+          releaseLock();
+        }
+      },
+    };
+
+    const [pgR1, pgR2] = (await Promise.all([
+      processPortoneWebhookEvent(pgMockDb, {
+        eventId: 'evt_dup_refund_pg',
+        type: 'Transaction.Refunded',
+        orderId: pgSub.order_id,
+      }),
+      processPortoneWebhookEvent(pgMockDb, {
+        eventId: 'evt_dup_refund_pg',
+        type: 'Transaction.Refunded',
+        orderId: pgSub.order_id,
+      }),
+    ])) as Array<WebhookResult & { idempotent?: boolean }>;
+    assert.equal(pgR1.ok, true);
+    assert.equal(pgR2.ok, true);
+    assert.equal([pgR1, pgR2].filter((r) => !r.idempotent).length, 1);
+    assert.equal([pgR1, pgR2].filter((r) => r.idempotent).length, 1);
+    assert.equal(txLogs.length, 2);
+    for (const log of txLogs) {
+      const lockIdx = log.findIndex((s) => s.includes('FROM users') && s.includes('FOR UPDATE'));
+      const evtIdx = log.findIndex((s) => s.includes('FROM payment_events WHERE event_id = ?'));
+      assert.ok(lockIdx >= 0 && evtIdx > lockIdx, 'Expected event re-check after users FOR UPDATE lock');
+    }
+
+    const [pgL1, pgL2] = (await Promise.all([
+      processPortoneWebhookEvent(pgMockDb, { eventId: 'evt_dup_log_pg', type: 'Transaction.Logged' }),
+      processPortoneWebhookEvent(pgMockDb, { eventId: 'evt_dup_log_pg', type: 'Transaction.Logged' }),
+    ])) as Array<{ ok: boolean; idempotent?: boolean }>;
+    assert.equal(pgL1.ok, true);
+    assert.equal(pgL2.ok, true);
+    assert.equal([pgL1, pgL2].filter((r) => !r.idempotent).length, 1);
+    assert.equal([pgL1, pgL2].filter((r) => r.idempotent).length, 1);
+    assert.ok(insertSqlSeen.every((sql) => /ON\s+CONFLICT[\s\S]*DO\s+NOTHING/i.test(sql)));
+  });
 });
