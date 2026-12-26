@@ -37,6 +37,7 @@ import {
 import { fetchPickupConfig } from '../services/pickupClient.ts';
 import { getPickupAccountKey } from '../services/pickupRequestModel.ts';
 import { verifyGarmentPossession } from '../services/possessionCaptureService.ts';
+import { buildGarmentEditPatch, mergeGarmentDetails } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { computeGarmentInventoryGrade, isSampleOrStarterGarment } from '../shared/inventoryRarityEngine.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
@@ -279,9 +280,10 @@ function ItemDetailContent({
   const rawMemoSource = garment.fit_note || garment.memo || garment.notes || '';
   const initialDisplayMemo = localizeGarmentMemo(rawMemoSource, lang);
 
-  const initialBagSpec = inferBagCarrySpec(garment);
+  const [initialBagSpec] = useState(() => inferBagCarrySpec(garment));
   const initialCategory = String(garment.category ?? '').trim();
-  const initialCategoryLower = initialCategory.toLowerCase();
+  const [savedCategory, setSavedCategory] = useState(initialCategory);
+  const initialCategoryLower = savedCategory.toLowerCase();
   /** @type {Array<{ key: string; label: string; defaultSubcategory: string }>} */
   const categoryOptions = [
     ...WARDROBE_CATEGORY_OPTIONS,
@@ -296,12 +298,12 @@ function ItemDetailContent({
       (opt) => opt.key !== 'all' && opt.key.toLowerCase() === initialCategoryLower
     );
     categoryOptions.push({
-      key: initialCategory,
+      key: savedCategory,
       label: matchedTaxonomy
         ? tx(lang, matchedTaxonomy.label, matchedTaxonomy.labelEn)
         : initialCategoryLower === 'bag'
           ? tx(lang, '가방', 'Bag')
-          : initialCategory,
+          : savedCategory,
       defaultSubcategory: initialCategoryLower === 'bag' ? 'bag' : '',
     });
   }
@@ -314,8 +316,8 @@ function ItemDetailContent({
   const initialNormalizedFabric = normalizeGarmentMaterialKey(garment.fabric);
   const [fabric, setFabric] = useState(() => initialNormalizedFabric);
   // 목록에 없는 기존 소재는 사용자가 바꾸지 않은 한 그대로 유지합니다.
-  const effectiveFabric =
-    fabric || (!initialNormalizedFabric && garment.fabric ? garment.fabric : '');
+  const [unlistedFabric] = useState(() => initialNormalizedFabric ? '' : garment.fabric || '');
+  const effectiveFabric = fabric || unlistedFabric;
   const [fit, setFit] = useState(() => garment.fit || '');
   const [size, setSize] = useState(() => garment.size || '');
   const [price, setPrice] = useState(() =>
@@ -379,6 +381,30 @@ function ItemDetailContent({
   const [bagCarryStyle, setBagCarryStyle] = useState(
     () => initialBagSpec.bag_carry_style || 'hand_only'
   );
+  const editPrice = Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0);
+  // The keyed sheet stays mounted when the same garment refreshes. Only a successful
+  // save advances this comparison point, including when a second edit follows it.
+  const [editBase, setEditBase] = useState(() => ({
+    name: name.trim(),
+    brand: brand.trim(),
+    fabric: effectiveFabric,
+    fit,
+    size: size.trim(),
+    price: editPrice,
+    purchase_date: purchaseDate.trim(),
+    purchase_store: purchaseStore.trim(),
+    product_code: productCode.trim(),
+    material_composition: materialComposition.trim(),
+    care_tip: careTip.trim(),
+    ownership_scope: ownershipScope,
+    wishlist_url: wishlistUrl.trim(),
+    garment_details: { ...garmentDetails, care_profile: careProfile },
+    fit_note: memo.trim(),
+    memo: memo.trim(),
+    notes: memo.trim(),
+    has_strap: hasStrap,
+    bag_carry_style: hasStrap ? bagCarryStyle : 'hand_only',
+  }));
   const [saving, setSaving] = useState(false);
   const [savePending, setSavePending] = useState(() => Boolean(garment.offlinePending));
   const [deleting, setDeleting] = useState(false);
@@ -391,6 +417,12 @@ function ItemDetailContent({
   const updateCareProfile = (buildPatch) => {
     if (isCareLocked) return;
     triggerHaptic('selection');
+    // Inferred defaults can change with the fabric before the first care edit.
+    if (!storedCareProfile) {
+      setEditBase((base) => ({
+        ...base, garment_details: { ...base.garment_details, care_profile: careProfile },
+      }));
+    }
     setCareProfileEdited(true);
     setStoredCareProfile((prev) => {
       const base = prev || careProfile;
@@ -731,9 +763,7 @@ function ItemDetailContent({
     const idempotencyKey = saveIdempotencyKeyRef.current || generateClientMutationId();
     saveIdempotencyKeyRef.current = idempotencyKey;
     try {
-      const trimmedMemo = memo.trim();
-      const resolvedMemo =
-        trimmedMemo === initialDisplayMemo ? rawMemoSource : trimmedMemo;
+      const resolvedMemo = memo.trim();
 
       const isNameLocked = isFieldLocked('name');
       const isBrandLocked = isFieldLocked('brand');
@@ -755,15 +785,10 @@ function ItemDetailContent({
         categoryChanged &&
         Boolean(catOpt) &&
         catOpt.key.toLowerCase() !== initialCategoryLower;
-      const trimmedName = name.trim();
-      const trimmedBrand = brand.trim();
+      const resolvedName = name.trim() || editBase.name;
+      const resolvedBrand = brand.trim();
 
-      const resolvedName =
-        trimmedName === initialDisplayName ? garment.name : trimmedName || garment.name;
-      const resolvedBrand =
-        trimmedBrand === initialDisplayBrand ? garment.brand || '' : trimmedBrand;
-
-      const payload = {
+      const draft = {
         ...(!isNameLocked ? { name: resolvedName } : {}),
         ...(!isBrandLocked ? { brand: resolvedBrand } : {}),
         ...(shouldSendCategory
@@ -775,7 +800,7 @@ function ItemDetailContent({
         ...(!isFabricLocked ? { fabric: effectiveFabric } : {}),
         ...(!isFitLocked ? { fit } : {}),
         ...(!isSizeLocked ? { size: size.trim() } : {}),
-        price: Math.max(0, Number(String(price).replace(/[^0-9]/g, '')) || 0),
+        price: editPrice,
         purchase_date: purchaseDate.trim(),
         purchase_store: purchaseStore.trim(),
         ...(!isProductCodeLocked ? { product_code: productCode.trim() } : {}),
@@ -787,6 +812,7 @@ function ItemDetailContent({
           ? {
               garment_details: {
                 ...(garmentDetails && typeof garmentDetails === 'object' ? garmentDetails : {}),
+                care_profile: editBase.garment_details.care_profile,
                 ...(careProfileEdited && storedCareProfile && !isCareLocked
                   ? { care_profile: storedCareProfile }
                   : {}),
@@ -806,16 +832,27 @@ function ItemDetailContent({
           : {}),
       };
 
-      const res = await apiFetch(`/garments/${garment.id}`, {
+      const payload = buildGarmentEditPatch(editBase, draft);
+      const changed = Object.keys(payload).length > 0;
+      const res = changed ? await apiFetch(`/garments/${garment.id}`, {
         method: 'PATCH',
         headers: { 'X-Idempotency-Key': idempotencyKey },
         body: JSON.stringify(payload),
-      });
-      if (isOfflineQueuedGarmentResponse(res)) {
-        saveIdempotencyKeyRef.current = '';
-        setSavePending(true);
-        triggerHaptic('selection');
-        onUpdated?.(res?.garment || { ...garment, ...payload, offlinePending: true });
+      }) : null;
+      saveIdempotencyKeyRef.current = '';
+      triggerHaptic('selection');
+      if (changed) {
+        setEditBase({ ...editBase, ...draft });
+        if (shouldSendCategory) setSavedCategory(catOpt.key);
+      }
+      const fallback = {
+        ...garment,
+        ...payload,
+        ...(payload.garment_details
+          ? { garment_details: mergeGarmentDetails(garment.garment_details, payload.garment_details) }
+          : {}),
+      };
+      const tellWaiting = () =>
         showToast?.(
           tx(
             lang,
@@ -823,12 +860,19 @@ function ItemDetailContent({
             'Waiting for a connection. Changes will be saved once you are back online.'
           )
         );
+      if (isOfflineQueuedGarmentResponse(res)) {
+        setSavePending(true);
+        onUpdated?.(res?.garment || { ...fallback, offlinePending: true });
+        tellWaiting();
         return;
       }
-      saveIdempotencyKeyRef.current = '';
+      // Nothing new to send, and the earlier edit is still in the queue.
+      if (!changed && savePending) {
+        tellWaiting();
+        return;
+      }
       setSavePending(false);
-      triggerHaptic('selection');
-      onUpdated?.(res?.garment || { ...garment, ...payload, offlinePending: false });
+      if (changed) onUpdated?.(res?.garment || { ...fallback, offlinePending: false });
       showToast?.(
         hasAnyLockedField
           ? tx(lang, '개인 메모와 구매 정보를 저장했어요.', 'Personal notes and purchase details saved.')
@@ -1937,7 +1981,7 @@ function ItemDetailContent({
                   onClick={() => {
                     if (isFieldLocked('category')) return;
                     if (opt.key.toLowerCase() === initialCategoryLower) {
-                      setCategory(initialCategory);
+                      setCategory(savedCategory);
                       setCategoryChanged(false);
                     } else {
                       setCategory(opt.key);

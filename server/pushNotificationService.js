@@ -296,7 +296,10 @@ export async function listDispatchCandidates(db, { kind = 'daily_weather', nowMs
     }
   }
 
-  return (rows || []).map((r) => {
+  const eligible = kind === 'sleeper_weekly'
+    ? (rows || []).filter((row) => sleeperByCloset.get(row.default_closet))
+    : rows || [];
+  return eligible.map((r) => {
     const defaultCloset = r.default_closet || 'sample';
     return {
       userId: Number(r.user_id),

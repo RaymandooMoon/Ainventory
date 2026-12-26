@@ -6,6 +6,7 @@
 
 import type { GarmentRecord, UserProfile } from '../contracts/carbonDesignContract.ts';
 import { colorSimilarityScore } from '../shared/colorMath.js';
+import { mergeGarmentDetails } from '../shared/garmentEditPatch.js';
 import { costPerWear } from '../shared/costPerWear.js';
 import { filterActiveClosetGarments, normalizeGarmentStatus } from '../shared/garmentStatus.js';
 import {
@@ -485,7 +486,8 @@ function buildStandaloneClosetGarments(
 }
 
 function extractStandaloneExtraPatch(
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  currentDetails: unknown
 ): Partial<Record<StandaloneGarmentExtraKey, unknown>> {
   const extra: Partial<Record<StandaloneGarmentExtraKey, unknown>> = {};
   const stringFields: ReadonlyArray<readonly [StandaloneGarmentExtraKey, number]> = [
@@ -514,7 +516,7 @@ function extractStandaloneExtraPatch(
     body.garment_details &&
     typeof body.garment_details === 'object'
   ) {
-    extra.garment_details = body.garment_details;
+    extra.garment_details = mergeGarmentDetails(currentDetails, body.garment_details);
   }
   if (typeof body.cutout_source === 'string' && body.cutout_source.trim()) {
     extra.cutout_source = body.cutout_source.trim().slice(0, 32);
@@ -569,7 +571,7 @@ function applyStandaloneGarmentPatch(
 
   return {
     ...existing,
-    ...extractStandaloneExtraPatch(body),
+    ...extractStandaloneExtraPatch(body, 'garment_details' in existing ? existing.garment_details : undefined),
     name:
       body.name !== undefined && String(body.name).trim()
         ? String(body.name).trim().slice(0, 120)

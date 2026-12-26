@@ -356,6 +356,28 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     );
   });
 
+  it('omits weekly recipients when their closet is empty or unreadable and keeps daily weather', async () => {
+    const db = {
+      exec() {},
+      prepare(sql: string) {
+        return {
+          all(closet?: string) {
+            if (!sql.includes('FROM garments')) {
+              return ['empty', 'error', 'ready'].map((default_closet, user_id) => ({ default_closet, user_id }));
+            }
+            if (closet === 'error') throw new Error('lookup failed');
+            return closet === 'ready' ? [{ name: 'Coat', created_at: '2025-01-01' }] : [];
+          },
+        };
+      },
+    };
+    const weekly = await pushMod.listDispatchCandidates(db, { kind: 'sleeper_weekly', nowMs: Date.UTC(2026, 0, 1) });
+    assert.deepEqual(weekly.map((c: { defaultCloset: string }) => c.defaultCloset), ['ready']);
+    const daily = await pushMod.listDispatchCandidates(db, { kind: 'daily_weather' });
+    assert.equal(daily.length, 3);
+    assert.ok(daily.every((c: { sleeperGarmentName: string | null }) => c.sleeperGarmentName === null));
+  });
+
   it('excludes never-worn garments registered under 30 days ago and applies the Seoul date cutoff', async () => {
     const db = dbMod.default;
     // 2026-12-25T16:00:00Z is 2026-12-26 01:00:00 in Asia/Seoul (Seoul cutoff: 2026-11-26, UTC cutoff: 2026-11-25)
@@ -405,11 +427,7 @@ describe('Wave 4 Push Notifications, Apple JWKS Rotation, Distributed Scale Guar
     await insertGarment(unwornUser.defaultCloset, 'Seoul 29d Unworn Coat', null, '2026-11-26 16:00:00');
 
     const before30 = await pushMod.listDispatchCandidates(db, { kind: 'sleeper_weekly', nowMs });
-    assert.equal(
-      before30.find((c: { userId: number; sleeperGarmentName: string | null }) => c.userId === unwornUser.id)
-        ?.sleeperGarmentName,
-      null
-    );
+    assert.equal(before30.some((c: { userId: number }) => c.userId === unwornUser.id), false);
 
     // Registered at 2026-11-25 18:00:00 UTC = 2026-11-26 03:00:00 KST (30 Seoul days ago) -> MUST trigger
     await insertGarment(unwornUser.defaultCloset, 'Seoul 30d Unworn Coat', null, '2026-11-25 18:00:00');

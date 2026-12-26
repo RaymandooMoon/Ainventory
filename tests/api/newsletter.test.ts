@@ -1,4 +1,4 @@
-import { createWorkerHandler } from '../../worker/index.js';
+import { createWorkerHandler, resetWorkerRateLimitsForTests } from '../../worker/index.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -58,7 +58,8 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
   });
 
   it('checks sync credentials before edge delivery without subscribing the address', async (t) => {
-    const secret = 'test-only-sync-secret';
+    const secret = crypto.randomUUID();
+    const mailConfig = { RESEND_API_KEY: crypto.randomUUID() };
     const previous = process.env.NEWSLETTER_SYNC_SECRET;
     process.env.NEWSLETTER_SYNC_SECRET = secret;
     t.after(() => {
@@ -74,12 +75,37 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     const email = 'probe@example.com';
     const subscribe = (syncSecret: string) => worker.fetch(new Request('https://ainvtry.com/api/newsletter/subscribe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, consent: true }),
-    }), { RESEND_API_KEY: 'stub', NEWSLETTER_SYNC_SECRET: syncSecret });
+    }), { ...mailConfig, NEWSLETTER_SYNC_SECRET: syncSecret });
     assert.equal((await subscribe(secret + '-wrong')).status, 503);
     assert.equal(sent, 0);
-    assert.equal((await subscribe(secret)).status, 202);
+    const signup = await subscribe(secret);
+    assert.equal(signup.status, 202);
     assert.equal(sent, 1);
     assert.ok(!await dbMod.default.prepare('SELECT id FROM newsletter_subscribers WHERE email = ?').get(email));
+
+    // An opt-out on another device revokes an earlier challenge, even in a fresh worker.
+    await dbMod.default.prepare(
+      "INSERT INTO newsletter_subscribers (email, status, unsubscribed_at) VALUES (?, 'unsubscribed', datetime('now'))"
+    ).run(email);
+    t.after(async () => {
+      await dbMod.default.prepare('DELETE FROM newsletter_subscribers WHERE email = ?').run(email);
+    });
+    const resend = async (challengeToken: string) => {
+      resetWorkerRateLimitsForTests();
+      const response = await worker.fetch(new Request('https://ainvtry.com/api/newsletter/resend', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, challengeToken }),
+      }), { ...mailConfig, NEWSLETTER_SYNC_SECRET: secret });
+      assert.equal(response.status, 202);
+      return response.json();
+    };
+    const revoked = await resend((await signup.json()).challengeToken);
+    assert.equal(sent, 1);
+    const fresh = await subscribe(secret);
+    assert.equal(fresh.status, 202);
+    const renewed = await resend((await fresh.json()).challengeToken);
+    assert.equal(sent, 3);
+    assert.deepEqual(Object.keys(revoked).sort(), Object.keys(renewed).sort());
+    assert.equal(revoked.status, renewed.status);
   });
 
   it('requires 6-digit OTP or magic-link verification before activating subscription, enforces cooldown, and supports unsubscribe + verified resubscribe', async () => {
@@ -665,6 +691,25 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.deepEqual(secondUnsub.body, { ok: true, status: 'unsubscribed' });
     await new Promise((resolve) => setTimeout(resolve, 35));
     assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 1);
+
+    // A worker without a store must leave delivery to the same conditional update.
+    const proxy = createWorkerHandler((url, init) =>
+      String(url).endsWith('/unsubscribe')
+        ? fetch(isolatedUrl + '/api/newsletter/unsubscribe', init)
+        : fakeFetch(url, init)
+    );
+    const signed = nlNotifyMod.signNewsletterUnsubscribe(
+      subscribedEmail, nlNotifyMod.resolveNewsletterUnsubSecret(process.env)
+    );
+    for (let press = 0; press < 2; press++) {
+      const response = await proxy.fetch(new Request('https://ainvtry.com/api/newsletter/unsubscribe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: subscribedEmail, sig: signed }),
+      }), { NEWSLETTER_WEBHOOK_URL: process.env.NEWSLETTER_WEBHOOK_URL });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), firstUnsub.body);
+      assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 2);
+    }
 
     const repeatRow = (await dbMod.default
       .prepare('SELECT status, unsubscribed_at, updated_at FROM newsletter_subscribers WHERE email = ?')

@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { beforeEach, describe, it } from 'node:test';
+import { dispatchNewsletterNotifications } from '../../server/newsletterNotifications.js';
 import {
   createWorkerHandler,
   resetWorkerRateLimitsForTests,
@@ -174,6 +175,115 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(calls.length, 0);
   });
 
+  for (const storage of ['d1', 'kv']) {
+    it(`only resends a consented pending signup in ${storage}, without exposing status or cooldown`, async (t) => {
+      const d1 = createFakeD1();
+      t.after(() => d1.db.close());
+      const kv = createFakeKv();
+      const env = {
+        RESEND_API_KEY: crypto.randomUUID(),
+        ...(storage === 'd1' ? { NEWSLETTER_DB: d1 } : { NEWSLETTER_KV: kv }),
+      };
+      const email = 'pending@example.com';
+      const key = 'newsletter:sub:' + email;
+      const read = () => storage === 'd1'
+        ? d1.db.prepare('SELECT * FROM newsletter_subscribers WHERE email = ?').get(email)
+        : JSON.parse(kv.store.get(key) ?? 'null');
+      const setState = (status: string, consent: string, sent: string | null) => {
+        if (storage === 'd1') {
+          d1.db.prepare('UPDATE newsletter_subscribers SET status = ?, consent_at = ?, verification_sent_at = ?')
+            .run(status, consent, sent);
+        } else {
+          kv.store.set(key, JSON.stringify({ ...read(), status, consent_at: consent, verification_sent_at: sent }));
+        }
+      };
+      let delivered = 0;
+      const worker = createWorkerHandler(async () => {
+        delivered++;
+        return makeJsonResponse({ id: delivered });
+      });
+      const request = async (action = 'resend') => {
+        resetWorkerRateLimitsForTests();
+        const res = await worker.fetch(newsletterPost(action, { email, consent: true }), env);
+        assert.equal(res.status, 202);
+        assert.equal(res.headers.get('Retry-After'), null);
+        return res.json();
+      };
+      const neutral = await request();
+      assert.equal(neutral.status, 'pending_verification');
+      assert.ok(!read());
+      assert.equal(delivered, 0);
+      await request('subscribe');
+      const now = new Date().toISOString();
+      const consent = '2026-01-01T00:00:00.000Z';
+      for (const status of ['subscribed', 'unsubscribed', 'pending']) {
+        setState(status, status === 'pending' ? '' : consent, status === 'pending' ? null : now);
+        const before = read();
+        assert.deepEqual(await request(), neutral);
+        assert.deepEqual(read(), before);
+        assert.equal(delivered, 1);
+      }
+      setState('unsubscribed', consent, null);
+      await request('subscribe');
+      assert.equal(read().status, 'pending');
+      assert.equal(delivered, 2);
+      setState('pending', consent, null);
+      assert.deepEqual(await request(), neutral);
+      assert.equal(read().consent_at, consent);
+      assert.equal(delivered, 3);
+      assert.deepEqual(await request(), neutral);
+      assert.equal(delivered, 3);
+    });
+  }
+
+  it('requires a recent matching signed challenge for stateless resends, even during cooldown', async (t) => {
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const env = { RESEND_API_KEY: crypto.randomUUID(), NEWSLETTER_SYNC_SECRET: crypto.randomUUID() };
+    const email = 'challenge@example.com';
+    const mails: string[] = [];
+    const worker = createWorkerHandler(async (url, init) => {
+      if (String(url).endsWith('/sync-verified')) {
+        return makeJsonResponse({ ok: true, status: JSON.parse(String(init?.body)).checkOnly ? 'ready' : 'subscribed' });
+      }
+      mails.push(String(init?.body));
+      return makeJsonResponse({ id: mails.length });
+    });
+    const request = async (action: string, address: string, challengeToken?: string) => {
+      const res = await worker.fetch(newsletterPost(action, { email: address, challengeToken, consent: true }), env);
+      assert.equal(res.status, 202);
+      assert.equal(res.headers.get('Retry-After'), null);
+      const data = await res.json();
+      assert.equal(data.status, 'pending_verification');
+      return data.challengeToken;
+    };
+    const original = await request('subscribe', email);
+    const neutral = await request('resend', email);
+    await request('resend', email, original + 'x');
+    await request('resend', 'other@example.com', original);
+    assert.equal(mails.length, 1);
+    t.mock.timers.setTime(now + 601_000);
+    await request('resend', email, neutral);
+    assert.equal(mails.length, 1);
+    const expired = await worker.fetch(newsletterPost('verify', {
+      email, code: extractCodeAndLinkFromResendBody(mails[0]!).code, challengeToken: original,
+    }), env);
+    assert.equal((await expired.json()).code, 'OTP_EXPIRED');
+    const next = await request('resend', email, original);
+    assert.equal(mails.length, 2);
+    const { code } = extractCodeAndLinkFromResendBody(mails[1]!);
+    const wait = createWaitUntilCollector();
+    const verified = await worker.fetch(newsletterPost('verify', { email, code, challengeToken: next }), env, wait.ctx);
+    assert.equal(verified.status, 200);
+    await wait.flush();
+    const count = mails.length;
+    t.mock.timers.setTime(now + 700_000);
+    await request('resend', email, next);
+    t.mock.timers.setTime(now + 86_400_000);
+    await request('resend', email, original);
+    assert.equal(mails.length, count);
+  });
+
   it('blocks edge mail without a usable sync secret', async () => {
     let calls = 0;
     const worker = createWorkerHandler(async () => {
@@ -182,7 +292,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     });
     for (const secret of ['', '   too-short       ']) {
       const response = await worker.fetch(newsletterPost('subscribe', { email: 'edge@example.com', consent: true }),
-        { RESEND_API_KEY: 'stub', NEWSLETTER_SYNC_SECRET: secret });
+        { RESEND_API_KEY: crypto.randomUUID(), NEWSLETTER_SYNC_SECRET: secret });
       assert.equal(response.status, 503);
       assert.equal((await response.json()).code, 'NEWSLETTER_STORAGE_FAILED');
     }
@@ -445,7 +555,15 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
         body: String(init?.body || ''),
       });
       if (String(url).includes('/api/newsletter/unsubscribe')) {
-        const hasAuth = Boolean(new Headers(init?.headers).get('authorization'));
+        const headers = new Headers(init?.headers);
+        const hasAuth = Boolean(headers.get('authorization'));
+        if (hasAuth && !headers.has('x-newsletter-notify-handled')) {
+          await dispatchNewsletterNotifications({ type: 'unsubscribed', email, storage: 'express' },
+            { NEWSLETTER_WEBHOOK_URL: d1Env.NEWSLETTER_WEBHOOK_URL }, async (target, options) => {
+              calls.push({ url: String(target), method: 'POST', headers: {}, body: String(options?.body) });
+              return makeJsonResponse({ ok: true });
+            });
+        }
         return makeJsonResponse(
           hasAuth ? { ok: true, status: 'unsubscribed' } : { ok: true, status: 'link_required' },
           200
@@ -551,6 +669,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(authRes.status, 200);
     assert.equal(((await authRes.json()) as { status: string }).status, 'unsubscribed');
     assert.equal(calls.at(-2)?.headers.authorization, 'Bearer member-session-token');
+    assert.equal(calls.at(-2)?.headers['x-newsletter-notify-handled'], undefined);
     assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 3);
 
     // 5. Without D1/KV and no auth: neutral confirmation_requested does NOT fire webhook
@@ -608,7 +727,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     const d1 = createFakeD1();
     t.after(() => d1.db.close());
     const email = 'race@example.com';
-    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: crypto.randomUUID() };
     let code = '';
     const worker = createWorkerHandler(async (_, init) => {
       code = extractCodeAndLinkFromResendBody(String(init?.body)).code;
@@ -629,7 +748,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
   it('stores D1 challenges before delivery and clears failed deliveries for retry', async (t) => {
     const d1 = createFakeD1();
     t.after(() => d1.db.close());
-    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: crypto.randomUUID() };
     const subscribe = () => newsletterPost('subscribe', { email: 'mail@example.com', consent: true });
     let sent = 0;
     const worker = createWorkerHandler(async () => {
@@ -649,7 +768,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
   it('restores unsubscribe status after failed delivery and preserves 502 if cleanup fails', async (t) => {
     const d1 = createFakeD1();
     t.after(() => d1.db.close());
-    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: 'test-mail' };
+    const env = { NEWSLETTER_DB: d1, RESEND_API_KEY: crypto.randomUUID() };
     const worker = createWorkerHandler(async () => makeJsonResponse({}, 500));
     const subscribe = () => worker.fetch(newsletterPost('subscribe', { email: 'retry@example.com', consent: true }), env);
     assert.equal((await subscribe()).status, 502);
@@ -718,7 +837,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     });
     const kv = { ...createFakeKv(), async put() { throw new Error('write failed'); } };
     const res = await worker.fetch(newsletterPost('subscribe', { email: 'write@example.com', consent: true }),
-      { NEWSLETTER_KV: kv, RESEND_API_KEY: 'stub' });
+      { NEWSLETTER_KV: kv, RESEND_API_KEY: crypto.randomUUID() });
     assert.equal(res.status, 503);
     assert.equal((await res.json()).code, 'NEWSLETTER_STORAGE_FAILED');
     assert.equal(sent, false);
@@ -728,7 +847,7 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     const kv = createFakeKv();
     const email = 'retry@example.com';
     const key = 'newsletter:sub:' + email;
-    const env = { NEWSLETTER_KV: kv, RESEND_API_KEY: 'stub' };
+    const env = { NEWSLETTER_KV: kv, RESEND_API_KEY: crypto.randomUUID() };
     let pending = false;
     let token = '';
     const worker = createWorkerHandler(async (_, init) => {

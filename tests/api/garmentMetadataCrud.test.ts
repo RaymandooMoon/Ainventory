@@ -143,6 +143,26 @@ describe('Garment Extended Metadata API CRUD, Multi-Image Persistence & Belt Exc
       'ankle'
     );
 
+    const patchDetails = async (garment_details: object) => {
+      const response = await fetch(`${baseUrl}/api/garments/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ garment_details }),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).garment;
+    };
+    // Existing catalog fields outside the input allowlist must survive a partial edit.
+    await dbMod.default.prepare('UPDATE garments SET garment_details_json = ? WHERE id = ?')
+      .run(JSON.stringify({ ...patchedPayload.garment.garment_details as object, seam_profile: 'band_waist' }), id);
+    await patchDetails({ rise: 'high', care_profile: { washMethod: 'hand_wash', waterTempC: 30 } });
+    const edited = await patchDetails({ belt_compatible: true, length_profile: null, care_profile: { waterTempC: 20 } });
+    assert.equal(edited.fit, 'relaxed');
+    assert.deepEqual(edited.garment_details, {
+      waist_type: 'elastic', belt_compatible: true, rise: 'high', seam_profile: 'band_waist',
+      care_profile: { washMethod: 'hand_wash', waterTempC: 20 },
+    });
+
     const delRes = await fetch(`${baseUrl}/api/garments/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${authToken}` },

@@ -391,6 +391,31 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     }
   });
 
+  it('preserves omitted details on a standalone garment edit', async (t) => {
+    const { handleStandaloneApiFallback } = await import('../../src/utils/standaloneFallback.ts');
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const storage = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    });
+    const created = await handleStandaloneApiFallback('/garments', { method: 'POST', body: { category: 'bottom' } });
+    const path = `/garments/${(created.garment as { id: number }).id}`;
+    const edit = (garment_details: object) => handleStandaloneApiFallback(path, { method: 'PATCH', body: { garment_details } });
+    await edit({ rise: 'high', waist_type: 'elastic' });
+    const updated = await edit({ belt_compatible: false, rise: null });
+    assert.deepEqual((updated.garment as Record<string, unknown>).garment_details, {
+      waist_type: 'elastic', belt_compatible: false,
+    });
+  });
+
   it('keeps edited garment detail fields in the returned garment and cache on offline PATCH /garments/1', async () => {
     await writeCachedResponse('/garments?closet=husband', {
       garments: [
@@ -409,6 +434,7 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
           fit_note: '기존 핏 메모',
           purchase_store: '기존 매장',
           care_tip: '일반 세탁',
+          garment_details: { rise: 'mid', waist_type: 'elastic', care_profile: { waterTempC: 30 } },
         },
       ],
     });
@@ -418,6 +444,7 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
       fit_note: '어깨 넉넉',
       purchase_store: '명동점',
       care_tip: '드라이클리닝',
+      garment_details: { rise: null, belt_compatible: false, care_profile: { needsLaundryNet: true } },
     });
     const returned = res.garment as Record<string, unknown>;
     assert.equal(returned.fabric, '울');
@@ -435,6 +462,10 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     assert.equal(cachedGarment?.purchase_store, '명동점');
     assert.equal(cachedGarment?.care_tip, '드라이클리닝');
     assert.equal(cachedGarment?.offlinePending, true);
+    assert.deepEqual(returned.garment_details, {
+      waist_type: 'elastic', belt_compatible: false, care_profile: { waterTempC: 30, needsLaundryNet: true },
+    });
+    assert.deepEqual(cachedGarment?.garment_details, returned.garment_details);
 
     const memoRes = await applyOptimisticLocalMutation('/garments/1', 'PATCH', {
       memo: '메모만 수정',
