@@ -1,7 +1,8 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import '../../shared/logo3d/logo3d.css';
 import {
   resolveStartLogoGround,
+  isSlowStart,
   resolveStartLogoStillUrl,
   useStartLogo3d,
 } from '../auth/useStartLogo3d.ts';
@@ -9,22 +10,28 @@ import {
 export interface BootScreenProps {
   effectiveTheme?: 'light' | 'dark' | string;
   embed?: boolean;
+  /** The app's own files are still on their way: the picture stays still, so that nothing else is fetched. */
+  loadingFiles?: boolean;
   alt?: string;
 }
 
 function BootScreenLogo({
   effectiveTheme = 'light',
   alt = 'A inventory',
+  loadingFiles = false,
 }: Omit<BootScreenProps, 'embed'>) {
   const ground = resolveStartLogoGround(effectiveTheme);
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const stillRef = useRef<HTMLImageElement | null>(null);
 
+  // On a slow line or phone the clothes would hold up the files that the next screen needs.
+  const [live] = useState(() => !loadingFiles && !isSlowStart(performance.now()));
+
   const { handleStillLoad } = useStartLogo3d({
     hostRef,
     stillRef,
     ground,
-    live: true,
+    live,
     embed: false,
     minWaitMs: 1500,
   });
@@ -44,7 +51,7 @@ function BootScreenLogo({
                 height={526}
                 loading="eager"
                 decoding="async"
-                fetchPriority="auto"
+                fetchPriority="low"
                 onLoad={handleStillLoad}
                 className={`l3d-still l3d-${ground}`}
               />
@@ -60,9 +67,10 @@ export default function BootScreen({
   effectiveTheme = 'light',
   embed = false,
   alt = 'A inventory',
+  loadingFiles = false,
 }: BootScreenProps) {
   if (embed) {
     return <div className="hig-boot-screen" aria-busy="true" />;
   }
-  return <BootScreenLogo effectiveTheme={effectiveTheme} alt={alt} />;
+  return <BootScreenLogo effectiveTheme={effectiveTheme} alt={alt} loadingFiles={loadingFiles} />;
 }

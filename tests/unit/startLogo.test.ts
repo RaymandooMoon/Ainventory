@@ -8,6 +8,7 @@ import {
   resolveStartLogoGround,
   resolveStartLogoStillUrl,
   shouldStartLogo3d,
+  isSlowStart,
   isStartLogoForced,
 } from '../../src/components/auth/useStartLogo3d.ts';
 
@@ -35,7 +36,7 @@ test('start logo picks a single still per ground and reuses the same URL in boot
 
   for (const [name, source, expectedPriority] of [
     ['StartLogo.tsx', startLogo, 'high'],
-    ['BootScreen.tsx', bootScreen, 'auto'],
+    ['BootScreen.tsx', bootScreen, 'low'],
   ] as const) {
     assert.equal((source.match(/<img\b/g) || []).length, 1, `${name} must render only one img`);
     assert.match(source, /key=\{ground\}/, `${name} must key img by ground`);
@@ -61,6 +62,7 @@ test('start logo picks a single still per ground and reuses the same URL in boot
   assert.doesNotMatch(loginView, /<BrandLogo\b/);
   assert.match(loginView, /<StartLogo\b/);
   assert.equal((app.match(/<BootScreen\b/g) || []).length, 2);
+  assert.match(app, /<Suspense\s+fallback=\{<BootScreen [^>]*loadingFiles \/>\}/);
   assert.match(
     app,
     /shouldRenderInviteOverlay && pendingInviteToken && \(\s*<Suspense fallback=\{<div className="hig-boot-screen" aria-busy="true" \/>\}>/
@@ -94,7 +96,7 @@ test('App, LoginView, main, and start logo modules have no static import of logo
   assert.match(hookSource, /import\('\.\.\/\.\.\/shared\/logo3d\/logo3d\.js'\)/);
 });
 
-test('public/assets/logo3d/v1 matches the eight allowed files in site/public/assets/logo3d/v1 byte for byte', () => {
+test('public/assets/logo3d/v1 holds the eight allowed files, the moving parts byte for byte as on the site', () => {
   const srcDir = path.join(ROOT, 'site/public/assets/logo3d/v1');
   const dstDir = path.join(ROOT, 'public/assets/logo3d/v1');
 
@@ -106,6 +108,8 @@ test('public/assets/logo3d/v1 matches the eight allowed files in site/public/ass
   assert.deepEqual(actualFiles, expectedFiles);
 
   for (const filename of START_LOGO_FILES) {
+    // The first picture is packed smaller here: it loads while the app itself still does.
+    if (filename.startsWith('first-')) continue;
     const srcHash = sha256(path.join(srcDir, filename));
     const dstHash = sha256(path.join(dstDir, filename));
     assert.equal(dstHash, srcHash, `sha256 mismatch for ${filename}`);
@@ -147,4 +151,15 @@ test('the logo is forced on only by its own address option', () => {
   assert.equal(isStartLogoForced('?logo3d=1'), true);
   assert.equal(isStartLogoForced('?logo3d=0'), false);
   assert.equal(isStartLogoForced(''), false);
+});
+
+test('the loading screen fetches nothing but its picture while files are on their way or the start is slow', () => {
+  assert.equal(isSlowStart(900), false);
+  assert.equal(isSlowStart(7300), true);
+  const bootScreen = read('src/components/common/BootScreen.tsx');
+  assert.match(bootScreen, /!loadingFiles && !isSlowStart\(performance\.now\(\)\)/);
+  for (const ground of ['dark', 'light']) {
+    const bytes = fs.statSync(path.join(ROOT, `public/assets/logo3d/v1/first-${ground}-680.webp`)).size;
+    assert.ok(bytes < 45_000, `first-${ground}-680.webp ${bytes}`);
+  }
 });

@@ -3407,7 +3407,9 @@ export default function App() {
           aria-hidden={Boolean(loginPortal) || undefined}
         >
           {!loginPortal && <StatusCapsule />}
-          <Suspense fallback={<BootScreen effectiveTheme={resolvedTheme} embed={isEmbedMode} />}>
+          <Suspense
+            fallback={<BootScreen effectiveTheme={resolvedTheme} embed={isEmbedMode} loadingFiles />}
+          >
             <LoginView
               onLoginSuccess={handleLoginSuccess}
               onEnterSampleDemo={handleEnterSampleCloset}

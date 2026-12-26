@@ -30,6 +30,12 @@ export function isStartLogoForced(search: string): boolean {
 // Read once: the address changes while the app starts.
 const LOGO_FORCED = typeof window !== 'undefined' && isStartLogoForced(window.location.search);
 
+/** The first screen came this late after the page was opened: the line or the phone is slow. */
+export const SLOW_START_MS = 3000;
+export function isSlowStart(sinceOpenedMs: number): boolean {
+  return sinceOpenedMs > SLOW_START_MS;
+}
+
 export type StartLogoGround = 'dark' | 'light';
 
 export interface StartLogo3dGateOptions {
