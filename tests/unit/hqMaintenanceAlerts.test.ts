@@ -246,3 +246,18 @@ test('[UPM-HQ-01] only the newest waiting result is processed, and an older one 
   assert.deepEqual(await run(25, null), []);
   assert.equal(mails.length, 1);
 });
+
+test('[UPM-HQ-01] an old result that arrives while a waiting one is processed is refused', async (t) => {
+  const { at, readState, mails, run } = await overlappingPasses(t);
+  const sent = await run(10, 'FIRST', async () => {
+    if (mails.length === 1) await run(30, null);
+    // The recovery of 30 is on its way; the failure of 20 is late.
+    else if (mails.length === 2) assert.deepEqual(await run(20, 'LATE'), []);
+  });
+  assert.deepEqual(sent.map((mail) => mail.sent), ['alert', 'recovery']);
+  const state = await readState();
+  assert.equal(state.failing_since, null);
+  assert.equal(state.updated_at, at(30).toISOString());
+  assert.equal(state.claim_token, null);
+  assert.equal(mails.length, 2);
+});

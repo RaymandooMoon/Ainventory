@@ -46,7 +46,8 @@ function lockTask(tx, task) {
 /**
  * Takes the task's row for one pass, so that reading the state, sending the mail and storing the
  * result happen once. While another pass holds it, the newest result waits in the row for that
- * pass to process. A pass older than what is stored is refused. A pass that died gives the row up
+ * pass to process. `updated_at` is the start of the newest result taken up, set before its mail
+ * goes out, so a pass older than that is refused. A pass that died gives the row up
  * when its claim runs out.
  * @returns {Promise<string | null>} the claim token
  */
@@ -67,11 +68,11 @@ async function claimTask(db, task, result, started, nowMs) {
     const token = crypto.randomUUID();
     await tx
       .prepare(
-        `UPDATE hq_maintenance_state SET claim_token = ?, claim_expires_at_ms = ?,
+        `UPDATE hq_maintenance_state SET claim_token = ?, claim_expires_at_ms = ?, updated_at = ?,
            pending_ok = NULL, pending_error = NULL, pending_at_ms = NULL
          WHERE task = ?`
       )
-      .run(token, nowMs + HQ_MAINTENANCE_CLAIM_MS, task);
+      .run(token, nowMs + HQ_MAINTENANCE_CLAIM_MS, started.toISOString(), task);
     return token;
   });
 }
@@ -86,6 +87,9 @@ async function saveState(db, task, token, { failingSince, lastError, lastAlertAt
     const state = await lockTask(tx, task);
     if (state?.claim_token !== token) return { saved: false, next: null };
     const waiting = state.pending_at_ms != null;
+    const next = waiting
+      ? { result: state.pending_ok ? { ok: true } : { ok: false, error: state.pending_error }, started: new Date(Number(state.pending_at_ms)) }
+      : null;
     await tx
       .prepare(
         `UPDATE hq_maintenance_state
@@ -95,12 +99,9 @@ async function saveState(db, task, token, { failingSince, lastError, lastAlertAt
          WHERE task = ?`
       )
       .run(
-        failingSince, lastError, lastAlertAt, lastOkAt, startedIso,
+        failingSince, lastError, lastAlertAt, lastOkAt, next ? next.started.toISOString() : startedIso,
         waiting ? token : null, waiting ? nowMs + HQ_MAINTENANCE_CLAIM_MS : null, task
       );
-    const next = waiting
-      ? { result: state.pending_ok ? { ok: true } : { ok: false, error: state.pending_error }, started: new Date(Number(state.pending_at_ms)) }
-      : null;
     return { saved: true, next };
   });
 }
