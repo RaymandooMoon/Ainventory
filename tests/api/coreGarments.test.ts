@@ -471,7 +471,10 @@ describe('core garment registration flows', () => {
         assert.equal(res.body.requiredPermission, 'closet:read_own', route);
       }
       // A day that is already logged comes back in the answer of a second write.
-      assert.equal((await ctx.request('POST', '/api/calendar', { ...auth, body: { worn_date: '2026-12-01', only_if_no_worn_log: true } })).body.requiredPermission, 'closet:read_own');
+      const again = await ctx.request('POST', '/api/calendar', { ...auth, body: { worn_date: '2026-12-01', only_if_no_worn_log: true } });
+      assert.equal(again.status, 403);
+      assert.equal(again.body.requiredPermission, 'closet:read_own');
+      assert.equal('log' in again.body, false);
       // An empty edit answers with the stored day, so it needs the read permission as well.
       assert.equal((await ctx.request('PATCH', '/api/calendar/1', { ...auth, body: {} })).body.requiredPermission, 'closet:read_own');
       // A member keeps the right to a copy of their own data.

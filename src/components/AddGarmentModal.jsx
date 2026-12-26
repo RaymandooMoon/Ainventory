@@ -90,6 +90,7 @@ import {
   getCareFieldLabel,
   getCareFieldState,
   getNextTumbleDryPolicy,
+  selectCareWashMethod,
 } from '../utils/garmentCareEngine.ts';
 import {
   buildGarmentFitSummaryTokens,
@@ -3310,28 +3311,15 @@ function AddGarmentForm({
                           key={opt.key}
                           type="button"
                           onClick={() => {
-                            const updatesWaterTemp =
-                              opt.key === 'dry_clean_only' ||
-                              opt.key === 'spot_clean' ||
-                              opt.key === 'wool_delicate' ||
-                              opt.key === 'hand_wash';
-                            const updatesTumbleDry =
-                              opt.key === 'dry_clean_only' ||
-                              opt.key === 'wool_delicate' ||
-                              opt.key === 'hand_wash';
                             markDirty('careProfile.washMethod');
-                            if (updatesWaterTemp) markDirty('careProfile.waterTempC');
-                            if (updatesTumbleDry) markDirty('careProfile.tumbleDry');
                             triggerHaptic('selection');
-                            applyMemberCareEdit(() => ({
-                              washMethod: opt.key,
-                              ...(opt.key === 'dry_clean_only' || opt.key === 'spot_clean'
-                                ? { waterTempC: 0 }
-                                : opt.key === 'wool_delicate' || opt.key === 'hand_wash'
-                                  ? { waterTempC: 30 }
-                                  : {}),
-                              ...(updatesTumbleDry ? { tumbleDry: 'no_tumble_flat' } : {}),
-                            }));
+                            // Picking a method is not a judgement on the other fields: only "no water" follows from it.
+                            applyMemberCareEdit((prev) => {
+                              const { waterTempC } = selectCareWashMethod(prev, opt.key);
+                              if (waterTempC === prev.waterTempC) return { washMethod: opt.key };
+                              markDirty('careProfile.waterTempC');
+                              return { washMethod: opt.key, waterTempC };
+                            });
                           }}
                           className={`min-h-[38px] px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
                             active
