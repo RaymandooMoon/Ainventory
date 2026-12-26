@@ -38,6 +38,7 @@ export type DonationSyncSnapshot = Pick<
 export interface DonationSyncState {
   queued: number;
   sawDeadLetter: boolean;
+  unconfirmed?: boolean;
 }
 
 export type DonationSyncDecision =
@@ -46,19 +47,36 @@ export type DonationSyncDecision =
       queued: number;
       savedDelta: 0;
       sawDeadLetter: boolean;
+      unconfirmed: boolean;
+    }
+  | {
+      status: 'unconfirmed';
+      queued: number;
+      savedDelta: 0;
+      sawDeadLetter: false;
+      unconfirmed: true;
     }
   | {
       status: 'saved';
       queued: 0;
       savedDelta: number;
       sawDeadLetter: false;
+      unconfirmed: false;
     }
   | {
       status: 'refused';
       queued: 0;
       savedDelta: 0;
       sawDeadLetter: true;
+      unconfirmed: false;
     };
+
+export interface DonationEmptyMessageState {
+  saved: number;
+  queued: number;
+  hasRefused?: boolean;
+  unconfirmed?: boolean;
+}
 
 function enItemWord(count: number): string {
   return count === 1 ? 'item' : 'items';
@@ -72,6 +90,14 @@ function formatQueuedSentence(queued: number, lang: string): string {
   );
 }
 
+function formatUnconfirmedSentence(lang: string): string {
+  return tx(
+    lang,
+    '저장됐는지 아직 확인하지 못했어요. 옷장에서 확인해 주세요.',
+    'Not confirmed yet. Check in your closet.'
+  );
+}
+
 export function formatDonationRefusedMessage(lang: string = 'ko'): string {
   return tx(
     lang,
@@ -80,16 +106,33 @@ export function formatDonationRefusedMessage(lang: string = 'ko'): string {
   );
 }
 
+export function removeExcludedIds(
+  excludedIds: ReadonlySet<number>,
+  idsToRemove: Iterable<number>
+): Set<number> {
+  const next = new Set(excludedIds);
+  for (const id of idsToRemove) {
+    next.delete(Number(id));
+  }
+  return next;
+}
+
 export function applyDonationSyncSnapshot(
   state: DonationSyncState,
   snapshot: DonationSyncSnapshot
 ): DonationSyncDecision {
   const queued = Math.max(0, Number(state.queued) || 0);
   const deadLettered = Math.max(0, Number(snapshot.deadLettered) || 0);
-  const flushed = Math.max(0, Number(snapshot.flushed) || 0);
+  const hasFlushReport =
+    typeof snapshot.flushed === 'number' && Number.isFinite(snapshot.flushed);
+  const flushed =
+    typeof snapshot.flushed === 'number' && Number.isFinite(snapshot.flushed)
+      ? Math.max(0, snapshot.flushed)
+      : 0;
   const rawQueuedCount = snapshot.queuedCount;
   const queueIsEmpty =
     typeof rawQueuedCount === 'number' && Number.isFinite(rawQueuedCount) && rawQueuedCount === 0;
+  const unconfirmed = Boolean(state.unconfirmed);
 
   if (queued === 0) {
     return {
@@ -97,6 +140,7 @@ export function applyDonationSyncSnapshot(
       queued: 0,
       savedDelta: 0,
       sawDeadLetter: state.sawDeadLetter || deadLettered > 0,
+      unconfirmed: false,
     };
   }
 
@@ -106,6 +150,7 @@ export function applyDonationSyncSnapshot(
       queued: 0,
       savedDelta: 0,
       sawDeadLetter: true,
+      unconfirmed: false,
     };
   }
 
@@ -115,15 +160,26 @@ export function applyDonationSyncSnapshot(
       queued,
       savedDelta: 0,
       sawDeadLetter: true,
+      unconfirmed,
     };
   }
 
-  if (queueIsEmpty && flushed > 0) {
+  if (queueIsEmpty && hasFlushReport) {
+    if (flushed >= queued) {
+      return {
+        status: 'saved',
+        queued: 0,
+        savedDelta: queued,
+        sawDeadLetter: false,
+        unconfirmed: false,
+      };
+    }
     return {
-      status: 'saved',
-      queued: 0,
-      savedDelta: queued,
+      status: 'unconfirmed',
+      queued,
+      savedDelta: 0,
       sawDeadLetter: false,
+      unconfirmed: true,
     };
   }
 
@@ -132,6 +188,7 @@ export function applyDonationSyncSnapshot(
     queued,
     savedDelta: 0,
     sawDeadLetter: false,
+    unconfirmed,
   };
 }
 
@@ -217,7 +274,7 @@ export function formatDonationOutcomeMessage(
 }
 
 export function formatDonationStatusNotice(
-  counts: Pick<DonationOutcomeCounts, 'saved' | 'queued'>,
+  counts: Pick<DonationOutcomeCounts, 'saved' | 'queued'> & { unconfirmed?: boolean },
   lang: string = 'ko'
 ): string {
   const saved = Math.max(0, Number(counts.saved) || 0);
@@ -234,7 +291,70 @@ export function formatDonationStatusNotice(
     );
   }
   if (queued > 0) {
-    parts.push(formatQueuedSentence(queued, lang));
+    parts.push(
+      counts.unconfirmed ? formatUnconfirmedSentence(lang) : formatQueuedSentence(queued, lang)
+    );
   }
   return parts.join(' ');
+}
+
+export function formatDonationEmptyMessage(
+  state: DonationEmptyMessageState,
+  lang: string = 'ko'
+): string {
+  const saved = Math.max(0, Number(state.saved) || 0);
+  const queued = Math.max(0, Number(state.queued) || 0);
+
+  if (state.hasRefused) {
+    return tx(
+      lang,
+      '저장되지 않은 옷이 있어요. 옷장을 새로 열어 기부 상태를 확인해 주세요.',
+      'Some items were not saved. Reopen your closet and check their donation status.'
+    );
+  }
+
+  if (queued > 0 && state.unconfirmed) {
+    if (saved === 0) {
+      return formatUnconfirmedSentence(lang);
+    }
+    return tx(
+      lang,
+      '일부는 기부 완료로 표시했고, 나머지는 저장됐는지 아직 확인하지 못했어요. 옷장에서 확인해 주세요.',
+      'Some items are marked as donated. Not confirmed yet for the rest. Check in your closet.'
+    );
+  }
+
+  if (saved === 0 && queued > 0) {
+    return tx(
+      lang,
+      '선택한 옷은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.',
+      queued === 1
+        ? 'The picked item is not saved on the server yet. We will try to mark it as donated once you are back online.'
+        : 'Picked items are not saved on the server yet. We will try to mark them as donated once you are back online.'
+    );
+  }
+
+  if (saved > 0 && queued > 0) {
+    return tx(
+      lang,
+      '일부는 기부 완료로 표시했고, 나머지는 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.',
+      queued === 1
+        ? 'Some items are marked as donated, and the remaining item is not saved on the server yet. We will try to mark it as donated once you are back online.'
+        : 'Some items are marked as donated, and the remaining items are not saved on the server yet. We will try to mark them as donated once you are back online.'
+    );
+  }
+
+  if (saved > 0) {
+    return tx(
+      lang,
+      '선택한 옷을 모두 기부 완료로 표시했어요. 지난 착용 기록에서는 계속 볼 수 있어요.',
+      'All picked items are marked as donated. You can still see them in your wear history.'
+    );
+  }
+
+  return tx(
+    lang,
+    '기부할 수 있는 보유 의류가 없어요.',
+    'No active closet items available to donate.'
+  );
 }

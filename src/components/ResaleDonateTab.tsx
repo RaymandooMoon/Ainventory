@@ -11,9 +11,11 @@ import type {
 } from '../utils/donationOutcome.ts';
 import {
   applyDonationSyncSnapshot,
+  formatDonationEmptyMessage,
   formatDonationOutcomeMessage,
   formatDonationRefusedMessage,
   formatDonationStatusNotice,
+  removeExcludedIds,
   summarizeDonationResults,
 } from '../utils/donationOutcome.ts';
 import { subscribeOfflineSync } from '../utils/offlineSync.ts';
@@ -120,12 +122,19 @@ export default function ResaleDonateTab({
   const [submitting, setSubmitting] = useState(false);
   const [sessionSavedCount, setSessionSavedCount] = useState(0);
   const [sessionQueuedCount, setSessionQueuedCount] = useState(0);
+  const [sessionQueuedUnconfirmed, setSessionQueuedUnconfirmed] = useState(false);
+  const [hasRefusedSync, setHasRefusedSync] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   const targetId = garment ? Number(garment.id) : null;
   const prevTargetIdRef = useRef<number | null>(targetId);
   // Keep live sync state in a ref so back-to-back flush events never read stale counts.
-  const queuedSyncRef = useRef<DonationSyncState>({ queued: 0, sawDeadLetter: false });
+  const queuedSyncRef = useRef<DonationSyncState>({
+    queued: 0,
+    sawDeadLetter: false,
+    unconfirmed: false,
+  });
+  const queuedIdsRef = useRef<Set<number>>(new Set());
   const langRef = useRef(lang);
   const showToastRef = useRef(showToast);
 
@@ -137,10 +146,13 @@ export default function ResaleDonateTab({
   useEffect(() => {
     if (prevTargetIdRef.current === targetId) return;
     prevTargetIdRef.current = targetId;
-    queuedSyncRef.current = { queued: 0, sawDeadLetter: false };
+    queuedSyncRef.current = { queued: 0, sawDeadLetter: false, unconfirmed: false };
+    queuedIdsRef.current.clear();
     setExcludedIds(new Set());
     setSessionSavedCount(0);
     setSessionQueuedCount(0);
+    setSessionQueuedUnconfirmed(false);
+    setHasRefusedSync(false);
     setErrorMessage('');
     setSelectedIds(buildInitialSelectedIds(garment));
   }, [targetId, garment]);
@@ -154,15 +166,27 @@ export default function ResaleDonateTab({
       queuedSyncRef.current = {
         queued: decision.queued,
         sawDeadLetter: decision.sawDeadLetter,
+        unconfirmed: decision.unconfirmed,
       };
       if (decision.status === 'refused') {
+        const refusedIds = new Set(queuedIdsRef.current);
+        queuedIdsRef.current.clear();
+        if (refusedIds.size > 0) {
+          setExcludedIds((prev) => removeExcludedIds(prev, refusedIds));
+        }
+        setHasRefusedSync(true);
+        setSessionQueuedUnconfirmed(false);
         setSessionQueuedCount(0);
         const msg = formatDonationRefusedMessage(langRef.current);
         setErrorMessage(msg);
         showToastRef.current?.(msg);
       } else if (decision.status === 'saved') {
+        queuedIdsRef.current.clear();
+        setSessionQueuedUnconfirmed(false);
         setSessionQueuedCount(0);
         setSessionSavedCount((prev) => prev + decision.savedDelta);
+      } else if (decision.status === 'unconfirmed') {
+        setSessionQueuedUnconfirmed(true);
       }
     });
   }, [hasQueuedItems]);
@@ -208,11 +232,19 @@ export default function ResaleDonateTab({
         }
         if (queued.length > 0) {
           const prevSync = queuedSyncRef.current;
+          if (prevSync.queued === 0) {
+            queuedIdsRef.current.clear();
+          }
+          for (const g of queued) {
+            queuedIdsRef.current.add(Number(g.id));
+          }
           const nextQueued = prevSync.queued + queued.length;
           queuedSyncRef.current = {
             queued: nextQueued,
             sawDeadLetter: prevSync.queued === 0 ? false : prevSync.sawDeadLetter,
+            unconfirmed: false,
           };
+          setSessionQueuedUnconfirmed(false);
           setSessionQueuedCount(nextQueued);
         }
         onGarmentsUpdated?.(updated);
@@ -261,7 +293,11 @@ export default function ResaleDonateTab({
             <Check size={14} aria-hidden="true" />
             <span>
               {formatDonationStatusNotice(
-                { saved: sessionSavedCount, queued: sessionQueuedCount },
+                {
+                  saved: sessionSavedCount,
+                  queued: sessionQueuedCount,
+                  unconfirmed: sessionQueuedUnconfirmed,
+                },
                 lang
               )}
             </span>
@@ -286,33 +322,15 @@ export default function ResaleDonateTab({
 
           {pickableGarments.length === 0 ? (
             <div className="resale-donate-empty">
-              {sessionSavedCount > 0 && sessionQueuedCount === 0
-                ? tx(
-                    lang,
-                    '선택한 옷을 모두 기부 완료로 표시했어요. 지난 착용 기록에서는 계속 볼 수 있어요.',
-                    'All picked items are marked as donated. You can still see them in your wear history.'
-                  )
-                : sessionSavedCount === 0 && sessionQueuedCount > 0
-                  ? tx(
-                      lang,
-                      '선택한 옷은 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.',
-                      sessionQueuedCount === 1
-                        ? 'The picked item is not saved on the server yet. We will try to mark it as donated once you are back online.'
-                        : 'Picked items are not saved on the server yet. We will try to mark them as donated once you are back online.'
-                    )
-                  : sessionSavedCount > 0 && sessionQueuedCount > 0
-                    ? tx(
-                        lang,
-                        '일부는 기부 완료로 표시했고, 나머지는 아직 서버에 저장되지 않았어요. 연결되면 기부 완료로 저장을 다시 시도해요.',
-                        sessionQueuedCount === 1
-                          ? 'Some items are marked as donated, and the remaining item is not saved on the server yet. We will try to mark it as donated once you are back online.'
-                          : 'Some items are marked as donated, and the remaining items are not saved on the server yet. We will try to mark them as donated once you are back online.'
-                      )
-                    : tx(
-                        lang,
-                        '기부할 수 있는 보유 의류가 없어요.',
-                        'No active closet items available to donate.'
-                      )}
+              {formatDonationEmptyMessage(
+                {
+                  saved: sessionSavedCount,
+                  queued: sessionQueuedCount,
+                  hasRefused: hasRefusedSync,
+                  unconfirmed: sessionQueuedUnconfirmed,
+                },
+                lang
+              )}
             </div>
           ) : (
             <div
