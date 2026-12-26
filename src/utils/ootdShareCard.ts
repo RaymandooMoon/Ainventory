@@ -14,6 +14,17 @@ export interface OotdShareCardOptions {
   lang?: 'ko' | 'en' | string;
 }
 
+const LOGO_HEIGHT = 92;
+const LOGO_WIDTH = LOGO_HEIGHT * BRAND_LOGO_ASPECT;
+
+/** The text, cut with an ellipsis where it would run into the logo beside it. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const letters = Array.from(text);
+  while (letters.length > 1 && ctx.measureText(`${letters.join('')}…`).width > maxWidth) letters.pop();
+  return `${letters.join('').trimEnd()}…`;
+}
+
 async function loadCanvasImg(src: string): Promise<HTMLImageElement | null> {
   if (!src || typeof Image === 'undefined') return null;
   return new Promise((resolve) => {
@@ -123,13 +134,15 @@ export async function renderOotdShareCardPng(options: OotdShareCardOptions): Pro
   // Editorial bottom bar
   ctx.fillStyle = 'rgba(255,255,255,0.68)';
   ctx.font = '600 24px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText((options.title || 'TODAY LOOK').toUpperCase().slice(0, 34), 76, height - 92);
+  ctx.fillText(
+    fitText(ctx, (options.title || 'TODAY LOOK').toUpperCase().slice(0, 34), width - 76 - 24 - LOGO_WIDTH - 72),
+    76,
+    height - 92
+  );
 
   const logo = await loadBrandLogoPicture('dark');
   if (logo) {
-    const logoHeight = 92;
-    const logoWidth = logoHeight * BRAND_LOGO_ASPECT;
-    ctx.drawImage(logo, width - 72 - logoWidth, height - 146, logoWidth, logoHeight);
+    ctx.drawImage(logo, width - 72 - LOGO_WIDTH, height - 146, LOGO_WIDTH, LOGO_HEIGHT);
   } else {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#FFFFFF';

@@ -1,3 +1,4 @@
+import { BRAND_LOGO_WAIT_MS } from '../../src/utils/brandLogoCanvas.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
@@ -44,6 +45,8 @@ async function runWithShareEnv(
     noDocument?: boolean;
     hasShare?: boolean;
     failSrc?: string;
+    logoNeverComes?: boolean;
+    textWidth?: number;
     canShare?: boolean;
     shareError?: Error;
   },
@@ -59,7 +62,7 @@ async function runWithShareEnv(
     fillStyle: '', strokeStyle: '', lineWidth: 0, font: '', textAlign: 'left',
     createLinearGradient: () => ({ addColorStop: noop }),
     fillRect: noop, beginPath: noop, roundRect: noop, arc: noop, stroke: noop, fill: noop,
-    measureText: (text: string) => ({ width: text.length * 14 }),
+    measureText: (text: string) => ({ width: text.length * (opts.textWidth ?? 14) }),
     fillText: (text: string) => { log.fillTexts.push(text); },
     drawImage: () => { log.drawImageCalls += 1; },
   };
@@ -80,6 +83,7 @@ async function runWithShareEnv(
     onerror: (() => void) | null = null;
     set src(val: string) {
       log.loadedSrcs.push(val);
+      if (opts.logoNeverComes && val.includes('/assets/brand/cloth/')) return;
       queueMicrotask(() => {
         if (val.includes('fail') || (opts.failSrc && val.includes(opts.failSrc))) this.onerror?.();
         else { this.width = 100; this.height = 200; this.onload?.(); }
@@ -114,7 +118,13 @@ async function runWithShareEnv(
         document: opts.noDocument ? undefined : fakeDoc,
         Image: FakeImage,
         navigator: fakeNav,
-        setTimeout: (cb: () => void, ms?: number) => { pendingDelay = ms ?? 0; cb(); return 1; },
+        setTimeout: (cb: () => void, ms?: number) => {
+          // The wait for the logo ends by itself only in the case of a logo that never comes.
+          if (ms === BRAND_LOGO_WAIT_MS && !opts.logoNeverComes) return 2;
+          pendingDelay = ms ?? 0;
+          cb();
+          return 1;
+        },
       },
       () => fn(log)
     );
@@ -176,11 +186,23 @@ describe('core OOTD share card options, Blob type, and share hand-over (stub can
       assert.equal(log.drawImageCalls, tc.draws + 1, tc.name);
       assert.equal(log.loadedSrcs.length, tc.loads + 1, tc.name);
     }
-    const noLogo = await runWithShareEnv({ failSrc: '/assets/brand/cloth/' }, async () => {
-      assert.ok((await renderOotdShareCardPng({ ratio: '4:5' })) instanceof Blob);
+    for (const opts of [{ failSrc: '/assets/brand/cloth/' }, { logoNeverComes: true }]) {
+      const noLogo = await runWithShareEnv(opts, async () => {
+        assert.ok((await renderOotdShareCardPng({ ratio: '4:5' })) instanceof Blob);
+      });
+      assert.equal(noLogo.drawImageCalls, 0);
+      assert.ok(noLogo.fillTexts.includes('iNVTRY'), 'the name is written when the logo picture is missing or late');
+    }
+  });
+
+  it('27. cuts a long title before it reaches the logo', async () => {
+    const title = '가'.repeat(60);
+    const log = await runWithShareEnv({ textWidth: 26 }, async () => {
+      assert.ok(await renderOotdShareCardPng({ title }));
     });
-    assert.equal(noLogo.drawImageCalls, 0);
-    assert.ok(noLogo.fillTexts.includes('iNVTRY'), 'the name is written when the logo picture is missing');
+    const drawn = log.fillTexts.find((text) => text.startsWith('가가')) || '';
+    assert.ok(drawn.endsWith('…'), drawn);
+    assert.ok(76 + drawn.length * 26 < 746, `${drawn.length}`);
   });
 
   it('27. shares via navigator.share when supported and downloads only when sharing is unavailable', async () => {

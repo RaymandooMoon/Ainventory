@@ -109,6 +109,11 @@ function createPackLabelTexture(): THREE.CanvasTexture | null {
   if (typeof ctx.fillText === 'function') {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    // The name stands here until the logo picture has come.
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.font = '600 44px "Inter", "Pretendard", system-ui, sans-serif';
+    ctx.fillText('iNVTRY', 256, 412);
+
     ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
     ctx.font = '500 15px "Inter", system-ui, sans-serif';
     ctx.fillText('ATELIER ARCHIVE · STAGE EDITION', 256, 484);
@@ -123,18 +128,16 @@ function createPackLabelTexture(): THREE.CanvasTexture | null {
   tex.needsUpdate = true;
 
   // The foil takes only the shape of the label, so the logo is pressed into it like the rest.
+  let closed = false;
+  tex.addEventListener('dispose', () => {
+    closed = true;
+  });
   void loadBrandLogoPicture('dark').then((logo) => {
-    if (logo && typeof ctx.drawImage === 'function') {
-      const width = 296;
-      const height = width / BRAND_LOGO_ASPECT;
-      ctx.drawImage(logo, 256 - width / 2, 412 - height / 2, width, height);
-    } else if (typeof ctx.fillText === 'function') {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-      ctx.font = '600 44px "Inter", "Pretendard", system-ui, sans-serif';
-      ctx.fillText('iNVTRY', 256, 412);
-    }
+    if (closed || !logo || typeof ctx.drawImage !== 'function') return;
+    const width = 296;
+    const height = width / BRAND_LOGO_ASPECT;
+    ctx.clearRect(100, 358, 312, 106);
+    ctx.drawImage(logo, 256 - width / 2, 412 - height / 2, width, height);
     tex.needsUpdate = true;
   });
   return tex;
