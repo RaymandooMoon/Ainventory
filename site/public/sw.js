@@ -237,33 +237,65 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-self.addEventListener('push', (event) => {
-  let payload = {
-    title: 'iNVTRY 오늘의 코디 알림',
-    body: '오늘 날씨에 맞는 추천 코디를 확인해 보세요.',
-    url: '/app#outfits',
-    tag: 'ainventory-push',
-  };
+const PUSH_STATE_CACHE_NAME = 'ainvtry-push-state-v1';
+const PUSH_SIGNED_OUT_CACHE_KEY = '/__ainvtry_push_signed_out__';
+
+async function isPushSignedOut() {
   try {
-    if (event.data) {
-      const parsed = event.data.json();
-      if (parsed && typeof parsed === 'object') {
-        payload = { ...payload, ...parsed };
-      }
+    if (typeof caches === 'undefined') return false;
+    const cache = await caches.open(PUSH_STATE_CACHE_NAME);
+    const res = await cache.match(PUSH_SIGNED_OUT_CACHE_KEY);
+    if (!res) return false;
+    try {
+      const data = await res.json();
+      return Boolean(!data || data.signedOut !== false);
+    } catch {
+      return true;
     }
   } catch {
-    if (event.data) {
-      payload.body = event.data.text();
-    }
+    return false;
   }
+}
+
+self.addEventListener('push', (event) => {
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      tag: payload.tag || 'ainventory-push',
-      data: { url: payload.url || '/app' },
-    })
+    (async () => {
+      if (await isPushSignedOut()) {
+        // userVisibleOnly 환경에서는 내용 없는 중립 알림만 표시해 이전 회원 정보 노출을 막습니다.
+        return self.registration.showNotification('iNVTRY', {
+          body: '새 알림이 있어요. 로그인해서 확인해 주세요.',
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          tag: 'ainventory-push-signed-out',
+          data: { url: '/app/login' },
+        });
+      }
+      let payload = {
+        title: 'iNVTRY 오늘의 코디 알림',
+        body: '오늘 날씨에 맞는 추천 코디를 확인해 보세요.',
+        url: '/app#outfits',
+        tag: 'ainventory-push',
+      };
+      try {
+        if (event.data) {
+          const parsed = event.data.json();
+          if (parsed && typeof parsed === 'object') {
+            payload = { ...payload, ...parsed };
+          }
+        }
+      } catch {
+        if (event.data) {
+          payload.body = event.data.text();
+        }
+      }
+      return self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag: payload.tag || 'ainventory-push',
+        data: { url: payload.url || '/app' },
+      });
+    })()
   );
 });
 

@@ -361,4 +361,60 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(adjustBlock, /aria-label=\{tx\(lang, '옷 이름', 'Item name'\)\}/);
     assert.match(adjustBlock, /aria-label=\{tx\(lang, '가격 \(원\)', 'Price KRW'\)\}/);
   });
+
+  it('resets analyzing state on close so reopening after closing during cut-out is not stuck busy', () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const closeStart = modalSrc.indexOf('  useEffect(() => {\n    if (!open) {');
+    const closeEnd = modalSrc.indexOf('\n  }, [open, abortActiveCutout]);', closeStart);
+    assert.ok(closeStart >= 0 && closeEnd > closeStart);
+    const closeBody = modalSrc.slice(
+      closeStart + '  useEffect(() => {\n'.length,
+      closeEnd
+    );
+
+    const finallyStart = modalSrc.indexOf('      if (cutoutAbortRef.current === cutoutController) {');
+    const finallyEnd = modalSrc.indexOf('\n    }\n  };\n\n  const handleRecompare', finallyStart);
+    assert.ok(finallyStart >= 0 && finallyEnd > finallyStart);
+    const finallyBody = modalSrc.slice(finallyStart, finallyEnd);
+
+    const runIdRef = { current: 1 };
+    const staleRunId = runIdRef.current;
+    const cutoutController = { id: 'cutout-1' };
+    const cutoutAbortRef = { current: cutoutController as unknown };
+    const mountedRef = { current: true };
+    let analyzing = true;
+    let analyzeStatusText = '색감과 형태를 읽고 있어요...';
+    const abortReasons: string[] = [];
+
+    const ctx = {
+      open: false,
+      runId: staleRunId,
+      runIdRef,
+      cutoutController,
+      cutoutAbortRef,
+      mountedRef,
+      abortActiveCutout: (reason: string) => {
+        abortReasons.push(reason);
+        cutoutAbortRef.current = null;
+      },
+      setAnalyzing: (next: boolean) => {
+        analyzing = next;
+      },
+      setAnalyzeStatusText: (next: string) => {
+        analyzeStatusText = next;
+      },
+    };
+
+    runInNewContext(stripTypeScriptTypes(closeBody), ctx);
+    assert.equal(runIdRef.current, 2);
+    assert.deepEqual(abortReasons, ['modal_closed']);
+    assert.equal(analyzing, false);
+    assert.equal(analyzeStatusText, '');
+
+    // Reopen before the old cut-out's finally runs.
+    ctx.open = true;
+    runInNewContext(stripTypeScriptTypes(finallyBody), ctx);
+    assert.equal(analyzing, false);
+    assert.equal(analyzeStatusText, '');
+  });
 });

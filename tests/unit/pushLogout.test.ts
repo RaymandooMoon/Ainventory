@@ -5,7 +5,12 @@ import vm from 'node:vm';
 import { describe, it } from 'node:test';
 import {
   PUSH_LOGOUT_TIMEOUT_MS,
+  PUSH_SIGNED_OUT_CACHE_KEY,
+  PUSH_STATE_CACHE_NAME,
+  clearPushSignedOutIfNewSubscription,
+  markPushSignedOut,
   unregisterPushOnLogout,
+  type CacheStorageLike,
   type PushFetchFn,
   type PushSubscriptionLike,
 } from '../../src/services/pushSubscription.ts';
@@ -27,10 +32,52 @@ function createServiceWorkerWithSub(subscription: PushSubscriptionLike | null) {
   };
 }
 
+function createFakeCacheStorage() {
+  const buckets = new Map<string, Map<string, Response>>();
+  const ensure = (name: string) => {
+    let map = buckets.get(name);
+    if (!map) {
+      map = new Map();
+      buckets.set(name, map);
+    }
+    return map;
+  };
+  const storage: CacheStorageLike = {
+    async open(cacheName: string) {
+      const map = ensure(cacheName);
+      return {
+        async match(key: string) {
+          const hit = map.get(key);
+          return hit ? hit.clone() : undefined;
+        },
+        async put(key: string, response: Response) {
+          map.set(key, response);
+        },
+        async delete(key: string) {
+          return map.delete(key);
+        },
+      };
+    },
+  };
+  return {
+    storage,
+    async readRaw(cacheName: string, key: string) {
+      const hit = buckets.get(cacheName)?.get(key);
+      return hit ? hit.clone() : undefined;
+    },
+    async putRaw(cacheName: string, key: string, body: string) {
+      ensure(cacheName).set(key, new Response(body, { headers: { 'Content-Type': 'application/json' } }));
+    },
+  };
+}
+
 function runAppHandleLogout(options: {
   user: Record<string, unknown> | null;
   unregisterImpl: (user: unknown, deps: unknown) => Promise<unknown>;
   apiFetchImpl?: (url: string, init?: unknown) => Promise<unknown>;
+  skipServerDelete?: boolean;
+  lang?: string;
+  toasts?: string[];
   events: string[];
 }) {
   const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
@@ -66,7 +113,13 @@ function runAppHandleLogout(options: {
     },
     getConfiguredApiBaseUrl: () => '/api',
     getStoredToken: () => 'member-token-123',
-    isStaticStandaloneWithoutApi: () => false,
+    isStaticStandaloneWithoutApi: () => Boolean(options.skipServerDelete),
+    langRef: { current: options.lang || 'ko' },
+    tx: (lang: string, ko: string, en: string) => (lang === 'en' ? en : ko),
+    showToast: (msg: string) => {
+      options.toasts?.push(msg);
+      options.events.push(`toast:${msg}`);
+    },
     apiFetch: (url: string, init?: unknown) => {
       options.events.push(`api:${url}`);
       return options.apiFetchImpl ? options.apiFetchImpl(url, init) : Promise.resolve({ ok: true });
@@ -489,4 +542,276 @@ describe('App handleLogout push cleanup integration', () => {
       'setShowAuthScreen:true',
     ]);
   });
+
+  it('tells the member in one sentence when the server could not be told', async () => {
+    const failToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      events: [],
+      toasts: failToasts,
+      lang: 'ko',
+      unregisterImpl: async () => ({
+        attempted: true,
+        serverDeleted: false,
+        browserUnsubscribed: false,
+        timedOut: false,
+      }),
+    });
+    assert.deepEqual(failToasts, [
+      '서버에 알림 해제를 알리지 못해 이 기기에서는 알림 내용을 숨겨 둘게요.',
+    ]);
+
+    const timeoutEnToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      events: [],
+      toasts: timeoutEnToasts,
+      lang: 'en',
+      unregisterImpl: async () => ({
+        attempted: false,
+        serverDeleted: false,
+        browserUnsubscribed: false,
+        timedOut: true,
+      }),
+    });
+    assert.deepEqual(timeoutEnToasts, [
+      'Could not tell the server to turn off alerts, so alert details stay hidden on this device.',
+    ]);
+
+    const serverOkToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      events: [],
+      toasts: serverOkToasts,
+      unregisterImpl: async () => ({
+        attempted: true,
+        serverDeleted: true,
+        browserUnsubscribed: false,
+        timedOut: true,
+      }),
+    });
+    assert.deepEqual(serverOkToasts, []);
+
+    const standaloneToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      skipServerDelete: true,
+      events: [],
+      toasts: standaloneToasts,
+      unregisterImpl: async () => ({
+        attempted: true,
+        serverDeleted: false,
+        browserUnsubscribed: false,
+        timedOut: false,
+      }),
+    });
+    assert.deepEqual(standaloneToasts, []);
+  });
+});
+
+describe('signed-out push suppression marker and service worker', () => {
+  it('stores a signed-out marker when both server DELETE and browser unsubscribe fail or time out', async () => {
+    const fakeCaches = createFakeCacheStorage();
+    const failRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        caches: fakeCaches.storage,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: SAMPLE_ENDPOINT,
+          async unsubscribe() {
+            throw new Error('unsubscribe failed');
+          },
+        }),
+        fetchImpl: async () => ({ ok: false }),
+      }
+    );
+    assert.deepEqual(failRes, {
+      attempted: true,
+      serverDeleted: false,
+      browserUnsubscribed: false,
+      timedOut: false,
+    });
+    const failMarker = (await (
+      await fakeCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY)
+    )?.json()) as { signedOut?: boolean; endpoint?: string | null };
+    assert.equal(failMarker?.signedOut, true);
+    assert.equal(failMarker?.endpoint, SAMPLE_ENDPOINT);
+
+    const timeoutCaches = createFakeCacheStorage();
+    const timeoutRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        timeoutMs: 30,
+        caches: timeoutCaches.storage,
+        serviceWorker: {
+          getRegistration: () => new Promise(() => {}),
+        },
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(timeoutRes.timedOut, true);
+    const timeoutMarker = (await (
+      await timeoutCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY)
+    )?.json()) as { signedOut?: boolean; endpoint?: string | null };
+    assert.equal(timeoutMarker?.signedOut, true);
+    assert.equal(timeoutMarker?.endpoint, null);
+
+    const cleanCaches = createFakeCacheStorage();
+    const cleanRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        caches: cleanCaches.storage,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: SAMPLE_ENDPOINT,
+          async unsubscribe() {
+            return true;
+          },
+        }),
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(cleanRes.serverDeleted, true);
+    assert.equal(cleanRes.browserUnsubscribed, true);
+    assert.equal(
+      await cleanCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY),
+      undefined
+    );
+  });
+
+  it('clears the signed-out marker only when a new subscription endpoint is present', async () => {
+    const fakeCaches = createFakeCacheStorage();
+    await markPushSignedOut({ caches: fakeCaches.storage, endpoint: SAMPLE_ENDPOINT, userId: 7 });
+
+    assert.equal(
+      await clearPushSignedOutIfNewSubscription({
+        caches: fakeCaches.storage,
+        serviceWorker: createServiceWorkerWithSub(null),
+      }),
+      false
+    );
+    assert.equal(
+      await clearPushSignedOutIfNewSubscription({
+        caches: fakeCaches.storage,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: SAMPLE_ENDPOINT,
+          async unsubscribe() {
+            return true;
+          },
+        }),
+      }),
+      false
+    );
+    assert.ok(await fakeCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY));
+
+    assert.equal(
+      await clearPushSignedOutIfNewSubscription({
+        caches: fakeCaches.storage,
+        serviceWorker: createServiceWorkerWithSub({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/new-member-endpoint',
+          async unsubscribe() {
+            return true;
+          },
+        }),
+      }),
+      true
+    );
+    assert.equal(
+      await fakeCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY),
+      undefined
+    );
+
+    // Unknown previous endpoint stays set until a new subscription is explicitly confirmed.
+    await markPushSignedOut({ caches: fakeCaches.storage, endpoint: null, userId: 7 });
+    assert.equal(
+      await clearPushSignedOutIfNewSubscription({
+        caches: fakeCaches.storage,
+        newEndpoint: SAMPLE_ENDPOINT,
+      }),
+      false
+    );
+    assert.equal(
+      await clearPushSignedOutIfNewSubscription({
+        caches: fakeCaches.storage,
+        newEndpoint: SAMPLE_ENDPOINT,
+        confirmNewSubscription: true,
+      }),
+      true
+    );
+  });
+
+  for (const relPath of ['site/public/sw.js', 'public/sw.js']) {
+    it(`${relPath} shows only a neutral notification while signed-out marker is set`, async () => {
+      const swSrc = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+      const fakeCaches = createFakeCacheStorage();
+      const listeners = new Map<string, (ev: unknown) => void>();
+      const shown: Array<{ title: string; options: Record<string, unknown> }> = [];
+
+      vm.runInNewContext(swSrc, {
+        self: {
+          location: { origin: 'https://ainvtry.com' },
+          registration: {
+            scope: 'https://ainvtry.com/',
+            async showNotification(title: string, options: Record<string, unknown>) {
+              shown.push({ title, options });
+            },
+          },
+          addEventListener(name: string, fn: (ev: unknown) => void) {
+            listeners.set(name, fn);
+          },
+          skipWaiting: async () => {},
+          clients: { claim: async () => {}, matchAll: async () => [] },
+        },
+        caches: fakeCaches.storage,
+        URL,
+        Response,
+        console,
+      });
+
+      const dispatchPush = async () => {
+        const pending: Promise<unknown>[] = [];
+        listeners.get('push')?.({
+          data: {
+            json: () => ({
+              title: 'Private Member Outfit',
+              body: 'Secret garment alert for member 7',
+              url: '/app#item/777',
+              tag: 'member-7-private',
+            }),
+            text: () => 'Secret garment alert for member 7',
+          },
+          waitUntil(promise: Promise<unknown>) {
+            pending.push(promise);
+          },
+        });
+        await Promise.all(pending);
+      };
+
+      await markPushSignedOut({ caches: fakeCaches.storage, endpoint: SAMPLE_ENDPOINT, userId: 7 });
+      await dispatchPush();
+      assert.equal(shown.length, 1);
+      assert.equal(shown[0].title, 'iNVTRY');
+      assert.equal(shown[0].options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
+      assert.equal(shown[0].options.tag, 'ainventory-push-signed-out');
+      assert.deepEqual(shown[0].options.data, { url: '/app/login' });
+      assert.equal(JSON.stringify(shown[0]).includes('Secret'), false);
+      assert.equal(JSON.stringify(shown[0]).includes('777'), false);
+
+      // Corrupted marker entry fails closed to the neutral notice.
+      await fakeCaches.putRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY, '{broken');
+      await dispatchPush();
+      assert.equal(shown.length, 2);
+      assert.equal(shown[1].options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
+
+      // Once cleared by a new subscription, normal payload notices resume.
+      await clearPushSignedOutIfNewSubscription({
+        caches: fakeCaches.storage,
+        newEndpoint: 'https://fcm.googleapis.com/fcm/send/new-member-endpoint',
+        confirmNewSubscription: true,
+      });
+      await dispatchPush();
+      assert.equal(shown.length, 3);
+      assert.equal(shown[2].title, 'Private Member Outfit');
+      assert.equal(shown[2].options.body, 'Secret garment alert for member 7');
+    });
+  }
 });

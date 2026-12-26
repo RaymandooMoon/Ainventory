@@ -29,7 +29,12 @@ import {
   readStoredDeviceOwnerId,
   setCurrentDeviceMemberId,
 } from '../services/deviceOwner.ts';
-import { isCacheKeyForCloset } from './closetAccessLoss.ts';
+import {
+  extractClosetKeyFromCacheKey,
+  findLostClosetKeys,
+  isCacheKeyForCloset,
+  isMixedOrUnscopedClosetCacheKey,
+} from './closetAccessLoss.ts';
 import { emitStatusCapsule } from './nativeBridge.ts';
 
 const DB_NAME = 'ainventory_offline_v1';
@@ -46,6 +51,7 @@ export interface OfflineAuthContext {
   memberId: string;
   userScope: string;
   authGeneration: number;
+  closetCacheGeneration?: number;
   authToken?: string;
   deviceOwnerId?: string;
   getAuthTokenFn?: () => string;
@@ -135,6 +141,11 @@ const IDB_OP_TIMEOUT_MS = 1000;
 const syncListeners = new Set<SyncStateListener>();
 let memoryUserScope = '';
 let authGeneration = 0;
+let closetCachePurgeGeneration = 0;
+const inFlightClosetPurges = new Set<{ scope: string; epoch: number; validSet: Set<string> }>();
+const purgedClosetKeyGen = new Map<string, number>();
+const mixedPurgedGenByScope = new Map<string, number>();
+const lastOverviewValidSnapshotByScope = new Map<string, { epoch: number; validSet: Set<string> }>();
 const memoryCacheStore = new Map<string, CacheRow>();
 const memoryQueueStore = new Map<number, QueuedMutationRecord>();
 let memoryQueueAutoId = 1;
@@ -221,10 +232,42 @@ export function captureOfflineAuthContext(
     memberId: getCurrentDeviceMemberId(),
     userScope: getOfflineUserScope(),
     authGeneration,
+    closetCacheGeneration: closetCachePurgeGeneration,
     authToken: getAuthTokenFn ? getAuthTokenFn() : readStoredAuthTokenFallback(),
     deviceOwnerId: readStoredDeviceOwnerFallback(),
     ...(getAuthTokenFn ? { getAuthTokenFn } : {}),
   };
+}
+
+function isClosetCacheWriteStale(key: string, writeGen: number, writeScope: string): boolean {
+  const singleKey = extractClosetKeyFromCacheKey(key);
+  const isMixedOrUnscoped = isMixedOrUnscopedClosetCacheKey(key);
+  if (!singleKey && !isMixedOrUnscoped) return false;
+
+  const liveScope = getOfflineUserScope();
+  const scopes = writeScope === liveScope ? [writeScope] : [writeScope, liveScope];
+  for (const entry of inFlightClosetPurges) {
+    if (!scopes.includes(entry.scope) || writeGen >= entry.epoch) continue;
+    if (isMixedOrUnscoped) return true;
+    if (singleKey && singleKey !== 'sample' && !entry.validSet.has(singleKey)) {
+      return true;
+    }
+  }
+  for (const scope of scopes) {
+    if (singleKey) {
+      const purgedGen = purgedClosetKeyGen.get(`${scope}\0${singleKey}`);
+      if (purgedGen !== undefined && writeGen < purgedGen) return true;
+      const snap = lastOverviewValidSnapshotByScope.get(scope);
+      if (snap && writeGen < snap.epoch && singleKey !== 'sample' && !snap.validSet.has(singleKey)) {
+        return true;
+      }
+    }
+    if (isMixedOrUnscoped) {
+      const mixedGen = mixedPurgedGenByScope.get(scope);
+      if (mixedGen !== undefined && writeGen < mixedGen) return true;
+    }
+  }
+  return false;
 }
 
 export function isOfflineAuthContextCurrent(expected: OfflineAuthContext): boolean {
@@ -435,16 +478,20 @@ export async function writeCachedResponse(
   options?: WriteCachedResponseOptions
 ): Promise<void> {
   const expectedAuth = options?.authContext;
+  const writeScope = expectedAuth?.userScope ?? getOfflineUserScope();
+  const writeClosetGen = expectedAuth?.closetCacheGeneration ?? closetCachePurgeGeneration;
   const isWriteAuthCurrent = (): boolean =>
     !expectedAuth ||
     (options?.allowSameMemberRefresh
       ? isOfflineAuthContextSameMember(expectedAuth)
       : isOfflineAuthContextCurrent(expectedAuth));
   if (!isWriteAuthCurrent()) return;
+  if (isClosetCacheWriteStale(key, writeClosetGen, writeScope)) return;
 
   const isDemoKey = key.startsWith('demo:');
   const idb = await openOfflineDb();
   if (!isWriteAuthCurrent()) return;
+  if (isClosetCacheWriteStale(key, writeClosetGen, writeScope)) return;
 
   const userScope =
     key === DEAD_LETTER_KEY ? 'system' : isDemoKey ? 'demo' : getOfflineUserScope();
@@ -527,6 +574,9 @@ export async function purgeClosetOfflineCache(closetKey: string): Promise<number
   const cleanKey = String(closetKey || '').trim();
   if (!cleanKey || cleanKey === 'all') return 0;
   const activeScope = getOfflineUserScope();
+  // Bump synchronously so reads started before this purge cannot write back after it.
+  const epoch = (closetCachePurgeGeneration += 1);
+  purgedClosetKeyGen.set(`${activeScope}\0${cleanKey}`, epoch);
   const matchesCurrentScope = (rowScope: string | undefined): boolean =>
     (rowScope || 'default') === activeScope;
 
@@ -561,6 +611,115 @@ export async function purgeClosetOfflineCache(closetKey: string): Promise<number
     tx.onerror = () => finish(0);
     tx.onabort = () => finish(0);
   }, 0);
+}
+
+/**
+ * Compares every closet key present in the active scope's offline cache (plus the
+ * last known overview list) against a fresh valid closet list. When any closet is
+ * lost, deletes all lost closets plus mixed (`closet=all`) and unscoped detail rows,
+ * and blocks reads that started before the purge from writing stale answers back.
+ */
+export async function purgeLostClosetsOfflineCache(
+  validClosetKeys: Iterable<string>,
+  lastKnownClosetKeys: Iterable<string> = []
+): Promise<{ removedCount: number; lostClosetKeys: string[] }> {
+  const validSet = new Set<string>();
+  for (const raw of validClosetKeys) {
+    const clean = String(raw || '').trim();
+    if (clean) validSet.add(clean);
+  }
+  const activeScope = getOfflineUserScope();
+  const matchesCurrentScope = (rowScope: string | undefined): boolean =>
+    (rowScope || 'default') === activeScope;
+  const lastKnownList = Array.from(lastKnownClosetKeys);
+  const epoch = (closetCachePurgeGeneration += 1);
+  const inFlightEntry = { scope: activeScope, epoch, validSet };
+  inFlightClosetPurges.add(inFlightEntry);
+
+  const recordLostKeys = (lostKeys: string[]) => {
+    lastOverviewValidSnapshotByScope.set(activeScope, { epoch, validSet });
+    for (const lostKey of lostKeys) {
+      purgedClosetKeyGen.set(`${activeScope}\0${lostKey}`, epoch);
+    }
+    if (lostKeys.length > 0) {
+      const prevMixed = mixedPurgedGenByScope.get(activeScope) ?? 0;
+      mixedPurgedGenByScope.set(activeScope, Math.max(prevMixed, epoch));
+    }
+  };
+
+  const initialLostKeys = findLostClosetKeys(lastKnownList, validSet);
+  recordLostKeys(initialLostKeys);
+
+  const computeLostKeys = (keys: Iterable<string>): string[] => {
+    const known: string[] = [...lastKnownList];
+    for (const k of keys) {
+      const closetKey = extractClosetKeyFromCacheKey(k);
+      if (closetKey) known.push(closetKey);
+    }
+    return findLostClosetKeys(known, validSet);
+  };
+
+  const shouldDeleteKey = (cacheKey: string, lostSet: Set<string>): boolean => {
+    if (lostSet.size === 0) return false;
+    if (isMixedOrUnscopedClosetCacheKey(cacheKey)) return true;
+    for (const lostKey of lostSet) {
+      if (isCacheKeyForCloset(cacheKey, lostKey)) return true;
+    }
+    return false;
+  };
+
+  try {
+    const idb = await openOfflineDb();
+    if (!idb) {
+      const scopedKeys: string[] = [];
+      for (const [k, row] of memoryCacheStore.entries()) {
+        if (matchesCurrentScope(row.userScope)) scopedKeys.push(k);
+      }
+      const lostClosetKeys = computeLostKeys(scopedKeys);
+      recordLostKeys(lostClosetKeys);
+      if (lostClosetKeys.length === 0) {
+        return { removedCount: 0, lostClosetKeys: [] };
+      }
+      const lostSet = new Set(lostClosetKeys);
+      let removedCount = 0;
+      for (const k of scopedKeys) {
+        if (!shouldDeleteKey(k, lostSet)) continue;
+        memoryCacheStore.delete(k);
+        removedCount += 1;
+      }
+      return { removedCount, lostClosetKeys };
+    }
+
+    return await withIdbTimeout<{ removedCount: number; lostClosetKeys: string[] }>(
+      (finish) => {
+        let removedCount = 0;
+        let lostClosetKeys: string[] = [];
+        const tx = idb.transaction(STORE_CACHE, 'readwrite');
+        const store = tx.objectStore(STORE_CACHE);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const rows = (Array.isArray(req.result) ? req.result : []) as CacheRow[];
+          const scopedRows = rows.filter((row) => matchesCurrentScope(row.userScope));
+          lostClosetKeys = computeLostKeys(scopedRows.map((r) => String(r.key || '')));
+          recordLostKeys(lostClosetKeys);
+          if (lostClosetKeys.length === 0) return;
+          const lostSet = new Set(lostClosetKeys);
+          for (const row of scopedRows) {
+            const k = String(row.key || '');
+            if (!shouldDeleteKey(k, lostSet)) continue;
+            store.delete(k);
+            removedCount += 1;
+          }
+        };
+        tx.oncomplete = () => finish({ removedCount, lostClosetKeys });
+        tx.onerror = () => finish({ removedCount: 0, lostClosetKeys: initialLostKeys });
+        tx.onabort = () => finish({ removedCount: 0, lostClosetKeys: initialLostKeys });
+      },
+      { removedCount: 0, lostClosetKeys: initialLostKeys }
+    );
+  } finally {
+    inFlightClosetPurges.delete(inFlightEntry);
+  }
 }
 
 function matchesTargetClosetQuery(cacheKey: string, targetCloset?: string): boolean {
@@ -2165,6 +2324,11 @@ export async function purgeAllLocalUserData(
   // (iii) Synchronous stretch (no await): detach from the deleted member and wipe memory/storage.
   purgeGeneration += 1;
   authGeneration += 1;
+  closetCachePurgeGeneration += 1;
+  inFlightClosetPurges.clear();
+  purgedClosetKeyGen.clear();
+  mixedPurgedGenByScope.clear();
+  lastOverviewValidSnapshotByScope.clear();
   memoryUserScope = 'default';
   memoryCacheStore.clear();
   memoryQueueStore.clear();

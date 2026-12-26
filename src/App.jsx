@@ -65,7 +65,10 @@ import {
   setSampleDemoMode,
   setStoredToken,
 } from './utils/api.ts';
-import { unregisterPushOnLogout } from './services/pushSubscription.ts';
+import {
+  clearPushSignedOutIfNewSubscription,
+  unregisterPushOnLogout,
+} from './services/pushSubscription.ts';
 import { isSampleDemoRequest } from './utils/authStage.ts';
 import {
   buildAppLoginPath,
@@ -108,7 +111,11 @@ import {
   subscribeThemeChange,
   triggerHaptic,
 } from './utils/nativeBridge.ts';
-import { purgeClosetOfflineCache, subscribeOfflineSync } from './utils/offlineSync.ts';
+import {
+  purgeClosetOfflineCache,
+  purgeLostClosetsOfflineCache,
+  subscribeOfflineSync,
+} from './utils/offlineSync.ts';
 import {
   clearStoredRealClosetKey,
   isClosetAccessLost,
@@ -1328,8 +1335,22 @@ export default function App() {
               realClosets: res.realClosets,
               wishlistCloset: res.wishlistCloset || closetsOverviewRef.current.wishlistCloset,
             };
+            const prevRealClosetKeys = closetsOverviewRef.current.realClosets
+              .map((c) => String(c?.closetKey || '').trim())
+              .filter(Boolean);
             const currentActiveKey = activeRealClosetKeyRef.current;
             const currentDefaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
+            const currentWishlistKey = String(
+              nextOverview.wishlistCloset?.closetKey ||
+                activeUserRef.current?.wishlistClosetKey ||
+                ''
+            ).trim();
+            const validClosetKeys = [
+              ...res.realClosets.map((c) => String(c?.closetKey || '').trim()).filter(Boolean),
+              ...(currentDefaultKey ? [currentDefaultKey] : []),
+              ...(currentWishlistKey ? [currentWishlistKey] : []),
+              'sample',
+            ];
             const prevMeta = closetsOverviewRef.current.realClosets.find(
               (c) => c.closetKey === currentActiveKey
             );
@@ -1342,9 +1363,14 @@ export default function App() {
                 (!prevMeta || prevMeta.closetType === 'shared')
             );
             if (isActiveShared && !stillMember) {
+              void purgeLostClosetsOfflineCache(validClosetKeys, [
+                ...prevRealClosetKeys,
+                currentActiveKey,
+              ]);
               handleSharedClosetAccessLost(currentActiveKey);
               return;
             }
+            void purgeLostClosetsOfflineCache(validClosetKeys, prevRealClosetKeys);
             setClosetsOverview(nextOverview);
           }
         )
@@ -2683,6 +2709,7 @@ export default function App() {
           // 기기 소유권 확인 오류가 로그인을 막지 않게 한다.
         }
         if (authClaimSeqRef.current !== claimSeq) return;
+        void clearPushSignedOutIfNewSubscription();
       } else {
         setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
       }
@@ -2912,11 +2939,26 @@ export default function App() {
     clearCachedClosetAiHistory(user?.id);
     try {
       if (user && !user.isSampleDemo && !isSiteDemoUser(user)) {
-        await unregisterPushOnLogout(user, {
+        const skipServerDelete = isStaticStandaloneWithoutApi();
+        const pushResult = await unregisterPushOnLogout(user, {
           apiBaseUrl: getConfiguredApiBaseUrl(),
           authToken: getStoredToken(),
-          skipServerDelete: isStaticStandaloneWithoutApi(),
+          skipServerDelete,
         });
+        if (
+          !skipServerDelete &&
+          pushResult &&
+          !pushResult.serverDeleted &&
+          (pushResult.timedOut || pushResult.attempted)
+        ) {
+          showToast(
+            tx(
+              langRef.current,
+              '서버에 알림 해제를 알리지 못해 이 기기에서는 알림 내용을 숨겨 둘게요.',
+              'Could not tell the server to turn off alerts, so alert details stay hidden on this device.'
+            )
+          );
+        }
       }
     } catch {
       // ignore push cleanup error
@@ -2946,7 +2988,7 @@ export default function App() {
     if (!isEmbedMode && typeof window !== 'undefined') {
       window.history.replaceState({}, '', buildAppLoginPath(appBasePath));
     }
-  }, [appBasePath, clearPortalTimers, isEmbedMode, user]);
+  }, [appBasePath, clearPortalTimers, isEmbedMode, showToast, user]);
 
   const handleAccountDeleted = useCallback(() => {
     authClaimSeqRef.current += 1;

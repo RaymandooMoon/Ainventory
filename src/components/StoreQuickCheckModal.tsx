@@ -469,6 +469,8 @@ export default function StoreQuickCheckModal({
     if (!open) {
       runIdRef.current += 1;
       abortActiveCutout('modal_closed');
+      setAnalyzing(false);
+      setAnalyzeStatusText('');
     }
   }, [open, abortActiveCutout]);
 

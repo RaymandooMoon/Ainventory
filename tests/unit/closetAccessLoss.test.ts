@@ -1,19 +1,28 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import vm from 'node:vm';
 import { ApiError } from '../../src/utils/api.ts';
 import {
   CLOSET_ACCESS_LOST_STORAGE_PREFIX,
   clearStoredRealClosetKey,
+  extractClosetKeyFromCacheKey,
+  findLostClosetKeys,
   isCacheKeyForCloset,
   isClosetAccessLost,
+  isClosetScopedCacheKey,
+  isMixedOrUnscopedClosetCacheKey,
   listClosetCachePaths,
 } from '../../src/utils/closetAccessLoss.ts';
 import {
+  captureOfflineAuthContext,
   enqueueOfflineMutation,
   getOfflineUserScope,
   getQueuedMutationCount,
   purgeAllLocalUserData,
   purgeClosetOfflineCache,
+  purgeLostClosetsOfflineCache,
   readCachedResponse,
   setOfflineUserScope,
   writeCachedResponse,
@@ -414,5 +423,192 @@ describe('purgeClosetOfflineCache', () => {
     } finally {
       setOfflineUserScope(prevScope === 'default' ? null : prevScope);
     }
+  });
+});
+
+describe('purgeLostClosetsOfflineCache and overview sync', () => {
+  it('classifies mixed, unscoped, and single-closet keys and computes lost keys', () => {
+    assert.equal(isClosetScopedCacheKey('/garments?closet=shared_1'), true);
+    assert.equal(isClosetScopedCacheKey('/garments/42'), true);
+    assert.equal(isClosetScopedCacheKey('/closets'), false);
+    assert.equal(isClosetScopedCacheKey('demo:/garments?closet=all'), false);
+
+    assert.equal(extractClosetKeyFromCacheKey('/garments?closet=shared_1&include_wishlist=1'), 'shared_1');
+    assert.equal(extractClosetKeyFromCacheKey('/garments?closet=all'), '');
+    assert.equal(extractClosetKeyFromCacheKey('/garments?closet=a&closet=b'), '');
+    assert.equal(extractClosetKeyFromCacheKey('/garments/42'), '');
+
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/garments?closet=all'), true);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/garments?closet=a&closet=b'), true);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/garments?closet='), true);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/garments/42'), true);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/outfits'), true);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/garments?closet=personal_a'), false);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('/closets'), false);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('demo:/garments?closet=all'), false);
+    assert.equal(isMixedOrUnscopedClosetCacheKey('__dead_letter_mutations__'), false);
+
+    assert.deepEqual(
+      findLostClosetKeys(['personal_a', 'shared_1', 'shared_2', 'sample', 'all', ''], ['personal_a']),
+      ['shared_1', 'shared_2']
+    );
+  });
+
+  it('purges all lost closets from cache and last-known list plus mixed/unscoped rows, and blocks pre-purge reads from writing back', async () => {
+    const prevScope = getOfflineUserScope();
+    const fakeIdb = createFakeIndexedDb();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: fakeIdb.factory,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      setOfflineUserScope('scope_overview_sync');
+      await writeCachedResponse('/garments?closet=personal_a', { garments: [{ id: 1 }] });
+      await writeCachedResponse('/garments?closet=wishlist_u7', { garments: [{ id: 2 }] });
+      await writeCachedResponse('/garments?closet=sample', { garments: [{ id: 3 }] });
+      await writeCachedResponse('/garments?closet=shared_cached_only', { garments: [{ id: 4 }] });
+      await writeCachedResponse('/outfits?closet=shared_in_prev_list', { outfits: [{ id: 5 }] });
+      await writeCachedResponse('/garments?closet=all', { garments: [{ id: 6 }] });
+      await writeCachedResponse('/garments?closet=personal_a&closet=shared_cached_only', { garments: [{ id: 7 }] });
+      await writeCachedResponse('/garments/42', { garment: { id: 42 } });
+      await writeCachedResponse('/outfits/9', { outfit: { id: 9 } });
+      await writeCachedResponse('/closets', { realClosets: [{ closetKey: 'personal_a' }] });
+      await writeCachedResponse('demo:/garments?closet=all', { garments: [{ id: 8 }] });
+      await writeCachedResponse('__dead_letter_mutations__', { items: [] });
+
+      // Capture read context before the purge (simulates in-flight GETs).
+      const prePurgeCtx = captureOfflineAuthContext();
+
+      const res = await purgeLostClosetsOfflineCache(
+        ['personal_a', 'wishlist_u7', 'sample'],
+        ['personal_a', 'shared_in_prev_list', 'shared_missing_from_cache']
+      );
+      assert.deepEqual(res.lostClosetKeys.sort(), [
+        'shared_cached_only',
+        'shared_in_prev_list',
+        'shared_missing_from_cache',
+      ]);
+      assert.equal(res.removedCount, 6);
+
+      assert.equal(await readCachedResponse('/garments?closet=shared_cached_only'), null);
+      assert.equal(await readCachedResponse('/outfits?closet=shared_in_prev_list'), null);
+      assert.equal(await readCachedResponse('/garments?closet=all'), null);
+      assert.equal(await readCachedResponse('/garments?closet=personal_a&closet=shared_cached_only'), null);
+      assert.equal(await readCachedResponse('/garments/42'), null);
+      assert.equal(await readCachedResponse('/outfits/9'), null);
+
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_a'), { garments: [{ id: 1 }] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=wishlist_u7'), { garments: [{ id: 2 }] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=sample'), { garments: [{ id: 3 }] });
+      assert.deepEqual(await readCachedResponse('/closets'), { realClosets: [{ closetKey: 'personal_a' }] });
+      assert.deepEqual(await readCachedResponse('demo:/garments?closet=all'), { garments: [{ id: 8 }] });
+      assert.deepEqual(await readCachedResponse('__dead_letter_mutations__'), { items: [] });
+
+      // Pre-purge reads must not write stale answers back afterwards.
+      await writeCachedResponse('/garments?closet=shared_cached_only', { garments: [{ id: 99 }] }, {
+        authContext: prePurgeCtx,
+        allowSameMemberRefresh: true,
+      });
+      await writeCachedResponse('/garments?closet=all', { garments: [{ id: 100 }] }, {
+        authContext: prePurgeCtx,
+        allowSameMemberRefresh: true,
+      });
+      await writeCachedResponse('/garments/42', { garment: { id: 101 } }, {
+        authContext: prePurgeCtx,
+        allowSameMemberRefresh: true,
+      });
+      assert.equal(await readCachedResponse('/garments?closet=shared_cached_only'), null);
+      assert.equal(await readCachedResponse('/garments?closet=all'), null);
+      assert.equal(await readCachedResponse('/garments/42'), null);
+
+      // A pre-purge read for a valid closet and a post-purge read for mixed rows still succeed.
+      await writeCachedResponse('/garments?closet=personal_a', { garments: [{ id: 111 }] }, {
+        authContext: prePurgeCtx,
+        allowSameMemberRefresh: true,
+      });
+      assert.deepEqual(await readCachedResponse('/garments?closet=personal_a'), { garments: [{ id: 111 }] });
+      await writeCachedResponse('/garments?closet=all', { garments: [{ id: 222 }] }, {
+        authContext: captureOfflineAuthContext(),
+        allowSameMemberRefresh: true,
+      });
+      assert.deepEqual(await readCachedResponse('/garments?closet=all'), { garments: [{ id: 222 }] });
+    } finally {
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+    }
+  });
+
+  it('keeps mixed and unscoped rows intact when no closet is lost', async () => {
+    delete (globalThis as { indexedDB?: IDBFactory }).indexedDB;
+    const prevScope = getOfflineUserScope();
+    try {
+      setOfflineUserScope('scope_no_loss');
+      await writeCachedResponse('/garments?closet=personal_a', { garments: [{ id: 1 }] });
+      await writeCachedResponse('/garments?closet=all', { garments: [{ id: 2 }] });
+      await writeCachedResponse('/garments/42', { garment: { id: 42 } });
+
+      const res = await purgeLostClosetsOfflineCache(['personal_a', 'sample'], ['personal_a']);
+      assert.deepEqual(res, { removedCount: 0, lostClosetKeys: [] });
+      assert.deepEqual(await readCachedResponse('/garments?closet=all'), { garments: [{ id: 2 }] });
+      assert.deepEqual(await readCachedResponse('/garments/42'), { garment: { id: 42 } });
+    } finally {
+      setOfflineUserScope(prevScope === 'default' ? null : prevScope);
+    }
+  });
+
+  it('purges lost background closets from App visibility overview even when the active closet is still valid', async () => {
+    const repoRoot = path.resolve(import.meta.dirname, '../..');
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+    const start = appSrc.indexOf("apiFetch('/closets')");
+    const marker = "    };\n    document.addEventListener('visibilitychange', onVisibilityChange);";
+    const end = appSrc.indexOf(marker, start);
+    assert.ok(start > 0 && end > start);
+    const snippet = appSrc.slice(start, end);
+
+    const purgeCalls: Array<{ valid: string[]; known: string[] }> = [];
+    const accessLostCalls: string[] = [];
+    const overviews: unknown[] = [];
+
+    vm.runInNewContext(snippet, {
+      apiFetch: async () => ({
+        realClosets: [{ closetKey: 'personal_a', closetType: 'personal', isDefaultPersonal: true }],
+        wishlistCloset: { closetKey: 'wishlist_u7' },
+      }),
+      cancelled: false,
+      activeUserRef: { current: { id: 7, defaultCloset: 'personal_a', wishlistClosetKey: 'wishlist_u7' } },
+      expectedUserId: 7,
+      isEffectivelyOffline: () => false,
+      closetsOverviewRef: {
+        current: {
+          realClosets: [
+            { closetKey: 'personal_a', closetType: 'personal', isDefaultPersonal: true },
+            { closetKey: 'shared_bg', closetType: 'shared', isDefaultPersonal: false },
+          ],
+          wishlistCloset: { closetKey: 'wishlist_u7' },
+        },
+      },
+      activeRealClosetKeyRef: { current: 'personal_a' },
+      purgeLostClosetsOfflineCache: (valid: string[], known: string[]) => {
+        purgeCalls.push({ valid: [...valid], known: [...known] });
+        return Promise.resolve({ removedCount: 0, lostClosetKeys: [] });
+      },
+      handleSharedClosetAccessLost: (k: string) => {
+        accessLostCalls.push(k);
+      },
+      setClosetsOverview: (next: unknown) => {
+        overviews.push(next);
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(accessLostCalls.length, 0);
+    assert.equal(overviews.length, 1);
+    assert.deepEqual(purgeCalls, [
+      {
+        valid: ['personal_a', 'personal_a', 'wishlist_u7', 'sample'],
+        known: ['personal_a', 'shared_bg'],
+      },
+    ]);
   });
 });

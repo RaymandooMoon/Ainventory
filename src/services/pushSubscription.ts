@@ -1,5 +1,17 @@
 export const PUSH_LOGOUT_TIMEOUT_MS = 2000;
+export const PUSH_STATE_CACHE_NAME = 'ainvtry-push-state-v1';
+export const PUSH_SIGNED_OUT_CACHE_KEY = '/__ainvtry_push_signed_out__';
 const PUSH_UNSUBSCRIBE_PATH = '/notifications/push/subscribe';
+
+export interface CacheLike {
+  match: (request: string) => Promise<{ json: () => Promise<unknown> } | Response | undefined>;
+  put: (request: string, response: Response) => Promise<void>;
+  delete: (request: string) => Promise<boolean>;
+}
+
+export interface CacheStorageLike {
+  open: (cacheName: string) => Promise<CacheLike>;
+}
 
 export interface PushLogoutUser {
   id?: number | string | null;
@@ -44,6 +56,7 @@ export interface UnregisterPushDeps {
   timeoutMs?: number;
   serviceWorker?: ServiceWorkerContainerLike | null;
   fetchImpl?: PushFetchFn;
+  caches?: CacheStorageLike | null;
 }
 
 export interface UnregisterPushResult {
@@ -78,6 +91,101 @@ function resolveServiceWorker(deps: UnregisterPushDeps): ServiceWorkerContainerL
   if (deps.serviceWorker !== undefined) return deps.serviceWorker;
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   return navigator.serviceWorker as unknown as ServiceWorkerContainerLike;
+}
+
+function resolveCaches(deps?: { caches?: CacheStorageLike | null }): CacheStorageLike | null {
+  if (deps?.caches !== undefined) return deps.caches;
+  if (typeof caches === 'undefined') return null;
+  return caches as unknown as CacheStorageLike;
+}
+
+export async function markPushSignedOut(
+  deps: {
+    caches?: CacheStorageLike | null;
+    endpoint?: string | null;
+    userId?: number | string | null;
+  } = {}
+): Promise<boolean> {
+  const store = resolveCaches(deps);
+  if (!store || typeof Response === 'undefined') return false;
+  try {
+    const cache = await store.open(PUSH_STATE_CACHE_NAME);
+    const endpoint = typeof deps.endpoint === 'string' ? deps.endpoint.trim() : '';
+    const body = JSON.stringify({
+      signedOut: true,
+      endpoint: endpoint || null,
+      userId: deps.userId ?? null,
+      updatedAt: Date.now(),
+    });
+    await cache.put(
+      PUSH_SIGNED_OUT_CACHE_KEY,
+      new Response(body, { headers: { 'Content-Type': 'application/json' } })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearPushSignedOut(
+  deps: { caches?: CacheStorageLike | null } = {}
+): Promise<boolean> {
+  const store = resolveCaches(deps);
+  if (!store) return false;
+  try {
+    const cache = await store.open(PUSH_STATE_CACHE_NAME);
+    return await cache.delete(PUSH_SIGNED_OUT_CACHE_KEY);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clears the signed-out push suppression marker only when a new push subscription
+ * endpoint is present (different from the signed-out endpoint, or explicitly confirmed
+ * new when the previous endpoint could not be read before timeout).
+ */
+export async function clearPushSignedOutIfNewSubscription(
+  deps: {
+    caches?: CacheStorageLike | null;
+    serviceWorker?: ServiceWorkerContainerLike | null;
+    newEndpoint?: string | null;
+    confirmNewSubscription?: boolean;
+  } = {}
+): Promise<boolean> {
+  const store = resolveCaches(deps);
+  if (!store) return false;
+  try {
+    const cache = await store.open(PUSH_STATE_CACHE_NAME);
+    const existing = await cache.match(PUSH_SIGNED_OUT_CACHE_KEY);
+    if (!existing) return false;
+    let markerEndpoint = '';
+    try {
+      const parsed = (await existing.json()) as { endpoint?: unknown } | null;
+      if (typeof parsed?.endpoint === 'string') {
+        markerEndpoint = parsed.endpoint.trim();
+      }
+    } catch {
+      markerEndpoint = '';
+    }
+
+    let nextEndpoint = typeof deps.newEndpoint === 'string' ? deps.newEndpoint.trim() : '';
+    if (!nextEndpoint) {
+      const sw = resolveServiceWorker({ serviceWorker: deps.serviceWorker });
+      if (sw) {
+        const reg =
+          typeof sw.getRegistration === 'function' ? await sw.getRegistration() : await sw.ready;
+        const sub = await reg?.pushManager?.getSubscription?.();
+        if (sub) nextEndpoint = readSubscriptionEndpoint(sub);
+      }
+    }
+    if (!nextEndpoint) return false;
+    if (markerEndpoint && nextEndpoint === markerEndpoint) return false;
+    if (!markerEndpoint && !deps.confirmNewSubscription) return false;
+    return await cache.delete(PUSH_SIGNED_OUT_CACHE_KEY);
+  } catch {
+    return false;
+  }
 }
 
 async function deletePushEndpointFromServer(
@@ -139,6 +247,7 @@ export async function unregisterPushOnLogout(
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timerId: ReturnType<typeof setTimeout> | undefined;
   let didTimeout = false;
+  let knownEndpoint = '';
 
   const timeoutPromise = new Promise<'timeout'>((resolve) => {
     timerId = setTimeout(() => {
@@ -160,6 +269,7 @@ export async function unregisterPushOnLogout(
 
     result.attempted = true;
     const endpoint = readSubscriptionEndpoint(subscription);
+    knownEndpoint = endpoint;
 
     // Start the server removal first, and unsubscribe locally in parallel so an
     // unreachable server never delays or prevents clearing this device's subscription.
@@ -187,6 +297,15 @@ export async function unregisterPushOnLogout(
     await Promise.race([cleanupTask, timeoutPromise]);
   } finally {
     if (timerId !== undefined) clearTimeout(timerId);
+  }
+  const serverFailed = !deps.skipServerDelete && result.attempted && !result.serverDeleted;
+  const browserFailed = result.attempted && !result.browserUnsubscribed;
+  if (result.timedOut || serverFailed || browserFailed) {
+    await markPushSignedOut({
+      caches: deps.caches,
+      endpoint: knownEndpoint || null,
+      userId: user.id ?? null,
+    });
   }
   return result;
 }

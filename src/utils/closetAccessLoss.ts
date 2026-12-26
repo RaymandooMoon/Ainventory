@@ -57,6 +57,78 @@ export function listClosetCachePaths(closetKey: string): string[] {
   return CLOSET_SCOPED_CACHE_PREFIXES.map((prefix) => `${prefix}?closet=${encoded}`);
 }
 
+function splitClosetScopedCacheKey(cacheKey: string): string | null {
+  if (typeof cacheKey !== 'string' || !cacheKey) return null;
+  if (cacheKey.startsWith('demo:') || cacheKey === '__dead_letter_mutations__') {
+    return null;
+  }
+  const qIdx = cacheKey.indexOf('?');
+  const rawPath = qIdx < 0 ? cacheKey : cacheKey.slice(0, qIdx);
+  const pathname = rawPath.split('#')[0];
+  const matchesPrefix = CLOSET_SCOPED_CACHE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+  if (!matchesPrefix) return null;
+  if (qIdx < 0) return '';
+  return cacheKey.slice(qIdx + 1).split('#')[0];
+}
+
+/**
+ * Returns true when an IndexedDB cache key belongs to a non-demo closet-scoped route.
+ */
+export function isClosetScopedCacheKey(cacheKey: string): boolean {
+  return splitClosetScopedCacheKey(cacheKey) !== null;
+}
+
+/**
+ * Extracts the single closet key from a non-demo per-closet GET cache key,
+ * returning '' for unscoped, mixed (`closet=all` / repeated params), or unrelated keys.
+ */
+export function extractClosetKeyFromCacheKey(cacheKey: string): string {
+  const query = splitClosetScopedCacheKey(cacheKey);
+  if (!query) return '';
+  const closetParams = new URLSearchParams(query).getAll('closet').map((v) => v.trim());
+  if (closetParams.length !== 1) return '';
+  const key = closetParams[0];
+  if (!key || key === 'all') return '';
+  return key;
+}
+
+/**
+ * Returns true for non-demo closet-scoped cache rows that mix closets (`closet=all`
+ * or repeated `closet` params) or omit a single `closet` param (such as detail rows).
+ */
+export function isMixedOrUnscopedClosetCacheKey(cacheKey: string): boolean {
+  const query = splitClosetScopedCacheKey(cacheKey);
+  if (query === null) return false;
+  if (!query) return true;
+  const closetParams = new URLSearchParams(query).getAll('closet').map((v) => v.trim());
+  if (closetParams.length !== 1) return true;
+  return !closetParams[0] || closetParams[0] === 'all';
+}
+
+/**
+ * Compares known closet keys (from offline cache and the last overview) against
+ * a fresh valid closet key list and returns every lost non-sample closet key.
+ */
+export function findLostClosetKeys(
+  knownClosetKeys: Iterable<string>,
+  validClosetKeys: Iterable<string>
+): string[] {
+  const validSet = new Set<string>();
+  for (const raw of validClosetKeys) {
+    const clean = String(raw || '').trim();
+    if (clean) validSet.add(clean);
+  }
+  const lost = new Set<string>();
+  for (const raw of knownClosetKeys) {
+    const clean = String(raw || '').trim();
+    if (!clean || clean === 'all' || clean === 'sample') continue;
+    if (!validSet.has(clean)) lost.add(clean);
+  }
+  return Array.from(lost);
+}
+
 /**
  * Returns true when an IndexedDB cache key is a non-demo per-closet GET response
  * scoped strictly to the given single closet key (ignoring extra query params).
