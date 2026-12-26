@@ -1827,7 +1827,15 @@ export function createApiRouter(options = {}) {
   router.get('/admin/notifications/candidates', requireAdminOrBatchToken, async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     const kind = req.query?.kind === 'sleeper_weekly' ? 'sleeper_weekly' : 'daily_weather';
-    const candidates = await listDispatchCandidates(db, { kind });
+    const rawAudience = req.query?.audience;
+    // Omitted keeps legacy 'all' behavior; unknown values fail closed to 'owner'.
+    const audience =
+      rawAudience === undefined || rawAudience === ''
+        ? 'all'
+        : rawAudience === 'all'
+          ? 'all'
+          : 'owner';
+    const candidates = await listDispatchCandidates(db, { kind, audience });
     const vapid = getVapidConfig();
     return res.json({
       ok: true,

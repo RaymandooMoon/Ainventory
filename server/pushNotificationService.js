@@ -245,9 +245,15 @@ export async function pruneExpiredPushSubscription(db, endpoint) {
   return { ok: true, pruned: Number(res?.changes || 0), endpoint: cleanEndpoint };
 }
 
-export async function listDispatchCandidates(db, { kind = 'daily_weather', nowMs = Date.now() } = {}) {
+export async function listDispatchCandidates(
+  db,
+  { kind = 'daily_weather', audience = 'all', nowMs = Date.now() } = {}
+) {
   await ensureLazy(db);
   const col = kind === 'sleeper_weekly' ? 'sleeper_weekly_enabled' : 'daily_weather_enabled';
+  const ownerOnly = audience === 'owner';
+  const roleClause = ownerOnly ? ' AND u.role = ?' : '';
+  const params = ownerOnly ? ['admin'] : [];
   const rows = await db
     .prepare(
       `SELECT
@@ -263,9 +269,9 @@ export async function listDispatchCandidates(db, { kind = 'daily_weather', nowMs
        FROM notification_prefs p
        JOIN users u ON u.id = p.user_id
        JOIN push_subscriptions s ON s.user_id = p.user_id
-       WHERE p.${col} = 1`
+       WHERE p.${col} = 1${roleClause}`
     )
-    .all();
+    .all(...params);
 
   const sleeperByCloset = new Map();
   if (kind === 'sleeper_weekly' && Array.isArray(rows) && rows.length > 0) {
