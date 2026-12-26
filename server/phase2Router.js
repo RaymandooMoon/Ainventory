@@ -47,7 +47,7 @@ import {
   revokeUserMcpToken,
 } from './mcpRemoteServer.js';
 import { getProgressionSnapshot } from './progressionService.js';
-import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { hasPermission, SITE_DEMO_ROLE_CODE } from './rbac.js';
 
 export function registerPhase2Routes(
   router,
@@ -328,15 +328,14 @@ export function registerPhase2Routes(
     async (req, res) => {
       res.setHeader('Cache-Control', 'private, no-store');
       const requestedCloset = String(req.query?.closetKey || '').trim();
-      if (requestedCloset) {
-        const authz = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
-        if (!authz.allReadable.includes(requestedCloset)) {
-          return res.status(403).json({
-            ok: false,
-            code: 'CLOSET_FORBIDDEN',
-            error: '접근 권한이 없는 옷장입니다.',
-          });
-        }
+      if (requestedCloset
+        ? !req.userClosetAuth.allReadable.includes(requestedCloset)
+        : !hasPermission(req.user, 'closet:read_own')) {
+        return res.status(403).json({
+          ok: false,
+          code: 'CLOSET_FORBIDDEN',
+          error: '접근 권한이 없는 옷장입니다.',
+        });
       }
       const limit = Number(req.query?.limit || 40);
       const sessions = await listClosetAiSessions(db, req.user.id, {
@@ -360,6 +359,13 @@ export function registerPhase2Routes(
           ok: false,
           code: 'CLOSET_AI_SESSION_NOT_FOUND',
           error: '저장된 대화 기록을 찾을 수 없습니다.',
+        });
+      }
+      if (result.session.closetKey !== 'sample' && !hasPermission(req.user, 'closet:read_own')) {
+        return res.status(403).json({
+          ok: false,
+          code: 'CLOSET_FORBIDDEN',
+          error: '접근 권한이 없는 옷장입니다.',
         });
       }
       return res.status(200).json({ ok: true, ...result });

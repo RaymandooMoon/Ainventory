@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { persistClosetAiTurn } from '../../server/closetAiHistoryRepository.js';
 import {
   type CoreApiContext,
   type TestUser,
@@ -402,6 +403,145 @@ describe('core garment registration flows', () => {
         }
       });
     }
+  });
+
+  it('blocks private and shared reads after a permission override while keeping sample access', async () => {
+    const member = bob;
+    const auth = { token: member.token };
+    const shared = alice.defaultCloset;
+    const created = await ctx.request('POST', '/api/garments', {
+      ...auth, body: baseGarment(member.defaultCloset),
+    });
+    assert.equal(created.status, 201);
+    await ctx.db.prepare(`INSERT INTO closet_members (closet_id, user_id, role)
+      SELECT id, ?, 'editor' FROM closets WHERE closet_key = ?`).run(member.id, shared);
+    try {
+      const history = '/api/ai/closet-chat/sessions';
+      const saveTurn = (closetKey: string) => persistClosetAiTurn(ctx.db, {
+        userId: member.id, closetKey, requestedSessionId: null,
+        userMessage: 'Outfit?', assistantReply: 'Shirt',
+      });
+      const personalTurn = await saveTurn(member.defaultCloset);
+      const sampleTurn = await saveTurn('sample');
+      assert.ok(personalTurn?.sessionId && sampleTurn?.sessionId);
+      const personalPath = history + '/' + personalTurn.sessionId;
+      assert.equal((await ctx.request('GET', personalPath, auth)).status, 200);
+      const overview = await ctx.request('GET', '/api/closets', auth);
+      assert.ok(overview.body.realClosets.length >= 2);
+      assert.equal(overview.body.wishlistCloset.closetKey, member.wishlistClosetKey);
+      for (const closet of [member.defaultCloset, shared]) {
+        assert.equal((await ctx.request('GET', '/api/garments?closet=' + closet, auth)).status, 200);
+      }
+      await ctx.db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_code, effect)
+        VALUES (?, 'closet:read_own', 'deny')`).run(member.id);
+      const hidden = await ctx.request('GET', '/api/closets', auth);
+      assert.equal(hidden.status, 200);
+      assert.deepEqual(hidden.body, { ok: true, realClosets: [], wishlistCloset: null });
+      for (const path of [history, history + '?closetKey=' + shared, personalPath + '?closetKey=sample']) {
+        assert.equal((await ctx.request('GET', path, auth)).status, 403, path);
+      }
+      const sampleHistory = await ctx.request('GET', history + '?closetKey=sample', auth);
+      assert.deepEqual(sampleHistory.body.sessions.map((s: { id: string }) => s.id), [sampleTurn.sessionId]);
+      assert.equal((await ctx.request('GET', history + '/' + sampleTurn.sessionId, auth)).status, 200);
+      const item = '/api/garments/' + created.body.garment.id;
+      for (const [method, path] of [['PATCH', item], ['POST', item + '/wear']]) {
+        const result = await ctx.request(method, path, { ...auth, body: {} });
+        assert.equal(result.status, 403, path);
+        assert.equal(result.body.requiredPermission, 'closet:read_own');
+      }
+      for (const route of [
+        'garments', 'garments?closet=' + shared, 'garments?closet=' + member.wishlistClosetKey,
+        'garments/' + created.body.garment.id + '/life', 'outfits', 'calendar', 'calendar/ics',
+        'packing-lists', 'analytics', 'weather/recommendations?scenario=crisp_autumn',
+        'laundry-basket', 'shopping/history', 'uploads/signed-url/photo.png',
+      ]) {
+        const res = await ctx.request('GET', '/api/' + route, auth);
+        assert.equal(res.status, 403, route);
+        assert.equal(res.body.code, 'PERMISSION_DENIED', route);
+        assert.equal(res.body.requiredPermission, 'closet:read_own', route);
+      }
+      for (const [route, body] of [
+        ['shopping/analyze', { save_history: false }], ['shopping/analyze', {}],
+        ['garments/ensure-material-seeds', {}], ['outfits', { title: 'Set', item_ids: [created.body.garment.id] }],
+        ['packing-lists', {}], ['garments/tag-inspect', {}], ['garments/url-ingest', {}],
+        ['garments/screenshot-ingest', {}], ['ai/closet-chat', {}], ['ai/closet-chat/stream', {}],
+      ] as const) {
+        const res = await ctx.request('POST', '/api/' + route, { ...auth, body });
+        assert.equal(res.status, 403, route);
+        assert.equal(res.body.requiredPermission, 'closet:read_own', route);
+      }
+      // A day that is already logged comes back in the answer of a second write.
+      const again = await ctx.request('POST', '/api/calendar', { ...auth, body: { worn_date: '2026-12-01', only_if_no_worn_log: true } });
+      assert.equal(again.status, 403);
+      assert.equal(again.body.requiredPermission, 'closet:read_own');
+      assert.equal('log' in again.body, false);
+      // An empty edit answers with the stored day, so it needs the read permission as well.
+      assert.equal((await ctx.request('PATCH', '/api/calendar/1', { ...auth, body: {} })).body.requiredPermission, 'closet:read_own');
+      // A member keeps the right to a copy of their own data.
+      assert.equal((await ctx.request('GET', '/api/account/export', auth)).status, 200);
+      for (const token of [undefined, siteDemoToken, member.token]) {
+        const sample = await ctx.request('GET', '/api/garments?closet=sample&include_wishlist=1', { token });
+        assert.equal(sample.status, 200);
+        assert.ok(sample.body.garments.length);
+        assert.equal(sample.body.wishlistGarments, undefined);
+      }
+    } finally {
+      await ctx.db.prepare("DELETE FROM user_permission_overrides WHERE user_id = ? AND permission_code = 'closet:read_own'").run(member.id);
+      await ctx.db.prepare('DELETE FROM closet_members WHERE user_id = ? AND closet_id IN (SELECT id FROM closets WHERE closet_key = ?)').run(member.id, shared);
+    }
+  });
+
+  it('preserves a legacy temperature when saving garment details again', async () => {
+    const { sanitizeGarmentDetailsInput } = await import('../../server/garmentMediaHelpers.js');
+    const saved = sanitizeGarmentDetailsInput({
+      care_profile: { source: 'user_edited', waterTempC: 50, bleach: 'no_bleach' },
+    });
+    assert.deepEqual(saved, {
+      care_profile: { source: 'user_edited', rawLabelText: { waterTempC: '50°C' }, bleach: 'no_bleach' },
+    });
+    assert.deepEqual(sanitizeGarmentDetailsInput(saved), saved);
+  });
+
+  it('keeps unsupported label words through analysis, add-form field selection and storage', async () => {
+    const raw = { wash_method: '물세탁 금지', water_temp_c: '50°C', tumble_dry: 'Do not tumble dry' };
+    const profile = {
+      wash_method: 'hand_wash', water_temp_c: 60, tumble_dry: 'no_tumble_flat', iron: 'no_iron',
+      care_label_fields: [...Object.keys(raw), 'iron'], raw_label_text: { ...raw, extra: 'ignore' },
+    };
+    await ctx.withGeminiMock(FAKE_KEY, async () => ({ text: JSON.stringify({ care_profile: profile }) }), async () => {
+      const scan = await ctx.vision.analyzeGarmentPhotos({ frontImage: TINY_PNG_DATA_URL, tagImages: [TINY_PNG_DATA_URL] });
+      const words = { washMethod: raw.wash_method, waterTempC: raw.water_temp_c, tumbleDry: raw.tumble_dry };
+      assert.deepEqual(scan.care_profile.rawLabelText, words);
+      assert.deepEqual(scan.care_profile.fieldSources, { iron: 'label' });
+      for (const key of Object.keys(words)) assert.equal(scan.care_profile[key], undefined);
+      // The add form spreads garment_details but rebuilds care_profile from recognized choices.
+      const details = { ...scan.garment_details, care_profile: { iron: 'no_iron', source: 'care_label_scan' } };
+      const res = await ctx.request('POST', '/api/garments', {
+        token: bob.token, body: baseGarment(bob.defaultCloset, { garment_details: details }),
+      });
+      assert.equal(res.status, 201);
+      const saved = res.body.garment.garment_details.care_profile;
+      assert.deepEqual(saved, { source: 'care_label_scan', iron: 'no_iron', rawLabelText: words });
+      const updated = await ctx.request('PATCH', '/api/garments/' + res.body.garment.id, {
+        token: bob.token, body: { garment_details: { care_profile: { ...saved, waterTempC: null } } },
+      });
+      assert.equal(updated.status, 200);
+      assert.deepEqual(updated.body.garment.garment_details.care_profile, saved);
+      const unverified = await ctx.vision.analyzeGarmentPhotos({ frontImage: TINY_PNG_DATA_URL });
+      assert.equal(unverified.care_profile?.rawLabelText, undefined);
+    });
+  });
+
+  it('keeps a raw-only label, bounds its text and rejects unrelated or non-text fields', async () => {
+    const raw = { tumble_dry: '  No\nheat  ', wash_method: ['wash'], iron: 'a'.repeat(120), unknown: 'x' };
+    const text = JSON.stringify({ care_profile: { raw_label_text: raw, water_temp_c: '  ' } });
+    await ctx.withGeminiMock(FAKE_KEY, async () => ({ text }), async () => {
+      const scan = await ctx.vision.analyzeGarmentPhotos({ tagImages: [TINY_PNG_DATA_URL] });
+      assert.deepEqual(scan.care_profile, {
+        rawLabelText: { tumbleDry: 'No heat', iron: 'a'.repeat(80) },
+        source: 'care_label_scan', fieldSources: {},
+      });
+    });
   });
 
   it('10. cleans vision enums/numbers, returns 502 on broken JSON, and scrubs secret names on 4xx and key/header/URL values on 5xx', async () => {

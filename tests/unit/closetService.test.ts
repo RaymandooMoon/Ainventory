@@ -5,6 +5,8 @@ import { describe, it } from 'node:test';
 import {
   buildWishlistClosetKey,
   generateInviteToken,
+  getAuthorizedClosetsForUser,
+  getUserClosetOverview,
   hashInviteToken,
   isSharedClosetKey,
   isWishlistClosetKey,
@@ -31,6 +33,34 @@ import {
 import { getQueuedMutationCount } from '../../src/utils/offlineSync.ts';
 
 describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
+  it('limits both session rows and resolved users to sample after read access is revoked', async () => {
+    const user = { id: 7, role: 'member', default_closet: 'closet_7' };
+    const db = {
+      prepare(sql: string) {
+        return {
+          get: () => undefined,
+          all: () => {
+            if (sql.includes('FROM role_permissions')) return [{ permission_code: 'closet:read_own' }];
+            if (sql.includes('FROM user_permission_overrides')) {
+              return [{ permission_code: 'closet:read_own', effect: 'deny' }];
+            }
+            return [{ closet_key: 'shared_1', closet_type: 'shared', member_role: 'editor' }];
+          },
+        };
+      },
+    };
+    const allowed = await getAuthorizedClosetsForUser(db, { ...user, permissions: ['closet:read_own'] });
+    assert.deepEqual(allowed.allReadable.sort(), ['closet_7', 'sample', 'shared_1', 'wishlist_u7']);
+    for (const row of [user, { ...user, permissions: ['closet:write'] }]) {
+      const auth = await getAuthorizedClosetsForUser(db, row);
+      assert.deepEqual(auth.allReadable, ['sample']);
+      assert.deepEqual(auth.realClosets, []);
+      assert.equal(auth.wishlistCloset, null);
+      assert.deepEqual(auth.allWritable, allowed.allWritable);
+      assert.deepEqual(await getUserClosetOverview(db, row), { realClosets: [], wishlistCloset: null });
+    }
+  });
+
   it('generates deterministic per-user wishlist keys and classifies keys safely', () => {
     assert.equal(buildWishlistClosetKey(42), 'wishlist_u42');
     assert.equal(buildWishlistClosetKey(0), null);

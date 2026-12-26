@@ -101,11 +101,14 @@ export function registerShoppingRoutes(router, deps) {
         : requestedClosetRaw;
 
     const shouldPersistHistory = !isSampleGuestMode && req.body?.save_history !== false;
-    const authz = resolveAuthorizedClosets(req, rawCloset, {
-      mode: shouldPersistHistory ? 'write' : 'read',
-    });
+    const authz = resolveAuthorizedClosets(req, rawCloset, { mode: 'read' });
     if (!authz.ok) {
       return res.status(authz.status).json({ error: authz.error });
+    }
+
+    if (shouldPersistHistory) {
+      const write = resolveAuthorizedClosets(req, rawCloset, { mode: 'write' });
+      if (!write.ok) return res.status(write.status).json({ error: write.error });
     }
 
     const closetOwner = isSampleGuestMode ? 'sample' : authz.primaryCloset;
@@ -169,7 +172,7 @@ export function registerShoppingRoutes(router, deps) {
       // The picture work above can take a while. Read the member's closets again, so someone who was
       // removed in the meantime gets nothing from the shared closet.
       const closetAuth =
-        !isSampleGuestMode && Number(req.user?.id) > 0
+        !isSampleGuestMode && closetOwner !== 'sample' && Number(req.user?.id) > 0
           ? await getAuthorizedClosetsForUser(
               db,
               /** @type {any} */ (req).userRow || req.user,

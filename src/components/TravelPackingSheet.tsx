@@ -33,7 +33,7 @@ import {
   syncLaundryBasketWithServer,
 } from '../services/laundryBasketStore.ts';
 import { getLocalTodayIso } from '../shared/calendarDateRules.js';
-import { apiFetch } from '../utils/api.ts';
+import { apiFetch, PackingWriteSupersededError, writePackingList } from '../utils/api.ts';
 import { englishGarmentName, localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic, withPublicBaseUrl } from '../utils/nativeBridge.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
@@ -153,7 +153,7 @@ export default function TravelPackingSheet({
     };
   }, [open, activeCloset]);
 
-  const loadLists = useCallback(async () => {
+  const loadLists = useCallback(async (restore?: { id: number; items: PackingItem[] }) => {
     setLoading(true);
     try {
       const q = encodeURIComponent(activeCloset || 'sample');
@@ -161,12 +161,19 @@ export default function TravelPackingSheet({
         `/packing-lists?closet=${q}&lang=${resolvedLang}`
       );
       const next = Array.isArray(res?.lists) ? res.lists : [];
+      if (restore) {
+        const saved = next.find(l => l.id === restore.id);
+        setLists(prev => prev.flatMap(l =>
+          l.id === restore.id && l.items === restore.items ? saved ?? [] : l
+        ));
+        return;
+      }
       setLists(next);
       setSelectedId((prev) =>
         prev && next.some((l) => l.id === prev) ? prev : next[0]?.id ?? null
       );
     } catch {
-      setLists([]);
+      if (!restore) setLists([]);
     } finally {
       setLoading(false);
     }
@@ -263,25 +270,38 @@ export default function TravelPackingSheet({
   }, [activeList, packedStats.days, garments, unwashedIdSet, resolvedLang]);
 
   const persistUpdatedItems = useCallback(
-    async (listId: number, nextItems: PackingItem[]): Promise<boolean> => {
+    async (
+      listId: number,
+      nextItems: PackingItem[],
+      tick?: { toggleKey: string; checked: boolean }
+    ): Promise<boolean> => {
       setLists((prev) =>
         prev.map((l) => (l.id === listId ? { ...l, items: nextItems } : l))
       );
       try {
-        await apiFetch(`/packing-lists/${listId}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ items: nextItems, lang: resolvedLang }),
-        });
+        // A structural edit makes no claim about the current ticks on the server.
+        const change = tick ?? {
+          items: nextItems.map(({ packed: _packed, checked: _checked, ...item }) => item),
+        };
+        const result = await writePackingList<{ items?: PackingItem[]; offlineQueued?: boolean }>(
+          listId,
+          { method: 'PATCH', body: JSON.stringify({ ...change, lang: resolvedLang }) }
+        );
+        if (!result) return false;
+        const items = result.items;
+        if (Array.isArray(items) && !result.offlineQueued) {
+          setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
+        }
         return true;
-      } catch {
+      } catch (err) {
         showToast?.(
           tx(
             lang,
-            '변경 내용을 저장하지 못해 이전 상태로 되돌렸어요.',
-            'Could not save changes. Restored previous packing list.'
+            '짐 목록 변경 내용을 저장하지 못했어요.',
+            'Could not save changes to the packing list.'
           )
         );
-        void loadLists();
+        if (!(err instanceof PackingWriteSupersededError)) void loadLists({ id: listId, items: nextItems });
         return false;
       }
     },
@@ -345,13 +365,13 @@ export default function TravelPackingSheet({
     async (itemIndex: number, explicitChecked?: boolean) => {
       if (!activeList || itemIndex < 0 || itemIndex >= activeList.items.length) return;
       triggerHaptic('selection');
-      const nextItems = activeList.items.map((it, idx) => {
-        if (idx !== itemIndex) return it;
-        const nextPacked =
-          typeof explicitChecked === 'boolean' ? explicitChecked : !isPackingItemChecked(it);
-        return { ...it, packed: nextPacked, checked: nextPacked };
-      });
-      await persistUpdatedItems(activeList.id, nextItems);
+      const item = activeList.items[itemIndex];
+      const checked = explicitChecked ?? !isPackingItemChecked(item);
+      const nextItems = activeList.items.map((it, idx) =>
+        idx === itemIndex ? { ...it, packed: checked, checked } : it
+      );
+      const toggleKey = item.key || (item.garment_id ? `g-${item.garment_id}` : `item-${itemIndex}`);
+      await persistUpdatedItems(activeList.id, nextItems, { toggleKey, checked });
     },
     [activeList, persistUpdatedItems]
   );
@@ -439,7 +459,7 @@ export default function TravelPackingSheet({
 
   const handleDeleteTrip = async (id: number) => {
     try {
-      await apiFetch(`/packing-lists/${id}`, { method: 'DELETE' });
+      if (!await writePackingList(id, { method: 'DELETE' })) return;
       triggerHaptic('selection');
       setLists((prev) => {
         const filtered = prev.filter((l) => l.id !== id);

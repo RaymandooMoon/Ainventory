@@ -11,6 +11,8 @@ import {
   setCookieSessionActive,
   setSampleDemoMode,
   setStoredToken,
+  PackingWriteSupersededError,
+  writePackingList,
 } from '../../src/utils/api.ts';
 import { normalizeBodyShapeKey } from '../../src/utils/bodyAnthropometrics.js';
 import { pushBackHandler } from '../../src/utils/nativeBridge.ts';
@@ -226,6 +228,86 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     const finalFlushed = await flushOfflineQueue(sendStub);
     assert.equal(finalFlushed, 1);
     assert.equal(await getQueuedMutationCount(), 0);
+  });
+
+  it('preserves label instructions on a locally saved garment', async () => {
+    const details = { care_profile: { rawLabelText: { waterTempC: '50°C' } } };
+    const saved = await applyOptimisticLocalMutation('/garments', 'POST', {
+      category: 'top', garment_details: details,
+    }, false);
+    assert.deepEqual((saved.garment as Record<string, unknown>).garment_details, details);
+  });
+
+  it('serializes ticks per list and returns only the latest snapshot for display', async () => {
+    const sent: string[] = [];
+    let finishFirst!: (reply: Response) => void;
+    globalThis.fetch = async (url, init) => {
+      const { toggleKey, checked } = JSON.parse(String(init?.body));
+      sent.push([String(url).split('/').pop(), toggleKey, checked].join('/'));
+      if (sent.length === 1) return new Promise<Response>(resolve => { finishFirst = resolve; });
+      return Response.json({ items: [toggleKey, checked] });
+    };
+    const tick = (id: number, toggleKey: string, checked: boolean) =>
+      writePackingList(id, { method: 'PATCH', body: JSON.stringify({ toggleKey, checked }) });
+    const first = tick(5, 'a', true);
+    const second = tick(5, 'b', true);
+    const last = tick(5, 'b', false);
+    assert.deepEqual(await tick(6, 'c', true), { items: ['c', true] });
+    assert.deepEqual(sent, ['5/a/true', '6/c/true']);
+    finishFirst(Response.json({ items: ['a', true] }));
+    assert.deepEqual(await Promise.all([first, second, last]), [undefined, undefined, { items: ['b', false] }]);
+    assert.deepEqual(sent, ['5/a/true', '6/c/true', '5/b/true', '5/b/false']);
+  });
+
+  it('continues after an older packing write fails, and says so without a stale reload', async () => {
+    let calls = 0;
+    globalThis.fetch = async () => ++calls === 1
+      ? Response.json({ error: 'Invalid item' }, { status: 422 })
+      : Response.json({ items: [] });
+    const edit = () => writePackingList(5, { method: 'PATCH', body: '{"items":[]}' });
+    const [older, newer] = await Promise.allSettled([edit(), edit()]);
+    assert.ok(older.status === 'rejected' && older.reason instanceof PackingWriteSupersededError);
+    assert.deepEqual(newer, { status: 'fulfilled', value: { items: [] } });
+    assert.equal(calls, 2);
+  });
+
+  it('keeps both packing flags in sync on explicit replay, legacy toggles and structural edits', async () => {
+    for (const queue of [true, false]) {
+      const path = (queue ? '' : 'demo:') + '/packing-lists?closet=sample';
+      const hat = { key: 'hat', name: 'Hat' };
+      await writeCachedResponse(path, { lists: [{ id: 5, items: [{ ...hat, checked: false, packed: false }] }] });
+      const patch = (body: object) => applyOptimisticLocalMutation('/packing-lists/5', 'PATCH', body, queue);
+      const packed = { ...hat, checked: true, packed: true };
+      for (let replay = 0; replay < 2; replay++) {
+        assert.deepEqual((await patch({ toggleKey: 'hat', checked: true })).items, [packed]);
+      }
+      assert.deepEqual((await patch({ items: [hat] })).items, [packed]);
+      assert.deepEqual(await readCachedResponse(path), { lists: [{ id: 5, items: [packed] }] });
+      assert.deepEqual((await patch({ items: [{ ...hat, garment_id: null }] })).items,
+        [{ ...packed, garment_id: null }]);
+      assert.deepEqual((await patch({ items: [hat] })).items, [packed]);
+      assert.deepEqual((await patch({ toggleKey: 'hat', checked: 'false' })).items, [packed]);
+      assert.deepEqual((await patch({ toggleKey: 'hat' })).items, [{ ...hat, checked: false, packed: false }]);
+      assert.deepEqual((await patch({ items: [{ ...hat, checked: true }] })).items, [packed]);
+    }
+  });
+
+  it('replays a tick against the same item when the trip was created offline', async () => {
+    const { list } = await applyOptimisticLocalMutation('/packing-lists', 'POST', {});
+    const { id, items } = list as { id: number; items: { key: string }[] };
+    const tick = { toggleKey: items[0].key, checked: true };
+    await applyOptimisticLocalMutation('/packing-lists/' + id, 'PATCH', tick);
+    const sent: unknown[] = [];
+    await flushOfflineQueue(async (path, options) => {
+      const body = JSON.parse(options.body!);
+      sent.push([path, body.items?.map((item: { key: string }) => item.key) ??
+        { toggleKey: body.toggleKey, checked: body.checked }]);
+      return { list: { id: 11 } };
+    });
+    assert.deepEqual(sent, [
+      ['/packing-lists', items.map(item => item.key)],
+      ['/packing-lists/11', tick],
+    ]);
   });
 
   it('dates offline packing lists and wears with the local day, not the UTC day', async (t) => {

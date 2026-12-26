@@ -198,7 +198,9 @@ function createRequireVtonSessionOrSample(targetDb = db) {
 
         if (session && session.expires_at && new Date(session.expires_at) >= new Date()) {
           const rbac = await getUserRbacContext(targetDb, session);
-          const closetAuth = await getAuthorizedClosetsForUser(targetDb, session, rbac.roleCode);
+          const closetAuth = await getAuthorizedClosetsForUser(
+            targetDb, { ...session, permissions: rbac.permissions }, rbac.roleCode
+          );
           req.vtonAuth = {
             isAuthenticated: true,
             isSampleGuest: false,
@@ -261,7 +263,7 @@ function validateRequestedClosetScope(vtonAuth, rawRequestedCloset) {
       vtonAuth.userRow?.role === 'admin' ||
       defaultCloset === 'husband' ||
       defaultCloset === 'wife';
-    if (!isAdminOrCouple) {
+    if (!isAdminOrCouple || !hasPermission(vtonAuth.permissions, 'closet:read_own')) {
       return {
         ok: false,
         status: 403,

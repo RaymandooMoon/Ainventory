@@ -256,6 +256,23 @@ describe('Local mode /uploads authentication and traversal protection', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('hides private photo bytes and headers after read permission is removed', async () => {
+    const db = dbMod.default;
+    const headers = { Authorization: `Bearer ${ownerToken}` };
+    const owner = await db.prepare('SELECT id FROM users WHERE default_closet = ?').get(ownerCloset);
+    await db.prepare(`INSERT INTO user_permission_overrides (user_id, permission_code, effect)
+      VALUES (?, 'closet:read_own', 'deny')`).run(owner.id);
+    try {
+      for (const method of ['GET', 'HEAD']) {
+        const photo = await fetch(`${appBaseUrl}/uploads/${ownerFile}`, { method, headers });
+        assert.equal(photo.status, 404);
+      }
+      assert.equal((await fetch(`${appBaseUrl}/uploads/${sampleFile}`, { headers })).status, 200);
+    } finally {
+      await db.prepare("DELETE FROM user_permission_overrides WHERE user_id = ? AND permission_code = 'closet:read_own'").run(owner.id);
+    }
+  });
+
   it('requires authentication and closet membership on /uploads in local storage mode while leaving non-/uploads routes open', async () => {
     const infoRes = await fetch(`${appBaseUrl}/api/build-info`);
     assert.equal(infoRes.status, 200);
