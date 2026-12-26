@@ -102,7 +102,7 @@ async function dispatchResetMailIfEligible(cleanEmail, rawLang, deps) {
     ttlMs: PASSWORD_RESET_TTL_MS,
   });
   const lang = String(rawLang || 'ko').trim().toLowerCase() === 'en' ? 'en' : 'ko';
-  await sendPasswordResetEmail(
+  const mailResult = await sendPasswordResetEmail(
     {
       to: cleanEmail,
       code: created.code,
@@ -111,6 +111,12 @@ async function dispatchResetMailIfEligible(cleanEmail, rawLang, deps) {
     },
     deps.mailerOptions
   );
+  if (!mailResult.delivered && mailResult.provider !== 'outbox') {
+    console.error(
+      '[Auth Mailer] Password reset email send failed:',
+      mailResult.error || mailResult.provider
+    );
+  }
   return deps.isDevOtpPreviewAllowed() ? created.code : null;
 }
 

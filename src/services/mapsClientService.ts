@@ -101,10 +101,15 @@ export function createPlacesSessionToken(): string {
 
 const MAPS_CONFIG_TIMEOUT_MS = 10_000;
 
-export async function fetchGoogleMapsBrowserKey(): Promise<string | null> {
+/** `retry` asks the server again after a failed answer was remembered. */
+export async function fetchGoogleMapsBrowserKey({ retry = false } = {}): Promise<string | null> {
   // Always resolve through /maps/config so visitors, demos, and site_demo never receive a build-time key.
   const scope = getGoogleMapsAuthScope();
-  if (cachedBrowserMapsKeyScope === scope && cachedBrowserMapsKey !== undefined) {
+  if (
+    cachedBrowserMapsKeyScope === scope &&
+    cachedBrowserMapsKey !== undefined &&
+    !(retry && cachedBrowserMapsKey === null)
+  ) {
     return cachedBrowserMapsKey;
   }
   if (inflightBrowserMapsKey && inflightBrowserMapsKey.scope === scope) {

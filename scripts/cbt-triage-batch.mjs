@@ -1247,6 +1247,26 @@ async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl) {
 }
 
 /**
+ * Build a strictly scrubbed environment allowlist for verification subprocesses
+ * so CI secrets (`GITHUB_TOKEN`, `GEMINI_API_KEY`, `RESEND_API_KEY`, OIDC tokens)
+ * are never visible to LLM-modified code during lint/test/build execution.
+ * @param {Record<string, string | undefined>} [sourceEnv]
+ * @returns {Record<string, string>}
+ */
+export function buildScrubbedVerificationEnv(sourceEnv = process.env) {
+  const allowKeys = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'CI', 'TERM', 'NO_COLOR'];
+  /** @type {Record<string, string>} */
+  const clean = { NODE_ENV: 'test' };
+  for (const key of allowKeys) {
+    const val = sourceEnv[key];
+    if (val !== undefined) {
+      clean[key] = val;
+    }
+  }
+  return clean;
+}
+
+/**
  * Run strict PR verification gate: lint + typecheck + unit tests + build.
  * @returns {boolean}
  */
@@ -1257,6 +1277,8 @@ function runStrictPrVerificationGate() {
     try {
       execFileSync(npmBin, ['run', scriptName], {
         cwd: REPO_ROOT,
+        // The gate runs code that the model wrote, so it gets no keys and no private names.
+        env: buildScrubbedVerificationEnv(process.env),
         stdio: 'pipe',
         timeout: 180000,
       });

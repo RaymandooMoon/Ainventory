@@ -9,7 +9,10 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { createHqRouter } from '../../server/hq/hqRouter.js';
+import { deleteHqAccount } from '../../server/hq/hqAccountService.js';
 import { setHqAgentStatus } from '../../server/hq/hqAgentStatus.js';
+import { createHqSession } from '../../server/hq/hqUserStore.js';
+import { createAgent, createWorkspace } from '../../server/hq/hqWorkspaceService.js';
 
 type Env = Record<string, string | undefined>;
 type Json = Record<string, any>;
@@ -376,4 +379,546 @@ test('[UPM-HQ-01] Google callback checks the nonce and maps exchange failures to
   } finally {
     await hq.close();
   }
+});
+
+test('[UPM-HQ-01] concurrent workspace creation and account deletion leave no workspace behind', async () => {
+  const hq = await startHq(BASE_ENV);
+  try {
+    const c = client(hq.base);
+    await c.call('POST', '/auth/mock', { subject: 'race-leaver' });
+    const [created, del] = await Promise.all([
+      c.call('POST', '/workspaces', { name: 'Race' }),
+      c.call('DELETE', '/account'),
+    ]);
+    assert.equal(del.status, 200);
+    assert.equal('revokedWorkspaceIds' in del.json, false);
+    if (created.status === 201 || created.status === 404) {
+      assert.equal(del.json.deletedWorkspaces, 2);
+    } else {
+      assert.equal(created.status, 401);
+      assert.equal(del.json.deletedWorkspaces, 1);
+    }
+    for (const table of ['hq_workspaces', 'hq_entitlements', 'hq_members', 'hq_sessions', 'hq_users']) {
+      const row = await hq.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
+      assert.equal(Number(row.n), 0, table);
+    }
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] PostgreSQL user row lock keeps account deletion and workspace creation atomic', async () => {
+  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 15));
+  const runCase = async (first: 'create' | 'delete') => {
+    const users = new Map<string, Json>([['usr_1', { id: 'usr_1', deleted_at: null }]]);
+    const workspaces = new Map<string, Json>([
+      ['ws_1', { id: 'ws_1', name: 'One', template_id: 'home-office', plan: 'beta_free', region: 'asia-northeast3', owner_user_id: 'usr_1', created_at: '2026-01-01T00:00:00.000Z' }],
+    ]);
+    let members: Json[] = [{ workspace_id: 'ws_1', user_id: 'usr_1', role: 'owner', created_at: '2026-01-01T00:00:00.000Z' }];
+    const entitlements = new Map<string, Json>([['ws_1', { workspace_id: 'ws_1' }]]);
+    const locks = new Map<string, Promise<void>>();
+    const sqls: string[] = [];
+    let signalLocked!: () => void;
+    const firstLocked = new Promise<void>((resolve) => {
+      signalLocked = resolve;
+    });
+    const beforeLockRead = async (sql: string) => {
+      const isCreateLock = sql.includes('FROM hq_users') && sql.includes('deleted_at IS NULL');
+      const isDeleteLock = sql.includes('FROM hq_users') && !sql.includes('deleted_at IS NULL');
+      if ((first === 'create' && isCreateLock) || (first === 'delete' && isDeleteLock)) {
+        signalLocked();
+        await yieldTick();
+      }
+    };
+    const makeClient = (unlockers: Map<string, () => void>) => ({
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        return {
+          async get(...args: unknown[]) {
+            sqls.push(sql);
+            if (/\bFOR UPDATE\b/i.test(sql)) {
+              const table = /FROM\s+(\w+)/i.exec(sql)?.[1] ?? '';
+              const key = `${table}:${String(args[0] ?? '')}`;
+              if (!unlockers.has(key)) {
+                while (locks.has(key)) await locks.get(key);
+                let unlock!: () => void;
+                const gate = new Promise<void>((resolve) => {
+                  unlock = resolve;
+                });
+                locks.set(key, gate);
+                unlockers.set(key, () => {
+                  locks.delete(key);
+                  unlock();
+                });
+              }
+              await beforeLockRead(sql);
+            }
+            if (sql.includes('FROM hq_users')) return users.get(String(args[0]));
+            if (sql.includes('FROM hq_entitlements')) return entitlements.get(String(args[0]));
+            if (sql.includes('SELECT COUNT(*)')) {
+              return { n: [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).length };
+            }
+            if (sql.includes('JOIN hq_members')) {
+              const m = members.find((row) => row.user_id === args[0] && row.workspace_id === args[1]);
+              const ws = m ? workspaces.get(String(m.workspace_id)) : undefined;
+              return ws && m ? { ...ws, role: m.role } : undefined;
+            }
+            return undefined;
+          },
+          async all(...args: unknown[]) {
+            sqls.push(sql);
+            if (sql.includes('FROM hq_workspaces WHERE owner_user_id = ?')) {
+              return [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).map((w) => ({ id: w.id }));
+            }
+            if (sql.includes('FROM hq_members WHERE user_id = ?')) {
+              return members.filter((m) => m.user_id === args[0]).map((m) => ({ workspace_id: m.workspace_id }));
+            }
+            return [];
+          },
+          async run(...args: unknown[]) {
+            sqls.push(sql);
+            if (sql.startsWith('INSERT INTO hq_workspaces')) {
+              workspaces.set(String(args[0]), { id: args[0], name: args[1], template_id: args[2], plan: args[3], region: args[4], owner_user_id: args[5], created_at: args[6] });
+            } else if (sql.startsWith('INSERT INTO hq_members')) {
+              members.push({ workspace_id: args[0], user_id: args[1], role: args[2], created_at: args[3] });
+            } else if (sql.startsWith('INSERT INTO hq_entitlements')) {
+              entitlements.set(String(args[0]), { workspace_id: args[0] });
+            } else if (sql === 'DELETE FROM hq_workspaces WHERE id = ?') {
+              workspaces.delete(String(args[0]));
+            } else if (sql === 'DELETE FROM hq_entitlements WHERE workspace_id = ?') {
+              entitlements.delete(String(args[0]));
+            } else if (sql === 'DELETE FROM hq_members WHERE workspace_id = ?') {
+              members = members.filter((m) => m.workspace_id !== args[0]);
+            } else if (sql === 'DELETE FROM hq_members WHERE user_id = ?') {
+              members = members.filter((m) => m.user_id !== args[0]);
+            } else if (sql === 'DELETE FROM hq_users WHERE id = ?') {
+              users.delete(String(args[0]));
+            }
+            return { changes: 1 };
+          },
+        };
+      },
+    });
+    const db = {
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        return makeClient(new Map()).prepare(sql);
+      },
+      async transaction<T>(fn: (tx: ReturnType<typeof makeClient>) => Promise<T>): Promise<T> {
+        const unlockers = new Map<string, () => void>();
+        try {
+          return await fn(makeClient(unlockers));
+        } finally {
+          for (const unlock of unlockers.values()) unlock();
+        }
+      },
+    };
+    const createP = first === 'create' ? createWorkspace(db, 'usr_1', { name: 'Two' }) : undefined;
+    const deleteP = first === 'delete' ? deleteHqAccount(db, 'usr_1') : undefined;
+    await firstLocked;
+    const [createRes, deleteRes] = await Promise.allSettled([
+      createP ?? createWorkspace(db, 'usr_1', { name: 'Two' }),
+      deleteP ?? deleteHqAccount(db, 'usr_1'),
+    ]);
+    assert.equal(deleteRes.status, 'fulfilled');
+    if (deleteRes.status !== 'fulfilled') throw new Error('expected delete to succeed');
+    assert.equal(workspaces.size, 0);
+    assert.equal(entitlements.size, 0);
+    assert.equal(members.length, 0);
+    assert.equal(users.size, 0);
+    assert.equal(sqls.some((s) => s.includes('FROM hq_users') && /FOR UPDATE/i.test(s)), true);
+    assert.equal(sqls.some((s) => s.includes('FROM hq_entitlements') && /FOR UPDATE/i.test(s)), true);
+    if (first === 'create') {
+      assert.equal(deleteRes.value.deletedWorkspaces, 2);
+      assert.equal(deleteRes.value.revokedWorkspaceIds.length, 2);
+      assert.ok(deleteRes.value.revokedWorkspaceIds.includes('ws_1'));
+      if (createRes.status === 'rejected') {
+        assert.equal((createRes.reason as { code?: string }).code, 'HQ_WORKSPACE_NOT_FOUND');
+      }
+    } else {
+      assert.equal(deleteRes.value.deletedWorkspaces, 1);
+      assert.deepEqual(deleteRes.value.revokedWorkspaceIds, ['ws_1']);
+      assert.equal(createRes.status, 'rejected');
+      if (createRes.status !== 'rejected') throw new Error('expected create to fail');
+      const err = createRes.reason as { code?: string; status?: number };
+      assert.equal(err.code, 'HQ_AUTH_REQUIRED');
+      assert.equal(err.status, 401);
+    }
+  };
+  await runCase('create');
+  await runCase('delete');
+});
+
+test('[UPM-HQ-01] PostgreSQL lock order: deletion locks entitlements ascending; createAgent and setHqAgentStatus lock entitlements first and refuse deleted workspaces; audits share the tx', async () => {
+  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
+  const now = new Date('2026-12-26T00:00:00.000Z');
+  const users = new Map<string, Json>([['usr_1', { id: 'usr_1', deleted_at: null }]]);
+  // Insert ws_b before ws_a so a missing sort would lock in reverse order.
+  const workspaces = new Map<string, Json>([
+    ['ws_b', { id: 'ws_b', name: 'B', template_id: 'home-office', plan: 'beta_free', region: 'asia-northeast3', owner_user_id: 'usr_1', created_at: now.toISOString() }],
+    ['ws_a', { id: 'ws_a', name: 'A', template_id: 'home-office', plan: 'beta_free', region: 'asia-northeast3', owner_user_id: 'usr_1', created_at: now.toISOString() }],
+  ]);
+  let members: Json[] = [
+    { workspace_id: 'ws_b', user_id: 'usr_1', role: 'owner', created_at: now.toISOString() },
+    { workspace_id: 'ws_a', user_id: 'usr_1', role: 'owner', created_at: now.toISOString() },
+  ];
+  const entitlements = new Map<string, Json>([
+    ['ws_b', { workspace_id: 'ws_b', plan: 'beta_free', max_agents: 6, appearance_change: 0, appearance_rechoose_remaining: 1, gemini_brief_daily: 5, retention_days: 7 }],
+    ['ws_a', { workspace_id: 'ws_a', plan: 'beta_free', max_agents: 6, appearance_change: 0, appearance_rechoose_remaining: 1, gemini_brief_daily: 5, retention_days: 7 }],
+  ]);
+  const agents = new Map<string, Json>();
+  const statuses = new Map<string, Json>();
+  const workLogs: Json[] = [];
+  const locks = new Map<string, Promise<void>>();
+  const ops: Array<{ sql: string; args: unknown[]; txId: number | null }> = [];
+  let nextTxId = 0;
+  let agentsDeletedForA!: () => void;
+  const pauseAfterDeleteAgents = new Promise<void>((resolve) => {
+    agentsDeletedForA = resolve;
+  });
+  let pauseDelete = false;
+  const makeClient = (unlockers: Map<string, () => void>, txId: number | null) => ({
+    dialect: 'postgres',
+    async exec() {},
+    prepare(sql: string) {
+      const lockIfNeeded = async (args: unknown[]) => {
+        if (!/\bFOR UPDATE\b/i.test(sql)) return;
+        const table = /FROM\s+(\w+)/i.exec(sql)?.[1] ?? '';
+        const key = `${table}:${String(args[0] ?? '')}`;
+        if (unlockers.has(key)) return;
+        while (locks.has(key)) await locks.get(key);
+        let unlock!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          unlock = resolve;
+        });
+        locks.set(key, gate);
+        unlockers.set(key, () => {
+          locks.delete(key);
+          unlock();
+        });
+      };
+      return {
+        async get(...args: unknown[]) {
+          ops.push({ sql, args, txId });
+          await lockIfNeeded(args);
+          if (sql.includes('FROM hq_users')) return users.get(String(args[0]));
+          if (sql.includes('FROM hq_entitlements')) return entitlements.get(String(args[0]));
+          if (sql.includes('FROM hq_agents WHERE id = ? AND workspace_id = ?')) {
+            const row = agents.get(String(args[0]));
+            return row && row.workspace_id === args[1] ? { ...row } : undefined;
+          }
+          if (sql.includes('FROM hq_agents WHERE id = ?')) {
+            const row = agents.get(String(args[0]));
+            return row ? { ...row } : undefined;
+          }
+          if (sql.includes('SELECT COUNT(*) AS n FROM hq_agents')) {
+            return { n: [...agents.values()].filter((a) => a.workspace_id === args[0]).length };
+          }
+          if (sql.includes('SELECT COUNT(*) AS n FROM hq_workspaces')) {
+            return { n: [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).length };
+          }
+          if (sql.includes('JOIN hq_members')) {
+            const m = members.find((row) => row.user_id === args[0] && row.workspace_id === args[1]);
+            const ws = m ? workspaces.get(String(m.workspace_id)) : undefined;
+            return ws && m ? { ...ws, role: m.role } : undefined;
+          }
+          if (sql.includes('FROM hq_agent_status')) return statuses.get(String(args[0]));
+          if (sql.includes('FROM hq_agent_work_log')) {
+            return workLogs.find((l) => l.agent_id === args[0] && l.workspace_id === args[1] && l.ended_at === null);
+          }
+          return undefined;
+        },
+        async all(...args: unknown[]) {
+          ops.push({ sql, args, txId });
+          if (sql.includes('FROM hq_workspaces WHERE owner_user_id = ?')) {
+            // Deliberately return unsorted rows to verify ascending lock sort in JS.
+            return [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).map((w) => ({ id: w.id }));
+          }
+          if (sql.includes('FROM hq_members WHERE user_id = ?')) {
+            return members.filter((m) => m.user_id === args[0]).map((m) => ({ workspace_id: m.workspace_id }));
+          }
+          return [];
+        },
+        async run(...args: unknown[]) {
+          ops.push({ sql, args, txId });
+          if (sql.startsWith('INSERT INTO hq_workspaces')) {
+            workspaces.set(String(args[0]), { id: args[0], name: args[1], template_id: args[2], plan: args[3], region: args[4], owner_user_id: args[5], created_at: args[6] });
+          } else if (sql.startsWith('INSERT INTO hq_members')) {
+            members.push({ workspace_id: args[0], user_id: args[1], role: args[2], created_at: args[3] });
+          } else if (sql.startsWith('INSERT INTO hq_entitlements')) {
+            entitlements.set(String(args[0]), { workspace_id: args[0], plan: args[1], max_agents: args[2], appearance_change: args[3], appearance_rechoose_remaining: args[4], gemini_brief_daily: args[5], retention_days: args[6] });
+          } else if (sql.startsWith('INSERT INTO hq_agents')) {
+            agents.set(String(args[0]), { id: args[0], workspace_id: args[1], display_name: args[2], tool_kind: args[3], created_at: args[4] });
+          } else if (sql.startsWith('INSERT INTO hq_agent_status')) {
+            statuses.set(String(args[0]), { agent_id: args[0], workspace_id: args[1], status: args[2], note: args[3], updated_at: args[4] });
+          } else if (sql.startsWith('INSERT INTO hq_agent_work_log')) {
+            workLogs.push({ id: args[0], workspace_id: args[1], agent_id: args[2], note: args[3], started_at: args[4], ended_at: null });
+          } else if (sql === 'DELETE FROM hq_agents WHERE workspace_id = ?') {
+            for (const [id, row] of agents) if (row.workspace_id === args[0]) agents.delete(id);
+            if (pauseDelete && args[0] === 'ws_a') {
+              agentsDeletedForA();
+              await yieldTick();
+            }
+          } else if (sql === 'DELETE FROM hq_entitlements WHERE workspace_id = ?') {
+            entitlements.delete(String(args[0]));
+          } else if (sql === 'DELETE FROM hq_workspaces WHERE id = ?') {
+            workspaces.delete(String(args[0]));
+          } else if (sql === 'DELETE FROM hq_members WHERE workspace_id = ?') {
+            members = members.filter((m) => m.workspace_id !== args[0]);
+          } else if (sql === 'DELETE FROM hq_members WHERE user_id = ?') {
+            members = members.filter((m) => m.user_id !== args[0]);
+          } else if (sql === 'DELETE FROM hq_users WHERE id = ?') {
+            users.delete(String(args[0]));
+          }
+          return { changes: 1 };
+        },
+      };
+    },
+  });
+  const db = {
+    dialect: 'postgres',
+    async exec() {},
+    prepare(sql: string) {
+      return makeClient(new Map(), null).prepare(sql);
+    },
+    async transaction<T>(fn: (tx: ReturnType<typeof makeClient>) => Promise<T>): Promise<T> {
+      const txId = ++nextTxId;
+      const unlockers = new Map<string, () => void>();
+      try {
+        return await fn(makeClient(unlockers, txId));
+      } finally {
+        for (const unlock of unlockers.values()) unlock();
+      }
+    },
+  };
+
+  let start = ops.length;
+  const wsC = await createWorkspace(db, 'usr_1', { name: 'C' }, now, { auditActor: 'usr_1' });
+  const wsOps = ops.slice(start);
+  const wsInsert = wsOps.find((op) => op.sql.startsWith('INSERT INTO hq_workspaces'));
+  const wsAudit = wsOps.find((op) => op.sql.startsWith('INSERT INTO hq_audit_log') && op.args[3] === 'workspace.create');
+  assert.ok(wsInsert && wsAudit && wsInsert.txId !== null);
+  assert.equal(wsAudit.txId, wsInsert.txId);
+
+  start = ops.length;
+  const agent = await createAgent(db, 'ws_a', { displayName: 'Claude', toolKind: 'claude' }, now, { auditActor: 'usr_1' });
+  const agentOps = ops.slice(start);
+  const agentLock = agentOps.find((op) => /\bFOR UPDATE\b/i.test(op.sql));
+  const agentInsert = agentOps.find((op) => op.sql.startsWith('INSERT INTO hq_agents'));
+  const agentAudit = agentOps.find((op) => op.sql.startsWith('INSERT INTO hq_audit_log') && op.args[3] === 'agent.create');
+  assert.ok(agentLock && agentInsert && agentAudit && agentLock.txId !== null);
+  assert.match(agentLock.sql, /FROM hq_entitlements\b/);
+  assert.equal(agentInsert.txId, agentLock.txId);
+  assert.equal(agentAudit.txId, agentInsert.txId);
+
+  start = ops.length;
+  await setHqAgentStatus(db, { agentId: agent.id, workspaceId: 'ws_a' }, { status: 'working', note: 'Running' }, now);
+  const statusOps = ops.slice(start);
+  const statusLocks = statusOps.filter((op) => /\bFOR UPDATE\b/i.test(op.sql));
+  assert.equal(statusLocks.length, 2);
+  assert.match(statusLocks[0].sql, /FROM hq_entitlements\b/);
+  assert.match(statusLocks[1].sql, /FROM hq_agents\b/);
+  assert.equal(statusLocks[0].txId, statusLocks[1].txId);
+
+  // Race: deletion removes agents in ws_a before entitlements; createAgent blocks until deletion commits and gets 404.
+  pauseDelete = true;
+  start = ops.length;
+  const delPromise = deleteHqAccount(db, 'usr_1');
+  await pauseAfterDeleteAgents;
+  const orphanPromise = createAgent(db, 'ws_a', { displayName: 'Orphan', toolKind: 'claude' }, now, { auditActor: 'usr_1' });
+  const [delRes, orphanRes] = await Promise.allSettled([delPromise, orphanPromise]);
+  assert.equal(delRes.status, 'fulfilled');
+  assert.equal(orphanRes.status, 'rejected');
+  if (orphanRes.status !== 'rejected') throw new Error('expected orphan createAgent to fail');
+  const err = orphanRes.reason as { code?: string; status?: number };
+  assert.equal(err.code, 'HQ_WORKSPACE_NOT_FOUND');
+  assert.equal(err.status, 404);
+  assert.equal(agents.size, 0);
+  assert.equal(entitlements.size, 0);
+
+  // Verify deleteHqAccount locked hq_users first, then owned hq_entitlements in ascending workspace_id order before deleting.
+  const delTxOps = ops.slice(start).filter((op) => op.sql.startsWith('SELECT id FROM hq_users') && /\bFOR UPDATE\b/i.test(op.sql));
+  assert.equal(delTxOps.length, 1);
+  const delTxId = delTxOps[0].txId;
+  const delOps = ops.slice(start).filter((op) => op.txId === delTxId);
+  const delLocks = delOps.filter((op) => /\bFOR UPDATE\b/i.test(op.sql));
+  assert.deepEqual(
+    delLocks.map((op) => [(/FROM\s+(\w+)/i.exec(op.sql)?.[1] ?? ''), String(op.args[0])]),
+    [['hq_users', 'usr_1'], ...['ws_a', 'ws_b', wsC.id].sort().map((id) => ['hq_entitlements', id])]
+  );
+  const lastLockIdx = delOps.reduce((acc, op, idx) => (/\bFOR UPDATE\b/i.test(op.sql) ? idx : acc), -1);
+  const firstDeleteIdx = delOps.findIndex((op) => op.sql.startsWith('DELETE FROM'));
+  assert.ok(lastLockIdx >= 0 && firstDeleteIdx > lastLockIdx);
+
+  // Direct call after entitlement is gone: both createAgent and setHqAgentStatus refuse with 404 and write nothing.
+  const afterGone = ops.length;
+  await assert.rejects(
+    createAgent(db, 'ws_a', { displayName: 'Ghost', toolKind: 'claude' }, now, { auditActor: 'usr_1' }),
+    (e: { code?: string; status?: number }) => e.code === 'HQ_WORKSPACE_NOT_FOUND' && e.status === 404
+  );
+  await assert.rejects(
+    setHqAgentStatus(db, { agentId: agent.id, workspaceId: 'ws_a' }, { status: 'break' }, now),
+    (e: { code?: string; status?: number }) => e.code === 'HQ_WORKSPACE_NOT_FOUND' && e.status === 404
+  );
+  assert.equal(ops.slice(afterGone).some((op) => /^(INSERT|UPDATE|DELETE)\b/.test(op.sql)), false);
+});
+
+test('[UPM-HQ-01] PostgreSQL createHqSession locks hq_users and hq_entitlements, audits in the same tx, and refuses deleted accounts', async () => {
+  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 15));
+  const nowMs = Date.parse('2026-12-26T00:00:00.000Z');
+  const loginAudit = { workspaceId: 'ws_1', actor: 'usr_1', action: 'user.login', meta: { provider: 'github' } };
+
+  const runCase = async (first: 'session' | 'delete') => {
+    const users = new Map<string, Json>([['usr_1', { id: 'usr_1', deleted_at: null }]]);
+    const workspaces = new Map<string, Json>([
+      ['ws_1', { id: 'ws_1', name: 'One', template_id: 'home-office', plan: 'beta_free', region: 'asia-northeast3', owner_user_id: 'usr_1', created_at: '2026-01-01T00:00:00.000Z' }],
+    ]);
+    let members: Json[] = [{ workspace_id: 'ws_1', user_id: 'usr_1', role: 'owner', created_at: '2026-01-01T00:00:00.000Z' }];
+    const entitlements = new Map<string, Json>([['ws_1', { workspace_id: 'ws_1' }]]);
+    const sessions = new Map<string, Json>();
+    let audits: Array<{ workspaceId: string | null; action: string }> = [];
+    const locks = new Map<string, Promise<void>>();
+    const ops: Array<{ sql: string; args: unknown[]; txId: number | null }> = [];
+    let nextTxId = 0;
+    let signalLocked!: () => void;
+    const firstLocked = new Promise<void>((resolve) => {
+      signalLocked = resolve;
+    });
+    const beforeLockRead = async (sql: string) => {
+      const isSessionLock = sql.includes('FROM hq_users') && sql.includes('deleted_at IS NULL');
+      const isDeleteLock = sql.includes('FROM hq_users') && !sql.includes('deleted_at IS NULL');
+      if ((first === 'session' && isSessionLock) || (first === 'delete' && isDeleteLock)) {
+        signalLocked();
+        await yieldTick();
+      }
+    };
+    const makeClient = (unlockers: Map<string, () => void>, txId: number | null) => ({
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        return {
+          async get(...args: unknown[]) {
+            ops.push({ sql, args, txId });
+            if (/\bFOR UPDATE\b/i.test(sql)) {
+              const table = /FROM\s+(\w+)/i.exec(sql)?.[1] ?? '';
+              const key = `${table}:${String(args[0] ?? '')}`;
+              if (!unlockers.has(key)) {
+                while (locks.has(key)) await locks.get(key);
+                let unlock!: () => void;
+                const gate = new Promise<void>((resolve) => {
+                  unlock = resolve;
+                });
+                locks.set(key, gate);
+                unlockers.set(key, () => {
+                  locks.delete(key);
+                  unlock();
+                });
+              }
+              await beforeLockRead(sql);
+            }
+            if (sql.includes('FROM hq_users')) return users.get(String(args[0]));
+            if (sql.includes('FROM hq_entitlements')) return entitlements.get(String(args[0]));
+            return undefined;
+          },
+          async all(...args: unknown[]) {
+            ops.push({ sql, args, txId });
+            if (sql.includes('FROM hq_workspaces WHERE owner_user_id = ?')) {
+              return [...workspaces.values()].filter((w) => w.owner_user_id === args[0]).map((w) => ({ id: w.id }));
+            }
+            if (sql.includes('FROM hq_members WHERE user_id = ?')) {
+              return members.filter((m) => m.user_id === args[0]).map((m) => ({ workspace_id: m.workspace_id }));
+            }
+            return [];
+          },
+          async run(...args: unknown[]) {
+            ops.push({ sql, args, txId });
+            if (sql.startsWith('INSERT INTO hq_sessions')) {
+              sessions.set(String(args[0]), { token_hash: args[0], user_id: args[1] });
+            } else if (sql === 'DELETE FROM hq_sessions WHERE user_id = ?') {
+              for (const [hash, row] of sessions) if (row.user_id === args[0]) sessions.delete(hash);
+            } else if (sql.startsWith('INSERT INTO hq_audit_log')) {
+              audits.push({ workspaceId: args[1] ? String(args[1]) : null, action: String(args[3]) });
+            } else if (sql === 'DELETE FROM hq_audit_log WHERE workspace_id = ?') {
+              audits = audits.filter((a) => a.workspaceId !== args[0]);
+            } else if (sql === 'DELETE FROM hq_workspaces WHERE id = ?') {
+              workspaces.delete(String(args[0]));
+            } else if (sql === 'DELETE FROM hq_entitlements WHERE workspace_id = ?') {
+              entitlements.delete(String(args[0]));
+            } else if (sql === 'DELETE FROM hq_members WHERE workspace_id = ?') {
+              members = members.filter((m) => m.workspace_id !== args[0]);
+            } else if (sql === 'DELETE FROM hq_members WHERE user_id = ?') {
+              members = members.filter((m) => m.user_id !== args[0]);
+            } else if (sql === 'DELETE FROM hq_users WHERE id = ?') {
+              users.delete(String(args[0]));
+            }
+            return { changes: 1 };
+          },
+        };
+      },
+    });
+    const db = {
+      dialect: 'postgres',
+      async exec() {},
+      prepare(sql: string) {
+        return makeClient(new Map(), null).prepare(sql);
+      },
+      async transaction<T>(fn: (tx: ReturnType<typeof makeClient>) => Promise<T>): Promise<T> {
+        const txId = ++nextTxId;
+        const unlockers = new Map<string, () => void>();
+        try {
+          return await fn(makeClient(unlockers, txId));
+        } finally {
+          for (const unlock of unlockers.values()) unlock();
+        }
+      },
+    };
+
+    const sessionP = first === 'session' ? createHqSession(db, 'usr_1', nowMs, { audit: loginAudit }) : undefined;
+    const deleteP = first === 'delete' ? deleteHqAccount(db, 'usr_1') : undefined;
+    await firstLocked;
+    const [sessionRes, deleteRes] = await Promise.allSettled([
+      sessionP ?? createHqSession(db, 'usr_1', nowMs, { audit: loginAudit }),
+      deleteP ?? deleteHqAccount(db, 'usr_1'),
+    ]);
+    assert.equal(deleteRes.status, 'fulfilled');
+    assert.equal(users.size, 0);
+    assert.equal(workspaces.size, 0);
+    assert.equal(entitlements.size, 0);
+    assert.equal(sessions.size, 0);
+    assert.equal(audits.filter((a) => a.workspaceId === 'ws_1').length, 0);
+
+    const sessionLockOp = ops.find((op) => op.sql.includes('FROM hq_users') && op.sql.includes('deleted_at IS NULL') && /\bFOR UPDATE\b/i.test(op.sql));
+    assert.ok(sessionLockOp && sessionLockOp.txId !== null);
+    const sessionTxOps = ops.filter((op) => op.txId === sessionLockOp.txId);
+    if (first === 'session') {
+      assert.equal(sessionRes.status, 'fulfilled');
+      const locks = sessionTxOps.filter((op) => /\bFOR UPDATE\b/i.test(op.sql));
+      assert.equal(locks.length, 2);
+      assert.match(locks[0].sql, /FROM hq_users\b/);
+      assert.match(locks[1].sql, /FROM hq_entitlements\b/);
+      assert.ok(sessionTxOps.some((op) => op.sql.startsWith('INSERT INTO hq_sessions')));
+      assert.ok(sessionTxOps.some((op) => op.sql.startsWith('INSERT INTO hq_audit_log') && op.args[3] === 'user.login'));
+    } else {
+      assert.equal(sessionRes.status, 'rejected');
+      if (sessionRes.status !== 'rejected') throw new Error('expected createHqSession to fail');
+      const err = sessionRes.reason as { code?: string; status?: number };
+      assert.equal(err.code, 'HQ_AUTH_REQUIRED');
+      assert.equal(err.status, 401);
+      assert.equal(sessionTxOps.some((op) => /^(INSERT|UPDATE|DELETE)\b/.test(op.sql)), false);
+    }
+
+    // User exists, workspace deleted: refuse with 404 and write nothing.
+    users.set('usr_1', { id: 'usr_1', deleted_at: null });
+    const beforeMissingWs = ops.length;
+    await assert.rejects(
+      createHqSession(db, 'usr_1', nowMs, { audit: loginAudit }),
+      (err: { code?: string; status?: number }) => err.code === 'HQ_WORKSPACE_NOT_FOUND' && err.status === 404
+    );
+    assert.equal(ops.slice(beforeMissingWs).some((op) => /^(INSERT|UPDATE|DELETE)\b/.test(op.sql)), false);
+  };
+
+  await runCase('session');
+  await runCase('delete');
 });

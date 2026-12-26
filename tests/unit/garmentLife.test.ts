@@ -23,10 +23,19 @@ import {
   toggleLaundryBasketItem,
 } from '../../src/services/laundryBasketStore.ts';
 import {
+  apiFetch,
+  flushPendingOfflineSync,
+  setCookieSessionActive,
+  setSampleDemoMode,
+  setStoredToken,
+} from '../../src/utils/api.ts';
+import {
+  applyOptimisticLocalMutation,
   enqueueOfflineMutation,
   flushOfflineQueue,
   getQueuedMutationCount,
   purgeAllLocalUserData,
+  readCachedResponse,
   setOfflineUserScope,
 } from '../../src/utils/offlineSync.ts';
 import {
@@ -1355,4 +1364,358 @@ describe('laundryBasketStore per-member and per-closet completion isolation', ()
     assert.equal(guards.length, 2);
     assert.match(sheetSrc, /typeof ev\?\.canDelete === 'boolean'/);
   });
+});
+
+function createFakeOfflineQueueIndexedDb() {
+  interface FakeStore {
+    keyPath: string;
+    autoIncrement: boolean;
+    nextId: number;
+    rows: Map<unknown, Record<string, unknown>>;
+  }
+  const dbs = new Map<string, Map<string, FakeStore>>();
+
+  function ensureDb(name: string): Map<string, FakeStore> {
+    let stores = dbs.get(name);
+    if (!stores) {
+      stores = new Map();
+      dbs.set(name, stores);
+    }
+    return stores;
+  }
+
+  function makeHandle(stores: Map<string, FakeStore>) {
+    return {
+      objectStoreNames: {
+        contains: (name: string) => stores.has(name),
+      },
+      createObjectStore(name: string, options?: { keyPath?: string; autoIncrement?: boolean }) {
+        if (!stores.has(name)) {
+          stores.set(name, {
+            keyPath: options?.keyPath ?? 'id',
+            autoIncrement: Boolean(options?.autoIncrement),
+            nextId: 1,
+            rows: new Map(),
+          });
+        }
+        return {
+          createIndex() {
+            return {};
+          },
+        };
+      },
+      transaction(_names: string | string[]) {
+        let pending = 0;
+        let completeQueued = false;
+        const tx: {
+          oncomplete: (() => void) | null;
+          onerror: (() => void) | null;
+          onabort: (() => void) | null;
+          objectStore: (storeName: string) => Record<string, unknown>;
+        } = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore(storeName: string) {
+            const store = stores.get(storeName);
+            if (!store) throw new Error(`Missing store: ${storeName}`);
+            const run = (fn: () => unknown) => {
+              pending += 1;
+              const req: {
+                result: unknown;
+                onsuccess: (() => void) | null;
+                onerror: (() => void) | null;
+              } = { result: undefined, onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                try {
+                  req.result = fn();
+                  req.onsuccess?.();
+                } catch {
+                  req.onerror?.();
+                  tx.onerror?.();
+                  return;
+                }
+                pending -= 1;
+                if (pending === 0 && !completeQueued) {
+                  completeQueued = true;
+                  queueMicrotask(() => tx.oncomplete?.());
+                }
+              });
+              return req;
+            };
+            const write = (value: Record<string, unknown>) => {
+              let key = value[store.keyPath];
+              const nextVal = { ...value };
+              if (key === undefined && store.autoIncrement) {
+                key = store.nextId;
+                store.nextId += 1;
+                nextVal[store.keyPath] = key;
+              }
+              store.rows.set(key, nextVal);
+              return key;
+            };
+            return {
+              getAll: () => run(() => Array.from(store.rows.values())),
+              get: (key: unknown) => run(() => store.rows.get(key)),
+              add: (value: Record<string, unknown>) => run(() => write(value)),
+              put: (value: Record<string, unknown>) => run(() => write(value)),
+              delete: (key: unknown) => run(() => store.rows.delete(key)),
+              clear: () => run(() => store.rows.clear()),
+            };
+          },
+        };
+        return tx;
+      },
+      close() {},
+    };
+  }
+
+  return {
+    open(name: string) {
+      const req: {
+        result: ReturnType<typeof makeHandle> | null;
+        onupgradeneeded: (() => void) | null;
+        onsuccess: (() => void) | null;
+        onerror: (() => void) | null;
+        onblocked: (() => void) | null;
+      } = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+      queueMicrotask(() => {
+        const isNew = !dbs.has(name);
+        const stores = ensureDb(name);
+        req.result = makeHandle(stores);
+        if (isNew) req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+    deleteDatabase(name: string) {
+      const req: { onsuccess: (() => void) | null; onerror: (() => void) | null; onblocked: (() => void) | null } = {
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => {
+        dbs.delete(name);
+        req.onsuccess?.();
+      });
+      return req;
+    },
+    seedQueueRow(row: Record<string, unknown>) {
+      const stores = ensureDb('ainventory_offline_v1');
+      if (!stores.has('kv_cache')) {
+        stores.set('kv_cache', { keyPath: 'key', autoIncrement: false, nextId: 1, rows: new Map() });
+      }
+      if (!stores.has('mutation_queue')) {
+        stores.set('mutation_queue', { keyPath: 'id', autoIncrement: true, nextId: 1, rows: new Map() });
+      }
+      const q = stores.get('mutation_queue')!;
+      const id = row.id !== undefined ? row.id : q.nextId++;
+      q.rows.set(id, { ...row, id });
+    },
+    getAllQueueRows() {
+      return Array.from(dbs.get('ainventory_offline_v1')?.get('mutation_queue')?.rows.values() ?? []);
+    },
+  };
+}
+
+describe('offline queue auth isolation', () => {
+  it(
+    'does not queue or cache member A late 503 after logout and member B login',
+    withLaundryGlobals(async () => {
+      const prevFetch = globalThis.fetch;
+      const deferred: { resolve: ((res: Response) => void) | null } = { resolve: null };
+      globalThis.fetch = (async () =>
+        new Promise<Response>((resolve) => {
+          deferred.resolve = resolve;
+        })) as typeof fetch;
+
+      try {
+        setSampleDemoMode(false);
+        setCurrentDeviceMemberId(101);
+        setStoredToken('token_member_a_1234567890_aaa');
+
+        const savePromiseA = apiFetch('/garments', {
+          method: 'POST',
+          body: JSON.stringify({
+            closet_owner: 'closet_a',
+            name: 'A Late Coat',
+            category: 'outer',
+          }),
+        });
+
+        await Promise.resolve();
+        const resolveA = deferred.resolve;
+        assert.ok(resolveA);
+
+        // Member A logs out and member B logs in before A's request returns 503.
+        setCurrentDeviceMemberId(GUEST_DEVICE_OWNER_ID);
+        setStoredToken(null);
+        setCookieSessionActive(false);
+
+        setCurrentDeviceMemberId(202);
+        setStoredToken('token_member_b_9876543210_bbb');
+        assert.equal(await getQueuedMutationCount(), 0);
+
+        resolveA(
+          new Response(JSON.stringify({ error: 'service unavailable' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+
+        await assert.rejects(() => savePromiseA, (err: unknown) => {
+          return Boolean(err && typeof err === 'object' && (err as { status?: number }).status === 503);
+        });
+
+        assert.equal(await getQueuedMutationCount(), 0);
+        assert.equal(await readCachedResponse('/garments?closet=closet_a'), null);
+        const sentPaths: string[] = [];
+        const flushed = await flushOfflineQueue(async (reqPath) => {
+          sentPaths.push(reqPath);
+          return { ok: true };
+        });
+        assert.equal(flushed, 0);
+        assert.deepEqual(sentPaths, []);
+      } finally {
+        setStoredToken(null);
+        setCookieSessionActive(false);
+        setSampleDemoMode(false);
+        globalThis.fetch = prevFetch;
+      }
+    })
+  );
+
+  it(
+    'drops late 503 and stops flush when another tab changes the token in localStorage',
+    withLaundryGlobals(async (storage) => {
+      const prevFetch = globalThis.fetch;
+      const deferred: { resolve: ((res: Response) => void) | null } = { resolve: null };
+      globalThis.fetch = (async () =>
+        new Promise<Response>((resolve) => {
+          deferred.resolve = resolve;
+        })) as typeof fetch;
+
+      try {
+        setSampleDemoMode(false);
+        setCurrentDeviceMemberId(101);
+        setStoredToken('shared_prefix_1234567890_aaa');
+
+        const savePromiseA = apiFetch('/garments', {
+          method: 'POST',
+          body: JSON.stringify({
+            closet_owner: 'closet_a',
+            name: 'A Cross Tab Coat',
+            category: 'outer',
+          }),
+        });
+
+        await Promise.resolve();
+        const resolveA = deferred.resolve;
+        assert.ok(resolveA);
+
+        // Simulate another tab swapping the token directly in localStorage (same 24-char prefix).
+        storage.setItem('ainventory_auth_token', 'shared_prefix_1234567890_bbb');
+
+        resolveA(
+          new Response(JSON.stringify({ error: 'service unavailable' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+
+        await assert.rejects(() => savePromiseA, (err: unknown) => {
+          return Boolean(err && typeof err === 'object' && (err as { status?: number }).status === 503);
+        });
+        assert.equal(await getQueuedMutationCount(), 0);
+
+        // Queue a row for A under token A's scope, then swap token in another tab before flushing via api.ts.
+        storage.setItem('ainventory_auth_token', 'token_member_a_1234567890_aaa');
+        setStoredToken('token_member_a_1234567890_aaa');
+        await applyOptimisticLocalMutation(
+          '/garments',
+          'POST',
+          { closet_owner: 'closet_a', name: 'Queued For A', category: 'outer' },
+          true
+        );
+        assert.equal(await getQueuedMutationCount(), 1);
+
+        const flushFetchCalls: string[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          flushFetchCalls.push(String(input));
+          return new Response(JSON.stringify({ ok: true, id: 99 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }) as typeof fetch;
+
+        // Another tab replaces only the auth token without updating this tab's memory or scope key.
+        storage.setItem('ainventory_auth_token', 'token_member_b_9876543210_bbb');
+        const flushed = await flushPendingOfflineSync();
+        assert.equal(flushed, 0);
+        assert.deepEqual(flushFetchCalls, []);
+      } finally {
+        setStoredToken(null);
+        setCookieSessionActive(false);
+        setSampleDemoMode(false);
+        globalThis.fetch = prevFetch;
+      }
+    })
+  );
+
+  it(
+    'never sends ownerless queue rows and keeps them stored untouched',
+    withLaundryGlobals(async () => {
+      const prevIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+      const fakeIdb = createFakeOfflineQueueIndexedDb();
+      Object.defineProperty(globalThis, 'indexedDB', {
+        value: fakeIdb,
+        configurable: true,
+        writable: true,
+      });
+
+      try {
+        await purgeAllLocalUserData();
+        const ownerlessDefault = {
+          id: 1,
+          path: '/garments',
+          method: 'POST',
+          body: { closet_owner: 'closet_b', name: 'Legacy Default', category: 'outer' },
+          retryCount: 0,
+          userScope: 'default',
+          createdAt: 1000,
+        };
+        const ownerlessMatchingScope = {
+          id: 2,
+          path: '/garments',
+          method: 'POST',
+          body: { closet_owner: 'closet_b', name: 'Legacy Scope B', category: 'outer' },
+          retryCount: 0,
+          userScope: 'scope-202',
+          createdAt: 2000,
+        };
+        fakeIdb.seedQueueRow(ownerlessDefault);
+        fakeIdb.seedQueueRow(ownerlessMatchingScope);
+
+        setCurrentDeviceMemberId(202);
+        setOfflineUserScope('scope-202');
+
+        assert.equal(await getQueuedMutationCount(), 0);
+        const sentPaths: string[] = [];
+        const flushed = await flushOfflineQueue(async (reqPath) => {
+          sentPaths.push(reqPath);
+          return { ok: true };
+        });
+        assert.equal(flushed, 0);
+        assert.deepEqual(sentPaths, []);
+        assert.deepEqual(fakeIdb.getAllQueueRows(), [ownerlessDefault, ownerlessMatchingScope]);
+      } finally {
+        await purgeAllLocalUserData();
+        if (prevIndexedDb) {
+          Object.defineProperty(globalThis, 'indexedDB', prevIndexedDb);
+        } else {
+          delete (globalThis as Record<string, unknown>).indexedDB;
+        }
+      }
+    })
+  );
 });

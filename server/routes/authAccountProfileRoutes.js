@@ -872,12 +872,47 @@ async function updateProfileRow(userId, f) {
     );
 }
 
+// Making the wardrobe again replaces everything in the closet, so it runs only in a closet
+// that holds nothing of anyone else. The closet row stays locked until the transaction ends.
+async function checkRegenClosetAllowed(closetKey, userId) {
+  const lockClause = db.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const locked = await db
+    .prepare(`SELECT id FROM closets WHERE closet_key = ?${lockClause}`)
+    .get(closetKey);
+  // Without a closet row there is nothing to lock, so the check could not be relied on.
+  const dedicated = Boolean(locked) && (await checkIsDedicatedCloset(closetKey, userId));
+  const othersGarments = dedicated
+    ? await db
+        .prepare(
+          'SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ? AND owner_user_id IS NOT NULL AND owner_user_id != ?'
+        )
+        .get(closetKey, userId)
+    : null;
+  if (dedicated && Number(othersGarments?.cnt || 0) === 0) return null;
+  return {
+    errorStatus: 409,
+    code: 'CLOSET_NOT_DEDICATED',
+    error: '함께 쓰는 옷장은 새로 만들 수 없어요. 옷장과 프로필은 바꾸지 않았어요.',
+  };
+}
+
 async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWriteClosetOwner) {
   return db.transaction(async () => {
     const ownedUploadsToRemove = [];
     const prevRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
     const merged = mergeNextProfileFields(prevRow, parsed);
     if (merged.errorStatus) return merged;
+
+    const regenClosetKey = prevRow.default_closet;
+    const shouldRegenerate =
+      regenerateWardrobe &&
+      Boolean(regenClosetKey) &&
+      regenClosetKey !== 'sample' &&
+      canWriteClosetOwner(req, regenClosetKey);
+    if (shouldRegenerate) {
+      const refused = await checkRegenClosetAllowed(regenClosetKey, Number(req.user.id));
+      if (refused) return refused;
+    }
 
     await updateProfileRow(req.user.id, merged);
     await saveServerProfileConfig({
@@ -890,7 +925,7 @@ async function updateProfileTransactional(req, parsed, regenerateWardrobe, canWr
     const userAfter = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     const closetKey = userAfter.default_closet;
     let generated = null;
-    if (regenerateWardrobe && closetKey && closetKey !== 'sample' && canWriteClosetOwner(req, closetKey)) {
+    if (shouldRegenerate) {
       const priorGarments = await db
         .prepare("SELECT image_url FROM garments WHERE closet_owner = ? AND image_url LIKE '/uploads/%'")
         .all(closetKey);

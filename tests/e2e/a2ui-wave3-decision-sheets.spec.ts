@@ -215,7 +215,9 @@ test.describe('Wave 3 Variant B — A2UI 1.0 Mobile Decision Sheets E2E', () => 
       // Verify Variant B Editorial Brief + A2UI 1.0 accordion rendered with zero dead outfit buttons (C1)
       await expect(page.locator('[data-store-check-step="result"]')).toBeVisible({ timeout: 15000 });
       await expect(page.locator('[data-store-check-editorial-brief="true"]')).toBeVisible();
-      await expect(page.locator('[data-store-check-kpi-strip="true"]')).toContainText('+35 XP');
+      // No XP is promised before the server gave it.
+      await expect(page.locator('[data-store-check-kpi-strip="true"]')).toBeVisible();
+      await expect(page.locator('[data-store-check-xp-cell="true"]')).toHaveCount(0);
       const briefRenderer = page.locator('[data-store-check-editorial-brief="true"] [data-a2ui-renderer="v1.0"]');
       await expect(briefRenderer).toBeVisible();
       await expect(briefRenderer.locator('[data-a2ui-action="saveRecommendedOutfit"]')).toHaveCount(0);
@@ -232,6 +234,15 @@ test.describe('Wave 3 Variant B — A2UI 1.0 Mobile Decision Sheets E2E', () => 
       const decisionRes = await decisionPromise;
       expect(decisionRes.ok()).toBeTruthy();
       await expect(page.locator('[data-store-check-decision-confirm="skip"]')).toBeVisible();
+      const { xpAward } = (await decisionRes.json()) as {
+        xpAward?: { awarded?: boolean; xpDelta?: number } | null;
+      };
+      const xpCell = page.locator('[data-store-check-xp-cell="true"]');
+      if (xpAward?.awarded && Number(xpAward.xpDelta) > 0) {
+        await expect(xpCell).toContainText(`+${Math.round(Number(xpAward.xpDelta))} XP`);
+      } else {
+        await expect(xpCell).toHaveCount(0);
+      }
 
       // Switch to History tab and verify skipped record persisted on server
       const historyPromise = page.waitForResponse(

@@ -15,11 +15,6 @@ on:
         options:
           - 'auto_deploy'
           - 'pr_only'
-      chairman_note:
-        description: '사용하지 않음: 실행 입력값은 공개됩니다. 메모는 승인 화면에서 남기세요.'
-        required: false
-        default: ''
-        type: string
 
 permissions:
   contents: write

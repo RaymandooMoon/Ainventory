@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { ensureHqSchema } from './hqSchema.js';
 import { HQ_MAX_OWNED_WORKSPACES } from './hqConfig.js';
+import { appendHqAudit } from './hqAuditLog.js';
 import { toHqAgentProgress } from './hqAgentProgress.js';
 import { HQ_AVATAR_LAYERS, normalizeHqPartId } from '../../src/shared/hqAvatarCatalog.js';
 import {
@@ -89,7 +90,26 @@ function toAgent(row) {
   };
 }
 
-export async function createWorkspace(db, userId, input = {}, now = new Date()) {
+/**
+ * Locks the workspace entitlement row on PostgreSQL and rejects deleted workspaces.
+ * @param {any} tx
+ * @param {string} workspaceId
+ */
+export async function lockHqWorkspace(tx, workspaceId) {
+  const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  const entRow = await tx.prepare(`SELECT * FROM hq_entitlements WHERE workspace_id = ?${lockSuffix}`).get(workspaceId);
+  if (!entRow) throw new HqError('HQ_WORKSPACE_NOT_FOUND', 404);
+  return entRow;
+}
+
+/**
+ * @param {any} db
+ * @param {string} userId
+ * @param {Record<string, any>} [input]
+ * @param {Date} [now]
+ * @param {{ auditActor?: string | null }} [options]
+ */
+export async function createWorkspace(db, userId, input = {}, now = new Date(), { auditActor = null } = {}) {
   await ensureHqSchema(db);
   const templateId = HQ_TEMPLATES.includes(input.templateId) ? input.templateId : 'home-office';
   const id = `ws_${crypto.randomUUID()}`;
@@ -97,7 +117,9 @@ export async function createWorkspace(db, userId, input = {}, now = new Date()) 
   const ent = defaultEntitlementsForPlan('beta_free');
   // Count and insert share one transaction; on Postgres the user row lock serializes parallel creates.
   await db.transaction(async (tx) => {
-    if (tx.dialect === 'postgres') await tx.prepare('SELECT id FROM hq_users WHERE id = ? FOR UPDATE').get(userId);
+    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const user = await tx.prepare(`SELECT id FROM hq_users WHERE id = ? AND deleted_at IS NULL${lockSuffix}`).get(userId);
+    if (!user) throw new HqError('HQ_AUTH_REQUIRED', 401);
     const owned = await tx.prepare('SELECT COUNT(*) AS n FROM hq_workspaces WHERE owner_user_id = ?').get(userId);
     if (Number(owned?.n || 0) >= HQ_MAX_OWNED_WORKSPACES) throw new HqError('HQ_WORKSPACE_LIMIT', 403);
     await tx
@@ -112,6 +134,14 @@ export async function createWorkspace(db, userId, input = {}, now = new Date()) 
          gemini_brief_daily, retention_days, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(id, ent.plan, ent.maxAgents, ent.appearanceChange ? 1 : 0, ent.appearanceRechooseRemaining, ent.geminiBriefDaily, ent.retentionDays, at);
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId: id, actor: auditActor, action: 'workspace.create', meta: { templateId } },
+        now,
+        { ensureSchema: false }
+      );
+    }
   });
   return getWorkspaceForMember(db, userId, id);
 }
@@ -160,14 +190,20 @@ export async function listAgents(db, workspaceId) {
   return rows.map(toAgent);
 }
 
-/** Count + insert run in one transaction so parallel requests cannot pass the agent cap. */
-export async function createAgent(db, workspaceId, input = {}, now = new Date()) {
+/**
+ * Count + insert run in one transaction so parallel requests cannot pass the agent cap.
+ * @param {any} db
+ * @param {string} workspaceId
+ * @param {Record<string, any>} [input]
+ * @param {Date} [now]
+ * @param {{ auditActor?: string | null }} [options]
+ */
+export async function createAgent(db, workspaceId, input = {}, now = new Date(), { auditActor = null } = {}) {
+  await ensureHqSchema(db);
   const toolKind = HQ_TOOL_KINDS.includes(input.toolKind) ? input.toolKind : 'other';
   const id = `agt_${crypto.randomUUID()}`;
   return db.transaction(async (tx) => {
-    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
-    const entRow = await tx.prepare(`SELECT * FROM hq_entitlements WHERE workspace_id = ?${lockSuffix}`).get(workspaceId);
-    if (!entRow) throw new HqError('HQ_WORKSPACE_NOT_FOUND', 404);
+    const entRow = await lockHqWorkspace(tx, workspaceId);
     const countRow = await tx.prepare('SELECT COUNT(*) AS n FROM hq_agents WHERE workspace_id = ?').get(workspaceId);
     if (!canAddAgent(toEntitlements(entRow), Number(countRow?.n || 0))) {
       throw new HqError('HQ_ENTITLEMENT_MAX_AGENTS', 403);
@@ -175,13 +211,22 @@ export async function createAgent(db, workspaceId, input = {}, now = new Date())
     await tx
       .prepare('INSERT INTO hq_agents (id, workspace_id, display_name, tool_kind, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(id, workspaceId, cleanName(input.displayName, 'New AI', 40), toolKind, now.toISOString());
-    return toAgent(await tx.prepare('SELECT * FROM hq_agents WHERE id = ?').get(id));
+    const agent = toAgent(await tx.prepare('SELECT * FROM hq_agents WHERE id = ?').get(id));
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId, actor: auditActor, action: 'agent.create', meta: { agentId: agent.id, toolKind: agent.toolKind } },
+        now,
+        { ensureSchema: false }
+      );
+    }
+    return agent;
   });
 }
 
-async function getAgentRow(db, workspaceId, agentId) {
+async function getAgentRow(db, workspaceId, agentId, lockSuffix = '') {
   const row = await db
-    .prepare('SELECT * FROM hq_agents WHERE id = ? AND workspace_id = ?')
+    .prepare(`SELECT * FROM hq_agents WHERE id = ? AND workspace_id = ?${lockSuffix}`)
     .get(String(agentId || ''), workspaceId);
   if (!row) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
   return row;
@@ -189,24 +234,49 @@ async function getAgentRow(db, workspaceId, agentId) {
 
 /**
  * Applies an appearance choice under the entitlement rules (decisions #6 and #15).
- * `appearance` must already be validated against the avatar catalog by the caller.
+ * When `proposal` is omitted, reads the pending proposal inside the transaction.
+ * Otherwise `proposal.appearance` must already be validated against the avatar catalog.
+ * @param {any} db
+ * @param {string} workspaceId
+ * @param {string} agentId
+ * @param {{ appearance: Record<string, unknown>, reason?: string }} [proposal]
+ * @param {{ auditActor?: string | null }} [options]
  */
-export async function setAgentAppearance(db, workspaceId, agentId, { appearance, reason }) {
+export async function setAgentAppearance(db, workspaceId, agentId, proposal = undefined, { auditActor = null } = {}) {
+  await ensureHqSchema(db);
   return db.transaction(async (tx) => {
-    const row = await getAgentRow(tx, workspaceId, agentId);
-    const ent = await getEntitlements(tx, workspaceId);
+    const entRow = await lockHqWorkspace(tx, workspaceId);
+    const lockSuffix = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const ent = toEntitlements(entRow);
+    const row = await getAgentRow(tx, workspaceId, agentId, lockSuffix);
+    let choice = proposal;
+    if (!choice) {
+      const appearance = row.appearance_proposal_json ? readStoredLook(row.appearance_proposal_json) : null;
+      if (!appearance) throw new HqError('HQ_APPEARANCE_NO_PROPOSAL', 409);
+      choice = { appearance, reason: String(row.appearance_proposal_reason || '') };
+    }
     const verdict = evaluateAppearanceChange(ent, { hasAppearance: Boolean(row.appearance_json) });
     if (!verdict.allowed) throw new HqError('HQ_APPEARANCE_LOCKED', 403);
+    const at = new Date();
     if (verdict.consumesRechoose) {
       const next = consumeAppearanceRechoose(ent);
       await tx
         .prepare('UPDATE hq_entitlements SET appearance_rechoose_remaining = ?, updated_at = ? WHERE workspace_id = ?')
-        .run(next.appearanceRechooseRemaining, new Date().toISOString(), workspaceId);
+        .run(next.appearanceRechooseRemaining, at.toISOString(), workspaceId);
     }
     await tx
-      .prepare('UPDATE hq_agents SET appearance_json = ?, appearance_reason = ?, appearance_proposal_json = NULL, appearance_proposal_reason = NULL WHERE id = ?')
-      .run(JSON.stringify(appearance), cleanName(reason, '', 280) || null, row.id);
+      .prepare('UPDATE hq_agents SET appearance_json = ?, appearance_reason = ?, appearance_proposal_json = NULL, appearance_proposal_reason = NULL WHERE id = ? AND workspace_id = ?')
+      .run(JSON.stringify(choice.appearance), cleanName(choice.reason, '', 280) || null, row.id, workspaceId);
     const updated = await getAgentRow(tx, workspaceId, agentId);
-    return { agent: toAgent(updated), verdict };
+    const agent = toAgent(updated);
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId, actor: auditActor, action: 'appearance.accept', meta: { agentId: agent.id, reason: verdict.reason } },
+        at,
+        { ensureSchema: false }
+      );
+    }
+    return { agent, verdict };
   });
 }
