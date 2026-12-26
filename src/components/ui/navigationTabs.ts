@@ -27,8 +27,8 @@ export function getDefaultAppTabs(
 ): ReadonlyArray<BottomTabItem> {
   const useKorean = labelMode === 'localized' && lang !== 'en';
   return [
-    { key: 'closet', label: useKorean ? '옷장' : 'Closet', path: '/', Icon: LayoutGrid },
-    { key: 'outfits', label: useKorean ? '코디' : 'Outfits', path: '/outfits', Icon: Layers },
+    { key: 'outfits', label: useKorean ? '코디' : 'Outfits', path: '/', Icon: Layers },
+    { key: 'closet', label: useKorean ? '옷장' : 'Closet', path: '/closet', Icon: LayoutGrid },
     {
       key: 'calendar',
       label: useKorean ? '캘린더' : 'Calendar',

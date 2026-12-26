@@ -42,6 +42,7 @@ import {
 } from '../onboardingDemoAccount.js';
 import { sessionTokenLookupKeys } from '../sessionTokenStore.js';
 import { ensureChildProfilesTable } from '../childProfileService.js';
+import { preserveWearCreditsBeforePurge } from '../calendarStatsService.js';
 import { deleteGarmentLifeEventsForClosets } from '../garmentLifeEventService.js';
 import {
   collectUserVtonCacheKeys,
@@ -54,6 +55,7 @@ import {
   processPendingStorageDeletionKeys,
 } from '../pendingStorageDeletionService.js';
 import { resolveVtonCacheOwnerPrefix } from '../vtonService.js';
+import { revokeAllMcpOAuthForUser } from '../mcpRemoteServer.js';
 
 const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
 
@@ -69,6 +71,7 @@ const PIPA_OPTIONAL_USER_TABLES = [
   'closet_ai_sessions',
   'mcp_oauth_codes',
   'mcp_oauth_tokens',
+  'mcp_oauth_revoked_families',
   'authenticity_credit_ledger',
   'authenticity_submissions',
   'user_economy_transactions',
@@ -159,12 +162,23 @@ async function handleChangePassword(req, res, deps) {
   }
 
   const nextHash = hashPassword(validated.newPassword);
-  await db.transaction(async () => {
-    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userRow.id);
-    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userRow.id);
+  const mcpRevoked = await db.transaction(async (tx) => {
+    const conn = tx || db;
+    await conn.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userRow.id);
+    await conn.prepare('DELETE FROM sessions WHERE user_id = ?').run(userRow.id);
+    return revokeAllMcpOAuthForUser(conn, userRow.id);
   });
   deps.rateBuckets.delete(rateKey);
-  return res.json({ ok: true, token: await deps.issueUserSession(req, res, userRow) });
+  const mcpAppsRevoked = Boolean(mcpRevoked?.hadConnectedApps);
+  return res.json({
+    ok: true,
+    token: await deps.issueUserSession(req, res, userRow),
+    sessionsRevoked: true,
+    mcpAppsRevoked,
+    message: mcpAppsRevoked
+      ? '비밀번호를 변경했어요. 다른 기기는 로그아웃되었고, 연결한 외부 AI 앱도 다시 연결해야 해요.'
+      : '비밀번호를 변경했어요. 다른 기기는 로그아웃되었어요.',
+  });
 }
 
 function resolveEffectiveProfileUserId(req) {
@@ -351,6 +365,7 @@ async function purgeAccountTransactional(userId, closetKey, wishlistKey, userEma
     const uploadUrlsToCleanup = await collectClosetUploadUrls(closetsToPurge);
 
     await deleteGarmentLifeEventsForClosets(db, closetsToPurge);
+    await preserveWearCreditsBeforePurge(db, closetsToPurge);
     for (const purgeKey of closetsToPurge) {
       for (const table of CLOSET_PURGE_TABLES) {
         await db.prepare(`DELETE FROM ${table} WHERE closet_owner = ?`).run(purgeKey);

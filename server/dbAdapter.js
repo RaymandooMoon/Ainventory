@@ -37,6 +37,7 @@ const TABLES_WITHOUT_AUTO_ID = new Set([
   'mcp_oauth_consent_requests',
   'mcp_oauth_codes',
   'mcp_oauth_tokens',
+  'mcp_oauth_revoked_families',
   'user_ai_credentials',
   'openrouter_pkce_states',
   'closet_ai_sessions',

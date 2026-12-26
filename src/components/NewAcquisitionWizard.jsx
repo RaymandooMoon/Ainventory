@@ -20,6 +20,10 @@ import {
   Tag,
   X,
 } from 'lucide-react';
+import {
+  clearAiConsentDeclineCooldown,
+  isAiConsentRequiredError,
+} from '../services/aiConsentGate.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { triggerHaptic } from '../utils/nativeBridge.ts';
@@ -30,6 +34,7 @@ import {
   getAcquisitionBadgeLabel,
 } from '../shared/garmentAcquisition.js';
 import LivePossessionCamera from './camera/LivePossessionCamera.tsx';
+import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import '../styles/garmentAcquisition.css';
 
 const SCREENSHOT_SLOTS = [
@@ -110,6 +115,7 @@ export default function NewAcquisitionWizard({
   // Lookup & Review state
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [consentNotice, setConsentNotice] = useState(false);
   const [lookupToken, setLookupToken] = useState(() => initialDraft?.lookupToken ?? '');
   const [snapshot, setSnapshot] = useState(() => initialDraft?.snapshot ?? null);
   const [duplicateCheck, setDuplicateCheck] = useState(() => initialDraft?.duplicateCheck ?? null);
@@ -250,9 +256,11 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
+    clearAiConsentDeclineCooldown();
     triggerHaptic('selection');
     setBusy(true);
     setErrorMsg('');
+    setConsentNotice(false);
     try {
       const res = await apiFetch('/garments/tag-inspect', {
         method: 'POST',
@@ -277,6 +285,17 @@ export default function NewAcquisitionWizard({
         );
       }
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        setConsentNotice(true);
+        setErrorMsg(
+          tx(
+            lang,
+            AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+            AI_CONSENT_REFUSED_COPY.garmentManual.en
+          )
+        );
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '공식 정보를 조회하지 못했어요.', 'Official lookup failed.')
@@ -312,9 +331,11 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
+    clearAiConsentDeclineCooldown();
     triggerHaptic('selection');
     setBusy(true);
     setErrorMsg('');
+    setConsentNotice(false);
     setCaptureNotice('');
     try {
       const res = await apiFetch('/garments/url-ingest', {
@@ -341,6 +362,17 @@ export default function NewAcquisitionWizard({
         setOnlineInputMode('capture');
       }
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        setConsentNotice(true);
+        setErrorMsg(
+          tx(
+            lang,
+            AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+            AI_CONSENT_REFUSED_COPY.garmentManual.en
+          )
+        );
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '링크를 분석하지 못했어요.', 'Could not analyze link.')
@@ -374,9 +406,11 @@ export default function NewAcquisitionWizard({
       );
       return;
     }
+    clearAiConsentDeclineCooldown();
     triggerHaptic('selection');
     setBusy(true);
     setErrorMsg('');
+    setConsentNotice(false);
     try {
       const res = await apiFetch('/garments/screenshot-ingest', {
         method: 'POST',
@@ -400,6 +434,17 @@ export default function NewAcquisitionWizard({
         );
       }
     } catch (err) {
+      if (isAiConsentRequiredError(err)) {
+        setConsentNotice(true);
+        setErrorMsg(
+          tx(
+            lang,
+            AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+            AI_CONSENT_REFUSED_COPY.garmentManual.en
+          )
+        );
+        return;
+      }
       setErrorMsg(
         localizeApiMessage(err?.message, lang) ||
           tx(lang, '캡처 분석 중 오류가 발생했어요.', 'Screenshot analysis failed.')
@@ -1052,6 +1097,7 @@ export default function NewAcquisitionWizard({
             triggerHaptic('selection');
             setChannel('offline');
             setErrorMsg('');
+            setConsentNotice(false);
           }}
         >
           <Store size={15} aria-hidden="true" />
@@ -1068,6 +1114,7 @@ export default function NewAcquisitionWizard({
             triggerHaptic('selection');
             setChannel('online');
             setErrorMsg('');
+            setConsentNotice(false);
           }}
         >
           <Globe size={15} aria-hidden="true" />
@@ -1291,6 +1338,7 @@ export default function NewAcquisitionWizard({
               triggerHaptic('selection');
               setCaptureNotice('');
               setErrorMsg('');
+              setConsentNotice(false);
               setOnlineInputMode('capture');
             }}
           >
@@ -1316,6 +1364,7 @@ export default function NewAcquisitionWizard({
               onClick={() => {
                 setOnlineInputMode('url');
                 setErrorMsg('');
+                setConsentNotice(false);
               }}
               disabled={busy}
             >
@@ -1420,9 +1469,18 @@ export default function NewAcquisitionWizard({
       )}
 
       {errorMsg && (
-        <div className="acq-notice-box" role="alert" data-acq-error-box="true">
+        <div
+          className="acq-notice-box"
+          role={consentNotice ? 'status' : 'alert'}
+          data-acq-error-box="true"
+          data-acq-consent-notice={consentNotice ? 'true' : undefined}
+        >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <AlertCircle size={14} aria-hidden="true" />
+            {consentNotice ? (
+              <ShieldCheck size={14} aria-hidden="true" />
+            ) : (
+              <AlertCircle size={14} aria-hidden="true" />
+            )}
             {errorMsg}
           </span>
           {onSwitchToExisting && (

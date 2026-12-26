@@ -8,9 +8,11 @@ import {
 } from '../utils/api.ts';
 import {
   CLOUD_POSITION_STORAGE_KEY,
+  DEFAULT_CLOUD_MARGINS,
   DEFAULT_CLOUD_POS_RATIO,
   MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
+  TOUCH_HOLD_DELAY_MS,
   type ClampCloudBounds,
   type CloudPosition,
   type CloudPositionRatio,
@@ -20,7 +22,10 @@ import {
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
+  migrateLegacyCloudPositionStorage,
   resolveCloudPositionFromRatio,
+  snapCloudPositionToNearestEdge,
+  snapCloudRatioToEdge,
   setDiagnosticsAccountKey,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
@@ -45,6 +50,9 @@ interface ExtraFeedbackImage {
 
 interface DragSession {
   pointerId: number;
+  pointerType: string;
+  downAtMs: number;
+  holdReady: boolean;
   startClientX: number;
   startClientY: number;
   startPosX: number;
@@ -55,8 +63,233 @@ interface DragSession {
 const MAX_MESSAGE_LENGTH = 600;
 const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
+const DEFAULT_PHONE_GUIDE_STRIP_H = 96;
+const CLOUD_EDGE_INSET_PX = 12;
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
+let legacyPositionCleared = false;
+
+interface ObstacleRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly pad: number;
+}
+
+const STAGE_BOTTOM_BAR_SELECTOR = [
+  '.studio-angle-scroll-dock:not(.is-hidden)',
+  '[data-studio-status-capsule="true"]',
+].join(',');
+
+const STAGE_CONTROL_OBSTACLE_SELECTOR = [
+  '.studio-bottom-left-hud-stack button',
+  '.studio-stage-inline-pill-stack button',
+  '.studio-top-left-vton-utility-stack button',
+  '.studio-top-left-vton-utility-stack a',
+  '.studio-worn-slots-dock-shell',
+  '.studio-hud-left-slot button',
+  '.studio-stage-top-hud button',
+  '[data-studio-add-garment-btn="true"]',
+  '[data-atelier-weather-capsule="true"]',
+  '[data-stage-look-switcher="true"]',
+  '.editorial-flatlay-header',
+  '#floating-ai-chat-btn',
+  '#floating-glass-tabbar',
+  '[data-testid="onboarding-resume-banner"]',
+].join(',');
+
+// On the closet screen the button may rest over a garment image, never over filters, bars, or names.
+const CLOSET_OBSTACLE_SELECTOR = [
+  '.hig-closet-screen .hig-top-bar',
+  '.hig-closet-screen .sc-mode-segment-wrap',
+  '.hig-closet-screen .sc-owner-rail',
+  '.hig-closet-screen #wardrobe-search-toolbar',
+  '.hig-closet-screen .hig-wardrobe-meta-row',
+  '.hig-closet-screen .inv-rarity-filter-bar',
+  '.hig-closet-screen .hig-pill-rail',
+  '.hig-closet-screen [data-wardrobe-subtree="true"]',
+  '.hig-closet-screen .hig-garment-meta',
+  '.hig-closet-screen .hig-card-wear-badge',
+  '.hig-closet-screen .sc-card-owner-badge',
+  '.hig-closet-screen .hig-minimal-empty',
+].join(',');
+
+const OTHER_SCREEN_OBSTACLE_SELECTOR = [
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-top-bar',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) .hig-sub-header-row',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) button',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) a[href]',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) input',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) select',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) textarea',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) [role="button"]',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h1',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h2',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) h3',
+  '.hig-screen-container:not(.hig-outfits-screen):not(.hig-closet-screen) p',
+].join(',');
+
+function readPersistedRatioState(): { ratio: CloudPositionRatio; userChosen: boolean } {
+  if (typeof localStorage === 'undefined') {
+    return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+  }
+  if (!legacyPositionCleared) {
+    legacyPositionCleared = true;
+    migrateLegacyCloudPositionStorage(localStorage);
+  }
+  try {
+    const raw = localStorage.getItem(CLOUD_POSITION_STORAGE_KEY);
+    if (!raw) return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+    const parsed = JSON.parse(raw) as Partial<CloudPositionRatio> | null;
+    if (
+      parsed &&
+      typeof parsed.xRatio === 'number' &&
+      Number.isFinite(parsed.xRatio) &&
+      typeof parsed.yRatio === 'number' &&
+      Number.isFinite(parsed.yRatio)
+    ) {
+      const snapped = snapCloudRatioToEdge(parsed);
+      if (snapped.xRatio !== parsed.xRatio) {
+        persistRatio(snapped);
+      }
+      return { ratio: snapped, userChosen: true };
+    }
+  } catch {
+    // Ignore malformed or blocked storage reads
+  }
+  return { ratio: { ...DEFAULT_CLOUD_POS_RATIO }, userChosen: false };
+}
+
+function collectVisibleCloudObstacles(viewportHeight: number): ObstacleRect[] {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return [];
+  const results: ObstacleRect[] = [];
+  const pushIfVisible = (el: Element, pad: number) => {
+    if (!(el instanceof HTMLElement)) return;
+    if (el.getAttribute('data-testid') === 'cbt-cloud-fab') return;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return;
+    if (Number.parseFloat(style.opacity || '1') <= 0.02) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    if (r.bottom <= 0 || r.top >= viewportHeight) return;
+    results.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, pad });
+  };
+
+  document.querySelectorAll(STAGE_BOTTOM_BAR_SELECTOR).forEach((el) => pushIfVisible(el, 8));
+  document.querySelectorAll(STAGE_CONTROL_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  document.querySelectorAll(CLOSET_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  document.querySelectorAll(OTHER_SCREEN_OBSTACLE_SELECTOR).forEach((el) => pushIfVisible(el, 4));
+  const fixedGuide = document.querySelector('[data-testid="first-guide-bar"]');
+  if (fixedGuide instanceof HTMLElement && window.getComputedStyle(fixedGuide).position === 'fixed') {
+    pushIfVisible(fixedGuide, 8);
+  }
+  return results;
+}
+
+function overlapsCloudObstacle(
+  x: number,
+  y: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): boolean {
+  const bw = bounds.buttonWidth;
+  const bh = bounds.buttonHeight;
+  for (const obs of obstacles) {
+    if (
+      x + bw > obs.left - 4 &&
+      x < obs.right + 4 &&
+      y + bh > obs.top - obs.pad &&
+      y < obs.bottom + obs.pad
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findLowestFreeYOnEdge(
+  edgeX: number,
+  startY: number,
+  bounds: ClampCloudBounds,
+  obstacles: readonly ObstacleRect[]
+): number | null {
+  const minY = bounds.marginTop ?? DEFAULT_CLOUD_MARGINS.top;
+  const maxY = Math.max(
+    minY,
+    bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
+  );
+  let y = Math.min(startY, maxY);
+  const bw = bounds.buttonWidth;
+  const bh = bounds.buttonHeight;
+  for (let iter = 0; iter < obstacles.length + 2; iter += 1) {
+    let blockerTop: number | null = null;
+    for (const obs of obstacles) {
+      if (
+        edgeX + bw > obs.left - 4 &&
+        edgeX < obs.right + 4 &&
+        y + bh > obs.top - obs.pad &&
+        y < obs.bottom + obs.pad
+      ) {
+        const candidateTop = obs.top - obs.pad;
+        if (blockerTop === null || candidateTop < blockerTop) {
+          blockerTop = candidateTop;
+        }
+      }
+    }
+    if (blockerTop === null) {
+      return y >= minY ? Math.round(y) : null;
+    }
+    y = Math.floor(blockerTop - bh);
+    if (y < minY) return null;
+  }
+  return null;
+}
+
+function resolveObstacleSafeCloudPosition(
+  ratio: CloudPositionRatio,
+  userChosen: boolean,
+  bounds: ClampCloudBounds
+): CloudPosition {
+  const desired = resolveCloudPositionFromRatio(ratio, bounds);
+  const obstacles = collectVisibleCloudObstacles(bounds.viewportHeight);
+  if (obstacles.length === 0) return desired;
+
+  const minX = bounds.marginLeft ?? DEFAULT_CLOUD_MARGINS.left;
+  const maxX = Math.max(
+    minX,
+    bounds.viewportWidth - bounds.buttonWidth - (bounds.marginRight ?? DEFAULT_CLOUD_MARGINS.right)
+  );
+  const minY = bounds.marginTop ?? DEFAULT_CLOUD_MARGINS.top;
+  const maxY = Math.max(
+    minY,
+    bounds.viewportHeight - (bounds.marginBottom ?? DEFAULT_CLOUD_MARGINS.bottom) - bounds.buttonHeight
+  );
+
+  if (userChosen) {
+    if (!overlapsCloudObstacle(desired.x, desired.y, bounds, obstacles)) {
+      return desired;
+    }
+    const primaryEdge = desired.x - minX <= maxX - desired.x ? minX : maxX;
+    const altEdge = primaryEdge === minX ? maxX : minX;
+    const primaryY = findLowestFreeYOnEdge(primaryEdge, desired.y, bounds, obstacles);
+    if (primaryY !== null) return { x: Math.round(primaryEdge), y: primaryY };
+    const altY = findLowestFreeYOnEdge(altEdge, desired.y, bounds, obstacles);
+    if (altY !== null) return { x: Math.round(altEdge), y: altY };
+    return desired;
+  }
+
+  const leftY = findLowestFreeYOnEdge(minX, maxY, bounds, obstacles);
+  const rightY = findLowestFreeYOnEdge(maxX, maxY, bounds, obstacles);
+  if (leftY !== null && rightY !== null) {
+    return rightY > leftY
+      ? { x: Math.round(maxX), y: rightY }
+      : { x: Math.round(minX), y: leftY };
+  }
+  if (leftY !== null) return { x: Math.round(minX), y: leftY };
+  if (rightY !== null) return { x: Math.round(maxX), y: rightY };
+  return desired;
+}
 const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
 
 function resolveAccountKey(user: CbtFloatingCloudWidgetProps['user']): string {
@@ -94,32 +327,6 @@ function resolveApiUrl(path: string): string {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
-function readPersistedRatio(): CloudPositionRatio {
-  if (typeof localStorage === 'undefined') {
-    return { ...DEFAULT_CLOUD_POS_RATIO };
-  }
-  try {
-    const raw = localStorage.getItem(CLOUD_POSITION_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_CLOUD_POS_RATIO };
-    const parsed = JSON.parse(raw) as Partial<CloudPositionRatio> | null;
-    if (
-      parsed &&
-      typeof parsed.xRatio === 'number' &&
-      Number.isFinite(parsed.xRatio) &&
-      typeof parsed.yRatio === 'number' &&
-      Number.isFinite(parsed.yRatio)
-    ) {
-      return {
-        xRatio: Math.min(1, Math.max(0, parsed.xRatio)),
-        yRatio: Math.min(1, Math.max(0, parsed.yRatio)),
-      };
-    }
-  } catch {
-    // Ignore malformed or blocked storage reads
-  }
-  return { ...DEFAULT_CLOUD_POS_RATIO };
-}
-
 function persistRatio(ratio: CloudPositionRatio): void {
   if (typeof localStorage === 'undefined') return;
   try {
@@ -129,18 +336,118 @@ function persistRatio(ratio: CloudPositionRatio): void {
   }
 }
 
+function readPhoneGuideBottomMargin(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  if (window.innerWidth > 520) {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  const shell = document.querySelector<HTMLElement>(
+    '.hig-native-shell[data-first-guide-visible="true"]:not([data-first-guide-flow="inline"])'
+  );
+  if (!shell) {
+    return DEFAULT_CLOUD_MARGINS.bottom;
+  }
+  const raw = window.getComputedStyle(shell).getPropertyValue('--first-guide-strip-h').trim();
+  const parsed = Number.parseFloat(raw);
+  const stripH = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PHONE_GUIDE_STRIP_H;
+  return Math.round(DEFAULT_CLOUD_MARGINS.bottom + stripH);
+}
+
+function getVisibleStageRect(
+  viewportWidth: number,
+  viewportHeight: number,
+  buttonWidth: number
+): DOMRect | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const stage = document.getElementById('studio-25d-canvas');
+  if (!(stage instanceof HTMLElement)) return null;
+  const style = window.getComputedStyle(stage);
+  if (style.display === 'none' || style.visibility === 'hidden') return null;
+  if (Number.parseFloat(style.opacity || '1') <= 0.02) return null;
+  const r = stage.getBoundingClientRect();
+  if (r.width < buttonWidth + CLOUD_EDGE_INSET_PX * 2 || r.height <= 0) return null;
+  if (r.right <= 0 || r.left >= viewportWidth || r.bottom <= 0 || r.top >= viewportHeight) {
+    return null;
+  }
+  return r;
+}
+
+function getContentColumnRect(
+  viewportWidth: number,
+  buttonWidth: number
+): { left: number; right: number } | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null;
+  const screen = document.querySelector<HTMLElement>('.hig-screen-container');
+  if (screen) {
+    const style = window.getComputedStyle(screen);
+    if (style.display !== 'none' && style.visibility !== 'hidden') {
+      const r = screen.getBoundingClientRect();
+      if (r.width >= buttonWidth + CLOUD_EDGE_INSET_PX * 2 && r.right > 0 && r.left < viewportWidth) {
+        return { left: r.left, right: r.right };
+      }
+    }
+  }
+  const viewportEl = document.querySelector<HTMLElement>('.hig-native-viewport');
+  if (viewportEl) {
+    const style = window.getComputedStyle(viewportEl);
+    const r = viewportEl.getBoundingClientRect();
+    const padL = Number.parseFloat(style.paddingLeft || '0') || 0;
+    const padR = Number.parseFloat(style.paddingRight || '0') || 0;
+    const left = r.left + padL;
+    const right = r.right - padR;
+    if (right - left >= buttonWidth + CLOUD_EDGE_INSET_PX * 2) {
+      return { left, right };
+    }
+  }
+  return null;
+}
+
 function getViewportBounds(el: HTMLElement | null, marginTop?: number): ClampCloudBounds {
   const rect = el?.getBoundingClientRect();
   const viewportWidth =
     typeof window !== 'undefined' ? window.innerWidth || document.documentElement?.clientWidth || 390 : 390;
   const viewportHeight =
     typeof window !== 'undefined' ? window.innerHeight || document.documentElement?.clientHeight || 844 : 844;
+  const buttonWidth = rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width;
+  const buttonHeight = rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height;
+  const baseMarginTop =
+    typeof marginTop === 'number' && Number.isFinite(marginTop) ? marginTop : DEFAULT_CLOUD_MARGINS.top;
+  const baseMarginBottom = readPhoneGuideBottomMargin();
+
+  const stageRect = getVisibleStageRect(viewportWidth, viewportHeight, buttonWidth);
+  const anchorRect = stageRect ?? getContentColumnRect(viewportWidth, buttonWidth);
+  const marginLeft = anchorRect
+    ? Math.max(CLOUD_EDGE_INSET_PX, Math.round(anchorRect.left + CLOUD_EDGE_INSET_PX))
+    : CLOUD_EDGE_INSET_PX;
+  const marginRight = anchorRect
+    ? Math.max(CLOUD_EDGE_INSET_PX, Math.round(viewportWidth - anchorRect.right + CLOUD_EDGE_INSET_PX))
+    : CLOUD_EDGE_INSET_PX;
+
+  let resolvedMarginTop = baseMarginTop;
+  let resolvedMarginBottom = baseMarginBottom;
+  if (stageRect) {
+    const stageTopMargin = Math.max(baseMarginTop, Math.ceil(stageRect.top + CLOUD_EDGE_INSET_PX));
+    const stageBottomMargin = Math.max(
+      baseMarginBottom,
+      Math.ceil(viewportHeight - stageRect.bottom + CLOUD_EDGE_INSET_PX)
+    );
+    if (viewportHeight - stageTopMargin - stageBottomMargin >= buttonHeight) {
+      resolvedMarginTop = stageTopMargin;
+      resolvedMarginBottom = stageBottomMargin;
+    }
+  }
+
   return {
     viewportWidth,
     viewportHeight,
-    buttonWidth: rect && rect.width > 0 ? Math.round(rect.width) : DEFAULT_BUTTON_SIZE.width,
-    buttonHeight: rect && rect.height > 0 ? Math.round(rect.height) : DEFAULT_BUTTON_SIZE.height,
-    ...(typeof marginTop === 'number' && Number.isFinite(marginTop) ? { marginTop } : {}),
+    buttonWidth,
+    buttonHeight,
+    marginLeft,
+    marginRight,
+    marginTop: resolvedMarginTop,
+    marginBottom: resolvedMarginBottom,
   };
 }
 
@@ -215,8 +522,16 @@ export default function CbtFloatingCloudWidget({
   const accountKey = resolveAccountKey(user);
 
   const [isEmbedded] = useState<boolean>(() => isLiveAppEmbedSession());
+  const initialPersistedRef = useRef<{ ratio: CloudPositionRatio; userChosen: boolean } | null>(null);
+  if (initialPersistedRef.current === null) {
+    initialPersistedRef.current = readPersistedRatioState();
+  }
   const [position, setPosition] = useState<CloudPosition>(() =>
-    resolveCloudPositionFromRatio(readPersistedRatio(), getViewportBounds(null, marginTop))
+    resolveObstacleSafeCloudPosition(
+      initialPersistedRef.current!.ratio,
+      initialPersistedRef.current!.userChosen,
+      getViewportBounds(null, marginTop)
+    )
   );
   const [isDragging, setIsDragging] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
@@ -246,11 +561,13 @@ export default function CbtFloatingCloudWidget({
   const isOpenRef = useRef<boolean>(false);
   const wasOpenRef = useRef<boolean>(false);
   const openedFromFabRef = useRef<boolean>(false);
-  const ratioRef = useRef<CloudPositionRatio>(readPersistedRatio());
+  const ratioRef = useRef<CloudPositionRatio>(initialPersistedRef.current!.ratio);
+  const userChosenRef = useRef<boolean>(initialPersistedRef.current!.userChosen);
   const posRef = useRef<CloudPosition>(position);
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
   const settleTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
   const autoCloseTimerRef = useRef<number | null>(null);
   const captureSeqRef = useRef<number>(0);
   const latestAutoShotRef = useRef<string | null>(null);
@@ -300,6 +617,9 @@ export default function CbtFloatingCloudWidget({
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
       if (autoCloseTimerRef.current !== null) {
         window.clearTimeout(autoCloseTimerRef.current);
       }
@@ -320,26 +640,88 @@ export default function CbtFloatingCloudWidget({
     return installDiagnosticsCollector();
   }, [isEmbedded]);
 
-  // Re-clamp floating cloud after mount (using exact rendered dimensions) and on viewport resize
+  // Re-clamp floating cloud after mount, on viewport resize, and when stage bars or the guide bar change.
   useEffect(() => {
     if (isEmbedded) return undefined;
 
+    let scheduledRaf = 0;
     const syncPositionToViewport = () => {
-      const next = resolveCloudPositionFromRatio(ratioRef.current, getViewportBounds(fabRef.current, marginTop));
-      posRef.current = next;
-      setPosition(next);
+      if (dragSessionRef.current?.exceeded) return;
+      const next = resolveObstacleSafeCloudPosition(
+        ratioRef.current,
+        userChosenRef.current,
+        getViewportBounds(fabRef.current, marginTop)
+      );
+      if (
+        Math.abs(next.x - posRef.current.x) >= 1 ||
+        Math.abs(next.y - posRef.current.y) >= 1
+      ) {
+        posRef.current = next;
+        setPosition(next);
+      }
     };
 
-    const rafId = window.requestAnimationFrame(syncPositionToViewport);
-    window.addEventListener('resize', syncPositionToViewport, { passive: true });
-    window.addEventListener('orientationchange', syncPositionToViewport);
+    const scheduleSync = () => {
+      if (scheduledRaf) return;
+      scheduledRaf = window.requestAnimationFrame(() => {
+        scheduledRaf = 0;
+        syncPositionToViewport();
+      });
+    };
+
+    scheduleSync();
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.addEventListener('scroll', scheduleSync, { passive: true });
+    window.addEventListener('orientationchange', scheduleSync);
+
+    let shellObserver: MutationObserver | null = null;
+    let bodyObserver: MutationObserver | null = null;
+    const attachShellObserver = (shell: HTMLElement) => {
+      shellObserver?.disconnect();
+      shellObserver = new MutationObserver(scheduleSync);
+      shellObserver.observe(shell, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [
+          'data-first-guide-visible',
+          'data-first-guide-flow',
+          'data-angle-dock-visible',
+          'data-stage-view',
+          'data-equipped-count',
+          'class',
+          'style',
+        ],
+      });
+    };
+
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      const existingShell = document.querySelector<HTMLElement>('.hig-native-shell');
+      if (existingShell) {
+        attachShellObserver(existingShell);
+      } else {
+        bodyObserver = new MutationObserver(() => {
+          const shell = document.querySelector<HTMLElement>('.hig-native-shell');
+          if (shell) {
+            bodyObserver?.disconnect();
+            bodyObserver = null;
+            attachShellObserver(shell);
+            scheduleSync();
+          }
+        });
+        bodyObserver.observe(document.body, { childList: true });
+      }
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', syncPositionToViewport);
-      window.removeEventListener('orientationchange', syncPositionToViewport);
+      if (scheduledRaf) window.cancelAnimationFrame(scheduledRaf);
+      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('orientationchange', scheduleSync);
+      shellObserver?.disconnect();
+      bodyObserver?.disconnect();
     };
-  }, [isEmbedded, lang]);
+  }, [isEmbedded, lang, marginTop, activeTab]);
 
   const openPreviewLightbox = useCallback((url: string, altText: string) => {
     setExpandedPreviewUrl(url);
@@ -645,13 +1027,25 @@ export default function CbtFloatingCloudWidget({
     };
   }, [isOpen, submitted, submitting, appendImageFiles]);
 
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointer id
+    clearHoldTimer();
+    const isTouch = event.pointerType === 'touch';
+
+    if (!isTouch) {
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore synthetic events without active pointer id
+      }
     }
 
     if (settleTimerRef.current !== null) {
@@ -660,19 +1054,49 @@ export default function CbtFloatingCloudWidget({
       setIsSettling(false);
     }
 
+    const pointerId = event.pointerId;
     dragSessionRef.current = {
-      pointerId: event.pointerId,
+      pointerId,
+      pointerType: event.pointerType,
+      downAtMs: performance.now(),
+      holdReady: !isTouch,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startPosX: posRef.current.x,
       startPosY: posRef.current.y,
       exceeded: false,
     };
+
+    if (isTouch) {
+      const targetEl = event.currentTarget;
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        const active = dragSessionRef.current;
+        if (!active || active.pointerId !== pointerId) return;
+        active.holdReady = true;
+        active.exceeded = true;
+        try {
+          targetEl.setPointerCapture?.(pointerId);
+        } catch {
+          // Ignore capture failures if touch ended just before timer fired
+        }
+        setIsDragging(true);
+      }, TOUCH_HOLD_DELAY_MS);
+    }
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
+
+    if (session.pointerType === 'touch' && !session.holdReady) {
+      if (isDragExceeded(session.startClientX, session.startClientY, event.clientX, event.clientY)) {
+        suppressClickUntilRef.current = Date.now() + 280;
+        clearHoldTimer();
+        dragSessionRef.current = null;
+      }
+      return;
+    }
 
     if (
       !session.exceeded &&
@@ -696,6 +1120,7 @@ export default function CbtFloatingCloudWidget({
     const session = dragSessionRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
 
+    clearHoldTimer();
     dragSessionRef.current = null;
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -708,8 +1133,12 @@ export default function CbtFloatingCloudWidget({
     if (session.exceeded) {
       suppressClickUntilRef.current = Date.now() + 280;
       const bounds = getViewportBounds(fabRef.current, marginTop);
-      const nextRatio = toCloudPositionRatio(posRef.current, bounds);
+      const snapped = snapCloudPositionToNearestEdge(posRef.current, bounds);
+      posRef.current = snapped;
+      setPosition(snapped);
+      const nextRatio = snapCloudRatioToEdge(toCloudPositionRatio(snapped, bounds));
       ratioRef.current = nextRatio;
+      userChosenRef.current = true;
       persistRatio(nextRatio);
 
       setIsDragging(false);
@@ -882,6 +1311,7 @@ export default function CbtFloatingCloudWidget({
           <button
             ref={fabRef}
             type="button"
+            draggable={false}
             className={`cbt-cloud-fab${isDragging ? ' is-dragging' : ''}${isSettling ? ' is-settling' : ''}`}
             data-testid="cbt-cloud-fab"
             data-feedback-capture-ignore="true"
@@ -891,6 +1321,7 @@ export default function CbtFloatingCloudWidget({
                 : '의견 보내기 (드래그해서 옮길 수 있어요)'
             }
             title={isEn ? 'Send feedback' : '의견 보내기'}
+            onContextMenu={(event) => event.preventDefault()}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishDragSession}

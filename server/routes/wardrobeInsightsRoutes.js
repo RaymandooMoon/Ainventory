@@ -15,6 +15,8 @@ import db, {
   ensureNewSubcategoryMaterialSeeds,
   ensureUnderwearAndSocksSeeds,
 } from '../db.js';
+import { decryptUserOpenRouterKey } from '../aiCredentialService.js';
+import { hasLiveAiProcessingConsent } from '../aiProcessingConsent.js';
 import { isWishlistClosetKey } from '../closetService.js';
 import {
   curateDailyOutfitsWithDirector,
@@ -108,10 +110,25 @@ async function loadWeatherCooldownHistory(closetOwner, targetDateStr) {
 }
 
 async function curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, deps) {
+  const hasAiConsent = ctx.isUnauthOrDemoSession
+    ? true
+    : await hasLiveAiProcessingConsent(db, req.user?.id);
+  let hasOpenRouterKey = false;
+  if (!ctx.isUnauthOrDemoSession && !hasAiConsent && Number(req.user?.id) > 0) {
+    try {
+      const cred = await decryptUserOpenRouterKey(db, Number(req.user.id));
+      hasOpenRouterKey = Boolean(cred?.apiKey);
+    } catch {
+      hasOpenRouterKey = false;
+    }
+  }
   const directorRateBucket = req.user?.id
     ? `director_live:u:${req.user.id}`
     : `director_live:ip:${req.ip || 'local'}`;
-  const directorRate = await deps.checkDistributedRateLimit(directorRateBucket, 20, 60_000);
+  const directorRate =
+    hasAiConsent || hasOpenRouterKey
+      ? await deps.checkDistributedRateLimit(directorRateBucket, 20, 60_000)
+      : null;
 
   return curateDailyOutfitsWithDirector({
     db,
@@ -128,16 +145,14 @@ async function curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, 
     locationLabel: ctx.query.location_label ? String(ctx.query.location_label) : weather.cityName,
     personalColorKey: plan.personalColorKey,
     personalColorLabel: plan.pcDisplayLabel,
-    // The body-shape label is body data: send it to the LLM only with AI-processing consent
+    // The body-shape label is body data: send it only with live AI-processing consent
     // (sample/demo sessions use the fixed sample body and are not gated).
-    bodyShapeShort:
-      ctx.isUnauthOrDemoSession || req.user?.aiProcessingConsentAt
-        ? plan.bodyMetrics?.shapeShortKo || ''
-        : '',
+    bodyShapeShort: hasAiConsent ? plan.bodyMetrics?.shapeShortKo || '' : '',
     garments,
     previousDayIds: Array.from(plan.cooldownCtx.hardPreviousDayIds),
     isSampleDemo: ctx.isUnauthOrDemoSession,
-    allowLiveLlm: Boolean(directorRate?.allowed),
+    enforceAiConsent: !ctx.isUnauthOrDemoSession,
+    allowLiveLlm: Boolean((hasAiConsent || hasOpenRouterKey) && directorRate?.allowed),
   });
 }
 
@@ -163,8 +178,10 @@ async function buildPopulatedWeatherRecommendations(req, ctx, weather, garments,
   });
   const directorOut = await curateWeatherPlanWithDirector(req, ctx, plan, garments, weather, deps);
   const result = assembleWeatherRecommendationsResponse(plan, weather, requesterProfile, directorOut);
+  const aiSkippedReason = directorOut?.directorMeta?.aiSkippedReason || null;
   return {
     ...result,
+    ...(aiSkippedReason ? { aiSkippedReason } : {}),
     isClosetEmpty: false,
     isSampleDemo: ctx.isSampleCloset,
     isPremiumAccess: ctx.isPremiumAccess,
@@ -210,6 +227,9 @@ async function handleWeatherRecommendations(req, res, deps) {
     });
   }
 
+  if (!ctx.isUnauthOrDemoSession) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
   return res.json(
     await buildPopulatedWeatherRecommendations(
       req, ctx, weather, garments, requesterProfile, baseStyleOptions, deps

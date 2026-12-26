@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { beforeEach, describe, it } from 'node:test';
 import {
   createWorkerHandler,
@@ -303,6 +304,13 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
 
     const resendCalls = calls.filter((c) => c.url === 'https://api.resend.com/emails');
     assert.equal(resendCalls.length, 3); // 1 verification + 1 welcome + 1 founder alert
+    const welcomePayload = JSON.parse(resendCalls[1]!.body) as {
+      text: string;
+      headers?: Record<string, string>;
+    };
+    assert.equal(welcomePayload.headers?.['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.match(String(welcomePayload.headers?.['List-Unsubscribe'] || ''), /sig=[a-f0-9]{64}>/i);
+    assert.match(welcomePayload.text, /nl_unsubscribe=1&email=.*&sig=[a-f0-9]{64}/i);
     const webhookCalls = calls.filter((c) => c.url.includes('hooks.slack.com'));
     assert.equal(webhookCalls.length, 1);
     assert.equal(webhookCalls[0]?.headers['x-ainvtry-webhook-secret'], 'stub-hook-999');
@@ -391,6 +399,209 @@ describe('Cloudflare Worker Edge Newsletter Double Opt-In API (worker/index.js)'
     assert.equal(calls.length, 1);
     assert.equal(response.status, 429);
     assert.equal((await response.json()).ok, false);
+  });
+
+  it('requires a valid signed link or upstream session check for edge unsubscribe and supports RFC 8058 One-Click', async (t) => {
+    const d1 = createFakeD1();
+    t.after(() => d1.db.close());
+    const email = 'edge-unsub@example.com';
+    const unknownEmail = 'edge-unknown@example.com';
+    const secret = 'worker-unsub-signing-secret-1234';
+    const sign = (addr: string, purpose = 'newsletter_unsubscribe') =>
+      crypto
+        .createHmac('sha256', secret)
+        .update(`ainvtry-nl-unsub-v2:${purpose}:${addr}`)
+        .digest('hex');
+
+    d1.db.exec(`
+      CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT UNIQUE NOT NULL,
+        lang TEXT NOT NULL DEFAULT 'ko',
+        source TEXT NOT NULL DEFAULT 'site_about',
+        status TEXT NOT NULL DEFAULT 'pending',
+        consent_at TEXT NOT NULL DEFAULT (datetime('now')),
+        verified_at TEXT DEFAULT NULL,
+        verification_code_hash TEXT DEFAULT NULL,
+        verification_token_hash TEXT DEFAULT NULL,
+        verification_expires_at TEXT DEFAULT NULL,
+        verification_sent_at TEXT DEFAULT NULL,
+        verification_fail_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        unsubscribed_at TEXT DEFAULT NULL
+      );
+    `);
+    d1.db
+      .prepare("INSERT INTO newsletter_subscribers (email, lang, status) VALUES (?, 'ko', 'subscribed')")
+      .run(email);
+
+    const calls: RecordedFetch[] = [];
+    const worker = createWorkerHandler(async (url, init) => {
+      calls.push({
+        url: String(url),
+        method: String(init?.method || 'GET'),
+        headers: Object.fromEntries(new Headers(init?.headers).entries()),
+        body: String(init?.body || ''),
+      });
+      if (String(url).includes('/api/newsletter/unsubscribe')) {
+        const hasAuth = Boolean(new Headers(init?.headers).get('authorization'));
+        return makeJsonResponse(
+          hasAuth ? { ok: true, status: 'unsubscribed' } : { ok: true, status: 'link_required' },
+          200
+        );
+      }
+      return makeJsonResponse({ id: 'resend_ok' }, 200);
+    });
+
+    const d1Env = {
+      NEWSLETTER_DB: d1,
+      NEWSLETTER_UNSUBSCRIBE_SECRET: secret,
+      RESEND_API_KEY: ['stub', 'edge', 'unsub'].join('-'),
+      NEWSLETTER_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B2/C3',
+    };
+
+    // 1. Unauthenticated email-only request returns identical neutral 202 and sends mail only to subscriber
+    const wait1 = createWaitUntilCollector();
+    const unkRes = await worker.fetch(newsletterPost('unsubscribe', { email: unknownEmail }), d1Env, wait1.ctx);
+    const subRes = await worker.fetch(newsletterPost('unsubscribe', { email }), d1Env, wait1.ctx);
+    await wait1.flush();
+    assert.equal(unkRes.status, 202);
+    assert.equal(subRes.status, 202);
+    const unkJson = (await unkRes.json()) as { message?: string };
+    assert.deepEqual(await subRes.json(), unkJson);
+    assert.equal(
+      unkJson.message,
+      '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.'
+    );
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers WHERE email = ?').get(email)?.status, 'subscribed');
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 0);
+    const confirmMail = calls.find((c) => c.url === 'https://api.resend.com/emails');
+    assert.ok(confirmMail, 'Expected confirmation email for active subscriber');
+    const confirmBody = JSON.parse(confirmMail.body) as {
+      to: string[];
+      text: string;
+      headers?: Record<string, string>;
+    };
+    assert.deepEqual(confirmBody.to, [email]);
+    assert.equal(confirmBody.headers?.['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.ok(confirmBody.text.includes(`sig=${sign(email)}`));
+
+    // 2. Invalid / wrong-purpose signature returns 401 without mutating D1
+    const badSigRes = await worker.fetch(
+      newsletterPost('unsubscribe', { email, sig: sign(email, 'other_purpose') }),
+      d1Env
+    );
+    assert.equal(badSigRes.status, 401);
+    assert.equal(((await badSigRes.json()) as { code: string }).code, 'INVALID_UNSUBSCRIBE_SIGNATURE');
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers WHERE email = ?').get(email)?.status, 'subscribed');
+
+    // 3. Valid RFC 8058 One-Click POST unsubscribes, mirrors sig to upstream, and fires webhook once
+    const wait2 = createWaitUntilCollector();
+    const oneClickRes = await worker.fetch(
+      new Request(`https://ainvtry.com/api/newsletter/unsubscribe?email=${encodeURIComponent(email)}&sig=${sign(email)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'List-Unsubscribe=One-Click',
+      }),
+      d1Env,
+      wait2.ctx
+    );
+    await wait2.flush();
+    assert.equal(oneClickRes.status, 200);
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers WHERE email = ?').get(email)?.status, 'unsubscribed');
+    const mirrorCall = calls.find((c) => c.url.includes('/api/newsletter/unsubscribe'));
+    assert.ok(mirrorCall);
+    assert.equal((JSON.parse(mirrorCall.body) as { sig?: string }).sig, sign(email));
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 1);
+
+    // 3b. Multipart/form-data One-Click POST is accepted on D1 worker
+    d1.db.prepare("UPDATE newsletter_subscribers SET status = 'subscribed' WHERE email = ?").run(email);
+    const wait2b = createWaitUntilCollector();
+    const multiForm = new FormData();
+    multiForm.set('List-Unsubscribe', 'One-Click');
+    const multipartRes = await worker.fetch(
+      new Request(`https://ainvtry.com/api/newsletter/unsubscribe?email=${encodeURIComponent(email)}&sig=${sign(email)}`, {
+        method: 'POST',
+        body: multiForm,
+      }),
+      d1Env,
+      wait2b.ctx
+    );
+    await wait2b.flush();
+    assert.equal(multipartRes.status, 200);
+    assert.equal(d1.db.prepare('SELECT status FROM newsletter_subscribers WHERE email = ?').get(email)?.status, 'unsubscribed');
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 2);
+
+    // 4. Without D1/KV: Authorization header is forwarded to upstream Express and webhook fires only on unsubscribed
+    const wait3 = createWaitUntilCollector();
+    const authRes = await worker.fetch(
+      new Request('https://ainvtry.com/api/newsletter/unsubscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer member-session-token',
+        },
+        body: JSON.stringify({ email }),
+      }),
+      { NEWSLETTER_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B2/C3' },
+      wait3.ctx
+    );
+    await wait3.flush();
+    assert.equal(authRes.status, 200);
+    assert.equal(((await authRes.json()) as { status: string }).status, 'unsubscribed');
+    assert.equal(calls.at(-2)?.headers.authorization, 'Bearer member-session-token');
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 3);
+
+    // 5. Without D1/KV and no auth: neutral confirmation_requested does NOT fire webhook
+    const wait4 = createWaitUntilCollector();
+    const neutralWorker = createWorkerHandler(async (url) => {
+      if (String(url).includes('/api/newsletter/unsubscribe')) {
+        return makeJsonResponse({ ok: true, status: 'confirmation_requested' }, 202);
+      }
+      throw new Error(`Unexpected call: ${url}`);
+    });
+    const neutralRes = await neutralWorker.fetch(
+      newsletterPost('unsubscribe', { email }),
+      { NEWSLETTER_WEBHOOK_URL: 'https://hooks.slack.com/services/T1/B2/C3' },
+      wait4.ctx
+    );
+    await wait4.flush();
+    assert.equal(neutralRes.status, 202);
+    assert.equal(((await neutralRes.json()) as { status: string }).status, 'confirmation_requested');
+
+    // 6. Without D1/KV, worker does NOT verify signatures locally even when a secret is set; it forwards and returns server's 401/200 verbatim
+    let upstreamStatus = 401;
+    let upstreamForwardedSig = '';
+    const proxyOnlyWorker = createWorkerHandler(async (url, init) => {
+      if (String(url).includes('/api/newsletter/unsubscribe')) {
+        upstreamForwardedSig = String((JSON.parse(String(init?.body || '{}')) as { sig?: string }).sig || '');
+        return makeJsonResponse(
+          upstreamStatus === 401
+            ? { ok: false, code: 'INVALID_UNSUBSCRIBE_SIGNATURE' }
+            : { ok: true, status: 'unsubscribed' },
+          upstreamStatus
+        );
+      }
+      throw new Error(`Unexpected call: ${url}`);
+    });
+    const wrongWorkerSecretEnv = {
+      NEWSLETTER_UNSUBSCRIBE_SECRET: 'different-worker-secret-not-server',
+    };
+    const forwarded401 = await proxyOnlyWorker.fetch(
+      newsletterPost('unsubscribe', { email, sig: 'a'.repeat(64) }),
+      wrongWorkerSecretEnv
+    );
+    assert.equal(forwarded401.status, 401);
+    assert.equal(upstreamForwardedSig, 'a'.repeat(64));
+
+    upstreamStatus = 200;
+    const forwarded200 = await proxyOnlyWorker.fetch(
+      newsletterPost('unsubscribe', { email, sig: sign(email) }),
+      wrongWorkerSecretEnv
+    );
+    assert.equal(forwarded200.status, 200);
+    assert.equal(upstreamForwardedSig, sign(email));
   });
 
   it('rejects stale D1 verification when a new challenge replaces the original', async (t) => {

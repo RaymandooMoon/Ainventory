@@ -73,14 +73,47 @@ export function registerGarmentLifeRoutes(router, deps) {
     });
   });
 
+  async function checkGarmentLifeReplayAccess({ req, body }) {
+    const garmentId = parseGarmentId(req.params.id);
+    if (!garmentId) {
+      return { allowed: false, status: 404, body: { ok: false, error: '아이템을 찾을 수 없습니다.' } };
+    }
+    if (body?.event?.garmentId !== undefined && Number(body.event.garmentId) !== garmentId) {
+      return {
+        allowed: false,
+        status: 403,
+        body: { ok: false, error: '다른 사용자의 옷장 아이템은 기록할 수 없습니다.' },
+      };
+    }
+    try {
+      const outcome = await withGarmentWrite(db, req, garmentId, async () => true, { need: 'viewer' });
+      if (outcome.notFound) {
+        return { allowed: false, status: 404, body: { ok: false, error: '아이템을 찾을 수 없습니다.' } };
+      }
+      return { allowed: true };
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return { allowed: false, status: 403, body: { ok: false, code: err.code, error: err.message } };
+      }
+      if (isGarmentWriteConflictError(err)) {
+        return { allowed: false, status: 409, body: { ok: false, code: err.code, error: err.message } };
+      }
+      throw err;
+    }
+  }
+
   router.post(
     '/garments/:id/life',
     requireStrictUserAuth,
     requirePermission('closet:write'),
-    createIdempotencyMiddleware(db, (req) => {
-      const gid = parseGarmentId(req.params.id);
-      return `POST /garments/${gid ?? String(req.params.id || '')}/life`;
-    }),
+    createIdempotencyMiddleware(
+      db,
+      (req) => {
+        const gid = parseGarmentId(req.params.id);
+        return `POST /garments/${gid ?? String(req.params.id || '')}/life`;
+      },
+      { checkReplayAccess: checkGarmentLifeReplayAccess }
+    ),
     async (req, res) => {
       const garmentId = parseGarmentId(req.params.id);
       if (!garmentId) {
@@ -203,6 +236,7 @@ export function registerGarmentLifeRoutes(router, deps) {
               garmentId,
               String(req.params.eventId || ''),
               {
+                actorUserId: req.user?.id ?? null,
                 tx: conn,
                 expectedClosetOwner: freshCloset,
               }
@@ -227,7 +261,10 @@ export function registerGarmentLifeRoutes(router, deps) {
         return res.status(404).json({ error: '아이템을 찾을 수 없습니다.' });
       }
       if (removed.value.ok === false) {
-        return res.status(removed.value.status).json({ error: removed.value.error });
+        return res.status(removed.value.status).json({
+          error: removed.value.error,
+          ...(removed.value.code ? { code: removed.value.code } : {}),
+        });
       }
 
       return res.json({ ok: true });

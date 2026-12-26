@@ -767,19 +767,22 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
           if (sh.y > height + 20) sh.y = -15;
 
           if (sh.isDiamondGlint) {
-            const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(elapsedSec * 4.2 + sh.phase));
-            const a = sh.alpha * twinkle;
-            ctx.strokeStyle = isDark
-              ? `rgba(224, 242, 254, ${a})`
-              : `rgba(37, 99, 235, ${a * 0.85})`;
-            ctx.lineWidth = 1.1;
-            const arm = 2.6 + twinkle * 1.8;
-            ctx.beginPath();
-            ctx.moveTo(sh.x - arm, sh.y);
-            ctx.lineTo(sh.x + arm, sh.y);
-            ctx.moveTo(sh.x, sh.y - arm);
-            ctx.lineTo(sh.x, sh.y + arm);
-            ctx.stroke();
+            // Thin four-point glint that swells and fades; most of the time it is not there.
+            const twinkle = Math.pow(Math.max(0, Math.sin(elapsedSec * 2.1 + sh.phase)), 3);
+            if (twinkle > 0.04) {
+              const arm = 2.2 + twinkle * 3.4;
+              const waist = arm * 0.14;
+              ctx.fillStyle = isDark
+                ? `rgba(240, 249, 255, ${(sh.alpha * twinkle).toFixed(3)})`
+                : `rgba(255, 255, 255, ${Math.min(0.95, sh.alpha * twinkle * 1.1).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.moveTo(sh.x, sh.y - arm);
+              ctx.quadraticCurveTo(sh.x + waist, sh.y - waist, sh.x + arm * 0.72, sh.y);
+              ctx.quadraticCurveTo(sh.x + waist, sh.y + waist, sh.x, sh.y + arm);
+              ctx.quadraticCurveTo(sh.x - waist, sh.y + waist, sh.x - arm * 0.72, sh.y);
+              ctx.quadraticCurveTo(sh.x - waist, sh.y - waist, sh.x, sh.y - arm);
+              ctx.fill();
+            }
           } else {
             const norm = Math.hypot(sh.vx, sh.vy) || 1;
             const dx = (sh.vx / norm) * sh.len;

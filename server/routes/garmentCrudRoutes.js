@@ -37,6 +37,7 @@ import {
   resolveOfficialSnapshotForUser,
 } from '../officialAcquisitionService.js';
 import { validateAndInspectReceipt } from '../possessionAntiSpoofService.js';
+import { AI_CONSENT_REQUIRED_CODE } from '../aiProcessingConsent.js';
 import { areUploadsUsableInCloset } from '../uploadAccess.js';
 import {
   computeBufferSha256,
@@ -301,11 +302,59 @@ export function registerGarmentCrudRoutes(router, deps) {
     res.json({ ok: true, inserted: insertedCount, insertedCount, garments: rows });
   });
 
+  async function checkGarmentClosetRead(req, closetKey) {
+    const authz = resolveAuthorizedClosets(req, closetKey, { mode: 'read' });
+    if (!authz.ok) {
+      return { allowed: false, status: authz.status, body: { error: authz.error } };
+    }
+    try {
+      await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetKey, 'viewer', { skipMembershipCheck: false }),
+        () => true
+      );
+      return { allowed: true };
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return { allowed: false, status: 403, body: { error: err.message, code: err.code } };
+      }
+      throw err;
+    }
+  }
+
+  async function checkGarmentCreateReplayAccess({ req, body }) {
+    const storedCloset =
+      typeof body?.garment?.closet_owner === 'string' ? body.garment.closet_owner.trim() : '';
+    const garmentId = Number(body?.garment?.id);
+    if (storedCloset) {
+      const storedCheck = await checkGarmentClosetRead(req, storedCloset);
+      if (!storedCheck.allowed) return storedCheck;
+    }
+    if (!Number.isSafeInteger(garmentId) || garmentId <= 0) {
+      return {
+        allowed: false,
+        status: 403,
+        body: { error: '다른 사용자의 옷장에는 접근할 수 없습니다.' },
+      };
+    }
+    const row = await db.prepare('SELECT id, closet_owner FROM garments WHERE id = ?').get(garmentId);
+    if (!row) {
+      return {
+        allowed: false,
+        status: 404,
+        body: { error: '아이템을 찾을 수 없습니다.' },
+      };
+    }
+    return checkGarmentClosetRead(req, String(row.closet_owner || ''));
+  }
+
   router.post(
     '/garments',
     requireStrictUserAuth,
     requirePermission('closet:write'),
-    createIdempotencyMiddleware(db, 'POST /garments'),
+    createIdempotencyMiddleware(db, 'POST /garments', {
+      checkReplayAccess: checkGarmentCreateReplayAccess,
+    }),
     async (req, res) => {
     const writeRate = checkRateLimit(
       `garmentwrite:${req.user?.id || req.ip || 'local'}`,
@@ -426,6 +475,7 @@ export function registerGarmentCrudRoutes(router, deps) {
       !targetIsWishlist && normalizedUploadSource === 'batch_existing_photo' ? 'batch_existing_photo' : 'none';
     let savedReceiptUrl = null;
     let receiptVerifiedAt = null;
+    let receiptConsentMissing = false;
     let receiptMeta = {};
     let receiptExtractedStore = '';
     let receiptExtractedDate = '';
@@ -603,6 +653,8 @@ export function registerGarmentCrudRoutes(router, deps) {
           receiptImageData: rawReceiptData,
           purchaseStore: purchase_store,
           purchaseDate: purchase_date,
+          db,
+          userId: req.user?.id,
         });
         if (!receiptOutcome.ok) {
           return res.status(receiptOutcome.status || 400).json(receiptOutcome);
@@ -617,8 +669,9 @@ export function registerGarmentCrudRoutes(router, deps) {
         if (rawReceiptData.startsWith('data:') && savedReceiptUrl.startsWith('/uploads/')) {
           newlyUploadedUrls.push(savedReceiptUrl);
         }
-        receiptVerifiedAt = new Date().toISOString();
         receiptMeta = receiptOutcome.meta || {};
+        receiptConsentMissing = receiptMeta.inspectionMode === 'consent_missing';
+        receiptVerifiedAt = receiptConsentMissing ? null : new Date().toISOString();
         receiptExtractedStore = receiptOutcome.purchaseStore || '';
         receiptExtractedDate = receiptOutcome.purchaseDate || '';
         ownershipProofMethod = 'receipt';
@@ -852,6 +905,12 @@ export function registerGarmentCrudRoutes(router, deps) {
             garment: { ...parsedCreated, rarity: initialGrade },
             rarity: initialGrade,
             xpAwards: [],
+            ...(receiptConsentMissing
+              ? {
+                  inspectionMode: 'consent_missing',
+                  aiSkippedReason: AI_CONSENT_REQUIRED_CODE,
+                }
+              : {}),
           };
 
           if (idempotencyCtx) {

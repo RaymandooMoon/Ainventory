@@ -17,6 +17,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PRIVATE = /PRIVATE|private-|sig=|tester@example/;
 
 const report = {
+  aiProcessingConsent: true,
   id: 12,
   userEmail: 'tester@example.com',
   userDisplayName: 'PRIVATE-NAME',
@@ -94,8 +95,8 @@ describe('CBT reports on GitHub', () => {
       assert.ok(!buildIssueMarkdown({ ...report, appVersion }, { bucket: 'agent_auto' }).includes(appVersion), appVersion);
     }
     // The list must follow the app's own tabs.
-    const app = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
-    const tabs = [...(/const FLOATING_TABS = \[([\s\S]*?)\];/.exec(app)?.[1] || '').matchAll(/key: '([a-z-]+)'/g)].map((m) => m[1]);
+    const nav = fs.readFileSync(path.join(REPO_ROOT, 'src/components/ui/navigationTabs.ts'), 'utf8');
+    const tabs = [...nav.matchAll(/\{\s*key: '([a-z-]+)'/g)].map((m) => m[1]);
     assert.deepEqual([...PUBLIC_APP_TABS], [...tabs, 'admin']);
     assert.doesNotMatch(buildAutoPrMarkdown(12, 'Closes #888'), PRIVATE);
     assert.match(buildAutoPrMarkdown(12, 'Closes #888'), /^Closes #888$/m);
@@ -159,6 +160,9 @@ describe('CBT reports on GitHub', () => {
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
         const target = String(url);
         const body = String(init?.body || '');
+        if (target.endsWith('/api/admin/cbt-feedback/12')) {
+          return json({ ok: true, report: { id: 12, aiProcessingConsent: true } });
+        }
         if (target.includes('generativelanguage')) {
           return json(gemini({
             files: [file],
@@ -228,6 +232,9 @@ describe('CBT reports on GitHub', () => {
       runVerificationGate: () => ({ ok: true, failedStep: null, errorOutput: '' }),
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
         calls.push(String(url));
+        if (String(url).endsWith('/api/admin/cbt-feedback/12')) {
+          return json({ ok: true, report: { id: 12, aiProcessingConsent: true } });
+        }
         if (String(url).includes('generativelanguage')) {
           return json(gemini({
             files: [file],
@@ -285,6 +292,9 @@ describe('CBT reports on GitHub', () => {
               githubIssueUrl: 'https://github.com/o/r/issues/888',
               triagePlan: { ...report.triagePlan, targetFiles: [file] },
             })}].map((r) => ({ ...r, id: comment ? 14 : 13 })) });
+            if (String(url).endsWith('/api/admin/cbt-feedback/13') || String(url).endsWith('/api/admin/cbt-feedback/14')) {
+              return json({ ok: true, report: { id: comment ? 14 : 13, aiProcessingConsent: true } });
+            }
             if (String(url).includes('generativelanguage')) {
               return json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ canFix: true, edits: [{ file: '${file}', find: "'old';", replace: "'new';" + comment }] }) }] } }] });
             }

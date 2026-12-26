@@ -227,6 +227,39 @@ export default function GarmentLifeSheet({
     [user, garment, realClosets, isSampleMode, lifeData]
   );
 
+  const matchingCloset = useMemo(() => {
+    const owner = String(garment?.closet_owner || '').trim();
+    if (!owner) return null;
+    return realClosets.find((c) => c.closetKey === owner) || null;
+  }, [garment?.closet_owner, realClosets]);
+
+  const isSharedCloset = matchingCloset?.closetType === 'shared';
+  const isClosetOwner = matchingCloset?.myRole === 'owner';
+
+  const eventMetaById = useMemo(() => {
+    const map = new Map<string, { canDelete?: boolean; mine?: boolean }>();
+    for (const ev of lifeData?.events || []) {
+      if (!ev?.id) continue;
+      const canDelete = (ev as { canDelete?: unknown }).canDelete;
+      map.set(ev.id, {
+        canDelete: typeof canDelete === 'boolean' ? canDelete : undefined,
+        mine: ev.mine,
+      });
+    }
+    return map;
+  }, [lifeData?.events]);
+
+  const canDeleteEvent = useCallback(
+    (eventId: string | null) => {
+      if (!eventId) return false;
+      const ev = eventMetaById.get(eventId);
+      if (typeof ev?.canDelete === 'boolean') return ev.canDelete;
+      if (!isSharedCloset) return true;
+      return isClosetOwner || ev?.mine === true;
+    },
+    [eventMetaById, isSharedCloset, isClosetOwner]
+  );
+
   const view = useMemo(
     () =>
       buildGarmentLifeView({
@@ -888,7 +921,7 @@ export default function GarmentLifeSheet({
                                       {item.displayDate}
                                     </span>
                                   </div>
-                                  {showWriteControls && item.deletable && item.id ? (
+                                  {showWriteControls && item.deletable && item.id && canDeleteEvent(item.id) ? (
                                     <button
                                       type="button"
                                       className="glife-icon-btn"
@@ -1043,7 +1076,7 @@ export default function GarmentLifeSheet({
                                       {[item.displayDate, costText].filter(Boolean).join(' · ')}
                                     </span>
                                   </div>
-                                  {showWriteControls && item.deletable ? (
+                                  {showWriteControls && item.deletable && canDeleteEvent(item.id) ? (
                                     <button
                                       type="button"
                                       className="glife-icon-btn"
