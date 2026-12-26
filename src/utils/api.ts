@@ -710,18 +710,36 @@ function normalizeRequestPathname(path: string): string {
   return withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
 }
 
-export async function apiFetch<T = Record<string, unknown>>(
+async function assertLocalPurgeOver(): Promise<void> {
+  if (!(await waitForLocalPurge())) {
+    throw new ApiError(LOCAL_PURGE_RUNNING_MESSAGE, { status: 409 });
+  }
+}
+
+export function apiFetch<T = Record<string, unknown>>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const pathname = normalizeRequestPathname(path);
+  const isSignIn = String(options.method || 'GET').toUpperCase() !== 'GET' && SIGN_IN_PATH.test(pathname);
+  if (!isSignIn && pathname !== '/auth/me') return sendApiRequest<T>(path, options);
+  // The caller takes over the session as soon as it has the answer, so the clearing of a deleted
+  // member's data must be over both before the request and when the answer is handed over.
+  return (async () => {
+    if (isSignIn) await assertLocalPurgeOver();
+    const data = await sendApiRequest<T>(path, options);
+    await assertLocalPurgeOver();
+    return data;
+  })();
+}
+
+async function sendApiRequest<T = Record<string, unknown>>(
   path: string,
   options: ApiRequestOptions = {}
 ): Promise<T> {
   const method = String(options.method || 'GET').toUpperCase();
   const normalizedApiPath = path.startsWith('/') ? path : `/${path}`;
   const isAuthEndpoint = normalizedApiPath.startsWith('/auth/');
-  if (method !== 'GET' && SIGN_IN_PATH.test(normalizeRequestPathname(path))) {
-    if (!(await waitForLocalPurge())) {
-      throw new ApiError(LOCAL_PURGE_RUNNING_MESSAGE, { status: 409 });
-    }
-  }
   const sampleDemo = isSampleDemoMode();
   const requestAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
   const isGetAuthContextCurrent = (): boolean =>

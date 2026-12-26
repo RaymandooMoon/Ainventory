@@ -728,6 +728,46 @@ describe('account deletion confirmation', () => {
         assert.equal(order.length, 0);
         releaseOfflineOpen();
         await Promise.all([purge, login]);
+
+        // A clearing that starts while the answer is on its way: the session is handed over after it
+        await purgeAllLocalUserData();
+        for (const [authPath, init] of [
+          ['/auth/me', {}],
+          ['/auth/login', { method: 'POST', body: '{}' }],
+        ] as const) {
+          offlineOpenStarted = new Promise<void>((resolve) => {
+            markOfflineOpenStarted = resolve;
+          });
+          offlineOpenGate = new Promise<void>((resolve) => {
+            releaseOfflineOpen = resolve;
+          });
+          let answer!: (res: Response) => void;
+          let markSent!: () => void;
+          const sent = new Promise<void>((resolve) => {
+            markSent = resolve;
+          });
+          globalThis.fetch = (() => {
+            markSent();
+            return new Promise<Response>((resolve) => {
+              answer = resolve;
+            });
+          }) as unknown as typeof fetch;
+          let adopted = false;
+          const session = apiFetch(authPath, init).then(() => {
+            adopted = true;
+          });
+          await sent;
+          gateOfflineOpen = true;
+          const latePurge = purgeAllLocalUserData();
+          await offlineOpenStarted;
+          answer(Response.json({ ok: true, user: { id: 9 } }));
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          assert.equal(adopted, false, `${authPath} waits for the clearing`);
+          releaseOfflineOpen();
+          await latePurge;
+          await session;
+          assert.equal(adopted, true);
+        }
         assert.equal(order.length, 2);
         assert.ok(order.includes('login sent'));
         assert.deepEqual(await purge, { finished: true });
