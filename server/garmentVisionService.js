@@ -458,7 +458,7 @@ export async function analyzeGarmentPhotos({
         '3. Choose the MOST SPECIFIC material (e.g., if ribbed corduroy cotton, select "Corduroy", not generic "Fabric").',
         '4. Set background_has_clutter_or_body=true if the photo has wood grain/patterned floor, cluttered bed/room, or human feet/hands near the garment so our hybrid cutout pipeline knows to offer AI Studio refinement.',
         '5. If brand and/or product code is visible (luxury or SPA brand like Uniqlo, Zara, COS, Lemaire, Ralph Lauren, Musinsa Standard, Nike, etc.), set has_identifiable_product=true and craft a crisp web_search_query combining brand + style/product code + garment true color (e.g. Black / White / Navy) so official retail search matches the exact colorway.',
-        '6. Carefully read all laundry care symbols and care text on any attached CARE LABEL (or infer safely from fabric like wool/cashmere/silk/denim/leather) to populate `care_profile`: wash_method (dry_clean_only | hand_wash | wool_delicate | machine_normal | spot_clean), water_temp_c (0 | 30 | 40 | 60), tumble_dry (allowed | low_heat | no_tumble_flat | no_tumble_hang), bleach (allowed | oxygen_only | no_bleach), iron (allowed | low_cloth | no_iron), color_bleed_risk (high | medium | low), color_group (white_light | dark_vivid | denim_indigo), and needs_laundry_net (boolean).',
+        '6. Carefully read all laundry care symbols and care text on any attached CARE LABEL (or infer safely from fabric like wool/cashmere/silk/denim/leather) to populate `care_profile`: wash_method (dry_clean_only | hand_wash | wool_delicate | machine_normal | spot_clean), water_temp_c (0 | 30 | 40 | 60), tumble_dry (allowed | low_heat | no_tumble_flat | no_tumble_hang), bleach (allowed | oxygen_only | no_bleach), iron (allowed | low_cloth | no_iron), color_bleed_risk (high | medium | low), color_group (white_light | dark_vivid | denim_indigo), and needs_laundry_net (boolean). Also populate optional `care_profile.care_label_fields` with the names of the `care_profile` fields READ from a care symbol or care text visible on the label photo (allowed: wash_method, water_temp_c, tumble_dry, bleach, iron). Leave a field out when it is an estimate from the fabric or look; use an empty array [] when no care symbol or care text is readable; never list color_bleed_risk, color_group, or needs_laundry_net.',
         `7. Provide natural, concise Korean and English garment names (never filenames). Primary user language: ${lang === 'en' ? 'English' : 'Korean'}.`,
       ].join('\n'),
     },
@@ -581,6 +581,11 @@ export async function analyzeGarmentPhotos({
                 type: Type.BOOLEAN,
                 description: 'True for knitwear, wool, lingerie, lace, or delicate weaves',
               },
+              care_label_fields: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: 'Optional list of care_profile field names READ from a care symbol or care text visible on the label photo (allowed: wash_method, water_temp_c, tumble_dry, bleach, iron). Leave a field out when it is an estimate from the fabric or look, use [] when no care symbol or care text is readable, and never list color_bleed_risk, color_group, or needs_laundry_net.',
+              },
             },
           },
           background_has_clutter_or_body: {
@@ -664,13 +669,33 @@ export async function analyzeGarmentPhotos({
   const ALLOWED_IRON = new Set(['allowed', 'low_cloth', 'no_iron']);
   const ALLOWED_BLEED = new Set(['high', 'medium', 'low']);
   const ALLOWED_CGROUP = new Set(['white_light', 'dark_vivid', 'denim_indigo']);
-  const hasLabelText =
-    validTags.length > 0 &&
-    Boolean(
-      String(parsed.care_tip_ko || '').trim() ||
-        String(parsed.care_tip_en || '').trim() ||
-        String(parsed.material_composition || '').trim()
-    );
+  const ALLOWED_CARE_LABEL_FIELDS = new Set([
+    'wash_method',
+    'water_temp_c',
+    'tumble_dry',
+    'bleach',
+    'iron',
+  ]);
+  /** @type {Record<string, string>} */
+  const CARE_KEY_TO_SNAKE = {
+    washMethod: 'wash_method',
+    waterTempC: 'water_temp_c',
+    tumbleDry: 'tumble_dry',
+    bleach: 'bleach',
+    iron: 'iron',
+    colorBleedRisk: 'color_bleed_risk',
+    colorGroup: 'color_group',
+    needsLaundryNet: 'needs_laundry_net',
+  };
+  /** @type {Set<string>} */
+  const careLabelFieldSet = new Set();
+  if (Array.isArray(rawCare?.care_label_fields)) {
+    for (const entry of rawCare.care_label_fields) {
+      if (typeof entry !== 'string') continue;
+      const name = entry.trim();
+      if (ALLOWED_CARE_LABEL_FIELDS.has(name)) careLabelFieldSet.add(name);
+    }
+  }
   const washMethodRaw = String(rawCare?.wash_method || '').trim();
   const tumbleDryRaw = String(rawCare?.tumble_dry || '').trim();
   const bleachRaw = String(rawCare?.bleach || '').trim();
@@ -697,11 +722,26 @@ export async function analyzeGarmentPhotos({
           : {}),
       }
     : {};
+  const careFieldKeys = Object.keys(careFields);
+  /** @type {Record<string, 'label' | 'photo'>} */
+  const fieldSources = {};
+  let labelFieldCount = 0;
+  for (const key of careFieldKeys) {
+    const isLabel = validTags.length > 0 && careLabelFieldSet.has(CARE_KEY_TO_SNAKE[key]);
+    fieldSources[key] = isLabel ? 'label' : 'photo';
+    if (isLabel) labelFieldCount += 1;
+  }
   const sanitizedCareProfile =
-    Object.keys(careFields).length > 0
+    careFieldKeys.length > 0
       ? {
           ...careFields,
-          source: hasLabelText ? 'care_label_scan' : 'inferred',
+          source:
+            labelFieldCount === careFieldKeys.length
+              ? 'care_label_scan'
+              : labelFieldCount === 0
+                ? 'inferred'
+                : 'mixed',
+          fieldSources,
         }
       : null;
 

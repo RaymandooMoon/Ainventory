@@ -2056,7 +2056,7 @@ function ItemDetailContent({
                       ? tx(lang, '직접 고른 값과 세탁 라벨 분석', 'Your choices and care label')
                       : careProfile.analysisSource === 'inferred'
                         ? tx(lang, '직접 고른 값과 사진 추정', 'Your choices and photo estimate')
-                        : tx(lang, '직접 고른 값과 자동 분석', 'Your choices and photo analysis')
+                        : tx(lang, '여러 방법으로 얻은 값', 'From several sources')
                     : careProfile.source === 'user_edited'
                       ? tx(lang, '직접 설정됨', 'Custom')
                       : tx(lang, '소재 자동 추정', 'Auto-inferred')}

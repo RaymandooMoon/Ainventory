@@ -145,7 +145,7 @@ describe('AddGarmentModal registration faults', () => {
     assert.match(clearBlock, /if \(!dirty\.has\('size'\)\) setSize\(''\);/);
     assert.match(clearBlock, /if \(!dirty\.has\('materialComposition'\)\) setMaterialComposition\(''\);/);
     assert.match(clearBlock, /if \(!dirty\.has\('careTip'\)\) setCareTip\(''\);/);
-    assert.match(clearBlock, /if \(!dirty\.has\('careProfile'\)\) \{\s*setCareProfileOverride\(/);
+    assert.match(clearBlock, /if \(!dirty\.has\('careProfile'\)\) \{\s*const prevCare = careProfileOverrideRef\.current;[\s\S]*?setCareProfileOverride\(null\);[\s\S]*?dirty\.has\(`careProfile\.\$\{key\}`\)/);
 
     const invalidateBlock = modalSrc.slice(invalidateStart, modalSrc.indexOf('const handlePickPhoto ='));
     assert.match(
@@ -269,5 +269,30 @@ describe('AddGarmentModal registration faults', () => {
     const receiptBtnStart = detailSrc.lastIndexOf('<button', receiptClearIdx);
     const receiptBtn = detailSrc.slice(receiptBtnStart, receiptClearIdx);
     assert.match(receiptBtn, /aria-label=\{tx\(lang, '영수증 첨부 삭제', 'Remove receipt photo'\)\}/);
+  });
+
+  it('tracks per-field care label provenance without storing fieldSources on garments', () => {
+    const visionSrc = readRepoFile('server/garmentVisionService.js');
+    const mediaSrc = readRepoFile('server/garmentMediaHelpers.js');
+    const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+    const detailSrc = readRepoFile('src/components/ItemDetailSheet.jsx');
+
+    assert.match(visionSrc, /care_label_fields:\s*\{\s*type:\s*Type\.ARRAY/);
+    assert.match(visionSrc, /'wash_method',\s*'water_temp_c',\s*'tumble_dry',\s*'bleach',\s*'iron'/);
+    assert.match(visionSrc, /never list color_bleed_risk, color_group, or needs_laundry_net/);
+    assert.match(visionSrc, /fieldSources,/);
+    assert.doesNotMatch(visionSrc, /hasLabelText/);
+
+    const mediaStart = mediaSrc.indexOf('function sanitizeCareProfileInput(cp) {');
+    const mediaEnd = mediaSrc.indexOf('export function sanitizeGarmentDetailsInput(', mediaStart);
+    assert.ok(mediaStart > 0 && mediaEnd > mediaStart);
+    assert.doesNotMatch(mediaSrc.slice(mediaStart, mediaEnd), /fieldSources/);
+
+    assert.match(modalSrc, /rawCp\.fieldSources/);
+    assert.match(modalSrc, /fieldSource === 'label' \? 'label' : 'photo'/);
+    assert.doesNotMatch(modalSrc, /rawCp\.source/);
+
+    assert.match(detailSrc, /'여러 방법으로 얻은 값', 'From several sources'/);
+    assert.doesNotMatch(detailSrc, /'직접 고른 값과 자동 분석'|'Your choices and photo analysis'/);
   });
 });
