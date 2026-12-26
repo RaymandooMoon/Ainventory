@@ -44,14 +44,14 @@ test('starter preview: switching style mid-load starts the new tiles from loadin
 const none = { category: 'all', rarity: 'all', owner: 'all', search: '' };
 
 test('wardrobe count: no filter shows the total only', () => {
-  assert.deepEqual(wardrobeCountLabel(270, 270, none, false), { text: '270 ITEMS', spoken: '전체 270개' });
+  assert.deepEqual(wardrobeCountLabel(270, 270, none, false), { text: '270 ITEMS', spoken: '전체 270벌' });
   assert.equal(isWardrobeFilterActive({ ...none, search: '   ' }), false);
 });
 
 test('wardrobe count: one filter, combined filters and zero results show matches out of total', () => {
   assert.deepEqual(wardrobeCountLabel(12, 270, { ...none, category: 'shoes' }, false), {
     text: '12 / 270 ITEMS',
-    spoken: '전체 270개 중 12개',
+    spoken: '전체 270벌 중 12벌',
   });
   assert.equal(wardrobeCountLabel(3, 270, { ...none, category: 'shoes', rarity: 'rare', search: 'nike' }, true).spoken, '3 of 270 items');
   assert.equal(wardrobeCountLabel(0, 270, { ...none, owner: 'shared' }, false).text, '0 / 270 ITEMS');

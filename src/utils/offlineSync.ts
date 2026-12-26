@@ -1576,12 +1576,28 @@ export async function applyOptimisticLocalMutation(
     const price = Math.max(0, Number(body.price) || 0);
     const wearCount = Math.max(0, Number(body.wear_count) || 0);
     const closetOwner = String(body.closet_owner || (isDemo ? 'sample' : 'husband'));
+    const rawSaveTarget = String(body.save_target || '').trim().toLowerCase();
+    const isWishlistOwner =
+      closetOwner.includes('__wishlist') || /^wishlist_u\d+$/i.test(closetOwner);
+    const isWishlist =
+      isWishlistOwner ||
+      rawSaveTarget === 'wishlist' ||
+      (rawSaveTarget !== 'closet' &&
+        (body.is_wishlist === true ||
+          body.is_wishlist === 1 ||
+          body.is_wishlist === 'true' ||
+          String(body.status || '').trim().toLowerCase() === 'wishlist'));
+    const effectiveSaveTarget: 'wishlist' | 'closet' = isWishlist ? 'wishlist' : 'closet';
+    const effectiveWearCount = isWishlist ? 0 : wearCount;
     const imageSource = String(
       body.image_data || body.image_url || getStudioSeedImageForGarment(category, subcategory)
     );
     const resolvedNotes = String(body.memo !== undefined ? body.memo : body.notes || '');
 
-    const fakeGarment: GarmentRecord = {
+    const fakeGarment: GarmentRecord & {
+      is_wishlist: boolean;
+      save_target: 'wishlist' | 'closet';
+    } = {
       id,
       closet_owner: closetOwner,
       name: String(body.name || '신규 등록 의류'),
@@ -1598,10 +1614,12 @@ export async function applyOptimisticLocalMutation(
       brand: String(body.brand || ''),
       size: String(body.size || ''),
       price,
-      wear_count: wearCount,
-      cpw: costPerWear(price, wearCount),
+      wear_count: effectiveWearCount,
+      cpw: costPerWear(price, effectiveWearCount),
       is_favorite: false,
-      status: String(body.status || 'active'),
+      is_wishlist: isWishlist,
+      save_target: effectiveSaveTarget,
+      status: isWishlist ? 'wishlist' : String(body.status || 'active'),
       image_url: imageSource,
       notes: resolvedNotes,
       memo: resolvedNotes,
@@ -1612,19 +1630,59 @@ export async function applyOptimisticLocalMutation(
       offlinePending: shouldQueue,
     };
 
-    const entries = await listCacheEntriesByPrefix('/garments', isDemo, closetOwner);
-    for (const row of entries) {
-      const prev = Array.isArray(row.data?.garments) ? (row.data.garments as GarmentRecord[]) : [];
-      await writeOptimisticCache(row.key, {
-        ...row.data,
-        garments: [fakeGarment, ...prev],
-      });
-    }
-    if (entries.length === 0) {
-      await writeOptimisticCache(
-        cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
-        { garments: [fakeGarment] }
-      );
+    if (isWishlist) {
+      // Keep offline wishlist items out of owned closet cache rows (including `?closet=all`).
+      const allGarmentEntries = await listCacheEntriesByPrefix('/garments', isDemo);
+      let wroteDirectWishlistCache = false;
+      for (const row of allGarmentEntries) {
+        const qIdx = row.key.indexOf('?');
+        const params = new URLSearchParams(qIdx >= 0 ? row.key.slice(qIdx + 1) : '');
+        const rowCloset = params.get('closet') || '';
+        if (isWishlistOwner && rowCloset === closetOwner) {
+          const prev = Array.isArray(row.data?.garments)
+            ? (row.data.garments as GarmentRecord[])
+            : [];
+          await writeOptimisticCache(row.key, {
+            ...row.data,
+            garments: [fakeGarment, ...prev],
+          });
+          wroteDirectWishlistCache = true;
+        } else if (
+          params.get('include_wishlist') === '1' ||
+          Array.isArray(row.data?.wishlistGarments)
+        ) {
+          const prevWish = Array.isArray(row.data?.wishlistGarments)
+            ? (row.data.wishlistGarments as GarmentRecord[])
+            : [];
+          await writeOptimisticCache(row.key, {
+            ...row.data,
+            wishlistGarments: [fakeGarment, ...prevWish],
+          });
+        }
+      }
+      if (isWishlistOwner && !wroteDirectWishlistCache) {
+        await writeOptimisticCache(
+          cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
+          { garments: [fakeGarment] }
+        );
+      }
+    } else {
+      const entries = await listCacheEntriesByPrefix('/garments', isDemo, closetOwner);
+      for (const row of entries) {
+        const prev = Array.isArray(row.data?.garments)
+          ? (row.data.garments as GarmentRecord[])
+          : [];
+        await writeOptimisticCache(row.key, {
+          ...row.data,
+          garments: [fakeGarment, ...prev],
+        });
+      }
+      if (entries.length === 0) {
+        await writeOptimisticCache(
+          cachePrefixKey(`/garments?closet=${encodeURIComponent(closetOwner)}`),
+          { garments: [fakeGarment] }
+        );
+      }
     }
     return { garment: fakeGarment, offlineQueued: shouldQueue };
   }

@@ -73,7 +73,7 @@ export default function NewAcquisitionWizard({
   wishlistClosetKey,
   realClosetKey,
   fallbackClosetKey,
-  defaultSaveTarget = 'wishlist',
+  defaultSaveTarget = 'closet',
   lang = 'ko',
   initialDraft = null,
   onDraftChange,
@@ -121,8 +121,9 @@ export default function NewAcquisitionWizard({
         ? 'closet'
         : initialDraft.saveTarget;
     }
-    return defaultSaveTarget === 'closet' || !wishlistClosetKey ? 'closet' : 'wishlist';
+    return defaultSaveTarget === 'wishlist' && Boolean(wishlistClosetKey) ? 'wishlist' : 'closet';
   });
+  const savingToWishlist = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
   const [proofMode, setProofMode] = useState(() =>
     initialDraft?.proofMode === 'receipt' ? 'receipt' : 'live_camera'
   ); // 'live_camera' | 'receipt'
@@ -440,7 +441,6 @@ export default function NewAcquisitionWizard({
       setErrorMsg(tx(lang, '사이즈를 먼저 선택해 주세요.', 'Select a size first.'));
       return;
     }
-    const savingToWishlist = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
     if (!savingToWishlist && !hasClosetOwnershipProof) {
       setErrorMsg(
         proofMode === 'live_camera'
@@ -528,7 +528,6 @@ export default function NewAcquisitionWizard({
   if (snapshot && lookupToken) {
     const sourceBadge = getAcquisitionBadgeLabel(snapshot.acquisition_type, lang);
     const hasDuplicates = Boolean(duplicateCheck && duplicateCheck.similar_count > 0);
-    const savingToWishlist = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
 
     return (
       <div className="acq-wizard" data-official-review-step="true">
@@ -1031,7 +1030,11 @@ export default function NewAcquisitionWizard({
         </button>
         <span className="acq-locked-badge">
           <Tag size={11} aria-hidden="true" />
-          <span>{isEn ? 'Saves to Wishlist' : '사고 싶은 옷 저장'}</span>
+          <span>
+            {savingToWishlist
+              ? tx(lang, '위시리스트 저장', 'Saves to Wishlist')
+              : tx(lang, '내 옷장 저장', 'Saves to Closet')}
+          </span>
         </span>
       </div>
 

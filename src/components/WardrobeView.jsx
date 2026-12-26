@@ -51,7 +51,7 @@ import StoreQuickCheckModal from './StoreQuickCheckModal.tsx';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
 import { TopRightUtilityActions } from './common/AppUI.jsx';
 import '../styles/sharedClosetWishlist.css';
-import { wardrobeCountLabel } from '../utils/wardrobeCountLabel.ts';
+import { isWardrobeFilterActive, wardrobeCountLabel } from '../utils/wardrobeCountLabel.ts';
 
 const WARDROBE_INITIAL_VISIBLE = 16;
 const WARDROBE_VISIBLE_BATCH = 20;
@@ -327,11 +327,24 @@ export default function WardrobeView({
   }, [activeCategory, activeSubPart, rarityFilter, ownerFilter, searchQuery, sortBy, activeCloset, wardrobeMode]);
 
   const hasMoreGarments = visibleCount < filteredGarments.length;
+  const countFilterState = {
+    category: activeCategory,
+    rarity: rarityFilter,
+    owner: ownerFilter,
+    search: searchQuery,
+  };
   const itemCountLabel = wardrobeCountLabel(
     filteredGarments.length,
     displaySourceGarments.length,
-    { category: activeCategory, rarity: rarityFilter, owner: ownerFilter, search: searchQuery },
+    countFilterState,
     lang === 'en'
+  );
+  const itemCountText = tx(
+    lang,
+    isWardrobeFilterActive(countFilterState)
+      ? `${filteredGarments.length} / ${displaySourceGarments.length}벌`
+      : `${displaySourceGarments.length}벌`,
+    itemCountLabel.text
   );
 
   useEffect(() => {
@@ -420,7 +433,7 @@ export default function WardrobeView({
   const toolbarOpen = searchOpen || searchQuery.length > 0;
 
   return (
-    <section className="hig-screen-container hig-closet-screen" aria-label="Closet">
+    <section className="hig-screen-container hig-closet-screen" aria-label={tx(lang, '옷장', 'Closet')}>
       {/* Top Bar: Left Search | Center iNVTRY Brand | Right '+' + Profile + Account Settings */}
       <header className="hig-top-bar">
         <div className="hig-top-bar-left ui-nav-utility-group">
@@ -481,7 +494,7 @@ export default function WardrobeView({
         </div>
 
         <div className="hig-top-bar-titles">
-          <h1 className="sr-only">Closet</h1>
+          <h1 className="sr-only">{tx(lang, '옷장', 'Closet')}</h1>
           {isMemberAccount && realClosets.length > 0 ? (
             <ClosetSwitcherDropdown
               realClosets={realClosets}
@@ -690,7 +703,7 @@ export default function WardrobeView({
           className="hig-item-count tabular-nums"
           aria-label={itemCountLabel.spoken}
         >
-          {itemCountLabel.text}
+          {itemCountText}
         </span>
         <span className="sr-only" role="status" aria-live="polite">
           {itemCountLabel.spoken}
@@ -728,7 +741,7 @@ export default function WardrobeView({
       <nav
         id={CARBON_DOM_CONTRACT.wardrobeCategoryRailId}
         className="hig-pill-rail"
-        aria-label="Category Filter"
+        aria-label={tx(lang, '카테고리 필터', 'Category Filter')}
       >
         {WARDROBE_PILL_FILTERS.map((pill) => {
           const active = activeCategory === pill.key;
@@ -746,7 +759,7 @@ export default function WardrobeView({
                 setActiveSubPart('all');
               }}
             >
-              {pill.label}
+              {tx(lang, pill.labelKo || pill.label, pill.label)}
             </button>
           );
         })}
