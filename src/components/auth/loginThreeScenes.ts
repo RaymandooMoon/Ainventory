@@ -3072,6 +3072,7 @@ export function createLoginThreeController(
         !isDisposed &&
         !isContextLost &&
         Math.abs(marbleY - prevMarbleY) > 0.002 &&
+        pendingBurstStrength <= 0.001 && // 기다리는 물결(누른 자리)이 있으면 덮지 않아요
         welcomeBurstElapsed >= 0 &&
         elapsed - welcomeBurstElapsed < 4.5
       ) {

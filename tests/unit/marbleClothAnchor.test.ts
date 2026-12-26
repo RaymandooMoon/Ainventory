@@ -217,6 +217,7 @@ describe('marble hollow, ring and wake stay centred on the marble on screen', ()
     // 다시 시작하는 것은 한 번뿐이고, 누른 자리의 물결은 옮기지 않아요.
     assert.equal(sceneSource.match(/pendingBurstU = -1;/g)?.length, 2);
     assert.match(sceneSource, /pendingBurstU = -1;[\s\S]{0,120}welcomeRestartLeft = false;/);
+    assert.match(sceneSource, /pendingBurstStrength <= 0\.001 &&[\s\S]{0,160}welcomeBurstElapsed >= 0/);
     // 구르는 물결과 자국도 같은 구슬 UV를 써요.
     assert.match(sceneSource, /queuedMarbleWaveU = marbleU;\s*queuedMarbleWaveV = marbleV;/);
     assert.match(sceneSource, /shiftAndPushTrailNode\(marbleU, marbleV, wakeStrength\);/);
