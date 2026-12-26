@@ -44,6 +44,7 @@ export function createSnowmanStills(): SnowmanStills {
       stills.onReady?.();
     }, () => {
       if (attempt < RETRY_MS.length) window.setTimeout(() => load(url, attempt + 1), RETRY_MS[attempt]);
+      else window.addEventListener('online', () => load(url), { once: true });
     });
   }
   const stills: SnowmanStills = {

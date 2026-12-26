@@ -47,7 +47,7 @@ for (const { lang, theme, width, reducedMotion } of [
     await expect(deck).toHaveAttribute('target', '_blank');
 
     const surface = page.locator('.site-hero-cta[data-ir-open="true"]');
-    if (reducedMotion === 'reduce') await expect(surface).toHaveCSS('transition-duration', '0s');
+    if (reducedMotion === 'reduce') await expect(surface).toHaveCSS('transition-property', 'none');
     await surface.evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((animation) => animation.finished));
     });
