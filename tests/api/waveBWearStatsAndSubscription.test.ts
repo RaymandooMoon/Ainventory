@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-wave-b-api-'));
 process.env.AINVENTORY_DB_PATH = path.join(tmpDir, 'wave-b-api.db');
@@ -186,7 +187,8 @@ describe('Wave B API: Calendar Wear-Stats Transactional Integrity & Subscription
       body: JSON.stringify({}),
     });
     assert.equal(manualRes.status, 200);
-    const todayStr = new Date().toISOString().slice(0, 10);
+    // The server counts days in Korea, which is ahead of the UTC date from midnight to 09:00.
+    const todayStr = getSeoulTodayIso();
 
     const toPlanned = await fetch(`${baseUrl}/api/calendar/${log1Id}`, {
       method: 'PATCH',
