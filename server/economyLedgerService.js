@@ -427,6 +427,18 @@ async function applySpendOrDrawInTx(db, uid, txId, txType, txInput) {
  * @param {number} userId
  * @param {Record<string, any>} [txInput]
  */
+/**
+ * Same first lock as account deletion and progression, so nothing is written for a deleted member.
+ * @param {any} db
+ * @param {number} uid
+ */
+async function lockLiveEconomyUser(db, uid) {
+  if (db?.dialect !== 'postgres') return;
+  if (!(await db.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid))) {
+    throw createEconomyError(404, 'ACCOUNT_NOT_FOUND', '계정을 찾을 수 없어요.');
+  }
+}
+
 export async function applyEconomyLedgerTransaction(db, userId, txInput = {}) {
   const uid = Number(userId);
   if (!Number.isFinite(uid) || uid <= 0) {
@@ -445,6 +457,7 @@ export async function applyEconomyLedgerTransaction(db, userId, txInput = {}) {
 
   try {
     return await db.transaction(async () => {
+      await lockLiveEconomyUser(db, uid);
       const existing = await findRecordedEconomyTx(db, uid, txId);
       if (existing) {
         return formatIdempotentReplay(existing, await readEconomyStateRaw(db, uid));
@@ -582,6 +595,7 @@ export async function syncUserEconomyStateCas(db, userId, payload = {}, { merge 
   const baseVersion = parseOptionalVersion(payload.baseVersion);
 
   return db.transaction(async () => {
+    await lockLiveEconomyUser(db, uid);
     const existing = await readEconomyStateRaw(db, uid);
     if (!existing.synced) {
       const { state } = await ensureEconomyRowMigratedInTx(db, uid, payload);

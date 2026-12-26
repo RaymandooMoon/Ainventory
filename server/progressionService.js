@@ -91,6 +91,17 @@ async function getAllocationMap(db, userId) {
 }
 
 /**
+ * Lock order shared with account deletion: user row first, then progression, allocations, balance.
+ * Returns false when the account is gone, so nothing is written for a deleted member.
+ * @param {any} conn
+ * @param {number} uid
+ */
+async function lockLiveUserRow(conn, uid) {
+  if (conn?.dialect !== 'postgres') return true;
+  return Boolean(await conn.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid));
+}
+
+/**
  * 1-time idempotent retroactive XP backfill from existing user wardrobe activity.
  */
 export async function ensureRetroactiveBackfill(db, userId) {
@@ -136,6 +147,7 @@ export async function ensureRetroactiveBackfill(db, userId) {
     const conn = tx || db;
     const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const nowIso = new Date().toISOString();
+    if (!(await lockLiveUserRow(conn, uid))) return null;
 
     await conn
       .prepare(
@@ -212,6 +224,9 @@ export async function awardProgressionXp(
 
   return runTx(async (tx) => {
     const conn = tx || db;
+    if (!(await lockLiveUserRow(conn, uid))) {
+      return { awarded: false, reason: 'invalid_user', xpDelta: 0, leveledUp: false };
+    }
     // Serialize concurrent awards on the progression row before reading daily count, level, or total_xp.
     const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const row = await conn
@@ -378,6 +393,7 @@ export async function allocateSkillPoint(db, { userId, skillId }) {
   const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
   const txOutcome = await runTx(async (tx) => {
     const conn = tx || db;
+    if (!(await lockLiveUserRow(conn, uid))) return { ok: false, status: 404, code: 'ACCOUNT_NOT_FOUND', error: '계정을 찾을 수 없어요.' };
     // Serialize concurrent allocations on the progression row so the same skill point cannot be spent twice.
     const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const row = await conn
@@ -423,6 +439,7 @@ export async function respecSkillPoints(db, { userId, costI = SKILL_RESPEC_COST_
   const runTx = typeof db.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
   const txOutcome = await runTx(async (tx) => {
     const conn = tx || db;
+    if (!(await lockLiveUserRow(conn, uid))) return { ok: false, status: 404, code: 'ACCOUNT_NOT_FOUND', error: '계정을 찾을 수 없어요.' };
     // Serialize concurrent respecs on the progression row before reading allocations.
     const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
     await conn

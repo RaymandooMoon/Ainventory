@@ -371,7 +371,7 @@ export function registerShoppingRoutes(router, deps) {
           const freshCheck = await conn
             .prepare(`SELECT * FROM shopping_checks WHERE id = ?${checkLockClause}`)
             .get(check.id);
-          if (!freshCheck) return { notFound: true, conflict: false, createdGarment: null };
+          if (!freshCheck) return { notFound: true, createdGarment: null };
           if (freshCheck.closet_owner !== check.closet_owner) {
             await withClosetWrite(
               db,
@@ -380,17 +380,12 @@ export function registerShoppingRoutes(router, deps) {
             );
           }
 
-          const prevDecision = String(freshCheck.decision || '').trim().toLowerCase();
-          if (isSkipDecision && (prevDecision === 'bought' || prevDecision === 'buy')) {
-            return { notFound: false, conflict: true, createdGarment: null };
-          }
-
           await conn.prepare('UPDATE shopping_checks SET decision = ? WHERE id = ?').run(
             persistedDecision,
             freshCheck.id
           );
 
-          if (!shouldAddToCloset) return { notFound: false, conflict: false, createdGarment: null };
+          if (!shouldAddToCloset) return { notFound: false, createdGarment: null };
 
           const closetImageUrl =
             freshCheck.image_url === '/seed/store-terracotta-cardigan.jpg' ||
@@ -429,7 +424,7 @@ export function registerShoppingRoutes(router, deps) {
           const createdGarment = parseGarmentRow(
             await conn.prepare('SELECT * FROM garments WHERE id = ?').get(insert.lastInsertRowid)
           );
-          return { notFound: false, conflict: false, createdGarment };
+          return { notFound: false, createdGarment };
         }
       );
     } catch (err) {
@@ -440,13 +435,6 @@ export function registerShoppingRoutes(router, deps) {
     }
     if (decisionOutcome.notFound) {
       return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
-    }
-    if (decisionOutcome.conflict) {
-      return res.status(409).json({
-        error: '이미 옷장에 추가한 판독 기록은 안 산 옷으로 바꿀 수 없어요.',
-        errorEn: 'A check that was already added to your closet cannot be marked as skipped.',
-        code: 'SHOPPING_DECISION_CONFLICT',
-      });
     }
     const createdGarment = decisionOutcome.createdGarment;
 

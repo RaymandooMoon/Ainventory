@@ -732,6 +732,22 @@ describe('Draw results wait for server confirmation', () => {
     };
   }
 
+  it('an answer without a clear yes and a server state is not shown as a result', async () => {
+    const initial = normalizeEconomyState({ ...createInitialEconomyState(), iBalance: 20, version: 3 });
+    const roll = rollBackgroundGacha(initial, '2026-12-26', () => 0.25);
+    for (const answer of [null, {}, { ok: true }]) {
+      const env = createMemoryEconomyEnv(initial);
+      const result = await executeMemberEconomyTx(
+        roll.nextState,
+        { txType: 'gacha_draw', usedFreeDraw: false, eventDate: '2026-12-26' },
+        { ...env.depsBase, lang: 'ko', requestTx: async () => answer }
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.txStatus, 'unreachable');
+      assert.equal(env.getStored().iBalance, 20);
+    }
+  });
+
   it('accepted: waits for server response before updating state and adopts authoritative state on 200', async () => {
     const initial = normalizeEconomyState({
       ...createInitialEconomyState(),

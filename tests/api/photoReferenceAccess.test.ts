@@ -335,6 +335,17 @@ describe('Photo reference access and wishlist error parity', () => {
     });
     assert.equal(checkDataUnsaved.status, 403);
 
+    // An old shopping check that kept the address does not open it again either.
+    await dbMod.default
+      .prepare(
+        `INSERT INTO shopping_checks (closet_owner, image_url, candidate_name, category, subcategory, color_name, color_hex, verdict)
+         VALUES (?, ?, 'Old check', 'top', 'shirt', '', '', 'buy')`
+      )
+      .run(sharedClosetKey, departedPhotoUrl);
+    const viaOldCheck = (await saveDataUrlImage(departedPhotoUrl, sharedClosetKey, '')) as { ok: boolean };
+    assert.equal(viaOldCheck.ok, false);
+    await dbMod.default.prepare("DELETE FROM shopping_checks WHERE candidate_name = 'Old check'").run();
+
     // Member B still cannot read the departed photo file.
     assert.equal(await fetchUpload(departedPhotoUrl, memberB.token), 404);
   });

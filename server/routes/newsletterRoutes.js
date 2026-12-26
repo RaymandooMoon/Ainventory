@@ -244,15 +244,18 @@ export function registerNewsletterRoutes(router, deps) {
         });
       }
 
+      // Every change below applies only while this exact code is still the one waiting.
+      const challenge = [row.verification_code_hash || '', row.verification_token_hash || ''];
       const expiresMs = parseSqliteUtcMs(row.verification_expires_at);
       if (!expiresMs || Date.now() > expiresMs) {
         await db
           .prepare(
             `UPDATE newsletter_subscribers
              SET verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-             WHERE id = ?`
+             WHERE id = ? AND status = 'pending'
+               AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
           )
-          .run(row.id);
+          .run(row.id, ...challenge);
         return res.status(400).json({
           ok: false,
           error: '인증 유효시간(10분)이 만료되었습니다. 인증코드를 다시 요청해 주세요.',
@@ -266,9 +269,10 @@ export function registerNewsletterRoutes(router, deps) {
           .prepare(
             `UPDATE newsletter_subscribers
              SET verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-             WHERE id = ?`
+             WHERE id = ? AND status = 'pending'
+               AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
           )
-          .run(row.id);
+          .run(row.id, ...challenge);
         return res.status(429).json({
           ok: false,
           error: `인증 시도 횟수(${NEWSLETTER_MAX_VERIFY_FAILS}회)를 초과했습니다. 인증코드를 다시 발송해 주세요.`,
@@ -293,9 +297,10 @@ export function registerNewsletterRoutes(router, deps) {
             .prepare(
               `UPDATE newsletter_subscribers
                SET verification_fail_count = ?, verification_code_hash = NULL, verification_token_hash = NULL, updated_at = datetime('now')
-               WHERE id = ?`
+               WHERE id = ? AND status = 'pending'
+               AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
             )
-            .run(nextFails, row.id);
+            .run(nextFails, row.id, ...challenge);
           return res.status(429).json({
             ok: false,
             error: `인증 시도 횟수(${NEWSLETTER_MAX_VERIFY_FAILS}회)를 초과했습니다. 인증코드를 다시 발송해 주세요.`,
@@ -305,9 +310,10 @@ export function registerNewsletterRoutes(router, deps) {
         }
         await db
           .prepare(
-            "UPDATE newsletter_subscribers SET verification_fail_count = ?, updated_at = datetime('now') WHERE id = ?"
+            `UPDATE newsletter_subscribers SET verification_fail_count = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending'
+               AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
           )
-          .run(nextFails, row.id);
+          .run(nextFails, row.id, ...challenge);
         const remainingAttempts = Math.max(0, NEWSLETTER_MAX_VERIFY_FAILS - nextFails);
         return res.status(400).json({
           ok: false,
@@ -318,7 +324,7 @@ export function registerNewsletterRoutes(router, deps) {
       }
 
       const wasResubscribed = Boolean(row.unsubscribed_at);
-      await db
+      const confirmed = await db
         .prepare(
           `UPDATE newsletter_subscribers
            SET status = 'subscribed',
@@ -330,9 +336,24 @@ export function registerNewsletterRoutes(router, deps) {
                verification_expires_at = NULL,
                verification_fail_count = 0,
                updated_at = datetime('now')
-           WHERE id = ?`
+           WHERE id = ? AND status = 'pending'
+               AND COALESCE(verification_code_hash, '') = ? AND COALESCE(verification_token_hash, '') = ?`
         )
-        .run(row.id);
+        .run(row.id, ...challenge);
+      if (Number(confirmed?.changes || 0) === 0) {
+        // Another request confirmed, unsubscribed or asked for a new code in the meantime.
+        const latest = await db
+          .prepare('SELECT status FROM newsletter_subscribers WHERE id = ?')
+          .get(row.id);
+        if (latest?.status === 'subscribed') {
+          return res.status(200).json({ ok: true, status: 'already_subscribed', verified: true, email });
+        }
+        return res.status(400).json({
+          ok: false,
+          error: '인증코드가 바뀌었어요. 가장 최근에 받은 코드를 입력해 주세요.',
+          code: 'NO_PENDING_VERIFICATION',
+        });
+      }
 
       rateBuckets.delete(`newsletter:vfail:${email}`);
 

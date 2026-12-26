@@ -638,11 +638,13 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     const isolatedApp = express();
     isolatedApp.use(express.json());
     const isolatedRouter = express.Router();
+    let whileComparing: (() => void) | null = null;
     registerNewsletterRoutes(isolatedRouter, {
       checkRateLimit: () => ({ allowed: true, remaining: 99, retryAfterSec: 0 }),
       MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW: 30,
       peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),
       timingSafeStringEquals: (a: string, b: string) => {
+        whileComparing?.();
         const bufA = Buffer.from(a, 'utf8');
         const bufB = Buffer.from(b, 'utf8');
         return bufA.length > 0 && bufA.length === bufB.length && cryptoMod.timingSafeEqual(bufA, bufB);
@@ -749,6 +751,26 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
     assert.deepEqual([resendA.status, resendB.status].sort((a, b) => a - b), [202, 429]);
     const pendingMails = sentMails.filter((m) => m.to === parallelPendingEmail);
     assert.equal(pendingMails.length, 1);
+    // An unsubscribe that lands while the code is being checked wins: the address stays unsubscribed.
+    const setStatus = (status: string) =>
+      dbMod.default
+        .prepare('UPDATE newsletter_subscribers SET status = ? WHERE email = ?')
+        .run(status, parallelPendingEmail);
+    whileComparing = () => {
+      whileComparing = null;
+      void setStatus('unsubscribed');
+    };
+    const overtaken = await postJson('/api/newsletter/verify', {
+      email: parallelPendingEmail,
+      code: pendingMails[0].code,
+    });
+    assert.equal(overtaken.status, 400);
+    const overtakenRow = (await dbMod.default
+      .prepare('SELECT status FROM newsletter_subscribers WHERE email = ?')
+      .get(parallelPendingEmail)) as { status: string };
+    assert.equal(overtakenRow.status, 'unsubscribed');
+    await setStatus('pending');
+
     const verifyPending = await postJson('/api/newsletter/verify', {
       email: parallelPendingEmail,
       code: pendingMails[0].code,

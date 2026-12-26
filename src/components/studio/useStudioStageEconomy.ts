@@ -301,13 +301,12 @@ export async function executeMemberEconomyTx(nextEconomy: StageEconomyState, txS
     const res = await deps.requestTx(JSON.stringify({ txId, ...txSpec, baseVersion: deps.latestVersionRef.current, ownedBackgroundIds: nextEconomy.unlockedIds, ownedCounts: nextEconomy.ownedCounts, guaranteedPrisms: nextEconomy.guaranteedPrisms }));
     if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
     const authoritative = res?.state || res?.economy;
-    if (res?.ok === false) {
+    // Only an explicit yes with the server's own state counts as accepted.
+    if (res?.ok !== true || !authoritative) {
       deps.queueEpochRef.current += 1;
-      return failEconomyTx(deps, 'refused', revertEconomyTx(deps, prevSnapshot, authoritative), res.code ? String(res.code) : undefined);
+      return failEconomyTx(deps, res?.ok === false ? 'refused' : 'unreachable', revertEconomyTx(deps, prevSnapshot, authoritative), res?.code ? String(res.code) : undefined);
     }
-    const saved = authoritative
-      ? adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState })
-      : restoreEconomySnapshot(nextEconomy, deps.saveState, deps.setEconomyState);
+    const saved = adoptAuthoritativeServerEconomy(authoritative, deps.latestVersionRef, deps.setEconomyState, () => false, { loadState: deps.loadState, saveState: deps.saveState });
     return { ok: true, txStatus: 'accepted', state: saved };
   } catch (err) {
     if (deps.queueEpochRef.current !== deps.enqueuedEpoch) return failEconomyTx(deps, 'refused', deps.loadState(), 'ECONOMY_QUEUE_CANCELLED', false);
@@ -435,6 +434,8 @@ function useEconomyCloudSync(
       .catch(() => {});
     return () => {
       cancelled = true;
+      // A late answer must not write to the device after leaving the studio or changing the account.
+      queueEpochRef.current += 1;
     };
   }, [isMemberEconomyAccount, userId, setEconomyState]);
 

@@ -648,15 +648,34 @@ async function applyRefundWebhookRevocation(
     }
 
     refunded = true;
-    const otherEntitled = await txDb
+    // Orders are stacked: a later one starts where this one ends. Take back the unused part of the
+    // refunded period from the later ones, so nobody keeps time of a refunded order or loses paid time.
+    const nowMs = parseIsoMs(nowIso);
+    const refundedEndMs = parseIsoMs(currentSub.current_period_end);
+    const refundedPlan = BILLING_PLANS[currentSub.plan_key] || BILLING_PLANS.pro_monthly;
+    const refundedStartMs = refundedEndMs - (refundedPlan.durationDays || 30) * 24 * 60 * 60 * 1000;
+    const unusedMs = Number.isFinite(refundedEndMs)
+      ? Math.max(0, refundedEndMs - Math.max(nowMs, refundedStartMs))
+      : 0;
+    const remaining = await txDb
       .prepare(
         `SELECT id, status, current_period_end FROM subscriptions
          WHERE user_id = ? AND id != ?
            AND status IN ('active', 'canceled', 'superseded')
            AND current_period_end IS NOT NULL AND current_period_end > ?
-         ORDER BY current_period_end DESC, id DESC LIMIT 1`
+         ORDER BY current_period_end DESC, id DESC`
       )
-      .get(uid, currentSub.id, nowIso);
+      .all(uid, currentSub.id, nowIso);
+    for (const row of remaining) {
+      const endMs = parseIsoMs(row.current_period_end);
+      if (unusedMs > 0 && endMs > refundedEndMs) {
+        row.current_period_end = new Date(endMs - unusedMs).toISOString();
+        await txDb
+          .prepare('UPDATE subscriptions SET current_period_end = ?, updated_at = ? WHERE id = ?')
+          .run(row.current_period_end, nowIso, row.id);
+      }
+    }
+    const otherEntitled = remaining[0];
 
     if (otherEntitled?.current_period_end) {
       if (otherEntitled.status === 'superseded') {

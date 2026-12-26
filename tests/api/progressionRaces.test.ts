@@ -443,6 +443,7 @@ function createEconomyStubDb(
       return {
         async get(...args: unknown[]) {
           const ctx = txStore.getStore();
+          if (sql.includes('FROM users WHERE id = ?')) return { id: args[0] };
           if (sql.includes('FROM user_economy_transactions WHERE user_id = ? AND tx_id = ?')) {
             const uid = Number(args[0]);
             const txId = String(args[1]);
@@ -1085,5 +1086,30 @@ describe('progression and economy ledger concurrency guards (stubbed postgres db
     assert.equal(stub.ledger[0].delta_i, 15);
     assert.equal(stub.ledger[0].balance_after, 155);
     assert.equal(stub.ledger[0].version_after, 3);
+  });
+
+  it('writes nothing for an account that was deleted in the meantime', async () => {
+    const writes: string[] = [];
+    const db: any = {
+      dialect: 'postgres',
+      exec: async () => {},
+      transaction: (fn: (tx?: unknown) => Promise<unknown>) => fn(db),
+      prepare: (sql: string) => ({
+        get: async () => undefined,
+        all: async () => [],
+        run: async () => {
+          if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) writes.push(sql);
+          return { changes: 0 };
+        },
+      }),
+    };
+    const award = await awardProgressionXp(db, { userId: 77, actionType: 'wear_log' });
+    assert.equal(award.awarded, false);
+    assert.equal(await ensureRetroactiveBackfill(db, 77), null);
+    await assert.rejects(
+      applyEconomyLedgerTransaction(db, 77, { txType: 'spend', amountI: 1, txId: 'gone-1' }),
+      (err: any) => err.code === 'ACCOUNT_NOT_FOUND'
+    );
+    assert.deepEqual(writes, []);
   });
 });

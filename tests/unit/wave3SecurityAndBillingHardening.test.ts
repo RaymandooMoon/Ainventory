@@ -550,7 +550,7 @@ describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple 
     }
   });
 
-  it('keeps the second order active with its own end when only the first order is refunded', async () => {
+  it('keeps the second order active for its own length when only the first order is refunded', async () => {
     enableSandboxBillingEnv();
     const { db, cleanup } = await createIsolatedBillingDb();
     try {
@@ -581,7 +581,13 @@ describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple 
       assert.equal(refund1.subscription?.isPremium, true);
       assert.equal(refund1.subscription?.status, 'active');
       assert.equal(refund1.subscription?.activePlanKey, 'pro_yearly');
-      assert.equal(refund1.subscription?.expiresAt, sub2Before.current_period_end);
+      // The first month was not used yet, so the year now runs from today and not from next month.
+      const dayMs = 24 * 60 * 60 * 1000;
+      const shiftedDays =
+        (Date.parse(sub2Before.current_period_end) - Date.parse(String(refund1.subscription?.expiresAt))) / dayMs;
+      assert.ok(Math.abs(shiftedDays - 30) < 0.01, `shifted by ${shiftedDays} days`);
+      const leftDays = (Date.parse(String(refund1.subscription?.expiresAt)) - Date.now()) / dayMs;
+      assert.ok(Math.abs(leftDays - 365) < 0.01, `${leftDays} days left`);
 
       const sub1After = (await db
         .prepare('SELECT status FROM subscriptions WHERE order_id = ?')
@@ -591,7 +597,7 @@ describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple 
         .get(order2Id)) as { status: string; current_period_end: string };
       assert.equal(sub1After.status, 'refunded');
       assert.equal(sub2After.status, 'active');
-      assert.equal(sub2After.current_period_end, sub2Before.current_period_end);
+      assert.equal(sub2After.current_period_end, refund1.subscription?.expiresAt);
     } finally {
       cleanup();
     }

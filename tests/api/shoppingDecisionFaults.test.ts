@@ -290,7 +290,7 @@ describe('Shopping Check Privacy & Decision Validation', () => {
     assert.equal(JSON.stringify(afterLeaveCheck).includes('공유 울 자켓'), false);
   });
 
-  it('rejects contradictory skip/passed decisions with addToCloset or after adding, without saved money or XP', async () => {
+  it('rejects contradictory skip/passed decisions with addToCloset, without saved money or XP', async () => {
     const user = await registerEmailUser('conflict-user@example.com', '중복판독회원');
 
     const checkCombo = await analyzeCandidate(user.token, user.defaultCloset, { price: 150000 });
@@ -310,41 +310,6 @@ describe('Shopping Check Privacy & Decision Validation', () => {
       .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
       .get(user.defaultCloset)) as { cnt: number };
     assert.equal(Number(garmentCountAfterCombo.cnt), 0);
-
-    // Adding with omitted decision marks the check as bought so later passed/skip fails with 409
-    const checkAddFirst = await analyzeCandidate(user.token, user.defaultCloset, { price: 210000 });
-    const addRes = await postDecision(user.token, {
-      checkId: checkAddFirst.checkId,
-      addToCloset: true,
-    });
-    assert.equal(addRes.status, 200);
-    assert.ok(Number(addRes.body.createdGarment?.id) > 0);
-
-    for (const lateDecision of ['passed', 'skip']) {
-      const lateRes = await postDecision(user.token, {
-        checkId: checkAddFirst.checkId,
-        decision: lateDecision,
-      });
-      assert.equal(lateRes.status, 409);
-      assert.equal(lateRes.body.code, 'SHOPPING_DECISION_CONFLICT');
-      assert.ok(lateRes.body.error && /[\uAC00-\uD7A3]/.test(lateRes.body.error));
-      assert.ok(lateRes.body.errorEn && /[A-Za-z]/.test(lateRes.body.errorEn));
-    }
-
-    // Recording bought (without addToCloset) also blocks a later passed decision
-    const checkBoughtFlag = await analyzeCandidate(user.token, user.defaultCloset, { price: 99000 });
-    const boughtRes = await postDecision(user.token, {
-      checkId: checkBoughtFlag.checkId,
-      decision: 'bought',
-      addToCloset: false,
-    });
-    assert.equal(boughtRes.status, 200);
-    const lateBoughtSkip = await postDecision(user.token, {
-      checkId: checkBoughtFlag.checkId,
-      decision: 'passed',
-    });
-    assert.equal(lateBoughtSkip.status, 409);
-    assert.equal(lateBoughtSkip.body.code, 'SHOPPING_DECISION_CONFLICT');
 
     const analyticsBeforeSkip = await getAnalytics(user.token, user.defaultCloset);
     assert.equal(analyticsBeforeSkip.passedCount, 0);
@@ -370,6 +335,13 @@ describe('Shopping Check Privacy & Decision Validation', () => {
     const analyticsAfterSkip = await getAnalytics(user.token, user.defaultCloset);
     assert.equal(analyticsAfterSkip.passedCount, 1);
     assert.equal(analyticsAfterSkip.savedMoney, 80000);
+
+    // "Bought" is only an answer, not proof of a garment: a member can correct it.
+    const checkCorrected = await analyzeCandidate(user.token, user.defaultCloset, { price: 99000 });
+    for (const answer of ['bought', 'skip']) {
+      const res = await postDecision(user.token, { checkId: checkCorrected.checkId, decision: answer });
+      assert.equal(res.status, 200);
+    }
   });
 
   it('returns 400 INVALID_CHECK_ID for missing or invalid checkId values', async () => {
