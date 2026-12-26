@@ -8,6 +8,7 @@ import {
   hashInviteToken,
   isSharedClosetKey,
   isWishlistClosetKey,
+  leaveSharedCloset,
   normalizeOwnershipScope,
   normalizeWishlistPriority,
   sanitizeClosetName,
@@ -577,5 +578,94 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
         );
       }
     }
+  });
+
+  it('locks the closet row FOR UPDATE on Postgres before departing as the last member', async () => {
+    const queries: string[] = [];
+    const mockDb = {
+      dialect: 'postgres',
+      async transaction(fn: (tx: unknown) => Promise<unknown>) {
+        return fn(mockDb);
+      },
+      prepare(sql: string) {
+        queries.push(sql.replace(/\s+/g, ' ').trim());
+        return {
+          async get() {
+            if (sql.includes('FROM closets WHERE closet_key')) {
+              return { id: 9, closet_key: 'shared_pg1', closet_type: 'shared' };
+            }
+            if (sql.includes('FROM closet_members') && sql.includes('user_id = ?')) {
+              return { closet_id: 9, user_id: 2, role: 'owner' };
+            }
+            return undefined;
+          },
+          async all() {
+            if (sql.includes('SELECT id, owner_user_id FROM garments')) {
+              return [{ id: 101, owner_user_id: 1 }];
+            }
+            return [];
+          },
+          async run() {
+            if (sql.includes('UPDATE garments') && sql.includes('owner_user_id = ?')) {
+              return { changes: 0, lastInsertRowid: 0 };
+            }
+            return { changes: 1, lastInsertRowid: 0 };
+          },
+        };
+      },
+    };
+
+    const res = await leaveSharedCloset(
+      mockDb,
+      { id: 2, default_closet: 'closet_u2' },
+      'shared_pg1'
+    );
+    assert.deepEqual(res, { ok: true, reclaimedCount: 0, movedOthersCount: 1 });
+    assert.match(queries[0], /SELECT \* FROM closets WHERE closet_key = \? FOR UPDATE/);
+    assert.ok(queries.some((q) => q.includes('UPDATE garments SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('UPDATE wear_logs SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('UPDATE packing_lists SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('UPDATE outfits SET closet_owner = ? WHERE closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('UPDATE garment_life_events SET closet_owner = ?')));
+    assert.ok(queries.some((q) => q.includes('UPDATE shopping_checks SET picture_released = 1')));
+  });
+
+  it('shows exact bilingual notices for last-member leave and shared-closet account deletion', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+    assert.match(modalSrc, /activeCloset\.memberCount === 1 && othersItemCount > 0/);
+    assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${othersItemCount}벌도 내 옷장으로 옮겨요.'));
+    assert.ok(modalSrc.includes('left by others will move to your closet too.'));
+    assert.ok(modalSrc.includes('다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.'));
+    assert.equal(modalSrc.includes('—'), false);
+
+    const sheetSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/AccountSettingsSheet.jsx'),
+      'utf8'
+    );
+    assert.match(
+      sheetSrc,
+      /c\?\.closetType === 'shared' &&\s*Number\(c\?\.memberCount \|\| 0\) > 1 &&\s*Number\(c\?\.myItemCount \|\| 0\) > 0/
+    );
+    assert.ok(sheetSrc.includes('data-account-delete-shared-notice="true"'));
+    const expectedKo =
+      '공유 옷장에 올린 옷과 사진은 남은 멤버에게 계속 보여요. 지우려면 탈퇴 전에 옷장에서 옷을 빼 주세요. 옷 사진(앞·뒤·원본·영수증), 메모, 가격은 남고, 올린 사람 이름과 직접 남긴 세탁·수선 기록은 지워져요.';
+    const expectedEn =
+      'Items and photos you added to a shared closet stay visible to remaining members. Remove them before deleting your account if you want them gone. Garment photos (front, back, original, receipt), notes, and prices stay; your name and the wash or repair records you added are deleted.';
+    assert.ok(sheetSrc.includes(expectedKo));
+    assert.ok(sheetSrc.includes(expectedEn));
+    assert.equal(expectedKo.includes('—'), false);
+    assert.equal(expectedEn.includes('—'), false);
+
+    const publicHtml = fs.readFileSync(
+      path.join(repoRoot, 'site/public/account-deletion/index.html'),
+      'utf8'
+    );
+    assert.ok(publicHtml.includes(expectedKo));
+    assert.ok(publicHtml.includes(expectedEn));
+    assert.equal(publicHtml.includes('—'), false);
   });
 });

@@ -819,6 +819,21 @@ export async function getUserClosetOverview(db, userRow) {
     const countRow = await db
       .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
       .get(row.closet_key);
+    let myItemCount = Number(countRow?.cnt || 0);
+    let othersItemCount = 0;
+    if (row.closet_type === 'shared') {
+      const splitRow = await db
+        .prepare(
+          `SELECT
+             COALESCE(SUM(CASE WHEN owner_user_id = ? THEN 1 ELSE 0 END), 0) AS mine_cnt,
+             COALESCE(SUM(CASE WHEN owner_user_id IS NULL OR owner_user_id != ? THEN 1 ELSE 0 END), 0) AS others_cnt
+           FROM garments
+           WHERE closet_owner = ?`
+        )
+        .get(userId, userId, row.closet_key);
+      myItemCount = Number(splitRow?.mine_cnt || 0);
+      othersItemCount = Number(splitRow?.others_cnt || 0);
+    }
 
     const pendingInvites = await db
       .prepare(
@@ -837,6 +852,8 @@ export async function getUserClosetOverview(db, userRow) {
       myRole: row.my_role,
       isDefaultPersonal: row.closet_key === userRow.default_closet,
       itemCount: Number(countRow?.cnt || 0),
+      myItemCount,
+      othersItemCount,
       memberCount: members.length,
       members: members.map((m) => ({
         userId: Number(m.user_id),
@@ -1735,12 +1752,54 @@ export async function settleSharedClosetsForDeletedMember(
   return { emptiedClosetKeys, transferred };
 }
 
+async function moveGarmentLifeEventsClosetInTx(conn, garmentIds, targetClosetKey) {
+  const ids = Array.from(
+    new Set(
+      (Array.isArray(garmentIds) ? garmentIds : [])
+        .map((v) => Number(v))
+        .filter((n) => Number.isSafeInteger(n) && n > 0)
+    )
+  );
+  if (!conn || ids.length === 0 || !targetClosetKey) return;
+  try {
+    const run = async (txConn) => {
+      const activeConn = txConn || conn;
+      const chunkSize = 200;
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => '?').join(', ');
+        await activeConn
+          .prepare(
+            `UPDATE garment_life_events SET closet_owner = ? WHERE garment_id IN (${placeholders})`
+          )
+          .run(targetClosetKey, ...chunk);
+      }
+    };
+    if (typeof conn.transaction === 'function') {
+      await conn.transaction(run);
+    } else {
+      await run(conn);
+    }
+  } catch (err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    if (code === '42P01' || /no such table/i.test(msg)) return;
+    throw err;
+  }
+}
+
 async function performMemberDepartureInTx(
   conn,
   { closet, departingUserRow, reclaimOwnedItems = true }
 ) {
   const userId = Number(departingUserRow.id);
   const personalKey = String(departingUserRow.default_closet || '').trim();
+  const canMoveToPersonal = Boolean(
+    personalKey &&
+      personalKey !== 'sample' &&
+      personalKey !== closet.closet_key &&
+      !isWishlistClosetKey(personalKey)
+  );
 
   // Member mutations happen before garment updates (closets row is already locked FOR UPDATE).
   await conn
@@ -1751,20 +1810,17 @@ async function performMemberDepartureInTx(
   const { remainingCount } = await promoteOldestRemainingOwnerInTx(conn, closet.id);
 
   let reclaimed = 0;
-  if (
-    reclaimOwnedItems &&
-    personalKey &&
-    personalKey !== 'sample' &&
-    personalKey !== closet.closet_key &&
-    !isWishlistClosetKey(personalKey)
-  ) {
+  let movedOthersCount = 0;
+  /** @type {number[]} */
+  let movedIds = [];
+  if (reclaimOwnedItems && canMoveToPersonal) {
     const movedRows = await conn
       .prepare(
         `SELECT id FROM garments
          WHERE closet_owner = ? AND owner_user_id = ? AND ownership_scope != 'shared'`
       )
       .all(closet.closet_key, userId);
-    const movedIds = movedRows
+    movedIds = movedRows
       .map((r) => Number(r.id))
       .filter((n) => Number.isSafeInteger(n) && n > 0);
     const moveRes = await conn
@@ -1783,26 +1839,70 @@ async function performMemberDepartureInTx(
     }
   }
 
-  // 나간 사람이 적은 메모와 비용은 남은 사람에게 남기지 않아요. 날짜와 방법만 옷에 남아요.
-  await conn
-    .prepare(
-      `UPDATE garment_life_events SET note = '', cost = NULL
-       WHERE created_by_user_id = ?
-         AND garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)`
-    )
-    .run(userId, closet.closet_key);
+  if (remainingCount === 0 && canMoveToPersonal) {
+    // 마지막 멤버가 나가면 남아 있는 옷과 기록을 나가는 멤버의 기본 옷장으로 옮겨요.
+    const remainingRows = await conn
+      .prepare('SELECT id, owner_user_id FROM garments WHERE closet_owner = ?')
+      .all(closet.closet_key);
+    const remainingIds = remainingRows
+      .map((r) => Number(r.id))
+      .filter((n) => Number.isSafeInteger(n) && n > 0);
+    let ownRemainingCount = 0;
+    for (const r of remainingRows) {
+      if (r.owner_user_id !== null && r.owner_user_id !== undefined && Number(r.owner_user_id) === userId) {
+        ownRemainingCount += 1;
+      } else {
+        movedOthersCount += 1;
+      }
+    }
+    reclaimed += ownRemainingCount;
+
+    if (remainingIds.length > 0) {
+      await conn
+        .prepare('UPDATE garments SET closet_owner = ? WHERE closet_owner = ?')
+        .run(personalKey, closet.closet_key);
+      await moveGarmentLifeEventsClosetInTx(conn, [...movedIds, ...remainingIds], personalKey);
+      await clearNonMemberLifeEventDetails(conn, remainingIds, personalKey, {
+        fallbackMemberIds: [userId],
+      });
+      await releaseDepartedCheckPictures(conn, closet.closet_key);
+    } else if (movedIds.length > 0) {
+      await moveGarmentLifeEventsClosetInTx(conn, movedIds, personalKey);
+    }
+
+    await conn
+      .prepare('UPDATE wear_logs SET closet_owner = ? WHERE closet_owner = ?')
+      .run(personalKey, closet.closet_key);
+    await conn
+      .prepare('UPDATE packing_lists SET closet_owner = ? WHERE closet_owner = ?')
+      .run(personalKey, closet.closet_key);
+    await conn
+      .prepare('UPDATE outfits SET closet_owner = ? WHERE closet_owner = ?')
+      .run(personalKey, closet.closet_key);
+  } else {
+    // 나간 사람이 적은 메모와 비용은 남은 사람에게 남기지 않아요. 날짜와 방법만 옷에 남아요.
+    await conn
+      .prepare(
+        `UPDATE garment_life_events SET note = '', cost = NULL
+         WHERE created_by_user_id = ?
+           AND garment_id IN (SELECT id FROM garments WHERE closet_owner = ?)`
+      )
+      .run(userId, closet.closet_key);
+  }
 
   if (remainingCount === 0) {
     await conn.prepare('DELETE FROM closets WHERE id = ?').run(closet.id);
   }
 
-  return { reclaimedCount: reclaimed, remainingCount };
+  return { reclaimedCount: reclaimed, movedOthersCount, remainingCount };
 }
 
 /**
  * Leaves a shared closet. When `reclaimOwnedItems` is true, garments originally
  * owned by the departing user (`owner_user_id === userId` and `ownership_scope !== 'shared'`)
  * are safely moved back into their personal closet (`userRow.default_closet`).
+ * When the last member leaves, remaining garments and closet records move to that member's
+ * personal closet (`userRow.default_closet`) when one exists.
  */
 export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedItems = true } = {}) {
   const userId = Number(userRow.id);
@@ -1848,12 +1948,12 @@ export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedIt
       }
     }
 
-    const { reclaimedCount } = await performMemberDepartureInTx(conn, {
+    const { reclaimedCount, movedOthersCount } = await performMemberDepartureInTx(conn, {
       closet,
       departingUserRow: userRow,
       reclaimOwnedItems,
     });
-    return { ok: true, reclaimedCount };
+    return { ok: true, reclaimedCount, movedOthersCount };
   });
 }
 

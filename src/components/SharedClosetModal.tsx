@@ -112,6 +112,10 @@ function SharedClosetModalContent({
   const isShared = activeCloset.closetType === 'shared';
   const isOwner = activeCloset.myRole === 'owner';
   const canLeave = isShared && !activeCloset.isDefaultPersonal;
+  const othersItemCount = Math.max(
+    0,
+    Number((activeCloset as RealClosetSummary & { othersItemCount?: number }).othersItemCount || 0)
+  );
   const inviterName = user?.displayName || user?.username || tx(lang, '나', 'Me');
 
   const formatClosetError = (err: unknown, fallbackKo: string, fallbackEn: string) => {
@@ -346,14 +350,30 @@ function SharedClosetModalContent({
       const nextPersonal = res.realClosets.find((c) => c.isDefaultPersonal)?.closetKey;
       req.applyOverview(res, nextPersonal);
       if (!req.isCurrentSheet()) return;
+      const movedOthersCount = Math.max(
+        0,
+        Number((res as { movedOthersCount?: number }).movedOthersCount || 0)
+      );
       showToast?.(
-        res.reclaimedCount > 0
+        res.reclaimedCount > 0 && movedOthersCount > 0
           ? tx(
               lang,
-              `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌을 내 옷장으로 옮겼어요.`,
-              `Left shared closet and moved ${res.reclaimedCount} items back to your closet.`
+              `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌과 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.`,
+              `Left shared closet. Moved ${res.reclaimedCount} of your items and ${movedOthersCount} left by others to your closet.`
             )
-          : tx(lang, '공유 옷장에서 나갔어요.', 'Left shared closet.')
+          : movedOthersCount > 0
+            ? tx(
+                lang,
+                `공유 옷장에서 나갔어요. 다른 사람이 두고 간 옷 ${movedOthersCount}벌을 내 옷장으로 옮겼어요.`,
+                `Left shared closet. Moved ${movedOthersCount} item${movedOthersCount === 1 ? '' : 's'} left by others to your closet.`
+              )
+            : res.reclaimedCount > 0
+              ? tx(
+                  lang,
+                  `공유 옷장에서 나갔어요. 내 옷 ${res.reclaimedCount}벌을 내 옷장으로 옮겼어요.`,
+                  `Left shared closet and moved ${res.reclaimedCount} items back to your closet.`
+                )
+              : tx(lang, '공유 옷장에서 나갔어요.', 'Left shared closet.')
       );
       onClose();
     } catch (err) {
@@ -749,6 +769,15 @@ function SharedClosetModalContent({
                     'Leaving returns items owned by you back to your personal closet.'
                   )}
                 </p>
+                {activeCloset.memberCount === 1 && othersItemCount > 0 && (
+                  <p className="text-xs leading-relaxed" data-leave-others-notice="true">
+                    {tx(
+                      lang,
+                      `다른 사람이 두고 간 옷 ${othersItemCount}벌도 내 옷장으로 옮겨요.`,
+                      `${othersItemCount} item${othersItemCount === 1 ? '' : 's'} left by others will move to your closet too.`
+                    )}
+                  </p>
+                )}
                 <div className="sc-btn-row-2">
                   <button
                     type="button"
