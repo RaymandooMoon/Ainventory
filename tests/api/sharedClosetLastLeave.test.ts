@@ -802,16 +802,8 @@ describe('Last member leaving a shared closet', () => {
       null
     );
 
-    // With another private personal closet, move left-behind garments and records there instead of the shared default closet.
-    const altKey = 'personal_alt_shareddef';
-    const altIns = await db
-      .prepare(
-        "INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, 'personal', '두 번째 개인 옷장', ?)"
-      )
-      .run(altKey, owner.id);
-    await db
-      .prepare("INSERT INTO closet_members (closet_id, user_id, role, display_label) VALUES (?, ?, 'owner', 'owner')")
-      .run(Number(altIns.lastInsertRowid), owner.id);
+    // The closet kept above is now a private personal one: the next closet's things go there, not to the shared default.
+    const altKey = sharedKey;
 
     const sharedKey2 = await createSharedWithMembers(owner, [former], '두 번째 공유 옷장');
     const formerItem2 = await createGarment(former.token, sharedKey2, '대체 옷장 코트', {
@@ -840,7 +832,7 @@ describe('Last member leaving a shared closet', () => {
     ).realClosets.find((c) => c.closetKey === sharedKey2);
     assert.equal(preview2?.leaveKeepsCloset, false);
     assert.equal(preview2?.leaveDestinationClosetKey, altKey);
-    assert.equal(preview2?.leaveDestinationClosetName, '두 번째 개인 옷장');
+    assert.equal(preview2?.leaveDestinationClosetName, '비밀 공유 옷장');
 
     const altLeave = await leaveCloset(owner.token, sharedKey2);
     assert.equal(altLeave.status, 200);
