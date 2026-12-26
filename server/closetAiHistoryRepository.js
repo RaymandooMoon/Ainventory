@@ -48,14 +48,22 @@ export async function ensureClosetAiHistoryTables(db) {
       provider_used TEXT NOT NULL DEFAULT '',
       model_used TEXT NOT NULL DEFAULT '',
       credits_charged INTEGER NOT NULL DEFAULT 0,
+      closet_key TEXT NOT NULL DEFAULT '',
+      is_solo_personal INTEGER DEFAULT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
 
-  try {
-    await db.exec(`ALTER TABLE closet_ai_messages ADD COLUMN a2ui_messages_json TEXT NOT NULL DEFAULT '[]'`);
-  } catch {
-    // Column already exists on migrated SQLite/PostgreSQL databases
+  for (const stmt of [
+    `ALTER TABLE closet_ai_messages ADD COLUMN a2ui_messages_json TEXT NOT NULL DEFAULT '[]'`,
+    `ALTER TABLE closet_ai_messages ADD COLUMN closet_key TEXT NOT NULL DEFAULT ''`,
+    `ALTER TABLE closet_ai_messages ADD COLUMN is_solo_personal INTEGER DEFAULT NULL`,
+  ]) {
+    try {
+      await db.exec(stmt);
+    } catch {
+      // Column already exists on migrated SQLite/PostgreSQL databases
+    }
   }
 
   await db.exec(`
@@ -134,6 +142,11 @@ function mapMessageRow(row) {
     providerUsed: String(row.provider_used || ''),
     modelUsed: String(row.model_used || ''),
     creditsCharged: Math.max(0, Number(row.credits_charged || 0)),
+    closetKey: String(row.closet_key || ''),
+    isSoloPersonal:
+      row.is_solo_personal === null || row.is_solo_personal === undefined
+        ? null
+        : Number(row.is_solo_personal) === 1,
     createdAt: String(row.created_at || ''),
   };
 }
@@ -184,7 +197,7 @@ export async function getClosetAiSessionWithMessages(db, userId, rawSessionId) {
   const messageRows = await db
     .prepare(
       `SELECT id, session_id, role, content, suggested_garment_ids_json, a2ui_messages_json,
-              provider_used, model_used, credits_charged, created_at
+              provider_used, model_used, credits_charged, closet_key, is_solo_personal, created_at
        FROM closet_ai_messages
        WHERE session_id = ? AND user_id = ?
        ORDER BY seq ASC, created_at ASC`
@@ -239,6 +252,8 @@ export async function persistClosetAiTurn(
     providerUsed = '',
     modelUsed = '',
     creditsCharged = 0,
+    isSoloPersonal = false,
+    requireMembershipCheck = false,
   }
 ) {
   const uid = Number(userId);
@@ -248,6 +263,8 @@ export async function persistClosetAiTurn(
   await ensureClosetAiHistoryTables(db);
 
   const nowIso = new Date().toISOString();
+  const cleanClosetKey = String(closetKey || '');
+  const soloPersonalFlag = isSoloPersonal ? 1 : 0;
   const normalizedRequested = normalizeClosetAiSessionId(requestedSessionId);
   const userMessageId = `cmsg_${crypto.randomBytes(10).toString('hex')}`;
   const assistantMessageId = `cmsg_${crypto.randomBytes(10).toString('hex')}`;
@@ -263,32 +280,50 @@ export async function persistClosetAiTurn(
   const rawA2uiJson = JSON.stringify(safeA2uiList);
   const safeA2uiMessagesJson = rawA2uiJson.length <= 49_152 ? rawA2uiJson : '[]';
 
-  return runInTransaction(db, async () => {
+  return runInTransaction(db, async (tx) => {
+    const conn = tx || db;
+    if (requireMembershipCheck) {
+      const lockClause = conn?.dialect === 'postgres' ? ' FOR SHARE OF cm' : '';
+      const memberRow = await conn
+        .prepare(
+          `SELECT 1 FROM closet_members cm
+           JOIN closets c ON c.id = cm.closet_id
+           WHERE c.closet_key = ? AND cm.user_id = ? AND c.closet_type != 'wishlist'${lockClause}`
+        )
+        .get(cleanClosetKey, uid);
+      if (!memberRow) {
+        return { accessRevoked: true };
+      }
+    }
+
     const existing = normalizedRequested
       ? await db
-          .prepare('SELECT id, title FROM closet_ai_sessions WHERE id = ? AND user_id = ?')
+          .prepare('SELECT id, title, closet_key FROM closet_ai_sessions WHERE id = ? AND user_id = ?')
           .get(normalizedRequested, uid)
       : null;
+    // Never append turns from a different closet into an existing session.
+    const reusable =
+      existing && String(existing.closet_key || '') === cleanClosetKey ? existing : null;
 
-    const sessionId = existing ? String(existing.id) : `cai_${crypto.randomBytes(12).toString('hex')}`;
-    const sessionTitle = existing ? String(existing.title) : deriveClosetAiSessionTitle(userMessage);
+    const sessionId = reusable ? String(reusable.id) : `cai_${crypto.randomBytes(12).toString('hex')}`;
+    const sessionTitle = reusable ? String(reusable.title) : deriveClosetAiSessionTitle(userMessage);
 
     let baseSeq = 0;
-    if (existing) {
+    if (reusable) {
       const seqRow = await db
         .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM closet_ai_messages WHERE session_id = ? AND user_id = ?')
         .get(sessionId, uid);
       baseSeq = Math.max(0, Number(seqRow?.max_seq || 0));
     }
 
-    if (!existing) {
+    if (!reusable) {
       await db
         .prepare(
           `INSERT INTO closet_ai_sessions (
             id, user_id, closet_key, title, last_message_preview, message_count, created_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(sessionId, uid, String(closetKey || ''), sessionTitle, preview, 2, nowIso, nowIso);
+        .run(sessionId, uid, cleanClosetKey, sessionTitle, preview, 2, nowIso, nowIso);
     } else {
       await db
         .prepare(
@@ -303,17 +338,17 @@ export async function persistClosetAiTurn(
       .prepare(
         `INSERT INTO closet_ai_messages (
           id, session_id, user_id, seq, role, content, suggested_garment_ids_json, a2ui_messages_json,
-          provider_used, model_used, credits_charged, created_at
-        ) VALUES (?, ?, ?, ?, 'user', ?, '[]', '[]', '', '', 0, ?)`
+          provider_used, model_used, credits_charged, closet_key, is_solo_personal, created_at
+        ) VALUES (?, ?, ?, ?, 'user', ?, '[]', '[]', '', '', 0, ?, ?, ?)`
       )
-      .run(userMessageId, sessionId, uid, baseSeq + 1, userMessage, nowIso);
+      .run(userMessageId, sessionId, uid, baseSeq + 1, userMessage, cleanClosetKey, soloPersonalFlag, nowIso);
 
     await db
       .prepare(
         `INSERT INTO closet_ai_messages (
           id, session_id, user_id, seq, role, content, suggested_garment_ids_json, a2ui_messages_json,
-          provider_used, model_used, credits_charged, created_at
-        ) VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?)`
+          provider_used, model_used, credits_charged, closet_key, is_solo_personal, created_at
+        ) VALUES (?, ?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         assistantMessageId,
@@ -326,6 +361,8 @@ export async function persistClosetAiTurn(
         String(providerUsed || ''),
         String(modelUsed || ''),
         Math.max(0, Number(creditsCharged || 0)),
+        cleanClosetKey,
+        soloPersonalFlag,
         nowIso
       );
 

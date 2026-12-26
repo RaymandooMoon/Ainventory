@@ -32,6 +32,11 @@ import {
   prepareUploadPreview,
   runOnDeviceMlCutout,
 } from '../services/backgroundRemovalService.ts';
+import {
+  clearAiConsentDeclineCooldown,
+  isAiConsentRequiredError,
+} from '../services/aiConsentGate.ts';
+import { AI_CONSENT_REFUSED_COPY } from './common/aiConsentCopy.ts';
 import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
@@ -225,6 +230,7 @@ export default function BatchGarmentUploadSheet({
       epoch: number
     ) => {
       let analysis: VisionGarmentAnalysis | null = null;
+      let consentRefused = false;
       try {
         const visionRes = await apiFetch<{
           analysis?: VisionGarmentAnalysis;
@@ -240,17 +246,27 @@ export default function BatchGarmentUploadSheet({
           }),
         });
         analysis = visionRes?.analysis ?? null;
-      } catch {
+      } catch (err) {
+        if (isAiConsentRequiredError(err)) consentRefused = true;
         analysis = null;
       }
 
       if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
       setItems((prev) =>
-        prev.map((it) =>
-          it.id === entryId
-            ? applyVisionAnalysisResult(it, { cutoutUrl, analysis, lang })
-            : it
-        )
+        prev.map((it) => {
+          if (it.id !== entryId) return it;
+          const next = applyVisionAnalysisResult(it, { cutoutUrl, analysis, lang });
+          return consentRefused && next.status === 'needs_review'
+            ? {
+                ...next,
+                errorMessage: tx(
+                  lang,
+                  AI_CONSENT_REFUSED_COPY.garmentManual.ko,
+                  AI_CONSENT_REFUSED_COPY.garmentManual.en
+                ),
+              }
+            : next;
+        })
       );
     },
     [lang]
@@ -345,6 +361,7 @@ export default function BatchGarmentUploadSheet({
     }
 
     triggerHaptic('selection');
+    clearAiConsentDeclineCooldown();
     analysisControllers.current.get(id)?.abort();
     const controller = new AbortController();
     analysisControllers.current.set(id, controller);
@@ -896,7 +913,8 @@ export default function BatchGarmentUploadSheet({
                   {isNeedsReview ? (
                     <div className="batch-upload-review-panel" data-batch-review-panel="true">
                       <p className="batch-upload-review-copy">
-                        {tx(lang, BATCH_NEEDS_REVIEW_MESSAGE.ko, BATCH_NEEDS_REVIEW_MESSAGE.en)}
+                        {item.errorMessage ||
+                          tx(lang, BATCH_NEEDS_REVIEW_MESSAGE.ko, BATCH_NEEDS_REVIEW_MESSAGE.en)}
                       </p>
                       <div
                         className="batch-upload-review-cats"
