@@ -7,6 +7,8 @@ import {
   PUSH_LOGOUT_TIMEOUT_MS,
   PUSH_SIGNED_OUT_CACHE_KEY,
   PUSH_STATE_CACHE_NAME,
+  PUSH_STATE_IDB_KEY,
+  PUSH_STATE_IDB_STORE,
   clearPushSignedOutIfNewSubscription,
   markPushSignedOut,
   unregisterPushOnLogout,
@@ -155,6 +157,112 @@ function runAppHandleLogout(options: {
   }) as () => Promise<void>;
 
   return handleLogout();
+}
+
+function createFakePushIdb(options: { failOpen?: boolean; failRead?: boolean } = {}) {
+  const stores = new Map<string, Map<IDBValidKey, unknown>>();
+  const ensure = (name: string) => {
+    let map = stores.get(name);
+    if (!map) {
+      map = new Map();
+      stores.set(name, map);
+    }
+    return map;
+  };
+  const factory = {
+    open: () => {
+      const req: {
+        result: IDBDatabase | null;
+        onupgradeneeded: ((ev: Event) => void) | null;
+        onsuccess: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+        onblocked: ((ev: Event) => void) | null;
+      } = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+      queueMicrotask(() => {
+        if (options.failOpen) {
+          req.onerror?.(new Event('error'));
+          return;
+        }
+        const isNew = stores.size === 0;
+        const db = {
+          objectStoreNames: { contains: (name: string) => stores.has(name) },
+          createObjectStore: (name: string) => {
+            ensure(name);
+            return {};
+          },
+          close: () => {},
+          transaction: (storeName: string) => {
+            const map = ensure(storeName);
+            const tx: {
+              oncomplete: ((ev: Event) => void) | null;
+              onerror: ((ev: Event) => void) | null;
+              onabort: ((ev: Event) => void) | null;
+              objectStore: () => Record<string, unknown>;
+            } = {
+              oncomplete: null,
+              onerror: null,
+              onabort: null,
+              objectStore: () => ({
+                get: (key: IDBValidKey) => {
+                  const r: {
+                    result: unknown;
+                    onsuccess: ((ev: Event) => void) | null;
+                    onerror: ((ev: Event) => void) | null;
+                  } = { result: undefined, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    if (options.failRead) {
+                      r.onerror?.(new Event('error'));
+                      return;
+                    }
+                    r.result = map.get(key);
+                    r.onsuccess?.(new Event('success'));
+                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                  });
+                  return r;
+                },
+                put: (value: unknown, key: IDBValidKey) => {
+                  const r: {
+                    result: unknown;
+                    onsuccess: ((ev: Event) => void) | null;
+                    onerror: ((ev: Event) => void) | null;
+                  } = { result: undefined, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    map.set(key, value);
+                    r.result = key;
+                    r.onsuccess?.(new Event('success'));
+                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                  });
+                  return r;
+                },
+                delete: (key: IDBValidKey) => {
+                  const r: {
+                    result: unknown;
+                    onsuccess: ((ev: Event) => void) | null;
+                    onerror: ((ev: Event) => void) | null;
+                  } = { result: undefined, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    map.delete(key);
+                    r.onsuccess?.(new Event('success'));
+                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                  });
+                  return r;
+                },
+              }),
+            };
+            return tx;
+          },
+        };
+        req.result = db as unknown as IDBDatabase;
+        if (isNew) req.onupgradeneeded?.(new Event('upgradeneeded'));
+        req.onsuccess?.(new Event('success'));
+      });
+      return req;
+    },
+  } as unknown as IDBFactory;
+  return {
+    factory,
+    read: () => stores.get(PUSH_STATE_IDB_STORE)?.get(PUSH_STATE_IDB_KEY),
+  };
 }
 
 describe('unregisterPushOnLogout', () => {
@@ -606,6 +714,24 @@ describe('App handleLogout push cleanup integration', () => {
       }),
     });
     assert.deepEqual(standaloneToasts, []);
+
+    const markFailedToasts: string[] = [];
+    await runAppHandleLogout({
+      user: { id: 42, isSampleDemo: false },
+      events: [],
+      toasts: markFailedToasts,
+      lang: 'ko',
+      unregisterImpl: async () => ({
+        attempted: false,
+        serverDeleted: false,
+        browserUnsubscribed: false,
+        timedOut: false,
+        markFailed: true,
+      }),
+    });
+    assert.deepEqual(markFailedToasts, [
+      '이 기기에서 알림 숨김 상태를 저장하지 못했어요. 브라우저 설정에서 알림을 꺼 주세요.',
+    ]);
   });
 });
 
@@ -676,6 +802,102 @@ describe('signed-out push suppression marker and service worker', () => {
       await cleanCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY),
       undefined
     );
+  });
+
+  it('keeps the pre-set signed-out mark when getRegistration or getSubscription throws', async () => {
+    const regCaches = createFakeCacheStorage();
+    const regRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        caches: regCaches.storage,
+        serviceWorker: {
+          async getRegistration() {
+            throw new Error('registration lookup failed');
+          },
+        },
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(regRes.attempted, false);
+    const regMarker = (await (
+      await regCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY)
+    )?.json()) as { signedOut?: boolean; endpoint?: string | null };
+    assert.equal(regMarker?.signedOut, true);
+    assert.equal(regMarker?.endpoint, null);
+
+    const subCaches = createFakeCacheStorage();
+    const subRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        caches: subCaches.storage,
+        serviceWorker: {
+          async getRegistration() {
+            return {
+              pushManager: {
+                async getSubscription() {
+                  throw new Error('subscription lookup failed');
+                },
+              },
+            };
+          },
+        },
+        fetchImpl: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(subRes.attempted, false);
+    const subMarker = (await (
+      await subCaches.readRaw(PUSH_STATE_CACHE_NAME, PUSH_SIGNED_OUT_CACHE_KEY)
+    )?.json()) as { signedOut?: boolean; endpoint?: string | null };
+    assert.equal(subMarker?.signedOut, true);
+    assert.equal(subMarker?.endpoint, null);
+  });
+
+  it('falls back to IndexedDB when cache.put fails and sets markFailed when both fail', async () => {
+    const failingCaches: CacheStorageLike = {
+      async open() {
+        return {
+          async match() {
+            return undefined;
+          },
+          async put() {
+            throw new Error('cache quota exceeded');
+          },
+          async delete() {
+            return false;
+          },
+        };
+      },
+    };
+    const idb = createFakePushIdb();
+    const fallbackRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        caches: failingCaches,
+        indexedDB: idb.factory,
+        serviceWorker: {
+          async getRegistration() {
+            throw new Error('lookup failed');
+          },
+        },
+      }
+    );
+    assert.equal(fallbackRes.markFailed, undefined);
+    assert.equal((idb.read() as { signedOut?: boolean } | undefined)?.signedOut, true);
+
+    const brokenIdb = createFakePushIdb({ failOpen: true });
+    const bothFailedRes = await unregisterPushOnLogout(
+      { id: 7 },
+      {
+        caches: failingCaches,
+        indexedDB: brokenIdb.factory,
+        serviceWorker: {
+          async getRegistration() {
+            throw new Error('lookup failed');
+          },
+        },
+      }
+    );
+    assert.equal(bothFailedRes.markFailed, true);
   });
 
   it('clears the signed-out marker only when a new subscription endpoint is present', async () => {
@@ -812,6 +1034,106 @@ describe('signed-out push suppression marker and service worker', () => {
       assert.equal(shown.length, 3);
       assert.equal(shown[2].title, 'Private Member Outfit');
       assert.equal(shown[2].options.body, 'Secret garment alert for member 7');
+    });
+
+    it(`${relPath} shows neutral text when state cannot be read and normal text when clear`, async () => {
+      const swSrc = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+      const runCase = async (env: { caches?: unknown; indexedDB?: unknown }) => {
+        const listeners = new Map<string, (ev: unknown) => void>();
+        const shown: Array<{ title: string; options: Record<string, unknown> }> = [];
+        vm.runInNewContext(swSrc, {
+          self: {
+            location: { origin: 'https://ainvtry.com' },
+            registration: {
+              scope: 'https://ainvtry.com/',
+              async showNotification(title: string, options: Record<string, unknown>) {
+                shown.push({ title, options });
+              },
+            },
+            addEventListener(name: string, fn: (ev: unknown) => void) {
+              listeners.set(name, fn);
+            },
+            skipWaiting: async () => {},
+            clients: { claim: async () => {}, matchAll: async () => [] },
+          },
+          caches: env.caches,
+          indexedDB: env.indexedDB,
+          URL,
+          Response,
+          console,
+        });
+        const pending: Promise<unknown>[] = [];
+        listeners.get('push')?.({
+          data: {
+            json: () => ({ title: 'Member Title', body: 'Member Private Body', url: '/app#outfits' }),
+            text: () => 'Member Private Body',
+          },
+          waitUntil(promise: Promise<unknown>) {
+            pending.push(promise);
+          },
+        });
+        await Promise.all(pending);
+        return shown[0];
+      };
+
+      // Neither Cache nor IndexedDB available -> neutral text.
+      const unreadable = await runCase({});
+      assert.equal(unreadable.options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
+
+      // Cache throws -> neutral text.
+      const cacheError = await runCase({
+        caches: {
+          async open() {
+            throw new Error('cache read failed');
+          },
+        },
+        indexedDB: createFakePushIdb().factory,
+      });
+      assert.equal(cacheError.options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
+
+      // IndexedDB read fails -> neutral text.
+      const idbError = await runCase({
+        caches: createFakeCacheStorage().storage,
+        indexedDB: createFakePushIdb({ failRead: true }).factory,
+      });
+      assert.equal(idbError.options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
+
+      // Signed-out mark stored in IndexedDB fallback -> neutral text.
+      const fallbackCaches = createFakeCacheStorage();
+      const fallbackIdb = createFakePushIdb();
+      await markPushSignedOut({
+        caches: {
+          async open() {
+            return {
+              async match() {
+                return undefined;
+              },
+              async put() {
+                throw new Error('put failed');
+              },
+              async delete() {
+                return false;
+              },
+            };
+          },
+        },
+        indexedDB: fallbackIdb.factory,
+        endpoint: SAMPLE_ENDPOINT,
+        userId: 7,
+      });
+      const idbMarked = await runCase({
+        caches: fallbackCaches.storage,
+        indexedDB: fallbackIdb.factory,
+      });
+      assert.equal(idbMarked.options.body, '새 알림이 있어요. 로그인해서 확인해 주세요.');
+
+      // Readable stores with no mark -> normal notice for signed-in member.
+      const normal = await runCase({
+        caches: createFakeCacheStorage().storage,
+        indexedDB: createFakePushIdb().factory,
+      });
+      assert.equal(normal.title, 'Member Title');
+      assert.equal(normal.options.body, 'Member Private Body');
     });
   }
 });

@@ -82,7 +82,6 @@ import {
 } from './utils/appRouter.ts';
 import {
   clearPendingInviteToken,
-  fetchClosetsOverview,
   loadPendingInviteToken,
   loadStoredRealClosetKey,
   savePendingInviteToken,
@@ -112,7 +111,6 @@ import {
   triggerHaptic,
 } from './utils/nativeBridge.ts';
 import {
-  purgeClosetOfflineCache,
   purgeLostClosetsOfflineCache,
   subscribeOfflineSync,
 } from './utils/offlineSync.ts';
@@ -1168,6 +1166,40 @@ export default function App() {
     user && Number(user.id) > 0 && !user.isSampleDemo && !isSiteDemoUser(user)
   );
 
+  const purgeLostClosetsFromOverview = useCallback((overview, extraKnownKeys = []) => {
+    if (
+      !overview ||
+      overview._fromOfflineCache ||
+      !Array.isArray(overview.realClosets) ||
+      overview.realClosets.length === 0
+    ) {
+      return null;
+    }
+    const currentUser = activeUserRef.current;
+    const prevRealClosetKeys = closetsOverviewRef.current.realClosets
+      .map((c) => String(c?.closetKey || '').trim())
+      .filter(Boolean);
+    const currentDefaultKey = String(currentUser?.defaultCloset || '').trim();
+    const nextWishlist = overview.wishlistCloset || closetsOverviewRef.current.wishlistCloset;
+    const currentWishlistKey = String(
+      nextWishlist?.closetKey || currentUser?.wishlistClosetKey || ''
+    ).trim();
+    const validClosetKeys = [
+      ...overview.realClosets.map((c) => String(c?.closetKey || '').trim()).filter(Boolean),
+      ...(currentDefaultKey ? [currentDefaultKey] : []),
+      ...(currentWishlistKey ? [currentWishlistKey] : []),
+      'sample',
+    ];
+    void purgeLostClosetsOfflineCache(validClosetKeys, [
+      ...prevRealClosetKeys,
+      ...extraKnownKeys,
+    ]);
+    return {
+      realClosets: overview.realClosets,
+      wishlistCloset: nextWishlist,
+    };
+  }, []);
+
   useEffect(() => {
     if (!authReady || !isAuthenticatedMember) {
       setClosetsOverview({
@@ -1188,20 +1220,40 @@ export default function App() {
     }
 
     let cancelled = false;
-    fetchClosetsOverview()
-      .then((overview) => {
-        if (cancelled) return;
-        setClosetsOverview(overview);
-        setActiveRealClosetKey((prev) => {
-          const validKeys = new Set(overview.realClosets.map((c) => c.closetKey));
-          if (prev && validKeys.has(prev)) return prev;
-          const stored = loadStoredRealClosetKey(user.id);
-          if (stored && validKeys.has(stored)) return stored;
-          const firstShared = overview.realClosets.find((c) => c.closetType === 'shared');
-          if (firstShared) return firstShared.closetKey;
-          return user.defaultCloset || overview.realClosets[0]?.closetKey || '';
-        });
-      })
+    const expectedUserId = user.id;
+    apiFetch('/closets')
+      .then(
+        /** @param {{ realClosets?: any[], wishlistCloset?: any, _fromOfflineCache?: boolean }} res */
+        (res) => {
+          if (cancelled || activeUserRef.current?.id !== expectedUserId) return;
+          const realClosets = Array.isArray(res?.realClosets) ? res.realClosets : [];
+          const overview = {
+            realClosets,
+            wishlistCloset: res?.wishlistCloset ?? {
+              id: 0,
+              closetKey: null,
+              closetType: 'wishlist',
+              name: '사고 싶은 옷',
+              isPrivate: true,
+              itemCount: 0,
+              totalPrice: 0,
+            },
+          };
+          if (!isEffectivelyOffline() && !res?._fromOfflineCache && realClosets.length > 0) {
+            purgeLostClosetsFromOverview(res, [activeRealClosetKeyRef.current]);
+          }
+          setClosetsOverview(overview);
+          setActiveRealClosetKey((prev) => {
+            const validKeys = new Set(overview.realClosets.map((c) => c.closetKey));
+            if (prev && validKeys.has(prev)) return prev;
+            const stored = loadStoredRealClosetKey(user.id);
+            if (stored && validKeys.has(stored)) return stored;
+            const firstShared = overview.realClosets.find((c) => c.closetType === 'shared');
+            if (firstShared) return firstShared.closetKey;
+            return user.defaultCloset || overview.realClosets[0]?.closetKey || '';
+          });
+        }
+      )
       .catch(() => {
         // Offline fallback keeps defaultCloset active
       });
@@ -1209,7 +1261,14 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, isAuthenticatedMember, user?.id, user?.defaultCloset, refreshKey]);
+  }, [
+    authReady,
+    isAuthenticatedMember,
+    user?.id,
+    user?.defaultCloset,
+    refreshKey,
+    purgeLostClosetsFromOverview,
+  ]);
 
   const activeCloset = activeRealClosetKey || user?.defaultCloset || 'sample';
   const personalCalendarCloset = user?.defaultCloset || activeCloset;
@@ -1287,7 +1346,22 @@ export default function App() {
       clearStoredRealClosetKey(currentUser?.id, lostClosetKey);
       activeRealClosetKeyRef.current = fallbackClosetKey;
       setActiveRealClosetKey(fallbackClosetKey);
-      void purgeClosetOfflineCache(lostClosetKey);
+      const prevRealClosetKeys = closetsOverviewRef.current.realClosets
+        .map((c) => String(c?.closetKey || '').trim())
+        .filter(Boolean);
+      const currentWishlistKey = String(
+        closetsOverviewRef.current.wishlistCloset?.closetKey ||
+          currentUser?.wishlistClosetKey ||
+          ''
+      ).trim();
+      const validClosetKeys = [
+        ...prevRealClosetKeys.filter((k) => k !== lostClosetKey),
+        ...(fallbackClosetKey ? [fallbackClosetKey] : []),
+        ...(defaultClosetKey && defaultClosetKey !== lostClosetKey ? [defaultClosetKey] : []),
+        ...(currentWishlistKey && currentWishlistKey !== lostClosetKey ? [currentWishlistKey] : []),
+        'sample',
+      ];
+      void purgeLostClosetsOfflineCache(validClosetKeys, [...prevRealClosetKeys, lostClosetKey]);
       setRefreshKey((k) => k + 1);
 
       showToast(
@@ -1331,26 +1405,8 @@ export default function App() {
             ) {
               return;
             }
-            const nextOverview = {
-              realClosets: res.realClosets,
-              wishlistCloset: res.wishlistCloset || closetsOverviewRef.current.wishlistCloset,
-            };
-            const prevRealClosetKeys = closetsOverviewRef.current.realClosets
-              .map((c) => String(c?.closetKey || '').trim())
-              .filter(Boolean);
             const currentActiveKey = activeRealClosetKeyRef.current;
             const currentDefaultKey = String(activeUserRef.current?.defaultCloset || '').trim();
-            const currentWishlistKey = String(
-              nextOverview.wishlistCloset?.closetKey ||
-                activeUserRef.current?.wishlistClosetKey ||
-                ''
-            ).trim();
-            const validClosetKeys = [
-              ...res.realClosets.map((c) => String(c?.closetKey || '').trim()).filter(Boolean),
-              ...(currentDefaultKey ? [currentDefaultKey] : []),
-              ...(currentWishlistKey ? [currentWishlistKey] : []),
-              'sample',
-            ];
             const prevMeta = closetsOverviewRef.current.realClosets.find(
               (c) => c.closetKey === currentActiveKey
             );
@@ -1362,15 +1418,15 @@ export default function App() {
                 !prevMeta?.isDefaultPersonal &&
                 (!prevMeta || prevMeta.closetType === 'shared')
             );
+            const nextOverview = purgeLostClosetsFromOverview(
+              res,
+              isActiveShared && !stillMember ? [currentActiveKey] : []
+            );
+            if (!nextOverview) return;
             if (isActiveShared && !stillMember) {
-              void purgeLostClosetsOfflineCache(validClosetKeys, [
-                ...prevRealClosetKeys,
-                currentActiveKey,
-              ]);
               handleSharedClosetAccessLost(currentActiveKey);
               return;
             }
-            void purgeLostClosetsOfflineCache(validClosetKeys, prevRealClosetKeys);
             setClosetsOverview(nextOverview);
           }
         )
@@ -1383,7 +1439,13 @@ export default function App() {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [authReady, isAuthenticatedMember, user?.id, handleSharedClosetAccessLost]);
+  }, [
+    authReady,
+    isAuthenticatedMember,
+    user?.id,
+    handleSharedClosetAccessLost,
+    purgeLostClosetsFromOverview,
+  ]);
 
   useEffect(() => {
     if (!isAuthenticatedMember || !activeCloset || activeCloset === 'sample') return undefined;
@@ -2945,7 +3007,15 @@ export default function App() {
           authToken: getStoredToken(),
           skipServerDelete,
         });
-        if (
+        if (pushResult?.markFailed) {
+          showToast(
+            tx(
+              langRef.current,
+              '이 기기에서 알림 숨김 상태를 저장하지 못했어요. 브라우저 설정에서 알림을 꺼 주세요.',
+              'Could not save alert privacy on this device. Please turn off notifications in browser settings.'
+            )
+          );
+        } else if (
           !skipServerDelete &&
           pushResult &&
           !pushResult.serverDeleted &&
@@ -3133,10 +3203,13 @@ export default function App() {
   const handleClosetsOverviewUpdated = useCallback(
     (nextOverview, switchToClosetKey) => {
       if (nextOverview?.realClosets) {
-        setClosetsOverview({
-          realClosets: nextOverview.realClosets,
-          wishlistCloset: nextOverview.wishlistCloset || closetsOverview.wishlistCloset,
-        });
+        const refreshed = purgeLostClosetsFromOverview(nextOverview);
+        setClosetsOverview(
+          refreshed || {
+            realClosets: nextOverview.realClosets,
+            wishlistCloset: nextOverview.wishlistCloset || closetsOverview.wishlistCloset,
+          }
+        );
       }
       if (switchToClosetKey) {
         accessLossHandledClosetRef.current = '';
@@ -3148,7 +3221,7 @@ export default function App() {
       }
       setRefreshKey((k) => k + 1);
     },
-    [closetsOverview.wishlistCloset, user?.id]
+    [closetsOverview.wishlistCloset, purgeLostClosetsFromOverview, user?.id]
   );
 
   const handleInviteAccepted = useCallback(
@@ -3156,10 +3229,13 @@ export default function App() {
       clearPendingInviteToken();
       setPendingInviteToken(null);
       if (res?.realClosets) {
-        setClosetsOverview({
-          realClosets: res.realClosets,
-          wishlistCloset: res.wishlistCloset || closetsOverview.wishlistCloset,
-        });
+        const refreshed = purgeLostClosetsFromOverview(res);
+        setClosetsOverview(
+          refreshed || {
+            realClosets: res.realClosets,
+            wishlistCloset: res.wishlistCloset || closetsOverview.wishlistCloset,
+          }
+        );
       }
       const nextKey = res?.closet?.closetKey;
       if (nextKey) {
@@ -3186,7 +3262,15 @@ export default function App() {
           : tx(lang, `${closetTitle}에 입장했어요.`, `Joined ${closetTitle}.`)
       );
     },
-    [appBasePath, closetsOverview.wishlistCloset, isEmbedMode, lang, showToast, user?.id]
+    [
+      appBasePath,
+      closetsOverview.wishlistCloset,
+      isEmbedMode,
+      lang,
+      purgeLostClosetsFromOverview,
+      showToast,
+      user?.id,
+    ]
   );
 
   const handleClosetUpdated = useCallback(() => {

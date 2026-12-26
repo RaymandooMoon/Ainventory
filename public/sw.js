@@ -236,22 +236,82 @@ self.addEventListener('fetch', (event) => {
 
 const PUSH_STATE_CACHE_NAME = 'ainvtry-push-state-v1';
 const PUSH_SIGNED_OUT_CACHE_KEY = '/__ainvtry_push_signed_out__';
+const PUSH_STATE_IDB_NAME = 'ainvtry_push_state_v1';
+const PUSH_STATE_IDB_STORE = 'state';
+const PUSH_STATE_IDB_KEY = 'signed_out';
 
-async function isPushSignedOut() {
+async function readPushSignedOutFromCache() {
+  if (typeof caches === 'undefined') return 'unavailable';
   try {
-    if (typeof caches === 'undefined') return false;
     const cache = await caches.open(PUSH_STATE_CACHE_NAME);
     const res = await cache.match(PUSH_SIGNED_OUT_CACHE_KEY);
-    if (!res) return false;
+    if (!res) return 'clear';
     try {
       const data = await res.json();
-      return Boolean(!data || data.signedOut !== false);
+      return !data || data.signedOut !== false ? 'marked' : 'clear';
     } catch {
-      return true;
+      return 'marked';
     }
   } catch {
-    return false;
+    return 'error';
   }
+}
+
+function readPushSignedOutFromIdb() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve('unavailable');
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(PUSH_STATE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(PUSH_STATE_IDB_STORE)) {
+          db.createObjectStore(PUSH_STATE_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        const done = (status) => {
+          try {
+            db.close();
+          } catch {
+            // ignore close error
+          }
+          resolve(status);
+        };
+        try {
+          const tx = db.transaction(PUSH_STATE_IDB_STORE, 'readonly');
+          const getReq = tx.objectStore(PUSH_STATE_IDB_STORE).get(PUSH_STATE_IDB_KEY);
+          getReq.onsuccess = () => {
+            const val = getReq.result;
+            if (!val) {
+              done('clear');
+              return;
+            }
+            done(typeof val !== 'object' || val.signedOut !== false ? 'marked' : 'clear');
+          };
+          getReq.onerror = () => done('error');
+          tx.onabort = () => done('error');
+        } catch {
+          done('error');
+        }
+      };
+      req.onerror = () => resolve('error');
+      req.onblocked = () => resolve('error');
+    } catch {
+      resolve('error');
+    }
+  });
+}
+
+async function isPushSignedOut() {
+  const [cacheStatus, idbStatus] = await Promise.all([
+    readPushSignedOutFromCache(),
+    readPushSignedOutFromIdb(),
+  ]);
+  if (cacheStatus === 'marked' || idbStatus === 'marked') return true;
+  if (cacheStatus === 'error' || idbStatus === 'error') return true;
+  if (cacheStatus === 'unavailable' && idbStatus === 'unavailable') return true;
+  return false;
 }
 
 self.addEventListener('push', (event) => {

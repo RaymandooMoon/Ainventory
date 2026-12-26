@@ -5,8 +5,8 @@ import { afterEach, describe, it } from 'node:test';
 import vm from 'node:vm';
 import { ApiError } from '../../src/utils/api.ts';
 import {
-  CLOSET_ACCESS_LOST_STORAGE_PREFIX,
   clearStoredRealClosetKey,
+  CLOSET_ACCESS_LOST_STORAGE_PREFIX,
   extractClosetKeyFromCacheKey,
   findLostClosetKeys,
   isCacheKeyForCloset,
@@ -15,6 +15,7 @@ import {
   isMixedOrUnscopedClosetCacheKey,
   listClosetCachePaths,
 } from '../../src/utils/closetAccessLoss.ts';
+import { setCurrentDeviceMemberId } from '../../src/services/deviceOwner.ts';
 import {
   captureOfflineAuthContext,
   enqueueOfflineMutation,
@@ -211,14 +212,152 @@ function createFakeIndexedDb(): FakeIdbHarness {
 
 const originalIndexedDb = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
 const originalWindow = (globalThis as { window?: unknown }).window;
+const originalLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+
+function createFakeLocalStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (k: string) => store.get(k) ?? null,
+    key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+  };
+}
+
+function createFailingDeleteIndexedDb(
+  seedHarness: FakeIdbHarness,
+  state: { failDeletes: boolean }
+): IDBFactory {
+  return {
+    open: () => {
+      const req: {
+        result: IDBDatabase | null;
+        onupgradeneeded: ((ev: Event) => void) | null;
+        onsuccess: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+        onblocked: ((ev: Event) => void) | null;
+      } = {
+        result: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => {
+        const baseDb = {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => ({}),
+          close: () => {},
+          transaction: (_names: string | string[], mode?: IDBTransactionMode) => {
+            if (mode === 'readwrite') {
+              const tx: {
+                oncomplete: ((ev: Event) => void) | null;
+                onerror: ((ev: Event) => void) | null;
+                onabort: ((ev: Event) => void) | null;
+                objectStore: () => Record<string, unknown>;
+              } = {
+                oncomplete: null,
+                onerror: null,
+                onabort: null,
+                objectStore: () => ({
+                  getAll: () => {
+                    const r: {
+                      result: unknown;
+                      onsuccess: ((ev: Event) => void) | null;
+                      onerror: ((ev: Event) => void) | null;
+                    } = { result: undefined, onsuccess: null, onerror: null };
+                    queueMicrotask(() => {
+                      r.result = seedHarness.listRows('kv_cache');
+                      r.onsuccess?.(new Event('success'));
+                      queueMicrotask(() => {
+                        if (state.failDeletes) {
+                          tx.onerror?.(new Event('error'));
+                        } else {
+                          tx.oncomplete?.(new Event('complete'));
+                        }
+                      });
+                    });
+                    return r;
+                  },
+                  delete: () => ({}),
+                  put: () => ({}),
+                  clear: () => {
+                    queueMicrotask(() => tx.oncomplete?.(new Event('complete')));
+                    return {};
+                  },
+                }),
+              };
+              return tx;
+            }
+            let pendingOps = 0;
+            let scheduledComplete = false;
+            const roTx: {
+              oncomplete: ((ev: Event) => void) | null;
+              onerror: ((ev: Event) => void) | null;
+              onabort: ((ev: Event) => void) | null;
+              objectStore: (storeName: string) => Record<string, unknown>;
+            } = {
+              oncomplete: null,
+              onerror: null,
+              onabort: null,
+              objectStore: (storeName: string) => ({
+                get: (key: IDBValidKey) => {
+                  pendingOps += 1;
+                  const r: {
+                    result: unknown;
+                    onsuccess: ((ev: Event) => void) | null;
+                    onerror: ((ev: Event) => void) | null;
+                  } = { result: undefined, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    r.result = seedHarness.listRows(storeName).find((row) => row.key === key);
+                    r.onsuccess?.(new Event('success'));
+                    pendingOps -= 1;
+                    if (pendingOps === 0 && !scheduledComplete) {
+                      scheduledComplete = true;
+                      queueMicrotask(() => roTx.oncomplete?.(new Event('complete')));
+                    }
+                  });
+                  return r;
+                },
+              }),
+            };
+            return roTx;
+          },
+        };
+        req.result = baseDb as unknown as IDBDatabase;
+        req.onsuccess?.(new Event('success'));
+      });
+      return req;
+    },
+    deleteDatabase: seedHarness.factory.deleteDatabase,
+  } as unknown as IDBFactory;
+}
 
 afterEach(async () => {
   await purgeAllLocalUserData();
+  setCurrentDeviceMemberId('guest');
   if (originalIndexedDb === undefined) {
     delete (globalThis as { indexedDB?: IDBFactory }).indexedDB;
   } else {
     Object.defineProperty(globalThis, 'indexedDB', {
       value: originalIndexedDb,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (originalLocalStorage === undefined) {
+    delete (globalThis as { localStorage?: Storage }).localStorage;
+  } else {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: originalLocalStorage,
       configurable: true,
       writable: true,
     });
@@ -560,25 +699,23 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
   it('purges lost background closets from App visibility overview even when the active closet is still valid', async () => {
     const repoRoot = path.resolve(import.meta.dirname, '../..');
     const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
-    const start = appSrc.indexOf("apiFetch('/closets')");
-    const marker = "    };\n    document.addEventListener('visibilitychange', onVisibilityChange);";
-    const end = appSrc.indexOf(marker, start);
-    assert.ok(start > 0 && end > start);
-    const snippet = appSrc.slice(start, end);
+    const helperStart = appSrc.indexOf('  const purgeLostClosetsFromOverview = useCallback(');
+    const helperEnd = appSrc.indexOf('\n  useEffect(() => {\n    if (!authReady || !isAuthenticatedMember) {', helperStart);
+    assert.ok(helperStart > 0 && helperEnd > helperStart);
+    const helperCode = `${appSrc.slice(helperStart, helperEnd)}\npurgeLostClosetsFromOverview`;
+
+    const visStart = appSrc.indexOf("    const onVisibilityChange = () => {");
+    const visMarker = "\n    document.addEventListener('visibilitychange', onVisibilityChange);";
+    const visEnd = appSrc.indexOf(visMarker, visStart);
+    assert.ok(visStart > 0 && visEnd > visStart);
+    const visCode = `${appSrc.slice(visStart, visEnd)}\nonVisibilityChange`;
 
     const purgeCalls: Array<{ valid: string[]; known: string[] }> = [];
     const accessLostCalls: string[] = [];
     const overviews: unknown[] = [];
-
-    vm.runInNewContext(snippet, {
-      apiFetch: async () => ({
-        realClosets: [{ closetKey: 'personal_a', closetType: 'personal', isDefaultPersonal: true }],
-        wishlistCloset: { closetKey: 'wishlist_u7' },
-      }),
-      cancelled: false,
+    const sharedCtx = {
+      useCallback: (fn: unknown) => fn,
       activeUserRef: { current: { id: 7, defaultCloset: 'personal_a', wishlistClosetKey: 'wishlist_u7' } },
-      expectedUserId: 7,
-      isEffectivelyOffline: () => false,
       closetsOverviewRef: {
         current: {
           realClosets: [
@@ -588,19 +725,34 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
           wishlistCloset: { closetKey: 'wishlist_u7' },
         },
       },
-      activeRealClosetKeyRef: { current: 'personal_a' },
       purgeLostClosetsOfflineCache: (valid: string[], known: string[]) => {
         purgeCalls.push({ valid: [...valid], known: [...known] });
         return Promise.resolve({ removedCount: 0, lostClosetKeys: [] });
       },
+    };
+    const purgeLostClosetsFromOverview = vm.runInNewContext(helperCode, sharedCtx);
+    const onVisibilityChange = vm.runInNewContext(visCode, {
+      ...sharedCtx,
+      document: { visibilityState: 'visible' },
+      isEffectivelyOffline: () => false,
+      lastVisibilityOverviewAtRef: { current: 0 },
+      apiFetch: async () => ({
+        realClosets: [{ closetKey: 'personal_a', closetType: 'personal', isDefaultPersonal: true }],
+        wishlistCloset: { closetKey: 'wishlist_u7' },
+      }),
+      cancelled: false,
+      expectedUserId: 7,
+      activeRealClosetKeyRef: { current: 'personal_a' },
+      purgeLostClosetsFromOverview,
       handleSharedClosetAccessLost: (k: string) => {
         accessLostCalls.push(k);
       },
       setClosetsOverview: (next: unknown) => {
         overviews.push(next);
       },
-    });
+    }) as () => void;
 
+    onVisibilityChange();
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(accessLostCalls.length, 0);
     assert.equal(overviews.length, 1);
@@ -610,5 +762,115 @@ describe('purgeLostClosetsOfflineCache and overview sync', () => {
         known: ['personal_a', 'shared_bg'],
       },
     ]);
+  });
+
+  it('runs the full lost-closet purge on initial overview fetch and on active 403/404 recovery', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '../..');
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.jsx'), 'utf8');
+
+    const loadStart = appSrc.indexOf('    const expectedUserId = user.id;\n    apiFetch(\'/closets\')');
+    const loadEnd = appSrc.indexOf('  }, [\n    authReady,\n    isAuthenticatedMember,', loadStart);
+    assert.ok(loadStart > 0 && loadEnd > loadStart);
+    const loadBlock = appSrc.slice(loadStart, loadEnd);
+    assert.match(loadBlock, /if \(!isEffectivelyOffline\(\) && !res\?\._fromOfflineCache && realClosets\.length > 0\)/);
+    assert.match(loadBlock, /purgeLostClosetsFromOverview\(res, \[activeRealClosetKeyRef\.current\]\)/);
+
+    const lossStart = appSrc.indexOf('  const handleSharedClosetAccessLost = useCallback(');
+    const lossEnd = appSrc.indexOf('    [appBasePath, isAuthenticatedMember, isEmbedMode, showToast]', lossStart);
+    assert.ok(lossStart > 0 && lossEnd > lossStart);
+    const lossBlock = appSrc.slice(lossStart, lossEnd);
+    assert.match(lossBlock, /purgeLostClosetsOfflineCache\(validClosetKeys, \[\.\.\.prevRealClosetKeys, lostClosetKey\]\)/);
+    assert.doesNotMatch(lossBlock, /purgeClosetOfflineCache\(/);
+  });
+
+  it('blocks reads of lost, mixed, and unscoped rows after a failed IDB delete and reload until the closet returns', async () => {
+    const fakeStorage = createFakeLocalStorage();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    const seed = createFakeIndexedDb();
+    setCurrentDeviceMemberId(42);
+    setOfflineUserScope('token_a');
+
+    seed.seedRow('kv_cache', {
+      key: '/garments?closet=shared_revoked',
+      data: { garments: [{ id: 10 }] },
+      userScope: 'token_a',
+      updatedAt: Date.now(),
+    });
+    seed.seedRow('kv_cache', {
+      key: '/garments?closet=all',
+      data: { garments: [{ id: 20 }] },
+      userScope: 'token_a',
+      updatedAt: Date.now(),
+    });
+    seed.seedRow('kv_cache', {
+      key: '/garments/42',
+      data: { garment: { id: 42 } },
+      userScope: 'token_a',
+      updatedAt: Date.now(),
+    });
+    seed.seedRow('kv_cache', {
+      key: '/garments?closet=personal_42',
+      data: { garments: [{ id: 30 }] },
+      userScope: 'token_a',
+      updatedAt: Date.now(),
+    });
+    seed.seedRow('kv_cache', {
+      key: '/closets',
+      data: { realClosets: [{ closetKey: 'personal_42' }] },
+      userScope: 'token_a',
+      updatedAt: Date.now(),
+    });
+
+    const idbState = { failDeletes: true };
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: createFailingDeleteIndexedDb(seed, idbState),
+      configurable: true,
+      writable: true,
+    });
+
+    const failedRes = await purgeLostClosetsOfflineCache(
+      ['personal_42', 'sample'],
+      ['personal_42', 'shared_revoked']
+    );
+    assert.deepEqual(failedRes.lostClosetKeys, ['shared_revoked']);
+    assert.equal(failedRes.removedCount, 0);
+
+    // Even though rows remain in IndexedDB, reads must refuse lost, mixed, and detail rows.
+    assert.equal(await readCachedResponse('/garments?closet=shared_revoked'), null);
+    assert.equal(await readCachedResponse('/garments?closet=all'), null);
+    assert.equal(await readCachedResponse('/garments/42'), null);
+    assert.deepEqual(await readCachedResponse('/garments?closet=personal_42'), { garments: [{ id: 30 }] });
+    assert.deepEqual(await readCachedResponse('/closets'), { realClosets: [{ closetKey: 'personal_42' }] });
+
+    // Simulate reload via fresh module import sharing localStorage and the same IndexedDB rows.
+    const reloadUrl = new URL('../../src/utils/offlineSync.ts?step2-reload=1', import.meta.url).href;
+    const reloaded = (await import(reloadUrl)) as {
+      readCachedResponse: typeof readCachedResponse;
+    };
+    setCurrentDeviceMemberId(42);
+    assert.equal(await reloaded.readCachedResponse('/garments?closet=shared_revoked'), null);
+    assert.equal(await reloaded.readCachedResponse('/garments?closet=all'), null);
+    assert.equal(await reloaded.readCachedResponse('/garments/42'), null);
+    assert.deepEqual(await reloaded.readCachedResponse('/garments?closet=personal_42'), { garments: [{ id: 30 }] });
+
+    // Now the delete succeeds AND the closet comes back in a later fresh overview.
+    idbState.failDeletes = false;
+    const recovered = await purgeLostClosetsOfflineCache(
+      ['personal_42', 'shared_revoked', 'sample'],
+      ['personal_42', 'shared_revoked']
+    );
+    assert.deepEqual(recovered.lostClosetKeys, []);
+    assert.deepEqual(await readCachedResponse('/garments?closet=shared_revoked'), { garments: [{ id: 10 }] });
+    assert.deepEqual(await readCachedResponse('/garments?closet=all'), { garments: [{ id: 20 }] });
+    // The failing double ends no other transaction, so the shared clean-up gets the complete one back.
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: seed.factory,
+      configurable: true,
+      writable: true,
+    });
   });
 });
