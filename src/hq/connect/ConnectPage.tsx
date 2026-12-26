@@ -181,7 +181,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   }, [waitingForHello, reloadConnect]);
 
   const requestKey = async () => {
-    if (state?.kind !== 'ready' || !agent || keyInFlightRef.current) return;
+    if (state?.kind !== 'ready' || !agent || keyInFlightRef.current || copyingCountRef.current > 0) return;
     const targetWorkspaceId = state.workspaceId;
     const targetAgentId = agent.id;
     const requestSeq = keyRequestSeqRef.current;
@@ -352,7 +352,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
             type="button"
             className="hq-connect-retry-btn"
             data-testid="hq-connect-key-retry"
-            disabled={issuingKey}
+            disabled={issuingKey || copyingSnippet}
             onClick={() => void requestKey()}
           >
             {t.retry}
@@ -366,7 +366,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
             type="button"
             className="hq-connect-btn is-ghost"
             data-testid="hq-connect-make-key"
-            disabled={issuingKey}
+            disabled={issuingKey || copyingSnippet}
             onClick={requestKey}
           >
             {t.makeKey}

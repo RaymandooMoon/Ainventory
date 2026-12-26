@@ -3,10 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setHqAgentCharacter } from '../../server/hq/hqAgentCharacter.js';
+import { recordHqAgentActivity } from '../../server/hq/hqAgentProgress.js';
 import { issueHqAgentToken } from '../../server/hq/hqAgentTokens.js';
 import { createHqApproval, decideHqApproval } from '../../server/hq/hqApprovals.js';
 import { deleteHqConnector, saveHqConnector } from '../../server/hq/hqConnectors.js';
+import { createHqMcpHandler } from '../../server/hq/hqMcp.js';
+import { recordHqUsage } from '../../server/hq/hqUsage.js';
 import { setAgentAppearance } from '../../server/hq/hqWorkspaceService.js';
+import { runHqUsageCollection } from '../../server/hq/usageCollectors/runUsageCollection.js';
 import { HQ_TEST_ENV, hqClient, mcpClient, startHqServer, toolCall } from './hqTestHarness.ts';
 import type { Json } from './hqTestHarness.ts';
 
@@ -17,6 +21,7 @@ const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
 function makePgMock(handlers: {
   get: (sql: string, args: unknown[]) => unknown;
   run: (sql: string, args: unknown[]) => { changes: number };
+  all?: (sql: string, args: unknown[]) => unknown[];
   beforeOp?: (sql: string, args: unknown[]) => Promise<void>;
 }) {
   const sqls: string[] = [];
@@ -54,7 +59,7 @@ function makePgMock(handlers: {
         async all(...args: unknown[]) {
           sqls.push(sql);
           ops.push({ sql, args, txId });
-          return [];
+          return handlers.all ? handlers.all(sql, args) : [];
         },
         async run(...args: unknown[]) {
           sqls.push(sql);
@@ -749,6 +754,261 @@ test('[UPM-HQ-02] workspace writes lock entitlements first on PostgreSQL, refuse
   await assert.rejects(saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeKey }, encEnv, now, { auditActor: 'usr_1' }), isWsNotFound);
   await assert.rejects(deleteHqConnector(pg.db, 'ws_1', 'con_missing', { auditActor: 'usr_1' }), isWsNotFound);
   assert.equal(pg.ops.slice(beforeMissing).some((op) => /^(INSERT|UPDATE|DELETE)\b/.test(op.sql)), false);
+});
+
+test('[UPM-HQ-02] MCP proposal, usage, approval, progress and collector writes lock workspace first on PostgreSQL and skip/refuse missing rows', async () => {
+  const now = new Date('2026-12-26T00:00:00.000Z');
+  const encEnv: Record<string, string | undefined> = { HQ_CREDENTIAL_ENC_KEY: 'a'.repeat(64) };
+  const fakeOpenAiKey = ['sk', 'admin', 'C'.repeat(30)].join('-');
+  const fakeAnthropicKey = ['sk', 'ant', 'admin01', 'D'.repeat(30)].join('-');
+  const token = `hqa_${'t'.repeat(43)}`;
+  const liveWorkspaces = new Set<string>(['ws_1', 'ws_2']);
+  const liveAgents = new Set<string>(['agt_1']);
+  const connectors = new Map<string, Json>();
+  const usageRows = new Map<string, Json>();
+  const progressRows = new Map<string, Json>();
+  const approvals = new Map<string, Json>();
+  const audits: Array<{ workspaceId: string; actor: string; action: string }> = [];
+  const lastPolled: Array<{ id: string; workspaceId: string; at: string }> = [];
+
+  const pg = makePgMock({
+    get: (sql, args) => {
+      if (sql.includes('FROM hq_entitlements')) {
+        return liveWorkspaces.has(String(args[0])) ? { workspace_id: args[0] } : undefined;
+      }
+      if (sql.includes('FROM hq_agent_tokens t JOIN hq_agents a')) {
+        return args[0] === sha256(token)
+          ? {
+              agent_id: 'agt_1',
+              workspace_id: 'ws_1',
+              last_used_at: new Date().toISOString(),
+              display_name: 'Claude',
+              tool_kind: 'claude',
+              appearance_json: null,
+            }
+          : undefined;
+      }
+      if (sql.includes('FROM rate_limit_buckets')) {
+        return { window_start_ms: 0, count: 1, expires_at_ms: Date.now() + 60_000 };
+      }
+      if (sql.includes('FROM hq_agents WHERE id = ? AND workspace_id = ?')) {
+        return liveAgents.has(String(args[0])) && args[1] === 'ws_1' ? { id: args[0] } : undefined;
+      }
+      if (sql.includes('SELECT COUNT(*)')) {
+        return { n: [...approvals.values()].filter((r) => r.workspace_id === args[0] && r.agent_id === args[1] && r.status === 'pending').length };
+      }
+      if (sql.includes('FROM hq_approvals WHERE id = ?')) {
+        return approvals.get(String(args[0]));
+      }
+      if (sql.includes('FROM hq_connector_credentials WHERE id = ? AND workspace_id = ?')) {
+        const row = connectors.get(String(args[0]));
+        return row && row.workspace_id === args[1] ? { ...row } : undefined;
+      }
+      if (sql.includes('FROM hq_connector_credentials WHERE id = ?')) {
+        return connectors.get(String(args[0]));
+      }
+      return undefined;
+    },
+    all: (sql) => {
+      if (sql.includes('FROM hq_connector_credentials')) {
+        return [...connectors.values()].map((r) => ({ ...r }));
+      }
+      return [];
+    },
+    run: (sql, args) => {
+      if (sql.startsWith('INSERT INTO hq_approvals')) {
+        approvals.set(String(args[0]), {
+          id: args[0],
+          workspace_id: args[1],
+          agent_id: args[2],
+          title: args[3],
+          detail: args[4],
+          status: 'pending',
+          decision_note: null,
+          created_at: args[5],
+          decided_at: null,
+        });
+      } else if (sql.startsWith('INSERT INTO hq_audit_log')) {
+        audits.push({ workspaceId: String(args[1]), actor: String(args[2]), action: String(args[3]) });
+      } else if (sql.startsWith('INSERT INTO hq_agent_progress')) {
+        progressRows.set(String(args[0]), { workspace_id: args[1], tasks_total: args[2] });
+      } else if (sql.startsWith('INSERT INTO hq_usage_daily')) {
+        usageRows.set(`${String(args[0])}:${String(args[1])}:${String(args[2])}:${String(args[3])}`, { tokensIn: args[4] });
+      } else if (sql.startsWith('INSERT INTO hq_connector_credentials')) {
+        connectors.set(String(args[0]), {
+          id: args[0],
+          workspace_id: args[1],
+          provider: args[2],
+          ciphertext: args[3],
+          masked_prefix: args[4],
+          created_at: args[5],
+          last_polled_at: null,
+        });
+      } else if (sql.startsWith('UPDATE hq_connector_credentials SET last_polled_at')) {
+        lastPolled.push({ id: String(args[1]), workspaceId: String(args[2]), at: String(args[0]) });
+      }
+      return { changes: 1 };
+    },
+  });
+
+  const handler = createHqMcpHandler(pg.db, { env: {} });
+  const callMcp = async (tool: string, args: Json) => {
+    let statusCode = 200;
+    let body: Json = {};
+    const req = {
+      headers: { authorization: `Bearer ${token}` },
+      ip: '127.0.0.1',
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } },
+    };
+    const res = {
+      set() {
+        return this;
+      },
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(payload: Json) {
+        body = payload;
+        return this;
+      },
+      end() {
+        return this;
+      },
+    };
+    await handler(req as never, res as never, (err: unknown) => {
+      throw err;
+    });
+    return { statusCode, body };
+  };
+
+  const checkLockedAgentTx = (
+    startIdx: number,
+    writePrefix: string,
+    opts: { action?: string; expectProgress?: boolean } = {}
+  ) => {
+    const slice = pg.ops.slice(startIdx);
+    const locks = slice.filter((op) => /\bFOR UPDATE\b/i.test(op.sql));
+    assert.ok(locks.length >= 2, `expected workspace + agent locks for ${writePrefix}`);
+    assert.match(locks[0].sql, /FROM hq_entitlements\b/);
+    assert.match(locks[1].sql, /FROM hq_agents\b/);
+    assert.notEqual(locks[0].txId, null);
+    assert.equal(locks[1].txId, locks[0].txId);
+    const writeOp = slice.find((op) => op.sql.startsWith(writePrefix));
+    assert.ok(writeOp, `expected ${writePrefix}`);
+    assert.equal(writeOp.txId, locks[0].txId);
+    if (opts.action) {
+      const auditOp = slice.find((op) => op.sql.startsWith('INSERT INTO hq_audit_log') && op.args[3] === opts.action);
+      assert.ok(auditOp, `expected audit ${opts.action}`);
+      assert.equal(auditOp.txId, writeOp.txId);
+      assert.equal(auditOp.args[2], 'agt_1');
+    }
+    if (opts.expectProgress) {
+      const progOp = slice.find((op) => op.sql.startsWith('INSERT INTO hq_agent_progress'));
+      assert.ok(progOp, `expected progress write for ${writePrefix}`);
+      assert.equal(progOp.txId, writeOp.txId);
+    }
+  };
+
+  let start = pg.ops.length;
+  const proposed = await callMcp('office_choose_appearance', { appearance: LOOK, reason: 'Calm' });
+  assert.equal(proposed.statusCode, 200);
+  assert.equal(Boolean(proposed.body.result?.isError), false);
+  checkLockedAgentTx(start, 'UPDATE hq_agents', { action: 'appearance.propose', expectProgress: true });
+
+  start = pg.ops.length;
+  const reported = await callMcp('office_report_usage', { tokensIn: 12, tokensOut: 4 });
+  assert.equal(reported.statusCode, 200);
+  assert.equal(Boolean(reported.body.result?.isError), false);
+  checkLockedAgentTx(start, 'INSERT INTO hq_usage_daily', { expectProgress: true });
+
+  start = pg.ops.length;
+  const requested = await callMcp('office_request_approval', { title: 'Ship', detail: 'OK' });
+  assert.equal(requested.statusCode, 200);
+  assert.equal(Boolean(requested.body.result?.isError), false);
+  checkLockedAgentTx(start, 'INSERT INTO hq_approvals', { action: 'approval.request', expectProgress: true });
+
+  start = pg.ops.length;
+  assert.equal(await recordHqAgentActivity(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', task: true }, now), true);
+  checkLockedAgentTx(start, 'INSERT INTO hq_agent_progress', { expectProgress: true });
+
+  assert.deepEqual(audits.map((a) => a.action), ['appearance.propose', 'approval.request']);
+  assert.equal(progressRows.get('agt_1')?.workspace_id, 'ws_1');
+
+  // Missing agent: refuse or skip with zero hq_* writes.
+  liveAgents.delete('agt_1');
+  const isAgentNotFound = (err: { code?: string; status?: number }) => err.code === 'HQ_AGENT_NOT_FOUND' && err.status === 404;
+  start = pg.ops.length;
+  assert.equal((await callMcp('office_choose_appearance', { appearance: LOOK, reason: 'Calm' })).body.result?.content?.[0]?.text, 'HQ_AGENT_NOT_FOUND');
+  assert.equal((await callMcp('office_report_usage', { tokensIn: 1, tokensOut: 1 })).body.result?.content?.[0]?.text, 'HQ_AGENT_NOT_FOUND');
+  assert.equal((await callMcp('office_request_approval', { title: 'Late' })).body.result?.content?.[0]?.text, 'HQ_AGENT_NOT_FOUND');
+  await assert.rejects(recordHqUsage(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', source: 'self_report' }, { tokensIn: 1, tokensOut: 1 }, now, { recordActivity: true }), isAgentNotFound);
+  assert.equal(await recordHqAgentActivity(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', task: true }, now), false);
+  assert.equal(pg.ops.slice(start).some((op) => /^(INSERT|UPDATE|DELETE)\s+(?:INTO\s+)?hq_/i.test(op.sql)), false);
+
+  // Missing workspace: refuse or skip with zero hq_* writes.
+  liveAgents.add('agt_1');
+  liveWorkspaces.delete('ws_1');
+  const isWsNotFound = (err: { code?: string; status?: number }) => err.code === 'HQ_WORKSPACE_NOT_FOUND' && err.status === 404;
+  start = pg.ops.length;
+  assert.equal((await callMcp('office_choose_appearance', { appearance: LOOK, reason: 'Calm' })).body.result?.content?.[0]?.text, 'HQ_WORKSPACE_NOT_FOUND');
+  assert.equal((await callMcp('office_report_usage', { tokensIn: 1, tokensOut: 1 })).body.result?.content?.[0]?.text, 'HQ_WORKSPACE_NOT_FOUND');
+  assert.equal((await callMcp('office_request_approval', { title: 'Late' })).body.result?.content?.[0]?.text, 'HQ_WORKSPACE_NOT_FOUND');
+  await assert.rejects(createHqApproval(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', title: 'Late' }, now, { auditActor: 'agt_1', recordActivity: true }), isWsNotFound);
+  await assert.rejects(recordHqUsage(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', source: 'self_report' }, { tokensIn: 1, tokensOut: 1 }, now, { recordActivity: true }), isWsNotFound);
+  assert.equal(await recordHqAgentActivity(pg.db, { workspaceId: 'ws_1', agentId: 'agt_1', task: true }, now), false);
+  assert.equal(pg.ops.slice(start).some((op) => /^(INSERT|UPDATE|DELETE)\s+(?:INTO\s+)?hq_/i.test(op.sql)), false);
+
+  // Usage collector: outside call runs before any lock; deleted workspace or connector writes nothing and does not stop others.
+  liveWorkspaces.add('ws_1');
+  const c1 = await saveHqConnector(pg.db, 'ws_1', { provider: 'openai', adminKey: fakeOpenAiKey }, encEnv, now);
+  const c2 = await saveHqConnector(pg.db, 'ws_2', { provider: 'anthropic', adminKey: fakeAnthropicKey }, encEnv, now);
+  usageRows.clear();
+  start = pg.ops.length;
+  let sawLockBeforeOpenAiFetch = false;
+  const collectors = {
+    openai: async () => {
+      sawLockBeforeOpenAiFetch = pg.ops.slice(start).some((op) => /\bFOR UPDATE\b/i.test(op.sql));
+      liveWorkspaces.delete('ws_1');
+      return [{ day: '2026-12-25', tokensIn: 9, tokensOut: 1, costUsd: 0.1, errors: 0 }];
+    },
+    anthropic: async () => [{ day: '2026-12-25', tokensIn: 5, tokensOut: 2, costUsd: 0.2, errors: 0 }],
+  };
+  const summary = await runHqUsageCollection(pg.db, { env: encEnv, now, collectors: collectors as never });
+  assert.equal(sawLockBeforeOpenAiFetch, false);
+  assert.equal(summary.connectors, 2);
+  assert.equal(summary.rows, 1);
+  assert.equal(summary.failures.length, 0);
+  assert.deepEqual([...usageRows.keys()], ['ws_2:connector:anthropic:2026-12-25:anthropic']);
+  assert.deepEqual(lastPolled.map((p) => [p.id, p.workspaceId]), [[c2.id, 'ws_2']]);
+  const ws2Slice = pg.ops.slice(start);
+  const ws2Locks = ws2Slice.filter((op) => /\bFOR UPDATE\b/i.test(op.sql) && String(op.args[0]) !== 'ws_1');
+  assert.equal(ws2Locks.length, 2);
+  assert.match(ws2Locks[0].sql, /FROM hq_entitlements\b/);
+  assert.match(ws2Locks[1].sql, /FROM hq_connector_credentials\b/);
+  assert.equal(ws2Locks[1].txId, ws2Locks[0].txId);
+  const ws2UsageOp = ws2Slice.find((op) => op.sql.startsWith('INSERT INTO hq_usage_daily'));
+  const ws2PollOp = ws2Slice.find((op) => op.sql.startsWith('UPDATE hq_connector_credentials SET last_polled_at'));
+  assert.equal(ws2UsageOp?.txId, ws2Locks[0].txId);
+  assert.equal(ws2PollOp?.txId, ws2Locks[0].txId);
+
+  // Deleting the connector row during the outside call writes nothing and records no error.
+  connectors.delete(c1.id);
+  start = pg.ops.length;
+  const skipped = await runHqUsageCollection(pg.db, {
+    env: encEnv,
+    now,
+    collectors: {
+      anthropic: async () => {
+        connectors.delete(c2.id);
+        return [{ day: '2026-12-26', tokensIn: 99, tokensOut: 1, costUsd: 0, errors: 0 }];
+      },
+    } as never,
+  });
+  assert.equal(skipped.connectors, 1);
+  assert.equal(skipped.rows, 0);
+  assert.equal(skipped.failures.length, 0);
+  assert.equal(pg.ops.slice(start).some((op) => /^(INSERT|UPDATE|DELETE)\s+(?:INTO\s+)?hq_/i.test(op.sql)), false);
 });
 
 test('[UPM-HQ-02] pending approvals list covers workspace capacity while keeping the history limit at 100', async () => {

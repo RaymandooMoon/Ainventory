@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { appendHqAudit } from './hqAuditLog.js';
+import { upsertHqAgentActivity } from './hqAgentProgress.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HQ_BETA_DEFAULTS } from './hqEntitlements.js';
 import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
@@ -39,7 +40,18 @@ export function toApproval(row) {
   };
 }
 
-export async function createHqApproval(db, { workspaceId, agentId, title, detail }, now = new Date()) {
+/**
+ * @param {any} db
+ * @param {{ workspaceId: string, agentId: string, title: unknown, detail?: unknown }} input
+ * @param {Date} [now]
+ * @param {{ auditActor?: string | null, recordActivity?: boolean }} [options]
+ */
+export async function createHqApproval(
+  db,
+  { workspaceId, agentId, title, detail },
+  now = new Date(),
+  { auditActor = null, recordActivity = false } = {}
+) {
   await ensureHqSchema(db);
   const cleanTitle = clean(title, 140);
   if (!cleanTitle) throw new HqError('HQ_APPROVAL_TITLE_REQUIRED', 400);
@@ -60,7 +72,19 @@ export async function createHqApproval(db, { workspaceId, agentId, title, detail
         "INSERT INTO hq_approvals (id, workspace_id, agent_id, title, detail, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)"
       )
       .run(id, workspaceId, agentId, cleanTitle, cleanDetail, at);
-    return toApproval(await tx.prepare('SELECT * FROM hq_approvals WHERE id = ?').get(id));
+    const approval = toApproval(await tx.prepare('SELECT * FROM hq_approvals WHERE id = ?').get(id));
+    if (auditActor) {
+      await appendHqAudit(
+        tx,
+        { workspaceId, actor: auditActor, action: 'approval.request', meta: { approvalId: approval.id } },
+        now,
+        { ensureSchema: false }
+      );
+    }
+    if (recordActivity) {
+      await upsertHqAgentActivity(tx, { workspaceId, agentId, task: true }, now);
+    }
+    return approval;
   });
 }
 
