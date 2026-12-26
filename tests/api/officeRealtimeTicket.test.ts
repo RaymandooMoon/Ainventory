@@ -47,7 +47,7 @@ test('[UPM-HQ-03] with realtime on, office events go to the office room and read
     assert.equal(json.realtime, true);
     assert.equal(json.url, 'wss://rt.example/ws');
     const verdict = await verifyHqRealtimeTicket(KEY, json.ticket);
-    assert.equal(verdict.claims?.workspaceId, 'office_invtry-hq');
+    assert.equal(verdict.claims?.workspaceId, 'officeview2_invtry-hq');
 
     const ev = await fetch(`${office.base}/tenants/invtry-hq/events`, {
       method: 'POST',
@@ -56,7 +56,7 @@ test('[UPM-HQ-03] with realtime on, office events go to the office room and read
     });
     assert.equal(ev.status, 202);
     await new Promise((r) => setTimeout(r, 50));
-    const toRoom = office.published.filter(([url]) => url === 'https://rt.example/internal/workspaces/office_invtry-hq/events');
+    const toRoom = office.published.filter(([url]) => url === 'https://rt.example/internal/workspaces/officeview2_invtry-hq/events');
     assert.ok(toRoom.length >= 1, 'the office event reached the Durable Object room');
     assert.equal(JSON.parse(toRoom[0][1]).type, 'office.event');
   } finally {

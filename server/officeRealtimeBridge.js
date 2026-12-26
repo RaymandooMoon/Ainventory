@@ -1,6 +1,9 @@
 /**
  * /dev office realtime on the same Durable Object layer as Mooncrew
- * (workers/hq-realtime). One room per office tenant, id `office_<tenantId>`.
+ * (workers/hq-realtime). Two rooms per office tenant: `officeview2_<tenantId>` for
+ * view-only readers and `officeprivate_<tenantId>` for readers of private rooms.
+ * The former `office_<tenantId>` room replays up to 200 old events in full, so nothing
+ * issues tickets for it or publishes to it any more.
  *
  * - publish(): every office SSE broadcast is also signed and sent to the room,
  *   so every Cloud Run instance and every open tab sees it (the in-memory SSE
@@ -30,8 +33,9 @@ export const OFFICE_REALTIME_MAX_DATA_BYTES = 3500;
 const TENANT_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
 const encoder = new TextEncoder();
 
+/** Room for view-only readers. Change the number whenever older events must not be replayed. */
 export function officeRoomId(tenantId) {
-  return `office_${tenantId}`;
+  return `officeview2_${tenantId}`;
 }
 
 /** Room for readers who may see private rooms. It gets every event in full. */
