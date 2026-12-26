@@ -56,7 +56,7 @@ import {
 } from '../pendingStorageDeletionService.js';
 import { resolveVtonCacheOwnerPrefix } from '../vtonService.js';
 
-const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'wear_credits', 'shopping_checks', 'packing_lists'];
+const CLOSET_PURGE_TABLES = ['garments', 'outfits', 'wear_logs', 'shopping_checks', 'packing_lists'];
 
 const PIPA_OPTIONAL_USER_TABLES = [
   'capture_proof_challenges',

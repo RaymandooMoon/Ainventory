@@ -149,24 +149,29 @@ function haveDifferentDates(prevCredits, desiredCredits) {
 
 async function insertWearCredits(db, credits) {
   if (!Array.isArray(credits) || credits.length === 0) return;
-  /** @type {Map<string, { closetOwner: string, kind: 'g' | 'o', id: number, date: string, count: number }>} */
+  /** @type {Map<string, { kind: 'g' | 'o', id: number, date: string, count: number }>} */
   const grouped = new Map();
   for (const c of credits) {
-    const closetOwner = String(c.closetOwner || '').trim();
+    if (c.kind !== 'g' && c.kind !== 'o') continue;
     const date = normalizeIsoDate(c.date);
-    if (!closetOwner || !date || !Number.isSafeInteger(c.id) || c.id <= 0) continue;
-    const key = `${closetOwner}::${c.kind}::${c.id}::${date}`;
+    if (!date || !Number.isSafeInteger(c.id) || c.id <= 0) continue;
+    const key = `${c.kind}::${c.id}::${date}`;
     const existing = grouped.get(key);
     if (existing) existing.count += 1;
-    else grouped.set(key, { closetOwner, kind: c.kind, id: c.id, date, count: 1 });
+    else grouped.set(key, { kind: c.kind, id: c.id, date, count: 1 });
   }
   if (grouped.size === 0) return;
   const stmt = db.prepare(
-    `INSERT INTO wear_credits (closet_owner, target_kind, target_id, worn_date, credit_count)
-     VALUES (?, ?, ?, ?, ?)`
+    `INSERT INTO wear_credits (garment_id, outfit_id, worn_date, credit_count)
+     VALUES (?, ?, ?, ?)`
   );
   for (const row of grouped.values()) {
-    await stmt.run(row.closetOwner, row.kind, row.id, row.date, row.count);
+    await stmt.run(
+      row.kind === 'g' ? row.id : null,
+      row.kind === 'o' ? row.id : null,
+      row.date,
+      row.count
+    );
   }
 }
 
@@ -254,17 +259,18 @@ async function resolveCountedWearsForLogRow(db, row, garmentOwnerMap, outfitOwne
 
 async function addWearCreditsToScanMaps(db, targetKind, targetIds, countMap, maxMap) {
   const cleanIds = dedupePositiveIntIds(Array.from(targetIds));
+  const idCol = targetKind === 'g' ? 'garment_id' : 'outfit_id';
   const chunkSize = 200;
   for (let i = 0; i < cleanIds.length; i += chunkSize) {
     const chunk = cleanIds.slice(i, i + chunkSize);
     const placeholders = chunk.map(() => '?').join(', ');
     const rows = await db
       .prepare(
-        `SELECT target_id, worn_date, credit_count
+        `SELECT ${idCol} AS target_id, worn_date, credit_count
          FROM wear_credits
-         WHERE target_kind = ? AND target_id IN (${placeholders})`
+         WHERE ${idCol} IN (${placeholders})`
       )
-      .all(targetKind, ...chunk);
+      .all(...chunk);
     for (const row of rows) {
       const id = Number(row.target_id);
       const cnt = Math.max(0, Number(row.credit_count || 0));
@@ -505,7 +511,7 @@ export async function getGarmentWearSummary(db, garmentId) {
     .prepare(
       `SELECT worn_date, credit_count
        FROM wear_credits
-       WHERE target_kind = 'g' AND target_id = ?`
+       WHERE garment_id = ?`
     )
     .all(gid);
   for (const row of creditRows) {
@@ -602,7 +608,7 @@ export async function preserveWearCreditsBeforePurge(db, closetsToPurge) {
   const outfitOwnerMap = await loadEntityOwners(db, 'outfits', outfitIds);
   const writeCache = new Map();
 
-  /** @type {Array<{ closetOwner: string, kind: 'g' | 'o', id: number, date: string }>} */
+  /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
   const creditsToKeep = [];
   for (const row of rows) {
     const credits = await resolveCountedWearsForLogRow(
@@ -615,7 +621,7 @@ export async function preserveWearCreditsBeforePurge(db, closetsToPurge) {
     for (const c of credits) {
       const owner = c.kind === 'g' ? garmentOwnerMap.get(c.id) : outfitOwnerMap.get(c.id);
       if (!owner || purgeSet.has(owner)) continue;
-      creditsToKeep.push({ closetOwner: owner, kind: c.kind, id: c.id, date: c.date });
+      creditsToKeep.push({ kind: c.kind, id: c.id, date: c.date });
     }
   }
   await insertWearCredits(db, creditsToKeep);
@@ -706,7 +712,7 @@ export async function reconcileCalendarMutationStatsInTx(
 
   /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
   const appliedCredits = [];
-  /** @type {Array<{ closetOwner: string, kind: 'g' | 'o', id: number, date: string }>} */
+  /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
   const frozenCreditsToInsert = [];
   /** @type {Map<number, number>} */
   const garmentDeltas = new Map();
@@ -753,7 +759,7 @@ export async function reconcileCalendarMutationStatsInTx(
       appliedCredits.push(...prevForEntity);
       if (!nextLog && prevForEntity.length > 0) {
         for (const c of prevForEntity) {
-          frozenCreditsToInsert.push({ closetOwner: owner, kind, id, date: c.date });
+          frozenCreditsToInsert.push({ kind, id, date: c.date });
         }
       }
       const changed =
@@ -815,10 +821,10 @@ export async function reconcileCalendarMutationStatsInTx(
       skippedOwners: lateSkippedOutfits,
     });
     if (lateSkippedGarments.size > 0 || lateSkippedOutfits.size > 0) {
-      /** @type {Array<{ closetOwner: string, kind: 'g' | 'o', id: number, date: string }>} */
+      /** @type {Array<{ kind: 'g' | 'o', id: number, date: string }>} */
       const lateFrozenForDelete = [];
       const revertLate = (kind, skippedMap, skippedList) => {
-        for (const [id, currentOwner] of skippedMap.entries()) {
+        for (const id of skippedMap.keys()) {
           if (!skippedList.includes(id)) skippedList.push(id);
           for (let i = appliedCredits.length - 1; i >= 0; i -= 1) {
             if (appliedCredits[i].kind === kind && appliedCredits[i].id === id) {
@@ -827,9 +833,9 @@ export async function reconcileCalendarMutationStatsInTx(
           }
           const prevForEntity = prevByEntity.get(`${kind}:${id}`) || [];
           appliedCredits.push(...prevForEntity);
-          if (!nextLog && currentOwner && prevForEntity.length > 0) {
+          if (!nextLog && prevForEntity.length > 0) {
             for (const c of prevForEntity) {
-              lateFrozenForDelete.push({ closetOwner: currentOwner, kind, id, date: c.date });
+              lateFrozenForDelete.push({ kind, id, date: c.date });
             }
           }
         }

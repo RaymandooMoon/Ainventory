@@ -597,21 +597,21 @@ describe('Access checked when the answer is given', () => {
     assert.equal(await db.prepare('SELECT id FROM wear_logs WHERE id = ?').get(editorPost2.json.id), undefined);
     const frozenAfterViewerDel = (await db
       .prepare(
-        `SELECT * FROM wear_credits WHERE target_kind = 'g' AND target_id = ? AND worn_date = '2026-12-17'`
+        `SELECT * FROM wear_credits WHERE garment_id = ? AND worn_date = '2026-12-17'`
       )
       .all(statsGarmentId)) as Array<{
-      closet_owner: string;
-      target_kind: string;
-      target_id: number;
+      garment_id: number | null;
+      outfit_id: number | null;
       worn_date: string;
       credit_count: number;
     }>;
     assert.equal(frozenAfterViewerDel.length, 1);
-    assert.equal(frozenAfterViewerDel[0].closet_owner, sharedClosetKey);
+    assert.equal(Number(frozenAfterViewerDel[0].garment_id), statsGarmentId);
+    assert.equal(frozenAfterViewerDel[0].outfit_id, null);
     assert.equal(Number(frozenAfterViewerDel[0].credit_count), 1);
     assert.deepEqual(
       Object.keys(frozenAfterViewerDel[0]).sort(),
-      ['closet_owner', 'created_at', 'credit_count', 'id', 'target_id', 'target_kind', 'worn_date']
+      ['created_at', 'credit_count', 'garment_id', 'id', 'outfit_id', 'worn_date']
     );
     const lifeAfterViewerDel = await api('GET', `/garments/${statsGarmentId}/life`, owner.token);
     assert.equal((lifeAfterViewerDel.json.wear as { days: number; logs: number; firstDate: string | null }).days, 2);
@@ -754,11 +754,12 @@ describe('Access checked when the answer is given', () => {
     assert.equal(delOutfitOnlyAfterLeave.json.wearCountSkipped, true);
     const frozenOutfitCredit = (await db
       .prepare(
-        `SELECT closet_owner, credit_count FROM wear_credits WHERE target_kind = 'o' AND target_id = ? AND worn_date = '2026-12-13'`
+        `SELECT outfit_id, garment_id, credit_count FROM wear_credits WHERE outfit_id = ? AND worn_date = '2026-12-13'`
       )
-      .get(sharedOutfitId)) as { closet_owner: string; credit_count: number } | undefined;
+      .get(sharedOutfitId)) as { outfit_id: number; garment_id: number | null; credit_count: number } | undefined;
     assert.ok(frozenOutfitCredit);
-    assert.equal(frozenOutfitCredit.closet_owner, sharedClosetKey);
+    assert.equal(Number(frozenOutfitCredit.outfit_id), sharedOutfitId);
+    assert.equal(frozenOutfitCredit.garment_id, null);
     assert.equal(Number(frozenOutfitCredit.credit_count), 1);
     assert.equal(Number(((await db.prepare('SELECT wear_count FROM outfits WHERE id = ?').get(sharedOutfitId)) as { wear_count: number }).wear_count), 2);
 
@@ -899,41 +900,39 @@ describe('Access checked when the answer is given', () => {
       { o: outfitAId, d: '2026-12-16' },
     ]);
 
-    // 2. Account deletion removes personal closet credits and leaves surviving closet credits with no member id
+    // 2. Account deletion cascades personal garment credits and leaves surviving garment/outfit credits with no closet or member column
     await db
       .prepare(
-        `INSERT INTO wear_credits (closet_owner, target_kind, target_id, worn_date, credit_count)
-         VALUES (?, 'g', ?, '2026-12-10', 1)`
+        `INSERT INTO wear_credits (garment_id, outfit_id, worn_date, credit_count)
+         VALUES (?, NULL, '2026-12-10', 1)`
       )
-      .run(tempMember.defaultCloset, gBId);
+      .run(gBId);
     const delAccount = await api('DELETE', '/auth/account', tempMember.token, {
       confirmPermanentDelete: true,
     });
     assert.equal(delAccount.status, 200);
 
     const personalCreditsAfterDel = (await db
-      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE closet_owner = ?')
-      .get(tempMember.defaultCloset)) as { cnt: number };
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE garment_id = ? OR outfit_id = ?')
+      .get(gBId, outfitBId)) as { cnt: number };
     assert.equal(Number(personalCreditsAfterDel.cnt), 0);
 
     const keptOwnerCredits = (await db
       .prepare(
-        `SELECT * FROM wear_credits WHERE closet_owner = ? AND target_id IN (?, ?) AND worn_date = '2026-12-16'`
+        `SELECT * FROM wear_credits WHERE (garment_id = ? OR outfit_id = ?) AND worn_date = '2026-12-16'`
       )
-      .all(sharedClosetKey, gAId, outfitAId)) as Array<{
-      closet_owner: string;
-      target_kind: string;
-      target_id: number;
+      .all(gAId, outfitAId)) as Array<{
+      garment_id: number | null;
+      outfit_id: number | null;
       worn_date: string;
       credit_count: number;
     }>;
     assert.equal(keptOwnerCredits.length, 2);
     for (const row of keptOwnerCredits) {
-      assert.equal(row.closet_owner, sharedClosetKey);
       assert.equal(Number(row.credit_count), 1);
       assert.deepEqual(
         Object.keys(row).sort(),
-        ['closet_owner', 'created_at', 'credit_count', 'id', 'target_id', 'target_kind', 'worn_date']
+        ['created_at', 'credit_count', 'garment_id', 'id', 'outfit_id', 'worn_date']
       );
     }
     const lifeAfterMemberDel = await api('GET', `/garments/${gAId}/life`, owner.token);
@@ -1013,9 +1012,115 @@ describe('Access checked when the answer is given', () => {
     assert.equal((await readGarment(gNId)).last_worn_date, null);
     assert.equal(Number((await readOutfit(oNId)).wear_count), 0);
     const nCredits = (await db
-      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE closet_owner = ?')
-      .get(normalMember.defaultCloset)) as { cnt: number };
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE garment_id = ? OR outfit_id = ?')
+      .get(gNId, oNId)) as { cnt: number };
     assert.equal(Number(nCredits.cnt), 0);
+  });
+
+  it('keeps wear credits with a reclaimed garment after old closet purge and removes them only on hard delete', async () => {
+    const tempOwner = await createMember('ac6_owner', 'ac6_owner@example.com');
+    const reclaimer = await createMember('ac6_reclaimer', 'ac6_reclaimer@example.com');
+    const logger = await createMember('ac6_logger', 'ac6_logger@example.com');
+
+    const tempShared = await api('POST', '/closets', tempOwner.token, { name: 'AC6 임시 공유 옷장' });
+    assert.equal(tempShared.status, 201);
+    const tempClosetKey = String((tempShared.json.closet as { closetKey: string }).closetKey);
+    await joinSharedCloset(tempOwner, reclaimer, tempClosetKey);
+    await setSharedRole(reclaimer.id, tempClosetKey, 'editor');
+    await joinSharedCloset(tempOwner, logger, tempClosetKey);
+    await setSharedRole(logger.id, tempClosetKey, 'editor');
+
+    const movedGarmentRes = await api('POST', '/garments', reclaimer.token, {
+      closet_owner: tempClosetKey,
+      name: 'AC6 이동 코트',
+      category: 'outer',
+      subcategory: 'coat',
+      color_name: '블랙',
+      color_hex: '#1C1C1E',
+      ownership_scope: 'personal',
+    });
+    assert.equal(movedGarmentRes.status, 201);
+    const movedGarmentId = Number((movedGarmentRes.json.garment as { id: number }).id);
+
+    const movedOutfitRes = await api('POST', '/outfits', reclaimer.token, {
+      closet_owner: tempClosetKey,
+      title: 'AC6 삭제 검증 코디',
+      item_ids: [movedGarmentId],
+    });
+    assert.equal(movedOutfitRes.status, 201);
+    const movedOutfitId = Number(movedOutfitRes.json.id);
+
+    const logRes = await api('POST', '/calendar', logger.token, {
+      closet_owner: logger.defaultCloset,
+      worn_date: '2026-12-11',
+      status: 'worn',
+      outfit_id: movedOutfitId,
+      item_ids: [movedGarmentId],
+    });
+    assert.equal(logRes.status, 201);
+
+    // Demote logger to viewer and delete the entry so credits move into wear_credits
+    await setSharedRole(logger.id, tempClosetKey, 'viewer');
+    const delLogRes = await api('DELETE', `/calendar/${logRes.json.id}`, logger.token);
+    assert.equal(delLogRes.status, 200);
+    assert.equal(delLogRes.json.wearCountSkipped, true);
+
+    // Reclaimer leaves with reclaimOwnedItems: true -> garment moves to reclaimer's personal closet
+    const reclaimLeave = await api('POST', `/closets/${tempClosetKey}/leave`, reclaimer.token, {
+      reclaimOwnedItems: true,
+    });
+    assert.equal(reclaimLeave.status, 200);
+    const movedRow = (await db
+      .prepare('SELECT closet_owner, wear_count FROM garments WHERE id = ?')
+      .get(movedGarmentId)) as { closet_owner: string; wear_count: number };
+    assert.equal(movedRow.closet_owner, reclaimer.defaultCloset);
+    assert.equal(Number(movedRow.wear_count), 1);
+
+    // Logger leaves and tempOwner deletes their account -> old shared closet is emptied and purged
+    const loggerLeave = await api('POST', `/closets/${tempClosetKey}/leave`, logger.token, {
+      reclaimOwnedItems: false,
+    });
+    assert.equal(loggerLeave.status, 200);
+    const purgeOwner = await api('DELETE', '/auth/account', tempOwner.token, {
+      confirmPermanentDelete: true,
+    });
+    assert.equal(purgeOwner.status, 200);
+
+    // Purging the old closet deletes the outfit that stayed behind (and cascades its credit),
+    // while the moved garment and its credit survive with matching wear_count and summary
+    const outfitCreditsAfterPurge = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE outfit_id = ?')
+      .get(movedOutfitId)) as { cnt: number };
+    assert.equal(Number(outfitCreditsAfterPurge.cnt), 0);
+
+    const movedCreditsAfterPurge = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE garment_id = ?')
+      .get(movedGarmentId)) as { cnt: number };
+    assert.equal(Number(movedCreditsAfterPurge.cnt), 1);
+
+    const lifeAfterPurge = await api('GET', `/garments/${movedGarmentId}/life`, reclaimer.token);
+    assert.equal(lifeAfterPurge.status, 200);
+    assert.equal((lifeAfterPurge.json.wear as { days: number; logs: number; firstDate: string | null }).days, 1);
+    assert.equal((lifeAfterPurge.json.wear as { days: number; logs: number; firstDate: string | null }).logs, 1);
+    assert.equal((lifeAfterPurge.json.wear as { days: number; logs: number; firstDate: string | null }).firstDate, '2026-12-11');
+
+    // Soft delete keeps credits
+    const softDel = await api('PATCH', `/garments/${movedGarmentId}`, reclaimer.token, {
+      status: 'donated',
+    });
+    assert.equal(softDel.status, 200);
+    const creditsAfterSoftDel = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE garment_id = ?')
+      .get(movedGarmentId)) as { cnt: number };
+    assert.equal(Number(creditsAfterSoftDel.cnt), 1);
+
+    // Hard delete cascades and leaves no credit behind
+    const hardDel = await api('DELETE', `/garments/${movedGarmentId}`, reclaimer.token);
+    assert.equal(hardDel.status, 200);
+    const creditsAfterHardDel = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wear_credits WHERE garment_id = ?')
+      .get(movedGarmentId)) as { cnt: number };
+    assert.equal(Number(creditsAfterHardDel.cnt), 0);
   });
 
   it('requires a signed link or matching signed-in member to unsubscribe and sends neutral responses otherwise', async (t) => {
