@@ -8,6 +8,7 @@ import {
   estimateResalePriceKrw,
   extractResaleMeasurementRows,
   generateResaleListingCopy,
+  stripGeneratedLinesFromDraft,
 } from '../../src/utils/resaleListingKit.ts';
 
 const ROOT = path.resolve(process.cwd());
@@ -77,6 +78,9 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
     const est = estimateResalePriceKrw(SAMPLE_GARMENT);
     assert.ok(est > 100000 && est < 250000, `Expected depreciated price, got ${est}`);
     assert.equal(est % 1000, 0);
+    for (const unknown of [null, undefined, -1, NaN]) {
+      assert.equal(estimateResalePriceKrw({ ...SAMPLE_GARMENT, wear_count: unknown }), 0);
+    }
 
     const rows = extractResaleMeasurementRows(SAMPLE_GARMENT, 'ko');
     assert.ok(rows.length >= 3);
@@ -87,11 +91,16 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
     for (const platform of ['danggeun', 'bunjang', 'kream'] as const) {
       const ko = generateResaleListingCopy(SAMPLE_GARMENT, platform, 'ko');
       assert.ok(ko.title.includes('COS'));
-      assert.ok(ko.body.includes('실측') || ko.body.includes('상태'));
+      assert.ok(ko.body.includes('• 공식 치수:'));
+      assert.equal(ko.body.includes('실측'), false);
       assert.ok(ko.recommendedPrice > 0);
+      assert.ok(ko.body.includes('• 참고 가격 (구매가와 착용 횟수로 계산):'));
 
       const en = generateResaleListingCopy(SAMPLE_GARMENT, platform, 'en');
       assert.ok(en.title.includes('COS'));
+      assert.ok(en.body.includes('- Official size chart:'));
+      assert.equal(en.body.includes('Measurements:'), false);
+      assert.ok(en.body.includes('- Reference price (from purchase price and wears):'));
       assert.ok(en.body.length > 40);
     }
   });
@@ -132,7 +141,7 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
       const garment: ResaleGarmentInput = { ...SAMPLE_GARMENT, wear_count: wearCount };
       for (const platform of platforms) {
         for (const lang of langs) {
-          const { body } = generateResaleListingCopy(garment, platform, lang);
+          const { body, recommendedPrice } = generateResaleListingCopy(garment, platform, lang);
           const lowerBody = body.toLowerCase();
           for (const claim of forbiddenClaims) {
             assert.equal(
@@ -140,6 +149,14 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
               false,
               `Unexpected claim "${claim}" for wear=${String(wearCount)}, platform=${platform}, lang=${lang}`
             );
+          }
+          if (wearCount === null) {
+            assert.equal(recommendedPrice, 0);
+            assert.equal(body.includes('참고 가격'), false);
+            assert.equal(body.includes('Reference price'), false);
+            assert.equal(body.includes('₩0'), false);
+          } else {
+            assert.ok(recommendedPrice > 0);
           }
           assert.ok(body.includes(expectedWearLine[lang].get(wearCount) ?? ''));
           if (lang === 'ko') {
@@ -223,5 +240,50 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
     );
     assert.ok(adminPanel.includes('data-admin-cbt-analytics="true"'));
     assert.ok(adminPanel.includes('d1Pct') && adminPanel.includes('d7Pct') && adminPanel.includes('d28Pct'));
+  });
+
+  it('strips exact generated proof lines from edited drafts and flags leftover edits', () => {
+    const purchaseLine = '• 구매 영수증 보유 (2025-03, 공식 온라인, ₩250,000)';
+    const careLine1 = '• 관리 이력: 드라이클리닝 2회, 손세탁 1회 · 최근 세탁: 2026-11';
+    const careLine2 = '• 수선 1회 (마지막 2026-10)';
+
+    const exact = stripGeneratedLinesFromDraft(
+      ['제목', '', `  ${purchaseLine}  `, '내 메모'].join('\n'),
+      [purchaseLine]
+    );
+    assert.deepEqual(exact, {
+      text: ['제목', '', '내 메모'].join('\n'),
+      leftover: false,
+    });
+
+    const partial = stripGeneratedLinesFromDraft(
+      ['제목', careLine1, '• 수선 한 번 했어요', '내 메모'].join('\n'),
+      [careLine1, careLine2]
+    );
+    assert.deepEqual(partial, {
+      text: ['제목', '• 수선 한 번 했어요', '내 메모'].join('\n'),
+      leftover: true,
+    });
+
+    const untouched = stripGeneratedLinesFromDraft(
+      ['제목', '• 구매 영수증 있음 (직접 수정)', '내 메모'].join('\n'),
+      [purchaseLine]
+    );
+    assert.deepEqual(untouched, {
+      text: ['제목', '• 구매 영수증 있음 (직접 수정)', '내 메모'].join('\n'),
+      leftover: true,
+    });
+
+    const duplicate = stripGeneratedLinesFromDraft(
+      ['제목', purchaseLine, purchaseLine].join('\r\n'),
+      [purchaseLine]
+    );
+    assert.deepEqual(duplicate, {
+      text: ['제목', purchaseLine].join('\r\n'),
+      leftover: false,
+    });
+
+    const empty = stripGeneratedLinesFromDraft('제목\n내 메모', []);
+    assert.deepEqual(empty, { text: '제목\n내 메모', leftover: false });
   });
 });

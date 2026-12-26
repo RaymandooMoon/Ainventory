@@ -36,6 +36,7 @@ import {
   generateResaleListingCopy,
   getResaleSpecCardHeaderLabel,
   renderResaleSpecCardPng,
+  stripGeneratedLinesFromDraft,
 } from '../utils/resaleListingKit.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
@@ -185,6 +186,7 @@ export default function ResaleListingKitModal({
   );
   const [editableCopy, setEditableCopy] = useState(generated.body);
   const [draftEdited, setDraftEdited] = useState(false);
+  const [leftoverWarning, setLeftoverWarning] = useState(false);
 
   useEffect(() => {
     if (!draftEdited) {
@@ -199,6 +201,7 @@ export default function ResaleListingKitModal({
       setIncludePurchaseProof(true);
       setIncludeCareHistory(true);
       setDraftEdited(false);
+      setLeftoverWarning(false);
     }
   }, [open, initialTab, targetGarment?.id]);
 
@@ -337,6 +340,7 @@ export default function ResaleListingKitModal({
   const handleResetGeneratedCopy = () => {
     triggerHaptic('selection');
     setDraftEdited(false);
+    setLeftoverWarning(false);
     setEditableCopy(generated.body);
   };
 
@@ -368,7 +372,7 @@ export default function ResaleListingKitModal({
       showToast?.(
         mode === 'shared'
           ? tx(lang, '스펙 카드를 공유했어요.', 'Shared spec card.')
-          : tx(lang, '정사각 실측 스펙 카드를 저장했어요.', 'Saved square spec card PNG.')
+          : tx(lang, '정사각 공식 치수 스펙 카드를 저장했어요.', 'Saved square official size chart card PNG.')
       );
     } catch {
       showToast?.(tx(lang, '스펙 카드를 만들지 못했어요.', 'Could not export spec card.'));
@@ -546,13 +550,16 @@ export default function ResaleListingKitModal({
                 </div>
 
                 {metrics.length > 0 ? (
-                  <div className="resale-metrics-grid">
-                    {metrics.map((m) => (
-                      <div key={m.key} className="resale-metric-cell">
-                        <span className="resale-metric-lbl">{m.label}</span>
-                        <strong className="resale-metric-val">{m.valueCm}cm</strong>
-                      </div>
-                    ))}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span className="resale-metric-lbl">{tx(lang, '공식 치수', 'Official size chart')}</span>
+                    <div className="resale-metrics-grid">
+                      {metrics.map((m) => (
+                        <div key={m.key} className="resale-metric-cell">
+                          <span className="resale-metric-lbl">{m.label}</span>
+                          <strong className="resale-metric-val">{m.valueCm}cm</strong>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ) : null}
               </div>
@@ -598,8 +605,19 @@ export default function ResaleListingKitModal({
                         className="resale-proof-checkbox"
                         checked={includePurchaseProof}
                         onChange={(e) => {
+                          const nextChecked = e.target.checked;
                           triggerHaptic('selection');
-                          setIncludePurchaseProof(e.target.checked);
+                          setIncludePurchaseProof(nextChecked);
+                          if (!nextChecked && draftEdited) {
+                            const purchaseLine = proofBundle?.purchase.bulletLine;
+                            if (purchaseLine) {
+                              const result = stripGeneratedLinesFromDraft(editableCopy, [
+                                purchaseLine,
+                              ]);
+                              setEditableCopy(result.text);
+                              setLeftoverWarning((prev) => prev || result.leftover);
+                            }
+                          }
                         }}
                       />
                       <span className="resale-proof-copy">
@@ -627,8 +645,19 @@ export default function ResaleListingKitModal({
                         className="resale-proof-checkbox"
                         checked={includeCareHistory}
                         onChange={(e) => {
+                          const nextChecked = e.target.checked;
                           triggerHaptic('selection');
-                          setIncludeCareHistory(e.target.checked);
+                          setIncludeCareHistory(nextChecked);
+                          if (!nextChecked && draftEdited) {
+                            const careLines = proofBundle?.care.bulletLines ?? [];
+                            if (careLines.length > 0) {
+                              const result = stripGeneratedLinesFromDraft(editableCopy, [
+                                ...careLines,
+                              ]);
+                              setEditableCopy(result.text);
+                              setLeftoverWarning((prev) => prev || result.leftover);
+                            }
+                          }
                         }}
                       />
                       <span className="resale-proof-copy">
@@ -691,6 +720,7 @@ export default function ResaleListingKitModal({
                   const nextValue = e.target.value;
                   setEditableCopy(nextValue);
                   setDraftEdited(nextValue !== generated.body);
+                  setLeftoverWarning(false);
                 }}
               />
             </>
@@ -789,10 +819,24 @@ export default function ResaleListingKitModal({
           >
             {tx(
               lang,
-              '저장하거나 공유한 그림은 나중에 회수할 수 없어요. 그림에 실측과 가격이 들어 있는지 확인해 주세요.',
-              'A picture you save or share cannot be taken back. Check whether it shows measurements and price.'
+              '저장하거나 공유한 그림은 나중에 회수할 수 없어요. 그림에 공식 치수와 가격이 들어 있는지 확인해 주세요.',
+              'A picture you save or share cannot be taken back. Check whether it shows the official size chart and price.'
             )}
           </p>
+          {activeTab === 'resale' && leftoverWarning ? (
+            <p
+              className="resale-proof-preview"
+              role="status"
+              data-resale-leftover-warning="true"
+              style={{ gridColumn: '1 / -1', margin: 0 }}
+            >
+              {tx(
+                lang,
+                '직접 고친 글이라 뺀 정보가 남아 있을 수 있어요. 복사하기 전에 확인해 주세요.',
+                'You edited this text, so the removed details may still be in it. Check before you copy.'
+              )}
+            </p>
+          ) : null}
           {activeTab === 'resale' ? (
             <>
               <button

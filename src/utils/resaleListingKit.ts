@@ -136,7 +136,9 @@ export function formatResaleColorLabel(
 export function estimateResalePriceKrw(garment: ResaleGarmentInput): number {
   const retail = Math.max(0, Number(garment?.price) || 0);
   if (retail <= 0) return 0;
-  const wears = Math.max(0, Number(garment?.wear_count) || 0);
+  // 착용 횟수가 확인되지 않으면 높은 가격을 추정하지 않습니다.
+  const wears = parseRecordedWearCount(garment?.wear_count);
+  if (wears === null) return 0;
   let ratio = 0.68;
   if (wears === 0) ratio = 0.74;
   else if (wears <= 2) ratio = 0.64;
@@ -199,6 +201,35 @@ export function computeConditionGrade(
   };
 }
 
+// 직접 수정한 초안에서 끄기 처리된 자동 생성 줄만 제거합니다.
+export function stripGeneratedLinesFromDraft(
+  draft: string,
+  generatedLines: ReadonlyArray<string>
+): { text: string; leftover: boolean } {
+  const targets = generatedLines.map((line) => line.trim()).filter(Boolean);
+  if (targets.length === 0) {
+    return { text: draft, leftover: false };
+  }
+  const targetCounts = new Map<string, number>();
+  for (const target of targets) {
+    targetCounts.set(target, (targetCounts.get(target) ?? 0) + 1);
+  }
+  const lines = draft.split(/\r?\n/);
+  const kept: string[] = [];
+  for (const line of lines) {
+    const key = line.trim();
+    const remaining = targetCounts.get(key) ?? 0;
+    if (remaining > 0) {
+      targetCounts.set(key, remaining - 1);
+      continue;
+    }
+    kept.push(line);
+  }
+  const leftover = [...targetCounts.values()].some((count) => count > 0);
+  const newline = draft.includes('\r\n') ? '\r\n' : '\n';
+  return { text: kept.join(newline), leftover };
+}
+
 export function generateResaleListingCopy(
   garment: ResaleGarmentInput,
   platform: ResalePlatformKey = 'danggeun',
@@ -249,6 +280,15 @@ export function generateResaleListingCopy(
     '- Authenticity: (add your own proof)'
   );
 
+  const priceLine =
+    recommendedPrice > 0
+      ? tx(
+          lang,
+          `• 참고 가격 (구매가와 착용 횟수로 계산): ${recommendedPrice.toLocaleString('ko-KR')}원`,
+          `- Reference price (from purchase price and wears): ₩${recommendedPrice.toLocaleString('en-US')}`
+        )
+      : '';
+
   if (isEn) {
     const lines = [
       `[${platform.toUpperCase()}] ${title}`,
@@ -261,13 +301,11 @@ export function generateResaleListingCopy(
       ...(color ? [`- Color: ${color}`] : []),
       ...(material ? [`- Material: ${material}`] : []),
       ...(metrics.length > 0
-        ? [`- Measurements: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
+        ? [`- Official size chart: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
         : []),
       ...purchaseLines,
       ...careLines,
-      ...(recommendedPrice > 0
-        ? [`- Suggested Price: ₩${recommendedPrice.toLocaleString('en-US')}`]
-        : []),
+      ...(priceLine ? [priceLine] : []),
       '',
       'Feel free to message for details.',
     ];
@@ -285,13 +323,11 @@ export function generateResaleListingCopy(
     ...(color ? [`• 색상: ${color}`] : []),
     ...(material ? [`• 소재: ${material}`] : []),
     ...(metrics.length > 0
-      ? [`• 실측: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
+      ? [`• 공식 치수: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
       : []),
     ...purchaseLines,
     ...careLines,
-    ...(recommendedPrice > 0
-      ? [`• 희망 판매가: ${recommendedPrice.toLocaleString('ko-KR')}원`]
-      : []),
+    ...(priceLine ? [priceLine] : []),
     '',
     '궁금한 부분 있으시면 편하게 채팅 주세요.',
   ];
@@ -390,23 +426,26 @@ export async function renderResaleSpecCardPng(
   ].filter(Boolean);
   ctx.fillText(subParts.join(' · ') || (isEn ? grade.en : grade.ko), 84, 770);
 
-  // 4-box cm measurement row or summary strip
-  const boxTop = 808;
+  // 4-box cm official size chart row or summary strip
+  const boxTop = metrics.length > 0 ? 812 : 808;
   if (metrics.length > 0) {
+    ctx.fillStyle = '#636366';
+    ctx.font = '600 18px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
+    ctx.fillText(tx(lang, '공식 치수', 'Official size chart'), 84, 798);
     const gap = 16;
     const boxW = (size - 168 - gap * (metrics.length - 1)) / metrics.length;
     metrics.forEach((m, idx) => {
       const bx = 84 + idx * (boxW + gap);
       ctx.fillStyle = '#F5F5F7';
       ctx.beginPath();
-      ctx.roundRect(bx, boxTop, boxW, 112, 20);
+      ctx.roundRect(bx, boxTop, boxW, 108, 20);
       ctx.fill();
       ctx.fillStyle = '#636366';
       ctx.font = '600 20px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-      ctx.fillText(m.label, bx + 20, boxTop + 42);
+      ctx.fillText(m.label, bx + 20, boxTop + 40);
       ctx.fillStyle = '#1D1D1F';
       ctx.font = '800 32px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-      ctx.fillText(`${m.valueCm}cm`, bx + 20, boxTop + 86);
+      ctx.fillText(`${m.valueCm}cm`, bx + 20, boxTop + 82);
     });
   } else {
     ctx.fillStyle = '#F5F5F7';
@@ -418,7 +457,7 @@ export async function renderResaleSpecCardPng(
     ctx.fillText(isEn ? grade.en : grade.ko, 112, boxTop + 66);
   }
 
-  // Footer recommended price pill
+  // Footer reference price pill
   if (price > 0) {
     ctx.fillStyle = '#1D1D1F';
     ctx.beginPath();
@@ -427,11 +466,14 @@ export async function renderResaleSpecCardPng(
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '700 24px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
     ctx.fillText(
-      isEn
-        ? `Suggested Resale Price  ₩${price.toLocaleString('en-US')}`
-        : `추천 판매가  ${price.toLocaleString('ko-KR')}원`,
+      tx(
+        lang,
+        `참고 가격 (구매가와 착용 횟수로 계산)  ${price.toLocaleString('ko-KR')}원`,
+        `Reference price (from purchase price and wears)  ₩${price.toLocaleString('en-US')}`
+      ),
       116,
-      986
+      986,
+      size - 232
     );
   }
 
