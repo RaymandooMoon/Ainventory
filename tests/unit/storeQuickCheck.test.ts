@@ -524,7 +524,30 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
     assert.match(addQueued.state().decisionStatus?.message || '', /waiting for a connection/i);
     assert.equal(String(addQueued.state().decisionStatus?.message).includes('Added to your closet'), false);
     assert.equal(addQueued.state().closetUpdates.length, 0);
-    assert.equal(addQueued.state().apiCalls.length, 1);
+    // The check record waits in the same queue behind the garment.
+    assert.deepEqual(
+      addQueued.state().apiCalls.map((c) => c.path),
+      ['/garments', '/shopping/decision']
+    );
+
+    // 5b) The garment waits, but the check record failed: only the record can be tried again.
+    let recordTries = 0;
+    const queuedThenFailed = createHarness({
+      lang: 'ko',
+      apiFetch: async (reqPath) => {
+        if (reqPath === '/garments') return { garment: { id: -1, offlinePending: true }, offlineQueued: true };
+        recordTries += 1;
+        if (recordTries === 1) throw new Error('refused');
+        return { ok: true };
+      },
+    });
+    await queuedThenFailed.bought();
+    assert.equal(queuedThenFailed.state().decisionStatus?.type, 'decision_error');
+    await queuedThenFailed.bought();
+    assert.deepEqual(
+      queuedThenFailed.state().apiCalls.map((c) => c.path),
+      ['/garments', '/shopping/decision', '/shopping/decision']
+    );
 
     // 6) Add to closet without garment or ok: false shows error with retry, does not update closet or log decision.
     for (const badAdd of [null, {}, { ok: true }, { garment: null }, { garment: { id: 0 } }, { ok: false, garment: { id: 5 } }]) {

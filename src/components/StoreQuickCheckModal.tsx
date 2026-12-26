@@ -886,8 +886,8 @@ export default function StoreQuickCheckModal({
             boughtCreateKeyRef.current = null;
             const msg = tx(
               lang,
-              '옷장에는 넣었어요. 확인 기록은 연결되면 저장돼요.',
-              'Added to your closet. The check record will save when you are back online.'
+              '확인 기록은 연결되면 저장돼요.',
+              'The check record will save when you are back online.'
             );
             setDecisionStatus({ type: 'queued', message: msg });
             showToast?.(msg);
@@ -896,8 +896,8 @@ export default function StoreQuickCheckModal({
           if (decisionRes?.ok !== true) {
             const msg = tx(
               lang,
-              '옷장에는 넣었어요. 확인 기록은 저장하지 못했어요. 다시 시도해 주세요.',
-              'Added to your closet, but could not save the check record. Please try again.'
+              '확인 기록을 저장하지 못했어요. 다시 시도해 주세요.',
+              'Could not save the check record. Please try again.'
             );
             setDecisionStatus({ type: 'decision_error', message: msg });
             showToast?.(msg);
@@ -915,8 +915,8 @@ export default function StoreQuickCheckModal({
           if (!mountedRef.current || runIdRef.current !== startRunId) return;
           const msg = tx(
             lang,
-            '옷장에는 넣었어요. 확인 기록은 저장하지 못했어요. 다시 시도해 주세요.',
-            'Added to your closet, but could not save the check record. Please try again.'
+            '확인 기록을 저장하지 못했어요. 다시 시도해 주세요.',
+            'Could not save the check record. Please try again.'
           );
           setDecisionStatus({ type: 'decision_error', message: msg });
           showToast?.(msg);
@@ -962,6 +962,36 @@ export default function StoreQuickCheckModal({
 
       if (!mountedRef.current || runIdRef.current !== startRunId) return;
       if (isOfflineQueuedGarmentResponse(createRes)) {
+        // The garment waits in the offline queue, so the check record is put behind it.
+        let recordFailed = false;
+        if (hasServerCheckId && isMemberAccount) {
+          try {
+            const decisionRes = (await apiFetch('/shopping/decision', {
+              method: 'POST',
+              body: JSON.stringify({ checkId: sentCheckId, decision: 'bought' }),
+            })) as { ok?: boolean; offlineQueued?: boolean } | null;
+            recordFailed =
+              !isOfflineQueuedGarmentResponse(decisionRes) && decisionRes?.ok !== true;
+          } catch {
+            recordFailed = true;
+          }
+          if (!mountedRef.current || runIdRef.current !== startRunId) return;
+        }
+        if (recordFailed) {
+          boughtPendingDecisionRef.current = {
+            scope: checkScope,
+            checkId: sentCheckId as number,
+            garment: createRes?.garment as GarmentRecord,
+          };
+          const failMsg = tx(
+            lang,
+            '옷은 인터넷에 연결되면 등록돼요. 확인 기록은 저장하지 못했어요. 다시 시도해 주세요.',
+            'The item will be added once you are back online, but the check record was not saved. Please try again.'
+          );
+          setDecisionStatus({ type: 'decision_error', message: failMsg });
+          showToast?.(failMsg);
+          return;
+        }
         const msg = tx(
           lang,
           '연결을 기다리고 있어요. 인터넷에 연결되면 옷장에 등록돼요.',
