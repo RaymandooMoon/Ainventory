@@ -1379,4 +1379,102 @@ describe('In-app doorstep pickup requests API (feature-flagged, encrypted PII, r
       delete process.env.PICKUP_PARTNER;
     }
   });
+
+  it('replays POST /pickup/requests for retries with the same X-Idempotency-Key without storing PII and creates a new row on changed content', async () => {
+    process.env.PICKUP_REQUESTS_ENABLED = '1';
+    const memberIdem = await createMember('pickup_member_idem');
+    assert.equal((await api('POST', '/pickup/consent', memberIdem.token, { granted: true })).status, 200);
+
+    const idemKey = 'pickup_retry_key_001';
+    const body1 = validRequestBody([memberIdem.garmentId], {
+      status: 'submitted',
+      addressLine: '서울특별시 서초구 반포대로 123, 301동 402호',
+      phone: '010-7777-8888',
+      accessNote: '공동현관 *4321# 문 앞',
+    });
+
+    const first = await api('POST', '/pickup/requests', memberIdem.token, body1, {
+      'X-Idempotency-Key': idemKey,
+    });
+    assert.equal(first.status, 201);
+    const firstReq = first.json.request as PickupRequestDto;
+    assert.ok(firstReq.id);
+    assert.ok(firstReq.partnerRef);
+    assert.equal(firstReq.addressLine, body1.addressLine);
+
+    // The stored idempotency replay payload must not hold plaintext PII.
+    const idemRow = (await db
+      .prepare(
+        'SELECT status_code, response_json FROM api_idempotency_keys WHERE user_id = ? AND mutation_id = ?'
+      )
+      .get(memberIdem.id, idemKey)) as { status_code: number; response_json: string } | undefined;
+    assert.ok(idemRow);
+    assert.equal(Number(idemRow.status_code), 201);
+    assert.equal(String(idemRow.response_json).includes(String(body1.addressLine)), false);
+    assert.equal(String(idemRow.response_json).includes(String(body1.phone)), false);
+    assert.equal(String(idemRow.response_json).includes(String(body1.accessNote)), false);
+
+    // Retry after a lost answer returns the original request and keeps one row.
+    const retry = await api('POST', '/pickup/requests', memberIdem.token, body1, {
+      'X-Idempotency-Key': idemKey,
+    });
+    assert.equal(retry.status, 201);
+    assert.equal(retry.headers.get('x-idempotent-replay'), 'true');
+    const retryReq = retry.json.request as PickupRequestDto;
+    assert.equal(retryReq.id, firstReq.id);
+    assert.equal(retryReq.partnerRef, firstReq.partnerRef);
+
+    const countAfterRetry = (await db
+      .prepare('SELECT COUNT(*) AS n FROM pickup_requests WHERE user_id = ?')
+      .get(memberIdem.id)) as { n: number };
+    const partnerJobsAfterRetry = (await db
+      .prepare('SELECT COUNT(*) AS n FROM pickup_partner_test_jobs WHERE request_id = ?')
+      .get(firstReq.id)) as { n: number };
+    assert.equal(Number(countAfterRetry.n), 1);
+    assert.equal(Number(partnerJobsAfterRetry.n), 1);
+
+    // Concurrent duplicates with the same key still create only one row.
+    const raceKey = 'pickup_race_key_002';
+    const [raceResA, raceResB] = await Promise.all([
+      api('POST', '/pickup/requests', memberIdem.token, body1, { 'X-Idempotency-Key': raceKey }),
+      api('POST', '/pickup/requests', memberIdem.token, body1, { 'X-Idempotency-Key': raceKey }),
+    ]);
+    assert.equal(raceResA.status, 201);
+    assert.equal(raceResB.status, 201);
+    assert.equal(
+      (raceResA.json.request as PickupRequestDto).id,
+      (raceResB.json.request as PickupRequestDto).id
+    );
+    const countAfterRace = (await db
+      .prepare('SELECT COUNT(*) AS n FROM pickup_requests WHERE user_id = ?')
+      .get(memberIdem.id)) as { n: number };
+    assert.equal(Number(countAfterRace.n), 2);
+
+    // Reusing a key with changed content is rejected with 409.
+    const body2 = validRequestBody([memberIdem.garmentId], {
+      status: 'submitted',
+      addressLine: '서울특별시 마포구 월드컵북로 99, 5층',
+      phone: '010-7777-8888',
+      accessNote: '경비실 앞 보관',
+    });
+    const mismatch = await api('POST', '/pickup/requests', memberIdem.token, body2, {
+      'X-Idempotency-Key': idemKey,
+    });
+    assert.equal(mismatch.status, 409);
+    assert.equal(mismatch.json.code, 'IDEMPOTENCY_PAYLOAD_MISMATCH');
+
+    // Changed content with a new key creates a new pickup request row.
+    const changed = await api('POST', '/pickup/requests', memberIdem.token, body2, {
+      'X-Idempotency-Key': 'pickup_new_key_003',
+    });
+    assert.equal(changed.status, 201);
+    const changedReq = changed.json.request as PickupRequestDto;
+    assert.notEqual(changedReq.id, firstReq.id);
+    assert.notEqual(changedReq.partnerRef, firstReq.partnerRef);
+
+    const countAfterChange = (await db
+      .prepare('SELECT COUNT(*) AS n FROM pickup_requests WHERE user_id = ?')
+      .get(memberIdem.id)) as { n: number };
+    assert.equal(Number(countAfterChange.n), 3);
+  });
 });

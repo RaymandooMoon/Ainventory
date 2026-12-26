@@ -16,9 +16,18 @@ import {
 import { buildClosetInviteEmailPayload } from '../../server/closetInviteEmail.js';
 import { buildInviteRoutePath, parseInviteTokenFromPath } from '../../src/utils/appRouter.ts';
 import {
+  CLOSET_OFFLINE_CODE,
+  INVITE_URL_MISSING_CODE,
+  InviteOfflineError,
   buildInviteShareMessage,
+  createClosetInvitationApi,
+  leaveSharedClosetApi,
+  removeClosetMemberApi,
+  renameClosetApi,
+  revokeClosetInvitationApi,
   shareInviteViaMessage,
 } from '../../src/services/closetService.ts';
+import { getQueuedMutationCount } from '../../src/utils/offlineSync.ts';
 
 describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
   it('generates deterministic per-user wishlist keys and classifies keys safely', () => {
@@ -237,5 +246,186 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
     assert.match(linkCardBlock, /초대한 이메일 주소로만 사용할 수 있어요\./);
     assert.match(linkCardBlock, /This link only works for the invited email address\./);
     assert.equal(linkCardBlock.includes('inviteeEmail'), false);
+  });
+
+  it('keeps closet and invite mutations online-only and rejects missing inviteUrl without queueing', async () => {
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const restore = () => {
+      if (prevNavigator) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigator);
+      } else {
+        Reflect.deleteProperty(globalThis, 'navigator');
+      }
+      if (prevFetch) {
+        Object.defineProperty(globalThis, 'fetch', prevFetch);
+      } else {
+        Reflect.deleteProperty(globalThis, 'fetch');
+      }
+    };
+
+    try {
+      let fetchCalls = 0;
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: false },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () => {
+          fetchCalls += 1;
+          throw new Error('should not be called offline');
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      const ops: Array<() => Promise<unknown>> = [
+        () =>
+          createClosetInvitationApi({
+            closetKey: 'shared_test1',
+            mode: 'invite',
+            channel: 'email',
+            inviteeEmail: 'friend@example.com',
+          }),
+        () => revokeClosetInvitationApi(10),
+        () => removeClosetMemberApi('shared_test1', 2),
+        () => renameClosetApi('shared_test1', '새 옷장'),
+        () => leaveSharedClosetApi('shared_test1'),
+      ];
+      for (const run of ops) {
+        await assert.rejects(
+          run,
+          (err: unknown) => err instanceof InviteOfflineError && err.code === CLOSET_OFFLINE_CODE
+        );
+      }
+      assert.equal(fetchCalls, 0);
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      // Network failure while online must not fall back to the offline queue.
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: true },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () => {
+          fetchCalls += 1;
+          throw new TypeError('network down');
+        },
+        configurable: true,
+        writable: true,
+      });
+      await assert.rejects(
+        () =>
+          createClosetInvitationApi({
+            closetKey: 'shared_test1',
+            mode: 'invite',
+            channel: 'email',
+            inviteeEmail: 'friend@example.com',
+          }),
+        (err: unknown) => err instanceof InviteOfflineError && err.code === CLOSET_OFFLINE_CODE
+      );
+      assert.equal(fetchCalls, 1);
+      assert.equal(await getQueuedMutationCount(), 0);
+
+      // 201 responses with offlineQueued or missing/blank inviteUrl must not report success.
+      const badPayloads = [
+        { ok: true, offlineQueued: true },
+        { ok: true },
+        { ok: true, inviteUrl: '   ' },
+      ];
+      for (const payload of badPayloads) {
+        Object.defineProperty(globalThis, 'fetch', {
+          value: async () =>
+            new Response(JSON.stringify(payload), {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            }),
+          configurable: true,
+          writable: true,
+        });
+        await assert.rejects(
+          () =>
+            createClosetInvitationApi({
+              closetKey: 'shared_test1',
+              mode: 'invite',
+              channel: 'email',
+              inviteeEmail: 'friend@example.com',
+            }),
+          (err: unknown) =>
+            err instanceof InviteOfflineError &&
+            (payload.offlineQueued
+              ? err.code === CLOSET_OFFLINE_CODE
+              : err.code === INVITE_URL_MISSING_CODE)
+        );
+      }
+
+      // Valid live inviteUrl resolves normally.
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () =>
+          new Response(
+            JSON.stringify({ ok: true, inviteUrl: 'https://ainvtry.com/app/invite/liveToken123456' }),
+            {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            }
+          ),
+        configurable: true,
+        writable: true,
+      });
+      const created = await createClosetInvitationApi({
+        closetKey: 'shared_test1',
+        mode: 'invite',
+        channel: 'email',
+        inviteeEmail: 'friend@example.com',
+      });
+      assert.equal(created.inviteUrl, 'https://ainvtry.com/app/invite/liveToken123456');
+    } finally {
+      restore();
+    }
+  });
+
+  it('guards SharedClosetModal against double-tapping share and missing inviteUrl', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+
+    assert.match(modalSrc, /const inviteRequestInFlightRef = useRef\(false\);/);
+
+    const emailStart = modalSrc.indexOf('const handleSendEmailInvite = async');
+    const emailEnd = modalSrc.indexOf('const ensureMessageInviteUrl = async', emailStart);
+    assert.ok(emailStart > 0 && emailEnd > emailStart);
+    const emailBlock = modalSrc.slice(emailStart, emailEnd);
+    assert.ok(emailBlock.indexOf('inviteRequestInFlightRef.current = true;') < emailBlock.indexOf('await createClosetInvitationApi'));
+    assert.ok(emailBlock.indexOf('!inviteUrl') < emailBlock.indexOf("setInviteeEmail('')"));
+    assert.match(emailBlock, /초대 링크를 만들지 못했어요\. 다시 시도해 주세요\./);
+    assert.match(emailBlock, /Could not create invite link\. Please try again\./);
+    assert.match(emailBlock, /finally\s*\{\s*inviteRequestInFlightRef\.current = false;/);
+
+    const ensureStart = modalSrc.indexOf('const ensureMessageInviteUrl = async');
+    const ensureEnd = modalSrc.indexOf('const handleShareViaMessage = async', ensureStart);
+    assert.ok(ensureStart > 0 && ensureEnd > ensureStart);
+    const ensureBlock = modalSrc.slice(ensureStart, ensureEnd);
+    assert.ok(
+      ensureBlock.indexOf('if (inviteRequestInFlightRef.current) return null;') <
+        ensureBlock.indexOf('inviteRequestInFlightRef.current = true;')
+    );
+    assert.ok(
+      ensureBlock.indexOf('inviteRequestInFlightRef.current = true;') <
+        ensureBlock.indexOf('await createClosetInvitationApi')
+    );
+    assert.match(ensureBlock, /finally\s*\{\s*inviteRequestInFlightRef\.current = false;/);
+
+    const shareStart = modalSrc.indexOf('const handleShareViaMessage = async');
+    const shareEnd = modalSrc.indexOf('const handleCopyInviteLink = async', shareStart);
+    assert.ok(shareStart > 0 && shareEnd > shareStart);
+    const shareBlock = modalSrc.slice(shareStart, shareEnd);
+    assert.ok(
+      shareBlock.indexOf('if (inviteRequestInFlightRef.current) return;') <
+        shareBlock.indexOf('await ensureMessageInviteUrl()')
+    );
   });
 });
