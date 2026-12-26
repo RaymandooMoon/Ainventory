@@ -2,7 +2,7 @@
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signHqRealtimeEvent, signHqRealtimeTicket, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
+import { HQ_REALTIME_TICKET_TTL_MS, signHqRealtimeEvent, signHqRealtimeTicket, verifyHqRealtimeTicket } from '../../src/shared/hqRealtimeTicket.js';
 import { createOfficeRealtimeBridge, officeRoomId, toOfficeRealtimeEvent } from '../../server/officeRealtimeBridge.js';
 import { openOfficeLiveStream, roomFrameToSse } from '../../src/dev-hq/exec-slice/officeLiveStream.ts';
 import { handleRealtimeRequest } from '../../workers/hq-realtime/src/router.js';
@@ -414,6 +414,37 @@ test('[UPM-HQ-03] logout renews only this user’s matching sockets, including m
   const res = await signed(env, 'ws1', { sessionUserId: 'u1', sessionTag }, { scope: 'revoke' });
   assert.deepEqual(await res.json(), { ok: true, closed: 2 });
   assert.deepEqual(servers.map(s => s.closed?.code), [4001, 4001, undefined, undefined, undefined]);
+});
+
+test('[UPM-HQ-03] sign-out blocks an unused ticket only for that user and session', async () => {
+  const { env, servers } = setup();
+  const sessionTag = 'a'.repeat(32);
+  const subject = { workspaceId: 'ws1', userId: 'u1', role: 'owner', sessionTag };
+  const ticket = await signHqRealtimeTicket(KEY, subject);
+  await signed(env, 'ws1', { sessionUserId: 'u1', sessionTag }, { scope: 'revoke' });
+  const denied = await connect(env, ticket);
+  assert.equal(denied.status, 401);
+  assert.deepEqual(await denied.json(), { error: 'SESSION_REVOKED' });
+  assert.equal(servers.length, 0);
+  for (const device of [{ ...subject, sessionTag: 'b'.repeat(32) }, { ...subject, userId: 'u2' }, { ...subject, sessionTag: undefined }]) {
+    assert.equal((await connect(env, await signHqRealtimeTicket(KEY, device))).headers.get('x-test-upgrade'), '1');
+  }
+});
+
+test('[UPM-HQ-03] the room removes expired session revocations on use', async (t) => {
+  const { env, ns } = setup();
+  const start = Date.now();
+  const clock = t.mock.method(Date, 'now', () => start);
+  const sessionTag = 'a'.repeat(32);
+  await signed(env, 'ws1', { sessionUserId: 'u1', sessionTag }, { scope: 'revoke' });
+  const sql = ns.rooms.get('ws1')!.state.storage.sql;
+  const count = () => sql.exec('SELECT COUNT(*) AS n FROM revoked_sessions').one().n;
+  clock.mock.mockImplementation(() => start + HQ_REALTIME_TICKET_TTL_MS + 1);
+  await connect(env, await ticketFor('ws1'));
+  assert.equal(count(), 1);
+  clock.mock.mockImplementation(() => start + HQ_REALTIME_TICKET_TTL_MS + 10_000);
+  await connect(env, await ticketFor('ws1'));
+  assert.equal(count(), 0);
 });
 
 test('[UPM-HQ-03] malformed session tags cannot become a user-wide revoke', async () => {
