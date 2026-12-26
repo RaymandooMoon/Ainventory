@@ -147,7 +147,7 @@ test('[UPM-HQ-01] a write that passed its sign-in check before the deletion leav
     await rateLimitHqWrites(hq.db)({ method: 'POST', hqUser: { id: m.userId } } as never, res as never, () => { passed = true; });
     assert.equal(status, 401);
     assert.equal(passed, false);
-    assert.equal((await dump(hq)).rate_limit_buckets.some((row) => row.includes(m.userId)), false);
+    assert.deepEqual(await hq.db.prepare('SELECT bucket_key FROM rate_limit_buckets WHERE bucket_key LIKE ?').all(`%${m.userId}%`), []);
   } finally {
     await hq.close();
   }
