@@ -785,7 +785,7 @@ describe('HQ true status (C2/C3/C4 unit checks)', () => {
             const cols = target.includes('dev_hq_chairman_commands')
               ? ['email_status']
               : target.includes('dev_hq_ain_talk_directive_runs')
-                ? ['evidence']
+                ? ['evidence', 'chairman_note']
                 : target.includes('dev_hq_ain_talk_messages')
                   ? ['attachment_url', 'attachment_name', 'attachment_mime', 'a2ui_messages_json']
                   : [];

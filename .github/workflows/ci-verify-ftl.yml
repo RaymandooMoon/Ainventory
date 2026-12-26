@@ -439,9 +439,9 @@ jobs:
         shell: bash
         env:
           EMAIL_MODE: ci_summary
-          GMAIL_USER: ${{ secrets.GMAIL_USER || vars.GMAIL_USER }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL || vars.NOTIFY_TO_EMAIL }}
+          NOTIFY_TO_EMAIL: ${{ secrets.NOTIFY_TO_EMAIL }}
           WEB_VERIFY_RESULT: ${{ needs.web-verify.result }}
           WEB_E2E_RESULT: ${{ needs.web-e2e.result }}
           ANDROID_VERIFY_RESULT: ${{ needs.firebase-test-lab.result }}

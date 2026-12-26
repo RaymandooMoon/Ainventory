@@ -29,6 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   extractJsonObject,
+  findPrivateTextInPatch,
   inferSuspectedFiles,
   normalizeImprovementPlan,
   sanitizeHttpUrl,
@@ -36,6 +37,7 @@ import {
   sanitizeSuspectedFiles,
 } from './cbt-triage-batch.mjs';
 import { escapeHtml, parseRecipients } from './cbt-daily-digest.mjs';
+import { PRIVATE_TEXT_PUBLIC_REASON, describePrivateText } from './public-text-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1267,11 +1269,22 @@ export async function runApprovedDevPipeline(options = {}) {
   let commitSha = null;
 
   try {
+    const startRef = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    // A blocked commit must not wait in this checkout for a later push.
+    const dropBranch = () => {
+      git(['checkout', startRef]);
+      git(['branch', '-D', branchName]);
+    };
     git(['checkout', '-B', branchName]);
     git(['config', 'user.name', 'Antigravity Bot']);
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...changedFiles]);
     git(['commit', '-m', commitMessage]);
+    const privateKinds = await findPrivateTextInPatch({ report, note: founderNote, repoRoot });
+    if (privateKinds.length > 0) {
+      dropBranch();
+      return finalizeFailure(describePrivateText(privateKinds), PRIVATE_TEXT_PUBLIC_REASON);
+    }
     git(['push', '--force', 'origin', branchName]);
 
     const issueMatch = String(report.github_issue_url || report.githubIssueUrl || '').match(/\/issues\/(\d+)/);
@@ -1342,6 +1355,12 @@ export async function runApprovedDevPipeline(options = {}) {
         try {
           git(['fetch', 'origin', 'main']);
           git(['rebase', 'origin/main']);
+          // The rebased commit is a new one, so it is checked again before it is pushed.
+          const kinds = await findPrivateTextInPatch({ report, note: founderNote, range: 'origin/main..HEAD', repoRoot });
+          if (kinds.length > 0) {
+            dropBranch();
+            return finalizeFailure(describePrivateText(kinds), PRIVATE_TEXT_PUBLIC_REASON);
+          }
           git(['push', '--force', 'origin', branchName]);
           mergeRes = await attemptSquashMerge();
         } catch {
