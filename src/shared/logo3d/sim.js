@@ -37,7 +37,7 @@ export class World {
     for (let q = 0; q < 5; q++) this.hangers.push({ x: SLOT[q], x0: SLOT[q], vx: 0, th: 0, vth: 0, ph: 0, vph: 0, yaw: 0, grab: null, piece: built[q], mass: 0, rx: 0, ry: 0, rz: 0, tz: 0, tx: 0, ax: 0, push: 0 });
     for (const p of built) this._finish(p);
     this.fingers = [];
-    this.returning = false; this.look = null; this.stageAspect = 2.5; this.viewW = 1140; this.wx = null;                    /* wx: { wind, wet } from weather.js, or null */
+    this.returning = false; this.look = null; this.stageAspect = 2.5; this.viewW = 1140; this.way = 1; this.wx = null;                    /* wx: { wind, wet } from weather.js, or null */
     /* the i: pose, head, thread */
     const ip = this.i = built[5];
     this.fig = { lean: 0, vlean: 0, head: 0, vhead: 0, arm: 0, varm: 0, nod: 0, vnod: 0, breath: 0, tl: 0, th: 0, tn: 0, shy: 0, hx: 0, hy: 0, hz: 0 };
@@ -166,7 +166,10 @@ export class World {
   }
   _plane(f, o, d) {                               /* where the ray meets the piece's own plane */
     const p = f.piece, h = p.hanger, yaw = h ? h.yaw : 0, nx = Math.sin(yaw), nz = Math.cos(yaw), px = h ? h.x : 0, pz = p.z0 + 1.2;
-    const den = d[0] * nx + d[2] * nz, t = ((px - o[0]) * nx + (pz - o[2]) * nz) / (Math.abs(den) < 1e-4 ? 1e-4 : den);
+    const den = d[0] * nx + d[2] * nz; let t = ((px - o[0]) * nx + (pz - o[2]) * nz) / (Math.abs(den) < 1e-4 ? 1e-4 : den);
+    /* a turned garment slopes away to the right. A finger that runs ahead of the garment it pulls must not climb that slope off the cloth:
+       it goes as deep to the left as it does to the right, counted from where on the garment it took hold */
+    if (h && f.kind === 'press' && Math.abs(d[2]) > 0.2) { const u = o[0] + d[0] * t - h.x; if (f.u === undefined) f.u = u; else if (u < f.u) { f.u = Math.min(f.u, u + 35); t = (pz - (2 * f.u - u) * nx / nz - o[2]) / d[2]; } }
     f.T[0] = o[0] + d[0] * t; f.T[1] = o[1] + d[1] * t; f.T[2] = o[2] + d[2] * t; f.d[0] = d[0]; f.d[1] = d[1]; f.d[2] = d[2];
   }
   /* kind: 'press' (a finger or a held mouse button) or 'hover' (a mouse passing over). Returns what was met, or null. */
@@ -236,6 +239,16 @@ export class World {
     }
   }
 
+  /* which way things are pushed along the rod: the held garment's way, else that of the fastest one; it changes only with real movement */
+  _way() {
+    let v = 0, held = 0;
+    for (const h of this.hangers) if (h.grab || this.fingers.some(f => f.piece === h.piece && f.kind === 'press')) { held++; v = h.vx; }
+    if (held > 1) return this.way;                          /* two hands: no change of mind between them */
+    if (!held) for (const h of this.hangers) if (Math.abs(h.vx) > Math.abs(v)) v = h.vx;
+    if (Math.abs(v) > 20) this.way = v < 0 ? -1 : 1;
+    return this.way;
+  }
+
   /* ---------- one fixed step ---------- */
   _substep(dt) {
     const X = this.X, V = this.V, O = this.O, H = this.hangers, idt = 1 / dt;
@@ -263,32 +276,35 @@ export class World {
       ath -= ax * 0.0011 * Math.cos(h.th);            /* the hook is pulled along: the hanger tips back */
       h.vx += ax * dt; h.vth += ath * dt; h.vph += aph * dt;
     }
-    for (let q = 0; q < 4; q++) {                          /* neighbours */
-      const a = H[q], b = H[q + 1], d = b.x - a.x;
-      const DC = REST[q] - 1;
+    /* contact along the rod is worked out from the garment that pushes toward the garments it pushes, so a push to the left is the mirror
+       image of a push to the right. s: the way it goes; k counts hangers from the pusher's side; places and speeds are read in that direction */
+    const s = this._way(), at = k => H[s > 0 ? k : 4 - k], gap = (d, k) => d[s > 0 ? k : 3 - k], LO = s > 0 ? HOOK_MIN : -HOOK_MAX, HI = s > 0 ? HOOK_MAX : -HOOK_MIN;
+    for (let k = 0; k < 4; k++) {                          /* neighbours */
+      const a = at(k), b = at(k + 1), d = s * (b.x - a.x);
+      const DC = gap(REST, k) - 1;
       if (d < DC) {
         /* cloth against cloth: gives a little at first, then stiffens; it also drags the neighbour along while it moves */
-        const DMIN = NEAR[q], o = (DC - d) / (DC - DMIN), rel = b.vx - a.vx, f = (o * 450 + o * o * o * 1200 - Math.min(0, rel) * 5) * 500, ma = a.mass, mb = b.mass;
-        if (!a.grab) a.vx -= f * dt / ma; if (!b.grab) b.vx += f * dt / mb;
+        const DMIN = gap(NEAR, k), o = (DC - d) / (DC - DMIN), rel = s * (b.vx - a.vx), f = s * (o * 450 + o * o * o * 1200 - Math.min(0, rel) * 5) * 500;
+        if (!a.grab) a.vx -= f * dt / a.mass; if (!b.grab) b.vx += f * dt / b.mass;
         a.piece.awake = b.piece.awake = true; a.piece.quiet = b.piece.quiet = 0;
       }
     }
     for (let q = 0; q < 5; q++) { const h = H[q]; h.vx = clamp(h.vx, -2400, 2400); h.x += h.vx * dt; h.th = clamp(h.th + h.vth * dt, -0.2, 0.2); h.ph = clamp(h.ph + h.vph * dt, -0.5, 0.5); }
+    const first = at(0), end = at(4);
     for (let it = 0; it < 2; it++) {
-      for (let q = 0; q < 4; q++) {
-        const a = H[q], b = H[q + 1], d = b.x - a.x, DMIN = NEAR[q];
+      for (let k = 0; k < 4; k++) {
+        const a = at(k), b = at(k + 1), d = s * (b.x - a.x), DMIN = gap(NEAR, k);
         if (d < DMIN) {
-          const ma = a.grab ? 1e9 : a.mass, mb = b.grab ? 1e9 : b.mass, k = (DMIN - d) / (ma + mb);
-          a.x -= k * mb; b.x += k * ma;
-          const rel = b.vx - a.vx; if (rel < 0) { const j = -1.15 * rel / (1 / ma + 1 / mb); a.vx -= j / ma; b.vx += j / mb; }
+          const ma = a.grab ? 1e9 : a.mass, mb = b.grab ? 1e9 : b.mass, c = s * (DMIN - d) / (ma + mb);
+          a.x -= c * mb; b.x += c * ma;
+          const rel = b.vx - a.vx; if (s * rel < 0) { const j = -1.15 * rel / (1 / ma + 1 / mb); a.vx -= j / ma; b.vx += j / mb; }
         }
       }
       /* the rod's ends, and the order along it, hold whatever pushes */
-      const a = H[0], b = H[4];
-      if (a.x < HOOK_MIN) { a.x = HOOK_MIN; if (a.vx < 0) a.vx *= -0.12; } if (b.x > HOOK_MAX) { b.x = HOOK_MAX; if (b.vx > 0) b.vx *= -0.12; }
-      for (let q = 1; q < 5; q++) { const lo = H[q - 1].x + NEAR[q - 1]; if (H[q].x < lo) { H[q].x = lo; if (H[q].vx < H[q - 1].vx) H[q].vx = H[q - 1].vx; } }
-      if (b.x > HOOK_MAX) { b.x = HOOK_MAX; if (b.vx > 0) b.vx = 0; }
-      for (let q = 3; q >= 0; q--) { const hi = H[q + 1].x - NEAR[q]; if (H[q].x > hi) { H[q].x = hi; if (H[q].vx > H[q + 1].vx) H[q].vx = H[q + 1].vx; } }
+      if (s * first.x < LO) { first.x = s * LO; if (s * first.vx < 0) first.vx *= -0.12; } if (s * end.x > HI) { end.x = s * HI; if (s * end.vx > 0) end.vx *= -0.12; }
+      for (let k = 1; k < 5; k++) { const a = at(k - 1), b = at(k), lo = s * a.x + gap(NEAR, k - 1); if (s * b.x < lo) { b.x = s * lo; if (s * b.vx < s * a.vx) b.vx = a.vx; } }
+      if (s * end.x > HI) { end.x = s * HI; if (s * end.vx > 0) end.vx = 0; }
+      for (let k = 3; k >= 0; k--) { const a = at(k), b = at(k + 1), hi = s * b.x - gap(NEAR, k); if (s * a.x > hi) { a.x = s * hi; if (s * a.vx > s * b.vx) a.vx = b.vx; } }
     }
     /* crowded hangers turn on the rod, all the same way, and lie over each other like clothes on a rail */
     for (let q = 0; q < 5; q++) {
