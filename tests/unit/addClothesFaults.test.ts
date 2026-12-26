@@ -289,8 +289,8 @@ describe('AddGarmentModal registration faults', () => {
     assert.doesNotMatch(mediaSrc.slice(mediaStart, mediaEnd), /fieldSources/);
 
     assert.match(modalSrc, /rawCp\.fieldSources/);
-    assert.match(modalSrc, /fieldSource === 'label' \|\| fieldSource === 'photo'/);
-    assert.match(modalSrc, /rawFieldSources \? 'photo' : fallbackOrigin/);
+    assert.match(modalSrc, /fieldSource === 'label' \? 'label' : 'photo'/);
+    assert.doesNotMatch(modalSrc, /rawCp\.source/);
 
     assert.match(detailSrc, /'여러 방법으로 얻은 값', 'From several sources'/);
     assert.doesNotMatch(detailSrc, /'직접 고른 값과 자동 분석'|'Your choices and photo analysis'/);

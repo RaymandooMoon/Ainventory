@@ -510,7 +510,7 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
     colorBleedRisk: 'low',
     colorGroup: 'white_light',
     source: 'mixed',
-    analysisSource: 'care_label_scan',
+    analysisSource: 'inferred',
   });
   assert.deepEqual(clone(perKey.state.garmentDetails), {
     rise: 'high',
@@ -672,6 +672,12 @@ it('stores mixed care profile source with analysis provenance and warns old draf
   const cpStart = modalSrc.indexOf("if (!dirty.has('careProfile') && a.care_profile");
   const cpEnd = modalSrc.indexOf('if (a.background_quality?.hasClutterOrBodyPart)', cpStart);
   assert.ok(cpStart > 0 && cpEnd > cpStart, 'Expected careProfile analysis block');
+  const fromLabel = (cp: Record<string, unknown>): Record<string, unknown> => ({
+    ...cp,
+    fieldSources: Object.fromEntries(
+      Object.keys(cp).filter((key) => key !== 'source').map((key) => [key, 'label'])
+    ),
+  });
   const runAnalysis = (
     initial: Record<string, unknown> | null,
     dirtyKeys: string[],
@@ -729,7 +735,7 @@ it('stores mixed care profile source with analysis provenance and warns old draf
     }
   );
   assert.deepEqual(
-    runAnalysis(null, [], { washMethod: 'hand_wash', waterTempC: 30, source: 'care_label_scan' }),
+    runAnalysis(null, [], fromLabel({ washMethod: 'hand_wash', waterTempC: 30, source: 'care_label_scan' })),
     {
       care: { washMethod: 'hand_wash', waterTempC: 30, source: 'care_label_scan' },
       origins: { washMethod: 'label', waterTempC: 'label' },
@@ -746,7 +752,7 @@ it('stores mixed care profile source with analysis provenance and warns old draf
         source: 'inferred',
       },
       [],
-      { bleach: 'no_bleach', source: 'care_label_scan' },
+      fromLabel({ bleach: 'no_bleach', source: 'care_label_scan' }),
       { washMethod: 'photo', waterTempC: 'photo', tumbleDry: 'photo' }
     ),
     {
@@ -766,7 +772,7 @@ it('stores mixed care profile source with analysis provenance and warns old draf
     runAnalysis(
       { washMethod: 'machine_normal', source: 'inferred' },
       [],
-      { washMethod: 'hand_wash', bleach: 'no_bleach', source: 'care_label_scan' },
+      fromLabel({ washMethod: 'hand_wash', bleach: 'no_bleach', source: 'care_label_scan' }),
       { washMethod: 'photo' }
     ),
     {
@@ -780,7 +786,7 @@ it('stores mixed care profile source with analysis provenance and warns old draf
     runAnalysis(
       { needsLaundryNet: true, washMethod: 'machine_normal', source: 'mixed', analysisSource: 'inferred' },
       ['careProfile.needsLaundryNet'],
-      { bleach: 'oxygen_only', source: 'care_label_scan' },
+      fromLabel({ bleach: 'oxygen_only', source: 'care_label_scan' }),
       { needsLaundryNet: 'hand', washMethod: 'photo' }
     ),
     {
@@ -792,6 +798,12 @@ it('stores mixed care profile source with analysis provenance and warns old draf
       },
       origins: { needsLaundryNet: 'hand', washMethod: 'photo', bleach: 'label' },
     }
+  );
+
+  // An answer without per-field evidence (an older server) is an estimate, whatever its source says
+  assert.deepEqual(
+    runAnalysis(null, [], { washMethod: 'hand_wash', source: 'care_label_scan' }),
+    { care: { washMethod: 'hand_wash', source: 'inferred' }, origins: { washMethod: 'photo' } }
   );
 
   // Per-field fieldSources override rawCp.source; missing/invalid entries stay photo

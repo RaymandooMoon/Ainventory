@@ -1082,7 +1082,6 @@ function AddGarmentForm({
                 !Array.isArray(rawCp.fieldSources)
                   ? rawCp.fieldSources
                   : null;
-              const fallbackOrigin = rawCp.source === 'care_label_scan' ? 'label' : 'photo';
               const nextOrigins = seedCareOriginsFromProfile(
                 prevObj,
                 dirty,
@@ -1090,11 +1089,8 @@ function AddGarmentForm({
               );
               for (const key of Object.keys(incomingCare)) {
                 const fieldSource = rawFieldSources ? rawFieldSources[key] : undefined;
-                if (fieldSource === 'label' || fieldSource === 'photo') {
-                  nextOrigins[key] = fieldSource;
-                } else {
-                  nextOrigins[key] = rawFieldSources ? 'photo' : fallbackOrigin;
-                }
+                /* An answer without per-field evidence (an older server) counts as an estimate. */
+                nextOrigins[key] = fieldSource === 'label' ? 'label' : 'photo';
               }
               careFieldOriginsRef.current = nextOrigins;
               setCareFieldOrigins(nextOrigins);
