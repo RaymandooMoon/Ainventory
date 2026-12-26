@@ -316,8 +316,8 @@ test('[UPM-HQ-02] a late report after the account is gone writes nothing, and ti
     await setHqAgentStatus(hq.db, who, { status: 'working', note: 'A' }, new Date('2026-12-01T10:00:05.000Z'));
     await setHqAgentStatus(hq.db, who, { status: 'working', note: 'B' }, new Date('2026-12-01T10:00:01.000Z'));
     const rows = (await hq.db.prepare('SELECT note, started_at, ended_at FROM hq_agent_work_log WHERE agent_id = ? ORDER BY note').all(agent.id)) as Json[];
-    assert.equal(rows[0].ended_at, '2026-12-01T10:00:05.000Z');
-    assert.equal(rows[1].started_at, '2026-12-01T10:00:05.000Z');
+    assert.equal(rows[0].ended_at, '2026-12-01T10:00:05.001Z');
+    assert.equal(rows[1].started_at, '2026-12-01T10:00:05.001Z', 'never the same time twice, so paging by time skips nothing');
     for (const table of ['hq_agent_work_log', 'hq_agent_status', 'hq_agents']) await hq.db.prepare(`DELETE FROM ${table} WHERE workspace_id = ?`).run(wsId);
     await assert.rejects(setHqAgentStatus(hq.db, who, { status: 'working', note: 'C' }), (e: Error & { code?: string }) => e.code === 'HQ_AGENT_NOT_FOUND');
     const left = (await hq.db.prepare('SELECT COUNT(*) AS n FROM hq_agent_work_log WHERE workspace_id = ?').get(wsId)) as Json;

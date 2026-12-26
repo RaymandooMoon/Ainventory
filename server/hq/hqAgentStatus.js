@@ -45,7 +45,8 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
     // Calls can get the lock in another order than they arrived: time never goes back for one agent.
     const last = await tx.prepare('SELECT updated_at FROM hq_agent_status WHERE agent_id = ? AND workspace_id = ?').get(agent.agentId, agent.workspaceId);
-    if (last && String(last.updated_at) > updatedAt) updatedAt = String(last.updated_at);
+    // One millisecond apart, so that paging by time never skips an entry of the same agent.
+    if (last && String(last.updated_at) >= updatedAt) updatedAt = new Date(Date.parse(String(last.updated_at)) + 1).toISOString();
     const statusRes = await tx
       .prepare(
         `INSERT INTO hq_agent_status (agent_id, workspace_id, status, note, updated_at)
