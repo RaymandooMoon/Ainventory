@@ -133,7 +133,7 @@ export async function getClosetConsentMeta(db, closetKey) {
  * @param {number} requesterId
  * @returns {Promise<boolean>}
  */
-async function isProvenPersonalSoloCloset(db, closetMeta, requesterId) {
+export async function isProvenPersonalSoloCloset(db, closetMeta, requesterId) {
   if (!closetMeta || requesterId <= 0) return false;
   if (closetMeta.closetType !== 'personal') return false;
   if (closetMeta.creatorUserId !== requesterId) return false;

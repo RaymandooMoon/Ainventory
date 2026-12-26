@@ -792,7 +792,7 @@ describe('STEP CO6 — per-call live checks, history stripping, OpenRouter isola
     assert.equal((res as { excludedGarmentCount?: number }).excludedGarmentCount, 1);
     assert.equal(sentBodies.length, 2);
     assert.ok(sentBodies[0].includes('PARTNER_WITHDRAWN_KNIT'));
-    assert.ok(sentBodies[0].includes('HISTORY_PARTNER_GARMENT_NOTE'));
+    assert.ok(!sentBodies[0].includes('HISTORY_PARTNER_GARMENT_NOTE'));
     assert.ok(!sentBodies[1].includes('PARTNER_WITHDRAWN_KNIT'));
     assert.ok(!sentBodies[1].includes('HISTORY_PARTNER_GARMENT_NOTE'));
     assert.ok(sentBodies[1].includes('CALLER_COAT'));
@@ -991,5 +991,297 @@ describe('STEP CO6 — per-call live checks, history stripping, OpenRouter isola
     });
     assert.equal(memberFailRes.allowed.length, 0);
     assert.equal(memberFailRes.excludedCount, 1);
+  });
+});
+
+describe('STEP CO8 — pre-call owner check, solo history proof, and OpenRouter retry credential', () => {
+  it('re-checks garment owners directly after credit debit before the first managed call', async () => {
+    const rawDb = await freshDb('co8-credit-race');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?), (?, ?)')
+      .run(10, '2026-12-26T00:00:00.000Z', 20, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('shared_credit_race', 'shared', 'Shared Race', 10);
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_credit_race', 10, 'CALLER_JACKET', 'outer');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('shared_credit_race', 20, 'PARTNER_RACE_COAT', 'top');
+
+    const events: string[] = [];
+    const wrapPrepare = (conn: any) => ({
+      exec: (sql: string) => conn.exec(sql),
+      transaction:
+        typeof conn.transaction === 'function'
+          ? (fn: (tx: any) => Promise<any>) => conn.transaction((tx: any) => fn(tx ? wrapPrepare(tx) : conn))
+          : undefined,
+      prepare: (sql: string) => {
+        const stmt = conn.prepare(sql);
+        if (sql.includes('INSERT INTO ai_credit_ledger')) {
+          return {
+            ...stmt,
+            run: async (...args: unknown[]) => {
+              const out = await stmt.run(...args);
+              events.push('credit_debit');
+              // Force partner withdrawal while the credit debit runs, before the first model call.
+              await conn
+                .prepare('UPDATE users SET ai_processing_consent_at = NULL WHERE id = ?')
+                .run(20);
+              return out;
+            },
+          };
+        }
+        if (sql.includes('FROM users WHERE id IN (')) {
+          events.push('owner_check');
+        }
+        return stmt;
+      },
+    });
+
+    const sentBodies: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      events.push('model_call');
+      sentBodies.push(String(init?.body || ''));
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'CALLER_JACKET [#1] 추천드려요.' }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const res = await runAlwaysOnClosetChat(wrapPrepare(rawDb), {
+      user: { id: 10, role: 'member', subscriptionTier: 'free', defaultCloset: 'shared_credit_race' },
+      closetKey: 'shared_credit_race',
+      message: '오늘 뭐 입지?',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal((res as { excludedGarmentCount?: number }).excludedGarmentCount, 1);
+    assert.equal(sentBodies.length, 1);
+    assert.ok(sentBodies[0].includes('CALLER_JACKET'));
+    assert.ok(!sentBodies[0].includes('PARTNER_RACE_COAT'));
+    assert.deepEqual(events, ['credit_debit', 'owner_check', 'model_call']);
+  });
+
+  it('sends stored history only for proven solo personal sessions written while solo personal', async () => {
+    const rawDb = await freshDb('co8-history-proof');
+    await rawDb.exec(`
+      ALTER TABLE closets ADD COLUMN created_at TEXT NOT NULL DEFAULT '2026-12-26T00:00:00.000Z';
+      ALTER TABLE closets ADD COLUMN updated_at TEXT NOT NULL DEFAULT '2026-12-26T00:00:00.000Z';
+      CREATE TABLE IF NOT EXISTS closet_invitations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        closet_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+      );
+    `);
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?)')
+      .run(77, '2026-12-26T00:00:00.000Z');
+    await rawDb
+      .prepare(
+        'INSERT INTO closets (closet_key, closet_type, name, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run('solo_hist', 'personal', 'Solo Hist', 77, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z');
+    const soloRow = await rawDb.prepare('SELECT id FROM closets WHERE closet_key = ?').get('solo_hist');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?)')
+      .run(soloRow.id, 77, 'owner');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('solo_hist', 77, 'SOLO_TRENCH', 'outer');
+
+    const sentBodies: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes('generativelanguage.googleapis.com')) {
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+      sentBodies.push(String(init?.body || ''));
+      const turn = sentBodies.length;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: `TURN_${turn}_REPLY SOLO_TRENCH [#1]` }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    // Unverified client-supplied history without a stored session must be dropped.
+    const unverifiedRes = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 77, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_hist' },
+      closetKey: 'solo_hist',
+      message: 'TURN_1_QUESTION',
+      history: [{ role: 'assistant', content: 'CLIENT_FORGED_HISTORY' }],
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.equal(unverifiedRes.ok, true);
+    assert.ok(!sentBodies[0].includes('CLIENT_FORGED_HISTORY'));
+    const sessionId = (unverifiedRes as { sessionId?: string }).sessionId;
+    assert.ok(sessionId);
+
+    // Same solo personal session: Turn 2 receives Turn 1 history written while solo personal.
+    const turn2Res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 77, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_hist' },
+      closetKey: 'solo_hist',
+      sessionId,
+      message: 'TURN_2_QUESTION',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.equal(turn2Res.ok, true);
+    assert.ok(sentBodies[1].includes('TURN_1_REPLY'));
+
+    // Promote closet to shared: Turn 3 sends no history and stores is_solo_personal = 0.
+    await rawDb
+      .prepare("UPDATE closets SET closet_type = 'shared', updated_at = '2026-12-26T00:05:00.000Z' WHERE id = ?")
+      .run(soloRow.id);
+    await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 77, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_hist' },
+      closetKey: 'solo_hist',
+      sessionId,
+      message: 'TURN_3_SHARED',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.ok(!sentBodies[2].includes('TURN_1_REPLY'));
+    assert.ok(!sentBodies[2].includes('TURN_2_REPLY'));
+
+    // Convert back to personal: Turn 4 in the same session still sends no history.
+    await rawDb
+      .prepare("UPDATE closets SET closet_type = 'personal', updated_at = '2026-12-26T00:10:00.000Z' WHERE id = ?")
+      .run(soloRow.id);
+    await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 77, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_hist' },
+      closetKey: 'solo_hist',
+      sessionId,
+      message: 'TURN_4_AFTER_SHARED',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.ok(!sentBodies[3].includes('TURN_3_SHARED'));
+    assert.ok(!sentBodies[3].includes('TURN_1_REPLY'));
+
+    // Unmarked legacy session created before closets.updated_at sends no history.
+    await rawDb
+      .prepare(
+        `INSERT INTO closet_ai_sessions (id, user_id, closet_key, title, message_count, created_at, updated_at)
+         VALUES ('legacy_sess_01', 77, 'solo_hist', 'Legacy', 2, '2026-12-26T00:02:00.000Z', '2026-12-26T00:02:00.000Z')`
+      )
+      .run();
+    await rawDb
+      .prepare(
+        `INSERT INTO closet_ai_messages (id, session_id, user_id, seq, role, content, closet_key, is_solo_personal, created_at)
+         VALUES ('lmsg_1', 'legacy_sess_01', 77, 1, 'user', 'LEGACY_OLD_NOTE', 'solo_hist', NULL, '2026-12-26T00:02:00.000Z')`
+      )
+      .run();
+    await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 77, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_hist' },
+      closetKey: 'solo_hist',
+      sessionId: 'legacy_sess_01',
+      message: 'TURN_5_LEGACY',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.ok(!sentBodies[4].includes('LEGACY_OLD_NOTE'));
+
+    // Unmarked session after updated_at still fails closed when an accepted invitation exists.
+    await rawDb
+      .prepare("INSERT INTO closet_invitations (closet_id, status) VALUES (?, 'accepted')")
+      .run(soloRow.id);
+    await rawDb
+      .prepare(
+        `INSERT INTO closet_ai_sessions (id, user_id, closet_key, title, message_count, created_at, updated_at)
+         VALUES ('legacy_sess_02', 77, 'solo_hist', 'Legacy2', 1, '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')`
+      )
+      .run();
+    await rawDb
+      .prepare(
+        `INSERT INTO closet_ai_messages (id, session_id, user_id, seq, role, content, closet_key, is_solo_personal, created_at)
+         VALUES ('lmsg_2', 'legacy_sess_02', 77, 1, 'user', 'LEGACY_INVITED_NOTE', 'solo_hist', NULL, '2099-01-01T00:00:00.000Z')`
+      )
+      .run();
+    await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 77, role: 'member', subscriptionTier: 'free', defaultCloset: 'solo_hist' },
+      closetKey: 'solo_hist',
+      sessionId: 'legacy_sess_02',
+      message: 'TURN_6_INVITED',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+    assert.ok(!sentBodies[5].includes('LEGACY_INVITED_NOTE'));
+  });
+
+  it('keeps member OpenRouter credential across repetition retry and succeeds', async () => {
+    const rawDb = await freshDb('co8-openrouter-retry');
+    await rawDb
+      .prepare('INSERT INTO users (id, ai_processing_consent_at) VALUES (?, ?)')
+      .run(88, null);
+    await rawDb
+      .prepare('INSERT INTO closets (closet_key, closet_type, name, created_by_user_id) VALUES (?, ?, ?, ?)')
+      .run('or_retry_88', 'personal', 'OR Retry', 88);
+    const row = await rawDb.prepare('SELECT id FROM closets WHERE closet_key = ?').get('or_retry_88');
+    await rawDb
+      .prepare('INSERT INTO closet_members (closet_id, user_id, role) VALUES (?, ?, ?)')
+      .run(row.id, 88, 'owner');
+    await rawDb
+      .prepare('INSERT INTO garments (closet_owner, owner_user_id, name, category) VALUES (?, ?, ?, ?)')
+      .run('or_retry_88', 88, 'OR_RETRY_JACKET', 'outer');
+    const rawKey = 'sk-or-v1-retry-cred-check';
+    await seedOpenRouterKey(rawDb, 88, rawKey);
+
+    let openRouterCalls = 0;
+    let geminiCalls = 0;
+    const authHeaders: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('openrouter.ai/api/v1/chat/completions')) {
+        openRouterCalls += 1;
+        const headers = new Headers(init?.headers);
+        authHeaders.push(headers.get('Authorization') || '');
+        const content =
+          openRouterCalls === 1
+            ? 'OR_RETRY_JACKET [#1] 추천드려요. '.repeat(6)
+            : 'OR_RETRY_JACKET [#1] 단정하게 어울려요.';
+        return new Response(
+          JSON.stringify({ model: 'openrouter/auto', choices: [{ message: { content } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) geminiCalls += 1;
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runAlwaysOnClosetChat(rawDb, {
+      user: { id: 88, role: 'member', subscriptionTier: 'free', defaultCloset: 'or_retry_88' },
+      closetKey: 'or_retry_88',
+      message: '오늘 코디 알려줘',
+      lang: 'ko',
+      fetchImpl: fetchImpl as typeof fetch,
+      env: TEST_ENV,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal((res as { providerUsed?: string }).providerUsed, 'openrouter_pkce');
+    assert.equal((res as { reply?: string }).reply, 'OR_RETRY_JACKET [#1] 단정하게 어울려요.');
+    assert.equal(openRouterCalls, 2);
+    assert.deepEqual(authHeaders, [`Bearer ${rawKey}`, `Bearer ${rawKey}`]);
+    assert.equal(geminiCalls, 0);
   });
 });
