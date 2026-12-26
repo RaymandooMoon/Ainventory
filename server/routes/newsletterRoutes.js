@@ -458,7 +458,7 @@ export function registerNewsletterRoutes(router, deps) {
                verification_code_hash = NULL,
                verification_token_hash = NULL,
                updated_at = datetime('now')
-           WHERE email = ?`
+           WHERE email = ? AND status <> 'unsubscribed'`
         )
         .run(email);
       if (!notifyHandledAtEdge && Number(updated?.changes || 0) > 0) {

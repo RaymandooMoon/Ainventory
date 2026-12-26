@@ -318,15 +318,149 @@ export function normalizeImprovementPlan(rawPlan) {
   };
 }
 
+const DIAGNOSTIC_ROUTE_KEYS = new Set([
+  'route',
+  'url',
+  'href',
+  'source',
+  'location',
+  'page_url',
+  'page_route',
+  'pathname',
+  'referer',
+  'referrer',
+]);
+
+const SENSITIVE_KEY_EXACT = new Set([
+  'token',
+  'secret',
+  'password',
+  'passwd',
+  'cookie',
+  'cookies',
+  'authorization',
+  'apikey',
+  'code',
+]);
+
+const SENSITIVE_COMPOUND_KEYS = [
+  'api_key',
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'auth_token',
+  'auth_code',
+  'otp_code',
+  'verify_code',
+  'verification_code',
+  'reset_code',
+  'set_cookie',
+  'client_secret',
+  'ainventory_token',
+];
+
+const SENSITIVE_TEXT_KEY_RE =
+  /(^|[^A-Za-z0-9_-])(["']?(?:ainventory_token|x[-_]api[-_]key|x[-_]auth[-_]token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|authorization|password|passwd|client[_-]?secret|secret|api[_-]?key|apikey|cookie|auth[_-]?code|otp[_-]?code|verify[_-]?code|verification[_-]?code|reset[_-]?code|code)["']?\s*[:=]\s*["']?)(?!Bearer\s+\[REDACTED\]|Basic\s+\[REDACTED\]|\[REDACTED(?:_JWT)?\])([^"'\s;,&})]+)/gi;
+
+function normalizeKeyTokens(key) {
+  return String(key || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function isSensitiveDiagnosticKey(key) {
+  const tokens = normalizeKeyTokens(key);
+  if (tokens.length === 0) return false;
+  const joined = tokens.join('_');
+  if (SENSITIVE_COMPOUND_KEYS.some((part) => joined.includes(part))) {
+    return true;
+  }
+  if (tokens.length === 1) {
+    return SENSITIVE_KEY_EXACT.has(tokens[0]);
+  }
+  const last = tokens[tokens.length - 1];
+  return last !== 'code' && SENSITIVE_KEY_EXACT.has(last);
+}
+
+function sanitizeRouteUrl(raw, maxLength = 240) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+
+  let pathAndQuery = trimmed;
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('//')) {
+    try {
+      const parsed = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed);
+      // Drop origin and hash fragments because OAuth/SPA flows can place tokens or emails there.
+      pathAndQuery = `${parsed.pathname}${parsed.search}`;
+    } catch {
+      pathAndQuery = trimmed.replace(/^(?:https?:)?\/\/[^/?#]*/i, '') || '/';
+    }
+  }
+
+  const withoutHash = pathAndQuery.split('#')[0] || '';
+  const qIndex = withoutHash.indexOf('?');
+  const rawPath = qIndex >= 0 ? withoutHash.slice(0, qIndex) : withoutHash;
+  const rawQuery = qIndex >= 0 ? withoutHash.slice(qIndex + 1) : '';
+  const cleanPath = rawPath || (trimmed.startsWith('?') ? '/' : '');
+
+  const paramNames = [];
+  const seen = new Set();
+  if (rawQuery) {
+    for (const segment of rawQuery.split('&')) {
+      if (!segment) continue;
+      const eqIndex = segment.indexOf('=');
+      const rawName = (eqIndex >= 0 ? segment.slice(0, eqIndex) : segment).trim();
+      if (!rawName || seen.has(rawName)) continue;
+      seen.add(rawName);
+      paramNames.push(rawName);
+    }
+  }
+
+  const result = paramNames.length > 0 ? `${cleanPath}?${paramNames.join('&')}` : cleanPath;
+  const finalStr = result.slice(0, maxLength);
+  return finalStr || null;
+}
+
+function scrubUrlsInText(text) {
+  const afterFull = text.replace(/https?:\/\/[^\s"'<>()]+/gi, (match) => {
+    const trailingMatch = match.match(/[.,;:]+$/);
+    const trailing = trailingMatch ? trailingMatch[0] : '';
+    const rawUrl = trailing ? match.slice(0, -trailing.length) : match;
+    const cleaned = sanitizeRouteUrl(rawUrl, 1200);
+    return `${cleaned ?? ''}${trailing}`;
+  });
+
+  return afterFull.replace(
+    /(^|[\s"'(=:,])(\/[A-Za-z0-9._~:/@-]*(?:\?[^\s"'<>()]+|#[^\s"'<>()]+))/g,
+    (_full, prefix, candidate) => {
+      const trailingMatch = candidate.match(/[.,;:]+$/);
+      const trailing = trailingMatch ? trailingMatch[0] : '';
+      const rawRoute = trailing ? candidate.slice(0, -trailing.length) : candidate;
+      const cleaned = sanitizeRouteUrl(rawRoute, 1200);
+      return `${prefix}${cleaned ?? ''}${trailing}`;
+    }
+  );
+}
+
+function scrubSecretText(raw) {
+  return scrubUrlsInText(String(raw || ''))
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{4,}/gi, 'Bearer [REDACTED]')
+    .replace(/(authorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/=_-]{4,}/gi, '$1[REDACTED]')
+    // Require uppercase, digit, or base64 punctuation so ordinary phrases like "basic settings" stay intact.
+    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+(?=[A-Za-z0-9+/=_-]*[A-Z0-9+/=])[A-Za-z0-9+/=_-]{6,}/g, 'Basic [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}(?![A-Za-z0-9_-])/g, '[REDACTED_JWT]')
+    .replace(/\b(re_|sk[-_]|ghp_|gho_|AIza)[A-Za-z0-9_-]{10,}\b/g, '$1[REDACTED]')
+    .replace(SENSITIVE_TEXT_KEY_RE, '$1$2[REDACTED]')
+    .slice(0, 1200);
+}
+
 function scrubSecretStrings(value, depth = 0) {
   if (depth > 5) return '[truncated]';
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
-    return value
-      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
-      .replace(/\b(re|sk|ghp|gho|AIza)[A-Za-z0-9_-]{12,}\b/g, '$1_[REDACTED]')
-      .replace(/(ainventory_token|authorization|password|cookie)\s*[:=]\s*[^\s;,&"']+/gi, '$1=[REDACTED]')
-      .slice(0, 1200);
+    return scrubSecretText(value);
   }
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (Array.isArray(value)) {
@@ -336,8 +470,10 @@ function scrubSecretStrings(value, depth = 0) {
     const out = {};
     const entries = Object.entries(value).slice(0, 40);
     for (const [k, v] of entries) {
-      if (/password|secret|token|cookie|authorization|apikey|api_key/i.test(k)) {
+      if (isSensitiveDiagnosticKey(k)) {
         out[k] = '[REDACTED]';
+      } else if (typeof v === 'string' && DIAGNOSTIC_ROUTE_KEYS.has(normalizeKeyTokens(k).join('_'))) {
+        out[k] = scrubSecretText(sanitizeRouteUrl(v, 1200) ?? '');
       } else {
         out[k] = scrubSecretStrings(v, depth + 1);
       }
@@ -482,10 +618,13 @@ function parseAttachmentKeysJson(raw) {
 
 function formatFeedbackRow(row) {
   if (!row) return null;
+  const sanitizedDiagnosticsJson = row.diagnostics_json
+    ? sanitizeDiagnosticsJson(row.diagnostics_json)
+    : null;
   let diagnostics = null;
-  if (row.diagnostics_json) {
+  if (sanitizedDiagnosticsJson) {
     try {
-      diagnostics = JSON.parse(row.diagnostics_json);
+      diagnostics = JSON.parse(sanitizedDiagnosticsJson);
     } catch {
       diagnostics = null;
     }
@@ -507,11 +646,11 @@ function formatFeedbackRow(row) {
     attachmentKeys,
     attachmentCount: attachmentKeys.length,
     hasAttachments: attachmentKeys.length > 0,
-    route: row.route ?? null,
+    route: row.route ? sanitizeRouteUrl(row.route, 240) : null,
     viewport: row.viewport ?? null,
     device_info: row.device_info ?? null,
     app_version: row.app_version ?? null,
-    diagnostics_json: row.diagnostics_json ?? null,
+    diagnostics_json: sanitizedDiagnosticsJson,
     diagnostics,
     status: row.status,
     triage_bucket: row.triage_bucket ?? null,
@@ -730,7 +869,7 @@ export async function createFeedbackReport(db, storage, payload = {}, options = 
     String(payload.user_email || payload.userEmail || '').trim().toLowerCase().slice(0, 160) || null;
   const userDisplayName =
     String(payload.user_display_name || payload.userDisplayName || '').trim().slice(0, 80) || null;
-  const route = String(payload.route || '').trim().slice(0, 240) || null;
+  const route = sanitizeRouteUrl(payload.route, 240);
   const viewport = String(payload.viewport || '').trim().slice(0, 80) || null;
   const deviceInfo =
     String(payload.device_info || payload.deviceInfo || '').trim().slice(0, 240) || null;

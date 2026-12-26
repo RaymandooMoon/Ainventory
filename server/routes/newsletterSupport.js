@@ -92,6 +92,28 @@ export function createNewsletterSupport(deps) {
       )
       .get(email);
 
+    const buildPendingResponse = (delivery) => ({
+      ok: true,
+      status: 'pending_verification',
+      email,
+      expiresInSec: Math.floor(NEWSLETTER_OTP_TTL_MS / 1000),
+      cooldownSec: Math.floor(NEWSLETTER_RESEND_COOLDOWN_MS / 1000),
+      delivery,
+      resent: Boolean(isResend),
+    });
+
+    const neutralResendDelivery = () =>
+      String(process.env.RESEND_API_KEY || '').trim()
+        ? 'email'
+        : isDevOtpPreviewAllowed()
+          ? 'dev_preview'
+          : 'email';
+
+    // Only owner-initiated pending signups may resend; return the same neutral answer for all other states.
+    if (isResend && (!existing || existing.status !== 'pending')) {
+      return res.status(202).json(buildPendingResponse(neutralResendDelivery()));
+    }
+
     if (existing && existing.status === 'subscribed') {
       await db
         .prepare(
@@ -169,22 +191,37 @@ export function createNewsletterSupport(deps) {
     }
 
     if (existing) {
-      await db
+      const updateResult = await db
         .prepare(
-          `UPDATE newsletter_subscribers
-           SET status = 'pending',
-               lang = ?,
-               source = ?,
-               consent_at = datetime('now'),
-               verification_code_hash = ?,
-               verification_token_hash = ?,
-               verification_expires_at = ?,
-               verification_sent_at = ?,
-               verification_fail_count = 0,
-               updated_at = datetime('now')
-           WHERE id = ?`
+          isResend
+            ? `UPDATE newsletter_subscribers
+               SET lang = ?,
+                   source = ?,
+                   verification_code_hash = ?,
+                   verification_token_hash = ?,
+                   verification_expires_at = ?,
+                   verification_sent_at = ?,
+                   verification_fail_count = 0,
+                   updated_at = datetime('now')
+               WHERE id = ? AND status = 'pending'`
+            : `UPDATE newsletter_subscribers
+               SET status = 'pending',
+                   lang = ?,
+                   source = ?,
+                   consent_at = datetime('now'),
+                   verification_code_hash = ?,
+                   verification_token_hash = ?,
+                   verification_expires_at = ?,
+                   verification_sent_at = ?,
+                   verification_fail_count = 0,
+                   updated_at = datetime('now')
+               WHERE id = ?`
         )
         .run(lang, source, codeHash, tokenHash, expiresIso, nowIso, existing.id);
+      // Avoid clearing verification failure state or returning preview tokens if status changed concurrently.
+      if (isResend && Number(updateResult?.changes || 0) === 0) {
+        return res.status(202).json(buildPendingResponse(neutralResendDelivery()));
+      }
     } else {
       await db
         .prepare(
@@ -199,15 +236,7 @@ export function createNewsletterSupport(deps) {
 
     rateBuckets.delete(`newsletter:vfail:${email}`);
 
-    const responsePayload = {
-      ok: true,
-      status: 'pending_verification',
-      email,
-      expiresInSec: Math.floor(NEWSLETTER_OTP_TTL_MS / 1000),
-      cooldownSec: Math.floor(NEWSLETTER_RESEND_COOLDOWN_MS / 1000),
-      delivery: emailResult.sent ? 'email' : 'dev_preview',
-      resent: Boolean(isResend),
-    };
+    const responsePayload = buildPendingResponse(emailResult.sent ? 'email' : 'dev_preview');
     if (devPreviewAllowed && !emailResult.sent) {
       responsePayload.devPreviewCode = code;
       responsePayload.devVerifyToken = token;
