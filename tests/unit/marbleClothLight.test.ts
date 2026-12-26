@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import {
   MARBLE_HOLLOW_LIGHT_GLSL,
   MARBLE_RIM_FLOOR_DARK,
+  MARBLE_RIM_FLOOR_LIGHT,
   MARBLE_RIM_LIGHT_SIDE_DARK,
   MARBLE_RIM_PEAK,
   MARBLE_WALL_FLOOR_LIGHT,
@@ -81,9 +82,9 @@ describe('오목한 자리의 빛은 구슬 둘레에 놓여요', () => {
 
   it('고른 고리가 아니에요: 빛 축 위가 가장 밝고, 그늘은 그 옆이 가장 짙어요', () => {
     for (const dark of [0, 1]) {
-      assert.ok(marbleRimLight(1, dark) > marbleRimLight(0, dark) + 0.4);
-      assert.ok(marbleRimLight(-1, dark) > marbleRimLight(0, dark) + 0.4);
-      assert.ok(marbleWallShade(0, dark) > marbleWallShade(1, dark) + 0.25);
+      assert.ok(marbleRimLight(1, dark) > marbleRimLight(0, dark) + 0.1);
+      assert.ok(marbleRimLight(-1, dark) > marbleRimLight(0, dark) + 0.1);
+      assert.ok(marbleWallShade(0, dark) > marbleWallShade(1, dark) + 0.05);
       for (let along = -1; along <= 1.0001; along += 0.1) {
         const rim = marbleRimLight(along, dark);
         const wall = marbleWallShade(along, dark);
@@ -92,7 +93,9 @@ describe('오목한 자리의 빛은 구슬 둘레에 놓여요', () => {
       }
     }
     assert.equal(marbleRimLight(0, 1), MARBLE_RIM_FLOOR_DARK);
-    assert.equal(marbleRimLight(0, 0), 0);
+    assert.equal(marbleRimLight(0, 0), MARBLE_RIM_FLOOR_LIGHT);
+    // 옆쪽 빛이 축 위의 절반보다 어두우면 두 덩어리로 갈라져 보여요.
+    for (const dark of [0, 1]) assert.ok(marbleRimLight(0, dark) > marbleRimLight(1, dark) * 0.55);
     assert.equal(marbleWallShade(1, 0), MARBLE_WALL_FLOOR_LIGHT);
     assert.equal(marbleWallShade(0, 1), MARBLE_WALL_PEAK);
   });
@@ -105,7 +108,7 @@ describe('오목한 자리의 빛은 구슬 둘레에 놓여요', () => {
     assert.ok(sceneSource.includes('vec3 L1 = normalize(vec3(-2.6 + lightMove.x, 3.8 + lightMove.y, 4.6));'));
     assert.ok(
       MARBLE_HOLLOW_LIGHT_GLSL.includes(
-        `mix(${MARBLE_RIM_FLOOR_DARK} * themeDark, ${MARBLE_RIM_PEAK}, along * along)`
+        `mix(mix(${MARBLE_RIM_FLOOR_LIGHT}, ${MARBLE_RIM_FLOOR_DARK}, themeDark), ${MARBLE_RIM_PEAK}, along * along)`
       )
     );
     assert.ok(MARBLE_HOLLOW_LIGHT_GLSL.includes(`(1.0 + ${MARBLE_RIM_LIGHT_SIDE_DARK} * themeDark * along)`));

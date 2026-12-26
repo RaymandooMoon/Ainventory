@@ -10,8 +10,9 @@
 
 /** 빛 축 위에서 가장자리 빛의 세기예요. */
 export const MARBLE_RIM_PEAK = 0.9;
-/** 어두운 화면에서 빛 축을 벗어난 쪽에 남기는 빛이에요. 밝은 화면은 0이에요. */
-export const MARBLE_RIM_FLOOR_DARK = 0.4;
+/** 빛 축을 벗어난 쪽에 남기는 빛이에요. 이 값이 작으면 양쪽에 두 덩어리로 갈라져 보여요. */
+export const MARBLE_RIM_FLOOR_DARK = 0.72;
+export const MARBLE_RIM_FLOOR_LIGHT = 0.55;
 /**
  * 어두운 화면에서 빛이 오는 쪽을 조금 더 밝히는 양이에요.
  * 천의 실제 기울기 때문에 빛 반대쪽 벽이 조금 더 밝게 나와요. 그만큼만 되돌려요.
@@ -20,11 +21,11 @@ export const MARBLE_RIM_LIGHT_SIDE_DARK = 0.06;
 /** 안쪽 벽 그늘이 가장 짙은 곳(빛 축의 옆쪽)의 세기예요. */
 export const MARBLE_WALL_PEAK = 0.8;
 /** 밝은 화면에서 빛 축 위에 남기는 그늘이에요. 어두운 화면은 0이에요. */
-export const MARBLE_WALL_FLOOR_LIGHT = 0.5;
+export const MARBLE_WALL_FLOOR_LIGHT = 0.72;
 
 /** 오목한 자리 가장자리에 걸리는 빛 (0 ~ 1). */
 export function marbleRimLight(along: number, themeDark: number): number {
-  const floor = MARBLE_RIM_FLOOR_DARK * themeDark;
+  const floor = MARBLE_RIM_FLOOR_LIGHT + (MARBLE_RIM_FLOOR_DARK - MARBLE_RIM_FLOOR_LIGHT) * themeDark;
   const even = floor + (MARBLE_RIM_PEAK - floor) * along * along;
   return even * (1 + MARBLE_RIM_LIGHT_SIDE_DARK * themeDark * along);
 }
@@ -40,7 +41,7 @@ const glslFloat = (value: number): string => (Number.isInteger(value) ? value.to
 /** 위 두 함수와 같은 계산이에요. 셰이더가 이 글자를 그대로 넣어요. */
 export const MARBLE_HOLLOW_LIGHT_GLSL = /* glsl */ `
   float marbleRimLight(float along, float themeDark) {
-    float even = mix(${glslFloat(MARBLE_RIM_FLOOR_DARK)} * themeDark, ${glslFloat(MARBLE_RIM_PEAK)}, along * along);
+    float even = mix(mix(${glslFloat(MARBLE_RIM_FLOOR_LIGHT)}, ${glslFloat(MARBLE_RIM_FLOOR_DARK)}, themeDark), ${glslFloat(MARBLE_RIM_PEAK)}, along * along);
     return even * (1.0 + ${glslFloat(MARBLE_RIM_LIGHT_SIDE_DARK)} * themeDark * along);
   }
 
