@@ -8,7 +8,7 @@
  * - Remembers event ids for 10 minutes, so a replayed signed request is ignored
  *   before it can use a rate slot or rebroadcast an old event.
  * - Limits: server publishes 120/min per workspace; client messages 120/min and
- *   resumes 6/min per socket; 50 sockets per room; sockets live at most 1 hour.
+ *   resumes 6/min per socket; 50 sockets per room; sockets live at most 10 minutes.
  * - Revocation closes every socket of a removed user (code 4003).
  *
  * The worker router verifies ticket and request signatures before calling this
@@ -22,7 +22,8 @@ import {
 import { realtimeRuntime } from './runtime.js';
 
 export const ROOM_MAX_SOCKETS = 50;
-export const SOCKET_MAX_AGE_MS = 60 * 60_000;
+/** A socket is a short lease: after this the page asks for a new ticket, and the server checks again who may read. */
+export const SOCKET_MAX_AGE_MS = 10 * 60_000;
 export const RESUMES_PER_MIN = 6;
 export const CLOSE_REVOKED = 4003;
 export const CLOSE_RENEW_TICKET = 4001;
@@ -158,8 +159,14 @@ export class WorkspaceRoom {
   /** @param {unknown} message */
   broadcast(message) {
     const text = JSON.stringify(message);
+    const now = Date.now();
     for (const ws of this.ctx.getWebSockets()) {
       try {
+        // Checked here too: a page that sends nothing would keep reading after its lease.
+        if (leaseEnded(ws.deserializeAttachment(), now)) {
+          closeQuietly(ws, CLOSE_RENEW_TICKET, 'RENEW_TICKET');
+          continue;
+        }
         ws.send(text);
       } catch {
         // A socket that closed mid-broadcast is dropped by the runtime; others still get the event.
@@ -172,7 +179,7 @@ export class WorkspaceRoom {
     if (byteLength(message) > MAX_CLIENT_MESSAGE_BYTES) return ws.close(1009, 'MESSAGE_TOO_LARGE');
     const now = Date.now();
     const attachment = ws.deserializeAttachment() || {};
-    if (!attachment.connectedAt || now - attachment.connectedAt > SOCKET_MAX_AGE_MS) return ws.close(CLOSE_RENEW_TICKET, 'RENEW_TICKET');
+    if (leaseEnded(attachment, now)) return ws.close(CLOSE_RENEW_TICKET, 'RENEW_TICKET');
     const msg = nextRateWindow(attachment.msg, now);
     ws.serializeAttachment({ ...attachment, msg: { windowStart: msg.windowStart, count: msg.count } });
     if (!msg.allowed) return ws.close(1008, 'RATE_LIMITED');
@@ -206,6 +213,11 @@ export class WorkspaceRoom {
   async webSocketError() {
     // The runtime removes errored sockets; nothing is kept per socket outside its attachment.
   }
+}
+
+/** @param {{ connectedAt?: number } | null} attachment @param {number} now */
+function leaseEnded(attachment, now) {
+  return !attachment?.connectedAt || now - attachment.connectedAt > SOCKET_MAX_AGE_MS;
 }
 
 /** @param {any} ws @param {number} code @param {string} reason */
