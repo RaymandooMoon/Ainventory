@@ -8,10 +8,16 @@ import {
   normalizeIsoViewAngleDeg,
   synthesizeVtonLook,
 } from './vtonService.js';
-import { invalidateVtonCacheEntryAsync } from './vton/cache.js';
+import {
+  commitPendingVtonCache,
+  discardPendingVtonCache,
+  invalidateVtonCacheEntryAsync,
+} from './vton/cache.js';
 import {
   appendVtonQcFailureLog,
+  buildUnusablePictureFallback,
   createVtonQcMiddleware,
+  inspectUsablePicture,
   sanitizeQcLogString,
 } from './vtonQcMiddleware.js';
 import {
@@ -292,7 +298,7 @@ export function createVtonRouter(options = {}) {
   const vtonJsonParser = express.json({ limit: '15mb' });
   const rawSynthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
   const synthesizeLook = async (params) => {
-    const result = await rawSynthesizeLook(params);
+    const result = await rawSynthesizeLook({ ...params, deferCacheWrite: true });
     if (
       typeof params?.onProviderCall === 'function' &&
       result &&
@@ -915,24 +921,51 @@ export function createVtonRouter(options = {}) {
           providerCallTracker: /** @type {any} */ (req).vtonProviderCallTracker || null,
           executor: async (reportProgress) => {
             const startedAt = Date.now();
+            let pendingResult = null;
             try {
               // 작업 실행 직전에 회원의 최신 AI 처리 동의를 다시 확인한다.
               if (typeof synthParams?.assertLiveConsent === 'function') {
                 await synthParams.assertLiveConsent();
               }
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
-              const synthesized = await synthesizeLook(synthParams);
+              const synthesized = await synthesizeLook({ ...synthParams, deferCacheWrite: true });
+              pendingResult = synthesized;
+              let finalResult = synthesized;
+              if (!isNoPictureVtonResult(synthesized)) {
+                const pictureCheck = inspectUsablePicture(synthesized);
+                if (pictureCheck.ok) {
+                  await commitPendingVtonCache(synthesized);
+                  pendingResult = null;
+                } else {
+                  discardPendingVtonCache(synthesized);
+                  pendingResult = null;
+                  if (typeof invalidateCache === 'function' && finalResult.cacheKey) {
+                    try {
+                      await invalidateCache(finalResult.cacheKey);
+                    } catch (err) {
+                      console.warn(
+                        '[VTON Job] Failed to invalidate cache entry:',
+                        err?.message || err
+                      );
+                    }
+                  }
+                  finalResult = buildUnusablePictureFallback(finalResult, pictureCheck.reason);
+                }
+              } else {
+                discardPendingVtonCache(synthesized);
+                pendingResult = null;
+              }
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
               await recordVtonTelemetryEvent(targetDb, {
                 userId: userId ?? 0,
                 feature: VTON_TELEMETRY_FEATURES.finalize,
-                provider: synthesized?.provider || 'gemini-vton',
+                provider: finalResult?.provider || 'gemini-vton',
                 tier: 'final-360',
-                latencyMs: Number(synthesized?.latencyMs) || Math.max(0, Date.now() - startedAt),
-                retried: Number(synthesized?.qcAttempts || 1) > 1,
-                fallbackReason: synthesized?.fallbackReason || null,
+                latencyMs: Number(finalResult?.latencyMs) || Math.max(0, Date.now() - startedAt),
+                retried: Number(finalResult?.qcAttempts || 1) > 1,
+                fallbackReason: finalResult?.fallbackReason || null,
               }).catch(() => {});
-              return synthesized;
+              return finalResult;
             } catch (err) {
               // 동의 철회 오류는 동의 코드 사유로 실패시켜 기존 환불 경로를 탄다.
               if (isAiConsentRequiredError(err)) {
@@ -940,6 +973,10 @@ export function createVtonRouter(options = {}) {
               }
               throw err;
             } finally {
+              if (pendingResult) {
+                discardPendingVtonCache(pendingResult);
+                pendingResult = null;
+              }
               await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});
             }
           },

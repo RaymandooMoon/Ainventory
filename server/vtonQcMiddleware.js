@@ -21,6 +21,7 @@ import {
 } from '../src/services/vton2DService.ts';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 import { isAiConsentRequiredError } from './aiProcessingConsent.js';
+import { commitPendingVtonCache, discardPendingVtonCache } from './vton/cache.js';
 
 export const VISION_QC_MODEL = 'gemini-3.1-flash-lite';
 const VISION_QC_TIMEOUT_MS = 25000;
@@ -1014,15 +1015,59 @@ function hasUnusableImageReason(reasons = []) {
   });
 }
 
-function isUsableImageForFallback(url) {
+/**
+ * Verifies that a synthesized VTON result carries a usable, decodable raster image
+ * at least 64x64 pixels wide and tall.
+ * @param {any} result
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function inspectUsablePicture(result) {
+  const url =
+    typeof result === 'string'
+      ? result
+      : result && typeof result === 'object'
+        ? result.compositeImageUrl
+        : null;
   const parsed = parseImageDataUrl(url);
-  if (!parsed) return false;
+  if (!parsed) return { ok: false, reason: 'invalid_image_data_url' };
   const dims = parseRasterHeaderDimensions(parsed.mimeType, parsed.buffer);
-  if (!dims || dims.width < 64 || dims.height < 64) return false;
+  if (!dims) return { ok: false, reason: 'invalid_image_payload' };
+  if (dims.width < 64 || dims.height < 64) return { ok: false, reason: 'image_too_small' };
   if (parsed.mimeType === 'image/png' && !decodePngBufferToRgba(parsed.buffer)) {
-    return false;
+    return { ok: false, reason: 'corrupt_png_image' };
   }
-  return true;
+  return { ok: true, reason: null };
+}
+
+/**
+ * Converts a synthesized result with an unusable picture into the standard no-picture
+ * fallback payload so callers refund quota and avoid caching or displaying broken output.
+ * @param {any} result
+ * @param {string | null} [reason]
+ */
+export function buildUnusablePictureFallback(result, reason) {
+  const base = result && typeof result === 'object' ? result : {};
+  return {
+    ...base,
+    ok: true,
+    provider: 'flatlay-fallback',
+    geminiUsed: false,
+    fallbackToFlatLay: true,
+    compositeImageUrl: null,
+    baseModelImageUrl: null,
+    ...(base.panelImages !== undefined ? { panelImages: null } : {}),
+    qcStatus: 'sheet_unreadable',
+    qcPassed: false,
+    qcAttempts: 1,
+    qcReasons: [reason || 'invalid_image_payload'],
+    failedAngles: [],
+    frontOnlyDegraded: false,
+    fallbackReason: 'sheet_unreadable',
+  };
+}
+
+function isUsableImageForFallback(url) {
+  return inspectUsablePicture(url).ok;
 }
 
 /**
@@ -1546,6 +1591,7 @@ export function createVtonQcMiddleware({
       res.on('close', handleClientClose);
     }
 
+    let activePendingResult = null;
     try {
       // 할당량 차감 중 이미 연결이 끊어졌으면 close 리스너가 놓치므로 바로 중단한다.
       if (isClientDisconnected()) {
@@ -1610,17 +1656,23 @@ export function createVtonQcMiddleware({
           (hadFrontBagFailure && attempt >= 2);
         const result = await synthesizeLook({
           ...baseParams,
+          deferCacheWrite: true,
           forceRefresh: attempt > 1 ? true : Boolean(baseParams.forceRefresh),
           ...(escalateToFallbackModel ? { preferFallbackModel: true } : {}),
           ...(correctionHint ? { qcCorrectionHint: correctionHint } : {}),
         });
+        activePendingResult = result;
         if (isAborted()) {
+          discardPendingVtonCache(activePendingResult);
+          activePendingResult = null;
           return undefined;
         }
         lastResult = result;
 
         // Pass through immediate non-Gemini flatlay fallbacks without retrying or logging QC errors
         if (!result?.geminiUsed || result.provider === 'flatlay-fallback' || !result.compositeImageUrl) {
+          discardPendingVtonCache(activePendingResult);
+          activePendingResult = null;
           res.locals.vtonResult = {
             ...result,
             qcStatus: 'skipped_fallback',
@@ -1635,21 +1687,10 @@ export function createVtonQcMiddleware({
         // Because single-shot mode never retries or evicts cache, verify raster header dimensions in <1ms
         // instead of running ~1-2s of pure-JS 4.1M-pixel PNG decoding, 8-panel slicing, and front PNG re-encoding.
         if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
-          const parsedFast = parseImageDataUrl(result.compositeImageUrl);
-          const fastDims = parsedFast
-            ? parseRasterHeaderDimensions(parsedFast.mimeType, parsedFast.buffer)
-            : null;
-          const fastTooSmall = Boolean(
-            fastDims && (fastDims.width < 64 || fastDims.height < 64)
-          );
-          const fastPngUndecodable = Boolean(
-            parsedFast &&
-              fastDims &&
-              !fastTooSmall &&
-              parsedFast.mimeType === 'image/png' &&
-              !decodePngBufferToRgba(parsedFast.buffer)
-          );
-          if (fastDims && !fastTooSmall && !fastPngUndecodable) {
+          const usableCheck = inspectUsablePicture(result);
+          if (usableCheck.ok) {
+            await commitPendingVtonCache(result);
+            activePendingResult = null;
             res.locals.vtonResult = {
               ...result,
               effectiveBagHandedness: normalizeHandedness(
@@ -1666,13 +1707,9 @@ export function createVtonQcMiddleware({
             return next();
           }
           // 형식이 잘못됐거나 깨졌거나 너무 작은 그림은 캐시에서 지우고 그림 없음으로 돌려준다.
-          const unusableReason = !parsedFast
-            ? 'invalid_image_data_url'
-            : !fastDims
-              ? 'invalid_image_payload'
-              : fastTooSmall
-                ? 'image_too_small'
-                : 'corrupt_png_image';
+          discardPendingVtonCache(result);
+          activePendingResult = null;
+          const unusableReason = usableCheck.reason || 'invalid_image_payload';
           if (typeof invalidateCache === 'function' && result.cacheKey) {
             try {
               await invalidateCache(result.cacheKey);
@@ -1686,23 +1723,7 @@ export function createVtonQcMiddleware({
           if (isAborted()) {
             return undefined;
           }
-          res.locals.vtonResult = {
-            ...result,
-            ok: true,
-            provider: 'flatlay-fallback',
-            geminiUsed: false,
-            fallbackToFlatLay: true,
-            compositeImageUrl: null,
-            baseModelImageUrl: null,
-            ...(result.panelImages !== undefined ? { panelImages: null } : {}),
-            qcStatus: 'sheet_unreadable',
-            qcPassed: false,
-            qcAttempts: 1,
-            qcReasons: [unusableReason],
-            failedAngles: [],
-            frontOnlyDegraded: false,
-            fallbackReason: 'sheet_unreadable',
-          };
+          res.locals.vtonResult = buildUnusablePictureFallback(result, unusableReason);
           return next();
         }
 
@@ -1788,6 +1809,8 @@ export function createVtonQcMiddleware({
         }
 
         if (report.ok) {
+          await commitPendingVtonCache(result);
+          activePendingResult = null;
           res.locals.vtonResult = {
             ...result,
             effectiveBagHandedness: normalizeHandedness(
@@ -1802,6 +1825,11 @@ export function createVtonQcMiddleware({
             frontOnlyDegraded: false,
           };
           return next();
+        }
+
+        if (attempt < effectiveAttemptLimit) {
+          discardPendingVtonCache(result);
+          activePendingResult = null;
         }
 
         const willPassSingleShotBudget =
@@ -1842,6 +1870,8 @@ export function createVtonQcMiddleware({
           bagCarryStyle: lastResult.bagCarryStyle ?? null,
         })
       ) {
+        await commitPendingVtonCache(lastResult);
+        activePendingResult = null;
         res.locals.vtonResult = {
           ...lastResult,
           qcStatus: 'passed_soft_bag_tolerance',
@@ -1864,6 +1894,8 @@ export function createVtonQcMiddleware({
         !hasUnusableImageReason(lastReport?.reasons) &&
         isUsableImageForFallback(lastResult.compositeImageUrl)
       ) {
+        await commitPendingVtonCache(lastResult);
+        activePendingResult = null;
         res.locals.vtonResult = {
           ...lastResult,
           effectiveBagHandedness: normalizeHandedness(
@@ -1884,23 +1916,12 @@ export function createVtonQcMiddleware({
         effectiveAttemptLimit === 1 &&
         hasUnusableImageReason(lastReport?.reasons)
       ) {
-        res.locals.vtonResult = {
-          ...lastResult,
-          ok: true,
-          provider: 'flatlay-fallback',
-          geminiUsed: false,
-          fallbackToFlatLay: true,
-          compositeImageUrl: null,
-          baseModelImageUrl: null,
-          ...(lastResult?.panelImages !== undefined ? { panelImages: null } : {}),
-          qcStatus: 'sheet_unreadable',
-          qcPassed: false,
-          qcAttempts: 1,
-          qcReasons: lastReport?.reasons || ['invalid_image_payload'],
-          failedAngles: lastReport?.failedAngles || [],
-          frontOnlyDegraded: false,
-          fallbackReason: 'sheet_unreadable',
-        };
+        discardPendingVtonCache(lastResult);
+        activePendingResult = null;
+        res.locals.vtonResult = buildUnusablePictureFallback(
+          lastResult,
+          lastReport?.reasons?.[0] || 'invalid_image_payload'
+        );
         return next();
       }
 
@@ -1971,6 +1992,7 @@ export function createVtonQcMiddleware({
             turnaroundSheet: false,
             forceRefresh: true,
             skipCacheWrite: true,
+            deferCacheWrite: true,
             profile: {
               ...(baseParams.profile || {}),
               viewAngleDeg: 0,
@@ -2086,6 +2108,10 @@ export function createVtonQcMiddleware({
       });
 
       const isSoftSingleFrontFallback = Boolean(softFallbackReasons && !singleRescuePassed);
+      if (isSoftSingleFrontFallback && activePendingResult === lastResult) {
+        await commitPendingVtonCache(lastResult);
+        activePendingResult = null;
+      }
       res.locals.vtonResult = {
         ...lastResult,
         ok: true,
@@ -2118,6 +2144,10 @@ export function createVtonQcMiddleware({
       }
       return next(err);
     } finally {
+      if (activePendingResult) {
+        discardPendingVtonCache(activePendingResult);
+        activePendingResult = null;
+      }
       if (typeof res?.off === 'function') {
         res.off('close', handleClientClose);
       } else if (typeof res?.removeListener === 'function') {

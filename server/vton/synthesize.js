@@ -27,6 +27,7 @@ import {
   computeVtonHashes,
   countTotalCacheEntries,
   getCacheEntryAsync,
+  registerPendingCacheWrites,
   resolveVtonCacheOwnerPrefix,
   setCacheEntry,
 } from './cache.js';
@@ -273,6 +274,7 @@ export async function synthesizeVtonLook(params = {}) {
   const includeBaseModel = Boolean(params.includeBaseModel);
   const forceRefresh = Boolean(params.forceRefresh);
   const skipCacheWrite = Boolean(params.skipCacheWrite);
+  const deferCacheWrite = Boolean(params.deferCacheWrite);
   const equippedSlots = Object.keys(resolvedSlots);
   const isBaseOnlyLook = equippedSlots.length === 0;
   const layout = normalizedProfile.turnaroundSheet
@@ -419,7 +421,7 @@ export async function synthesizeVtonLook(params = {}) {
     ? sha256Hex(normalizedProfile.qcCorrectionHint).slice(0, 12)
     : 'nohint';
   const flightKey = canCoalesce
-    ? `${rawFlightUserId}:${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${skipCacheWrite ? 1 : 0}:${hintFingerprint}:${keyFingerprint}`
+    ? `${rawFlightUserId}:${comboHash}:${layout}:${normalizedProfile.viewAngleDeg}:${includeBaseModel ? 1 : 0}:${skipCacheWrite ? 1 : 0}:${deferCacheWrite ? 1 : 0}:${hintFingerprint}:${keyFingerprint}`
     : '';
   if (canCoalesce && inFlightSyntheses.has(flightKey)) {
     // 진행 중인 합성에 합류하기 전에도 실시간 동의를 확인한다.
@@ -502,16 +504,23 @@ export async function synthesizeVtonLook(params = {}) {
         }
 
         const baseNativeAlpha = Boolean(baseGen.nativeAlpha);
+        const pendingBaseWrites = [];
         if (!baseGen.cached && !skipCacheWrite && finalBaseCacheKey) {
-          await setCacheEntry(finalBaseCacheKey, {
+          const baseCacheItem = {
+            cacheKey: finalBaseCacheKey,
             kind: 'base',
             model: baseGen.model,
             dataUrl: baseGen.dataUrl,
             nativeAlpha: baseNativeAlpha,
-          });
+          };
+          if (deferCacheWrite) {
+            pendingBaseWrites.push(baseCacheItem);
+          } else {
+            await setCacheEntry(finalBaseCacheKey, baseCacheItem);
+          }
         }
 
-        return {
+        const baseOnlyPayload = {
           ok: true,
           mode: VTON_MODE,
           stylePreset: normalizedProfile.styleMode,
@@ -536,6 +545,10 @@ export async function synthesizeVtonLook(params = {}) {
           fallbackReason: null,
           equippedSlots,
         };
+        if (pendingBaseWrites.length > 0) {
+          registerPendingCacheWrites(baseOnlyPayload, pendingBaseWrites);
+        }
+        return baseOnlyPayload;
       }
 
       const comboPromise = existingCombo
@@ -671,29 +684,42 @@ export async function synthesizeVtonLook(params = {}) {
       }
 
       const comboNativeAlpha = Boolean(comboRes.nativeAlpha);
+      const pendingWrites = [];
       if (!comboRes.fromCache && !skipCacheWrite && finalComboCacheKey) {
-        await setCacheEntry(finalComboCacheKey, {
+        const comboCacheItem = {
+          cacheKey: finalComboCacheKey,
           kind: 'combo',
           model: comboRes.model,
           dataUrl: comboRes.dataUrl,
           nativeAlpha: comboNativeAlpha,
-        });
+        };
+        if (deferCacheWrite) {
+          pendingWrites.push(comboCacheItem);
+        } else {
+          await setCacheEntry(finalComboCacheKey, comboCacheItem);
+        }
       }
 
       let resolvedBaseUrl = null;
       if (includeBaseModel && baseRes?.ok && baseRes.dataUrl) {
         resolvedBaseUrl = baseRes.dataUrl;
         if (!baseRes.fromCache && !skipCacheWrite && baseCacheKey) {
-          await setCacheEntry(baseCacheKey, {
+          const baseCacheItem = {
+            cacheKey: baseCacheKey,
             kind: 'base',
             model: baseRes.model,
             dataUrl: baseRes.dataUrl,
             nativeAlpha: Boolean(baseRes.nativeAlpha),
-          });
+          };
+          if (deferCacheWrite) {
+            pendingWrites.push(baseCacheItem);
+          } else {
+            await setCacheEntry(baseCacheKey, baseCacheItem);
+          }
         }
       }
 
-      return {
+      const compositePayload = {
         ok: true,
         mode: VTON_MODE,
         stylePreset: normalizedProfile.styleMode,
@@ -724,6 +750,10 @@ export async function synthesizeVtonLook(params = {}) {
         bagCarryStyle,
         latencyMs: Number(comboRes.latencyMs) || 0,
       };
+      if (pendingWrites.length > 0) {
+        registerPendingCacheWrites(compositePayload, pendingWrites);
+      }
+      return compositePayload;
     } catch (err) {
       // 동의 거부 오류는 폴백 결과로 바꾸지 않고 그대로 전달한다.
       if (consentErrors.has(err) || isAiConsentRequiredError(err)) {

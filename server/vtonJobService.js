@@ -13,6 +13,10 @@ import {
   refundAiQuotaUnit,
 } from './aiQuotaService.js';
 import { isAiConsentRequiredError } from './aiProcessingConsent.js';
+import {
+  buildUnusablePictureFallback,
+  inspectUsablePicture,
+} from './vtonQcMiddleware.js';
 
 const initializedDbs = new WeakSet();
 const jobBus = new EventEmitter();
@@ -419,11 +423,19 @@ export async function enqueueVtonJob(
         throw new Error(String(result?.error || '가상 피팅 이미지를 생성하지 못했어요.'));
       }
 
-      const noPictureFallback = isNoPictureVtonResult(result);
+      let finalResult = result;
+      if (!isNoPictureVtonResult(finalResult)) {
+        const pictureCheck = inspectUsablePicture(finalResult);
+        if (!pictureCheck.ok) {
+          finalResult = buildUnusablePictureFallback(finalResult, pictureCheck.reason);
+        }
+      }
+
+      const noPictureFallback = isNoPictureVtonResult(finalResult);
       let refunded = false;
       if (noPictureFallback) {
         refunded = await refundJobQuotaOnce(
-          String(result.fallbackReason || result.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
+          String(finalResult.fallbackReason || finalResult.qcStatus || 'vton_flatlay_fallback').slice(0, 120)
         );
       }
 
@@ -435,7 +447,7 @@ export async function enqueueVtonJob(
             ? '피팅 이미지를 만들지 못해 AI 횟수를 자동 환불했어요'
             : '피팅 이미지를 만들지 못해 기본 착장으로 전환했어요'
           : '가상 피팅이 완료되었어요',
-        result,
+        result: finalResult,
         errorMessage: null,
         quotaRefunded: refunded,
       });

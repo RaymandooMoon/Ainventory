@@ -103,6 +103,121 @@ export function buildOwnerVtonCacheKey(ownerPrefix, cacheKey) {
 /** @type {Map<string, { cacheKey: string, kind: 'combo' | 'base', model: string, dataUrl: string, createdAt: number, lastAccessedAt: number }>} */
 const memCache = new Map();
 
+const PENDING_CACHE_TTL_MS = 90_000;
+/** @type {Map<string, Set<{ settled: boolean, cancelled: boolean, items: Array<{ cacheKey: string, kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }>, keys: string[], promise: Promise<boolean>, resolve: (ok: boolean) => void, timer: ReturnType<typeof setTimeout> | null }>>} */
+const pendingCacheByKey = new Map();
+/** @type {WeakMap<object, { settled: boolean, cancelled: boolean, items: Array<{ cacheKey: string, kind: string, model: string, dataUrl: string, nativeAlpha?: boolean }>, keys: string[], promise: Promise<boolean>, resolve: (ok: boolean) => void, timer: ReturnType<typeof setTimeout> | null }>} */
+const pendingResultWrites = new WeakMap();
+
+function removePendingTokenFromKeys(token) {
+  if (token.timer) {
+    clearTimeout(token.timer);
+    token.timer = null;
+  }
+  for (const key of token.keys) {
+    const waiters = pendingCacheByKey.get(key);
+    if (!waiters) continue;
+    waiters.delete(token);
+    if (waiters.size === 0) {
+      pendingCacheByKey.delete(key);
+    }
+  }
+}
+
+function registerPendingCacheWrites(result, rawItems = []) {
+  if (!result || typeof result !== 'object' || !Array.isArray(rawItems) || rawItems.length === 0) {
+    return false;
+  }
+  const validItems = rawItems.filter(
+    (item) =>
+      item &&
+      SAFE_CACHE_KEY_RE.test(String(item.cacheKey || '')) &&
+      typeof item.dataUrl === 'string' &&
+      item.dataUrl.startsWith('data:image/')
+  );
+  if (validItems.length === 0) return false;
+  const keys = Array.from(new Set(validItems.map((item) => item.cacheKey)));
+  /** @type {(ok: boolean) => void} */
+  let resolvePromise = () => {};
+  const promise = new Promise((resolve) => {
+    resolvePromise = resolve;
+  });
+  const token = {
+    settled: false,
+    cancelled: false,
+    items: validItems,
+    keys,
+    promise,
+    resolve: resolvePromise,
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    timer: null,
+  };
+  token.timer = setTimeout(() => {
+    if (token.settled) return;
+    token.settled = true;
+    token.cancelled = true;
+    removePendingTokenFromKeys(token);
+    token.resolve(false);
+  }, PENDING_CACHE_TTL_MS);
+  token.timer.unref?.();
+  for (const key of keys) {
+    let waiters = pendingCacheByKey.get(key);
+    if (!waiters) {
+      waiters = new Set();
+      pendingCacheByKey.set(key, waiters);
+    }
+    waiters.add(token);
+  }
+  pendingResultWrites.set(result, token);
+  return true;
+}
+
+async function waitForPendingCache(cacheKey) {
+  const waiters = pendingCacheByKey.get(cacheKey);
+  if (!waiters || waiters.size === 0) return;
+  const snapshot = Array.from(waiters);
+  await Promise.all(snapshot.map((token) => token.promise));
+}
+
+async function commitPendingVtonCache(result) {
+  if (!result || typeof result !== 'object') return false;
+  const token = pendingResultWrites.get(result);
+  if (!token || token.settled || token.cancelled) return false;
+  token.settled = true;
+  let allCommitted = true;
+  try {
+    for (const item of token.items) {
+      if (token.cancelled) {
+        allCommitted = false;
+        break;
+      }
+      const wrote = await setCacheEntry(item.cacheKey, item);
+      if (!wrote) {
+        allCommitted = false;
+      }
+    }
+  } catch {
+    allCommitted = false;
+  } finally {
+    removePendingTokenFromKeys(token);
+    pendingResultWrites.delete(result);
+    token.resolve(allCommitted && !token.cancelled);
+  }
+  return allCommitted && !token.cancelled;
+}
+
+function discardPendingVtonCache(result) {
+  if (!result || typeof result !== 'object') return false;
+  const token = pendingResultWrites.get(result);
+  if (!token || token.settled) return false;
+  token.settled = true;
+  token.cancelled = true;
+  removePendingTokenFromKeys(token);
+  pendingResultWrites.delete(result);
+  token.resolve(false);
+  return true;
+}
+
 const MAX_DELETED_OWNER_PREFIXES = 1024;
 /** @type {Set<string>} */
 const deletedOwnerPrefixes = new Set();
@@ -445,6 +560,16 @@ async function getCacheEntryAsync(cacheKey, deps = {}) {
   if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
     memCache.delete(cacheKey);
     return null;
+  }
+
+  // Wait until any in-progress QC check for this key commits or discards so unchecked images stay hidden.
+  if (pendingCacheByKey.has(cacheKey)) {
+    await waitForPendingCache(cacheKey);
+    if (hasPendingCloudDelete(cacheKey)) return null;
+    if (ownerPrefix && deletedOwnerPrefixes.has(ownerPrefix)) {
+      memCache.delete(cacheKey);
+      return null;
+    }
   }
 
   const targetDb = deps.db ?? db;
@@ -978,6 +1103,16 @@ export function invalidateVtonCacheByOwnerPrefix(ownerPrefix) {
   if (!SAFE_OWNER_DIR_RE.test(cleanPrefix)) return 0;
   recordDeletedOwnerPrefix(cleanPrefix);
   const dirPrefix = `${cleanPrefix}/`;
+  for (const [key, waiters] of Array.from(pendingCacheByKey.entries())) {
+    if (!key.startsWith(dirPrefix)) continue;
+    for (const token of Array.from(waiters)) {
+      token.cancelled = true;
+      if (token.settled) continue;
+      token.settled = true;
+      removePendingTokenFromKeys(token);
+      token.resolve(false);
+    }
+  }
   for (const [key, state] of cloudKeyStates) {
     if (key.startsWith(dirPrefix)) {
       state.gen += 1;
@@ -1031,8 +1166,11 @@ function countTotalCacheEntries() {
 
 // Internal to the VTON modules (not re-exported by server/vtonService.js).
 export {
+  commitPendingVtonCache,
   countTotalCacheEntries,
+  discardPendingVtonCache,
   getCacheEntryAsync,
   invalidateVtonCacheEntryAsync,
+  registerPendingCacheWrites,
   setCacheEntry,
 };
