@@ -890,7 +890,6 @@ export default function AdminManagementView({
                               const btnAllowed = effSet.has(btn.code);
                               const btnOverride = selectedUser.overrides?.[btn.code];
                               const btnBusy = savingKey === `${selectedUser.id}:${btn.code}`;
-                              const syncCodes = [btn.code, ...(btn.linkedApiPermissions || [])];
 
                               return (
                                 <div
@@ -927,7 +926,7 @@ export default function AdminManagementView({
                                     onClick={() =>
                                       handleToggleUserPermission(
                                         selectedUser,
-                                        syncCodes,
+                                        btn.code,
                                         !btnAllowed
                                       )
                                     }

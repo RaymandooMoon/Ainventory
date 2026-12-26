@@ -11,6 +11,7 @@ export type BodyShapeKey =
 
 export interface BodyMorphSpec {
   gender: 'male' | 'female';
+  genderConfirmed?: boolean;
   heightCm: number;
   weightKg: number;
   bodyShape: BodyShapeKey;
@@ -19,6 +20,17 @@ export interface BodyMorphSpec {
   shoulderScale: number;
   waistScale: number;
   hipScale: number;
+}
+
+export function getConfirmedBodyGender(
+  spec?: { gender?: unknown; genderConfirmed?: unknown } | null
+): 'male' | 'female' | undefined {
+  if (!spec?.genderConfirmed) return undefined;
+  return spec.gender === 'female'
+    ? 'female'
+    : spec.gender === 'male'
+      ? 'male'
+      : undefined;
 }
 
 export interface BodyShapePresetOption {
@@ -132,8 +144,13 @@ export function sanitizeBodySpec(partial?: Partial<BodyMorphSpec> | null): BodyM
       ? partial.inbodyType.trim().toLowerCase()
       : null;
 
+  const hasExplicitGender = partial?.gender === 'female' || partial?.gender === 'male';
+  const genderConfirmed: true | undefined =
+    hasExplicitGender && partial?.genderConfirmed === true ? true : undefined;
+
   return {
     gender,
+    ...(genderConfirmed ? { genderConfirmed: true } : {}),
     heightCm: Number.isFinite(h) && h > 0 ? clamp(Math.round(h), 100, 230) : def.heightCm,
     weightKg: Number.isFinite(w) && w > 0 ? clamp(Math.round(w), 35, 160) : def.weightKg,
     bodyShape: normalizeBodyShape(partial?.bodyShape),
@@ -158,13 +175,29 @@ export function getStoredBodySpec(): BodyMorphSpec {
 
 export function saveStoredBodySpec(
   spec: Partial<BodyMorphSpec>,
-  options?: { throwOnError?: boolean }
+  options?: { throwOnError?: boolean; omitUnconfirmedGender?: boolean }
 ): BodyMorphSpec {
   const clean = sanitizeBodySpec(spec);
   // 회원이 쓰던 기기의 샘플 화면에서는 저장하지 않는다.
   if (typeof window !== 'undefined' && !isGuestOnMemberDevice()) {
     try {
-      window.localStorage.setItem(BODY_STORAGE_KEY, JSON.stringify(clean));
+      let toStore: Record<string, unknown> = { ...clean };
+      // Preserve an existing raw gender without adding confirmation, and omit defaults on fresh devices.
+      if (options?.omitUnconfirmedGender && !clean.genderConfirmed) {
+        let prevGender: unknown = undefined;
+        try {
+          const prevRaw = window.localStorage.getItem(BODY_STORAGE_KEY);
+          if (prevRaw) prevGender = (JSON.parse(prevRaw) as { gender?: unknown }).gender;
+        } catch {
+          prevGender = undefined;
+        }
+        if (prevGender === 'female' || prevGender === 'male') {
+          toStore = { ...toStore, gender: prevGender };
+        } else {
+          delete toStore.gender;
+        }
+      }
+      window.localStorage.setItem(BODY_STORAGE_KEY, JSON.stringify(toStore));
     } catch (err) {
       if (options?.throwOnError) {
         throw err;
@@ -192,6 +225,7 @@ export function deriveBodySpecFromUser(
   if (!user || (user.isSampleDemo && !options?.allowSample)) {
     return sanitizeBodySpec(base);
   }
+  const hasAccountGender = user.gender === 'female' || user.gender === 'male';
   const accountGender: 'male' | 'female' =
     user.gender === 'female' ? 'female' : user.gender === 'male' ? 'male' : base.gender;
   const def = getDefaultBodySpec(accountGender);
@@ -199,9 +233,12 @@ export function deriveBodySpecFromUser(
     typeof user.inbodyType === 'string'
       ? user.inbodyType
       : user.inbodyType?.key ?? base.inbodyType ?? null;
+  const preserveConfirmed =
+    base.genderConfirmed === true && (!hasAccountGender || user.gender === base.gender);
   return sanitizeBodySpec({
     ...base,
     gender: accountGender,
+    ...(preserveConfirmed ? { genderConfirmed: true } : { genderConfirmed: false }),
     heightCm: user.heightCm ?? (base.gender === accountGender ? base.heightCm : def.heightCm),
     weightKg: user.weightKg ?? (base.gender === accountGender ? base.weightKg : def.weightKg),
     bodyShape: user.bodyShape ? normalizeBodyShape(user.bodyShape) : base.bodyShape,
