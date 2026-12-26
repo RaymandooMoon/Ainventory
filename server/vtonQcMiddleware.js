@@ -864,6 +864,34 @@ const EXPECTED_FACING_BY_ANGLE = Object.freeze({
   315: ['front_left'],
 });
 
+const VISION_VERDICT_TEXT_FIELDS = [
+  'noseAndToesImageDirection',
+  'facingDirection',
+  'bagObservedImageSide',
+  'defectCode',
+];
+const VISION_VERDICT_FLAG_FIELDS = [
+  'orientationValid',
+  'isRearNotFront',
+  'torsoBodyRotated',
+  'bagSideValid',
+  'armpitTuckDetected',
+  'strapMatchesSpec',
+  'outfitConsistent',
+  'hasTextOrLabels',
+  'hallucinatedOuterwear',
+];
+
+/** True only when every required field of the response schema is present with its type. */
+export function isCompleteVisionQcVerdict(verdict) {
+  if (!verdict || typeof verdict !== 'object' || Array.isArray(verdict)) return false;
+  return (
+    VISION_VERDICT_TEXT_FIELDS.every(
+      (key) => typeof verdict[key] === 'string' && verdict[key].trim() !== ''
+    ) && VISION_VERDICT_FLAG_FIELDS.every((key) => typeof verdict[key] === 'boolean')
+  );
+}
+
 /**
  * Pure deterministic server-side evaluator for Vision QC structured verdicts.
  * Prevents LLM boolean rubber-stamping (e.g. confusing anatomical-left with image-left at 45°)
@@ -1394,21 +1422,7 @@ export async function runGeminiVisionAngleQc({
           'One of: none, front_face_in_rear_view, reversed_horizontal_facing, head_only_turn, wrong_orientation, wrong_bag_side, bag_armpit_tuck, bag_strap_mismatch, hallucinated_outerwear, outfit_mismatch, cropped_body, text_overlay_in_image',
       },
     },
-    required: [
-      'noseAndToesImageDirection',
-      'facingDirection',
-      'orientationValid',
-      'isRearNotFront',
-      'torsoBodyRotated',
-      'bagObservedImageSide',
-      'bagSideValid',
-      'armpitTuckDetected',
-      'strapMatchesSpec',
-      'outfitConsistent',
-      'hasTextOrLabels',
-      'hallucinatedOuterwear',
-      'defectCode',
-    ],
+    required: [...VISION_VERDICT_TEXT_FIELDS, ...VISION_VERDICT_FLAG_FIELDS],
   };
 
   const invokeVisionQc = async (anchorToAttach, callTimeoutMs) => {
@@ -1474,6 +1488,17 @@ export async function runGeminiVisionAngleQc({
         hasEquippedTopMid,
         anatomy,
       });
+      if (evaluated.ok && !isCompleteVisionQcVerdict(verdict)) {
+        // An answer with missing or wrongly typed fields cannot pass a picture: handled like an empty answer.
+        if (canonicalAngle !== 0) {
+          return {
+            ok: false,
+            skipped: false,
+            reasons: [`${canonicalAngle}:vision_qc_incomplete_response`],
+          };
+        }
+        return { ok: true, skipped: true, reasons: [] };
+      }
       return {
         ok: evaluated.ok,
         skipped: false,

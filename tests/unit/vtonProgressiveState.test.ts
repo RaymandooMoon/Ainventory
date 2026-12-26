@@ -667,6 +667,7 @@ test('Vision QC retries candidate-only on AbortError, skips oversized anchors, a
           strapMatchesSpec: true,
           outfitConsistent: true,
           hasTextOrLabels: false,
+          hallucinatedOuterwear: false,
           defectCode: 'front_face_in_rear_view',
         }),
       };
@@ -675,6 +676,25 @@ test('Vision QC retries candidate-only on AbortError, skips oversized anchors, a
   assert.deepEqual(imageCountsPerAttempt, [2, 1]);
   assert.equal(retryDefectiveRear.ok, false);
   assert.ok(retryDefectiveRear.reasons.includes('180:front_face_in_rear_view'));
+
+  // An empty object, null or a missing field never counts as a passed check.
+  for (const text of ['{}', 'null', '{"orientationValid":"yes","outfitConsistent":true}']) {
+    const angled = await runGeminiVisionAngleQc({
+      compositeImageUrl: compactJpegUrl,
+      viewAngleDeg: 45,
+      hasEquippedBag: false,
+      generateContentImpl: async () => ({ text }),
+    });
+    assert.equal(angled.ok, false);
+    assert.deepEqual(angled.reasons, ['45:vision_qc_incomplete_response']);
+    const front = await runGeminiVisionAngleQc({
+      compositeImageUrl: compactJpegUrl,
+      viewAngleDeg: 0,
+      hasEquippedBag: false,
+      generateContentImpl: async () => ({ text }),
+    });
+    assert.equal(front.skipped, true);
+  }
 
   // 2) Oversized (>750KB) cached PNG anchor is automatically skipped so Vision QC sends only 1 image immediately
   const hugePngBuf = Buffer.alloc(800 * 1024, 0x11);
@@ -701,6 +721,7 @@ test('Vision QC retries candidate-only on AbortError, skips oversized anchors, a
           strapMatchesSpec: true,
           outfitConsistent: true,
           hasTextOrLabels: false,
+          hallucinatedOuterwear: false,
           defectCode: 'none',
         }),
       };
