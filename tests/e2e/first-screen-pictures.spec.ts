@@ -964,93 +964,61 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     });
   }
 
-  async function measureStageDiffFromClear(
+  /**
+   * Share of small bright marks (drops, flakes, wisps) on the calm floor left and right of the figure.
+   * A pixel counts when it is clearly brighter than the median of its 13 px surroundings, so light,
+   * colour and a figure that turned a little do not count.
+   */
+  async function measureStageParticles(
     page: import('@playwright/test').Page,
-    clearPngBase64: string,
-    weatherPngBase64: string,
+    pngBase64: string,
     stageBox: { x: number; y: number; width: number; height: number }
-  ): Promise<{ rawDiffShare: number; localDiffShare: number }> {
+  ): Promise<number> {
     return page.evaluate(
-      async ({ baseA, baseB, box }) => {
-        const loadImg = (b64: string) =>
-          new Promise<HTMLImageElement>((resolve, reject) => {
-            const img = new Image();
-            img.onload = () => resolve(img);
-            img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
-            img.src = `data:image/png;base64,${b64}`;
-          });
-        const [imgA, imgB] = await Promise.all([loadImg(baseA), loadImg(baseB)]);
-        const fullW = Math.min(imgA.width, imgB.width);
-        const fullH = Math.min(imgA.height, imgB.height);
-        const sx = fullW / window.innerWidth;
-        const sy = fullH / window.innerHeight;
-        const bx = Math.max(0, Math.floor(box.x * sx));
-        const by = Math.max(0, Math.floor(box.y * sy));
-        const w = Math.max(1, Math.min(fullW - bx, Math.ceil(box.width * sx)));
-        const h = Math.max(1, Math.min(fullH - by, Math.ceil(box.height * sy)));
-        const cA = document.createElement('canvas');
-        const cB = document.createElement('canvas');
-        cA.width = cB.width = w;
-        cA.height = cB.height = h;
-        const ctxA = cA.getContext('2d');
-        const ctxB = cB.getContext('2d');
-        if (!ctxA || !ctxB) return { rawDiffShare: 0, localDiffShare: 0 };
-        ctxA.drawImage(imgA, bx, by, w, h, 0, 0, w, h);
-        ctxB.drawImage(imgB, bx, by, w, h, 0, 0, w, h);
-        const x0 = Math.floor(w * 0.02);
-        const x1 = Math.ceil(w * 0.98);
-        const y0 = Math.floor(h * 0.14);
-        const y1 = Math.ceil(h * 0.86);
-        const dA = ctxA.getImageData(0, 0, w, h).data;
-        const dB = ctxB.getImageData(0, 0, w, h).data;
-
-        const sR: number[] = [];
-        const sG: number[] = [];
-        const sB: number[] = [];
-        const stride = Math.max(1, Math.floor(((x1 - x0) * (y1 - y0)) / 4000));
-        let sampleIdx = 0;
-        let rawDiff = 0;
+      async ({ base, box }) => {
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error('Failed to decode stage screenshot'));
+          img.src = `data:image/png;base64,${base}`;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('No 2D context');
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const luma = (x: number, y: number) => {
+          const p = (y * canvas.width + x) * 4;
+          return data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114;
+        };
+        const y0 = Math.round(box.y + box.height * 0.41);
+        const y1 = Math.round(box.y + box.height * 0.84);
+        let bright = 0;
         let total = 0;
-        for (let y = y0; y < y1; y += 1) {
-          for (let x = x0; x < x1; x += 1) {
-            const p = (y * w + x) * 4;
-            const dr = dB[p] - dA[p];
-            const dg = dB[p + 1] - dA[p + 1];
-            const db = dB[p + 2] - dA[p + 2];
-            if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > 14) rawDiff += 1;
-            if (sampleIdx % stride === 0) {
-              sR.push(dr);
-              sG.push(dg);
-              sB.push(db);
+        for (const [from, to] of [
+          [0.16, 0.33],
+          [0.65, 0.79],
+        ]) {
+          const x0 = Math.round(box.x + box.width * from);
+          const x1 = Math.round(box.x + box.width * to);
+          for (let y = y0; y < y1; y += 1) {
+            for (let x = x0; x < x1; x += 1) {
+              const around: number[] = [];
+              for (let dy = -6; dy <= 6; dy += 1) {
+                for (let dx = -6; dx <= 6; dx += 1) around.push(luma(x + dx, y + dy));
+              }
+              around.sort((a, b) => a - b);
+              if (luma(x, y) - around[84] > 14) bright += 1;
+              total += 1;
             }
-            sampleIdx += 1;
-            total += 1;
           }
         }
-        const median = (arr: number[]) => {
-          if (!arr.length) return 0;
-          arr.sort((a, b) => a - b);
-          return arr[Math.floor(arr.length / 2)];
-        };
-        const medR = median(sR);
-        const medG = median(sG);
-        const medB = median(sB);
-        let localDiff = 0;
-        for (let y = y0; y < y1; y += 1) {
-          for (let x = x0; x < x1; x += 1) {
-            const p = (y * w + x) * 4;
-            const dr = dB[p] - dA[p] - medR;
-            const dg = dB[p + 1] - dA[p + 1] - medG;
-            const db = dB[p + 2] - dA[p + 2] - medB;
-            if (Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) > 14) localDiff += 1;
-          }
-        }
-        return {
-          rawDiffShare: total > 0 ? rawDiff / total : 0,
-          localDiffShare: total > 0 ? localDiff / total : 0,
-        };
+        return total > 0 ? bright / total : 0;
       },
-      { baseA: clearPngBase64, baseB: weatherPngBase64, box: stageBox }
+      { base: pngBase64, box: stageBox }
     );
   }
 
@@ -1196,16 +1164,18 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
         clearPngBase64 = fullPngBase64;
       } else {
         expect(clearPngBase64.length, 'missing clear baseline screenshot').toBeGreaterThan(0);
-        const diff = await measureStageDiffFromClear(page, clearPngBase64, fullPngBase64, stageBox!);
-        const minRaw = weather === 'wind' ? 0.012 : 0.025;
+        const clearShare = await measureStageParticles(page, clearPngBase64, stageBox!);
+        const minExtra = weather === 'wind' ? 0.006 : 0.001;
+        // One frame shows a random moment: up to three frames may show the particles.
+        let share = await measureStageParticles(page, fullPngBase64, stageBox!);
+        for (let extra = 0; extra < 2 && share < clearShare + minExtra; extra += 1) {
+          const next = await captureFullPngOnce(page, label, false);
+          share = Math.max(share, await measureStageParticles(page, next, stageBox!));
+        }
         expect(
-          diff.rawDiffShare,
-          `[${label}] weather frame raw pixel diff ${(diff.rawDiffShare * 100).toFixed(3)}% < ${(minRaw * 100).toFixed(1)}%`
-        ).toBeGreaterThanOrEqual(minRaw);
-        expect(
-          diff.localDiffShare,
-          `[${label}] weather frame local particle pixel diff ${(diff.localDiffShare * 100).toFixed(3)}% < 0.20%`
-        ).toBeGreaterThanOrEqual(0.002);
+          share,
+          `[${label}] ${(share * 100).toFixed(2)}% bright marks on the floor, clear has ${(clearShare * 100).toFixed(2)}%`
+        ).toBeGreaterThanOrEqual(clearShare + minExtra);
       }
 
       if (weather === 'rain') {
@@ -1297,7 +1267,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     }
   });
 
-  test('sample closet outdoor heavy rain differs more from clear than light rain at 393', async ({
+  test('sample closet outdoor heavy rain shows more drops than light rain at 393', async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== 'ios-notch', 'First-screen pictures run only in ios-notch');
@@ -1325,7 +1295,7 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
     expect(stageBox, 'clear stage bounding box missing').not.toBeNull();
     const clearPngBase64 = await captureFullPngOnce(page, 'sample-rain-compare-clear-393', false);
 
-    const diffs: Record<'light' | 'heavy', number> = { light: 0, heavy: 0 };
+    const shares: Record<'light' | 'heavy', number> = { light: 0, heavy: 0 };
     for (const [level, fixture] of [
       ['light', STREET_LIGHT_RAIN_FIXTURE],
       ['heavy', STREET_HEAVY_RAIN_FIXTURE],
@@ -1342,8 +1312,12 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       const label = `sample-rain-${level}-393-ko-light`;
       await waitForStreetCanvas(page, 'rain', label);
       const pngBase64 = await captureFullPngOnce(page, label, true);
-      const diff = await measureStageDiffFromClear(page, clearPngBase64, pngBase64, stageBox!);
-      diffs[level] = diff.rawDiffShare;
+      const frames = [await measureStageParticles(page, pngBase64, stageBox!)];
+      for (let extra = 0; extra < 2; extra += 1) {
+        const next = await captureFullPngOnce(page, label, false);
+        frames.push(await measureStageParticles(page, next, stageBox!));
+      }
+      shares[level] = frames.reduce((sum, value) => sum + value, 0) / frames.length;
       await runFirstScreenChecks(page, {
         state: 'sample',
         weather: 'rain',
@@ -1355,11 +1329,10 @@ test.describe('First-screen pictures & layout rules (FS2)', () => {
       });
     }
 
-    expect(diffs.light, 'light rain diff must be > 0').toBeGreaterThan(0);
-    expect(
-      diffs.heavy,
-      `heavy rain diff ${(diffs.heavy * 100).toFixed(3)}% must exceed light rain diff ${(diffs.light * 100).toFixed(3)}%`
-    ).toBeGreaterThan(diffs.light);
+    const clearShare = await measureStageParticles(page, clearPngBase64, stageBox!);
+    const text = `clear ${(clearShare * 100).toFixed(2)}%, light ${(shares.light * 100).toFixed(2)}%, heavy ${(shares.heavy * 100).toFixed(2)}%`;
+    expect(shares.heavy, `heavy rain must be plainly visible: ${text}`).toBeGreaterThan(clearShare + 0.008);
+    expect(shares.heavy, `heavy rain must show more than light rain: ${text}`).toBeGreaterThan(shares.light);
   });
 
   test('closet and add-clothes sheet control contrast at 393 (ko light & en dark)', async ({ page }, testInfo) => {
