@@ -167,20 +167,24 @@ export class Logo {
     this.weather = new Weather(this); this.rippleU.uAspect.value = this.camera.aspect;
     /* the clothes come to rest before anything is shown: the still picture was drawn from this very state, so the first live frame lies on it */
     const keep = world.budget; world.budget = 1e9; for (let k = 0; k < 60; k++) { world.wake(); world.step(1 / 60); await pause(); if (this.gone) return; } world.budget = keep;
-    this.ready = true; this.setGround(this.dark); this.sync(true);
+    this.ready = true; this.setGround(this.dark).catch(() => { }); this.sync(true);
   }
   async _picture(url) { const im = new Image(); im.src = url; await im.decode(); const t = new THREE.Texture(im); t.flipY = false; t.premultiplyAlpha = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t; }
-  async _load(dark) { const g = dark ? 'dark' : 'light'; if (!this.paints[g]) this.paints[g] = Promise.all([this._picture(this.paint(g)), this._picture(this.free(g))]); this.paints[g] = await this.paints[g]; return this.paints[g]; }
-  /* the other ground's painting is fetched the first time it is asked for; resolves when it shows */
+  async _load(dark) {
+    const g = dark ? 'dark' : 'light', p = this.paints[g] ||= Promise.all([this._picture(this.paint(g)), this._picture(this.free(g))]);
+    try { return this.paints[g] = await p; } catch (e) { if (this.paints[g] === p) delete this.paints[g]; throw e; }          /* asked for again the next time */
+  }
+  /* the other ground's painting is fetched the first time it is asked for; resolves when it is set: true, or false when another ground was asked for meanwhile */
   async setGround(dark) {
-    this.dark = dark; if (!this.ready) return;
-    const tex = await this._load(dark); if (this.dark !== dark) return;
+    this.dark = dark; if (!this.ready) return false;
+    const tex = await this._load(dark); if (this.gone || this.dark !== dark) return false;
     const g = dark ? 'dark' : 'light'; const b = new THREE.Color().setStyle(this.back[g], THREE.LinearSRGBColorSpace); this.uBack.value.set(b.r, b.g, b.b); this.uPaint.value = tex[0]; this.uFree.value = tex[1]; this.uDark.value = dark ? 1 : 0;
     for (const c of this.cloth) { const v = GOLD[g][c.p.key]; c.U.uGold.value.set(v[0], v[1], v[2], dark ? 1 : 0); }
     for (const U of this.wires) U.uGold.value.set(...GOLD[g].T, dark ? 1 : 0);
     this.key.intensity = dark ? 2.7 : 3.4; this.fill.intensity = dark ? 0.55 : 1.7; this.rimL.intensity = dark ? 0.7 : 0.2;
     this.wallMat.opacity = dark ? 0.45 : 0.07;
     this.weather.ground(dark); this.rippleU.uDark.value = dark ? 1 : 0; this.dirty = true;
+    return true;
   }
   /* how far each side of a garment is from lying against its neighbour as drawn: 0 as drawn, 1 hanging free */
   _open(now) {

@@ -338,7 +338,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
   /* the canvases at the window, with half of one to spare above and below; each draws the part of the page it lies on */
   const y0=y-G.m0,j0=Math.max(0,Math.floor((y0-TS/2)/TS)),j1=Math.min(Math.ceil(CH/TS)-1,Math.floor((y0+vh+TS/2)/TS)),far=t=>t.j<j0?j0-t.j:t.j>j1?t.j-j1:0,bp=(n,a,b,c,d,e,f,g,h)=>{n*=8;pos[n]=a;pos[n+1]=b;pos[n+2]=c;pos[n+3]=d;pos[n+4]=e;pos[n+5]=f;pos[n+6]=g;pos[n+7]=h};
   for(let j=j0;j<=j1;j++)if(!TL.some(t=>t.j===j)){const t=TL.reduce((a,b)=>far(b)>far(a)?b:a);if(!far(t))break;t.j=j;t.e=0;t.k='';t.c.style.top=j*TS+'px'}
-  {const h=yields,o=own;own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()}
+  {const h=yields,o=own;own=(heroOn||forgeOn||flowOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake();else if(own&&!o)window.__cloth?.kick()}
   const look=`${dark()?1:0},${silkVer},${K},${lvl}`;
   drawn=0;for(const t of TL){tc=t.c;us.length=1;cuts.length=0;if(far(t)){if(!t.e){fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,0,0,0,t);t.e=1;t.k=''}continue}
    OY=G.m0+t.j*TS;CT=TS;for(const m of mets)put(metal(m[0],m[1]-OY,m[2],m[3],m[4],m[5],m[6]),rect(m[7],m[8]-OY,m[9],m[10]-OY));

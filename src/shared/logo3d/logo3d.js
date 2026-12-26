@@ -18,7 +18,7 @@ const want = Object.assign({ rain: 0, snow: 0, wind: 0 }, opt.weather);
 /* the ground: opt.dark, or the page's own <html data-theme>, or the system's */
 const themed = () => root.dataset.theme ? root.dataset.theme === 'dark' : mqDark.matches;
 let dark = opt.dark === undefined ? themed() : !!opt.dark;
-let logo = null, canvas = null, dead = false, building = false, shown = false, held = false, raf = 0, last = 0, onScreen = false, gone = false;
+let logo = null, canvas = null, dead = false, building = false, shown = false, held = false, frozen = false, raf = 0, last = 0, onScreen = false, gone = false;
 let lastMove = 0, lastTouch = -1e9, sel = -1;
 const S = { yaw: 0, pitch: 0, vy: 0, vp: 0, ty: 0, tp: 0, drag: false, keyT: 0 };
 const F = { n: 0, t: 0, fps: 0, slow: 0, crawl: 0, top: Math.min(window.devicePixelRatio || 1, opt.maxPixelRatio || 2), pr: 1, trial: 0, capped: false, from: 0, sim: 0, leave: 0, calm: 0 }; F.pr = F.top;
@@ -30,7 +30,12 @@ function paint() {
   const g = dark ? 'dark' : 'light'; el.dataset.ground = g;
   if (!logo || !logo.ready) return;
   const has = Array.isArray(logo.paints[g]); if (!has) { shown = false; el.classList.remove('is-live'); }       /* the other ground's still shows until its painting is here */
-  logo.setGround(dark).then(() => { if (logo && dark === (g === 'dark')) { logo.painted = g; wake(); request(); } }, () => { });
+  ground().catch(() => { });
+}
+/* painted names the ground that is really on the clothes: a request that a later one has overtaken sets nothing */
+async function ground() {
+  const l = logo, g = dark ? 'dark' : 'light';
+  if (await l.setGround(g === 'dark') && logo === l) { l.painted = g; wake(); request(); }
 }
 
 /* ---------- live or still ---------- */
@@ -44,7 +49,7 @@ function stop() { if (raf) { clock.caf(raf); raf = 0; } }
 const boxOf = () => { const r = el.getBoundingClientRect(), k = r.width / 1120; return { w: Math.round((1140 + 2 * B.x) * k), h: Math.round((394 + 2 * B.y) * k) }; };
 async function start() {
   if (!canLive() || !onScreen || document.visibilityState !== 'visible') return;
-  if (logo && logo.ready) { if (!canvas.parentNode) { view.append(canvas); wake(); } request(); return; }
+  if (logo && logo.ready) { if (!canvas.parentNode) { view.append(canvas); wake(); } if (!logo.painted) ground().catch(() => { }); request(); return; }
   if (building) return;
   building = true; status('loading');
   let l = null;
@@ -59,7 +64,8 @@ async function start() {
     l.ripple.onEmit = opt.onRipple || null; l.weather.set(want);
     building = false;
     if (!canLive()) return;
-    await l.setGround(dark); l.painted = dark ? 'dark' : 'light'; fit(); wake(); request();
+    if (!canvas.parentNode) view.append(canvas);       /* taken out while it was being built (less motion switched on and off) */
+    fit(); await ground();
   } catch (e) { building = false; if (!gone) { logo = l; fail(); } else if (l) l.dispose(); }
 }
 function fit() { if (!logo || gone) return; const b = boxOf(); if (b.w > 0 && b.h > 0) logo.size(b.w, b.h, F.pr); }
@@ -72,7 +78,7 @@ if (opt.dark === undefined) { const t = () => { const d = themed(); if (d !== da
 
 /* ---------- frames ---------- */
 function wake() { lastMove = clock.now(); }
-function request() { if (!raf && logo && logo.ready && canLive() && onScreen && document.visibilityState === 'visible') { last = 0; raf = clock.raf(frame); } }
+function request() { if (!raf && logo && logo.ready && !frozen && canLive() && onScreen && document.visibilityState === 'visible') { last = 0; raf = clock.raf(frame); } }
 /* slow frames: first fewer pixels (taken back when that does not help: the device itself runs at 30), then, under 20 a second for 3 s, the still picture for the rest of the visit */
 function pace(gap, t) {
   if (!(gap > 0 && gap < 1000) || t - F.from < 1200) return true;
@@ -114,7 +120,7 @@ function frame(t) {
 const ptr = new Map();                                   /* pointer id -> { kind: 'cloth' | 'hanger' | 'turn', touch, t0, x0, y0, moved, claimed } */
 let tapT = -1e9, tapX = 0, tapY = 0, hover = false, hoverPiece = null;
 const rayOf = e => { const r = canvas.getBoundingClientRect(); return logo.rayAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
-const live = () => logo && logo.ready && shown && canLive();
+const live = () => logo && logo.ready && shown && !frozen && canLive();
 if (play) {
 function dropHover() { if (hover) { logo.world.up('hover'); hover = false; hoverPiece = null; logo.world.look = null; el.classList.remove('on-cloth'); } }
 on('pointerdown', e => {
@@ -215,6 +221,8 @@ const api = {
   /* a gust for a moment: swings every garment once */
   nudge(a = 1) { if (live()) { for (let q = 0; q < 5; q++) logo.world.nudge(q, 0, 0.9 * a * (0.7 + 0.3 * Math.sin(q * 2.1))); wake(); request(); } },
   get stats() { return { fps: F.fps, pixelRatio: F.pr, simMs: Math.round(F.sim * 100) / 100 }; },
+  /* true = keep the last picture and draw nothing, for a page where something else needs the graphics chip for a while */
+  freeze(v) { if (frozen === !!v) return; frozen = !!v; if (frozen) stop(); else { wake(); request(); } },
   pause() { held = true; mode(); }, resume() { held = false; mode(); },
   destroy() { if (gone) return; gone = true; stop(); ac.abort(); ro.disconnect(); io.disconnect(); if (mo) mo.disconnect(); el.classList.remove('is-live', 'dragging', 'on-cloth'); if (canvas) canvas.remove(); if (logo && !building) logo.dispose(); else if (logo) logo.gone = true; logo = null; status('gone'); }
 };
