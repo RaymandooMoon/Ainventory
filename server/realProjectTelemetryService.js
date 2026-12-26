@@ -246,7 +246,7 @@ async function readCbtLedgerSummary(db) {
       .prepare(
         `SELECT id, category, severity, message, route, status, created_at,
                 COUNT(*) OVER () AS open_count,
-                COUNT(CASE WHEN LOWER(severity) LIKE '%p0%' THEN 1 END) OVER () AS p0_count
+                COUNT(CASE WHEN severity = 'p0_crash' THEN 1 END) OVER () AS p0_count
          FROM cbt_feedback_reports
          WHERE status NOT IN ('deployed', 'resolved', 'dismissed', 'closed', 'wontfix')
          ORDER BY created_at DESC
