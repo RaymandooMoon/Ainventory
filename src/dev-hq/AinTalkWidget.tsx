@@ -301,7 +301,15 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             );
           }
           const appended: AinTalkServerMessage[] = [];
-          if (outcome.message) appended.push(outcome.message);
+          if (outcome.message) {
+            const messageWithAttachment =
+              outcome.message.attachmentUrl === undefined &&
+              outcome.message.attachmentName &&
+              activeAttachment?.url
+                ? { ...outcome.message, attachmentUrl: activeAttachment.url }
+                : outcome.message;
+            appended.push(messageWithAttachment);
+          }
           if (outcome.reply) appended.push(outcome.reply);
           if (appended.length > 0) {
             setServerMessages((prev) => mergeAinTalkMessages(prev, appended));

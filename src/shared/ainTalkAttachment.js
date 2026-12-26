@@ -1,0 +1,7 @@
+/**
+ * Shared attachment and SSE payload caps for AIN Talk client and server.
+ */
+export const AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS = 650_000;
+export const AIN_TALK_MAX_ATTACHMENT_FILE_BYTES = 380_000;
+export const AIN_TALK_MAX_SSE_BUFFER_BYTES = AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS;
+export const AIN_TALK_MAX_SSE_TOTAL_BYTES = AIN_TALK_MAX_ATTACHMENT_DATA_URL_CHARS;

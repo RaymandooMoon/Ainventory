@@ -23,13 +23,13 @@ export default function OnboardingResumeBanner({
     garmentCount === 0
       ? tx(
           lang,
-          '맞춤 스타터 캡슐 6벌을 담으면 바로 가상 피팅을 시작할 수 있어요',
-          'Add your tailored 6-piece starter capsule to try on right away'
+          '기본 옷 6벌을 담고 바로 입혀 보세요',
+          'Add 6 starter pieces and try them on'
         )
       : tx(
           lang,
-          '체형과 피부톤 설정을 마치면 맞춤 코디 정확도가 높아집니다',
-          'Finish your body and skin profile for tailored outfit styling'
+          '체형과 피부톤을 넣으면 코디가 더 잘 맞아요',
+          'Add your body and skin tone for better matches'
         );
 
   return (
