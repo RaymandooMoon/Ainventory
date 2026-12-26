@@ -95,8 +95,8 @@ describe('CBT reports on GitHub', () => {
       assert.ok(!buildIssueMarkdown({ ...report, appVersion }, { bucket: 'agent_auto' }).includes(appVersion), appVersion);
     }
     // The list must follow the app's own tabs.
-    const app = fs.readFileSync(path.join(REPO_ROOT, 'src/App.jsx'), 'utf8');
-    const tabs = [...(/const FLOATING_TABS = \[([\s\S]*?)\];/.exec(app)?.[1] || '').matchAll(/key: '([a-z-]+)'/g)].map((m) => m[1]);
+    const nav = fs.readFileSync(path.join(REPO_ROOT, 'src/components/ui/navigationTabs.ts'), 'utf8');
+    const tabs = [...nav.matchAll(/\{\s*key: '([a-z-]+)'/g)].map((m) => m[1]);
     assert.deepEqual([...PUBLIC_APP_TABS], [...tabs, 'admin']);
     assert.doesNotMatch(buildAutoPrMarkdown(12, 'Closes #888'), PRIVATE);
     assert.match(buildAutoPrMarkdown(12, 'Closes #888'), /^Closes #888$/m);

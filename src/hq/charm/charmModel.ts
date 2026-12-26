@@ -261,6 +261,11 @@ function formatWorkDateTime(parts: LocalDateTimeParts, lang: HqLang): string {
     : `${parts.month} ${parts.day}, ${clock}`;
 }
 
+export function charmActivityTime(iso: string, lang: HqLang, timeZone?: string): string {
+  const parts = formatWorkDateParts(iso, lang, timeZone);
+  return parts ? formatWorkDateTime(parts, lang) : iso;
+}
+
 export function charmWorkTime(
   entry: Pick<CharmWorkLogEntry, 'startedAt' | 'endedAt'>,
   lang: HqLang,

@@ -47,18 +47,34 @@ function useReaction() {
 
 function useCharmData(fixedNow: Date | undefined) {
   const [loaded, setLoaded] = useState<{ state: CharmLoadState; at: Date } | null>(null);
-  const reload = useCallback(async () => {
-    const state = await loadCharmData();
-    setLoaded({ state, at: fixedNow ?? new Date() });
-  }, [fixedNow]);
+  const [reloadFailed, setReloadFailed] = useState(false);
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
   useEffect(() => {
-    let alive = true;
-    loadCharmData().then((state) => alive && setLoaded({ state, at: fixedNow ?? new Date() }));
+    mountedRef.current = true;
+    const seq = ++seqRef.current;
+    loadCharmData().then((state) => {
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      setReloadFailed(false);
+      setLoaded({ state, at: fixedNow ?? new Date() });
+    });
     return () => {
-      alive = false;
+      mountedRef.current = false;
     };
   }, [fixedNow]);
-  return { loaded, reload };
+  const reload = useCallback(async () => {
+    const seq = ++seqRef.current;
+    const state = await loadCharmData();
+    if (!mountedRef.current || seq !== seqRef.current) return;
+    if (state.kind === 'error') {
+      setReloadFailed(true);
+      setLoaded((prev) => (prev?.state.kind === 'ready' ? prev : { state, at: fixedNow ?? new Date() }));
+      return;
+    }
+    setReloadFailed(false);
+    setLoaded({ state, at: fixedNow ?? new Date() });
+  }, [fixedNow]);
+  return { loaded, reload, reloadFailed };
 }
 
 function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqLang; now: Date; onChanged: () => Promise<void> }) {
@@ -68,7 +84,16 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   const [surfaceMode, setSurfaceMode] = useState<CharmSurfaceMode>('phone');
   const [decision, setDecision] = useState<{ busy: boolean; error: CharmDecisionError | null }>({ busy: false, error: null });
   const [snoozed, setSnoozed] = useState<ReadonlySet<string>>(() => new Set());
+  const decidingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeApprovalIdRef = useRef<string | undefined>(undefined);
   const { reaction, react } = useReaction();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const onShake = useCallback(() => react('shake'), [react]);
   const count = data.agents.length;
   const visibleApprovals = useMemo(() => data.approvals.filter((a) => !snoozed.has(a.id)), [data.approvals, snoozed]);
@@ -89,11 +114,16 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   const mood = moods[current];
   const approvalId = mood.pendingApproval?.id;
   useEffect(() => {
+    activeApprovalIdRef.current = approvalId;
+    setDecision((prev) => (prev.error ? { ...prev, error: null } : prev));
+  }, [agent.id, approvalId]);
+  useEffect(() => {
     if (approvalId) void triggerHaptic('warning');
   }, [approvalId]);
   const progress = useMemo(() => computeCharmProgress({ agentId: agent.id, audit: data.audit, usage: data.usage, now, lifetime: agent.progress }), [agent.id, agent.progress, data, now]);
   const activity = useMemo(() => buildCharmActivity(data.audit, agent.id), [agent.id, data.audit]);
   const workLog = useMemo(() => buildCharmWorkLog(data.workLog ?? [], agent.id, 10), [agent.id, data.workLog]);
+  const workLogError = Boolean(data.workLogFailedAgentIds?.includes(agent.id));
   const packSummary = useMemo(
     () => buildCharmPackSummary({ appearance: agent.appearance, pose: mood.pose, ownerId: `${data.workspaceId}:${agent.id}` }),
     [agent.appearance, agent.id, data.workspaceId, mood.pose]
@@ -102,21 +132,38 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
   const pick = (i: number) => {
     setIndex(i);
     setOffice(false);
+    setDecision((prev) => (prev.error ? { ...prev, error: null } : prev));
   };
   const decide = async (choice: 'approved' | 'rejected') => {
-    if (!approvalId) return;
+    if (!approvalId || decidingRef.current) return;
+    const targetApprovalId = approvalId;
+    decidingRef.current = true;
     setDecision({ busy: true, error: null });
     try {
-      await decideCharmApproval(data.workspaceId, approvalId, choice);
-      setDecision({ busy: false, error: null });
+      await decideCharmApproval(data.workspaceId, targetApprovalId, choice);
       await onChanged();
+      if (mountedRef.current) setDecision({ busy: false, error: null });
     } catch (error) {
-      setDecision({ busy: false, error: charmDecisionError(error) });
+      const kind = charmDecisionError(error);
+      if (kind === 'already-decided') {
+        await onChanged();
+      }
+      if (mountedRef.current) {
+        const stillSame = activeApprovalIdRef.current === targetApprovalId;
+        setDecision({ busy: false, error: stillSame ? kind : null });
+      }
+    } finally {
+      decidingRef.current = false;
     }
   };
   const snooze = () => {
+    if (decidingRef.current) return;
     if (approvalId) setSnoozed((prev) => new Set(prev).add(approvalId));
     setDecision({ busy: false, error: null });
+  };
+  const refreshApprovals = () => {
+    if (decidingRef.current) return;
+    void onChanged();
   };
   const packBadgeText = packSummary.ok
     ? fillCharmCopy(surfaceMode === 'watch' ? t.packSize : t.packDimensions, { v: packSummary.version, dim: packSummary.dimensionsLabel, kb: packSummary.kbLabel })
@@ -179,10 +226,17 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
         />
       ) : null}
       <section className="hq-charm-sheet">
-        {mood.pendingApproval ? <CharmApprovalCard approval={mood.pendingApproval} lang={lang} busy={decision.busy} error={decision.error} onDecide={decide} onSnooze={snooze} /> : null}
+        {mood.pendingApproval ? <CharmApprovalCard approval={mood.pendingApproval} lang={lang} busy={decision.busy} error={decision.error} onDecide={decide} onSnooze={snooze} onRefresh={refreshApprovals} /> : null}
         <CharmLookCard agent={agent} progress={progress} lang={lang} todayCostUsd={mood.todayCostUsd} costSpike={mood.costSpike} />
       </section>
-      <CharmActivity entries={activity} workLog={workLog} lang={lang} />
+      <CharmActivity
+        entries={activity}
+        auditForbidden={Boolean(data.auditForbidden)}
+        workLog={workLog}
+        workLogError={workLogError}
+        onRetry={refreshApprovals}
+        lang={lang}
+      />
       <p className="hq-charm-hint">{t.hint}</p>
     </>
   );
@@ -191,7 +245,7 @@ function CharmStage({ data, lang, now, onChanged }: { data: CharmData; lang: HqL
 export function CharmPage({ initialLang, now }: { initialLang?: HqLang; now?: Date }) {
   const lang = initialLang ?? resolveHqLang(typeof navigator === 'undefined' ? 'en' : navigator.language);
   const t = CHARM_COPY[lang];
-  const { loaded, reload } = useCharmData(now);
+  const { loaded, reload, reloadFailed } = useCharmData(now);
   const state = loaded?.state ?? null;
   const message = !state
     ? null
@@ -199,6 +253,38 @@ export function CharmPage({ initialLang, now }: { initialLang?: HqLang; now?: Da
   return (
     <main className="hq-charm" data-testid="hq-charm-page" lang={lang}>
       {message ? <p className="hq-charm-message" role="status">{message}</p> : null}
+      {state?.kind === 'error' ? (
+        <div className="hq-charm-auth-actions">
+          <button
+            type="button"
+            className="hq-charm-btn hq-charm-btn-link"
+            data-testid="hq-charm-retry"
+            onClick={() => void reload()}
+          >
+            {t.retry}
+          </button>
+          <a
+            className="hq-charm-link"
+            href={`/hq/?lang=${lang}`}
+            data-testid="hq-charm-back-connect"
+          >
+            {t.backToConnect}
+          </a>
+        </div>
+      ) : null}
+      {state?.kind === 'ready' && reloadFailed ? (
+        <div className="hq-charm-inline-error" role="status" data-testid="hq-charm-reload-error">
+          <span>{t.refreshFailed}</span>
+          <button
+            type="button"
+            className="hq-charm-pill-btn"
+            data-testid="hq-charm-reload-retry"
+            onClick={() => void reload()}
+          >
+            {t.retry}
+          </button>
+        </div>
+      ) : null}
       {state?.kind === 'signed-out' ? (
         <div className="hq-charm-auth-actions">
           <a

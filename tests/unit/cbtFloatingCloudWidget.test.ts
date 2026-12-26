@@ -8,9 +8,11 @@ import {
   DEFAULT_CLOUD_POS_RATIO,
   DOM_CAPTURE_TIMEOUT_MS,
   DRAG_THRESHOLD_PX,
+  LEGACY_CLOUD_POSITION_STORAGE_KEY,
   MAX_DIAGNOSTICS_ENTRIES,
   MAX_EXTRA_FEEDBACK_ATTACHMENTS,
   OPEN_FEEDBACK_EVENT,
+  TOUCH_HOLD_DELAY_MS,
   captureAppViewportScreenshot,
   captureInstantViewportSnapshot,
   clampCloudPosition,
@@ -19,11 +21,15 @@ import {
   getRecentDiagnostics,
   installDiagnosticsCollector,
   isDragExceeded,
+  isTouchHoldReady,
+  migrateLegacyCloudPositionStorage,
   recordDiagnosticEntry,
   resolveCloudPositionFromRatio,
   scrubSecretText,
   setDiagnosticsAccountKey,
   shouldIncludeNodeInCapture,
+  snapCloudPositionToNearestEdge,
+  snapCloudRatioToEdge,
   toCloudPositionRatio,
 } from '../../src/utils/screenCaptureService.ts';
 
@@ -325,7 +331,8 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       // Layering, drag physics, cute cloud motion, and reduced-motion guard
       assert.match(css, /z-index:\s*10100;/);
       assert.match(css, /z-index:\s*12500;/);
-      assert.match(css, /touch-action:\s*none;/);
+      // Set before the gesture starts: a change during a touch would not stop the page from panning.
+      assert.match(css, /\.cbt-cloud-fab\s*\{[^}]*touch-action:\s*none;/);
       assert.match(css, /@keyframes\s+cbtCloudFloat/);
       assert.match(css, /@keyframes\s+cbtCloudBlink/);
       assert.match(css, /transform:\s*scale\(1\.06,\s*0\.94\);/);
@@ -342,7 +349,9 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
 
       assert.equal(BEFORE_SCREENSHOT_EVENT, 'ainvtry:before-screenshot');
       assert.equal(OPEN_FEEDBACK_EVENT, 'ainvtry:open-feedback');
-      assert.equal(CLOUD_POSITION_STORAGE_KEY, 'ainventory_cbt_cloud_pos_v1');
+      assert.equal(CLOUD_POSITION_STORAGE_KEY, 'ainventory_cbt_cloud_pos_v2');
+      assert.equal(LEGACY_CLOUD_POSITION_STORAGE_KEY, 'ainventory_cbt_cloud_pos_v1');
+      assert.equal(TOUCH_HOLD_DELAY_MS, 350);
 
       for (const [label, src] of [
         ['StudioThreeStageLayer.tsx', studioSrc],
@@ -447,11 +456,68 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
         'seamless',
         'leverage',
       ]) {
-        assert.ok(
-          !widgetSrc.includes(forbidden),
-          `CbtFloatingCloudWidget.tsx must not include forbidden copy "${forbidden}"`
-        );
+      assert.ok(
+        !widgetSrc.includes(forbidden),
+        `CbtFloatingCloudWidget.tsx must not include forbidden copy "${forbidden}"`
+      );
       }
+    });
+
+    it('snaps feedback button positions to the nearest side edge, migrates v1 storage, and requires a 350ms touch hold', () => {
+      const mobileBounds = {
+        viewportWidth: 411,
+        viewportHeight: 846,
+        buttonWidth: 88,
+        buttonHeight: 44,
+      };
+
+      assert.deepEqual(snapCloudPositionToNearestEdge({ x: 140, y: 320 }, mobileBounds), {
+        x: 8,
+        y: 320,
+      });
+      assert.deepEqual(snapCloudPositionToNearestEdge({ x: 240, y: 320 }, mobileBounds), {
+        x: 411 - 88 - 8,
+        y: 320,
+      });
+      // Exact midpoint snaps to the left edge
+      assert.deepEqual(snapCloudPositionToNearestEdge({ x: 161.5, y: 999 }, mobileBounds), {
+        x: 8,
+        y: 846 - 44 - 86,
+      });
+
+      assert.deepEqual(snapCloudRatioToEdge({ xRatio: 0.42, yRatio: 0.65 }), {
+        xRatio: 0,
+        yRatio: 0.65,
+      });
+      assert.deepEqual(snapCloudRatioToEdge({ xRatio: 0.5, yRatio: 0.2 }), {
+        xRatio: 0,
+        yRatio: 0.2,
+      });
+      assert.deepEqual(snapCloudRatioToEdge({ xRatio: 0.51, yRatio: 1.4 }), {
+        xRatio: 1,
+        yRatio: 1,
+      });
+
+      assert.equal(isTouchHoldReady(1000, 1349), false);
+      assert.equal(isTouchHoldReady(1000, 1350), true);
+      assert.equal(isTouchHoldReady(1000, 1500), true);
+      assert.equal(isTouchHoldReady(Number.NaN, 1500), false);
+
+      const removed: string[] = [];
+      migrateLegacyCloudPositionStorage({
+        removeItem: (key: string) => {
+          removed.push(key);
+        },
+      });
+      assert.deepEqual(removed, [LEGACY_CLOUD_POSITION_STORAGE_KEY]);
+
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      assert.match(widgetSrc, /migrateLegacyCloudPositionStorage/);
+      assert.match(widgetSrc, /snapCloudPositionToNearestEdge/);
+      assert.match(widgetSrc, /snapCloudRatioToEdge/);
+      assert.match(widgetSrc, /TOUCH_HOLD_DELAY_MS/);
+      assert.match(widgetSrc, /data-first-guide-visible/);
+      assert.match(widgetSrc, /--first-guide-strip-h/);
     });
   });
 

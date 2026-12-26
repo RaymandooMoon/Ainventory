@@ -261,28 +261,41 @@
   }
 }
 
-/* Phones: one compact row in the free strip between the stage and the tab bar, to the right of the
- * feedback button, so neither the 360° rail nor the feedback button is ever covered. */
+/* Phones: centered strip matching the stage card's exact left and right edges,
+ * with wrapped message text and separated 44x44 controls that fit from 320px up. */
 @media (max-width: 520px) {
+  .hig-native-shell[data-first-guide-visible='true'] {
+    --first-guide-strip-h: 96px;
+  }
+
   .fg-bar-wrap {
-    left: calc(100px + env(safe-area-inset-left, 0px));
-    right: calc(12px + env(safe-area-inset-right, 0px));
+    left: max(18px, calc(env(safe-area-inset-left, 0px) + 16px));
+    right: max(18px, calc(env(safe-area-inset-right, 0px) + 16px));
+    bottom: calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 74px);
     width: auto;
     transform: none;
   }
 
   .fg-bar {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    padding: 5px 4px 5px 12px;
+    gap: 6px 8px;
+    padding: 6px 8px 6px 12px;
     border-radius: 20px;
   }
 
   .fg-left {
+    flex: 1 1 130px;
     flex-flow: column nowrap;
     align-items: flex-start;
     gap: 2px;
+    min-width: 0;
+  }
+
+  .fg-meta {
+    flex-wrap: wrap;
+    gap: 2px 6px;
   }
 
   .fg-progress,
@@ -291,21 +304,33 @@
     border: 0;
     background: none;
     font-size: 0.66rem;
+    white-space: normal;
   }
 
   .fg-message {
     font-size: 0.75rem;
-    line-height: 1.25;
+    line-height: 1.28;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: keep-all;
   }
 
   .fg-actions {
     width: auto;
-    gap: 0;
+    margin-left: auto;
+    gap: 6px;
+    flex: 0 0 auto;
   }
 
   .fg-cta-btn {
     flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
     padding: 0 12px;
+    white-space: normal;
+    line-height: 1.15;
+    text-align: center;
   }
 
   .fg-cta-btn svg {
@@ -314,14 +339,66 @@
 
   /* The word stays for screen readers; the eye sees a close mark. */
   .fg-skip-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
     padding: 0;
     border-color: transparent;
     font-size: 0;
     order: 2;
+    flex-shrink: 0;
   }
 
   .fg-skip-btn::before {
     content: '✕' / '';
     font-size: 0.86rem;
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'] .hig-screen-container:not(.hig-outfits-screen) {
+    padding-bottom: calc(112px + var(--first-guide-strip-h, 96px) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'] .hig-outfits-screen {
+    padding-bottom: 0;
+  }
+
+  /* Short windows (keyboard open or small screens): place the guide bar in normal flow
+   * right below the page content so every stage control stays reachable by scrolling. */
+  .hig-native-shell[data-first-guide-visible='true'][data-first-guide-flow='inline']
+    .hig-native-viewport {
+    padding-bottom: 12px;
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'][data-first-guide-flow='inline']
+    .hig-screen-container:not(.hig-outfits-screen) {
+    padding-bottom: 0;
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'][data-first-guide-flow='inline'] .fg-bar-wrap {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    width: auto;
+    transform: none;
+    margin: 0 max(18px, calc(env(safe-area-inset-right, 0px) + 16px))
+      var(
+        --first-guide-inline-bottom-pad,
+        calc(max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px)) + 84px)
+      )
+      max(18px, calc(env(safe-area-inset-left, 0px) + 16px));
+  }
+}
+
+@media (max-width: 359px) {
+  .fg-bar-wrap {
+    left: max(12px, calc(env(safe-area-inset-left, 0px) + 10px));
+    right: max(12px, calc(env(safe-area-inset-right, 0px) + 10px));
+  }
+
+  .hig-native-shell[data-first-guide-visible='true'][data-first-guide-flow='inline'] .fg-bar-wrap {
+    margin-left: max(12px, calc(env(safe-area-inset-left, 0px) + 10px));
+    margin-right: max(12px, calc(env(safe-area-inset-right, 0px) + 10px));
   }
 }

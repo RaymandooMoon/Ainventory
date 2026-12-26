@@ -2,6 +2,7 @@ import { memo, useEffect, useState, type CSSProperties } from 'react';
 import { selectWeatherParticleLayout } from '../../utils/weatherParticleLayout.ts';
 import {
   getCurrentWeatherSurfaceState,
+  resolveWeatherGlassSurface,
   subscribeWeatherSurface,
   type WeatherSurfaceState,
 } from '../../utils/weatherSurfaceTheme.ts';
@@ -39,13 +40,14 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
-  if (state.disabled) return null;
+  const glassState = resolveWeatherGlassSurface(state);
+  if (glassState.disabled) return null;
 
-  const isSunshower = state.surface === 'sunshower';
+  const isSunshower = glassState.surface === 'sunshower';
   const hasDustCompound =
-    state.dustOverlay !== 'none' && state.surface !== 'yellow_dust';
+    glassState.dustOverlay !== 'none' && glassState.surface !== 'yellow_dust';
   const { aboveSeeds, inGlassRainSeeds, windowDrops } = selectWeatherParticleLayout(
-    state,
+    glassState,
     compact,
     hideParticles
   );
@@ -61,21 +63,21 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
   return (
     <div
       className={`wg-decorator${compact ? ' wg-decorator--compact' : ''}${tabHidden ? ' is-paused' : ''}`}
-      data-wg-surface={state.surface}
+      data-wg-surface={glassState.surface}
       aria-hidden="true"
     >
       {/* 1) Inside-Glass Clipped Zone: Corner Veil + In-Glass Rain Streaks & Rolling Droplets + Accents */}
       <div className="wg-veil-clip">
-        <div className="wg-veil-texture" data-veil={state.veil} />
+        <div className="wg-veil-texture" data-veil={glassState.veil} />
         {hasDustCompound && <div className="wg-dust-compound" />}
 
         {inGlassRainCount > 0 && (
           <div className="wg-in-glass-rain" data-wg-in-glass-rain="true">
             {inGlassRainSeeds.map((seed, idx) => {
               const rainDur =
-                state.particles === 'drizzle-mist'
+                glassState.particles === 'drizzle-mist'
                   ? 1.55 + (idx % 4) * 0.18
-                  : state.severity === 'heavy'
+                  : glassState.severity === 'heavy'
                     ? 0.72 + (idx % 4) * 0.1
                     : 1.05 + (idx % 4) * 0.14;
               return (
@@ -85,8 +87,8 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                   style={
                     {
                       '--p-x': `${seed.x}%`,
-                      '--p-w': `${state.particles === 'drizzle-mist' ? 0.95 : seed.w}px`,
-                      '--p-h': `${state.particles === 'drizzle-mist' ? 14 : 20 + (idx % 3) * 6}px`,
+                      '--p-w': `${glassState.particles === 'drizzle-mist' ? 0.95 : seed.w}px`,
+                      '--p-h': `${glassState.particles === 'drizzle-mist' ? 14 : 20 + (idx % 3) * 6}px`,
                       '--p-dur': `${rainDur.toFixed(2)}s`,
                       '--p-delay': `${(seed.delay * 0.34).toFixed(2)}s`,
                       '--p-alpha': (seed.alpha * 0.82).toFixed(2),
@@ -102,7 +104,7 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                 style={
                   {
                     '--p-x': `${drop.x}%`,
-                    '--p-dur': `${(state.severity === 'heavy' ? drop.dur * 0.78 : drop.dur).toFixed(2)}s`,
+                    '--p-dur': `${(glassState.severity === 'heavy' ? drop.dur * 0.78 : drop.dur).toFixed(2)}s`,
                     '--p-delay': `${drop.delay}s`,
                     '--drop-scale': drop.scale,
                   } as CSSProperties
@@ -112,8 +114,8 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
           </div>
         )}
 
-        {state.accent !== 'none' && (
-          <div className="wg-accent-layer" data-accent={state.accent} />
+        {glassState.accent !== 'none' && (
+          <div className="wg-accent-layer" data-accent={glassState.accent} />
         )}
       </div>
 
@@ -121,7 +123,7 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
       {aboveCount > 0 && (
         <div className="wg-particle-strip">
           {aboveSeeds.map((seed, idx) => {
-            if (state.particles === 'snowflakes' || state.particles === 'sleet-mix') {
+            if (glassState.particles === 'snowflakes' || glassState.particles === 'sleet-mix') {
               return (
                 <span
                   key={idx}
@@ -129,8 +131,8 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                   style={
                     {
                       '--p-x': `${seed.x}%`,
-                      '--p-size': `${state.particles === 'sleet-mix' ? seed.size * 0.85 : seed.size}px`,
-                      '--p-dur': `${state.particles === 'sleet-mix' ? 2.5 + (idx % 3) * 0.4 : seed.dur}s`,
+                      '--p-size': `${glassState.particles === 'sleet-mix' ? seed.size * 0.85 : seed.size}px`,
+                      '--p-dur': `${glassState.particles === 'sleet-mix' ? 2.5 + (idx % 3) * 0.4 : seed.dur}s`,
                       '--p-delay': `${seed.delay}s`,
                       '--p-alpha': seed.alpha,
                       '--p-sway': `${seed.sway}px`,
@@ -139,7 +141,7 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                 />
               );
             }
-            if (state.particles === 'ice-diamonds') {
+            if (glassState.particles === 'ice-diamonds') {
               return (
                 <span
                   key={idx}
@@ -155,7 +157,7 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                 />
               );
             }
-            if (state.particles === 'sand-motes') {
+            if (glassState.particles === 'sand-motes') {
               return (
                 <span
                   key={idx}
@@ -172,7 +174,7 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                 />
               );
             }
-            if (state.particles === 'wind-ribbons') {
+            if (glassState.particles === 'wind-ribbons') {
               return (
                 <span
                   key={idx}
@@ -189,7 +191,7 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
                 />
               );
             }
-            if (state.particles === 'night-stars') {
+            if (glassState.particles === 'night-stars') {
               return (
                 <span
                   key={idx}
