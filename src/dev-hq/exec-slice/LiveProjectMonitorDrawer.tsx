@@ -22,6 +22,8 @@ export interface RealProjectPendingSecret {
 }
 
 export interface RealProjectSnapshotDto {
+  /** False when this company has no project files on the server: every project number is then null. */
+  readonly linked?: boolean;
   readonly collectedAtIso: string;
   readonly project: {
     readonly name: string;
@@ -179,7 +181,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   brandName,
   devBoard,
   actors,
-  projectSnapshot,
+  projectSnapshot: readSnapshot,
   activityLog,
   integrations,
   integrationsRead,
@@ -245,6 +247,8 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   };
 
   const surfaceBg = isNoir ? 'rgba(15, 17, 22, 0.96)' : 'rgba(255, 255, 255, 0.97)';
+  const notLinked = readSnapshot?.linked === false;
+  const projectSnapshot = notLinked ? null : readSnapshot;
   const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
   const borderSubtle = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.12)';
   const mutedText = isNoir ? '#A1A1AA' : '#52525B';
@@ -255,6 +259,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
     (integrationsRead === undefined || integrationsRead === 'read') &&
     isCheckedOkIntegration(integrations.gcp);
   const notCheckedLabel = boardLocale === 'en' ? 'Not checked' : '확인 전';
+  const notLinkedLabel = boardLocale === 'en' ? 'No project is linked to this company.' : '이 회사에 연결된 프로젝트 자료가 없어요.';
 
   return (
     <aside
@@ -302,7 +307,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             </span>
           </div>
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
-            {projectSnapshot
+            {notLinked ? notLinkedLabel : projectSnapshot
               ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · 추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`
               : devBoard
                 ? '의장 전용 · 30초마다 새로 읽어요'
@@ -846,7 +851,12 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
       )}
 
       {/* TAB 2: Live Real Project State */}
-      {activeTab === 'project' && (
+      {activeTab === 'project' && notLinked && (
+        <div data-testid="monitor-project-not-linked" style={{ fontSize: 11.5, color: mutedText, padding: 12, textAlign: 'center' }}>
+          {notLinkedLabel}
+        </div>
+      )}
+      {activeTab === 'project' && !notLinked && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           {projectSnapshot ? (
             <>
