@@ -3032,6 +3032,16 @@ function findCachedCalendarLog(
   return null;
 }
 
+/** Keeps the closet's total of calendar records in step with a change made while offline. */
+export function withCalendarTotalChange(
+  data: Record<string, unknown> | null | undefined,
+  change: number
+): Record<string, unknown> {
+  const total = data?.totalCount;
+  if (typeof total !== 'number' || !Number.isInteger(total)) return { ...data };
+  return { ...data, totalCount: Math.max(0, total + change) };
+}
+
 /**
  * Optimistically updates local IndexedDB cache when offline or in Guest Sample Demo mode
  * so wardrobe browsing, garment registration/edits/deletes, outfit creation, calendar OOTD,
@@ -3473,7 +3483,10 @@ export async function applyOptimisticLocalMutation(
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo, closetOwner);
     for (const row of entries) {
       const prev = Array.isArray(row.data?.logs) ? row.data.logs : [];
-      await writeOptimisticCache(row.key, { ...row.data, logs: [logRow, ...prev] });
+      await writeOptimisticCache(row.key, {
+        ...withCalendarTotalChange(row.data, 1),
+        logs: [logRow, ...prev],
+      });
     }
     if (entries.length === 0) {
       await writeOptimisticCache(
@@ -3555,13 +3568,19 @@ export async function applyOptimisticLocalMutation(
   if (/^\/calendar\/-?\d+$/.test(path) && upperMethod === 'DELETE') {
     const logId = Number(path.split('/')[2]);
     const entries = await listCacheEntriesByPrefix('/calendar', isDemo);
+    const logsOf = (data: Record<string, unknown> | null | undefined) =>
+      Array.isArray(data?.logs) ? (data.logs as Array<{ id: number; closet_owner?: unknown }>) : [];
+    // The record may sit only in an opened older month, while the closet's total is kept with every answer.
+    const removed = entries
+      .flatMap((row) => logsOf(row.data))
+      .find((l) => Number(l.id) === logId);
+    const removedCloset = String(removed?.closet_owner || '').trim();
     for (const row of entries) {
-      const prev = Array.isArray(row.data?.logs)
-        ? (row.data.logs as Array<{ id: number }>)
-        : [];
+      const sameCloset =
+        Boolean(removed) && (!removedCloset || matchesTargetClosetQuery(row.key, removedCloset));
       await writeOptimisticCache(row.key, {
-        ...row.data,
-        logs: prev.filter((l) => Number(l.id) !== logId),
+        ...(sameCloset ? withCalendarTotalChange(row.data, -1) : row.data),
+        logs: logsOf(row.data).filter((l) => Number(l.id) !== logId),
       });
     }
     return { ok: true, offlineQueued: shouldQueue };

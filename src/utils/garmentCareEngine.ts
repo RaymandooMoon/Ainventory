@@ -971,23 +971,25 @@ export function extractRecentCalendarGarmentIds(
     if (!isValidIsoCalendarDate(wornDate)) continue;
     if (wornDate < cutoffStr || wornDate > todayStr) continue;
 
-    addPositiveGarmentIds(parseJsonIdArray(log.garment_ids), garmentIds);
-    addPositiveGarmentIds(parseJsonIdArray(log.item_ids), garmentIds);
-    if (Array.isArray(log.items)) {
-      addPositiveGarmentIds(log.items, garmentIds);
+    // What was worn that day comes first; the outfit is asked only when the day kept no garments,
+    // because the outfit may have been changed since.
+    const wornIds = new Set<number>();
+    addPositiveGarmentIds(parseJsonIdArray(log.garment_ids), wornIds);
+    addPositiveGarmentIds(parseJsonIdArray(log.item_ids), wornIds);
+    if (wornIds.size === 0 && Array.isArray(log.items)) {
+      addPositiveGarmentIds(log.items, wornIds);
     }
-
-    // Linked outfit's item_ids / items
-    const outfitId = Number(log.outfit_id);
-    const outfit = Number.isFinite(outfitId) && outfitId > 0 ? outfitById.get(outfitId) : null;
-    if (outfit) {
-      const outfitItemIds = parseJsonIdArray(outfit.item_ids);
-      if (outfitItemIds.length > 0) {
-        addPositiveGarmentIds(outfitItemIds, garmentIds);
-      } else if (Array.isArray(outfit.items)) {
-        addPositiveGarmentIds(outfit.items, garmentIds);
+    if (wornIds.size === 0) {
+      const outfitId = Number(log.outfit_id);
+      const outfit = Number.isFinite(outfitId) && outfitId > 0 ? outfitById.get(outfitId) : null;
+      if (outfit) {
+        addPositiveGarmentIds(parseJsonIdArray(outfit.item_ids), wornIds);
+        if (wornIds.size === 0 && Array.isArray(outfit.items)) {
+          addPositiveGarmentIds(outfit.items, wornIds);
+        }
       }
     }
+    for (const id of wornIds) garmentIds.add(id);
   }
 
   return Array.from(garmentIds);

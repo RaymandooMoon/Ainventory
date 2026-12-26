@@ -166,6 +166,19 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
     assert.deepEqual(ids.sort((a, b) => a - b), [10, 11, 12, 13, 14]);
   });
 
+  it('counts what was worn that day, not what the linked outfit became later', () => {
+    const logs = [
+      { worn_date: '2026-11-21', status: 'worn', outfit_id: 301, item_ids: [20], items: [{ id: 20 }] },
+      { worn_date: '2026-11-20', status: 'worn', outfit_id: 302, item_ids: [], items: [] },
+    ];
+    const outfits = [
+      { id: 301, item_ids: [21], items: [{ id: 21 }] },
+      { id: 302, item_ids: '[22]', items: [{ id: 22 }] },
+    ];
+    const ids = extractRecentCalendarGarmentIds(logs, outfits, 7, '2026-11-22');
+    assert.deepEqual(ids.sort((a, b) => a - b), [20, 22]);
+  });
+
   it('infers default nearby care service type from garment material', () => {
     assert.equal(
       inferDefaultCareServiceType({ name: '가죽 자켓', category: 'outer', fabric: 'Leather' }),

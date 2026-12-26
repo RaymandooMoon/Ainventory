@@ -29,6 +29,7 @@ import {
   applyOptimisticLocalMutation,
   getQueuedMutationCount,
   purgeAllLocalUserData,
+  readCachedResponse,
   writeCachedResponse,
 } from '../../src/utils/offlineSync.ts';
 import {
@@ -435,6 +436,50 @@ describe('Calendar Date, Weather, Selection & Analytics Rules', () => {
       });
       assert.equal(invalidDateBlocked, null);
     });
+  });
+
+  it('keeps the total of calendar records in step with records added and deleted offline', async () => {
+    const today = getLocalTodayIso();
+    try {
+      await purgeAllLocalUserData();
+      await writeCachedResponse('/calendar?closet=u1', {
+        logs: [{ id: 101, closet_owner: 'u1', worn_date: today, status: 'worn' }],
+        totalCount: 100,
+      });
+      await writeCachedResponse('/calendar?closet=u1&from=2024-03-01&to=2024-03-31', {
+        logs: [{ id: 7, closet_owner: 'u1', worn_date: '2024-03-02', status: 'worn' }],
+        totalCount: 100,
+      });
+      await writeCachedResponse('/calendar?closet=u2', {
+        logs: [{ id: 501, closet_owner: 'u2', worn_date: today, status: 'worn' }],
+        totalCount: 40,
+      });
+      const totals = async () => {
+        const [one, two] = await Promise.all([
+          readCachedResponse('/calendar?closet=u1'),
+          readCachedResponse('/calendar?closet=u2'),
+        ]);
+        return [one?.totalCount, two?.totalCount];
+      };
+
+      await applyOptimisticLocalMutation(
+        '/calendar',
+        'POST',
+        { closet_owner: 'u1', worn_date: today, status: 'worn', item_ids: [1] },
+        true
+      );
+      assert.deepEqual(await totals(), [101, 40]);
+
+      // A record that only an opened older month holds still lowers the closet's total.
+      await applyOptimisticLocalMutation('/calendar/7', 'DELETE', {}, true);
+      assert.deepEqual(await totals(), [100, 40]);
+
+      // An id nobody holds changes nothing.
+      await applyOptimisticLocalMutation('/calendar/99999', 'DELETE', {}, true);
+      assert.deepEqual(await totals(), [100, 40]);
+    } finally {
+      await purgeAllLocalUserData();
+    }
   });
 
   it('enforces future-date planned-only rule in offlineSync before queueing mutations', async () => {
