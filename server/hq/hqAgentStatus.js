@@ -39,12 +39,13 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
   let updatedAt = now.toISOString();
   return db.transaction(async (tx) => {
     await lockHqWorkspace(tx, agent.workspaceId);
-    await agent.assertCurrentKey?.(tx);
+    await agent.key?.assertCurrent(tx);
     // Lock the agent row on Postgres so parallel calls cannot both see no open run.
     // No row means that the account was deleted after the token check: write nothing.
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agent.agentId, agent.workspaceId);
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    await agent.key?.markReported(tx);
     const newest = await tx
       .prepare(
         `SELECT id, note, ended_at FROM hq_agent_work_log
@@ -79,6 +80,7 @@ export async function setHqAgentStatus(db, agent, input, now = new Date()) {
       )
       .run(agent.agentId, agent.workspaceId, status, note, updatedAt);
     if (Number(statusRes?.changes ?? 1) === 0) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    await agent.key?.markStatusReported(tx);
     const applied = { applied: true, status, note, updatedAt, runId: null };
 
     if (status === 'working') {

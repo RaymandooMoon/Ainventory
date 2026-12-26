@@ -33,7 +33,7 @@ export async function issueHqAgentToken(db, workspaceId, agentId, now = new Date
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
     await tx.prepare('DELETE FROM hq_agent_tokens WHERE agent_id = ?').run(agentId);
     await tx
-      .prepare('INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at) VALUES (?, ?, ?, ?)')
+      .prepare("INSERT INTO hq_agent_tokens (token_hash, agent_id, workspace_id, created_at, report_state) VALUES (?, ?, ?, ?, 'none')")
       .run(hashToken(rawToken), agentId, workspaceId, now.toISOString());
     if (auditActor) {
       await appendHqAudit(
@@ -72,12 +72,21 @@ export async function resolveHqAgentToken(db, rawToken) {
     displayName: String(row.display_name),
     toolKind: String(row.tool_kind),
     hasAppearance: Boolean(row.appearance_json),
-    // Call under the same workspace lock as issuance. Keep the digest private to this closure.
-    async assertCurrentKey(tx) {
-      const current = await lookup(tx);
-      if (!current || current.agent_id !== row.agent_id || current.workspace_id !== row.workspace_id) {
-        throw new HqError('HQ_AGENT_KEY_REPLACED', 409);
-      }
+    // Used inside write transactions that hold the workspace lock. The digest stays private to this closure.
+    key: {
+      async assertCurrent(tx) {
+        const current = await lookup(tx);
+        if (!current || current.agent_id !== row.agent_id || current.workspace_id !== row.workspace_id) {
+          throw new HqError('HQ_AGENT_KEY_REPLACED', 409);
+        }
+      },
+      /** Kept with the key and in the same transaction, so clocks cannot credit an older key's report to it. */
+      async markReported(tx) {
+        await tx.prepare("UPDATE hq_agent_tokens SET report_state = 'report' WHERE token_hash = ? AND report_state = 'none'").run(hash);
+      },
+      async markStatusReported(tx) {
+        await tx.prepare("UPDATE hq_agent_tokens SET report_state = 'status' WHERE token_hash = ? AND (report_state IS NULL OR report_state <> 'status')").run(hash);
+      },
     },
   };
 }

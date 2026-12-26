@@ -44,13 +44,13 @@ export function toApproval(row) {
  * @param {any} db
  * @param {{ workspaceId: string, agentId: string, title: unknown, detail?: unknown }} input
  * @param {Date} [now]
- * @param {{ auditActor?: string | null, recordActivity?: boolean, assertCurrentKey?: (tx: any) => Promise<void> }} [options]
+ * @param {{ auditActor?: string | null, recordActivity?: boolean, key?: any }} [options]
  */
 export async function createHqApproval(
   db,
   { workspaceId, agentId, title, detail },
   now = new Date(),
-  { auditActor = null, recordActivity = false, assertCurrentKey } = {}
+  { auditActor = null, recordActivity = false, key } = {}
 ) {
   await ensureHqSchema(db);
   const cleanTitle = clean(title, 140);
@@ -60,10 +60,11 @@ export async function createHqApproval(
   const at = now.toISOString();
   return db.transaction(async (tx) => {
     await lockHqWorkspace(tx, workspaceId);
-    await assertCurrentKey?.(tx);
+    await key?.assertCurrent(tx);
     const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
     const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
     if (!known) throw new HqError('HQ_AGENT_NOT_FOUND', 404);
+    await key?.markReported(tx);
     const pending = await tx
       .prepare("SELECT COUNT(*) AS n FROM hq_approvals WHERE workspace_id = ? AND agent_id = ? AND status = 'pending'")
       .get(workspaceId, agentId);

@@ -157,3 +157,11 @@ describe('Connect refresh timers', () => {
     assert.deepEqual(states, [['working', 'Build'], ['offline', null]]);
   });
 });
+
+it('does not show a status that came with an earlier key', () => {
+  const now = Date.now();
+  const agent = { checkedInWithCurrentKey: true, reportedStatus: { status: 'working', note: 'old', updatedAt: new Date(now).toISOString() } };
+  assert.equal(resolveAgentStatus(agent, now), 'working');
+  assert.equal(resolveAgentStatus({ ...agent, statusFromCurrentKey: false }, now), 'offline');
+  assert.equal(resolveFreshStatusNote({ ...agent, statusFromCurrentKey: false }, now), null);
+});

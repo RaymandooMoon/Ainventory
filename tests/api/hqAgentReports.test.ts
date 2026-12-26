@@ -115,25 +115,45 @@ test('a late stop can fill its own empty result once, without closing the next r
   assert.match(tool.description, /runId/);
 });
 
-test('Connect counts only status or progress received after the current key was issued', async (t) => {
+test('Connect goes by what the current key sent, not by clocks', async (t) => {
+  // The clock stands still: every time stamp below is the same millisecond.
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const { db, workspaceId, agentId, batch, status, summary } = await setup(t);
-  assert.equal((await summary()).checkedInWithCurrentKey, false);
-  t.mock.timers.tick(1);
+  const seen = async () => {
+    const agent = await summary();
+    return [agent.checkedInWithCurrentKey, agent.statusFromCurrentKey];
+  };
+  assert.deepEqual(await seen(), [false, false]);
   await batch([toolCall('office_choose_appearance', { appearance: look, reason: 'Testing' })]);
-  assert.equal((await summary()).checkedInWithCurrentKey, true);
-  await status({ status: 'working' });
-  const second = await issueHqAgentToken(db, workspaceId, agentId);
-  const rotated = await summary();
-  assert.equal(rotated.checkedInWithCurrentKey, false, 'an equal timestamp is not later');
-  assert.ok(rotated.appearanceProposal && rotated.progress.lastActiveDay && rotated.reportedStatus);
-  t.mock.timers.tick(1);
+  assert.deepEqual(await seen(), [true, false]);
+  const { runId } = await status({ status: 'working', note: 'old key' });
+  assert.deepEqual(await seen(), [true, true]);
+  // An issue request that waited for the lock carries an earlier time than the old key's last report.
+  const second = await issueHqAgentToken(db, workspaceId, agentId, new Date(Date.now() - 5_000));
+  assert.deepEqual(await seen(), [false, false]);
   await batch([toolCall('office_report_usage', { tokensIn: 2, tokensOut: 1 })], second);
-  assert.equal((await summary()).checkedInWithCurrentKey, true);
-  t.mock.timers.tick(1);
+  assert.deepEqual(await seen(), [true, false], 'usage alone does not bring back the old status');
+  assert.equal((await summary()).reportedStatus.note, 'old key');
+  await batch([toolCall('office_set_status', { status: 'working', note: 'new key' })], second);
+  assert.deepEqual(await seen(), [true, true]);
   const third = await issueHqAgentToken(db, workspaceId, agentId);
-  assert.equal((await summary()).checkedInWithCurrentKey, false);
-  t.mock.timers.tick(1);
-  await batch([toolCall('office_set_status', { status: 'break' })], third);
-  assert.equal((await summary()).checkedInWithCurrentKey, true);
+  await batch([toolCall('office_set_status', { status: 'break', runId })], third);
+  assert.deepEqual(await seen(), [true, false], 'a stop that was not applied is a report, not a status');
+  const fourth = await issueHqAgentToken(db, workspaceId, agentId);
+  await batch([toolCall('office_request_approval', { title: 'Test' })], fourth);
+  assert.deepEqual(await seen(), [true, false]);
+});
+
+test('a key made before reports were tied to keys keeps its member connected', async (t) => {
+  const { db, workspaceId, agentId, batch, status, summary } = await setup(t);
+  const seen = async () => [(await summary()).checkedInWithCurrentKey, (await summary()).statusFromCurrentKey];
+  await status({ status: 'working' });
+  await db.prepare('UPDATE hq_agent_tokens SET report_state = NULL WHERE agent_id = ?').run(agentId);
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  assert.equal((await summary()).reportedStatus.status, 'working');
+  await batch([toolCall('office_report_usage', { tokensIn: 1, tokensOut: 1 })]);
+  assert.deepEqual(await seen(), [undefined, undefined]);
+  await status({ status: 'break' });
+  assert.deepEqual(await seen(), [true, true]);
+  assert.equal((await listAgents(db, workspaceId)).length, 1);
 });

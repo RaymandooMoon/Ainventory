@@ -13,6 +13,8 @@ export const CONNECT_REPORT_FRESH_MS = 30 * 60_000;
 
 export interface QuestAgent {
   checkedInWithCurrentKey?: boolean;
+  /** False while the last status came with an earlier key. */
+  statusFromCurrentKey?: boolean;
   reportedStatus?: unknown;
   progress?: { lastActiveDay?: string | null } | null;
   appearanceProposal?: unknown;
@@ -44,7 +46,7 @@ interface FreshStatusReport {
 
 function readFreshReport(agent: QuestAgent | null | undefined, nowMs: number): FreshStatusReport | null {
   const report = agent?.reportedStatus as { status?: unknown; note?: unknown; updatedAt?: unknown } | null | undefined;
-  if (!report || agent?.checkedInWithCurrentKey === false) return null;
+  if (!report || agent?.checkedInWithCurrentKey === false || agent?.statusFromCurrentKey === false) return null;
   if (report.status !== 'working' && report.status !== 'break' && report.status !== 'blocked') return null;
   if (typeof report.updatedAt !== 'string') return null;
   const age = nowMs - Date.parse(report.updatedAt);
