@@ -115,21 +115,52 @@ export function clipChipText(text: string, max = STATUS_CHIP_MAX_CHARS): string 
 
 export function drawActorStatusChip(
   ctx: CanvasRenderingContext2D,
-  o: { chip: ActorStatusChip; x: number; y: number; uiScale: number; isNoir: boolean; now: number }
-): void {
+  o: {
+    chip: ActorStatusChip;
+    x: number;
+    y: number;
+    uiScale: number;
+    isNoir: boolean;
+    now: number;
+    viewport?: number;
+    viewportH?: number;
+    obstacles?: readonly Box[];
+  }
+): Box | null {
   const tone = TONE[o.chip.tone];
   const source = resolveChipSource(o.chip);
   const text = source === 'staged' ? clipChipText(o.chip.text) : `${tone.icon} ${clipChipText(o.chip.text)}`;
   const symSize = 11 * o.uiScale;
   const symGap = 4 * o.uiScale;
+  const padX = 16 * o.uiScale;
   const fg = o.isNoir ? '#F4F4F5' : '#18181B';
   const cutout = o.isNoir ? '#0E0F12' : '#FFFFFF';
   ctx.save();
   ctx.font = `600 ${Math.round(11 * o.uiScale * 10) / 10}px Inter, -apple-system, sans-serif`;
   const textW = ctx.measureText(text).width;
-  const contentW = symSize + symGap + textW;
-  const w = contentW + 16 * o.uiScale;
+  let contentW = symSize + symGap + textW;
+  let w = contentW + padX;
   const h = 20 * o.uiScale;
+  let displayText = text;
+  let box: Box;
+  if (o.viewport !== undefined) {
+    const maxW = Math.max(48, o.viewport - 8);
+    if (w > maxW) {
+      const maxTextW = Math.max(12, maxW - padX - symSize - symGap);
+      displayText = singleLineSpeech(text, maxTextW, (row) => ctx.measureText(row).width);
+      contentW = symSize + symGap + ctx.measureText(displayText).width;
+      w = Math.min(maxW, contentW + padX);
+    }
+    const placed = speechPosition(o.x, o.y + h * 0.5, w, h, o.viewport, o.obstacles ?? [], o.viewportH);
+    if (!placed) {
+      ctx.restore();
+      return null;
+    }
+    box = placed;
+  } else {
+    box = { x: o.x - w * 0.5, y: o.y - h * 0.5, w, h };
+  }
+  const centerY = box.y + box.h * 0.5;
   const pulse = o.chip.tone === 'blocked' || o.chip.tone === 'approval' ? 0.55 + Math.sin(o.now * 0.006) * 0.45 : 1;
   ctx.fillStyle = o.isNoir ? 'rgba(15, 17, 21, 0.92)' : 'rgba(255, 255, 255, 0.95)';
   ctx.strokeStyle = source === 'staged' ? (o.isNoir ? '#A1A1AA' : '#52525B') : tone.color;
@@ -137,19 +168,20 @@ export function drawActorStatusChip(
   ctx.lineWidth = 1.5 * o.uiScale;
   if (source === 'staged') ctx.setLineDash([3 * o.uiScale, 2 * o.uiScale]);
   ctx.beginPath();
-  ctx.roundRect(o.x - w * 0.5, o.y - h * 0.5, w, h, h * 0.5);
+  ctx.roundRect(box.x, box.y, box.w, box.h, box.h * 0.5);
   ctx.fill();
   ctx.globalAlpha = pulse;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
-  const startX = o.x - contentW * 0.5;
-  drawSourceSymbol(ctx, source, startX + symSize * 0.5, o.y, symSize, fg, cutout);
+  const startX = Math.max(box.x + 4 * o.uiScale, box.x + (box.w - contentW) * 0.5);
+  drawSourceSymbol(ctx, source, startX + symSize * 0.5, centerY, symSize, fg, cutout);
   ctx.fillStyle = fg;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, startX + symSize + symGap, o.y + 0.5);
+  ctx.fillText(displayText, startX + symSize + symGap, centerY + 0.5, Math.max(8, box.w - (startX - box.x) - symSize - symGap - 4 * o.uiScale));
   ctx.restore();
+  return box;
 }
 
 interface Box { x: number; y: number; w: number; h: number }
@@ -161,10 +193,11 @@ function overlaps(a: Box, b: Box): boolean {
 // Keep the status text within the viewport and lift it above faces and earlier chips.
 // Returns null when the bubble cannot be placed without covering an obstacle.
 export function speechPosition(
-  center: number, bottom: number, w: number, h: number, viewport: number, obstacles: readonly Box[],
+  center: number, bottom: number, w: number, h: number, viewport: number, obstacles: readonly Box[], viewportH?: number,
 ): Box | null {
   const x = Math.max(4, Math.min(viewport - w - 4, center - w / 2));
-  let y = Math.max(4, bottom - h);
+  const clampedBottom = viewportH !== undefined ? Math.min(viewportH - 4, bottom) : bottom;
+  let y = Math.max(4, clampedBottom - h);
   for (let i = 0; i < obstacles.length; i++) {
     const hit = obstacles.find(b => overlaps({ x, y, w, h }, b));
     if (!hit) return { x, y, w, h };

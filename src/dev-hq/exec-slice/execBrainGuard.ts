@@ -17,3 +17,48 @@ export function shouldDisableAutoBrainPolling(status: number, code?: string): bo
   }
   return false;
 }
+
+export interface RequestOwnerToken {
+  readonly gen: number;
+  readonly seq: number;
+}
+
+export interface KeyedRequestOwnerToken extends RequestOwnerToken {
+  readonly key: string;
+}
+
+/** Captures tenant generation and advances a single-flight sequence counter. */
+export function startSingleFlightRequest(
+  gen: number,
+  seqRef: { current: number },
+): RequestOwnerToken {
+  seqRef.current += 1;
+  return { gen, seq: seqRef.current };
+}
+
+export function isCurrentSingleFlightRequest(
+  token: RequestOwnerToken,
+  currentGen: number,
+  currentSeq: number,
+): boolean {
+  return token.gen === currentGen && token.seq === currentSeq;
+}
+
+/** Captures tenant generation and advances a per-key sequence counter. */
+export function startKeyedRequest(
+  gen: number,
+  key: string,
+  seqByKey: Record<string, number>,
+): KeyedRequestOwnerToken {
+  const seq = (seqByKey[key] ?? 0) + 1;
+  seqByKey[key] = seq;
+  return { gen, key, seq };
+}
+
+export function isCurrentKeyedRequest(
+  token: KeyedRequestOwnerToken,
+  currentGen: number,
+  seqByKey: Readonly<Record<string, number>>,
+): boolean {
+  return token.gen === currentGen && seqByKey[token.key] === token.seq;
+}

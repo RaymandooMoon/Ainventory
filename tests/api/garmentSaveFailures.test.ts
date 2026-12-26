@@ -203,7 +203,11 @@ describe('Garment registration failure & validation paths', () => {
   before(async () => {
     const app = express();
     app.disable('x-powered-by');
-    app.use('/api', createApiRouter());
+    // The check answers here: this file is about saves that fail later.
+    app.use(
+      '/api',
+      createApiRouter({ antiSpoofChecker: async () => ({ isSpoof: false, reason: null, signals: [] }) })
+    );
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
         const addr = server?.address() as AddressInfo;
