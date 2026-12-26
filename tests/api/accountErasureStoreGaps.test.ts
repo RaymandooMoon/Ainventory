@@ -571,25 +571,26 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     const cloudKey = `${key}.json`;
     cacheFilesToCleanup.push(path.join(dbMod.DATA_DIR, 'vton-cache', cloudKey));
     const cloud = new Set<string>();
-    let finishPut: () => void = () => {};
+    const waiting: Array<() => void> = [];
     const storage = {
       scratchBucket: 'test-scratch-bucket',
       putVtonCache: (name: string) =>
         new Promise<void>((resolve) => {
-          finishPut = () => {
+          waiting.push(() => {
             cloud.add(name);
             resolve();
-          };
+          });
         }),
       deleteVtonCacheKey: async (name: string) => cloud.delete(name),
     };
-    vtonCacheMod.setCacheEntry(
-      key,
-      { kind: 'combo', model: 'mock-model', dataUrl: TINY_PNG_DATA_URL },
-      { storage }
-    );
+    const entry = { kind: 'combo', model: 'mock-model', dataUrl: TINY_PNG_DATA_URL };
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
     const removal = vtonCacheMod.invalidateVtonCacheEntryAsync(key, { storage });
-    finishPut();
+    for (let i = 0; i < 2; i += 1) {
+      while (!waiting.length) await new Promise((r) => setImmediate(r));
+      waiting.shift()?.();
+    }
     assert.equal(await removal, true);
     assert.equal(cloud.has(cloudKey), false, 'a late write must not bring the broken entry back');
   });

@@ -800,9 +800,11 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, 
   setMemCacheEntry(cacheKey, entry);
 
   if (targetStorage?.scratchBucket && typeof targetStorage.putVtonCache === 'function') {
-    const put = Promise.resolve(
-      targetStorage.putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
-    )
+    // One write at a time for each key, so waiting for the last one waits for all of them.
+    const put = (pendingSharedCloudPuts.get(cacheKey) ?? Promise.resolve())
+      .then(() =>
+        targetStorage.putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+      )
       .catch(() => {
         // Best-effort GCS scratch write; RAM/disk cache still active
       })
