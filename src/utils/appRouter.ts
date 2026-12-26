@@ -165,6 +165,22 @@ export function formatOAuthErrorMessage(errorCode: string, lang: string = 'ko'):
       return isEn
         ? 'Too many sign-in attempts. Please try again in a moment.'
         : '로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.';
+    case 'cbt_invite_required':
+      return isEn
+        ? 'Sign-up is invite-only for now. Enter your invite code on the Sign Up tab, then tap Continue with Google again.'
+        : '지금은 초대받은 분만 가입할 수 있어요. 회원가입 탭에 초대 코드를 입력한 뒤 Google로 계속하기를 다시 눌러 주세요.';
+    case 'cbt_invite_invalid':
+      return isEn
+        ? 'That invite code is not valid. Check it on the Sign Up tab.'
+        : '초대 코드가 맞지 않아요. 회원가입 탭에서 코드를 확인해 주세요.';
+    case 'cbt_invite_expired':
+      return isEn
+        ? 'That invite code has expired.'
+        : '초대 코드의 기한이 지났어요.';
+    case 'cbt_invite_exhausted':
+      return isEn
+        ? 'That invite code has no uses left.'
+        : '초대 코드의 사용 횟수가 모두 찼어요.';
     default:
       return isEn
         ? 'Google sign-in could not be completed. Please try again.'

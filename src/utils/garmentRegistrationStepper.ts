@@ -169,8 +169,8 @@ export function buildGarmentRegistrationStepperState(
       : '앞면 사진 1장만 올리면 바로 저장할 수 있어요 (뒷면은 360° 피팅 정확도 선택).';
   } else if (!hasBack) {
     missingRequirementText = isEn
-      ? 'Front photo ready · Save now or add an optional back photo for 360° fit.'
-      : '앞면 사진 준비 완료 · 바로 저장하거나 뒷면 사진을 추가해 360° 피팅 정확도를 높여 보세요.';
+      ? 'Front photo ready · Add an optional back photo for 360° fit.'
+      : '앞면 사진 준비 완료 · 뒷면 사진을 추가하면 360° 피팅이 더 정확해져요.';
   } else {
     missingRequirementText = isEn
       ? 'Front + back photos complete · Ready for 360° try-on & save'

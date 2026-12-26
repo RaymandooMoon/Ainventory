@@ -24,6 +24,7 @@
  */
 
 import { computeGarmentInventoryGrade } from '../src/shared/inventoryRarityEngine.js';
+import { INACTIVE_CLOSET_STATUSES, isActiveClosetGarment } from '../src/shared/garmentStatus.js';
 import { resolveCreditUserIdForUser } from './onboardingDemoAccount.js';
 import {
   consumeManagedAiCredit,
@@ -42,6 +43,7 @@ import {
 import { buildClosetA2uiMessages, sanitizeA2uiStreamError } from './a2uiClosetBuilder.js';
 import { getCategoryPriceBenchmarks } from './possessionProofService.js';
 import { getProgressionSnapshot } from './progressionService.js';
+import { getServerGeminiApiKey } from './geminiClient.js';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
 
 export {
@@ -129,7 +131,7 @@ function sanitizeWeatherContext(weather) {
 
 export function buildClosetContextDigest(garments = [], { benchmarks = null, activePerks = {} } = {}) {
   const safeList = Array.isArray(garments)
-    ? garments.filter((g) => g && Number.isSafeInteger(Number(g.id))).slice(0, 45)
+    ? garments.filter((g) => g && Number.isSafeInteger(Number(g.id)) && isActiveClosetGarment(g)).slice(0, 45)
     : [];
   const items = safeList.map((g) => {
     const rarity =
@@ -427,6 +429,7 @@ async function runOpenRouterRoute(ctx) {
       return {
         ok: true,
         reply: out.text,
+        answeredBy: 'ai',
         providerUsed: 'openrouter_pkce',
         modelUsed: out.model,
         creditsCharged: 0,
@@ -492,10 +495,20 @@ function buildManagedGeminiCandidateModels(env) {
   return [...new Set([primary, secondary].filter(Boolean))];
 }
 
+function resolveManagedGeminiApiKey(env) {
+  if (env === process.env) return getServerGeminiApiKey();
+  return (
+    String(env?.GEMINI_API_KEY || '').trim() ||
+    String(env?.GOOGLE_API_KEY || '').trim() ||
+    String(env?.GOOGLE_GENAI_API_KEY || '').trim() ||
+    ''
+  );
+}
+
 async function runManagedGeminiRoute(db, ctx, debit) {
   const { env, creditUid } = ctx;
   const { state, refundOnce } = createManagedCreditRefunder(db, { userId: creditUid, debit });
-  const geminiKey = String(env.GEMINI_API_KEY || '').trim();
+  const geminiKey = resolveManagedGeminiApiKey(env);
   let fallbackReason = 'managed_model_not_configured';
   if (geminiKey && env.NODE_ENV !== 'test') {
     const candidateModels = buildManagedGeminiCandidateModels(env);
@@ -515,6 +528,7 @@ async function runManagedGeminiRoute(db, ctx, debit) {
           return {
             ok: true,
             reply: out.text,
+            answeredBy: 'ai',
             providerUsed: 'managed_gemini',
             modelUsed: modelName,
             creditsCharged: 1,
@@ -539,6 +553,13 @@ async function runManagedGeminiRoute(db, ctx, debit) {
       console.warn('[closetAiChat] managed Gemini network error', { error: describeError(err) });
       await refundOnce('managed_gemini_network_refund', { error: describeError(err) });
     }
+  } else {
+    // Refund immediately when no AI call is attempted (missing key or test mode).
+    fallbackReason = geminiKey ? 'managed_test_mode' : 'managed_model_not_configured';
+    await refundOnce(
+      geminiKey ? 'managed_test_mode_refund' : 'managed_model_not_configured_refund',
+      { reason: fallbackReason }
+    );
   }
   return buildManagedFallback(ctx, debit, state.refunded, fallbackReason);
 }
@@ -549,6 +570,7 @@ function buildManagedFallback(ctx, debit, wasRefunded, fallbackReason) {
   return {
     ok: true,
     reply: fallback.reply,
+    answeredBy: 'rules',
     providerUsed: 'managed_atelier_stylist',
     modelUsed: 'atelier-closet-local-v1',
     fallbackReason,
@@ -605,9 +627,16 @@ export async function runAlwaysOnClosetChat(
 
   const uid = Number(user?.id);
   const resolvedClosetKey = String(closetKey || user?.defaultCloset || 'sample');
+  const inactivePlaceholders = INACTIVE_CLOSET_STATUSES.map(() => '?').join(', ');
   const rawGarments = await db
-    .prepare('SELECT * FROM garments WHERE closet_owner = ? ORDER BY is_favorite DESC, id DESC LIMIT 60')
-    .all(resolvedClosetKey);
+    .prepare(
+      `SELECT * FROM garments
+       WHERE closet_owner = ?
+         AND COALESCE(NULLIF(LOWER(TRIM(status)), ''), 'active') NOT IN (${inactivePlaceholders})
+       ORDER BY is_favorite DESC, id DESC
+       LIMIT 60`
+    )
+    .all(resolvedClosetKey, ...INACTIVE_CLOSET_STATUSES);
   const benchmarks = await getCategoryPriceBenchmarks(db);
   const progression = await loadProgressionSafe(db, uid);
 

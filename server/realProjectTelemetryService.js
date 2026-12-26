@@ -167,7 +167,9 @@ function readSecretsChecklistSummary(rootDir) {
       };
     }
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    const items = Array.isArray(parsed?.items) ? parsed.items : [];
+    // A file without a list was not read: the catch below answers, so it never counts as 100%.
+    if (!Array.isArray(parsed?.items)) throw new Error('No item list in the secrets checklist.');
+    const items = parsed.items;
     const registered = items.filter((i) => String(i?.status || '').toLowerCase() === 'registered').length;
     const pendingItems = items.filter((i) => String(i?.status || '').toLowerCase() !== 'registered');
     const pendingP0 = pendingItems

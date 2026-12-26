@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   clearVtonQcLogs,
@@ -741,5 +744,215 @@ describe('VTON Quality Control, Anatomy, Aura Tiers, GPS District Formatting & R
     assert.equal(holeReport.ok, false);
     assert.ok(holeReport.failedAngles.includes(135));
     assert.ok(holeReport.reasons.includes('135:garment_cutout_hole'));
+  });
+
+  it('invalidates cache and falls back when a single-shot 4x2 sheet PNG data URL has unreadable header bytes', async () => {
+    const prevDbPath = process.env.AINVENTORY_DB_PATH;
+    const tempDir = prevDbPath
+      ? null
+      : fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-vton-qc-'));
+    if (tempDir) {
+      process.env.AINVENTORY_DB_PATH = path.join(tempDir, 'test.db');
+    }
+    try {
+      const { createVtonQcMiddleware } = await import('../../server/vtonQcMiddleware.js');
+      const invalidatedKeys: string[] = [];
+      const middleware = createVtonQcMiddleware({
+        synthesizeLook: async () => ({
+          geminiUsed: true,
+          provider: 'gemini-vton',
+          cacheKey: 'sheet-cache-key-unreadable',
+          compositeImageUrl: `data:image/png;base64,${Buffer.alloc(20, 0xab).toString('base64')}`,
+          baseModelImageUrl: 'data:image/png;base64,base',
+          panelImages: { '0': 'data:image/png;base64,panel0' },
+          handedness: 'right',
+        }),
+        invalidateCache: (cacheKey: string) => {
+          invalidatedKeys.push(cacheKey);
+        },
+        maxAttempts: 1,
+      });
+
+      const req = {
+        vtonSynthesisParams: {
+          turnaroundSheet: true,
+          turnaroundLayout: 'turnaround_4x2',
+          viewAngleDeg: 0,
+          handedness: 'right',
+        },
+      };
+      const res: { locals: Record<string, any> } = { locals: {} };
+      let nextErr: unknown = undefined;
+      let nextCalls = 0;
+
+      await middleware(req, res, (err: unknown) => {
+        nextCalls += 1;
+        nextErr = err;
+      });
+
+      assert.equal(nextCalls, 1);
+      assert.equal(nextErr, undefined);
+      assert.deepEqual(invalidatedKeys, ['sheet-cache-key-unreadable']);
+      assert.equal(res.locals.vtonResult.provider, 'flatlay-fallback');
+      assert.equal(res.locals.vtonResult.geminiUsed, false);
+      assert.equal(res.locals.vtonResult.compositeImageUrl, null);
+      assert.equal(res.locals.vtonResult.baseModelImageUrl, null);
+      assert.equal(res.locals.vtonResult.panelImages, null);
+      assert.equal(res.locals.vtonResult.qcStatus, 'sheet_unreadable');
+      assert.equal(res.locals.vtonResult.qcPassed, false);
+      assert.equal(res.locals.vtonResult.qcAttempts, 1);
+      assert.deepEqual(res.locals.vtonResult.qcReasons, ['invalid_image_payload']);
+      assert.deepEqual(res.locals.vtonResult.failedAngles, []);
+      assert.equal(res.locals.vtonResult.frontOnlyDegraded, false);
+      assert.equal(res.locals.vtonResult.fallbackReason, 'sheet_unreadable');
+    } finally {
+      if (tempDir) {
+        if (prevDbPath === undefined) {
+          delete process.env.AINVENTORY_DB_PATH;
+        } else {
+          process.env.AINVENTORY_DB_PATH = prevDbPath;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('skips synthesis without calling next when the connection is already gone at QC start', async () => {
+    const prevDbPath = process.env.AINVENTORY_DB_PATH;
+    const tempDir = prevDbPath
+      ? null
+      : fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-vton-qc-gone-'));
+    if (tempDir) {
+      process.env.AINVENTORY_DB_PATH = path.join(tempDir, 'test.db');
+    }
+    try {
+      const { createVtonQcMiddleware } = await import('../../server/vtonQcMiddleware.js');
+      const cases = [
+        { name: 'res.destroyed', reqFlags: {}, resFlags: { destroyed: true, writableEnded: false } },
+        { name: 'res.writableEnded', reqFlags: {}, resFlags: { destroyed: false, writableEnded: true } },
+        { name: 'req.aborted', reqFlags: { aborted: true }, resFlags: { destroyed: false, writableEnded: false } },
+      ];
+
+      for (const tc of cases) {
+        let synthCalls = 0;
+        let nextCalls = 0;
+        let attached = 0;
+        let detached = 0;
+        const middleware = createVtonQcMiddleware({
+          synthesizeLook: async () => {
+            synthCalls += 1;
+            return { geminiUsed: false, provider: 'flatlay-fallback' };
+          },
+          maxAttempts: 1,
+        });
+        const req = {
+          ...tc.reqFlags,
+          vtonSynthesisParams: {
+            turnaroundSheet: true,
+            turnaroundLayout: 'turnaround_4x2',
+            viewAngleDeg: 0,
+            handedness: 'right',
+          },
+        };
+        const res = {
+          ...tc.resFlags,
+          locals: {} as Record<string, any>,
+          on(event: string) {
+            if (event === 'close') attached += 1;
+          },
+          off(event: string) {
+            if (event === 'close') detached += 1;
+          },
+        };
+
+        await middleware(req, res, () => {
+          nextCalls += 1;
+        });
+
+        assert.equal(synthCalls, 0, `${tc.name}: must not call provider`);
+        assert.equal(nextCalls, 0, `${tc.name}: must not call next`);
+        assert.equal(attached, 1, `${tc.name}: attaches close listener`);
+        assert.equal(detached, 1, `${tc.name}: detaches close listener`);
+      }
+    } finally {
+      if (tempDir) {
+        if (prevDbPath === undefined) {
+          delete process.env.AINVENTORY_DB_PATH;
+        } else {
+          process.env.AINVENTORY_DB_PATH = prevDbPath;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('awaits async cache invalidation and logs failure without breaking the sheet_unreadable answer', async () => {
+    const prevDbPath = process.env.AINVENTORY_DB_PATH;
+    const tempDir = prevDbPath
+      ? null
+      : fs.mkdtempSync(path.join(os.tmpdir(), 'ainventory-vton-qc-inv-'));
+    if (tempDir) {
+      process.env.AINVENTORY_DB_PATH = path.join(tempDir, 'test.db');
+    }
+    const warnLines: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnLines.push(args.map((a) => String(a)).join(' '));
+    };
+    try {
+      const { createVtonQcMiddleware } = await import('../../server/vtonQcMiddleware.js');
+      let invalidationSettled = false;
+      let settledBeforeNext = false;
+      const middleware = createVtonQcMiddleware({
+        synthesizeLook: async () => ({
+          geminiUsed: true,
+          provider: 'gemini-vton',
+          cacheKey: 'sheet-cache-key-cloud-fail',
+          compositeImageUrl: `data:image/png;base64,${Buffer.alloc(20, 0xab).toString('base64')}`,
+          handedness: 'right',
+        }),
+        invalidateCache: async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+          invalidationSettled = true;
+          throw new Error('gcs_delete_failed');
+        },
+        maxAttempts: 1,
+      });
+
+      const req = {
+        vtonSynthesisParams: {
+          turnaroundSheet: true,
+          turnaroundLayout: 'turnaround_4x2',
+          viewAngleDeg: 0,
+          handedness: 'right',
+        },
+      };
+      const res: { locals: Record<string, any> } = { locals: {} };
+      let nextErr: unknown = undefined;
+      let nextCalls = 0;
+
+      await middleware(req, res, (err: unknown) => {
+        nextCalls += 1;
+        nextErr = err;
+        settledBeforeNext = invalidationSettled;
+      });
+
+      assert.equal(nextCalls, 1);
+      assert.equal(nextErr, undefined);
+      assert.equal(settledBeforeNext, true);
+      assert.equal(res.locals.vtonResult.provider, 'flatlay-fallback');
+      assert.equal(res.locals.vtonResult.qcStatus, 'sheet_unreadable');
+      assert.match(warnLines.join('\n'), /gcs_delete_failed/);
+    } finally {
+      console.warn = origWarn;
+      if (tempDir) {
+        if (prevDbPath === undefined) {
+          delete process.env.AINVENTORY_DB_PATH;
+        } else {
+          process.env.AINVENTORY_DB_PATH = prevDbPath;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }
   });
 });

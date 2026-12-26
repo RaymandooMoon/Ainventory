@@ -99,17 +99,18 @@ function clearActiveFittingJobKey(): void {
  * 이 브라우저에 저장된 회원의 얼굴, 의류 초안, 피팅 이미지, 캐릭터 앵커와 진행 중 작업 키를 모두 비운다.
  */
 export async function purgeDeviceMemberMedia(): Promise<void> {
+  // 기다림 없이 지울 수 있는 것을 먼저 지운다. 뒤로 미루면 그 사이 로그인한 다음 회원의 값을 지울 수 있다.
   setAdoptedLegacyDeviceOwnerId(null);
+  clearStoredSkinProfilePortrait();
+  clearStoredAvatarFacePhoto();
+  clearActiveFittingJobKey();
+  clearAllFirstGuideStates();
   await Promise.allSettled([
     clearMemorizedFaceIdentity(),
     clearAllGarmentDrafts(),
     clearAllCachedAiVtonSlices(),
     clearCharacterIdentityAnchors(),
   ]);
-  clearStoredSkinProfilePortrait();
-  clearStoredAvatarFacePhoto();
-  clearActiveFittingJobKey();
-  clearAllFirstGuideStates();
 }
 
 /**

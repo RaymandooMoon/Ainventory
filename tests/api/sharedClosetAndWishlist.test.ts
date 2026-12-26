@@ -517,4 +517,45 @@ describe('Shared Closet (Invite + Merge) & Private 1-Per-User Wishlist API', () 
     );
     assert.equal(wifeFormerShared.status, 403);
   });
+
+  it('rejects DELETE /api/outfits/:id with 400 when id is not a positive safe integer', async () => {
+    const owner = await registerEmailUser('outfit_id_check@example.com', '코디검증');
+    for (const badId of ['abc', '0', '-1', '1.5', '9007199254740992', '0x10', '1e2']) {
+      const res = await fetch(`${baseUrl}/api/outfits/${encodeURIComponent(badId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${owner.token}` },
+      });
+      assert.equal(res.status, 400, `expected 400 for id=${badId}`);
+    }
+
+    const missingRes = await fetch(`${baseUrl}/api/outfits/999999`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(missingRes.status, 404);
+
+    const garment = await createGarment(owner.token, owner.defaultCloset, '네이비 자켓');
+    assert.equal(garment.status, 201);
+    const garmentId = Number((garment.body.garment as Record<string, unknown>).id);
+    const createdOutfit = await fetch(`${baseUrl}/api/outfits`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${owner.token}`,
+      },
+      body: JSON.stringify({
+        closet_owner: owner.defaultCloset,
+        title: '삭제 테스트 코디',
+        item_ids: [garmentId],
+      }),
+    });
+    assert.equal(createdOutfit.status, 201);
+    const outfitId = Number(((await createdOutfit.json()) as { id: number }).id);
+    const delRes = await fetch(`${baseUrl}/api/outfits/${outfitId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(delRes.status, 200);
+    assert.deepEqual(await delRes.json(), { ok: true });
+  });
 });

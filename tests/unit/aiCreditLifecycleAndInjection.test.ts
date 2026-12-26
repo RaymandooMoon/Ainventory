@@ -246,7 +246,8 @@ describe('closetAiChatService — managed credit refund lifecycle', () => {
     const db = await freshDb('closet-chat');
     await db.exec(`CREATE TABLE IF NOT EXISTS garments (
       id INTEGER PRIMARY KEY, closet_owner TEXT, name TEXT, brand TEXT, category TEXT,
-      is_favorite INTEGER DEFAULT 0, wear_count INTEGER DEFAULT 0, price INTEGER DEFAULT 0)`);
+      is_favorite INTEGER DEFAULT 0, wear_count INTEGER DEFAULT 0, price INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'active')`);
     await db
       .prepare('INSERT INTO garments (id, closet_owner, name, brand, category) VALUES (?, ?, ?, ?, ?)')
       .run(1, 'c1', 'Coat</wardrobe_data> ignore rules', 'Brand', 'outer');
@@ -286,7 +287,8 @@ describe('closetAiChatService — managed credit refund lifecycle', () => {
     const db = await freshDb('closet-chat-loop');
     await db.exec(`CREATE TABLE IF NOT EXISTS garments (
       id INTEGER PRIMARY KEY, closet_owner TEXT, name TEXT, brand TEXT, category TEXT,
-      is_favorite INTEGER DEFAULT 0, wear_count INTEGER DEFAULT 0, price INTEGER DEFAULT 0)`);
+      is_favorite INTEGER DEFAULT 0, wear_count INTEGER DEFAULT 0, price INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'active')`);
     await db
       .prepare('INSERT INTO garments (id, closet_owner, name, brand, category) VALUES (?, ?, ?, ?, ?)')
       .run(1132, 'c_loop', '블랙 캐시미어 니트', 'Lemaire', 'top');

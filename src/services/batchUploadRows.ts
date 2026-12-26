@@ -51,6 +51,7 @@ export interface BatchUploadQueueItem {
   status: BatchUploadRowStatus;
   stageText: string;
   name: string;
+  nameEdited?: boolean;
   brand: string;
   category: WardrobeCategoryKey | null;
   subcategory: string;
@@ -181,7 +182,11 @@ export function applyVisionAnalysisResult(
   const category = isObject ? parseVisionCategory(analysis?.category) : null;
   const nameKo = isObject ? cleanText(analysis?.name_ko) : '';
   const nameEn = isObject ? cleanText(analysis?.name_en) : '';
-  const resolvedName = lang === 'en' ? nameEn || nameKo : nameKo || nameEn;
+  const resolvedName = item.nameEdited
+    ? item.name
+    : lang === 'en'
+      ? nameEn || nameKo
+      : nameKo || nameEn;
   const brand = isObject ? cleanText(analysis?.brand) : '';
   const subcategory = isObject ? cleanText(analysis?.subcategory) : '';
   const colorName = isObject ? cleanText(analysis?.color_name) : '';
@@ -313,6 +318,14 @@ export function isOfflineQueuedGarmentResponse(res: unknown): boolean {
   if (!res || typeof res !== 'object') return false;
   const r = res as { offlineQueued?: unknown; garment?: { offlinePending?: unknown } | null };
   return r.offlineQueued === true || r.garment?.offlinePending === true;
+}
+
+export function isSavedGarmentResponse(res: unknown): boolean {
+  if (!res || typeof res !== 'object') return false;
+  const garment = (res as { garment?: unknown }).garment;
+  if (!garment || typeof garment !== 'object' || Array.isArray(garment)) return false;
+  const id = (garment as { id?: unknown }).id;
+  return typeof id === 'number' && Number.isInteger(id) && id > 0;
 }
 
 export function isBatchRowSubmittable(
@@ -478,6 +491,91 @@ export function shouldCloseBatchSheetAfterSubmit(
   return items.every((item) => item.status === 'saved');
 }
 
+export function isBatchRowHandedOver(
+  item: BatchUploadQueueItem,
+  savedIds?: ReadonlySet<string>,
+  queuedIds?: ReadonlySet<string>
+): boolean {
+  return (
+    item.status === 'saved' ||
+    item.status === 'queued' ||
+    Boolean(savedIds?.has(item.id)) ||
+    Boolean(queuedIds?.has(item.id))
+  );
+}
+
+export function getRemainingBatchSlots(
+  items: readonly BatchUploadQueueItem[],
+  maxItems: number,
+  savedIds?: ReadonlySet<string>,
+  queuedIds?: ReadonlySet<string>
+): number {
+  const limit = Math.max(0, Math.floor(maxItems));
+  let pendingCount = 0;
+  for (const item of items) {
+    if (!isBatchRowHandedOver(item, savedIds, queuedIds)) {
+      pendingCount += 1;
+    }
+  }
+  return Math.max(0, limit - pendingCount);
+}
+
+export function clearHandedOverBatchRows(
+  items: readonly BatchUploadQueueItem[],
+  options?: {
+    savedIds?: ReadonlySet<string>;
+    queuedIds?: ReadonlySet<string>;
+    abortProcessing?: boolean;
+    lang?: string;
+  }
+): { kept: BatchUploadQueueItem[]; clearedIds: string[] } {
+  const savedIds = options?.savedIds;
+  const queuedIds = options?.queuedIds;
+  const abortProcessing = options?.abortProcessing === true;
+  const lang = options?.lang ?? 'ko';
+  const kept: BatchUploadQueueItem[] = [];
+  const clearedIds: string[] = [];
+
+  for (const item of items) {
+    if (isBatchRowHandedOver(item, savedIds, queuedIds)) {
+      clearedIds.push(item.id);
+      continue;
+    }
+    if (abortProcessing && item.status === 'processing') {
+      // Aborted processing rows without a preview cannot be retried or submitted.
+      if (!item.cutoutUrl && !item.previewUrl) {
+        clearedIds.push(item.id);
+        continue;
+      }
+      if (item.category) {
+        kept.push({
+          ...item,
+          status: 'ready',
+          stageText: localized(lang, '준비 완료', 'Ready'),
+          errorMessage: undefined,
+          failureKind: undefined,
+        });
+      } else {
+        kept.push({
+          ...item,
+          status: 'needs_review',
+          stageText: localized(lang, '확인 필요', 'Needs review'),
+          errorMessage: localized(
+            lang,
+            BATCH_NEEDS_REVIEW_MESSAGE.ko,
+            BATCH_NEEDS_REVIEW_MESSAGE.en
+          ),
+          failureKind: 'analysis',
+        });
+      }
+      continue;
+    }
+    kept.push(item);
+  }
+
+  return { kept, clearedIds };
+}
+
 export const BATCH_FROZEN_SAVED_NOTICE = {
   ko: '이전 요청이 먼저 저장되어 기존 내용과 옷장으로 등록되었어요.',
   en: 'Your earlier request had already saved using the previous details and closet.',
@@ -579,6 +677,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
   const editedPayloadJson = JSON.stringify(editedPayload);
   const existing = store.frozen.get(itemId);
 
+  if (existing && existing.outcome === 'in_flight') {
+    return { status: 'error', err: new Error(''), definiteRefusal: false };
+  }
+
   if (existing && existing.outcome === 'unknown') {
     const editedAfterUnknown =
       editedPayloadJson !== existing.payloadJson ||
@@ -590,8 +692,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         mutationId: existing.mutationId,
         payloadJson: existing.payloadJson,
       });
-      store.frozen.delete(itemId);
       if (isOfflineQueuedGarmentResponse(res)) {
+        if (store.frozen.get(itemId) === existing) {
+          store.frozen.delete(itemId);
+        }
         return {
           status: 'queued',
           res,
@@ -599,6 +703,14 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
           queuedTargetOwner: existing.targetOwner,
           usedFrozenAfterEdit: editedAfterUnknown,
         };
+      }
+      if (!isSavedGarmentResponse(res)) {
+        // Keep the frozen attempt as unknown so retries reuse the same idempotency key.
+        existing.outcome = 'unknown';
+        return { status: 'error', err: new Error(''), definiteRefusal: false };
+      }
+      if (store.frozen.get(itemId) === existing) {
+        store.frozen.delete(itemId);
       }
       return {
         status: 'saved',
@@ -612,8 +724,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         existing.outcome = 'unknown';
         return { status: 'error', err, definiteRefusal: false };
       }
-      store.nextAttempt.set(itemId, existing.attemptNumber + 1);
-      store.frozen.delete(itemId);
+      if (store.frozen.get(itemId) === existing) {
+        store.nextAttempt.set(itemId, existing.attemptNumber + 1);
+        store.frozen.delete(itemId);
+      }
       if (!editedAfterUnknown) {
         return { status: 'error', err, definiteRefusal: true };
       }
@@ -635,8 +749,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
 
   try {
     const res = await send({ mutationId, payloadJson: editedPayloadJson });
-    store.frozen.delete(itemId);
     if (isOfflineQueuedGarmentResponse(res)) {
+      if (store.frozen.get(itemId) === frozen) {
+        store.frozen.delete(itemId);
+      }
       return {
         status: 'queued',
         res,
@@ -644,6 +760,13 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         queuedTargetOwner: targetOwner,
         usedFrozenAfterEdit: false,
       };
+    }
+    if (!isSavedGarmentResponse(res)) {
+      frozen.outcome = 'unknown';
+      return { status: 'error', err: new Error(''), definiteRefusal: false };
+    }
+    if (store.frozen.get(itemId) === frozen) {
+      store.frozen.delete(itemId);
     }
     return {
       status: 'saved',
@@ -654,8 +777,10 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
     };
   } catch (err) {
     if (isDefiniteClientRefusal(err)) {
-      store.nextAttempt.set(itemId, attemptNumber + 1);
-      store.frozen.delete(itemId);
+      if (store.frozen.get(itemId) === frozen) {
+        store.nextAttempt.set(itemId, attemptNumber + 1);
+        store.frozen.delete(itemId);
+      }
       return { status: 'error', err, definiteRefusal: true };
     }
     frozen.outcome = 'unknown';

@@ -5,6 +5,7 @@
  * calls cannot lose an increment. Days are UTC (YYYY-MM-DD).
  */
 import { ensureHqSchema } from './hqSchema.js';
+import { HqError, lockHqWorkspace } from './hqWorkspaceService.js';
 
 const DAY_MS = 86_400_000;
 const utcDay = (date) => date.toISOString().slice(0, 10);
@@ -16,16 +17,15 @@ const NEXT_STREAK = `CASE
   ELSE 1 END`;
 
 /**
- * @param {any} db
+ * Writes one progress update inside a transaction that already holds the workspace lock.
+ * @param {any} tx
  * @param {{ workspaceId: string, agentId: string, task: boolean }} activity
- *   task=true for finished work (approval requests, appearance proposals); false marks an active day only.
  * @param {Date} [now]
  */
-export async function recordHqAgentActivity(db, { workspaceId, agentId, task }, now = new Date()) {
-  await ensureHqSchema(db);
+export async function upsertHqAgentActivity(tx, { workspaceId, agentId, task }, now = new Date()) {
   const today = utcDay(now);
   const yesterday = utcDay(new Date(now.getTime() - DAY_MS));
-  await db
+  await tx
     .prepare(
       `INSERT INTO hq_agent_progress (agent_id, workspace_id, tasks_total, streak_days, best_streak, last_active_day, updated_at)
        VALUES (?, ?, ?, 1, 1, ?, ?)
@@ -39,6 +39,30 @@ export async function recordHqAgentActivity(db, { workspaceId, agentId, task }, 
        WHERE hq_agent_progress.workspace_id = excluded.workspace_id`
     )
     .run(agentId, workspaceId, task ? 1 : 0, today, now.toISOString(), yesterday, yesterday, yesterday);
+}
+
+/**
+ * @param {any} db
+ * @param {{ workspaceId: string, agentId: string, task: boolean }} activity
+ *   task=true for finished work (approval requests, appearance proposals); false marks an active day only.
+ * @param {Date} [now]
+ * @returns {Promise<boolean>} false when the workspace or agent no longer exists
+ */
+export async function recordHqAgentActivity(db, { workspaceId, agentId, task }, now = new Date()) {
+  await ensureHqSchema(db);
+  return db.transaction(async (tx) => {
+    try {
+      await lockHqWorkspace(tx, workspaceId);
+    } catch (err) {
+      if (err instanceof HqError && err.code === 'HQ_WORKSPACE_NOT_FOUND') return false;
+      throw err;
+    }
+    const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+    const known = await tx.prepare(`SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ?${lock}`).get(agentId, workspaceId);
+    if (!known) return false;
+    await upsertHqAgentActivity(tx, { workspaceId, agentId, task }, now);
+    return true;
+  });
 }
 
 /** Row → API shape; agents with no activity yet read as zeros. */

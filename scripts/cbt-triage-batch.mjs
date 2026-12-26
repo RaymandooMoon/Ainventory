@@ -1247,6 +1247,26 @@ async function requestScopedGeminiPatch(report, triage, apiKey, fetchImpl) {
 }
 
 /**
+ * Build a strictly scrubbed environment allowlist for verification subprocesses
+ * so CI secrets (`GITHUB_TOKEN`, `GEMINI_API_KEY`, `RESEND_API_KEY`, OIDC tokens)
+ * are never visible to LLM-modified code during lint/test/build execution.
+ * @param {Record<string, string | undefined>} [sourceEnv]
+ * @returns {Record<string, string>}
+ */
+export function buildScrubbedVerificationEnv(sourceEnv = process.env) {
+  const allowKeys = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TMPDIR', 'TEMP', 'TMP', 'CI', 'TERM', 'NO_COLOR'];
+  /** @type {Record<string, string>} */
+  const clean = { NODE_ENV: 'test' };
+  for (const key of allowKeys) {
+    const val = sourceEnv[key];
+    if (val !== undefined) {
+      clean[key] = val;
+    }
+  }
+  return clean;
+}
+
+/**
  * Run strict PR verification gate: lint + typecheck + unit tests + build.
  * @returns {boolean}
  */
@@ -1257,6 +1277,8 @@ function runStrictPrVerificationGate() {
     try {
       execFileSync(npmBin, ['run', scriptName], {
         cwd: REPO_ROOT,
+        // The gate runs code that the model wrote, so it gets no keys and no private names.
+        env: buildScrubbedVerificationEnv(process.env),
         stdio: 'pipe',
         timeout: 180000,
       });
@@ -1530,24 +1552,23 @@ async function patchBackendTriage({
 }
 
 /**
- * Normalize backend `healthStats` block into guaranteed numeric fields.
+ * Keep unread health counts null.
  * @param {Record<string, any> | undefined | null} rawStats
- * @param {number} fallbackReportCount
  */
-function normalizeHealthStats(rawStats, fallbackReportCount) {
+function normalizeHealthStats(rawStats) {
   const ai = rawStats?.aiUsage || {};
   const byFeature =
     ai.byFeature && typeof ai.byFeature === 'object' && !Array.isArray(ai.byFeature)
       ? { ...ai.byFeature }
       : {};
   return {
-    totalReports24h: Number(rawStats?.totalReports24h ?? fallbackReportCount) || 0,
-    crashCount24h: Number(rawStats?.crashCount24h ?? 0) || 0,
-    activeTesters24h: Number(rawStats?.activeTesters24h ?? 0) || 0,
+    totalReports24h: rawStats?.totalReports24h ?? rawStats?.totalReportsSince ?? null,
+    crashCount24h: rawStats?.crashCount24h ?? rawStats?.byCategory?.crash ?? null,
+    activeTesters24h: rawStats?.activeTesters24h ?? null,
     aiUsage: {
-      totalCalls: Number(ai.totalCalls ?? 0) || 0,
+      totalCalls: ai.totalCalls ?? ai.totalCallsSince ?? null,
       byFeature,
-      uniqueUsers: Number(ai.uniqueUsers ?? 0) || 0,
+      uniqueUsers: ai.uniqueUsers ?? null,
     },
   };
 }
@@ -1660,7 +1681,7 @@ export async function runTriageBatch(options = {}) {
       dateKst,
       sinceIso: sinceIso || computeDefaultSinceIso(now),
       repoUrl,
-      healthStats: normalizeHealthStats(null, 0),
+      healthStats: normalizeHealthStats(null),
       totals: { total: 0, founderRequired: 0, agentAuto: 0, prOpened: 0 },
       founderItems: [],
       agentAutoItems: [],
@@ -1728,7 +1749,7 @@ export async function runTriageBatch(options = {}) {
         );
         if (healthRes.ok) {
           const healthJson = await healthRes.json();
-          fetchedHealth = healthJson?.healthStats || healthJson || null;
+          fetchedHealth = healthJson?.stats || healthJson?.healthStats || healthJson || null;
         }
       } catch {
         // Non-fatal: instant alert still proceeds without 24h health stats
@@ -1767,7 +1788,7 @@ export async function runTriageBatch(options = {}) {
   const rawReports = Array.isArray(batchPayload?.reports) ? batchPayload.reports : [];
   const reports = rawReports.map(normalizeSingleReportRecord);
   const resolvedSinceIso = String(batchPayload?.sinceIso || sinceIso);
-  const healthStats = normalizeHealthStats(batchPayload?.healthStats, reports.length);
+  const healthStats = normalizeHealthStats(batchPayload?.healthStats);
 
   const founderItems = [];
   const agentAutoItems = [];

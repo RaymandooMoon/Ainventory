@@ -152,11 +152,13 @@ export function registerMinigameRoutes(router, deps = {}) {
     const allClear = body.allClear === true ? 1 : 0;
 
     let clearTimeMs = null;
-    if (body.clearTimeMs !== null && body.clearTimeMs !== undefined) {
-      const parsedMs = Number(body.clearTimeMs);
-      if (Number.isFinite(parsedMs) && parsedMs >= 0 && parsedMs <= 600000) {
-        clearTimeMs = Math.floor(parsedMs);
-      }
+    if (
+      typeof body.clearTimeMs === 'number' &&
+      Number.isFinite(body.clearTimeMs) &&
+      body.clearTimeMs >= 0 &&
+      body.clearTimeMs <= 600000
+    ) {
+      clearTimeMs = Math.floor(body.clearTimeMs);
     }
 
     const id = crypto.randomUUID();

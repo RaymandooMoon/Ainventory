@@ -23,6 +23,7 @@ import {
   getBillingProviderConfig,
 } from '../billingService.js';
 import {
+  buildWishlistClosetKey,
   createGarmentMovedRetryError,
   isClosetAccessRevokedError,
   isGarmentWriteConflictError,
@@ -377,21 +378,23 @@ export async function createAuthenticityCheckoutOrder(
     return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
   }
   const garmentCloset = String(garment.closet_owner || '');
+  const ownedClosets = Array.isArray(authorizedClosets) ? authorizedClosets : [];
+  const myWishlistKey = buildWishlistClosetKey(uid);
+  const isOwnWishlist = Boolean(myWishlistKey) && garmentCloset === myWishlistKey;
+  if (!ownedClosets.includes(garmentCloset) && !isOwnWishlist) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'GARMENT_FORBIDDEN',
+      error: '본인 소유 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
+    };
+  }
   if (isWishlistClosetKey(garmentCloset)) {
     return {
       ok: false,
       status: 400,
       code: 'WISHLIST_NOT_VERIFIABLE',
       error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
-    };
-  }
-  const ownedClosets = Array.isArray(authorizedClosets) ? authorizedClosets : [];
-  if (!ownedClosets.includes(garmentCloset)) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'GARMENT_FORBIDDEN',
-      error: '본인 소유 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
     };
   }
   if (String(garment.authenticity_status || '').toLowerCase() === 'authentic') {
@@ -567,21 +570,23 @@ export async function createAuthenticitySubmission(
     return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
   }
   const garmentCloset = String(garment.closet_owner || '');
+  const ownedClosets = Array.isArray(authorizedClosets) ? authorizedClosets : [];
+  const myWishlistKey = buildWishlistClosetKey(uid);
+  const isOwnWishlist = Boolean(myWishlistKey) && garmentCloset === myWishlistKey;
+  if (!ownedClosets.includes(garmentCloset) && !isOwnWishlist) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'GARMENT_FORBIDDEN',
+      error: '본인 소유 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
+    };
+  }
   if (isWishlistClosetKey(garmentCloset)) {
     return {
       ok: false,
       status: 400,
       code: 'WISHLIST_NOT_VERIFIABLE',
       error: '실제로 보유한 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
-    };
-  }
-  const ownedClosets = Array.isArray(authorizedClosets) ? authorizedClosets : [];
-  if (!ownedClosets.includes(garmentCloset)) {
-    return {
-      ok: false,
-      status: 403,
-      code: 'GARMENT_FORBIDDEN',
-      error: '본인 소유 옷장의 의류만 정가품 검사를 신청할 수 있습니다.',
     };
   }
 
@@ -1935,11 +1940,13 @@ export async function updateGarmentRunewordInscription(
     return { ok: false, status: 404, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' };
   }
   const garmentCloset = String(garment.closet_owner || '');
+  const myWishlistKey = buildWishlistClosetKey(uid);
+  const isOwnWishlist = Boolean(myWishlistKey) && garmentCloset === myWishlistKey;
+  if ((!Array.isArray(authorizedClosets) || !authorizedClosets.includes(garmentCloset)) && !isOwnWishlist) {
+    return { ok: false, status: 403, code: 'GARMENT_FORBIDDEN', error: '본인 소유 의류만 각인할 수 있습니다.' };
+  }
   if (isWishlistClosetKey(garmentCloset)) {
     return { ok: false, status: 400, code: 'WISHLIST_NOT_VERIFIABLE', error: '보유 의류에만 각인할 수 있습니다.' };
-  }
-  if (!Array.isArray(authorizedClosets) || !authorizedClosets.includes(garmentCloset)) {
-    return { ok: false, status: 403, code: 'GARMENT_FORBIDDEN', error: '본인 소유 의류만 각인할 수 있습니다.' };
   }
   if (String(garment.authenticity_status || '').toLowerCase() !== 'authentic') {
     return {

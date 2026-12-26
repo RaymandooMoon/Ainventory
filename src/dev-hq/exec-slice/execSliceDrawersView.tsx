@@ -3,7 +3,7 @@ import './execSuiteSlice.css';
 import { ApprovalCommandInboxDrawer } from './ApprovalCommandInboxDrawer.tsx';
 import { OfficeIntegrationsDrawer } from './OfficeIntegrationsDrawer.tsx';
 import { SaasOnboardingShareDrawer } from './SaasOnboardingShareDrawer.tsx';
-import { SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
+import { prefixSlashCommand, SLASH_COMMAND_SUGGESTIONS } from './slashCommandParser.ts';
 import { LiveProjectMonitorDrawer } from './LiveProjectMonitorDrawer.tsx';
 import { SourceMark } from './SourcedCount.tsx';
 import {
@@ -17,7 +17,7 @@ import { WEATHER_OPTIONS, WEATHER_LEVEL_OPTIONS, TIME_PRESETS, APP_EVENTS, weath
 import type { useSliceCoreState } from './execSliceCoreState.ts';
 import type { useSliceLiveEffects } from './execSliceLiveEffects.ts';
 import type { useSliceViewModel } from './execSliceViewModel.ts';
-import type { createSliceCommandActions } from './execSliceCommandActions.ts';
+import { COMMAND_LIMIT, type createSliceCommandActions } from './execSliceCommandActions.ts';
 
 /** Right-side drawers. */
 export function renderDrawers(
@@ -213,7 +213,7 @@ export function renderBottomDock(
                     if (item.command === '/status') {
                       void handleSendGlobalSlashCommand(undefined, '/status');
                     } else {
-                      setGlobalCommandInput(item.template);
+                      setGlobalCommandInput(current => prefixSlashCommand(current, item.command));
                     }
                   }}
                   style={{
@@ -233,7 +233,11 @@ export function renderBottomDock(
                 </button>
               ))}
             </div>
+            <span style={{ fontSize: 10.5, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+              {globalCommandInput.length}/{COMMAND_LIMIT}{v.locale === 'en' ? ' characters' : '자'}
+            </span>
             <input
+              aria-invalid={globalCommandInput.length > COMMAND_LIMIT}
               type="text"
               data-testid="slice-slash-input"
               className="exec-slice-slash-input"
@@ -256,7 +260,7 @@ export function renderBottomDock(
               type="submit"
               data-testid="slice-slash-submit"
               className="exec-slice-slash-submit"
-              disabled={commandSending || !globalCommandInput.trim()}
+              disabled={commandSending || !globalCommandInput.trim() || globalCommandInput.length > COMMAND_LIMIT}
               style={{
                 padding: '5px 12px',
                 borderRadius: 999,
@@ -275,9 +279,9 @@ export function renderBottomDock(
             {globalCommandNotice && (
               <span
                 data-testid="slice-slash-notice"
-                style={{ fontSize: 10.5, fontWeight: 700, color: '#4ADE80', whiteSpace: 'nowrap' }}
+                style={{ fontSize: 10.5, fontWeight: 700, color: globalCommandNotice.failed ? '#FBBF24' : '#4ADE80', whiteSpace: 'nowrap' }}
               >
-                {globalCommandNotice}
+                {globalCommandNotice.text}
               </span>
             )}
           </form>

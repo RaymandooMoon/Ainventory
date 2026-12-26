@@ -1102,6 +1102,7 @@ describe('[UPM-OPS-04] Wave 2 Admin CBT Triage & Analytics A2UI 1.0 Surfaces', (
       'src/a2ui/a2uiSurfaceStore.ts',
       'src/dev-hq/AinTalkWidget.tsx',
       'src/dev-hq/AinTalkMessageFeed.tsx',
+      'src/dev-hq/AinTalkComposerRow.tsx',
       'src/dev-hq/ainTalkTypes.ts',
       'src/dev-hq/ainTalkA2uiActions.ts',
       'src/components/admin/AdminCbtA2uiBridge.ts',

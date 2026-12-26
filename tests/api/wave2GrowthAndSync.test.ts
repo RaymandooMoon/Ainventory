@@ -535,4 +535,27 @@ describe('Wave 2 Growth Telemetry, CBT Retention Analytics, Cloud Economy/Laundr
     });
     assert.equal(delRes.status, 200);
   });
+
+  it('defaults packing list dates to the Seoul day in the Korean morning', async (t) => {
+    const traveler = await registerUser('wave2-seoul-day@example.com', 'Traveler');
+    // 22:30 UTC is 07:30 the next day in Seoul.
+    const now = new Date();
+    now.setUTCHours(22, 30, 0, 0);
+    t.mock.timers.enable({ apis: ['Date'], now: now.getTime() });
+    try {
+      const res = await fetch(`${baseUrl}/api/packing-lists`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${traveler.token}` },
+        body: JSON.stringify({ closet_owner: traveler.defaultCloset, destination: '부산' }),
+      });
+      assert.equal(res.status, 201);
+      const { list } = (await res.json()) as { list: { start_date: string; end_date: string } };
+      const utcDay = (offset: number) =>
+        new Date(now.getTime() + offset * 86400000).toISOString().slice(0, 10);
+      assert.equal(list.start_date, utcDay(1));
+      assert.equal(list.end_date, utcDay(3));
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
 });

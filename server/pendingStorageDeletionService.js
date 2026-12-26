@@ -192,7 +192,7 @@ async function isUploadStillReferenced(db, filename) {
   if (garmentRef) return true;
 
   const checkRef = await db
-    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? LIMIT 1')
+    .prepare('SELECT 1 FROM shopping_checks WHERE image_url = ? AND picture_released = 0 LIMIT 1')
     .get(imageUrl);
   return Boolean(checkRef);
 }

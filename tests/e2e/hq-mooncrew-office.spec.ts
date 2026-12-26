@@ -189,4 +189,72 @@ test.describe('[UPM-HQ-06] Mooncrew office in the executive suite', () => {
     await page.goto('/dev-slice/');
     await expect(page).not.toHaveTitle(/^Mooncrew/);
   });
+
+  test('[UPM-HQ-06] partial avatar save keeps created IDs, step 3 hides add-desk, and dialog traps/restores focus', async ({ page }) => {
+    const agents: Array<{ id: string; displayName: string; toolKind: string; appearance: null; character: string | null }> = [];
+    let postCount = 0;
+    let failFirstPut = true;
+    await page.route('**/api/hq/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      const method = route.request().method();
+      const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+      if (url.pathname.endsWith('/agents') && method === 'GET') return json({ agents });
+      if (url.pathname.endsWith('/agents') && method === 'POST') {
+        postCount += 1;
+        const body = route.request().postDataJSON() as { displayName: string; toolKind: string };
+        const created = { id: `ag${postCount}`, displayName: body.displayName, toolKind: body.toolKind, appearance: null, character: null };
+        agents.push(created);
+        return json({ ok: true, agent: created }, 201);
+      }
+      const charMatch = /\/agents\/([^/]+)\/character$/.exec(url.pathname);
+      if (charMatch && method === 'PUT') {
+        if (failFirstPut) {
+          failFirstPut = false;
+          return json({ ok: false, error: 'HQ_FAIL' }, 500);
+        }
+        const body = route.request().postDataJSON() as { character: string | null };
+        const found = agents.find((a) => a.id === charMatch[1]);
+        if (found) found.character = body.character;
+        return json({ ok: true, agentId: charMatch[1], character: body.character });
+      }
+      return json({ error: 'off' }, 503);
+    });
+
+    await page.goto('/hq/?lang=en');
+    const opener = page.getByTestId('hq-open-casting-studio');
+    await opener.focus();
+    await opener.click();
+    const studio = page.getByTestId('avatar-casting-studio');
+    await expect(studio).toBeVisible();
+
+    // Focus moves inside the dialog on mount and stays trapped on Shift+Tab / Tab.
+    expect(await studio.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    expect(await studio.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Tab');
+    expect(await studio.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+
+    // Escape closes the dialog and returns focus to the opener.
+    await page.keyboard.press('Escape');
+    await expect(studio).toHaveCount(0);
+    await expect(opener).toBeFocused();
+
+    // Re-open, advance to step 2, fail character PUT after POST succeeds, then retry without duplicate POST.
+    await opener.click();
+    await expect(studio).toBeVisible();
+    await studio.getByTestId('casting-submit-btn').click();
+    await studio.getByTestId('casting-submit-btn').click();
+    await expect(studio.locator('.acs-notice.is-error')).toBeVisible();
+    expect(postCount).toBe(1);
+
+    await studio.getByTestId('casting-submit-btn').click();
+    await expect(studio.getByTestId('casting-enter-office')).toBeVisible();
+    expect(postCount).toBe(1);
+    expect(agents).toHaveLength(1);
+    expect(agents[0].character).toBe('pulse');
+
+    // Step 3 must not allow adding an unsaved desk.
+    await expect(studio.getByTestId('casting-add-slot-1')).toHaveCount(0);
+  });
 });
