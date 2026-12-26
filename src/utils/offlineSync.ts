@@ -78,6 +78,7 @@ export interface FlushQueueOptions {
   isOfflineFn?: () => boolean;
   getAuthTokenFn?: () => string;
   isAuthContextValidFn?: (context: OfflineAuthContext) => boolean;
+  isServerOnlyMutationFn?: (path: string, method: string) => boolean;
 }
 
 interface CacheRow {
@@ -1227,6 +1228,42 @@ function buildFlushSendPayload(
   };
 }
 
+const SERVER_ONLY_DEAD_LETTER_CODE = 'SERVER_ONLY_LEGACY_QUEUE';
+
+function isLegacyServerOnlyMutationPath(path: string, method: string): boolean {
+  const upperMethod = String(method || '').toUpperCase();
+  if (upperMethod === 'GET' || upperMethod === 'HEAD') return false;
+  const withSlash = path.startsWith('/') ? path : `/${path}`;
+  const withoutQuery = withSlash.split('?')[0].split('#')[0];
+  const pathname = withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
+  if (
+    pathname === '/notifications/push/subscribe' ||
+    pathname === '/notifications/prefs' ||
+    pathname === '/garments/import-samples' ||
+    pathname === '/auth/password' ||
+    pathname === '/auth/cbt-upgrade-premium'
+  ) {
+    return true;
+  }
+  if (pathname === '/auth/account' || pathname.startsWith('/auth/providers/')) {
+    return upperMethod === 'DELETE';
+  }
+  return (
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/') ||
+    pathname === '/authenticity' ||
+    pathname.startsWith('/authenticity/') ||
+    pathname === '/closets' ||
+    pathname.startsWith('/closets/')
+  );
+}
+
+function getLegacyServerOnlyDeadLetterMessage(): string {
+  return readStoredLangForSync() === 'en'
+    ? 'An older offline request that now requires a live server connection was not sent and was moved to the dead letter list.'
+    : '이제 연결된 상태에서만 처리할 수 있는 이전 대기 요청이라 보내지 않고 정리했어요.';
+}
+
 async function runFlushQueuePass(
   sendFn: OfflineSendFn,
   options: FlushQueueOptions
@@ -1280,6 +1317,22 @@ async function runFlushQueuePass(
       }
       const resolvedPath = rewritePathWithIdMap(item.path, idMap);
       const resolvedBody = rewriteBodyWithIdMap(item.body, idMap);
+      if (
+        isLegacyServerOnlyMutationPath(resolvedPath, item.method) ||
+        options.isServerOnlyMutationFn?.(resolvedPath, item.method)
+      ) {
+        const reason = getLegacyServerOnlyDeadLetterMessage();
+        await appendDeadLetterMutation(item, 0, reason, SERVER_ONLY_DEAD_LETTER_CODE);
+        if (!isFlushContextCurrent()) return flushed;
+        if (item.id !== undefined) await deleteQueueRecord(idb, item.id);
+        deadLettered += 1;
+        emitStatusCapsule({
+          icon: 'alert',
+          haptic: 'warning',
+          message: reason,
+        });
+        continue;
+      }
       if (item.method === 'PUT' && item.path === '/laundry-basket') {
         const sentCloset = String((resolvedBody || item.body)?.closet_owner || '').trim();
         const sentCompletions = collectQueuedLaundryCompletions(resolvedBody || item.body);
