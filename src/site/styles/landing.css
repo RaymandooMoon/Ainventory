@@ -385,7 +385,8 @@
     transition: none;
   }
 
-  .site-landing .site-hero-cta:is(:hover, :active) {
+  /* The IR pill is centred by its transform. */
+  .site-landing .site-hero-cta:not(.site-hero-ir):is(:hover, :active) {
     transform: none;
   }
 }

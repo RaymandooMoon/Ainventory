@@ -106,6 +106,7 @@ export default function TravelPackingSheet({
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [destination, setDestination] = useState('');
   const [startDate, setStartDate] = useState(() => getLocalTodayIso());
   const [endDate, setEndDate] = useState(() =>
@@ -173,6 +174,7 @@ export default function TravelPackingSheet({
 
   useEffect(() => {
     if (open) {
+      setCreateError(null);
       void loadLists();
     }
   }, [open, loadLists]);
@@ -290,6 +292,7 @@ export default function TravelPackingSheet({
     e.preventDefault();
     if (creating) return;
     setCreating(true);
+    setCreateError(null);
     try {
       const dest = destination.trim() || tx(lang, '도쿄', 'Tokyo');
       const res = await apiFetch<{ list?: PackingListRecord }>('/packing-lists', {
@@ -314,10 +317,25 @@ export default function TravelPackingSheet({
         );
       }
     } catch (err) {
-      showToast?.(
-        localizeApiMessage((err as Error)?.message, lang) ||
-          tx(lang, '여행 짐 목록을 만들지 못했어요.', 'Could not create packing list.')
-      );
+      const apiErr = err as { message?: string; data?: { code?: string; error?: string } };
+      const rawMsg =
+        typeof apiErr?.data?.error === 'string' && apiErr.data.error.trim()
+          ? apiErr.data.error.trim()
+          : apiErr?.message;
+      const errCode = apiErr?.data?.code;
+      const errorText =
+        errCode === 'INVALID_DATE'
+          ? tx(lang, rawMsg || '올바른 날짜를 입력해 주세요.', 'Please enter a valid date.')
+          : errCode === 'INVALID_DATE_RANGE'
+            ? tx(
+                lang,
+                rawMsg || '종료일은 시작일과 같거나 그 이후여야 해요.',
+                'The end date must be on or after the start date.'
+              )
+            : localizeApiMessage(rawMsg, lang) ||
+              tx(lang, '여행 짐 목록을 만들지 못했어요.', 'Could not create packing list.');
+      setCreateError(errorText);
+      showToast?.(errorText);
     } finally {
       setCreating(false);
     }
@@ -518,13 +536,19 @@ export default function TravelPackingSheet({
                 type="date"
                 className="packing-input"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  if (createError) setCreateError(null);
+                }}
               />
               <input
                 type="date"
                 className="packing-input"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  if (createError) setCreateError(null);
+                }}
               />
             </div>
             <div className="packing-climate-pills">
@@ -539,6 +563,21 @@ export default function TravelPackingSheet({
                 </button>
               ))}
             </div>
+            {createError ? (
+              <p
+                role="alert"
+                data-packing-create-error="true"
+                style={{
+                  margin: 0,
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  color: 'var(--ink-primary, #1d1d1f)',
+                  wordBreak: 'keep-all',
+                }}
+              >
+                {createError}
+              </p>
+            ) : null}
             <button
               type="submit"
               className="resale-btn-primary"

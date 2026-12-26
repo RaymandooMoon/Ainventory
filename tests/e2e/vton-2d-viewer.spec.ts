@@ -1219,6 +1219,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     page,
   }) => {
     let upgradedToPremium = false;
+    let memberId: unknown = null;
 
     await page.route('**/api/vton/synthesize', async (route) => {
       await route.fulfill({
@@ -1242,6 +1243,7 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
       const resp = await route.fetch();
       const json = (await resp.json()) as Record<string, any>;
       if (json?.user) {
+        memberId = json.user.id;
         json.user = {
           ...json.user,
           isPremium: upgradedToPremium,
@@ -1287,7 +1289,8 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
         body: JSON.stringify({
           ok: true,
           upgraded: true,
-          user: { isPremium: true, subscriptionTier: 'premium' },
+          // The server names the member in this answer; one that names nobody is ignored.
+          user: { id: memberId, isPremium: true, subscriptionTier: 'premium' },
         }),
       });
     });
@@ -1411,11 +1414,13 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
     page,
   }) => {
     let upgradedToPremium = false;
+    let memberId: unknown = null;
 
     await page.route('**/api/auth/me', async (route) => {
       const resp = await route.fetch();
       const json = (await resp.json()) as Record<string, any>;
       if (json?.user) {
+        memberId = json.user.id;
         json.user = {
           ...json.user,
           isPremium: upgradedToPremium,
@@ -1461,7 +1466,8 @@ test.describe('2D Editorial Fashion Virtual Try-On Viewer & Scope-Safe Pipeline'
         body: JSON.stringify({
           ok: true,
           upgraded: true,
-          user: { isPremium: true, subscriptionTier: 'premium' },
+          // The server names the member in this answer; one that names nobody is ignored.
+          user: { id: memberId, isPremium: true, subscriptionTier: 'premium' },
         }),
       });
     });

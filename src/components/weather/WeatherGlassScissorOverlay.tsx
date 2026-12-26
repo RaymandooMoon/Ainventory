@@ -12,6 +12,16 @@ import {
   resolveAppGlassPreset,
 } from '../../utils/weatherSimulationEngine.ts';
 import { detectSoftwareWebGlFromContext } from '../../utils/webglCapabilities.ts';
+import {
+  MAX_GLASS_MASK_RECTS,
+  collectPaneMaskRects,
+  createPaneMaskWatcher,
+} from '../../utils/weatherParticleLayout.ts';
+import {
+  createMotionLoopGate,
+  prefersReducedMotion,
+  subscribeReducedMotion,
+} from '../../utils/reducedMotion.ts';
 
 const PRESET_TO_SHADER_ID: Record<WeatherGlassPresetId, number> = {
   clear: 0,
@@ -50,6 +60,8 @@ uniform float uPreset;
 uniform float uDark;
 uniform float uLightning;
 uniform float uTremor;
+uniform float uMaskCount;
+uniform vec4 uMaskRects[16];
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -155,6 +167,19 @@ void main() {
   if (dist > 0.5) discard;
 
   float aaMask = 1.0 - smoothstep(-1.0, 0.5, dist);
+  if (uMaskCount > 0.5) {
+    vec2 topDownPx = vec2(px.x, uRectSize.y - px.y);
+    for (int i = 0; i < 16; i++) {
+      if (float(i) >= uMaskCount - 0.5) break;
+      vec4 mr = uMaskRects[i];
+      vec2 mCenter = (mr.xy + mr.zw) * 0.5;
+      vec2 mHalf = (mr.zw - mr.xy) * 0.5;
+      if (mHalf.x > 0.0 && mHalf.y > 0.0) {
+        float mSdf = sdRoundedBox(topDownPx - mCenter, mHalf, min(4.0, min(mHalf.x, mHalf.y)));
+        aaMask *= smoothstep(-0.5, 1.0, mSdf);
+      }
+    }
+  }
   float edgeDist = max(0.0, -dist);
   float rimMask = 1.0 - smoothstep(0.0, 2.2, edgeDist);
   float topBevel = (1.0 - smoothstep(0.0, 10.0, uRectSize.y - px.y)) * 0.35;
@@ -319,7 +344,22 @@ function initGlResources(gl: WebGLRenderingContext) {
   const uDark = gl.getUniformLocation(program, 'uDark');
   const uLightning = gl.getUniformLocation(program, 'uLightning');
   const uTremor = gl.getUniformLocation(program, 'uTremor');
-  return { program, quadBuffer, aPos, uTime, uRectSize, uRadius, uPreset, uDark, uLightning, uTremor };
+  const uMaskCount = gl.getUniformLocation(program, 'uMaskCount');
+  const uMaskRects = gl.getUniformLocation(program, 'uMaskRects[0]');
+  return {
+    program,
+    quadBuffer,
+    aPos,
+    uTime,
+    uRectSize,
+    uRadius,
+    uPreset,
+    uDark,
+    uLightning,
+    uTremor,
+    uMaskCount,
+    uMaskRects,
+  };
 }
 
 /**
@@ -356,8 +396,10 @@ export default function WeatherGlassScissorOverlay() {
   }, []);
 
   const stateRef = useRef<ActiveWeatherGlassState>(glassState);
+  const wakeRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     stateRef.current = glassState;
+    wakeRef.current?.();
   }, [glassState]);
   const resolvedPreset = resolveAppGlassPreset(glassState.glassPreset);
   const clearWeather = resolvedPreset === 'clear';
@@ -366,11 +408,6 @@ export default function WeatherGlassScissorOverlay() {
     const canvas = canvasRef.current;
     if (!canvas || typeof window === 'undefined') return undefined;
     if (!glassState.enabled || clearWeather) return undefined;
-
-    const prefersReduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return undefined;
 
     if (document.documentElement.getAttribute('data-vibrancy-fallback') === 'solid') {
       return undefined;
@@ -394,54 +431,94 @@ export default function WeatherGlassScissorOverlay() {
     const seismicCtrl = new SeismicTremorController();
 
     let disposed = false;
+    let rafId = 0;
+    let stillRafId = 0;
+    let lastTs = performance.now();
+    let elapsedSec = prefersReducedMotion() ? 1.25 : 0;
+    let lastDrawTs = 0;
     const targets = new Map<
       HTMLElement,
-      { radius: number; style: CSSStyleDeclaration; occluded: boolean } | null
+      {
+        radius: number;
+        style: CSSStyleDeclaration;
+        occluded: boolean;
+        maskCount: number;
+        maskData: Float32Array;
+      } | null
     >();
     let targetsDirty = true;
     let occlusionDirty = true;
     let lastOcclusionCheckTs = -Infinity;
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) targets.set(entry.target as HTMLElement, null);
-      occlusionDirty = true;
+
+    const scheduleStillFrame = () => {
+      if (disposed || !resources || stillRafId) return;
+      stillRafId = window.requestAnimationFrame((now) => {
+        stillRafId = 0;
+        if (disposed || !resources) return;
+        drawFrame(now, true);
+      });
+    };
+
+    const maskWatcher = createPaneMaskWatcher({
+      onDirty: (pane) => {
+        occlusionDirty = true;
+        if (motionGateRef.current?.isReduced() && targets.has(pane)) {
+          scheduleStillFrame();
+        }
+      },
     });
-    const observer = new MutationObserver((entries) => {
+
+    const discoveryObserver = new MutationObserver((entries) => {
+      let sawDiscovery = false;
       for (const entry of entries) {
         if (entry.type === 'childList' || entry.attributeName === 'data-weather-glass') {
           targetsDirty = true;
           occlusionDirty = true;
-        } else if (targets.has(entry.target as HTMLElement)) {
-          targets.set(entry.target as HTMLElement, null);
-          occlusionDirty = true;
+          sawDiscovery = true;
+        } else if (entry.attributeName === 'data-weather-glass-radius') {
+          const el = entry.target as HTMLElement;
+          const prev = targets.get(el);
+          if (prev) {
+            targets.set(el, { ...prev, radius: -1 });
+            maskWatcher.markDirty(el);
+            occlusionDirty = true;
+            sawDiscovery = true;
+          }
         }
       }
+      if (sawDiscovery && motionGateRef.current?.isReduced()) {
+        scheduleStillFrame();
+      }
     });
-    observer.observe(document.body, {
+    discoveryObserver.observe(document.body, {
       subtree: true,
       childList: true,
-      attributeFilter: ['data-weather-glass', 'data-weather-glass-radius', 'class', 'style'],
+      attributes: true,
+      attributeFilter: ['data-weather-glass', 'data-weather-glass-radius'],
     });
+    document.fonts?.ready?.then(() => {
+      if (!disposed) {
+        maskWatcher.markAllDirty();
+        occlusionDirty = true;
+      }
+    }).catch(() => {});
 
     const syncTargets = () => {
       const nodes = document.querySelectorAll<HTMLElement>('[data-weather-glass="true"]');
       for (const el of targets.keys()) {
         if (!el.isConnected || el.dataset.weatherGlass !== 'true') {
-          resizeObserver.unobserve(el);
+          maskWatcher.unregister(el);
           targets.delete(el);
         }
       }
       for (const el of nodes) {
         if (targets.has(el)) continue;
         targets.set(el, null);
-        resizeObserver.observe(el);
+        maskWatcher.register(el);
       }
       targetsDirty = false;
       occlusionDirty = true;
     };
-    let rafId = 0;
-    let lastTs = performance.now();
-    let elapsedSec = 0;
-    let lastDrawTs = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2);
     let viewW = Math.max(1, canvas.clientWidth || window.innerWidth);
     let viewH = Math.max(1, canvas.clientHeight || window.innerHeight);
@@ -462,50 +539,49 @@ export default function WeatherGlassScissorOverlay() {
         canvas.height = targetH;
       }
       occlusionDirty = true;
+      if (motionGateRef.current?.isReduced()) {
+        scheduleStillFrame();
+      }
+    };
+    const motionGateRef: { current: ReturnType<typeof createMotionLoopGate> | null } = {
+      current: null,
     };
     syncSize();
 
-    const onContextLost = (ev: Event) => {
-      ev.preventDefault();
-      resources = undefined;
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
-    const syncVisibility = () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      rafId = !disposed && resources && !document.hidden ? window.requestAnimationFrame(render) : 0;
-    };
-    const onContextRestored = () => {
-      resources = initGlResources(gl);
-      syncSize();
-      syncVisibility();
-    };
+    const drawFrame = (now: number, stillFrame: boolean) => {
+      if (disposed || !resources) return;
+      const {
+        program,
+        quadBuffer,
+        aPos,
+        uTime,
+        uRectSize,
+        uRadius,
+        uPreset,
+        uDark,
+        uLightning,
+        uTremor,
+        uMaskCount,
+        uMaskRects,
+      } = resources;
 
-    const render = (now: number) => {
-      rafId = 0;
-      if (disposed || !resources || document.hidden) return;
-      rafId = window.requestAnimationFrame(render);
-      const { program, quadBuffer, aPos, uTime, uRectSize, uRadius, uPreset, uDark, uLightning, uTremor } = resources;
-
-      // Throttle software WebGL (~12fps) so SwiftShader E2E stays fast and smooth
-      if (isSoftwareGl && now - lastDrawTs < 85) return;
+      if (!stillFrame && isSoftwareGl && now - lastDrawTs < 85) return;
       lastDrawTs = now;
 
-      const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+      const dt = stillFrame ? 0 : Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
-      elapsedSec += dt;
+      if (!stillFrame) elapsedSec += dt;
 
       const cur = stateRef.current;
       const activePreset = resolveAppGlassPreset(cur.glassPreset);
       const presetId = PRESET_TO_SHADER_ID[activePreset] ?? 0;
 
-      const lightningVal = hasLightningWeather(activePreset)
-        ? lightningCtrl.step(dt, activePreset === 'dry_lightning').flashIntensity
-        : 0;
+      const lightningVal =
+        !stillFrame && hasLightningWeather(activePreset)
+          ? lightningCtrl.step(dt, activePreset === 'dry_lightning').flashIntensity
+          : 0;
       const tremorState =
-        activePreset === 'earthquake' ? seismicCtrl.step(dt, false) : null;
+        !stillFrame && activePreset === 'earthquake' ? seismicCtrl.step(dt, false) : null;
 
       // Measure the canvas box each frame so Chrome address bar motion stays pixel-locked.
       const liveCanvasRect = canvas.getBoundingClientRect();
@@ -565,8 +641,10 @@ export default function WeatherGlassScissorOverlay() {
         }
         // The computed style object stays live during opacity transitions.
         const style = cached?.style ?? window.getComputedStyle(el);
-        let radiusPx = cached?.radius;
+        let radiusPx = cached?.radius ?? -1;
         let occluded = cached?.occluded ?? false;
+        let maskCount = cached?.maskCount ?? 0;
+        let maskData = cached?.maskData;
         if (checkOcclusion && typeof document.elementFromPoint === 'function') {
           const cx = rect.left + rect.width * 0.5;
           const cy = rect.top + rect.height * 0.5;
@@ -577,17 +655,33 @@ export default function WeatherGlassScissorOverlay() {
             occluded = false;
           }
         }
-        if (radiusPx === undefined) {
-          const attrRadius = Number(el.getAttribute('data-weather-glass-radius'));
-          const cssRadius = Number.parseFloat(style.borderTopLeftRadius || '20');
-          radiusPx = Number.isFinite(attrRadius) && attrRadius > 0
-            ? attrRadius
-            : Number.isFinite(cssRadius)
-              ? cssRadius
-              : 20;
-          targets.set(el, { radius: radiusPx, style, occluded });
+        const wasDirty = maskWatcher.consumeDirty(el);
+        const needsMaskMeasure = !maskData || wasDirty;
+        if (radiusPx < 0 || needsMaskMeasure) {
+          if (radiusPx < 0) {
+            const attrRadius = Number(el.getAttribute('data-weather-glass-radius'));
+            const cssRadius = Number.parseFloat(style.borderTopLeftRadius || '20');
+            radiusPx = Number.isFinite(attrRadius) && attrRadius > 0
+              ? attrRadius
+              : Number.isFinite(cssRadius)
+                ? cssRadius
+                : 20;
+          }
+          if (needsMaskMeasure) {
+            const measured = collectPaneMaskRects(el);
+            maskCount = Math.min(MAX_GLASS_MASK_RECTS, measured.length);
+            maskData = new Float32Array(MAX_GLASS_MASK_RECTS * 4);
+            for (let m = 0; m < maskCount; m += 1) {
+              const mr = measured[m];
+              maskData[m * 4] = mr.left;
+              maskData[m * 4 + 1] = mr.top;
+              maskData[m * 4 + 2] = mr.right;
+              maskData[m * 4 + 3] = mr.bottom;
+            }
+          }
+          targets.set(el, { radius: radiusPx, style, occluded, maskCount, maskData: maskData! });
         } else if (checkOcclusion && cached && cached.occluded !== occluded) {
-          targets.set(el, { radius: radiusPx, style, occluded });
+          targets.set(el, { radius: radiusPx, style, occluded, maskCount, maskData: maskData! });
         }
         if (
           occluded ||
@@ -611,26 +705,108 @@ export default function WeatherGlassScissorOverlay() {
         gl.scissor(sx, sy, sw, sh);
         gl.uniform2f(uRectSize, rect.width, rect.height);
         gl.uniform1f(uRadius, radiusPx);
+        gl.uniform1f(uMaskCount, maskCount);
+        if (uMaskRects && maskData) {
+          gl.uniform4fv(uMaskRects, maskData);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
 
       gl.disable(gl.SCISSOR_TEST);
     };
 
+    const render = (now: number) => {
+      rafId = 0;
+      if (disposed || !resources || document.hidden || motionGate.isReduced()) {
+        motionGate.notifyLoopStopped();
+        return;
+      }
+      drawFrame(now, false);
+      if (!disposed && resources && !document.hidden && !motionGate.isReduced() && !rafId) {
+        rafId = window.requestAnimationFrame(render);
+      } else {
+        motionGate.notifyLoopStopped();
+      }
+    };
+
+    const motionGate = createMotionLoopGate({
+      isReduced: prefersReducedMotion(),
+      canAnimate: () => !disposed && Boolean(resources) && !document.hidden,
+      drawStill: () => {
+        if (stillRafId) {
+          window.cancelAnimationFrame(stillRafId);
+          stillRafId = 0;
+        }
+        if (elapsedSec <= 0) elapsedSec = 1.25;
+        drawFrame(performance.now(), true);
+      },
+      startLoop: () => {
+        if (rafId || disposed || !resources) return;
+        lastTs = performance.now();
+        rafId = window.requestAnimationFrame(render);
+      },
+      stopLoop: () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      },
+    });
+    motionGateRef.current = motionGate;
+
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      resources = undefined;
+      if (stillRafId) {
+        window.cancelAnimationFrame(stillRafId);
+        stillRafId = 0;
+      }
+      motionGate.notifyLoopStopped();
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    const syncVisibility = () => {
+      motionGate.sync();
+    };
+    const onContextRestored = () => {
+      resources = initGlResources(gl);
+      syncSize();
+      motionGate.sync({ drawIfReduced: true });
+    };
+    const unsubscribeReducedMotion = subscribeReducedMotion((nextReduced) => {
+      motionGate.setReduced(nextReduced);
+    });
+    wakeRef.current = () => {
+      if (motionGate.isReduced()) {
+        scheduleStillFrame();
+      }
+    };
+
+    // A page or sheet that scrolls moves whole panes; the still frame has to follow.
+    const onAnyScroll = () => {
+      if (motionGate.isReduced()) scheduleStillFrame();
+    };
+    document.addEventListener('scroll', onAnyScroll, { capture: true, passive: true });
     window.addEventListener('resize', syncSize);
     window.visualViewport?.addEventListener('resize', syncSize);
     window.visualViewport?.addEventListener('scroll', syncSize);
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', onContextRestored);
     document.addEventListener('visibilitychange', syncVisibility);
-    syncVisibility();
+    motionGate.sync({ drawIfReduced: true });
 
     return () => {
+      wakeRef.current = null;
+      unsubscribeReducedMotion();
       document.removeEventListener('visibilitychange', syncVisibility);
-      observer.disconnect();
-      resizeObserver.disconnect();
+      document.removeEventListener('scroll', onAnyScroll, { capture: true });
+      discoveryObserver.disconnect();
+      maskWatcher.disconnect();
       disposed = true;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      motionGate.dispose();
+      if (stillRafId) window.cancelAnimationFrame(stillRafId);
       window.removeEventListener('resize', syncSize);
       window.visualViewport?.removeEventListener('resize', syncSize);
       window.visualViewport?.removeEventListener('scroll', syncSize);

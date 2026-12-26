@@ -164,6 +164,18 @@
       flex: 1 1 320px;
     }
 
+    .cloth-logo {
+      display: block;
+      width: 176px;
+      height: auto;
+      margin: 0 0 14px;
+    }
+
+    :root[data-theme="dark"] .cloth-logo--light,
+    :root:not([data-theme="dark"]) .cloth-logo--dark {
+      display: none;
+    }
+
     .eyebrow {
       display: inline-flex;
       align-items: center;
@@ -555,6 +567,8 @@
   <div class="page">
     <header class="topbar">
       <div class="brand-block">
+        <img class="cloth-logo cloth-logo--light" src="/assets/logo3d/v1/logo-light-560.webp" alt="" width="560" height="197" />
+        <img class="cloth-logo cloth-logo--dark" src="/assets/logo3d/v1/logo-dark-560.webp" alt="" width="560" height="197" />
         <p class="eyebrow">
           <span class="eyebrow-dot" aria-hidden="true"></span>
           <span data-lang="en">Company overview</span>
@@ -623,8 +637,8 @@
           <h2 id="en-team">Founding Team</h2>
         </div>
         <p><strong>Raymond Moon</strong> · Founder &amp; CEO · Seoul, South Korea · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
-        <p>Raymond started Ainvtry in Seoul and has designed and built the product end to end, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.</p>
-        <p>Solo founder + α (AI team), preparing to incorporate</p>
+        <p>Raymond started Ainvtry in Seoul and designed the whole product and built it with a team of AIs, from the multi-angle try-on client and on-device privacy pipeline to the Google Cloud backend.</p>
+        <p>Solo developer + α (AI team), preparing to incorporate</p>
         <p><strong>We're hiring next</strong></p>
         <ul class="item-list">
           <li><strong>AI Vision Lead</strong> · Multi-angle virtual try-on quality</li>
@@ -679,7 +693,7 @@
           <h2 id="en-arch">Google Cloud &amp; Gemini Architecture</h2>
         </div>
         <ul class="item-list">
-          <li><strong>Google Cloud Backend:</strong> Express API on <strong>Cloud Run</strong> (<code>asia-northeast3</code> Seoul) deployed via keyless WIF OIDC and Artifact Registry, backed by <strong>Cloud SQL (PostgreSQL)</strong>, <strong>Cloud Storage</strong> (private &amp; scratch buckets), <strong>Secret Manager</strong>, and <strong>Cloud Scheduler</strong>.</li>
+          <li><strong>Google Cloud Backend:</strong> Express 5 API on <strong>Cloud Run</strong> (<code>asia-northeast3</code> Seoul) deployed via keyless WIF OIDC and Artifact Registry, backed by <strong>Cloud SQL (PostgreSQL)</strong>, <strong>Cloud Storage</strong> (private &amp; scratch buckets), <strong>Secret Manager</strong>, and <strong>Cloud Scheduler</strong>.</li>
           <li><strong>Gemini API &amp; Vertex AI Readiness:</strong> Server-side <strong>Gemini API</strong> calls (<code>@google/genai</code>, <code>generativelanguage.googleapis.com</code>) power 8-angle virtual try-on synthesis and QC, garment vision tagging and studio cutouts, weather-aware daily outfit curation, closet AI chat, and onboarding photo analysis. A <strong>Vertex AI</strong> (<code>aiplatform.googleapis.com</code>) request path is pre-wired in the VTON pipeline for enterprise migration.</li>
           <li><strong>Google Platform APIs:</strong> <strong>Google Weather API</strong>, <strong>Google Places API (New) &amp; Street View Static API</strong> (venue backdrops and nearby care shops), and stateless <strong>Google OIDC Sign-In</strong> (PKCE, HMAC-signed state, local JWKS verification).</li>
         </ul>
@@ -754,8 +768,8 @@
           <h2 id="ko-team">창업팀</h2>
         </div>
         <p><strong>Raymond Moon</strong> · 창업자 · 대표 · 서울 · <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
-        <p>서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 개발했습니다.</p>
-        <p>1인 창업 + α(AI 팀), 법인 설립 준비 중</p>
+        <p>서울에서 Ainvtry를 시작해 다각도 가상 피팅 앱부터 기기 내 개인정보 보호 처리, Google Cloud 백엔드까지 제품 전체를 직접 설계하고 AI 팀과 함께 개발했습니다.</p>
+        <p>1인 개발 + α(AI 팀), 법인 설립 준비 중</p>
         <p><strong>채용 예정</strong></p>
         <ul class="item-list">
           <li><strong>AI 비전 리드</strong> · 다각도 가상 피팅 품질 개선</li>
@@ -810,7 +824,7 @@
           <h2 id="ko-arch">Google Cloud 및 Gemini 아키텍처</h2>
         </div>
         <ul class="item-list">
-          <li><strong>Google Cloud 백엔드:</strong> <strong>Cloud Run</strong>(<code>asia-northeast3</code> 서울) 기반 Express API를 키리스 WIF OIDC와 Artifact Registry로 배포하며, <strong>Cloud SQL(PostgreSQL)</strong>, <strong>Cloud Storage</strong>(프라이빗·스크래치 버킷), <strong>Secret Manager</strong>, <strong>Cloud Scheduler</strong>를 연동합니다.</li>
+          <li><strong>Google Cloud 백엔드:</strong> <strong>Cloud Run</strong>(<code>asia-northeast3</code> 서울) 기반 Express 5 API를 키리스 WIF OIDC와 Artifact Registry로 배포하며, <strong>Cloud SQL(PostgreSQL)</strong>, <strong>Cloud Storage</strong>(프라이빗·스크래치 버킷), <strong>Secret Manager</strong>, <strong>Cloud Scheduler</strong>를 연동합니다.</li>
           <li><strong>Gemini API &amp; Vertex AI 준비:</strong> 서버 측 <strong>Gemini API</strong>(<code>@google/genai</code>, <code>generativelanguage.googleapis.com</code>)로 8각도 가상 피팅 합성·QC, 의류 비전 태깅·스튜디오 컷아웃, 날씨 기반 데일리 코디 추천, 옷장 AI 채팅, 온보딩 사진 분석을 수행합니다. 엔터프라이즈 전환을 위한 <strong>Vertex AI</strong>(<code>aiplatform.googleapis.com</code>) 호출 경로가 VTON 파이프라인에 사전 구현되어 있습니다.</li>
           <li><strong>Google 플랫폼 API:</strong> <strong>Google Weather API</strong>, <strong>Google Places API (New) &amp; Street View Static API</strong>(장소 배경·주변 세탁/수선소), 무상태 <strong>Google OIDC 로그인</strong>(PKCE·HMAC 서명 상태·로컬 JWKS 검증)을 사용합니다.</li>
         </ul>
