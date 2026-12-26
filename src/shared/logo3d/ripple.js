@@ -2,13 +2,14 @@
    Same ring as evalAnalyticRipples() in the homepage's loginThreeScenes.ts: place in 0..1 across and up the screen, age 0..1
    over 2.1 s, radius 0.024 + 0.62 age, 58 waves. On the homepage: call emit() wherever it starts a burst, and set frame to
    where the logo sits on the screen; onEmit tells the homepage that a touched garment sent a ring back.
-   A page whose wave runs at another speed sets kx and ky: how much sooner this ring would arrive than the page's wave. */
+   A page whose wave runs at another speed sets slow (the ring lives and travels that much longer, with the same shape and the
+   same strength on its way) and, where across and up differ, kx and ky. */
 export const SPEED = 0.62 / 2.1;
-export const RINGS = 8, LIFE = 2.1;
+export const RINGS = 14, LIFE = 2.1;
 export class Ripple {
-  constructor() { this.a = new Float32Array(RINGS * 4); this.next = 0; this.frame = { u0: 0, v0: 0, u1: 1, v1: 1, aspect: 2.5, kx: 1, ky: 1 }; this.onEmit = null; }
+  constructor() { this.a = new Float32Array(RINGS * 4); this.next = 0; this.slow = 1; this.frame = { u0: 0, v0: 0, u1: 1, v1: 1, aspect: 2.5, kx: 1, ky: 1 }; this.onEmit = null; }
   emit(u, v, strength = 0.72, own = false) { const i = this.next * 4; this.a[i] = u; this.a[i + 1] = v; this.a[i + 2] = 0; this.a[i + 3] = strength; this.next = (this.next + 1) % RINGS; if (own && this.onEmit) this.onEmit(u, v, strength); }
-  step(dt) { const a = this.a; for (let i = 0; i < RINGS; i++) if (a[i * 4 + 3] > 0) { a[i * 4 + 2] += dt / LIFE; if (a[i * 4 + 2] >= 1) a[i * 4 + 3] = 0; } }
+  step(dt) { const a = this.a; for (let i = 0; i < RINGS; i++) if (a[i * 4 + 3] > 0) { a[i * 4 + 2] += dt / (LIFE * this.slow); if (a[i * 4 + 2] >= 1) a[i * 4 + 3] = 0; } }
   get alive() { for (let i = 0; i < RINGS; i++) if (this.a[i * 4 + 3] > 0) return true; return false; }
   /* height and slope at a place; out = [h, du, dv] */
   at(u, v, out) {

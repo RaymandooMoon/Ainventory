@@ -223,7 +223,7 @@ const api = {
   /* a ring starts at u across, v up of the window (0..1), as the homepage's own ripple has it; the clothes ride on it */
   emit(u, v, strength = 0.72) { if (live()) { place(); logo.ripple.emit(u, v, strength); wake(); request(); } },
   /* how fast the page's own wave runs, in heights of the window per second across and up; without this the homepage's ring counts */
-  setWaveSpeed(across, up) { if (logo && across > 0 && up > 0) { logo.ripple.frame.kx = clamp(SPEED / across, 0.25, 6); logo.ripple.frame.ky = clamp(SPEED / up, 0.25, 6); } },
+  setWaveSpeed(across, up) { if (logo && across > 0 && up > 0) { logo.ripple.slow = clamp(SPEED / up, 0.25, 6); logo.ripple.frame.kx = clamp(up / across, 0.25, 6); } },
   /* a gust for a moment: swings every garment once */
   nudge(a = 1) { if (live()) { for (let q = 0; q < 5; q++) logo.world.nudge(q, 0, 0.9 * a * (0.7 + 0.3 * Math.sin(q * 2.1))); wake(); request(); } },
   get stats() { return { fps: F.fps, pixelRatio: F.pr, simMs: Math.round(F.sim * 100) / 100 }; },
