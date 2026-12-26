@@ -78,7 +78,9 @@ const HQ_SCHEMA_SQL = `
     ciphertext TEXT NOT NULL,
     masked_prefix TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    last_polled_at TEXT
+    last_polled_at TEXT,
+    last_error TEXT,
+    last_error_at TEXT
   );
   CREATE TABLE IF NOT EXISTS hq_entitlements (
     workspace_id TEXT PRIMARY KEY,
@@ -182,6 +184,24 @@ const HQ_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS hq_usage_workspace_idx ON hq_usage_daily (workspace_id, day);
 `;
 
+const CONNECTOR_ERROR_COLUMNS = Object.freeze(['last_error TEXT', 'last_error_at TEXT']);
+
+async function ensureConnectorErrorColumns(db) {
+  if (db.dialect === 'postgres') {
+    for (const column of CONNECTOR_ERROR_COLUMNS) {
+      await db.exec(`ALTER TABLE hq_connector_credentials ADD COLUMN IF NOT EXISTS ${column}`);
+    }
+    return;
+  }
+  for (const column of CONNECTOR_ERROR_COLUMNS) {
+    try {
+      await db.exec(`ALTER TABLE hq_connector_credentials ADD COLUMN ${column}`);
+    } catch (err) {
+      if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
+    }
+  }
+}
+
 const readyByDb = new WeakMap();
 
 /** Idempotently creates every `hq_*` table; memoized per adapter instance. */
@@ -190,7 +210,10 @@ export async function ensureHqSchema(db) {
     throw new Error('HQ requires a database adapter');
   }
   if (!readyByDb.has(db)) {
-    const ready = db.exec(HQ_SCHEMA_SQL).catch((err) => {
+    const ready = (async () => {
+      await db.exec(HQ_SCHEMA_SQL);
+      await ensureConnectorErrorColumns(db);
+    })().catch((err) => {
       readyByDb.delete(db);
       throw err;
     });

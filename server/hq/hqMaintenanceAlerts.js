@@ -77,7 +77,7 @@ function renderMail(kind, task, result, state, now, env) {
  * Never throws: an alerting problem must not hide the task result.
  * @param {any} db
  * @param {Record<string, { ok: boolean, error?: string, [key: string]: unknown } | undefined>} results
- * @param {{ env?: Record<string, string | undefined>, now?: Date, fetchImpl?: typeof fetch, deliver?: (mail: any) => Promise<{ sent?: boolean }>, logger?: { error: (...args: unknown[]) => void } }} [options]
+ * @param {{ env?: Record<string, string | undefined>, now?: Date, fetchImpl?: typeof fetch, deliver?: (mail: any) => Promise<{ sent?: boolean, skipped?: boolean, skipReason?: string }>, logger?: { error: (...args: unknown[]) => void } }} [options]
  * @returns {Promise<Array<{ task: string, sent: 'alert' | 'reminder' | 'recovery', delivered: boolean }>>}
  */
 export async function recordMaintenanceOutcome(db, results, { env = process.env, now = new Date(), fetchImpl = fetch, deliver = deliverResendEmail, logger = console } = {}) {
@@ -90,6 +90,7 @@ export async function recordMaintenanceOutcome(db, results, { env = process.env,
       const state = await db.prepare('SELECT * FROM hq_maintenance_state WHERE task = ?').get(task);
       const kind = decideMaintenanceAlert(state, result, now);
       let delivered = false;
+      let skippedMissingKey = false;
       if (kind) {
         if (kind !== 'recovery') logger.error('[hq-maintenance] task failed', task, String(result.error || 'TASK_FAILED'));
         const mail = renderMail(kind, task, result, state, now, env);
@@ -99,19 +100,27 @@ export async function recordMaintenanceOutcome(db, results, { env = process.env,
           fromEmail: env.OPS_BRIEFING_FROM_EMAIL || env.RESEND_FROM_EMAIL || '',
           resendApiKey: env.RESEND_API_KEY || '',
           fetchImpl,
-        }).catch(() => ({ sent: false }));
+        }).catch(() => ({ sent: false, skipped: false, skipReason: '' }));
         delivered = Boolean(outcome?.sent);
+        skippedMissingKey = Boolean(outcome?.skipped && outcome?.skipReason === 'missing_resend_api_key');
         sent.push({ task, sent: kind, delivered });
       }
+      const nextLastAlertAt = kind && delivered ? nowIso : state?.last_alert_at ?? null;
+      const keepFailingForRecoveryRetry = result.ok && kind === 'recovery' && !delivered && !skippedMissingKey;
       await saveState(
         db,
         task,
         result.ok
-          ? { failingSince: null, lastError: null, lastAlertAt: kind ? nowIso : state?.last_alert_at ?? null, lastOkAt: nowIso }
+          ? {
+              failingSince: keepFailingForRecoveryRetry ? state?.failing_since ?? null : null,
+              lastError: null,
+              lastAlertAt: nextLastAlertAt,
+              lastOkAt: nowIso,
+            }
           : {
               failingSince: state?.failing_since || nowIso,
               lastError: String(result.error || 'TASK_FAILED'),
-              lastAlertAt: kind ? nowIso : state?.last_alert_at ?? null,
+              lastAlertAt: nextLastAlertAt,
               lastOkAt: state?.last_ok_at ?? null,
             },
         nowIso
