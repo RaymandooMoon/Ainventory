@@ -26,7 +26,9 @@ import {
   CAPTURE_CHECK_UNAVAILABLE_ERROR_EN,
   CAPTURE_CHECK_UNAVAILABLE_ERROR_KO,
   computeFrameDivergenceScore,
+  getMotionPromptSpec,
   isVirtualCameraLabel,
+  normalizeMotionMatch,
   signPossessionProofToken,
   verifyPossessionProofToken,
 } from '../../server/possessionProofService.js';
@@ -498,5 +500,129 @@ describe('Live camera prompt wrapping and AtelierMasterySheet English messages',
       'utf8'
     );
     assert.doesNotMatch(guardSrc, /credits\.remaining.*totalAllowance|credits\?\.remaining.*totalAllowance/);
+  });
+
+  it('checks requested motion in dual-frame vision prompt and normalizes motion_match values', async () => {
+    assert.equal(normalizeMotionMatch('yes'), 'yes');
+    assert.equal(normalizeMotionMatch('no'), 'no');
+    assert.equal(normalizeMotionMatch('unclear'), 'unclear');
+    assert.equal(normalizeMotionMatch('maybe'), 'unclear');
+    assert.equal(normalizeMotionMatch('NO'), 'unclear');
+    assert.equal(normalizeMotionMatch(true), 'unclear');
+    assert.equal(normalizeMotionMatch(null), 'unclear');
+    assert.equal(normalizeMotionMatch(undefined), 'unclear');
+    assert.equal(getMotionPromptSpec('tilt_left'), 'tilt the garment slightly to the left');
+    assert.equal(getMotionPromptSpec('tilt_right'), 'tilt the garment slightly to the right');
+    assert.equal(getMotionPromptSpec('move_closer'), 'move the camera slightly closer to the garment');
+    assert.equal(getMotionPromptSpec('zoom_in_slightly'), null);
+    assert.equal(getMotionPromptSpec('angle_shift'), null);
+    assert.equal(getMotionPromptSpec('toString'), null);
+
+    const frameA = { mime: 'image/jpeg', buffer: Buffer.alloc(128, 0x12) };
+    const frameB = { mime: 'image/jpeg', buffer: Buffer.alloc(128, 0x94) };
+    const consentedDb = {
+      prepare: () => ({
+        get: async () => ({ ai_processing_consent_at: '2026-12-26T00:00:00.000Z' }),
+      }),
+    };
+    const envWithKey = { NODE_ENV: 'production', GEMINI_API_KEY: 'unit-test-key-placeholder' };
+
+    const makeChecker = (payload: Record<string, unknown>, onPrompt?: (text: string) => void) =>
+      createGeminiAntiSpoofChecker({
+        env: envWithKey,
+        db: consentedDb,
+        fetchImpl: async (_url, init) => {
+          const parsedBody = JSON.parse(String(init?.body || '{}')) as {
+            contents?: Array<{ parts?: Array<{ text?: string }> }>;
+          };
+          const promptText = parsedBody.contents?.[0]?.parts?.[0]?.text || '';
+          onPrompt?.(promptText);
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        },
+      });
+
+    let capturedPrompt = '';
+    const yesRes = await makeChecker(
+      { isSpoof: false, reason: 'ok', confidence: 90, signals: [], motion_match: 'yes' },
+      (text) => {
+        capturedPrompt = text;
+      }
+    )({ frameA, frameB, divergence: 0.2, expectedMotionCode: 'tilt_left', userId: 7 });
+    assert.match(capturedPrompt, /tilt the garment slightly to the left/);
+    assert.match(capturedPrompt, /motion_match/);
+    assert.equal(yesRes.isSpoof, false);
+    assert.equal(yesRes.motion_match, 'yes');
+    assert.deepEqual(yesRes.signals, []);
+
+    const noRes = await makeChecker({
+      isSpoof: false,
+      reason: 'ok',
+      confidence: 88,
+      signals: ['s1', 's2', 's3', 's4', 's5', 's6'],
+      motion_match: 'no',
+    })({ frameA, frameB, divergence: 0.2, expectedMotionCode: 'move_closer', userId: 7 });
+    assert.equal(noRes.isSpoof, false);
+    assert.equal(noRes.motion_match, 'no');
+    assert.ok(noRes.signals.includes('motion_not_seen'));
+
+    const unclearRes = await makeChecker({
+      isSpoof: false,
+      reason: 'ok',
+      confidence: 85,
+      signals: [],
+      motion_match: 'unclear',
+    })({ frameA, frameB, divergence: 0.2, expectedMotionCode: 'tilt_right', userId: 7 });
+    assert.equal(unclearRes.isSpoof, false);
+    assert.equal(unclearRes.motion_match, 'unclear');
+    assert.deepEqual(unclearRes.signals, ['motion_unclear']);
+
+    const invalidCases: Array<unknown> = ['sideways', 42, false, null, 'YES'];
+    for (const badValue of invalidCases) {
+      const badRes = await makeChecker({
+        isSpoof: false,
+        reason: 'ok',
+        confidence: 80,
+        signals: ['s1', 's2', 's3', 's4', 's5', 's6'],
+        motion_match: badValue,
+      })({ frameA, frameB, divergence: 0.2, expectedMotionCode: 'tilt_left', userId: 7 });
+      assert.equal(badRes.isSpoof, false);
+      assert.equal(badRes.motion_match, 'unclear');
+      assert.ok(badRes.signals.includes('motion_unclear'));
+    }
+
+    let promptWithoutMotion = '';
+    const withoutMotionRes = await makeChecker(
+      { isSpoof: false, reason: 'ok', confidence: 92, signals: [], motion_match: 'no' },
+      (text) => {
+        promptWithoutMotion = text;
+      }
+    )({ frameA, frameB, divergence: 0.2, userId: 7 });
+    assert.equal(promptWithoutMotion.includes('Requested motion'), false);
+    assert.equal(promptWithoutMotion.includes('motion_match'), false);
+    assert.deepEqual(withoutMotionRes, {
+      isSpoof: false,
+      reason: null,
+      confidence: 92,
+      signals: [],
+    });
+
+    const noKeyChecker = createGeminiAntiSpoofChecker({
+      env: { NODE_ENV: 'production' },
+      db: consentedDb,
+    });
+    const noKeyRes = await noKeyChecker({
+      frameA,
+      frameB,
+      divergence: 0.2,
+      expectedMotionCode: 'tilt_left',
+      userId: 7,
+    });
+    assert.equal(noKeyRes.unavailable, true);
+    assert.equal(noKeyRes.code, CAPTURE_CHECK_UNAVAILABLE_CODE);
   });
 });

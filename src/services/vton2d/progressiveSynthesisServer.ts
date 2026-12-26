@@ -354,6 +354,7 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
 
   try {
     const targetSheetLayout = request.turnaroundLayout || 'turnaround_4x2';
+    callbacks?.onRequestSent?.();
     const json = await apiFetch<VtonServerResponse>('/vton/synthesize', {
       method: 'POST',
       headers: reqHeaders,

@@ -38,6 +38,7 @@ import {
   renderResaleSpecCardPng,
   stripGeneratedLinesFromDraft,
 } from '../utils/resaleListingKit.ts';
+import { resolveBrandLogoSources } from '../utils/brandLogoSources.ts';
 import { localizeGarmentName, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
 import ResaleDonateTab from './ResaleDonateTab.tsx';
@@ -755,7 +756,6 @@ export default function ResaleListingKitModal({
                   ) : (
                     <span />
                   )}
-                  <span className="ootd-weather-pill">IN</span>
                 </div>
 
                 <div className="ootd-preview-visual">
@@ -784,7 +784,13 @@ export default function ResaleListingKitModal({
                   ) : null}
                   <div className="ootd-preview-foot">
                     <span>{outfitTitle || 'TODAY LOOK'}</span>
-                    <strong>iNVTRY</strong>
+                    <img
+                      className="ootd-preview-logo"
+                      {...resolveBrandLogoSources('dark', 'ootd-preview-logo')}
+                      alt="iNVTRY"
+                      width={1120}
+                      height={394}
+                    />
                   </div>
                 </div>
               </div>

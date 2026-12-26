@@ -9,15 +9,20 @@ import {
   synthesizeVtonLook,
 } from './vtonService.js';
 import {
+  commitPendingVtonCache,
+  discardPendingVtonCache,
   getCacheEntryAsync,
   invalidateVtonCacheEntryAsync,
 } from './vton/cache.js';
-import { resolveVtonCacheKeys } from './vton/synthesize.js';
+import { applyCachedQcWarningFields, resolveVtonCacheKeys } from './vton/synthesize.js';
 import {
   appendVtonQcFailureLog,
+  buildUnusablePictureFallback,
   createVtonQcMiddleware,
   evaluateCachedVtonQc,
+  inspectUsablePicture,
   sanitizeQcLogString,
+  stripUnusableBasePicture,
 } from './vtonQcMiddleware.js';
 import { selectOptimalStudioKeyHex } from '../src/services/weatherPromptBuilder.ts';
 import {
@@ -369,6 +374,7 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
     geminiUsed: true,
     nativeAlpha: cachedNativeAlpha,
     cached: true,
+    cacheCheckLevel: cachedCombo.checkLevel || 'raster',
     comboHash,
     baseHash,
     cacheKey: comboCacheKey,
@@ -390,6 +396,7 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
     hasEquippedTopMid,
     bagHasStrap,
     bagCarryStyle,
+    ...applyCachedQcWarningFields(cachedCombo.qcWarning),
   };
 }
 
@@ -401,7 +408,11 @@ export function createVtonRouter(options = {}) {
   const hasInjectedSynthesizer = typeof options.synthesizeVtonLookImpl === 'function';
   const rawSynthesizeLook = options.synthesizeVtonLookImpl || synthesizeVtonLook;
   const synthesizeLook = async (params) => {
-    const result = await rawSynthesizeLook(params);
+    const result = await rawSynthesizeLook({
+      ...params,
+      deferCacheWrite: true,
+      cacheCommitOwner: params?.cacheCommitOwner === 'direct' ? 'direct' : 'job',
+    });
     if (
       typeof params?.onProviderCall === 'function' &&
       result &&
@@ -888,7 +899,9 @@ export function createVtonRouter(options = {}) {
     try {
       const cached = await lookupCachedVtonSynthesis(req.vtonSynthesisParams, { db: targetDb });
       if (!cached || isNoPictureVtonResult(cached)) return null;
-      return cached;
+      // A stored picture that can't be shown takes the full path, which drops it and makes a new one.
+      if (!inspectUsablePicture(cached).ok) return null;
+      return stripUnusableBasePicture(cached).result;
     } catch {
       return null;
     }
@@ -1143,25 +1156,62 @@ export function createVtonRouter(options = {}) {
           providerCallTracker: /** @type {any} */ (req).vtonProviderCallTracker || null,
           executor: async (reportProgress) => {
             const startedAt = Date.now();
+            let pendingResult = null;
             try {
               // 작업 실행 직전에 회원의 최신 AI 처리 동의를 다시 확인한다.
               if (typeof synthParams?.assertLiveConsent === 'function') {
                 await synthParams.assertLiveConsent();
               }
               await reportProgress(60, 'AI 피팅 모델이 착장을 렌더링하고 있어요');
-              const synthesized = await synthesizeLook(synthParams);
+              const synthesized = await synthesizeLook({
+                ...synthParams,
+                deferCacheWrite: true,
+                cacheCommitOwner: 'job',
+              });
+              pendingResult = synthesized;
+              let finalResult = synthesized;
+              if (!isNoPictureVtonResult(synthesized)) {
+                const pictureCheck = inspectUsablePicture(synthesized);
+                if (pictureCheck.ok) {
+                  const { result: checkedResult, droppedBase } =
+                    stripUnusableBasePicture(synthesized);
+                  await commitPendingVtonCache(synthesized, {
+                    owner: 'job',
+                    level: 'raster',
+                    excludeKinds: droppedBase ? ['base'] : [],
+                  });
+                  pendingResult = null;
+                  finalResult = checkedResult;
+                } else {
+                  discardPendingVtonCache(synthesized, { owner: 'job' });
+                  pendingResult = null;
+                  if (typeof invalidateCache === 'function' && finalResult.cacheKey) {
+                    try {
+                      await invalidateCache(finalResult.cacheKey);
+                    } catch (err) {
+                      console.warn(
+                        '[VTON Job] Failed to invalidate cache entry:',
+                        err?.message || err
+                      );
+                    }
+                  }
+                  finalResult = buildUnusablePictureFallback(finalResult, pictureCheck.reason);
+                }
+              } else {
+                discardPendingVtonCache(synthesized, { owner: 'job' });
+                pendingResult = null;
+              }
               const isCachedNoCharge =
                 !synthParams?.forceRefresh &&
-                Boolean(synthesized?.cached) &&
-                !isNoPictureVtonResult(synthesized);
-              let finalResult = synthesized;
+                Boolean(finalResult?.cached) &&
+                !isNoPictureVtonResult(finalResult);
               if (isCachedNoCharge) {
                 if (consumedUnits > 0) {
                   const refundOutcome = await refundConsumedVtonQuota(req, 'vton_cache_hit', {
                     exemptFromRefundCap: true,
                   });
                   finalResult = {
-                    ...synthesized,
+                    ...finalResult,
                     quotaCharged: !refundOutcome.refunded,
                     quotaRefunded: refundOutcome.refunded,
                     ...(refundOutcome.skippedReason
@@ -1169,7 +1219,7 @@ export function createVtonRouter(options = {}) {
                       : {}),
                   };
                 } else {
-                  finalResult = { ...synthesized, quotaCharged: false };
+                  finalResult = { ...finalResult, quotaCharged: false };
                 }
               }
               await reportProgress(92, '배경과 조명을 자연스럽게 마무리하고 있어요');
@@ -1190,6 +1240,10 @@ export function createVtonRouter(options = {}) {
               }
               throw err;
             } finally {
+              if (pendingResult) {
+                discardPendingVtonCache(pendingResult, { owner: 'job' });
+                pendingResult = null;
+              }
               await releaseDistributedLock(targetDb, lockKey, lockOwner).catch(() => {});
             }
           },
@@ -1254,28 +1308,98 @@ export function createVtonRouter(options = {}) {
         res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
       };
 
-      writeEvent(job);
-      if (job.status === 'completed' || job.status === 'failed') {
-        res.end();
-        return;
-      }
+      const jobStreamIdleTimeoutMs =
+        Number(options.jobStreamIdleTimeoutMs) > 0
+          ? Number(options.jobStreamIdleTimeoutMs)
+          : 95_000;
+      let closed = false;
+      let lastSentKey = '';
+      /** @type {ReturnType<typeof setInterval> | null} */
+      let keepAliveTimer = null;
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let idleTimer = null;
+      /** @type {() => void} */
+      let unsubscribe = () => {};
 
-      const unsubscribe = subscribeVtonJobUpdates(job.id, (updated) => {
-        writeEvent(updated);
-        if (updated.status === 'completed' || updated.status === 'failed') {
-          unsubscribe();
+      const isTerminalStatus = (status) => status === 'completed' || status === 'failed';
+
+      const closeStream = () => {
+        if (closed) return;
+        closed = true;
+        if (keepAliveTimer) {
+          clearInterval(keepAliveTimer);
+          keepAliveTimer = null;
+        }
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+        unsubscribe();
+        if (!res.writableEnded && !res.destroyed) {
           res.end();
         }
+      };
+
+      const resetIdleTimer = () => {
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+        }
+        idleTimer = setTimeout(() => {
+          closeStream();
+        }, jobStreamIdleTimeoutMs);
+        idleTimer.unref?.();
+      };
+
+      const sendSnapshotAndMaybeClose = (snapshot) => {
+        if (closed || !snapshot || res.writableEnded || res.destroyed) return;
+        lastSentKey = `${snapshot.status}|${snapshot.progressPct}|${snapshot.updatedAt || ''}|${snapshot.stageLabel || ''}`;
+        writeEvent(snapshot);
+        if (isTerminalStatus(snapshot.status)) {
+          closeStream();
+          return;
+        }
+        resetIdleTimer();
+      };
+
+      sendSnapshotAndMaybeClose(job);
+      if (closed) return;
+
+      unsubscribe = subscribeVtonJobUpdates(job.id, (updated) => {
+        sendSnapshotAndMaybeClose(updated);
       });
 
-      const keepAliveTimer = setInterval(() => {
+      keepAliveTimer = setInterval(() => {
+        if (closed || res.writableEnded || res.destroyed) {
+          closeStream();
+          return;
+        }
         res.write(': ping\n\n');
       }, 15000);
+      keepAliveTimer.unref?.();
 
-      req.on('close', () => {
-        clearInterval(keepAliveTimer);
-        unsubscribe();
-      });
+      req.on('close', closeStream);
+      res.on('close', closeStream);
+
+      // 구독 직전에 끝난 작업 이벤트를 놓치지 않도록 구독 후 한 번 더 조회해요.
+      let reReadSucceeded = false;
+      let latest = null;
+      try {
+        latest = await getVtonJobById(targetDb, job.id);
+        reReadSucceeded = true;
+      } catch {
+        reReadSucceeded = false;
+      }
+      if (closed) return;
+      if (reReadSucceeded && !latest) {
+        closeStream();
+        return;
+      }
+      if (latest) {
+        const latestKey = `${latest.status}|${latest.progressPct}|${latest.updatedAt || ''}|${latest.stageLabel || ''}`;
+        if (isTerminalStatus(latest.status) || latestKey !== lastSentKey) {
+          sendSnapshotAndMaybeClose(latest);
+        }
+      }
     } catch (err) {
       return next(err);
     }

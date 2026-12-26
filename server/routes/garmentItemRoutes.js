@@ -11,9 +11,16 @@
  * CBT autonomous runner policy: EDITABLE domain router (scripts/cbt-approved-dev-runner.mjs).
  */
 
-import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcquisition.js';
+import {
+  detectOfficialLockedPatchViolations,
+  isGarmentFieldLocked,
+} from '../../src/shared/garmentAcquisition.js';
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
-import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
+import {
+  SUBCATEGORIES_BY_CAT,
+  inferBagCarrySpec,
+  resolveManifestSlotAndGlb,
+} from '../../src/shared/garmentTaxonomy.js';
 import {
   buildClosetWriteOptions,
   createClosetAccessRevokedError,
@@ -64,6 +71,15 @@ function requireValidGarmentId(req, res, next) {
   return next();
 }
 
+function isValidCategorySubcategoryPair(category, subcategory) {
+  const cat = String(category || '').trim().toLowerCase();
+  const sub = String(subcategory || '').trim().toLowerCase();
+  if (!cat || !sub) return false;
+  const list = SUBCATEGORIES_BY_CAT[cat];
+  if (!Array.isArray(list)) return false;
+  return list.some((entry) => String(entry.value || '').toLowerCase() === sub);
+}
+
 function getOfficialLockError(row, body) {
   if (Number(row?.official_locked || 0) !== 1) return null;
   const violations = detectOfficialLockedPatchViolations(row, body);
@@ -74,7 +90,11 @@ function getOfficialLockError(row, body) {
       lockedFields: violations,
     };
   }
-  if (typeof body.image_data === 'string' && body.image_data.trim()) {
+  if (
+    typeof body.image_data === 'string' &&
+    body.image_data.trim() &&
+    (isGarmentFieldLocked(row, 'image_data') || isGarmentFieldLocked(row, 'image_url'))
+  ) {
     return {
       error: '공식 정보로 등록된 항목의 이미지는 변경할 수 없어요.',
       code: 'OFFICIAL_LOCKED_FIELD',
@@ -185,18 +205,35 @@ export function registerGarmentItemRoutes(router, deps) {
           if (lockError) {
             return { lockedError: lockError };
           }
-          const isOfficialLocked = Number(fresh.official_locked || 0) === 1;
           const nextCategory =
             body.category !== undefined ? String(body.category).trim() : fresh.category;
-          const nextSubcategory =
+          const subcategoryLocked = isGarmentFieldLocked(fresh, 'subcategory');
+          let nextSubcategory =
             body.subcategory !== undefined
               ? String(body.subcategory).trim()
               : nextCategory !== fresh.category
                 ? DEFAULT_SUB_MAP[nextCategory] || fresh.subcategory
                 : fresh.subcategory;
+          if (
+            subcategoryLocked &&
+            (nextSubcategory !== fresh.subcategory || nextCategory !== fresh.category)
+          ) {
+            // Derived subcategory change must keep the locked value when valid, else refuse.
+            if (isValidCategorySubcategoryPair(nextCategory, fresh.subcategory)) {
+              nextSubcategory = fresh.subcategory;
+            } else {
+              return {
+                lockedError: {
+                  error: '잠긴 공식 세부 카테고리와 맞지 않는 카테고리로는 바꿀 수 없어요.',
+                  code: 'OFFICIAL_LOCKED_FIELD',
+                  lockedFields: ['subcategory'],
+                },
+              };
+            }
+          }
           const nextSpec = resolveManifestSlotAndGlb(nextCategory, nextSubcategory);
           const nextSlotKey =
-            nextCategory !== fresh.category || body.subcategory !== undefined
+            nextCategory !== fresh.category || nextSubcategory !== fresh.subcategory
               ? nextSpec.slotKey
               : fresh.slot_key;
           const nextStatus =
@@ -310,35 +347,66 @@ export function registerGarmentItemRoutes(router, deps) {
           let replacedOldImageUrl = null;
 
           if (uploadedImageUrl) {
-            if (!nextOriginalFrontUrl && fresh.image_url && String(fresh.image_url).startsWith('/uploads/')) {
+            if (
+              !nextOriginalFrontUrl &&
+              !isGarmentFieldLocked(fresh, 'original_front_url') &&
+              fresh.image_url &&
+              String(fresh.image_url).startsWith('/uploads/')
+            ) {
               nextOriginalFrontUrl = fresh.image_url;
             } else if (fresh.image_url && fresh.image_url !== uploadedImageUrl && fresh.image_url !== nextOriginalFrontUrl) {
               replacedOldImageUrl = fresh.image_url;
             }
             nextImageUrl = uploadedImageUrl;
-            nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
-            if (trimmedCutoutSource) {
+            if (!isGarmentFieldLocked(fresh, 'custom_texture')) {
+              nextCustomTexture = nextImageUrl.startsWith('/uploads/') ? 1 : nextCustomTexture;
+            }
+            if (trimmedCutoutSource && !isGarmentFieldLocked(fresh, 'cutout_source')) {
               nextCutoutSource = trimmedCutoutSource;
             }
-          } else if (trimmedCutoutSource) {
+          } else if (trimmedCutoutSource && !isGarmentFieldLocked(fresh, 'cutout_source')) {
             nextCutoutSource = trimmedCutoutSource;
           }
 
-          const nextBagSpec = isOfficialLocked
-            ? {
-                isBag: fresh.has_strap !== null || fresh.bag_carry_style !== null,
-                has_strap: Boolean(fresh.has_strap),
-                bag_carry_style: fresh.bag_carry_style || null,
-              }
-            : inferBagCarrySpec({
-                name: nextName,
-                category: nextCategory,
-                subcategory: nextSubcategory,
-                notes: nextNotes,
-                has_strap: body.has_strap !== undefined ? body.has_strap : fresh.has_strap,
-                bag_carry_style:
-                  body.bag_carry_style !== undefined ? body.bag_carry_style : fresh.bag_carry_style,
-              });
+          const inferredBagSpec = inferBagCarrySpec({
+            name: nextName,
+            category: nextCategory,
+            subcategory: nextSubcategory,
+            notes: nextNotes,
+            has_strap: body.has_strap !== undefined ? body.has_strap : fresh.has_strap,
+            bag_carry_style:
+              body.bag_carry_style !== undefined ? body.bag_carry_style : fresh.bag_carry_style,
+          });
+          const strapLocked = isGarmentFieldLocked(fresh, 'has_strap');
+          const styleLocked = isGarmentFieldLocked(fresh, 'bag_carry_style');
+          const freshHasStrap =
+            fresh.has_strap === null || fresh.has_strap === undefined
+              ? null
+              : fresh.has_strap
+                ? 1
+                : 0;
+          const freshCarryStyle = fresh.bag_carry_style ?? null;
+          const derivedHasStrap = inferredBagSpec.isBag ? (inferredBagSpec.has_strap ? 1 : 0) : null;
+          const derivedCarryStyle = inferredBagSpec.isBag ? inferredBagSpec.bag_carry_style : null;
+          const finalHasStrap = strapLocked ? freshHasStrap : derivedHasStrap;
+          const finalCarryStyle = styleLocked ? freshCarryStyle : derivedCarryStyle;
+          if (
+            (strapLocked && finalHasStrap === 0 && finalCarryStyle && finalCarryStyle !== 'hand_only') ||
+            (styleLocked && finalCarryStyle === 'hand_only' && finalHasStrap === 1)
+          ) {
+            return {
+              lockedError: {
+                error: '잠긴 가방끈 설정과 맞지 않는 착용 방식으로 바꿀 수 없어요.',
+                code: 'OFFICIAL_LOCKED_FIELD',
+                lockedFields: strapLocked ? ['has_strap'] : ['bag_carry_style'],
+              },
+            };
+          }
+          const nextBagSpec = {
+            isBag: finalHasStrap !== null || finalCarryStyle !== null,
+            has_strap: Boolean(finalHasStrap),
+            bag_carry_style: finalCarryStyle,
+          };
 
           const updateRes = await conn
             .prepare(`

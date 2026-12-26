@@ -8,6 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { mailLogoHtml } from './mailBrand.js';
 import { escapeHtml } from './newsletterNotifications.js';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
@@ -75,7 +76,8 @@ export function buildClosetInviteEmailPayload({
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#161618;border:1px solid rgba(255,255,255,0.12);border-radius:20px;overflow:hidden;">
     <tr>
       <td style="padding:28px 28px 22px;">
-        <p style="margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#aeaeb2;">A INVENTORY · ${isEn ? 'SHARED CLOSET' : '공유 옷장 초대'}</p>
+        ${mailLogoHtml()}
+        <p style="margin:0 0 10px;font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:#aeaeb2;">${isEn ? 'SHARED CLOSET' : '공유 옷장 초대'}</p>
         <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;color:#f5f5f7;">${
           isEn
             ? `${safeInviter} invited you to share a closet`

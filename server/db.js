@@ -1262,6 +1262,7 @@ export async function initDb() {
       official_locked INTEGER NOT NULL DEFAULT 0,
       barcode TEXT DEFAULT '',
       official_measurements_json TEXT DEFAULT '{}',
+      locked_fields_json TEXT DEFAULT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -1429,6 +1430,7 @@ export async function initDb() {
     'ALTER TABLE garments ADD COLUMN official_locked INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE garments ADD COLUMN barcode TEXT DEFAULT ''",
     "ALTER TABLE garments ADD COLUMN official_measurements_json TEXT DEFAULT '{}'",
+    'ALTER TABLE garments ADD COLUMN locked_fields_json TEXT DEFAULT NULL',
     'ALTER TABLE garments ADD COLUMN possession_verified INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE garments ADD COLUMN possession_proof_id TEXT DEFAULT NULL',
     'ALTER TABLE garments ADD COLUMN possession_verified_at TEXT DEFAULT NULL',

@@ -196,6 +196,9 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
   });
 
   it('erases owner-scoped u-<id> VTON caches (direct and jobs routes, disk and RAM) on account deletion while keeping sibling prefixes', async () => {
+    // The test files run side by side and share data/vton-cache: a member number of its own keeps
+    // another file's deleted member from sweeping these fixtures.
+    await db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'users'").run(700_000 + process.pid);
     const member = await registerMember('erasure_scoped_owner@example.com', 'ScopedOwner');
     const nowIso = new Date().toISOString();
     const cacheDir = path.join(dbMod.DATA_DIR, 'vton-cache');
@@ -204,7 +207,6 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     assert.equal(ownerPrefix, `u-${member.id}`);
 
     const siblingPrefixes = [`${ownerPrefix}2`, `${ownerPrefix}-extra`];
-    if (ownerPrefix !== 'u-12') siblingPrefixes.push('u-12');
 
     const writeScopedFixture = (prefix: string, kind: 'combo' | 'base', hashHex: string) => {
       const cacheKey = vtonCacheMod.buildOwnerVtonCacheKey(prefix, `${kind}-${hashHex}`);

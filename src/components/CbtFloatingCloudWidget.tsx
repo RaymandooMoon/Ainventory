@@ -29,6 +29,7 @@ import {
   setDiagnosticsAccountKey,
   toCloudPositionRatio,
 } from '../utils/screenCaptureService.ts';
+import BrandLogo from './auth/BrandLogo.tsx';
 import WeatherGlassDecorator from './ui/WeatherGlassDecorator.tsx';
 import './CbtFloatingCloudWidget.css';
 
@@ -1424,7 +1425,11 @@ export default function CbtFloatingCloudWidget({
                 <h2 id="cbt-feedback-sheet-title" className="cbt-sheet-title">
                   {isEn ? 'Send feedback' : '의견 보내기'}
                 </h2>
-                <span className="cbt-sheet-badge">iNVTRY</span>
+                <BrandLogo
+                  effectiveTheme={resolveDocumentTheme(theme)}
+                  className="cbt-sheet-logo"
+                  alt="iNVTRY"
+                />
               </div>
               <button
                 type="button"
