@@ -293,3 +293,37 @@ test('[UPM-OPS-06] a worker report that could not be saved is complete after it 
   assert.equal(approvals.filter((x: Json) => x.title === 'Merge 9').length, 1);
   assert.equal(events.filter((x: Json) => x.id.startsWith('evt_wdone_')).length, 1);
 });
+
+test('[UPM-OPS-06] two reports of one finished job at the same moment leave one of each line', async (t) => {
+  const workerToken = 'worker-test-'.repeat(3);
+  const { db, office } = await setup(t, { workerToken });
+  const jobs = createOfficeWorkerCoordinator({ db: db as never });
+  const [a, b] = [office(), office()];
+  // A full event list: the new line must not be the one that drops out.
+  for (let i = 0; i < 60; i += 1) await a('events', { action: 'WORKING', agentId: 'exec-cto', title: `일 ${i}` });
+  const job = await jobs.createJob({ tenantId: 'invtry-hq', kind: 'dev', roomId: 'dev', agentId: 'exec-cto', assignedEngine: 'opencode', promptText: 'fix', payload: {} });
+  await jobs.claimNextJob('invtry-hq', 'mac-1');
+  const body = { workerId: 'mac-1', result: { replyKo: '끝냈어요', approvalRequest: { pullNumber: 9, headSha: sha('c'), title: 'Merge 9' } } };
+  const send = (call: typeof a) => call(`worker/jobs/${job.id}/complete`, body, { 'x-dev-hq-worker-token': workerToken });
+  assert.deepEqual((await Promise.all([send(a), send(b), a('events', { action: 'WORKING', agentId: 'exec-cto', title: '사이' })])).map((r) => r.status), [200, 200, 202]);
+  const state = (await office()('state')).json;
+  assert.equal(state.approvals.filter((x: Json) => x.title === 'Merge 9').length, 1);
+  assert.equal(state.events.filter((x: Json) => x.id === `evt_wdone_${job.id}`).length, 1);
+  assert.equal(state.activityLog.filter((x: Json) => x.targetRef === job.id).length, 1);
+});
+
+test('[UPM-OPS-06] a rejection that fails does not make a cut-off run possible again', async (t) => {
+  let calls = 0;
+  const { db, office } = await setup(t, { fetchImpl: async () => { calls += 1; throw new Error('timeout'); } });
+  const call = office();
+  const { id } = (await call('events', { action: 'APPROVAL_REQUEST', agentId: 'exec-cto', title: 'Deploy', actionType: 'github_workflow', meta: { workflowFile: 'deploy.yml' } })).json.approval;
+  const run = () => call(`approvals/${id}/execute`, { confirm: true, actionType: 'github_workflow' });
+  await run();
+  await db.exec("UPDATE office_platform_approval_claims SET claimed_at = '2000-01-01T00:00:00.000Z'");
+  await db.exec("CREATE TRIGGER fail BEFORE UPDATE ON office_platform_tenants BEGIN SELECT RAISE(ABORT, 'write failed'); END;");
+  assert.equal((await call('commands', { kind: 'reject', approvalId: id })).status, 503);
+  await db.exec('DROP TRIGGER fail');
+  assert.equal((await run()).json.code, 'EXECUTION_OUTCOME_UNKNOWN');
+  assert.equal(calls, 1);
+  assert.equal((await call('commands', { kind: 'reject', approvalId: id })).status, 200);
+});
