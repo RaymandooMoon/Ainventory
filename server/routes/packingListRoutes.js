@@ -239,6 +239,8 @@ export function registerPackingListRoutes(router, deps) {
 
     const merged = rawIncomingList
       .filter((it) => Boolean(it && typeof it === 'object' && !Array.isArray(it)))
+      // The key of an item that this member can't see is never matched or replaced: it stays as stored.
+      .filter((it) => !hiddenKeys.has(sanitizeSafeToken(it.key, '', 64)))
       .map((it, idx) => {
         const incomingGid = parsePositiveGarmentId(it.garment_id);
         const rawIncomingKey = sanitizeSafeToken(it.key, '', 64);
@@ -253,6 +255,7 @@ export function registerPackingListRoutes(router, deps) {
             : undefined;
         const stored =
           candidateStored &&
+          !hiddenStoredItems.includes(candidateStored) &&
           (rawIncomingKey || parsePositiveGarmentId(candidateStored.garment_id) === incomingGid)
             ? candidateStored
             : undefined;

@@ -501,6 +501,23 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
     assert.equal(storedAfterAdd.length, 2);
     assert.deepEqual(storedAfterAdd[1], hiddenItem);
 
+    // A member who still knows the hidden item's key can neither replace nor read it.
+    const knownKeyRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({ items: [{ key: 'item-0', garment_id: null, name: '바꿔치기', checked: true }] }),
+    });
+    assert.equal(knownKeyRes.status, 200);
+    const knownKeyBody = (await knownKeyRes.json()) as { items: PackingItem[]; missing_item_count: number };
+    assert.deepEqual(knownKeyBody.items, []);
+    assert.equal(knownKeyBody.missing_item_count, 1);
+    const storedAfterKnownKey = JSON.parse(
+      ((await db
+        .prepare('SELECT items_json FROM packing_lists WHERE id = ?')
+        .get(listId)) as { items_json: string }).items_json
+    ) as PackingItem[];
+    assert.deepEqual(storedAfterKnownKey, [hiddenItem]);
+
     const clearRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
