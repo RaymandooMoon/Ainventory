@@ -58,8 +58,8 @@ describe('Public /overview/ one-page overview', () => {
       assert.ok(team.includes(vision.founderBio));
       assert.ok(team.includes(vision.founderStatus));
       assert.equal(vision.founderStatus, lang === 'en'
-        ? 'Solo founder + α (AI team), preparing to incorporate'
-        : '1인 창업 + α(AI 팀), 법인 설립 준비 중');
+        ? 'Solo developer + α (AI team), preparing to incorporate'
+        : '1인 개발 + α(AI 팀), 법인 설립 준비 중');
       const tech = html.split(`id="${lang}-tech"`)[1].split('</section>')[0];
       assert.ok(tech.includes(`id="${lang}-arch"`));
       assert.doesNotMatch(team, /ai-team|>AI<\/span>/);
