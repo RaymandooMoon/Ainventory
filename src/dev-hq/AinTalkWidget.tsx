@@ -10,6 +10,7 @@ import {
   nextFileChoices,
   startFileChoice,
   supportsApprovalEmail,
+  unsavedRecordNotice,
   updateRoomDraft,
   type RoomDraft,
   type RoomDrafts,
@@ -291,6 +292,7 @@ export const AinTalkWidget: React.FC<AinTalkWidgetProps> = ({
             setDrafts((prev) => clearSentDraft(prev, activeRoomId, message));
             setMentionOpen(false);
           }
+          setErrorMsg(unsavedRecordNotice(outcome, isKo));
           if (outcome.approvalEmailSent) {
             showNotice(
               isKo
