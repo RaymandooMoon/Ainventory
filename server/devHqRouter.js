@@ -582,7 +582,7 @@ async function collectRealCompanyOperations({
     }
 
     const p0Open = cbtStats?.p0OpenCount;
-    if (p0Open > 0) {
+    if (isChairman && p0Open > 0) {
       activeTasks.push({
         id: `cbt-p0-${p0Open}`,
         source: 'CBT_FEEDBACK',
@@ -3045,7 +3045,7 @@ export function registerDevHqRoutes(
         directiveId,
         approvalMode,
         alreadyApproved: true,
-        status: existingRun?.status || 'approved_dispatched',
+        status: existingRun?.status || 'unknown',
         workflowDispatched: false,
         dispatchReason: 'ALREADY_APPROVED',
       });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
 import { ensureDevHqTables, registerDevHqRoutes } from '../../server/devHqRouter.js';
 import { ensureCbtFeedbackTable, getCbtDailyHealthStats } from '../../server/cbtFeedbackService.js';
 import { buildHourlyCeoReportPayload } from '../../scripts/send-dev-hq-hourly-report.mjs';
@@ -8,8 +9,6 @@ import { runTriageBatch } from '../../scripts/cbt-triage-batch.mjs';
 import { renderDailyDigestEmail } from '../../scripts/cbt-daily-digest.mjs';
 import { formatCbtHealthStats, renderFounderBriefingEmail } from '../../scripts/send-founder-briefing-email.mjs';
 
-const runner = process.env.VITEST ? 'vitest' : 'node:test';
-const { test }: typeof import('node:test') = await import(runner);
 
 async function request(db: DatabaseSync, approval?: string, duplicate = false, json = false) {
   const path = approval ? '/dev-hq/ain-talk/directives/:id/approve' : '/dev-hq/state';
@@ -101,8 +100,8 @@ test('digest uses measured crashes and calls and never reports missing data as h
       fetchImpl: async () => Response.json({reports:[], healthStats})});
     const digest = renderDailyDigestEmail({healthStats:batch.healthStats});
     for (const body of [digest.html, digest.text]) {
-      assert.doesNotMatch(body, /정상 운영|이상 없이/);
-      assert.match(body, healthStats ? /크래시 2건/ : /크래시 –건/);
+      assert.doesNotMatch(body, /정상|이상 없이|서버 상태/);
+      assert.match(body, healthStats ? /크래시 제보 2건/ : /크래시 제보 –건/);
       assert.match(body, healthStats ? /5회/ : /–회/);
     }
   }

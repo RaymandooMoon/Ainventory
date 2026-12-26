@@ -408,17 +408,13 @@ export function formatCbtHealthStats(rawStats) {
   }
   const stats = rawStats.stats || rawStats.healthStats || rawStats;
   const users = stats.users || {};
-  const bySeverity = stats.bySeverity || {};
-  const openCriticalFromSeverity = bySeverity.p0_crash != null && bySeverity.high != null
-    ? Number(bySeverity.p0_crash) + Number(bySeverity.high)
-    : null;
   const count = (value) => value != null && Number.isFinite(Number(value)) ? Number(value) : '–';
   return {
     available: true,
     totalUsers: count(stats.totalUsers ?? stats.usersTotal ?? users.totalUsers),
     newUsers24h: count(stats.newUsers24h ?? stats.usersLast24h ?? users.newUsersSince),
     newFeedback24h: count(stats.newFeedback24h ?? stats.feedbackLast24h ?? stats.totalReportsSince),
-    openCriticalFeedback: count(stats.openCritical ?? stats.criticalOpen ?? openCriticalFromSeverity),
+    openCriticalFeedback: count(stats.openCritical ?? stats.criticalOpen),
   };
 }
 

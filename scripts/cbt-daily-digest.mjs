@@ -284,9 +284,10 @@ function normalizeHealth(rawStats) {
   return {
     crashCount24h,
     crashLabel: crashCount24h === '–'
-      ? '크래시 –건 / Crash count unavailable'
-      : crashCount24h === 0 ? '정상 운영 (크래시 0건)' : `주의 필요 (크래시 ${crashCount24h}건)`,
-    crashColor: crashCount24h === '–' ? '#52525b' : crashCount24h === 0 ? '#166534' : '#991b1b',
+      ? '크래시 제보 –건 / Crash reports unavailable'
+      : `크래시 제보 ${crashCount24h}건`,
+    // Members' reports say nothing about whether the server runs, so 0 is not shown in green.
+    crashColor: crashCount24h > 0 ? '#991b1b' : '#52525b',
     activeTesters24h: count(rawStats?.activeTesters24h),
     aiUsage: {
       totalCalls,
@@ -506,7 +507,7 @@ function renderHealthSectionHtml(health) {
       <td style="padding:16px 18px;">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
           <tr>
-            <td class="text-muted" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;color:#52525b;">서버 상태</td>
+            <td class="text-muted" style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;color:#52525b;">회원이 보낸 크래시 제보</td>
             <td style="padding:7px 0;border-bottom:1px solid #ececef;font-size:13px;font-weight:700;color:${health.crashColor};text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(health.crashLabel)}</td>
           </tr>
           <tr>
@@ -790,7 +791,7 @@ export function renderDailyDigestEmail({
 
   // Case 1: 0 new reports -> 1-screen daily health summary (Founder Choice #4)
   if (total === 0) {
-    const subject = `[iNVTRY CBT] ${dateKst} 오전 8시 브리핑 · 신규 제보 0건${health.crashCount24h === 0 ? ' (정상)' : ''}`;
+    const subject = `[iNVTRY CBT] ${dateKst} 오전 8시 브리핑 · 신규 제보 0건`;
     const title = '이번 집계에 신규 제보가 없습니다. / No new reports in this batch.';
     const lead = health.crashLabel;
 
@@ -801,7 +802,7 @@ export function renderDailyDigestEmail({
           <div class="text-primary" style="font-size:20px;font-weight:700;color:#111114;font-variant-numeric:tabular-nums;">0건</div>
         </td>
         <td class="kpi-cell" width="25%" style="padding:12px 10px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
-          <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">크래시</div>
+          <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">크래시 제보</div>
           <div style="font-size:20px;font-weight:700;color:${health.crashColor};font-variant-numeric:tabular-nums;">${health.crashCount24h}건</div>
         </td>
         <td class="kpi-cell" width="25%" style="padding:12px 10px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
@@ -833,7 +834,7 @@ export function renderDailyDigestEmail({
       lead,
       '',
       '[전일 CBT 헬스 & AI 비용 가드 요약]',
-      `- 서버 상태: ${health.crashLabel}`,
+      `- ${health.crashLabel}`,
       `- 신규 제보: 0건`,
       `- 최근 24시간 활성 테스터: ${health.activeTesters24h}명`,
       `- 전일 AI 총 호출량: ${health.aiUsage.totalCalls}회 (이용자 ${health.aiUsage.uniqueUsers}명 · 1인 평균 ${health.aiUsage.avgCallsPerUser}회)`,
@@ -875,7 +876,7 @@ export function renderDailyDigestEmail({
         <div class="text-muted" style="font-size:10px;color:#71717a;margin-top:2px;font-variant-numeric:tabular-nums;">PR ${resolvedPrItems.length}건</div>
       </td>
       <td class="kpi-cell" width="20%" style="padding:11px 6px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
-        <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">크래시</div>
+        <div class="text-muted" style="font-size:11px;color:#71717a;margin-bottom:4px;">크래시 제보</div>
         <div style="font-size:18px;font-weight:700;color:${health.crashColor};font-variant-numeric:tabular-nums;">${health.crashCount24h}건</div>
       </td>
       <td class="kpi-cell" width="20%" style="padding:11px 6px;background:#fafafa;border:1px solid #e4e4e7;border-radius:10px;text-align:center;">
@@ -930,7 +931,7 @@ export function renderDailyDigestEmail({
     title,
     lead,
     '',
-    `[한눈에 보는 요약] 신규 ${total}건 | 대표님 확인 ${founderCount}건 | 안티 처리·PR ${agentCount}건 (PR ${resolvedPrItems.length}건) | 크래시 ${health.crashCount24h}건 | AI 호출 ${health.aiUsage.totalCalls}회`,
+    `[한눈에 보는 요약] 신규 ${total}건 | 대표님 확인 ${founderCount}건 | 안티 처리·PR ${agentCount}건 (PR ${resolvedPrItems.length}건) | 크래시 제보 ${health.crashCount24h}건 | AI 호출 ${health.aiUsage.totalCalls}회`,
     '',
     `[대표님 확인·결정 필요 항목 (${founderCount}건)]`,
   ];
@@ -1012,7 +1013,7 @@ export function renderDailyDigestEmail({
   textLines.push(
     '',
     '[전일 CBT 헬스 & AI 비용 가드 요약]',
-    `- 서버 상태: ${health.crashLabel}`,
+    `- ${health.crashLabel}`,
     `- 활성 테스터: ${health.activeTesters24h}명`,
     `- AI 총 호출량: ${health.aiUsage.totalCalls}회 (이용자 ${health.aiUsage.uniqueUsers}명 · 1인 평균 ${health.aiUsage.avgCallsPerUser}회)`,
     `- 가상 피팅 (vton_synthesize): ${health.aiUsage.vtonCalls}회`,
