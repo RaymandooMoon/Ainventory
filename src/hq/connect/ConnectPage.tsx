@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { HQ_COPY, resolveHqLang } from '../hqCopy.ts';
 import type { HqLang } from '../hqCopy.ts';
 import { HQ_CLIENT_BRAND } from '../hqBrand.ts';
 import { AvatarCastingStudio } from '../studio/AvatarCastingStudio.tsx';
 import { CastingCommitError, commitMooncrewLineup } from '../studio/avatarCastingApi.ts';
 import { buildInitialMooncrewSlots, type CastingSlot } from '../studio/avatarCastingModel.ts';
+import { scheduleReportExpiry, startConnectPolling } from './connectPolling.ts';
 import { buildConnectSnippets } from './connectSnippets.ts';
 import { signupNoticeFor } from './signupNotice.ts';
 import type { ConnectSnippet, ConnectToolId } from './connectSnippets.ts';
@@ -34,10 +35,11 @@ interface SnippetMark {
   token: string;
 }
 
-const HELLO_POLL_MS = 10_000;
-
 function AgentCard({ agent, lang }: { agent: HqAgentSummary; lang: HqLang }) {
   const t = HQ_COPY[lang];
+  const [, refreshBadge] = useReducer((tick: number) => tick + 1, 0);
+  const updatedAt = agent.reportedStatus?.updatedAt;
+  useEffect(() => scheduleReportExpiry(updatedAt, refreshBadge), [updatedAt]);
   const badge: ConnectAgentBadge = resolveAgentStatus(agent);
   const badgeLabels: Readonly<Record<ConnectAgentBadge, string>> = {
     working: t.legendWorking,
@@ -76,7 +78,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const [refreshError, setRefreshError] = useState(false);
   const [keyError, setKeyError] = useState(false);
   const [tool, setTool] = useState<ConnectToolId>('claude-code');
-  const [studioOpen, setStudioOpen] = useState(false);
+  const [initialCastingSlots, setInitialCastingSlots] = useState<CastingSlot[] | null>(null);
 
   const mountedRef = useRef(true);
   const stateRef = useRef<HqLoadState | null>(null);
@@ -106,7 +108,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       setOpenedSnippet(null);
       setCopyFailedSnippet(null);
       setKeyError(false);
-      setStudioOpen(false);
+      setInitialCastingSlots(null);
     }
     stateRef.current = next;
     setState(next);
@@ -137,11 +139,6 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
     activeKeyRef.current = activeKey;
   }, [state, agent, activeKey]);
 
-  const initialCastingSlots = useMemo(
-    () => (state?.kind === 'ready' ? buildInitialMooncrewSlots(state.agents) : []),
-    [state]
-  );
-
   const handleCommitLineup = useCallback(
     async (slots: readonly CastingSlot[]) => {
       if (state?.kind !== 'ready') return [];
@@ -171,14 +168,11 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
   const opened = Boolean(activeKey && openedSnippet && openedSnippet.tool === tool && openedSnippet.token === activeKey.token);
   const copyFailed = Boolean(activeKey && copyFailedSnippet && copyFailedSnippet.tool === tool && copyFailedSnippet.token === activeKey.token);
   const quest = buildConnectQuest({ tool, pasted: copied || opened, agent: agent ?? null });
-  const waitingForHello = Boolean(activeKey && agent && !agentHasCheckedIn(agent));
-
-  // After the key is out, look for the AI's first check-in so step 3 ticks by itself.
+  const canPoll = Boolean(agent);
+  const waitingForHello = !agentHasCheckedIn(agent);
   useEffect(() => {
-    if (!waitingForHello) return undefined;
-    const timer = setInterval(() => void reloadConnect(), HELLO_POLL_MS);
-    return () => clearInterval(timer);
-  }, [waitingForHello, reloadConnect]);
+    if (canPoll) return startConnectPolling(document, waitingForHello, reloadConnect);
+  }, [canPoll, waitingForHello, reloadConnect]);
 
   const requestKey = async () => {
     if (state?.kind !== 'ready' || !agent || keyInFlightRef.current || copyingCountRef.current > 0) return;
@@ -194,6 +188,12 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       if (!mountedRef.current || keyRequestSeqRef.current !== requestSeq || activeAgentIdRef.current !== targetAgentId) {
         return;
       }
+      // Discard reads started before issuance so they cannot restore the old check-in.
+      refreshSeqRef.current += 1;
+      setState((prev) => prev?.kind === 'ready' ? {
+        ...prev,
+        agents: prev.agents.map((a) => a.id === targetAgentId ? { ...a, checkedInWithCurrentKey: false, reportedStatus: null } : a),
+      } : prev);
       const nextKey: IssuedKey = { ...issued, agentId: targetAgentId };
       activeKeyRef.current = nextKey;
       setKey(nextKey);
@@ -380,21 +380,21 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
             type="button"
             className={agent ? 'hq-connect-btn is-ghost' : 'hq-connect-btn'}
             data-testid="hq-open-casting-studio"
-            onClick={() => setStudioOpen(true)}
+            onClick={() => setInitialCastingSlots(buildInitialMooncrewSlots(agents))}
           >
             {agent ? t.openCastingStudio : t.firstHireCta}
           </button>
           <a className="hq-connect-btn is-ghost" href="/dev-slice/?source=mooncrew" data-testid="hq-connect-office">{t.openOffice}</a>
         </div>
       ) : null}
-      {studioOpen && state?.kind === 'ready' ? (
+      {initialCastingSlots && state?.kind === 'ready' ? (
         <AvatarCastingStudio
           mode="mooncrew"
           lang={lang}
           initialSlots={initialCastingSlots}
           showConnectStepAfterCommit
           onCommit={handleCommitLineup}
-          onClose={() => setStudioOpen(false)}
+          onClose={() => setInitialCastingSlots(null)}
         />
       ) : null}
       <nav className="hq-connect-legal" aria-label={`${t.privacy} · ${t.terms}`}>

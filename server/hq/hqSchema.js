@@ -191,6 +191,8 @@ const HQ_SCHEMA_SQL = `
 
 /** Columns added after their table first shipped. */
 const ADDED_COLUMNS = Object.freeze([
+  // What arrived with this key: 'none', 'report' or 'status'. NULL: made before this was recorded.
+  ['hq_agent_tokens', 'report_state TEXT'],
   ['hq_connector_credentials', 'last_error TEXT'],
   ['hq_connector_credentials', 'last_error_at TEXT'],
   ['hq_maintenance_state', 'claim_token TEXT'],
