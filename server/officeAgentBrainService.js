@@ -15,6 +15,7 @@
 
 import { GoogleGenAI, Type } from '@google/genai';
 import { recordGeminiUsage } from './geminiUsageTelemetry.js';
+import { AIN_TALK_PRIVATE_SET } from './officePrivateItems.js';
 
 export const ALLOWED_AGENT_BRAIN_MODELS = [
   {
@@ -219,6 +220,21 @@ function cleanText(raw, maxLen = 120) {
     .slice(0, maxLen);
 }
 
+/** Said in place of the names: none are missing, or this snapshot only has the count. */
+function noSecretNames(snapshot) {
+  return snapshot?.secrets?.pendingP0Count > 0 ? '항목 이름은 비공개, 이름을 묻는 말에는 비공개라고 답하세요' : '없음';
+}
+
+/** Prompt block for a tenant whose project files and reports are not on this server. */
+function unlinkedProjectBlock(snapshot, focus) {
+  return [
+    `[실제 프로젝트 라이브 현황: 이 회사에 연결된 프로젝트 자료 없음]`,
+    `- 파일·시크릿·Stitch·CBT는 읽지 못했습니다. 파일 경로나 수치를 만들지 말고, 물으면 확인 전이라고 답하세요. targetRef는 빈 문자열("")로 두세요.`,
+    `- 내 담당 핵심 실무 요약: ${focus?.briefKo || '전사 운영 점검'}`,
+    `- 실시간 운영 큐: 결재 대기 ${snapshot.liveOps?.pendingApprovalsCount ?? 0}건, 명령 큐 ${snapshot.liveOps?.pendingCommandsCount ?? 0}건`,
+  ].join('\n');
+}
+
 export function sanitizeBrainModelId(modelId, fallback = 'gemini-4-hydrogen') {
   const candidate = String(modelId || '').trim();
   return ALLOWED_MODEL_SET.has(candidate) ? candidate : fallback;
@@ -296,13 +312,20 @@ export function createAgentBrainRegistry() {
     return next;
   }
 
-  function getMemory(tenantId, agentId) {
-    const key = `${tenantId}:${agentId}`;
-    return memoryByTenantAgent.get(key) || [];
+  /** What an agent did in a private room is kept under its own key. */
+  const memoryKey = (tenantId, agentId, isPrivate) => `${tenantId}:${agentId}${isPrivate ? ':private' : ''}`;
+
+  /** `publicOnly`: for an answer that lands in a public place, leave out what came from private rooms. */
+  function getMemory(tenantId, agentId, { publicOnly = false } = {}) {
+    const open = memoryByTenantAgent.get(memoryKey(tenantId, agentId, false)) || [];
+    if (publicOnly) return open;
+    const hidden = memoryByTenantAgent.get(memoryKey(tenantId, agentId, true)) || [];
+    return [...hidden, ...open].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 10);
   }
 
   function pushMemory(tenantId, agentId, entry) {
-    const key = `${tenantId}:${agentId}`;
+    // AIN Talk writes its room as the zone.
+    const key = memoryKey(tenantId, agentId, AIN_TALK_PRIVATE_SET.has(entry.targetZone));
     const prev = memoryByTenantAgent.get(key) || [];
     const next = [
       {
@@ -319,7 +342,7 @@ export function createAgentBrainRegistry() {
       ...prev,
     ].slice(0, 10);
     memoryByTenantAgent.set(key, next);
-    return next;
+    return getMemory(tenantId, agentId);
   }
 
   function checkRateLimit(tenantId) {
@@ -457,7 +480,8 @@ export function createAgentBrainRegistry() {
           `${p.nickname}(${p.role}, room=${p.roomId}, act=${p.activity}, pos=(${Number(p.u || 0.5).toFixed(2)},${Number(p.v || 0.5).toFixed(2)}))`
       )
       .join('; ');
-    const memSummary = memory
+    // What an agent decides on its own is public, so it never recalls a private room.
+    const memSummary = getMemory(tenantId, agentId, { publicOnly: true })
       .slice(0, 6)
       .map((m) => `[${m.action}${m.targetZone ? `@${m.targetZone}` : ''}] ${m.thought || m.speech}`)
       .join(' | ');
@@ -488,12 +512,14 @@ export function createAgentBrainRegistry() {
       .slice(0, 4)
       .map((s) => s.key)
       .join(', ');
-    const projectContextBlock = projectSnapshot
+    const projectContextBlock = projectSnapshot?.linked === false
+      ? unlinkedProjectBlock(projectSnapshot, roleFocus)
+      : projectSnapshot
       ? [
           `[실제 프로젝트 라이브 현황: ${projectSnapshot.project?.name || 'ainventory'} v${projectSnapshot.project?.version || '0.1.0'}]`,
           `- 내 담당 핵심 실무 요약: ${roleFocus?.briefKo || '전사 운영 점검'}`,
           `- 최근 수정된 실제 파일: ${recentFilesList || '없음'}`,
-          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): 준비율 ${projectSnapshot.secrets?.readinessPct ?? 0}%, P0 미등록 ${projectSnapshot.secrets?.pendingP0Count ?? 0}건 (${p0SecretKeys || '없음'})`,
+          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): 준비율 ${projectSnapshot.secrets?.readinessPct ?? 0}%, P0 미등록 ${projectSnapshot.secrets?.pendingP0Count ?? 0}건 (${p0SecretKeys || noSecretNames(projectSnapshot)})`,
           `- Google Stitch(.stitch/metadata.json): 스크린 ${projectSnapshot.stitch?.screenCount ?? 0}개, DESIGN.md=${projectSnapshot.stitch?.hasDesignMd ? '존재' : '없음'}, UPM 플로우 ${projectSnapshot.upm?.flowCount ?? 0}개`,
           `- 실시간 운영 큐: 결재 대기 ${projectSnapshot.liveOps?.pendingApprovalsCount ?? 0}건, Antigravity 명령 큐 ${projectSnapshot.liveOps?.pendingCommandsCount ?? 0}건, CBT 오픈 ${projectSnapshot.cbt?.openCount ?? 0}건`,
         ].join('\n')
@@ -671,7 +697,7 @@ export function createAgentBrainRegistry() {
     const profiles = getProfiles(tenantId);
     const profile = profiles[agentId] || updateProfile(tenantId, agentId, {});
     const modelId = overrideModelId ? sanitizeBrainModelId(overrideModelId, profile.modelId) : profile.modelId;
-    const memory = getMemory(tenantId, agentId);
+    const memory = getMemory(tenantId, agentId, { publicOnly: !AIN_TALK_PRIVATE_SET.has(roomId) });
 
     const ai = resolveServerGenAiClient(geminiClient);
     if (!ai) {
@@ -721,12 +747,14 @@ export function createAgentBrainRegistry() {
       .map((a) => `${a.agentName}(${a.action}): ${cleanText(a.meaningKo || '', 70)} [${a.targetRef || a.projectArea || ''}]`)
       .join('\n');
 
-    const projectBlock = projectSnapshot
+    const projectBlock = projectSnapshot?.linked === false
+      ? `\n${unlinkedProjectBlock(projectSnapshot, projectSnapshot.executiveFocus?.[agentId])}`
+      : projectSnapshot
       ? [
           `\n[실제 프로젝트 실시간 데이터: ${projectSnapshot.project?.name || 'ainventory'} v${projectSnapshot.project?.version || '0.1.0'}]`,
           `- 워크스페이스 추적 파일: 총 ${projectSnapshot.workspace?.totalTrackedFiles ?? 0}개 (src ${projectSnapshot.workspace?.fileCounts?.src ?? 0}, server ${projectSnapshot.workspace?.fileCounts?.server ?? 0}, tests ${projectSnapshot.workspace?.fileCounts?.tests ?? 0})`,
           `- 최근 수정 파일 Top 6: ${recentFilesSummary || '없음'}`,
-          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): 총 ${projectSnapshot.secrets?.total ?? 0}개 중 ${projectSnapshot.secrets?.registered ?? 0}개 등록 (${projectSnapshot.secrets?.readinessPct ?? 0}%), 미등록 P0 ${projectSnapshot.secrets?.pendingP0Count ?? 0}건: ${p0SecretList || '없음'}`,
+          `- 운영 시크릿 체크리스트(docs/PRODUCTION_SECRETS_CHECKLIST.json): 총 ${projectSnapshot.secrets?.total ?? 0}개 중 ${projectSnapshot.secrets?.registered ?? 0}개 등록 (${projectSnapshot.secrets?.readinessPct ?? 0}%), 미등록 P0 ${projectSnapshot.secrets?.pendingP0Count ?? 0}건: ${p0SecretList || noSecretNames(projectSnapshot)}`,
           `- Stitch 디자인(.stitch/metadata.json): 스크린 ${projectSnapshot.stitch?.screenCount ?? 0}개, DESIGN.md=${projectSnapshot.stitch?.hasDesignMd ? 'OK' : '없음'}, UPM 플로우 ${projectSnapshot.upm?.flowCount ?? 0}개`,
           `- 실시간 운영 현황: 결재 대기 ${projectSnapshot.liveOps?.pendingApprovalsCount ?? 0}건, 명령 큐 ${projectSnapshot.liveOps?.pendingCommandsCount ?? 0}건, CBT 오픈 ${projectSnapshot.cbt?.openCount ?? 0}건`,
         ].join('\n')
