@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties 
 import {
   buildGlassMaskSvgUrl,
   collectPaneMaskRects,
+  createPaneMaskWatcher,
   selectWeatherParticleLayout,
 } from '../../utils/weatherParticleLayout.ts';
 import {
@@ -62,42 +63,39 @@ const WeatherGlassDecorator = memo(function WeatherGlassDecorator({
     }
 
     let cancelled = false;
+    let measureRafId = 0;
     const measure = () => {
-      if (cancelled) return;
+      if (cancelled || !watcher.consumeDirty(host)) return;
       const hostRect = host.getBoundingClientRect();
       const rects = collectPaneMaskRects(host);
       const next = buildGlassMaskSvgUrl(hostRect.width, hostRect.height, rects);
       setMaskUrl((prev) => (prev === next ? prev : next));
     };
-
-    measure();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
-    ro?.observe(host);
-    const mo =
-      typeof MutationObserver !== 'undefined'
-        ? new MutationObserver((records) => {
-            const own = rootRef.current;
-            const relevant = records.some(
-              (rec) => !own || (rec.target !== own && !own.contains(rec.target))
-            );
-            if (relevant) measure();
-          })
-        : null;
-    mo?.observe(host, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['class', 'data-active', 'aria-current'],
+    const scheduleMeasure = () => {
+      if (cancelled || measureRafId) return;
+      measureRafId = window.requestAnimationFrame(() => {
+        measureRafId = 0;
+        measure();
+      });
+    };
+    const watcher = createPaneMaskWatcher({
+      onDirty: scheduleMeasure,
     });
-    window.addEventListener('resize', measure, { passive: true });
-    document.fonts?.ready?.then(measure).catch(() => {});
+    watcher.register(host);
+    measure();
+    const onResize = () => {
+      watcher.markDirty(host);
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) watcher.markDirty(host);
+    }).catch(() => {});
 
     return () => {
       cancelled = true;
-      ro?.disconnect();
-      mo?.disconnect();
-      window.removeEventListener('resize', measure);
+      if (measureRafId) window.cancelAnimationFrame(measureRafId);
+      watcher.disconnect();
+      window.removeEventListener('resize', onResize);
     };
   }, [shouldMeasureMask]);
 

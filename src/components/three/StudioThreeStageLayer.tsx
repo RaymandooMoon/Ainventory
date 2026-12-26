@@ -46,6 +46,10 @@ import {
   resolveStageWeatherProfile,
   resolveWeatherDeviceTier,
 } from '../../utils/weatherParticleLayout.ts';
+import {
+  prefersReducedMotion,
+  subscribeReducedMotion,
+} from '../../utils/reducedMotion.ts';
 import { subscribeWeatherSurface } from '../../utils/weatherSurfaceTheme.ts';
 
 export interface StudioThreeStageLayerProps {
@@ -830,10 +834,8 @@ export default function StudioThreeStageLayer({
       let baseKeyIntensity = 1.45;
       let baseHemiIntensity = 0.85;
       let lastTimeSec = performance.now() * 0.001;
-      const reducedMotionMq =
-        typeof window !== 'undefined'
-          ? window.matchMedia?.('(prefers-reduced-motion: reduce)')
-          : null;
+      let reducedMotion = prefersReducedMotion();
+      let docHidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
 
       const cancelScheduledFrames = () => {
         if (rafId) {
@@ -854,7 +856,7 @@ export default function StudioThreeStageLayer({
         const p = propsRef.current;
         const lf = p.lightingFrame;
         const isDark = p.theme === 'dark';
-        const prefersReduced = Boolean(reducedMotionMq?.matches);
+        const prefersReduced = reducedMotion;
 
         const weatherEffectsOff = Boolean(p.suppressWeatherEffects);
         const liveSurface =
@@ -890,9 +892,10 @@ export default function StudioThreeStageLayer({
         _targetHazeColor.setHex(lf.hazeHex);
         _targetGoboColor.setHex(lf.goboHex);
 
-        const blend = isSoftwareGl ? 1 : 1 - Math.exp(-6.5 * dt);
+        const snapImmediate = isSoftwareGl || prefersReduced;
+        const blend = snapImmediate ? 1 : 1 - Math.exp(-6.5 * dt);
         keyLight.color.lerp(_targetKeyColor, blend);
-        baseKeyIntensity = isSoftwareGl
+        baseKeyIntensity = snapImmediate
           ? lf.keyIntensity
           : THREE.MathUtils.damp(baseKeyIntensity, lf.keyIntensity, 7, dt);
         keyLight.intensity = baseKeyIntensity + lightningFlash * 2.15;
@@ -900,14 +903,14 @@ export default function StudioThreeStageLayer({
           keyLight.color.lerp(_lightningColor, Math.min(0.85, lightningFlash * 0.85));
         }
         keyLight.position.set(
-          isSoftwareGl ? lf.keyPosX : THREE.MathUtils.damp(keyLight.position.x, lf.keyPosX, 6, dt),
-          isSoftwareGl ? lf.keyPosY : THREE.MathUtils.damp(keyLight.position.y, lf.keyPosY, 6, dt),
-          isSoftwareGl ? lf.keyPosZ : THREE.MathUtils.damp(keyLight.position.z, lf.keyPosZ, 6, dt)
+          snapImmediate ? lf.keyPosX : THREE.MathUtils.damp(keyLight.position.x, lf.keyPosX, 6, dt),
+          snapImmediate ? lf.keyPosY : THREE.MathUtils.damp(keyLight.position.y, lf.keyPosY, 6, dt),
+          snapImmediate ? lf.keyPosZ : THREE.MathUtils.damp(keyLight.position.z, lf.keyPosZ, 6, dt)
         );
 
         hemiLight.color.lerp(_targetSkyColor, blend);
         hemiLight.groundColor.lerp(_targetGroundColor, blend);
-        baseHemiIntensity = isSoftwareGl
+        baseHemiIntensity = snapImmediate
           ? lf.hemiIntensity
           : THREE.MathUtils.damp(baseHemiIntensity, lf.hemiIntensity, 7, dt);
         hemiLight.intensity = baseHemiIntensity + lightningFlash * 1.25;
@@ -926,9 +929,10 @@ export default function StudioThreeStageLayer({
         const targetYawRad = THREE.MathUtils.degToRad(
           THREE.MathUtils.clamp(p.angleScrollDeg || 0, -180, 180) * 0.12
         );
-        currentYawRad = isSoftwareGl
-          ? targetYawRad
-          : THREE.MathUtils.damp(currentYawRad, targetYawRad, 7.5, dt);
+        currentYawRad =
+          isSoftwareGl || prefersReduced
+            ? targetYawRad
+            : THREE.MathUtils.damp(currentYawRad, targetYawRad, 7.5, dt);
         const camPosZ = 4.55;
         const camPosY = 1.42;
         const floorCal = computeThreeCameraLookAtForSolePct({
@@ -1404,7 +1408,7 @@ export default function StudioThreeStageLayer({
       };
 
       const tickLoop = () => {
-        if (disposed || contextLost || propsRef.current.paused) {
+        if (disposed || contextLost || propsRef.current.paused || docHidden || reducedMotion) {
           loopRunning = false;
           return;
         }
@@ -1423,7 +1427,7 @@ export default function StudioThreeStageLayer({
       };
 
       const requestRender = () => {
-        if (disposed || contextLost || propsRef.current.paused) return;
+        if (disposed || contextLost || propsRef.current.paused || docHidden) return;
         if (loopRunning) return;
         if (renderBusy) {
           renderDirty = true;
@@ -1432,7 +1436,7 @@ export default function StudioThreeStageLayer({
         renderBusy = true;
         rafId = requestAnimationFrame(() => {
           rafId = 0;
-          if (disposed || contextLost || propsRef.current.paused) {
+          if (disposed || contextLost || propsRef.current.paused || docHidden) {
             renderBusy = false;
             return;
           }
@@ -1446,7 +1450,7 @@ export default function StudioThreeStageLayer({
 
           const finishOneShot = () => {
             renderBusy = false;
-            if (disposed || contextLost || propsRef.current.paused) return;
+            if (disposed || contextLost || propsRef.current.paused || docHidden) return;
             if (shouldLoop) {
               loopRunning = true;
               if (isSoftwareGl) {
@@ -1571,7 +1575,7 @@ export default function StudioThreeStageLayer({
       syncFloorMegascansPreset(propsRef.current.stageBackgroundId, propsRef.current.isOutdoor);
 
       triggerWakeRef.current = () => {
-        if (propsRef.current.paused) {
+        if (propsRef.current.paused || docHidden) {
           cancelScheduledFrames();
           return;
         }
@@ -1592,6 +1596,29 @@ export default function StudioThreeStageLayer({
         typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
       resizeObserver?.observe(container);
 
+      const onVisibilityChange = () => {
+        docHidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
+        if (docHidden) {
+          cancelScheduledFrames();
+        } else if (!disposed && !contextLost && !propsRef.current.paused) {
+          lastTimeSec = performance.now() * 0.001;
+          requestRender();
+        }
+      };
+
+      const unsubscribeReducedMotion = subscribeReducedMotion((nextReduced) => {
+        reducedMotion = nextReduced;
+        if (disposed || contextLost) return;
+        cancelScheduledFrames();
+        if (nextReduced) {
+          stepScene(performance.now() * 0.001);
+          renderer.render(scene, camera);
+        } else if (!propsRef.current.paused && !docHidden) {
+          lastTimeSec = performance.now() * 0.001;
+          requestRender();
+        }
+      });
+
       const onContextLost = (ev: Event) => {
         ev.preventDefault();
         contextLost = true;
@@ -1602,7 +1629,9 @@ export default function StudioThreeStageLayer({
         contextLost = false;
         onWebGlAvailabilityChangeRef.current?.(true);
         lastTimeSec = performance.now() * 0.001;
-        requestRender();
+        if (!propsRef.current.paused && !docHidden) {
+          requestRender();
+        }
       };
       const onBeforeScreenshot = () => {
         if (disposed || contextLost) return;
@@ -1618,8 +1647,9 @@ export default function StudioThreeStageLayer({
       canvas.addEventListener('webglcontextlost', onContextLost, false);
       canvas.addEventListener('webglcontextrestored', onContextRestored, false);
       window.addEventListener('ainvtry:before-screenshot', onBeforeScreenshot);
+      document.addEventListener('visibilitychange', onVisibilityChange);
 
-      if (!propsRef.current.paused) {
+      if (!propsRef.current.paused && !docHidden) {
         requestRender();
       }
 
@@ -1628,6 +1658,8 @@ export default function StudioThreeStageLayer({
         triggerWakeRef.current = null;
         syncCutoutTexRef.current = null;
         syncFloorPresetRef.current = null;
+        unsubscribeReducedMotion();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         cancelScheduledFrames();
         resizeObserver?.disconnect();
         canvas.removeEventListener('webglcontextlost', onContextLost, false);

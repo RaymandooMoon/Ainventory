@@ -627,3 +627,166 @@ export function buildGlassMaskSvgUrl(
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'><defs><mask id='m'><rect width='${w}' height='${h}' fill='white'/>${holes}</mask></defs><rect width='${w}' height='${h}' fill='white' mask='url(%23m)'/></svg>`;
   return `url("data:image/svg+xml,${svg}")`;
 }
+
+export const PANE_MASK_ATTRIBUTE_FILTER: readonly string[] = [
+  'class',
+  'style',
+  'hidden',
+  'aria-selected',
+];
+
+interface MutationRecordLike {
+  readonly target: Node | null;
+}
+
+interface MutationObserverLike {
+  observe(target: Node, options: MutationObserverInit): void;
+  disconnect(): void;
+}
+
+interface ResizeObserverEntryLike {
+  readonly target: Element;
+}
+
+interface ResizeObserverLike {
+  observe(target: Element): void;
+  unobserve(target: Element): void;
+  disconnect(): void;
+}
+
+export interface PaneMaskWatcherOptions {
+  readonly onDirty?: (pane: HTMLElement) => void;
+  readonly isIgnoredTarget?: (pane: HTMLElement, target: Node | null) => boolean;
+  readonly MutationObserverCtor?: new (
+    callback: (records: MutationRecordLike[]) => void
+  ) => MutationObserverLike;
+  readonly ResizeObserverCtor?: new (
+    callback: (entries: ResizeObserverEntryLike[]) => void
+  ) => ResizeObserverLike;
+}
+
+export interface PaneMaskWatcher {
+  register(pane: HTMLElement): void;
+  unregister(pane: HTMLElement): void;
+  markDirty(pane: HTMLElement): void;
+  markAllDirty(): void;
+  isDirty(pane: HTMLElement): boolean;
+  consumeDirty(pane: HTMLElement): boolean;
+  has(pane: HTMLElement): boolean;
+  disconnect(): void;
+}
+
+function defaultIgnoreDecoratorTarget(_pane: HTMLElement, target: Node | null): boolean {
+  if (!target) return false;
+  const el =
+    target.nodeType === 1
+      ? (target as Element)
+      : (target as { parentElement?: Element | null }).parentElement ?? null;
+  if (!el || typeof el.closest !== 'function') return false;
+  return Boolean(el.closest('.wg-decorator'));
+}
+
+/**
+ * Watches each registered glass pane for DOM, text, attribute, resize, and transitionend changes.
+ * Marks only the affected pane dirty so mask boxes are re-measured at most once per frame.
+ */
+export function createPaneMaskWatcher(options: PaneMaskWatcherOptions = {}): PaneMaskWatcher {
+  const MoCtor =
+    options.MutationObserverCtor ??
+    (typeof MutationObserver !== 'undefined'
+      ? (MutationObserver as unknown as new (
+          callback: (records: MutationRecordLike[]) => void
+        ) => MutationObserverLike)
+      : undefined);
+  const RoCtor =
+    options.ResizeObserverCtor ??
+    (typeof ResizeObserver !== 'undefined'
+      ? (ResizeObserver as unknown as new (
+          callback: (entries: ResizeObserverEntryLike[]) => void
+        ) => ResizeObserverLike)
+      : undefined);
+  const isIgnored = options.isIgnoredTarget ?? defaultIgnoreDecoratorTarget;
+
+  const entries = new Map<
+    HTMLElement,
+    { mo: MutationObserverLike | null; onTransitionEnd: () => void }
+  >();
+  const dirty = new Set<HTMLElement>();
+
+  const markDirty = (pane: HTMLElement) => {
+    if (!entries.has(pane)) return;
+    dirty.add(pane);
+    options.onDirty?.(pane);
+  };
+
+  const ro = RoCtor
+    ? new RoCtor((resizeEntries) => {
+        for (const entry of resizeEntries) {
+          markDirty(entry.target as HTMLElement);
+        }
+      })
+    : null;
+
+  return {
+    register(pane: HTMLElement) {
+      if (entries.has(pane)) return;
+      const onTransitionEnd = () => {
+        markDirty(pane);
+      };
+      const mo = MoCtor
+        ? new MoCtor((records) => {
+            const relevant = records.some((rec) => !isIgnored(pane, rec.target));
+            if (relevant) {
+              markDirty(pane);
+            }
+          })
+        : null;
+      entries.set(pane, { mo, onTransitionEnd });
+      dirty.add(pane);
+      mo?.observe(pane, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [...PANE_MASK_ATTRIBUTE_FILTER],
+      });
+      ro?.observe(pane);
+      pane.addEventListener?.('transitionend', onTransitionEnd);
+    },
+    unregister(pane: HTMLElement) {
+      const rec = entries.get(pane);
+      if (!rec) return;
+      rec.mo?.disconnect();
+      ro?.unobserve(pane);
+      pane.removeEventListener?.('transitionend', rec.onTransitionEnd);
+      entries.delete(pane);
+      dirty.delete(pane);
+    },
+    markDirty,
+    markAllDirty() {
+      for (const pane of entries.keys()) {
+        dirty.add(pane);
+        options.onDirty?.(pane);
+      }
+    },
+    isDirty(pane: HTMLElement) {
+      return dirty.has(pane);
+    },
+    consumeDirty(pane: HTMLElement) {
+      return dirty.delete(pane);
+    },
+    has(pane: HTMLElement) {
+      return entries.has(pane);
+    },
+    disconnect() {
+      for (const [pane, rec] of entries) {
+        rec.mo?.disconnect();
+        ro?.unobserve(pane);
+        pane.removeEventListener?.('transitionend', rec.onTransitionEnd);
+      }
+      ro?.disconnect();
+      entries.clear();
+      dirty.clear();
+    },
+  };
+}

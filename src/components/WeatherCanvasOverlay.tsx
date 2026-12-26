@@ -12,6 +12,11 @@ import {
   resolveWeatherDeviceTier,
   type StageWeatherInput,
 } from '../utils/weatherParticleLayout.ts';
+import {
+  createMotionLoopGate,
+  prefersReducedMotion,
+  subscribeReducedMotion,
+} from '../utils/reducedMotion.ts';
 
 export type WeatherCanvasOverlayMode = OverlayWeatherMode;
 
@@ -161,10 +166,6 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
     let width = Math.max(1, Math.min(2048, container.clientWidth || 380));
     let height = Math.max(1, Math.min(2048, container.clientHeight || 480));
     let dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2);
-    const reducedMotionMq =
-      typeof window !== 'undefined'
-        ? window.matchMedia?.('(prefers-reduced-motion: reduce)')
-        : null;
     const deviceTier = resolveWeatherDeviceTier({
       hardwareConcurrency:
         typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : null,
@@ -491,12 +492,19 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       spawnBreathBurst();
     }
 
+    let disposed = false;
+    let isVisibleInViewport = true;
     let rafId = 0;
-    let isPaused = typeof document !== 'undefined' && document.hidden;
     let lastTs = performance.now();
-    let elapsedSec = reducedMotionMq?.matches ? 1.25 : 0;
+    let elapsedSec = prefersReducedMotion() ? 1.25 : 0;
     let breathTimerSec = 0;
     let rippleEnsureTimerSec = 0;
+
+    const canAnimateNow = () =>
+      !disposed &&
+      isAnimatedWeather &&
+      !(typeof document !== 'undefined' && document.hidden) &&
+      isVisibleInViewport;
 
     const drawColdwaveFrostVignette = () => {
       // Top & bottom icy frost edge wash leaving center model 100% clear
@@ -550,13 +558,19 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
       }
     };
 
-    const renderFrame = (now: number) => {
-      const prefersReduced = Boolean(reducedMotionMq?.matches);
-      if (isPaused && !prefersReduced) return;
-      const dt = prefersReduced ? 0 : Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+    const renderFrame = (now: number, stillFrame = false) => {
+      if (disposed) return;
+      if (!stillFrame) {
+        rafId = 0;
+        if (!canAnimateNow() || motionGate.isReduced()) {
+          motionGate.notifyLoopStopped();
+          return;
+        }
+      }
+      const dt = stillFrame ? 0 : Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
-      if (!prefersReduced) elapsedSec += dt;
-      const frameScale = prefersReduced ? 0 : dt * 60;
+      if (!stillFrame) elapsedSec += dt;
+      const frameScale = stillFrame ? 0 : dt * 60;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -1219,32 +1233,39 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
         ctx.restore();
       }
 
-      if (isAnimatedWeather && !prefersReduced) {
-        rafId = window.requestAnimationFrame(renderFrame);
+      if (!stillFrame && canAnimateNow() && !motionGate.isReduced() && !rafId) {
+        rafId = window.requestAnimationFrame((nextNow) => renderFrame(nextNow, false));
+      } else if (!stillFrame) {
+        motionGate.notifyLoopStopped();
       }
     };
 
-    let isVisibleInViewport = true;
-    const syncPauseState = () => {
-      const nextPaused = (typeof document !== 'undefined' && document.hidden) || !isVisibleInViewport;
-      if (nextPaused) {
-        isPaused = true;
+    const motionGate = createMotionLoopGate({
+      isReduced: prefersReducedMotion(),
+      canAnimate: canAnimateNow,
+      drawStill: () => {
+        if (elapsedSec <= 0) elapsedSec = 1.25;
+        renderFrame(lastTs, true);
+      },
+      startLoop: () => {
+        if (rafId || disposed) return;
+        lastTs = performance.now();
+        rafId = window.requestAnimationFrame((nextNow) => renderFrame(nextNow, false));
+      },
+      stopLoop: () => {
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
         }
-      } else if (isPaused) {
-        isPaused = false;
-        lastTs = performance.now();
-        if (isAnimatedWeather && !reducedMotionMq?.matches && !rafId) {
-          rafId = window.requestAnimationFrame(renderFrame);
-        }
-      }
-    };
+      },
+    });
 
     const handleVisibilityChange = () => {
-      syncPauseState();
+      motionGate.sync();
     };
+    const unsubscribeReducedMotion = subscribeReducedMotion((nextReduced) => {
+      motionGate.setReduced(nextReduced);
+    });
 
     const intersectionObserver =
       typeof IntersectionObserver !== 'undefined'
@@ -1253,7 +1274,7 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
               const entry = entries[0];
               if (entry) {
                 isVisibleInViewport = entry.isIntersecting;
-                syncPauseState();
+                motionGate.sync();
               }
             },
             { threshold: 0.01 }
@@ -1268,8 +1289,8 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
             if (!isAnimatedWeather) {
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
               ctx.clearRect(0, 0, width, height);
-            } else if (reducedMotionMq?.matches) {
-              renderFrame(lastTs);
+            } else if (motionGate.isReduced()) {
+              motionGate.sync({ drawIfReduced: true });
             }
           })
         : null;
@@ -1279,16 +1300,14 @@ const WeatherCanvasOverlay = memo(function WeatherCanvasOverlay({
     if (!isAnimatedWeather) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
-    } else if (reducedMotionMq?.matches) {
-      renderFrame(lastTs);
-    } else if (!isPaused) {
-      rafId = window.requestAnimationFrame(renderFrame);
+    } else {
+      motionGate.sync({ drawIfReduced: true });
     }
 
     return () => {
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-      }
+      disposed = true;
+      unsubscribeReducedMotion();
+      motionGate.dispose();
       intersectionObserver?.disconnect();
       resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
