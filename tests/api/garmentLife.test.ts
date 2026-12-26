@@ -638,9 +638,12 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       lastDate: null,
     });
     assert.ok(queries.length >= 1);
-    assert.match(queries[0].sql, /LIKE\s+\?/i);
-    assert.match(queries[0].sql, /outfits/i);
-    assert.deepEqual(queries[0].params, [`%${member.garmentId}%`, `%${member.garmentId}%`]);
+    const logQueries = queries.filter((q) => /FROM wear_logs/i.test(q.sql));
+    assert.equal(logQueries.length, 1);
+    assert.match(logQueries[0].sql, /LIKE\s+\?/i);
+    assert.match(logQueries[0].sql, /outfits/i);
+    const idPattern = `%${member.garmentId}%`;
+    assert.deepEqual(logQueries[0].params, [idPattern, idPattern, idPattern]);
   });
 
   it('checks closet access inside the transaction and uses FOR UPDATE on postgres writes', async () => {

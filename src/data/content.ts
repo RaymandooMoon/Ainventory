@@ -693,6 +693,11 @@ export interface SiteCopy {
     readonly doneCta: string;
     readonly unsubscribeCta: string;
     readonly unsubscribedNotice: string;
+    readonly unsubscribeConfirmationSentNotice: string;
+    readonly unsubscribeLinkRequiredNotice: string;
+    readonly unsubscribeInvalidLinkNotice: string;
+    readonly unsubscribeOldLinkNotice: string;
+    readonly sendUnsubscribeLinkCta: string;
     readonly changeEmailCta: string;
     readonly verifyTitle: string;
     readonly verifySubtitle: string;
@@ -2131,7 +2136,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       submitLabel: 'Send Verification Code',
       submittingLabel: 'Sending code…',
       closeLabel: 'Close newsletter dialog',
-      privacyNote: 'Zero spam · Email verification required · Unsubscribe in one click.',
+      privacyNote: 'Zero spam · Email verification required · Unsubscribe anytime from the link in your emails.',
       invalidEmailError: 'Please enter a valid email address.',
       consentRequiredError: 'Please confirm email update consent before subscribing.',
       rateLimitedError: 'Too many requests. Please try again in a few minutes.',
@@ -2146,6 +2151,11 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       doneCta: 'Done',
       unsubscribeCta: 'Unsubscribe',
       unsubscribedNotice: 'Your email has been unsubscribed from Ainvtry updates.',
+      unsubscribeConfirmationSentNotice: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
+      unsubscribeLinkRequiredNotice: 'For your security, we cannot unsubscribe by email address alone. Please open the unsubscribe link in the newsletter emails you received.',
+      unsubscribeInvalidLinkNotice: 'This unsubscribe link is no longer valid. Tap the button below to receive a fresh unsubscribe link.',
+      unsubscribeOldLinkNotice: 'For your security, please request a signed unsubscribe link below. If you are signed in with this address, you can unsubscribe right away.',
+      sendUnsubscribeLinkCta: 'Send unsubscribe link',
       changeEmailCta: 'Use another email',
       verifyTitle: 'Verify your email address',
       verifySubtitle: 'We sent a 6-digit verification code and one-click link to this inbox. Valid for 10 minutes.',
@@ -3616,7 +3626,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       submitLabel: '인증코드 받기',
       submittingLabel: '인증코드 발송 중…',
       closeLabel: '뉴스레터 창 닫기',
-      privacyNote: '광고성 스팸 없음 · 본인 이메일 인증 필수 · 언제든 즉시 수신 거부.',
+      privacyNote: '광고성 스팸 없음 · 본인 이메일 인증 필수 · 메일 안의 링크로 언제든 수신 거부할 수 있어요.',
       invalidEmailError: '올바른 이메일 주소를 입력해 주세요.',
       consentRequiredError: '이메일 수신 및 개인정보 수집 동의에 체크해 주세요.',
       rateLimitedError: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
@@ -3631,6 +3641,11 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       doneCta: '확인',
       unsubscribeCta: '수신 거부',
       unsubscribedNotice: '뉴스레터 수신 거부가 처리되었습니다.',
+      unsubscribeConfirmationSentNotice: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
+      unsubscribeLinkRequiredNotice: '보안을 위해 메일 주소만으로는 바로 수신 거부할 수 없어요. 받은 뉴스레터 메일 아래에 있는 수신 거부 링크를 이용해 주세요.',
+      unsubscribeInvalidLinkNotice: '이 수신 거부 링크는 더 이상 사용할 수 없어요. 아래 버튼을 눌러 새 확인 메일을 받아 주세요.',
+      unsubscribeOldLinkNotice: '보안을 위해 아래 버튼으로 확인 메일을 받아 수신 거부를 완료해 주세요. 같은 주소로 로그인되어 있다면 바로 처리돼요.',
+      sendUnsubscribeLinkCta: '수신 거부 확인 메일 보내기',
       changeEmailCta: '다른 이메일로 변경',
       verifyTitle: '이메일 인증을 완료해 주세요',
       verifySubtitle: '입력하신 주소로 6자리 인증코드와 원클릭 인증 링크를 보냈습니다. (10분 유효)',

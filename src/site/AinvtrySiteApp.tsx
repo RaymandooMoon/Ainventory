@@ -47,8 +47,10 @@ import SiteLegalModal from './SiteLegalModal.tsx';
 import SiteNewsletterModal from './SiteNewsletterModal.tsx';
 import SiteOfflineGameModal from './SiteOfflineGameModal.tsx';
 import {
+  normalizeClientEmail,
   readStoredNewsletterSubscription,
   syncOfflineNewsletterSubscription,
+  unsubscribeFromNewsletter,
   verifyNewsletterEmail,
 } from './newsletterClient.ts';
 import SiteStageAnalytics from './SiteStageAnalytics.tsx';
@@ -528,6 +530,7 @@ export default function AinvtrySiteApp() {
   const [newsletterOpen, setNewsletterOpen] = useState(false);
   const [newsletterLinkNotice, setNewsletterLinkNotice] = useState('');
   const [newsletterLinkError, setNewsletterLinkError] = useState('');
+  const [newsletterUnsubEmail, setNewsletterUnsubEmail] = useState('');
   const [connectionHealth, setConnectionHealth] = useState<ConnectionHealth>('online');
   const [offlineModalOpen, setOfflineModalOpen] = useState(false);
   const [offlineGameInlineOpen, setOfflineGameInlineOpen] = useState(false);
@@ -1284,6 +1287,62 @@ export default function AinvtrySiteApp() {
         }
         setNewsletterOpen(true);
       });
+      return undefined;
+    }
+
+    const wantsUnsub = params.get('nl_unsubscribe')?.trim() || '';
+    const unsubSig = params.get('sig')?.trim() || '';
+    const unsubTs = params.get('ts')?.trim() || '';
+    if (wantsUnsub) {
+      params.delete('nl_unsubscribe');
+      params.delete('sig');
+      params.delete('ts');
+      if (verifyEmail) params.delete('email');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+
+      const normalizedEmail = normalizeClientEmail(verifyEmail);
+      if (normalizedEmail && unsubSig) {
+        void unsubscribeFromNewsletter(normalizedEmail, {
+          sig: unsubSig,
+          ...(unsubTs ? { ts: unsubTs } : {}),
+        }).then((res) => {
+          const currentLang = langRef.current;
+          if (res.ok && res.status === 'unsubscribed') {
+            setNewsletterUnsubEmail('');
+            setNewsletterLinkError('');
+            setNewsletterLinkNotice(SITE_COPY[currentLang].newsletter.unsubscribedNotice);
+          } else if (res.ok) {
+            setNewsletterUnsubEmail(normalizedEmail);
+            setNewsletterLinkError('');
+            const fallbackNotice =
+              res.status === 'link_required'
+                ? SITE_COPY[currentLang].newsletter.unsubscribeLinkRequiredNotice
+                : SITE_COPY[currentLang].newsletter.unsubscribeConfirmationSentNotice;
+            setNewsletterLinkNotice(
+              currentLang === 'en'
+                ? res.messageEn || fallbackNotice
+                : res.message || fallbackNotice
+            );
+          } else if (res.code === 'INVALID_UNSUBSCRIBE_SIGNATURE') {
+            setNewsletterUnsubEmail(normalizedEmail);
+            setNewsletterLinkNotice('');
+            setNewsletterLinkError(SITE_COPY[currentLang].newsletter.unsubscribeInvalidLinkNotice);
+          } else {
+            setNewsletterUnsubEmail(normalizedEmail);
+            setNewsletterLinkNotice('');
+            setNewsletterLinkError(SITE_COPY[currentLang].newsletter.genericError);
+          }
+          setNewsletterOpen(true);
+        });
+        return undefined;
+      }
+
+      setNewsletterUnsubEmail(normalizedEmail || '');
+      setNewsletterLinkError('');
+      setNewsletterLinkNotice(SITE_COPY[langRef.current].newsletter.unsubscribeOldLinkNotice);
+      setNewsletterOpen(true);
       return undefined;
     }
 
@@ -2207,10 +2266,12 @@ export default function AinvtrySiteApp() {
             lang={lang}
             externalNotice={newsletterLinkNotice}
             externalError={newsletterLinkError}
+            externalUnsubscribeEmail={newsletterUnsubEmail}
             onClose={() => {
               setNewsletterOpen(false);
               setNewsletterLinkNotice('');
               setNewsletterLinkError('');
+              setNewsletterUnsubEmail('');
             }}
           />
 
