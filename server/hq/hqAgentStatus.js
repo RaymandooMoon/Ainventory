@@ -1,29 +1,143 @@
 /**
  * What an AI says it is doing right now (decision D9, MCP tool office_set_status).
- * One row per agent, replaced on every report. Not written to the audit log:
- * status pings are frequent and would crowd out real actions in the 7-day log.
+ * One status row per agent (replaced on every report) plus a 90-day work log
+ * row per run of work. Not written to the audit log: status pings are frequent
+ * and would crowd out real actions in the 7-day log.
  */
+import crypto from 'node:crypto';
 import { clean } from './hqApprovals.js';
 import { ensureHqSchema } from './hqSchema.js';
 import { HqError } from './hqWorkspaceService.js';
 
 export const HQ_AGENT_STATUSES = Object.freeze(['working', 'break', 'blocked']);
 export const HQ_AGENT_STATUS_NOTE_MAX = 80;
+export const HQ_AGENT_STATUS_RESULT_MAX = 200;
+
+const cleanText = (value, max) => clean(value, max).replace(/\s+/g, ' ') || null;
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   agentId: string,
+ *   agentName: string | null,
+ *   note: string | null,
+ *   startedAt: string,
+ *   endedAt: string | null,
+ *   endStatus: string | null,
+ *   result: string | null,
+ *   resultReportedByAi: boolean,
+ * }} HqAgentWorkLogEntry `result` is the AI's own words, not verified by the server.
+ */
 
 /** @returns {Promise<{ status: string, note: string | null, updatedAt: string }>} */
 export async function setHqAgentStatus(db, agent, input, now = new Date()) {
   const status = String(input?.status || '');
   if (!HQ_AGENT_STATUSES.includes(status)) throw new HqError('HQ_STATUS_INVALID', 400);
-  const note = clean(input?.note, HQ_AGENT_STATUS_NOTE_MAX).replace(/\s+/g, ' ') || null;
+  const note = cleanText(input?.note, HQ_AGENT_STATUS_NOTE_MAX);
+  const result = cleanText(input?.result, HQ_AGENT_STATUS_RESULT_MAX);
   const updatedAt = now.toISOString();
   await ensureHqSchema(db);
-  await db
-    .prepare(
-      `INSERT INTO hq_agent_status (agent_id, workspace_id, status, note, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (agent_id) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at
-       WHERE hq_agent_status.workspace_id = excluded.workspace_id`
-    )
-    .run(agent.agentId, agent.workspaceId, status, note, updatedAt);
+  await db.transaction(async (tx) => {
+    // Lock the agent row on Postgres so parallel calls cannot both see no open run.
+    if (tx.dialect === 'postgres') {
+      await tx.prepare('SELECT id FROM hq_agents WHERE id = ? AND workspace_id = ? FOR UPDATE').get(agent.agentId, agent.workspaceId);
+    }
+    const statusRes = await tx
+      .prepare(
+        `INSERT INTO hq_agent_status (agent_id, workspace_id, status, note, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (agent_id) DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at
+         WHERE hq_agent_status.workspace_id = excluded.workspace_id`
+      )
+      .run(agent.agentId, agent.workspaceId, status, note, updatedAt);
+    if (Number(statusRes?.changes ?? 1) === 0) return;
+
+    const open = await tx
+      .prepare(
+        `SELECT id, note FROM hq_agent_work_log
+         WHERE agent_id = ? AND workspace_id = ? AND ended_at IS NULL
+         ORDER BY started_at DESC, id DESC LIMIT 1`
+      )
+      .get(agent.agentId, agent.workspaceId);
+
+    if (status === 'working') {
+      if (open && (!note || (open.note ?? null) === note)) return;
+      if (open) {
+        await tx
+          .prepare('UPDATE hq_agent_work_log SET ended_at = ?, end_status = ? WHERE agent_id = ? AND workspace_id = ? AND ended_at IS NULL')
+          .run(updatedAt, 'next', agent.agentId, agent.workspaceId);
+      }
+      await tx
+        .prepare(
+          `INSERT INTO hq_agent_work_log (id, workspace_id, agent_id, note, started_at, ended_at, end_status, result)
+           VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)`
+        )
+        .run(`wrk_${crypto.randomUUID()}`, agent.workspaceId, agent.agentId, note, updatedAt);
+      return;
+    }
+
+    if (!open) return;
+    // A break says the AI stopped, not that the work is finished.
+    const endStatus = status === 'break' ? 'stopped' : 'blocked';
+    await tx
+      .prepare(
+        'UPDATE hq_agent_work_log SET ended_at = ?, end_status = ?, result = ? WHERE agent_id = ? AND workspace_id = ? AND ended_at IS NULL'
+      )
+      .run(updatedAt, endStatus, result, agent.agentId, agent.workspaceId);
+  });
   return { status, note, updatedAt };
+}
+
+/**
+ * @param {any} db
+ * @param {string} workspaceId
+ * @param {{ limit?: unknown, before?: unknown, agentId?: unknown }} [page]
+ * @returns {Promise<HqAgentWorkLogEntry[]>}
+ */
+export async function listHqWorkLog(db, workspaceId, { limit = 50, before, agentId } = {}) {
+  await ensureHqSchema(db);
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)));
+  const beforeRaw = before === undefined || before === null ? '' : String(before).trim();
+  let beforeIso = null;
+  if (beforeRaw) {
+    const beforeMs = Date.parse(beforeRaw);
+    if (!Number.isFinite(beforeMs)) throw new HqError('HQ_WORK_LOG_BEFORE_INVALID', 400);
+    beforeIso = new Date(beforeMs).toISOString();
+  }
+  const agentIdRaw = agentId === undefined || agentId === null ? '' : String(agentId).trim();
+  const where = [
+    'l.workspace_id = ?',
+    ...(agentIdRaw ? ['l.agent_id = ?'] : []),
+    ...(beforeIso ? ['l.started_at < ?'] : []),
+  ].join(' AND ');
+  const params = [
+    workspaceId,
+    ...(agentIdRaw ? [agentIdRaw] : []),
+    ...(beforeIso ? [beforeIso] : []),
+    safeLimit,
+  ];
+  const rows = await db
+    .prepare(
+      `SELECT l.id, l.agent_id, a.display_name AS agent_name, l.note, l.started_at, l.ended_at, l.end_status, l.result
+       FROM hq_agent_work_log l
+       LEFT JOIN hq_agents a ON a.id = l.agent_id AND a.workspace_id = l.workspace_id
+       WHERE ${where}
+       ORDER BY l.started_at DESC, l.id DESC LIMIT ?`
+    )
+    .all(...params);
+  return rows.map((row) => {
+    const reportedResult = row.result ? String(row.result) : null;
+    return {
+      id: String(row.id),
+      agentId: String(row.agent_id),
+      agentName: row.agent_name ? String(row.agent_name) : null,
+      note: row.note ? String(row.note) : null,
+      startedAt: String(row.started_at),
+      endedAt: row.ended_at ? String(row.ended_at) : null,
+      endStatus: row.end_status ? String(row.end_status) : null,
+      // Self-reported by the AI, not verified by the server.
+      result: reportedResult,
+      resultReportedByAi: reportedResult !== null,
+    };
+  });
 }

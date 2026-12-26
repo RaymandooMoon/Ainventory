@@ -2089,7 +2089,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
       'AI가 POST /api/hq/v1/mcp (Bearer)로 office_choose_appearance 호출 → 파츠 카탈로그 검증 후 제안 저장 → 사용자가 POST /api/hq/v1/workspaces/:workspaceId/agents/:agentId/appearance/accept로 확정(첫 선택 무료, 무료 재선택 1회, 이후 잠김)',
       'office_report_usage(일별 누적·범위 검증) 또는 커넥터(POST /api/hq/v1/workspaces/:workspaceId/connectors, 관리자 키 AES-256-GCM 암호화)로 사용량 수집 → GET /api/hq/v1/workspaces/:workspaceId/usage',
       'office_request_approval → 사용자가 GET /api/hq/v1/workspaces/:workspaceId/approvals에서 보고 POST /api/hq/v1/workspaces/:workspaceId/approvals/:approvalId/decision으로 1회 결정 → AI가 office_get_approval로 결과를 받아 자기 환경에서 실행(서버는 실행하지 않음)',
-      'office_set_status(working·break·blocked + 80자 메모) → hq_agent_status에 AI당 한 줄로 덮어씀, 감사 로그에는 남기지 않음 → GET agents의 reportedStatus와 실시간 agent.status(상태 값만, 메모 제외)로 참 뷰에 반영 (결정 D9)',
+      'office_set_status(working·break·blocked + 80자 메모 + 선택 result 200자) → hq_agent_status에 AI당 한 줄로 덮어쓰고, 같은 트랜잭션(에이전트별 직렬화)으로 hq_agent_work_log에 작업 시작·종료·AI가 직접 적은 결과(resultReportedByAi 표시, 미검증)를 기록(감사 로그 미기록, 90일 보관·계정 내보내기/삭제 포함) → GET /api/hq/v1/workspaces/:workspaceId/work-log(멤버 조회, limit 1~200·before), GET agents의 reportedStatus, 실시간 agent.status(상태 값만, 메모·결과 제외)로 반영 (결정 D9)',
     ],
     exit: {
       outcomeKo: 'AI 한 명 = 토큰 하나 = 캐릭터 하나로 연결되고, 외형 제안·사용량·승인이 테넌트 격리 상태로 오감. 외부 워크스페이스는 서버 측 실행 없음',
@@ -2103,6 +2103,7 @@ export const USER_PROCESS_MAP: readonly UserProcessJourney[] = Object.freeze([
         'GET /api/hq/v1/workspaces/:workspaceId/connectors',
         'POST /api/hq/v1/workspaces/:workspaceId/connectors',
         'DELETE /api/hq/v1/workspaces/:workspaceId/connectors/:connectorId',
+        'GET /api/hq/v1/workspaces/:workspaceId/work-log',
       ],
     },
     sourceFiles: [
