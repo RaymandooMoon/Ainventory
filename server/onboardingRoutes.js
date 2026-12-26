@@ -316,6 +316,20 @@ export function mountOnboardingRoutes(
   /** @type {Map<string, { windowStart: number; count: number; lastAt: number }>} */
   const photoRateBuckets = new Map();
 
+  /** Lock order as in account deletion: users -> members -> garments. */
+  function writeStarterItems(req, closetKey, run) {
+    return db.transaction(async (tx) => {
+      const conn = tx || db;
+      const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+      await conn.prepare(`SELECT id FROM users WHERE id = ?${lockClause}`).get(req.user.id);
+      return withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetKey, 'editor', { tx: conn, skipMembershipCheck: false }),
+        run
+      );
+    });
+  }
+
   function sweepPhotoRateBuckets(nowMs) {
     if (photoRateBuckets.size > 256) {
       for (const [key, entry] of photoRateBuckets.entries()) {
@@ -777,7 +791,7 @@ export function mountOnboardingRoutes(
       const closetOwner = authz.primaryCloset;
       const body = req.body && typeof req.body === 'object' ? req.body : {};
 
-      const result = await withClosetWrite(db, buildClosetWriteOptions(req, closetOwner), async () => {
+      const result = await writeStarterItems(req, closetOwner, async () => {
         const userRow = (await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)) || {};
         const prevSteps = parseOnboardingStepsJson(userRow.onboarding_steps_json);
         const personalColor = String(
@@ -928,7 +942,7 @@ export function mountOnboardingRoutes(
       }
       const closetOwner = authz.primaryCloset;
 
-      const { removedCount, updatedUser } = await withClosetWrite(db, buildClosetWriteOptions(req, closetOwner), async () => {
+      const { removedCount, updatedUser } = await writeStarterItems(req, closetOwner, async () => {
         const info = await db
           .prepare(
             `DELETE FROM garments
