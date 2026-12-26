@@ -10,7 +10,7 @@ import {
   type AuthenticityPartnersResponse,
   type AuthenticitySubmissionRecord,
 } from '../../services/authenticityGuardService.ts';
-import { tx } from '../../utils/i18n.ts';
+import { localizeApiMessage, tx } from '../../utils/i18n.ts';
 import { emitStatusCapsule, isNativeCapacitorApp, triggerHaptic } from '../../utils/nativeBridge.ts';
 import LivePossessionCamera, { type LivePossessionCaptureResult } from '../camera/LivePossessionCamera.tsx';
 import '../../styles/authenticityGuard.css';
@@ -251,17 +251,25 @@ export default function AuthenticityGuardModal({
         capturedAngles: requiredAngles.map((a) => capturedByAngle[a.key]),
         ...(paymentOrderId ? { paymentOrderId, paymentKey, paymentProvider } : {}),
       });
-      if (res?.ok && res.submission) {
+      if (res?.ok === true && res.submission && !(res as { offlineQueued?: boolean }).offlineQueued) {
         triggerHaptic('medium');
         emitStatusCapsule(
           tx(lang, '정가품 검사가 접수되었습니다', 'Authenticity check submitted')
         );
         onSubmitted?.(res.submission);
         onClose();
+      } else {
+        setErrorMsg(
+          tx(
+            lang,
+            '정가품 검사 접수를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
+            'Could not confirm the authenticity check submission. Check your connection and try again.'
+          )
+        );
       }
     } catch (err: unknown) {
       setErrorMsg(
-        (err as { message?: string })?.message ||
+        localizeApiMessage((err as { message?: string })?.message, lang) ||
           tx(lang, '정가품 검사 접수에 실패했습니다.', 'Failed to submit authenticity check.')
       );
     } finally {
