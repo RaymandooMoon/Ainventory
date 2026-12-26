@@ -80,13 +80,14 @@ describe('Resume page at /ceo/', () => {
 
   it('starts no moving background on phones and tablets, and does on a computer', () => {
     const flag = source.match(/window\.STILL=[^;]+;/)?.[0] ?? '';
+    const probe = source.match(/window\.GL2=.*?return !!g\};/)?.[0] ?? '';
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const background = source.match(/if\(!STILL&&![\s\S]*?addEventListener\('load',go,\{once:true\}\)\}/)?.[0] ?? '';
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const starts = new Function('coarse', 'navigator', `
       let asked=0;const window={BEADS:null},matchMedia=q=>({matches:q.includes('coarse')&&coarse});
-      const document={readyState:'loading',createElement:()=>({getContext:()=>{asked++;return {}}})},addEventListener=()=>{};
-      ${flag}const STILL=window.STILL;${background}
+      const document={readyState:'loading',createElement:()=>({getContext:()=>{asked++;return {getExtension:()=>null}}})},addEventListener=()=>{};
+      ${probe}${flag}const STILL=window.STILL,{GL2}=window;${background}
       return [STILL,asked]`) as (coarse: boolean, nav: object) => [boolean, number];
     assert.deepEqual(starts(true, { platform: 'iPhone', maxTouchPoints: 5 }), [true, 0]);
     assert.deepEqual(starts(false, { platform: 'MacIntel', maxTouchPoints: 5 }), [true, 0], 'an iPad with a trackpad');
@@ -133,6 +134,24 @@ describe('Resume page at /ceo/', () => {
     assert.ok(metal.includes("addEventListener('beforeprint'"));
   });
 
+  it('shows the cloth logo as a still picture first and one copy of three.js', () => {
+    const host = source.slice(source.indexOf('<div class="l3d" id="cloth"'), source.indexOf('<h2>', source.indexOf('id="cloth"')));
+    assert.match(host, /role="img" aria-label="iNVTRY"/);
+    const files = [...host.matchAll(/\/assets\/logo3d\/v1\/[\w-]+\.webp/g)].map((m) => m[0]);
+    assert.equal(new Set(files).size, 6);
+    for (const file of files) assert.ok(fs.existsSync(path.join(DIR, '..', file)), file);
+    // the live one: near the window only, never over a page that keeps its stills
+    assert.ok(source.includes('no=()=>!near||logo||busy||STILL||calm.matches||window.__metal?.own'));
+    assert.ok(source.includes('logo?.freeze(!!window.__metal?.own)') && source.includes('if(!no())logo=m.mount('));
+    assert.ok(source.includes('logo?.destroy()'));
+    assert.ok(source.includes("type:'module',src:'js/site-background.js'"));
+    for (const file of ['logo3d.js', 'site-background.js']) {
+      const code = fs.readFileSync(path.join(DIR, 'js', file), 'utf8');
+      assert.ok(code.includes('from"./three-shared.js"'), `${file} shares three`);
+      assert.ok(code.length < 200_000, `${file} has no copy of three`);
+    }
+  });
+
   it('keeps the tall canvas flags and shader guards wired across the 3D files', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
@@ -174,7 +193,7 @@ describe('Resume page at /ceo/', () => {
       'V2 keeps K and CH fixed while scrolling and marks busy while a resize waits'
     );
     // one scene at a time: the clothes scenes wait while beads or the big metal move, and the metal keeps its picture while they draw
-    assert.ok(metal.includes('own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()'));
+    assert.ok(metal.includes('own=flowOn||(heroOn||forgeOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake()'));
     assert.ok(metal.includes("t.j=j;t.e=0;t.k='';") && metal.includes("t.e=1;t.k=''}continue}") && metal.includes('if(yields&&!mv&&t.k===look)continue;'), 'a canvas laid anew is always drawn');
     assert.match(metal, /t\.c\.height=h\}t\.k='';/, 'a canvas of a new size is drawn again');
     assert.ok(metal.includes('const coarse=!!window.TOUCH||') && source.includes('P=window.TOUCH=window.STILL'), 'a tablet with a trackpad gets the limits of a tablet');
@@ -222,7 +241,7 @@ describe('Resume page at /ceo/', () => {
        const document={
          documentElement:{dataset:{theme},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),remove:(...a)=>a.forEach(c=>classes.delete(c)),contains:c=>classes.has(c)}},
          head:{append:el=>el.rel==='preload'?preloads.push(el.href):scripts.push(el.src)},
-         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'&&hasWebgl2?{}:null}:{}
+         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'&&hasWebgl2?{getExtension:()=>null}:null}:{}
        };
        const addEventListener=(ev,fn)=>{if(ev==='load')fn()};
        ${bootScript}
@@ -342,7 +361,7 @@ describe('Resume page at /ceo/', () => {
        const document={
          documentElement:{dataset:{theme:'dark'},classList:{add:(...a)=>a.forEach(c=>classes.add(c)),remove:(...a)=>a.forEach(c=>classes.delete(c)),contains:c=>classes.has(c)}},
          head:{append:el=>{if(el.rel!=='preload')scripts.push(el)}},
-         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'?{}:null}:{}
+         createElement:tag=>tag==='canvas'?{getContext:k=>k==='webgl2'?{getExtension:()=>null}:null}:{}
        };
        const addEventListener=(ev,fn)=>{if(ev==='load')onLoad=fn};
        ${bootScript}
