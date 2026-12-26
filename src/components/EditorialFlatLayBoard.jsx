@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowLeft, CalendarCheck, Check, MoveHorizontal, Share2, X } from 'lucide-react';
 import { CARBON_DOM_CONTRACT } from '../contracts/carbonDesignContract.ts';
 import { getMstSwatch } from '../services/monkSkinTone.ts';
@@ -882,13 +883,47 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
             ? null
             : prev
       );
-      return;
     }
-    const img = aiImgRef.current;
-    if (img?.complete && img.naturalWidth >= 16) {
-      measureAiImageEl(img, aiImageUrl);
-    }
-  }, [aiImageUrl, measureAiImageEl, relightIdentityKey]);
+  }, [aiImageUrl, relightIdentityKey]);
+
+  // While nothing is measured yet the figure stands at a default size. The first measurement
+  // replaces it before the next paint and without the resize animation, which is for changes
+  // the member makes. A turn to another angle keeps the last size and its animation.
+  const hasMeasuredSizeRef = useRef(false);
+  const settleAiImageSize = useCallback(
+    (img, src) => {
+      if (hasMeasuredSizeRef.current) {
+        measureAiImageEl(img, src);
+        return;
+      }
+      img.style.transition = 'none';
+      try {
+        flushSync(() => measureAiImageEl(img, src));
+        img.getBoundingClientRect();
+      } finally {
+        img.style.transition = '';
+      }
+    },
+    [measureAiImageEl]
+  );
+
+  // The load event waits its turn behind whatever keeps the page busy, and until then the
+  // figure would stand at the default size. Look in every frame instead of waiting for it.
+  useLayoutEffect(() => {
+    if (!hasAiImage || !aiImageUrl || typeof requestAnimationFrame !== 'function') return undefined;
+    let frame = 0;
+    const tick = () => {
+      const img = aiImgRef.current;
+      if (!img || readCachedAiImageProbe(aiImageUrl)) return;
+      if (img.complete) {
+        if (img.naturalWidth >= 16) settleAiImageSize(img, aiImageUrl);
+        return;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [aiImageUrl, hasAiImage, settleAiImageSize]);
 
   useEffect(() => {
     if (!canPinchZoom) {
@@ -922,9 +957,10 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     (e) => {
       setAiPrimaryPainted(true);
       const src = aiImageUrl || e.currentTarget.currentSrc || e.currentTarget.src || '';
-      measureAiImageEl(e.currentTarget, src);
+      if (readCachedAiImageProbe(src)) measureAiImageEl(e.currentTarget, src);
+      else settleAiImageSize(e.currentTarget, src);
     },
-    [aiImageUrl, measureAiImageEl]
+    [aiImageUrl, measureAiImageEl, settleAiImageSize]
   );
 
   // Synchronously resolve cached probe or carry over same-outfit bounds across turnaround angles
@@ -937,6 +973,7 @@ const EditorialFlatLayBoard = memo(function EditorialFlatLayBoard({
     (aiContentBounds.src === aiImageUrl || aiContentBounds.identityKey === relightIdentityKey)
       ? aiContentBounds
       : null);
+  hasMeasuredSizeRef.current = Boolean(activeContentBounds);
 
   const floorPlacement = useMemo(
     () =>
