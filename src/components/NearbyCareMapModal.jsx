@@ -73,6 +73,7 @@ export default function NearbyCareMapModal({
   const [serviceType, setServiceType] = useState(defaultService);
   const [mapsApiKey, setMapsApiKey] = useState(null);
   const [keyLoading, setKeyLoading] = useState(true);
+  const [keyRetryCount, setKeyRetryCount] = useState(0);
   const [center, setCenter] = useState(() => {
     const storedPlace = getStoredSelectedPlace();
     if (storedPlace) return { lat: storedPlace.lat, lng: storedPlace.lng };
@@ -91,17 +92,29 @@ export default function NearbyCareMapModal({
   const [locationNotice, setLocationNotice] = useState('');
   const [selectedShopId, setSelectedShopId] = useState(null);
 
+  const openRef = useRef(Boolean(open));
+  const locationSeqRef = useRef(0);
+
   useEffect(() => {
-    if (!open) return;
+    openRef.current = Boolean(open);
+    if (!open) {
+      locationSeqRef.current += 1;
+      setLocating(false);
+      return undefined;
+    }
     setServiceType(defaultService);
     setLocationNotice('');
+    return () => {
+      openRef.current = false;
+      locationSeqRef.current += 1;
+    };
   }, [open, defaultService]);
 
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
     setKeyLoading(true);
-    fetchGoogleMapsBrowserKey()
+    fetchGoogleMapsBrowserKey({ retry: keyRetryCount > 0 })
       .then((key) => {
         if (!cancelled) {
           setMapsApiKey(key);
@@ -117,7 +130,13 @@ export default function NearbyCareMapModal({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, keyRetryCount]);
+
+  const handleRetryMapKey = useCallback(() => {
+    if (keyLoading) return;
+    triggerHaptic('selection');
+    setKeyRetryCount((prev) => prev + 1);
+  }, [keyLoading]);
 
   const requestSeqRef = useRef(0);
   const loadShops = useCallback(
@@ -172,10 +191,13 @@ export default function NearbyCareMapModal({
       return;
     }
     triggerHaptic('selection');
+    const locSeq = ++locationSeqRef.current;
+    const isActiveLocation = () => openRef.current && locationSeqRef.current === locSeq;
     setLocating(true);
     setLocationNotice('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!isActiveLocation()) return;
         const next = {
           lat: roundApproxCoord(pos.coords.latitude),
           lng: roundApproxCoord(pos.coords.longitude),
@@ -184,13 +206,35 @@ export default function NearbyCareMapModal({
         setCustomCenterLabel(tx(lang, '현재 내 위치 기준', 'Near Current Location'));
         setLocating(false);
       },
-      () => {
+      (err) => {
+        if (!isActiveLocation()) return;
         setLocating(false);
+        const code = Number(err?.code);
+        if (code === 1) {
+          setLocationNotice(
+            tx(
+              lang,
+              '위치 권한이 꺼져 있어요. 기본 위치 기준으로 보여 드릴게요.',
+              'Location permission is off. Showing results near the default area.'
+            )
+          );
+          return;
+        }
+        if (code === 3) {
+          setLocationNotice(
+            tx(
+              lang,
+              '위치를 찾는 데 시간이 오래 걸렸어요. 잠시 후 다시 시도해 주세요.',
+              'Finding your location took too long. Please try again in a moment.'
+            )
+          );
+          return;
+        }
         setLocationNotice(
           tx(
             lang,
-            '위치 권한이 거부되어 기본 위치 기준으로 검색합니다.',
-            'Location permission declined; using fallback area.'
+            '현재 위치를 확인하지 못했어요. 기본 위치 기준으로 보여 드릴게요.',
+            'Could not get your current location. Showing results near the default area.'
           )
         );
       },
@@ -293,6 +337,27 @@ export default function NearbyCareMapModal({
               <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                 {centerLabel}
               </span>
+              {!requestFailed && (
+                <>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-300 m-0 break-keep">
+                    {tx(
+                      lang,
+                      '지도를 불러오지 못했어요. 아래 목록에서 매장을 확인해 주세요.',
+                      'Could not load the map. You can still browse the list below.'
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    data-nearby-map-retry="true"
+                    disabled={keyLoading}
+                    onClick={handleRetryMapKey}
+                    className="min-h-[32px] px-3 rounded-lg bg-black/10 dark:bg-white/10 text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1"
+                  >
+                    <RefreshCw size={12} />
+                    <span>{tx(lang, '다시 시도', 'Retry')}</span>
+                  </button>
+                </>
+              )}
             </div>
           ) : keyLoading || (isSampleAccount && loadingShops) ? (
             <div className="w-full h-full flex items-center justify-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
@@ -417,30 +482,30 @@ export default function NearbyCareMapModal({
                 return (
                   <div
                     key={shop.placeId}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      triggerHaptic('selection');
-                      setSelectedShopId(shop.placeId);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedShopId(shop.placeId);
-                      }
-                    }}
-                    className={`w-full text-left px-3.5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-3 transition-colors ${
+                      shop.googleMapsUri ? 'pr-3.5' : ''
+                    } ${
                       isSelected
                         ? 'bg-black/[0.04] dark:bg-white/[0.08]'
                         : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.04]'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-sm font-semibold truncate">{shop.name}</div>
-                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        triggerHaptic('selection');
+                        setSelectedShopId(shop.placeId);
+                      }}
+                      className={`min-w-0 flex-1 py-3 pl-3.5 ${
+                        shop.googleMapsUri ? '' : 'pr-3.5'
+                      } space-y-0.5 text-left bg-transparent border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-neutral-500/60`}
+                    >
+                      <span className="block text-sm font-semibold truncate">{shop.name}</span>
+                      <span className="block text-xs text-neutral-500 dark:text-neutral-400 truncate">
                         {shop.address}
-                      </div>
-                      <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-neutral-600 dark:text-neutral-300 tabular-nums">
+                      </span>
+                      <span className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-neutral-600 dark:text-neutral-300 tabular-nums">
                         <span className="font-semibold">
                           {formatDistanceMeters(shop.distanceMeters)}
                         </span>
@@ -470,15 +535,14 @@ export default function NearbyCareMapModal({
                             </span>
                           </>
                         )}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
 
                     {shop.googleMapsUri && (
                       <a
                         href={shop.googleMapsUri}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
                         className="min-h-[40px] px-3 rounded-xl border border-black/12 dark:border-white/15 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-neutral-900 hover:text-white dark:hover:bg-white dark:hover:text-neutral-950 transition-colors"
                       >
                         <Navigation size={12} />

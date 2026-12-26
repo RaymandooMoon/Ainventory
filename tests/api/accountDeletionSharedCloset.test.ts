@@ -222,6 +222,66 @@ describe('API: Shared Closet Account Deletion Safety (H-03) & Profile Wardrobe M
     assert.equal(starterBody.requiredPermission, 'closet:write');
   });
 
+  it('makes a wardrobe again only in a closet used by the asking member alone', async () => {
+    const host = await registerMember('dedicated_host@example.com', 'DedicatedHost');
+    const guest = await registerMember('dedicated_guest@example.com', 'DedicatedGuest');
+    const closetRow = await dbMod.default
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(host.defaultCloset);
+    const addGarment = (name: string, ownerId: number) =>
+      dbMod.default
+        .prepare(
+          `INSERT INTO garments (closet_owner, name, category, subcategory, color_name, color_hex, image_url, status, owner_user_id)
+           VALUES (?, ?, 'top', 'tshirt', '화이트', '#FFFFFF', '/seed/st-01-black-oversized-bomber.webp', 'active', ?)`
+        )
+        .run(host.defaultCloset, name, ownerId);
+    const garmentNames = async () =>
+      (
+        await dbMod.default
+          .prepare('SELECT name FROM garments WHERE closet_owner = ? ORDER BY id')
+          .all(host.defaultCloset)
+      ).map((row: { name: string }) => row.name);
+    const setup = async (token: string, height: number) =>
+      fetch(`${baseUrl}/api/auth/profile-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ height_cm: height, regenerate_wardrobe: true }),
+      });
+    const heightOf = async (id: number) =>
+      Number(
+        (await dbMod.default.prepare('SELECT height_cm FROM users WHERE id = ?').get(id))?.height_cm
+      );
+
+    await addGarment('Host Tee', host.id);
+    await addGarment('Guest Tee', guest.id);
+    await dbMod.default
+      .prepare("INSERT INTO closet_members (closet_id, user_id, role, display_label) VALUES (?, ?, 'member', 'Guest')")
+      .run(closetRow.id, guest.id);
+    await dbMod.default.prepare("UPDATE closets SET closet_type = 'shared' WHERE id = ?").run(closetRow.id);
+    const heightBefore = await heightOf(host.id);
+
+    const whileShared = await setup(host.token, 191);
+    assert.equal(whileShared.status, 409);
+    assert.equal(((await whileShared.json()) as { code?: string }).code, 'CLOSET_NOT_DEDICATED');
+    assert.deepEqual(await garmentNames(), ['Host Tee', 'Guest Tee']);
+    assert.equal(await heightOf(host.id), heightBefore);
+
+    // The guest is gone and the closet is personal again, but a garment of the guest stayed.
+    await dbMod.default
+      .prepare('DELETE FROM closet_members WHERE closet_id = ? AND user_id = ?')
+      .run(closetRow.id, guest.id);
+    await dbMod.default.prepare("UPDATE closets SET closet_type = 'personal' WHERE id = ?").run(closetRow.id);
+    assert.equal((await setup(host.token, 191)).status, 409);
+    assert.deepEqual(await garmentNames(), ['Host Tee', 'Guest Tee']);
+
+    await dbMod.default
+      .prepare('DELETE FROM garments WHERE closet_owner = ? AND owner_user_id = ?')
+      .run(host.defaultCloset, guest.id);
+    assert.equal((await setup(host.token, 191)).status, 200);
+    assert.equal((await garmentNames()).includes('Host Tee'), false);
+    assert.equal(await heightOf(host.id), 191);
+  });
+
   it('prevents a new signup with the same email local part from reclaiming a retained shared closet after creator deletion (P1)', async () => {
     const creator = await registerMember('reclaim_owner@origin.example', 'OriginalOwner');
     const partner = await registerMember('reclaim_partner@origin.example', 'SurvivingPartner');

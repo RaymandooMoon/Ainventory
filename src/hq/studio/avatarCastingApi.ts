@@ -11,6 +11,24 @@ export interface CreatedAgentDto {
   readonly displayName: string;
   readonly toolKind: string;
   readonly character?: string | null;
+  readonly slotIndex?: number;
+  readonly characterSaved?: boolean;
+}
+
+export class CastingCommitError extends Error {
+  readonly created: readonly CreatedAgentDto[];
+  readonly updatedCharacterAgentIds: readonly string[];
+
+  constructor(
+    cause: unknown,
+    created: readonly CreatedAgentDto[],
+    updatedCharacterAgentIds: readonly string[]
+  ) {
+    super(cause instanceof Error ? cause.message : 'HQ_CASTING_COMMIT_FAILED', { cause });
+    this.name = 'CastingCommitError';
+    this.created = created;
+    this.updatedCharacterAgentIds = updatedCharacterAgentIds;
+  }
 }
 
 export async function createHqAgent(
@@ -41,21 +59,42 @@ export async function commitMooncrewLineup(
 ): Promise<CreatedAgentDto[]> {
   const { toCreate, toUpdateCharacter } = computeCastingDiff(slots);
   const committed: CreatedAgentDto[] = [];
+  const updatedCharacterAgentIds: string[] = [];
 
-  for (const draft of toCreate) {
-    const created = await createHqAgent(
-      workspaceId,
-      { displayName: draft.displayName, toolKind: draft.toolKind },
-      fetchImpl
-    );
-    if (draft.character) {
-      await saveMooncrewCharacter(workspaceId, created.id, draft.character, fetchImpl);
+  try {
+    for (const draft of toCreate) {
+      const created = await createHqAgent(
+        workspaceId,
+        { displayName: draft.displayName, toolKind: draft.toolKind },
+        fetchImpl
+      );
+      const entryIndex = committed.length;
+      committed.push({
+        ...created,
+        character: null,
+        slotIndex: draft.slotIndex,
+        characterSaved: draft.character === null,
+      });
+      if (draft.character) {
+        await saveMooncrewCharacter(workspaceId, created.id, draft.character, fetchImpl);
+        committed[entryIndex] = {
+          ...created,
+          character: draft.character,
+          slotIndex: draft.slotIndex,
+          characterSaved: true,
+        };
+      }
     }
-    committed.push({ ...created, character: draft.character });
-  }
 
-  for (const update of toUpdateCharacter) {
-    await saveMooncrewCharacter(workspaceId, update.agentId, update.character, fetchImpl);
+    for (const update of toUpdateCharacter) {
+      await saveMooncrewCharacter(workspaceId, update.agentId, update.character, fetchImpl);
+      updatedCharacterAgentIds.push(update.agentId);
+    }
+  } catch (err) {
+    if (committed.length > 0 || updatedCharacterAgentIds.length > 0) {
+      throw new CastingCommitError(err, committed, updatedCharacterAgentIds);
+    }
+    throw err;
   }
 
   return committed;

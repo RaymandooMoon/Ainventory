@@ -122,9 +122,9 @@ export interface DevHqChairmanLedgerDto {
     labelEn?: string;
   };
   secretsReadiness: {
-    pendingTotal: number;
-    pendingP0: number;
-    registeredTotal: number;
+    pendingTotal: number | null;
+    pendingP0: number | null;
+    registeredTotal: number | null;
   };
   /** Month-to-date Gemini spend (price-table estimate, not billing data). Null when unavailable. */
   geminiSpend?: DevHqGeminiSpendDto | null;
