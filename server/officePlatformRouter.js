@@ -941,15 +941,10 @@ export function createOfficePlatformRouter(options = {}) {
           if (existingCmd) {
             await db
               .prepare(
-                'UPDATE office_platform_commands SET payload_json = ?, status = ?, acked_at = ?, ack_result = ? WHERE id = ?'
+                // Progress columns belong to saveCommandProgress: this copy may be older than a worker's result.
+                'UPDATE office_platform_commands SET payload_json = ? WHERE id = ?'
               )
-              .run(
-                payloadJson,
-                changedCommand.status,
-                changedCommand.ackedAtIso,
-                changedCommand.ackResult,
-                changedCommand.id
-              );
+              .run(payloadJson, changedCommand.id);
           } else {
             await db
               .prepare(
@@ -985,6 +980,20 @@ export function createOfficePlatformRouter(options = {}) {
       } catch {
         // non-fatal disk persistence warning
       }
+    }
+  }
+
+  /** Writes only what a worker or agent reported on a command. False when there is no saved row to update. */
+  async function saveCommandProgress(cmd) {
+    if (!db || typeof db.prepare !== 'function') return false;
+    try {
+      await ensureDbSchema();
+      const res = await db
+        .prepare('UPDATE office_platform_commands SET status = ?, acked_at = ?, ack_result = ? WHERE id = ?')
+        .run(cmd.status, cmd.ackedAtIso, cmd.ackResult, cmd.id);
+      return Number(res?.changes || 0) === 1;
+    } catch {
+      return false;
     }
   }
 
@@ -1384,7 +1393,7 @@ export function createOfficePlatformRouter(options = {}) {
     appendAudit(store, `ai-runtime:${agentId}`, `COMMAND_${nextStatus.toUpperCase()}`, `${cmd.id}: ${cmd.ackResult}`);
     broadcastSse(store, 'command_update', cmd);
     broadcastSse(store, 'office_event', ev);
-    await persistTenant(tenantId, store, cmd);
+    await persistTenant(tenantId, store, (await saveCommandProgress(cmd)) ? null : cmd);
     return { command: cmd, event: ev };
   }
 
@@ -1466,7 +1475,7 @@ export function createOfficePlatformRouter(options = {}) {
       metric: `명령 큐 ${pendingCount}건`,
     });
     broadcastSse(store, 'command_update', cmd);
-    await persistTenant(tenantId, store, cmd);
+    await persistTenant(tenantId, store, (await saveCommandProgress(cmd)) ? null : cmd);
     return cmd;
   }
 
@@ -1870,6 +1879,14 @@ export function createOfficePlatformRouter(options = {}) {
             queuedCommand.briefMode = brief.mode || 'gemini-live';
             queuedCommand.briefFallbackReason = brief.fallbackReason ?? null;
             queuedCommand.briefedAtIso = new Date().toISOString();
+            // The worker may have finished while the brief was written: keep its progress, add only the brief.
+            const latest = await getTenantStore(tenantId, { fresh: true });
+            const current = latest.commands.find((c) => c.id === queuedCommand.id);
+            if (current) {
+              const { status, ackedAtIso, ackResult } = current;
+              Object.assign(current, Object.assign(queuedCommand, { status, ackedAtIso, ackResult }));
+            }
+            store.integrations = latest.integrations;
             const briefEv = {
               id: `evt_${crypto.randomUUID().slice(0, 10)}`,
               tenantId,
@@ -1883,11 +1900,11 @@ export function createOfficePlatformRouter(options = {}) {
               deskProps: { notebook: true, tablet: true },
               createdAtIso: queuedCommand.briefedAtIso,
             };
-            store.events.unshift(briefEv);
-            if (store.events.length > 60) store.events.length = 60;
-            broadcastSse(store, 'command_update', queuedCommand);
-            broadcastSse(store, 'office_event', briefEv);
-            await persistTenant(tenantId, store, queuedCommand);
+            latest.events.unshift(briefEv);
+            if (latest.events.length > 60) latest.events.length = 60;
+            broadcastSse(latest, 'command_update', queuedCommand);
+            broadcastSse(latest, 'office_event', briefEv);
+            await persistTenant(tenantId, latest, queuedCommand);
           }
         } catch {
           // Strictly fail-open: Pull queue remains unaffected
@@ -2857,6 +2874,9 @@ export function createOfficePlatformRouter(options = {}) {
     const roomHistory = store.ainTalkMessages.filter((m) => m.roomId === roomId);
     const workerStatus = workerAllowed ? await workerCoordinator.getWorkerStatus(tenantId) : { online: false };
     const actorMeta = resolveAgentMeta(packRec?.pack, targetAgentId);
+
+    // The worker reports into a freshly loaded store, so the question must be saved before a job exists.
+    if (workerAllowed && isChairmanOperator) await persistTenant(tenantId, store);
 
     // Track A: Real Dev / Push pipeline via Subscription OAuth Worker (Chairman-only)
     if (intent.kind === 'dev' && workerAllowed && isChairmanOperator) {
