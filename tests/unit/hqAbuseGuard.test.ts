@@ -101,4 +101,12 @@ describe('signupNoticeFor', () => {
     assert.equal(signupNoticeFor('?signup=other', 'en'), null);
     assert.equal(signupNoticeFor('', 'ko'), null);
   });
+
+  it('explains cancelled or failed OAuth sign-in in both languages', () => {
+    assert.equal(signupNoticeFor('?auth_error=cancelled', 'en'), HQ_COPY.en.authCancelled);
+    assert.equal(signupNoticeFor('?auth_error=cancelled', 'ko'), HQ_COPY.ko.authCancelled);
+    assert.equal(signupNoticeFor('?auth_error=failed', 'en'), HQ_COPY.en.authFailed);
+    assert.equal(signupNoticeFor('?auth_error=failed', 'ko'), HQ_COPY.ko.authFailed);
+    assert.equal(signupNoticeFor('?auth_error=unknown', 'en'), null);
+  });
 });

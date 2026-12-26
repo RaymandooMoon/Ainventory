@@ -33,6 +33,7 @@ test('[UPM-OPS-06] buildCommandAckFromJob maps claim/complete/fail', () => {
   assert.equal(buildCommandAckFromJob(job, 'claimed', { agentName: 'Prism' }).status, 'running');
   assert.deepEqual(buildCommandAckFromJob(job, 'completed'), { status: 'completed', ackResult: '완료' });
   assert.equal(buildCommandAckFromJob({ ...job, result: {} }, 'failed').status, 'failed');
+  assert.equal(buildCommandAckFromJob({ ...job, status: 'cancelled', result: null }, 'cancelled').status, 'failed');
 });
 
 test('[UPM-OPS-06] inbox labels never claim execution for an unclaimed command', () => {
