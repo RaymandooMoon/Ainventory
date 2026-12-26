@@ -20,6 +20,7 @@ import {
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
   isOfflineAuthContextSameMember,
+  waitForLocalPurge,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
   setOfflineUserScope,
@@ -34,9 +35,11 @@ import {
 
 async function runStandaloneFallback(
   path: string,
-  options: ApiRequestOptions = {}
+  options: ApiRequestOptions = {},
+  beforeWrite?: () => void
 ): Promise<Record<string, unknown>> {
   const mod = await import('./standaloneFallback.ts');
+  beforeWrite?.();
   return mod.handleStandaloneApiFallback(path, options);
 }
 
@@ -713,6 +716,16 @@ const SERVER_ONLY_MEMBER_WRITE_PATHS = new Set([
   '/garments/import-samples',
 ]);
 
+/** Calls that sign somebody in on this device. */
+const SIGN_IN_PATH =
+  /^\/auth\/(?:login|site-demo|apple|google|register|register-email|verify-email-code|onboarding-demo|password-reset\/confirm)$/;
+const LOCAL_PURGE_RUNNING_MESSAGE =
+  '삭제한 계정의 자료를 이 기기에서 지우는 중이에요. 잠시 후 다시 로그인해 주세요.';
+
+/** Writes about the signed-in member, unlike the /auth/ calls that sign somebody in or out. */
+const MEMBER_WRITE_PATH =
+  /^\/(?:auth\/(?:profile|profile-setup|closet-setup|ai-consent|cbt-upgrade-premium|password|onboarding\/.+)|profile\/config(?:\/.*)?)$/;
+
 function normalizeRequestPathname(path: string): string {
   const withSlash = path.startsWith('/') ? path : `/${path}`;
   const withoutQuery = withSlash.split('?')[0].split('#')[0];
@@ -731,7 +744,30 @@ function isServerOnlyNoQueueWrite(path: string, method: string): boolean {
   return pathname.startsWith('/admin/') || pathname.startsWith('/authenticity/');
 }
 
-export async function apiFetch<T = Record<string, unknown>>(
+async function assertLocalPurgeOver(): Promise<void> {
+  if (!(await waitForLocalPurge())) {
+    throw new ApiError(LOCAL_PURGE_RUNNING_MESSAGE, { status: 409 });
+  }
+}
+
+export function apiFetch<T = Record<string, unknown>>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const pathname = normalizeRequestPathname(path);
+  const isSignIn = String(options.method || 'GET').toUpperCase() !== 'GET' && SIGN_IN_PATH.test(pathname);
+  if (!isSignIn && pathname !== '/auth/me') return sendApiRequest<T>(path, options);
+  // The caller takes over the session as soon as it has the answer, so the clearing of a deleted
+  // member's data must be over both before the request and when the answer is handed over.
+  return (async () => {
+    if (isSignIn) await assertLocalPurgeOver();
+    const data = await sendApiRequest<T>(path, options);
+    await assertLocalPurgeOver();
+    return data;
+  })();
+}
+
+async function sendApiRequest<T = Record<string, unknown>>(
   path: string,
   options: ApiRequestOptions = {}
 ): Promise<T> {
@@ -1298,8 +1334,16 @@ export async function apiFetch<T = Record<string, unknown>>(
       )
     );
   }
+  const assertMemberWriteCurrent = (): void => {
+    if (!MEMBER_WRITE_PATH.test(normalizeRequestPathname(path))) return;
+    if (!isGetAuthContextCurrent()) {
+      throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+    }
+  };
   if (isProfileConfigEndpoint && isBrowserOffline) {
-    return coerceApiPayload<T>(await runStandaloneFallback(path, options));
+    return coerceApiPayload<T>(
+      await runStandaloneFallback(path, options, assertMemberWriteCurrent)
+    );
   }
 
   try {
@@ -1314,6 +1358,7 @@ export async function apiFetch<T = Record<string, unknown>>(
         ...(data && typeof data === 'object' ? { data } : {}),
       });
     }
+    assertMemberWriteCurrent();
     if (!isAuthEndpoint && !isOfflineAuthContextCurrent(requestAuthContext)) {
       throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
     }
@@ -1347,7 +1392,8 @@ export async function apiFetch<T = Record<string, unknown>>(
         ) {
           throw err;
         }
-        const res = await runStandaloneFallback(path, options);
+        const res = await runStandaloneFallback(path, options, assertMemberWriteCurrent);
+        assertMemberWriteCurrent();
         if (path === '/garments/import-samples' && Array.isArray(res.garments)) {
           if (!isOfflineAuthContextCurrent(requestAuthContext)) {
             throw err;
