@@ -11,7 +11,6 @@ export interface HqAgentSummary {
   character?: string | null;
   reportedStatus?: MooncrewReportedStatus | null;
   checkedInWithCurrentKey?: boolean;
-  statusFromCurrentKey?: boolean;
   appearanceProposal?: unknown;
   progress?: { lastActiveDay: string | null } | null;
 }

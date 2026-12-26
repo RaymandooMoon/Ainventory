@@ -192,7 +192,7 @@ export function ConnectPage({ initialLang }: { initialLang?: HqLang }) {
       refreshSeqRef.current += 1;
       setState((prev) => prev?.kind === 'ready' ? {
         ...prev,
-        agents: prev.agents.map((a) => a.id === targetAgentId ? { ...a, checkedInWithCurrentKey: false, statusFromCurrentKey: false } : a),
+        agents: prev.agents.map((a) => a.id === targetAgentId ? { ...a, checkedInWithCurrentKey: false, reportedStatus: null } : a),
       } : prev);
       const nextKey: IssuedKey = { ...issued, agentId: targetAgentId };
       activeKeyRef.current = nextKey;

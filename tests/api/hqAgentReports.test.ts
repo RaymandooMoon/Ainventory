@@ -121,7 +121,7 @@ test('Connect goes by what the current key sent, not by clocks', async (t) => {
   const { db, workspaceId, agentId, batch, status, summary } = await setup(t);
   const seen = async () => {
     const agent = await summary();
-    return [agent.checkedInWithCurrentKey, agent.statusFromCurrentKey];
+    return [agent.checkedInWithCurrentKey, agent.reportedStatus !== null];
   };
   assert.deepEqual(await seen(), [false, false]);
   await batch([toolCall('office_choose_appearance', { appearance: look, reason: 'Testing' })]);
@@ -133,9 +133,10 @@ test('Connect goes by what the current key sent, not by clocks', async (t) => {
   assert.deepEqual(await seen(), [false, false]);
   await batch([toolCall('office_report_usage', { tokensIn: 2, tokensOut: 1 })], second);
   assert.deepEqual(await seen(), [true, false], 'usage alone does not bring back the old status');
-  assert.equal((await summary()).reportedStatus.note, 'old key');
   await batch([toolCall('office_set_status', { status: 'working', note: 'new key' })], second);
   assert.deepEqual(await seen(), [true, true]);
+  assert.equal((await summary()).reportedStatus.note, 'new key');
+  assert.equal((await listHqWorkLog(db, workspaceId, { agentId })).length, 2, 'past work stays');
   const third = await issueHqAgentToken(db, workspaceId, agentId);
   await batch([toolCall('office_set_status', { status: 'break', runId })], third);
   assert.deepEqual(await seen(), [true, false], 'a stop that was not applied is a report, not a status');
@@ -146,14 +147,13 @@ test('Connect goes by what the current key sent, not by clocks', async (t) => {
 
 test('a key made before reports were tied to keys keeps its member connected', async (t) => {
   const { db, workspaceId, agentId, batch, status, summary } = await setup(t);
-  const seen = async () => [(await summary()).checkedInWithCurrentKey, (await summary()).statusFromCurrentKey];
+  const seen = async () => [(await summary()).checkedInWithCurrentKey, (await summary()).reportedStatus?.status];
   await status({ status: 'working' });
   await db.prepare('UPDATE hq_agent_tokens SET report_state = NULL WHERE agent_id = ?').run(agentId);
-  assert.deepEqual(await seen(), [undefined, undefined]);
-  assert.equal((await summary()).reportedStatus.status, 'working');
+  assert.deepEqual(await seen(), [undefined, 'working']);
   await batch([toolCall('office_report_usage', { tokensIn: 1, tokensOut: 1 })]);
-  assert.deepEqual(await seen(), [undefined, undefined]);
+  assert.deepEqual(await seen(), [undefined, 'working']);
   await status({ status: 'break' });
-  assert.deepEqual(await seen(), [true, true]);
+  assert.deepEqual(await seen(), [true, 'break']);
   assert.equal((await listAgents(db, workspaceId)).length, 1);
 });

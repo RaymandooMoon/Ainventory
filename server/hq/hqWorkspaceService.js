@@ -83,10 +83,10 @@ function toAgent(row) {
     appearanceProposal: row.appearance_proposal_json
       ? { appearance: readStoredLook(row.appearance_proposal_json), reason: String(row.appearance_proposal_reason || '') }
       : null,
-    reportedStatus: toReportedStatus(row),
+    // A status that came with a replaced key no longer describes the AI; its past work stays in the log.
+    reportedStatus: ['none', 'report'].includes(row.key_report_state) ? null : toReportedStatus(row),
     // Undefined for a key made before this was recorded: the page then goes by all earlier activity.
     checkedInWithCurrentKey: row.key_report_state ? row.key_report_state !== 'none' : undefined,
-    statusFromCurrentKey: row.key_report_state ? row.key_report_state === 'status' : undefined,
     character: row.character_value ? String(row.character_value) : null,
     progress: toHqAgentProgress(row),
     createdAt: String(row.created_at),
