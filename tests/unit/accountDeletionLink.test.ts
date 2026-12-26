@@ -713,6 +713,19 @@ describe('account deletion confirmation', () => {
         const login = apiFetch('/auth/login', { method: 'POST', body: '{}' });
         await new Promise((resolve) => setImmediate(resolve));
         assert.equal(order.length, 0);
+        // A clearing that hangs for 10 s refuses the sign-in instead of sending it
+        const prevSetTimeout = globalThis.setTimeout;
+        globalThis.setTimeout = ((fn: () => void, ms?: number) =>
+          prevSetTimeout(fn, ms === 10_000 ? 0 : ms)) as unknown as typeof setTimeout;
+        try {
+          await assert.rejects(
+            () => apiFetch('/auth/google', { method: 'POST', body: '{}' }),
+            (err: unknown) => (err as { status?: number }).status === 409
+          );
+        } finally {
+          globalThis.setTimeout = prevSetTimeout;
+        }
+        assert.equal(order.length, 0);
         releaseOfflineOpen();
         await Promise.all([purge, login]);
         assert.equal(order.length, 2);

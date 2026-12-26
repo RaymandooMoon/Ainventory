@@ -20,7 +20,6 @@ import {
   hasQueuedMutationAffectingPath,
   isOfflineAuthContextCurrent,
   isOfflineAuthContextSameMember,
-  isLocalPurgePending,
   waitForLocalPurge,
   isOnlineOnlyCalendarRequest,
   readCachedResponse,
@@ -695,6 +694,12 @@ const SERVER_ONLY_NO_QUEUE_PATHS = new Set([
   '/notifications/prefs',
 ]);
 
+/** Calls that sign somebody in on this device. */
+const SIGN_IN_PATH =
+  /^\/auth\/(?:login|site-demo|apple|google|register|register-email|verify-email-code|onboarding-demo|password-reset\/confirm)$/;
+const LOCAL_PURGE_RUNNING_MESSAGE =
+  '삭제한 계정의 자료를 이 기기에서 지우는 중이에요. 잠시 후 다시 로그인해 주세요.';
+
 /** Writes about the signed-in member, unlike the /auth/ calls that sign somebody in or out. */
 const MEMBER_WRITE_PATH =
   /^\/(?:auth\/(?:profile|profile-setup|closet-setup|ai-consent|cbt-upgrade-premium|password|onboarding\/.+)|profile\/config(?:\/.*)?)$/;
@@ -712,12 +717,10 @@ export async function apiFetch<T = Record<string, unknown>>(
   const method = String(options.method || 'GET').toUpperCase();
   const normalizedApiPath = path.startsWith('/') ? path : `/${path}`;
   const isAuthEndpoint = normalizedApiPath.startsWith('/auth/');
-  if (
-    isAuthEndpoint &&
-    isLocalPurgePending() &&
-    !(method === 'DELETE' && normalizeRequestPathname(path) === '/auth/account')
-  ) {
-    await waitForLocalPurge();
+  if (method !== 'GET' && SIGN_IN_PATH.test(normalizeRequestPathname(path))) {
+    if (!(await waitForLocalPurge())) {
+      throw new ApiError(LOCAL_PURGE_RUNNING_MESSAGE, { status: 409 });
+    }
   }
   const sampleDemo = isSampleDemoMode();
   const requestAuthContext = captureOfflineAuthContext({ getAuthTokenFn: getStoredToken });
