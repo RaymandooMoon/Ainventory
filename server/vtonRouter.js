@@ -14,7 +14,7 @@ import {
   getCacheEntryAsync,
   invalidateVtonCacheEntryAsync,
 } from './vton/cache.js';
-import { resolveVtonCacheKeys } from './vton/synthesize.js';
+import { applyCachedQcWarningFields, resolveVtonCacheKeys } from './vton/synthesize.js';
 import {
   appendVtonQcFailureLog,
   buildUnusablePictureFallback,
@@ -374,6 +374,7 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
     geminiUsed: true,
     nativeAlpha: cachedNativeAlpha,
     cached: true,
+    cacheCheckLevel: cachedCombo.checkLevel || 'raster',
     comboHash,
     baseHash,
     cacheKey: comboCacheKey,
@@ -395,6 +396,7 @@ async function lookupCachedVtonSynthesis(params = {}, { db: targetDb = db } = {}
     hasEquippedTopMid,
     bagHasStrap,
     bagCarryStyle,
+    ...applyCachedQcWarningFields(cachedCombo.qcWarning),
   };
 }
 

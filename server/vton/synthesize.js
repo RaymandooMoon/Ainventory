@@ -41,7 +41,7 @@ import { buildCompositeLookParts } from './compositeLook.js';
 /** @type {Map<string, { promise: Promise<object>, directClaims: number, jobClaims: number }>} */
 const inFlightSyntheses = new Map();
 
-function applyCachedQcWarningFields(qcWarning) {
+export function applyCachedQcWarningFields(qcWarning) {
   if (!qcWarning || typeof qcWarning !== 'object') return {};
   return {
     qcStatus: qcWarning.qcStatus,

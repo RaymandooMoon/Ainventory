@@ -1265,8 +1265,9 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
   const forceBypassCacheRef = useRef(/** @type {{ key: string, value: boolean } | null} */ (null));
   const pendingStyleApproveRef = useRef(false);
   const pendingHandednessApproveRef = useRef(/** @type {string | null} */ (null));
-  // The outfit, scene, style and hand that a style or hand change asked a new picture for. It stays until that
-  // picture is there: the body record arrives a moment later and restarts the run, which must not lose the ask.
+  // The outfit, scene, style and hand that a style or hand change asked a new picture for. The body record arrives a
+  // moment later and restarts the run, which must not lose the ask. It is used up when the request goes out, so that
+  // one ask never becomes two paid requests.
   const approvedLookRef = useRef(/** @type {string | null} */ (null));
   const isShowingPinnedHistoryRef = useRef(false);
   const manualDemoRef = useRef(false);
@@ -2515,11 +2516,13 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             ? 210
             : facePhotoJustApplied
               ? 90
-              : isUserApproved
-                ? 30
-                : autoGenEnabled && hasInitialAutoRunRef.current
-                  ? 850
-                  : 110;
+              : lookJustApproved
+                ? 240
+                : isUserApproved
+                  ? 30
+                  : autoGenEnabled && hasInitialAutoRunRef.current
+                    ? 850
+                    : 110;
 
       if (delayMs > 0) {
         await new Promise((resolve) => {
@@ -2685,6 +2688,7 @@ const Studio2DFittingViewer = memo(function Studio2DFittingViewer({
             isDemoAccount,
             demoShowcaseEnabled: false,
           });
+        if (approvedLookRef.current === currentLookKey) approvedLookRef.current = null;
         const outcome = await synthesizeProgressiveMultiAngleVton(
           {
             slots: liveSnap.slots,

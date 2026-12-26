@@ -1629,6 +1629,34 @@ function resolveEffectiveQcAttemptLimit(baseParams, maxAttempts) {
 }
 
 /**
+ * True when only looking at the picture can tell whether it is right: a side view, a bag that has to hang on the
+ * right side, or a top without anything over it. A picture that a job stored has not been looked at yet.
+ * @param {any} result
+ * @param {any} [baseParams]
+ */
+export function needsVisionCheck(result, baseParams = {}) {
+  const angle = Number(baseParams.viewAngleDeg);
+  if (!baseParams.turnaroundSheet && Number.isFinite(angle) && angle !== 0) return true;
+  if (baseParams.turnaroundSheet) return false;
+  const slots = Array.isArray(result?.equippedSlots) ? result.equippedSlots : [];
+  if (result?.hasEquippedBag || slots.includes('accessory')) return true;
+  const hasOuter =
+    typeof result?.hasEquippedOuter === 'boolean'
+      ? result.hasEquippedOuter
+      : slots.length === 0 || slots.includes('outer') || slots.includes('outer_mid');
+  const hasTopMid =
+    typeof result?.hasEquippedTopMid === 'boolean' ? result.hasEquippedTopMid : slots.includes('top_mid');
+  return !hasOuter && !hasTopMid && ['top', 'onepiece', 'dress'].some((slot) => slots.includes(slot));
+}
+
+/** A picture that was kept with a warning keeps it: it may not come back as a clean pass. */
+function cachedSoftWarning(result) {
+  return Boolean(
+    result.softQcFailure || result.qcStatus === 'passed_soft_bag_tolerance' || result.notificationPopup
+  );
+}
+
+/**
  * Checks whether a cached VTON result passes the same server-side QC gate that
  * `createVtonQcMiddleware` applies on attempt 1, without retrying or mutating cache.
  * @param {any} result
@@ -1639,6 +1667,13 @@ export function evaluateCachedVtonQc(result, baseParams = {}, maxAttempts) {
   if (!result || !result.geminiUsed || result.provider === 'flatlay-fallback' || !result.compositeImageUrl) {
     return { accepted: false, qcFields: null };
   }
+  if (
+    result.cacheCheckLevel !== 'vision' &&
+    !baseParams.skipVisionQc &&
+    needsVisionCheck(result, baseParams)
+  ) {
+    return { accepted: false, qcFields: null };
+  }
   const { isSingleShot4x2Sheet, effectiveAttemptLimit } = resolveEffectiveQcAttemptLimit(
     baseParams,
     maxAttempts
@@ -1647,6 +1682,12 @@ export function evaluateCachedVtonQc(result, baseParams = {}, maxAttempts) {
     result.handedness || baseParams.handedness,
     'right'
   );
+
+  if (cachedSoftWarning(result)) {
+    return validateSynthesizedVtonPayload(result).ok
+      ? { accepted: true, qcFields: { effectiveBagHandedness, qcAttempts: 1, failedAngles: [] } }
+      : { accepted: false, qcFields: null };
+  }
 
   if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1) {
     const parsedFast = parseImageDataUrl(result.compositeImageUrl);
@@ -1901,22 +1942,13 @@ export function createVtonQcMiddleware({
           typeof result.hasEquippedTopMid === 'boolean'
             ? result.hasEquippedTopMid
             : equippedList.includes('top_mid');
-        const needsNoOuterwearQc =
-          !hasEquippedOuterForQc &&
-          !hasEquippedTopMidForQc &&
-          (equippedList.includes('top') ||
-            equippedList.includes('onepiece') ||
-            equippedList.includes('dress'));
-
         // Run Multimodal Vision Orientation, Bag-Side, and No-Outerwear QC on all live non-0° angles
         // AND on 0° Master Anchor whenever a bag is equipped OR zero outerwear is equipped (so 0° NEVER
         // locks in a swapped-hand bag or hallucinated jacket over a standalone shirt!).
         const hasVisionLevelCache = Boolean(
           result.cached && result.cacheCheckLevel === 'vision'
         );
-        const needsVisionQc =
-          isSingleNonZeroAngle ||
-          ((hasEquippedBagForQc || needsNoOuterwearQc) && !baseParams.turnaroundSheet);
+        const needsVisionQc = needsVisionCheck(result, baseParams);
         const shouldRunVisionQc =
           report.ok &&
           !baseParams.skipVisionQc &&
