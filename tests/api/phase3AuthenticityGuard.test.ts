@@ -53,10 +53,17 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
     assert.equal(consentRes.status, 200);
   }
 
+  let registeredUsers = 0;
   async function registerUser(email: string, displayName: string, makePro = false): Promise<TestUser> {
+    // Each member registers from an address of their own, so the sign-up limit per address stays out.
+    registeredUsers += 1;
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': `203.0.113.${registeredUsers}`,
+    };
     const otpRes = await fetch(`${baseUrl}/api/auth/send-verification`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ email }),
     });
     assert.equal(otpRes.status, 200);
@@ -65,7 +72,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
     const regRes = await fetch(`${baseUrl}/api/auth/register-email`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         email,
         code,
@@ -163,6 +170,7 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
 
   before(async () => {
     const app = express();
+    app.set('trust proxy', true);
     app.use('/api', createApiRouter());
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => resolve());
