@@ -132,18 +132,18 @@ type ToolCopy = { name: string; how: string; button: string };
 
 export const HQ_TOOL_COPY: Readonly<Record<HqLang, Readonly<Record<ConnectToolId, ToolCopy>>>> = Object.freeze({
   en: {
-    'claude-desktop': { name: 'Claude Desktop', how: 'Paste into claude_desktop_config.json, then restart Claude', button: 'Copy JSON' },
+    'claude-desktop': { name: 'Claude Desktop', how: 'Paste into claude_desktop_config.json, then restart Claude. Node.js must be installed.', button: 'Copy JSON' },
     'claude-code': { name: 'Claude Code', how: 'Run this once in your terminal', button: 'Copy command' },
     cursor: { name: 'Cursor', how: 'Opens Cursor and adds the server', button: 'Open in Cursor' },
-    chatgpt: { name: 'ChatGPT', how: 'Coming with one-click sign-in', button: 'Coming soon' },
-    antigravity: { name: 'Antigravity', how: 'Paste into mcp_config.json', button: 'Copy JSON' },
+    chatgpt: { name: 'ChatGPT', how: 'Not available here yet. ChatGPT itself allows this kind of connection on Business, Enterprise and Edu plans.', button: 'Coming soon' },
+    antigravity: { name: 'Antigravity', how: 'Open MCP Servers → Manage MCP Servers → View raw config, then paste into mcp_config.json', button: 'Copy JSON' },
   },
   ko: {
-    'claude-desktop': { name: 'Claude Desktop', how: 'claude_desktop_config.json에 붙여 넣고 Claude를 다시 여세요', button: 'JSON 복사' },
+    'claude-desktop': { name: 'Claude Desktop', how: 'claude_desktop_config.json에 붙여 넣고 Claude를 다시 여세요. Node.js가 설치돼 있어야 합니다.', button: 'JSON 복사' },
     'claude-code': { name: 'Claude Code', how: '터미널에서 한 번만 실행하세요', button: '명령어 복사' },
     cursor: { name: 'Cursor', how: 'Cursor가 열리고 서버가 추가됩니다', button: 'Cursor에서 열기' },
-    chatgpt: { name: 'ChatGPT', how: '원클릭 로그인과 함께 열립니다', button: '준비 중' },
-    antigravity: { name: 'Antigravity', how: 'mcp_config.json에 붙여 넣으세요', button: 'JSON 복사' },
+    chatgpt: { name: 'ChatGPT', how: '아직 여기서 연결할 수 없습니다. ChatGPT는 이런 연결을 Business, Enterprise, Edu 요금제에서 허용합니다.', button: '준비 중' },
+    antigravity: { name: 'Antigravity', how: 'MCP Servers → Manage MCP Servers → View raw config를 열고 mcp_config.json에 붙여 넣으세요', button: 'JSON 복사' },
   },
 });
 

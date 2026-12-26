@@ -81,7 +81,8 @@ export function buildConnectSnippets(input: ConnectSnippetInput): readonly Conne
       value: `cursor://anysphere.cursor-deeplink/mcp/install?name=${encodeURIComponent(name)}&config=${encodeURIComponent(base64Utf8(cursorConfig))}`,
       preview: 'Cursor → MCP',
     },
-    // ChatGPT connectors need OAuth sign-in; this opens once the OAuth 2.1 endpoint ships (workstream C/B).
+    // ChatGPT needs OAuth on our side, and custom servers are open to Business, Enterprise and Edu plans
+    // (help.openai.com article 12584461, read 2026-12-27).
     { tool: 'chatgpt', action: 'unavailable', value: '', preview: url },
     { tool: 'antigravity', action: 'copy', value: antigravityJson(input.token), preview: 'mcp_config.json' },
   ];
