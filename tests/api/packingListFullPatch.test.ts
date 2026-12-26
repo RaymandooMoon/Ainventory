@@ -11,10 +11,11 @@ process.env.FORCE_SQLJS = '1';
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_DEV_OTP_PREVIEW = 'true';
 
-const [{ default: express }, { createApiRouter }, dbMod] = await Promise.all([
+const [{ default: express }, { createApiRouter }, dbMod, dbAdapterMod] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/db.js'),
+  import('../../server/dbAdapter.js'),
 ]);
 
 const PNG_A =
@@ -874,7 +875,7 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
     assert.equal(((await postOverRes.json()) as { code: string }).code, 'PACKING_LIST_LIMIT_EXCEEDED');
   });
 
-  it('locks other readable closet memberships with FOR SHARE OF cm in fixed ascending order and handles concurrent withdrawal', async () => {
+  it('locks all readable closet memberships by closets.id ascending (including list closet) before packing_lists FOR UPDATE and handles concurrent withdrawal', async () => {
     const owner = await registerUser('fullpatch-oa8-mem-owner@example.com', 'MemOwner');
     const partnerA = await registerUser('fullpatch-oa8-mem-a@example.com', 'PartnerA');
     const partnerB = await registerUser('fullpatch-oa8-mem-b@example.com', 'PartnerB');
@@ -891,8 +892,25 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
       owner.token,
       owner.email
     );
+    const ownerClosetRow = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(owner.defaultCloset)) as { id: number };
+    const sharedRowA = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(sharedKeyA)) as { id: number };
+    const sharedRowB = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(sharedKeyB)) as { id: number };
+    const expectedOrder = [
+      { key: owner.defaultCloset, id: Number(ownerClosetRow.id) },
+      { key: sharedKeyA, id: Number(sharedRowA.id) },
+      { key: sharedKeyB, id: Number(sharedRowB.id) },
+    ]
+      .sort((a, b) => a.id - b.id)
+      .map((entry) => entry.key);
     const [firstKey, secondKey] = [sharedKeyA, sharedKeyB].sort((a, b) =>
-      a < b ? -1 : a > b ? 1 : 0
+      Number(a === sharedKeyA ? sharedRowA.id : sharedRowB.id) -
+      Number(b === sharedKeyA ? sharedRowA.id : sharedRowB.id)
     );
     const firstToken = firstKey === sharedKeyA ? partnerA.token : partnerB.token;
     const secondToken = secondKey === sharedKeyA ? partnerA.token : partnerB.token;
@@ -917,6 +935,7 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
       sql
         .replace(/\s+FOR\s+UPDATE(?:\s+OF\s+[A-Za-z_][A-Za-z0-9_]*)?/gi, '')
         .replace(/\s+FOR\s+SHARE(?:\s+OF\s+[A-Za-z_][A-Za-z0-9_]*)?/gi, '');
+    const lockStatementOrder: string[] = [];
     const lockedClosetOrder: string[] = [];
     let withdrewSecond = false;
 
@@ -929,17 +948,22 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
             /FROM\s+closet_members\s+cm[\s\S]*WHERE\s+c\.closet_key\s*=\s*\?\s+AND\s+cm\.user_id\s*=\s*\?\s+FOR\s+SHARE\s+OF\s+cm/i.test(
               sql
             );
+          const isPackingLockRead =
+            /SELECT\s+\*\s+FROM\s+packing_lists\s+WHERE\s+id\s*=\s*\?\s+FOR\s+UPDATE/i.test(sql);
           return {
             async get(...args: unknown[]) {
               if (isMemberLockRead) {
                 const key = String(args[0] || '');
                 lockedClosetOrder.push(key);
+                lockStatementOrder.push(`cm:${key}`);
                 if (key === secondKey && !withdrewSecond) {
                   withdrewSecond = true;
                   await origPrepare(
                     'DELETE FROM closet_members WHERE closet_id = (SELECT id FROM closets WHERE closet_key = ?) AND user_id = ?'
                   ).run(secondKey, owner.id);
                 }
+              } else if (isPackingLockRead) {
+                lockStatementOrder.push(`packing:${String(args[0] || '')}`);
               }
               return origPrepare(cleanSql).get(...args);
             },
@@ -969,7 +993,11 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
         missing_item_count: number;
       };
 
-      assert.deepEqual(lockedClosetOrder, [firstKey, secondKey]);
+      assert.deepEqual(lockedClosetOrder, expectedOrder);
+      assert.deepEqual(lockStatementOrder, [
+        ...expectedOrder.map((key) => `cm:${key}`),
+        `packing:${listId}`,
+      ]);
       assert.equal(withdrewSecond, true);
       assert.equal(patchBody.missing_item_count, 1);
       assert.deepEqual(
@@ -993,6 +1021,240 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
       assert.deepEqual(stored.find((it) => it.key === `g-${secondGarment.id}`), initialItems[1]);
       assert.equal(stored.find((it) => it.key === 'new-second')?.garment_id, null);
       assert.equal(stored.find((it) => it.key === 'new-second')?.image_url, null);
+    } finally {
+      db.transaction = origTransaction;
+    }
+  });
+
+  it('locks private closet A (smaller id) before list shared closet B (larger id) and before packing_lists FOR UPDATE', async () => {
+    const owner = await registerUser('fullpatch-oa9-order-owner@example.com', 'OrderOwner');
+    const partner = await registerUser('fullpatch-oa9-order-partner@example.com', 'OrderPartner');
+    const sharedKeyB = await joinSharedCloset(
+      partner.token,
+      partner.defaultCloset,
+      owner.token,
+      owner.email
+    );
+    const ownerClosetRow = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(owner.defaultCloset)) as { id: number };
+    const sharedClosetRow = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(sharedKeyB)) as { id: number };
+    assert.ok(Number(ownerClosetRow.id) < Number(sharedClosetRow.id));
+
+    const ownGarment = await createPhotoGarment(owner.token, owner.defaultCloset, '개인 셔츠', 'top', PNG_A);
+    const sharedGarment = await createPhotoGarment(partner.token, sharedKeyB, '공유 바지', 'bottom', PNG_B);
+    const initialItems: PackingItem[] = [
+      { key: `g-${ownGarment.id}`, garment_id: ownGarment.id, name: '개인 셔츠', category: 'top', image_url: ownGarment.imageUrl, checked: false, packed: false },
+      { key: `g-${sharedGarment.id}`, garment_id: sharedGarment.id, name: '공유 바지', category: 'bottom', image_url: sharedGarment.imageUrl, checked: false, packed: false },
+    ];
+    const ins = await db
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(sharedKeyB, '공유 목록 잠금 순서', '서울', '2026-12-28', '2026-12-29', 'cold', JSON.stringify(initialItems));
+    const listId = Number(ins.lastInsertRowid);
+
+    const origTransaction = db.transaction;
+    const origPrepare = db.prepare.bind(db);
+    const stripPgLocks = (sql: string) =>
+      sql
+        .replace(/\s+FOR\s+UPDATE(?:\s+OF\s+[A-Za-z_][A-Za-z0-9_]*)?/gi, '')
+        .replace(/\s+FOR\s+SHARE(?:\s+OF\s+[A-Za-z_][A-Za-z0-9_]*)?/gi, '');
+    const lockStatementOrder: string[] = [];
+
+    db.transaction = async (fn: (conn: unknown) => Promise<unknown>) => {
+      const conn = {
+        dialect: 'postgres',
+        prepare(sql: string) {
+          const cleanSql = stripPgLocks(sql);
+          const isMemberLockRead =
+            /FROM\s+closet_members\s+cm[\s\S]*WHERE\s+c\.closet_key\s*=\s*\?\s+AND\s+cm\.user_id\s*=\s*\?\s+FOR\s+SHARE\s+OF\s+cm/i.test(
+              sql
+            );
+          const isPackingLockRead =
+            /SELECT\s+\*\s+FROM\s+packing_lists\s+WHERE\s+id\s*=\s*\?\s+FOR\s+UPDATE/i.test(sql);
+          return {
+            async get(...args: unknown[]) {
+              if (isMemberLockRead) {
+                lockStatementOrder.push(`cm:${String(args[0] || '')}`);
+              } else if (isPackingLockRead) {
+                lockStatementOrder.push(`packing:${String(args[0] || '')}`);
+              }
+              return origPrepare(cleanSql).get(...args);
+            },
+            all: (...args: unknown[]) => origPrepare(cleanSql).all(...args),
+            run: (...args: unknown[]) => origPrepare(cleanSql).run(...args),
+          };
+        },
+      };
+      return fn(conn);
+    };
+
+    try {
+      const patchRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+        body: JSON.stringify({ toggleKey: `g-${ownGarment.id}` }),
+      });
+      assert.equal(patchRes.status, 200);
+      assert.deepEqual(lockStatementOrder, [
+        `cm:${owner.defaultCloset}`,
+        `cm:${sharedKeyB}`,
+        `packing:${listId}`,
+      ]);
+      const body = (await patchRes.json()) as { items: PackingItem[] };
+      assert.equal(body.items.find((it) => it.key === `g-${ownGarment.id}`)?.packed, true);
+    } finally {
+      db.transaction = origTransaction;
+    }
+  });
+
+  it('retries the whole PATCH transaction on Postgres 40P01 via dbAdapter and does not retry other errors', async () => {
+    const owner = await registerUser('fullpatch-oa9-retry-owner@example.com', 'RetryOwner');
+    const garment = await createPhotoGarment(owner.token, owner.defaultCloset, '니트', 'top', PNG_A);
+    const ins = await db
+      .prepare(
+        `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        owner.defaultCloset,
+        '재시도 테스트',
+        '서울',
+        '2026-12-28',
+        '2026-12-29',
+        'cold',
+        JSON.stringify([
+          {
+            key: `g-${garment.id}`,
+            garment_id: garment.id,
+            name: '니트',
+            category: 'top',
+            image_url: garment.imageUrl,
+            checked: false,
+            packed: false,
+          },
+        ])
+      );
+    const listId = Number(ins.lastInsertRowid);
+
+    const origTransaction = db.transaction;
+    const origPrepare = db.prepare.bind(db);
+    const stripPgLocks = (sql: string) =>
+      sql
+        .replace(/\s+FOR\s+UPDATE(?:\s+OF\s+[A-Za-z_][A-Za-z0-9_]*)?/gi, '')
+        .replace(/\s+FOR\s+SHARE(?:\s+OF\s+[A-Za-z_][A-Za-z0-9_]*)?/gi, '');
+
+    const makePgWrapper = (onPackingLock: (attempt: number) => Error | null) => {
+      let beginCount = 0;
+      let commitCount = 0;
+      let rollbackCount = 0;
+      let lockAttempts = 0;
+      const adapter = dbAdapterMod.createPostgresAdapterFromPool({
+        async connect() {
+          return {
+            async query(pgSql: string, params: unknown[] = []) {
+              const upper = String(pgSql || '').trim().toUpperCase();
+              if (upper === 'BEGIN') {
+                beginCount += 1;
+                return { rows: [], rowCount: 0 };
+              }
+              if (upper === 'COMMIT') {
+                commitCount += 1;
+                return { rows: [], rowCount: 0 };
+              }
+              if (upper === 'ROLLBACK') {
+                rollbackCount += 1;
+                return { rows: [], rowCount: 0 };
+              }
+              if (/SELECT\s+\*\s+FROM\s+packing_lists\s+WHERE\s+id\s*=\s*\$\d+\s+FOR\s+UPDATE/i.test(pgSql)) {
+                lockAttempts += 1;
+                const injected = onPackingLock(lockAttempts);
+                if (injected) throw injected;
+              }
+              const sqliteSql = stripPgLocks(String(pgSql || '').replace(/\$\d+/g, '?'));
+              if (/^\s*(?:UPDATE|DELETE|INSERT)\b/i.test(sqliteSql)) {
+                const res = await origPrepare(sqliteSql).run(...params);
+                return { rows: [], rowCount: Number(res.changes || 0) };
+              }
+              const rows = await origPrepare(sqliteSql).all(...params);
+              return { rows, rowCount: rows.length };
+            },
+            release() {},
+          };
+        },
+        async query() {
+          return { rows: [], rowCount: 0 };
+        },
+        async end() {},
+      });
+      return {
+        transaction: adapter.db.transaction,
+        counts: () => ({ beginCount, commitCount, rollbackCount, lockAttempts }),
+      };
+    };
+
+    try {
+      // Transient 40P01 on attempt 1 retries the whole transaction and succeeds on attempt 2.
+      const transient = makePgWrapper((attempt) =>
+        attempt === 1
+          ? Object.assign(new Error('deadlock detected'), { code: '40P01' })
+          : null
+      );
+      db.transaction = transient.transaction;
+      const okRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+        body: JSON.stringify({ toggleKey: `g-${garment.id}` }),
+      });
+      assert.equal(okRes.status, 200);
+      assert.deepEqual(transient.counts(), {
+        beginCount: 2,
+        commitCount: 1,
+        rollbackCount: 1,
+        lockAttempts: 2,
+      });
+      const okBody = (await okRes.json()) as { items: PackingItem[] };
+      assert.equal(okBody.items[0].packed, true);
+
+      // Persistent 40P01 stops after 3 total attempts.
+      const exhausted = makePgWrapper(() =>
+        Object.assign(new Error('deadlock detected'), { code: '40P01' })
+      );
+      db.transaction = exhausted.transaction;
+      const deadlockRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+        body: JSON.stringify({ toggleKey: `g-${garment.id}` }),
+      });
+      assert.equal(deadlockRes.status, 500);
+      assert.deepEqual(exhausted.counts(), {
+        beginCount: 3,
+        commitCount: 0,
+        rollbackCount: 3,
+        lockAttempts: 3,
+      });
+
+      // Non-retryable error (e.g. 23505) is never retried.
+      const otherErr = makePgWrapper(() =>
+        Object.assign(new Error('unique violation'), { code: '23505' })
+      );
+      db.transaction = otherErr.transaction;
+      const errRes = await fetch(`${baseUrl}/api/packing-lists/${listId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner.token}` },
+        body: JSON.stringify({ toggleKey: `g-${garment.id}` }),
+      });
+      assert.equal(errRes.status, 500);
+      assert.deepEqual(otherErr.counts(), {
+        beginCount: 1,
+        commitCount: 0,
+        rollbackCount: 1,
+        lockAttempts: 1,
+      });
     } finally {
       db.transaction = origTransaction;
     }

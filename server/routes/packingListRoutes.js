@@ -18,6 +18,8 @@ import { getSeoulTodayIso } from '../../src/shared/garmentLifePolicy.js';
 import { buildTravelPackingA2uiSurface } from '../a2uiDecisionBuilder.js';
 import {
   buildClosetWriteOptions,
+  buildWishlistClosetKey,
+  createClosetAccessRevokedError,
   getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
   isSharedClosetKey,
@@ -36,6 +38,16 @@ const SAFE_PACKING_IMAGE_RE =
 const MAX_PACKING_WRITES_PER_WINDOW = 60;
 const MAX_PACKING_ITEMS = 60;
 const READABLE_CLOSET_ROLES = new Set(['viewer', 'editor', 'owner']);
+const WRITABLE_CLOSET_ROLES = new Set(['editor', 'owner']);
+
+class PackingListMovedError extends Error {
+  /** @param {string} nextClosetKey */
+  constructor(nextClosetKey) {
+    super('PACKING_LIST_MOVED');
+    this.name = 'PackingListMovedError';
+    this.nextClosetKey = nextClosetKey;
+  }
+}
 
 function hasControlCharacter(input) {
   for (let i = 0; i < input.length; i += 1) {
@@ -345,75 +357,133 @@ export function registerPackingListRoutes(router, deps) {
   }
 
   /**
-   * Resolves and locks readable closet memberships inside the write transaction.
-   * Uses the same `FOR SHARE OF cm` row lock as `withClosetWrite` in fixed ascending
-   * `closet_key` order so a concurrent withdrawal cannot race the read-back map.
+   * Resolves the list's closet and all other readable closets inside the write transaction,
+   * sorts them by `closets.id` ascending (matching the leave path), and takes `FOR SHARE OF cm`
+   * on every membership row in that order before any `packing_lists` row lock.
+   * Requires write (`editor`+) access on `primaryCloset`; drops other closets whose
+   * membership was withdrawn before the lock.
    */
   async function loadLockedReadableClosetKeys(conn, req, primaryCloset) {
     const baseKey = String(primaryCloset || '').trim();
     const user = req.user;
-    if (!user) return baseKey ? [baseKey] : [];
+    if (!baseKey || !user) {
+      throw createClosetAccessRevokedError();
+    }
     const uid = Number(user.id || 0);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw createClosetAccessRevokedError();
+    }
     const userRole = String(user.role || 'member').trim();
     const defaultCloset = String(user.defaultCloset || user.default_closet || '').trim();
     const freshAuth = await getAuthorizedClosetsForUser(conn, user, userRole);
-    const otherClosets = Array.from(
-      new Set((freshAuth?.realClosets || []).map((k) => String(k || '').trim()))
-    )
-      .filter((key) => key && key !== 'sample' && key !== baseKey)
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+    const candidateKeys = Array.from(
+      new Set(
+        [baseKey, ...(freshAuth?.realClosets || [])]
+          .map((k) => String(k || '').trim())
+          .filter((key) => key && key !== 'sample' && (!isWishlistClosetKey(key) || key === baseKey))
+      )
+    );
+
+    const closetByKey = new Map();
+    const lookupKeys = candidateKeys.filter((key) => !isWishlistClosetKey(key));
+    if (lookupKeys.length > 0) {
+      const inSpec = buildClosetInClause(lookupKeys, 'closet_key');
+      const closetRows = await conn
+        .prepare(
+          `SELECT id, closet_key, closet_type, created_by_user_id FROM closets WHERE ${inSpec.clause}`
+        )
+        .all(...inSpec.params);
+      for (const row of closetRows) {
+        closetByKey.set(String(row.closet_key || '').trim(), row);
+      }
+    }
+
+    candidateKeys.sort((a, b) => {
+      const idA = closetByKey.has(a) ? Number(closetByKey.get(a).id) : Number.POSITIVE_INFINITY;
+      const idB = closetByKey.has(b) ? Number(closetByKey.get(b).id) : Number.POSITIVE_INFINITY;
+      if (idA !== idB) return idA - idB;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
 
     const memberLockClause = conn?.dialect === 'postgres' ? ' FOR SHARE OF cm' : '';
-    const allowed = baseKey ? [baseKey] : [];
+    const allowed = [];
+    let primaryAllowed = false;
 
-    for (const closetKey of otherClosets) {
-      if (isWishlistClosetKey(closetKey)) continue;
-      if (Number.isInteger(uid) && uid > 0) {
-        const memberRow = await conn
-          .prepare(
-            `SELECT cm.closet_id, cm.user_id, cm.role, c.closet_type, c.created_by_user_id
-             FROM closet_members cm
-             JOIN closets c ON c.id = cm.closet_id
-             WHERE c.closet_key = ? AND cm.user_id = ?${memberLockClause}`
-          )
-          .get(closetKey, uid);
-        if (memberRow) {
-          if (memberRow.closet_type === 'wishlist') continue;
-          const isPersonalOwner =
-            memberRow.closet_type === 'personal' &&
-            Number(memberRow.created_by_user_id) === uid;
-          const roleToken = String(memberRow.role || '').trim().toLowerCase();
-          if (isPersonalOwner || READABLE_CLOSET_ROLES.has(roleToken)) {
-            allowed.push(closetKey);
-          }
+    for (const closetKey of candidateKeys) {
+      const isPrimary = closetKey === baseKey;
+      if (isWishlistClosetKey(closetKey)) {
+        if (isPrimary && closetKey === buildWishlistClosetKey(uid)) {
+          primaryAllowed = true;
+          allowed.push(closetKey);
           continue;
         }
+        if (isPrimary) throw createClosetAccessRevokedError();
+        continue;
       }
 
-      const closetRow = await conn
-        .prepare('SELECT id, closet_type, created_by_user_id FROM closets WHERE closet_key = ?')
-        .get(closetKey);
-      if (closetRow) {
-        if (closetRow.closet_type === 'shared' || closetRow.closet_type === 'wishlist') {
+      const memberRow = await conn
+        .prepare(
+          `SELECT cm.closet_id, cm.user_id, cm.role, c.closet_type, c.created_by_user_id
+           FROM closet_members cm
+           JOIN closets c ON c.id = cm.closet_id
+           WHERE c.closet_key = ? AND cm.user_id = ?${memberLockClause}`
+        )
+        .get(closetKey, uid);
+      if (memberRow) {
+        if (memberRow.closet_type === 'wishlist') {
+          if (isPrimary) throw createClosetAccessRevokedError();
           continue;
         }
-        if (
-          (closetRow.closet_type === 'personal' &&
-            Number(closetRow.created_by_user_id) === uid) ||
-          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset)
-        ) {
+        const isPersonalOwner =
+          memberRow.closet_type === 'personal' &&
+          Number(memberRow.created_by_user_id) === uid;
+        const roleToken = String(memberRow.role || '').trim().toLowerCase();
+        const roleAllowed = isPrimary
+          ? WRITABLE_CLOSET_ROLES.has(roleToken)
+          : READABLE_CLOSET_ROLES.has(roleToken);
+        if (isPersonalOwner || roleAllowed) {
+          if (isPrimary) primaryAllowed = true;
           allowed.push(closetKey);
+        } else if (isPrimary) {
+          throw createClosetAccessRevokedError();
         }
         continue;
       }
 
-      if (
+      const closetRow = closetByKey.get(closetKey);
+      if (closetRow) {
+        if (closetRow.closet_type === 'shared' || closetRow.closet_type === 'wishlist') {
+          if (isPrimary) throw createClosetAccessRevokedError();
+          continue;
+        }
+        const fallbackAllowed =
+          (closetRow.closet_type === 'personal' &&
+            Number(closetRow.created_by_user_id) === uid) ||
+          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset);
+        if (fallbackAllowed) {
+          if (isPrimary) primaryAllowed = true;
+          allowed.push(closetKey);
+        } else if (isPrimary) {
+          throw createClosetAccessRevokedError();
+        }
+        continue;
+      }
+
+      const legacyAllowed =
         !isSharedClosetKey(closetKey) &&
         (closetKey === defaultCloset ||
-          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset))
-      ) {
+          isLegacyCoupleClosetAllowed(closetKey, userRole, defaultCloset));
+      if (legacyAllowed) {
+        if (isPrimary) primaryAllowed = true;
         allowed.push(closetKey);
+      } else if (isPrimary) {
+        throw createClosetAccessRevokedError();
       }
+    }
+
+    if (!primaryAllowed) {
+      throw createClosetAccessRevokedError();
     }
 
     return allowed;
@@ -792,33 +862,33 @@ export function registerPackingListRoutes(router, deps) {
       }
 
       const ctx = await loadClosetContextForPacking(existing.closet_owner);
+      const runTx =
+        typeof db?.transaction === 'function' ? (fn) => db.transaction(fn) : (fn) => fn(db);
+      let targetCloset = String(existing.closet_owner || '').trim();
       let patchOutcome;
-      try {
-        patchOutcome = await withClosetWrite(
-          db,
-          buildClosetWriteOptions(req, existing.closet_owner, 'editor'),
-          async (conn) => {
-            const packingLockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
-            const fresh = await conn
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          // `db.transaction` (dbAdapter.js) already retries Postgres 40P01/40001 up to 3 times.
+          patchOutcome = await runTx(async (conn) => {
+            const txConn = conn || db;
+            const lockedClosetKeys = await loadLockedReadableClosetKeys(
+              txConn,
+              req,
+              targetCloset
+            );
+            const packingLockClause = txConn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+            const fresh = await txConn
               .prepare(`SELECT * FROM packing_lists WHERE id = ?${packingLockClause}`)
               .get(id);
             if (!fresh) return { notFound: true };
-            if (fresh.closet_owner !== existing.closet_owner) {
-              await withClosetWrite(
-                db,
-                buildClosetWriteOptions(req, fresh.closet_owner, 'editor', { tx: conn }),
-                () => {}
-              );
+            const freshClosetOwner = String(fresh.closet_owner || '').trim();
+            if (freshClosetOwner !== targetCloset) {
+              throw new PackingListMovedError(freshClosetOwner);
             }
-            const lockedClosetKeys = await loadLockedReadableClosetKeys(
-              conn,
-              req,
-              fresh.closet_owner
-            );
             const { readableGarmentMap, readableUploadClosets } = await loadReadableGarmentAccess(
               req,
               lockedClosetKeys,
-              conn,
+              txConn,
               { realClosets: [] }
             );
             const uploadCache = new Map();
@@ -832,7 +902,7 @@ export function registerPackingListRoutes(router, deps) {
                 readableGarmentMap,
                 readableUploadClosets,
                 uploadCache,
-                conn
+                txConn
               );
               const mergeResult = mergePatchedPackingItems(
                 req.body.items,
@@ -853,7 +923,7 @@ export function registerPackingListRoutes(router, deps) {
                   readableGarmentMap,
                   readableUploadClosets,
                   uploadCache,
-                  conn
+                  txConn
                 );
                 const visibleKeys = new Set(visibleStored.map((it) => it.key));
                 if (visibleKeys.has(toggleKey)) {
@@ -871,12 +941,12 @@ export function registerPackingListRoutes(router, deps) {
             }
 
             if (shouldUpdateDb) {
-              await conn
+              await txConn
                 .prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
                 .run(JSON.stringify(items), id);
             }
             const storedAfter = shouldUpdateDb
-              ? await conn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id)
+              ? await txConn.prepare('SELECT * FROM packing_lists WHERE id = ?').get(id)
               : fresh;
             const storedRow = storedAfter || fresh;
             const { items: visibleItems, missingItemCount } = await filterReadablePackingItems(
@@ -884,7 +954,7 @@ export function registerPackingListRoutes(router, deps) {
               readableGarmentMap,
               readableUploadClosets,
               uploadCache,
-              conn
+              txConn
             );
             return {
               notFound: false,
@@ -892,13 +962,24 @@ export function registerPackingListRoutes(router, deps) {
               visibleItems,
               missingItemCount,
             };
+          });
+          break;
+        } catch (err) {
+          if (err instanceof PackingListMovedError) {
+            if (attempt < 3 && err.nextClosetKey) {
+              targetCloset = err.nextClosetKey;
+              continue;
+            }
+            return res.status(409).json({
+              error: '패킹 리스트가 다른 옷장으로 옮겨져 저장하지 못했어요. 다시 시도해 주세요.',
+              code: 'PACKING_LIST_MOVED_CONFLICT',
+            });
           }
-        );
-      } catch (err) {
-        if (isClosetAccessRevokedError(err)) {
-          return res.status(403).json({ error: err.message, code: err.code });
+          if (isClosetAccessRevokedError(err)) {
+            return res.status(403).json({ error: err.message, code: err.code });
+          }
+          throw err;
         }
-        throw err;
       }
       if (patchOutcome.notFound) {
         return res.status(404).json({ error: '패킹 리스트를 찾을 수 없습니다.' });
