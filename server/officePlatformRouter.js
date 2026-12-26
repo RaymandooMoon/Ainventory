@@ -2462,7 +2462,11 @@ export function createOfficePlatformRouter(options = {}) {
       item.status = 'approved';
       item.executionStatus = 'executed';
       item.decidedAtIso = nowIso;
-      item.decisionNote = sanitizeText(execResult.summary || body.note || '2단계 승인 실행 완료', 200);
+      const noteText = sanitizeText(body.note, 200);
+      const summaryText = sanitizeText(execResult.summary || '', 200);
+      const decisionBase =
+        summaryText && noteText ? `${summaryText} · ${noteText}` : summaryText || noteText || '2단계 승인 실행 완료';
+      item.decisionNote = sanitizeText(decisionBase, 200);
 
       const ev = {
         id: `evt_${crypto.randomUUID().slice(0, 10)}`,
@@ -2482,7 +2486,7 @@ export function createOfficePlatformRouter(options = {}) {
       if (store.events.length > 60) store.events.length = 60;
       broadcastSse(store, 'approval_update', item);
       broadcastSse(store, 'office_event', ev);
-      appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, item.decisionNote, isPrivate);
+      appendAudit(store, 'human-owner', `EXECUTE_${actionType.toUpperCase()}_OK`, decisionBase, isPrivate);
       const saved = await persistTenant(tenantId, store);
       // Settled only once the result is saved. Otherwise the claim stays: it is never run twice, and a rejection can close it.
       if (saved) await finalizeApprovalExecutionClaim(approvalId, true, execOwner).catch(() => {});

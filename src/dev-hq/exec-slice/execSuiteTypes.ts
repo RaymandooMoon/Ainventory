@@ -160,6 +160,7 @@ export interface ExecSuiteController {
   applyAgentBrainDecision: (agentId: ExecId, decision: ExternalBrainDecision, meta?: { modelId?: string }) => void;
   setThinkingAgent: (agentId: ExecId | null) => void;
   setInspectorOpen: (open: boolean) => void;
+  setInteractiveMode: (opts: { props: boolean; zones: boolean }) => void;
   setBoardOffice: (office: BoardOffice | null, speech: BoardSpeech, more: string) => void;
   setActorStatusChips: (chips: Readonly<Record<string, ActorStatusChip>>) => void;
   walkAgentToPoint: (agentId: ExecId, u: number, v: number, speech?: string) => void;
@@ -193,6 +194,8 @@ export interface ExecSceneMutableState {
   followActorId: ExecId | null;
   inspectorOpen: boolean;
   inspectorShiftU: number;
+  interactivePropsEnabled: boolean;
+  interactiveZonesEnabled: boolean;
   roomFadeAlpha: number;
   solarHour: number;
   weather: SliceWeatherKind;
@@ -231,6 +234,8 @@ export type ExecSuiteMountOptions = {
     initialWeather?: SliceWeatherKind;
     initialWeatherLevel?: SliceWeatherLevel;
     officePack?: OfficePackManifest;
+    interactivePropsEnabled?: boolean;
+    interactiveZonesEnabled?: boolean;
     onSelectActor?: (actor: ExecLiveActorState | null) => void;
     onClickDeskProp?: (actorId: ExecId, prop: DeskPropId) => void;
     onClickSpatialZone?: (zone: SpatialInteractiveZone) => void;

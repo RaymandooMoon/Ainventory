@@ -1,0 +1,125 @@
+/**
+ * Tenant-isolated pack reconciliation and exact agent lookup helpers
+ * for the executive-suite renderer.
+ */
+import type { OfficePackManifest } from '../../office-platform/officePackSchema.ts';
+import {
+  createAgentFromBlueprint,
+  getAgentBoardroomSeat,
+  type AutonomousDecisionLog,
+  type SimExecutiveAgent,
+} from './execAutonomousLife.ts';
+import type { ActorSpriteKey } from './execCrewSprites.ts';
+import {
+  isFixedDeskId,
+  type AgentSlotType,
+  type DeskId,
+  type DeskPropId,
+  type ExecActorBlueprint,
+} from './execSuiteSceneData.ts';
+import type { OledWarRoomTelemetry } from './officeCanvasOverlays.ts';
+
+export function initialOledTelemetryForTenant(opts: {
+  readonly tenantId?: string;
+  readonly brandName?: string;
+  readonly accentHex?: string;
+}): OledWarRoomTelemetry {
+  const isMooncrew = opts.tenantId === 'mooncrew';
+  return {
+    tenantId: opts.tenantId,
+    brandName: opts.brandName || 'iNVTRY',
+    accentHex: opts.accentHex || '#D6B889',
+    pendingApprovals: null,
+    pendingCommands: null,
+    integrationsRead: false,
+    latestHeadline: isMooncrew ? 'AI 동료 상태를 읽는 중' : '연동 상태를 읽는 중',
+    integrations: {},
+    mooncrewSummary: null,
+  };
+}
+
+export function resetTenantSceneState(deps: {
+  readonly actorExternalUrlByExec: Map<string, string | null>;
+  readonly actorSourceAppByExec: Map<string, string | null>;
+  readonly relayTimers: ReturnType<typeof setTimeout>[];
+  readonly logs: AutonomousDecisionLog[];
+  readonly screenPowerByExec: Map<string, number>;
+  readonly propAlphasByExec: Map<string, Record<DeskPropId, number>>;
+  readonly clearTimeoutFn?: (timer: ReturnType<typeof setTimeout>) => void;
+}): void {
+  deps.actorExternalUrlByExec.clear();
+  deps.actorSourceAppByExec.clear();
+  const stop = deps.clearTimeoutFn ?? clearTimeout;
+  while (deps.relayTimers.length > 0) {
+    const t = deps.relayTimers.pop();
+    if (t !== undefined) stop(t);
+  }
+  deps.logs.length = 0;
+  deps.screenPowerByExec.clear();
+  deps.propAlphasByExec.clear();
+}
+
+export function findMatchingAgent<
+  T extends { readonly bp: { readonly id: string; readonly nickname: string } },
+>(agents: readonly T[], rawAgentId: string): T | undefined {
+  const id = String(rawAgentId || '');
+  if (!id) return undefined;
+  const lower = id.toLowerCase();
+  return agents.find((a) => a.bp.id === id || a.bp.nickname.toLowerCase() === lower);
+}
+
+export function reconcilePackAgents(opts: {
+  readonly agents: readonly SimExecutiveAgent[];
+  readonly nextPack: OfficePackManifest;
+  readonly tenantChanged: boolean;
+  readonly actorSourceAppByExec: ReadonlyMap<string, string | null>;
+  readonly toValidSpriteKey: (raw: string) => ActorSpriteKey;
+}): SimExecutiveAgent[] {
+  const { agents, nextPack, tenantChanged, actorSourceAppByExec, toValidSpriteKey } = opts;
+  const desiredPackAgents = nextPack.agents.slice(0, 6);
+  const nextAgents: SimExecutiveAgent[] = [];
+
+  desiredPackAgents.forEach((pSpec, idx) => {
+    const existing = tenantChanged ? undefined : agents.find((a) => a.bp.id === pSpec.id);
+    const safeDeskId: DeskId = isFixedDeskId(pSpec.deskId) ? pSpec.deskId : 'none';
+    const safeSlotType: AgentSlotType =
+      pSpec.slotType ?? (isFixedDeskId(safeDeskId) ? 'exec-desk' : 'boardroom-seat');
+    const nextBp: ExecActorBlueprint = {
+      id: pSpec.id,
+      deskId: safeDeskId,
+      spriteKey: toValidSpriteKey(pSpec.spriteKey),
+      name: pSpec.name,
+      nickname: pSpec.nickname,
+      roleBadge: pSpec.roleBadge,
+      slotType: safeSlotType,
+      roleKo: pSpec.roleKo,
+      roleEn: pSpec.roleEn,
+      laptopModelKo: pSpec.laptopModelKo,
+      hasDualMonitor: pSpec.hasDualMonitor,
+      portraitSrc: pSpec.portraitSrc,
+      seatUV: { ...pSpec.seatUV },
+      standUV: { ...pSpec.standUV },
+      visitUV: { ...pSpec.visitUV },
+      heightRatio: pSpec.heightRatio,
+      defaultStatusKo: pSpec.defaultStatusKo,
+    };
+
+    if (existing) {
+      existing.slotIndex = idx;
+      Object.assign(existing.bp, nextBp);
+      if (existing.seatedInBoardroom) Object.assign(existing, getAgentBoardroomSeat(existing).seatUV);
+      if (existing.roomId === 'exec-suite' && existing.activity === 'SEATED' && safeSlotType === 'exec-desk') {
+        existing.u = pSpec.seatUV.u;
+        existing.v = pSpec.seatUV.v;
+        if (!actorSourceAppByExec.get(existing.bp.id)) {
+          existing.statusKo = pSpec.defaultStatusKo;
+        }
+      }
+      nextAgents.push(existing);
+    } else {
+      nextAgents.push(createAgentFromBlueprint(nextBp, idx));
+    }
+  });
+
+  return nextAgents;
+}

@@ -256,9 +256,9 @@ function Counts({ board, locale, now, isNoir }: { board: DevBoardDto; locale: De
   const c = boardCounts(board);
   const claude = board.claude ?? NO_CLAUDE;
   const readableRepos = board.github.repos.filter((r) => r.status === 'ok');
-  const checkRepos = readableRepos.filter((r) => !r.failuresReason);
+  const checkRepos = readableRepos.filter((r) => !r.stale && !r.failuresReason);
   const firstRepoReason = board.github.repos.find((r) => r.status !== 'ok' || r.stale)?.reason ?? 'UNREACHABLE';
-  const firstCheckRepo = board.github.repos.find((r) => r.status !== 'ok' || Boolean(r.failuresReason));
+  const firstCheckRepo = board.github.repos.find((r) => r.status !== 'ok' || r.stale || Boolean(r.failuresReason));
   const firstCheckReason = firstCheckRepo?.failuresReason ?? firstCheckRepo?.reason ?? 'UNREACHABLE';
 
   const workingSrc = resolveBoardSource(

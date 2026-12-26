@@ -30,14 +30,17 @@ import {
 } from './boardroomSceneData.ts';
 import { createInitialChairEntities, loadChairSpriteBank } from './chairEntities.ts';
 import {
-  getAgentBoardroomSeat,
-  createAgentFromBlueprint,
   createInitialExecutiveAgents,
   describeAgentActionLocationKo,
   type AutonomousDecisionLog,
   type MultiRoomNavGrids,
   type SimExecutiveAgent,
 } from './execAutonomousLife.ts';
+import {
+  initialOledTelemetryForTenant,
+  reconcilePackAgents,
+  resetTenantSceneState,
+} from './execSuitePackReconcile.ts';
 import {
   buildSuiteWalkmaskGrid,
   EXEC_CURTAIN_PATCH_UV,
@@ -54,8 +57,6 @@ import {
   SUITE_INTERIOR_FLOOR_POLY,
   SUITE_OBSTACLE_POLYS,
   SUITE_WINDOW_GLASS_POLY,
-  type AgentSlotType,
-  type DeskId,
   type DeskPropId,
   type ExecActorBlueprint,
   type FixedDeskId,
@@ -89,6 +90,8 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
   st.followActorId = null;
   st.inspectorOpen = false;
   st.inspectorShiftU = 0;
+  st.interactivePropsEnabled = options.interactivePropsEnabled ?? true;
+  st.interactiveZonesEnabled = options.interactiveZonesEnabled ?? true;
   st.roomFadeAlpha = 0; // Smooth 350ms room switch cross-fade veil
   st.solarHour = options.initialHour ?? 20.5;
   st.weather = options.initialWeather ?? 'clear';
@@ -150,15 +153,11 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     },
   };
 
-  st.oledTelemetry = {
-    brandName: st.activePack?.tenant.brandName || 'iNVTRY',
-    accentHex: st.activePack?.tenant.accentHex || '#D6B889',
-    pendingApprovals: null,
-    pendingCommands: null,
-    integrationsRead: false,
-    latestHeadline: '연동 상태를 읽는 중',
-    integrations: {},
-  };
+  st.oledTelemetry = initialOledTelemetryForTenant({
+    tenantId: st.activePack?.tenant.tenantId,
+    brandName: st.activePack?.tenant.brandName,
+    accentHex: st.activePack?.tenant.accentHex,
+  });
 
   const actorExternalUrlByExec = new Map<string, string | null>();
   const actorSourceAppByExec = new Map<string, string | null>();
@@ -483,9 +482,24 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
     }
     st.lastAppliedPackSignature = sig;
 
+    const tenantChanged = nextPack.tenant.tenantId !== st.activePack?.tenant.tenantId;
+    if (tenantChanged) {
+      resetTenantSceneState({
+        actorExternalUrlByExec,
+        actorSourceAppByExec,
+        relayTimers,
+        logs,
+        screenPowerByExec,
+        propAlphasByExec,
+      });
+      st.statusChips = {};
+      st.oledTelemetry = initialOledTelemetryForTenant(nextPack.tenant);
+    }
+
     st.activePack = nextPack;
     st.oledTelemetry = {
       ...st.oledTelemetry,
+      tenantId: nextPack.tenant.tenantId,
       brandName: nextPack.tenant.brandName,
       accentHex: nextPack.tenant.accentHex || '#D6B889',
     };
@@ -526,63 +540,24 @@ export function createExecScene(canvas: HTMLCanvasElement, options: ExecSuiteMou
       }
     }
 
-    // 2. Dynamically reconcile 1..6 agents (preserving verified 0px-drift 1..3 seats + adding/removing 4..6 slots!)
-    const desiredPackAgents = nextPack.agents.slice(0, 6);
-    const nextAgents: SimExecutiveAgent[] = [];
-
-    desiredPackAgents.forEach((pSpec, idx) => {
-      const existing = agents.find((a) => a.bp.id === pSpec.id);
-      const safeDeskId: DeskId = isFixedDeskId(pSpec.deskId) ? pSpec.deskId : 'none';
-      const safeSlotType: AgentSlotType =
-        pSpec.slotType ?? (isFixedDeskId(safeDeskId) ? 'exec-desk' : 'boardroom-seat');
-      const nextBp: ExecActorBlueprint = {
-        id: pSpec.id,
-        deskId: safeDeskId,
-        spriteKey: toValidSpriteKey(pSpec.spriteKey),
-        name: pSpec.name,
-        nickname: pSpec.nickname,
-        roleBadge: pSpec.roleBadge,
-        slotType: safeSlotType,
-        roleKo: pSpec.roleKo,
-        roleEn: pSpec.roleEn,
-        laptopModelKo: pSpec.laptopModelKo,
-        hasDualMonitor: pSpec.hasDualMonitor,
-        portraitSrc: pSpec.portraitSrc,
-        seatUV: { ...pSpec.seatUV },
-        standUV: { ...pSpec.standUV },
-        visitUV: { ...pSpec.visitUV },
-        heightRatio: pSpec.heightRatio,
-        defaultStatusKo: pSpec.defaultStatusKo,
-      };
-
-      if (existing) {
-        existing.slotIndex = idx;
-        Object.assign(existing.bp, nextBp);
-        if (existing.seatedInBoardroom) Object.assign(existing, getAgentBoardroomSeat(existing).seatUV);
-        if (existing.roomId === 'exec-suite' && existing.activity === 'SEATED' && safeSlotType === 'exec-desk') {
-          existing.u = pSpec.seatUV.u;
-          existing.v = pSpec.seatUV.v;
-          if (!actorSourceAppByExec.get(existing.bp.id)) {
-            existing.statusKo = pSpec.defaultStatusKo;
-          }
-        }
-        ensureAgentRenderState(existing);
-        nextAgents.push(existing);
-      } else {
-        const spawned = createAgentFromBlueprint(nextBp, idx);
-        ensureAgentRenderState(spawned);
-        nextAgents.push(spawned);
-      }
+    // 2. Dynamically reconcile 1..6 agents (fresh state on tenant change; preserve live state on same-tenant updates)
+    const nextAgents = reconcilePackAgents({
+      agents,
+      nextPack,
+      tenantChanged,
+      actorSourceAppByExec,
+      toValidSpriteKey,
     });
+    for (const ag of nextAgents) ensureAgentRenderState(ag);
 
     agents.length = 0;
     agents.push(...nextAgents);
 
-    if (st.selectedId && !agents.some((a) => a.bp.id === st.selectedId)) {
+    if (tenantChanged || (st.selectedId && !agents.some((a) => a.bp.id === st.selectedId))) {
       st.selectedId = null;
       options.onSelectActor?.(null);
     }
-    if (st.followActorId && !agents.some((a) => a.bp.id === st.followActorId)) {
+    if (tenantChanged || (st.followActorId && !agents.some((a) => a.bp.id === st.followActorId))) {
       st.followActorId = null;
     }
 
