@@ -100,3 +100,10 @@ export function formatExcludedGarmentsNote(count: number | undefined, lang: 'ko'
     ? `Left out ${count} ${count === 1 ? 'item' : 'items'} of other members in this shared closet.`
     : `공유 옷장에서 다른 회원의 옷 ${count}벌은 빼고 답했어요.`;
 }
+
+export const CAPTURE_CHECK_UNAVAILABLE_CODE = 'CAPTURE_CHECK_UNAVAILABLE';
+
+export const CAPTURE_CHECK_UNAVAILABLE_COPY = {
+  ko: '지금은 확인할 수 없어요. 잠시 후 다시 시도해 주세요.',
+  en: "We can't check this right now. Please try again in a moment.",
+} as const;

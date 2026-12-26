@@ -433,6 +433,8 @@ export async function waitForFirstScreenReady(
     weather: FirstScreenWeatherKey;
     lang: FirstScreenLang;
     theme: FirstScreenTheme;
+    /** The member closed the first-steps bar: the bare stage with its notices. */
+    guideDismissed?: boolean;
   }
 ): Promise<void> {
   const fixture = WEATHER_FIXTURES[options.weather];
@@ -453,6 +455,8 @@ export async function waitForFirstScreenReady(
     await expect(page.locator('[data-testid="first-guide-bar"]')).toBeVisible({
       timeout: 15000,
     });
+  } else if (options.guideDismissed) {
+    await expect(page.locator('[data-testid="first-guide-bar"]')).toHaveCount(0);
   } else {
     await expect(page.locator('[data-testid="first-guide-bar"]')).toBeVisible({
       timeout: 15000,
@@ -542,6 +546,8 @@ export async function runFirstScreenChecks(
         { name: 'weatherChip', selector: '[data-atelier-weather-capsule="true"]' },
         { name: 'feedbackBtn', selector: '[data-testid="cbt-cloud-fab"]' },
         { name: 'stageAddBtn', selector: '[data-studio-add-garment-btn="true"]' },
+        { name: 'faceNotice', selector: '[data-device-face-banner="true"]' },
+        { name: 'statusBar', selector: '[data-studio-status-capsule="true"]' },
       ];
 
       const visibleBoxes: Array<{ name: string; el: HTMLElement; rect: DOMRect }> = [];
@@ -552,7 +558,13 @@ export async function runFirstScreenChecks(
         }
       }
 
-      const inlineScrollNames = new Set(['guideBar', 'setupBar', 'stageAddBtn']);
+      const inlineScrollNames = new Set([
+        'guideBar',
+        'setupBar',
+        'stageAddBtn',
+        'faceNotice',
+        'statusBar',
+      ]);
 
       // 3a. Fully inside window & no pair overlaps
       if (!isInlineFlow) {
@@ -666,6 +678,9 @@ export async function runFirstScreenChecks(
       addBtns('[data-atelier-weather-capsule="true"]', 'weatherChip', true);
       addBtns('[data-testid="cbt-cloud-fab"]', 'feedbackBtn', false);
       addBtns('[data-studio-add-garment-btn="true"]', 'stageAddBtn', true);
+      addBtns('[data-device-face-register-btn="true"]', 'faceRegister', true);
+      addBtns('[data-device-face-dismiss-btn="true"]', 'faceClose', true);
+      addBtns('[data-studio-status-capsule="true"] button', 'statusBarBtn', true);
 
       for (const { label, el, scrollOnInline } of touchButtons) {
         if (isInlineFlow && scrollOnInline) {

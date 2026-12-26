@@ -6,6 +6,7 @@
 import { parseHqAgentEventTime } from '../../shared/hqAgentEvent.ts';
 import type { OfficePackAgentSpec, OfficePackManifest } from '../../office-platform/officePackSchema.ts';
 import type { ActorStatusChip, PlatformBridgeVisualEvent } from './execSuiteTypes.ts';
+import type { MooncrewOledItem, MooncrewOledSummary } from './officeCanvasOverlays.ts';
 import { CREW_PORTRAIT_ROOT, CREW_SPRITE_KEYS, CREW_SPRITE_ROOT, crewSpriteKeyFor, isCrewSpriteKey, type CrewSpriteKey } from './execCrewSprites.ts';
 
 export type MooncrewReportedStatus = {
@@ -234,15 +235,116 @@ export function mooncrewStatusChips(snapshot: MooncrewOfficeSnapshot, now: Date)
     const report = freshReport(agent, now);
     chips[mooncrewActorId(agent.id)] =
       pending > 0
-        ? { tone: 'approval', text: `승인 요청 ${pending}건` }
+        ? { tone: 'approval', text: `승인 요청 ${pending}건`, source: 'measured' }
         : report
-          ? { tone: report.status, text: report.note || STATUS_KO[report.status] }
-          : { tone: 'idle', text: IDLE_KO };
+          ? { tone: report.status, text: report.note || STATUS_KO[report.status], source: 'self_reported' }
+          : { tone: 'idle', text: IDLE_KO, source: 'not_connected' };
   }
   return chips;
 }
 
+/** Boardroom OLED summary for Mooncrew tenants (never falls back to iNVTRY's 6 integration tiles). */
+export function buildMooncrewOledSummary(snapshot: MooncrewOfficeSnapshot, now: Date): MooncrewOledSummary {
+  let workingCount = 0;
+  let breakCount = 0;
+  let blockedCount = 0;
+  let notConnectedCount = 0;
+  for (const agent of snapshot.agents) {
+    const report = freshReport(agent, now);
+    if (!report) notConnectedCount += 1;
+    else if (report.status === 'working') workingCount += 1;
+    else if (report.status === 'break') breakCount += 1;
+    else blockedCount += 1;
+  }
+  const chips = mooncrewStatusChips(snapshot, now);
+  const items: MooncrewOledItem[] = seatedAgents(snapshot.agents).map((agent) => {
+    const chip = chips[mooncrewActorId(agent.id)];
+    return {
+      name: agent.displayName,
+      tone: chip?.tone ?? 'idle',
+      statusText: chip?.text ?? IDLE_KO,
+    };
+  });
+  return {
+    connectedAgents: snapshot.agents.length,
+    pendingApprovals: snapshot.approvals.filter((a) => a.status === 'pending').length,
+    workingCount,
+    breakCount,
+    blockedCount,
+    notConnectedCount,
+    items,
+  };
+}
+
+export function mooncrewHeadlineKo(snapshot: MooncrewOfficeSnapshot, now: Date): string {
+  if (snapshot.agents.length === 0) return '연결된 AI가 아직 없어요. /hq에서 첫 동료를 연결하세요';
+  const summary = buildMooncrewOledSummary(snapshot, now);
+  const parts = [`AI ${summary.connectedAgents}명`];
+  if (summary.pendingApprovals > 0) parts.push(`승인 요청 ${summary.pendingApprovals}건`);
+  if (summary.blockedCount > 0) parts.push(`막힘 ${summary.blockedCount}명`);
+  else if (summary.workingCount > 0) parts.push(`작업 중 ${summary.workingCount}명`);
+  else if (summary.breakCount > 0) parts.push(`휴식 중 ${summary.breakCount}명`);
+  if (summary.notConnectedCount > 0) parts.push(`${IDLE_KO} ${summary.notConnectedCount}명`);
+  return parts.join(' · ');
+}
+
 const REFRESH_EVENT_TYPES = new Set(['agent.created', 'agent.status', 'approval.created', 'approval.decided', 'appearance.accepted']);
+
+export const MOONCREW_PANEL_APPROVAL_LIMIT = 5;
+
+export function mooncrewHiddenApprovalsCount(totalApprovals: number): number {
+  return Math.max(0, totalApprovals - MOONCREW_PANEL_APPROVAL_LIMIT);
+}
+
+export type MooncrewOfficeLoadState =
+  | { readonly kind: 'closed' | 'signed-out' | 'error' }
+  | ({ readonly kind: 'ready'; readonly workspaceId: string } & MooncrewOfficeSnapshot);
+
+export interface MooncrewOfficeCanvasTarget {
+  applyOfficePack: (pack: OfficePackManifest) => void;
+  handlePlatformBridgeEvent: (ev: PlatformBridgeVisualEvent) => void;
+  setActorStatusChips: (chips: Readonly<Record<string, ActorStatusChip>>) => void;
+}
+
+const mooncrewRosterKey = (agents: readonly MooncrewOfficeAgent[]) =>
+  agents.map((a) => `${a.id}:${a.displayName}:${a.toolKind}:${a.character ?? ''}`).join(',');
+
+export function applyMooncrewOfficeLoad(opts: {
+  readonly load: MooncrewOfficeLoadState;
+  readonly basePack: OfficePackManifest;
+  readonly state: { prev: MooncrewOfficeSnapshot | null; rosterKey: string | null };
+  readonly ctrl: MooncrewOfficeCanvasTarget | null;
+  readonly setPack: (pack: OfficePackManifest) => void;
+  readonly setLatestHeadline: (text: string) => void;
+  readonly headlines: Readonly<Record<'closed' | 'signed-out' | 'error', string>>;
+  readonly now?: Date;
+}): void {
+  const { load, basePack, state, ctrl, setPack, setLatestHeadline, headlines } = opts;
+  const now = opts.now ?? new Date();
+  if (load.kind !== 'ready') {
+    state.prev = null;
+    state.rosterKey = null;
+    // A fixed time: every failing poll gives the same empty pack, which the canvas skips.
+    const emptyPack = buildMooncrewOfficePack(basePack, { workspaceId: 'none', agents: [] }, new Date(0));
+    setPack(emptyPack);
+    ctrl?.applyOfficePack(emptyPack);
+    ctrl?.setActorStatusChips({});
+    setLatestHeadline(headlines[load.kind]);
+    return;
+  }
+  const nextRosterKey = mooncrewRosterKey(load.agents);
+  if (nextRosterKey !== state.rosterKey) {
+    state.rosterKey = nextRosterKey;
+    const pack = buildMooncrewOfficePack(basePack, load, now);
+    setPack(pack);
+    ctrl?.applyOfficePack(pack);
+  }
+  setLatestHeadline(mooncrewHeadlineKo(load, now));
+  if (!ctrl) return; // canvas not ready: diff again on the next read so no event is lost
+  for (const ev of mooncrewBridgeEvents(state.prev, load, now)) ctrl.handlePlatformBridgeEvent(ev);
+  ctrl.setActorStatusChips(mooncrewStatusChips(load, now));
+  state.prev = load;
+}
 
 /** True when a realtime socket message means the office should re-read the workspace now. */
 export function isMooncrewRefreshMessage(raw: unknown): boolean {

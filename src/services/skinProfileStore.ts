@@ -43,11 +43,23 @@ export interface StoredSkinProfile {
   personalColorLabelKo: string;
   subTypeLabelKo: string;
   gender?: 'male' | 'female';
+  genderConfirmed?: boolean;
   presetKey: string;
   mstLevel?: MstLevel;
   mstUndertone?: MstUndertone;
   mstCode?: string;
   portraitDataUrl?: string | null;
+}
+
+export function getConfirmedSkinGender(
+  profile?: Pick<StoredSkinProfile, 'gender' | 'genderConfirmed'> | null
+): 'male' | 'female' | undefined {
+  if (!profile?.genderConfirmed) return undefined;
+  return profile.gender === 'female'
+    ? 'female'
+    : profile.gender === 'male'
+      ? 'male'
+      : undefined;
 }
 
 export interface SkinProfileUpdateInput
@@ -267,7 +279,6 @@ export const DEFAULT_SKIN_PROFILE: StoredSkinProfile = {
   personalColor: 'autumn_warm',
   personalColorLabelKo: '가을 웜톤',
   subTypeLabelKo: '가을 웜 뮤트',
-  gender: 'male',
   presetKey: 'autumn_beige',
   mstLevel: DEFAULT_MST_SWATCH.level,
   mstUndertone: DEFAULT_MST_SWATCH.undertone,
@@ -410,12 +421,26 @@ export function resolveSkinProfile(
     ? candidatePresetKey
     : seasonPreset.key;
 
-  const resolvedGender: 'male' | 'female' =
+  const hasExplicitBinaryGender =
+    profile.gender === 'female' || profile.gender === 'male';
+  const resolvedGender: 'male' | 'female' | undefined =
     profile.gender === 'female'
       ? 'female'
       : profile.gender === 'male'
         ? 'male'
-        : base.gender || 'male';
+        : profile.gender === null
+          ? undefined
+          : base.gender === 'female' || base.gender === 'male'
+            ? base.gender
+            : undefined;
+  const resolvedGenderConfirmed: true | undefined =
+    resolvedGender &&
+    (profile.genderConfirmed === true ||
+      (profile.genderConfirmed !== false &&
+        base.genderConfirmed === true &&
+        (!hasExplicitBinaryGender || profile.gender === base.gender)))
+      ? true
+      : undefined;
 
   const resolvedMstCode =
     profile.mstCode && (!hexChanged || profile.mstCode !== base.mstCode)
@@ -434,7 +459,8 @@ export function resolveSkinProfile(
     personalColor: nextPc,
     personalColorLabelKo: resolvedSeasonLabel,
     subTypeLabelKo: resolvedSubType,
-    gender: resolvedGender,
+    ...(resolvedGender ? { gender: resolvedGender } : {}),
+    ...(resolvedGenderConfirmed ? { genderConfirmed: true } : {}),
     presetKey: resolvedPresetKey,
     mstLevel,
     mstUndertone,
@@ -482,12 +508,22 @@ export function getStoredSkinProfile(): StoredSkinProfile {
       ? parsed.presetKey!
       : preset.key;
 
+    const storedGender: 'male' | 'female' | undefined =
+      parsed.gender === 'female'
+        ? 'female'
+        : parsed.gender === 'male'
+          ? 'male'
+          : undefined;
+    const storedGenderConfirmed: true | undefined =
+      storedGender && parsed.genderConfirmed === true ? true : undefined;
+
     return {
       skinToneHex: hex,
       personalColor: pc,
       personalColorLabelKo: resolvedSeasonLabel,
       subTypeLabelKo: resolvedSubType,
-      gender: parsed.gender === 'female' ? 'female' : 'male',
+      ...(storedGender ? { gender: storedGender } : {}),
+      ...(storedGenderConfirmed ? { genderConfirmed: true } : {}),
       presetKey: resolvedPresetKey,
       mstLevel,
       mstUndertone,

@@ -1897,11 +1897,45 @@ export async function leaveSharedCloset(db, userRow, closetKey, { reclaimOwnedIt
       }
     }
 
-    const { reclaimedCount } = await performMemberDepartureInTx(conn, {
+    const { reclaimedCount, remainingCount } = await performMemberDepartureInTx(conn, {
       closet,
       departingUserRow: userRow,
       reclaimOwnedItems,
     });
+
+    // 마지막 게스트가 스스로 나가 호스트 혼자 남으면 기본 옷장을 개인 옷장으로 되돌린다.
+    if (remainingCount === 1) {
+      const remainingMember = await conn
+        .prepare(
+          `SELECT cm.user_id, u.default_closet
+           FROM closet_members cm
+           JOIN users u ON u.id = cm.user_id
+           WHERE cm.closet_id = ?
+           LIMIT 1`
+        )
+        .get(closet.id);
+      if (
+        remainingMember &&
+        String(remainingMember.default_closet || '').trim() === cleanKey
+      ) {
+        await conn
+          .prepare(
+            "UPDATE closets SET closet_type = 'personal', updated_at = datetime('now') WHERE id = ?"
+          )
+          .run(closet.id);
+        const stayingRows = await conn
+          .prepare('SELECT id FROM garments WHERE closet_owner = ?')
+          .all(cleanKey);
+        const stayingIds = stayingRows
+          .map((r) => Number(r.id))
+          .filter((n) => Number.isSafeInteger(n) && n > 0);
+        if (stayingIds.length > 0) {
+          await clearNonMemberLifeEventDetails(conn, stayingIds, cleanKey, {
+            fallbackMemberIds: [Number(remainingMember.user_id)],
+          });
+        }
+      }
+    }
     return { ok: true, reclaimedCount };
   });
 }

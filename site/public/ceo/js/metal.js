@@ -134,7 +134,7 @@ let TL=[],TS=0,pt=null,tc=null,vq=1,drawn=0;
 /* One scene at a time. While a clothes scene is in the window and no bead or big metal moves there, the metal keeps its last picture (yields);
    while beads or the big metal are at work in the window, the clothes scenes wait (own). A canvas laid at a new place is always drawn. */
 let yields=false,own=false,barKey='';
-const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.()};
+const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()||window.__cloth?.live()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.();window.__cloth?.kick()};
 const lay=vh=>{const ts=Math.ceil(vh/12)*4,n=Math.ceil(vh/ts)+2,w=Math.round(W*K),h=ts*K;if(!pt)pt=be.to(pc);
  while(TL.length<n){const c=document.createElement('canvas');c.style.cssText='position:absolute;left:0;top:-9999px';box.append(c);TL.push(Object.assign(be.to(c),{j:-9}))}
  for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w||t.c.height!==h){t.c.width=w;t.c.height=h}t.k='';/* new sizes clear the picture, and a new width moves the beads */t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
@@ -146,7 +146,7 @@ const tall=document.createElement('div');tall.style.cssText='position:fixed;left
 const VH=()=>Math.max(tall.offsetHeight||0,innerHeight);
 /* the lines of text a bead can pass behind; also asked again when the table is moved sideways or the words change */
 const veils=()=>{const y0=scrollY;G.veil=[];const g=document.createRange();for(const[q,k]of VSEL)if(LIM[k])for(const e of document.querySelectorAll(q)){const w=document.createTreeWalker(e,4);while(w.nextNode()){if(!w.currentNode.data.trim())continue;
- if(CARD==='b'){const p=w.currentNode.parentElement;if(p?.closest('.sr'))continue;if(p?.tagName==='B'&&p.closest('.cnt')){const c=p.getBoundingClientRect();if(c.width>=2){const v=[c.left,c.top+y0,c.right,c.bottom+y0,k];for(let j=Math.floor((v[1]-64)/64);j<=(v[3]+64)/64;j++)(G.veil[j]??=[]).push(v)}continue}}
+ if(CNT){const p=w.currentNode.parentElement;if(p?.closest('.sr'))continue;if(p?.tagName==='B'&&p.closest('.cnt')){const c=p.getBoundingClientRect();if(c.width>=2){const v=[c.left,c.top+y0,c.right,c.bottom+y0,k];for(let j=Math.floor((v[1]-64)/64);j<=(v[3]+64)/64;j++)(G.veil[j]??=[]).push(v)}continue}}
  g.selectNodeContents(w.currentNode);
  for(const c of g.getClientRects()){if(c.width<2)continue;const v=[c.left,c.top+y0,c.right,c.bottom+y0,k];for(let j=Math.floor((v[1]-64)/64);j<=(v[3]+64)/64;j++)(G.veil[j]??=[]).push(v)}}}};
 const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBoundingClientRect(),d=c.width/D.rows[0],r=d/2,rows=D.rows.length;
@@ -158,7 +158,7 @@ const measure=()=>{const y0=scrollY,h=slot.getBoundingClientRect(),c=stack.getBo
  G.lx=n0.left+n0.width/2;const w=well.getBoundingClientRect(),td=w.width/D.units;G.tb=w.bottom+y0;G.tt=tray.getBoundingClientRect().top+y0;G.wl=w.left;G.wr=w.right;G.td=td;
  G.side={};for(const s of['a','b'])G.side[s]=D.side[s].place.map(([u,row,col])=>[w.left+(u+.5+col+(row%2)*.5)*td,G.tb-td/2-row*td*.8661]);
  G.top=sheet.getBoundingClientRect().bottom+y0;G.end=trail.getBoundingClientRect().bottom+y0;G.hb=$('.ht').getBoundingClientRect().bottom+y0;G.tr=e/2;G.cr=big?7.4:5.4;
- G.t0=Math.max(G.top-vh,G.tb-G.bh);G.p0=NEW?Math.min(G.t0,G.tb-vh*.3):G.t0;
+ G.t0=Math.max(G.top-vh,G.tb-G.bh);G.p0=Math.min(G.t0,G.tb-vh*.3);
  G.at=SPL.map((n,g)=>{const w=g===5,q=w?G.cr*2:e,c=w?10:per,ny=w?dt.top+y0+dt.height/2:nodes[g].top+y0+18,by=w?ny-14:big?Math.max(ny+24,stops[g].querySelector('.cnt').getBoundingClientRect().bottom+y0+4):ny+24,x0=w?big?dt.left+q/2:pr.right-q*(c+.5)+q/2:big?G.lx-36-q*(c+.5)+q/2:G.lx-q*(c+.5)/2+q/2,ty=w?big?dt.bottom+y0+q/2+3:ny-q*.43:by+4+(big?0:-1)+q/2,rows=Math.ceil(n/c);
   if(!w)stops[g].style.setProperty('--bh',Math.round(rows*q*.8661+16)+'px');
   return{ny,by,n,s:Array.from({length:n},(_,k)=>{const r=Math.floor(k/c);return[x0+(k%c)*q+(r%2)*q/2,ty+r*q*.8661]})}});
@@ -189,8 +189,8 @@ const letter=(i,f,x,y,u)=>{const[a,b]=PT[f][i],z0=0,cy=Math.cos(ry),sy=Math.sin(
 /* ---- the show: who sends the balls where. The scroll only starts each part; after that they fall in their own time ---- */
 const B=window.BEAD_PHYSICS(N),{HID,AIR,DROP,KEEP,TUBE,PULL,FLOW}=B,GL_=new Float32Array(N),GT=new Float32Array(N),gm=new Float32Array(N).fill(1);
 /* [selector, kind]; LIM[kind]=[lowest bead brightness in light, highest in dark]; kinds 1 and 2 have a solid plate without ?card */
-const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sl .cnt',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sign',3]]:[])],NEW=WORLD||!!CARD/* the rain and the dimming; the plain computer page stays as it was */,
- LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.62,.46],2:[.62,.46],3:[.74,.30]}:WORLD?{3:[.87,.22]}:{},lo=new Float32Array(N),hi=new Float32Array(N).fill(1);
+const CARD=root.classList.contains('cb')?'b':root.classList.contains('ca')?'a':'',VSEL=[['.ht',1],['#bs',2],['.nts',2],['.when',3],['.sl .cnt',3],['.sb',3],['.pre',3],['.trail h2',3],['.bins',3],['.say',3],...(CARD==='b'?[['.one',3],['.stack ol b',3],['.both h2',3],['.both .ld',3],['.fs h3',3],['.per',3],['.unit',3],['.eq',3],['.sign',3]]:[])],CNT=CARD!=='a'/* the numbers count along with the beads, on every page but the one with plates of kind a */,
+ LIM=CARD==='a'?{1:[.05,1],2:[.05,1],3:[.76,.29]}:CARD==='b'?{1:[.62,.46],2:[.62,.46],3:[.74,.30]}:{3:[.87,.22]},lo=new Float32Array(N),hi=new Float32Array(N).fill(1);
 /* only where letters are: a bead beside or between the lines keeps its full light */
 const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,dk=dark(),near=B.S[i]===KEEP||B.S[i]===DROP?0:12;
  for(const v of G.veil[Math.floor(y/64)]||[]){const m=LIM[v[4]],dx=Math.max(v[0]-x,x-v[2],0),dy=Math.max(v[1]-y,y-v[3],0);
@@ -198,7 +198,7 @@ const tame=(i,dt)=>{let tl=0,th=1,hard=false;const x=B.X[i],y=B.Y[i],r=B.R[i]+2,
  const k=hard?1:Math.min(1,dt*10);lo[i]+=(tl-lo[i])*k;hi[i]+=(th-hi[i])*k};
 const todo=new Uint8Array(N),wait=new Float32Array(N),dest=new Uint8Array(N);
 let zone=-1,hb=0,homing=false,ht=0,tr=0,tt=0,side='a',hold=0,flipped=false,hp=0,hm=1,picked=null,cntOn=false;started=true;
-const grp=SPL.map(()=>0),cntB=CARD==='b'?SPL.map((_,g)=>document.querySelector(`.cnt[data-cnt="${g}"] b`)):[],cntV=SPL.map(()=>-1);
+const grp=SPL.map(()=>0),cntB=CNT?SPL.map((_,g)=>document.querySelector(`.cnt[data-cnt="${g}"] b`)):[],cntV=SPL.map(()=>-1);
 /* the numbers are written after the frame's reads, all at once */
 let cntDue=false;const setCnt=(g,v)=>{if(!cntB[g])return;const n=clamp(v|0,0,SPL[g]);if(cntV[g]===n)return;cntV[g]=n;if(!cntDue){cntDue=true;queueMicrotask(()=>{cntDue=false;cntB.forEach((b,j)=>{if(b&&b.textContent!==String(cntV[j]))b.textContent=cntV[j]})})}};
 /* a bead counts once its place is the company's own: one still resting on the tray does not */
@@ -206,6 +206,8 @@ const doneOf=g=>{let c=0;const at=G.at[g].s;for(let i=0;i<N;i++){if(R[i].g!==g||
 const syncCnt=(y,vh)=>{if(!cntOn)return;if(zone>3){for(let g=0;g<SPL.length;g++)setCnt(g,SPL[g]);return}
  if(zone<3){for(let g=0;g<SPL.length;g++)setCnt(g,0);return}
  G.at.forEach((_,g)=>setCnt(g,grp[g]===2?SPL[g]:!grp[g]?0:doneOf(g)))};
+/* paper gets the full numbers, whatever the beads are doing */
+addEventListener('beforeprint',()=>{if(cntOn)cntB.forEach((b,g)=>{if(b)b.textContent=SPL[g]})});addEventListener('afterprint',()=>{if(cntOn)cntB.forEach((b,g)=>{if(b)b.textContent=Math.max(0,cntV[g])})});
 const kick=(i,x,y)=>{B.VX[i]+=x;B.VY[i]+=y};
 const inView=(i,y,vh)=>B.S[i]!==HID&&B.Y[i]-y>G.bh-B.R[i]*2&&B.Y[i]-y<vh+B.R[i]*2;
 const lane=i=>mix(G.wl+10,G.wr-10,rnd(i+950));
@@ -227,7 +229,7 @@ const burst=()=>{for(let i=0;i<N;i++){const A=letter(order[i],0,G.hx,G.hy,G.u),d
 const begin=(i,y,vh)=>{const c=todo[i],top=y+G.bh;todo[i]=0;
  if(c===1){const p=G.slots[i];if(!inView(i,y,vh))spawn(i,p[0]+(rnd(i+700)-.5)*G.r*9,Math.max(wide()?0:G.hb-50,top-G.r*2)-rnd(i+710)*G.r*5,G.r*.9);B.RT[i]=G.r;B.Z[i]*=.3;const d=p[1]-B.Y[i];B.toss(i,p[0],p[1],d<G.r*3?G.r*(3+rnd(i+720)*5):0,wide()?380:300)}
  else if(c===2){const p=G.side[side][i],r=G.td/2,far=!inView(i,y,vh);if(far)spawn(i,p[0]+(rnd(i+730)-.5)*G.td*7,Math.max(top-r*2,G.tb-vh*.8)-rnd(i+740)*r*8,r);B.RT[i]=r;B.Z[i]=r*2.4;B.toss(i,p[0],p[1],far?0:G.td*(1+rnd(i+750)*2.4),300)}
- else if(c===3){if(!inView(i,y,vh))spawn(i,G.lx+(rnd(i+760)-.5)*8,Math.max(G.top-46,top-30),R[i].g===5?G.cr:G.tr);if(NEW)B.RT[i]=R[i].g===5?G.cr:G.tr;roll(i,y,0,false)}
+ else if(c===3){if(!inView(i,y,vh))spawn(i,G.lx+(rnd(i+760)-.5)*8,Math.max(G.top-46,top-30),R[i].g===5?G.cr:G.tr);B.RT[i]=R[i].g===5?G.cr:G.tr;roll(i,y,0,false)}
  else if(c===4){if(!inView(i,y,vh)){if(G.end-y<G.bh){spawn(i,G.lx+rnd(i+770)*G.fu*2,top-30,G.tr);B.S[i]=TUBE;B.gate((dest[i]=1,i));B.VY[i]=500;return}spawn(i,G.lx+(rnd(i+780)-.5)*8,Math.max(G.top-46,top-30),G.tr)}roll(i,y,1,false)}
  else if(c===6){const r=G.td/2;if(!inView(i,y,vh))spawn(i,lane(i),Math.max(top-r-rnd(i+940)*40,G.tb+r),r);B.TX[i]=lane(i);B.RT[i]=r;B.S[i]=FLOW;B.T[i]=0;B.C[i]=0;B.VY[i]=Math.max(B.VY[i],120)}
  else if(c===5)roll(i,y,0,true)};
@@ -237,14 +239,14 @@ const enter=(z,y,vh)=>{const from=zone;zone=z;todo.fill(0);
  if(z===0){if(from>0){homing=true;ht=0;for(let i=0;i<N;i++){if(!inView(i,y,vh))spawn(i,G.hx+(rnd(i+800)-.5)*W*.8,y+vh+30+rnd(i+810)*200,G.r);B.S[i]=PULL;B.T[i]=0}}else B.S.fill(HID)}
  else if(z===1){tr=0;tt=9;if(from===0&&!homing){if(G.hy-y+G.hh/2>G.bh)burst();else B.S.fill(HID)}
   else if(from===0);else if(from===2&&G.pb-y>G.bh){tr=D.rows.length;for(let i=0;i<N;i++)later(i,1,(1-i/N)*.9+rnd(i+820)*.2)}else{tr=D.rows.length;settle(1)}homing=false}
- else if(z===2){hold=0;if(from>(NEW?3:2)||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1],len=[.85,1.3],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
+ else if(z===2){hold=0;if(from>3||from<0&&G.tb-y<vh*.6||G.tb-y<G.bh){flipped=true;settle(2)}else{side='a';flipped=false;window.__side?.('a');const n=D.side.a.count,at=[0,1],len=[.85,1.3],c=[0,0];for(let i=0;i<N;i++){const b=D.side.a.bin[i];later(i,2,at[b]+c[b]++/n[b]*len[b])}}}
  else if(z===3){if(from===4){hp=0;for(let i=0;i<N;i++){const s=G.at[R[i].g].s[R[i].k];if(s[1]-y<G.bh||G.fb[1]-y>vh||!inView(i,y,vh))put1(i,s,R[i].g===5?G.cr:G.tr);else{B.RT[i]=R[i].g===5?G.cr:G.tr;later(i,5,rnd(i+830)*.7)}}grp.fill(2)}
-  else{grp.fill(0);if(NEW&&from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
+  else{grp.fill(0);if(from===2&&G.tb-y>G.bh)for(let i=0;i<N;i++)later(i,6,rnd(i+930)*1.2);else B.S.fill(HID)}}
  else{hp=0;ht=0;hm=1;if(G.fb[3]-y<G.bh){hp=5;hm=0;B.S.fill(HID)}else for(let i=0;i<N;i++){const g=R[i].g,s=G.at[g].s[R[i].k];if(B.S[i]===HID&&s[1]-y>G.bh)put1(i,s,g===5?G.cr:G.tr);later(i,4,rnd(i+840)*1.5+(g===5?0:(4-g)*.12))}}};
 /* one step of the show; true while anything still moves */
 const direct=(dt,y,vh)=>{let ts=1,go=false;
  const plain=st.from===0&&st.to===0&&okF[6],up=zone>0?1:0,gone=G.hy-y+G.hh/2<G.bh;
- let z=hb<1&&!gone||up&&ph<(G.s0+G.s1)/2?0:ph<G.y2-(zone===2?60:0)?1:ph<G.p0-(NEW&&zone===3?60:0)?2:ph<G.c0-(zone===4?60:0)?3:4;
+ let z=hb<1&&!gone||up&&ph<(G.s0+G.s1)/2?0:ph<G.y2-(zone===2?60:0)?1:ph<G.p0-(zone===3?60:0)?2:ph<G.c0-(zone===4?60:0)?3:4;
  if(!okF[7]&&z===4)z=3;if(!plain&&z===1&&zone<=0&&!gone)z=0;
  /* the pile finishes before it pours on, as long as the reader can still see it */
  if(zone===1&&z===2&&G.pb-y>vh*.2&&!(tr>=D.rows.length&&allKeep())){z=1;ts=1.5}
@@ -259,7 +261,7 @@ const direct=(dt,y,vh)=>{let ts=1,go=false;
  if(zone===3){B.floor=1e9;B.wl=-1e9;B.wr=1e9;
   /* on the way: beads not yet called rain past the reader while the page moves down, then wait below the window */
   const pour=performance.now()-downAt<400;B.fs=Math.max(0,vs);
-  if(NEW)for(let i=0;i<N;i++){if(grp[R[i].g])continue;const s=B.S[i],Y=B.Y[i]-y;
+  for(let i=0;i<N;i++){if(grp[R[i].g])continue;const s=B.S[i],Y=B.Y[i]-y;
    if(s===FLOW&&(Y>vh+40||Y<G.bh-140||B.Y[i]>G.end-30))B.S[i]=HID;
    else if(s===HID&&!todo[i]&&pour&&y+G.bh>G.tb-40&&y+vh*.5<G.end)later(i,6,rnd(i+960+(run*7|0))*.9)}
   G.at.forEach((a,g)=>{const low=a.s[a.n-1][1]+20-y,sl=a.ny-y;
@@ -336,7 +338,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
   /* the canvases at the window, with half of one to spare above and below; each draws the part of the page it lies on */
   const y0=y-G.m0,j0=Math.max(0,Math.floor((y0-TS/2)/TS)),j1=Math.min(Math.ceil(CH/TS)-1,Math.floor((y0+vh+TS/2)/TS)),far=t=>t.j<j0?j0-t.j:t.j>j1?t.j-j1:0,bp=(n,a,b,c,d,e,f,g,h)=>{n*=8;pos[n]=a;pos[n+1]=b;pos[n+2]=c;pos[n+3]=d;pos[n+4]=e;pos[n+5]=f;pos[n+6]=g;pos[n+7]=h};
   for(let j=j0;j<=j1;j++)if(!TL.some(t=>t.j===j)){const t=TL.reduce((a,b)=>far(b)>far(a)?b:a);if(!far(t))break;t.j=j;t.e=0;t.k='';t.c.style.top=j*TS+'px'}
-  {const h=yields,o=own;own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()}
+  {const h=yields,o=own;own=flowOn||(heroOn||forgeOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake();else if(own&&!o)window.__cloth?.kick()}
   const look=`${dark()?1:0},${silkVer},${K},${lvl}`;
   drawn=0;for(const t of TL){tc=t.c;us.length=1;cuts.length=0;if(far(t)){if(!t.e){fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,0,0,0,t);t.e=1;t.k=''}continue}
    OY=G.m0+t.j*TS;CT=TS;for(const m of mets)put(metal(m[0],m[1]-OY,m[2],m[3],m[4],m[5],m[6]),rect(m[7],m[8]-OY,m[9],m[10]-OY));
@@ -376,7 +378,7 @@ const load=i=>{if(!okF[i]){be.field(i,FD[i]=i<6?field(F[i].p):dots(PT[i===6?0:5]
 load(0);load(6);measure();still();s2.fillStyle=dark()?'#08080b':'#f6f3ec';s2.fillRect(0,0,SW,SH);silkNew=true;
 if(WORLD&&!V2){const w=root.clientWidth,h=Math.min(G.mh,G.fb[3]-G.m0+8)+pin.offsetHeight+6;if(!/[?&]3d=2/.test(location.search)&&Math.min(maxPx/w,maxPx/h,Math.sqrt(WA/(w*h)))<1.1){stop();return}}/* too tall for this device: the still pictures stay */
 if(be.check&&!await be.check().catch(()=>false)){drop();unlay();fresh();try{be=GL()}catch(e){}if(!be){stop();return}W=0;silkNew=true;FD.forEach((a,i)=>a&&be.field(i,a))}
-watch(be);frame(0);if(WORLD&&be.short?.()){stop();return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;if(CARD==='b'){cntOn=true;syncCnt(scrollY,VH())}
+watch(be);frame(0);if(WORLD&&be.short?.()){stop();return}/* the browser gave a smaller picture than asked: the still pictures stay */root.classList.add('live');root.dataset.metal=be.name;if(CNT){cntOn=true;syncCnt(scrollY,VH())}
 let jobs=[1,2,3,4,5,7];const rest=()=>{if(!dead&&jobs.length){load(jobs.shift());setTimeout(rest,60)}};setTimeout(rest,300);
 let last=0,sy=-1,info={busy:true,big:true},iv=[],probe=null,goodSince=0,upWait=20000,upAt=0,per=16.7,scene=null,again=2,low=0;
 const stats=()=>{const s=iv.slice().sort((a,b)=>a-b),m=s.length,h=m>>1,med=m%2?s[h]:(s[h-1]+s[h])*.5;let lg=0;for(let i=0;i<m;i++)if(s[i]>med*1.5)lg++;return{med,lg:m?lg/m:0}};
@@ -407,7 +409,7 @@ const loop=n=>{if(dead)return;requestAnimationFrame(loop);if(document.hidden){la
 requestAnimationFrame(loop);
 matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change',e=>{if(e.matches&&!dead)stop()});
 addEventListener('resize',()=>{measure();need=true});new ResizeObserver(()=>{if(G){measure();need=true}}).observe($('main'));document.fonts?.ready.then(()=>{measure();need=true});
-const reveil=()=>{if(NEW&&G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
+const reveil=()=>{if(G)requestAnimationFrame(veils)};for(const e of['beads:pick','beads:side'])addEventListener(e,reveil);$('#bs')?.addEventListener('scroll',reveil,{capture:true,passive:true});
 new MutationObserver(()=>{reveil();if(performance.now()-silkAt>1000)silkLive=false;/* the live silk has stopped */if(!silkLive)still();need=true}).observe(root,{attributes:true,attributeFilter:['data-theme','data-lang']});
 window.__metal={get be(){return be},get stopped(){return dead},get running(){return !dead&&!document.hidden&&!(V2&&yields)},get own(){return !dead&&V2&&own},get yields(){return yields},frame:dt=>dead||!be?null:frame(dt),sim:()=>({zone,B,hp,hm,rowsDown:tr,homing}),info:()=>({name:be?.name,lvl,q,K,G,CH,CT,OY,world:WORLD,tiles:V2?[TL.length,TL[0]?.c.width,TL[0]?.c.height,drawn,TS]:null,quality:{step:qStep,median:qMed,long:qLong}}),set(o){if('lvl'in o)lvl=o.lvl;if('ph'in o)ph=lastY=o.ph;if('run'in o)run=o.run;need=true}};
 })();
