@@ -82,6 +82,11 @@
   pointer-events: auto;
 }
 
+/* The picture of the other ground, until it has arrived. */
+.site-hero-logo .l3d-still[data-waiting] {
+  visibility: hidden;
+}
+
 .site-landing .site-landing-title[data-logo='below'] + .site-hero-subtitle {
   margin-top: 28px;
 }

@@ -39,6 +39,18 @@ function rememberedSlow(): boolean {
   }
 }
 
+/** Loses the contexts of the canvases that stand in the logo now, also when they have left the page since. */
+function holdContexts(host: HTMLElement): () => void {
+  const canvases = Array.from(host.querySelectorAll('canvas'));
+  return () => {
+    for (const canvas of canvases) {
+      canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  };
+}
+
+type Ground = 'dark' | 'light';
+
 export interface SiteHeroLogoProps {
   /** What the logo stands for in the sentence, for screen readers. */
   readonly label: string;
@@ -76,14 +88,16 @@ export default function SiteHeroLogo({
   const sessionRef = useRef<HeroLogoSession | null>(null);
   const groundRef = useRef(ground);
   const snowRef = useRef(snowLevel);
-  const [stillReady, setStillReady] = useState(false);
+  // The picture that has arrived last. It stays up until the one of the other ground has arrived too.
+  const [arrived, setArrived] = useState<Ground | null>(null);
+  const stillReady = arrived !== null;
   const [gaveUp, setGaveUp] = useState(false);
   groundRef.current = ground;
   snowRef.current = snowLevel;
 
   useEffect(() => {
     const img = stillRef.current;
-    if (img && img.complete && img.naturalWidth > 0) setStillReady(true);
+    if (img && img.complete && img.naturalWidth > 0) setArrived(ground);
   }, [ground]);
 
   // A new motion setting is a new chance.
@@ -131,6 +145,7 @@ export default function SiteHeroLogo({
       }),
       whenIdle: (task) => scheduleIdleTask(task, 900),
       waveLink,
+      holdContexts,
       onGiveUp: () => setGaveUp(true),
     });
     sessionRef.current = session;
@@ -152,21 +167,26 @@ export default function SiteHeroLogo({
   return (
     <span ref={hostRef} className="l3d site-hero-logo" data-ground={ground} role="img" aria-label={label}>
       <span className="l3d-view">
-        <img
-          key={ground}
-          ref={stillRef}
-          className={`l3d-still l3d-${ground}`}
-          alt=""
-          width={1220}
-          height={526}
-          src={largeStill(ground)}
-          srcSet={`${smallStill(ground)} 680w, ${largeStill(ground)} 1220w`}
-          sizes={HERO_LOGO_SIZES}
-          loading="eager"
-          decoding="async"
-          fetchPriority="high"
-          onLoad={() => setStillReady(true)}
-        />
+        {(arrived && arrived !== ground ? [arrived, ground] : [ground]).map((of) => (
+          <img
+            key={of}
+            ref={of === ground ? stillRef : undefined}
+            className="l3d-still"
+            alt=""
+            width={1220}
+            height={526}
+            src={largeStill(of)}
+            srcSet={`${smallStill(of)} 680w, ${largeStill(of)} 1220w`}
+            sizes={HERO_LOGO_SIZES}
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
+            data-waiting={arrived && arrived !== of ? '' : undefined}
+            onLoad={() => {
+              if (of === groundRef.current) setArrived(of);
+            }}
+          />
+        ))}
       </span>
     </span>
   );

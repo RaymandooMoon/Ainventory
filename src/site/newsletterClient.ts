@@ -129,7 +129,8 @@ export type NewsletterVerifyResult =
 export type NewsletterUnsubscribeResult =
   | {
       readonly ok: true;
-      readonly status: 'unsubscribed' | 'confirmation_requested' | 'link_required';
+      /** `device_only`: this page has no server; only what this device kept was removed. */
+      readonly status: 'unsubscribed' | 'confirmation_requested' | 'link_required' | 'device_only';
       readonly message?: string;
       readonly messageEn?: string;
     }
@@ -476,6 +477,8 @@ export async function subscribeToNewsletter(
   };
 
   let sawNetworkError = false;
+  // A server that answered and said no is not a missing connection: its answer goes to the reader.
+  let refusal: NewsletterErrorCode | null = null;
 
   for (let i = 0; i < subscribeUrls.length; i += 1) {
     const url = subscribeUrls[i];
@@ -579,8 +582,10 @@ export async function subscribeToNewsletter(
         error: data?.error,
       };
     }
+    refusal = mapServerErrorCode(data?.code, status);
   }
 
+  if (refusal) return { ok: false, code: refusal };
   if (sawNetworkError) {
     return saveOffline(email, params.lang);
   }
@@ -792,12 +797,12 @@ export async function unsubscribeFromNewsletter(
     options?.envOverride,
     options?.hostnameOverride
   );
-  const finishUnsubscribed = (): NewsletterUnsubscribeResult => {
+  const finish = (status: 'unsubscribed' | 'device_only'): NewsletterUnsubscribeResult => {
     clearStoredNewsletterSubscription();
     clearPendingNewsletterVerification();
-    return { ok: true, status: 'unsubscribed' };
+    return { ok: true, status };
   };
-  if (isStaticOnly) return finishUnsubscribed();
+  if (isStaticOnly) return finish('device_only');
 
   const payload: Record<string, unknown> = { email };
   if (options?.sig) payload.sig = options.sig;
@@ -832,7 +837,7 @@ export async function unsubscribeFromNewsletter(
           messageEn: typeof data.messageEn === 'string' ? data.messageEn : undefined,
         };
       }
-      return data.status === 'unsubscribed' ? finishUnsubscribed() : { ok: false, code: 'SERVER_ERROR' };
+      return data.status === 'unsubscribed' ? finish('unsubscribed') : { ok: false, code: 'SERVER_ERROR' };
     }
   }
   return { ok: false, code: 'SERVER_ERROR' };

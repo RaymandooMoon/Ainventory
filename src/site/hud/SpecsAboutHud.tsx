@@ -373,6 +373,8 @@ export function AboutStageHud({
   const journeyIdxRef = useRef<number>(interaction.aboutJourneyIndex);
   // Locking makes every answer that is still on its way out of date.
   const investorAccessRef = useRef(0);
+  // The server hears one of them at a time: a lock waits for the unlock that is on its way, and the other way round.
+  const investorCallRef = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     journeyIdxRef.current = interaction.aboutJourneyIndex;
@@ -428,23 +430,30 @@ export function AboutStageHud({
       return;
     }
     setInvestorUnlockBusy(true);
+    const access = investorAccessRef.current;
     try {
-      const res = await fetch('/api/investor/unlock', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          passcode: trimmed,
-          label: investorLabel.trim(),
-          path: '/about/business-model',
-        }),
-      });
+      const request = investorCallRef.current.then(() =>
+        access !== investorAccessRef.current
+          ? null
+          : fetch('/api/investor/unlock', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                passcode: trimmed,
+                label: investorLabel.trim(),
+                path: '/about/business-model',
+              }),
+            })
+      );
+      investorCallRef.current = request.catch(() => undefined);
+      const res = await request;
+      if (!res || access !== investorAccessRef.current) return;
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (res.ok && data.ok) {
         triggerHaptic('selection');
         setInvestorPasscode('');
         setInvestorLabel('');
-        const access = investorAccessRef.current;
         const brief = await fetchInvestorBrief(lang);
         if (access !== investorAccessRef.current) return;
         if (brief) {
@@ -462,6 +471,7 @@ export function AboutStageHud({
         );
       }
     } catch {
+      if (access !== investorAccessRef.current) return;
       setInvestorUnlockError(
         lang === 'ko'
           ? '인증 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'
@@ -476,7 +486,9 @@ export function AboutStageHud({
     triggerHaptic('selection');
     setInvestorUnlockError('');
     investorAccessRef.current += 1;
-    const locked = await lockInvestorSession();
+    const request = investorCallRef.current.then(() => lockInvestorSession());
+    investorCallRef.current = request;
+    const locked = await request;
     if (locked) {
       setInvestorBrief(null);
     } else {

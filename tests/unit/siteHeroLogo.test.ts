@@ -197,6 +197,32 @@ test('stopping takes the canvas down once and unhooks the waves', async () => {
   assert.equal(session.mounted, false);
 });
 
+test('the context goes with the logo, also while it is still being built', async () => {
+  const host = {};
+  const order: string[] = [];
+  const { deps, mod, runIdle } = sessionDeps({
+    host: () => host,
+    holdContexts: (on) => {
+      assert.equal(on, host);
+      order.push(`held after ${mod.logos[0].calls.length} calls`);
+      return () => order.push(`lost after ${mod.logos[0].calls.join()}`);
+    },
+  });
+  const session = createHeroLogoSession(deps);
+  session.stop();
+  assert.deepEqual(order, [], 'nothing stands there before the mount');
+  const second = createHeroLogoSession(deps);
+  second.start();
+  runIdle();
+  await tick();
+  second.stop();
+  assert.deepEqual(order, ['held after 0 calls', 'lost after destroy']);
+
+  // The page gives the place back only after that.
+  const logo = read('src/site/heroLogo/SiteHeroLogo.tsx');
+  assert.match(logo, /getExtension\('WEBGL_lose_context'\)\?\.loseContext\(\)/);
+});
+
 test('a session stopped before its code arrives never mounts', async () => {
   const early = sessionDeps();
   const a = createHeroLogoSession(early.deps);
@@ -318,6 +344,8 @@ test('the first screen wires the budget: the glass waits, the logo asks first an
   // The place is given back only after the session has stopped.
   assert.match(logo, /sessionRef\.current\?\.stop\(\);\s*sessionRef\.current = null;\s*onHold\(false\);/);
   assert.equal((logo.match(/<img\b/g) || []).length, 1);
+  // The picture of the old ground stays up until the new one has arrived.
+  assert.match(logo, /\(arrived && arrived !== ground \? \[arrived, ground\] : \[ground\]\)\.map/);
   assert.match(logo, /loading="eager"/);
   assert.match(logo, /fetchPriority="high"/);
 

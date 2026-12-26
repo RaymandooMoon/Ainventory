@@ -133,11 +133,16 @@ describe('Investor Data Room brief fetch & lock helpers', () => {
   it('drops every answer that was asked for before the lock, and clears what could not be loaded', () => {
     const hud = readFileSync(new URL('../../src/site/hud/SpecsAboutHud.tsx', import.meta.url), 'utf8');
     const lock = hud.split('const handleInvestorLock')[1].split('};')[0];
-    assert.ok(lock.indexOf('investorAccessRef.current += 1') < lock.indexOf('await lockInvestorSession()'));
+    assert.ok(lock.indexOf('investorAccessRef.current += 1') < lock.indexOf('lockInvestorSession()'));
     const load = hud.split("fetch('/api/investor/status'")[1].split('}, [interaction.aboutSubtab, lang]')[0];
     assert.equal(load.split('if (isStale()) return;').length, 3);
     assert.ok(load.indexOf('setInvestorBrief(brief);') < load.indexOf('if (brief)'));
     const unlock = hud.split('const handleInvestorUnlockSubmit')[1].split('const handleInvestorLock')[0];
+    assert.ok(unlock.indexOf('const access = investorAccessRef.current;') < unlock.indexOf("fetch('/api/investor/unlock'"));
+    assert.match(unlock, /if \(!res \|\| access !== investorAccessRef\.current\) return;/);
+    // One at a time: a session opened late would outlive the lock.
+    assert.match(unlock, /investorCallRef\.current\.then\(/);
+    assert.match(lock, /investorCallRef\.current\.then\(\(\) => lockInvestorSession\(\)\)/);
     assert.match(unlock, /await fetchInvestorBrief\(lang\);\s*if \(access !== investorAccessRef\.current\) return;/);
   });
 });

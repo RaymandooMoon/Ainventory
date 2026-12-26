@@ -59,6 +59,10 @@ export function getFocusableElements(
   return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((el) => {
     if (typeof el.focus !== 'function') return false;
     if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
+    // Hidden or switched off together with something around it.
+    if (typeof Element !== 'undefined' && el instanceof Element) {
+      if (el.closest('[inert]') || el.getClientRects().length === 0) return false;
+    }
     const style = getStyle(el);
     if (!style) return true;
     return style.display !== 'none' && style.visibility !== 'hidden';

@@ -5,7 +5,9 @@ import { resolveMinigamePath, type ConnectionHealth } from '../utils/offlineGame
 import {
   MODAL_LAYER_PRIORITY,
   createModalKeydownController,
+  registerModalLayer,
   restoreFocusSafely,
+  trapFocusInContainer,
 } from './modalFocusTrap.ts';
 import type { SiteLang } from './siteContent.ts';
 
@@ -31,6 +33,7 @@ export default function SiteOfflineGameModal({
   onDismiss,
 }: SiteOfflineGameModalProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const gameRef = useRef<HTMLDivElement | null>(null);
   const playBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
@@ -68,8 +71,23 @@ export default function SiteOfflineGameModal({
     };
   }, [isOpen, isPlayingInline]);
 
+  // The game covers every other dialog: they must leave its keys alone, and Tab stays inside. It has its own Escape.
+  useEffect(() => {
+    if (!isPlayingInline) return undefined;
+    const layer = registerModalLayer(MODAL_LAYER_PRIORITY.offline, () => gameRef.current);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (layer.isTop() && gameRef.current) trapFocusInContainer(e, gameRef.current);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      layer.dispose();
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [isPlayingInline]);
+
   if (isPlayingInline) {
     return (
+      <div ref={gameRef} style={{ display: 'contents' }}>
       <Suspense
         fallback={
           <div className="site-modal-backdrop site-offline-backdrop" role="status" aria-live="polite">
@@ -85,6 +103,7 @@ export default function SiteOfflineGameModal({
       >
         <FruitBoxGamePage autoStart lang={lang} onExit={onExitInline} />
       </Suspense>
+      </div>
     );
   }
 

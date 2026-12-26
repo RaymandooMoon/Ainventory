@@ -386,14 +386,16 @@ export function SiteNewsletterForm({
       setErrorMsg(result.code === 'RATE_LIMITED' ? copy.rateLimitedError : copy.genericError);
       return;
     }
-    if (result.status === 'unsubscribed') {
+    if (result.status === 'unsubscribed' || result.status === 'device_only') {
       if (clearOnSuccess) {
         setSavedSub(null);
         setPendingVerify(null);
       }
       setUnsubTargetEmail('');
       setUnsubRequestSent(true);
-      setNoticeMsg(copy.unsubscribedNotice);
+      setNoticeMsg(
+        result.status === 'device_only' ? copy.unsubscribedDeviceOnlyNotice : copy.unsubscribedNotice
+      );
       return;
     }
     setUnsubRequestSent(true);

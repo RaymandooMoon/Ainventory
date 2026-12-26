@@ -370,6 +370,21 @@ describe('Newsletter Client Double Opt-In Resilience, CSV Export & Cloudflare Wo
     }
     assert.equal((await unsubscribeFromNewsletter(email, options({ ok: true, status: 'unsubscribed' }))).ok, true);
 
+    // The first address is out of reach and the second one says no: that is a no, not a saved address.
+    for (const [status, body] of [[401, { ok: false }], [403, { ok: false }], [200, { ok: false }]] as const) {
+      let call = 0;
+      const refused = await subscribeToNewsletter(params, {
+        hostnameOverride: 'ainvtry.com',
+        fetchImpl: (async () => {
+          call += 1;
+          if (call === 1) throw new TypeError('Network down');
+          return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+        }) as typeof fetch,
+      });
+      assert.deepEqual(refused, failed, String(status));
+      assert.equal(call, 2);
+    }
+
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const storage = (setItem: () => void) => ({ getItem: () => null, setItem, removeItem: () => {} });
     const saveWith = async (setItem: () => void) => {

@@ -16,6 +16,11 @@ export interface HeroLogoSessionDeps<Host> {
   readonly whenIdle: (task: () => void) => () => void;
   /** The scene behind the logo: its waves move the clothes, a touch on the logo starts a wave there. */
   readonly waveLink?: LogoWaveLink;
+  /**
+   * Notes the canvases that stand in the host and returns how to lose their WebGL contexts. A logo that is still
+   * being built keeps its own until its files have arrived, which is too late for the page's budget.
+   */
+  readonly holdContexts?: (host: Host) => () => void;
   /** The logo cannot move here (less motion, a slow device, a lost context); its context is given back. */
   readonly onGiveUp: () => void;
 }
@@ -38,6 +43,7 @@ export function createHeroLogoSession<Host>(deps: HeroLogoSessionDeps<Host>): He
   let stopped = false;
   let gaveUp = false;
   let handle: Logo3DHandle | null = null;
+  let mountedOn: Host | null = null;
   let cancelIdle: (() => void) | null = null;
   let onWave: LogoWaveLink['onWave'] = null;
   const { waveLink } = deps;
@@ -51,13 +57,16 @@ export function createHeroLogoSession<Host>(deps: HeroLogoSessionDeps<Host>): He
     if (waveLink && onWave && waveLink.onWave === onWave) waveLink.onWave = null;
     onWave = null;
     const active = handle;
+    const host = mountedOn;
     handle = null;
-    if (!active) return;
+    mountedOn = null;
+    const loseContexts = host ? deps.holdContexts?.(host) : undefined;
     try {
-      active.destroy();
+      active?.destroy();
     } catch {
       // A logo that fails while leaving has nothing left to give back.
     }
+    loseContexts?.();
   };
 
   const giveUp = () => {
@@ -80,6 +89,7 @@ export function createHeroLogoSession<Host>(deps: HeroLogoSessionDeps<Host>): He
     if (stopped || !host) return;
     let stillAtMount = false;
     let mounted: Logo3DHandle;
+    mountedOn = host;
     try {
       mounted = mod.mount(host, {
         ...deps.options(),
