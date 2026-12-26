@@ -154,15 +154,21 @@ export default function WardrobeCareArchiveSheet({
             offlineQueued?: boolean;
           }>('/account/export', { timeoutMs: 10000 });
           if (res?.backup && !res?.offlineQueued) {
-            payload = res.backup;
-            messagePayload =
+            const summaryObj =
+              res.backup.summary && typeof res.backup.summary === 'object'
+                ? (res.backup.summary as Record<string, unknown>)
+                : null;
+            const hasTopLevelUnknown =
               res.unknownOwnerGarmentsNotIncluded !== undefined &&
-              payload.unknownOwnerGarmentsNotIncluded === undefined
-                ? {
-                    ...payload,
-                    unknownOwnerGarmentsNotIncluded: res.unknownOwnerGarmentsNotIncluded,
-                  }
-                : payload;
+              res.backup.unknownOwnerGarmentsNotIncluded === undefined &&
+              summaryObj?.unknownOwnerGarmentsNotIncluded === undefined;
+            payload = hasTopLevelUnknown
+              ? {
+                  ...res.backup,
+                  unknownOwnerGarmentsNotIncluded: res.unknownOwnerGarmentsNotIncluded,
+                }
+              : res.backup;
+            messagePayload = payload;
           }
         } catch (err: unknown) {
           payload = null;
@@ -189,7 +195,11 @@ export default function WardrobeCareArchiveSheet({
           return;
         }
       } else {
-        payload = buildWardrobeJsonBackup({ user, garments });
+        payload = buildWardrobeJsonBackup({
+          user,
+          garments,
+          notIncluded: ['outfits', 'wearLogs', 'packingLists', 'archivedGarments'],
+        });
         messagePayload = payload;
       }
       const dateStamp = new Date().toISOString().slice(0, 10);

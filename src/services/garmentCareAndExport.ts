@@ -272,6 +272,7 @@ export function buildWardrobeJsonBackup(input: {
   outfits?: Array<Record<string, any>>;
   // oxlint-disable-next-line typescript/no-explicit-any
   wearLogs?: Array<Record<string, any>>;
+  notIncluded?: string[];
 }) {
   const safeUser = input.user
     ? {
@@ -285,18 +286,31 @@ export function buildWardrobeJsonBackup(input: {
       }
     : null;
 
+  const hasGarments = Array.isArray(input.garments);
+  const hasOutfits = Array.isArray(input.outfits);
+  const hasWearLogs = Array.isArray(input.wearLogs);
+  const inferredMissing = [
+    ...(!hasGarments ? ['garments'] : []),
+    ...(!hasOutfits ? ['outfits'] : []),
+    ...(!hasWearLogs ? ['wearLogs'] : []),
+  ];
+  const notIncluded = Array.isArray(input.notIncluded)
+    ? input.notIncluded.map((item) => String(item ?? '').trim()).filter(Boolean)
+    : inferredMissing;
+
   return {
     schema: 'invtry.wardrobe.backup.v1',
     exportedAt: new Date().toISOString(),
     user: safeUser,
     summary: {
-      garmentCount: Array.isArray(input.garments) ? input.garments.length : 0,
-      outfitCount: Array.isArray(input.outfits) ? input.outfits.length : 0,
-      wearLogCount: Array.isArray(input.wearLogs) ? input.wearLogs.length : 0,
+      ...(hasGarments ? { garmentCount: input.garments!.length } : {}),
+      ...(hasOutfits ? { outfitCount: input.outfits!.length } : {}),
+      ...(hasWearLogs ? { wearLogCount: input.wearLogs!.length } : {}),
+      ...(notIncluded.length > 0 ? { notIncluded } : {}),
     },
-    garments: Array.isArray(input.garments) ? input.garments : [],
-    outfits: Array.isArray(input.outfits) ? input.outfits : [],
-    wearLogs: Array.isArray(input.wearLogs) ? input.wearLogs : [],
+    ...(hasGarments ? { garments: input.garments! } : {}),
+    ...(hasOutfits ? { outfits: input.outfits! } : {}),
+    ...(hasWearLogs ? { wearLogs: input.wearLogs! } : {}),
   };
 }
 

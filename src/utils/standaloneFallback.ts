@@ -855,9 +855,12 @@ function doesTokenMatchSessionUser(token: string, user: UserProfile): boolean {
   if (token.startsWith('standalone_google_')) {
     return String(user.username || '').startsWith('google_');
   }
-  const pwRotateMatch = token.match(/^standalone-([^-]+)-\d+$/);
-  if (pwRotateMatch) {
-    return String(user.username || '') === pwRotateMatch[1];
+  if (token.startsWith('standalone-')) {
+    const prefixLen = 'standalone-'.length;
+    const lastDash = token.lastIndexOf('-');
+    if (lastDash > prefixLen && /^\d+$/.test(token.slice(lastDash + 1))) {
+      return String(user.username || '') === token.slice(prefixLen, lastDash);
+    }
   }
   return false;
 }

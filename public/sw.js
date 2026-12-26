@@ -171,9 +171,11 @@ self.addEventListener('fetch', (event) => {
               const slashCopy = networkRes.clone();
               const appKeyUrl = new URL(APP_SHELL_CACHE_KEY, self.location.origin).href;
               const appSlashUrl = new URL('/app/', self.location.origin).href;
-              void caches.open(CACHE_NAME).then((cache) =>
-                Promise.all([cache.put(appKeyUrl, shellCopy), cache.put(appSlashUrl, slashCopy)])
-              );
+              void caches.open(CACHE_NAME)
+                .then((cache) =>
+                  Promise.all([cache.put(appKeyUrl, shellCopy), cache.put(appSlashUrl, slashCopy)])
+                )
+                .catch(() => {});
             }
             return networkRes;
           })
@@ -197,7 +199,9 @@ self.addEventListener('fetch', (event) => {
         .then((networkRes) => {
           if (isCacheableStaticResponse(networkRes) && isMinigameNavigationPath(url.pathname)) {
             const copy = networkRes.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            void caches.open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {});
           }
           return networkRes;
         })
@@ -251,15 +255,20 @@ self.addEventListener('fetch', (event) => {
   ) {
     const isHashedAsset = hasContentHashInFilename(url.pathname);
     const revalidate = async (cache) => {
+      let networkRes;
       try {
-        const networkRes = await fetch(request);
-        if (isCacheableStaticResponse(networkRes)) {
-          await cache.put(url.href, networkRes.clone());
-        }
-        return networkRes;
+        networkRes = await fetch(request);
       } catch {
         return null;
       }
+      if (isCacheableStaticResponse(networkRes)) {
+        try {
+          await cache.put(url.href, networkRes.clone());
+        } catch {
+          // Keep returning the fetched response when cache storage fails.
+        }
+      }
+      return networkRes;
     };
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {

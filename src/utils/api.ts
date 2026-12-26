@@ -648,6 +648,7 @@ export function flushPendingOfflineSync(): Promise<number> {
     isOfflineFn: isEffectivelyOffline,
     getAuthTokenFn: getStoredToken,
     isAuthContextValidFn: (ctx) => isLiveTokenCompatibleWithScope(ctx.userScope),
+    isServerOnlyMutationFn: (p, method) => isServerOnlyNoQueueWrite(p, method),
   });
 }
 
@@ -754,10 +755,17 @@ export async function apiFetch<T = Record<string, unknown>>(
   };
   const fetchForSameMember = async (
     targetPath: string,
-    fetchOptions: ApiRequestOptions = {}
+    fetchOptions: ApiRequestOptions = {},
+    requireSameMember = false
   ): Promise<Record<string, unknown>> => {
     const data = await rawNetworkFetch(targetPath, fetchOptions);
-    assertRequestAuthCurrent();
+    if (requireSameMember) {
+      if (!isGetAuthContextCurrent()) {
+        throw new ApiError(AUTH_CONTEXT_CHANGED_MESSAGE, { status: 0 });
+      }
+    } else {
+      assertRequestAuthCurrent();
+    }
     return data;
   };
   if (isOnlineOnlyCalendarRequest(path, method, options.body)) {
@@ -844,7 +852,7 @@ export async function apiFetch<T = Record<string, unknown>>(
       });
     }
     try {
-      return coerceApiPayload<T>(await fetchForSameMember(path, options));
+      return coerceApiPayload<T>(await fetchForSameMember(path, options, true));
     } catch (err) {
       if (isAuthContextChangedError(err) || options.signal?.aborted) {
         throw err;
