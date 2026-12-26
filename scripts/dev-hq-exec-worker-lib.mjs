@@ -382,7 +382,16 @@ export function parseAroAuditVerdict(rawText, expectedDiffSha256) {
   }
   try {
     const parsed = JSON.parse(jsonMatch[0]);
-    const verdict = String(parsed?.verdict || '').toUpperCase() === 'PASS' ? 'PASS' : 'REQUEST_CHANGES';
+    const claimsPass = String(parsed?.verdict || '').toUpperCase() === 'PASS';
+    // A PASS counts only with every field of the requested JSON and no open finding.
+    const isCompletePass =
+      parsed?.verdict === 'PASS' &&
+      typeof parsed.diffSha256 === 'string' &&
+      typeof parsed.summaryKo === 'string' &&
+      parsed.summaryKo.trim() !== '' &&
+      Array.isArray(parsed.findings) &&
+      parsed.findings.length === 0;
+    const verdict = isCompletePass ? 'PASS' : 'REQUEST_CHANGES';
     const returnedSha = String(parsed?.diffSha256 || '').trim();
     const findings = Array.isArray(parsed?.findings)
       ? parsed.findings.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 10)
@@ -397,6 +406,7 @@ export function parseAroAuditVerdict(rawText, expectedDiffSha256) {
         findings: [...findings, 'DIFF_SHA_MISMATCH'],
       };
     }
+    if (claimsPass && !isCompletePass) findings.push('INCOMPLETE_OR_CONTRADICTORY_PASS');
     return { verdict, diffSha256: returnedSha, summaryKo, findings };
   } catch {
     return {

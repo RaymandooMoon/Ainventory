@@ -26,6 +26,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { describePrivateText, findPrivateText, gitKnownTextArgs, parsePrivateNames } from './public-text-guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -948,15 +949,37 @@ export async function classifyFeedbackWithGemini(report, apiKey, options = {}) {
   return { ...heuristic, fallbackReason: lastFallbackReason };
 }
 
+/** Tabs of `src/App.jsx` (FLOATING_TABS and the admin tab); a unit test compares the two. */
+export const PUBLIC_APP_TABS = Object.freeze(['outfits', 'closet', 'calendar', 'stats', 'admin']);
+const PUBLIC_SCREEN_PATHS = new Set([
+  '/',
+  '/app',
+  '/dev',
+  '/dev-office',
+  ...PUBLIC_APP_TABS.flatMap((tab) => [`/${tab}`, `/app/${tab}`]),
+]);
+
 /**
- * Keep only a plain screen path (`/app#outfits`). Queries and anything that could be
- * an invite token, an address or typed text are dropped.
+ * Keep only a screen that exists (`/app#outfits`). The member's browser sends the route,
+ * so a query, an invite token or typed text can be in it.
  * @param {unknown} raw
  * @returns {string}
  */
 function publicRoute(raw) {
-  const route = String(raw || '').trim().replace(/\?[^#]*/, '');
-  return /^\/(?:[a-z-]{1,24}\/?){0,4}(?:#[a-z-]{1,24})?$/.test(route) ? route : '–';
+  const [beforeHash, tab = ''] = String(raw || '').trim().split('#');
+  const screen = beforeHash.split('?')[0].replace(/(?<=.)\/$/, '');
+  if (!PUBLIC_SCREEN_PATHS.has(screen)) return '–';
+  return PUBLIC_APP_TABS.includes(tab) ? `${screen}#${tab}` : screen;
+}
+
+/**
+ * The member's browser sends the version too: only `0.1.0` or `0.1.0-cbt` forms pass.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function publicVersion(raw) {
+  const value = String(raw || '').trim();
+  return /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-(?:cbt|alpha|beta|rc|dev)(?:\.\d{1,3})?)?$/.test(value) ? value : '–';
 }
 
 /**
@@ -998,7 +1021,7 @@ export function buildIssueMarkdown(report, triage) {
     `| **분류 버킷 / Bucket** | ${bucketLabel} |`,
     `| **카테고리 / 심각도 · Category / Severity** | \`${publicCode(report?.category)}\` / \`${publicCode(report?.severity)}\` |`,
     `| **화면 경로 / Route** | \`${publicRoute(report?.route)}\` |`,
-    `| **앱 버전 / App version** | \`${publicCode(report?.appVersion)}\` |`,
+    `| **앱 버전 / App version** | \`${publicVersion(report?.appVersion)}\` |`,
     ...(existingFiles.length > 0
       ? ['', '### 의심 파일 후보 / Suspected files', ...existingFiles.map((filePath) => `- \`${filePath}\``)]
       : []),
@@ -1245,6 +1268,32 @@ function runStrictPrVerificationGate() {
 }
 
 /**
+ * Look for the tester's or owner's private text in the commits about to be pushed: every change
+ * and file name in `range` (the last commit, or `origin/main..HEAD` after a rebase).
+ * Throws when git fails, so a patch that could not be read is never pushed.
+ * @param {{ report: Record<string, any>, note?: string, range?: string, repoRoot: string }} params
+ * @returns {Promise<string[]>}
+ */
+export async function findPrivateTextInPatch({ report, note = '', range = 'HEAD~1..HEAD', repoRoot }) {
+  const options = { cwd: repoRoot, encoding: /** @type {const} */ ('utf8'), timeout: 30000, maxBuffer: 64 * 1024 * 1024 };
+  return findPrivateText({
+    diffText: execFileSync('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', range], options),
+    paths: execFileSync('git', ['diff', '--name-only', '-z', range], options).split('\0'),
+    names: [report?.userDisplayName, report?.user_display_name],
+    ownerNames: parsePrivateNames(process.env.PRIVATE_NAMES),
+    privateTexts: [report?.message, note, report?.founderNote, report?.founder_note, report?.userEmail, report?.user_email],
+    isKnown: (text) => {
+      try {
+        execFileSync('git', gitKnownTextArgs(text, range.split('..')[0]), { ...options, stdio: 'ignore' });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+}
+
+/**
  * Safely attempt a scoped PR proposal for an `agent_auto` report.
  * NEVER auto-merges to `main`. Cleans up branch and working tree on any failure.
  *
@@ -1260,7 +1309,7 @@ function runStrictPrVerificationGate() {
  *   dryRun: boolean,
  *   fetchImpl: typeof fetch
  * }} params
- * @returns {Promise<{ prUrl: string | null, verified: boolean, skippedReason?: string }>}
+ * @returns {Promise<{ prUrl: string | null, verified: boolean, skippedReason?: string, ownerReason?: string }>}
  */
 async function attemptAutoPrProposal({
   report,
@@ -1373,6 +1422,18 @@ async function attemptAutoPrProposal({
     git(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
     git(['add', '--', ...patchPlan.edits.map((e) => e.file)]);
     git(['commit', '-m', commitMessage]);
+
+    const privateKinds = await findPrivateTextInPatch({ report, repoRoot: REPO_ROOT });
+    if (privateKinds.length > 0) {
+      restoreWorkspace();
+      return {
+        prUrl: null,
+        verified: false,
+        skippedReason: 'private_text_in_patch',
+        ownerReason: describePrivateText(privateKinds),
+      };
+    }
+
     git(['push', '--force-with-lease', 'origin', branchName]);
 
     const issueRef = issueNumber ? `Closes #${issueNumber}` : issueUrl ? `관련 이슈: ${issueUrl}` : '';
@@ -1768,6 +1829,12 @@ export async function runTriageBatch(options = {}) {
       fetchImpl,
     });
 
+    // The owner reads the reason in the digest e-mail and the admin screen; the log gets a fixed code.
+    const recommendationKo = [triage.recommendationKo, autoPrOutcome.ownerReason].filter(Boolean).join(' ');
+    if (autoPrOutcome.ownerReason) {
+      process.stderr.write(`[cbt-triage] Automatic fix for #${report.id} was not pushed: private_text_in_patch\n`);
+    }
+
     const resolvedPlan =
       normalizeImprovementPlan(triage.improvementPlan, triage.suspectedFiles) ||
       buildHeuristicImprovementPlan(report, triage.bucket, triage.reason || '', triage.suspectedFiles || []);
@@ -1777,7 +1844,7 @@ export async function runTriageBatch(options = {}) {
       status: nextStatus,
       triageBucket: triage.bucket,
       triageSummary: triage.summaryKo,
-      triageRecommendation: triage.recommendationKo,
+      triageRecommendation: recommendationKo,
       triagePlan: resolvedPlan,
       githubIssueUrl: issueUrl,
       githubPrUrl: autoPrOutcome.prUrl,
@@ -1812,7 +1879,7 @@ export async function runTriageBatch(options = {}) {
       status: nextStatus,
       triageBucket: triage.bucket,
       triageSummary: triage.summaryKo,
-      triageRecommendation: triage.recommendationKo,
+      triageRecommendation: recommendationKo,
       triagePlan: resolvedPlan,
       triageConfidence: triage.confidence,
       triageSource: triage.source,

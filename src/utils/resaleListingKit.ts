@@ -4,7 +4,7 @@ import {
   normalizeGarmentMaterialKey,
 } from '../shared/garmentMetadata.js';
 import { buildResaleListingProof } from '../shared/resaleListingProof.js';
-import { englishGarmentName, localizeColorName, localizeMaterialLabel } from './i18n.ts';
+import { englishGarmentName, localizeColorName, localizeMaterialLabel, tx } from './i18n.ts';
 
 export type ResalePlatformKey = 'danggeun' | 'bunjang' | 'kream';
 
@@ -136,7 +136,9 @@ export function formatResaleColorLabel(
 export function estimateResalePriceKrw(garment: ResaleGarmentInput): number {
   const retail = Math.max(0, Number(garment?.price) || 0);
   if (retail <= 0) return 0;
-  const wears = Math.max(0, Number(garment?.wear_count) || 0);
+  // 착용 횟수가 확인되지 않으면 높은 가격을 추정하지 않습니다.
+  const wears = parseRecordedWearCount(garment?.wear_count);
+  if (wears === null) return 0;
   let ratio = 0.68;
   if (wears === 0) ratio = 0.74;
   else if (wears <= 2) ratio = 0.64;
@@ -167,12 +169,61 @@ export function extractResaleMeasurementRows(
   return rows;
 }
 
-export function computeConditionGrade(wearCount: number): { code: string; ko: string; en: string } {
-  const wears = Math.max(0, Number(wearCount) || 0);
-  if (wears === 0) return { code: 'S GRADE', ko: '미착용 새 상품급', en: 'Unworn Mint' };
-  if (wears <= 2) return { code: 'A++ CONDITION', ko: '실착 1~2회 최상 컨디션', en: 'Like New (1-2 wears)' };
-  if (wears <= 6) return { code: 'A+ CONDITION', ko: '깨끗하게 관리된 양호 상태', en: 'Excellent Condition' };
-  return { code: 'A CONDITION', ko: '자연스러운 착용감 · 상태 양호', en: 'Good Pre-Owned' };
+function parseRecordedWearCount(wearCount: number | string | null | undefined): number | null {
+  if (wearCount === null || wearCount === undefined) return null;
+  if (typeof wearCount === 'string') {
+    const trimmed = wearCount.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isInteger(num) && num >= 0 ? num : null;
+  }
+  if (typeof wearCount === 'number') {
+    return Number.isInteger(wearCount) && wearCount >= 0 ? wearCount : null;
+  }
+  return null;
+}
+
+// 옷장 착용 기록만 반환하며 실제 제품 상태는 단정하지 않습니다.
+export function computeConditionGrade(
+  wearCount: number | string | null | undefined
+): { code: string; ko: string; en: string } {
+  const wears = parseRecordedWearCount(wearCount);
+  if (wears === null) {
+    return { code: 'WEAR LOG', ko: '착용 횟수 미확인', en: 'Wear count not known' };
+  }
+  if (wears === 0) {
+    return { code: 'WEAR LOG', ko: '옷장에 착용 기록 없음', en: 'No wears recorded in the closet' };
+  }
+  return {
+    code: 'WEAR LOG',
+    ko: `옷장 기록 기준 착용 ${wears}회`,
+    en: `${wears} recorded ${wears === 1 ? 'wear' : 'wears'}`,
+  };
+}
+
+// 직접 수정한 초안에서 끄기 처리된 자동 생성 줄을 모두 제거합니다.
+export function stripGeneratedLinesFromDraft(
+  draft: string,
+  generatedLines: ReadonlyArray<string>
+): { text: string; leftover: boolean } {
+  const targets = new Set(generatedLines.map((line) => line.trim()).filter(Boolean));
+  if (targets.size === 0) {
+    return { text: draft, leftover: false };
+  }
+  const matched = new Set<string>();
+  const lines = draft.split(/\r?\n/);
+  const kept: string[] = [];
+  for (const line of lines) {
+    const key = line.trim();
+    if (targets.has(key)) {
+      matched.add(key);
+      continue;
+    }
+    kept.push(line);
+  }
+  const leftover = matched.size < targets.size;
+  const newline = draft.includes('\r\n') ? '\r\n' : '\n';
+  return { text: kept.join(newline), leftover };
 }
 
 export function generateResaleListingCopy(
@@ -187,9 +238,8 @@ export function generateResaleListingCopy(
     (isEn ? englishGarmentName(garment) : String(garment?.name || '').trim()) ||
     (isEn ? 'Garment' : '의류 아이템');
   const size = String(garment?.size || garment?.official_measurements?.selected_size || '').trim();
-  const wears = Math.max(0, Number(garment?.wear_count) || 0);
   const recommendedPrice = estimateResalePriceKrw(garment);
-  const condition = computeConditionGrade(wears);
+  const condition = computeConditionGrade(garment?.wear_count);
   const metrics = extractResaleMeasurementRows(garment, lang);
   const rawComposition = String(garment?.material_composition || '').trim();
   // 단일 소재 키는 현재 언어로 변환하고, 혼용률 문구는 그대로 유지합니다.
@@ -215,52 +265,65 @@ export function generateResaleListingCopy(
 
   const title = [brand, name, size ? `(${size})` : ''].filter(Boolean).join(' ');
 
+  const deliveryLine = tx(
+    lang,
+    '• 거래 방법: (직거래, 택배 가운데 가능한 것을 적어 주세요)',
+    '- Delivery: (add the options you offer)'
+  );
+  const authenticityLine = tx(
+    lang,
+    '• 정품 여부: (확인한 근거를 직접 적어 주세요)',
+    '- Authenticity: (add your own proof)'
+  );
+
+  const priceLine =
+    recommendedPrice > 0
+      ? tx(
+          lang,
+          `• 참고 가격 (구매가와 착용 횟수로 계산): ${recommendedPrice.toLocaleString('ko-KR')}원`,
+          `- Reference price (from purchase price and wears): ₩${recommendedPrice.toLocaleString('en-US')}`
+        )
+      : '';
+
   if (isEn) {
     const lines = [
       `[${platform.toUpperCase()}] ${title}`,
       '',
-      `- Condition: ${condition.en} (${wears} recorded wears)`,
+      `- Wear record: ${condition.en}`,
+      '- Condition: (check for stains, pilling and repairs, then describe it yourself)',
+      deliveryLine,
+      authenticityLine,
       ...(size ? [`- Size: ${size}`] : []),
       ...(color ? [`- Color: ${color}`] : []),
       ...(material ? [`- Material: ${material}`] : []),
       ...(metrics.length > 0
-        ? [`- Measurements: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
+        ? [`- Official size chart: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
         : []),
       ...purchaseLines,
       ...careLines,
-      ...(recommendedPrice > 0
-        ? [`- Suggested Price: ₩${recommendedPrice.toLocaleString('en-US')}`]
-        : []),
+      ...(priceLine ? [priceLine] : []),
       '',
       'Feel free to message for details.',
     ];
     return { title, body: lines.join('\n'), recommendedPrice };
   }
 
-  const platformOpening =
-    platform === 'kream'
-      ? '정품 보관 상태 그대로 검수 기준에 맞춰 정리해 둔 제품입니다.'
-      : platform === 'bunjang'
-        ? '택배/번개페이 모두 편하게 거래 가능합니다.'
-        : '직거래·택배 모두 가능하며 깔끔하게 보관해 둔 옷입니다.';
-
   const lines = [
     title,
     '',
-    platformOpening,
-    '',
-    `• 상태: ${condition.ko} (옷장 기록 기준 실착 ${wears}회)`,
+    `• 착용 기록: ${condition.ko}`,
+    '• 상태: (얼룩, 보풀, 수선 흔적을 직접 확인하고 적어 주세요)',
+    deliveryLine,
+    authenticityLine,
     ...(size ? [`• 사이즈: ${size}`] : []),
     ...(color ? [`• 색상: ${color}`] : []),
     ...(material ? [`• 소재: ${material}`] : []),
     ...(metrics.length > 0
-      ? [`• 실측: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
+      ? [`• 공식 치수: ${metrics.map((m) => `${m.label} ${m.valueCm}cm`).join(' / ')}`]
       : []),
     ...purchaseLines,
     ...careLines,
-    ...(recommendedPrice > 0
-      ? [`• 희망 판매가: ${recommendedPrice.toLocaleString('ko-KR')}원`]
-      : []),
+    ...(priceLine ? [priceLine] : []),
     '',
     '궁금한 부분 있으시면 편하게 채팅 주세요.',
   ];
@@ -292,8 +355,8 @@ export async function renderResaleSpecCardPng(
   if (!ctx) return null;
 
   const isEn = lang === 'en';
-  const wears = Math.max(0, Number(garment?.wear_count) || 0);
-  const grade = computeConditionGrade(wears);
+  const wears = parseRecordedWearCount(garment?.wear_count);
+  const grade = computeConditionGrade(garment?.wear_count);
   const price = estimateResalePriceKrw(garment);
   const metrics = extractResaleMeasurementRows(garment, lang);
 
@@ -318,7 +381,8 @@ export async function renderResaleSpecCardPng(
   ctx.textAlign = 'right';
   ctx.fillStyle = '#515154';
   ctx.font = '600 20px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-  ctx.fillText(`WEAR ${String(wears).padStart(2, '0')} · ${grade.code}`, size - 84, 108);
+  const wearLabel = wears === null ? '--' : String(wears).padStart(2, '0');
+  ctx.fillText(`WEAR ${wearLabel} · ${grade.code}`, size - 84, 108);
   ctx.textAlign = 'left';
 
   // Garment image stage
@@ -358,23 +422,26 @@ export async function renderResaleSpecCardPng(
   ].filter(Boolean);
   ctx.fillText(subParts.join(' · ') || (isEn ? grade.en : grade.ko), 84, 770);
 
-  // 4-box cm measurement row or summary strip
-  const boxTop = 808;
+  // 4-box cm official size chart row or summary strip
+  const boxTop = metrics.length > 0 ? 812 : 808;
   if (metrics.length > 0) {
+    ctx.fillStyle = '#636366';
+    ctx.font = '600 18px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
+    ctx.fillText(tx(lang, '공식 치수', 'Official size chart'), 84, 798);
     const gap = 16;
     const boxW = (size - 168 - gap * (metrics.length - 1)) / metrics.length;
     metrics.forEach((m, idx) => {
       const bx = 84 + idx * (boxW + gap);
       ctx.fillStyle = '#F5F5F7';
       ctx.beginPath();
-      ctx.roundRect(bx, boxTop, boxW, 112, 20);
+      ctx.roundRect(bx, boxTop, boxW, 108, 20);
       ctx.fill();
       ctx.fillStyle = '#636366';
       ctx.font = '600 20px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-      ctx.fillText(m.label, bx + 20, boxTop + 42);
+      ctx.fillText(m.label, bx + 20, boxTop + 40);
       ctx.fillStyle = '#1D1D1F';
       ctx.font = '800 32px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
-      ctx.fillText(`${m.valueCm}cm`, bx + 20, boxTop + 86);
+      ctx.fillText(`${m.valueCm}cm`, bx + 20, boxTop + 82);
     });
   } else {
     ctx.fillStyle = '#F5F5F7';
@@ -386,7 +453,7 @@ export async function renderResaleSpecCardPng(
     ctx.fillText(isEn ? grade.en : grade.ko, 112, boxTop + 66);
   }
 
-  // Footer recommended price pill
+  // Footer reference price pill
   if (price > 0) {
     ctx.fillStyle = '#1D1D1F';
     ctx.beginPath();
@@ -395,11 +462,14 @@ export async function renderResaleSpecCardPng(
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '700 24px -apple-system, BlinkMacSystemFont, Pretendard, sans-serif';
     ctx.fillText(
-      isEn
-        ? `Suggested Resale Price  ₩${price.toLocaleString('en-US')}`
-        : `추천 판매가  ${price.toLocaleString('ko-KR')}원`,
+      tx(
+        lang,
+        `참고 가격 (구매가와 착용 횟수로 계산)  ${price.toLocaleString('ko-KR')}원`,
+        `Reference price (from purchase price and wears)  ₩${price.toLocaleString('en-US')}`
+      ),
       116,
-      986
+      986,
+      size - 232
     );
   }
 

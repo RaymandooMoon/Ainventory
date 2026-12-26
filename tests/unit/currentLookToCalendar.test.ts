@@ -12,6 +12,7 @@ import {
   buildCalendarDrawerInitialState,
   buildCalendarGarmentMap,
   resolveNewCalendarEntrySelection,
+  splitOutfitWishlistItemIds,
 } from '../../src/components/calendar/calendarHelpers.js';
 
 function makeGarments(ids: number[], overrides: Record<number, Record<string, unknown>> = {}) {
@@ -245,5 +246,119 @@ describe('currentLook store and calendar new-entry preselection', () => {
     assert.deepEqual(initialState.selectedItemIds, [1, 2]);
     assert.equal(initialState.selectedOutfitId, '');
     assert.equal(initialState.fromStudioLook, false);
+  });
+
+  it('splits mixed outfits into owned, wishlist, and inactive ids while supporting keepInactive', () => {
+    const garments = makeGarments([1, 2, 3, 4, 5], {
+      2: { status: 'donated' },
+      3: { status: 'sold' },
+      4: { status: 'archived' },
+      5: { status: 'wishlist', is_wishlist: true },
+    });
+    const garmentMap = buildCalendarGarmentMap({ garments });
+    const mixedOutfit = { id: 90, title: 'Mixed', item_ids: [1, 2, 3, 4, 5, 999] };
+
+    assert.deepEqual(splitOutfitWishlistItemIds(mixedOutfit, garmentMap), {
+      ownedIds: [1, 999],
+      wishlistIds: [5],
+      inactiveIds: [2, 3, 4],
+    });
+
+    assert.deepEqual(splitOutfitWishlistItemIds(mixedOutfit, garmentMap, { keepInactive: true }), {
+      ownedIds: [1, 2, 3, 4, 999],
+      wishlistIds: [5],
+      inactiveIds: [],
+    });
+
+    const selection = resolveNewCalendarEntrySelection({
+      selectedDate: '2026-12-24',
+      todayStr: '2026-12-24',
+      closetKey: 'closet-a',
+      activeGarments: garments,
+      outfits: [{ id: 91, title: 'Active + Donated', item_ids: [1, 2] }],
+      garmentMap,
+    });
+    assert.deepEqual(selection, {
+      selectedOutfitId: '91',
+      selectedItemIds: [1],
+      pickerTab: 'outfits',
+      fromStudioLook: false,
+    });
+  });
+
+  it('skips outfits whose resolved garments are all inactive during new-entry preselection', () => {
+    const garments = makeGarments([1, 2, 3, 4, 5], {
+      2: { status: 'donated' },
+      3: { status: 'sold' },
+      4: { status: 'archived' },
+      5: { status: 'wishlist', is_wishlist: true },
+    });
+    const garmentMap = buildCalendarGarmentMap({ garments });
+    const allInactive = { id: 101, title: 'Given Away', item_ids: [2, 3] };
+    const inactiveAndWishlist = { id: 102, title: 'No Active Owned', item_ids: [4, 5] };
+    const activeFallback = { id: 103, title: 'Wearable', item_ids: [1, 2] };
+
+    assert.deepEqual(
+      resolveNewCalendarEntrySelection({
+        selectedDate: '2026-12-24',
+        todayStr: '2026-12-24',
+        closetKey: 'closet-a',
+        activeGarments: garments,
+        outfits: [allInactive, inactiveAndWishlist, activeFallback],
+        garmentMap,
+      }),
+      {
+        selectedOutfitId: '103',
+        selectedItemIds: [1],
+        pickerTab: 'outfits',
+        fromStudioLook: false,
+      }
+    );
+
+    assert.deepEqual(
+      resolveNewCalendarEntrySelection({
+        selectedDate: '2026-12-24',
+        todayStr: '2026-12-24',
+        closetKey: 'closet-a',
+        activeGarments: garments,
+        outfits: [allInactive, inactiveAndWishlist],
+        garmentMap,
+      }),
+      {
+        selectedOutfitId: '',
+        selectedItemIds: [],
+        pickerTab: 'pieces',
+        fromStudioLook: false,
+      }
+    );
+  });
+
+  it('keeps unresolved outfit garment ids in ownedIds unchanged', () => {
+    const garments = makeGarments([1]);
+    const garmentMap = buildCalendarGarmentMap({ garments });
+    const unresolvedOutfit = { id: 120, title: 'Legacy Look', item_ids: [999] };
+
+    assert.deepEqual(splitOutfitWishlistItemIds(unresolvedOutfit, garmentMap), {
+      ownedIds: [999],
+      wishlistIds: [],
+      inactiveIds: [],
+    });
+
+    assert.deepEqual(
+      resolveNewCalendarEntrySelection({
+        selectedDate: '2026-12-24',
+        todayStr: '2026-12-24',
+        closetKey: 'closet-a',
+        activeGarments: garments,
+        outfits: [unresolvedOutfit],
+        garmentMap,
+      }),
+      {
+        selectedOutfitId: '120',
+        selectedItemIds: [999],
+        pickerTab: 'outfits',
+        fromStudioLook: false,
+      }
+    );
   });
 });
