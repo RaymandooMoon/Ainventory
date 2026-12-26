@@ -935,7 +935,8 @@ test('Strict bag QC blocks soft tolerance on visible angles, escalates 0° bag r
     () => {}
   );
   assert.deepEqual(frontFallbackFlags.slice(0, 3), [false, true, true]);
-  assert.equal(frontFallbackFlags.length, 4);
+  // Single-front requests skip the un-QC'd 4th rescue call after FV1 #4.
+  assert.equal(frontFallbackFlags.length, 3);
   assert.equal(frontSyncRes.locals.vtonResult.qcStatus, 'fallback_positive_only');
   assert.equal(frontSyncRes.locals.vtonResult.effectiveBagHandedness, 'left');
 });

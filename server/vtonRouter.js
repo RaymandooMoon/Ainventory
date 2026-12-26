@@ -1004,28 +1004,98 @@ export function createVtonRouter(options = {}) {
         res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
       };
 
-      writeEvent(job);
-      if (job.status === 'completed' || job.status === 'failed') {
-        res.end();
-        return;
-      }
+      const jobStreamIdleTimeoutMs =
+        Number(options.jobStreamIdleTimeoutMs) > 0
+          ? Number(options.jobStreamIdleTimeoutMs)
+          : 95_000;
+      let closed = false;
+      let lastSentKey = '';
+      /** @type {ReturnType<typeof setInterval> | null} */
+      let keepAliveTimer = null;
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let idleTimer = null;
+      /** @type {() => void} */
+      let unsubscribe = () => {};
 
-      const unsubscribe = subscribeVtonJobUpdates(job.id, (updated) => {
-        writeEvent(updated);
-        if (updated.status === 'completed' || updated.status === 'failed') {
-          unsubscribe();
+      const isTerminalStatus = (status) => status === 'completed' || status === 'failed';
+
+      const closeStream = () => {
+        if (closed) return;
+        closed = true;
+        if (keepAliveTimer) {
+          clearInterval(keepAliveTimer);
+          keepAliveTimer = null;
+        }
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+        unsubscribe();
+        if (!res.writableEnded && !res.destroyed) {
           res.end();
         }
+      };
+
+      const resetIdleTimer = () => {
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+        }
+        idleTimer = setTimeout(() => {
+          closeStream();
+        }, jobStreamIdleTimeoutMs);
+        idleTimer.unref?.();
+      };
+
+      const sendSnapshotAndMaybeClose = (snapshot) => {
+        if (closed || !snapshot || res.writableEnded || res.destroyed) return;
+        lastSentKey = `${snapshot.status}|${snapshot.progressPct}|${snapshot.updatedAt || ''}|${snapshot.stageLabel || ''}`;
+        writeEvent(snapshot);
+        if (isTerminalStatus(snapshot.status)) {
+          closeStream();
+          return;
+        }
+        resetIdleTimer();
+      };
+
+      sendSnapshotAndMaybeClose(job);
+      if (closed) return;
+
+      unsubscribe = subscribeVtonJobUpdates(job.id, (updated) => {
+        sendSnapshotAndMaybeClose(updated);
       });
 
-      const keepAliveTimer = setInterval(() => {
+      keepAliveTimer = setInterval(() => {
+        if (closed || res.writableEnded || res.destroyed) {
+          closeStream();
+          return;
+        }
         res.write(': ping\n\n');
       }, 15000);
+      keepAliveTimer.unref?.();
 
-      req.on('close', () => {
-        clearInterval(keepAliveTimer);
-        unsubscribe();
-      });
+      req.on('close', closeStream);
+      res.on('close', closeStream);
+
+      // 구독 직전에 끝난 작업 이벤트를 놓치지 않도록 구독 후 한 번 더 조회해요.
+      let reReadSucceeded = false;
+      let latest = null;
+      try {
+        latest = await getVtonJobById(targetDb, job.id);
+        reReadSucceeded = true;
+      } catch {
+        reReadSucceeded = false;
+      }
+      if (closed) return;
+      if (reReadSucceeded && !latest) {
+        closeStream();
+        return;
+      }
+      if (latest) {
+        const latestKey = `${latest.status}|${latest.progressPct}|${latest.updatedAt || ''}|${latest.stageLabel || ''}`;
+        if (isTerminalStatus(latest.status) || latestKey !== lastSentKey) {
+          sendSnapshotAndMaybeClose(latest);
+        }
+      }
     } catch (err) {
       return next(err);
     }

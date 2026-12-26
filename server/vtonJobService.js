@@ -236,6 +236,11 @@ export async function getVtonJobById(db, jobId) {
   return serializeJobRow(row);
 }
 
+/**
+ * @param {any} db
+ * @param {string} jobId
+ * @param {{ status?: string, progressPct?: number, stageLabel?: string, result?: any, errorMessage?: string | null, quotaRefunded?: boolean }} patch
+ */
 export async function updateVtonJobState(
   db,
   jobId,

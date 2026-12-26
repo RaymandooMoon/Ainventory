@@ -37,6 +37,13 @@ export const QC_FRONT_ONLY_NOTIFICATION_POPUP = Object.freeze({
   messageEn: 'Due to a temporary connection issue, only the front view is shown.',
 });
 
+const QC_SOFT_FAILURE_NOTIFICATION_POPUP = Object.freeze({
+  code: 'QC_SOFT_FAILURE_FALLBACK',
+  durationMs: 4000,
+  messageKo: '가방 위치 등 일부 표현이 다를 수 있어요. 결과를 확인해 주세요.',
+  messageEn: 'Some minor details like bag placement may differ. Please check the result.',
+});
+
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const PNG_CRC_TABLE = (() => {
@@ -678,6 +685,16 @@ export function validateSynthesizedVtonPayload(result) {
       frontCutoutDataUrl: null,
     };
   }
+  if (decoded.width < 64 || decoded.height < 64) {
+    return {
+      ok: false,
+      skipped: false,
+      frontValid: false,
+      failedAngles: [0],
+      reasons: ['image_too_small'],
+      frontCutoutDataUrl: null,
+    };
+  }
 
   if (isTurnaround) {
     const slicedPanels = sliceTurnaroundPanelsInServerBuffer(
@@ -976,6 +993,37 @@ const SOFT_BAG_DEFECT_TOKENS = new Set([
   'bag_armpit_tuck',
   'bag_strap_mismatch',
 ]);
+
+const UNUSABLE_IMAGE_REASONS = new Set([
+  'invalid_image_data_url',
+  'invalid_image_payload',
+  'corrupt_png_image',
+  'corrupt_png',
+  'corrupt_non_png_image',
+  'image_too_small',
+]);
+
+function hasUnusableImageReason(reasons = []) {
+  if (!Array.isArray(reasons) || reasons.length === 0) return false;
+  return reasons.some((raw) => {
+    const token = String(raw || '').trim();
+    if (!token) return false;
+    const colonIdx = token.indexOf(':');
+    const code = colonIdx >= 0 ? token.slice(colonIdx + 1) : token;
+    return UNUSABLE_IMAGE_REASONS.has(code);
+  });
+}
+
+function isUsableImageForFallback(url) {
+  const parsed = parseImageDataUrl(url);
+  if (!parsed) return false;
+  const dims = parseRasterHeaderDimensions(parsed.mimeType, parsed.buffer);
+  if (!dims || dims.width < 64 || dims.height < 64) return false;
+  if (parsed.mimeType === 'image/png' && !decodePngBufferToRgba(parsed.buffer)) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Returns true ONLY when every Vision QC failure reason is a non-fatal bag-placement nuance
@@ -1591,7 +1639,17 @@ export function createVtonQcMiddleware({
           const fastDims = parsedFast
             ? parseRasterHeaderDimensions(parsedFast.mimeType, parsedFast.buffer)
             : null;
-          if (fastDims && fastDims.width >= 64 && fastDims.height >= 64) {
+          const fastTooSmall = Boolean(
+            fastDims && (fastDims.width < 64 || fastDims.height < 64)
+          );
+          const fastPngUndecodable = Boolean(
+            parsedFast &&
+              fastDims &&
+              !fastTooSmall &&
+              parsedFast.mimeType === 'image/png' &&
+              !decodePngBufferToRgba(parsedFast.buffer)
+          );
+          if (fastDims && !fastTooSmall && !fastPngUndecodable) {
             res.locals.vtonResult = {
               ...result,
               effectiveBagHandedness: normalizeHandedness(
@@ -1607,38 +1665,45 @@ export function createVtonQcMiddleware({
             };
             return next();
           }
-          // 크기조차 읽을 수 없는 깨진 그림은 통과시키지 않고 캐시에서도 지운다.
-          if (parsedFast && !fastDims) {
-            if (typeof invalidateCache === 'function' && result.cacheKey) {
-              try {
-                await invalidateCache(result.cacheKey);
-              } catch (err) {
-                console.warn(
-                  '[VTON QC] Failed to invalidate cache entry:',
-                  err?.message || err
-                );
-              }
+          // 형식이 잘못됐거나 깨졌거나 너무 작은 그림은 캐시에서 지우고 그림 없음으로 돌려준다.
+          const unusableReason = !parsedFast
+            ? 'invalid_image_data_url'
+            : !fastDims
+              ? 'invalid_image_payload'
+              : fastTooSmall
+                ? 'image_too_small'
+                : 'corrupt_png_image';
+          if (typeof invalidateCache === 'function' && result.cacheKey) {
+            try {
+              await invalidateCache(result.cacheKey);
+            } catch (err) {
+              console.warn(
+                '[VTON QC] Failed to invalidate cache entry:',
+                err?.message || err
+              );
             }
-            if (isAborted()) {
-              return undefined;
-            }
-            res.locals.vtonResult = {
-              ...result,
-              provider: 'flatlay-fallback',
-              geminiUsed: false,
-              compositeImageUrl: null,
-              baseModelImageUrl: null,
-              ...(result.panelImages !== undefined ? { panelImages: null } : {}),
-              qcStatus: 'sheet_unreadable',
-              qcPassed: false,
-              qcAttempts: 1,
-              qcReasons: ['invalid_image_payload'],
-              failedAngles: [],
-              frontOnlyDegraded: false,
-              fallbackReason: 'sheet_unreadable',
-            };
-            return next();
           }
+          if (isAborted()) {
+            return undefined;
+          }
+          res.locals.vtonResult = {
+            ...result,
+            ok: true,
+            provider: 'flatlay-fallback',
+            geminiUsed: false,
+            fallbackToFlatLay: true,
+            compositeImageUrl: null,
+            baseModelImageUrl: null,
+            ...(result.panelImages !== undefined ? { panelImages: null } : {}),
+            qcStatus: 'sheet_unreadable',
+            qcPassed: false,
+            qcAttempts: 1,
+            qcReasons: [unusableReason],
+            failedAngles: [],
+            frontOnlyDegraded: false,
+            fallbackReason: 'sheet_unreadable',
+          };
+          return next();
         }
 
         const report = validateSynthesizedVtonPayload(result);
@@ -1740,7 +1805,10 @@ export function createVtonQcMiddleware({
         }
 
         const willPassSingleShotBudget =
-          isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && Boolean(result.compositeImageUrl);
+          isSingleShot4x2Sheet &&
+          effectiveAttemptLimit === 1 &&
+          Boolean(result.compositeImageUrl) &&
+          !hasUnusableImageReason(report?.reasons);
 
         // Invalidate broken sheet/angle in server cache before retrying so defective images are never reused.
         // Skip invalidation for single-shot 4x2 budget passes so cached sheets remain reusable at $0 cost.
@@ -1789,7 +1857,13 @@ export function createVtonQcMiddleware({
       // Cost-safe single-shot 4x2 Nano Banana 3 sheet: return the generated 8-panel sheet
       // directly so the client slices all 8 angles locally at $0 extra API cost instead of triggering
       // paid retries or single-angle rescue calls.
-      if (isSingleShot4x2Sheet && effectiveAttemptLimit === 1 && lastResult?.compositeImageUrl) {
+      if (
+        isSingleShot4x2Sheet &&
+        effectiveAttemptLimit === 1 &&
+        lastResult?.compositeImageUrl &&
+        !hasUnusableImageReason(lastReport?.reasons) &&
+        isUsableImageForFallback(lastResult.compositeImageUrl)
+      ) {
         res.locals.vtonResult = {
           ...lastResult,
           effectiveBagHandedness: normalizeHandedness(
@@ -1802,6 +1876,30 @@ export function createVtonQcMiddleware({
           qcReasons: lastReport?.reasons || [],
           failedAngles: [],
           frontOnlyDegraded: false,
+        };
+        return next();
+      }
+      if (
+        isSingleShot4x2Sheet &&
+        effectiveAttemptLimit === 1 &&
+        hasUnusableImageReason(lastReport?.reasons)
+      ) {
+        res.locals.vtonResult = {
+          ...lastResult,
+          ok: true,
+          provider: 'flatlay-fallback',
+          geminiUsed: false,
+          fallbackToFlatLay: true,
+          compositeImageUrl: null,
+          baseModelImageUrl: null,
+          ...(lastResult?.panelImages !== undefined ? { panelImages: null } : {}),
+          qcStatus: 'sheet_unreadable',
+          qcPassed: false,
+          qcAttempts: 1,
+          qcReasons: lastReport?.reasons || ['invalid_image_payload'],
+          failedAngles: lastReport?.failedAngles || [],
+          frontOnlyDegraded: false,
+          fallbackReason: 'sheet_unreadable',
         };
         return next();
       }
@@ -1846,15 +1944,19 @@ export function createVtonQcMiddleware({
       }
 
       let positiveOnlyImageUrl = bestFrontCutoutUrl;
+      let singleRescuePassed = false;
+      let softFallbackReasons = null;
+      const isSingleFrontRequest =
+        !baseParams.turnaroundSheet && Number(baseParams.viewAngleDeg ?? 0) === 0;
+      const lastFailureIsSoft = isOnlySoftBagQcFailure(lastReport?.reasons);
       const isHallucinatedOuterwearSingleFront =
-        !baseParams.turnaroundSheet &&
-        Number(baseParams.viewAngleDeg ?? 0) === 0 &&
+        isSingleFrontRequest &&
         Array.isArray(lastReport?.reasons) &&
         lastReport.reasons.some((r) => String(r).includes('hallucinated_outerwear'));
 
       // If even 0° inside all sheets failed, request one dedicated 0° front single portrait rescue.
-      // Skip the un-QC'd 4th call when 0° already failed strictly on hallucinated_outerwear.
-      if (!positiveOnlyImageUrl && !isHallucinatedOuterwearSingleFront) {
+      // Single-front requests skip the un-QC'd rescue call: hard fails refund, soft fails warn directly.
+      if (!positiveOnlyImageUrl && !isHallucinatedOuterwearSingleFront && !isSingleFrontRequest) {
         // 정면 복구 합성 호출 전에 회원의 최신 AI 처리 동의를 다시 확인한다.
         if (assertLiveConsent) {
           await assertLiveConsent();
@@ -1885,8 +1987,18 @@ export function createVtonQcMiddleware({
               layout: 'single',
               viewAngleDeg: 0,
             });
-            positiveOnlyImageUrl =
-              singleQc.frontCutoutDataUrl || singleRescue.compositeImageUrl;
+            if (singleQc.ok && singleQc.frontValid) {
+              positiveOnlyImageUrl =
+                singleQc.frontCutoutDataUrl || singleRescue.compositeImageUrl;
+              singleRescuePassed = true;
+            } else if (
+              singleQc.frontValid &&
+              singleQc.frontCutoutDataUrl &&
+              isOnlySoftBagQcFailure(singleQc.reasons)
+            ) {
+              positiveOnlyImageUrl = singleQc.frontCutoutDataUrl;
+              softFallbackReasons = singleQc.reasons;
+            }
           }
         } catch (err) {
           // 동의 철회 오류는 폴백으로 숨기지 않고 그대로 전달한다.
@@ -1936,8 +2048,11 @@ export function createVtonQcMiddleware({
               }
             }
           }
+        } else if (lastFailureIsSoft && isUsableImageForFallback(lastResult?.compositeImageUrl)) {
+          positiveOnlyImageUrl = lastResult.compositeImageUrl;
+          softFallbackReasons = lastReport?.reasons || [];
         } else {
-          positiveOnlyImageUrl = lastResult?.compositeImageUrl || null;
+          positiveOnlyImageUrl = null;
         }
       }
 
@@ -1954,10 +2069,12 @@ export function createVtonQcMiddleware({
           fallbackView: 'flatlay-fallback',
           qcStatus: 'failed_fallback_flatlay',
           qcPassed: false,
-          qcAttempts: attemptLimit,
+          qcAttempts: effectiveAttemptLimit,
           qcReasons: lastReport?.reasons || ['qc_validation_failed'],
           failedAngles: lastReport?.failedAngles || [0],
-          fallbackReason: 'qc_validation_failed',
+          fallbackReason: hasUnusableImageReason(lastReport?.reasons)
+            ? 'sheet_unreadable'
+            : 'qc_validation_failed',
         };
         return next();
       }
@@ -1968,6 +2085,7 @@ export function createVtonQcMiddleware({
         bagCarryStyle: lastResult?.bagCarryStyle ?? null,
       });
 
+      const isSoftSingleFrontFallback = Boolean(softFallbackReasons && !singleRescuePassed);
       res.locals.vtonResult = {
         ...lastResult,
         ok: true,
@@ -1980,11 +2098,18 @@ export function createVtonQcMiddleware({
         fallbackView: 'positive-only',
         qcStatus: 'fallback_positive_only',
         qcPassed: false,
-        qcAttempts: attemptLimit,
-        qcReasons: lastReport?.reasons || ['qc_validation_failed'],
+        qcAttempts: effectiveAttemptLimit,
+        qcReasons: softFallbackReasons || lastReport?.reasons || ['qc_validation_failed'],
         failedAngles: lastReport?.failedAngles || [0],
-        fallbackReason: 'qc_front_only_fallback',
-        notificationPopup: { ...QC_FRONT_ONLY_NOTIFICATION_POPUP },
+        fallbackReason: isSoftSingleFrontFallback
+          ? 'qc_soft_failure_fallback'
+          : 'qc_front_only_fallback',
+        ...(isSoftSingleFrontFallback ? { softQcFailure: true } : {}),
+        notificationPopup: {
+          ...(isSoftSingleFrontFallback
+            ? QC_SOFT_FAILURE_NOTIFICATION_POPUP
+            : QC_FRONT_ONLY_NOTIFICATION_POPUP),
+        },
       };
       return next();
     } catch (err) {
