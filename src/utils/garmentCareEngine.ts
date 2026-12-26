@@ -12,7 +12,33 @@ export type BleachPolicy = 'allowed' | 'oxygen_only' | 'no_bleach';
 export type IronPolicy = 'allowed' | 'low_cloth' | 'no_iron';
 export type ColorBleedRisk = 'high' | 'medium' | 'low';
 export type ColorGroup = 'white_light' | 'dark_vivid' | 'denim_indigo';
-export type CareProfileSource = 'care_label_scan' | 'user_edited' | 'inferred';
+export type CareProfileAnalysisSource = 'care_label_scan' | 'inferred';
+export type CareProfileSource = CareProfileAnalysisSource | 'user_edited' | 'mixed';
+export type CareFieldOrigin = 'label' | 'photo' | 'hand';
+export type CareValueKey =
+  | 'washMethod'
+  | 'waterTempC'
+  | 'tumbleDry'
+  | 'bleach'
+  | 'iron'
+  | 'colorBleedRisk'
+  | 'colorGroup'
+  | 'needsLaundryNet';
+export type CareFieldOriginMap = Partial<Record<CareValueKey, CareFieldOrigin>>;
+export interface DerivedCareProfileSource {
+  source: CareProfileSource;
+  analysisSource?: CareProfileAnalysisSource;
+}
+export const CARE_PROFILE_VALUE_KEYS: readonly CareValueKey[] = [
+  'washMethod',
+  'waterTempC',
+  'tumbleDry',
+  'bleach',
+  'iron',
+  'colorBleedRisk',
+  'colorGroup',
+  'needsLaundryNet',
+];
 export type CareMapServiceType = 'dry_clean' | 'laundry' | 'alteration' | 'leather_care';
 
 export interface GarmentCareProfile {
@@ -25,6 +51,7 @@ export interface GarmentCareProfile {
   colorGroup: ColorGroup;
   needsLaundryNet: boolean;
   source: CareProfileSource;
+  analysisSource?: CareProfileAnalysisSource;
   careLabelImageUrl?: string | null;
   note?: string;
 }
@@ -42,6 +69,7 @@ export type CareFlagProfileInput =
       readonly colorGroup?: unknown;
       readonly needsLaundryNet?: unknown;
       readonly source?: unknown;
+      readonly analysisSource?: unknown;
       readonly careLabelImageUrl?: unknown;
       readonly note?: unknown;
     }
@@ -218,6 +246,7 @@ export function sanitizeGarmentCareProfile(
   const bleedRaw = String(raw.colorBleedRisk || raw.color_bleed_risk || '').trim() as ColorBleedRisk;
   const groupRaw = String(raw.colorGroup || raw.color_group || '').trim() as ColorGroup;
   const sourceRaw = String(raw.source || '').trim() as CareProfileSource;
+  const analysisSourceRaw = String(raw.analysisSource || raw.analysis_source || '').trim();
 
   const washMethod = VALID_WASH_METHODS.has(washMethodRaw) ? washMethodRaw : safeFallback.washMethod;
   const defaultTemp: 0 | 30 | 40 | 60 =
@@ -240,6 +269,19 @@ export function sanitizeGarmentCareProfile(
       ? undefined
       : safeFallback.tumbleDry;
 
+  const source: CareProfileSource =
+    sourceRaw === 'care_label_scan' ||
+    sourceRaw === 'user_edited' ||
+    sourceRaw === 'inferred' ||
+    sourceRaw === 'mixed'
+      ? sourceRaw
+      : safeFallback.source;
+  const analysisSource: CareProfileAnalysisSource | undefined =
+    source === 'mixed' &&
+    (analysisSourceRaw === 'care_label_scan' || analysisSourceRaw === 'inferred')
+      ? analysisSourceRaw
+      : undefined;
+
   return {
     washMethod,
     waterTempC: normalizeTemp(raw.waterTempC ?? raw.water_temp_c, defaultTemp),
@@ -254,10 +296,8 @@ export function sanitizeGarmentCareProfile(
         : typeof raw.needs_laundry_net === 'boolean'
           ? raw.needs_laundry_net
           : safeFallback.needsLaundryNet,
-    source:
-      sourceRaw === 'care_label_scan' || sourceRaw === 'user_edited' || sourceRaw === 'inferred'
-        ? sourceRaw
-        : safeFallback.source,
+    source,
+    ...(analysisSource ? { analysisSource } : {}),
     careLabelImageUrl: sanitizedRawLabelUrl ?? safeFallbackLabelUrl,
     note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 180) : safeFallback.note,
   };
@@ -500,6 +540,55 @@ export function getNextTumbleDryPolicy(current: unknown): TumbleDryPolicy {
   if (current === 'no_tumble_flat' || current === 'no_tumble_hang') return 'low_heat';
   if (current === 'low_heat') return 'allowed';
   return 'no_tumble_flat';
+}
+
+/**
+ * Derives the single stored care profile source (and optional analysisSource)
+ * from per-field origins of all currently present care values.
+ */
+export function deriveCareProfileSource(
+  careProfile: CareFlagProfileInput,
+  fieldOrigins?: Readonly<Partial<Record<CareValueKey, unknown>>> | null
+): DerivedCareProfileSource | null {
+  if (!careProfile || typeof careProfile !== 'object') return null;
+  const origins = new Set<CareFieldOrigin | 'unknown'>();
+  for (const key of CARE_PROFILE_VALUE_KEYS) {
+    const value = careProfile[key];
+    if (value === undefined || value === null || value === '') continue;
+    const origin = fieldOrigins?.[key];
+    if (origin === 'label' || origin === 'photo' || origin === 'hand') {
+      origins.add(origin);
+    } else {
+      origins.add('unknown');
+    }
+  }
+  if (origins.size === 0) return null;
+  if (origins.size === 1) {
+    const [only] = origins;
+    if (only === 'label') return { source: 'care_label_scan' };
+    if (only === 'photo') return { source: 'inferred' };
+    if (only === 'hand') return { source: 'user_edited' };
+    if (careProfile.source === 'care_label_scan') return { source: 'care_label_scan' };
+    if (careProfile.source === 'user_edited') return { source: 'user_edited' };
+    if (careProfile.source === 'mixed') {
+      return careProfile.analysisSource === 'care_label_scan' ||
+        careProfile.analysisSource === 'inferred'
+        ? { source: 'mixed', analysisSource: careProfile.analysisSource }
+        : { source: 'mixed' };
+    }
+    return { source: 'inferred' };
+  }
+  const hasHand = origins.has('hand');
+  const hasLabel = origins.has('label');
+  const hasPhoto = origins.has('photo');
+  const hasUnknown = origins.has('unknown');
+  if (hasHand && hasLabel && !hasPhoto && !hasUnknown) {
+    return { source: 'mixed', analysisSource: 'care_label_scan' };
+  }
+  if (hasHand && hasPhoto && !hasLabel && !hasUnknown) {
+    return { source: 'mixed', analysisSource: 'inferred' };
+  }
+  return { source: 'mixed' };
 }
 
 export function formatCareSummaryTokens(profile: Partial<GarmentCareProfile>, lang = 'ko'): string[] {

@@ -148,9 +148,10 @@ export default function GarmentLifeSheet({
   const [resaleKitOpen, setResaleKitOpen] = useState(false);
 
   const garmentId = Number(garment?.id || 0);
+  const hasGarment = Boolean(garment);
 
   const loadLife = useCallback(async () => {
-    if (!open || !garment) return;
+    if (!open || !hasGarment) return;
     if (isSampleMode) {
       setLoadState('sample');
       setLifeData(null);
@@ -178,7 +179,7 @@ export default function GarmentLifeSheet({
       setLifeData(null);
       setLoadState('failed');
     }
-  }, [garment, garmentId, isSampleMode, open]);
+  }, [hasGarment, garmentId, isSampleMode, open]);
 
   useEffect(() => {
     if (!open) return undefined;

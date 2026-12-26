@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { analyzeShoppingCandidate } from '../../server/engine.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -281,5 +283,82 @@ describe('In-Store 3-Second Duplicate Check (Stitch Option A) — UI & Opacity C
       );
       assert.equal(result.compatibleCount, tc.expected, tc.name);
     }
+  });
+
+  it('parses zone-less UTC history timestamps as UTC ISO instants', () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+    const start = modalSrc.indexOf('function formatHistoryDate(');
+    const end = modalSrc.indexOf('\nfunction buildVerdictPresentation(', start);
+    assert.ok(start >= 0 && end > start);
+
+    const seen: string[] = [];
+    class TrackingDate extends Date {
+      constructor(value: string) {
+        super(value);
+        seen.push(value);
+      }
+    }
+
+    const formatHistoryDate = runInNewContext(
+      `${stripTypeScriptTypes(modalSrc.slice(start, end))}\n;formatHistoryDate`,
+      { Date: TrackingDate }
+    ) as (rawDate: string | undefined, lang: string) => string;
+
+    const instant = new Date('2026-12-25T17:00:00Z');
+    const expectedEn = instant.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const expectedKo = instant.toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' });
+    assert.equal(formatHistoryDate('2026-12-25 17:00:00', 'en'), expectedEn);
+    assert.equal(formatHistoryDate('2026-12-25 17:00:00', 'ko'), expectedKo);
+    assert.equal(formatHistoryDate('  2026-12-25 17:00:00.250  ', 'en'), expectedEn);
+    assert.equal(formatHistoryDate('2026-12-25T17:00:00Z', 'en'), expectedEn);
+    assert.equal(formatHistoryDate('   ', 'en'), '');
+    assert.equal(formatHistoryDate(undefined, 'en'), '');
+    assert.deepEqual(seen, [
+      '2026-12-25T17:00:00Z',
+      '2026-12-25T17:00:00Z',
+      '2026-12-25T17:00:00.250Z',
+      '2026-12-25T17:00:00Z',
+    ]);
+  });
+
+  it('guards repeat decisions, keeps the subcategory of the picked category, labels Edit Details, and surfaces history load errors', () => {
+    const modalSrc = readRepoFile('src/components/StoreQuickCheckModal.tsx');
+
+    assert.match(modalSrc, /if \(decisionBusy \|\| decisionStatus !== null\) return false;/);
+    assert.match(modalSrc, /if \(decisionBusy \|\| decisionStatus\?\.type === 'bought'\) return;/);
+    assert.match(
+      modalSrc,
+      /data-store-check-skip-btn="true"\s+disabled=\{decisionBusy !== null \|\| decisionStatus !== null\}/
+    );
+    assert.match(
+      modalSrc,
+      /data-store-check-bought-btn="true"\s+disabled=\{decisionBusy !== null \|\| decisionStatus\?\.type === 'bought'\}/
+    );
+    assert.match(
+      modalSrc,
+      /setErrorText\(''\);\s*setDecisionStatus\(\(prev\) => \(prev\?\.type === 'skip' \? null : prev\)\);/
+    );
+
+    assert.match(modalSrc, /const \[historyError, setHistoryError\] = useState<boolean>\(false\);/);
+    assert.match(modalSrc, /setHistoryLoading\(true\);\s*setHistoryError\(false\);/);
+    assert.match(modalSrc, /setHistoryItems\(\[\]\);\s*setHistoryError\(true\);/);
+    assert.match(modalSrc, /historyError \? \(\s*<div className="store-check-empty-box" role="alert">/);
+    assert.match(modalSrc, /확인 기록을 불러오지 못했어요\./);
+    assert.match(modalSrc, /Could not load recent checks\./);
+    assert.match(modalSrc, /다시 불러오기/);
+    assert.match(modalSrc, /Try again/);
+
+    assert.match(modalSrc, /else if \(visionCategory === nextCategory\)/);
+
+    const adjustStart = modalSrc.indexOf('className="store-check-adjust-box"');
+    const adjustEnd = modalSrc.indexOf('data-store-check-similar-section="true"', adjustStart);
+    assert.ok(adjustStart >= 0 && adjustEnd > adjustStart);
+    const adjustBlock = modalSrc.slice(adjustStart, adjustEnd);
+    assert.match(
+      adjustBlock,
+      /className="store-check-chip-row"\s+role="group"\s+aria-label=\{tx\(lang, '카테고리 선택', 'Select category'\)\}/
+    );
+    assert.match(adjustBlock, /aria-label=\{tx\(lang, '옷 이름', 'Item name'\)\}/);
+    assert.match(adjustBlock, /aria-label=\{tx\(lang, '가격 \(원\)', 'Price KRW'\)\}/);
   });
 });

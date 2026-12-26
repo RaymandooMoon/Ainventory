@@ -89,7 +89,7 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 393, 852]
     if (name === 'phone') await page.getByTestId('dev-board-strip').getByRole('button', { name: '개발 현황판' }).click();
     await expect(page.getByTestId('dev-board-counts')).toHaveText(
       // 숫자마다 어디서 온 값인지(AI 자체 보고 / 측정됨)가 붙어야 합니다.
-      /^AI 자체 보고[^측]*작업 중1AI 자체 보고.*내 확인2측정됨.*열린 PR2측정됨.*실패한 검사1$/
+      /^AI 자체 보고[^측]*작업 중1AI 자체 보고.*내 확인2측정됨.*열린 PR2건 이상측정됨.*실패한 검사1$/
     );
     await expect(page.getByTestId('dev-board-partial')).toContainText('케미');
 

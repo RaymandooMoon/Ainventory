@@ -899,4 +899,244 @@ describe('AI processing consent (Gemini) — endpoint, VTON 428 gate, onboarding
       await new Promise<void>((resolve) => syncServer.close(() => resolve()));
     }
   });
+
+  it('skips synthesis and refunds quota once when the member disconnects during quota charge', async () => {
+    const user = await registerUser('disconnect-during-charge@example.com');
+    assert.equal((await postConsent(user.token, { granted: true })).status, 200);
+
+    const baseDb = dbMod.default;
+    const clientAbort = new AbortController();
+    let providerCalls = 0;
+    let pausedOnce = false;
+    let closeSeen = false;
+    let destroyedAtClose = false;
+    let releaseAfterClose: () => void = () => {};
+    const waitForClose = new Promise<void>((resolve) => {
+      releaseAfterClose = resolve;
+    });
+
+    const chargeDisconnectDb = {
+      dialect: baseDb.dialect,
+      exec: (sql: string) => baseDb.exec(sql),
+      get: (sql: string, ...args: unknown[]) => baseDb.get(sql, ...args),
+      all: (sql: string, ...args: unknown[]) => baseDb.all(sql, ...args),
+      run: (sql: string, ...args: unknown[]) => baseDb.run(sql, ...args),
+      prepare: (sql: string) => baseDb.prepare(sql),
+      transaction: async <T>(work: (txDb: typeof baseDb) => Promise<T>): Promise<T> => {
+        const result = (await baseDb.transaction(work)) as T;
+        if (
+          !pausedOnce &&
+          result &&
+          typeof result === 'object' &&
+          'allowed' in result &&
+          (result as { allowed?: unknown }).allowed === true
+        ) {
+          // 할당량 차감이 끝난 직후, QC 미들웨어가 close 리스너를 달기 전에 연결을 끊는다.
+          pausedOnce = true;
+          clientAbort.abort();
+          const timer = setTimeout(() => releaseAfterClose(), 2000);
+          await waitForClose;
+          clearTimeout(timer);
+        }
+        return result;
+      },
+    };
+
+    const disconnectApp = express();
+    disconnectApp.use((_req, res, next) => {
+      res.once('close', () => {
+        closeSeen = true;
+        destroyedAtClose = Boolean(res.destroyed);
+        releaseAfterClose();
+      });
+      next();
+    });
+    disconnectApp.use(
+      '/api/vton',
+      createVtonRouter({
+        db: chargeDisconnectDb,
+        maxQcAttempts: 1,
+        synthesizeVtonLookImpl: async () => {
+          providerCalls += 1;
+          return { ok: true, provider: 'gemini-vton', geminiUsed: true, compositeImageUrl: TINY_PNG };
+        },
+      })
+    );
+
+    const disconnectServer = disconnectApp.listen(0, '127.0.0.1');
+    if (!disconnectServer.listening) {
+      await new Promise<void>((resolve) => disconnectServer.once('listening', () => resolve()));
+    }
+    const disconnectBaseUrl = `http://127.0.0.1:${(disconnectServer.address() as AddressInfo).port}`;
+    try {
+      await fetch(`${disconnectBaseUrl}/api/vton/synthesize`, {
+        method: 'POST',
+        signal: clientAbort.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          turnaroundSheet: true,
+          turnaroundLayout: 'turnaround_4x2',
+          portraitDataUrl: TINY_PNG,
+          profile: { heightCm: 165, weightKg: 52 },
+          slots: { top: { id: 1, name: 'Tee', category: 'top', image_url: TINY_PNG } },
+        }),
+      }).catch(() => null);
+
+      let usageSummary = { ok_rows: 0, refund_rows: 0, net_units: 0 };
+      for (let i = 0; i < 40; i += 1) {
+        const row = (await baseDb
+          .prepare(
+            `SELECT
+               COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0) AS ok_rows,
+               COALESCE(SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END), 0) AS refund_rows,
+               COALESCE(SUM(CASE WHEN status = 'ok' THEN units WHEN status = 'refunded' THEN -ABS(units) ELSE 0 END), 0) AS net_units
+             FROM ai_usage_logs
+             WHERE user_id = ? AND feature = 'vton_synthesize'`
+          )
+          .get(String(user.id))) as { ok_rows: number; refund_rows: number; net_units: number };
+        usageSummary = {
+          ok_rows: Number(row.ok_rows),
+          refund_rows: Number(row.refund_rows),
+          net_units: Number(row.net_units),
+        };
+        if (usageSummary.refund_rows >= 1) break;
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+
+      assert.equal(pausedOnce, true);
+      assert.equal(closeSeen, true);
+      assert.equal(destroyedAtClose, true);
+      assert.equal(providerCalls, 0, 'provider must not be called when client disconnected during charge');
+      assert.equal(usageSummary.ok_rows, 1);
+      assert.equal(usageSummary.refund_rows, 1);
+      assert.equal(usageSummary.net_units, 0);
+    } finally {
+      releaseAfterClose();
+      await new Promise<void>((resolve) => disconnectServer.close(() => resolve()));
+    }
+  });
+
+  it('checks disconnect before sending the final answer and never refunds twice', async () => {
+    const { encodeRgbaToPngDataUrl } = await import('../../server/vtonQcMiddleware.js');
+    const valid64Png = encodeRgbaToPngDataUrl(64, 64, new Uint8ClampedArray(64 * 64 * 4));
+    const baseDb = dbMod.default;
+
+    const runCase = async (email: string, resultFactory: () => Record<string, unknown>) => {
+      const user = await registerUser(email);
+      assert.equal((await postConsent(user.token, { granted: true })).status, 200);
+      let sendAttempts = 0;
+
+      const finalApp = express();
+      finalApp.use((_req, res, next) => {
+        const origJson = res.json.bind(res);
+        res.json = ((body: unknown) => {
+          sendAttempts += 1;
+          return origJson(body);
+        }) as typeof res.json;
+
+        let storedResult: unknown = undefined;
+        let destroyedOnce = false;
+        Object.defineProperty(res.locals, 'vtonResult', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return storedResult;
+          },
+          set(val: unknown) {
+            storedResult = val;
+            if (!destroyedOnce) {
+              destroyedOnce = true;
+              // 최종 핸들러가 응답을 보내기 직전에 연결이 끊어진 상황을 재현한다.
+              res.destroy();
+            }
+          },
+        });
+        next();
+      });
+      finalApp.use(
+        '/api/vton',
+        createVtonRouter({
+          db: baseDb,
+          maxQcAttempts: 1,
+          synthesizeVtonLookImpl: async () => resultFactory(),
+        })
+      );
+
+      const finalServer = finalApp.listen(0, '127.0.0.1');
+      if (!finalServer.listening) {
+        await new Promise<void>((resolve) => finalServer.once('listening', () => resolve()));
+      }
+      const finalBaseUrl = `http://127.0.0.1:${(finalServer.address() as AddressInfo).port}`;
+      try {
+        await fetch(`${finalBaseUrl}/api/vton/synthesize`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${user.token}`,
+          },
+          body: JSON.stringify({
+            turnaroundSheet: true,
+            turnaroundLayout: 'turnaround_4x2',
+            portraitDataUrl: TINY_PNG,
+            profile: { heightCm: 165, weightKg: 52 },
+            slots: { top: { id: 1, name: 'Tee', category: 'top', image_url: TINY_PNG } },
+          }),
+        }).catch(() => null);
+
+        let usageSummary = { ok_rows: 0, refund_rows: 0, net_units: 0 };
+        for (let i = 0; i < 40; i += 1) {
+          const row = (await baseDb
+            .prepare(
+              `SELECT
+                 COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0) AS ok_rows,
+                 COALESCE(SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END), 0) AS refund_rows,
+                 COALESCE(SUM(CASE WHEN status = 'ok' THEN units WHEN status = 'refunded' THEN -ABS(units) ELSE 0 END), 0) AS net_units
+               FROM ai_usage_logs
+               WHERE user_id = ? AND feature = 'vton_synthesize'`
+            )
+            .get(String(user.id))) as { ok_rows: number; refund_rows: number; net_units: number };
+          usageSummary = {
+            ok_rows: Number(row.ok_rows),
+            refund_rows: Number(row.refund_rows),
+            net_units: Number(row.net_units),
+          };
+          if (usageSummary.refund_rows >= 1) break;
+          await new Promise<void>((resolve) => setTimeout(resolve, 25));
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 40));
+
+        assert.equal(sendAttempts, 0, `${email}: must not send response to disconnected client`);
+        assert.equal(usageSummary.ok_rows, 1, `${email}: exactly one charge`);
+        assert.equal(usageSummary.refund_rows, 1, `${email}: refunded once and never twice`);
+        assert.equal(usageSummary.net_units, 0, `${email}: net quota usage returns to zero`);
+      } finally {
+        await new Promise<void>((resolve) => finalServer.close(() => resolve()));
+      }
+    };
+
+    await runCase('disconnect-before-send-ok@example.com', () => ({
+      ok: true,
+      cached: false,
+      provider: 'gemini-vton',
+      geminiUsed: true,
+      layout: 'turnaround_4x2',
+      viewAngleDeg: 0,
+      compositeImageUrl: valid64Png,
+    }));
+
+    await runCase('disconnect-before-send-fallback@example.com', () => ({
+      ok: true,
+      cached: false,
+      provider: 'flatlay-fallback',
+      geminiUsed: false,
+      layout: 'turnaround_4x2',
+      viewAngleDeg: 0,
+      compositeImageUrl: null,
+      fallbackReason: 'gemini_timeout',
+    }));
+  });
 });

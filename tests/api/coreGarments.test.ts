@@ -431,15 +431,15 @@ describe('core garment registration flows', () => {
       {
         name: 'fenced JSON, upper clamps, normalization, care_label_scan',
         input: { frontImage: TINY_PNG_DATA_URL, tagImages: [TINY_PNG_DATA_URL] },
-        rawText: '```json\n' + JSON.stringify({ name_ko: '가'.repeat(125), name_en: 'e'.repeat(125), category: 'BOTTOM', subcategory: 'Trousers', color_name: '올리브', color_hex: '#abc', material: '코듀로이 면', material_composition: '면 98%', seasons: ['화성', '봄', '봄', '여름'], min_temp: 99, max_temp: 99, brand: 'CO', garment_details: { waist_type: 'elastic' }, care_profile: { wash_method: 'hand_wash', water_temp_c: 0, needs_laundry_net: true } }) + '\n```',
-        expect: { name_ko: '가'.repeat(120), name_en: 'e'.repeat(120), category: 'bottom', subcategory: 'trousers', color_hex: '#AABBCC', material: 'Corduroy', seasons: ['봄', '여름'], missing_fields: [], min_temp: 35, max_temp: 42, care_profile: { washMethod: 'hand_wash', waterTempC: 0, needsLaundryNet: true, source: 'care_label_scan' }, has_identifiable_product: true },
+        rawText: '```json\n' + JSON.stringify({ name_ko: '가'.repeat(125), name_en: 'e'.repeat(125), category: 'BOTTOM', subcategory: 'Trousers', color_name: '올리브', color_hex: '#abc', material: '코듀로이 면', material_composition: '면 98%', seasons: ['화성', '봄', '봄', '여름'], min_temp: 99, max_temp: 99, brand: 'CO', garment_details: { waist_type: 'elastic' }, care_profile: { wash_method: 'hand_wash', water_temp_c: 0, needs_laundry_net: true, care_label_fields: ['wash_method', 'water_temp_c', 'needs_laundry_net', 7] } }) + '\n```',
+        expect: { name_ko: '가'.repeat(120), name_en: 'e'.repeat(120), category: 'bottom', subcategory: 'trousers', color_hex: '#AABBCC', material: 'Corduroy', seasons: ['봄', '여름'], missing_fields: [], min_temp: 35, max_temp: 42, care_profile: { washMethod: 'hand_wash', waterTempC: 0, needsLaundryNet: true, source: 'mixed', fieldSources: { washMethod: 'label', waterTempC: 'label', needsLaundryNet: 'photo' } }, has_identifiable_product: true },
         extra: (o) => assert.equal(o.garment_details.belt_compatible, false),
       },
       {
         name: 'non-numeric temps fallback and inferred care source',
         input: { frontImage: TINY_PNG_DATA_URL },
         rawText: JSON.stringify({ category: 'top', subcategory: 'knit', color_name: '흑', color_hex: '#111111', material: 'Wool', seasons: ['겨울'], min_temp: 'bad', max_temp: 'bad', care_profile: { wash_method: 'wool_delicate', water_temp_c: true } }),
-        expect: { min_temp: null, max_temp: null, care_profile: { washMethod: 'wool_delicate', source: 'inferred' } },
+        expect: { min_temp: null, max_temp: null, care_profile: { washMethod: 'wool_delicate', source: 'inferred', fieldSources: { washMethod: 'photo' } } },
         extra: (o) => assert.equal('belt_compatible' in o.garment_details, false),
       },
     ];
