@@ -122,7 +122,8 @@ test('[UPM-HQ-01] overlapping passes send one mail, and an older pass never flip
     assert.deepEqual(await recordMaintenanceOutcome(db, { usage: { ok: true } }, { env, now: at(0), deliver, logger: silent }), []);
     assert.equal(mails, 1);
     assert.equal((await readState()).failing_since, at(15).toISOString());
-    assert.equal((await readState()).updated_at, at(15).toISOString());
+    // The second pass waited in the row and was processed after the first mail, without a mail of its own.
+    assert.equal((await readState()).updated_at, at(15.5).toISOString());
 
     // A pass that died with the claim blocks the task only until the claim runs out.
     const claimedAt = Date.now();
@@ -200,78 +201,48 @@ async function overlappingPasses(t: test.TestContext) {
   return { at, readState, mails, run };
 }
 
-test('[UPM-HQ-01] failure during recovery sends one fresh alert despite the reminder interval', async (t) => {
+test('[UPM-HQ-01] a result that comes in during delivery gets its own mail before the next run', async (t) => {
   const { at, readState, mails, run } = await overlappingPasses(t);
-  await run(0, 'FIRST');
-  await run(10, null, async () => { await run(20, 'SECOND'); });
-  const state = await readState();
-  assert.equal(state.failing_since, at(20).toISOString());
-  assert.equal(state.last_error, 'SECOND');
-  assert.equal(state.last_ok_at, at(10).toISOString());
-  assert.equal(state.updated_at, at(20).toISOString());
-  assert.deepEqual(await run(30, 'SECOND'), [{ task: 'usage', sent: 'alert', delivered: true }]);
-  await run(40, 'SECOND');
-  assert.equal(mails.length, 3);
-  assert.equal(mails[2].subject, mails[0].subject);
-  assert.match(mails[2].text, /SECOND/);
-  assert.ok(mails[2].text.includes(at(20).toISOString()));
-  assert.notEqual(mails[1].subject, mails[0].subject);
-});
-
-test('[UPM-HQ-01] recovery during a failure alert clears the failure and sends one recovery', async (t) => {
-  const { at, readState, mails, run } = await overlappingPasses(t);
-  await run(10, 'FIRST', async () => { await run(20, null); });
-  const state = await readState();
-  assert.equal(state.failing_since, null);
-  assert.equal(state.last_error, null);
-  assert.equal(state.last_ok_at, at(20).toISOString());
-  assert.equal(state.updated_at, at(20).toISOString());
-  assert.deepEqual(await run(30, null), [{ task: 'usage', sent: 'recovery', delivered: true }]);
-  await run(40, null);
-  assert.equal(mails.length, 2);
-  assert.notEqual(mails[1].subject, mails[0].subject);
+  // Failing at 10, well again at 20 while that mail is on its way, failing again at 30.
+  const sent = await run(10, 'FIRST', async () => {
+    if (mails.length === 1) assert.deepEqual(await run(20, null), []);
+  });
+  assert.deepEqual(sent.map((mail) => mail.sent), ['alert', 'recovery']);
   assert.ok(mails[1].text.includes(at(10).toISOString()));
+  let state = await readState();
+  assert.equal(state.failing_since, null);
+  assert.equal(state.last_ok_at, at(20).toISOString());
+  assert.equal(state.claim_token, null);
+  assert.deepEqual((await run(30, 'SECOND')).map((mail) => mail.sent), ['alert']);
+  assert.match(mails[2].text, /SECOND/);
+
+  // The other way round: a new failure while the recovery mail is on its way.
+  const again = await run(40, null, async () => {
+    if (mails.length === 4) await run(50, 'THIRD');
+  });
+  assert.deepEqual(again.map((mail) => mail.sent), ['recovery', 'alert']);
+  state = await readState();
+  assert.equal(state.failing_since, at(50).toISOString());
+  assert.equal(state.last_error, 'THIRD');
+  assert.equal(state.updated_at, at(50).toISOString());
+  assert.deepEqual((await run(60, null)).map((mail) => mail.sent), ['recovery']);
+  assert.equal(mails.length, 6);
 });
 
-test('[UPM-HQ-01] an older observation arriving during delivery cannot override the holder', async (t) => {
+test('[UPM-HQ-01] only the newest waiting result is processed, and an older one changes nothing', async (t) => {
   const { at, readState, mails, run } = await overlappingPasses(t);
-  await run(20, 'LATEST', async () => { await run(10, null); });
-  const state = await readState();
-  assert.equal(state.failing_since, at(20).toISOString());
-  assert.equal(state.updated_at, at(20).toISOString());
-  assert.equal(state.pending_at_ms, null);
-  assert.equal(mails.length, 1);
-});
-
-test('[UPM-HQ-01] two blocked passes keep only the latest start even when it reports first', async (t) => {
-  const { at, readState, mails, run } = await overlappingPasses(t);
-  let pending: Awaited<ReturnType<typeof readState>>;
   await run(10, 'FIRST', async () => {
     await run(30, 'LATEST');
     await run(20, null);
-    pending = await readState();
+    await run(5, null);
+    assert.equal(Number((await readState()).pending_at_ms), at(30).getTime());
   });
-  assert.equal(pending.pending_at_ms, at(30).getTime());
-  assert.equal(pending.pending_error, 'LATEST');
   const state = await readState();
   assert.equal(state.last_error, 'LATEST');
   assert.equal(state.failing_since, at(10).toISOString());
+  assert.equal(state.updated_at, at(30).toISOString());
   assert.equal(state.pending_at_ms, null);
-  assert.equal(state.pending_error, null);
-  assert.equal(state.pending_ok, null);
   assert.equal(state.claim_token, null);
-  await run(25, null);
-  assert.equal((await readState()).last_error, 'LATEST');
-  assert.equal(mails.length, 1);
-});
-
-test('[UPM-HQ-01] a duplicate failure still rules out an intervening stale recovery', async (t) => {
-  const { at, readState, mails, run } = await overlappingPasses(t);
-  await run(10, 'FIRST', async () => { await run(30, 'FIRST'); });
-  assert.deepEqual(await run(20, null), []);
-  const state = await readState();
-  assert.equal(state.failing_since, at(10).toISOString());
-  assert.equal(state.last_error, 'FIRST');
-  assert.equal(state.pending_at_ms, null);
+  assert.deepEqual(await run(25, null), []);
   assert.equal(mails.length, 1);
 });
