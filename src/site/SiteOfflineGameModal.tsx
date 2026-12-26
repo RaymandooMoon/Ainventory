@@ -2,6 +2,11 @@ import { Suspense, lazy, useEffect, useRef } from 'react';
 import { ArrowUpRight, Gamepad2, Play, WifiOff, X } from 'lucide-react';
 import heroEmblem3dUrl from '../minigame/assets/hero-emblem-3d.webp';
 import { resolveMinigamePath, type ConnectionHealth } from '../utils/offlineGameBridge.ts';
+import {
+  MODAL_LAYER_PRIORITY,
+  createModalKeydownController,
+  restoreFocusSafely,
+} from './modalFocusTrap.ts';
 import type { SiteLang } from './siteContent.ts';
 
 const FruitBoxGamePage = lazy(() => import('../minigame/FruitBoxGamePage.tsx'));
@@ -39,42 +44,27 @@ export default function SiteOfflineGameModal({
     if (!isOverlayActive) return undefined;
     prevFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => prevFocusRef.current?.focus();
+    return () => {
+      const saved = prevFocusRef.current;
+      prevFocusRef.current = null;
+      restoreFocusSafely(saved);
+    };
   }, [isOverlayActive]);
 
   useEffect(() => {
     if (!isOpen || isPlayingInline) return undefined;
-    const focusTimer = window.setTimeout(() => {
-      playBtnRef.current?.focus();
-    }, 20);
+    playBtnRef.current?.focus();
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onDismissRef.current();
-        return;
-      }
-      if (e.key === 'Tab' && cardRef.current) {
-        const focusables = cardRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
+    const keyController = createModalKeydownController({
+      priority: MODAL_LAYER_PRIORITY.offline,
+      getContainer: () => cardRef.current,
+      onEscape: () => onDismissRef.current(),
+    });
 
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', keyController.onKeyDown, true);
     return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', onKeyDown);
+      keyController.dispose();
+      window.removeEventListener('keydown', keyController.onKeyDown, true);
     };
   }, [isOpen, isPlayingInline]);
 
@@ -124,6 +114,7 @@ export default function SiteOfflineGameModal({
       <div
         ref={cardRef}
         className="site-modal-card site-offline-card"
+        tabIndex={-1}
         data-no-marble="true"
         onClick={(e) => e.stopPropagation()}
       >

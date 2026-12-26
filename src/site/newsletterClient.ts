@@ -31,7 +31,56 @@ export type NewsletterErrorCode =
   | 'NO_PENDING_VERIFICATION'
   | 'EMAIL_DELIVERY_NOT_CONFIGURED'
   | 'EMAIL_SEND_FAILED'
+  | 'NEWSLETTER_STORAGE_FAILED'
+  | 'UPSTREAM_UNAVAILABLE'
   | 'SERVER_ERROR';
+
+export interface NewsletterErrorCopy {
+  readonly invalidEmailError: string;
+  readonly consentRequiredError: string;
+  readonly rateLimitedError: string;
+  readonly deliveryNotConfiguredError: string;
+  readonly resendCooldownTemplate: string;
+  readonly genericError: string;
+}
+
+export function getNewsletterErrorMessage(
+  result: {
+    readonly code: NewsletterErrorCode;
+    readonly error?: string;
+    readonly retryAfterSec?: number;
+  },
+  lang: SiteLang,
+  copy: NewsletterErrorCopy
+): string {
+  switch (result.code) {
+    case 'INVALID_EMAIL':
+      return copy.invalidEmailError;
+    case 'CONSENT_REQUIRED':
+      return copy.consentRequiredError;
+    case 'RESEND_COOLDOWN': {
+      const sec = result.retryAfterSec ?? 60;
+      const template = copy.resendCooldownTemplate.replace('{sec}', String(sec));
+      return lang === 'ko' ? result.error || template : template;
+    }
+    case 'RATE_LIMITED':
+      return copy.rateLimitedError;
+    case 'EMAIL_DELIVERY_NOT_CONFIGURED':
+      return copy.deliveryNotConfiguredError;
+    case 'EMAIL_SEND_FAILED':
+      return lang === 'ko'
+        ? '인증 메일을 보내지 못했어요. 구독은 저장되지 않았어요. 잠시 후 다시 시도해 주세요.'
+        : 'Could not send the verification email. Your subscription was not saved. Please try again shortly.';
+    case 'NEWSLETTER_STORAGE_FAILED':
+    case 'UPSTREAM_UNAVAILABLE':
+    case 'SERVER_ERROR':
+      return lang === 'ko'
+        ? '서버 오류로 저장되지 않았어요. 잠시 후 다시 시도해 주세요.'
+        : 'A server error occurred, so this was not saved. Please try again shortly.';
+    default:
+      return result.error || copy.genericError;
+  }
+}
 
 export type NewsletterSubscribeResult =
   | {
@@ -359,6 +408,8 @@ function mapServerErrorCode(rawCode: string | undefined, httpStatus: number): Ne
     case 'NO_PENDING_VERIFICATION':
     case 'EMAIL_DELIVERY_NOT_CONFIGURED':
     case 'EMAIL_SEND_FAILED':
+    case 'NEWSLETTER_STORAGE_FAILED':
+    case 'UPSTREAM_UNAVAILABLE':
       return rawCode;
     default:
       if (httpStatus === 429) return 'RATE_LIMITED';
@@ -407,7 +458,7 @@ export async function subscribeToNewsletter(
     website: params.website || '',
   };
 
-  let sawRetryableFailure = false;
+  let sawNetworkError = false;
 
   for (let i = 0; i < subscribeUrls.length; i += 1) {
     const url = subscribeUrls[i];
@@ -419,10 +470,18 @@ export async function subscribeToNewsletter(
       options?.fetchImpl ?? fetch
     );
 
-    if (attempt.kind === 'non_json' || attempt.kind === 'network_error') {
-      sawRetryableFailure = true;
+    if (attempt.kind === 'network_error') {
+      sawNetworkError = true;
       if (hasNextFallback) continue;
       break;
+    }
+
+    if (attempt.kind === 'non_json') {
+      if (attempt.status >= 500) {
+        return { ok: false, code: mapServerErrorCode(undefined, attempt.status) };
+      }
+      if (hasNextFallback) continue;
+      return { ok: false, code: 'SERVER_ERROR' };
     }
 
     const { status, data } = attempt;
@@ -497,12 +556,15 @@ export async function subscribeToNewsletter(
     }
 
     if (status >= 500) {
-      sawRetryableFailure = true;
-      if (hasNextFallback) continue;
+      return {
+        ok: false,
+        code: mapServerErrorCode(data?.code, status),
+        error: data?.error,
+      };
     }
   }
 
-  if (sawRetryableFailure) {
+  if (sawNetworkError) {
     const record: StoredNewsletterSubscription = {
       email,
       lang: params.lang,

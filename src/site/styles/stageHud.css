@@ -255,6 +255,8 @@
   font-weight: 560;
   letter-spacing: -0.01em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition:
     color 0.2s var(--site-ease),
@@ -510,14 +512,21 @@
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
+  visibility: hidden;
   transition:
     grid-template-rows 0.28s var(--site-ease),
-    opacity 0.22s var(--site-ease);
+    opacity 0.22s var(--site-ease),
+    visibility 0s linear 0.28s;
 }
 
 .hud-spot-card.is-active .hud-spot-body-wrap {
   grid-template-rows: 1fr;
   opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.28s var(--site-ease),
+    opacity 0.22s var(--site-ease),
+    visibility 0s linear 0s;
 }
 
 .hud-spot-body-inner {
@@ -895,7 +904,7 @@
     box-shadow 0.18s var(--site-ease);
 }
 
-[data-theme='light'] .hud-node-pill {
+[data-site-theme='light'] .hud-node-pill {
   background-color: #ffffff;
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow:
@@ -1006,7 +1015,7 @@
     box-shadow 0.18s var(--site-ease);
 }
 
-[data-theme='light'] .hud-tech-icon-btn {
+[data-site-theme='light'] .hud-tech-icon-btn {
   background-color: #ffffff;
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow:
@@ -1734,7 +1743,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   text-overflow: ellipsis;
 }
 
-[data-theme='light'] .hud-loop-pill {
+[data-site-theme='light'] .hud-loop-pill {
   background-color: #ffffff;
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow:
@@ -2416,7 +2425,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.65);
 }
 
-[data-theme='light'] .hud-cf-visual-frame {
+[data-site-theme='light'] .hud-cf-visual-frame {
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow: 0 10px 24px -16px rgba(15, 23, 42, 0.28);
 }
@@ -2581,7 +2590,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: #34d399;
 }
 
-[data-theme='light'] .hud-explain-status.is-live {
+[data-site-theme='light'] .hud-explain-status.is-live {
   color: #047857;
 }
 
@@ -2616,7 +2625,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: #f87171;
 }
 
-[data-theme='light'] .hud-explain-limit.is-alert {
+[data-site-theme='light'] .hud-explain-limit.is-alert {
   color: #dc2626;
 }
 
@@ -2676,7 +2685,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
     box-shadow 0.18s var(--site-ease);
 }
 
-[data-theme='light'] .hud-cf-step-card {
+[data-site-theme='light'] .hud-cf-step-card {
   background-color: #ffffff;
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow:
@@ -2797,7 +2806,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: var(--ink-tertiary);
 }
 
-[data-theme='light'] .hud-cf-status--live {
+[data-site-theme='light'] .hud-cf-status--live {
   color: #047857;
 }
 
@@ -2838,8 +2847,8 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   color: #f87171;
 }
 
-[data-theme='light'] .hud-peer-kpi-card--danger .hud-peer-kpi-icon,
-[data-theme='light'] .hud-peer-kpi-card--danger .hud-peer-kpi-val {
+[data-site-theme='light'] .hud-peer-kpi-card--danger .hud-peer-kpi-icon,
+[data-site-theme='light'] .hud-peer-kpi-card--danger .hud-peer-kpi-val {
   color: #dc2626;
 }
 
@@ -2949,7 +2958,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
     box-shadow 0.18s var(--site-ease);
 }
 
-[data-theme='light'] .hud-peer-card {
+[data-site-theme='light'] .hud-peer-card {
   background-color: #ffffff;
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow:
@@ -3041,19 +3050,19 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   border-color: var(--hairline-strong);
 }
 
-[data-theme='light'] .hud-peer-mono--pink {
+[data-site-theme='light'] .hud-peer-mono--pink {
   color: #be185d;
 }
 
-[data-theme='light'] .hud-peer-mono--violet {
+[data-site-theme='light'] .hud-peer-mono--violet {
   color: #6d28d9;
 }
 
-[data-theme='light'] .hud-peer-mono--blue {
+[data-site-theme='light'] .hud-peer-mono--blue {
   color: #1d4ed8;
 }
 
-[data-theme='light'] .hud-peer-mono--red {
+[data-site-theme='light'] .hud-peer-mono--red {
   color: #b91c1c;
 }
 
@@ -3113,7 +3122,7 @@ html[data-ios-safari='true'] .site-live-app-iframe.is-ready {
   font-weight: 700;
 }
 
-[data-theme='light'] .hud-peer-card.is-alert .hud-peer-limit {
+[data-site-theme='light'] .hud-peer-card.is-alert .hud-peer-limit {
   color: #dc2626;
 }
 

@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -21,23 +21,22 @@ import {
   BRAND_LOGO_ASSETS,
   SITE_IR_DECK_HREF,
   SITE_META,
-  type SiteBusinessModelSummary,
   type SiteCopy,
   type SiteLang,
   type SiteMood,
-  type SiteRevenuePillar,
   type SiteTheme,
   type SiteVisualStyle,
 } from '../siteContent.ts';
 import { SiteIcon } from '../SiteIcon.tsx';
 import { SiteNewsletterForm } from '../SiteNewsletterModal.tsx';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
-
-interface InvestorBriefData {
-  readonly revenueNote: string;
-  readonly revenuePillars: readonly SiteRevenuePillar[];
-  readonly businessModel: SiteBusinessModelSummary;
-}
+import {
+  fetchInvestorBrief,
+  getInvestorBriefLoadError,
+  getInvestorLockError,
+  lockInvestorSession,
+  type InvestorBriefData,
+} from './investorRoomClient.ts';
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -373,23 +372,6 @@ export function AboutStageHud({
   const [investorGateConfigured, setInvestorGateConfigured] = useState<boolean>(true);
   const journeyIdxRef = useRef<number>(interaction.aboutJourneyIndex);
 
-  const loadInvestorBrief = useCallback(async (targetLang: SiteLang): Promise<boolean> => {
-    try {
-      const res = await fetch(`/api/investor/brief?lang=${targetLang}`, {
-        credentials: 'same-origin',
-      });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { ok?: boolean; brief?: InvestorBriefData };
-      if (data.ok && data.brief) {
-        setInvestorBrief(data.brief);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  }, []);
-
   useEffect(() => {
     journeyIdxRef.current = interaction.aboutJourneyIndex;
   }, [interaction.aboutJourneyIndex]);
@@ -411,7 +393,14 @@ export function AboutStageHud({
           setInvestorGateConfigured(data.configured);
         }
         if (data.unlocked) {
-          await loadInvestorBrief(lang);
+          const brief = await fetchInvestorBrief(lang);
+          if (cancelled) return;
+          if (brief) {
+            setInvestorBrief(brief);
+            setInvestorUnlockError('');
+          } else {
+            setInvestorUnlockError(getInvestorBriefLoadError(lang, false));
+          }
         } else {
           setInvestorBrief(null);
         }
@@ -422,7 +411,7 @@ export function AboutStageHud({
     return () => {
       cancelled = true;
     };
-  }, [interaction.aboutSubtab, lang, loadInvestorBrief]);
+  }, [interaction.aboutSubtab, lang]);
 
   const handleInvestorUnlockSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -451,7 +440,13 @@ export function AboutStageHud({
         triggerHaptic('selection');
         setInvestorPasscode('');
         setInvestorLabel('');
-        await loadInvestorBrief(lang);
+        const brief = await fetchInvestorBrief(lang);
+        if (brief) {
+          setInvestorBrief(brief);
+          setInvestorUnlockError('');
+        } else {
+          setInvestorUnlockError(getInvestorBriefLoadError(lang, true));
+        }
       } else {
         setInvestorUnlockError(
           data.error ||
@@ -473,12 +468,12 @@ export function AboutStageHud({
 
   const handleInvestorLock = async () => {
     triggerHaptic('selection');
-    setInvestorBrief(null);
     setInvestorUnlockError('');
-    try {
-      await fetch('/api/investor/logout', { method: 'POST', credentials: 'same-origin' });
-    } catch {
-      // Ignore network errors while clearing local view
+    const locked = await lockInvestorSession();
+    if (locked) {
+      setInvestorBrief(null);
+    } else {
+      setInvestorUnlockError(getInvestorLockError(lang));
     }
   };
 
@@ -1009,6 +1004,11 @@ export function AboutStageHud({
                   {isKo ? '잠그기' : 'Lock'}
                 </button>
               </div>
+              {investorUnlockError && (
+                <p className="hud-ir-unlock-error" role="alert" aria-live="polite">
+                  {investorUnlockError}
+                </p>
+              )}
             </>
           ) : (
             <>

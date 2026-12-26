@@ -1,5 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import {
+  MODAL_LAYER_PRIORITY,
+  createModalKeydownController,
+  restoreFocusSafely,
+} from './modalFocusTrap.ts';
 import type { LegalDocKind, SiteCopy, SiteLang } from './siteContent.ts';
 
 export interface SiteLegalModalProps {
@@ -7,17 +12,6 @@ export interface SiteLegalModalProps {
   readonly copy: SiteCopy['legal'];
   readonly lang: SiteLang;
   readonly onClose: () => void;
-}
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
-    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return false;
-    const style = window.getComputedStyle(el);
-    return style.display !== 'none' && style.visibility !== 'hidden';
-  });
 }
 
 export default function SiteLegalModal({ doc, copy, lang, onClose }: SiteLegalModalProps) {
@@ -39,47 +33,19 @@ export default function SiteLegalModal({ doc, copy, lang, onClose }: SiteLegalMo
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeBtnRef.current?.focus();
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation?.();
-        e.stopPropagation();
-        onCloseRef.current();
-        return;
-      }
+    const keyController = createModalKeydownController({
+      priority: MODAL_LAYER_PRIORITY.standard,
+      getContainer: () => cardRef.current,
+      onEscape: () => onCloseRef.current(),
+    });
 
-      if (e.key === 'Tab') {
-        const card = cardRef.current;
-        if (!card) return;
-        const focusables = getFocusableElements(card);
-        if (focusables.length === 0) {
-          e.preventDefault();
-          card.focus();
-          return;
-        }
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey) {
-          if (!card.contains(active) || active === first) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else if (!card.contains(active) || active === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', keyController.onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
+      keyController.dispose();
+      window.removeEventListener('keydown', keyController.onKeyDown, true);
       const savedTrigger = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (savedTrigger && savedTrigger.isConnected) {
-        savedTrigger.focus();
-      }
+      restoreFocusSafely(savedTrigger);
     };
   }, [isOpen]);
 

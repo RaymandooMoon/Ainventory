@@ -949,6 +949,20 @@
     padding: 4px 12px 6px;
   }
 
+  .site-hud-panel[data-layout-mode='sheet'] .site-hud-footer-dock[data-tab-count='4'] .site-hud-subtabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .site-hud-panel[data-layout-mode='sheet'] .site-hud-footer-dock[data-tab-count='4'] .site-hud-subtab-btn {
+    flex: 1 0 auto;
+    width: auto;
+    max-width: 100%;
+    padding: 0 6px;
+  }
+
   .site-hud-panel[data-layout-mode='sheet'] .hud-journey-stage {
     max-height: clamp(164px, 27dvh, 228px);
   }
@@ -1156,7 +1170,8 @@
     padding: 0 2px;
   }
 
-  .site-hud-subtab-btn {
+  .site-hud-subtab-btn,
+  .site-hud-footer-dock[data-tab-count='4'] .site-hud-subtab-btn {
     font-size: 0.68rem;
   }
 

@@ -43,13 +43,12 @@ import {
   type ConnectionHealth,
 } from '../utils/offlineGameBridge.ts';
 import { scheduleAfterFirstPaint, scheduleIdleTask } from '../utils/resourcePriority.ts';
+import { isFocusOutsideElements } from './modalFocusTrap.ts';
 import SiteLegalModal from './SiteLegalModal.tsx';
 import SiteNewsletterModal from './SiteNewsletterModal.tsx';
 import SiteOfflineGameModal from './SiteOfflineGameModal.tsx';
 import {
   normalizeClientEmail,
-  readStoredNewsletterSubscription,
-  syncOfflineNewsletterSubscription,
   unsubscribeFromNewsletter,
   verifyNewsletterEmail,
 } from './newsletterClient.ts';
@@ -1361,15 +1360,10 @@ export default function AinvtrySiteApp() {
       return undefined;
     }
 
-    return scheduleAfterFirstPaint(() => {
-      const saved = readStoredNewsletterSubscription();
-      if (saved && saved.status === 'offline_saved') {
-        void syncOfflineNewsletterSubscription(saved, 'site_about');
-      }
-    });
+    return undefined;
   }, []);
 
-  // Display settings popover: focus moves in on open; outside press or Escape closes it
+  // Display settings popover: focus moves in on open; outside press, Tab-out, or Escape closes it
   useEffect(() => {
     if (!settingsOpen) return undefined;
     settingsPanelRef.current?.querySelector<HTMLElement>('button, input')?.focus();
@@ -1380,15 +1374,23 @@ export default function AinvtrySiteApp() {
       if (settingsTriggerRef.current?.contains(target)) return;
       setSettingsOpen(false);
     };
+    const onFocusIn = (e: FocusEvent) => {
+      if (!settingsPanelRef.current) return;
+      if (isFocusOutsideElements(e.target, [settingsPanelRef.current, settingsTriggerRef.current])) {
+        setSettingsOpen(false);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setSettingsOpen(false);
       settingsTriggerRef.current?.focus();
     };
     window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [settingsOpen]);
@@ -2001,26 +2003,28 @@ export default function AinvtrySiteApp() {
                       onSelectPrivacyShield={handleSelectPrivacyShield}
                       onUpdateInteraction={handleUpdateInteraction}
                       onOpenLiveStudio={handleOpenLiveStudio}
+                      motionBanner={
+                        systemReducedMotion && !motionOverrideEnabled ? (
+                          <div className="site-stage-motion-banner" data-no-marble="true">
+                            <button
+                              type="button"
+                              className="site-motion-pill"
+                              data-testid="site-stage-enable-3d-motion-btn"
+                              onClick={handleEnableSite3dMotion}
+                            >
+                              <Sparkles size={13} aria-hidden="true" />
+                              <span>
+                                {lang === 'ko'
+                                  ? '동작 줄이기 · 3D 모션 켜기'
+                                  : 'Reduced Motion · Enable 3D'}
+                              </span>
+                            </button>
+                          </div>
+                        ) : null
+                      }
                     />
                   )}
                 </StageErrorBoundary>
-              )}
-              {activeStage !== 'studio' && systemReducedMotion && !motionOverrideEnabled && (
-                <div className="site-stage-motion-banner" data-no-marble="true">
-                  <button
-                    type="button"
-                    className="site-motion-pill"
-                    data-testid="site-stage-enable-3d-motion-btn"
-                    onClick={handleEnableSite3dMotion}
-                  >
-                    <Sparkles size={13} aria-hidden="true" />
-                    <span>
-                      {lang === 'ko'
-                        ? '동작 줄이기 · 3D 모션 켜기'
-                        : 'Reduced Motion · Enable 3D'}
-                    </span>
-                  </button>
-                </div>
               )}
             </>
           )}
