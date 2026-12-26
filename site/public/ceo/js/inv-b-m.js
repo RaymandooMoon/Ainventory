@@ -98,14 +98,14 @@ const frame=now=>{raf=0;if(!vis||dead||document.hidden||!ready||!cv.width||!cv.h
  const fTgt=1-ss(.35,.90,dbdt);xf+=(fTgt-xf)*(1-Math.exp(-dt/(fTgt<xf?.03:.12)));if(Math.abs(fTgt-xf)<.005)xf=fTgt;
  swv+=(-vel*.8-sw*62.-swv*10.)*dt;sw+=swv*dt;sw=Math.max(-.14,Math.min(.14,sw));
  if(!draw(now)){prev=0;return}const p=prev;prev=now;lastDraw=performance.now();
- if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size()}else idle=false}}}
+ if(p&&ok){const dms=now-p;if(dms>0&&dms<250){iv.push(dms);if(iv.length>120)iv.shift();slow=dms>22?slow+1:Math.max(0,slow-1);if(slow>=30){slow=0;if(K>1.5){K=1.5;size();if(!draw(now)){prev=0;return}}else idle=false}}}
  if(idle&&!window.__metal?.running||Math.abs(d)>4e-4||Math.abs(fTgt-xf)>.005||Math.abs(sw)>2e-3||Math.abs(swv)>2e-2)raf=requestAnimationFrame(frame);else prev=0};
 const kick=()=>{if(vis&&!raf&&!dead&&!document.hidden){last=performance.now();raf=requestAnimationFrame(frame)}};
 const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting;if(vis){uc=-1;sw=swv=0;prev=0;size();kick()}else{prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}},{rootMargin:'200px 0px'}),ac=new AbortController(),on={signal:ac.signal,passive:true};io.observe(cv);
 addEventListener('scroll',kick,on);addEventListener('resize',()=>{size();kick()},on);document.addEventListener('visibilitychange',()=>{if(document.hidden){prev=0;if(raf){cancelAnimationFrame(raf);raf=0}}else kick()},on);
 list.addEventListener('pointerdown',e=>{swv+=(e.clientX<innerWidth/2?1:-1)*1.6;kick()},on);                  /* a tap pushes the hangers; scrolling is never blocked */
 const mo=new MutationObserver(()=>{ready=false;ok=false;prev=0;lastDraw=0;cv.style.visibility='hidden';load()});mo.observe(root,{attributes:true,attributeFilter:['data-theme']});
-const ro=new ResizeObserver(()=>{size();kick()});ro.observe(list);
+const ro=new ResizeObserver(()=>{size();if(!ok&&ready&&vis&&uc>=0&&list.classList.contains('rail3d'))draw(performance.now());kick()});   /* a new size empties the canvas: draw in the same frame */ro.observe(list);
 const stop=()=>{if(dead)return;dead=true;if(raf){cancelAnimationFrame(raf);raf=0}reset();ac.abort();io.disconnect();mo.disconnect();ro.disconnect();cv.remove();list.classList.remove('rail3d');list.style.position=prevPos;list.style.touchAction=prevTA;root.classList.remove('invb','invm');items.forEach(li=>li.classList.remove('on'));free()};
 cv.addEventListener('webglcontextlost',stop,on);matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',e=>e.matches&&stop(),on);
 window.__invB={stop,stats,reset,set(x){if(dead)return;forced=x;uc=x;sw=swv=0;dbdt=0;xf=1;vis=false;prev=0;idle=false;size();draw(T0);if(!dead)gl.finish()},info:()=>({K,w:cv.width,h:cv.height,u,uc,ready})};
