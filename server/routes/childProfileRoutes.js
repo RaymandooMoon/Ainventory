@@ -99,6 +99,7 @@ export function registerChildProfileRoutes(router, deps) {
       });
     }
     const row = await getOwnedChildProfileRow(db, req.user.id, created.id);
+    if (!row) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     return res.status(201).json({ ok: true, profile: toChildProfilePayload(row) });
   });
 
@@ -111,17 +112,14 @@ export function registerChildProfileRoutes(router, deps) {
   router.patch('/child-profiles/:id', ...write, validateId, async (req, res) => {
     const parsed = normalizeChildProfileInput(req.body, { partial: true });
     if (!parsed.ok) return res.status(400).json({ error: parsed.error, code: parsed.code });
-    const current = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
-    if (!current) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
-    const merged = { ...current, ...parsed.fields };
-    if (!merged.birth_ym && !merged.age_band) {
-      return res.status(400).json({ error: '생년월 또는 연령대 중 하나는 남겨 두어야 합니다.' });
+    const updated = await updateChildProfile(db, req.user.id, req.params.id, parsed.fields);
+    if (!updated.ok) {
+      if (updated.missingAge) {
+        return res.status(400).json({ error: '생년월 또는 연령대 중 하나는 남겨 두어야 합니다.' });
+      }
+      return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     }
-    if (Object.keys(parsed.fields).length > 0) {
-      await updateChildProfile(db, req.user.id, req.params.id, parsed.fields);
-    }
-    const row = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
-    return res.json({ ok: true, profile: toChildProfilePayload(row) });
+    return res.json({ ok: true, profile: toChildProfilePayload(updated.row) });
   });
 
   router.delete('/child-profiles/:id', ...write, validateId, async (req, res) => {
@@ -149,16 +147,20 @@ export function registerChildProfileRoutes(router, deps) {
         code: 'ADULT_AI_CONSENT_REQUIRED',
       });
     }
-    await setChildAiConsent(db, req.user.id, req.params.id, true);
+    const updated = await setChildAiConsent(db, req.user.id, req.params.id, true);
+    if (!updated) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     const row = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
+    if (!row) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     return res.json({ ok: true, profile: toChildProfilePayload(row) });
   });
 
   router.delete('/child-profiles/:id/ai-consent', ...write, validateId, async (req, res) => {
     const current = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
     if (!current) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
-    await setChildAiConsent(db, req.user.id, req.params.id, false);
+    const updated = await setChildAiConsent(db, req.user.id, req.params.id, false);
+    if (!updated) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     const row = await getOwnedChildProfileRow(db, req.user.id, req.params.id);
+    if (!row) return res.status(404).json({ error: '아이 프로필을 찾을 수 없습니다.' });
     return res.json({ ok: true, profile: toChildProfilePayload(row) });
   });
 }

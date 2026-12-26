@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import {
+  buildClosetContextDigest,
   deriveClosetAiSessionTitle,
   normalizeClosetAiSessionId,
 } from '../../server/closetAiChatService.js';
+import { logAiWearToday, recordAiShoppingPass } from '../../src/services/alwaysOnAiService.ts';
 import {
   buildClosetAiHistoryStorageKey,
   clearCachedClosetAiHistory,
@@ -193,5 +197,255 @@ describe('[UPM-AI-01] Closet AI Chat History Store & Bottom Dock AI Trigger', ()
     const cleaned = formatClosetAiBubbleText(brokenLegacy, garmentMap, 'ko');
     assert.ok(cleaned.includes('다시 질문해 주시면'));
     assert.equal(cleaned.includes('[#1132]'), false);
+  });
+
+  it('excludes donated, sold, and archived garments from buildClosetContextDigest', () => {
+    const digest = buildClosetContextDigest([
+      { id: 1, name: '활성 코트', category: 'outer', status: 'active' },
+      { id: 2, name: '기본 상태 셔츠', category: 'top' },
+      { id: 3, name: '빈 상태 니트', category: 'top', status: '' },
+      { id: 4, name: '위시 팬츠', category: 'bottom', status: 'wishlist' },
+      { id: 5, name: '기부한 코트', category: 'outer', status: 'donated' },
+      { id: 6, name: '판매한 자켓', category: 'outer', status: ' Sold ' },
+      { id: 7, name: '보관한 바지', category: 'bottom', status: 'ARCHIVED' },
+    ]);
+    assert.equal(digest.totalItems, 4);
+    assert.deepEqual(
+      digest.items.map((item) => item.id),
+      [1, 2, 3, 4]
+    );
+  });
+
+  it('uses local calendar date instead of UTC date in logAiWearToday', async () => {
+    const RealDate = globalThis.Date;
+    const origFetch = globalThis.fetch;
+    let capturedBody = '';
+
+    const PatchedDate = new Proxy(RealDate, {
+      construct(target, args, newTarget) {
+        if (args.length === 0) {
+          const d = Reflect.construct(target, ['2026-12-25T23:30:00.000Z'], newTarget) as Date;
+          Object.defineProperties(d, {
+            getFullYear: { value: () => 2026 },
+            getMonth: { value: () => 11 },
+            getDate: { value: () => 26 },
+            toISOString: { value: () => '2026-12-25T23:30:00.000Z' },
+          });
+          return d;
+        }
+        return Reflect.construct(target, args, newTarget);
+      },
+    });
+
+    globalThis.Date = PatchedDate;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = String(init?.body || '');
+      return new Response(JSON.stringify({ ok: true, id: 77 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      await logAiWearToday({ closetOwner: 'user_42', itemIds: [12] });
+    } finally {
+      globalThis.Date = RealDate;
+      globalThis.fetch = origFetch;
+    }
+
+    const payload = JSON.parse(capturedBody) as { worn_date?: string };
+    assert.equal(payload.worn_date, '2026-12-26');
+  });
+
+  it('labels rule-based answers clearly in both languages and keeps provider metadata in AlwaysOnClosetAiSheet', () => {
+    const sheetSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ai/AlwaysOnClosetAiSheet.tsx'),
+      'utf8'
+    );
+    assert.ok(sheetSrc.includes("res.answeredBy === 'rules'"));
+    assert.ok(sheetSrc.includes("record.providerUsed === 'managed_atelier_stylist'"));
+    assert.ok(sheetSrc.includes('AI가 답하지 못해 간단한 옷장 규칙으로 답했어요'));
+    assert.ok(sheetSrc.includes('AI could not answer, so this uses simple closet rules'));
+    assert.ok(sheetSrc.includes('answeredBy: res.answeredBy'));
+    assert.ok(sheetSrc.includes('providerUsed: res.providerUsed'));
+    assert.ok(sheetSrc.split('\n').length < 800);
+  });
+
+  it('resets sessionLoading on close and prevents an aborted send finally from clearing a newer send', async () => {
+    const sheetSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/ai/AlwaysOnClosetAiSheet.tsx'),
+      'utf8'
+    );
+    const closeStart = sheetSrc.indexOf('const handleClose = useCallback(');
+    const closeEnd = sheetSrc.indexOf('const syncCacheState = useCallback(');
+    const sendStart = sheetSrc.indexOf('const handleSend = useCallback(');
+    const sendEnd = sheetSrc.indexOf('const handleA2uiAction = useCallback(');
+    assert.ok(closeStart > 0 && closeEnd > closeStart && sendStart > 0 && sendEnd > sendStart);
+
+    const requestEpochRef = { current: 0 };
+    const activeAbortRef: { current: AbortController | null } = { current: null };
+    let sessionLoading = true;
+    let sending = true;
+    let streamingStatus: string | null = 'loading';
+    let streamingA2ui: unknown[] = [{ version: '1.0' }];
+    let closedCount = 0;
+
+    interface StreamCall {
+      reject: (err: Error) => void;
+      resolve: (val: Record<string, unknown>) => void;
+      onStatus?: (st: { label?: string }) => void;
+      onA2uiMessage?: (msg: unknown) => void;
+    }
+    const streamCalls: StreamCall[] = [];
+
+    const handlersCode = `${stripTypeScriptTypes(sheetSrc.slice(closeStart, closeEnd))}\n${stripTypeScriptTypes(sheetSrc.slice(sendStart, sendEnd))}\n;({ handleClose, handleSend })`;
+    const { handleClose, handleSend } = runInNewContext(handlersCode, {
+      AbortController,
+      Array,
+      Date,
+      useCallback: (fn: unknown) => fn,
+      abortActiveStream: () => {
+        if (activeAbortRef.current) {
+          activeAbortRef.current.abort();
+          activeAbortRef.current = null;
+        }
+      },
+      requestEpochRef,
+      activeAbortRef,
+      setSessionLoading: (val: boolean) => {
+        sessionLoading = val;
+      },
+      setSending: (val: boolean) => {
+        sending = val;
+      },
+      setViewMode: () => {},
+      setDockMode: () => {},
+      setStreamingStatus: (val: string | null) => {
+        streamingStatus = val;
+      },
+      setStreamingA2uiMessages: (val: unknown) => {
+        streamingA2ui = typeof val === 'function' ? (val as (prev: unknown[]) => unknown[])(streamingA2ui) : (val as unknown[]);
+      },
+      setExhaustedError: () => {},
+      setHistoryError: () => {},
+      setDraft: () => {},
+      setMessages: () => {},
+      setSessions: () => {},
+      setActiveSessionId: () => {},
+      setStatus: () => {},
+      onClose: () => {
+        closedCount += 1;
+      },
+      triggerHaptic: () => {},
+      tx: (_lang: string, ko: string) => ko,
+      upsertCachedSessionMessages: (state: unknown) => state,
+      syncCacheState: () => {},
+      cacheRef: { current: { sessions: [], messagesBySession: {}, activeSessionId: null } },
+      messages: [],
+      activeSessionId: null,
+      closetKey: 'user_42',
+      weather: null,
+      lang: 'ko',
+      draft: '',
+      sending: false,
+      sessionLoading: false,
+      streamClosetAiChat: (
+        _params: unknown,
+        cbs: { onStatus?: (st: { label?: string }) => void; onA2uiMessage?: (msg: unknown) => void }
+      ) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          streamCalls.push({ resolve, reject, onStatus: cbs.onStatus, onA2uiMessage: cbs.onA2uiMessage });
+        }),
+    }) as {
+      handleClose: () => void;
+      handleSend: (promptOverride?: string) => Promise<void>;
+    };
+
+    handleClose();
+    assert.equal(closedCount, 1);
+    assert.equal(sessionLoading, false);
+    assert.equal(sending, false);
+    assert.equal(streamingStatus, null);
+    assert.equal(streamingA2ui.length, 0);
+
+    const p1 = handleSend('첫 번째 질문');
+    const p2 = handleSend('두 번째 질문');
+    assert.equal(streamCalls.length, 2);
+    const secondAbortCtrl = activeAbortRef.current;
+    assert.ok(secondAbortCtrl);
+
+    streamCalls[1].onStatus?.({ label: '두 번째 응답 정리 중' });
+    streamCalls[1].onA2uiMessage?.({ version: '1.0' });
+    streamCalls[0].reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    await p1;
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(sending, true);
+    assert.equal(streamingStatus, '두 번째 응답 정리 중');
+    assert.equal(streamingA2ui.length, 1);
+    assert.equal(activeAbortRef.current, secondAbortCtrl);
+
+    streamCalls[1].resolve({
+      ok: true,
+      reply: '새 추천입니다.',
+      providerUsed: 'managed_gemini',
+      modelUsed: 'test-model',
+      creditsCharged: 1,
+      creditsRemaining: 9,
+      creditsTotal: 10,
+      suggestedGarmentIds: [],
+      closetItemCount: 0,
+      sessionId: 'cai_12345678',
+    });
+    await p2;
+
+    assert.equal(sending, false);
+    assert.equal(streamingStatus, null);
+    assert.equal(streamingA2ui.length, 0);
+    assert.equal(activeAbortRef.current, null);
+  });
+
+  it('sends decision skip instead of skipped in recordAiShoppingPass', async () => {
+    const origFetch = globalThis.fetch;
+    const decisions: string[] = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/shopping/analyze')) {
+        return new Response(JSON.stringify({ checkId: 55 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/shopping/decision')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { decision?: string };
+        decisions.push(String(body.decision || ''));
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+
+    try {
+      await recordAiShoppingPass({ closetOwner: 'user_42', candidateName: '블랙 코트', price: 320000 });
+      await recordAiShoppingPass({
+        closetOwner: 'user_42',
+        candidateName: '블랙 코트',
+        price: 320000,
+        decision: 'skipped',
+      });
+      await recordAiShoppingPass({
+        closetOwner: 'user_42',
+        candidateName: '블랙 코트',
+        price: 320000,
+        decision: 'wishlist',
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    assert.deepEqual(decisions, ['skip', 'skip', 'wishlist']);
   });
 });

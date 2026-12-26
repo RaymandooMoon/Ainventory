@@ -417,4 +417,440 @@ describe('Official Site Newsletter API Double Opt-In & Security Lifecycle', () =
       'stub-hook-sig'
     );
   });
+
+  it('restricts resend to pending signups with neutral responses and keeps unsubscribe idempotent', async (t) => {
+    const [{ registerNewsletterRoutes }, cryptoMod] = await Promise.all([
+      import('../../server/routes/newsletterRoutes.js'),
+      import('node:crypto'),
+    ]);
+
+    const prevResendKey = process.env.RESEND_API_KEY;
+    const prevWebhookUrl = process.env.NEWSLETTER_WEBHOOK_URL;
+    process.env.RESEND_API_KEY = ['stub', 'resend', 'privacy', '01'].join('-');
+    process.env.NEWSLETTER_WEBHOOK_URL = 'https://hooks.slack.com/services/T1/B2/C3';
+
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fakeFetch: typeof fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify({ id: `mock_${calls.length}` }), { status: 200 });
+    };
+
+    const localBuckets = new Map<string, unknown>();
+    const isolatedApp = express();
+    isolatedApp.use(express.json());
+    const isolatedRouter = express.Router();
+    registerNewsletterRoutes(isolatedRouter, {
+      checkRateLimit: () => ({ allowed: true, remaining: 99, retryAfterSec: 0 }),
+      MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW: 30,
+      peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),
+      timingSafeStringEquals: (a: string, b: string) => {
+        const bufA = Buffer.from(a, 'utf8');
+        const bufB = Buffer.from(b, 'utf8');
+        return bufA.length > 0 && bufA.length === bufB.length && cryptoMod.timingSafeEqual(bufA, bufB);
+      },
+      rateBuckets: localBuckets,
+      isDevOtpPreviewAllowed: () => false,
+      options: { newsletterFetchImpl: fakeFetch },
+    });
+    isolatedApp.use('/api', isolatedRouter);
+
+    let isolatedServer: ReturnType<typeof isolatedApp.listen> | null = null;
+    let isolatedUrl = '';
+    await new Promise<void>((resolve) => {
+      const srv = isolatedApp.listen(0, '127.0.0.1', () => {
+        const addr = srv.address() as AddressInfo;
+        isolatedUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+      isolatedServer = srv;
+    });
+
+    const neverEmail = 'never-asked-privacy@example.com';
+    const subscribedEmail = 'already-sub-privacy@example.com';
+    const unsubEmail = 'unsub-privacy@example.com';
+    const repeatUnsubEmail = 'repeat-unsub-privacy@example.com';
+
+    t.after(async () => {
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+      if (prevWebhookUrl === undefined) delete process.env.NEWSLETTER_WEBHOOK_URL;
+      else process.env.NEWSLETTER_WEBHOOK_URL = prevWebhookUrl;
+      for (const addr of [neverEmail, subscribedEmail, unsubEmail, repeatUnsubEmail]) {
+        await dbMod.default.prepare('DELETE FROM newsletter_subscribers WHERE email = ?').run(addr);
+      }
+      if (isolatedServer) {
+        await new Promise<void>((resolve) => isolatedServer?.close(() => resolve()));
+      }
+    });
+
+    await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at, updated_at)
+         VALUES (?, 'ko', 'site_footer', 'subscribed', '2026-01-01 00:00:00', '2026-01-01 00:00:00')`
+      )
+      .run(subscribedEmail);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at, unsubscribed_at, updated_at)
+         VALUES (?, 'ko', 'site_about', 'unsubscribed', '2026-01-01 00:00:00', '2026-01-02 00:00:00', '2026-01-02 00:00:00')`
+      )
+      .run(unsubEmail);
+    await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verified_at)
+         VALUES (?, 'ko', 'site_modal', 'subscribed', '2026-01-01 00:00:00')`
+      )
+      .run(repeatUnsubEmail);
+
+    const postJson = async (pathname: string, payload: Record<string, unknown>) => {
+      const res = await fetch(`${isolatedUrl}${pathname}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    const stripEmail = (body: Record<string, unknown>) => {
+      const copy = { ...body };
+      delete copy.email;
+      return copy;
+    };
+
+    // 1. Non-pending resend (never asked, subscribed, unsubscribed) sends nothing, mutates nothing, returns identical neutral payload
+    const neverRes = await postJson('/api/newsletter/resend', { email: neverEmail });
+    const subResendRes = await postJson('/api/newsletter/resend', {
+      email: subscribedEmail,
+      lang: 'en',
+      source: 'site_about',
+    });
+    const unsubResendRes = await postJson('/api/newsletter/resend', { email: unsubEmail });
+
+    assert.equal(neverRes.status, 202);
+    assert.equal(subResendRes.status, 202);
+    assert.equal(unsubResendRes.status, 202);
+    assert.deepEqual(stripEmail(subResendRes.body), stripEmail(neverRes.body));
+    assert.deepEqual(stripEmail(unsubResendRes.body), stripEmail(neverRes.body));
+    assert.equal(calls.length, 0);
+
+    assert.equal(
+      await dbMod.default.prepare('SELECT id FROM newsletter_subscribers WHERE email = ?').get(neverEmail),
+      undefined
+    );
+    const subRow = (await dbMod.default
+      .prepare('SELECT status, lang, source, updated_at FROM newsletter_subscribers WHERE email = ?')
+      .get(subscribedEmail)) as { status: string; lang: string; source: string; updated_at: string };
+    assert.deepEqual({ ...subRow }, {
+      status: 'subscribed',
+      lang: 'ko',
+      source: 'site_footer',
+      updated_at: '2026-01-01 00:00:00',
+    });
+    const unsubRow = (await dbMod.default
+      .prepare('SELECT status, unsubscribed_at, updated_at FROM newsletter_subscribers WHERE email = ?')
+      .get(unsubEmail)) as { status: string; unsubscribed_at: string; updated_at: string };
+    assert.deepEqual({ ...unsubRow }, {
+      status: 'unsubscribed',
+      unsubscribed_at: '2026-01-02 00:00:00',
+      updated_at: '2026-01-02 00:00:00',
+    });
+
+    // Normal signup form still lets an unsubscribed address re-enter pending and resend after cooldown
+    const resubForm = await postJson('/api/newsletter/subscribe', {
+      email: unsubEmail,
+      consent: true,
+      lang: 'ko',
+      source: 'site_footer',
+    });
+    assert.equal(resubForm.status, 202);
+    assert.equal(calls.filter((c) => c.url.includes('api.resend.com')).length, 1);
+
+    await dbMod.default
+      .prepare('UPDATE newsletter_subscribers SET verification_sent_at = NULL WHERE email = ?')
+      .run(unsubEmail);
+    const pendingResend = await postJson('/api/newsletter/resend', { email: unsubEmail });
+    assert.equal(pendingResend.status, 202);
+    assert.deepEqual(stripEmail(pendingResend.body), stripEmail(neverRes.body));
+    assert.equal(calls.filter((c) => c.url.includes('api.resend.com')).length, 2);
+
+    // 2. Repeated unsubscribe leaves timestamps untouched and notifies the operator only once
+    const firstUnsub = await postJson('/api/newsletter/unsubscribe', { email: repeatUnsubEmail });
+    assert.equal(firstUnsub.status, 200);
+    assert.deepEqual(firstUnsub.body, { ok: true, status: 'unsubscribed' });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    const webhookCountAfterFirst = calls.filter((c) => c.url.includes('hooks.slack.com')).length;
+    assert.equal(webhookCountAfterFirst, 1);
+
+    await dbMod.default
+      .prepare(
+        `UPDATE newsletter_subscribers
+         SET unsubscribed_at = '2026-01-03 00:00:00', updated_at = '2026-01-03 00:00:00'
+         WHERE email = ?`
+      )
+      .run(repeatUnsubEmail);
+
+    const secondUnsub = await postJson('/api/newsletter/unsubscribe', { email: repeatUnsubEmail });
+    assert.equal(secondUnsub.status, 200);
+    assert.deepEqual(secondUnsub.body, { ok: true, status: 'unsubscribed' });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    assert.equal(calls.filter((c) => c.url.includes('hooks.slack.com')).length, 1);
+
+    const repeatRow = (await dbMod.default
+      .prepare('SELECT status, unsubscribed_at, updated_at FROM newsletter_subscribers WHERE email = ?')
+      .get(repeatUnsubEmail)) as { status: string; unsubscribed_at: string; updated_at: string };
+    assert.deepEqual({ ...repeatRow }, {
+      status: 'unsubscribed',
+      unsubscribed_at: '2026-01-03 00:00:00',
+      updated_at: '2026-01-03 00:00:00',
+    });
+  });
+
+  it('claims newsletter challenge atomically before sending, releases on send failure, and logs only status on P0 alert failure', async (t) => {
+    const [{ registerNewsletterRoutes }, { createFeedbackReport, ensureCbtFeedbackTable }, cryptoMod] =
+      await Promise.all([
+        import('../../server/routes/newsletterRoutes.js'),
+        import('../../server/cbtFeedbackService.js'),
+        import('node:crypto'),
+      ]);
+
+    const prevResendKey = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_KEY = ['stub', 'resend', 'race', '01'].join('-');
+
+    let mailStatus = 200;
+    let mailDelayMs = 25;
+    const sentMails: Array<{ to: string; code: string }> = [];
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body || '{}')) as { to?: string[]; subject?: string };
+      const recipient = Array.isArray(body.to) ? String(body.to[0] || '') : '';
+      const code = String(body.subject || '').match(/(\d{6})/)?.[1] || '';
+      sentMails.push({ to: recipient, code });
+      if (mailDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, mailDelayMs));
+      }
+      if (mailStatus >= 400) {
+        return new Response(JSON.stringify({ message: 'provider failure' }), { status: mailStatus });
+      }
+      return new Response(JSON.stringify({ id: `mock_race_${sentMails.length}` }), { status: mailStatus });
+    };
+
+    const isolatedApp = express();
+    isolatedApp.use(express.json());
+    const isolatedRouter = express.Router();
+    let whileComparing: (() => void) | null = null;
+    registerNewsletterRoutes(isolatedRouter, {
+      checkRateLimit: () => ({ allowed: true, remaining: 99, retryAfterSec: 0 }),
+      MAX_NEWSLETTER_SUBSCRIBES_PER_WINDOW: 30,
+      peekRateLimitBlocked: () => ({ blocked: false, retryAfterSec: 0 }),
+      timingSafeStringEquals: (a: string, b: string) => {
+        whileComparing?.();
+        const bufA = Buffer.from(a, 'utf8');
+        const bufB = Buffer.from(b, 'utf8');
+        return bufA.length > 0 && bufA.length === bufB.length && cryptoMod.timingSafeEqual(bufA, bufB);
+      },
+      rateBuckets: new Map<string, unknown>(),
+      isDevOtpPreviewAllowed: () => false,
+      options: { newsletterFetchImpl: fakeFetch },
+    });
+    isolatedApp.use('/api', isolatedRouter);
+
+    let isolatedServer: ReturnType<typeof isolatedApp.listen> | null = null;
+    let isolatedUrl = '';
+    await new Promise<void>((resolve) => {
+      const srv = isolatedApp.listen(0, '127.0.0.1', () => {
+        const addr = srv.address() as AddressInfo;
+        isolatedUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+      isolatedServer = srv;
+    });
+
+    const parallelNewEmail = 'parallel-new@example.com';
+    const parallelUnsubEmail = 'parallel-unsub@example.com';
+    const parallelPendingEmail = 'parallel-pending@example.com';
+    const failNewEmail = 'fail-new@example.com';
+    const failUnsubEmail = 'fail-unsub@example.com';
+    const prevConsoleError = console.error;
+    let createdFeedbackId = 0;
+
+    t.after(async () => {
+      console.error = prevConsoleError;
+      if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResendKey;
+      for (const addr of [
+        parallelNewEmail,
+        parallelUnsubEmail,
+        parallelPendingEmail,
+        failNewEmail,
+        failUnsubEmail,
+      ]) {
+        await dbMod.default.prepare('DELETE FROM newsletter_subscribers WHERE email = ?').run(addr);
+      }
+      if (createdFeedbackId > 0) {
+        await dbMod.default.prepare('DELETE FROM cbt_feedback_reports WHERE id = ?').run(createdFeedbackId);
+      }
+      if (isolatedServer) {
+        await new Promise<void>((resolve) => isolatedServer?.close(() => resolve()));
+      }
+    });
+
+    const postJson = async (pathname: string, payload: Record<string, unknown>) => {
+      const res = await fetch(`${isolatedUrl}${pathname}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+
+    // 1a. Two parallel sign-ups for a brand-new address send one mail and its code stays valid
+    const [newA, newB] = await Promise.all([
+      postJson('/api/newsletter/subscribe', { email: parallelNewEmail, consent: true }),
+      postJson('/api/newsletter/subscribe', { email: parallelNewEmail, consent: true }),
+    ]);
+    assert.deepEqual([newA.status, newB.status].sort((a, b) => a - b), [202, 429]);
+    const newLoser = newA.status === 429 ? newA : newB;
+    assert.equal(newLoser.body.code, 'RESEND_COOLDOWN');
+    const newMails = sentMails.filter((m) => m.to === parallelNewEmail);
+    assert.equal(newMails.length, 1);
+    assert.match(newMails[0].code, /^\d{6}$/);
+
+    const verifyNew = await postJson('/api/newsletter/verify', {
+      email: parallelNewEmail,
+      code: newMails[0].code,
+    });
+    assert.equal(verifyNew.status, 200);
+    assert.equal(verifyNew.body.status, 'subscribed');
+
+    // 1b. Two parallel sign-ups for an existing unsubscribed address send only one mail
+    await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verification_sent_at)
+         VALUES (?, 'ko', 'site_footer', 'unsubscribed', NULL)`
+      )
+      .run(parallelUnsubEmail);
+    const [unsubA, unsubB] = await Promise.all([
+      postJson('/api/newsletter/subscribe', { email: parallelUnsubEmail, consent: true }),
+      postJson('/api/newsletter/subscribe', { email: parallelUnsubEmail, consent: true }),
+    ]);
+    assert.deepEqual([unsubA.status, unsubB.status].sort((a, b) => a - b), [202, 429]);
+    assert.equal(sentMails.filter((m) => m.to === parallelUnsubEmail).length, 1);
+
+    // 1c. Two parallel resends for a pending address send only one mail and its code verifies
+    await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verification_sent_at)
+         VALUES (?, 'ko', 'site_modal', 'pending', NULL)`
+      )
+      .run(parallelPendingEmail);
+    const [resendA, resendB] = await Promise.all([
+      postJson('/api/newsletter/resend', { email: parallelPendingEmail }),
+      postJson('/api/newsletter/resend', { email: parallelPendingEmail }),
+    ]);
+    assert.deepEqual([resendA.status, resendB.status].sort((a, b) => a - b), [202, 429]);
+    const pendingMails = sentMails.filter((m) => m.to === parallelPendingEmail);
+    assert.equal(pendingMails.length, 1);
+    // An unsubscribe that lands while the code is being checked wins: the address stays unsubscribed.
+    const setStatus = (status: string) =>
+      dbMod.default
+        .prepare('UPDATE newsletter_subscribers SET status = ? WHERE email = ?')
+        .run(status, parallelPendingEmail);
+    whileComparing = () => {
+      whileComparing = null;
+      void setStatus('unsubscribed');
+    };
+    const overtaken = await postJson('/api/newsletter/verify', {
+      email: parallelPendingEmail,
+      code: pendingMails[0].code,
+    });
+    assert.equal(overtaken.status, 400);
+    const overtakenRow = (await dbMod.default
+      .prepare('SELECT status FROM newsletter_subscribers WHERE email = ?')
+      .get(parallelPendingEmail)) as { status: string };
+    assert.equal(overtakenRow.status, 'unsubscribed');
+    await setStatus('pending');
+
+    const verifyPending = await postJson('/api/newsletter/verify', {
+      email: parallelPendingEmail,
+      code: pendingMails[0].code,
+    });
+    assert.equal(verifyPending.status, 200);
+
+    // 1d. Failed send releases claim for both new and existing rows so retry works immediately
+    mailStatus = 500;
+    mailDelayMs = 0;
+    const failedNew = await postJson('/api/newsletter/subscribe', { email: failNewEmail, consent: true });
+    assert.equal(failedNew.status, 502);
+    assert.equal(failedNew.body.code, 'EMAIL_SEND_FAILED');
+    assert.equal(
+      await dbMod.default.prepare('SELECT id FROM newsletter_subscribers WHERE email = ?').get(failNewEmail),
+      undefined
+    );
+
+    mailStatus = 200;
+    const retriedNew = await postJson('/api/newsletter/subscribe', { email: failNewEmail, consent: true });
+    assert.equal(retriedNew.status, 202);
+
+    await dbMod.default
+      .prepare(
+        `INSERT INTO newsletter_subscribers (email, lang, source, status, verification_sent_at, updated_at)
+         VALUES (?, 'ko', 'site_about', 'unsubscribed', '2026-01-01 00:00:00', '2026-01-01 00:00:00')`
+      )
+      .run(failUnsubEmail);
+    mailStatus = 500;
+    const failedExisting = await postJson('/api/newsletter/subscribe', { email: failUnsubEmail, consent: true });
+    assert.equal(failedExisting.status, 502);
+    const restoredRow = (await dbMod.default
+      .prepare('SELECT status, verification_sent_at FROM newsletter_subscribers WHERE email = ?')
+      .get(failUnsubEmail)) as { status: string; verification_sent_at: string };
+    assert.deepEqual({ ...restoredRow }, {
+      status: 'unsubscribed',
+      verification_sent_at: '2026-01-01 00:00:00',
+    });
+
+    // 2. P0 crash alert mail failure logs only HTTP status, never raw mail provider body or reporter address
+    await ensureCbtFeedbackTable(dbMod.default);
+    const loggedCalls: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      loggedCalls.push(args);
+    };
+    const reporterEmail = 'reporter-secret@example.com';
+    const created = await createFeedbackReport(
+      dbMod.default,
+      null,
+      {
+        category: 'crash',
+        message: 'Crash alert log scrubbing test',
+        userEmail: reporterEmail,
+      },
+      {
+        publicOrigin: 'https://ainvtry.com',
+        mailOptions: {
+          env: {
+            NODE_ENV: 'production',
+            RESEND_API_KEY: ['stub', 'alert', 'key', '01'].join('-'),
+          },
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ message: `Invalid reply_to: ${reporterEmail} rejected` }),
+              { status: 422 }
+            ),
+        },
+      }
+    );
+    assert.equal(created.ok, true);
+    createdFeedbackId = Number((created as { id?: number }).id || 0);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const alertLog = loggedCalls.find(
+      (args) => String(args[0] || '').includes('[CBT Feedback] Immediate P0 alert delivery failed:')
+    );
+    assert.ok(alertLog, 'Expected P0 alert failure log line');
+    assert.equal(alertLog[1], 422);
+    const logBlob = loggedCalls.map((args) => args.map(String).join(' ')).join('\n');
+    assert.ok(!logBlob.includes(reporterEmail));
+    assert.ok(!logBlob.includes('Invalid reply_to'));
+    assert.ok(!logBlob.includes('RESEND_HTTP_422'));
+  });
 });

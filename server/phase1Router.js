@@ -135,17 +135,17 @@ export function registerPhase1Routes(
       if (!garment) {
         return res.status(404).json({ ok: false, code: 'GARMENT_NOT_FOUND', error: '의류를 찾을 수 없습니다.' });
       }
+
+      const closetAuth = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
+      if (!closetAuth.allWritable.includes(String(garment.closet_owner))) {
+        return res.status(403).json({ ok: false, code: 'FORBIDDEN', error: '이 의류의 실물 인증 권한이 없습니다.' });
+      }
       if (isWishlistClosetKey(garment.closet_owner)) {
         return res.status(400).json({
           ok: false,
           code: 'WISHLIST_NOT_VERIFIABLE',
           error: '미보유 위시리스트 항목은 실물 인증 대상이 아닙니다.',
         });
-      }
-
-      const closetAuth = await getAuthorizedClosetsForUser(db, req.user, req.user.role);
-      if (!closetAuth.allWritable.includes(String(garment.closet_owner))) {
-        return res.status(403).json({ ok: false, code: 'FORBIDDEN', error: '이 의류의 실물 인증 권한이 없습니다.' });
       }
 
       const captureProofToken = String(req.body?.captureProofToken || '').trim();
