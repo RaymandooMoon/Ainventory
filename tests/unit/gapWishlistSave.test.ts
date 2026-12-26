@@ -4,10 +4,12 @@ import test from 'node:test';
 import { isDefiniteClientRefusal } from '../../src/services/batchUploadRows.ts';
 import {
   classifyGapWishlistSaveResponse,
-  createGapWishlistAttemptStore,
+  clearGapWishlistAccountState,
+  getGapWishlistAccountState,
   getOrCreateGapWishlistAttempt,
   markGapWishlistAttemptStatus,
   shouldNavigateAfterGapSave,
+  syncGapWishlistAccountScope,
 } from '../../src/services/gapWishlistSave.ts';
 import { localizeApiMessage, tx } from '../../src/utils/i18n.ts';
 import { generateClientMutationId } from '../../src/utils/offlineSync.ts';
@@ -159,12 +161,23 @@ const sampleRec = {
 };
 
 function createHarness(options: {
+  userId?: number;
   wishlistClosetKey?: string | null;
   lang?: 'ko' | 'en';
+  preserveState?: boolean;
   apiFetch: (path: string, init: Record<string, unknown>) => Promise<unknown>;
 }) {
-  let savedGapKeys: Record<string, boolean> = {};
-  let queuedGapKeys: Record<string, boolean> = {};
+  if (!options.preserveState) {
+    clearGapWishlistAccountState();
+  }
+  const user: { id?: number; wishlistClosetKey?: string } = {
+    ...(options.userId !== undefined ? { id: options.userId } : {}),
+    ...(options.wishlistClosetKey ? { wishlistClosetKey: options.wishlistClosetKey } : {}),
+  };
+  const accountScopeKey = `${user.id === undefined ? '' : String(user.id).trim()}:${options.wishlistClosetKey || ''}`;
+  const initialState = syncGapWishlistAccountScope(accountScopeKey);
+  let savedGapKeys: Record<string, boolean> = { ...initialState.savedKeys };
+  let queuedGapKeys: Record<string, boolean> = { ...initialState.queuedKeys };
   let savingGapKey: string | null = null;
   let gapSaveError: { key: string; message: string } | null = null;
   let gapSheetKey: string | null = sampleRec.key;
@@ -172,15 +185,10 @@ function createHarness(options: {
   const toasts: string[] = [];
   const apiCalls: Array<{ path: string; init: Record<string, unknown> }> = [];
   const savingGapKeyRef = { current: null as string | null };
-  const savedGapKeysRef = { current: {} as Record<string, boolean> };
-  const queuedGapKeysRef = { current: {} as Record<string, boolean> };
   const mountedRef = { current: true };
   const accountEpochRef = { current: 0 };
   const gapSheetSessionRef = { current: 0 };
   const gapSheetKeyRef = { current: sampleRec.key as string | null };
-  const gapAttemptsRef = { current: createGapWishlistAttemptStore() };
-  const user = options.wishlistClosetKey ? { wishlistClosetKey: options.wishlistClosetKey } : {};
-  const accountScopeKey = `:${options.wishlistClosetKey || ''}`;
 
   const buildErrorHelpers = new Function(
     'deps',
@@ -201,12 +209,9 @@ function createHarness(options: {
     'deps',
     `const {
       savingGapKeyRef,
-      savedGapKeysRef,
-      queuedGapKeysRef,
       mountedRef,
       accountEpochRef,
       accountScopeKey,
-      gapAttemptsRef,
       getSavedGapKeys,
       getQueuedGapKeys,
       setSavedGapKeys,
@@ -218,6 +223,8 @@ function createHarness(options: {
       user,
       lang,
       tx,
+      syncGapWishlistAccountScope,
+      getGapWishlistAccountState,
       getOrCreateGapWishlistAttempt,
       generateClientMutationId,
       classifyGapWishlistSaveResponse,
@@ -236,19 +243,16 @@ function createHarness(options: {
 
   const handleSaveGapToWishlist = buildHandleSave({
     savingGapKeyRef,
-    savedGapKeysRef,
-    queuedGapKeysRef,
     mountedRef,
     accountEpochRef,
     accountScopeKey,
-    gapAttemptsRef,
     getSavedGapKeys: () => savedGapKeys,
     getQueuedGapKeys: () => queuedGapKeys,
-    setSavedGapKeys: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
-      savedGapKeys = updater(savedGapKeys);
+    setSavedGapKeys: (next: Record<string, boolean>) => {
+      savedGapKeys = next;
     },
-    setQueuedGapKeys: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
-      queuedGapKeys = updater(queuedGapKeys);
+    setQueuedGapKeys: (next: Record<string, boolean>) => {
+      queuedGapKeys = next;
     },
     setSavingGapKey: (next: string | null) => {
       savingGapKey = next;
@@ -263,6 +267,8 @@ function createHarness(options: {
     user,
     lang: options.lang ?? 'ko',
     tx,
+    syncGapWishlistAccountScope,
+    getGapWishlistAccountState,
     getOrCreateGapWishlistAttempt,
     generateClientMutationId,
     classifyGapWishlistSaveResponse,
@@ -313,6 +319,9 @@ function createHarness(options: {
   return {
     handleSaveGapToWishlist,
     onSaveAndTry,
+    unmount: () => {
+      mountedRef.current = false;
+    },
     state: () => ({
       savedGapKeys,
       queuedGapKeys,
@@ -452,4 +461,48 @@ test('double tap sends only one request and GapAffiliateSheet guards save-and-tr
   assert.match(sheetSource, /saveInFlightRef\.current/);
   assert.match(sheetSource, /disabled=\{isSaving \|\| isQueued\}/);
   assert.match(sheetSource, /data-gap-save-error="true"/);
+});
+
+test('unmount and remount preserves idempotency key for same account, and account change clears state', async () => {
+  const firstMount = createHarness({
+    userId: 1,
+    wishlistClosetKey: 'wish_1',
+    lang: 'en',
+    apiFetch: async () => {
+      throw new Error('network drop');
+    },
+  });
+
+  assert.equal(await firstMount.handleSaveGapToWishlist(sampleRec), 'failed');
+  const firstHeaders = firstMount.state().apiCalls[0]?.init.headers as Record<string, string>;
+  assert.ok(firstHeaders['X-Idempotency-Key']);
+  firstMount.unmount();
+
+  const remounted = createHarness({
+    userId: 1,
+    wishlistClosetKey: 'wish_1',
+    lang: 'ko',
+    preserveState: true,
+    apiFetch: async () => ({ garment: { id: 88 } }),
+  });
+
+  assert.equal(await remounted.handleSaveGapToWishlist(sampleRec), 'saved');
+  const secondHeaders = remounted.state().apiCalls[0]?.init.headers as Record<string, string>;
+  assert.equal(secondHeaders['X-Idempotency-Key'], firstHeaders['X-Idempotency-Key']);
+  assert.deepEqual(remounted.state().savedGapKeys, { neutral_loafers: true });
+
+  const otherAccount = createHarness({
+    userId: 2,
+    wishlistClosetKey: 'wish_2',
+    lang: 'en',
+    preserveState: true,
+    apiFetch: async () => ({ garment: { id: 99 } }),
+  });
+  assert.deepEqual(otherAccount.state().savedGapKeys, {});
+  assert.deepEqual(otherAccount.state().queuedGapKeys, {});
+  assert.equal(getGapWishlistAccountState('2:wish_2').attempts.size, 0);
+  assert.equal(await otherAccount.handleSaveGapToWishlist(sampleRec), 'saved');
+  const otherHeaders = otherAccount.state().apiCalls[0]?.init.headers as Record<string, string>;
+  assert.notEqual(otherHeaders['X-Idempotency-Key'], firstHeaders['X-Idempotency-Key']);
+  clearGapWishlistAccountState();
 });

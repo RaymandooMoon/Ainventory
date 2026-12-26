@@ -28,25 +28,33 @@ describe('PickupRequestSheet step 4 contact validation UX', () => {
     assert.doesNotMatch(src, /step !== 3 && !stepValidation\.valid/);
   });
 
-  it('keeps one idempotency key per filled-in request across retries and resets on confirmed success or content change', () => {
+  it('keeps one pending idempotency key per member in module memory across close/reopen until confirmed', () => {
     const src = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/PickupRequestSheet.tsx'),
       'utf8'
     );
 
-    assert.match(src, /const pendingSubmitKey = useRef<\{ fingerprint: string; key: string \} \| null>\(null\);/);
+    const mapDeclIdx = src.indexOf('const pendingPickupSubmitKeys = new Map<string, { fingerprint: string; key: string }>();');
+    const sessionDeclIdx = src.indexOf('function PickupRequestSheetSession(');
+    assert.ok(mapDeclIdx > 0 && sessionDeclIdx > mapDeclIdx, 'pending key map must live at module scope');
+    assert.match(src, /const accountKey = getPickupAccountKey\(user\);/);
     assert.match(src, /const fingerprint = JSON\.stringify\(payload\);/);
+    assert.match(src, /const pending = pendingPickupSubmitKeys\.get\(accountKey\);/);
     assert.match(
       src,
-      /pendingSubmitKey\.current\?\.fingerprint === fingerprint[\s\S]*?pendingSubmitKey\.current\.key[\s\S]*?generateClientMutationId\(\)/
+      /pending\?\.fingerprint === fingerprint \? pending\.key : generateClientMutationId\(\)/
     );
+    assert.match(src, /pendingPickupSubmitKeys\.set\(accountKey, \{ fingerprint, key: idempotencyKey \}\);/);
     assert.match(src, /submitPickupRequestApi\(payload, controller\.signal, idempotencyKey\)/);
-    assert.match(src, /if \(controller\.signal\.aborted\) return;\s*pendingSubmitKey\.current = null;/);
+    assert.match(
+      src,
+      /if \(pendingPickupSubmitKeys\.get\(accountKey\)\?\.key === idempotencyKey\) \{\s*pendingPickupSubmitKeys\.delete\(accountKey\);\s*\}/
+    );
 
     const catchStart = src.indexOf('} catch (err) {', src.indexOf('submitPickupRequestApi('));
     const finallyStart = src.indexOf('} finally {', catchStart);
     assert.ok(catchStart > 0 && finallyStart > catchStart);
-    assert.equal(src.slice(catchStart, finallyStart).includes('pendingSubmitKey.current = null'), false);
+    assert.equal(src.slice(catchStart, finallyStart).includes('pendingPickupSubmitKeys.delete'), false);
   });
 
   it('forwards X-Idempotency-Key header on retries without putting the key in the request body', async () => {

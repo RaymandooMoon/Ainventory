@@ -29,6 +29,7 @@ import {
   createInitialPickupFormState,
   filterEligiblePickupGarments,
   formatLocalIsoDate,
+  getPickupAccountKey,
   getPickupDateRange,
   getPickupServiceMeta,
   getPickupSessionKey,
@@ -65,6 +66,8 @@ function resolveGarmentThumb(item: PickupGarmentOption): string {
   if (raw.startsWith('data:') || raw.startsWith('blob:')) return raw;
   return withPublicBaseUrl(raw);
 }
+
+const pendingPickupSubmitKeys = new Map<string, { fingerprint: string; key: string }>();
 
 function PickupRequestSheetSession({
   onClose,
@@ -127,7 +130,7 @@ function PickupRequestSheetSession({
 
   const submission = useRef<AbortController | null>(null);
   const cancellation = useRef<AbortController | null>(null);
-  const pendingSubmitKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  const accountKey = getPickupAccountKey(user);
   useLayoutEffect(() => () => {
     submission.current?.abort();
     cancellation.current?.abort();
@@ -281,14 +284,15 @@ function PickupRequestSheetSession({
         accessNote: cleanNote || null,
       };
       const fingerprint = JSON.stringify(payload);
+      const pending = pendingPickupSubmitKeys.get(accountKey);
       const idempotencyKey =
-        pendingSubmitKey.current?.fingerprint === fingerprint
-          ? pendingSubmitKey.current.key
-          : generateClientMutationId();
-      pendingSubmitKey.current = { fingerprint, key: idempotencyKey };
+        pending?.fingerprint === fingerprint ? pending.key : generateClientMutationId();
+      pendingPickupSubmitKeys.set(accountKey, { fingerprint, key: idempotencyKey });
       const created = await submitPickupRequestApi(payload, controller.signal, idempotencyKey);
+      if (pendingPickupSubmitKeys.get(accountKey)?.key === idempotencyKey) {
+        pendingPickupSubmitKeys.delete(accountKey);
+      }
       if (controller.signal.aborted) return;
-      pendingSubmitKey.current = null;
       setForm(createInitialPickupFormState({ initialGarmentId: initialSelectedId, preview: false, lang, now: sessionNow }));
       setTouchedContact({ addressLine: false, phone: false, accessNote: false });
       setStep(0);

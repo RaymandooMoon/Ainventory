@@ -428,4 +428,146 @@ describe('Shared Closet & Private Wishlist Domain Unit Helpers', () => {
         shareBlock.indexOf('await ensureMessageInviteUrl()')
     );
   });
+
+  it('rejects non-JSON 200 and missing overview fields for cancel, rename, remove member, and leave', async () => {
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const restore = () => {
+      if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator);
+      else Reflect.deleteProperty(globalThis, 'navigator');
+      if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+      else Reflect.deleteProperty(globalThis, 'fetch');
+    };
+
+    const validOverview = {
+      ok: true,
+      reclaimedCount: 1,
+      realClosets: [],
+      wishlistCloset: {
+        id: 1,
+        closetKey: 'wishlist_u1',
+        closetType: 'wishlist',
+        name: '사고 싶은 옷',
+        isPrivate: true,
+        itemCount: 0,
+        totalPrice: 0,
+      },
+    };
+
+    try {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: { onLine: true },
+        configurable: true,
+        writable: true,
+      });
+
+      const ops: Array<() => Promise<unknown>> = [
+        () => revokeClosetInvitationApi(10),
+        () => renameClosetApi('shared_test1', '새 옷장'),
+        () => removeClosetMemberApi('shared_test1', 2),
+        () => leaveSharedClosetApi('shared_test1'),
+      ];
+
+      for (const bodyText of [
+        'not valid json',
+        JSON.stringify({ ok: true }),
+        JSON.stringify({ ok: true, realClosets: [], wishlistCloset: { id: 1 } }),
+      ]) {
+        Object.defineProperty(globalThis, 'fetch', {
+          value: async () =>
+            new Response(bodyText, {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }),
+          configurable: true,
+          writable: true,
+        });
+        for (const run of ops) {
+          await assert.rejects(
+            run,
+            (err: unknown) => err instanceof InviteOfflineError && err.code === CLOSET_OFFLINE_CODE
+          );
+        }
+      }
+
+      // leave and removeMember require a non-negative integer reclaimedCount.
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () =>
+          new Response(JSON.stringify({ ...validOverview, reclaimedCount: undefined }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        configurable: true,
+        writable: true,
+      });
+      await assert.rejects(
+        () => leaveSharedClosetApi('shared_test1'),
+        (err: unknown) => err instanceof InviteOfflineError && err.code === CLOSET_OFFLINE_CODE
+      );
+      await assert.rejects(
+        () => removeClosetMemberApi('shared_test1', 2),
+        (err: unknown) => err instanceof InviteOfflineError && err.code === CLOSET_OFFLINE_CODE
+      );
+
+      // Valid overview payload succeeds across all four endpoints.
+      Object.defineProperty(globalThis, 'fetch', {
+        value: async () =>
+          new Response(JSON.stringify(validOverview), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        configurable: true,
+        writable: true,
+      });
+      for (const run of ops) {
+        const res = await run();
+        assert.ok(res);
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  it('guards SharedClosetModal async replies by device member and sheet instance', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, 'src/components/SharedClosetModal.tsx'),
+      'utf8'
+    );
+
+    assert.match(modalSrc, /import \{ getCurrentDeviceMemberId \} from '\.\.\/services\/deviceOwner\.ts';/);
+    assert.match(modalSrc, /let nextSharedClosetSheetInstance = 0;/);
+    assert.match(modalSrc, /const memberId = getCurrentDeviceMemberId\(\);/);
+    assert.match(modalSrc, /const sheetInstance = sheetInstanceRef\.current;/);
+    assert.match(modalSrc, /key=\{`\$\{getCurrentDeviceMemberId\(\)\}:\$\{user\?\.id \?\? ''\}:/);
+
+    for (const [startMarker, endMarker, expectsClose] of [
+      ['const handleSendEmailInvite = async', 'const ensureMessageInviteUrl = async', false],
+      ['const ensureMessageInviteUrl = async', 'const handleShareViaMessage = async', false],
+      ['const handleRevokeInvite = async', 'const handleRenameSubmit = async', false],
+      ['const handleRenameSubmit = async', 'const handleLeaveShared = async', false],
+      ['const handleLeaveShared = async', 'const handleRemoveMember = async', true],
+      ['const handleRemoveMember = async', 'const previewMsg =', false],
+    ] as const) {
+      const start = modalSrc.indexOf(startMarker);
+      const end = modalSrc.indexOf(endMarker, start);
+      assert.ok(start > 0 && end > start, startMarker);
+      const block = modalSrc.slice(start, end);
+      assert.match(block, /const req = beginRequest\(\);/, startMarker);
+      assert.ok(
+        block.indexOf('if (!req.isSameMember()) return') < block.indexOf('onOverviewUpdated('),
+        `${startMarker} must ignore late replies after member change`
+      );
+      assert.ok(
+        block.indexOf('onOverviewUpdated(') < block.indexOf('if (!req.isCurrentSheet()) return'),
+        `${startMarker} must still update parent overview if only the sheet closed`
+      );
+      if (expectsClose) {
+        assert.ok(
+          block.indexOf('if (!req.isCurrentSheet()) return;') < block.indexOf('onClose();'),
+          `${startMarker} must not close a newer sheet`
+        );
+      }
+    }
+  });
 });

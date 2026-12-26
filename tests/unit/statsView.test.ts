@@ -4,11 +4,15 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   classifyGapWishlistSaveResponse,
+  clearGapWishlistAccountState,
   createGapWishlistAttemptStore,
+  getGapWishlistAccountState,
   getOrCreateGapWishlistAttempt,
   markGapWishlistAttemptStatus,
+  probeQueuedGapWishlistKeys,
   resolveGapQueueSyncOutcome,
   shouldNavigateAfterGapSave,
+  syncGapWishlistAccountScope,
 } from '../../src/services/gapWishlistSave.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
@@ -77,8 +81,12 @@ describe('StatsView gap wishlist save reliability', () => {
     assert.match(src, /Could not save to your wishlist\. Please try again\./);
   });
 
-  it('reconciles queued gap saves from offlineSync events and reuses the same idempotency key on retry', () => {
+  it('probes each queued gap save individually with its idempotency key instead of trusting queue counts', async () => {
     assert.equal(resolveGapQueueSyncOutcome({ isOnline: false, queuedCount: 1 }, ['gap-1']), 'none');
+    assert.equal(
+      resolveGapQueueSyncOutcome({ isOnline: false, queuedCount: 0, flushed: 1 }, ['gap-1']),
+      'none'
+    );
     assert.equal(
       resolveGapQueueSyncOutcome({ isOnline: true, queuedCount: 0, flushed: 0 }, ['gap-1']),
       'none'
@@ -89,26 +97,129 @@ describe('StatsView gap wishlist save reliability', () => {
     );
     assert.equal(
       resolveGapQueueSyncOutcome({ isOnline: true, queuedCount: 0, flushed: 1 }, ['gap-1']),
-      'saved'
+      'verify'
     );
     assert.equal(
       resolveGapQueueSyncOutcome(
         { isOnline: true, queuedCount: 0, flushed: 0, deadLettered: 1 },
         ['gap-1']
       ),
-      'rejected'
+      'verify'
     );
     assert.equal(
       resolveGapQueueSyncOutcome(
         { isOnline: true, queuedCount: 0, flushed: 1, deadLettered: 1 },
         ['gap-1']
       ),
-      'mixed'
+      'verify'
     );
     assert.equal(
       resolveGapQueueSyncOutcome({ isOnline: true, queuedCount: 0, flushed: 1 }, []),
       'none'
     );
+
+    // Rejected save followed by an unrelated queue success must never be shown as saved.
+    clearGapWishlistAccountState();
+    const state = syncGapWishlistAccountScope('1:wish_1');
+    const attempt = getOrCreateGapWishlistAttempt({
+      store: state.attempts,
+      gapKey: 'gap-rejected',
+      scopeKey: '1:wish_1',
+      payloadJson: '{"name":"트렌치"}',
+      createMutationId: () => 'mut_gap_rejected',
+    });
+    markGapWishlistAttemptStatus(state.attempts, 'gap-rejected', 'queued');
+    state.queuedKeys = { 'gap-rejected': true };
+    const sentKeys: string[] = [];
+    assert.equal(
+      resolveGapQueueSyncOutcome({ isOnline: true, queuedCount: 0, flushed: 1 }, ['gap-rejected']),
+      'verify'
+    );
+    const rejectedResults = await probeQueuedGapWishlistKeys({
+      scopeKey: '1:wish_1',
+      isOnline: () => true,
+      send: async (a) => {
+        sentKeys.push(`${a.mutationId}:${a.payloadJson}`);
+        throw Object.assign(new Error('bad request'), { status: 400 });
+      },
+    });
+    assert.deepEqual(sentKeys, [`${attempt.mutationId}:${attempt.payloadJson}`]);
+    assert.deepEqual(rejectedResults, [{ key: 'gap-rejected', outcome: 'failed' }]);
+    assert.deepEqual(state.savedKeys, {});
+    assert.deepEqual(state.queuedKeys, {});
+    assert.equal(state.attempts.has('gap-rejected'), false);
+
+    // Offline probe skips requests; queued response stays waiting; positive id marks saved; no double probe.
+    const second = getOrCreateGapWishlistAttempt({
+      store: state.attempts,
+      gapKey: 'gap-wait',
+      scopeKey: '1:wish_1',
+      payloadJson: '{"name":"로퍼"}',
+      createMutationId: () => 'mut_gap_wait',
+    });
+    state.queuedKeys = { 'gap-wait': true };
+    let offlineCalls = 0;
+    await probeQueuedGapWishlistKeys({
+      scopeKey: '1:wish_1',
+      isOnline: () => false,
+      send: async () => {
+        offlineCalls += 1;
+        return { garment: { id: 99 } };
+      },
+    });
+    assert.equal(offlineCalls, 0);
+    assert.deepEqual(state.queuedKeys, { 'gap-wait': true });
+
+    const queuedResults = await probeQueuedGapWishlistKeys({
+      scopeKey: '1:wish_1',
+      isOnline: () => true,
+      send: async () => ({ garment: { id: -1, offlinePending: true }, offlineQueued: true }),
+    });
+    assert.deepEqual(queuedResults, [{ key: 'gap-wait', outcome: 'queued' }]);
+    assert.deepEqual(state.queuedKeys, { 'gap-wait': true });
+    assert.equal(state.savedKeys['gap-wait'], undefined);
+
+    const deferred: { resolve: ((v: unknown) => void) | null } = { resolve: null };
+    let probeCalls = 0;
+    const sendDeferred = (a: typeof second) => {
+      probeCalls += 1;
+      assert.equal(a.mutationId, second.mutationId);
+      return new Promise((resolve) => {
+        deferred.resolve = resolve;
+      });
+    };
+    const p1 = probeQueuedGapWishlistKeys({
+      scopeKey: '1:wish_1',
+      isOnline: () => true,
+      send: sendDeferred,
+    });
+    const p2 = probeQueuedGapWishlistKeys({
+      scopeKey: '1:wish_1',
+      isOnline: () => true,
+      send: sendDeferred,
+    });
+    assert.equal(probeCalls, 1);
+    assert.ok(deferred.resolve);
+    deferred.resolve({ garment: { id: 12 } });
+    await Promise.all([p1, p2]);
+    assert.deepEqual(state.savedKeys, { 'gap-wait': true });
+    assert.deepEqual(state.queuedKeys, {});
+    assert.equal(state.attempts.has('gap-wait'), false);
+
+    // Account switch clears attempts, queued keys, and saved keys in memory.
+    state.queuedKeys = { 'gap-other': true };
+    getOrCreateGapWishlistAttempt({
+      store: state.attempts,
+      gapKey: 'gap-other',
+      scopeKey: '1:wish_1',
+      payloadJson: '{}',
+      createMutationId: () => 'mut_gap_other',
+    });
+    const switched = syncGapWishlistAccountScope('2:wish_2');
+    assert.notEqual(switched.epoch, state.epoch);
+    assert.equal(switched.attempts.size, 0);
+    assert.deepEqual(switched.queuedKeys, {});
+    assert.deepEqual(switched.savedKeys, {});
 
     const store = createGapWishlistAttemptStore();
     let seq = 0;
@@ -141,15 +252,22 @@ describe('StatsView gap wishlist save reliability', () => {
     });
     assert.notEqual(otherAccount.mutationId, first.mutationId);
 
+    const serviceSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/services/gapWishlistSave.ts'),
+      'utf8'
+    );
+    assert.equal(serviceSrc.includes('localStorage'), false);
+
     const src = fs.readFileSync(path.join(REPO_ROOT, 'src/components/StatsView.jsx'), 'utf8');
     assert.match(src, /subscribeOfflineSync\(\(state\) =>/);
     assert.match(src, /resolveGapQueueSyncOutcome\(state, queuedKeys\)/);
-    assert.match(src, /if \(outcome === 'saved'\)/);
-    assert.match(src, /if \(outcome === 'rejected'\)/);
+    assert.match(src, /probeQueuedGapWishlistKeys\(\{/);
+    assert.match(src, /isOnline: \(\) => !isEffectivelyOffline\(\)/);
     assert.match(src, /'X-Idempotency-Key': attempt\.mutationId/);
     assert.match(src, /body: attempt\.payloadJson/);
-    assert.match(src, /setQueuedGapKeys\(\{\}\);/);
-    assert.match(src, /delete nextQueued\[key\];/);
+    assert.match(src, /syncGapWishlistAccountScope\(accountScopeKey\)/);
+    assert.match(src, /getGapWishlistAccountState\(accountScopeKey\)/);
+    clearGapWishlistAccountState();
   });
 
   it('navigates to Studio after save only while the same sheet is open in the same account', () => {

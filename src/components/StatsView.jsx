@@ -18,15 +18,23 @@ import {
 } from '../services/demoCalendarStore.ts';
 import {
   classifyGapWishlistSaveResponse,
-  createGapWishlistAttemptStore,
+  getGapWishlistAccountState,
   getOrCreateGapWishlistAttempt,
   markGapWishlistAttemptStatus,
+  probeQueuedGapWishlistKeys,
   resolveGapQueueSyncOutcome,
   shouldNavigateAfterGapSave,
+  syncGapWishlistAccountScope,
 } from '../services/gapWishlistSave.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
-import { apiFetch, formatKRW, hasUserPermission, isSiteDemoUser } from '../utils/api.ts';
+import {
+  apiFetch,
+  formatKRW,
+  hasUserPermission,
+  isEffectivelyOffline,
+  isSiteDemoUser,
+} from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { localizeApiMessage, localizeMaterialLabel, tx } from '../utils/i18n.ts';
 import { generateClientMutationId, subscribeOfflineSync } from '../utils/offlineSync.ts';
@@ -89,23 +97,24 @@ export default function StatsView({
   const [resaleGarment, setResaleGarment] = useState(null);
   const [gapPanelOpen, setGapPanelOpen] = useState(true);
   const [gapSheetKey, setGapSheetKey] = useState(null);
-  const [savedGapKeys, setSavedGapKeys] = useState(/** @type {Record<string, boolean>} */ ({}));
-  const [queuedGapKeys, setQueuedGapKeys] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const accountScopeKey = `${user?.id === null || user?.id === undefined ? '' : String(user.id).trim()}:${user?.wishlistClosetKey || ''}`;
+  const [savedGapKeys, setSavedGapKeys] = useState(() => ({
+    ...getGapWishlistAccountState(accountScopeKey).savedKeys,
+  }));
+  const [queuedGapKeys, setQueuedGapKeys] = useState(() => ({
+    ...getGapWishlistAccountState(accountScopeKey).queuedKeys,
+  }));
   const [savingGapKey, setSavingGapKey] = useState(/** @type {string | null} */ (null));
   const [gapSaveError, setGapSaveError] = useState(
     /** @type {{ key: string, message: string } | null} */ (null)
   );
   const savingGapKeyRef = useRef(/** @type {string | null} */ (null));
-  const savedGapKeysRef = useRef(/** @type {Record<string, boolean>} */ ({}));
-  const queuedGapKeysRef = useRef(/** @type {Record<string, boolean>} */ ({}));
   const mountedRef = useRef(true);
   const langRef = useRef(lang);
-  const accountScopeKey = `${user?.id === null || user?.id === undefined ? '' : String(user.id).trim()}:${user?.wishlistClosetKey || ''}`;
   const accountScopeRef = useRef(accountScopeKey);
   const accountEpochRef = useRef(0);
   const gapSheetSessionRef = useRef(0);
   const gapSheetKeyRef = useRef(/** @type {string | null} */ (null));
-  const gapAttemptsRef = useRef(createGapWishlistAttemptStore());
 
   useEffect(() => {
     langRef.current = lang;
@@ -119,18 +128,20 @@ export default function StatsView({
   }, []);
 
   useEffect(() => {
-    if (accountScopeRef.current === accountScopeKey) return;
+    const state = syncGapWishlistAccountScope(accountScopeKey);
+    if (accountScopeRef.current === accountScopeKey) {
+      setSavedGapKeys({ ...state.savedKeys });
+      setQueuedGapKeys({ ...state.queuedKeys });
+      return;
+    }
     accountScopeRef.current = accountScopeKey;
     accountEpochRef.current += 1;
     gapSheetSessionRef.current += 1;
     gapSheetKeyRef.current = null;
     savingGapKeyRef.current = null;
-    savedGapKeysRef.current = {};
-    queuedGapKeysRef.current = {};
-    gapAttemptsRef.current.clear();
     setGapSheetKey(null);
-    setSavedGapKeys({});
-    setQueuedGapKeys({});
+    setSavedGapKeys({ ...state.savedKeys });
+    setQueuedGapKeys({ ...state.queuedKeys });
     setSavingGapKey(null);
     setGapSaveError(null);
   }, [accountScopeKey]);
@@ -159,95 +170,47 @@ export default function StatsView({
 
   useEffect(() => {
     return subscribeOfflineSync((state) => {
-      const queuedKeys = Object.keys(queuedGapKeysRef.current).filter(
-        (k) => queuedGapKeysRef.current[k]
+      const accountState = getGapWishlistAccountState(accountScopeKey);
+      const queuedKeys = Object.keys(accountState.queuedKeys).filter(
+        (k) => accountState.queuedKeys[k]
       );
-      const outcome = resolveGapQueueSyncOutcome(state, queuedKeys);
-      if (outcome === 'none' || outcome === 'pending') return;
-      const epoch = accountEpochRef.current;
-
-      if (outcome === 'saved') {
-        const nextSaved = { ...savedGapKeysRef.current };
-        for (const key of queuedKeys) {
-          nextSaved[key] = true;
-          gapAttemptsRef.current.delete(key);
-        }
-        savedGapKeysRef.current = nextSaved;
-        queuedGapKeysRef.current = {};
-        setSavedGapKeys(nextSaved);
-        setQueuedGapKeys({});
-        setGapSaveError((prev) => (prev && queuedKeys.includes(prev.key) ? null : prev));
-        return;
-      }
-
-      if (outcome === 'rejected') {
-        const errorMessage = getGapSaveFallbackError(langRef.current);
-        const nextQueued = { ...queuedGapKeysRef.current };
-        for (const key of queuedKeys) {
-          delete nextQueued[key];
-          // Keep the frozen mutation id as unknown so retrying cannot duplicate a saved item.
-          markGapWishlistAttemptStatus(gapAttemptsRef.current, key, 'unknown');
-        }
-        queuedGapKeysRef.current = nextQueued;
-        setQueuedGapKeys(nextQueued);
-        const lastKey = queuedKeys[queuedKeys.length - 1];
-        if (lastKey) {
-          setGapSaveError({ key: lastKey, message: errorMessage });
-        }
-        return;
-      }
-
-      void (async () => {
-        for (const key of queuedKeys) {
-          if (!mountedRef.current || accountEpochRef.current !== epoch) return;
-          const attempt = gapAttemptsRef.current.get(key);
-          if (!attempt) continue;
-          try {
-            const res = await apiFetch('/garments', {
-              method: 'POST',
-              headers: { 'X-Idempotency-Key': attempt.mutationId },
-              body: attempt.payloadJson,
-            });
-            if (!mountedRef.current || accountEpochRef.current !== epoch) return;
-            const status = classifyGapWishlistSaveResponse(res);
-            if (status === 'saved') {
-              gapAttemptsRef.current.delete(key);
-              const nextQueued = { ...queuedGapKeysRef.current };
-              delete nextQueued[key];
-              queuedGapKeysRef.current = nextQueued;
-              const nextSaved = { ...savedGapKeysRef.current, [key]: true };
-              savedGapKeysRef.current = nextSaved;
-              setQueuedGapKeys(nextQueued);
-              setSavedGapKeys(nextSaved);
-              setGapSaveError((prev) => (prev?.key === key ? null : prev));
-            } else if (status === 'failed') {
-              markGapWishlistAttemptStatus(gapAttemptsRef.current, key, 'unknown');
-              const nextQueued = { ...queuedGapKeysRef.current };
-              delete nextQueued[key];
-              queuedGapKeysRef.current = nextQueued;
-              setQueuedGapKeys(nextQueued);
-              setGapSaveError({ key, message: getGapSaveFallbackError(langRef.current) });
-            }
-          } catch (err) {
-            if (!mountedRef.current || accountEpochRef.current !== epoch) return;
-            if (isDefiniteClientRefusal(err)) {
-              gapAttemptsRef.current.delete(key);
-            } else {
-              markGapWishlistAttemptStatus(gapAttemptsRef.current, key, 'unknown');
-            }
-            const nextQueued = { ...queuedGapKeysRef.current };
-            delete nextQueued[key];
-            queuedGapKeysRef.current = nextQueued;
+      if (resolveGapQueueSyncOutcome(state, queuedKeys) !== 'verify') return;
+      const startEpoch = accountEpochRef.current;
+      const startStateEpoch = accountState.epoch;
+      void probeQueuedGapWishlistKeys({
+        scopeKey: accountScopeKey,
+        isOnline: () => !isEffectivelyOffline(),
+        send: (attempt) =>
+          apiFetch('/garments', {
+            method: 'POST',
+            headers: { 'X-Idempotency-Key': attempt.mutationId },
+            body: attempt.payloadJson,
+          }),
+        onUpdate: ({ key, outcome, error, savedKeys, queuedKeys: nextQueued }) => {
+          if (
+            !mountedRef.current ||
+            accountEpochRef.current !== startEpoch ||
+            getGapWishlistAccountState(accountScopeKey).epoch !== startStateEpoch
+          ) {
+            return;
+          }
+          if (outcome === 'saved') {
+            setQueuedGapKeys(nextQueued);
+            setSavedGapKeys(savedKeys);
+            setGapSaveError((prev) => (prev?.key === key ? null : prev));
+          } else if (outcome === 'failed') {
             setQueuedGapKeys(nextQueued);
             setGapSaveError({
               key,
-              message: formatGapSaveErrorMessage(err, langRef.current),
+              message: error
+                ? formatGapSaveErrorMessage(error, langRef.current)
+                : getGapSaveFallbackError(langRef.current),
             });
           }
-        }
-      })();
+        },
+      });
     });
-  }, []);
+  }, [accountScopeKey]);
 
   const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
@@ -348,10 +311,11 @@ export default function StatsView({
    */
   const handleSaveGapToWishlist = async (rec) => {
     if (!rec?.key || savingGapKeyRef.current) return undefined;
-    if (savedGapKeysRef.current[rec.key] || savedGapKeys[rec.key]) {
+    const accountState = syncGapWishlistAccountScope(accountScopeKey);
+    if (accountState.savedKeys[rec.key] || savedGapKeys[rec.key]) {
       return 'saved';
     }
-    if (queuedGapKeysRef.current[rec.key] || queuedGapKeys[rec.key]) {
+    if (accountState.queuedKeys[rec.key] || queuedGapKeys[rec.key]) {
       showToast?.(
         tx(
           lang,
@@ -378,6 +342,7 @@ export default function StatsView({
       return 'failed';
     }
     const epoch = accountEpochRef.current;
+    const stateEpoch = accountState.epoch;
     const payloadJson = JSON.stringify({
       closet_owner: targetWishlist,
       name: lang === 'en' ? rec.titleEn : rec.titleKo,
@@ -396,7 +361,7 @@ export default function StatsView({
       ),
     });
     const attempt = getOrCreateGapWishlistAttempt({
-      store: gapAttemptsRef.current,
+      store: accountState.attempts,
       gapKey: rec.key,
       scopeKey: accountScopeKey,
       payloadJson,
@@ -411,12 +376,24 @@ export default function StatsView({
         headers: { 'X-Idempotency-Key': attempt.mutationId },
         body: attempt.payloadJson,
       });
-      if (!mountedRef.current || accountEpochRef.current !== epoch) return 'failed';
       const outcome = classifyGapWishlistSaveResponse(res);
+      const sameAccount = getGapWishlistAccountState(accountScopeKey).epoch === stateEpoch;
+      if (sameAccount) {
+        if (outcome === 'queued') {
+          markGapWishlistAttemptStatus(accountState.attempts, rec.key, 'queued');
+          accountState.queuedKeys = { ...accountState.queuedKeys, [rec.key]: true };
+        } else if (outcome !== 'saved') {
+          markGapWishlistAttemptStatus(accountState.attempts, rec.key, 'unknown');
+        } else {
+          accountState.attempts.delete(rec.key);
+          accountState.savedKeys = { ...accountState.savedKeys, [rec.key]: true };
+        }
+      }
+      if (!mountedRef.current || !sameAccount || accountEpochRef.current !== epoch) {
+        return 'failed';
+      }
       if (outcome === 'queued') {
-        markGapWishlistAttemptStatus(gapAttemptsRef.current, rec.key, 'queued');
-        queuedGapKeysRef.current = { ...queuedGapKeysRef.current, [rec.key]: true };
-        setQueuedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
+        setQueuedGapKeys({ ...accountState.queuedKeys });
         showToast?.(
           tx(
             lang,
@@ -427,22 +404,24 @@ export default function StatsView({
         return 'queued';
       }
       if (outcome !== 'saved') {
-        markGapWishlistAttemptStatus(gapAttemptsRef.current, rec.key, 'unknown');
         const errorMessage = getGapSaveFallbackError(lang);
         setGapSaveError({ key: rec.key, message: errorMessage });
         showToast?.(errorMessage);
         return 'failed';
       }
-      gapAttemptsRef.current.delete(rec.key);
-      savedGapKeysRef.current = { ...savedGapKeysRef.current, [rec.key]: true };
-      setSavedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
+      setSavedGapKeys({ ...accountState.savedKeys });
       return 'saved';
     } catch (err) {
-      if (!mountedRef.current || accountEpochRef.current !== epoch) return 'failed';
-      if (isDefiniteClientRefusal(err)) {
-        gapAttemptsRef.current.delete(rec.key);
-      } else {
-        markGapWishlistAttemptStatus(gapAttemptsRef.current, rec.key, 'unknown');
+      const sameAccount = getGapWishlistAccountState(accountScopeKey).epoch === stateEpoch;
+      if (sameAccount) {
+        if (isDefiniteClientRefusal(err)) {
+          accountState.attempts.delete(rec.key);
+        } else {
+          markGapWishlistAttemptStatus(accountState.attempts, rec.key, 'unknown');
+        }
+      }
+      if (!mountedRef.current || !sameAccount || accountEpochRef.current !== epoch) {
+        return 'failed';
       }
       const errorMessage = formatGapSaveErrorMessage(err, lang);
       setGapSaveError({ key: rec.key, message: errorMessage });

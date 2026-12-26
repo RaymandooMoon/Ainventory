@@ -56,10 +56,21 @@ const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
+const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';
+
 function resolveAccountKey(user: CbtFloatingCloudWidgetProps['user']): string {
-  const rawId = user?.id;
-  if (rawId === null || rawId === undefined) return '';
-  return String(rawId).trim();
+  if (!user) return SIGNED_OUT_ACCOUNT_KEY;
+  const rawId = user.id;
+  if (rawId !== null && rawId !== undefined) {
+    const cleanId = String(rawId).trim();
+    if (cleanId) return `id:${cleanId}`;
+  }
+  const email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const role = typeof user.role === 'string' ? user.role.trim().toLowerCase() : '';
+  if (email || role) {
+    return `identity:${email}:${role}`;
+  }
+  return SIGNED_OUT_ACCOUNT_KEY;
 }
 
 function isFeedbackSavedResponse(body: unknown): boolean {

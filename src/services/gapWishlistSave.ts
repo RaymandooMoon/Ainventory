@@ -1,12 +1,13 @@
 import type { SyncStateSnapshot } from '../utils/offlineSync.ts';
 import {
+  isDefiniteClientRefusal,
   isOfflineQueuedGarmentResponse,
   isSavedGarmentResponse,
 } from './batchUploadRows.ts';
 
 export type GapWishlistSaveStatus = 'saved' | 'queued' | 'failed';
 
-export type GapQueueSyncOutcome = 'none' | 'pending' | 'saved' | 'rejected' | 'mixed';
+export type GapQueueSyncOutcome = 'none' | 'pending' | 'verify';
 
 export interface GapWishlistAttempt {
   mutationId: string;
@@ -15,8 +16,61 @@ export interface GapWishlistAttempt {
   status: 'in_flight' | 'unknown' | 'queued';
 }
 
+export interface GapWishlistAccountState {
+  scopeKey: string;
+  epoch: number;
+  attempts: Map<string, GapWishlistAttempt>;
+  queuedKeys: Record<string, boolean>;
+  savedKeys: Record<string, boolean>;
+  probingKeys: Set<string>;
+}
+
 export function createGapWishlistAttemptStore(): Map<string, GapWishlistAttempt> {
   return new Map<string, GapWishlistAttempt>();
+}
+
+function createGapWishlistAccountState(
+  scopeKey: string,
+  epoch: number
+): GapWishlistAccountState {
+  return {
+    scopeKey,
+    epoch,
+    attempts: createGapWishlistAttemptStore(),
+    queuedKeys: {},
+    savedKeys: {},
+    probingKeys: new Set<string>(),
+  };
+}
+
+let currentAccountState: GapWishlistAccountState = createGapWishlistAccountState('', 0);
+
+/**
+ * Returns the active in-memory state for the given account scope without clearing it.
+ */
+export function getGapWishlistAccountState(scopeKey: string): GapWishlistAccountState {
+  if (currentAccountState.scopeKey === scopeKey) {
+    return currentAccountState;
+  }
+  return createGapWishlistAccountState(scopeKey, -1);
+}
+
+/**
+ * Keeps attempts, queued keys, and saved keys in memory across Stats tab remounts
+ * for the same account, and clears them immediately when the account changes.
+ */
+export function syncGapWishlistAccountScope(scopeKey: string): GapWishlistAccountState {
+  if (currentAccountState.scopeKey !== scopeKey) {
+    currentAccountState = createGapWishlistAccountState(
+      scopeKey,
+      currentAccountState.epoch + 1
+    );
+  }
+  return currentAccountState;
+}
+
+export function clearGapWishlistAccountState(): void {
+  currentAccountState = createGapWishlistAccountState('', currentAccountState.epoch + 1);
 }
 
 /**
@@ -67,21 +121,103 @@ export function markGapWishlistAttemptStatus(
 }
 
 /**
- * Interprets a SyncStateSnapshot emitted by subscribeOfflineSync() for queued
- * gap wishlist saves. Mixed flushes return 'mixed' so callers can probe each
- * key with its saved idempotency key.
+ * Decides only whether queued gap wishlist saves should be probed individually
+ * after an online sync round finishes. Never concludes saved or rejected from
+ * queue-wide counts because unrelated queue entries can succeed or fail.
  */
 export function resolveGapQueueSyncOutcome(
   state: SyncStateSnapshot | null | undefined,
   queuedKeys: readonly string[]
 ): GapQueueSyncOutcome {
-  if (!state || queuedKeys.length === 0) return 'none';
+  if (!state || !state.isOnline || queuedKeys.length === 0) return 'none';
   const flushed = Number(state.flushed) || 0;
   const deadLettered = Number(state.deadLettered) || 0;
   if (flushed <= 0 && deadLettered <= 0) return 'none';
   if (Number(state.queuedCount) > 0) return 'pending';
-  if (flushed > 0 && deadLettered > 0) return 'mixed';
-  return flushed > 0 ? 'saved' : 'rejected';
+  return 'verify';
+}
+
+/**
+ * Probes each waiting gap wishlist key with its saved idempotency key and payload.
+ * Runs only while online, never probes the same key concurrently, and stops cleanly
+ * if the account scope changes mid-loop.
+ */
+export async function probeQueuedGapWishlistKeys(input: {
+  scopeKey: string;
+  isOnline: () => boolean;
+  send: (attempt: GapWishlistAttempt) => Promise<unknown>;
+  onUpdate?: (snapshot: {
+    key: string;
+    outcome: GapWishlistSaveStatus;
+    error?: unknown;
+    savedKeys: Record<string, boolean>;
+    queuedKeys: Record<string, boolean>;
+  }) => void;
+}): Promise<Array<{ key: string; outcome: GapWishlistSaveStatus }>> {
+  const { scopeKey, isOnline, send, onUpdate } = input;
+  if (currentAccountState.scopeKey !== scopeKey) return [];
+  const state = currentAccountState;
+  const keys = Object.keys(state.queuedKeys).filter((k) => state.queuedKeys[k]);
+  const results: Array<{ key: string; outcome: GapWishlistSaveStatus }> = [];
+
+  for (const key of keys) {
+    if (!isOnline() || currentAccountState !== state) break;
+    if (!state.queuedKeys[key] || state.savedKeys[key] || state.probingKeys.has(key)) {
+      continue;
+    }
+    const attempt = state.attempts.get(key);
+    if (!attempt || attempt.scopeKey !== scopeKey) continue;
+
+    state.probingKeys.add(key);
+    try {
+      const res = await send(attempt);
+      if (currentAccountState !== state) break;
+      const outcome = classifyGapWishlistSaveResponse(res);
+      if (outcome === 'saved') {
+        state.attempts.delete(key);
+        const nextQueued = { ...state.queuedKeys };
+        delete nextQueued[key];
+        state.queuedKeys = nextQueued;
+        state.savedKeys = { ...state.savedKeys, [key]: true };
+      } else if (outcome === 'queued') {
+        markGapWishlistAttemptStatus(state.attempts, key, 'queued');
+      } else {
+        markGapWishlistAttemptStatus(state.attempts, key, 'unknown');
+        const nextQueued = { ...state.queuedKeys };
+        delete nextQueued[key];
+        state.queuedKeys = nextQueued;
+      }
+      results.push({ key, outcome });
+      onUpdate?.({
+        key,
+        outcome,
+        savedKeys: { ...state.savedKeys },
+        queuedKeys: { ...state.queuedKeys },
+      });
+    } catch (err) {
+      if (currentAccountState !== state) break;
+      if (isDefiniteClientRefusal(err)) {
+        state.attempts.delete(key);
+      } else {
+        markGapWishlistAttemptStatus(state.attempts, key, 'unknown');
+      }
+      const nextQueued = { ...state.queuedKeys };
+      delete nextQueued[key];
+      state.queuedKeys = nextQueued;
+      results.push({ key, outcome: 'failed' });
+      onUpdate?.({
+        key,
+        outcome: 'failed',
+        error: err,
+        savedKeys: { ...state.savedKeys },
+        queuedKeys: { ...state.queuedKeys },
+      });
+    } finally {
+      state.probingKeys.delete(key);
+    }
+  }
+
+  return results;
 }
 
 export function shouldNavigateAfterGapSave(input: {

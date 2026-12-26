@@ -755,9 +755,40 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.match(cssSrc, /\.cbt-preview-lightbox-close:focus-visible\s*\{[\s\S]*?outline:\s*2px solid #f5f5f7;/);
     });
 
-    it('binds draft state and async replies to the active account id (including signed out)', () => {
+    it('binds draft state and async replies to the active account id, or email and role, distinct from signed out', () => {
       const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      assert.match(widgetSrc, /const SIGNED_OUT_ACCOUNT_KEY = 'signed-out';/);
       assert.match(widgetSrc, /const accountKey = resolveAccountKey\(user\);/);
+
+      const fnStart = widgetSrc.indexOf('const SIGNED_OUT_ACCOUNT_KEY =');
+      const fnEnd = widgetSrc.indexOf('function isFeedbackSavedResponse', fnStart);
+      assert.ok(fnStart >= 0 && fnEnd > fnStart);
+      const jsFn = widgetSrc
+        .slice(fnStart, fnEnd)
+        .replace(": CbtFloatingCloudWidgetProps['user']", '')
+        .replace('): string {', ') {');
+      const resolveAccountKey = new Function(`${jsFn}; return resolveAccountKey;`)() as (
+        u: { id?: string | number; email?: string; role?: string } | null | undefined
+      ) => string;
+
+      assert.equal(resolveAccountKey(null), 'signed-out');
+      assert.equal(resolveAccountKey(undefined), 'signed-out');
+      assert.equal(resolveAccountKey({}), 'signed-out');
+      assert.notEqual(
+        resolveAccountKey({ email: 'admin@example.com', role: 'admin' }),
+        resolveAccountKey(null)
+      );
+      assert.equal(
+        resolveAccountKey({ email: ' Admin@Example.com ', role: 'Admin' }),
+        resolveAccountKey({ email: 'admin@example.com', role: 'admin' })
+      );
+      assert.notEqual(
+        resolveAccountKey({ email: 'admin@example.com', role: 'admin' }),
+        resolveAccountKey({ email: 'admin@example.com', role: 'member' })
+      );
+      assert.equal(resolveAccountKey({ id: 42 }), 'id:42');
+      assert.notEqual(resolveAccountKey({ id: 'signed-out' }), resolveAccountKey(null));
+
       assert.match(widgetSrc, /if \(accountKeyRef\.current === accountKey\) return;/);
       assert.match(
         widgetSrc,

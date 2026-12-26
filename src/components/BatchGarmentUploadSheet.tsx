@@ -32,6 +32,7 @@ import {
   prepareUploadPreview,
   runOnDeviceMlCutout,
 } from '../services/backgroundRemovalService.ts';
+import { getCurrentDeviceMemberId } from '../services/deviceOwner.ts';
 import { apiFetch } from '../utils/api.ts';
 import { localizeApiMessage, tx } from '../utils/i18n.ts';
 import { pushBackHandler, triggerHaptic } from '../utils/nativeBridge.ts';
@@ -100,7 +101,8 @@ export default function BatchGarmentUploadSheet({
   const rowAttemptsRef = useRef(createBatchRowAttemptStore());
   const itemsRef = useRef(items);
   const langRef = useRef(lang);
-  const scopeRef = useRef({ activeCloset, wishlistClosetKey });
+  const memberId = getCurrentDeviceMemberId();
+  const scopeRef = useRef({ memberId, activeCloset, wishlistClosetKey });
 
   useEffect(() => {
     itemsRef.current = items;
@@ -108,18 +110,30 @@ export default function BatchGarmentUploadSheet({
   }, [items, lang]);
 
   useEffect(() => {
-    if (
-      scopeRef.current.activeCloset === activeCloset &&
-      scopeRef.current.wishlistClosetKey === wishlistClosetKey
-    ) {
+    const prev = scopeRef.current;
+    const memberChanged = prev.memberId !== memberId;
+    const closetChanged =
+      prev.activeCloset !== activeCloset ||
+      prev.wishlistClosetKey !== wishlistClosetKey;
+    if (!memberChanged && !closetChanged) {
       return;
     }
-    scopeRef.current = { activeCloset, wishlistClosetKey };
+    scopeRef.current = { memberId, activeCloset, wishlistClosetKey };
     queueEpochRef.current += 1;
     submitEpochRef.current += 1;
     for (const controller of analysisControllers.current.values()) controller.abort();
     analysisControllers.current.clear();
-  }, [activeCloset, wishlistClosetKey]);
+    if (memberChanged) {
+      submittingRef.current = false;
+      setSubmitting(false);
+      savedIdsRef.current.clear();
+      queuedIdsRef.current.clear();
+      inFlightIdsRef.current.clear();
+      rowAttemptsRef.current.frozen.clear();
+      rowAttemptsRef.current.nextAttempt.clear();
+      setItems([]);
+    }
+  }, [memberId, activeCloset, wishlistClosetKey]);
 
   useEffect(() => {
     const controllers = analysisControllers.current;
@@ -464,6 +478,7 @@ export default function BatchGarmentUploadSheet({
     submittingRef.current = true;
     setSubmitting(true);
     const epoch = submitEpochRef.current;
+    const startMemberId = getCurrentDeviceMemberId();
     const isWish = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
     const targetOwner = isWish
       ? String(wishlistClosetKey)
@@ -480,7 +495,13 @@ export default function BatchGarmentUploadSheet({
 
     try {
       for (const item of rowsToSubmit) {
-        if (!mountedRef.current || submitEpochRef.current !== epoch) break;
+        if (
+          !mountedRef.current ||
+          submitEpochRef.current !== epoch ||
+          getCurrentDeviceMemberId() !== startMemberId
+        ) {
+          break;
+        }
         if (
           savedIdsRef.current.has(item.id) ||
           inFlightIdsRef.current.has(item.id) ||
@@ -515,7 +536,13 @@ export default function BatchGarmentUploadSheet({
                 body: payloadJson,
               }),
           });
-          if (!mountedRef.current || submitEpochRef.current !== epoch) break;
+          if (
+            !mountedRef.current ||
+            submitEpochRef.current !== epoch ||
+            getCurrentDeviceMemberId() !== startMemberId
+          ) {
+            break;
+          }
           if (result.status === 'saved') {
             savedIdsRef.current.add(item.id);
             outcomes.set(item.id, 'saved');
@@ -556,7 +583,11 @@ export default function BatchGarmentUploadSheet({
         }
       }
 
-      if (mountedRef.current && submitEpochRef.current === epoch) {
+      if (
+        mountedRef.current &&
+        submitEpochRef.current === epoch &&
+        getCurrentDeviceMemberId() === startMemberId
+      ) {
         const totalCreated = createdCloset.length + createdWishlist.length;
         if (totalCreated > 0) {
           triggerHaptic('medium');
@@ -609,8 +640,10 @@ export default function BatchGarmentUploadSheet({
         }
       }
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
+      if (submitEpochRef.current === epoch) {
+        submittingRef.current = false;
+        if (mountedRef.current) setSubmitting(false);
+      }
     }
   };
 

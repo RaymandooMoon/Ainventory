@@ -843,7 +843,7 @@ test('BatchGarmentUploadSheet guards completion callbacks, toast, and close with
 
   assert.match(sheetSrc, /mountedRef\.current = false;\s*queueEpochRef\.current \+= 1;/);
   assert.match(sheetSrc, /if \(open\) return;\s*queueEpochRef\.current \+= 1;/);
-  assert.match(sheetSrc, /\[activeCloset, wishlistClosetKey\]/);
+  assert.match(sheetSrc, /\[memberId, activeCloset, wishlistClosetKey\]/);
 
   const submitStart = sheetSrc.indexOf('const handleSubmitBatch = async');
   const submitEnd = sheetSrc.indexOf('if (!open) return null;', submitStart);
@@ -852,25 +852,57 @@ test('BatchGarmentUploadSheet guards completion callbacks, toast, and close with
 
   assert.match(
     submitBody,
-    /executeBatchRowSaveAttempt\([\s\S]*?\}\);\s*if \(!mountedRef\.current \|\| submitEpochRef\.current !== epoch\) break;/
+    /executeBatchRowSaveAttempt\([\s\S]*?\}\);\s*if \(\s*!mountedRef\.current \|\|\s*submitEpochRef\.current !== epoch \|\|\s*getCurrentDeviceMemberId\(\) !== startMemberId\s*\)\s*\{\s*break;\s*\}/
   );
   assert.match(
     submitBody,
-    /mountedRef\.current && submitEpochRef\.current === epoch[\s\S]*?onBatchRegistered\?\.\(createdCloset, false\);/
+    /mountedRef\.current &&\s*submitEpochRef\.current === epoch &&\s*getCurrentDeviceMemberId\(\) === startMemberId[\s\S]*?onBatchRegistered\?\.\(createdCloset, false\);/
   );
   assert.match(
     submitBody,
-    /mountedRef\.current && submitEpochRef\.current === epoch[\s\S]*?onBatchRegistered\?\.\(createdWishlist, true\);/
+    /mountedRef\.current &&\s*submitEpochRef\.current === epoch &&\s*getCurrentDeviceMemberId\(\) === startMemberId[\s\S]*?onBatchRegistered\?\.\(createdWishlist, true\);/
   );
   assert.match(
     submitBody,
-    /mountedRef\.current && submitEpochRef\.current === epoch[\s\S]*?if \(submitMessage\)\s*\{\s*showToast\?\.\(submitMessage\);/
+    /mountedRef\.current &&\s*submitEpochRef\.current === epoch &&\s*getCurrentDeviceMemberId\(\) === startMemberId[\s\S]*?if \(submitMessage\)\s*\{\s*showToast\?\.\(submitMessage\);/
   );
   // Closing the sheet stops the analysis, not a running save.
   assert.match(
     sheetSrc,
     /if \(open\) return;(?:(?!submitEpochRef)[\s\S])*?setItems\(kept\);/
   );
+});
+
+test('BatchGarmentUploadSheet includes device member in scope, resets state on member change, and keeps rows on closet change', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+  const sheetSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/BatchGarmentUploadSheet.tsx'),
+    'utf8'
+  );
+
+  assert.match(sheetSrc, /import \{ getCurrentDeviceMemberId \} from '\.\.\/services\/deviceOwner\.ts';/);
+  assert.match(sheetSrc, /const memberId = getCurrentDeviceMemberId\(\);/);
+  assert.match(sheetSrc, /const scopeRef = useRef\(\{ memberId, activeCloset, wishlistClosetKey \}\);/);
+
+  const effectStart = sheetSrc.indexOf('const memberChanged = prev.memberId !== memberId;');
+  const effectEnd = sheetSrc.indexOf('}, [memberId, activeCloset, wishlistClosetKey]);', effectStart);
+  assert.ok(effectStart > 0 && effectEnd > effectStart);
+  const effectBody = sheetSrc.slice(effectStart, effectEnd);
+
+  assert.match(effectBody, /submitEpochRef\.current \+= 1;/);
+  assert.match(effectBody, /if \(memberChanged\) \{/);
+  const memberResetBody = effectBody.slice(effectBody.indexOf('if (memberChanged) {'));
+  assert.match(memberResetBody, /submittingRef\.current = false;/);
+  assert.match(memberResetBody, /setSubmitting\(false\);/);
+  assert.match(memberResetBody, /savedIdsRef\.current\.clear\(\);/);
+  assert.match(memberResetBody, /queuedIdsRef\.current\.clear\(\);/);
+  assert.match(memberResetBody, /inFlightIdsRef\.current\.clear\(\);/);
+  assert.match(memberResetBody, /rowAttemptsRef\.current\.frozen\.clear\(\);/);
+  assert.match(memberResetBody, /rowAttemptsRef\.current\.nextAttempt\.clear\(\);/);
+  assert.match(memberResetBody, /setItems\(\[\]\);/);
+  // Closet-only changes sit before `if (memberChanged)` and must not clear rows.
+  const closetOnlyPart = effectBody.slice(0, effectBody.indexOf('if (memberChanged) {'));
+  assert.equal(closetOnlyPart.includes('setItems([])'), false);
 });
 
 test('BatchGarmentUploadSheet worker continues to next photo when a single row is aborted', () => {
