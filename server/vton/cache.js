@@ -800,18 +800,11 @@ function setCacheEntry(cacheKey, { kind, model, dataUrl, nativeAlpha = false }, 
   setMemCacheEntry(cacheKey, entry);
 
   if (targetStorage?.scratchBucket && typeof targetStorage.putVtonCache === 'function') {
-    // One write at a time for each key, so waiting for the last one waits for all of them.
-    const put = (pendingSharedCloudPuts.get(cacheKey) ?? Promise.resolve())
-      .then(() =>
-        targetStorage.putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
-      )
-      .catch(() => {
-        // Best-effort GCS scratch write; RAM/disk cache still active
-      })
-      .finally(() => {
-        if (pendingSharedCloudPuts.get(cacheKey) === put) pendingSharedCloudPuts.delete(cacheKey);
-      });
-    pendingSharedCloudPuts.set(cacheKey, put);
+    queueSharedCloudWork(cacheKey, () =>
+      targetStorage.putVtonCache(`${cacheKey}.json`, Buffer.from(payload, 'utf8'), 'application/json')
+    ).catch(() => {
+      // Best-effort GCS scratch write; RAM/disk cache still active
+    });
   }
 
   writeLocalDiskCache(cacheKey, payload, cacheDir, { sweep: true });
@@ -835,8 +828,19 @@ function removeLocalVtonCacheEntry(cacheKey) {
   return removed;
 }
 
-// Shared-key cloud writes still on their way; a delete waits for them so a late write can't bring the entry back.
-const pendingSharedCloudPuts = new Map();
+// Cloud writes and deletes of one shared key run one after another, in the order they were asked for.
+const sharedCloudWork = new Map();
+
+function queueSharedCloudWork(cacheKey, work) {
+  const result = (sharedCloudWork.get(cacheKey) ?? Promise.resolve()).then(work);
+  const settled = result
+    .catch(() => {})
+    .then(() => {
+      if (sharedCloudWork.get(cacheKey) === settled) sharedCloudWork.delete(cacheKey);
+    });
+  sharedCloudWork.set(cacheKey, settled);
+  return result;
+}
 
 async function deleteCloudVtonCacheEntry(cacheKey, targetStorage) {
   if (!targetStorage?.scratchBucket || typeof targetStorage.deleteVtonCacheKey !== 'function') {
@@ -844,8 +848,9 @@ async function deleteCloudVtonCacheEntry(cacheKey, targetStorage) {
   }
   const cloudKey = `${cacheKey}.json`;
   try {
-    await pendingSharedCloudPuts.get(cacheKey);
-    return Boolean(await targetStorage.deleteVtonCacheKey(cloudKey));
+    return Boolean(
+      await queueSharedCloudWork(cacheKey, () => targetStorage.deleteVtonCacheKey(cloudKey))
+    );
   } catch (err) {
     console.warn('[VTON Cache] Failed to delete cloud cache entry:', err?.message || err);
     return false;

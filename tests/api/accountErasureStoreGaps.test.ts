@@ -593,5 +593,18 @@ describe('API: account deletion covers store-review erasure gaps (UPM-ACCT-04)',
     }
     assert.equal(await removal, true);
     assert.equal(cloud.has(cloudKey), false, 'a late write must not bring the broken entry back');
+
+    // write 1 is slow, then a delete, then a new write: the new picture must survive the delete
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    const earlier = vtonCacheMod.invalidateVtonCacheEntryAsync(key, { storage });
+    vtonCacheMod.setCacheEntry(key, entry, { storage });
+    for (let i = 0; i < 2; i += 1) {
+      while (!waiting.length) await new Promise((r) => setImmediate(r));
+      assert.equal(waiting.length, 1, 'work on one key never overlaps');
+      waiting.shift()?.();
+    }
+    await earlier;
+    await new Promise((r) => setImmediate(r));
+    assert.equal(cloud.has(cloudKey), true, 'the write asked for after the delete stays');
   });
 });
