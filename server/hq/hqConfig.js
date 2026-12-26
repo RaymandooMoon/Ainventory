@@ -20,6 +20,7 @@ export const HQ_SESSION_COOKIE = 'hq_session';
 export const HQ_MAX_OWNED_WORKSPACES = 3;
 export const HQ_MOCK_SUBJECT_PREFIX = 'mock:';
 export const HQ_OAUTH_STATE_COOKIE = 'hq_oauth';
+export const HQ_AGE_COOKIE = 'hq_age';
 export const HQ_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const HQ_CSRF_HEADER = 'x-hq-request';
 

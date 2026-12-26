@@ -68,7 +68,7 @@ export async function exportHqAccount(db, userId, now = new Date()) {
   for (const id of ids) {
     workspaces.push(await exportWorkspace(db, id));
   }
-  return { format: 'hq-account-export/v1', exportedAt: now.toISOString(), user: toPublicUser(user), workspaces };
+  return { format: 'hq-account-export/v1', exportedAt: now.toISOString(), user: { ...toPublicUser(user), ageConfirmedAt: user.age_confirmed_at ?? null }, workspaces };
 }
 
 export async function deleteHqAccount(db, userId, env = process.env) {

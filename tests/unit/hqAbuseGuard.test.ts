@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import { hqClientIpKey, resolveHqClientIp } from '../../server/hq/hqHttp.js';
 import { HQ_COPY } from '../../src/hq/hqCopy.ts';
-import { signupNoticeFor } from '../../src/hq/connect/signupNotice.ts';
+import { asksForAge, signupNoticeFor } from '../../src/hq/connect/signupNotice.ts';
 import { decideHqSignup, isDisposableEmail, resolveHqSignupPolicy, scoreHqSignup } from '../../server/hq/hqAbuseGuard.js';
 
 const NOW = new Date('2026-12-12T00:00:00.000Z');
@@ -98,6 +98,8 @@ describe('signupNoticeFor', () => {
   it('explains a paused or refused signup on the connect page in both languages', () => {
     assert.equal(signupNoticeFor('?signup=paused', 'en'), HQ_COPY.en.signupPaused);
     assert.equal(signupNoticeFor('?signup=review', 'ko'), HQ_COPY.ko.signupReview);
+    assert.equal(signupNoticeFor('?signup=age', 'ko'), HQ_COPY.ko.signupAge);
+    assert.deepEqual(['?signup=age', '?signup=paused', ''].map(asksForAge), [true, false, false]);
     assert.equal(signupNoticeFor('?signup=other', 'en'), null);
     assert.equal(signupNoticeFor('', 'ko'), null);
   });

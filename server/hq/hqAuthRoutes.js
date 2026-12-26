@@ -3,8 +3,10 @@
  * /auth/logout, and a mock login that exists only outside production.
  */
 import { resolveOAuthStateSecret, resolvePublicOrigin, signOAuthStateCookie, verifyOAuthStateCookie } from '../googleOAuthService.js';
+import { HQ_POLICY_FROM, isNewHqPolicyInForce } from '../../src/shared/hqPolicyDate.js';
 import { consumeDistributedRateLimit } from '../rateLimitStore.js';
 import {
+  HQ_AGE_COOKIE,
   HQ_BRAND,
   HQ_MOCK_SUBJECT_PREFIX,
   HQ_OAUTH_STATE_COOKIE,
@@ -18,7 +20,7 @@ import { appendHqAudit } from './hqAuditLog.js';
 import { asyncRoute, cookieOptions, hqClientIpKey, readCookie, resolveHqClientIp } from './hqHttp.js';
 import { buildHqAuthorizationUrl, createHqOAuthStart, exchangeHqOAuthProfile, resolveHqOAuthClient } from './hqOAuthProviders.js';
 import { resolveHqRealtimeConfig } from './hqRealtime.js';
-import { HQ_PROVIDERS, createHqSession, hqSessionTag, hqUserExists, revokeHqSession, upsertHqUser } from './hqUserStore.js';
+import { HQ_PROVIDERS, createHqSession, hqSessionTag, hqUserExists, refreshHqUser, revokeHqSession, upsertHqUser } from './hqUserStore.js';
 import { ensureDefaultWorkspace, listWorkspacesForUser } from './hqWorkspaceService.js';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -67,12 +69,17 @@ async function checkSignup(db, env, profile) {
       meta: { provider: profile.provider, decision, riskScore: risk.score, riskReasons: risk.reasons.join(',') },
     });
   }
-  return { decision, risk };
+  return { decision, risk, isNewUser };
 }
 
-/** Signs a user in: creates a personal workspace on first login and sets the session cookie. */
-async function completeLogin(db, env, res, profile, risk = null) {
-  const { user, created } = await upsertHqUser(db, profile);
+/**
+ * Signs a user in: creates a personal workspace on first login and sets the session cookie.
+ * Returns null when the account is gone and the age question has not been answered.
+ */
+async function completeLogin(db, env, res, profile, { risk = null, ageConfirmedAt = null, requireAge = false } = {}) {
+  const saved = requireAge && !ageConfirmedAt ? await refreshHqUser(db, profile) : await upsertHqUser(db, profile, undefined, { ageConfirmedAt });
+  if (!saved) return null;
+  const { user, created } = saved;
   const workspace = await ensureDefaultWorkspace(db, user.id, { name: 'My HQ' });
   const session = await createHqSession(db, user.id, undefined, {
     audit: {
@@ -86,15 +93,52 @@ async function completeLogin(db, env, res, profile, risk = null) {
   return { user, workspace };
 }
 
+/**
+ * The age question lives in one signed cookie: the callback of a first sign-in writes it with the
+ * provider, the button's POST marks it answered, and the next start uses it up.
+ */
+function writeAgeCookie(res, env, provider, confirmedAt = null, exp = Date.now() + STATE_TTL_MS) {
+  const value = signOAuthStateCookie({ purpose: 'age', provider, confirmedAt, exp }, stateSecret(env));
+  res.cookie(HQ_AGE_COOKIE, value, cookieOptions(env, STATE_TTL_MS));
+}
+
+function readAgeCookie(req, env) {
+  const saved = verifyOAuthStateCookie(readCookie(req, HQ_AGE_COOKIE), stateSecret(env));
+  return saved?.purpose === 'age' && HQ_PROVIDERS.includes(saved.provider) ? saved : null;
+}
+
+/** The age question starts together with the policy that names it. */
+const asksAge = (env) => isNewHqPolicyInForce(Date.now(), (!isProductionRuntime(env) && env.HQ_AGE_GATE_FROM) || HQ_POLICY_FROM);
+
+function askAge(res, env, provider) {
+  writeAgeCookie(res, env, provider);
+  return res.redirect(302, `${LOGIN_DONE_PATH}?signup=age`);
+}
+
+/** Answered by the button on /hq only: the CSRF header keeps other sites and plain links out. */
+function confirmAgeHandler(env) {
+  return (req, res) => {
+    const asked = readAgeCookie(req, env);
+    if (!asked) return res.status(409).json({ ok: false, error: 'HQ_AGE_NOT_ASKED' });
+    // The answer keeps the question's own ten minutes, however often it is sent.
+    writeAgeCookie(res, env, asked.provider, asked.confirmedAt ?? Date.now(), asked.exp);
+    return res.json({ ok: true, provider: asked.provider });
+  };
+}
+
 function startHandler(env) {
   return (req, res) => {
     const provider = String(req.params.provider);
     const client = resolveHqOAuthClient(provider, env);
     const secret = stateSecret(env);
     if (!client || !secret) return res.status(503).json({ ok: false, error: 'HQ_OAUTH_NOT_CONFIGURED' });
+    const answered = readAgeCookie(req, env);
+    // The moment the button was pressed; it is what the account keeps.
+    const age14At = answered?.provider === provider ? answered.confirmedAt : null;
+    res.clearCookie(HQ_AGE_COOKIE, cookieOptions(env));
     const start = createHqOAuthStart();
     const redirectUri = redirectUriFor(req, env, provider);
-    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, exp: Date.now() + STATE_TTL_MS }, secret);
+    const cookie = signOAuthStateCookie({ provider, state: start.state, nonce: start.nonce, codeVerifier: start.codeVerifier, age14At, exp: Date.now() + STATE_TTL_MS }, secret);
     res.cookie(HQ_OAUTH_STATE_COOKIE, cookie, cookieOptions(env, STATE_TTL_MS));
     return res.redirect(302, buildHqAuthorizationUrl(provider, { clientId: client.clientId, redirectUri, ...start }));
   };
@@ -123,7 +167,13 @@ function callbackHandler(db, env, deps) {
     }
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.redirect(302, `${LOGIN_DONE_PATH}?signup=${gate.decision}`);
-    await completeLogin(db, env, res, profile, gate.risk);
+    // A new member answers the age question once; until then no account or workspace is made.
+    const requireAge = asksAge(env);
+    const ageConfirmedAt = requireAge && Number.isFinite(saved.age14At) ? new Date(saved.age14At) : null;
+    if (requireAge && gate.isNewUser && !ageConfirmedAt) return askAge(res, env, provider);
+    const login = await completeLogin(db, env, res, profile, { risk: gate.risk, ageConfirmedAt, requireAge });
+    // The account was deleted between the check and the sign-in, so this is a new sign-up after all.
+    if (!login) return askAge(res, env, provider);
     return res.redirect(302, LOGIN_DONE_PATH);
   });
 }
@@ -143,7 +193,7 @@ function mockLoginHandler(db, env) {
     };
     const gate = await checkSignup(db, env, profile);
     if (gate.decision !== 'allow') return res.status(403).json({ ok: false, error: gate.decision === 'paused' ? 'HQ_SIGNUPS_PAUSED' : 'HQ_SIGNUP_REVIEW' });
-    const result = await completeLogin(db, env, res, profile, gate.risk);
+    const result = await completeLogin(db, env, res, profile, { risk: gate.risk });
     return res.json({ ok: true, ...result });
   });
 }
@@ -154,6 +204,7 @@ export function registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken
   router.use('/auth', rateLimitAuth(db, env));
   router.get('/auth/:provider/start', providerGuard, startHandler(env));
   router.get('/auth/:provider/callback', providerGuard, callbackHandler(db, env, { fetchImpl, verifyIdToken }));
+  router.post('/auth/age', confirmAgeHandler(env));
   router.post('/auth/mock', mockLoginHandler(db, env));
   router.post('/auth/logout', asyncRoute(async (req, res) => {
     const token = readCookie(req, hqSessionCookieName(env));
