@@ -304,6 +304,8 @@ describe('Wave 2 Resale Listing Kit, OOTD Share Card, Travel Packing & Admin CBT
 
     assert.ok(modalSource.includes('const [leftoverFlags, setLeftoverFlags] = useState({ purchase: false, care: false });'));
     assert.ok(modalSource.includes('const leftoverWarning = leftoverFlags.purchase || leftoverFlags.care;'));
+    // An edited copy of a removed line cannot be recognised, so the warning always shows for an edited draft.
+    assert.ok(modalSource.includes('purchase: true,') && modalSource.includes('care: true,'));
     assert.ok(modalSource.includes('setLeftoverFlags((prev) => ({ ...prev, purchase: false }));'));
     assert.ok(modalSource.includes('setLeftoverFlags((prev) => ({ ...prev, care: false }));'));
     assert.equal(modalSource.includes('setLeftoverWarning(false)'), false);

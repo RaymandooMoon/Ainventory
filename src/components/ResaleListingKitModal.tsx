@@ -625,7 +625,7 @@ export default function ResaleListingKitModal({
                               setEditableCopy(result.text);
                               setLeftoverFlags((prev) => ({
                                 ...prev,
-                                purchase: prev.purchase || result.leftover,
+                                purchase: true,
                               }));
                             }
                           }
@@ -670,7 +670,7 @@ export default function ResaleListingKitModal({
                               setEditableCopy(result.text);
                               setLeftoverFlags((prev) => ({
                                 ...prev,
-                                care: prev.care || result.leftover,
+                                care: true,
                               }));
                             }
                           }
