@@ -201,31 +201,27 @@ export function computeConditionGrade(
   };
 }
 
-// 직접 수정한 초안에서 끄기 처리된 자동 생성 줄만 제거합니다.
+// 직접 수정한 초안에서 끄기 처리된 자동 생성 줄을 모두 제거합니다.
 export function stripGeneratedLinesFromDraft(
   draft: string,
   generatedLines: ReadonlyArray<string>
 ): { text: string; leftover: boolean } {
-  const targets = generatedLines.map((line) => line.trim()).filter(Boolean);
-  if (targets.length === 0) {
+  const targets = new Set(generatedLines.map((line) => line.trim()).filter(Boolean));
+  if (targets.size === 0) {
     return { text: draft, leftover: false };
   }
-  const targetCounts = new Map<string, number>();
-  for (const target of targets) {
-    targetCounts.set(target, (targetCounts.get(target) ?? 0) + 1);
-  }
+  const matched = new Set<string>();
   const lines = draft.split(/\r?\n/);
   const kept: string[] = [];
   for (const line of lines) {
     const key = line.trim();
-    const remaining = targetCounts.get(key) ?? 0;
-    if (remaining > 0) {
-      targetCounts.set(key, remaining - 1);
+    if (targets.has(key)) {
+      matched.add(key);
       continue;
     }
     kept.push(line);
   }
-  const leftover = [...targetCounts.values()].some((count) => count > 0);
+  const leftover = matched.size < targets.size;
   const newline = draft.includes('\r\n') ? '\r\n' : '\n';
   return { text: kept.join(newline), leftover };
 }
