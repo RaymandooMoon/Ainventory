@@ -214,6 +214,7 @@ export function solveMarbleClothAnchor(
     cx += ox + dx * tz - rimScratch.sx;
     cy += oy + dy * tz - rimScratch.sy;
   }
+  if (!Number.isFinite(cx + cy)) return false;
   evalSilkAmbient(cx, cy, t, energy, rimScratch);
   out.x = cx;
   out.y = cy;

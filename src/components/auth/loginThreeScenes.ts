@@ -1586,13 +1586,14 @@ export function createLoginThreeController(
   const FBO_FIXED_STEP_SEC = 1 / 60;
   let fboStepAccum = 0;
   let rippleEmitAccum = 0;
-  let pendingBurstU = 0.5;
+  // 0보다 작으면 첫 잔물결이에요. 그릴 때 구슬이 실제로 쉬는 자리를 넣어요. 누른 자리의 물결은 그대로 둬요.
+  let pendingBurstU = -1;
   let pendingBurstV = 0.36;
   let pendingBurstStrength = 0.55; // Gentle welcoming settle ripple on mount
   let pendingBurstRadius = 0.032;
-  // 첫 잔물결은 구슬이 실제로 쉬는 자리에서 퍼져요 (옛 자리 v = 0.36에 고정하지 않아요).
-  let welcomeBurstFollowsMarble = true;
+  // 첫 잔물결이 시작한 시각이에요. 다른 물결이 생기거나 한 번 다시 시작하면 -1로 닫아요.
   let welcomeBurstElapsed = -1;
+  let welcomeRestartLeft = true;
   let queuedMarbleWaveU = 0.5;
   let queuedMarbleWaveV = 0.36;
   let queuedMarbleWaveStrength = 0;
@@ -1960,9 +1961,15 @@ export function createLoginThreeController(
 
     const marbleU = worldToUvU(marbleX);
     const marbleV = worldToUvV(marbleY);
-    if (welcomeBurstFollowsMarble && pendingBurstStrength > 0.001) {
-      pendingBurstU = marbleU;
-      pendingBurstV = marbleV;
+    if (pendingBurstStrength > 0.001) {
+      if (pendingBurstU < 0) {
+        pendingBurstU = marbleU;
+        pendingBurstV = marbleV;
+        const drawn = !isExternalMarbleHidden && marbleOpacity > 0.01;
+        welcomeBurstElapsed = welcomeRestartLeft && drawn ? elapsed : -1;
+      } else {
+        welcomeBurstElapsed = -1;
+      }
     }
 
     // --- Emit Concentric Circular Ripples Around the Rolling Marble ---
@@ -2064,6 +2071,7 @@ export function createLoginThreeController(
     } else if (useHalfFloat && simRead && simWrite) {
       clothMat.uniforms.uUseFluidFbo.value = 1.0;
       if (marbleWaveStrength > 0.001) {
+        welcomeBurstElapsed = -1; // 구른 자국이 생긴 뒤에는 물결을 지우지 않아요.
         queuedMarbleWaveU = marbleU;
         queuedMarbleWaveV = marbleV;
         queuedMarbleWaveStrength = Math.max(queuedMarbleWaveStrength, marbleWaveStrength);
@@ -2136,17 +2144,13 @@ export function createLoginThreeController(
         anyAnalyticAlive = true;
       }
       if (marbleWaveStrength >= 0.31) {
+        welcomeBurstElapsed = -1;
         pushAnalyticWave(marbleU, marbleV, marbleWaveStrength * 0.85);
         anyAnalyticAlive = true;
       }
       clothMat.uniforms.uAnalyticActive.value = anyAnalyticAlive ? 1.0 : 0.0;
       pendingBurstStrength = 0;
     }
-    if (welcomeBurstFollowsMarble && pendingBurstStrength <= 0.001) {
-      welcomeBurstFollowsMarble = false;
-      welcomeBurstElapsed = needsMarblePass ? elapsed : -1;
-    }
-
     // --- PASS 2: Render 3D Silk Cloth + Gravitational Depression Bowl ---
     // Camera stays completely steady on phone tilt (no gyro camera wobble!)
     applyClothCameraPose(clothCam, currentAuthBlend, smoothPtrX, smoothPtrY);
@@ -2163,7 +2167,7 @@ export function createLoginThreeController(
         lastClothHitX = clothHitCenter.x;
         lastClothHitY = clothHitCenter.y;
         // 평평한 천과 만나는 점이 아니라, 밀리고 가라앉은 천이 화면에서 구슬 자리에 오는 점을 써요.
-        solveMarbleClothAnchor(
+        const solved = solveMarbleClothAnchor(
           rayLocalOrigin.x,
           rayLocalOrigin.y,
           rayLocalOrigin.z,
@@ -2175,6 +2179,11 @@ export function createLoginThreeController(
           effectiveSink,
           clothAnchor
         );
+        if (!solved) {
+          clothAnchor.x = lastClothHitX;
+          clothAnchor.y = lastClothHitY;
+          clothAnchor.shearX = clothAnchor.shearY = clothAnchor.shiftX = clothAnchor.shiftY = 0;
+        }
         if (projectNdcToClothLocal(marbleNdcX, marbleNdcY + marbleR * 2.0, clothHitRim)) {
           clothRadius = clamp(clothHitCenter.distanceTo(clothHitRim), 0.18, 0.95);
         }
@@ -3057,7 +3066,7 @@ export function createLoginThreeController(
       marbleY = wasResting
         ? restY()
         : clamp(marbleY, -1.0 + playBottomInset + pad, 1.0 - playTopInset - pad);
-      // 첫 잔물결이 퍼지는 중에 쉬던 구슬이 새 자리로 옮겨지면, 옛 자리의 물결을 지우고 새 자리에서 다시 시작해요.
+      // 첫 잔물결이 퍼지는 중에 쉬던 구슬이 새 자리로 옮겨지면, 옛 자리의 물결을 지우고 새 자리에서 한 번만 다시 시작해요.
       if (
         wasResting &&
         !isDisposed &&
@@ -3070,9 +3079,10 @@ export function createLoginThreeController(
         clearFluidTarget(simWrite);
         for (let i = 0; i < ANALYTIC_WAVE_COUNT; i += 1) analyticWaves[i].w = 0.0;
         for (let i = 0; i < TRAIL_NODE_COUNT; i += 1) trailPts[i].w = 0.0;
+        pendingBurstU = -1;
         pendingBurstStrength = 0.55;
         pendingBurstRadius = 0.032;
-        welcomeBurstFollowsMarble = true;
+        welcomeRestartLeft = false;
         welcomeBurstElapsed = -1;
         fboEnergyTimer = Math.max(fboEnergyTimer, 3.2);
       }
