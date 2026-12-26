@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import db, { storage } from './db.js';
+import { isUploadUsableInCloset, sanitizeOwnerPrefix } from './uploadAccess.js';
 import { costPerWear } from '../src/shared/costPerWear.js';
 import {
   getStudioSeedImageForGarment,
@@ -26,9 +27,9 @@ import {
   normalizeOfficialMeasurementsPayload,
 } from '../src/shared/garmentAcquisition.js';
 
+export { sanitizeOwnerPrefix };
+
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
-const UPLOAD_UUID_SUFFIX_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
 const ALLOWED_DETAIL_STRING_KEYS = [
   'waist_type',
   'rise',
@@ -109,16 +110,6 @@ export function detectImageMagicExt(buffer) {
   return null;
 }
 
-export function sanitizeOwnerPrefix(ownerPrefix) {
-  return (
-    String(ownerPrefix || 'closet')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '')
-      .slice(0, 40) || 'closet'
-  );
-}
-
 export function validateAndDecodeDataUrl(dataUrl) {
   const match = String(dataUrl).match(
     /^data:image\/(webp|png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i
@@ -172,47 +163,15 @@ function resolveSeedImageUrl(trimmed, fallbackUrl) {
   return { ok: true, url: trimmed };
 }
 
-async function resolveOwnedUploadUrl(trimmed, ownerPrefix, safeOwner) {
+async function resolveOwnedUploadUrl(trimmed, ownerPrefix) {
   const base = path.basename(trimmed);
   if (trimmed !== `/uploads/${base}` || !/^[a-zA-Z0-9_.-]+\.(jpg|png|webp)$/.test(base)) {
     return { ok: false, status: 400, error: '유효하지 않은 업로드 경로입니다.' };
   }
-  const normalizedPath = `/uploads/${base}`;
-  const lowerBase = base.toLowerCase();
-  const suffixAfterPrefix = lowerBase.startsWith(`${safeOwner}-`)
-    ? base.slice(safeOwner.length + 1)
-    : '';
-  const hasStrictOwnerUuidPrefix = Boolean(
-    suffixAfterPrefix && UPLOAD_UUID_SUFFIX_RE.test(suffixAfterPrefix)
-  );
-  const rawOwner = String(ownerPrefix || '');
-  const referencesIn = (operator) =>
-    db
-      .prepare(
-        `SELECT 1 FROM garments
-         WHERE closet_owner ${operator} ?
-           AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
-         LIMIT 1`
-      )
-      .get(rawOwner, normalizedPath, normalizedPath, normalizedPath, normalizedPath);
-  let referencedByOwner = Boolean(await referencesIn('='));
-  // A file name keeps its first closet's prefix after the garment moves out, and an old shopping check
-  // keeps the address too. Both only count while no garment in another closet uses the picture
-  // (fresh upload, undo of a delete).
-  if (!referencedByOwner && !(await referencesIn('<>'))) {
-    referencedByOwner =
-      hasStrictOwnerUuidPrefix ||
-      Boolean(
-        await db
-          .prepare('SELECT 1 FROM shopping_checks WHERE closet_owner = ? AND image_url = ? LIMIT 1')
-          .get(rawOwner, normalizedPath)
-      );
-  }
-
-  if (!referencedByOwner) {
+  if (!(await isUploadUsableInCloset(db, String(ownerPrefix || ''), trimmed))) {
     return { ok: false, status: 403, error: '다른 사용자의 업로드 이미지를 참조할 수 없습니다.' };
   }
-  return { ok: true, url: normalizedPath };
+  return { ok: true, url: trimmed };
 }
 
 async function persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk) {
@@ -250,7 +209,7 @@ export async function saveDataUrlImage(
   if (trimmed.startsWith('/seed/')) return resolveSeedImageUrl(trimmed, fallbackUrl);
 
   const safeOwner = sanitizeOwnerPrefix(ownerPrefix);
-  if (trimmed.startsWith('/uploads/')) return resolveOwnedUploadUrl(trimmed, ownerPrefix, safeOwner);
+  if (trimmed.startsWith('/uploads/')) return resolveOwnedUploadUrl(trimmed, ownerPrefix);
   if (trimmed.startsWith('data:')) {
     return persistDataUrlUpload(trimmed, safeOwner, fallbackUrl, persistToDisk);
   }

@@ -13,6 +13,7 @@ import { INACTIVE_CLOSET_STATUSES, normalizeGarmentStatus } from '../../src/shar
 import { computeGarmentInventoryGrade } from '../../src/shared/inventoryRarityEngine.js';
 import {
   buildClosetWriteOptions,
+  createClosetAccessRevokedError,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
   normalizeOwnershipScope,
@@ -36,6 +37,7 @@ import {
   resolveOfficialSnapshotForUser,
 } from '../officialAcquisitionService.js';
 import { validateAndInspectReceipt } from '../possessionAntiSpoofService.js';
+import { areUploadsUsableInCloset } from '../uploadAccess.js';
 import {
   computeBufferSha256,
   decodeImageDataUrl,
@@ -740,6 +742,17 @@ export function registerGarmentCrudRoutes(router, deps) {
             }
             possessionProofId = consumedProof.challengeId;
             possessionVerifiedAt = consumedProof.consumedAt || possessionVerifiedAt;
+          }
+
+          if (
+            !(await areUploadsUsableInCloset(conn, targetCloset, [
+              savedUrl,
+              savedBackUrl,
+              savedOriginalFrontUrl,
+              savedReceiptUrl,
+            ]))
+          ) {
+            throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
           }
 
           const result = await conn

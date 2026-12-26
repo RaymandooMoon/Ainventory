@@ -21,6 +21,7 @@ import {
   CLOSET_ACCESS_REVOKED_MESSAGE_EN,
   CLOSET_ACCESS_REVOKED_MESSAGE_KO,
   buildClosetWriteOptions,
+  createClosetAccessRevokedError,
   getAuthorizedClosetsForUser,
   isClosetAccessRevokedError,
   isWishlistClosetKey,
@@ -32,6 +33,13 @@ import { analyzeShoppingCandidate } from '../engine.js';
 import { enqueuePendingUploadUrls } from '../pendingStorageDeletionService.js';
 import { awardProgressionXp } from '../progressionService.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
+import { areUploadsUsableInCloset, findReadableUploadRow } from '../uploadAccess.js';
+
+const CURRENT_MEMBER_SQL = `EXISTS (
+  SELECT 1 FROM closet_members cm
+  JOIN closets c ON c.id = cm.closet_id
+  WHERE c.closet_key = garments.closet_owner AND cm.user_id = ?
+)`;
 
 /**
  * @param {import('express').Router} router
@@ -151,10 +159,17 @@ export function registerShoppingRoutes(router, deps) {
         });
       }
 
+      // Shared closets are read together with the membership itself, in one statement.
+      const isSharedCloset = (key) => Boolean(closetAuth?.sharedClosets.includes(key));
+      const stillMemberSql = (key) => (isSharedCloset(key) ? ` AND ${CURRENT_MEMBER_SQL}` : '');
+      const stillMemberParams = (key) => (isSharedCloset(key) ? [Number(req.user.id)] : []);
+
       /** @type {any[]} */
       const closetItems = filterActiveClosetGarments(
         (
-          await db.prepare('SELECT * FROM garments WHERE closet_owner = ?').all(closetOwner)
+          await db
+            .prepare(`SELECT * FROM garments WHERE closet_owner = ?${stillMemberSql(closetOwner)}`)
+            .all(closetOwner, ...stillMemberParams(closetOwner))
         ).map(parseGarmentRow)
       );
 
@@ -206,9 +221,9 @@ export function registerShoppingRoutes(router, deps) {
             const pIn = buildClosetInClause(partnerClosetKeys, 'closet_owner');
             const pRows = await db
               .prepare(
-                `SELECT * FROM garments WHERE ${pIn.clause} AND owner_user_id IS NOT NULL AND owner_user_id > 0 AND owner_user_id != ?`
+                `SELECT * FROM garments WHERE ${pIn.clause} AND owner_user_id IS NOT NULL AND owner_user_id > 0 AND owner_user_id != ? AND ${CURRENT_MEMBER_SQL}`
               )
-              .all(...pIn.params, callerUid);
+              .all(...pIn.params, callerUid, callerUid);
             for (const row of pRows) {
               const parsed = parseGarmentRow(row);
               if (!partnerGarmentMap.has(Number(parsed.id))) {
@@ -261,6 +276,9 @@ export function registerShoppingRoutes(router, deps) {
           db,
           buildClosetWriteOptions(req, closetOwner, 'editor'),
           async (conn) => {
+            if (!(await areUploadsUsableInCloset(conn, closetOwner, [savedUrl]))) {
+              throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
+            }
             const insert = await conn
               .prepare(`
                 INSERT INTO shopping_checks (
@@ -330,7 +348,21 @@ export function registerShoppingRoutes(router, deps) {
     const rows = await db
       .prepare(`SELECT * FROM shopping_checks WHERE ${inSpec.clause} ORDER BY id DESC LIMIT 20`)
       .all(...inSpec.params);
-    res.json({ history: rows });
+    // A picture that left the closet with its garment is shown as the studio image.
+    const readableClosets = [...authz.closets, ...(req.userClosetAuth?.allReadable || [])];
+    const history = [];
+    for (const row of rows) {
+      const imageUrl = String(row.image_url || '');
+      const hidden =
+        imageUrl.startsWith('/uploads/') &&
+        !(await findReadableUploadRow(db, readableClosets, imageUrl));
+      history.push(
+        hidden
+          ? { ...row, image_url: getStudioSeedImageForGarment(row.category, row.subcategory) }
+          : row
+      );
+    }
+    res.json({ history });
   });
 
   router.post(
@@ -372,11 +404,16 @@ export function registerShoppingRoutes(router, deps) {
 
           if (!addToCloset) return { notFound: false, createdGarment: null };
 
-          const closetImageUrl =
-            freshCheck.image_url === '/seed/store-terracotta-cardigan.jpg' ||
-            freshCheck.image_url === '/seed/store-navy-sweater.jpg'
-              ? getStudioSeedImageForGarment(freshCheck.category, freshCheck.subcategory)
-              : freshCheck.image_url;
+          // The picture may have left with a garment since the check was saved.
+          const checkImageUrl = String(freshCheck.image_url || '');
+          const usesStudioImage =
+            checkImageUrl === '/seed/store-terracotta-cardigan.jpg' ||
+            checkImageUrl === '/seed/store-navy-sweater.jpg' ||
+            (checkImageUrl.startsWith('/uploads/') &&
+              !(await findReadableUploadRow(conn, [freshCheck.closet_owner], checkImageUrl)));
+          const closetImageUrl = usesStudioImage
+            ? getStudioSeedImageForGarment(freshCheck.category, freshCheck.subcategory)
+            : freshCheck.image_url;
 
           const spec = resolveManifestSlotAndGlb(freshCheck.category, freshCheck.subcategory);
           const insert = await conn

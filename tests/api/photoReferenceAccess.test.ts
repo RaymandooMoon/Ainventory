@@ -19,12 +19,14 @@ const [
   { createGcsUploadHandler },
   { saveDataUrlImage },
   dbMod,
+  uploadAccess,
 ] = await Promise.all([
   import('express'),
   import('../../server/api.js'),
   import('../../server/start.js'),
   import('../../server/garmentMediaHelpers.js'),
   import('../../server/db.js'),
+  import('../../server/uploadAccess.js'),
 ]);
 
 interface MemberCtx {
@@ -451,17 +453,157 @@ describe('Photo reference access and wishlist error parity', () => {
       assert.equal((await api('GET', signed, staying.token)).status, 404);
       const reuse = await createGarment(staying.token, key, 'Reuse', { image_url: photo });
       assert.equal(reuse.status, 403);
+      const historyPhoto = async () => {
+        const res = await api('GET', `/shopping/history?closet=${key}`, staying.token);
+        const rows = res.json.history as Array<{ id: number; image_url: string }>;
+        return rows.find((row) => Number(row.id) === Number(check.json.checkId))?.image_url || '';
+      };
+      assert.match(await historyPhoto(), /^\/seed\//);
+
+      // Buying from the old check registers the garment without the departed picture.
+      const bought = await api('POST', '/shopping/decision', staying.token, {
+        checkId: check.json.checkId,
+        decision: 'bought',
+        addToCloset: true,
+      });
+      assert.equal(bought.status, 200);
+      const boughtImage = (bought.json.createdGarment as GarmentDto).image_url;
+      assert.ok(boughtImage.startsWith('/seed/'), boughtImage);
+      assert.equal(await fetchUpload(photo, staying.token), 404);
       assert.equal(await fetchUpload(photo, leaving.token), 200);
       assert.equal((await api('GET', signed, leaving.token)).status, 200);
+
+      // Deleting the garment later doesn't bring the picture back for the people who stayed.
+      const garmentId = Number((created.json.garment as GarmentDto).id);
+      assert.equal((await api('DELETE', `/garments/${garmentId}`, leaving.token)).status, 200);
+      assert.equal(await fetchUpload(photo, staying.token), 404);
+      assert.equal((await api('GET', signed, staying.token)).status, 404);
+      assert.match(await historyPhoto(), /^\/seed\//);
     });
   }
+
+  it('keeps a receipt picture with its garment, and keeps a bought item\'s own picture', async () => {
+    const key = await shareCloset(memberB, memberA, 'Receipts');
+    const analyze = (name: string, tag: number) =>
+      api('POST', '/shopping/analyze', memberB.token, {
+        closet_owner: key,
+        candidate_name: name,
+        category: 'top',
+        subcategory: 'shirt',
+        image_data: makePngDataUrl(tag),
+        save_history: true,
+      });
+
+    const receiptCheck = await analyze('Receipt picture', 61);
+    const receipt = (receiptCheck.json.candidate as { image_url: string }).image_url;
+    trackUploadUrl(receipt);
+    const garment = await createGarment(memberA.token, key, 'With receipt', { ownership_scope: 'personal' });
+    await dbMod.default
+      .prepare('UPDATE garments SET receipt_image_url = ? WHERE id = ?')
+      .run(receipt, Number((garment.json.garment as GarmentDto).id));
+    assert.equal(await fetchUpload(receipt, memberB.token), 200);
+
+    const normalCheck = await analyze('Bought picture', 62);
+    const photo = (normalCheck.json.candidate as { image_url: string }).image_url;
+    trackUploadUrl(photo);
+    const bought = await api('POST', '/shopping/decision', memberB.token, {
+      checkId: normalCheck.json.checkId,
+      decision: 'bought',
+      addToCloset: true,
+    });
+    assert.equal((bought.json.createdGarment as GarmentDto).image_url, photo);
+
+    const leave = await api('POST', `/closets/${key}/leave`, memberA.token, { reclaimOwnedItems: true });
+    assert.equal(leave.status, 200);
+    assert.equal(await fetchUpload(receipt, memberB.token), 404);
+    const signed = await api('GET', `/uploads/signed-url/${path.basename(receipt)}`, memberB.token);
+    assert.equal(signed.status, 404);
+    assert.equal(await fetchUpload(receipt, memberA.token), 200);
+    assert.equal(await fetchUpload(photo, memberB.token), 200);
+  });
+
+  it('releases older checks, and leaves checks alone while the garment is still there', async () => {
+    const key = await shareCloset(memberB, memberA, 'Older checks');
+    const created = await createGarment(memberA.token, key, 'Older', {
+      ownership_scope: 'personal',
+      image_data: makePngDataUrl(71),
+    });
+    const garment = created.json.garment as GarmentDto;
+    const check = await api('POST', '/shopping/analyze', memberB.token, {
+      closet_owner: key,
+      candidate_name: 'Older check',
+      category: 'top',
+      subcategory: 'shirt',
+      image_url: garment.image_url,
+      save_history: true,
+    });
+    const picture = async () =>
+      String(
+        (
+          (await dbMod.default
+            .prepare('SELECT image_url FROM shopping_checks WHERE id = ?')
+            .get(check.json.checkId)) as { image_url: string }
+        ).image_url
+      );
+    await uploadAccess.releaseDepartedCheckPictures(dbMod.default);
+    assert.equal(await picture(), garment.image_url);
+
+    // The garment moved out before departures released the pictures.
+    await dbMod.default
+      .prepare('UPDATE garments SET closet_owner = ? WHERE id = ?')
+      .run(memberA.defaultCloset, garment.id);
+    const bought = await api('POST', '/shopping/decision', memberB.token, {
+      checkId: check.json.checkId,
+      decision: 'bought',
+      addToCloset: true,
+    });
+    assert.match((bought.json.createdGarment as GarmentDto).image_url, /^\/seed\//);
+    const history = await api('GET', `/shopping/history?closet=${key}`, memberB.token);
+    assert.equal(JSON.stringify(history.json).includes(garment.image_url), false);
+    assert.equal(await uploadAccess.releaseDepartedCheckPictures(dbMod.default), 1);
+    assert.match(await picture(), /^\/seed\//);
+    assert.equal(await uploadAccess.releaseDepartedCheckPictures(dbMod.default), 0);
+  });
+
+  it('refuses a picture that leaves between the first check and the save', async () => {
+    const key = await shareCloset(memberB, memberA, 'Leaves meanwhile');
+    const created = await createGarment(memberA.token, key, 'Meanwhile', {
+      ownership_scope: 'personal',
+      image_data: makePngDataUrl(81),
+    });
+    const garment = created.json.garment as GarmentDto;
+    assert.equal(
+      await uploadAccess.areUploadsUsableInCloset(dbMod.default, key, [garment.image_url, null, '/seed/a.jpg']),
+      true
+    );
+
+    // The new back picture is stored after the front address was checked and before the insert.
+    const storage = dbMod.storage as unknown as { putUpload: (...args: unknown[]) => Promise<unknown> };
+    const original = storage.putUpload;
+    storage.putUpload = async (...args: unknown[]) => {
+      await dbMod.default
+        .prepare('UPDATE garments SET closet_owner = ? WHERE id = ?')
+        .run(memberA.defaultCloset, garment.id);
+      return original.apply(storage, args);
+    };
+    try {
+      const copy = await createGarment(memberB.token, key, 'Copy', {
+        image_url: garment.image_url,
+        back_image_data: makePngDataUrl(82),
+      });
+      assert.equal(copy.status, 403);
+    } finally {
+      storage.putUpload = original;
+    }
+    assert.equal(await fetchUpload(garment.image_url, memberB.token), 404);
+  });
 
   it('gives nothing from a shared closet to a member who is removed while the check runs', async () => {
     const key = await shareCloset(memberB, memberA, 'Removed meanwhile');
     const secret = 'Only for members jacket';
     const made = await createGarment(memberB.token, key, secret, { ownership_scope: 'shared' });
     assert.equal(made.status, 201);
-    const analyze = (closetOwner: string) =>
+    const analyze = (closetOwner: string, saveHistory = true) =>
       api('POST', '/shopping/analyze', memberA.token, {
         closet_owner: closetOwner,
         candidate_name: 'Candidate',
@@ -470,7 +612,7 @@ describe('Photo reference access and wishlist error parity', () => {
         color_name: '블랙',
         color_hex: '#1D1D1F',
         image_data: makePngDataUrl(51),
-        save_history: true,
+        save_history: saveHistory,
       });
     const setMember = (member: boolean) =>
       member
@@ -505,6 +647,32 @@ describe('Photo reference access and wishlist error parity', () => {
         assert.equal(during.status, closetOwner === key ? 403 : 200);
       } finally {
         storage.putUpload = original;
+        await setMember(true);
+      }
+
+      // Removed even later: after the closets were read again, right before the garments are read.
+      const db = dbMod.default as unknown as { prepare: (sql: string) => { all: (...a: unknown[]) => unknown } };
+      const originalPrepare = db.prepare;
+      let removed = false;
+      db.prepare = (sql: string) => {
+        const statement = originalPrepare.call(db, sql);
+        if (removed || !sql.startsWith('SELECT * FROM garments WHERE')) return statement;
+        return {
+          all: async (...params: unknown[]) => {
+            removed = true;
+            db.prepare = originalPrepare;
+            await setMember(false);
+            return originalPrepare.call(db, sql).all(...params);
+          },
+        };
+      };
+      try {
+        const late = await analyze(closetOwner, false);
+        assert.equal(removed, true);
+        assert.equal(late.status, 200);
+        assert.equal(JSON.stringify(late.json).includes(secret), false);
+      } finally {
+        db.prepare = originalPrepare;
         await setMember(true);
       }
     }

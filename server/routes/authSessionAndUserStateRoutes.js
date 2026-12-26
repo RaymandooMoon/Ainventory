@@ -14,6 +14,7 @@ import {
 } from '../closetService.js';
 import db, { storage } from '../db.js';
 import { SITE_DEMO_ROLE_CODE } from '../rbac.js';
+import { findReadableUploadRow } from '../uploadAccess.js';
 import {
   AGE_GROUPS,
   BODY_SHAPE_OPTIONS,
@@ -144,30 +145,6 @@ async function handleUnlinkGoogleProvider(req, res) {
   return res.json({ ok: true, unlinked: 'google' });
 }
 
-async function findAuthorizedUploadOwner(closets, uploadUrl, buildClosetInClause) {
-  const inSpec = buildClosetInClause(closets, 'closet_owner');
-  const garmentOwner = await db
-    .prepare(
-      `SELECT id FROM garments
-       WHERE ${inSpec.clause}
-         AND (image_url = ? OR back_image_url = ? OR original_front_url = ? OR receipt_image_url = ?)
-       LIMIT 1`
-    )
-    .get(...inSpec.params, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
-  if (garmentOwner) return garmentOwner;
-  return db
-    .prepare(
-      `SELECT id FROM shopping_checks
-       WHERE ${inSpec.clause} AND image_url = ?
-         AND NOT EXISTS (
-           SELECT 1 FROM garments
-           WHERE image_url = ? OR back_image_url = ? OR original_front_url = ?
-         )
-       LIMIT 1`
-    )
-    .get(...inSpec.params, uploadUrl, uploadUrl, uploadUrl, uploadUrl);
-}
-
 async function handleGetSignedUploadUrl(req, res, deps) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.user?.isSiteDemo || String(req.user?.role || '').toLowerCase() === SITE_DEMO_ROLE_CODE) {
@@ -193,10 +170,10 @@ async function handleGetSignedUploadUrl(req, res, deps) {
   );
   const owner =
     readableClosets.length > 0
-      ? await findAuthorizedUploadOwner(
+      ? await findReadableUploadRow(
+          db,
           readableClosets,
-          `/uploads/${filename}`,
-          deps.buildClosetInClause
+          `/uploads/${filename}`
         )
       : null;
   if (!owner) {
