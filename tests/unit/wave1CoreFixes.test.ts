@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { resolveCachePrefixForMutationPath } from '../../src/utils/offlineSync.ts';
 import { resolveDefaultWeatherFields } from '../../src/components/calendar/calendarHelpers.js';
+import { whitelistCareHistory } from '../../src/shared/resaleListingProof.js';
 
 function readRepoFile(relPath: string): string {
   return fs.readFileSync(path.resolve(import.meta.dirname, '../../', relPath), 'utf8');
@@ -252,6 +253,7 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
       materialComposition: 'Cotton 98%',
       careTip: 'Cold wash',
       careProfileOverride: { washMethod: 'hand_wash' },
+      legacyCareRetakeWarning: false,
       ...overrides,
     };
     const set = (key: string) => (next: unknown) => {
@@ -305,6 +307,7 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
         setMaterialComposition: set('materialComposition'),
         setCareTip: set('careTip'),
         setCareProfileOverride: set('careProfileOverride'),
+        setLegacyCareRetakeWarning: set('legacyCareRetakeWarning'),
       }
     ) as {
       clearOfficialInfo: () => void;
@@ -474,7 +477,8 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
     iron: 'allowed',
     colorBleedRisk: 'low',
     colorGroup: 'white_light',
-    source: 'care_label_scan',
+    source: 'mixed',
+    analysisSource: 'care_label_scan',
   });
   assert.deepEqual(clone(perKey.state.garmentDetails), {
     rise: 'high',
@@ -618,4 +622,294 @@ it('resets unedited analysis fields and colorHex on front photo retake while kee
     src,
     /\{category && \(\s*<button\s+type="submit"\s+className="hig-capture-save-btn"\s+data-step0-save-btn="true"/
   );
+});
+
+it('stores mixed care profile source with analysis provenance and warns old drafts on retake', () => {
+  const modalSrc = readRepoFile('src/components/AddGarmentModal.jsx');
+  const detailSrc = readRepoFile('src/components/ItemDetailSheet.jsx');
+  const engineSrc = readRepoFile('src/utils/garmentCareEngine.ts');
+  const mediaSrc = readRepoFile('server/garmentMediaHelpers.js');
+  const clone = <T,>(val: T): T => JSON.parse(JSON.stringify(val)) as T;
+  const careKeys = [
+    'washMethod',
+    'waterTempC',
+    'tumbleDry',
+    'bleach',
+    'iron',
+    'colorBleedRisk',
+    'colorGroup',
+    'needsLaundryNet',
+  ];
+
+  // 1) Analysis merge block: mixed when member-dirty key survives alongside incoming analysis
+  const cpStart = modalSrc.indexOf("if (!dirty.has('careProfile') && a.care_profile");
+  const cpEnd = modalSrc.indexOf('if (a.background_quality?.hasClutterOrBodyPart)', cpStart);
+  assert.ok(cpStart > 0 && cpEnd > cpStart, 'Expected careProfile analysis block');
+  const runAnalysis = (
+    initial: Record<string, unknown> | null,
+    dirtyKeys: string[],
+    rawCp: Record<string, unknown>
+  ) => {
+    let care: Record<string, unknown> | null = initial;
+    runInNewContext(modalSrc.slice(cpStart, cpEnd), {
+      dirty: new Set(dirtyKeys),
+      a: { care_profile: rawCp },
+      setCareProfileOverride: (next: unknown) => {
+        care =
+          typeof next === 'function'
+            ? (next as (prev: Record<string, unknown> | null) => Record<string, unknown> | null)(care)
+            : (next as Record<string, unknown> | null);
+      },
+    });
+    return clone(care);
+  };
+
+  assert.deepEqual(
+    runAnalysis(
+      { needsLaundryNet: true },
+      ['careProfile.needsLaundryNet'],
+      { washMethod: 'hand_wash', waterTempC: 30, source: 'inferred' }
+    ),
+    {
+      needsLaundryNet: true,
+      washMethod: 'hand_wash',
+      waterTempC: 30,
+      source: 'mixed',
+      analysisSource: 'inferred',
+    }
+  );
+  assert.deepEqual(
+    runAnalysis(null, [], { washMethod: 'hand_wash', waterTempC: 30, source: 'care_label_scan' }),
+    { washMethod: 'hand_wash', waterTempC: 30, source: 'care_label_scan' }
+  );
+
+  // 2) Member care edit helper: preserves mixed + analysisSource while analysis keys remain
+  const editStart = modalSrc.indexOf('const applyMemberCareEdit =');
+  const editEnd = modalSrc.indexOf('const categoryOptions =', editStart);
+  assert.ok(editStart > 0 && editEnd > editStart, 'Expected applyMemberCareEdit block');
+  const runCareEdit = (
+    initial: Record<string, unknown> | null,
+    dirtyKeys: string[],
+    buildPatch: (base: Record<string, unknown>) => Record<string, unknown>
+  ) => {
+    let care: Record<string, unknown> | null = initial;
+    let legacyWarning = true;
+    const { applyMemberCareEdit } = runInNewContext(
+      `${modalSrc.slice(editStart, editEnd)}\n;({ applyMemberCareEdit })`,
+      {
+        CARE_PROFILE_VALUE_KEYS: careKeys,
+        dirtyFieldsRef: { current: new Set(dirtyKeys) },
+        setLegacyCareRetakeWarning: (next: boolean) => {
+          legacyWarning = next;
+        },
+        setCareProfileOverride: (next: unknown) => {
+          care =
+            typeof next === 'function'
+              ? (next as (prev: Record<string, unknown> | null) => Record<string, unknown> | null)(care)
+              : (next as Record<string, unknown> | null);
+        },
+      }
+    ) as {
+      applyMemberCareEdit: (
+        fn: (base: Record<string, unknown>) => Record<string, unknown>
+      ) => void;
+    };
+    applyMemberCareEdit(buildPatch);
+    return { care: clone(care), legacyWarning };
+  };
+
+  assert.deepEqual(
+    runCareEdit(
+      { washMethod: 'machine_normal', bleach: 'no_bleach', source: 'care_label_scan' },
+      ['careProfile.washMethod'],
+      () => ({ washMethod: 'hand_wash' })
+    ),
+    {
+      care: {
+        washMethod: 'hand_wash',
+        bleach: 'no_bleach',
+        source: 'mixed',
+        analysisSource: 'care_label_scan',
+      },
+      legacyWarning: false,
+    }
+  );
+  assert.deepEqual(
+    runCareEdit(
+      { washMethod: 'hand_wash', waterTempC: 30, source: 'inferred' },
+      ['careProfile.washMethod', 'careProfile.waterTempC'],
+      () => ({ washMethod: 'dry_clean_only', waterTempC: 0 })
+    ),
+    {
+      care: { washMethod: 'dry_clean_only', waterTempC: 0, source: 'user_edited' },
+      legacyWarning: false,
+    }
+  );
+  assert.deepEqual(
+    runCareEdit(null, ['careProfile.needsLaundryNet'], () => ({ needsLaundryNet: true })),
+    { care: { needsLaundryNet: true, source: 'user_edited' }, legacyWarning: false }
+  );
+
+  // 3) Client sanitizeGarmentCareProfile and server sanitizeCareProfileInput preserve mixed + valid analysisSource
+  const fallbackProfile = {
+    washMethod: 'machine_normal',
+    waterTempC: 30,
+    bleach: 'no_bleach',
+    iron: 'low_cloth',
+    colorBleedRisk: 'medium',
+    colorGroup: 'dark_vivid',
+    needsLaundryNet: false,
+    source: 'inferred',
+    careLabelImageUrl: null,
+  };
+  const validStart = engineSrc.indexOf('const VALID_WASH_METHODS =');
+  const validEnd = engineSrc.indexOf('function parseHexLuminance(', validStart);
+  const normStart = engineSrc.indexOf('function normalizeTemp(');
+  const sanStart = engineSrc.indexOf('export function sanitizeGarmentCareProfile(');
+  const sanEnd = engineSrc.indexOf('/**\n * Infers a conservative,', sanStart);
+  assert.ok(validStart > 0 && validEnd > validStart && normStart > 0 && sanStart > normStart && sanEnd > sanStart);
+  const sanCode = stripTypeScriptTypes(
+    `${engineSrc.slice(validStart, validEnd)}\n${engineSrc.slice(normStart, sanEnd)}`.replace(
+      /^export\s+/gm,
+      ''
+    )
+  );
+  const { sanitizeGarmentCareProfile } = runInNewContext(
+    `${sanCode}\n;({ sanitizeGarmentCareProfile })`,
+    { inferGarmentCareProfile: () => fallbackProfile }
+  ) as {
+    sanitizeGarmentCareProfile: (
+      raw: Record<string, unknown>,
+      fallback: Record<string, unknown>
+    ) => Record<string, unknown>;
+  };
+
+  const mixedLabel = sanitizeGarmentCareProfile(
+    { source: 'mixed', analysisSource: 'care_label_scan', needsLaundryNet: true },
+    fallbackProfile
+  );
+  assert.equal(mixedLabel.source, 'mixed');
+  assert.equal(mixedLabel.analysisSource, 'care_label_scan');
+
+  const mixedBadAnalysis = sanitizeGarmentCareProfile(
+    { source: 'mixed', analysisSource: 'unknown' },
+    fallbackProfile
+  );
+  assert.equal(mixedBadAnalysis.source, 'mixed');
+  assert.equal('analysisSource' in mixedBadAnalysis, false);
+
+  const editedWithStale = sanitizeGarmentCareProfile(
+    { source: 'user_edited', analysisSource: 'care_label_scan' },
+    fallbackProfile
+  );
+  assert.equal(editedWithStale.source, 'user_edited');
+  assert.equal('analysisSource' in editedWithStale, false);
+
+  const mediaStart = mediaSrc.indexOf('function sanitizeCareProfileInput(cp) {');
+  const mediaEnd = mediaSrc.indexOf('export function sanitizeGarmentDetailsInput(', mediaStart);
+  assert.ok(mediaStart > 0 && mediaEnd > mediaStart);
+  const { sanitizeCareProfileInput } = runInNewContext(
+    `${mediaSrc.slice(mediaStart, mediaEnd)}\n;({ sanitizeCareProfileInput })`
+  ) as { sanitizeCareProfileInput: (cp: Record<string, unknown>) => Record<string, unknown> };
+  assert.deepEqual(
+    clone(sanitizeCareProfileInput({ source: 'mixed', analysisSource: 'inferred' })),
+    { source: 'mixed', analysisSource: 'inferred' }
+  );
+  assert.deepEqual(
+    clone(sanitizeCareProfileInput({ source: 'user_edited', analysisSource: 'care_label_scan' })),
+    { source: 'user_edited' }
+  );
+
+  // 4) Resale listing proof treats mixed + care_label_scan as scanned, mixed + inferred (no URL) as not scanned
+  assert.equal(
+    whitelistCareHistory({
+      garment_details: {
+        care_profile: { source: 'mixed', analysisSource: 'care_label_scan', washMethod: 'hand_wash' },
+      },
+    }).careLabelScanned,
+    true
+  );
+  assert.equal(
+    whitelistCareHistory({
+      garment_details: {
+        care_profile: { source: 'mixed', analysisSource: 'inferred', washMethod: 'hand_wash' },
+      },
+    }).careLabelScanned,
+    false
+  );
+
+  // 5) Legacy draft retake warning trigger & non-trigger
+  const invStart = modalSrc.indexOf('const clearOfficialInfo = () => {');
+  const invEnd = modalSrc.indexOf('const handlePickPhoto = async (', invStart);
+  const runInvalidate = (dirtyKeys: string[], replaced: boolean) => {
+    let legacyWarning = false;
+    const noop = () => {};
+    const { invalidatePhotoAnalysis } = runInNewContext(
+      `${modalSrc.slice(invStart, invEnd)}\n;({ invalidatePhotoAnalysis })`,
+      {
+        dirtyFieldsRef: { current: new Set(dirtyKeys) },
+        officialFieldsRef: { current: new Set() },
+        photoSeqRef: { current: 0 },
+        frontCutout: null,
+        backCutout: null,
+        setLegacyCareRetakeWarning: (next: boolean) => {
+          legacyWarning = next;
+        },
+        setWebMatch: noop,
+        setOfficialImageCutout: noop,
+        setUsingOfficialPhoto: noop,
+        setWebLookupStatus: noop,
+        setSyncModalOpen: noop,
+        setOfficialSourceUrl: noop,
+        setCutoutSource: noop,
+        setAnalysisStatus: noop,
+        setAnalysisNote: noop,
+        setLabelSearchBusy: noop,
+        setStudioBusySide: noop,
+        setCutoutStatusFront: noop,
+        setCutoutStatusBack: noop,
+        setCategory: noop,
+        setSubcategory: noop,
+        setName: noop,
+        setColorName: noop,
+        setColorHex: noop,
+        setMaterial: noop,
+        setTextureFeel: noop,
+        setFit: noop,
+        setSeasons: noop,
+        setThickness: noop,
+        setWaterResistant: noop,
+        setStyleMood: noop,
+        setFormality: noop,
+        setGarmentDetails: noop,
+        setFitNote: noop,
+        setBrand: noop,
+        setProductCode: noop,
+        setPrice: noop,
+        setPurchaseStore: noop,
+        setSize: noop,
+        setMaterialComposition: noop,
+        setCareTip: noop,
+        setCareProfileOverride: noop,
+      }
+    ) as { invalidatePhotoAnalysis: (opts?: { replaced?: boolean }) => void };
+    invalidatePhotoAnalysis({ replaced });
+    return legacyWarning;
+  };
+  assert.equal(runInvalidate(['careProfile'], true), true);
+  assert.equal(runInvalidate(['garmentDetails'], true), true);
+  assert.equal(runInvalidate(['careProfile'], false), false);
+  assert.equal(runInvalidate(['careProfile.needsLaundryNet', 'garmentDetails.rise'], true), false);
+
+  // 6) UI copy & style assertions
+  assert.match(detailSrc, /'직접 고른 값과 세탁 라벨 분석', 'Your choices and care label'/);
+  assert.match(detailSrc, /'직접 고른 값과 사진 추정', 'Your choices and photo estimate'/);
+  assert.match(modalSrc, /className="acq-notice-box"/);
+  assert.match(modalSrc, /data-legacy-care-retake-warning="true"/);
+  assert.match(
+    modalSrc,
+    /'이전 사진의 세탁 정보가 남아 있을 수 있어요\. 확인해 주세요\.',\s*'Care info from the earlier photo may remain\. Please check it\.'/
+  );
+  assert.match(modalSrc, /markDirty\('careTip'\);\s*setLegacyCareRetakeWarning\(false\);/);
+  assert.match(modalSrc, /setLegacyCareRetakeWarning\(false\);\s*onRegistered\?\./);
 });

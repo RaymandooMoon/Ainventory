@@ -6,6 +6,8 @@
  */
 import { computeLevelFromXp } from '../../shared/progressionEngine.js';
 import type { HqAvatarPose } from '../avatar/avatarCatalog.ts';
+import type { HqLang } from '../hqCopy.ts';
+import { CHARM_COPY, fillCharmCopy } from './charmCopy.ts';
 
 export type CharmState = 'APPROVAL_REQUEST' | 'ALERT' | 'WORKING' | 'BREAK';
 export type CharmReaction = 'pet' | 'shake' | null;
@@ -15,6 +17,19 @@ export interface CharmAuditEntry {
   actor: string;
   action: string;
   at: string;
+}
+
+export interface CharmWorkLogEntry {
+  id: string;
+  agentId: string;
+  agentName?: string | null;
+  note: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  endStatus: string | null;
+  /** Self-reported by the AI, not verified by the server. */
+  result: string | null;
+  resultReportedByAi?: boolean;
 }
 
 export interface CharmUsageRow {
@@ -192,6 +207,97 @@ export function buildCharmActivity(audit: readonly CharmAuditEntry[], agentId: s
     .filter((entry) => entry.actor === agentId)
     .toSorted((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
     .slice(0, limit);
+}
+
+export function buildCharmWorkLog(entries: readonly CharmWorkLogEntry[], agentId: string, limit = 10): CharmWorkLogEntry[] {
+  return entries
+    .filter((entry) => entry.agentId === agentId)
+    .toSorted((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+    .slice(0, Math.min(10, Math.max(0, limit)));
+}
+
+export interface CharmWorkLines {
+  note: string;
+  status: string | null;
+  result: string | null;
+}
+
+interface LocalDateTimeParts {
+  year: string;
+  month: string;
+  day: string;
+  hour: string;
+  minute: string;
+}
+
+function formatWorkDateParts(iso: string, lang: HqLang, timeZone?: string): LocalDateTimeParts | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const options: Intl.DateTimeFormatOptions = {
+    year: 'numeric',
+    month: lang === 'ko' ? 'numeric' : 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    ...(timeZone ? { timeZone } : {}),
+  };
+  const parts = new Intl.DateTimeFormat(lang === 'ko' ? 'ko-KR' : 'en-US', options).formatToParts(date);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  const rawHour = pick('hour');
+  return {
+    year: pick('year'),
+    month: pick('month'),
+    day: pick('day'),
+    hour: rawHour === '24' ? '00' : rawHour.padStart(2, '0'),
+    minute: pick('minute').padStart(2, '0'),
+  };
+}
+
+function formatWorkDateTime(parts: LocalDateTimeParts, lang: HqLang): string {
+  const clock = `${parts.hour}:${parts.minute}`;
+  return lang === 'ko'
+    ? `${parts.month}월 ${parts.day}일 ${clock}`
+    : `${parts.month} ${parts.day}, ${clock}`;
+}
+
+export function charmWorkTime(
+  entry: Pick<CharmWorkLogEntry, 'startedAt' | 'endedAt'>,
+  lang: HqLang,
+  timeZone?: string
+): string {
+  const t = CHARM_COPY[lang];
+  const start = formatWorkDateParts(entry.startedAt, lang, timeZone);
+  if (!start) return entry.startedAt;
+  const startText = formatWorkDateTime(start, lang);
+  const endIso = entry.endedAt?.trim();
+  if (!endIso) return fillCharmCopy(t.pastWorkInProgress, { start: startText });
+  const end = formatWorkDateParts(endIso, lang, timeZone);
+  if (!end) return startText;
+  const sameDay = start.year === end.year && start.month === end.month && start.day === end.day;
+  const endText = sameDay ? `${end.hour}:${end.minute}` : formatWorkDateTime(end, lang);
+  return fillCharmCopy(t.pastWorkRange, { start: startText, end: endText });
+}
+
+export function charmWorkLines(
+  entry: Pick<CharmWorkLogEntry, 'note' | 'endedAt' | 'endStatus' | 'result'>,
+  lang: HqLang
+): CharmWorkLines {
+  const t = CHARM_COPY[lang];
+  const note = entry.note?.trim() || t.pastWorkNoNote;
+  const status = entry.endStatus === 'blocked'
+    ? t.pastWorkStatusBlocked
+    : entry.endStatus === 'next'
+      ? t.pastWorkStatusNext
+      : null;
+  const report = entry.result?.trim() ?? '';
+  const ended = Boolean(entry.endedAt?.trim());
+  const result = report
+    ? fillCharmCopy(t.pastWorkAiResult, { text: report })
+    : ended
+      ? t.pastWorkNoResult
+      : null;
+  return { note, status, result };
 }
 
 export function wrapCharmIndex(index: number, delta: number, count: number): number {

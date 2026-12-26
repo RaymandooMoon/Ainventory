@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import {
   CHARM_LONG_PRESS_MS,
   buildCharmActivity,
+  buildCharmWorkLog,
+  charmWorkLines,
+  charmWorkTime,
   classifyPointerGesture,
   countPendingApprovals,
   isPinchOut,
@@ -15,10 +18,10 @@ import {
   outfitTone,
   wrapCharmIndex,
 } from '../../src/hq/charm/charmModel.ts';
-import { charmDecisionError } from '../../src/hq/charm/charmApi.ts';
+import { charmDecisionError, loadCharmData } from '../../src/hq/charm/charmApi.ts';
 import { CHARM_COPY, charmActivityLabel, charmBubble, charmStateLabel, charmWatchStateLabel, fillCharmCopy } from '../../src/hq/charm/charmCopy.ts';
 import { buildCharmPackSummary } from '../../src/hq/charm/charmPack.ts';
-import type { CharmApproval, CharmAuditEntry, CharmUsageRow } from '../../src/hq/charm/charmModel.ts';
+import type { CharmApproval, CharmAuditEntry, CharmUsageRow, CharmWorkLogEntry } from '../../src/hq/charm/charmModel.ts';
 
 const NOW = new Date('2026-12-11T10:00:00.000Z');
 const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString();
@@ -162,6 +165,151 @@ describe('buildCharmActivity', () => {
     ];
     const activity = buildCharmActivity(entries, 'a1', 3);
     assert.deepEqual(activity.map((a) => a.action), ['appearance.propose', 'approval.request', 'usage.report']);
+  });
+});
+
+describe('loadCharmData and buildCharmWorkLog', () => {
+  it('loads at most 10 work log entries per AI once each and keeps a quiet AI entry', async () => {
+    const requested: string[] = [];
+    const entry = (id: string, agentId: string, startedAt: string, note: string): CharmWorkLogEntry => ({
+      id,
+      agentId,
+      note,
+      startedAt,
+      endedAt: startedAt,
+      endStatus: 'stopped',
+      result: `${note} ok`,
+      resultReportedByAi: true,
+    });
+    const byAgent: Record<string, CharmWorkLogEntry[]> = {
+      loud: [
+        entry('w_l1', 'loud', '2026-12-11T09:00:00.000Z', 'Loud 1'),
+        entry('w_l2', 'loud', '2026-12-11T09:05:00.000Z', 'Loud 2'),
+      ],
+      quiet: [entry('w_q1', 'quiet', '2026-10-01T09:00:00.000Z', 'Quiet old')],
+    };
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith('/me')) return json({ workspaces: [{ id: 'ws1' }] });
+      if (url.endsWith('/agents')) {
+        return json({
+          agents: [
+            { id: 'loud', displayName: 'Loud', toolKind: 'claude', appearance: null, appearanceReason: null },
+            { id: 'quiet', displayName: 'Quiet', toolKind: 'cursor', appearance: null, appearanceReason: null },
+          ],
+        });
+      }
+      if (url.includes('/approvals')) return json({ approvals: [] });
+      if (url.includes('/usage')) return json({ usage: [] });
+      if (url.includes('/audit')) return json({ entries: [] });
+      if (url.includes('/work-log')) {
+        const agentId = new URL(url, 'https://hq.test').searchParams.get('agentId') ?? '';
+        return json({ entries: byAgent[agentId] ?? [] });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const loaded = await loadCharmData(fetchImpl);
+    if (loaded.kind !== 'ready') assert.fail(`expected ready, got ${loaded.kind}`);
+
+    assert.deepEqual(
+      requested.filter((u) => u.includes('/work-log')),
+      [
+        '/api/hq/v1/workspaces/ws1/work-log?agentId=loud&limit=10',
+        '/api/hq/v1/workspaces/ws1/work-log?agentId=quiet&limit=10',
+      ]
+    );
+    assert.deepEqual(buildCharmWorkLog(loaded.workLog, 'loud', 10).map((r) => r.id), ['w_l2', 'w_l1']);
+    assert.deepEqual(buildCharmWorkLog(loaded.workLog, 'quiet', 10).map((r) => r.id), ['w_q1']);
+  });
+
+  it('filters to the shown AI, sorts newest first, and caps at 10', () => {
+    const rows: CharmWorkLogEntry[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `w_${String(i).padStart(2, '0')}`,
+      agentId: 'a1',
+      note: `Work ${i}`,
+      startedAt: new Date(NOW.getTime() - (12 - i) * 60_000).toISOString(),
+      endedAt: null,
+      endStatus: null,
+      result: null,
+    }));
+    rows.push({
+      id: 'w_other',
+      agentId: 'a2',
+      note: 'Other',
+      startedAt: NOW.toISOString(),
+      endedAt: null,
+      endStatus: null,
+      result: null,
+    });
+    const shown = buildCharmWorkLog(rows, 'a1', 20);
+    assert.equal(shown.length, 10);
+    assert.equal(shown[0].id, 'w_11');
+    assert.equal(shown[9].id, 'w_02');
+    assert.equal(shown.some((r) => r.agentId === 'a2'), false);
+  });
+});
+
+describe('charmWorkTime and charmWorkLines', () => {
+  const workEntry = (over: Partial<CharmWorkLogEntry> = {}): CharmWorkLogEntry => ({
+    id: 'w_1',
+    agentId: 'a1',
+    note: 'Ship report',
+    startedAt: '2026-12-26T00:10:00.000Z',
+    endedAt: '2026-12-26T00:42:00.000Z',
+    endStatus: 'stopped',
+    result: 'Sent 3 files',
+    ...over,
+  });
+
+  it('formats same-day ended ranges with date and end clock in Asia/Seoul for both languages', () => {
+    const entry = workEntry();
+    assert.equal(charmWorkTime(entry, 'ko', 'Asia/Seoul'), '12월 26일 09:10 ~ 09:42');
+    assert.equal(charmWorkTime(entry, 'en', 'Asia/Seoul'), 'Dec 26, 09:10 to 09:42');
+  });
+
+  it('formats open runs without an end time in Asia/Seoul for both languages', () => {
+    const entry = workEntry({ endedAt: null, endStatus: null, result: null });
+    assert.equal(charmWorkTime(entry, 'ko', 'Asia/Seoul'), '12월 26일 09:10 ~ 끝 보고 전');
+    assert.equal(charmWorkTime(entry, 'en', 'Asia/Seoul'), 'Dec 26, 09:10, no end reported yet');
+  });
+
+  it('includes the end date when a run ends on another day in Asia/Seoul', () => {
+    const entry = workEntry({
+      startedAt: '2026-12-26T14:50:00.000Z',
+      endedAt: '2026-12-26T15:15:00.000Z',
+    });
+    assert.equal(charmWorkTime(entry, 'ko', 'Asia/Seoul'), '12월 26일 23:50 ~ 12월 27일 00:15');
+    assert.equal(charmWorkTime(entry, 'en', 'Asia/Seoul'), 'Dec 26, 23:50 to Dec 27, 00:15');
+  });
+
+  it('builds note, status and result lines for ended, open, blocked, next, stopped and missing results', () => {
+    const ended = workEntry();
+    assert.deepEqual(charmWorkLines(ended, 'ko'), { note: 'Ship report', status: null, result: 'AI 보고: Sent 3 files' });
+    assert.deepEqual(charmWorkLines(ended, 'en'), { note: 'Ship report', status: null, result: 'AI report: Sent 3 files' });
+
+    const open = workEntry({ note: null, endedAt: null, endStatus: null, result: null });
+    assert.deepEqual(charmWorkLines(open, 'ko'), { note: '내용 없음', status: null, result: null });
+    assert.deepEqual(charmWorkLines(open, 'en'), { note: 'Untitled work', status: null, result: null });
+
+    const blocked = workEntry({ note: 'Deploy build', endStatus: 'blocked', result: null });
+    assert.deepEqual(charmWorkLines(blocked, 'ko'), { note: 'Deploy build', status: '막힘', result: '결과를 적지 않았습니다.' });
+    assert.deepEqual(charmWorkLines(blocked, 'en'), { note: 'Deploy build', status: 'Blocked', result: 'No result was given.' });
+
+    const next = workEntry({ note: 'Triage bugs', endStatus: 'next', result: '   ' });
+    assert.deepEqual(charmWorkLines(next, 'ko'), { note: 'Triage bugs', status: '다음 일로 넘어감', result: '결과를 적지 않았습니다.' });
+    assert.deepEqual(charmWorkLines(next, 'en'), { note: 'Triage bugs', status: 'Moved on to the next task', result: 'No result was given.' });
+
+    const stoppedNoResult = workEntry({ endStatus: 'stopped', result: null });
+    assert.deepEqual(charmWorkLines(stoppedNoResult, 'ko'), { note: 'Ship report', status: null, result: '결과를 적지 않았습니다.' });
+    assert.deepEqual(charmWorkLines(stoppedNoResult, 'en'), { note: 'Ship report', status: null, result: 'No result was given.' });
+  });
+
+  it('provides the 90-day self-report notice in both languages', () => {
+    assert.equal(CHARM_COPY.ko.pastWorkNotice, 'AI가 직접 적은 기록이고, 시각은 보고가 도착한 때입니다. 90일 뒤에 지워집니다.');
+    assert.equal(CHARM_COPY.en.pastWorkNotice, 'Written by the AI itself; the times are when its reports arrived. Deleted after 90 days.');
   });
 });
 
