@@ -47,6 +47,7 @@ interface LifeEventDto {
   note?: string;
   cost?: number | null;
   mine?: boolean;
+  canDelete?: boolean;
   createdAt: string | null;
 }
 
@@ -1346,5 +1347,163 @@ describe('Garment life events API (/api/garments/:id/life)', () => {
       .prepare('SELECT id FROM garment_life_events WHERE id = ?')
       .get(fullIdempKey);
     assert.ok(savedEvent);
+  });
+
+  it('allows only the writer or closet owner to delete life events in a shared closet while leaving private closets unchanged', async () => {
+    const owner = await createMember('life_shared_owner');
+    const editorA = await createMember('life_shared_editor_a');
+    const editorB = await createMember('life_shared_editor_b');
+    const viewer = await createMember('life_shared_viewer');
+    const seoulToday = lifeServiceMod.getSeoulTodayIso();
+
+    const inviteAndAccept = async (invitee: MemberCtx) => {
+      const invRes = await api('POST', '/closets/invitations', owner.token, {
+        closetKey: owner.defaultCloset,
+        mode: 'invite',
+        channel: 'link',
+        lang: 'ko',
+      });
+      assert.equal(invRes.status, 201);
+      const inviteUrl = String(invRes.json.inviteUrl || '');
+      const inviteToken = inviteUrl.split('/invite/')[1];
+      assert.ok(inviteToken);
+      const acceptRes = await api(
+        'POST',
+        `/closets/invitations/${encodeURIComponent(inviteToken)}/accept`,
+        invitee.token
+      );
+      assert.equal(acceptRes.status, 200);
+    };
+
+    await inviteAndAccept(editorA);
+    await inviteAndAccept(editorB);
+    await inviteAndAccept(viewer);
+
+    const closetRow = (await db
+      .prepare('SELECT id FROM closets WHERE closet_key = ?')
+      .get(owner.defaultCloset)) as { id: number };
+    await db
+      .prepare("UPDATE closet_members SET role = 'viewer' WHERE closet_id = ? AND user_id = ?")
+      .run(closetRow.id, viewer.id);
+
+    const ownerCreate = await api('POST', `/garments/${owner.garmentId}/life`, owner.token, {
+      kind: 'wash',
+      eventDate: seoulToday,
+      method: 'home',
+    });
+    assert.equal(ownerCreate.status, 201);
+    const ownerEventId = (ownerCreate.json.event as LifeEventDto).id;
+    assert.equal((ownerCreate.json.event as LifeEventDto).canDelete, true);
+
+    const editorACreate = await api('POST', `/garments/${owner.garmentId}/life`, editorA.token, {
+      kind: 'wash',
+      eventDate: seoulToday,
+      method: 'hand',
+    });
+    assert.equal(editorACreate.status, 201);
+    const editorAEventId = (editorACreate.json.event as LifeEventDto).id;
+
+    const editorBCreate = await api('POST', `/garments/${owner.garmentId}/life`, editorB.token, {
+      kind: 'wash',
+      eventDate: seoulToday,
+      method: 'dry_clean',
+    });
+    assert.equal(editorBCreate.status, 201);
+    const editorBEventId = (editorBCreate.json.event as LifeEventDto).id;
+
+    const unknownEventId = `unknown-writer-${owner.garmentId}`;
+    await db
+      .prepare(
+        `INSERT INTO garment_life_events (
+           id, garment_id, closet_owner, kind, event_date, method, note, cost, created_by_user_id, created_at
+         ) VALUES (?, ?, ?, 'wash', ?, 'other', '', NULL, NULL, ?)`
+      )
+      .run(unknownEventId, owner.garmentId, owner.defaultCloset, seoulToday, new Date().toISOString());
+
+    const canDeleteMap = async (token: string) => {
+      const res = await api('GET', `/garments/${owner.garmentId}/life`, token);
+      assert.equal(res.status, 200);
+      const events = (res.json as unknown as LifeResponseDto).events;
+      return new Map(events.map((ev) => [ev.id, ev.canDelete]));
+    };
+
+    const ownerMap = await canDeleteMap(owner.token);
+    assert.equal(ownerMap.get(ownerEventId), true);
+    assert.equal(ownerMap.get(editorAEventId), true);
+    assert.equal(ownerMap.get(editorBEventId), true);
+    assert.equal(ownerMap.get(unknownEventId), true);
+
+    const editorAMap = await canDeleteMap(editorA.token);
+    assert.equal(editorAMap.get(editorAEventId), true);
+    assert.equal(editorAMap.get(ownerEventId), false);
+    assert.equal(editorAMap.get(editorBEventId), false);
+    assert.equal(editorAMap.get(unknownEventId), false);
+
+    const editorBMap = await canDeleteMap(editorB.token);
+    assert.equal(editorBMap.get(editorBEventId), true);
+    assert.equal(editorBMap.get(ownerEventId), false);
+    assert.equal(editorBMap.get(editorAEventId), false);
+    assert.equal(editorBMap.get(unknownEventId), false);
+
+    const viewerMap = await canDeleteMap(viewer.token);
+    assert.equal(viewerMap.get(ownerEventId), false);
+    assert.equal(viewerMap.get(editorAEventId), false);
+    assert.equal(viewerMap.get(editorBEventId), false);
+    assert.equal(viewerMap.get(unknownEventId), false);
+
+    // Other editors and viewers cannot delete records they do not own
+    for (const targetId of [ownerEventId, editorAEventId, unknownEventId]) {
+      const denied = await api('DELETE', `/garments/${owner.garmentId}/life/${targetId}`, editorB.token);
+      assert.equal(denied.status, 403);
+      assert.equal(denied.json.code, 'LIFE_EVENT_FORBIDDEN');
+      assert.match(String(denied.json.error || ''), /적은 사람이나 옷장 주인만 지울 수 있어요/);
+    }
+    const editorAUnknownDenied = await api(
+      'DELETE',
+      `/garments/${owner.garmentId}/life/${unknownEventId}`,
+      editorA.token
+    );
+    assert.equal(editorAUnknownDenied.status, 403);
+    assert.equal(editorAUnknownDenied.json.code, 'LIFE_EVENT_FORBIDDEN');
+
+    const viewerDenied = await api(
+      'DELETE',
+      `/garments/${owner.garmentId}/life/${editorAEventId}`,
+      viewer.token
+    );
+    assert.equal(viewerDenied.status, 403);
+
+    // Writer deletes own record; owner deletes another editor's record and unknown-writer record
+    assert.equal(
+      (await api('DELETE', `/garments/${owner.garmentId}/life/${editorAEventId}`, editorA.token)).status,
+      200
+    );
+    assert.equal(
+      (await api('DELETE', `/garments/${owner.garmentId}/life/${editorBEventId}`, owner.token)).status,
+      200
+    );
+    assert.equal(
+      (await api('DELETE', `/garments/${owner.garmentId}/life/${unknownEventId}`, owner.token)).status,
+      200
+    );
+
+    // Private closet remains unchanged
+    const privateCreate = await api('POST', `/garments/${memberB.garmentId}/life`, memberB.token, {
+      kind: 'wash',
+      eventDate: seoulToday,
+      method: 'home',
+    });
+    assert.equal(privateCreate.status, 201);
+    const privateEventId = (privateCreate.json.event as LifeEventDto).id;
+    const privateGet = await api('GET', `/garments/${memberB.garmentId}/life`, memberB.token);
+    assert.equal(privateGet.status, 200);
+    const privateEv = (privateGet.json as unknown as LifeResponseDto).events.find(
+      (ev) => ev.id === privateEventId
+    );
+    assert.equal(privateEv?.canDelete, true);
+    assert.equal(
+      (await api('DELETE', `/garments/${memberB.garmentId}/life/${privateEventId}`, memberB.token)).status,
+      200
+    );
   });
 });

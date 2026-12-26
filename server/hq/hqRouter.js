@@ -104,7 +104,7 @@ export function createHqRouter({ db, env = process.env, fetchImpl, verifyIdToken
   router.use(rateLimitHqByIp(db, env));
   registerHqMaintenanceRoutes(router, { db, env, fetchImpl });
   const publish = createHqRealtimePublisher({ env, ...(fetchImpl ? { fetchImpl } : {}) });
-  registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken });
+  registerHqAuthRoutes(router, { db, env, fetchImpl, verifyIdToken, publish });
   router.post('/mcp', createHqMcpHandler(db, { publish, env }));
   // JSON-only Streamable HTTP: no server-initiated SSE stream and no sessions to delete. Clients
   // (Claude Code, mcp-remote, Cursor) treat 405 as "not offered"; 401 here would start an OAuth flow.
