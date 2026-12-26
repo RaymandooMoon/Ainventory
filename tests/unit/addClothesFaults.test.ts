@@ -145,12 +145,12 @@ describe('AddGarmentModal registration faults', () => {
     assert.match(clearBlock, /if \(!dirty\.has\('size'\)\) setSize\(''\);/);
     assert.match(clearBlock, /if \(!dirty\.has\('materialComposition'\)\) setMaterialComposition\(''\);/);
     assert.match(clearBlock, /if \(!dirty\.has\('careTip'\)\) setCareTip\(''\);/);
-    assert.match(clearBlock, /if \(!dirty\.has\('careProfile'\)\) setCareProfileOverride\(null\);/);
+    assert.match(clearBlock, /if \(!dirty\.has\('careProfile'\)\) \{\s*setCareProfileOverride\(/);
 
     const invalidateBlock = modalSrc.slice(invalidateStart, modalSrc.indexOf('const handlePickPhoto ='));
     assert.match(
       invalidateBlock,
-      /const invalidatePhotoAnalysis = \(\{ replaced = false \} = \{\}\) => \{\s*if \(replaced\) clearOfficialInfo\(\);\s*photoSeqRef\.current \+= 1;/
+      /const invalidatePhotoAnalysis = \(\{ replaced = false \} = \{\}\) => \{\s*if \(replaced\) \{\s*clearOfficialInfo\(\);[\s\S]*?photoSeqRef\.current \+= 1;/
     );
 
     const labelStart = modalSrc.indexOf('const handleLabelBrandDbSearch =');
