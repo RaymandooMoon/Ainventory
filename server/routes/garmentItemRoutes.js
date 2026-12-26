@@ -15,6 +15,7 @@ import { detectOfficialLockedPatchViolations } from '../../src/shared/garmentAcq
 import { normalizeGarmentStatus } from '../../src/shared/garmentStatus.js';
 import { inferBagCarrySpec, resolveManifestSlotAndGlb } from '../../src/shared/garmentTaxonomy.js';
 import {
+  createClosetAccessRevokedError,
   createGarmentMovedRetryError,
   isClosetAccessRevokedError,
   isGarmentWriteConflictError,
@@ -30,6 +31,7 @@ import {
   getSeoulTodayIso,
 } from '../garmentLifeEventService.js';
 import { createIdempotencyMiddleware } from '../idempotencyStore.js';
+import { areUploadsUsableInCloset } from '../uploadAccess.js';
 
 const DEFAULT_SUB_MAP = {
   top: 'knit',
@@ -168,6 +170,14 @@ export function registerGarmentItemRoutes(router, deps) {
         req,
         id,
         async (conn, fresh, closetOwner) => {
+          if (
+            uploadedImageUrl &&
+            !newlyUploadedUrl &&
+            uploadedImageUrl !== fresh.image_url &&
+            !(await areUploadsUsableInCloset(conn, closetOwner, [uploadedImageUrl]))
+          ) {
+            throw createClosetAccessRevokedError('다른 사용자의 업로드 이미지를 참조할 수 없습니다.');
+          }
           // Re-check official lock and build every column from the locked row so concurrent edits/wears survive.
           const lockError = getOfficialLockError(fresh, body);
           if (lockError) {

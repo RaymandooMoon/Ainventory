@@ -22,6 +22,8 @@ export interface RealProjectPendingSecret {
 }
 
 export interface RealProjectSnapshotDto {
+  /** False when this company has no project files on the server: every project number is then null. */
+  readonly linked?: boolean;
   readonly collectedAtIso: string;
   readonly project: {
     readonly name: string;
@@ -179,7 +181,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   brandName,
   devBoard,
   actors,
-  projectSnapshot,
+  projectSnapshot: readSnapshot,
   activityLog,
   integrations,
   integrationsRead,
@@ -245,6 +247,8 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   };
 
   const surfaceBg = isNoir ? 'rgba(15, 17, 22, 0.96)' : 'rgba(255, 255, 255, 0.97)';
+  const notLinked = readSnapshot?.linked === false;
+  const projectSnapshot = notLinked ? null : readSnapshot;
   const cardBg = isNoir ? 'rgba(255,255,255,0.045)' : 'rgba(24,24,27,0.04)';
   const borderSubtle = isNoir ? '1px solid rgba(255,255,255,0.11)' : '1px solid rgba(24,24,27,0.12)';
   const mutedText = isNoir ? '#A1A1AA' : '#52525B';
@@ -254,7 +258,11 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
   const gcpOk =
     (integrationsRead === undefined || integrationsRead === 'read') &&
     isCheckedOkIntegration(integrations.gcp);
+  // A view-only reader gets how many secrets are missing, without their names.
+  const pendingP0Items = projectSnapshot?.secrets.pendingP0Items ?? [];
+  const p0NamesHidden = pendingP0Items.length === 0 && (projectSnapshot?.secrets.pendingP0Count ?? 0) > 0;
   const notCheckedLabel = boardLocale === 'en' ? 'Not checked' : '확인 전';
+  const notLinkedLabel = boardLocale === 'en' ? 'No project is linked to this company.' : '이 회사에 연결된 프로젝트 자료가 없어요.';
 
   return (
     <aside
@@ -302,7 +310,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
             </span>
           </div>
           <div style={{ fontSize: 10.5, color: mutedText, marginTop: 1 }}>
-            {projectSnapshot
+            {notLinked ? notLinkedLabel : projectSnapshot
               ? `${projectSnapshot.project.name} v${projectSnapshot.project.version} · 추적 파일 ${projectSnapshot.workspace.totalTrackedFiles}개`
               : devBoard
                 ? '의장 전용 · 30초마다 새로 읽어요'
@@ -846,7 +854,12 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
       )}
 
       {/* TAB 2: Live Real Project State */}
-      {activeTab === 'project' && (
+      {activeTab === 'project' && notLinked && (
+        <div data-testid="monitor-project-not-linked" style={{ fontSize: 11.5, color: mutedText, padding: 12, textAlign: 'center' }}>
+          {notLinkedLabel}
+        </div>
+      )}
+      {activeTab === 'project' && !notLinked && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           {projectSnapshot ? (
             <>
@@ -906,7 +919,7 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
               <div style={{ padding: 9, borderRadius: 10, background: cardBg, border: borderSubtle }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
                   <span style={{ fontSize: 11, fontWeight: 700 }}>미등록 P0 운영 시크릿 (키 이름만 표시)</span>
-                  <button
+                  {!p0NamesHidden && <button
                     type="button"
                     onClick={() => void handleInspectFile('docs/PRODUCTION_SECRETS_CHECKLIST.json')}
                     style={{
@@ -918,13 +931,19 @@ export const LiveProjectMonitorDrawer: React.FC<LiveProjectMonitorDrawerProps> =
                     }}
                   >
                     체크리스트 보기
-                  </button>
+                  </button>}
                 </div>
-                {projectSnapshot.secrets.pendingP0Items.length === 0 ? (
+                {p0NamesHidden ? (
+                  <div data-testid="monitor-p0-names-hidden" style={{ fontSize: 11, color: mutedText }}>
+                    {boardLocale === 'en'
+                      ? `${projectSnapshot.secrets.pendingP0Count} missing. Names are hidden in view-only mode.`
+                      : `${projectSnapshot.secrets.pendingP0Count}건이 미등록이에요. 보기 전용에서는 이름을 표시하지 않아요.`}
+                  </div>
+                ) : pendingP0Items.length === 0 ? (
                   <div style={{ fontSize: 11, color: '#4ADE80' }}>모든 P0 운영 시크릿이 등록되어 있습니다.</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    {projectSnapshot.secrets.pendingP0Items.slice(0, 6).map((sec) => (
+                    {pendingP0Items.slice(0, 6).map((sec) => (
                       <div
                         key={sec.key}
                         style={{

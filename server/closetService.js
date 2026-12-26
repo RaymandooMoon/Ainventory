@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { clearNonMemberLifeEventDetails } from './garmentLifeEventService.js';
 import { SITE_DEMO_ROLE_CODE } from './rbac.js';
+import { releaseDepartedCheckPictures } from './uploadAccess.js';
 
 export const CLOSET_ACCESS_REVOKED_CODE = 'CLOSET_ACCESS_REVOKED';
 export const CLOSET_ACCESS_REVOKED_MESSAGE_KO =
@@ -1777,6 +1778,7 @@ async function performMemberDepartureInTx(
       await clearNonMemberLifeEventDetails(conn, movedIds, personalKey, {
         fallbackMemberIds: [userId],
       });
+      await releaseDepartedCheckPictures(conn, closet.closet_key);
     }
   }
 

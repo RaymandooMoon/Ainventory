@@ -740,20 +740,25 @@ test('[UPM-OPS-06] Worker VM session progress records per-agent activityLog for 
     const privChatRes = await privChatPromise;
     assert.equal(privChatRes.status, 201);
 
-    // Public /state activityLog contains public CTO log + redacted ARO log, zero CONFIDENTIAL strings
-    const stateJson = (await (await fetch(`${baseUrl}/tenants/invtry-hq/state`)).json()) as {
+    // Public /state activityLog contains the public CTO log only; the chairman also gets the redacted ARO log. Zero CONFIDENTIAL strings.
+    type StateJson = {
       activityLog: Array<{ agentId: string; source: string; action: string; meaningKo: string; targetRef: string | null }>;
     };
+    const stateJson = (await (await fetch(`${baseUrl}/tenants/invtry-hq/state`)).json()) as StateJson;
+    const chairmanJson = (await (
+      await fetch(`${baseUrl}/tenants/invtry-hq/state`, { headers: { 'x-test-chairman': '1' } })
+    ).json()) as StateJson;
     assert.ok(
       stateJson.activityLog.some(
         (a) => a.agentId === 'exec-cto' && a.action === 'VM_CODE' && a.targetRef === 'src/dev-hq/exec-slice/LiveProjectMonitorDrawer.tsx'
       )
     );
     assert.ok(
-      stateJson.activityLog.some((a) => a.agentId === 'exec-aro' && a.action === 'VM_DONE' && /비공개 VM 세션/.test(a.meaningKo))
+      chairmanJson.activityLog.some((a) => a.agentId === 'exec-aro' && a.action === 'VM_DONE' && /비공개 VM 세션/.test(a.meaningKo))
     );
+    assert.equal(stateJson.activityLog.some((a) => a.agentId === 'exec-aro'), false, 'A private job is not listed for a view-only reader');
     assert.equal(
-      stateJson.activityLog.some((a) => /CONFIDENTIAL|secretAuditNotes/.test(`${a.meaningKo} ${a.targetRef || ''}`)),
+      [...stateJson.activityLog, ...chairmanJson.activityLog].some((a) => /CONFIDENTIAL|secretAuditNotes/.test(`${a.meaningKo} ${a.targetRef || ''}`)),
       false,
       'Private room stdout/paths/headlines must never leak to public /state activityLog'
     );
