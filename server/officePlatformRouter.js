@@ -15,6 +15,7 @@
  *   Cloudflare Edge/Pages, and GCP Server Monitoring + Live Infrastructure Probe.
  */
 
+import { isProductionRuntime } from './authenticity/partnerRegistry.js';
 import express from 'express';
 import { AIN_TALK_MAX_LENGTH, ainTalkLengthError } from '../src/shared/ainTalkLength.js';
 import crypto from 'node:crypto';
@@ -1250,14 +1251,27 @@ export function createOfficePlatformRouter(options = {}) {
     return true;
   }
 
+  /** Never true on a hosted server, with any key set, or when the stored keys could not be read. */
+  async function isLocalOfficeWithoutKeys(tenantId) {
+    if (failClosedInProduction || isProductionRuntime(env)) return false;
+    if (apiKey || hmacSecret || readToken || Object.keys(tenantTokens).length > 0) return false;
+    if (!db || typeof db.prepare !== 'function') return !(await getStoredPackRecord(tenantId))?.apiKeyHash;
+    try {
+      await ensureDbSchema();
+      const row = await db.prepare('SELECT api_key_hash FROM office_platform_packs WHERE tenant_id = ?').get(tenantId);
+      return !row?.api_key_hash;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Deciding is the operator's own act. A key lets a tool ask for a decision, so it must not also give one.
    * A local office has no sign-in or no keys at all; there the write check that ran before stays the only one.
    */
   async function authorizeDecision(req, res, tenantId) {
     if (!resolveOperatorSession || (await isVerifiedOperator(req))) return true;
-    const packRec = await getStoredPackRecord(tenantId);
-    if (!failClosedInProduction && !apiKey && !hmacSecret && !tenantTokens[tenantId] && !packRec?.apiKeyHash) return true;
+    if (await isLocalOfficeWithoutKeys(tenantId)) return true;
     res.status(403).json({
       ok: false,
       code: 'OPERATOR_SIGN_IN_REQUIRED',

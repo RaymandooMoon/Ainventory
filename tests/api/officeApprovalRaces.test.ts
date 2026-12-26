@@ -351,11 +351,24 @@ test('[UPM-OPS-06] a finished job is recorded once even when its mark could not 
 });
 
 test('[UPM-OPS-06] a local office without any key decides without a sign-in; one key or production ends that', async (t) => {
-  const { office } = await setup(t, { resolveOperatorSession: async () => ({ ok: false }) });
+  const { db, office } = await setup(t, { resolveOperatorSession: async () => ({ ok: false }) });
   const id = await ask(office());
   const reject = (extra: Json, headers: Json = {}) => office(extra)('commands', { kind: 'reject', approvalId: id }, headers);
   const apiKey = crypto.randomUUID();
   assert.equal((await reject({ apiKey }, { 'x-office-api-key': apiKey })).status, 403);
+  assert.equal((await reject({ readToken: crypto.randomUUID() })).status, 403, 'a key for reading counts');
+  assert.equal((await reject({ tenantTokens: { 'other-co': crypto.randomUUID() } })).status, 403, 'and the key of another office');
+  assert.equal((await reject({ env: { K_SERVICE: 'preview' } })).status, 403, 'a hosted preview is not a local office');
   assert.equal((await reject({ failClosedInProduction: true })).status, 503);
+  const unreadable = new Proxy(db, {
+    get: (target, key) =>
+      key === 'prepare'
+        ? (sql: string) => {
+            if (sql.includes('FROM office_platform_packs')) throw new Error('read failed');
+            return target.prepare(sql);
+          }
+        : Reflect.get(target, key),
+  });
+  assert.equal((await reject({ db: unreadable })).status, 403, 'keys that could not be read');
   assert.equal((await reject({})).status, 200);
 });
