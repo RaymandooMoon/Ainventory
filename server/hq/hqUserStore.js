@@ -58,8 +58,24 @@ export async function hqUserExists(db, provider, subject) {
   return Boolean(row);
 }
 
+/** Refreshes an existing HQ user for a verified OAuth profile; null when there is none. Never creates one. */
+export async function refreshHqUser(db, profile) {
+  await ensureHqSchema(db);
+  const p = normalizeProfile(profile);
+  const row = await db.transaction((tx) =>
+    tx
+      .prepare(
+        `UPDATE hq_users SET email = ?, display_name = ?
+         WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL
+         RETURNING *`
+      )
+      .get(p.email, p.displayName, p.provider, p.subject)
+  );
+  return row ? { user: toPublicUser(row), created: false } : null;
+}
+
 /** Finds or creates the HQ user for a verified OAuth profile. */
-export async function upsertHqUser(db, profile, now = new Date()) {
+export async function upsertHqUser(db, profile, now = new Date(), { ageConfirmedAt = null } = {}) {
   await ensureHqSchema(db);
   const p = normalizeProfile(profile);
   const id = `usr_${crypto.randomUUID()}`;
@@ -67,15 +83,15 @@ export async function upsertHqUser(db, profile, now = new Date()) {
   const row = await db.transaction((tx) =>
     tx
       .prepare(
-        `INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO hq_users (id, provider, provider_subject, email, display_name, locale, created_at, age_confirmed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (provider, provider_subject) DO UPDATE SET
            email = excluded.email,
            display_name = excluded.display_name
          WHERE hq_users.deleted_at IS NULL
          RETURNING *`
       )
-      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString())
+      .get(id, p.provider, p.subject, p.email, p.displayName, p.locale, now.toISOString(), ageConfirmedAt?.toISOString() ?? null)
   );
   if (!row) throw new HqError('HQ_ACCOUNT_DELETED', 403);
   return { user: toPublicUser(row), created: String(row.id) === id };
