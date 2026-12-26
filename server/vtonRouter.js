@@ -826,39 +826,23 @@ export function createVtonRouter(options = {}) {
     try {
       return await finishVtonAsk(targetDb, writeArgs);
     } catch {
-      try {
-        return await finishVtonAsk(targetDb, writeArgs);
-      } catch {
-        let saved = false;
-        if (patch.status === 'completed') {
-          try {
-            const existing = await getVtonJobById(targetDb, jobId);
-            saved =
-              Boolean(existing) &&
-              Number(existing.userId) === Number(userId) &&
-              existing.status === 'completed';
-          } catch {
-            saved = false;
-          }
-          if (!saved) {
-            try {
-              await finishVtonAsk(targetDb, {
-                askId,
-                userId,
-                status: 'failed',
-                progressPct: 100,
-                stageLabel: '가상 피팅 결과를 저장하지 못했어요',
-                result: null,
-                errorMessage: '가상 피팅 결과를 저장하지 못했어요.',
-                quotaRefunded: Boolean(patch.quotaRefunded),
-              });
-            } catch {
-              // 행이 running 상태로 남지 않도록 하는 보조 시도라 오류는 무시한다.
-            }
-          }
-        }
-        return saved;
+      // The first write may have gone through although its answer was lost, so a second write that
+      // changes nothing is not the last word: the row itself is.
+      const again = await finishVtonAsk(targetDb, writeArgs).catch(() => false);
+      if (again) return true;
+      const row = await getVtonJobById(targetDb, jobId).catch(() => null);
+      if (row && Number(row.userId) === Number(userId) && row.status === patch.status) return true;
+      if (patch.status === 'completed') {
+        // Don't leave the ask running for ever when only the picture could not be stored.
+        await finishVtonAsk(targetDb, {
+          ...writeArgs,
+          status: 'failed',
+          stageLabel: '가상 피팅 결과를 저장하지 못했어요',
+          result: null,
+          errorMessage: '가상 피팅 결과를 저장하지 못했어요.',
+        }).catch(() => false);
       }
+      return false;
     }
   }
 

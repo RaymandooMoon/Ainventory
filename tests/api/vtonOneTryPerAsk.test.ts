@@ -631,7 +631,11 @@ describe('vtonOneTryPerAsk api', () => {
     assert.deepEqual(seenAskIds, [undefined, undefined, undefined, undefined, undefined]);
   });
 
-  function wrapDbForUpdate(baseDb: typeof db, onUpdateRun: () => Promise<void> | void) {
+  function wrapDbForUpdate(
+    baseDb: typeof db,
+    onUpdateRun: () => Promise<void> | void,
+    afterUpdateRun?: () => Promise<void> | void
+  ) {
     return {
       dialect: baseDb.dialect,
       driver: baseDb.driver,
@@ -651,7 +655,9 @@ describe('vtonOneTryPerAsk api', () => {
           all: (...args: unknown[]) => stmt.all(...args),
           run: async (...args: unknown[]) => {
             await onUpdateRun();
-            return stmt.run(...args);
+            const outcome = await stmt.run(...args);
+            await afterUpdateRun?.();
+            return outcome;
           },
         };
       },
@@ -751,6 +757,60 @@ describe('vtonOneTryPerAsk api', () => {
       .prepare('SELECT COUNT(*) AS cnt FROM vton_jobs WHERE id = ?')
       .get(jobId);
     assert.equal(Number((countRow as { cnt?: number })?.cnt || 0), 1);
+  });
+
+  test('(m) when the picture was saved but the answer of the write was lost and the client is gone, one try stays used', async () => {
+    let updateAttempts = 0;
+    let destroyed = false;
+    const serverSawClose = createDeferred<void>();
+    let clientReq!: http.ClientRequest;
+    const wrappedDb = wrapDbForUpdate(db, () => {}, async () => {
+      updateAttempts += 1;
+      if (!destroyed) {
+        destroyed = true;
+        clientReq.destroy();
+        await serverSawClose.promise;
+        throw new Error('answer_lost');
+      }
+    });
+    const { port } = await startRouterServer(
+      {
+        db: wrappedDb,
+        synthesizeVtonLookImpl: async () => makeSuccessResult(),
+      },
+      () => serverSawClose.resolve()
+    );
+    const user = await seedConsentedMember('write_answer_lost');
+    const askId = crypto.randomUUID();
+    const jobId = vtonAskJobId(askId);
+    const bodyBuf = Buffer.from(
+      JSON.stringify(makeLookPayload('Answer Lost Tee', { askId })),
+      'utf8'
+    );
+
+    clientReq = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/api/vton/synthesize',
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${user.token}`,
+        'Content-Type': 'application/json',
+        'Content-Length': String(bodyBuf.length),
+      },
+    });
+    clientReq.on('error', () => {});
+    clientReq.end(bodyBuf);
+
+    for (let attempt = 0; attempt < 200 && updateAttempts < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(updateAttempts, 2);
+    assert.equal((await getVtonJobById(db, jobId))?.status, 'completed');
+    const quota = await getVtonQuota(user.userId);
+    assert.equal(quota.used, 1);
+    assert.equal(quota.refunded, 0);
   });
 
   test('(l) a row owned by another member stays untouched by finishVtonAsk and duplicate POST', async () => {
