@@ -652,6 +652,7 @@ describe('A server user is applied only to the member it names', () => {
     assert.equal(mergeServerUser(current, { displayName: 'no id' }), current);
     assert.equal(mergeServerUser(current, null), current);
     assert.equal(mergeServerUser(null, { id: 8 }), null);
+    assert.equal(mergeServerUser(null, {}), null);
   });
 
   it('App.jsx checks both profile saves and never spreads a server user unchecked', () => {

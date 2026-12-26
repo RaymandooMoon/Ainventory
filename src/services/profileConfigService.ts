@@ -248,7 +248,7 @@ export function mergeServerUser<T extends ServerUserLike>(
   current: T | null | undefined,
   incoming: Partial<T> | null | undefined
 ): T | null {
-  if (!incoming) return current ?? null;
+  if (!incoming || incoming.id === null || incoming.id === undefined) return current ?? null;
   if (!current) return isMatchingServerUserId(incoming.id, getCurrentDeviceMemberId()) ? (incoming as T) : null;
   return isMatchingServerUserId(incoming.id, String(current.id ?? '')) ? { ...current, ...incoming } : current;
 }
