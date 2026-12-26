@@ -145,7 +145,9 @@ export function createProgressiveSingleAngleSynthesizer(ctx: ProgressiveSingleAn
               }
             : {}),
           profile: {
-            gender: effectiveProfile.gender,
+            ...(effectiveProfile.gender === 'male' || effectiveProfile.gender === 'female'
+              ? { gender: effectiveProfile.gender }
+              : {}),
             dominantHand: activeAngleHandedness,
             handedness: activeAngleHandedness,
             skinToneHex: effectiveProfile.skinToneHex,
@@ -367,7 +369,9 @@ export async function synthesizeProgressiveSingleShotSheet(ctx: ProgressiveSingl
         avatarConfigHash: effectiveProfile.avatarConfigHash,
         portraitDataUrl: effectivePortraitUrl,
         profile: {
-          gender: effectiveProfile.gender,
+          ...(effectiveProfile.gender === 'male' || effectiveProfile.gender === 'female'
+            ? { gender: effectiveProfile.gender }
+            : {}),
           dominantHand: effectiveProfile.dominantHand,
           handedness: effectiveProfile.dominantHand,
           skinToneHex: effectiveProfile.skinToneHex,

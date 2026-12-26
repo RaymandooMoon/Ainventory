@@ -134,7 +134,7 @@ let TL=[],TS=0,pt=null,tc=null,vq=1,drawn=0;
 /* One scene at a time. While a clothes scene is in the window and no bead or big metal moves there, the metal keeps its last picture (yields);
    while beads or the big metal are at work in the window, the clothes scenes wait (own). A canvas laid at a new place is always drawn. */
 let yields=false,own=false,barKey='';
-const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.()};
+const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()||window.__cloth?.live()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.();window.__cloth?.kick()};
 const lay=vh=>{const ts=Math.ceil(vh/12)*4,n=Math.ceil(vh/ts)+2,w=Math.round(W*K),h=ts*K;if(!pt)pt=be.to(pc);
  while(TL.length<n){const c=document.createElement('canvas');c.style.cssText='position:absolute;left:0;top:-9999px';box.append(c);TL.push(Object.assign(be.to(c),{j:-9}))}
  for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w||t.c.height!==h){t.c.width=w;t.c.height=h}t.k='';/* new sizes clear the picture, and a new width moves the beads */t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};
@@ -338,7 +338,7 @@ vs+=((y-lastY)/Math.max(dt,.008)-vs)*Math.min(1,dt*10);lastY=y;yv=y;OY=WORLD?G.m
   /* the canvases at the window, with half of one to spare above and below; each draws the part of the page it lies on */
   const y0=y-G.m0,j0=Math.max(0,Math.floor((y0-TS/2)/TS)),j1=Math.min(Math.ceil(CH/TS)-1,Math.floor((y0+vh+TS/2)/TS)),far=t=>t.j<j0?j0-t.j:t.j>j1?t.j-j1:0,bp=(n,a,b,c,d,e,f,g,h)=>{n*=8;pos[n]=a;pos[n+1]=b;pos[n+2]=c;pos[n+3]=d;pos[n+4]=e;pos[n+5]=f;pos[n+6]=g;pos[n+7]=h};
   for(let j=j0;j<=j1;j++)if(!TL.some(t=>t.j===j)){const t=TL.reduce((a,b)=>far(b)>far(a)?b:a);if(!far(t))break;t.j=j;t.e=0;t.k='';t.c.style.top=j*TS+'px'}
-  {const h=yields,o=own;own=heroOn||forgeOn||flowOn;yields=!own&&others();if(yields&&!h||o&&!own)wake()}
+  {const h=yields,o=own;own=flowOn||(heroOn||forgeOn)&&!window.__cloth?.first();yields=!own&&others();if(yields&&!h||o&&!own)wake();else if(own&&!o)window.__cloth?.kick()}
   const look=`${dark()?1:0},${silkVer},${K},${lvl}`;
   drawn=0;for(const t of TL){tc=t.c;us.length=1;cuts.length=0;if(far(t)){if(!t.e){fill(0,{x:0,y:0,u:1,m:0,a:0,b:0,ra:0,rb:0,g:[0,0,0,0],br:0,gold:0});be.draw(us,cuts,pos,0,0,0,t);t.e=1;t.k=''}continue}
    OY=G.m0+t.j*TS;CT=TS;for(const m of mets)put(metal(m[0],m[1]-OY,m[2],m[3],m[4],m[5],m[6]),rect(m[7],m[8]-OY,m[9],m[10]-OY));
