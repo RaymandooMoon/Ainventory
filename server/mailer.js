@@ -85,7 +85,7 @@ async function fetchWithTimeout(fetchImpl, url, init, timeoutMs = MAIL_TIMEOUT_M
  * Never throws on provider or filesystem errors.
  */
 export async function sendEmail(
-  { to, subject, html = '', text = '', from = undefined, replyTo = undefined },
+  { to, subject, html = '', text = '', from = undefined, replyTo = undefined, headers = undefined },
   options = {}
 ) {
   const env = options.env || process.env;
@@ -157,6 +157,23 @@ Subject: ${cleanSubject}
     };
   }
 
+  const cleanHeaders =
+    headers && typeof headers === 'object' && !Array.isArray(headers)
+      ? Object.fromEntries(
+          Object.entries(headers)
+            .filter(
+              ([k, v]) =>
+                typeof k === 'string' &&
+                k.trim() &&
+                typeof v === 'string' &&
+                v.trim() &&
+                !/[\r\n]/.test(k) &&
+                !/[\r\n]/.test(v)
+            )
+            .map(([k, v]) => [k.trim(), v.trim()])
+        )
+      : null;
+
   const body = {
     from: resolvedFrom,
     to: recipients,
@@ -164,6 +181,7 @@ Subject: ${cleanSubject}
     html: cleanHtml,
     text: cleanText,
     ...(resolvedReplyTo ? { reply_to: resolvedReplyTo } : {}),
+    ...(cleanHeaders && Object.keys(cleanHeaders).length > 0 ? { headers: cleanHeaders } : {}),
   };
 
   try {

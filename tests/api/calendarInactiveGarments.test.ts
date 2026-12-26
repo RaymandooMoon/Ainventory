@@ -500,7 +500,8 @@ describe('Calendar inactive garment guards', () => {
           all: async (...params: unknown[]) => {
             lookups += 1;
             const rows = await stmt.all(...params);
-            return lookups === 2 ? transform(rows) : rows;
+            // Lookup 1 is the check before the transaction; 2 (closet rights) and 3 (locked re-read) see the change.
+            return lookups >= 2 ? transform(rows) : rows;
           },
         };
       };
@@ -525,7 +526,7 @@ describe('Calendar inactive garment guards', () => {
           status: 'worn',
         })
     );
-    assert.equal(todayVanished.lookups, 2);
+    assert.equal(todayVanished.lookups, 3);
     assert.equal(todayVanished.result.status, 400);
     assert.equal(await countWearLogs(), logsBefore);
 
@@ -539,7 +540,7 @@ describe('Calendar inactive garment guards', () => {
           status: 'worn',
         })
     );
-    assert.equal(pastVanished.lookups, 2);
+    assert.equal(pastVanished.lookups, 3);
     assert.equal(pastVanished.result.status, 400);
     assert.equal(await countWearLogs(), logsBefore);
 
@@ -553,7 +554,7 @@ describe('Calendar inactive garment guards', () => {
           status: 'worn',
         })
     );
-    assert.equal(mixedVanished.lookups, 2);
+    assert.equal(mixedVanished.lookups, 3);
     assert.equal(mixedVanished.result.status, 201);
     const mixedRow = await getWearLogRow(Number(mixedVanished.result.json.id));
     assert.ok(mixedRow);
@@ -570,7 +571,7 @@ describe('Calendar inactive garment guards', () => {
           status: 'worn',
         })
     );
-    assert.equal(movedForeign.lookups, 2);
+    assert.equal(movedForeign.lookups, 3);
     assert.equal(movedForeign.result.status, 403);
     assert.equal(await countWearLogs(), logsBeforeMove);
 

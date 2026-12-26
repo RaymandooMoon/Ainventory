@@ -245,11 +245,97 @@ export function registerPackingListRoutes(router, deps) {
     res.json({ lists });
   });
 
+  async function checkPackingClosetRead(req, closetKey) {
+    const authz = resolveAuthorizedClosets(req, closetKey, { mode: 'read' });
+    if (!authz.ok) {
+      return { allowed: false, status: authz.status, body: { error: authz.error } };
+    }
+    try {
+      await withClosetWrite(
+        db,
+        buildClosetWriteOptions(req, closetKey, 'viewer', { skipMembershipCheck: false }),
+        () => true
+      );
+      return { allowed: true };
+    } catch (err) {
+      if (isClosetAccessRevokedError(err)) {
+        return { allowed: false, status: 403, body: { error: err.message, code: err.code } };
+      }
+      throw err;
+    }
+  }
+
+  async function checkPackingReplayAccess({ req, body }) {
+    const storedCloset =
+      typeof body?.list?.closet_owner === 'string' ? body.list.closet_owner.trim() : '';
+    const listId = Number(body?.list?.id);
+    if (storedCloset) {
+      const storedCheck = await checkPackingClosetRead(req, storedCloset);
+      if (!storedCheck.allowed) return storedCheck;
+    }
+    if (!Number.isSafeInteger(listId) || listId <= 0) {
+      return {
+        allowed: false,
+        status: 403,
+        body: { error: '다른 사용자의 패킹 리스트에는 접근할 수 없습니다.' },
+      };
+    }
+    const row = await db.prepare('SELECT id, closet_owner FROM packing_lists WHERE id = ?').get(listId);
+    if (!row) {
+      return {
+        allowed: false,
+        status: 404,
+        body: { error: '패킹 리스트를 찾을 수 없습니다.' },
+      };
+    }
+    const listCloset = String(row.closet_owner || '');
+    const liveCheck = await checkPackingClosetRead(req, listCloset);
+    if (!liveCheck.allowed) return liveCheck;
+
+    const rawItems = Array.isArray(body?.list?.items) ? body.list.items : [];
+    const garmentIds = Array.from(
+      new Set(
+        rawItems
+          .map((it) => Number(it?.garment_id))
+          .filter((gid) => Number.isSafeInteger(gid) && gid > 0)
+      )
+    );
+    if (garmentIds.length > 0) {
+      const placeholders = garmentIds.map(() => '?').join(', ');
+      const gRows = await db
+        .prepare(`SELECT id, closet_owner FROM garments WHERE id IN (${placeholders})`)
+        .all(...garmentIds);
+      const foundIds = new Set();
+      const extraClosets = new Set();
+      for (const g of gRows) {
+        foundIds.add(Number(g.id));
+        const gOwner = String(g.closet_owner || '');
+        if (gOwner && gOwner !== listCloset && gOwner !== storedCloset) {
+          extraClosets.add(gOwner);
+        }
+      }
+      if (garmentIds.some((gid) => !foundIds.has(gid))) {
+        return {
+          allowed: false,
+          status: 404,
+          body: { error: '아이템을 찾을 수 없습니다.' },
+        };
+      }
+      for (const extraCloset of extraClosets) {
+        const gCheck = await checkPackingClosetRead(req, extraCloset);
+        if (!gCheck.allowed) return gCheck;
+      }
+    }
+    return { allowed: true };
+  }
+
   router.post(
     '/packing-lists',
     requireStrictUserAuth,
     requirePermission('packing:write'),
-    createIdempotencyMiddleware(db, 'POST /packing-lists'),
+    createIdempotencyMiddleware(db, 'POST /packing-lists', {
+      checkReplayAccess: checkPackingReplayAccess,
+    }),
     async (req, res) => {
       if (!enforcePackingWriteRateLimit(req, res)) return;
       const {
