@@ -923,7 +923,7 @@ test('reviewer point 1: CalendarView shows error toast, keeps drawer open, and s
     calendarSrc,
     /outfitsCheckedCloset === savedClosetOwner \|\| !hasDemoOutfitOnlyWearLogs\(savedClosetOwner\)/
   );
-  assert.match(calendarSrc, /!outRes\?\._fromOfflineCache \? activeCloset \|\| 'sample' : ''/);
+  assert.match(calendarSrc, /const targetCloset = activeCloset \|\| 'sample';[\s\S]*!outRes\?\._fromOfflineCache \? targetCloset : ''/);
 });
 
 test('reviewer point 3: scope check ignores mismatched member/closet saves and shared closet omits numbers', () => {

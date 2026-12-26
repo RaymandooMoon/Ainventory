@@ -57,9 +57,15 @@ import {
   ALL_INACTIVE_OUTFIT_EN,
   ALL_INACTIVE_OUTFIT_KO,
   buildCalendarGarmentMap,
+  filterCalendarLogsForCloset,
   formatIsoDateLocal,
+  getCalendarMonthRangeByKey,
+  getVisibleCalendarRange,
   isUsableLiveWeather,
+  mergeCalendarLogsById,
+  mergeReloadedCalendarLogs,
   resolveEntryItems,
+  shouldFetchOlderCalendarRange,
   shiftIsoDate,
   shiftIsoMonth,
   resolveEntryTitle,
@@ -132,6 +138,20 @@ export default function CalendarView({
   const [outfitsCheckedCloset, setOutfitsCheckedCloset] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [baseMeta, setBaseMeta] = useState(
+    /** @type {{ scopeKey: string, truncated: boolean, oldestDate: string | null }} */ ({
+      scopeKey: '',
+      truncated: false,
+      oldestDate: null,
+    })
+  );
+  const [rangeLoading, setRangeLoading] = useState(
+    /** @type {{ scopeKey: string, monthKey: string } | null} */ (null)
+  );
+  const [rangeError, setRangeError] = useState(
+    /** @type {{ scopeKey: string, monthKey: string } | null} */ (null)
+  );
+  const [rangeRetryNonce, setRangeRetryNonce] = useState(0);
   // 저장 창이 열려 있으면 알림 캡슐이 창 뒤에 가려집니다. 실패는 창 안에 적습니다.
   const [drawerError, setDrawerError] = useState('');
 
@@ -150,6 +170,12 @@ export default function CalendarView({
   const [economyState, setEconomyState] = useState(() => loadStoredEconomyState());
 
   const reloadSeqRef = useRef(0);
+  const activeScopeKeyRef = useRef('');
+  const logsScopeKeyRef = useRef('');
+  const logsRef = useRef(/** @type {any[]} */ ([]));
+  const loadedMonthsByScopeRef = useRef(/** @type {Map<string, Set<string>>} */ (new Map()));
+  const inFlightRangesRef = useRef(/** @type {Map<string, number>} */ (new Map()));
+  const rangeSeqRef = useRef(0);
   const icsRevokeTimerRef = useRef(null);
   const attendanceClaimPendingRef = useRef(false);
   const economyHydrationRef = useRef(Promise.resolve());
@@ -353,63 +379,210 @@ export default function CalendarView({
 
   // The shared site demo account keeps its wear calendar in this browser only.
   const browserOnlyCalendar = isSiteDemoUser(user);
+  const memberScope = isMemberAccount
+    ? String(user?.id ?? '').trim()
+    : browserOnlyCalendar
+      ? 'site_demo'
+      : 'sample';
+  const calendarScopeKey = `${memberScope}:${activeCloset || 'sample'}`;
+  const visibleRange = useMemo(
+    () => getVisibleCalendarRange(cursorDate, 'month'),
+    [cursorDate]
+  );
 
-  const fetchCalendarData = useCallback(async () => {
-    const q = encodeURIComponent(activeCloset || 'sample');
-    const [calRes, outRes, weatherRes] = await Promise.all([
-      browserOnlyCalendar
-        ? Promise.resolve({ logs: listDemoCalendarLogs(activeCloset || 'sample') })
-        : apiFetch(`/calendar?closet=${q}`),
-      apiFetch(`/outfits?closet=${q}`),
-      apiFetch(`/weather/recommendations?closet=${q}&day_target=today&weather_only=1`).catch(() => null),
-    ]);
-    return {
-      nextLogs: calRes.logs || [],
-      nextOutfits: outRes.outfits || [],
-      nextOutfitsCheckedCloset:
-        Array.isArray(outRes?.outfits) && !outRes?._fromOfflineCache ? activeCloset || 'sample' : '',
-      nextWeather: weatherRes?.weather || null,
-    };
-  }, [activeCloset, browserOnlyCalendar]);
+  useEffect(() => {
+    activeScopeKeyRef.current = calendarScopeKey;
+    if (logsScopeKeyRef.current !== calendarScopeKey) {
+      logsScopeKeyRef.current = calendarScopeKey;
+      logsRef.current = [];
+      setLogs([]);
+      setRangeLoading(null);
+      setRangeError(null);
+      inFlightRangesRef.current.clear();
+    }
+  }, [calendarScopeKey]);
 
-  const reloadCalendar = useCallback(async () => {
-    const seq = ++reloadSeqRef.current;
-    try {
-      const { nextLogs, nextOutfits, nextOutfitsCheckedCloset, nextWeather } = await fetchCalendarData();
-      if (seq === reloadSeqRef.current) {
-        setLogs(nextLogs);
-        setOutfits(nextOutfits);
-        setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
-        const usableWeather = isUsableLiveWeather(nextWeather) ? nextWeather : null;
-        setLiveWeather(usableWeather);
-        if (usableWeather) {
-          syncLiveWeatherSurface(usableWeather);
+  const fetchCalendarData = useCallback(
+    async ({ deletedLogId = null } = {}) => {
+      const targetCloset = activeCloset || 'sample';
+      const scopeKey = calendarScopeKey;
+      const q = encodeURIComponent(targetCloset);
+      const loadedSet = browserOnlyCalendar
+        ? null
+        : loadedMonthsByScopeRef.current.get(scopeKey);
+      const openRanges = loadedSet
+        ? Array.from(loadedSet)
+            .map((key) => getCalendarMonthRangeByKey(key))
+            .filter(Boolean)
+        : [];
+      const prevLogsForScope =
+        logsScopeKeyRef.current === scopeKey ? logsRef.current : [];
+
+      const [calRes, outRes, weatherRes, rangeResults] = await Promise.all([
+        browserOnlyCalendar
+          ? Promise.resolve({
+              logs: listDemoCalendarLogs(targetCloset),
+              truncated: false,
+              oldestDate: null,
+            })
+          : apiFetch(`/calendar?closet=${q}`),
+        apiFetch(`/outfits?closet=${q}`),
+        apiFetch(`/weather/recommendations?closet=${q}&day_target=today&weather_only=1`).catch(
+          () => null
+        ),
+        openRanges.length > 0
+          ? Promise.all(
+              openRanges.map((range) =>
+                apiFetch(`/calendar?closet=${q}&from=${range.from}&to=${range.to}`)
+                  .then((res) => {
+                    const rawRows = Array.isArray(res?.logs) ? res.logs : [];
+                    const filteredRows = filterCalendarLogsForCloset(rawRows, targetCloset);
+                    // Drop responses that belong entirely to another closet.
+                    if (rawRows.length > 0 && filteredRows.length === 0) {
+                      return {
+                        monthKey: range.monthKey,
+                        from: range.from,
+                        to: range.to,
+                        ok: false,
+                        logs: [],
+                      };
+                    }
+                    return {
+                      monthKey: range.monthKey,
+                      from: range.from,
+                      to: range.to,
+                      ok: true,
+                      logs: filteredRows,
+                    };
+                  })
+                  .catch(() => ({
+                    monthKey: range.monthKey,
+                    from: range.from,
+                    to: range.to,
+                    ok: false,
+                    logs: [],
+                  }))
+              )
+            )
+          : Promise.resolve([]),
+      ]);
+
+      const rawBaseLogs = Array.isArray(calRes?.logs) ? calRes.logs : [];
+      const nextLogs = browserOnlyCalendar
+        ? rawBaseLogs
+        : mergeReloadedCalendarLogs({
+            baseLogs: rawBaseLogs,
+            rangeResults,
+            previousLogs: prevLogsForScope,
+            deletedLogId,
+            expectedCloset: targetCloset,
+          });
+      const nextTruncated = !browserOnlyCalendar && calRes?.truncated === true;
+      const nextOldestDate =
+        !browserOnlyCalendar && typeof calRes?.oldestDate === 'string' && calRes.oldestDate
+          ? calRes.oldestDate.slice(0, 10)
+          : null;
+      const isBaseFromOfflineCache = Boolean(
+        calRes && '_fromOfflineCache' in calRes && calRes._fromOfflineCache
+      );
+      return {
+        scopeKey,
+        nextLogs,
+        nextTruncated,
+        nextOldestDate,
+        shouldClearLoadedMonths:
+          !browserOnlyCalendar && !isBaseFromOfflineCache && calRes?.truncated === false,
+        nextOutfits: outRes.outfits || [],
+        nextOutfitsCheckedCloset:
+          Array.isArray(outRes?.outfits) && !outRes?._fromOfflineCache ? targetCloset : '',
+        nextWeather: weatherRes?.weather || null,
+      };
+    },
+    [activeCloset, browserOnlyCalendar, calendarScopeKey]
+  );
+
+  const reloadCalendar = useCallback(
+    async ({ deletedLogId = null } = {}) => {
+      const seq = ++reloadSeqRef.current;
+      inFlightRangesRef.current.clear();
+      setRangeLoading(null);
+      try {
+        const {
+          scopeKey,
+          nextLogs,
+          nextTruncated,
+          nextOldestDate,
+          shouldClearLoadedMonths,
+          nextOutfits,
+          nextOutfitsCheckedCloset,
+          nextWeather,
+        } = await fetchCalendarData({ deletedLogId });
+        if (seq === reloadSeqRef.current && activeScopeKeyRef.current === scopeKey) {
+          if (shouldClearLoadedMonths) {
+            loadedMonthsByScopeRef.current.delete(scopeKey);
+          }
+          logsScopeKeyRef.current = scopeKey;
+          logsRef.current = nextLogs;
+          setLogs(nextLogs);
+          setBaseMeta({ scopeKey, truncated: nextTruncated, oldestDate: nextOldestDate });
+          setOutfits(nextOutfits);
+          setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
+          const usableWeather = isUsableLiveWeather(nextWeather) ? nextWeather : null;
+          setLiveWeather(usableWeather);
+          if (usableWeather) {
+            syncLiveWeatherSurface(usableWeather);
+          }
+        }
+        return nextLogs;
+      } catch (err) {
+        if (seq === reloadSeqRef.current) {
+          showToast?.(
+            localizeApiMessage(err?.message, lang) ||
+              tx(lang, '캘린더를 불러오지 못했습니다.', 'Failed to load calendar.')
+          );
+        }
+        return [];
+      } finally {
+        if (seq === reloadSeqRef.current) {
+          setLoading(false);
         }
       }
-      return nextLogs;
-    } catch (err) {
-      if (seq === reloadSeqRef.current) {
-        showToast?.(
-          localizeApiMessage(err?.message, lang) ||
-            tx(lang, '캘린더를 불러오지 못했습니다.', 'Failed to load calendar.')
-        );
-      }
-      return [];
-    } finally {
-      if (seq === reloadSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [fetchCalendarData, lang, showToast]);
+    },
+    [fetchCalendarData, lang, showToast]
+  );
 
   useEffect(() => {
     let cancelled = false;
+    activeScopeKeyRef.current = calendarScopeKey;
     const seq = ++reloadSeqRef.current;
+    inFlightRangesRef.current.clear();
+    setRangeLoading(null);
     (async () => {
       try {
-        const { nextLogs, nextOutfits, nextOutfitsCheckedCloset, nextWeather } = await fetchCalendarData();
-        if (cancelled || seq !== reloadSeqRef.current) return;
+        const {
+          scopeKey,
+          nextLogs,
+          nextTruncated,
+          nextOldestDate,
+          shouldClearLoadedMonths,
+          nextOutfits,
+          nextOutfitsCheckedCloset,
+          nextWeather,
+        } = await fetchCalendarData();
+        if (
+          cancelled ||
+          seq !== reloadSeqRef.current ||
+          activeScopeKeyRef.current !== scopeKey
+        ) {
+          return;
+        }
+        if (shouldClearLoadedMonths) {
+          loadedMonthsByScopeRef.current.delete(scopeKey);
+        }
+        logsScopeKeyRef.current = scopeKey;
+        logsRef.current = nextLogs;
         setLogs(nextLogs);
+        setBaseMeta({ scopeKey, truncated: nextTruncated, oldestDate: nextOldestDate });
         setOutfits(nextOutfits);
         setOutfitsCheckedCloset(nextOutfitsCheckedCloset);
         setLiveWeather(isUsableLiveWeather(nextWeather) ? nextWeather : null);
@@ -429,7 +602,99 @@ export default function CalendarView({
     return () => {
       cancelled = true;
     };
-  }, [fetchCalendarData, refreshKey, lang, showToast]);
+  }, [fetchCalendarData, calendarScopeKey, refreshKey, lang, showToast]);
+
+  useEffect(() => {
+    if (browserOnlyCalendar || loading) return;
+    const scopeKey = calendarScopeKey;
+    const targetCloset = activeCloset || 'sample';
+    if (baseMeta.scopeKey !== scopeKey) return;
+    if (
+      rangeError &&
+      rangeError.scopeKey === scopeKey &&
+      rangeError.monthKey === visibleRange.monthKey
+    ) {
+      return;
+    }
+    const loadedSet = loadedMonthsByScopeRef.current.get(scopeKey);
+    if (
+      !shouldFetchOlderCalendarRange({
+        browserOnly: browserOnlyCalendar,
+        loading,
+        truncated: baseMeta.truncated,
+        oldestDate: baseMeta.oldestDate,
+        rangeFrom: visibleRange.from,
+        monthKey: visibleRange.monthKey,
+        loadedMonthKeys: loadedSet,
+      })
+    ) {
+      return;
+    }
+    const inFlightKey = `${scopeKey}:${visibleRange.monthKey}`;
+    if (inFlightRangesRef.current.has(inFlightKey)) return;
+
+    const reqReloadSeq = reloadSeqRef.current;
+    const reqSeq = ++rangeSeqRef.current;
+    const reqMonthKey = visibleRange.monthKey;
+    const reqFrom = visibleRange.from;
+    const reqTo = visibleRange.to;
+    inFlightRangesRef.current.set(inFlightKey, reqSeq);
+    setRangeError((prev) =>
+      prev && prev.scopeKey === scopeKey && prev.monthKey === reqMonthKey ? null : prev
+    );
+    setRangeLoading({ scopeKey, monthKey: reqMonthKey });
+
+    const q = encodeURIComponent(targetCloset);
+    apiFetch(`/calendar?closet=${q}&from=${reqFrom}&to=${reqTo}`)
+      .then((res) => {
+        if (activeScopeKeyRef.current !== scopeKey || reloadSeqRef.current !== reqReloadSeq) {
+          return;
+        }
+        const rawRows = Array.isArray(res?.logs) ? res.logs : [];
+        const filtered = filterCalendarLogsForCloset(rawRows, targetCloset);
+        if (rawRows.length > 0 && filtered.length === 0) {
+          setRangeError({ scopeKey, monthKey: reqMonthKey });
+          return;
+        }
+        const merged = mergeCalendarLogsById(logsRef.current, filtered);
+        logsScopeKeyRef.current = scopeKey;
+        logsRef.current = merged;
+        setLogs(merged);
+        let nextLoaded = loadedMonthsByScopeRef.current.get(scopeKey);
+        if (!nextLoaded) {
+          nextLoaded = new Set();
+          loadedMonthsByScopeRef.current.set(scopeKey, nextLoaded);
+        }
+        nextLoaded.add(reqMonthKey);
+      })
+      .catch(() => {
+        if (activeScopeKeyRef.current !== scopeKey || reloadSeqRef.current !== reqReloadSeq) {
+          return;
+        }
+        setRangeError({ scopeKey, monthKey: reqMonthKey });
+      })
+      .finally(() => {
+        if (inFlightRangesRef.current.get(inFlightKey) === reqSeq) {
+          inFlightRangesRef.current.delete(inFlightKey);
+        }
+        if (activeScopeKeyRef.current === scopeKey && reloadSeqRef.current === reqReloadSeq) {
+          setRangeLoading((prev) =>
+            prev && prev.scopeKey === scopeKey && prev.monthKey === reqMonthKey ? null : prev
+          );
+        }
+      });
+  }, [
+    browserOnlyCalendar,
+    loading,
+    calendarScopeKey,
+    activeCloset,
+    baseMeta,
+    visibleRange.monthKey,
+    visibleRange.from,
+    visibleRange.to,
+    rangeError,
+    rangeRetryNonce,
+  ]);
 
   const needsOwnGarments = Boolean(
     garmentsCloset && activeCloset && garmentsCloset !== activeCloset
@@ -860,7 +1125,7 @@ export default function CalendarView({
         await apiFetch(`/calendar/${logId}`, { method: 'DELETE' });
       }
       triggerHaptic('selection');
-      const nextLogs = await reloadCalendar();
+      const nextLogs = await reloadCalendar({ deletedLogId: logId });
       onClosetUpdated?.();
       const remainingForDay = nextLogs.filter(
         (l) => String(l.worn_date || '').slice(0, 10) === selectedDate
@@ -1091,21 +1356,66 @@ export default function CalendarView({
           ))}
         </div>
       ) : (
-        <CalendarLookbookGrid
-          logs={logs}
-          outfits={outfits}
-          garmentMap={garmentMap}
-          lang={lang}
-          viewMode={viewMode}
-          onChangeViewMode={setViewMode}
-          cursorDate={cursorDate}
-          selectedDate={selectedDate}
-          todayStr={todayStr}
-          attendanceDates={economyState.attendanceDates}
-          onNavigatePeriod={handleNavigatePeriod}
-          onJumpToday={handleJumpToday}
-          onSelectDate={handleSelectDate}
-        />
+        <>
+          {!browserOnlyCalendar &&
+            rangeLoading &&
+            rangeLoading.scopeKey === calendarScopeKey &&
+            rangeLoading.monthKey === visibleRange.monthKey && (
+              <p
+                className="cal-ed-future-hint"
+                role="status"
+                data-calendar-range-loading="true"
+                style={{ marginBottom: 8 }}
+              >
+                {tx(lang, '이 달의 기록을 불러오는 중이에요.', "Loading this month's records...")}
+              </p>
+            )}
+          {!browserOnlyCalendar &&
+            rangeError &&
+            rangeError.scopeKey === calendarScopeKey &&
+            rangeError.monthKey === visibleRange.monthKey && (
+              <div
+                role="status"
+                data-calendar-range-error="true"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  marginBottom: 8,
+                }}
+              >
+                <p className="cal-ed-future-hint" style={{ margin: 0 }}>
+                  {tx(lang, '이 달의 기록을 불러오지 못했어요.', "Could not load this month's records.")}{' '}
+                </p>
+                <button
+                  type="button"
+                  className="cal-ed-export-btn"
+                  onClick={() => {
+                    setRangeError(null);
+                    setRangeRetryNonce((n) => n + 1);
+                  }}
+                >
+                  {tx(lang, '다시 시도', 'Try again')}
+                </button>
+              </div>
+            )}
+          <CalendarLookbookGrid
+            logs={logs}
+            outfits={outfits}
+            garmentMap={garmentMap}
+            lang={lang}
+            viewMode={viewMode}
+            onChangeViewMode={setViewMode}
+            cursorDate={cursorDate}
+            selectedDate={selectedDate}
+            todayStr={todayStr}
+            attendanceDates={economyState.attendanceDates}
+            onNavigatePeriod={handleNavigatePeriod}
+            onJumpToday={handleJumpToday}
+            onSelectDate={handleSelectDate}
+          />
+        </>
       )}
 
       <CalendarSlideOverDrawer
