@@ -3,13 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  backendFromKeys,
+  backendFromEvidence,
+  backendLabel,
+  comparisonLine,
+  createEmptyRunState,
   diffPixels,
   formatResultLine,
+  formatResultLineForState,
+  isFallbackAdapter,
   median,
   pickOrder,
   ratioText,
   reasonText,
+  type CutoutRunState,
+  type WaySummaryOk,
 } from '../../site/cutout-speed/cutoutSpeedStats.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..');
@@ -43,43 +50,79 @@ describe('cutoutSpeedStats pure helpers', () => {
     assert.deepEqual(pickOrder(3), ['gpu', 'cpu']);
   });
 
-  it('infers actual backend from progress keys and adapter availability', () => {
+  it('infers actual backend from GPUQueue submit evidence and fallback flag', () => {
+    assert.equal(backendFromEvidence({ gpuSubmits: 12, fallback: false }), 'webgpu');
+    assert.equal(backendFromEvidence({ gpuSubmits: 4, fallback: true }), 'webgpu-software');
+    assert.equal(backendFromEvidence({ gpuSubmits: 0, fallback: false }), 'wasm');
+    assert.equal(backendFromEvidence({ gpuSubmits: 0, fallback: true }), 'wasm');
+
+    assert.equal(backendLabel('webgpu'), 'WebGPU');
+    assert.equal(backendLabel('webgpu-software'), 'WebGPU(소프트웨어)');
+    assert.equal(backendLabel('wasm'), 'CPU(WASM)');
+
+    assert.equal(isFallbackAdapter({ isFallbackAdapter: true }), true);
+    assert.equal(isFallbackAdapter({ infoIsFallbackAdapter: true }), true);
+    assert.equal(isFallbackAdapter({ description: 'SwiftShader Device' }), true);
+    assert.equal(isFallbackAdapter({ vendor: 'mesa', architecture: 'llvmpipe' }), true);
+    assert.equal(isFallbackAdapter({ description: 'Software Rasterizer' }), true);
+    assert.equal(isFallbackAdapter({ description: 'Microsoft Basic Render Driver' }), true);
+    assert.equal(isFallbackAdapter({ vendor: 'apple', architecture: 'metal-3' }), false);
+  });
+
+  it('shows ratio only when CPU ran on wasm and GPU ran on real WebGPU', () => {
+    const adapter = {
+      available: true,
+      shaderF16: true,
+      fallback: false,
+      vendor: 'apple',
+      architecture: 'metal-3',
+    };
+    const makeOk = (
+      way: 'cpu' | 'gpu',
+      backend: 'webgpu' | 'webgpu-software' | 'wasm',
+      runsMs: [number, number, number],
+      gpuSubmits: number
+    ): WaySummaryOk => ({
+      ok: true,
+      way,
+      prepMs: 3000,
+      bytes: 90 * 1024 * 1024,
+      firstMs: 2500,
+      runsMs,
+      backend,
+      gpuSubmits,
+      adapter,
+    });
+
     assert.equal(
-      backendFromKeys(
-        ['fetch:/onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm', 'fetch:/models/isnet_fp16'],
-        true
+      comparisonLine(
+        makeOk('cpu', 'wasm', [2000, 2000, 2000], 0),
+        makeOk('gpu', 'webgpu', [800, 800, 800], 10)
       ),
-      'webgpu'
+      'WebGPU가 2.5배 빨라요'
     );
     assert.equal(
-      backendFromKeys(
-        ['fetch:/onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm', 'fetch:/models/isnet_fp16'],
-        true,
-        'gpu'
+      comparisonLine(
+        makeOk('cpu', 'wasm', [2000, 2000, 2000], 0),
+        makeOk('gpu', 'wasm', [1900, 1900, 1900], 0)
       ),
-      'webgpu'
+      'WebGPU로 처리되지 않아 속도를 비교하지 않아요.'
     );
     assert.equal(
-      backendFromKeys(
-        ['fetch:/onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm', 'fetch:/models/isnet_fp16'],
-        false,
-        'gpu'
+      comparisonLine(
+        makeOk('cpu', 'wasm', [2000, 2000, 2000], 0),
+        makeOk('gpu', 'webgpu-software', [5000, 5000, 5000], 8)
       ),
-      'wasm'
+      'WebGPU로 처리되지 않아 속도를 비교하지 않아요.'
     );
     assert.equal(
-      backendFromKeys(
-        ['fetch:/onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm', 'fetch:/models/isnet_fp16'],
-        true,
-        'cpu'
+      comparisonLine(
+        makeOk('cpu', 'webgpu', [2000, 2000, 2000], 3),
+        makeOk('gpu', 'webgpu', [800, 800, 800], 10)
       ),
-      'wasm'
+      'WebGPU로 처리되지 않아 속도를 비교하지 않아요.'
     );
-    assert.equal(
-      backendFromKeys(['fetch:/onnxruntime-web/ort-wasm-simd-threaded.wasm'], true, 'gpu'),
-      'wasm'
-    );
-    assert.equal(backendFromKeys(['fetch:/models/isnet_fp16'], true), 'unknown');
+    assert.equal(comparisonLine(makeOk('cpu', 'wasm', [2000, 2000, 2000], 0), undefined), null);
   });
 
   it('computes premultiplied RGBA pixel differences over threshold 24', () => {
@@ -131,6 +174,7 @@ describe('cutoutSpeedStats pure helpers', () => {
       adapter: {
         available: true,
         shaderF16: true,
+        fallback: false,
         vendor: 'apple',
         architecture: 'metal-3',
       },
@@ -147,7 +191,14 @@ describe('cutoutSpeedStats pure helpers', () => {
           firstMs: 3100,
           runsMs: [2200, 2100, 2300],
           backend: 'wasm',
-          adapter: { available: true, shaderF16: true, vendor: 'apple', architecture: 'metal-3' },
+          gpuSubmits: 0,
+          adapter: {
+            available: true,
+            shaderF16: true,
+            fallback: false,
+            vendor: 'apple',
+            architecture: 'metal-3',
+          },
         },
         gpu: {
           ok: false,
@@ -172,9 +223,84 @@ describe('cutoutSpeedStats pure helpers', () => {
     assert.match(line, /gpu:fail\(gpu-lost@first\)/);
     assert.match(line, /diff=na/);
   });
+
+  it('uses the photo stored in the run state even after another photo is selected', () => {
+    const adapter = {
+      available: true,
+      shaderF16: true,
+      fallback: false,
+      vendor: 'apple',
+      architecture: 'metal-3',
+    };
+    const runState: CutoutRunState = {
+      photo: { label: '베이지 트렌치', width: 1200, height: 1600 },
+      order: ['cpu', 'gpu'],
+      results: {
+        cpu: {
+          ok: true,
+          way: 'cpu',
+          prepMs: 4000,
+          bytes: 90 * 1024 * 1024,
+          firstMs: 3000,
+          runsMs: [2000, 2100, 2200],
+          backend: 'wasm',
+          gpuSubmits: 0,
+          adapter,
+        },
+        gpu: {
+          ok: true,
+          way: 'gpu',
+          prepMs: 4500,
+          bytes: 90 * 1024 * 1024,
+          firstMs: 1200,
+          runsMs: [800, 820, 810],
+          backend: 'webgpu',
+          gpuSubmits: 18,
+          adapter,
+        },
+      },
+      diffPercent: 1.25,
+    };
+
+    const line = formatResultLineForState(runState, {
+      timestamp: '2026-12-26 23:00',
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+      cores: 8,
+      crossOriginIsolated: false,
+      adapter,
+    });
+
+    assert.match(line, /photo=베이지 트렌치 1200x1600/);
+    assert.match(line, /gpu:first=1200ms,med=810ms,backend=webgpu,submits=18,mb=90\.0,prep=4\.5s/);
+    assert.match(line, /diff=1\.25%/);
+
+    const cleared = createEmptyRunState();
+    assert.equal(cleared.photo, null);
+    assert.deepEqual(cleared.results, {});
+    assert.equal(cleared.diffPercent, null);
+  });
 });
 
 describe('cutout-speed static privacy and build configuration', () => {
+  it('removes file-name backend guessing from cutout-speed source files', () => {
+    const marker = `.${'jsep'}`;
+    for (const file of [
+      'site/cutout-speed/cutoutSpeedStats.ts',
+      'site/cutout-speed/runner.ts',
+      'site/cutout-speed/main.ts',
+      'site/cutout-speed/index.html',
+      'site/cutout-speed/runner.html',
+    ]) {
+      const content = readRepoFile(file).toLowerCase();
+      assert.equal(content.includes(marker), false, `${file} must not contain ${marker}`);
+      assert.equal(
+        content.includes('backendfromkeys'),
+        false,
+        `${file} must not reference backendFromKeys`
+      );
+    }
+  });
   it('marks both html files with noindex, nofollow, noarchive', () => {
     for (const file of ['site/cutout-speed/index.html', 'site/cutout-speed/runner.html']) {
       const html = readRepoFile(file);

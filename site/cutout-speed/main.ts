@@ -1,15 +1,18 @@
 import {
+  backendLabel,
+  comparisonLine,
+  createEmptyRunState,
   diffPixels,
   formatBytesMb,
   formatMs,
-  formatResultLine,
+  formatResultLineForState,
   formatSeconds,
   median,
   pickOrder,
-  ratioText,
   reasonText,
   type AdapterProbe,
   type BackendKind,
+  type CutoutRunState,
   type CutoutWay,
   type FailureReason,
   type WaySummary,
@@ -60,6 +63,7 @@ interface RunnerOkMessage {
   firstMs: number;
   runsMs: [number, number, number];
   backend: BackendKind;
+  gpuSubmits: number;
   adapter: AdapterProbe;
   blob: Blob;
 }
@@ -105,6 +109,7 @@ const resultSectionEl = getEl<HTMLElement>('result-section');
 const ratioLineEl = getEl<HTMLParagraphElement>('ratio-line');
 const orderLineEl = getEl<HTMLParagraphElement>('order-line');
 const resultTbodyEl = getEl<HTMLTableSectionElement>('result-tbody');
+const webgpuNoteEl = getEl<HTMLParagraphElement>('webgpu-note');
 const previewsWrapEl = getEl<HTMLElement>('previews-wrap');
 const cpuImgEl = getEl<HTMLImageElement>('cpu-img');
 const gpuImgEl = getEl<HTMLImageElement>('gpu-img');
@@ -128,19 +133,13 @@ let selectedSource:
 };
 let preparedPhoto: PreparedPhoto | null = null;
 let lastOrder: [CutoutWay, CutoutWay] = ['cpu', 'gpu'];
-let lastDiffPercent: number | null = null;
+let runState: CutoutRunState = createEmptyRunState();
 let realDownloadBytes = 0;
 let wayResults: Partial<Record<CutoutWay, StoredWayResult>> = {};
 let activeUrls: Partial<Record<CutoutWay, string>> = {};
 
 function wayLabel(way: CutoutWay): string {
   return way === 'gpu' ? 'WebGPU' : 'CPU';
-}
-
-function backendLabel(backend: BackendKind): string {
-  if (backend === 'webgpu') return 'WebGPU';
-  if (backend === 'wasm') return 'WASM(CPU)';
-  return '확인 안 됨';
 }
 
 function stageLabel(stage: string): string {
@@ -345,10 +344,39 @@ function setControlsBusy(busy: boolean): void {
   progressBoxEl.classList.toggle('hidden', !busy);
 }
 
+function clearResultsStateAndUI(): void {
+  revokePreviewUrl('cpu');
+  revokePreviewUrl('gpu');
+  wayResults = {};
+  runState = createEmptyRunState();
+  resultTbodyEl.textContent = '';
+  ratioLineEl.textContent = '';
+  ratioLineEl.classList.add('hidden');
+  orderLineEl.textContent = '';
+  webgpuNoteEl.classList.add('hidden');
+  cpuImgEl.removeAttribute('src');
+  cpuImgEl.classList.add('hidden');
+  gpuImgEl.removeAttribute('src');
+  gpuImgEl.classList.add('hidden');
+  previewsWrapEl.classList.add('hidden');
+  const diffCtx = diffCanvasEl.getContext('2d');
+  if (diffCtx) {
+    diffCtx.clearRect(0, 0, diffCanvasEl.width, diffCanvasEl.height);
+  }
+  diffCaptionEl.textContent = '';
+  diffFigureEl.classList.add('hidden');
+  errorBoxEl.textContent = '';
+  errorBoxEl.classList.add('hidden');
+  copyStatusEl.textContent = '';
+  copyFallbackEl.value = '';
+  copyFallbackEl.classList.add('hidden');
+  resultSectionEl.classList.add('hidden');
+}
+
 function showErrors(): void {
   const messages: string[] = [];
-  for (const way of lastOrder) {
-    const res = wayResults[way]?.summary;
+  for (const way of runState.order) {
+    const res = runState.results[way];
     if (res && !res.ok) {
       messages.push(`${wayLabel(way)}: ${reasonText(res.reason)}`);
     }
@@ -370,10 +398,11 @@ function addCell(row: HTMLTableRowElement, label: string, text: string): void {
 }
 
 async function renderDiffIfReady(): Promise<void> {
+  const currentRun = runState;
   const cpuBlob = wayResults.cpu?.blob ?? null;
   const gpuBlob = wayResults.gpu?.blob ?? null;
   if (!cpuBlob || !gpuBlob) {
-    lastDiffPercent = null;
+    currentRun.diffPercent = null;
     diffFigureEl.classList.add('hidden');
     return;
   }
@@ -383,13 +412,14 @@ async function renderDiffIfReady(): Promise<void> {
     decodeToCanvas(gpuBlob, 'contain', DIFF_SIZE),
   ]);
   try {
+    if (runState !== currentRun) return;
     const ctxA = a.canvas.getContext('2d', { willReadFrequently: true });
     const ctxB = b.canvas.getContext('2d', { willReadFrequently: true });
     if (!ctxA || !ctxB) return;
     const dataA = ctxA.getImageData(0, 0, DIFF_SIZE, DIFF_SIZE);
     const dataB = ctxB.getImageData(0, 0, DIFF_SIZE, DIFF_SIZE);
     const diff = diffPixels(dataA.data, dataB.data, DIFF_THRESHOLD);
-    lastDiffPercent = diff.percent;
+    currentRun.diffPercent = diff.percent;
 
     diffCanvasEl.width = DIFF_SIZE;
     diffCanvasEl.height = DIFF_SIZE;
@@ -418,18 +448,20 @@ function updateDownloadNotice(): void {
 }
 
 async function renderResults(): Promise<void> {
-  const hasAny = Boolean(wayResults.cpu || wayResults.gpu);
+  const hasAny = Boolean(runState.results.cpu || runState.results.gpu);
   resultSectionEl.classList.toggle('hidden', !hasAny);
   if (!hasAny) return;
 
-  orderLineEl.textContent = `실행 순서: ${wayLabel(lastOrder[0])} → ${wayLabel(lastOrder[1])}`;
+  const photoNote = runState.photo
+    ? `사진: ${runState.photo.label} (${runState.photo.width} x ${runState.photo.height}px) · `
+    : '';
+  orderLineEl.textContent = `${photoNote}실행 순서: ${wayLabel(runState.order[0])} → ${wayLabel(runState.order[1])}`;
   resultTbodyEl.textContent = '';
 
-  for (const way of lastOrder) {
-    const entry = wayResults[way];
-    if (!entry) continue;
+  for (const way of runState.order) {
+    const summary = runState.results[way];
+    if (!summary) continue;
     const tr = document.createElement('tr');
-    const summary = entry.summary;
     addCell(tr, '방식', wayLabel(way));
     if (summary.ok) {
       const med = median(summary.runsMs);
@@ -448,15 +480,20 @@ async function renderResults(): Promise<void> {
     resultTbodyEl.appendChild(tr);
   }
 
-  const cpu = wayResults.cpu?.summary;
-  const gpu = wayResults.gpu?.summary;
-  if (cpu?.ok && gpu?.ok) {
-    ratioLineEl.textContent = ratioText(median(cpu.runsMs), median(gpu.runsMs));
+  const cpu = runState.results.cpu;
+  const gpu = runState.results.gpu;
+  const line = comparisonLine(cpu, gpu);
+  if (line !== null) {
+    ratioLineEl.textContent = line;
     ratioLineEl.classList.remove('hidden');
   } else {
     ratioLineEl.classList.add('hidden');
     ratioLineEl.textContent = '';
   }
+  const hasRealWebGpu =
+    (cpu?.ok === true && cpu.backend === 'webgpu') ||
+    (gpu?.ok === true && gpu.backend === 'webgpu');
+  webgpuNoteEl.classList.toggle('hidden', !hasRealWebGpu);
 
   const hasCpuImg = Boolean(wayResults.cpu?.blob);
   const hasGpuImg = Boolean(wayResults.gpu?.blob);
@@ -590,6 +627,7 @@ function runWayInIframe(way: CutoutWay, image: Blob): Promise<StoredWayResult | 
               firstMs: data.firstMs,
               runsMs: data.runsMs,
               backend: data.backend,
+              gpuSubmits: data.gpuSubmits,
               adapter: data.adapter,
             },
             blob: data.blob,
@@ -628,11 +666,7 @@ async function startRun(waysToRun: readonly CutoutWay[], resetPrevious: boolean)
   crashBannerEl.classList.add('hidden');
 
   if (resetPrevious) {
-    revokePreviewUrl('cpu');
-    revokePreviewUrl('gpu');
-    wayResults = {};
-    lastDiffPercent = null;
-    void renderResults();
+    clearResultsStateAndUI();
   }
 
   setControlsBusy(true);
@@ -640,6 +674,12 @@ async function startRun(waysToRun: readonly CutoutWay[], resetPrevious: boolean)
 
   try {
     const photo = await prepareSelectedPhoto();
+    runState = {
+      photo: { label: photo.label, width: photo.width, height: photo.height },
+      order: [lastOrder[0], lastOrder[1]],
+      results: resetPrevious ? {} : { ...runState.results },
+      diffPercent: resetPrevious ? null : runState.diffPercent,
+    };
     for (let i = 0; i < waysToRun.length; i += 1) {
       const way = waysToRun[i];
       if (stopRequested) break;
@@ -650,6 +690,7 @@ async function startRun(waysToRun: readonly CutoutWay[], resetPrevious: boolean)
         break;
       }
       wayResults[way] = result;
+      runState.results[way] = result.summary;
       await renderResults();
       if (!stopRequested && i < waysToRun.length - 1) {
         await new Promise((r) => window.setTimeout(r, 150));
@@ -668,30 +709,20 @@ async function startRun(waysToRun: readonly CutoutWay[], resetPrevious: boolean)
 }
 
 function getBestAdapter(): AdapterProbe {
-  const gpuSummary = wayResults.gpu?.summary;
+  const gpuSummary = runState.results.gpu;
   if (gpuSummary?.ok) return gpuSummary.adapter;
-  const cpuSummary = wayResults.cpu?.summary;
+  const cpuSummary = runState.results.cpu;
   if (cpuSummary?.ok) return cpuSummary.adapter;
-  return { available: false, shaderF16: false, vendor: '', architecture: '' };
+  return { available: false, shaderF16: false, fallback: false, vendor: '', architecture: '' };
 }
 
 async function copyResults(): Promise<void> {
-  const photo = preparedPhoto;
-  const line = formatResultLine({
+  const line = formatResultLineForState(runState, {
     timestamp: formatLocalTimestamp(new Date()),
     userAgent: navigator.userAgent,
     cores: navigator.hardwareConcurrency || 0,
     crossOriginIsolated: Boolean(window.crossOriginIsolated),
     adapter: getBestAdapter(),
-    photoLabel: photo ? photo.label : selectedSource.kind === 'sample' ? selectedSource.label : '내 사진',
-    photoWidth: photo?.width ?? 0,
-    photoHeight: photo?.height ?? 0,
-    order: lastOrder,
-    results: {
-      cpu: wayResults.cpu?.summary,
-      gpu: wayResults.gpu?.summary,
-    },
-    diffPercent: lastDiffPercent,
   });
 
   copyFallbackEl.value = line;
@@ -715,8 +746,10 @@ for (const btn of sampleButtons) {
     const url = btn.dataset.sampleUrl;
     const label = btn.dataset.sampleLabel || '샘플 사진';
     if (!url) return;
+    if (selectedSource.kind === 'sample' && selectedSource.url === url) return;
     selectedSource = { kind: 'sample', url, label };
     preparedPhoto = null;
+    clearResultsStateAndUI();
     updateSampleSelectionUI();
     photoMetaEl.textContent = `선택한 사진: ${label} (준비 전)`;
   });
@@ -727,6 +760,7 @@ photoInput.addEventListener('change', () => {
   if (!file) return;
   selectedSource = { kind: 'file', file };
   preparedPhoto = null;
+  clearResultsStateAndUI();
   updateSampleSelectionUI();
   photoMetaEl.textContent = '선택한 사진: 내 사진 (준비 전)';
 });

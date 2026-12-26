@@ -1,6 +1,6 @@
 export type CutoutWay = 'cpu' | 'gpu';
 
-export type BackendKind = 'webgpu' | 'wasm' | 'unknown';
+export type BackendKind = 'webgpu' | 'webgpu-software' | 'wasm';
 
 export type FailureReason =
   | 'no-webgpu'
@@ -14,8 +14,28 @@ export type FailureReason =
 export interface AdapterProbe {
   available: boolean;
   shaderF16: boolean;
+  fallback: boolean;
   vendor: string;
   architecture: string;
+}
+
+export interface FallbackProbeInput {
+  isFallbackAdapter?: boolean;
+  infoIsFallbackAdapter?: boolean;
+  vendor?: string;
+  architecture?: string;
+  description?: string;
+}
+
+export interface BackendEvidence {
+  gpuSubmits: number;
+  fallback: boolean;
+}
+
+export interface RunPhotoInfo {
+  label: string;
+  width: number;
+  height: number;
 }
 
 export interface WaySummaryOk {
@@ -26,6 +46,7 @@ export interface WaySummaryOk {
   firstMs: number;
   runsMs: [number, number, number];
   backend: BackendKind;
+  gpuSubmits: number;
   adapter: AdapterProbe;
 }
 
@@ -99,33 +120,53 @@ export function pickOrder(runIndex: number): [CutoutWay, CutoutWay] {
   return normalized % 2 === 0 ? ['cpu', 'gpu'] : ['gpu', 'cpu'];
 }
 
-export function backendFromKeys(
-  keys: readonly string[],
-  adapterAvailable: boolean,
-  requestedWay?: CutoutWay
-): BackendKind {
-  let hasJsep = false;
-  let hasWasm = false;
-  for (const key of keys) {
-    const lower = key.toLowerCase();
-    if (lower.includes('.jsep')) {
-      hasJsep = true;
-    }
-    if (lower.includes('ort-wasm') || lower.includes('.wasm')) {
-      hasWasm = true;
-    }
+export interface CutoutRunState {
+  photo: RunPhotoInfo | null;
+  order: [CutoutWay, CutoutWay];
+  results: Partial<Record<CutoutWay, WaySummary>>;
+  diffPercent: number | null;
+}
+
+export function createEmptyRunState(): CutoutRunState {
+  return {
+    photo: null,
+    order: ['cpu', 'gpu'],
+    results: {},
+    diffPercent: null,
+  };
+}
+
+export function isFallbackAdapter(input: FallbackProbeInput): boolean {
+  if (input.isFallbackAdapter === true || input.infoIsFallbackAdapter === true) {
+    return true;
   }
-  // When CPU is explicitly requested, a .jsep binary still executes on WASM.
-  if (hasJsep) {
-    if (requestedWay === 'cpu' || !adapterAvailable) {
-      return 'wasm';
-    }
-    return 'webgpu';
+  const combined = [input.vendor ?? '', input.architecture ?? '', input.description ?? '']
+    .join(' ')
+    .toLowerCase();
+  return /swiftshader|llvmpipe|software|basic render/.test(combined);
+}
+
+export function backendFromEvidence(evidence: BackendEvidence): BackendKind {
+  if (Number.isFinite(evidence.gpuSubmits) && evidence.gpuSubmits > 0) {
+    return evidence.fallback ? 'webgpu-software' : 'webgpu';
   }
-  if (hasWasm) {
-    return 'wasm';
+  return 'wasm';
+}
+
+export function backendLabel(backend: BackendKind): string {
+  if (backend === 'webgpu') return 'WebGPU';
+  if (backend === 'webgpu-software') return 'WebGPU(소프트웨어)';
+  return 'CPU(WASM)';
+}
+
+export function comparisonLine(cpu?: WaySummary, gpu?: WaySummary): string | null {
+  if (!cpu?.ok || !gpu?.ok) {
+    return null;
   }
-  return 'unknown';
+  if (cpu.backend !== 'wasm' || gpu.backend !== 'webgpu') {
+    return 'WebGPU로 처리되지 않아 속도를 비교하지 않아요.';
+  }
+  return ratioText(median(cpu.runsMs), median(gpu.runsMs));
 }
 
 export function diffPixels(
@@ -321,7 +362,29 @@ function formatWayToken(way: CutoutWay, summary?: WaySummary): string {
     return `${way}:fail(${sanitizeField(summary.reason)}@${sanitizeField(summary.stage)})`;
   }
   const med = median(summary.runsMs);
-  return `${way}:first=${Math.round(summary.firstMs)}ms,med=${Math.round(med)}ms,backend=${summary.backend},mb=${(summary.bytes / (1024 * 1024)).toFixed(1)},prep=${(summary.prepMs / 1000).toFixed(1)}s`;
+  const submitsToken =
+    way === 'gpu'
+      ? `,submits=${Number.isFinite(summary.gpuSubmits) ? Math.max(0, Math.trunc(summary.gpuSubmits)) : 0}`
+      : '';
+  return `${way}:first=${Math.round(summary.firstMs)}ms,med=${Math.round(med)}ms,backend=${summary.backend}${submitsToken},mb=${(summary.bytes / (1024 * 1024)).toFixed(1)},prep=${(summary.prepMs / 1000).toFixed(1)}s`;
+}
+
+export function formatResultLineForState(
+  state: CutoutRunState,
+  meta: Omit<
+    FormatResultLineInput,
+    'photoLabel' | 'photoWidth' | 'photoHeight' | 'order' | 'results' | 'diffPercent'
+  >
+): string {
+  return formatResultLine({
+    ...meta,
+    photoLabel: state.photo?.label ?? '',
+    photoWidth: state.photo?.width ?? 0,
+    photoHeight: state.photo?.height ?? 0,
+    order: state.order,
+    results: state.results,
+    diffPercent: state.diffPercent,
+  });
 }
 
 export function formatResultLine(input: FormatResultLineInput): string {

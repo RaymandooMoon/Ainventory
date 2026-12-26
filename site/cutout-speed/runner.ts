@@ -1,7 +1,8 @@
-import { preload, removeBackground, type Config } from '@imgly/background-removal';
+import type { Config } from '@imgly/background-removal';
 import {
-  backendFromKeys,
+  backendFromEvidence,
   classifyError,
+  isFallbackAdapter,
   recordProgressTotal,
   type AdapterProbe,
   type CutoutWay,
@@ -11,9 +12,12 @@ import {
 interface GpuAdapterInfo {
   vendor?: string;
   architecture?: string;
+  description?: string;
+  isFallbackAdapter?: boolean;
 }
 
 interface GpuAdapterLike {
+  isFallbackAdapter?: boolean;
   features?: { has?(feature: string): boolean };
   info?: GpuAdapterInfo;
   requestAdapterInfo?(): Promise<GpuAdapterInfo>;
@@ -24,6 +28,26 @@ interface NavigatorWithGpu extends Navigator {
     requestAdapter?(): Promise<GpuAdapterLike | null>;
   };
 }
+
+let gpuSubmitCount = 0;
+
+// Wrap before importing or calling the package so every GPU submission is counted.
+function installGpuSubmitCounter(): void {
+  try {
+    const gpuQueue = (globalThis as { GPUQueue?: { prototype?: { submit?: unknown } } }).GPUQueue;
+    const proto = gpuQueue?.prototype;
+    if (!proto || typeof proto.submit !== 'function') return;
+    const originalSubmit = proto.submit as (...args: unknown[]) => unknown;
+    proto.submit = function wrappedSubmit(this: unknown, ...args: unknown[]): unknown {
+      gpuSubmitCount += 1;
+      return originalSubmit.apply(this, args);
+    };
+  } catch {
+    // Never throw when GPUQueue is missing or non-writable.
+  }
+}
+
+installGpuSubmitCounter();
 
 interface RunRequestMessage {
   way: CutoutWay;
@@ -55,6 +79,7 @@ async function probeWebGpu(): Promise<AdapterProbe> {
   const empty: AdapterProbe = {
     available: false,
     shaderF16: false,
+    fallback: false,
     vendor: '',
     architecture: '',
   };
@@ -71,20 +96,40 @@ async function probeWebGpu(): Promise<AdapterProbe> {
     let vendor = typeof adapter.info?.vendor === 'string' ? adapter.info.vendor : '';
     let architecture =
       typeof adapter.info?.architecture === 'string' ? adapter.info.architecture : '';
-    if ((!vendor || !architecture) && typeof adapter.requestAdapterInfo === 'function') {
+    let description =
+      typeof adapter.info?.description === 'string' ? adapter.info.description : '';
+    let infoIsFallbackAdapter = adapter.info?.isFallbackAdapter === true;
+    if (
+      (!vendor || !architecture || !description) &&
+      typeof adapter.requestAdapterInfo === 'function'
+    ) {
       try {
         const info = await adapter.requestAdapterInfo();
         if (!vendor && typeof info?.vendor === 'string') vendor = info.vendor;
         if (!architecture && typeof info?.architecture === 'string') {
           architecture = info.architecture;
         }
+        if (!description && typeof info?.description === 'string') {
+          description = info.description;
+        }
+        if (info?.isFallbackAdapter === true) {
+          infoIsFallbackAdapter = true;
+        }
       } catch {
         // Older browsers may reject adapter info reads; keep probe alive.
       }
     }
+    const fallback = isFallbackAdapter({
+      isFallbackAdapter: adapter.isFallbackAdapter,
+      infoIsFallbackAdapter,
+      vendor,
+      architecture,
+      description,
+    });
     return {
       available: true,
       shaderF16,
+      fallback,
       vendor,
       architecture,
     };
@@ -104,7 +149,6 @@ window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => 
 
 async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
   let currentStage = 'probe';
-  const seenKeys = new Set<string>();
   const bytesByKey = new Map<string, number>();
   let totalBytes = 0;
   let lastProgressPost = 0;
@@ -132,9 +176,6 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
       quality: 0.92,
     },
     progress: (key: string, current: number, total: number) => {
-      if (key) {
-        seenKeys.add(key);
-      }
       totalBytes = recordProgressTotal(bytesByKey, key, total);
       const now = performance.now();
       if (now - lastProgressPost >= 80 || (total > 0 && current >= total)) {
@@ -155,9 +196,12 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
   try {
     currentStage = 'preload';
     postToParent({ type: 'progress', way, stage: currentStage, bytes: totalBytes });
+    const { preload, removeBackground } = await import('@imgly/background-removal');
     const prepStart = performance.now();
     await preload(config);
     const prepMs = performance.now() - prepStart;
+
+    const submitsBeforeFirst = gpuSubmitCount;
 
     currentStage = 'first';
     postToParent({ type: 'progress', way, stage: currentStage, bytes: totalBytes });
@@ -178,6 +222,8 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
       runsMs.push(performance.now() - runStart);
     }
 
+    const gpuSubmits = Math.max(0, gpuSubmitCount - submitsBeforeFirst);
+
     if (gpuLostDetected && way === 'gpu') {
       postToParent({
         type: 'result',
@@ -190,7 +236,7 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
       return;
     }
 
-    const backend = backendFromKeys([...seenKeys], adapter.available, way);
+    const backend = backendFromEvidence({ gpuSubmits, fallback: adapter.fallback });
     postToParent({
       type: 'result',
       ok: true,
@@ -200,6 +246,7 @@ async function runBenchmark(way: CutoutWay, image: Blob): Promise<void> {
       firstMs,
       runsMs: [runsMs[0], runsMs[1], runsMs[2]],
       backend,
+      gpuSubmits,
       adapter,
       blob: finalBlob,
     });
