@@ -224,6 +224,28 @@ describe('Phase 3: Client API Gateway Guard, Offline Sync Dead-Letter/Retry & Ty
     assert.equal(await getQueuedMutationCount(), 0);
   });
 
+  it('dates offline packing lists and wears with the local day, not the UTC day', async (t) => {
+    const prevTz = process.env.TZ;
+    process.env.TZ = 'Asia/Seoul';
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-26T22:30:00Z') });
+    try {
+      const packed = await applyOptimisticLocalMutation('/packing-lists', 'POST', { items: [] });
+      const list = packed.list as Record<string, unknown>;
+      assert.equal(list.start_date, '2026-12-27');
+      assert.equal(list.end_date, '2026-12-27');
+
+      await writeCachedResponse('/garments?closet=husband', {
+        garments: [{ id: 7, closet_owner: 'husband', name: 'Knit', price: 1000, wear_count: 0 }],
+      });
+      const worn = await applyOptimisticLocalMutation('/garments/7/wear', 'POST', {});
+      assert.equal((worn.garment as Record<string, unknown>).last_worn_date, '2026-12-27');
+    } finally {
+      t.mock.timers.reset();
+      if (prevTz === undefined) delete process.env.TZ;
+      else process.env.TZ = prevTz;
+    }
+  });
+
   it('manages back handler stack immutably on registration and unregistration', () => {
     let calledA = false;
     let calledB = false;

@@ -1481,7 +1481,7 @@ export async function applyOptimisticLocalMutation(
   // 1c. POST /garments/:id/wear
   if (/^\/garments\/-?\d+\/wear$/.test(path) && upperMethod === 'POST') {
     const garmentId = Number(path.split('/')[2]);
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = localToday;
     const entries = await listCacheEntriesByPrefix('/garments', isDemo);
     let updatedGarment: GarmentRecord | null = null;
 
@@ -1711,7 +1711,7 @@ export async function applyOptimisticLocalMutation(
   // 4. POST /packing-lists (Canonical PackingListItem schema: { key, garment_id, name, category, image_url, qty, checked })
   if (path === '/packing-lists' && upperMethod === 'POST') {
     const id = tempId!;
-    const start = String(body.start_date || new Date().toISOString().slice(0, 10));
+    const start = String(body.start_date || localToday);
     const end = String(body.end_date || start);
     const owner = String(body.closet_owner || body.owner || (isDemo ? 'sample' : 'husband'));
     const destination = String(body.destination || '서울');
