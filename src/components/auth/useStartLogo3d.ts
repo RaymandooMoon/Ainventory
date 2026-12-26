@@ -229,9 +229,13 @@ export function useStartLogo3d({
           // The first wave ran before the clothes could move, so the marble sends one more once they can.
           onStatus: waveLink
             ? (status) => {
-                if (status !== 'live' || greeted) return;
+                if (status !== 'live') return;
+                const speed = waveLink.speed?.();
+                if (speed) handleRef.current?.setWaveSpeed(speed.across, speed.up);
+                // A scene that comes later sends its own first wave to the logo.
+                if (greeted || !waveLink.pulseFromMarble) return;
                 greeted = true;
-                waveLink.pulseFromMarble?.();
+                waveLink.pulseFromMarble();
               }
             : undefined,
         });
@@ -241,9 +245,10 @@ export function useStartLogo3d({
         }
         handleRef.current = mounted;
         if (waveLink) {
-          onWave = (wave) => {
-            mounted.setWaveSpeed(wave.across, wave.up);
-            mounted.emit(wave.u, wave.v, wave.strength);
+          onWave = (u, v, strength) => {
+            const speed = waveLink.speed?.();
+            if (speed) mounted.setWaveSpeed(speed.across, speed.up);
+            mounted.emit(u, v, strength);
           };
           waveLink.onWave = onWave;
         }

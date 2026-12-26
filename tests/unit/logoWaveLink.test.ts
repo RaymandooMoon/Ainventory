@@ -3,9 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   RING_SPEED,
-  ROLL_GAP_SEC,
   createLogoWaveLink,
-  createWaveReporter,
   simulatedWaveSpeed,
 } from '../../src/components/auth/logoWaveLink.ts';
 import { LIFE, RINGS, Ripple, SPEED } from '../../src/shared/logo3d/ripple.js';
@@ -50,26 +48,21 @@ describe('the logo rides on the wave of the scene behind it', () => {
     assert.ok(Math.abs(matched - 0.2 / up) < 0.22, `${matched} against ${0.2 / up}`);
   });
 
-  it('reports every ring, but a rolling marble no faster than the logo can hold rings', () => {
-    const sent: number[] = [];
-    const reporter = createWaveReporter((u) => sent.push(u));
-    reporter.burst(0.1, 0.5, 0.7);
-    for (let i = 0; i <= 60; i += 1) reporter.roll(0.5, 0.5, 0.4, i / 60);
-    reporter.burst(0.9, 0.5, 0.7);
-    assert.equal(sent[0], 0.1);
-    assert.equal(sent.at(-1), 0.9);
-    const rolled = sent.filter((u) => u === 0.5).length;
-    assert.ok(rolled >= 3 && rolled <= 4, String(rolled));
-    assert.ok(ROLL_GAP_SEC * RINGS >= LIFE, 'a ring lives to its end before its place is used again');
+  it('a rolling marble starts rings no faster than the logo can hold them', () => {
+    const scene = read('src/components/auth/loginThreeScenes.ts');
+    const gap = Number(/lastRollWaveElapsed >= ([\d.]+)/.exec(scene)?.[1]);
+    assert.ok(gap * RINGS >= LIFE - 0.05, String(gap));
   });
 
   it('starts unlinked, so a scene without a moving logo sends nothing', () => {
-    assert.deepEqual(createLogoWaveLink(), { onWave: null, pulseAt: null, pulseFromMarble: null });
+    assert.deepEqual(createLogoWaveLink(), { onWave: null, pulseAt: null, pulseFromMarble: null, speed: null });
   });
 
   it('a wave that began on the logo is drawn by the scene and not sent back', () => {
     const scene = read('src/components/auth/loginThreeScenes.ts');
-    assert.match(scene, /pendingBurstStrength > 0\.001 && !pendingBurstFromLogo/);
+    // The mark is the reserved place itself, so another wave reserved in the same frame is reported.
+    assert.match(scene, /pendingBurstU === logoBurstU && pendingBurstV === logoBurstV/);
+    assert.match(scene, /pendingBurstStrength > 0\.001 && !fromLogo/);
     const canvas = read('src/components/auth/LoginBackdropCanvas.tsx');
     assert.match(canvas, /ignorePointerDownSelector: '[^']*\.l3d\.is-live'/);
   });

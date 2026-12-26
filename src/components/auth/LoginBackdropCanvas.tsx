@@ -95,6 +95,7 @@ const LoginBackdropCanvas = memo(function LoginBackdropCanvas({
     // A finger on the moving logo pushes the clothes; the marble stays where it is.
     ignorePointerDownSelector: 'button, input, a, select, label, .l3d.is-live',
     waveLink,
+    onWave: (u, v, strength) => waveLink?.onWave?.(u, v, strength),
     getHitParams: getLoginHitParams,
     onPointerNormalized: syncAuthPointerVars,
     onPointerLeaveReset: resetAuthPointerVars,

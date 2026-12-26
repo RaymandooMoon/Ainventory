@@ -129,6 +129,7 @@ function dropHover() { if (hover) { logo.world.up('hover'); hover = false; hover
 on('pointerdown', e => {
   if (!live() || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const w = logo.world, r = rayOf(e), now = clock.now();
+  if (opt.touchRipple) place();                          /* the ring starts where the logo stands now */
   dropHover();
   const hit = w.down(e.pointerId, r.o, r.d, 'press');
   const P = { kind: hit ? (hit.hanger ? 'hanger' : 'cloth') : 'turn', touch: e.pointerType === 'touch', t0: e.timeStamp, x0: e.clientX, y0: e.clientY, moved: false, claimed: false };

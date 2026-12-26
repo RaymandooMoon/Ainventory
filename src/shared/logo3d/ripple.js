@@ -19,7 +19,7 @@ export class Ripple {
       if (q > 14) continue;
       const t = Math.min(1, age / 0.04), amp = str * Math.pow(1 - age, 1.65) * t * t * (3 - 2 * t) * 0.24, env = Math.exp(-q), c = Math.cos(diff * 58), s = Math.sin(diff * 58);
       h += amp * env * c;
-      if (dist > 0.0005) { const d = amp * env * (-58 * s - 2 * diff * iw * c) * 0.0115 / dist; gx += dx * d; gy += dy * d; }
+      if (dist > 0.0005) { const d = amp * env * (-58 * s - 2 * diff * iw * c) * 0.0115 / dist; gx += dx * d * this.frame.kx; gy += dy * d * ky; }
     }
     out[0] = h; out[1] = gx; out[2] = gy; return out;
   }

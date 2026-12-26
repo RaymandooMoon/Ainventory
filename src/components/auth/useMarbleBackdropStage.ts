@@ -130,8 +130,10 @@ export interface UseMarbleBackdropStageOptions {
   readonly marbleControlMode?: MarbleControlMode;
   readonly deferBootUntilPaint?: boolean;
   readonly onFirstFrame?: (software: boolean) => void;
+  /** 천의 물결(첫 파동, 누르기, 구르기)이 시작된 화면 자리와 세기예요. 다른 그림이 같은 물결에 반응할 때 써요. */
+  readonly onWave?: (u: number, v: number, strength: number) => void;
   readonly onControllerReady?: (ctrl: LoginThreeController | null) => void;
-  /** Shares the scene's waves with the moving logo in front of it. */
+  /** Lets the moving logo in front of the scene start waves here and read how fast they run. */
   readonly waveLink?: LogoWaveLink;
   readonly onStrikeControllerReady?: (controller: MarbleStrikeController | null) => void;
   readonly onInputDiagnosticsReady?: (getter: (() => MarbleInputDiagnostics) | null) => void;
@@ -922,10 +924,8 @@ export function useMarbleBackdropStage(
           initialExternalMarbleHidden: Boolean(initialOpts.externalMarbleHidden),
           initialMarbleControlMode: marbleControlModeRef.current,
           onMarbleStep: handleMarbleStep,
+          onWave: (u, v, strength) => optionsRef.current.onWave?.(u, v, strength),
           onFloorBounce: floorRailSelector ? handleFloorBounce : undefined,
-          onWave: initialOpts.waveLink
-            ? (wave) => optionsRef.current.waveLink?.onWave?.(wave)
-            : undefined,
           onOverlayRender: initialOpts.onOverlayRender
             ? (ctx) => optionsRef.current.onOverlayRender?.(ctx) ?? false
             : undefined,
@@ -1016,6 +1016,7 @@ export function useMarbleBackdropStage(
         const scene = controller;
         waveLink.pulseAt = (u, v, strength) => scene.pulseFromLogo(u, v, strength);
         waveLink.pulseFromMarble = () => scene.pulseFromMarble();
+        waveLink.speed = () => scene.getWaveSpeed();
       }
       optionsRef.current.onStrikeControllerReady?.(strikeController);
 
@@ -1722,6 +1723,7 @@ export function useMarbleBackdropStage(
         if (waveLink) {
           waveLink.pulseAt = null;
           waveLink.pulseFromMarble = null;
+          waveLink.speed = null;
         }
         optionsRef.current.onInputDiagnosticsReady?.(null);
         optionsRef.current.onStrikeControllerReady?.(null);
