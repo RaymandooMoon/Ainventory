@@ -134,7 +134,7 @@ let TL=[],TS=0,pt=null,tc=null,vq=1,drawn=0;
 /* One scene at a time. While a clothes scene is in the window and no bead or big metal moves there, the metal keeps its last picture (yields);
    while beads or the big metal are at work in the window, the clothes scenes wait (own). A canvas laid at a new place is always drawn. */
 let yields=false,own=false,barKey='';
-const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.()};
+const others=()=>!!(window.__invA?.live?.()||window.__invB?.live?.()||window.__cloth?.live()),wake=()=>{window.__invA?.kick?.();window.__invB?.kick?.();window.__cloth?.kick()};
 const lay=vh=>{const ts=Math.ceil(vh/12)*4,n=Math.ceil(vh/ts)+2,w=Math.round(W*K),h=ts*K;if(!pt)pt=be.to(pc);
  while(TL.length<n){const c=document.createElement('canvas');c.style.cssText='position:absolute;left:0;top:-9999px';box.append(c);TL.push(Object.assign(be.to(c),{j:-9}))}
  for(const t of TL){if(ts!==TS){t.j=-9;t.c.style.top='-9999px'}t.e=0;if(t.c.width!==w||t.c.height!==h){t.c.width=w;t.c.height=h}t.k='';/* new sizes clear the picture, and a new width moves the beads */t.c.style.width=W+'px';t.c.style.height=ts+'px'}TS=ts};

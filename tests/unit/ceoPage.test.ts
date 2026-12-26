@@ -133,6 +133,23 @@ describe('Resume page at /ceo/', () => {
     assert.ok(metal.includes("addEventListener('beforeprint'"));
   });
 
+  it('shows the cloth logo as a still picture first and one copy of three.js', () => {
+    const host = source.slice(source.indexOf('<div class="l3d" id="cloth"'), source.indexOf('<h2>', source.indexOf('id="cloth"')));
+    assert.match(host, /role="img" aria-label="iNVTRY"/);
+    const files = [...host.matchAll(/\/assets\/logo3d\/v1\/[\w-]+\.webp/g)].map((m) => m[0]);
+    assert.equal(new Set(files).size, 6);
+    for (const file of files) assert.ok(fs.existsSync(path.join(DIR, '..', file)), file);
+    // the live one: near the window only, never over a page that keeps its stills
+    assert.match(source, /if\(!near\|\|logo\|\|busy\|\|STILL\|\|calm\.matches\|\|window\.__metal\?\.own\)return/);
+    assert.ok(source.includes('logo?.destroy()'));
+    assert.ok(source.includes("type:'module',src:'js/site-background.js'"));
+    for (const file of ['logo3d.js', 'site-background.js']) {
+      const code = fs.readFileSync(path.join(DIR, 'js', file), 'utf8');
+      assert.ok(code.includes('from"./three-shared.js"'), `${file} shares three`);
+      assert.ok(code.length < 200_000, `${file} has no copy of three`);
+    }
+  });
+
   it('keeps the tall canvas flags and shader guards wired across the 3D files', () => {
     const metal = fs.readFileSync(path.join(DIR, 'js', 'metal.js'), 'utf8');
     const shaders = fs.readFileSync(path.join(DIR, 'js', 'metal-shaders.js'), 'utf8');
