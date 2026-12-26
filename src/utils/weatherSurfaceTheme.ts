@@ -923,7 +923,7 @@ function matchingLiveWeather(
   // Different searched places can share a city key.
   // Weather answers are shared within about a kilometre, so the numbers need not be equal.
   const isNear = (a?: number | null, b?: number | null) =>
-    typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.1;
+    typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.02;
   if (!isNear(saved.latitude, input.latitude) || !isNear(saved.longitude, input.longitude)) return null;
   if ((saved.dayTarget ?? 'today') !== (input.dayTarget ?? 'today')) return null;
   if (saved.date && input.date && saved.date !== input.date) return null;

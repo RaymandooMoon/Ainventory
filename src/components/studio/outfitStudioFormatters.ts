@@ -477,8 +477,8 @@ export function withStudioPlaceTimezone(
 ): StudioWeatherPlace {
   if (place.timezone || !known?.timezone) return place;
   // A shared weather answer can come from a request a few hundred metres away.
-  if (known.latitude != null && Math.abs(known.latitude - place.latitude) >= 0.1) return place;
-  if (known.longitude != null && Math.abs(known.longitude - place.longitude) >= 0.1) return place;
+  if (known.latitude != null && Math.abs(known.latitude - place.latitude) >= 0.02) return place;
+  if (known.longitude != null && Math.abs(known.longitude - place.longitude) >= 0.02) return place;
   return { ...place, timezone: known.timezone };
 }
 
