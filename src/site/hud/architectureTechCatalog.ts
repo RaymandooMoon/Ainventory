@@ -573,20 +573,20 @@ const NODE_TECH_CATALOG: Readonly<Record<string, NodeTechEntry>> = {
   'data-sql': {
     mvp: [
       {
-        id: 'sqljs-wasm',
+        id: 'postgres-store',
         icon: 'database',
-        name: 'sql.js WASM SQLite',
+        name: 'Cloud SQL PostgreSQL',
         badge: 'RDBMS',
-        descKo: '파라미터 바인딩 쿼리 기반의 경량 SQLite 옷장 · 뉴스레터 저장소',
-        descEn: 'Parameterized SQLite store for closets & newsletter tables',
+        descKo: '파라미터 바인딩 쿼리 기반의 옷장 · 뉴스레터 저장소',
+        descEn: 'Parameterized store for closets & newsletter tables',
       },
       {
-        id: 'snapshot-flush',
+        id: 'db-transactions',
         icon: 'hardDrive',
-        name: 'Snapshot DB Flush',
+        name: 'DB Transactions',
         badge: 'Durability',
-        descKo: '트랜잭션 커밋 후 안전한 스냅샷 기록 및 종료 플러시',
-        descEn: 'Safe snapshot persistence with graceful shutdown flush',
+        descKo: '함께 바뀌는 기록을 한 트랜잭션으로 저장하고 실패하면 모두 되돌림',
+        descEn: 'Related records are saved in one transaction and rolled back together',
       },
     ],
     prod: [
