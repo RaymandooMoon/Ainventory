@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createDatabaseAdapter } from '../../server/dbAdapter.js';
 import { createOfficePlatformRouter } from '../../server/officePlatformRouter.js';
+import { createOfficeWorkerCoordinator } from '../../server/officeWorkerCoordinator.js';
 import type { Json } from './hqTestHarness.ts';
 
 const REPO = 'acme/app';
@@ -22,9 +23,9 @@ async function setup(t: TestContext, options: Json = {}) {
     const router = createOfficePlatformRouter({
       db, env: { GITHUB_TOKEN: 'test-token' }, githubRepo: REPO, outboundDispatcher: async () => {}, ...options, ...extra,
     });
-    return (route: string, body?: Json) =>
+    return (route: string, body?: Json, headers: Json = {}) =>
       new Promise<{ status: number; json: Json }>((resolve, reject) => {
-        const req = { method: body ? 'POST' : 'GET', url: `/tenants/invtry-hq/${route}`, headers: {}, body, query: {} };
+        const req = { method: body ? 'POST' : 'GET', url: `/tenants/invtry-hq/${route}`, headers, body, query: {} };
         const res = {
           statusCode: 200,
           setHeader() {},
@@ -267,4 +268,28 @@ test('[UPM-OPS-06] an event that was not saved is not accepted', async (t) => {
   assert.equal((await call('events', { action: 'APPROVAL_REQUEST', agentId: 'exec-cto', title: 'Lost' })).status, 503);
   const { approvals } = (await call('state')).json;
   assert.equal(approvals.some((x: Json) => x.title === 'Lost'), false);
+});
+
+test('[UPM-OPS-06] a worker report that could not be saved is complete after it is sent again', async (t) => {
+  const workerToken = 'worker-test-'.repeat(3);
+  const { db, office } = await setup(t, { workerToken });
+  const jobs = createOfficeWorkerCoordinator({ db: db as never });
+  const headers = { 'x-dev-hq-worker-token': workerToken };
+  const call = office();
+  await ask(call);
+  const job = await jobs.createJob({ tenantId: 'invtry-hq', kind: 'dev', roomId: 'dev', agentId: 'exec-cto', assignedEngine: 'opencode', promptText: 'fix', payload: {} });
+  await jobs.claimNextJob('invtry-hq', 'mac-1');
+  const send = (route: string, body: Json) => call(`worker/jobs/${job.id}/${route}`, { workerId: 'mac-1', ...body }, headers);
+  const breakSaves = () => db.exec("CREATE TRIGGER fail BEFORE UPDATE ON office_platform_tenants BEGIN SELECT RAISE(ABORT, 'write failed'); END;");
+  await breakSaves();
+  assert.equal((await send('progress', { bodyKo: '하는 중' })).status, 503);
+  // Only a request for approval, and no reply.
+  const result = { approvalRequest: { actionType: 'github_merge', pullNumber: 9, headSha: sha('c'), title: 'Merge 9' } };
+  assert.equal((await send('complete', { result })).status, 503);
+  await db.exec('DROP TRIGGER fail');
+  assert.equal((await send('complete', { result: {} })).json.approval.title, 'Merge 9', 'the first report counts');
+  assert.equal((await send('complete', { result })).json.approval, null, 'and only once');
+  const { approvals, events } = (await office()('state')).json;
+  assert.equal(approvals.filter((x: Json) => x.title === 'Merge 9').length, 1);
+  assert.equal(events.filter((x: Json) => x.id.startsWith('evt_wdone_')).length, 1);
 });

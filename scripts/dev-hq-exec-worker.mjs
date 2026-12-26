@@ -150,7 +150,14 @@ function workerApi(subPath, body = null) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  return fetch(url, init).then(async (res) => {
+  // A result that the server could not save (503) is sent again; the server never records it twice.
+  const send = async (triesLeft) => {
+    const res = await fetch(url, init);
+    if (res.status !== 503 || triesLeft === 0) return res;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return send(triesLeft - 1);
+  };
+  return send(subPath.endsWith('/complete') ? 3 : 0).then(async (res) => {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(`Worker API ${subPath} HTTP ${res.status}: ${json.error || json.code || 'error'}`);

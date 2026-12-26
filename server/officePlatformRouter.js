@@ -1596,10 +1596,15 @@ export function createOfficePlatformRouter(options = {}) {
       externalUrl: isPrivate ? null : externalUrl,
     });
     appendAudit(store, `ai-runtime:${agentId}`, `COMMAND_${nextStatus.toUpperCase()}`, `${cmd.id}: ${cmd.ackResult}`, isPrivate);
+    // With a database the progress itself is saved above; this saves its event and board line.
+    const recordSaved = await persistTenant(tenantId, store, saved === 'saved' ? null : cmd);
+    if (!recordSaved) {
+      store.events = store.events.filter((e) => e !== ev);
+      if (saved !== 'saved') return { error: 'COMMAND_PROGRESS_NOT_SAVED', statusCode: 503 };
+    }
     broadcastSse(store, 'command_update', cmd);
-    broadcastSse(store, 'office_event', ev);
-    await persistTenant(tenantId, store, saved === 'saved' ? null : cmd);
-    return { command: cmd, event: ev };
+    if (recordSaved) broadcastSse(store, 'office_event', ev);
+    return { command: cmd, event: recordSaved ? ev : null, recordSaved };
   }
 
   async function dispatchCommandToWorker(tenantId, store, cmd, { isOperator = false } = {}) {
@@ -1683,8 +1688,11 @@ export function createOfficePlatformRouter(options = {}) {
       metric: `명령 큐 ${pendingCount}건`,
       ...(isPrivateOfficeItem(cmd) ? { externalUrl: null } : {}),
     });
+    if (!(await persistTenant(tenantId, store, saved === 'saved' ? null : cmd))) {
+      if (saved !== 'saved') throw new Error('COMMAND_PROGRESS_NOT_SAVED');
+      console.warn(`[office-platform] ${tenantId}: ${cmd.id} is ${cmd.status}, but its board line was not saved`);
+    }
     broadcastSse(store, 'command_update', cmd);
-    await persistTenant(tenantId, store, saved === 'saved' ? null : cmd);
     return cmd;
   }
 
@@ -2600,7 +2608,7 @@ export function createOfficePlatformRouter(options = {}) {
       res.status(result.statusCode || 400).json({ ok: false, error: result.error });
       return;
     }
-    res.json({ ok: true, command: result.command, event: result.event });
+    res.json({ ok: true, command: result.command, event: result.event, recordSaved: result.recordSaved !== false });
   });
 
   // 6. Native Model Context Protocol (MCP) JSON-RPC 2.0 Endpoint (8 Tools)
@@ -3175,7 +3183,7 @@ export function createOfficePlatformRouter(options = {}) {
     return AIN_TALK_ROOM_RESPONDER[roomId] || 'exec-ceo';
   }
 
-  function appendAinTalkMessage(store, msg) {
+  function appendAinTalkMessage(store, msg, { broadcast = true } = {}) {
     if (!Array.isArray(store.ainTalkMessages)) store.ainTalkMessages = [];
     if (msg.workerJobId && store.ainTalkMessages.some((m) => m.workerJobId === msg.workerJobId && m.workerPhase === msg.workerPhase)) {
       return store.ainTalkMessages.find((m) => m.workerJobId === msg.workerJobId && m.workerPhase === msg.workerPhase);
@@ -3189,7 +3197,7 @@ export function createOfficePlatformRouter(options = {}) {
       store.ainTalkMessages = store.ainTalkMessages.slice(-80);
     }
     // H1: Never broadcast private rooms (finance, audit, ceo-dm) over unauthenticated SSE
-    if (!created.isPrivate) {
+    if (broadcast && !created.isPrivate) {
       broadcastSse(store, 'ain_talk_message', created);
     }
     return created;
@@ -4012,7 +4020,7 @@ export function createOfficePlatformRouter(options = {}) {
         workerPhase: phase,
         createdAtMs: nowMs,
         createdAt: new Date(nowMs).toISOString(),
-      });
+      }, { broadcast: false });
     }
 
     const ev = {
@@ -4030,7 +4038,6 @@ export function createOfficePlatformRouter(options = {}) {
     };
     store.events.unshift(ev);
     if (store.events.length > 60) store.events.length = 60;
-    broadcastSse(store, 'office_event', ev);
 
     const rawActivityAction = String(req.body?.activityAction || 'VM_SESSION')
       .trim()
@@ -4062,7 +4069,14 @@ export function createOfficePlatformRouter(options = {}) {
       modelId: activityModelId,
       isPrivate,
     });
-    await persistTenant(tenantId, store);
+    if (!(await persistTenant(tenantId, store))) {
+      store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== message);
+      store.events = store.events.filter((e) => e !== ev);
+      res.status(503).json({ ok: false, code: 'PROGRESS_NOT_SAVED', error: '진행 상황을 저장하지 못했어요. 다시 보내 주세요.' });
+      return;
+    }
+    if (message && !message.isPrivate) broadcastSse(store, 'ain_talk_message', message);
+    broadcastSse(store, 'office_event', ev);
 
     res.json({ ok: true, jobId: job.id, message, event: ev, activity });
   });
@@ -4074,8 +4088,8 @@ export function createOfficePlatformRouter(options = {}) {
     if (!authorizeWorker(req, res, tenantId)) return;
     const jobId = sanitizeText(String(req.params.jobId || ''), 64);
     const workerId = sanitizeText(String(req.body?.workerId || 'worker-default'), 48);
-    const status = req.body?.status === 'failed' ? 'failed' : 'completed';
-    const rawResult = req.body?.result && typeof req.body.result === 'object' ? req.body.result : {};
+    let status = req.body?.status === 'failed' ? 'failed' : 'completed';
+    let rawResult = req.body?.result && typeof req.body.result === 'object' ? req.body.result : {};
     // Load tenant store BEFORE marking job complete so transient DB reload failures leave job retryable
     const store = await getTenantStore(tenantId, { fresh: true });
     const completion = await workerCoordinator.completeJob(tenantId, jobId, workerId, { status, result: rawResult });
@@ -4085,6 +4099,11 @@ export function createOfficePlatformRouter(options = {}) {
     }
 
     const job = completion.job;
+    if (completion.idempotent) {
+      // The first report counts, not what a repeated one says.
+      status = job.status;
+      rawResult = job.result && typeof job.result === 'object' ? job.result : {};
+    }
     const packRec = await getStoredPackRecord(tenantId);
     const replyAgentId = sanitizeText(String(rawResult.agentId || job.agentId), 48);
     const actorMeta = resolveAgentMeta(packRec?.pack, replyAgentId);
@@ -4098,8 +4117,12 @@ export function createOfficePlatformRouter(options = {}) {
     const alreadyPosted = (store.ainTalkMessages || []).some(
       (m) => m.workerJobId === job.id && m.workerPhase === 'completed'
     );
-    // A repeated report writes again what the first one could not save.
-    const isNew = !completion.idempotent || (Boolean(rawResult.replyKo) && !alreadyPosted);
+    // A report repeated soon after writes again what the first one could not save.
+    const isNew =
+      !completion.idempotent ||
+      (status !== 'cancelled' &&
+        !store.events.some((e) => e.workerJobId === job.id) &&
+        nowMs - Number(job.updatedAtMs || 0) < 10 * 60_000);
     if (isNew && !alreadyPosted && rawResult.replyKo) {
       postedMessage = appendAinTalkMessage(store, {
         roomId: job.roomId,
@@ -4115,7 +4138,7 @@ export function createOfficePlatformRouter(options = {}) {
         workerPhase: 'completed',
         createdAtMs: nowMs,
         createdAt: new Date(nowMs).toISOString(),
-      });
+      }, { broadcast: false });
     }
 
     // If sensitive files blocked auto-merge, worker requests a Chairman 1-click approval card (SoD: worker cannot execute it)
@@ -4131,7 +4154,7 @@ export function createOfficePlatformRouter(options = {}) {
           ? reqApr.headSha.trim().toLowerCase()
           : undefined;
       approval = {
-        id: `apr_${crypto.randomUUID().slice(0, 10)}`,
+        id: '',
         tenantId,
         agentId: replyAgentId,
         sourceApp: 'oauth-worker',
@@ -4165,9 +4188,10 @@ export function createOfficePlatformRouter(options = {}) {
         approval = waiting;
         approvalWasWaiting = true;
       } else {
+        const priors = approval.externalKey ? store.approvals.filter((a) => requestKeyOf(a) === approval.externalKey) : [];
+        approval.id = await requestIdFor(tenantId, approval, priors);
         store.approvals.unshift(approval);
         if (store.approvals.length > 40) store.approvals.length = 40;
-        broadcastSse(store, 'approval_update', approval);
       }
     }
 
@@ -4178,6 +4202,7 @@ export function createOfficePlatformRouter(options = {}) {
         : sanitizeText(String(rawResult.headlineKo || `구독 OAuth 작업 완료 (${job.id})`), 140);
       const doneEv = {
         id: `evt_wdone_${crypto.randomUUID().slice(0, 8)}`,
+        workerJobId: job.id,
         tenantId,
         agentId: replyAgentId,
         action: status === 'failed' ? 'ALERT' : approval ? 'APPROVAL_REQUEST' : 'COMPLETE',
@@ -4193,7 +4218,6 @@ export function createOfficePlatformRouter(options = {}) {
       };
       store.events.unshift(doneEv);
       if (store.events.length > 60) store.events.length = 60;
-      broadcastSse(store, 'office_event', doneEv);
       recordActivity(store, {
         agentId: replyAgentId,
         agentName: profile?.nickname || actorMeta.name,
@@ -4209,7 +4233,6 @@ export function createOfficePlatformRouter(options = {}) {
         modelId: doneModelId,
         isPrivate,
       });
-      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
       appendAudit(
         store,
         `oauth-worker:${replyAgentId}`,
@@ -4220,13 +4243,18 @@ export function createOfficePlatformRouter(options = {}) {
       if (!(await persistTenant(tenantId, store))) {
         store.ainTalkMessages = store.ainTalkMessages.filter((m) => m !== postedMessage);
         store.approvals = store.approvals.filter((a) => a !== approval || approvalWasWaiting);
+        store.events = store.events.filter((e) => e !== doneEv);
         res.status(503).json({ ok: false, code: 'WORKER_RESULT_NOT_SAVED', error: '작업 결과를 저장하지 못했어요. 다시 보내 주세요.' });
         return;
       }
+      if (postedMessage && !postedMessage.isPrivate) broadcastSse(store, 'ain_talk_message', postedMessage);
+      if (approval) broadcastSse(store, 'approval_update', approval);
+      broadcastSse(store, 'office_event', doneEv);
+      broadcastSse(store, 'worker_job_update', { jobId: job.id, status: job.status, kind: job.kind, agentId: replyAgentId });
     }
     // Also on a repeated report: the first one may have finished the job but not the command.
     try {
-      await syncCommandFromWorkerJob(tenantId, job, status);
+      if (status !== 'cancelled') await syncCommandFromWorkerJob(tenantId, job, status);
     } catch {
       res.status(503).json({ ok: false, code: 'COMMAND_PROGRESS_NOT_SAVED', error: '작업 결과를 지시에 저장하지 못했어요. 다시 보내 주세요.' });
       return;
