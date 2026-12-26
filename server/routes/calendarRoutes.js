@@ -571,6 +571,7 @@ export function registerCalendarRoutes(router, deps) {
     '/calendar',
     requireStrictUserAuth,
     requirePermission('calendar:write'),
+    requirePermission('closet:read_own'),
     createIdempotencyMiddleware(db, 'POST /calendar', {
       checkReplayAccess: checkCalendarCreateReplayAccess,
     }),

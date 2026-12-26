@@ -685,7 +685,10 @@ export async function getUserRbacContext(db, userRow) {
   };
 }
 
-/** One permission of a stored user in one query, with the rules of getUserRbacContext. Asked for every closet picture. */
+/**
+ * One permission of a stored member in one query, with the rules of getUserRbacContext. Asked for every closet picture.
+ * Not for guests or the admin:manage_* codes: those have fixed answers that only the full context knows.
+ */
 export async function storedUserHasPermission(db, userRow, permissionCode) {
   const userId = Number(userRow?.id);
   let row;
