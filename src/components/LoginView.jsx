@@ -174,7 +174,7 @@ export default function LoginView({
   const [regDisplayName, setRegDisplayName] = useState('');
   const [regClosetName] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [regGender, setRegGender] = useState('male');
+  const [regGender, setRegGender] = useState(null);
   const [regHeightCm, setRegHeightCm] = useState('176');
   const [regWeightKg, setRegWeightKg] = useState('70');
   const [otpSent, setOtpSent] = useState(false);
@@ -469,14 +469,17 @@ export default function LoginView({
   };
 
   const handleSelectSignupGender = (nextGender) => {
-    const g = nextGender === 'female' ? 'female' : 'male';
-    setRegGender(g);
-    setRegHeightCm((prev) =>
-      prev === '176' || prev === '164' || !prev ? (g === 'female' ? '164' : '176') : prev
-    );
-    setRegWeightKg((prev) =>
-      prev === '70' || prev === '52' || !prev ? (g === 'female' ? '52' : '70') : prev
-    );
+    const g = nextGender === 'female' ? 'female' : nextGender === 'male' ? 'male' : null;
+    const resolved = regGender === g ? null : g;
+    setRegGender(resolved);
+    if (resolved) {
+      setRegHeightCm((prev) =>
+        prev === '176' || prev === '164' || !prev ? (resolved === 'female' ? '164' : '176') : prev
+      );
+      setRegWeightKg((prev) =>
+        prev === '70' || prev === '52' || !prev ? (resolved === 'female' ? '52' : '70') : prev
+      );
+    }
   };
 
   const executeLogin = async () => {
@@ -1186,7 +1189,7 @@ export default function LoginView({
           displayName: resolvedName,
           closetName:
             regClosetName.trim() || (isEn ? `${resolvedName}'s Closet` : `${resolvedName}의 옷장`),
-          gender: regGender,
+          ...(regGender ? { gender: regGender } : {}),
           heightCm: Number(regHeightCm) || undefined,
           weightKg: Number(regWeightKg) || undefined,
           ...(trimmedInviteCode ? { inviteCode: trimmedInviteCode } : {}),
@@ -2125,10 +2128,19 @@ export default function LoginView({
                   </div>
                 )}
 
+                <span
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--atelier-ink-secondary)',
+                    marginBottom: '-6px',
+                  }}
+                >
+                  {isEn ? 'Gender (optional)' : '성별 (선택)'}
+                </span>
                 <div
                   className="atelier-segmented"
                   role="radiogroup"
-                  aria-label={isEn ? 'Select gender' : '성별 선택'}
+                  aria-label={isEn ? 'Select gender (optional)' : '성별 선택 (선택)'}
                 >
                   {[
                     { key: 'male', label: isEn ? 'Male' : '남성' },

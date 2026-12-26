@@ -42,6 +42,8 @@ import {
   validateHeightCmInput,
 } from '../services/avatarSpecStore.ts';
 import { findClosestMstFromHex, getMstSwatch } from '../services/monkSkinTone.ts';
+import { getConfirmedBodyGender } from '../services/parametricAvatar3D.ts';
+import { getConfirmedSkinGender } from '../services/skinProfileStore.ts';
 import {
   runProfileStudioSave,
   saveServerHandednessConfig,
@@ -254,11 +256,14 @@ function ProfileModalContent({
     };
   }, []);
   const isSignedAccount = Boolean(user && !user.isSampleDemo);
+  const accountGender =
+    user?.gender === 'female' || user?.gender === 'male' ? user.gender : null;
+  const confirmedSkinGender = getConfirmedSkinGender(skinProfile);
+  const confirmedBodyGender = getConfirmedBodyGender(bodySpec);
 
-  const accountFallbackGender =
-    (isSignedAccount
-      ? user?.gender
-      : bodySpec?.gender || skinProfile?.gender) === 'female'
+  const accountFallbackGender = isSignedAccount
+    ? accountGender ?? confirmedSkinGender ?? confirmedBodyGender ?? null
+    : (bodySpec?.gender || skinProfile?.gender) === 'female'
       ? 'female'
       : 'male';
 
@@ -1171,13 +1176,33 @@ function ProfileModalContent({
     const seasonInfo = SEASON_BEST_SWATCHES[seasonKey] || SEASON_BEST_SWATCHES.autumn_warm;
     const mstSwatch = getMstSwatch(app.mstLevel, app.mstUndertone);
     const legacyBody = avatarSpecToLegacyBodySpec(cleanedSpec, fallbackGender);
+    const explicitFrameGender =
+      cleanedSpec.framePreset === 'feminine'
+        ? 'female'
+        : cleanedSpec.framePreset === 'masculine'
+          ? 'male'
+          : null;
+    const resolvedCommitGender = isSignedAccount
+      ? explicitFrameGender ?? accountGender ?? confirmedSkinGender ?? confirmedBodyGender ?? null
+      : fallbackGender;
+    const bodyPayload = resolvedCommitGender
+      ? {
+          ...legacyBody,
+          gender: resolvedCommitGender,
+          ...(explicitFrameGender ? { genderConfirmed: true } : {}),
+        }
+      : (() => {
+          const { gender: _ignoredGender, ...restBody } = legacyBody;
+          return restBody;
+        })();
 
     const skinPayload = {
       skinToneHex: app.skinToneHex,
       personalColor: seasonKey,
       personalColorLabelKo: seasonInfo.labelKo,
       subTypeLabelKo: draftSubType,
-      gender: fallbackGender,
+      ...(resolvedCommitGender ? { gender: resolvedCommitGender } : {}),
+      ...(explicitFrameGender ? { genderConfirmed: true } : {}),
       presetKey: draftPresetKey,
       mstLevel: app.mstLevel,
       mstUndertone: app.mstUndertone,
@@ -1186,7 +1211,10 @@ function ProfileModalContent({
     };
 
     const skinChanged =
-      skinProfile?.gender !== skinPayload.gender ||
+      (resolvedCommitGender
+        ? skinProfile?.gender !== resolvedCommitGender ||
+          (explicitFrameGender && !skinProfile?.genderConfirmed)
+        : false) ||
       skinProfile?.skinToneHex !== skinPayload.skinToneHex ||
       skinProfile?.personalColor !== skinPayload.personalColor ||
       skinProfile?.mstLevel !== skinPayload.mstLevel ||
@@ -1194,7 +1222,10 @@ function ProfileModalContent({
       (skinProfile?.portraitDataUrl || null) !== (skinPayload.portraitDataUrl || null);
 
     const bodyChanged =
-      bodySpec?.gender !== legacyBody.gender ||
+      (resolvedCommitGender
+        ? bodySpec?.gender !== resolvedCommitGender ||
+          (explicitFrameGender && !bodySpec?.genderConfirmed)
+        : false) ||
       bodySpec?.heightCm !== legacyBody.heightCm ||
       bodySpec?.weightKg !== legacyBody.weightKg ||
       bodySpec?.bodyShape !== legacyBody.bodyShape ||
@@ -1243,7 +1274,7 @@ function ProfileModalContent({
           key: 'body',
           run: ({ confirmedHandedness }) =>
             Promise.resolve(
-              onApplyBodySpec(legacyBody, {
+              onApplyBodySpec(bodyPayload, {
                 throwOnError: true,
                 skipQueue: true,
                 expectedOwnerId,
@@ -1258,7 +1289,7 @@ function ProfileModalContent({
           key: 'body',
           run: ({ confirmedHandedness }) =>
             Promise.resolve(
-              onApplyBodySpec(legacyBody, {
+              onApplyBodySpec(bodyPayload, {
                 throwOnError: true,
                 skipQueue: true,
                 expectedOwnerId,
@@ -1749,7 +1780,9 @@ function ProfileModalContent({
               <span className="profile-ai-status-chip">
                 {fallbackGender === 'female'
                   ? tx(lang, '여성 체형 · 원피스/언더웨어 시뮬레이션', 'Female · Dress & Innerwear Sim')
-                  : tx(lang, '남성 체형 · 새깅 핏/언더웨어 시뮬레이션', 'Male · Sagging Fit & Innerwear Sim')}
+                  : fallbackGender === 'male'
+                    ? tx(lang, '남성 체형 · 새깅 핏/언더웨어 시뮬레이션', 'Male · Sagging Fit & Innerwear Sim')
+                    : tx(lang, '성별 미선택 · 중성 프레임', 'Not Set · Neutral Frame')}
               </span>
             </div>
 

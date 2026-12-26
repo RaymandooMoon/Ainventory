@@ -26,6 +26,7 @@ import {
 } from './services/avatarSpecStore.ts';
 import {
   deriveBodySpecFromUser,
+  getConfirmedBodyGender,
   getDefaultBodySpec,
   getStoredBodySpec,
   sanitizeBodySpec,
@@ -42,6 +43,7 @@ import {
 } from './services/profileConfigService.ts';
 import {
   DEFAULT_SKIN_PROFILE,
+  getConfirmedSkinGender,
   getStoredSkinProfile,
   resolveSkinProfile,
   saveStoredSkinProfile,
@@ -355,13 +357,14 @@ function hasStoredDeviceOwner() {
 }
 
 /**
- * @param {string} [gender]
+ * @param {string | null} [gender]
  * @returns {import('./services/skinProfileStore.ts').StoredSkinProfile}
  */
-function createCleanSkinProfile(gender = 'male') {
+function createCleanSkinProfile(gender = null) {
+  const resolved = gender === 'female' ? 'female' : gender === 'male' ? 'male' : null;
   return {
     ...DEFAULT_SKIN_PROFILE,
-    gender: gender === 'female' ? 'female' : 'male',
+    ...(resolved ? { gender: resolved } : {}),
     portraitDataUrl: null,
   };
 }
@@ -652,12 +655,17 @@ export default function App() {
 
   const resetPurgedMemberStates = useCallback((nextUser) => {
     // 다른 회원으로 전환되어 기기 미디어를 비운 직후 이전 회원의 얼굴과 체형 상태를 초기화한다.
-    const nextGender = nextUser?.gender === 'female' ? 'female' : 'male';
+    const nextGender =
+      nextUser?.gender === 'female' ? 'female' : nextUser?.gender === 'male' ? 'male' : null;
     const cleanSkin = saveStoredSkinProfile(createCleanSkinProfile(nextGender));
     setSkinProfile(cleanSkin);
-    const cleanBody = saveStoredBodySpec(getDefaultBodySpec(nextGender));
+    const cleanBody = saveStoredBodySpec(getDefaultBodySpec(nextGender || 'male'), {
+      omitUnconfirmedGender: !nextGender,
+    });
     setBodySpec(cleanBody);
-    resetAvatarSpec(nextGender === 'female' ? 'feminine' : 'masculine');
+    resetAvatarSpec(
+      nextGender === 'female' ? 'feminine' : nextGender === 'male' ? 'masculine' : 'androgynous'
+    );
     setHasMemorizedFaceMeta(false);
     setFaceMemoryChecked(false);
     setProfileModalOpen(false);
@@ -667,14 +675,27 @@ export default function App() {
   const syncAccountToAvatar = useCallback((accountUser) => {
     if (!accountUser) return;
     const isSampleAccount = Boolean(accountUser.isSampleDemo || isSiteDemoUser(accountUser));
-    const accountGender = accountUser.gender === 'female' ? 'female' : 'male';
-    const accountFramePreset = normalizeFramePreset(accountGender, 'masculine');
+    const accountGender =
+      accountUser.gender === 'female'
+        ? 'female'
+        : accountUser.gender === 'male'
+          ? 'male'
+          : null;
+    const confirmedLocalGender = !isSampleAccount
+      ? getConfirmedSkinGender(getStoredSkinProfile()) ??
+        getConfirmedBodyGender(getStoredBodySpec()) ??
+        null
+      : null;
+    const effectiveFrameGender = accountGender ?? confirmedLocalGender;
+    const accountFramePreset = effectiveFrameGender
+      ? normalizeFramePreset(effectiveFrameGender, 'androgynous')
+      : 'androgynous';
 
     // 샘플 계정은 실제 회원의 저장된 프로필을 덮어쓰지 않고 화면 상태만 맞춥니다.
     const skinInput = {
       ...(accountUser.skinToneHex ? { skinToneHex: accountUser.skinToneHex } : {}),
       ...(accountUser.personalColor ? { personalColor: accountUser.personalColor } : {}),
-      gender: accountGender,
+      ...(accountGender ? { gender: accountGender } : {}),
     };
     const syncedSkin = isSampleAccount
       ? resolveSkinProfile(skinInput, DEFAULT_SKIN_PROFILE)
@@ -682,10 +703,12 @@ export default function App() {
     setSkinProfile(syncedSkin);
 
     const syncedBody = isSampleAccount
-      ? deriveBodySpecFromUser(accountUser, getDefaultBodySpec(accountGender), {
+      ? deriveBodySpecFromUser(accountUser, getDefaultBodySpec(accountGender || 'male'), {
           allowSample: true,
         })
-      : saveStoredBodySpec(deriveBodySpecFromUser(accountUser, getStoredBodySpec()));
+      : saveStoredBodySpec(deriveBodySpecFromUser(accountUser, getStoredBodySpec()), {
+          omitUnconfirmedGender: !accountGender,
+        });
     setBodySpec(syncedBody);
 
     // 프로필·설정·스타일 노트가 같은 사람을 가리키도록 아바타 스펙을 함께 맞춥니다.
@@ -1651,6 +1674,7 @@ export default function App() {
         typeof options?.isCurrentSave === 'function' ? options.isCurrentSave : () => true;
       if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
 
+      const isRealMember = Boolean(user && !user.isSampleDemo);
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
           ? user.gender
@@ -1659,24 +1683,36 @@ export default function App() {
         nextProfile?.gender === 'female' || nextProfile?.gender === 'male'
           ? nextProfile.gender
           : null;
+      const explicitGenderConfirmed =
+        Boolean(explicitGender) && nextProfile?.genderConfirmed === true;
+      const accountGender =
+        user?.gender === 'female' || user?.gender === 'male' ? user.gender : null;
       const resolvedGender =
         lockedUserGender ??
         explicitGender ??
-        (user && !user.isSampleDemo
-          ? user.gender === 'female'
-            ? 'female'
-            : 'male'
+        (isRealMember
+          ? accountGender ??
+            getConfirmedSkinGender(skinProfile) ??
+            getConfirmedBodyGender(bodySpec) ??
+            null
           : (bodySpec?.gender || skinProfile?.gender) === 'female'
             ? 'female'
             : 'male');
+      const shouldMarkConfirmed =
+        Boolean(resolvedGender) &&
+        (explicitGenderConfirmed || Boolean(lockedUserGender && resolvedGender === lockedUserGender));
+      const {
+        gender: _ignoredProfileGender,
+        genderConfirmed: _ignoredProfileConfirmed,
+        ...skinRest
+      } = nextProfile || {};
 
-      const isSignedMember = Boolean(user && !user.isSampleDemo);
       const canWriteAccountProfile =
-        isSignedMember &&
+        isRealMember &&
         hasUserPermission(user, 'btn:profile:edit') &&
         hasUserPermission(user, 'profile:write');
 
-      if (isSignedMember && !canWriteAccountProfile && !isSiteDemoUser(user)) {
+      if (isRealMember && !canWriteAccountProfile && !isSiteDemoUser(user)) {
         guardUserPermission(user, 'btn:profile:edit');
         if (options?.throwOnError) {
           throw new Error(
@@ -1691,7 +1727,7 @@ export default function App() {
       }
 
       const candidateSkin = resolveSkinProfile(
-        { ...nextProfile, gender: resolvedGender },
+        { ...skinRest, ...(resolvedGender ? { gender: resolvedGender } : {}) },
         skinProfile || DEFAULT_SKIN_PROFILE
       );
 
@@ -1707,7 +1743,7 @@ export default function App() {
               body: JSON.stringify({
                 personal_color: candidateSkin.personalColor,
                 skin_tone_hex: candidateSkin.skinToneHex,
-                gender: resolvedGender,
+                ...(resolvedGender ? { gender: resolvedGender } : {}),
                 handedness: options?.handedness ?? getAvatarSpecSnapshot().spec.dominantHand,
               }),
             });
@@ -1747,24 +1783,29 @@ export default function App() {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         const saved = saveStoredSkinProfile(
           {
-            ...nextProfile,
-            gender: resolvedGender,
+            ...skinRest,
+            ...(resolvedGender ? { gender: resolvedGender } : {}),
+            ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
           },
           { expectedOwnerId }
         );
         if (!saved) return;
         setSkinProfile(saved);
 
-        if (bodySpec && bodySpec.gender !== resolvedGender) {
+        setBodySpec((prev) => {
+          if (!resolvedGender) return prev;
+          if (prev.gender === resolvedGender && (!shouldMarkConfirmed || prev.genderConfirmed)) {
+            return prev;
+          }
           const def = getDefaultBodySpec(resolvedGender);
-          const nextBody = saveStoredBodySpec({
-            ...bodySpec,
+          return saveStoredBodySpec({
+            ...prev,
             gender: resolvedGender,
-            heightCm: bodySpec.heightCm || def.heightCm,
-            weightKg: bodySpec.weightKg || def.weightKg,
+            ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
+            heightCm: prev.heightCm || def.heightCm,
+            weightKg: prev.weightKg || def.weightKg,
           });
-          setBodySpec(nextBody);
-        }
+        });
 
         setUser((prev) => {
           if (!prev) return serverUser || prev;
@@ -1773,7 +1814,7 @@ export default function App() {
             skinToneHex: saved.skinToneHex,
             personalColor: saved.personalColor,
             personalColorLabelKo: saved.personalColorLabelKo,
-            gender: resolvedGender,
+            ...(resolvedGender ? { gender: resolvedGender } : {}),
             ...(serverUser || {}),
           };
         });
@@ -1805,6 +1846,7 @@ export default function App() {
         typeof options?.isCurrentSave === 'function' ? options.isCurrentSave : () => true;
       if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
 
+      const isRealMember = Boolean(user && !user.isSampleDemo);
       const lockedUserGender =
         user?.genderLocked && (user.gender === 'female' || user.gender === 'male')
           ? user.gender
@@ -1813,24 +1855,36 @@ export default function App() {
         nextSpec?.gender === 'female' || nextSpec?.gender === 'male'
           ? nextSpec.gender
           : null;
+      const explicitGenderConfirmed =
+        Boolean(explicitGender) && nextSpec?.genderConfirmed === true;
+      const accountGender =
+        user?.gender === 'female' || user?.gender === 'male' ? user.gender : null;
       const resolvedGender =
         lockedUserGender ??
         explicitGender ??
-        (user && !user.isSampleDemo
-          ? user.gender === 'female'
-            ? 'female'
-            : 'male'
+        (isRealMember
+          ? accountGender ??
+            getConfirmedBodyGender(bodySpec) ??
+            getConfirmedSkinGender(skinProfile) ??
+            null
           : (bodySpec?.gender || skinProfile?.gender) === 'female'
             ? 'female'
             : 'male');
+      const shouldMarkConfirmed =
+        Boolean(resolvedGender) &&
+        (explicitGenderConfirmed || Boolean(lockedUserGender && resolvedGender === lockedUserGender));
+      const {
+        gender: _ignoredSpecGender,
+        genderConfirmed: _ignoredSpecConfirmed,
+        ...specRest
+      } = nextSpec || {};
 
-      const isSignedMember = Boolean(user && !user.isSampleDemo);
       const canWriteAccountProfile =
-        isSignedMember &&
+        isRealMember &&
         hasUserPermission(user, 'btn:profile:edit') &&
         hasUserPermission(user, 'profile:write');
 
-      if (isSignedMember && !canWriteAccountProfile && !isSiteDemoUser(user)) {
+      if (isRealMember && !canWriteAccountProfile && !isSiteDemoUser(user)) {
         guardUserPermission(user, 'btn:profile:edit');
         if (options?.throwOnError) {
           throw new Error(
@@ -1845,8 +1899,8 @@ export default function App() {
       }
 
       const candidateBody = sanitizeBodySpec({
-        ...nextSpec,
-        gender: resolvedGender,
+        ...specRest,
+        ...(resolvedGender ? { gender: resolvedGender } : {}),
       });
 
       const runSave = async () => {
@@ -1859,7 +1913,7 @@ export default function App() {
             const profileRes = await apiFetch('/auth/profile', {
               method: 'POST',
               body: JSON.stringify({
-                gender: resolvedGender,
+                ...(resolvedGender ? { gender: resolvedGender } : {}),
                 height_cm: candidateBody.heightCm,
                 weight_kg: candidateBody.weightKg,
                 body_shape: candidateBody.bodyShape,
@@ -1902,26 +1956,39 @@ export default function App() {
         if (getCurrentDeviceMemberId() !== expectedOwnerId || !isCurrentSave()) return;
         const savedBody = saveStoredBodySpec(
           {
-            ...nextSpec,
-            gender: resolvedGender,
+            ...specRest,
+            ...(resolvedGender ? { gender: resolvedGender } : {}),
+            ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
           },
-          { throwOnError: Boolean(options?.throwOnError) }
+          {
+            throwOnError: Boolean(options?.throwOnError),
+            omitUnconfirmedGender: !resolvedGender,
+          }
         );
         setBodySpec(savedBody);
 
-        if (skinProfile && skinProfile.gender !== resolvedGender) {
-          const nextSkin = saveStoredSkinProfile(
-            { ...skinProfile, gender: resolvedGender },
-            { expectedOwnerId }
+        setSkinProfile((prev) => {
+          if (!resolvedGender) return prev;
+          if (prev?.gender === resolvedGender && (!shouldMarkConfirmed || prev?.genderConfirmed)) {
+            return prev;
+          }
+          return (
+            saveStoredSkinProfile(
+              {
+                ...prev,
+                gender: resolvedGender,
+                ...(shouldMarkConfirmed ? { genderConfirmed: true } : {}),
+              },
+              { expectedOwnerId }
+            ) ?? prev
           );
-          if (nextSkin) setSkinProfile(nextSkin);
-        }
+        });
 
         setUser((prev) => {
           if (!prev) return serverUser || prev;
           return {
             ...prev,
-            gender: resolvedGender,
+            ...(resolvedGender ? { gender: resolvedGender } : {}),
             heightCm: savedBody.heightCm,
             weightKg: savedBody.weightKg,
             bodyShape: savedBody.bodyShape,
