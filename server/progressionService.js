@@ -97,8 +97,8 @@ async function getAllocationMap(db, userId) {
  * @param {number} uid
  */
 async function lockLiveUserRow(conn, uid) {
-  if (conn?.dialect !== 'postgres') return true;
-  return Boolean(await conn.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid));
+  const lockClause = conn?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  return Boolean(await conn.prepare(`SELECT id FROM users WHERE id = ?${lockClause}`).get(uid));
 }
 
 /**

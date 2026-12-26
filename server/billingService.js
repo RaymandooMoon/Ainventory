@@ -630,6 +630,12 @@ async function applyRefundWebhookRevocation(
       return;
     }
 
+    // Another message about an order that is already refunded: its time was taken back once.
+    if (currentSub.status === 'refunded') {
+      duplicateEvent = true;
+      return;
+    }
+
     const wasNeverPaid =
       currentSub.status === 'pending' ||
       (!currentSub.current_period_start && !currentSub.current_period_end);

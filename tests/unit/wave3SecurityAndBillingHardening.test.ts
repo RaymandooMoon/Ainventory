@@ -598,6 +598,17 @@ describe('Unit: Wave 3 Security & Billing Hardening (B1, B2, B4, Storage, Apple 
       assert.equal(sub1After.status, 'refunded');
       assert.equal(sub2After.status, 'active');
       assert.equal(sub2After.current_period_end, refund1.subscription?.expiresAt);
+
+      // A second message about the same refund, with its own number, takes no more time back.
+      await processPortoneWebhookEvent(db, {
+        eventId: 'evt_refund_first_again',
+        type: 'Transaction.Refunded',
+        orderId: order1Id,
+      });
+      const sub2Again = (await db
+        .prepare('SELECT status, current_period_end FROM subscriptions WHERE order_id = ?')
+        .get(order2Id)) as { status: string; current_period_end: string };
+      assert.deepEqual({ ...sub2Again }, { ...sub2After });
     } finally {
       cleanup();
     }

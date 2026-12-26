@@ -385,7 +385,7 @@ export function registerShoppingRoutes(router, deps) {
     // A picture that left the closet with its garment is shown as the studio image.
     const readableClosets = [...authz.closets, ...(req.userClosetAuth?.allReadable || [])];
     const history = [];
-    for (const { picture_released: _released, ...row } of rows) {
+    for (const { picture_released: _released, was_bought: _wasBought, ...row } of rows) {
       const imageUrl = String(row.image_url || '');
       const hidden =
         imageUrl.startsWith('/uploads/') &&
@@ -452,12 +452,19 @@ export function registerShoppingRoutes(router, deps) {
             );
           }
 
-          await conn.prepare('UPDATE shopping_checks SET decision = ? WHERE id = ?').run(
+          // Kept on the check itself, so a later "skipped" can't turn it into a new one.
+          const isBought = (value) =>
+            ['buy', 'bought'].includes(String(value || '').trim().toLowerCase());
+          const wasBought = Number(freshCheck.was_bought) === 1 || isBought(freshCheck.decision);
+          if (shouldAddToCloset && wasBought) return { alreadyAdded: true, createdGarment: null };
+
+          await conn.prepare('UPDATE shopping_checks SET decision = ?, was_bought = ? WHERE id = ?').run(
             persistedDecision,
+            wasBought || isBought(persistedDecision) ? 1 : 0,
             freshCheck.id
           );
 
-          if (!shouldAddToCloset) return { notFound: false, createdGarment: null };
+          if (!shouldAddToCloset) return { notFound: false, wasBought, createdGarment: null };
 
           // The picture may have left with a garment since the check was saved.
           const checkImageUrl = String(freshCheck.image_url || '');
@@ -513,11 +520,20 @@ export function registerShoppingRoutes(router, deps) {
     if (decisionOutcome.notFound) {
       return res.status(404).json({ error: '판독 기록을 찾을 수 없습니다.' });
     }
+    if (decisionOutcome.alreadyAdded) {
+      return res.status(409).json({
+        error: '이미 산 옷으로 기록했어요.',
+        errorEn: 'This check is already marked as bought.',
+        code: 'SHOPPING_ALREADY_BOUGHT',
+      });
+    }
     const createdGarment = decisionOutcome.createdGarment;
 
     let xpAward = null;
     if (
       isSkipDecision &&
+      // Correcting "bought" to "skipped" is fine, but it earns nothing.
+      !decisionOutcome.wasBought &&
       Number(req.user?.id) > 0 &&
       req.user?.role !== SITE_DEMO_ROLE_CODE
     ) {

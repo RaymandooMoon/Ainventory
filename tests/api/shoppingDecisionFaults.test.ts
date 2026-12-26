@@ -338,10 +338,25 @@ describe('Shopping Check Privacy & Decision Validation', () => {
 
     // "Bought" is only an answer, not proof of a garment: a member can correct it.
     const checkCorrected = await analyzeCandidate(user.token, user.defaultCloset, { price: 99000 });
-    for (const answer of ['bought', 'skip']) {
+    // It earns nothing, also when it is sent again or goes through "undecided".
+    for (const answer of ['bought', 'skip', 'skip', 'undecided', 'passed']) {
       const res = await postDecision(user.token, { checkId: checkCorrected.checkId, decision: answer });
       assert.equal(res.status, 200);
+      assert.equal(res.body.xpAward ?? null, null);
     }
+
+    // Adding the garment of one check works once.
+    const checkAdded = await analyzeCandidate(user.token, user.defaultCloset, { price: 50000 });
+    const add = () =>
+      postDecision(user.token, { checkId: checkAdded.checkId, decision: 'bought', addToCloset: true });
+    assert.equal((await add()).status, 200);
+    const again = await add();
+    assert.equal(again.status, 409);
+    assert.equal(again.body.code, 'SHOPPING_ALREADY_BOUGHT');
+    const garmentCount = (await db
+      .prepare('SELECT COUNT(*) AS cnt FROM garments WHERE closet_owner = ?')
+      .get(user.defaultCloset)) as { cnt: number };
+    assert.equal(Number(garmentCount.cnt), 1);
   });
 
   it('returns 400 INVALID_CHECK_ID for missing or invalid checkId values', async () => {

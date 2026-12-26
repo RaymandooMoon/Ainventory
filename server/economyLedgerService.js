@@ -433,8 +433,8 @@ async function applySpendOrDrawInTx(db, uid, txId, txType, txInput) {
  * @param {number} uid
  */
 async function lockLiveEconomyUser(db, uid) {
-  if (db?.dialect !== 'postgres') return;
-  if (!(await db.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(uid))) {
+  const lockClause = db?.dialect === 'postgres' ? ' FOR UPDATE' : '';
+  if (!(await db.prepare(`SELECT id FROM users WHERE id = ?${lockClause}`).get(uid))) {
     throw createEconomyError(404, 'ACCOUNT_NOT_FOUND', '계정을 찾을 수 없어요.');
   }
 }

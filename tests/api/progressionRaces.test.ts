@@ -1088,17 +1088,17 @@ describe('progression and economy ledger concurrency guards (stubbed postgres db
     assert.equal(stub.ledger[0].version_after, 3);
   });
 
-  it('writes nothing for an account that was deleted in the meantime', async () => {
+  for (const dialect of ['postgres', 'sqlite']) it(`writes nothing for an account that was deleted in the meantime (${dialect})`, async () => {
     const writes: string[] = [];
     const db: any = {
-      dialect: 'postgres',
+      dialect,
       exec: async () => {},
       transaction: (fn: (tx?: unknown) => Promise<unknown>) => fn(db),
       prepare: (sql: string) => ({
         get: async () => undefined,
         all: async () => [],
         run: async () => {
-          if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) writes.push(sql);
+          if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql) && !sql.includes('sqlite_')) writes.push(sql);
           return { changes: 0 };
         },
       }),
