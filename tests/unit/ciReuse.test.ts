@@ -439,6 +439,21 @@ describe('the workflow', () => {
     );
   });
 
+  it('splits first-screen-pictures across every ios-notch E2E shard and keeps both runs enforced', () => {
+    const e2eStep = job('web-e2e')
+      .split(`      - name: ${TEST_STEPS['Playwright E2E']}\n`)[1]
+      .split('\n      - ')[0];
+    assert.match(
+      e2eStep,
+      /npx playwright test --project="\$\{\{ matrix\.project \}\}" --shard="\$\{\{ matrix\.shard \}\}" --grep-invert 'First-screen pictures & layout rules' \|\| status_all=\$\?/
+    );
+    assert.match(
+      e2eStep,
+      /if \[\[ "\$\{\{ matrix\.project \}\}" != "android-foldable" \]\]; then\n\s+npx playwright test tests\/e2e\/first-screen-pictures\.spec\.ts --project="\$\{\{ matrix\.project \}\}" --shard="\$\{\{ matrix\.shard \}\}" --output=test-results\/pw-first-screen \|\| status_fs=\$\?\n\s+fi/
+    );
+    assert.match(e2eStep, /if \(\( status_all != 0 \|\| status_fs != 0 \)\); then[\s\S]*?exit 1/);
+  });
+
   it('has the testing steps by the names that a reuse looks for, with no condition on the step or on the event', () => {
     const steps: Array<[string, string]> = [
       ['web-build', TEST_STEPS['Web Build']],

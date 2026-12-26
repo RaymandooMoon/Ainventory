@@ -231,7 +231,18 @@ jobs:
           else
             PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=20000 npx playwright install chromium
           fi
-          npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}"
+          status_all=0
+          npx playwright test --project="${{ matrix.project }}" --shard="${{ matrix.shard }}" --grep-invert 'First-screen pictures & layout rules' || status_all=$?
+          status_fs=0
+          # Skip this file on android-foldable, where every test calls test.skip().
+          # Separate --output keeps Playwright from wiping test-results/weather-states/ from the first run.
+          if [[ "${{ matrix.project }}" != "android-foldable" ]]; then
+            npx playwright test tests/e2e/first-screen-pictures.spec.ts --project="${{ matrix.project }}" --shard="${{ matrix.shard }}" --output=test-results/pw-first-screen || status_fs=$?
+          fi
+          if (( status_all != 0 || status_fs != 0 )); then
+            echo "Playwright E2E failed (other=${status_all}, first-screen-pictures=${status_fs})" >&2
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
