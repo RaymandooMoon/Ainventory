@@ -2164,7 +2164,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     legal: {
       closeLabel: 'Close legal notice',
-      updatedAt: 'Effective December 22, 2026 · ainvtry.com',
+      updatedAt: 'Effective January 2, 2027 (posted December 26, 2026) · ainvtry.com',
       privacyTitle: 'Privacy Policy',
       privacySections: [
         {
@@ -3649,7 +3649,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     },
     legal: {
       closeLabel: '안내 닫기',
-      updatedAt: '시행일 2026년 12월 22일 · ainvtry.com',
+      updatedAt: '시행일 2027년 1월 2일 (2026년 12월 26일 공고) · ainvtry.com',
       privacyTitle: '개인정보처리방침',
       privacySections: [
         {

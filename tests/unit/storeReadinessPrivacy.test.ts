@@ -124,8 +124,8 @@ describe('Store readiness: iOS privacy manifest, entitlements, iNVTRY branding',
 
     // Korean first, then English.
     assert.ok(privacy.indexOf('개인정보처리방침') < privacy.indexOf('Privacy Policy</h1>'));
-    assert.match(privacy, /시행일 2026년 12월 22일/);
-    assert.match(privacy, /Effective December 22, 2026/);
+    assert.match(privacy, /시행일 2027년 1월 2일 \(2026년 12월 26일 공고, 이전 시행일 2026년 12월 22일\)/);
+    assert.match(privacy, /Effective January 2, 2027 \(posted December 26, 2026; previously effective December 22, 2026\)/);
 
     // AI processing, consent and overseas transfer items required by PIPA.
     assert.match(privacy, /Google LLC — Gemini API \(미국\)/);

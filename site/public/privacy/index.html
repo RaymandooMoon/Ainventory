@@ -36,8 +36,24 @@
 <body>
   <main>
     <h1>iNVTRY 개인정보처리방침</h1>
-    <p class="muted">시행일 2026년 12월 22일 · 운영 Ainvtry(창업자 · 대표 Raymond Moon, 대한민국 서울) · 문의 <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+    <p class="muted">시행일 2027년 1월 2일 (2026년 12월 26일 공고, 이전 시행일 2026년 12월 22일) · 운영 Ainvtry(창업자 · 대표 Raymond Moon, 대한민국 서울) · 문의 <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
     <p>iNVTRY(앱과 <a href="https://ainvtry.com/app">ainvtry.com/app</a>)는 옷장 관리, AI 코디·가상 피팅, 매장 중복 구매 확인에 필요한 만큼만 개인정보를 처리합니다. 이 방침은 iOS·Android 앱과 웹 앱에 똑같이 적용됩니다.</p>
+
+    <aside class="notice" aria-labelledby="corrections-notice-ko">
+      <h2 id="corrections-notice-ko">사실보다 강하게 적은 문장을 바로잡습니다</h2>
+      <p>아래 9곳은 실제로 처리하는 방식보다 강하게 적혀 있어 사실에 맞게 바로잡았습니다. 개인정보를 다루는 방식 자체는 바뀌지 않습니다.</p>
+      <ul>
+        <li><strong>계정 삭제 시점(4번)</strong>: 이전에는 위 개인정보를 바로 영구 삭제한다고 적었으나, 실제로는 데이터베이스 기록은 한 번에 삭제하고 파일 삭제를 바로 시도하며 실패한 파일은 없어질 때까지 다시 시도합니다.</li>
+        <li><strong>결제 기록 예외(4번)</strong>: 이전에는 결제사 고객 번호 등 식별 정보를 지운다고만 적었으나, 실제로는 구독 기록에서 결제사 고객 번호만 지우고 내부 계정 번호·요금제·주문번호·금액·상태·결제사 구독 번호는 남기며 자동 5년 삭제가 아직 없어 5년이 지나면 직접 삭제합니다. 진품감정 결제 주문은 계정과 옷 연결을 끊고 보관하다가 5년 뒤 자동 삭제합니다(유료 결제는 아직 열지 않았습니다).</li>
+        <li><strong>가상 피팅 결과 보관(3-1·4번)</strong>: 이전에는 최대 24시간이라고 적었으나, 실제로는 2026년 12월 25일(UTC) 이후 만든 결과 이미지만 24시간이 지나면 매시간 정리해 조금 더 걸릴 수 있고 그 이전 결과는 자동 정리되지 않아 계정을 삭제할 때까지 남습니다.</li>
+        <li><strong>파기 방법(4번)</strong>: 이전에는 복구할 수 없는 방법으로 삭제한다고 적었으나, 실제로는 저장소와 데이터베이스의 기본 삭제 기능을 쓰며 클라우드 업체의 백업에는 백업이 만료될 때까지 사본이 남을 수 있습니다.</li>
+        <li><strong>실사 가상 피팅·실물 소유 인증(2·3-2번)</strong>: 이전에는 실사 가상 피팅에 연령대를 보낸다고 적고 실물 소유 인증 사진을 국외 이전 표에 빼놓았으나, 실제로는 실사 가상 피팅에 나이와 연령대를 보내지 않고(온보딩 추정은 성별·연령대 힌트를 보냄), 위변조 검사가 필요한 경우 실물 소유 인증 사진을 Gemini로 보냅니다.</li>
+        <li><strong>세션 토큰 저장(8번)</strong>: 이전에는 해시값으로만 저장한다고 적었으나, 실제로는 새 토큰만 해시값으로 저장하고 변경 전에 만든 토큰은 만료될 때까지(최대 30일) 기존 형태로 남아 있을 수 있습니다.</li>
+        <li><strong>Apple 로그인 토큰 철회(8번)</strong>: 이전에는 탈퇴 때 철회한다고 적었으나, 실제로는 철회를 시도하며 실패해도 계정은 삭제됩니다(Apple 로그인은 아직 열지 않았습니다).</li>
+        <li><strong>사진 비공개 저장소(8번)</strong>: 이전에는 운영 환경 구분 없이 비공개 저장소와 접근 제한을 적었으나, 실제로는 운영 환경에서 Google Cloud Storage에 두고 요청마다 로그인 세션과 옷장 접근 권한을 확인해 내려줍니다.</li>
+        <li><strong>Google Maps Platform 이전 항목(3-2번·1월 25일 안내)</strong>: 이전에는 주변 매장 검색 위치만 3-2 표에 적고 날씨 좌표와 배경 사진 정보를 1월 25일 안내에 두었으나, 실제로는 이미 하고 있으므로 3-2 표로 옮기고 1월 25일 안내에서는 해당 부분만 뺐습니다.</li>
+      </ul>
+    </aside>
 
     <aside class="notice" aria-labelledby="ip-notice-ko">
       <h2 id="ip-notice-ko">홈페이지 방문자의 접속 IP 주소 전달을 알려 드립니다</h2>
@@ -54,8 +70,7 @@
       <p><strong>이미 하고 있지만 자세히 적지 않았던 것</strong></p>
       <ul>
         <li><strong>날씨에 쓰는 장소</strong>: 앱은 기본 도시(서울), 직접 고른 장소, 마지막으로 본 장소의 이름과 좌표를 씁니다. 홈페이지는 Cloudflare가 접속 IP 주소로 짐작한 대략의 도시를 씁니다. 장소와 날씨는 쓰고 있는 기기의 브라우저 저장소에도 남습니다. 브라우저에서 사이트 데이터를 지우면 없어집니다. 여럿이 쓰는 기기에서는 앞사람이 본 장소와 날씨가 보일 수 있습니다.</li>
-        <li><strong>날씨와 대기질을 받아 오는 곳</strong>: 앱은 위 좌표를 Google LLC(Google Maps Platform 날씨, 미국)와 Open-Meteo로 보내고, 홈페이지는 Open-Meteo로 보냅니다. 기기가 Open-Meteo에 직접 요청할 때는 접속 IP 주소도 전달됩니다.</li>
-        <li><strong>장소 배경 사진</strong>: 고른 장소의 이름, 좌표, 장소 번호를 Google Maps Platform(미국)으로 보내 배경 사진을 받습니다.</li>
+        <li><strong>날씨와 대기질을 받아 오는 곳</strong>: 앱과 홈페이지는 위 좌표를 Open-Meteo로 보냅니다. 기기가 Open-Meteo에 직접 요청할 때는 접속 IP 주소도 전달됩니다.</li>
         <li><strong>OpenRouter를 직접 연결한 경우</strong>: 옷장 AI 대화뿐 아니라 오늘의 코디 추천에 쓰는 정보도 OpenRouter, Inc.(미국)로 보냅니다. 장소, 날씨, 외출 목적, 퍼스널 컬러, 고른 스타일, 후보 옷의 번호·브랜드·이름·색·소재·입은 횟수입니다. 체형 분류는 AI 처리에 동의한 경우에만 보냅니다. 계정 설정에서 연결을 끊으면 새로 보내지 않습니다. 끊는 순간 이미 보내고 있던 요청은 끝까지 갈 수 있습니다.</li>
         <li><strong>옷 사진 배경 지우기</strong>: 배경은 기기 안에서 지웁니다. 이때 쓰는 프로그램 파일을 IMG.LY GmbH(독일, staticimgly.com)에서 받으므로 접속 IP 주소가 전달됩니다. 사진은 보내지 않습니다.</li>
         <li><strong>접속량 집계</strong>: 3번 표의 Cloudflare 목적에 접속량 집계(요청 수, 방문자 수, 접속 국가)를 더합니다.</li>
@@ -94,7 +109,7 @@
     <p>iNVTRY는 AI 기능에 Google LLC의 Gemini API를 사용합니다.</p>
     <ul>
       <li><strong>온보딩 성별·연령대·키·몸무게·체지방률·체형 추정</strong>: 올린 사진(얼굴·전신)과 설정된 성별·연령대 힌트를 Gemini로 보내 사진에서 추정할 수 있을 때(전신이 보일 때) 값을 미리 채웁니다. 이 전송은 <strong>앱에서 동의한 경우에만</strong> 하며, 온보딩 추정 사진은 서버에 저장하지 않습니다. 동의하지 않아도 직접 입력할 수 있습니다.</li>
-      <li><strong>실사 가상 피팅</strong>: 얼굴 사진, 신체 치수(키·몸무게·체지방률·체형), 성별·연령대·피부톤, 입혀 볼 옷 사진을 Gemini로 보냅니다. 이 전송은 <strong>앱에서 동의한 경우에만</strong> 하며, 동의하지 않아도 옷장 관리와 평면 코디 등 다른 기능은 쓸 수 있습니다.</li>
+      <li><strong>실사 가상 피팅</strong>: 얼굴 사진, 신체 치수(키·몸무게·체지방률·체형), 성별·피부톤, 입혀 볼 옷 사진을 Gemini로 보냅니다. 이 전송은 <strong>앱에서 동의한 경우에만</strong> 하며, 동의하지 않아도 옷장 관리와 평면 코디 등 다른 기능은 쓸 수 있습니다.</li>
       <li><strong>옷 등록</strong>: 옷·영수증·케어 라벨 사진을 Gemini로 분석해 종류, 색, 소재, 관리 방법을 채웁니다.</li>
       <li><strong>옷장 AI와 오늘의 코디</strong>: 질문 내용과 옷장 정보, 고른 도시의 날씨를 Gemini로 보내 답과 추천을 만듭니다.</li>
       <li><strong>실물 소유 인증</strong>: 위변조 검사가 필요한 경우 인증 사진을 Gemini로 확인할 수 있습니다.</li>
@@ -108,7 +123,7 @@
       <table>
         <thead><tr><th>업체</th><th>맡기는 일</th><th>저장 위치</th></tr></thead>
         <tbody>
-          <tr><td>Google LLC (Google Cloud)</td><td>API 서버 운영, 데이터베이스, 사진 저장(비공개 저장소, 피팅 결과는 24시간 임시 저장소)</td><td>대한민국 서울 리전</td></tr>
+          <tr><td>Google LLC (Google Cloud)</td><td>API 서버 운영, 데이터베이스, 사진 저장(비공개 저장소, 2026년 12월 25일(UTC) 이후 만든 피팅 결과 이미지는 24시간이 지나면 매시간 정리해 조금 더 걸릴 수 있으며, 그 전 결과는 이 자동 정리 대상이 아니어서 계정을 삭제할 때까지 남음)</td><td>대한민국 서울 리전</td></tr>
           <tr><td>토스페이먼츠 주식회사, 주식회사 코리아포트원</td><td>웹에서 하는 유료 결제 처리. 카드 정보는 결제사가 직접 받으며 iNVTRY 서버는 받지 않습니다. 앱 안에는 결제 화면이 없습니다.</td><td>대한민국</td></tr>
         </tbody>
       </table>
@@ -119,8 +134,8 @@
       <table>
         <thead><tr><th>받는 자 (국가, 연락처)</th><th>이전 항목</th><th>목적</th><th>보유 기간</th></tr></thead>
         <tbody>
-          <tr><td>Google LLC — Gemini API (미국)</td><td>2절의 항목(온보딩 추정 시 올린 사진과 성별·연령대 힌트, 실사 가상 피팅 시 얼굴 사진·신체 치수·성별·연령대·피부톤·옷 사진, 옷 등록 시 옷·영수증·케어 라벨 사진, 옷장 AI 대화 내용과 옷장·날씨 정보)</td><td>성별·연령대·키·몸무게·체지방률·체형 추정, 가상 피팅 이미지 생성, 옷 분석, AI 코디 상담</td><td>Google Gemini API 약관과 정책이 정한 기간</td></tr>
-          <tr><td>Google LLC — Google Maps Platform (미국)</td><td>주변 매장 검색 시 대략적인 위치</td><td>주변 세탁소·수선소 검색</td><td>iNVTRY는 저장하지 않으며, Google은 Google Maps Platform 약관에 따름</td></tr>
+          <tr><td>Google LLC — Gemini API (미국)</td><td>2절의 항목(온보딩 추정 시 올린 사진과 성별·연령대 힌트, 실사 가상 피팅 시 얼굴 사진·신체 치수·성별·피부톤·옷 사진, 옷 등록 시 옷·영수증·케어 라벨 사진, 옷장 AI 대화 내용과 옷장·날씨 정보, 위변조 검사가 필요한 경우 실물 소유 인증 사진)</td><td>성별·연령대·키·몸무게·체지방률·체형 추정, 가상 피팅 이미지 생성, 옷 분석, AI 코디 상담, 실물 소유 인증 사진 위변조 확인</td><td>Google Gemini API 약관과 정책이 정한 기간</td></tr>
+          <tr><td>Google LLC — Google Maps Platform (미국)</td><td>주변 매장 검색 시 대략적인 위치, 날씨 조회 시 장소 좌표, 장소 배경 사진 조회 시 장소 이름·좌표·장소 번호</td><td>주변 세탁소·수선소 검색, 날씨 조회, 장소 배경 사진 조회</td><td>iNVTRY는 서버에 저장하지 않으며(날씨용 장소는 기기 브라우저 저장소에 남을 수 있음), Google은 Google Maps Platform 약관에 따름</td></tr>
           <tr><td>Resend, Inc. (미국)</td><td>이메일 주소, 메일 내용(인증 코드, 비밀번호 재설정, 공유 옷장 초대, 뉴스레터, 오류 제보 알림)</td><td>메일 발송</td><td>Resend의 발송 기록 보관 정책에 따름</td></tr>
           <tr><td>Cloudflare, Inc. (미국, 전 세계 네트워크)</td><td>ainvtry.com을 오가는 모든 요청(IP 주소, 기기·브라우저 정보 포함)</td><td>웹사이트·앱 전송, 보안</td><td>Cloudflare의 로그 보관 정책에 따름</td></tr>
         </tbody>
@@ -130,15 +145,15 @@
 
     <h2>4. 보유 기간과 파기</h2>
     <ul>
-      <li>계정을 삭제하면 위 개인정보를 바로 영구 삭제합니다. 삭제 방법은 <a href="/account-deletion/">계정 삭제 안내</a>에 있습니다.</li>
-      <li><strong>예외</strong>: 결제·구독·진품감정 결제 주문 기록은 「전자상거래 등에서의 소비자보호에 관한 법률」에 따라 대금결제 및 재화 등의 공급에 관한 기록으로 <strong>5년</strong> 보관합니다. 이때 계정과 연결되는 식별 정보(결제사 고객 번호 등)는 지웁니다.</li>
-      <li>가상 피팅 결과 이미지는 최대 24시간만 임시 저장합니다.</li>
+      <li>계정을 삭제하면 데이터베이스의 개인정보는 바로 삭제하고, 파일도 바로 삭제를 시도합니다. 삭제에 실패한 파일은 없어질 때까지 다시 시도합니다. 삭제 방법은 <a href="/account-deletion/">계정 삭제 안내</a>에 있습니다.</li>
+      <li><strong>예외</strong>: 유료 결제는 아직 열지 않았습니다. 결제 기능이 열린 뒤의 결제·구독·진품감정 결제 주문 기록은 「전자상거래 등에서의 소비자보호에 관한 법률」에 따라 대금결제 및 재화 등의 공급에 관한 기록으로 <strong>5년</strong> 보관합니다. 구독 기록은 결제사 고객 번호만 지우고 내부 계정 번호, 요금제, 주문번호, 금액, 상태, 결제사 구독 번호는 남기며, 아직 자동 5년 삭제 기능이 없어 5년이 지나면 직접 삭제합니다. 진품감정 결제 주문은 미결제 건을 지우고, 결제된 건은 계정과 옷 연결을 끊고 보관하다가 5년이 지나면 자동으로 삭제합니다.</li>
+      <li>2026년 12월 25일(UTC) 이후 만든 가상 피팅 결과 이미지는 24시간이 지나면 매시간 정리하므로 실제 삭제까지 조금 더 걸릴 수 있습니다(작업 상태와 이용 횟수 기록은 남습니다). 그 전에 만든 결과는 이 자동 정리 대상이 아니어서 계정을 삭제할 때까지 남습니다.</li>
       <li>다른 사람과 함께 쓰는 공유 옷장에 올린 옷은 그 옷장의 다른 구성원을 위해 남습니다.</li>
       <li>오류 제보는 이름·이메일·첨부 파일을 지운 익명 기록으로 남습니다.</li>
       <li>뉴스레터 구독은 계정과 별개이며 구독 해지 링크로 해지할 때까지 유지합니다.</li>
       <li>호스팅 업체(3절)가 남기는 접속 로그는 각 업체의 보관 정책에 따라 삭제됩니다.</li>
     </ul>
-    <p>파기는 전자 파일을 복구할 수 없는 방법으로 삭제하는 방식으로 합니다. 종이 문서로는 개인정보를 보관하지 않습니다.</p>
+    <p>파기는 저장소와 데이터베이스의 기본 삭제 기능으로 파일과 기록을 지우는 방식으로 합니다. 클라우드 업체의 백업에는 백업이 만료될 때까지 사본이 남을 수 있습니다. 종이 문서로는 개인정보를 보관하지 않습니다.</p>
 
     <h2>5. 아동의 개인정보</h2>
     <p>iNVTRY 계정은 만 18세 이상 성인을 위한 것입니다. 보호자가 관리하는 아이 프로필 기능을 준비하고 있습니다. 이 기능이 열리면 아이의 정보는 보호자가 직접 입력하고, 보호자가 따로 동의한 경우에만 AI로 보냅니다.</p>
@@ -157,11 +172,11 @@
     <h2>8. 안전성 확보 조치</h2>
     <ul>
       <li>비밀번호는 복호화할 수 없는 일방향 암호화(scrypt, 사용자별 salt)로 저장합니다.</li>
-      <li>로그인 세션 토큰은 원본이 아닌 해시값으로만 저장합니다.</li>
-      <li>Apple로 로그인한 경우, 회원 탈퇴 때 Apple 로그인 연결 토큰도 철회합니다.</li>
+      <li>새 로그인 세션 토큰은 원본이 아닌 해시값으로만 저장합니다. 이 변경 전에 만들어진 토큰은 만료될 때까지(최대 30일) 기존 형태로 남아 있을 수 있습니다.</li>
+      <li>Apple로 로그인한 경우(Apple 로그인은 아직 열지 않았습니다), 회원 탈퇴 때 Apple 로그인 연결 토큰 철회를 시도합니다. 철회에 실패해도 계정은 삭제됩니다.</li>
       <li>모든 통신은 TLS(HTTPS)로 암호화합니다. 로그인 세션 쿠키는 HttpOnly로 설정해 웹 페이지 스크립트가 읽을 수 없게 합니다.</li>
       <li>직접 연결한 외부 AI 키는 AES-256-GCM으로 암호화해 저장합니다.</li>
-      <li>사진은 공개되지 않는 저장소에 두고, 접근 권한을 운영에 필요한 계정으로 제한합니다.</li>
+      <li>운영 환경에서는 사진을 비공개 저장소(Google Cloud Storage)에 두고, 요청마다 로그인 세션과 해당 옷장에 대한 접근 권한을 확인해 내려줍니다.</li>
     </ul>
 
     <h2>9. 개인정보 보호책임자와 문의</h2>
@@ -180,8 +195,24 @@
 
     <div lang="en">
       <h1>iNVTRY Privacy Policy</h1>
-      <p class="muted">Effective December 22, 2026 · Operated by Ainvtry (Founder &amp; CEO Raymond Moon, Seoul, South Korea) · Contact <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
+      <p class="muted">Effective January 2, 2027 (posted December 26, 2026; previously effective December 22, 2026) · Operated by Ainvtry (Founder &amp; CEO Raymond Moon, Seoul, South Korea) · Contact <a href="mailto:raymond@ainvtry.com">raymond@ainvtry.com</a></p>
       <p>iNVTRY (the iOS and Android apps and the web app at ainvtry.com/app) processes only the personal data it needs for closet management, AI styling and virtual try-on, and in-store duplicate checks. If the Korean and English versions differ, the Korean version applies.</p>
+
+      <aside class="notice" aria-labelledby="corrections-notice-en">
+        <h2 id="corrections-notice-en">Correcting statements written more strongly than what we do</h2>
+        <p>The 9 points below were written more strongly than how we actually handle data, so we corrected them to match what we do. How we handle data does not change.</p>
+        <ul>
+          <li><strong>Account deletion timing (section 4)</strong>: previously said all data above is deleted permanently right away; actually, database records are deleted at once and file deletion is tried right away, and any failed file is retried until it is gone.</li>
+          <li><strong>Payment record exception (section 4)</strong>: previously said identifiers such as payment-provider customer IDs are removed; actually, subscription records clear only the provider customer ID while keeping the internal account ID, plan, order number, amount, status and the provider subscription number, and have no automatic 5-year deletion yet so we delete them ourselves when the 5 years end. Authenticity-check payment orders lose their account and garment links and are deleted automatically after 5 years (paid checkout is not open yet).</li>
+          <li><strong>Try-on result retention (sections 3 and 4)</strong>: previously said up to 24 hours; actually, only result images made on or after December 25, 2026 (UTC) are cleared every hour once 24 hours have passed, so it can take a little longer, while earlier results are not cleared by this hourly job and remain until you delete your account.</li>
+          <li><strong>Deletion method (section 4)</strong>: previously said files are erased so they cannot be restored; actually, files and database records are deleted with the storage's and database's normal delete, and our cloud provider's own backups may hold a copy until they expire.</li>
+          <li><strong>Realistic try-on and possession proof (sections 2 and 3)</strong>: previously said realistic try-on sends age group and left possession-proof photos out of the transfers list; actually, realistic try-on does not send age or age group to Gemini (onboarding estimation still sends gender and age-group hints), and possession-proof photos go to Gemini when a tamper check is needed.</li>
+          <li><strong>Session token storage (section 8)</strong>: previously said tokens are stored only as hashes; actually, only new tokens are stored as hashes, and tokens made before this change can remain in their old form until they expire (30 days at most).</li>
+          <li><strong>Apple sign-in token revocation (section 8)</strong>: previously said deleting your account revokes the token; actually, we try to revoke it and your account is still deleted even if that fails (Apple sign-in is not open yet).</li>
+          <li><strong>Photos in private storage (section 8)</strong>: previously stated private storage and limited access without scoping to production; actually, in production photos are kept in private storage (Google Cloud Storage) and served only after checking the sign-in session and access to the closet.</li>
+          <li><strong>Google Maps Platform items (section 3 and January 25 notice)</strong>: previously listed only nearby-shop search location in section 3 and put weather coordinates and background photo info in the January 25 notice; because we already do these, they are moved into section 3 and only those points are removed from the January 25 notice.</li>
+        </ul>
+      </aside>
 
       <aside class="notice" aria-labelledby="ip-notice-en">
         <h2 id="ip-notice-en">Notice about homepage visitors' IP addresses</h2>
@@ -198,8 +229,7 @@
         <p><strong>What we already do but did not describe fully</strong></p>
         <ul>
           <li><strong>Places used for weather</strong>: the app uses the name and coordinates of the default city (Seoul), a place you choose, or the place you last viewed. The homepage uses the approximate city that Cloudflare estimates from your IP address. The place and weather also stay in the browser storage of the device you use, until you clear the site data in your browser. On a shared device, the place and weather the previous person viewed may be shown.</li>
-          <li><strong>Where weather and air quality come from</strong>: the app sends those coordinates to Google LLC (Google Maps Platform weather, United States) and Open-Meteo. The homepage sends them to Open-Meteo. When your device contacts Open-Meteo directly, it also receives your IP address.</li>
-          <li><strong>Place background photos</strong>: we send the name, coordinates and place ID of the place you choose to Google Maps Platform (United States) to get a background photo.</li>
+          <li><strong>Where weather and air quality come from</strong>: the app and the homepage send those coordinates to Open-Meteo. When your device contacts Open-Meteo directly, it also receives your IP address.</li>
           <li><strong>If you connect your own OpenRouter account</strong>: besides Closet AI chats, the details used for the daily outfit also go to OpenRouter, Inc. (United States): place, weather, purpose of the outing, personal color, chosen style, and the ID, brand, name, color, fabric and wear count of candidate garments. Your body-shape category is sent only if you agreed to AI processing. After you disconnect it in Account Settings, no new requests are sent. A request already under way at that moment may still finish.</li>
           <li><strong>Removing the background of garment photos</strong>: this happens on your device. The program files come from IMG.LY GmbH (Germany, staticimgly.com), which receives your IP address. The photo itself is not sent.</li>
           <li><strong>Traffic totals</strong>: we will add traffic totals (number of requests, visitors and countries) to the purposes listed for Cloudflare in section 3.</li>
@@ -232,7 +262,7 @@
       <p>We use the Gemini API from Google LLC.</p>
       <ul>
         <li><strong>Onboarding gender, age group, height, weight, body fat and body-shape estimate</strong>: the photo you upload (face or full-body) and your gender and age-group hints are sent to Gemini <strong>only after you agree in the app</strong> to prefill those fields when the photo allows it (full body visible). Onboarding estimation photos are not stored on our servers. Without consent, you can enter measurements manually.</li>
-        <li><strong>Realistic virtual try-on</strong>: your face photo, body measurements (height, weight, body fat and build), gender, age group, skin tone and garment photos are sent to Gemini <strong>only after you agree in the app</strong>. Without consent, you can still use the closet, flat-lay outfits and other features.</li>
+        <li><strong>Realistic virtual try-on</strong>: your face photo, body measurements (height, weight, body fat and build), gender, skin tone and garment photos are sent to Gemini <strong>only after you agree in the app</strong>. Without consent, you can still use the closet, flat-lay outfits and other features.</li>
         <li><strong>Adding garments</strong>: garment, receipt and care-label photos are analyzed by Gemini to fill in type, color, material and care.</li>
         <li><strong>Closet AI and daily outfit</strong>: your question, closet data and the weather for your chosen city are sent to Gemini.</li>
         <li><strong>Possession proof</strong>: proof photos may be checked by Gemini for tampering.</li>
@@ -242,10 +272,10 @@
       <h2>3. Service providers and international transfers</h2>
       <p>We do not sell personal data or share it for advertising or tracking, and the app contains no third-party advertising or analytics SDKs.</p>
       <ul>
-        <li><strong>Google LLC (Google Cloud)</strong> — API servers, database and photo storage, in the Seoul, South Korea region. Try-on results are kept in temporary storage for up to 24 hours.</li>
+        <li><strong>Google LLC (Google Cloud)</strong> — API servers, database and photo storage, in the Seoul, South Korea region. For try-on results made on or after December 25, 2026 (UTC), the images are cleared every hour once 24 hours have passed, so removal can take a little longer; earlier results are not cleared by this hourly job and remain until the account is deleted.</li>
         <li><strong>Toss Payments Co., Ltd. and Korea PortOne Co., Ltd.</strong> (South Korea) — web payments. Card details go directly to the payment provider, never to our servers. There is no payment screen inside the mobile app.</li>
-        <li><strong>Google LLC — Gemini API</strong> (United States): the data in section 2 (for onboarding estimation: your uploaded photo and gender/age-group hints; for realistic try-on: your face photo, body measurements, profile and garment photos; plus garment-registration and Closet AI data), sent over HTTPS each time you use those features, for gender, age group, height, weight, body fat and body-shape estimates, try-on images, garment analysis and AI styling. Retained under Google's Gemini API terms and policies.</li>
-        <li><strong>Google LLC — Google Maps Platform</strong> (United States): approximate location for nearby-shop search. Not stored by us. Google retains data under the Google Maps Platform terms.</li>
+        <li><strong>Google LLC — Gemini API</strong> (United States): the data in section 2 (for onboarding estimation: your uploaded photo and gender/age-group hints; for realistic try-on: your face photo, body measurements, gender, skin tone and garment photos; plus garment-registration, Closet AI and, when a tamper check is needed, possession-proof photo data), sent over HTTPS each time you use those features, for gender, age group, height, weight, body fat and body-shape estimates, try-on images, garment analysis, AI styling and possession-proof tamper checks. Retained under Google's Gemini API terms and policies.</li>
+        <li><strong>Google LLC — Google Maps Platform</strong> (United States): approximate location for nearby-shop search, place coordinates for weather, and place name, coordinates and place ID for background photos. Not stored on our servers (places used for weather may stay in your device's browser storage). Google retains data under the Google Maps Platform terms.</li>
         <li><strong>Resend, Inc.</strong> (United States): email address and message content for sign-in codes, password resets, shared-closet invitations, newsletters and bug-report alerts. Retained under Resend's message-log retention policy.</li>
         <li><strong>Cloudflare, Inc.</strong> (United States, global network): all requests to ainvtry.com, including IP address and device/browser information, for delivery and security. Retained under Cloudflare's log retention policy.</li>
       </ul>
@@ -253,15 +283,15 @@
 
       <h2>4. Retention and deletion</h2>
       <ul>
-        <li>When you delete your account, the data above is deleted right away. See <a href="/account-deletion/">how to delete your account</a>.</li>
-        <li><strong>Exception</strong>: payment, subscription and authenticity-check payment records are kept for <strong>5 years</strong> as records of payment and supply under the Korean Act on Consumer Protection in Electronic Commerce, with identifiers such as payment-provider customer IDs removed.</li>
-        <li>Try-on result images are kept for up to 24 hours.</li>
+        <li>When you delete your account, your database records are deleted at once, and file deletion is tried right away. Any file whose deletion fails is retried until it is gone. See <a href="/account-deletion/">how to delete your account</a>.</li>
+        <li><strong>Exception</strong>: paid checkout is not open yet. Once it opens, payment, subscription and authenticity-check payment records are kept for <strong>5 years</strong> as records of payment and supply under the Korean Act on Consumer Protection in Electronic Commerce. Subscription records clear only the payment-provider customer ID and keep the internal account ID, plan, order number, amount, status and provider subscription number; there is no automatic 5-year deletion for subscription records yet, so we delete them ourselves when the 5 years end. Unpaid authenticity-check payment orders are deleted, and paid ones lose their account and garment links and are deleted automatically after 5 years.</li>
+        <li>For virtual try-on results made on or after December 25, 2026 (UTC), the result images are cleared every hour once 24 hours have passed, so it can take a little longer (the job status and usage count remain). Results made before that date are not cleared by this hourly job and remain until you delete your account.</li>
         <li>Items you added to a closet shared with others stay in that closet for its other members.</li>
         <li>Bug reports are kept only as anonymous records without your name, email or attachments.</li>
         <li>The newsletter is separate from your account and lasts until you unsubscribe.</li>
         <li>Access logs kept by our hosting providers are deleted under each provider's retention policy.</li>
       </ul>
-      <p>Electronic files are erased so that they cannot be restored. We do not keep personal data in paper records.</p>
+      <p>Files and database records are deleted using the storage's and database's normal delete. Our cloud provider's own backups may hold a copy until those backups expire. We do not keep personal data in paper records.</p>
 
       <h2>5. Children</h2>
       <p>iNVTRY accounts are for adults aged 18 and over. We are designing child profiles managed by a parent. When that launches, a child's data will be entered by the parent and sent to AI only with the parent's separate consent.</p>
@@ -275,11 +305,11 @@
       <h2>8. Security</h2>
       <ul>
         <li>Passwords are stored with one-way hashing (scrypt with a per-user salt).</li>
-        <li>Sign-in session tokens are stored only as hashes, never in their original form.</li>
-        <li>If you signed in with Apple, deleting your account also revokes the Apple sign-in token.</li>
+        <li>New sign-in session tokens are stored only as hashes. Tokens created before this change can remain in their old form until they expire (30 days at most).</li>
+        <li>If you signed in with Apple (Apple sign-in is not open yet), we try to revoke the Apple sign-in token when you delete your account. Your account is still deleted even if that fails.</li>
         <li>All traffic is encrypted with TLS (HTTPS). The session cookie is HttpOnly, so page scripts can't read it.</li>
         <li>AI keys you connect are encrypted with AES-256-GCM.</li>
-        <li>Photos are kept in private storage with access limited to accounts that need it.</li>
+        <li>In production, photos are kept in private storage (Google Cloud Storage) and served only after checking the sign-in session and access to the closet they belong to.</li>
       </ul>
 
       <h2>9. Contact</h2>

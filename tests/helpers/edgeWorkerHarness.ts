@@ -104,6 +104,12 @@ export function createFakeAssets() {
       if (p === '/dev/') return html('dev');
       if (p === '/') return html('iNVTRY');
       if (p === '/robots.txt') return new Response('User-agent: *', { status: 200 });
+      if (p === '/sitemap.xml') {
+        return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>', {
+          status: 200,
+          headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+        });
+      }
       if (p === '/assets/parallax/hero-atelier-l0.webp') {
         return new Response(new Uint8Array([82, 73, 70, 70]), {
           status: 200,
