@@ -491,7 +491,8 @@ export interface SiteCopy {
     readonly headline: string;
     readonly tryCta: string;
     readonly irCta: string;
-    readonly overviewCta: string;
+    readonly irPublic: string;
+    readonly irPrivate: string;
     readonly heroTech: string;
     readonly previewAlt: string;
     readonly kicker: string;
@@ -841,7 +842,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: 'Put your wardrobe in your phone and try it on before you wear it',
       tryCta: 'Try without signing in',
-      irCta: 'IR Deck',
+      irCta: 'IR',
+      irPublic: 'Public',
+      irPrivate: 'Private',
       previewAlt: 'Outfit preview in the iNVTRY app',
       kicker: 'The CyberTrunk',
       titleLead: 'Welcome to your',
@@ -849,7 +852,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: 'Buy, wear, care, pass on. Manage the full lifecycle of your clothes.',
       heroTech: 'Built with Gemini on Google Cloud',
-      overviewCta: 'Overview',
       marbleHint: 'Roll the marble or select a stage below.',
       primaryCta: 'Launch Live Studio',
       secondaryCta: 'Contact Founder',
@@ -2154,7 +2156,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       unsubscribeConfirmationSentNotice: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
       unsubscribeLinkRequiredNotice: 'For your security, we cannot unsubscribe by email address alone. Please open the unsubscribe link in the newsletter emails you received.',
       unsubscribeInvalidLinkNotice: 'This unsubscribe link is no longer valid. Tap the button below to receive a fresh unsubscribe link.',
-      unsubscribeOldLinkNotice: 'For your security, please request a signed unsubscribe link below. If you are signed in with this address, you can unsubscribe right away.',
+      unsubscribeOldLinkNotice: 'Enter your email and press Unsubscribe at the bottom: we will email you a link to confirm. If you are signed in with this address, it is done right away.',
       sendUnsubscribeLinkCta: 'Send unsubscribe link',
       changeEmailCta: 'Use another email',
       verifyTitle: 'Verify your email address',
@@ -2331,7 +2333,9 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
     hero: {
       headline: '내 옷장을 폰에 담고, 입기 전에 입어보세요',
       tryCta: '로그인 없이 체험하기',
-      irCta: 'IR 자료',
+      irCta: 'IR',
+      irPublic: '공개',
+      irPrivate: '비공개',
       previewAlt: 'iNVTRY 앱의 코디 미리보기',
       kicker: 'The CyberTrunk',
       titleLead: '어서 오세요, 당신의 인벤토리에',
@@ -2339,7 +2343,6 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       titleTail: '',
       subtitle: '사고, 입고, 관리하고, 떠나보내기까지. 내 옷의 라이프사이클을 관리해요.',
       heroTech: 'Gemini · Google Cloud 기반',
-      overviewCta: '소개 1장',
       marbleHint: '구슬을 굴리거나 하단 스테이지를 선택하세요.',
       primaryCta: '라이브 스튜디오 체험',
       secondaryCta: '창업자 문의',
@@ -3644,7 +3647,7 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       unsubscribeConfirmationSentNotice: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
       unsubscribeLinkRequiredNotice: '보안을 위해 메일 주소만으로는 바로 수신 거부할 수 없어요. 받은 뉴스레터 메일 아래에 있는 수신 거부 링크를 이용해 주세요.',
       unsubscribeInvalidLinkNotice: '이 수신 거부 링크는 더 이상 사용할 수 없어요. 아래 버튼을 눌러 새 확인 메일을 받아 주세요.',
-      unsubscribeOldLinkNotice: '보안을 위해 아래 버튼으로 확인 메일을 받아 수신 거부를 완료해 주세요. 같은 주소로 로그인되어 있다면 바로 처리돼요.',
+      unsubscribeOldLinkNotice: '이메일을 적고 맨 아래 수신 거부를 누르면 확인 메일을 보내 드려요. 같은 주소로 로그인되어 있다면 바로 처리돼요.',
       sendUnsubscribeLinkCta: '수신 거부 확인 메일 보내기',
       changeEmailCta: '다른 이메일로 변경',
       verifyTitle: '이메일 인증을 완료해 주세요',
