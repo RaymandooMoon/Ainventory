@@ -56,6 +56,27 @@ const AUTO_CLOSE_DELAY_MS = 1400;
 const DEFAULT_BUTTON_SIZE = { width: 88, height: 44 };
 const APP_VERSION = String(import.meta.env?.VITE_APP_VERSION || '0.1.0-cbt').slice(0, 64);
 
+function resolveAccountKey(user: CbtFloatingCloudWidgetProps['user']): string {
+  const rawId = user?.id;
+  if (rawId === null || rawId === undefined) return '';
+  return String(rawId).trim();
+}
+
+function isFeedbackSavedResponse(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const data = body as Record<string, unknown>;
+  return (
+    data.ok === true &&
+    typeof data.id === 'number' &&
+    Number.isInteger(data.id) &&
+    data.id > 0 &&
+    typeof data.notifiedImmediately === 'boolean' &&
+    typeof data.attachmentCount === 'number' &&
+    Number.isInteger(data.attachmentCount) &&
+    data.attachmentCount >= 0
+  );
+}
+
 function resolveApiUrl(path: string): string {
   const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
@@ -179,6 +200,7 @@ export default function CbtFloatingCloudWidget({
 }: CbtFloatingCloudWidgetProps) {
   const isEn = lang === 'en';
   const explicitTheme = theme === 'dark' || theme === 'light' ? theme : undefined;
+  const accountKey = resolveAccountKey(user);
 
   const [isEmbedded] = useState<boolean>(() => isLiveAppEmbedSession());
   const [position, setPosition] = useState<CloudPosition>(() =>
@@ -223,6 +245,38 @@ export default function CbtFloatingCloudWidget({
   const extraImagesRef = useRef<readonly ExtraFeedbackImage[]>([]);
   const extraImageSeqRef = useRef<number>(0);
   const mountedRef = useRef<boolean>(true);
+  const accountKeyRef = useRef<string>(accountKey);
+  const accountEpochRef = useRef<number>(0);
+
+  // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안과 진행 중인 요청을 분리합니다.
+  useEffect(() => {
+    if (accountKeyRef.current === accountKey) return;
+    accountKeyRef.current = accountKey;
+    accountEpochRef.current += 1;
+    captureSeqRef.current += 1;
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+    openedFromFabRef.current = false;
+    latestAutoShotRef.current = null;
+    extraImagesRef.current = [];
+    setIsOpen(false);
+    setIsCapturing(false);
+    setScreenshotDataUrl(null);
+    setCaptureWarning(null);
+    setIncludeScreenshot(false);
+    setExpandedPreviewUrl(null);
+    setExpandedPreviewAlt('');
+    setExtraImages([]);
+    setIsProcessingImages(false);
+    setImageAttachNotice(null);
+    setCategory('bug');
+    setMessage('');
+    setSubmitting(false);
+    setSubmitted(false);
+    setSubmitError(null);
+  }, [accountKey]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -330,6 +384,7 @@ export default function CbtFloatingCloudWidget({
       const clipped = imageCandidates.length > remaining;
       const batch = imageCandidates.slice(0, remaining);
 
+      const epoch = accountEpochRef.current;
       setIsProcessingImages(true);
       setImageAttachNotice(null);
 
@@ -351,7 +406,7 @@ export default function CbtFloatingCloudWidget({
           })
         );
 
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         const validItems = compressed.filter((item): item is ExtraFeedbackImage => item !== null);
         if (validItems.length > 0) {
           setExtraImages((prev) => {
@@ -375,7 +430,7 @@ export default function CbtFloatingCloudWidget({
           );
         }
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && accountEpochRef.current === epoch) {
           setIsProcessingImages(false);
         }
       }
@@ -415,16 +470,17 @@ export default function CbtFloatingCloudWidget({
   // 사용자가 스위치를 켰을 때만 현재 화면을 캡처합니다.
   const triggerViewportCapture = useCallback(() => {
     const seq = ++captureSeqRef.current;
+    const epoch = accountEpochRef.current;
     setCaptureWarning(null);
     setIsCapturing(true);
 
     const startCapture = () => {
-      if (!mountedRef.current || captureSeqRef.current !== seq) return;
+      if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
       let receivedInstantPreview = false;
 
       const capturePromise = captureAppViewportScreenshot({
         onInstantPreview: (instant) => {
-          if (!mountedRef.current || captureSeqRef.current !== seq) return;
+          if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
           if (instant.dataUrl) {
             receivedInstantPreview = true;
             latestAutoShotRef.current = instant.dataUrl;
@@ -433,11 +489,12 @@ export default function CbtFloatingCloudWidget({
             setIsCapturing(false);
           }
         },
-        shouldAbort: () => !mountedRef.current || captureSeqRef.current !== seq,
+        shouldAbort: () =>
+          !mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch,
       });
 
       void capturePromise.then((result) => {
-        if (!mountedRef.current || captureSeqRef.current !== seq) return;
+        if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
         setIsCapturing(false);
         if (result.dataUrl) {
           const previousAutoShot = latestAutoShotRef.current;
@@ -666,6 +723,7 @@ export default function CbtFloatingCloudWidget({
     const trimmedMessage = message.trim();
     if (!trimmedMessage) return;
 
+    const epoch = accountEpochRef.current;
     setSubmitting(true);
     setSubmitError(null);
 
@@ -708,6 +766,8 @@ export default function CbtFloatingCloudWidget({
         body: JSON.stringify(payload),
       });
 
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+
       if (!response.ok) {
         if (response.status === 429) {
           setSubmitError(
@@ -725,7 +785,24 @@ export default function CbtFloatingCloudWidget({
         return;
       }
 
-      if (!mountedRef.current) return;
+      let body: unknown = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+
+      if (!isFeedbackSavedResponse(body)) {
+        setSubmitError(
+          isEn
+            ? "Couldn't send your feedback right now. Please try again."
+            : '지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.'
+        );
+        return;
+      }
+
       extraImagesRef.current = [];
       setSubmitted(true);
       setMessage('');
@@ -734,19 +811,19 @@ export default function CbtFloatingCloudWidget({
       closePreviewLightbox();
       autoCloseTimerRef.current = window.setTimeout(() => {
         autoCloseTimerRef.current = null;
-        if (mountedRef.current) {
+        if (mountedRef.current && accountEpochRef.current === epoch) {
           closeSheet();
         }
       }, AUTO_CLOSE_DELAY_MS);
     } catch {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return;
       setSubmitError(
         isEn
           ? "Couldn't send your feedback right now. Please try again."
           : '지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.'
       );
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && accountEpochRef.current === epoch) {
         setSubmitting(false);
       }
     }

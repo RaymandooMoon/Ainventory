@@ -320,6 +320,14 @@ export function isOfflineQueuedGarmentResponse(res: unknown): boolean {
   return r.offlineQueued === true || r.garment?.offlinePending === true;
 }
 
+export function isSavedGarmentResponse(res: unknown): boolean {
+  if (!res || typeof res !== 'object') return false;
+  const garment = (res as { garment?: unknown }).garment;
+  if (!garment || typeof garment !== 'object' || Array.isArray(garment)) return false;
+  const id = (garment as { id?: unknown }).id;
+  return typeof id === 'number' && Number.isInteger(id) && id > 0;
+}
+
 export function isBatchRowSubmittable(
   item: BatchUploadQueueItem,
   savedIds?: ReadonlySet<string>,
@@ -680,8 +688,8 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         mutationId: existing.mutationId,
         payloadJson: existing.payloadJson,
       });
-      store.frozen.delete(itemId);
       if (isOfflineQueuedGarmentResponse(res)) {
+        store.frozen.delete(itemId);
         return {
           status: 'queued',
           res,
@@ -690,6 +698,12 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
           usedFrozenAfterEdit: editedAfterUnknown,
         };
       }
+      if (!isSavedGarmentResponse(res)) {
+        // Keep the frozen attempt as unknown so retries reuse the same idempotency key.
+        existing.outcome = 'unknown';
+        return { status: 'error', err: new Error(''), definiteRefusal: false };
+      }
+      store.frozen.delete(itemId);
       return {
         status: 'saved',
         res,
@@ -725,8 +739,8 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
 
   try {
     const res = await send({ mutationId, payloadJson: editedPayloadJson });
-    store.frozen.delete(itemId);
     if (isOfflineQueuedGarmentResponse(res)) {
+      store.frozen.delete(itemId);
       return {
         status: 'queued',
         res,
@@ -735,6 +749,11 @@ export async function executeBatchRowSaveAttempt<TRes>(input: {
         usedFrozenAfterEdit: false,
       };
     }
+    if (!isSavedGarmentResponse(res)) {
+      frozen.outcome = 'unknown';
+      return { status: 'error', err: new Error(''), definiteRefusal: false };
+    }
+    store.frozen.delete(itemId);
     return {
       status: 'saved',
       res,

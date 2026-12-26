@@ -21,6 +21,7 @@ import {
   isBatchRowSubmittable,
   isDefiniteClientRefusal,
   isOfflineQueuedGarmentResponse,
+  isSavedGarmentResponse,
   markBatchRowQueued,
   markBatchRowReadFailed,
   markBatchRowSaveFailed,
@@ -831,4 +832,144 @@ test('applyVisionAnalysisResult preserves a member-typed name across analysis an
     'utf8'
   );
   assert.match(sheetSrc, /name:\s*nextName,\s*nameEdited:\s*true/);
+});
+
+test('BatchGarmentUploadSheet guards completion callbacks, toast, and close with mounted/epoch check', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+  const sheetSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/BatchGarmentUploadSheet.tsx'),
+    'utf8'
+  );
+
+  assert.match(sheetSrc, /mountedRef\.current = false;\s*queueEpochRef\.current \+= 1;/);
+  assert.match(sheetSrc, /if \(open\) return;\s*queueEpochRef\.current \+= 1;/);
+  assert.match(sheetSrc, /\[activeCloset, wishlistClosetKey\]/);
+
+  const submitStart = sheetSrc.indexOf('const handleSubmitBatch = async');
+  const submitEnd = sheetSrc.indexOf('if (!open) return null;', submitStart);
+  assert.ok(submitStart >= 0 && submitEnd > submitStart);
+  const submitBody = sheetSrc.slice(submitStart, submitEnd);
+
+  assert.match(
+    submitBody,
+    /executeBatchRowSaveAttempt\([\s\S]*?\}\);\s*if \(!mountedRef\.current \|\| submitEpochRef\.current !== epoch\) break;/
+  );
+  assert.match(
+    submitBody,
+    /mountedRef\.current && submitEpochRef\.current === epoch[\s\S]*?onBatchRegistered\?\.\(createdCloset, false\);/
+  );
+  assert.match(
+    submitBody,
+    /mountedRef\.current && submitEpochRef\.current === epoch[\s\S]*?onBatchRegistered\?\.\(createdWishlist, true\);/
+  );
+  assert.match(
+    submitBody,
+    /mountedRef\.current && submitEpochRef\.current === epoch[\s\S]*?if \(submitMessage\)\s*\{\s*showToast\?\.\(submitMessage\);/
+  );
+  // Closing the sheet stops the analysis, not a running save.
+  assert.match(
+    sheetSrc,
+    /if \(open\) return;(?:(?!submitEpochRef)[\s\S])*?setItems\(kept\);/
+  );
+});
+
+test('BatchGarmentUploadSheet worker continues to next photo when a single row is aborted', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+  const sheetSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/components/BatchGarmentUploadSheet.tsx'),
+    'utf8'
+  );
+
+  const processStart = sheetSrc.indexOf('const processBatchEntries = useCallback');
+  const processEnd = sheetSrc.indexOf('const handleRetryAnalysis =', processStart);
+  assert.ok(processStart >= 0 && processEnd > processStart);
+  const processBody = sheetSrc.slice(processStart, processEnd);
+  const catchStart = processBody.indexOf('} catch {');
+  assert.ok(catchStart >= 0);
+  const catchBody = processBody.slice(catchStart, processBody.indexOf('} finally {', catchStart));
+
+  assert.match(catchBody, /if \(!mountedRef\.current \|\| queueEpochRef\.current !== epoch\) return;/);
+  assert.match(catchBody, /if \(signal\.aborted\) continue;/);
+  assert.doesNotMatch(catchBody, /signal\.aborted\)\s*return;/);
+});
+
+test('executeBatchRowSaveAttempt requires a garment with positive id, keeps queued queued, and retries unknown answers with same key', async () => {
+  const invalidResponses: unknown[] = [
+    null,
+    undefined,
+    {},
+    { garment: null },
+    { garment: {} },
+    { garment: { id: 0 } },
+    { garment: { id: -5 } },
+    { garment: { id: 1.5 } },
+    { garment: { id: '7' } },
+    { garment: { id: Number.NaN } },
+  ];
+
+  for (const badRes of invalidResponses) {
+    assert.equal(isSavedGarmentResponse(badRes), false);
+    const store = createBatchRowAttemptStore();
+    const calls: Array<{ mutationId: string; payloadJson: string }> = [];
+    const firstPayload = { closet_owner: 'closet_1', name: '코트', category: 'outer' };
+    const editedPayload = { closet_owner: 'closet_2', name: '수정 코트', category: 'top' };
+
+    const first = await executeBatchRowSaveAttempt({
+      itemId: 'row-bad',
+      editedPayload: firstPayload,
+      targetOwner: 'closet_1',
+      isWishlist: false,
+      store,
+      send: async (args) => {
+        calls.push(args);
+        return badRes;
+      },
+    });
+    assert.equal(first.status, 'error');
+    if (first.status === 'error') {
+      assert.equal(first.definiteRefusal, false);
+      assert.equal((first.err as Error).message, '');
+    }
+    assert.equal(store.frozen.get('row-bad')?.outcome, 'unknown');
+
+    // Retry with another invalid answer stays unknown and reuses the same key and frozen payload.
+    const second = await executeBatchRowSaveAttempt({
+      itemId: 'row-bad',
+      editedPayload,
+      targetOwner: 'closet_2',
+      isWishlist: true,
+      store,
+      send: async (args) => {
+        calls.push(args);
+        return {};
+      },
+    });
+    assert.equal(second.status, 'error');
+    if (second.status === 'error') {
+      assert.equal(second.definiteRefusal, false);
+      assert.equal((second.err as Error).message, '');
+    }
+    assert.equal(calls[1].mutationId, calls[0].mutationId);
+    assert.equal(calls[1].payloadJson, JSON.stringify(firstPayload));
+    assert.equal(store.frozen.get('row-bad')?.outcome, 'unknown');
+
+    // Third retry returning a positive garment id succeeds and clears frozen state.
+    const recovered = await executeBatchRowSaveAttempt({
+      itemId: 'row-bad',
+      editedPayload,
+      targetOwner: 'closet_2',
+      isWishlist: true,
+      store,
+      send: async (args) => {
+        calls.push(args);
+        return { garment: { id: 12 } };
+      },
+    });
+    assert.equal(recovered.status, 'saved');
+    assert.equal(calls[2].mutationId, calls[0].mutationId);
+    assert.equal(store.frozen.size, 0);
+  }
+
+  assert.equal(isSavedGarmentResponse({ garment: { id: 12 } }), true);
+  assert.equal(isOfflineQueuedGarmentResponse({ garment: { id: -1 }, offlineQueued: true }), true);
 });

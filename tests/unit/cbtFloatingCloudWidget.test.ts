@@ -754,5 +754,76 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       assert.match(cssSrc, /\.cbt-preview-lightbox\s*\{[\s\S]*?outline:\s*none;/);
       assert.match(cssSrc, /\.cbt-preview-lightbox-close:focus-visible\s*\{[\s\S]*?outline:\s*2px solid #f5f5f7;/);
     });
+
+    it('binds draft state and async replies to the active account id (including signed out)', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const appSrc = readText('src/App.jsx');
+
+      assert.match(
+        appSrc,
+        /<CbtFloatingCloudWidget[\s\S]*?key=\{[\s\S]*?'signed-out'[\s\S]*?\}/
+      );
+      assert.match(widgetSrc, /const accountKey = resolveAccountKey\(user\);/);
+      assert.match(widgetSrc, /if \(accountKeyRef\.current === accountKey\) return;/);
+      assert.match(
+        widgetSrc,
+        /accountEpochRef\.current \+= 1;[\s\S]*?extraImagesRef\.current = \[\];[\s\S]*?setExtraImages\(\[\]\);[\s\S]*?setMessage\(''\);[\s\S]*?setSubmitError\(null\);/
+      );
+
+      const appendStart = widgetSrc.indexOf('const appendImageFiles = useCallback');
+      const appendEnd = widgetSrc.indexOf('const handleFileInputChange =', appendStart);
+      assert.ok(appendStart >= 0 && appendEnd > appendStart);
+      const appendBody = widgetSrc.slice(appendStart, appendEnd);
+      assert.match(appendBody, /const epoch = accountEpochRef\.current;/);
+      assert.match(appendBody, /!mountedRef\.current \|\| accountEpochRef\.current !== epoch/);
+      assert.match(appendBody, /mountedRef\.current && accountEpochRef\.current === epoch/);
+
+      const captureStart = widgetSrc.indexOf('const triggerViewportCapture = useCallback');
+      const captureEnd = widgetSrc.indexOf('const handleToggleIncludeScreenshot =', captureStart);
+      assert.ok(captureStart >= 0 && captureEnd > captureStart);
+      const captureBody = widgetSrc.slice(captureStart, captureEnd);
+      assert.match(captureBody, /const epoch = accountEpochRef\.current;/);
+      assert.match(captureBody, /accountEpochRef\.current !== epoch/);
+
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitEnd = widgetSrc.indexOf('if (isEmbedded) {', submitStart);
+      assert.ok(submitStart >= 0 && submitEnd > submitStart);
+      const submitBody = widgetSrc.slice(submitStart, submitEnd);
+      assert.match(submitBody, /const epoch = accountEpochRef\.current;/);
+      assert.ok((submitBody.match(/!mountedRef\.current \|\| accountEpochRef\.current !== epoch/g) ?? []).length >= 3);
+      assert.ok((submitBody.match(/mountedRef\.current && accountEpochRef\.current === epoch/g) ?? []).length >= 2);
+    });
+
+    it('counts feedback as sent only when JSON matches POST /cbt/feedback success fields', () => {
+      const widgetSrc = readText('src/components/CbtFloatingCloudWidget.tsx');
+      const apiSrc = readText('server/api.js');
+
+      const routeStart = apiSrc.indexOf("router.post('/cbt/feedback'");
+      const routeEnd = apiSrc.indexOf("router.get('/admin/cbt-feedback/batch'", routeStart);
+      assert.ok(routeStart >= 0 && routeEnd > routeStart);
+      const routeBody = apiSrc.slice(routeStart, routeEnd);
+      assert.match(routeBody, /res\.status\(201\)\.json\(\{\s*ok:\s*true,\s*id:\s*result\.id,\s*notifiedImmediately:\s*result\.notifiedImmediately,\s*attachmentCount:\s*result\.attachmentCount \?\? 0,\s*\}\);/);
+
+      assert.match(widgetSrc, /function isFeedbackSavedResponse\(body: unknown\): boolean/);
+      assert.match(widgetSrc, /data\.ok === true/);
+      assert.match(widgetSrc, /typeof data\.id === 'number' &&[\s\S]*?Number\.isInteger\(data\.id\) &&[\s\S]*?data\.id > 0/);
+      assert.match(widgetSrc, /typeof data\.notifiedImmediately === 'boolean'/);
+      assert.match(widgetSrc, /typeof data\.attachmentCount === 'number' &&[\s\S]*?Number\.isInteger\(data\.attachmentCount\) &&[\s\S]*?data\.attachmentCount >= 0/);
+
+      const submitStart = widgetSrc.indexOf('const handleSubmit = async');
+      const submitEnd = widgetSrc.indexOf('if (isEmbedded) {', submitStart);
+      assert.ok(submitStart >= 0 && submitEnd > submitStart);
+      const submitBody = widgetSrc.slice(submitStart, submitEnd);
+      assert.match(submitBody, /body = await response\.json\(\);/);
+      assert.match(submitBody, /if \(!isFeedbackSavedResponse\(body\)\)/);
+      assert.ok(
+        submitBody.indexOf('if (!isFeedbackSavedResponse(body))') < submitBody.indexOf("setMessage('')"),
+        'must validate server response fields before clearing the draft'
+      );
+      assert.ok(
+        submitBody.includes('지금은 의견을 보내지 못했어요. 잠시 후 다시 눌러 주세요.') &&
+          submitBody.includes("Couldn't send your feedback right now. Please try again.")
+      );
+    });
   });
 });

@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { isDefiniteClientRefusal } from '../../src/services/batchUploadRows.ts';
+import {
+  classifyGapWishlistSaveResponse,
+  createGapWishlistAttemptStore,
+  getOrCreateGapWishlistAttempt,
+  markGapWishlistAttemptStatus,
+  shouldNavigateAfterGapSave,
+} from '../../src/services/gapWishlistSave.ts';
 import { localizeApiMessage, tx } from '../../src/utils/i18n.ts';
+import { generateClientMutationId } from '../../src/utils/offlineSync.ts';
 
 const statsSource = readFileSync(
   new URL('../../src/components/StatsView.jsx', import.meta.url),
@@ -114,6 +123,20 @@ function extractBracedBody(source: string, marker: string): string {
   return source.slice(openBraceIdx, i);
 }
 
+const fallbackErrorStart = statsSource.indexOf(
+  'const getGapSaveFallbackError = (activeLang) =>'
+);
+const formatErrorStart = statsSource.indexOf(
+  'const formatGapSaveErrorMessage = (err, activeLang) => {',
+  fallbackErrorStart
+);
+assert.notEqual(fallbackErrorStart, -1, 'Could not find getGapSaveFallbackError');
+assert.notEqual(formatErrorStart, -1, 'Could not find formatGapSaveErrorMessage');
+const getGapSaveFallbackErrorCode = statsSource.slice(fallbackErrorStart, formatErrorStart);
+const formatGapSaveErrorBody = extractBracedBody(
+  statsSource,
+  'const formatGapSaveErrorMessage = (err, activeLang) => {'
+);
 const handleSaveBody = extractBracedBody(
   statsSource,
   'const handleSaveGapToWishlist = async (rec) => {'
@@ -151,6 +174,28 @@ function createHarness(options: {
   const savingGapKeyRef = { current: null as string | null };
   const savedGapKeysRef = { current: {} as Record<string, boolean> };
   const queuedGapKeysRef = { current: {} as Record<string, boolean> };
+  const mountedRef = { current: true };
+  const accountEpochRef = { current: 0 };
+  const gapSheetSessionRef = { current: 0 };
+  const gapSheetKeyRef = { current: sampleRec.key as string | null };
+  const gapAttemptsRef = { current: createGapWishlistAttemptStore() };
+  const user = options.wishlistClosetKey ? { wishlistClosetKey: options.wishlistClosetKey } : {};
+  const accountScopeKey = `:${options.wishlistClosetKey || ''}`;
+
+  const buildErrorHelpers = new Function(
+    'deps',
+    `const { tx, localizeApiMessage } = deps;
+    ${getGapSaveFallbackErrorCode}
+    const formatGapSaveErrorMessage = (err, activeLang) => ${formatGapSaveErrorBody};
+    return { getGapSaveFallbackError, formatGapSaveErrorMessage };`
+  );
+  const { getGapSaveFallbackError, formatGapSaveErrorMessage } = buildErrorHelpers({
+    tx,
+    localizeApiMessage,
+  }) as {
+    getGapSaveFallbackError: (activeLang: string) => string;
+    formatGapSaveErrorMessage: (err: unknown, activeLang: string) => string;
+  };
 
   const buildHandleSave = new Function(
     'deps',
@@ -158,6 +203,10 @@ function createHarness(options: {
       savingGapKeyRef,
       savedGapKeysRef,
       queuedGapKeysRef,
+      mountedRef,
+      accountEpochRef,
+      accountScopeKey,
+      gapAttemptsRef,
       getSavedGapKeys,
       getQueuedGapKeys,
       setSavedGapKeys,
@@ -169,7 +218,13 @@ function createHarness(options: {
       user,
       lang,
       tx,
-      localizeApiMessage,
+      getOrCreateGapWishlistAttempt,
+      generateClientMutationId,
+      classifyGapWishlistSaveResponse,
+      markGapWishlistAttemptStatus,
+      isDefiniteClientRefusal,
+      getGapSaveFallbackError,
+      formatGapSaveErrorMessage,
       apiFetch,
     } = deps;
     return async (rec) => {
@@ -183,6 +238,10 @@ function createHarness(options: {
     savingGapKeyRef,
     savedGapKeysRef,
     queuedGapKeysRef,
+    mountedRef,
+    accountEpochRef,
+    accountScopeKey,
+    gapAttemptsRef,
     getSavedGapKeys: () => savedGapKeys,
     getQueuedGapKeys: () => queuedGapKeys,
     setSavedGapKeys: (updater: (prev: Record<string, boolean>) => Record<string, boolean>) => {
@@ -201,10 +260,16 @@ function createHarness(options: {
       toasts.push(msg);
     },
     trackProductEvent: () => {},
-    user: options.wishlistClosetKey ? { wishlistClosetKey: options.wishlistClosetKey } : {},
+    user,
     lang: options.lang ?? 'ko',
     tx,
-    localizeApiMessage,
+    getOrCreateGapWishlistAttempt,
+    generateClientMutationId,
+    classifyGapWishlistSaveResponse,
+    markGapWishlistAttemptStatus,
+    isDefiniteClientRefusal,
+    getGapSaveFallbackError,
+    formatGapSaveErrorMessage,
     apiFetch: async (path: string, init: Record<string, unknown>) => {
       apiCalls.push({ path, init });
       return options.apiFetch(path, init);
@@ -213,12 +278,27 @@ function createHarness(options: {
 
   const buildOnSaveAndTry = new Function(
     'deps',
-    `const { handleSaveGapToWishlist, setGapSheetKey, setGapSaveError, onOpenOutfits } = deps;
+    `const {
+      handleSaveGapToWishlist,
+      shouldNavigateAfterGapSave,
+      mountedRef,
+      accountEpochRef,
+      gapSheetSessionRef,
+      gapSheetKeyRef,
+      setGapSheetKey,
+      setGapSaveError,
+      onOpenOutfits,
+    } = deps;
     return async (rec) => ${onSaveAndTryBody};`
   );
 
   const onSaveAndTry = buildOnSaveAndTry({
     handleSaveGapToWishlist,
+    shouldNavigateAfterGapSave,
+    mountedRef,
+    accountEpochRef,
+    gapSheetSessionRef,
+    gapSheetKeyRef,
     setGapSheetKey: (next: string | null) => {
       gapSheetKey = next;
     },

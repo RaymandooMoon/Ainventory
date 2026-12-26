@@ -85,6 +85,8 @@ export default function BatchGarmentUploadSheet({
   const mountedRef = useRef(true);
   const analysisControllers = useRef(new Map<string, AbortController>());
   const queueEpochRef = useRef(0);
+  // Closing the sheet stops the analysis but not a running save, so saves count by closet and account.
+  const submitEpochRef = useRef(0);
 
   const [saveTarget, setSaveTarget] = useState<'closet' | 'wishlist'>(
     defaultTarget === 'wishlist' && wishlistClosetKey ? 'wishlist' : 'closet'
@@ -98,11 +100,26 @@ export default function BatchGarmentUploadSheet({
   const rowAttemptsRef = useRef(createBatchRowAttemptStore());
   const itemsRef = useRef(items);
   const langRef = useRef(lang);
+  const scopeRef = useRef({ activeCloset, wishlistClosetKey });
 
   useEffect(() => {
     itemsRef.current = items;
     langRef.current = lang;
   }, [items, lang]);
+
+  useEffect(() => {
+    if (
+      scopeRef.current.activeCloset === activeCloset &&
+      scopeRef.current.wishlistClosetKey === wishlistClosetKey
+    ) {
+      return;
+    }
+    scopeRef.current = { activeCloset, wishlistClosetKey };
+    queueEpochRef.current += 1;
+    submitEpochRef.current += 1;
+    for (const controller of analysisControllers.current.values()) controller.abort();
+    analysisControllers.current.clear();
+  }, [activeCloset, wishlistClosetKey]);
 
   useEffect(() => {
     const controllers = analysisControllers.current;
@@ -113,6 +130,8 @@ export default function BatchGarmentUploadSheet({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      queueEpochRef.current += 1;
+      submitEpochRef.current += 1;
       for (const controller of controllers.values()) controller.abort();
       controllers.clear();
       savedIds.clear();
@@ -126,8 +145,8 @@ export default function BatchGarmentUploadSheet({
   // 창을 닫으면 진행 중인 분석은 멈추고, 이미 넘긴 항목(등록됨, 저장 대기)만 비워요.
   useEffect(() => {
     if (open) return;
+    queueEpochRef.current += 1;
     if (analysisControllers.current.size > 0) {
-      queueEpochRef.current += 1;
       for (const controller of analysisControllers.current.values()) controller.abort();
       analysisControllers.current.clear();
     }
@@ -252,7 +271,8 @@ export default function BatchGarmentUploadSheet({
             if (analysisControllers.current.get(entry.id) !== controller) continue;
             await runVisionAnalysisForRow(entry.id, cutoutUrl, signal, epoch);
           } catch {
-            if (!mountedRef.current || queueEpochRef.current !== epoch || signal.aborted) return;
+            if (!mountedRef.current || queueEpochRef.current !== epoch) return;
+            if (signal.aborted) continue;
             const errMsg = tx(lang, '사진을 읽지 못했어요.', 'Could not read image.');
             setItems((prev) =>
               prev.map((it) =>
@@ -443,7 +463,7 @@ export default function BatchGarmentUploadSheet({
 
     submittingRef.current = true;
     setSubmitting(true);
-    const epoch = queueEpochRef.current;
+    const epoch = submitEpochRef.current;
     const isWish = saveTarget === 'wishlist' && Boolean(wishlistClosetKey);
     const targetOwner = isWish
       ? String(wishlistClosetKey)
@@ -460,7 +480,7 @@ export default function BatchGarmentUploadSheet({
 
     try {
       for (const item of rowsToSubmit) {
-        if (!mountedRef.current || queueEpochRef.current !== epoch) break;
+        if (!mountedRef.current || submitEpochRef.current !== epoch) break;
         if (
           savedIdsRef.current.has(item.id) ||
           inFlightIdsRef.current.has(item.id) ||
@@ -495,6 +515,7 @@ export default function BatchGarmentUploadSheet({
                 body: payloadJson,
               }),
           });
+          if (!mountedRef.current || submitEpochRef.current !== epoch) break;
           if (result.status === 'saved') {
             savedIdsRef.current.add(item.id);
             outcomes.set(item.id, 'saved');
@@ -508,88 +529,84 @@ export default function BatchGarmentUploadSheet({
                 createdCloset.push(result.res.garment);
               }
             }
-            if (mountedRef.current && queueEpochRef.current === epoch) {
-              setItems((prev) =>
-                prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, lang) : it))
-              );
-            }
+            setItems((prev) =>
+              prev.map((it) => (it.id === item.id ? markBatchRowSaved(it, lang) : it))
+            );
           } else if (result.status === 'queued') {
             queuedIdsRef.current.add(item.id);
             outcomes.set(item.id, 'queued');
             queuedCount += 1;
-            if (mountedRef.current && queueEpochRef.current === epoch) {
-              setItems((prev) =>
-                prev.map((it) => (it.id === item.id ? markBatchRowQueued(it, lang) : it))
-              );
-            }
+            setItems((prev) =>
+              prev.map((it) => (it.id === item.id ? markBatchRowQueued(it, lang) : it))
+            );
           } else {
             failedCount += 1;
             outcomes.set(item.id, 'error');
-            if (mountedRef.current && queueEpochRef.current === epoch) {
-              const errMsg =
-                localizeApiMessage((result.err as Error)?.message, lang) ||
-                tx(lang, '저장하지 못했어요.', 'Save failed.');
-              setItems((prev) =>
-                prev.map((it) =>
-                  it.id === item.id ? markBatchRowSaveFailed(it, errMsg, lang) : it
-                )
-              );
-            }
+            const errMsg =
+              localizeApiMessage((result.err as Error)?.message, lang) ||
+              tx(lang, '저장하지 못했어요.', 'Save failed.');
+            setItems((prev) =>
+              prev.map((it) =>
+                it.id === item.id ? markBatchRowSaveFailed(it, errMsg, lang) : it
+              )
+            );
           }
         } finally {
           inFlightIdsRef.current.delete(item.id);
         }
       }
 
-      const totalCreated = createdCloset.length + createdWishlist.length;
-      if (totalCreated > 0) {
-        triggerHaptic('medium');
-        if (createdCloset.length > 0) {
-          trackProductEvent('batch_upload_completed', {
-            count: createdCloset.length,
-            target: 'closet',
-          });
-          onBatchRegistered?.(createdCloset, false);
+      if (mountedRef.current && submitEpochRef.current === epoch) {
+        const totalCreated = createdCloset.length + createdWishlist.length;
+        if (totalCreated > 0) {
+          triggerHaptic('medium');
+          if (createdCloset.length > 0) {
+            trackProductEvent('batch_upload_completed', {
+              count: createdCloset.length,
+              target: 'closet',
+            });
+            onBatchRegistered?.(createdCloset, false);
+          }
+          if (createdWishlist.length > 0) {
+            trackProductEvent('batch_upload_completed', {
+              count: createdWishlist.length,
+              target: 'wishlist',
+            });
+            onBatchRegistered?.(createdWishlist, true);
+          }
         }
-        if (createdWishlist.length > 0) {
-          trackProductEvent('batch_upload_completed', {
-            count: createdWishlist.length,
-            target: 'wishlist',
-          });
-          onBatchRegistered?.(createdWishlist, true);
+        const submitMessage = formatBatchSubmitMessage({
+          savedCount: totalCreated,
+          savedClosetCount: createdCloset.length,
+          savedWishlistCount: createdWishlist.length,
+          queuedCount,
+          failedCount,
+          usedFrozenAfterEditCount,
+          lang,
+        });
+        if (submitMessage) {
+          showToast?.(submitMessage);
         }
-      }
-      const submitMessage = formatBatchSubmitMessage({
-        savedCount: totalCreated,
-        savedClosetCount: createdCloset.length,
-        savedWishlistCount: createdWishlist.length,
-        queuedCount,
-        failedCount,
-        usedFrozenAfterEditCount,
-        lang,
-      });
-      if (submitMessage) {
-        showToast?.(submitMessage);
-      }
 
-      const nextItemsSnapshot = items.map((it) => {
-        const outcome = outcomes.get(it.id);
-        if (outcome === 'saved') return markBatchRowSaved(it, lang);
-        if (outcome === 'queued') return markBatchRowQueued(it, lang);
-        if (outcome === 'error') return markBatchRowSaveFailed(it, it.errorMessage || '', lang);
-        return it;
-      });
-      if (mountedRef.current && shouldCloseBatchSheetAfterSubmit(nextItemsSnapshot, failedCount)) {
-        queueEpochRef.current += 1;
-        for (const controller of analysisControllers.current.values()) controller.abort();
-        analysisControllers.current.clear();
-        savedIdsRef.current.clear();
-        queuedIdsRef.current.clear();
-        inFlightIdsRef.current.clear();
-        rowAttemptsRef.current.frozen.clear();
-        rowAttemptsRef.current.nextAttempt.clear();
-        setItems([]);
-        onClose();
+        const nextItemsSnapshot = items.map((it) => {
+          const outcome = outcomes.get(it.id);
+          if (outcome === 'saved') return markBatchRowSaved(it, lang);
+          if (outcome === 'queued') return markBatchRowQueued(it, lang);
+          if (outcome === 'error') return markBatchRowSaveFailed(it, it.errorMessage || '', lang);
+          return it;
+        });
+        if (shouldCloseBatchSheetAfterSubmit(nextItemsSnapshot, failedCount)) {
+          queueEpochRef.current += 1;
+          for (const controller of analysisControllers.current.values()) controller.abort();
+          analysisControllers.current.clear();
+          savedIdsRef.current.clear();
+          queuedIdsRef.current.clear();
+          inFlightIdsRef.current.clear();
+          rowAttemptsRef.current.frozen.clear();
+          rowAttemptsRef.current.nextAttempt.clear();
+          setItems([]);
+          onClose();
+        }
       }
     } finally {
       submittingRef.current = false;

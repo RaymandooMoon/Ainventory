@@ -10,16 +10,26 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
+import { isDefiniteClientRefusal } from '../services/batchUploadRows.ts';
 import {
   countEffectiveCalendarLogs,
   hasDemoOutfitOnlyWearLogs,
   hasUnresolvedWearCounts,
 } from '../services/demoCalendarStore.ts';
+import {
+  classifyGapWishlistSaveResponse,
+  createGapWishlistAttemptStore,
+  getOrCreateGapWishlistAttempt,
+  markGapWishlistAttemptStatus,
+  resolveGapQueueSyncOutcome,
+  shouldNavigateAfterGapSave,
+} from '../services/gapWishlistSave.ts';
 import { translateSubTypeLabel } from '../services/skinToneAnalyzer.ts';
 import { analyzeWardrobeGaps } from '../services/wardrobeGapEngine.ts';
 import { apiFetch, formatKRW, hasUserPermission, isSiteDemoUser } from '../utils/api.ts';
 import { guardUserPermission } from '../utils/accessControl.ts';
 import { localizeApiMessage, localizeMaterialLabel, tx } from '../utils/i18n.ts';
+import { generateClientMutationId, subscribeOfflineSync } from '../utils/offlineSync.ts';
 import { trackProductEvent } from '../utils/productTelemetry.ts';
 import { computeWardrobeUtilization } from '../utils/wardrobeUtilization.ts';
 import AppHeaderBrand from './common/AppHeaderBrand.tsx';
@@ -79,13 +89,165 @@ export default function StatsView({
   const [resaleGarment, setResaleGarment] = useState(null);
   const [gapPanelOpen, setGapPanelOpen] = useState(true);
   const [gapSheetKey, setGapSheetKey] = useState(null);
-  const [savedGapKeys, setSavedGapKeys] = useState({});
-  const [queuedGapKeys, setQueuedGapKeys] = useState({});
-  const [savingGapKey, setSavingGapKey] = useState(null);
-  const [gapSaveError, setGapSaveError] = useState(null);
-  const savingGapKeyRef = useRef(null);
-  const savedGapKeysRef = useRef({});
-  const queuedGapKeysRef = useRef({});
+  const [savedGapKeys, setSavedGapKeys] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const [queuedGapKeys, setQueuedGapKeys] = useState(/** @type {Record<string, boolean>} */ ({}));
+  const [savingGapKey, setSavingGapKey] = useState(/** @type {string | null} */ (null));
+  const [gapSaveError, setGapSaveError] = useState(
+    /** @type {{ key: string, message: string } | null} */ (null)
+  );
+  const savingGapKeyRef = useRef(/** @type {string | null} */ (null));
+  const savedGapKeysRef = useRef(/** @type {Record<string, boolean>} */ ({}));
+  const queuedGapKeysRef = useRef(/** @type {Record<string, boolean>} */ ({}));
+  const mountedRef = useRef(true);
+  const langRef = useRef(lang);
+  const accountScopeKey = `${user?.id === null || user?.id === undefined ? '' : String(user.id).trim()}:${user?.wishlistClosetKey || ''}`;
+  const accountScopeRef = useRef(accountScopeKey);
+  const accountEpochRef = useRef(0);
+  const gapSheetSessionRef = useRef(0);
+  const gapSheetKeyRef = useRef(/** @type {string | null} */ (null));
+  const gapAttemptsRef = useRef(createGapWishlistAttemptStore());
+
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (accountScopeRef.current === accountScopeKey) return;
+    accountScopeRef.current = accountScopeKey;
+    accountEpochRef.current += 1;
+    gapSheetSessionRef.current += 1;
+    gapSheetKeyRef.current = null;
+    savingGapKeyRef.current = null;
+    savedGapKeysRef.current = {};
+    queuedGapKeysRef.current = {};
+    gapAttemptsRef.current.clear();
+    setGapSheetKey(null);
+    setSavedGapKeys({});
+    setQueuedGapKeys({});
+    setSavingGapKey(null);
+    setGapSaveError(null);
+  }, [accountScopeKey]);
+
+  const getGapSaveFallbackError = (activeLang) =>
+    tx(
+      activeLang,
+      '위시리스트에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+      'Could not save to your wishlist. Please try again.'
+    );
+
+  const formatGapSaveErrorMessage = (err, activeLang) => {
+    const rawDetail = localizeApiMessage(err?.message, activeLang);
+    const fallbackError = getGapSaveFallbackError(activeLang);
+    const needsRetryHint = rawDetail && !/다시\s*시도|try\s*again/i.test(rawDetail);
+    return rawDetail
+      ? needsRetryHint
+        ? tx(
+            activeLang,
+            `${rawDetail} 잠시 후 다시 시도해 주세요.`,
+            `${rawDetail} Please try again.`
+          )
+        : rawDetail
+      : fallbackError;
+  };
+
+  useEffect(() => {
+    return subscribeOfflineSync((state) => {
+      const queuedKeys = Object.keys(queuedGapKeysRef.current).filter(
+        (k) => queuedGapKeysRef.current[k]
+      );
+      const outcome = resolveGapQueueSyncOutcome(state, queuedKeys);
+      if (outcome === 'none' || outcome === 'pending') return;
+      const epoch = accountEpochRef.current;
+
+      if (outcome === 'saved') {
+        const nextSaved = { ...savedGapKeysRef.current };
+        for (const key of queuedKeys) {
+          nextSaved[key] = true;
+          gapAttemptsRef.current.delete(key);
+        }
+        savedGapKeysRef.current = nextSaved;
+        queuedGapKeysRef.current = {};
+        setSavedGapKeys(nextSaved);
+        setQueuedGapKeys({});
+        setGapSaveError((prev) => (prev && queuedKeys.includes(prev.key) ? null : prev));
+        return;
+      }
+
+      if (outcome === 'rejected') {
+        const errorMessage = getGapSaveFallbackError(langRef.current);
+        const nextQueued = { ...queuedGapKeysRef.current };
+        for (const key of queuedKeys) {
+          delete nextQueued[key];
+          // Keep the frozen mutation id as unknown so retrying cannot duplicate a saved item.
+          markGapWishlistAttemptStatus(gapAttemptsRef.current, key, 'unknown');
+        }
+        queuedGapKeysRef.current = nextQueued;
+        setQueuedGapKeys(nextQueued);
+        const lastKey = queuedKeys[queuedKeys.length - 1];
+        if (lastKey) {
+          setGapSaveError({ key: lastKey, message: errorMessage });
+        }
+        return;
+      }
+
+      void (async () => {
+        for (const key of queuedKeys) {
+          if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+          const attempt = gapAttemptsRef.current.get(key);
+          if (!attempt) continue;
+          try {
+            const res = await apiFetch('/garments', {
+              method: 'POST',
+              headers: { 'X-Idempotency-Key': attempt.mutationId },
+              body: attempt.payloadJson,
+            });
+            if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+            const status = classifyGapWishlistSaveResponse(res);
+            if (status === 'saved') {
+              gapAttemptsRef.current.delete(key);
+              const nextQueued = { ...queuedGapKeysRef.current };
+              delete nextQueued[key];
+              queuedGapKeysRef.current = nextQueued;
+              const nextSaved = { ...savedGapKeysRef.current, [key]: true };
+              savedGapKeysRef.current = nextSaved;
+              setQueuedGapKeys(nextQueued);
+              setSavedGapKeys(nextSaved);
+              setGapSaveError((prev) => (prev?.key === key ? null : prev));
+            } else if (status === 'failed') {
+              markGapWishlistAttemptStatus(gapAttemptsRef.current, key, 'unknown');
+              const nextQueued = { ...queuedGapKeysRef.current };
+              delete nextQueued[key];
+              queuedGapKeysRef.current = nextQueued;
+              setQueuedGapKeys(nextQueued);
+              setGapSaveError({ key, message: getGapSaveFallbackError(langRef.current) });
+            }
+          } catch (err) {
+            if (!mountedRef.current || accountEpochRef.current !== epoch) return;
+            if (isDefiniteClientRefusal(err)) {
+              gapAttemptsRef.current.delete(key);
+            } else {
+              markGapWishlistAttemptStatus(gapAttemptsRef.current, key, 'unknown');
+            }
+            const nextQueued = { ...queuedGapKeysRef.current };
+            delete nextQueued[key];
+            queuedGapKeysRef.current = nextQueued;
+            setQueuedGapKeys(nextQueued);
+            setGapSaveError({
+              key,
+              message: formatGapSaveErrorMessage(err, langRef.current),
+            });
+          }
+        }
+      })();
+    });
+  }, []);
 
   const closetOwner = activeCloset || closetGarments[0]?.closet_owner || 'sample';
   const isSiteDemo = isSiteDemoUser(user);
@@ -180,6 +342,10 @@ export default function StatsView({
     );
   }, [gapRecommendations, garments.length, lang]);
 
+  /**
+   * @param {any} rec
+   * @returns {Promise<import('../services/gapWishlistSave.ts').GapWishlistSaveStatus | undefined>}
+   */
   const handleSaveGapToWishlist = async (rec) => {
     if (!rec?.key || savingGapKeyRef.current) return undefined;
     if (savedGapKeysRef.current[rec.key] || savedGapKeys[rec.key]) {
@@ -211,36 +377,44 @@ export default function StatsView({
       showToast?.(errorMessage);
       return 'failed';
     }
+    const epoch = accountEpochRef.current;
+    const payloadJson = JSON.stringify({
+      closet_owner: targetWishlist,
+      name: lang === 'en' ? rec.titleEn : rec.titleKo,
+      category: rec.category,
+      subcategory: rec.subcategory,
+      color_name: lang === 'en' ? rec.colorNameEn : rec.colorNameKo,
+      color_hex: rec.colorHex,
+      fabric: rec.fabric,
+      price: rec.estimatedPriceKrw,
+      seasons: rec.seasons,
+      wishlist_priority: 'high',
+      notes: tx(
+        lang,
+        `옷장 결품 추천 (+${rec.unlockOutfitsCount}개 새 코디)`,
+        `Wardrobe Gap Pick (+${rec.unlockOutfitsCount} new outfits)`
+      ),
+    });
+    const attempt = getOrCreateGapWishlistAttempt({
+      store: gapAttemptsRef.current,
+      gapKey: rec.key,
+      scopeKey: accountScopeKey,
+      payloadJson,
+      createMutationId: generateClientMutationId,
+    });
     savingGapKeyRef.current = rec.key;
     setSavingGapKey(rec.key);
     setGapSaveError(null);
     try {
       const res = await apiFetch('/garments', {
         method: 'POST',
-        body: JSON.stringify({
-          closet_owner: targetWishlist,
-          name: lang === 'en' ? rec.titleEn : rec.titleKo,
-          category: rec.category,
-          subcategory: rec.subcategory,
-          color_name: lang === 'en' ? rec.colorNameEn : rec.colorNameKo,
-          color_hex: rec.colorHex,
-          fabric: rec.fabric,
-          price: rec.estimatedPriceKrw,
-          seasons: rec.seasons,
-          wishlist_priority: 'high',
-          notes: tx(
-            lang,
-            `옷장 결품 추천 (+${rec.unlockOutfitsCount}개 새 코디)`,
-            `Wardrobe Gap Pick (+${rec.unlockOutfitsCount} new outfits)`
-          ),
-        }),
+        headers: { 'X-Idempotency-Key': attempt.mutationId },
+        body: attempt.payloadJson,
       });
-      const resGarment =
-        res && typeof res.garment === 'object' && res.garment !== null ? res.garment : null;
-      if (
-        res?.offlineQueued === true ||
-        (resGarment && 'offlinePending' in resGarment && resGarment.offlinePending === true)
-      ) {
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return 'failed';
+      const outcome = classifyGapWishlistSaveResponse(res);
+      if (outcome === 'queued') {
+        markGapWishlistAttemptStatus(gapAttemptsRef.current, rec.key, 'queued');
         queuedGapKeysRef.current = { ...queuedGapKeysRef.current, [rec.key]: true };
         setQueuedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
         showToast?.(
@@ -252,28 +426,33 @@ export default function StatsView({
         );
         return 'queued';
       }
+      if (outcome !== 'saved') {
+        markGapWishlistAttemptStatus(gapAttemptsRef.current, rec.key, 'unknown');
+        const errorMessage = getGapSaveFallbackError(lang);
+        setGapSaveError({ key: rec.key, message: errorMessage });
+        showToast?.(errorMessage);
+        return 'failed';
+      }
+      gapAttemptsRef.current.delete(rec.key);
       savedGapKeysRef.current = { ...savedGapKeysRef.current, [rec.key]: true };
       setSavedGapKeys((prev) => ({ ...prev, [rec.key]: true }));
       return 'saved';
     } catch (err) {
-      const rawDetail = localizeApiMessage(err?.message, lang);
-      const fallbackError = tx(
-        lang,
-        '위시리스트에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
-        'Could not save to your wishlist. Please try again.'
-      );
-      const needsRetryHint = rawDetail && !/다시\s*시도|try\s*again/i.test(rawDetail);
-      const errorMessage = rawDetail
-        ? needsRetryHint
-          ? tx(lang, `${rawDetail} 잠시 후 다시 시도해 주세요.`, `${rawDetail} Please try again.`)
-          : rawDetail
-        : fallbackError;
+      if (!mountedRef.current || accountEpochRef.current !== epoch) return 'failed';
+      if (isDefiniteClientRefusal(err)) {
+        gapAttemptsRef.current.delete(rec.key);
+      } else {
+        markGapWishlistAttemptStatus(gapAttemptsRef.current, rec.key, 'unknown');
+      }
+      const errorMessage = formatGapSaveErrorMessage(err, lang);
       setGapSaveError({ key: rec.key, message: errorMessage });
       showToast?.(errorMessage);
       return 'failed';
     } finally {
-      savingGapKeyRef.current = null;
-      setSavingGapKey(null);
+      if (accountEpochRef.current === epoch) {
+        savingGapKeyRef.current = null;
+        if (mountedRef.current) setSavingGapKey(null);
+      }
     }
   };
 
@@ -462,7 +641,11 @@ export default function StatsView({
                           type="button"
                           className="stats-gap-explore-btn"
                           data-gap-open-sheet-btn={rec.key}
-                          onClick={() => setGapSheetKey(rec.key)}
+                          onClick={() => {
+                            gapSheetSessionRef.current += 1;
+                            gapSheetKeyRef.current = rec.key;
+                            setGapSheetKey(rec.key);
+                          }}
                         >
                           <span>{tx(lang, '제휴 탐색', 'Explore')}</span>
                           <ChevronRight size={12} aria-hidden="true" />
@@ -654,13 +837,31 @@ export default function StatsView({
         saveError={gapSaveError}
         lang={lang}
         onClose={() => {
+          gapSheetSessionRef.current += 1;
+          gapSheetKeyRef.current = null;
           setGapSheetKey(null);
           setGapSaveError(null);
         }}
         onOpenOutfits={onOpenOutfits}
         onSaveAndTry={async (rec) => {
+          const sheetSession = gapSheetSessionRef.current;
+          const openedKey = gapSheetKeyRef.current;
+          const epoch = accountEpochRef.current;
           const result = await handleSaveGapToWishlist(rec);
-          if (result === 'saved') {
+          if (
+            shouldNavigateAfterGapSave({
+              result,
+              mounted: mountedRef.current,
+              startEpoch: epoch,
+              currentEpoch: accountEpochRef.current,
+              openedKey,
+              currentKey: gapSheetKeyRef.current,
+              startSheetSession: sheetSession,
+              currentSheetSession: gapSheetSessionRef.current,
+            })
+          ) {
+            gapSheetSessionRef.current += 1;
+            gapSheetKeyRef.current = null;
             setGapSheetKey(null);
             setGapSaveError(null);
             onOpenOutfits?.();
