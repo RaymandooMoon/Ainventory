@@ -263,15 +263,27 @@ export default function TravelPackingSheet({
   }, [activeList, packedStats.days, garments, unwashedIdSet, resolvedLang]);
 
   const persistUpdatedItems = useCallback(
-    async (listId: number, nextItems: PackingItem[]): Promise<boolean> => {
+    async (
+      listId: number,
+      nextItems: PackingItem[],
+      tick?: { toggleKey: string; checked: boolean }
+    ): Promise<boolean> => {
       setLists((prev) =>
         prev.map((l) => (l.id === listId ? { ...l, items: nextItems } : l))
       );
       try {
-        await apiFetch(`/packing-lists/${listId}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ items: nextItems, lang: resolvedLang }),
-        });
+        // A structural edit makes no claim about the current ticks on the server.
+        const change = tick ?? {
+          items: nextItems.map(({ packed: _packed, checked: _checked, ...item }) => item),
+        };
+        const result = await apiFetch<{ items?: PackingItem[]; offlineQueued?: boolean }>(
+          `/packing-lists/${listId}`,
+          { method: 'PATCH', body: JSON.stringify({ ...change, lang: resolvedLang }) }
+        );
+        const items = result?.items;
+        if (Array.isArray(items) && !result.offlineQueued) {
+          setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, items } : l)));
+        }
         return true;
       } catch {
         showToast?.(
@@ -345,13 +357,13 @@ export default function TravelPackingSheet({
     async (itemIndex: number, explicitChecked?: boolean) => {
       if (!activeList || itemIndex < 0 || itemIndex >= activeList.items.length) return;
       triggerHaptic('selection');
-      const nextItems = activeList.items.map((it, idx) => {
-        if (idx !== itemIndex) return it;
-        const nextPacked =
-          typeof explicitChecked === 'boolean' ? explicitChecked : !isPackingItemChecked(it);
-        return { ...it, packed: nextPacked, checked: nextPacked };
-      });
-      await persistUpdatedItems(activeList.id, nextItems);
+      const item = activeList.items[itemIndex];
+      const checked = explicitChecked ?? !isPackingItemChecked(item);
+      const nextItems = activeList.items.map((it, idx) =>
+        idx === itemIndex ? { ...it, packed: checked, checked } : it
+      );
+      const toggleKey = item.key || (item.garment_id ? `g-${item.garment_id}` : `item-${itemIndex}`);
+      await persistUpdatedItems(activeList.id, nextItems, { toggleKey, checked });
     },
     [activeList, persistUpdatedItems]
   );

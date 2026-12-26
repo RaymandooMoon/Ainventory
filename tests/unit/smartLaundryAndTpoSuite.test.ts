@@ -111,6 +111,49 @@ describe('Smart Laundry Care Engine & Mixed-Load Conflict Detection', () => {
     assert.ok(tokens.length >= 2);
   });
 
+  it('shows original unsupported words without filling in a wash, temperature or dryer setting', () => {
+    const rawLabelText = { washMethod: '물세탁 금지', waterTempC: '50°C', tumbleDry: 'Do not tumble dry' };
+    const garment = { id: 15, fabric: 'Wool', garment_details: { care_profile: {
+      source: 'care_label_scan', rawLabelText, washMethod: 'hand_wash', waterTempC: 60, tumbleDry: 'no_tumble_flat',
+    } } };
+    const care = resolveGarmentCareProfile(garment);
+    assert.equal(care.washMethod, undefined);
+    assert.equal(care.waterTempC, undefined);
+    assert.equal(care.tumbleDry, undefined);
+    for (const lang of ['ko', 'en']) {
+      const tokens = formatCareSummaryTokens(care, lang);
+      for (const word of Object.values(rawLabelText)) {
+        assert.ok(tokens.some(t => t.includes(word) && t.includes(lang === 'ko' ? '확인 못 함' : 'unknown')));
+      }
+      assert.doesNotMatch(tokens.join(' '), /30°C|60°C|Hand Wash|손세탁|Flat Dry|뉘어/);
+    }
+    const plan = sortLaundryBasket([garment]);
+    assert.equal(plan.canWashTogether, false);
+    assert.doesNotMatch(plan.buckets[0].settingsEn, /30°C/);
+  });
+
+  it('does not turn missing or unsupported label values into fabric defaults', () => {
+    const care = resolveGarmentCareProfile({ fabric: 'Wool', care_profile: {
+      source: 'care_label_scan', waterTempC: 50, iron: 'no_iron',
+    } });
+    assert.equal(care.waterTempC, undefined);
+    assert.equal(care.washMethod, undefined);
+    assert.equal(care.tumbleDry, undefined);
+    assert.equal(care.iron, 'no_iron');
+    assert.doesNotMatch(formatCareSummaryTokens(care, 'en').join(' '), /Wool|Mesh Bag|60°C/);
+  });
+
+  it('keeps label words before sync when the form has no recognized care choices', () => {
+    const rawLabelText = { waterTempC: '50°C' };
+    const care = resolveGarmentCareProfile({
+      fabric: 'Wool', garment_details: { care_label_text: rawLabelText },
+    });
+    assert.deepEqual(care.rawLabelText, rawLabelText);
+    assert.equal(care.source, 'care_label_scan');
+    assert.equal(care.waterTempC, undefined);
+    assert.equal(care.washMethod, undefined);
+  });
+
   it('sorts mixed laundry basket into wash buckets and flags critical conflicts', () => {
     const garments = [
       { id: 1, name: '캐시미어 코트', category: 'outer', fabric: 'Cashmere', color_name: '블랙' },

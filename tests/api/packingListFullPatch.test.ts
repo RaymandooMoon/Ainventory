@@ -539,6 +539,44 @@ describe('API: packing list full-list PATCH preserves hidden stored items', () =
     assert.deepEqual(storedAfterClear, [hiddenItem]);
   });
 
+  it('sets one visible tick on replay and preserves other ticks across a stale structural edit', async () => {
+    const host = await registerUser('packing-host@example.com', 'Host');
+    const editor = await registerUser('packing-editor@example.com', 'Editor');
+    const closet = await joinSharedCloset(host.token, host.defaultCloset, editor.token, editor.email);
+    const start = [{ key: 'hat', name: 'Hat' }, { key: 'coat', name: 'Coat' }];
+    const insert = await db.prepare(
+      `INSERT INTO packing_lists (closet_owner, title, destination, start_date, end_date, climate, items_json)
+       VALUES (?, 'Trip', 'Seoul', '2026-12-25', '2026-12-26', 'cold', ?)`
+    ).run(closet, JSON.stringify(start));
+    const patch = async (user: TestUser, change: object) => {
+      const res = await fetch(`${baseUrl}/api/packing-lists/${insert.lastInsertRowid}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify(change),
+      });
+      assert.equal(res.status, 200);
+      const { items } = await res.json() as { items: PackingItem[] };
+      return items.map(({ key, checked, packed }) => [key, checked, packed]);
+    };
+    await patch(host, { toggleKey: 'hat', checked: true });
+    const both = [['hat', true, true], ['coat', true, true]];
+    for (let replay = 0; replay < 2; replay++) {
+      assert.deepEqual(await patch(editor, { toggleKey: 'coat', checked: true }), both);
+    }
+    assert.deepEqual(await patch(editor, { items: [start[0], { key: 'bag', name: 'Bag' }] }),
+      [['hat', true, true], ['bag', false, false]]);
+    for (let replay = 0; replay < 2; replay++) {
+      assert.deepEqual(await patch(host, { toggleKey: 'hat', checked: false }),
+        [['hat', false, false], ['bag', false, false]]);
+    }
+    // Older rows can have only the key assigned by the read response.
+    await db.prepare('UPDATE packing_lists SET items_json = ? WHERE id = ?')
+      .run(JSON.stringify([{ name: 'Hat' }]), insert.lastInsertRowid);
+    assert.deepEqual(await patch(host, { toggleKey: 'item-0', checked: true }), [['item-0', true, true]]);
+    assert.deepEqual(await patch(editor, { items: [{ key: 'item-0', name: 'Hat' }, start[1]] }),
+      [['item-0', true, true], ['coat', false, false]]);
+  });
+
   it('serializes concurrent toggleKey PATCHes with FOR UPDATE row locks in forced order so neither toggle is lost', async () => {
     const owner = await registerUser('fullpatch-oa8-lock-owner@example.com', 'LockOwner');
     const g1 = await createPhotoGarment(owner.token, owner.defaultCloset, '상의 1', 'top', PNG_A);
