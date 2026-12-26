@@ -5,7 +5,7 @@ import type { HqLang } from '../hqCopy.ts';
 import { ACCOUNT_COPY, isDeleteWord } from './accountCopy.ts';
 import type { AccountCopy } from './accountCopy.ts';
 import { accountExportUrl, deleteHqAccount, loadHqAccount, signInAgainUrl } from './hqAccountApi.ts';
-import type { HqAccountState } from './hqAccountApi.ts';
+import type { HqAccountState, HqDeleteOutcome } from './hqAccountApi.ts';
 import '../connect/connect.css';
 import './account.css';
 
@@ -45,10 +45,10 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
   t: AccountCopy;
   notice: string | null;
   onDeleted: () => void;
-  onStale: () => void;
+  onStale: (outcome: Exclude<HqDeleteOutcome, 'deleted'>) => void;
 }) {
   const [typed, setTyped] = useState('');
-  const [phase, setPhase] = useState<'idle' | 'deleting' | 'failed' | 'changed'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'deleting'>('idle');
   const { counts } = account;
   const ready = isDeleteWord(typed, lang) && phase !== 'deleting';
 
@@ -58,10 +58,8 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
     setPhase('deleting');
     const outcome = await deleteHqAccount(account.id);
     if (outcome === 'deleted') return onDeleted();
-    setTyped('');
-    setPhase(outcome === 'failed' ? 'failed' : outcome === 'account-changed' ? 'changed' : 'idle');
     // A timed-out answer may still have deleted the account: read the state again instead of guessing.
-    onStale();
+    onStale(outcome);
   };
 
   return (
@@ -86,8 +84,7 @@ function DeleteScreen({ account, lang, t, notice, onDeleted, onStale }: {
       </section>
       <a className="hq-connect-btn" href={accountExportUrl(account.id)} download="hq-account-export.json" data-testid="hq-account-download-first">{t.downloadFirst}</a>
       <div className="hq-account-confirm">
-        {phase === 'changed' ? <p role="alert">{t.accountChanged}</p> : notice ? <p role="status">{notice}</p> : null}
-        {phase === 'failed' ? <p role="alert">{t.failed}</p> : null}
+        {notice ? <p role="alert">{notice}</p> : null}
         {account.freshSignIn ? (
           <form onSubmit={(event) => void submit(event)}>
             <label htmlFor="hq-account-word">{t.typeLabel}</label>
@@ -114,6 +111,7 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
   const error = params.get('auth_error');
   const [account, setAccount] = useState<HqAccountState | null>(null);
   const [deleted, setDeleted] = useState(false);
+  const [outcome, setOutcome] = useState<HqDeleteOutcome | null>(null);
 
   const load = useCallback(async () => setAccount(await loadHqAccount()), []);
   useEffect(() => {
@@ -125,6 +123,8 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
       alive = false;
     };
   }, []);
+
+  const outcomeNotice = outcome === 'account-changed' ? t.accountChanged : outcome === 'failed' ? t.failed : null;
 
   if (deleted) {
     return (
@@ -160,12 +160,18 @@ export function AccountPage({ lang, search }: { lang: HqLang; search: string }) 
           <Who account={account} t={t} />
           {deleting ? (
             <DeleteScreen
+              key={account.id}
               account={account}
               lang={lang}
               t={t}
-              notice={error === 'other_account' ? t.otherAccount : error === 'cancelled' ? t.cancelled : null}
+              notice={outcomeNotice ?? (error === 'other_account' ? t.otherAccount : error === 'cancelled' ? t.cancelled : null)}
               onDeleted={() => setDeleted(true)}
-              onStale={() => void load()}
+              onStale={(next) => {
+                // The screen goes away until the account is read again, so a word typed for one account never counts for another.
+                setOutcome(next);
+                setAccount(null);
+                void load();
+              }}
             />
           ) : <AccountList account={account} lang={lang} t={t} />}
         </>

@@ -1,4 +1,5 @@
 // [UPM-HQ-01] Account screen: counts, export and deletion touch the signed-in member's own data only (test accounts, temp DB)
+import { rateLimitHqWrites } from '../../server/hq/hqHttp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HQ_TABLES } from '../../server/hq/hqSchema.js';
@@ -129,6 +130,24 @@ test('[UPM-HQ-01] deletion and its record are one step, and two requests leave o
     assert.deepEqual(answers.map((a) => a.status).sort(), [200, 401]);
     const proofs = (await dump(hq)).hq_audit_log.filter((row) => row.includes('account.deleted'));
     assert.equal(proofs.length, 1);
+  } finally {
+    await hq.close();
+  }
+});
+
+test('[UPM-HQ-01] a write that passed its sign-in check before the deletion leaves no counter with the old id', async () => {
+  const hq = await startHqServer();
+  try {
+    const m = await member(hq, 'late');
+    assert.equal((await m.call('DELETE', '/account', { ...DELETE, accountId: m.userId })).status, 200);
+    // The late request: its session was read before the deletion, its counter comes after.
+    let status = 0;
+    const res = { status(code: number) { status = code; return this; }, json() { return this; }, set() { return this; } };
+    let passed = false;
+    await rateLimitHqWrites(hq.db)({ method: 'POST', hqUser: { id: m.userId } } as never, res as never, () => { passed = true; });
+    assert.equal(status, 401);
+    assert.equal(passed, false);
+    assert.equal((await dump(hq)).rate_limit_buckets.some((row) => row.includes(m.userId)), false);
   } finally {
     await hq.close();
   }
