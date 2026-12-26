@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -21,23 +21,22 @@ import {
   BRAND_LOGO_ASSETS,
   SITE_IR_DECK_HREF,
   SITE_META,
-  type SiteBusinessModelSummary,
   type SiteCopy,
   type SiteLang,
   type SiteMood,
-  type SiteRevenuePillar,
   type SiteTheme,
   type SiteVisualStyle,
 } from '../siteContent.ts';
 import { SiteIcon } from '../SiteIcon.tsx';
 import { SiteNewsletterForm } from '../SiteNewsletterModal.tsx';
 import { HudSpotlightDeck, type HudSpotlightItem } from './HudSpotlightDeck.tsx';
-
-interface InvestorBriefData {
-  readonly revenueNote: string;
-  readonly revenuePillars: readonly SiteRevenuePillar[];
-  readonly businessModel: SiteBusinessModelSummary;
-}
+import {
+  fetchInvestorBrief,
+  getInvestorBriefLoadError,
+  getInvestorLockError,
+  lockInvestorSession,
+  type InvestorBriefData,
+} from './investorRoomClient.ts';
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -372,23 +371,10 @@ export function AboutStageHud({
   const [investorUnlockError, setInvestorUnlockError] = useState<string>('');
   const [investorGateConfigured, setInvestorGateConfigured] = useState<boolean>(true);
   const journeyIdxRef = useRef<number>(interaction.aboutJourneyIndex);
-
-  const loadInvestorBrief = useCallback(async (targetLang: SiteLang): Promise<boolean> => {
-    try {
-      const res = await fetch(`/api/investor/brief?lang=${targetLang}`, {
-        credentials: 'same-origin',
-      });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { ok?: boolean; brief?: InvestorBriefData };
-      if (data.ok && data.brief) {
-        setInvestorBrief(data.brief);
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  }, []);
+  // Locking makes every answer that is still on its way out of date.
+  const investorAccessRef = useRef(0);
+  // The server hears one of them at a time: a lock waits for the unlock that is on its way, and the other way round.
+  const investorCallRef = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     journeyIdxRef.current = interaction.aboutJourneyIndex;
@@ -397,21 +383,30 @@ export function AboutStageHud({
   useEffect(() => {
     if (interaction.aboutSubtab !== 'founder') return undefined;
     let cancelled = false;
+    const access = investorAccessRef.current;
+    const isStale = () => cancelled || access !== investorAccessRef.current;
     void (async () => {
       try {
         const res = await fetch('/api/investor/status', { credentials: 'same-origin' });
-        if (!res.ok || cancelled) return;
+        if (!res.ok || isStale()) return;
         const data = (await res.json()) as {
           ok?: boolean;
           unlocked?: boolean;
           configured?: boolean;
         };
-        if (cancelled) return;
+        if (isStale()) return;
         if (typeof data.configured === 'boolean') {
           setInvestorGateConfigured(data.configured);
         }
         if (data.unlocked) {
-          await loadInvestorBrief(lang);
+          const brief = await fetchInvestorBrief(lang);
+          if (isStale()) return;
+          setInvestorBrief(brief);
+          if (brief) {
+            setInvestorUnlockError('');
+          } else {
+            setInvestorUnlockError(getInvestorBriefLoadError(lang, false));
+          }
         } else {
           setInvestorBrief(null);
         }
@@ -422,7 +417,7 @@ export function AboutStageHud({
     return () => {
       cancelled = true;
     };
-  }, [interaction.aboutSubtab, lang, loadInvestorBrief]);
+  }, [interaction.aboutSubtab, lang]);
 
   const handleInvestorUnlockSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -435,23 +430,38 @@ export function AboutStageHud({
       return;
     }
     setInvestorUnlockBusy(true);
+    const access = investorAccessRef.current;
     try {
-      const res = await fetch('/api/investor/unlock', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          passcode: trimmed,
-          label: investorLabel.trim(),
-          path: '/about/business-model',
-        }),
-      });
+      const request = investorCallRef.current.then(() =>
+        access !== investorAccessRef.current
+          ? null
+          : fetch('/api/investor/unlock', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                passcode: trimmed,
+                label: investorLabel.trim(),
+                path: '/about/business-model',
+              }),
+            })
+      );
+      investorCallRef.current = request.catch(() => undefined);
+      const res = await request;
+      if (!res || access !== investorAccessRef.current) return;
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (res.ok && data.ok) {
         triggerHaptic('selection');
         setInvestorPasscode('');
         setInvestorLabel('');
-        await loadInvestorBrief(lang);
+        const brief = await fetchInvestorBrief(lang);
+        if (access !== investorAccessRef.current) return;
+        if (brief) {
+          setInvestorBrief(brief);
+          setInvestorUnlockError('');
+        } else {
+          setInvestorUnlockError(getInvestorBriefLoadError(lang, true));
+        }
       } else {
         setInvestorUnlockError(
           data.error ||
@@ -461,6 +471,7 @@ export function AboutStageHud({
         );
       }
     } catch {
+      if (access !== investorAccessRef.current) return;
       setInvestorUnlockError(
         lang === 'ko'
           ? '인증 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'
@@ -473,12 +484,17 @@ export function AboutStageHud({
 
   const handleInvestorLock = async () => {
     triggerHaptic('selection');
-    setInvestorBrief(null);
     setInvestorUnlockError('');
-    try {
-      await fetch('/api/investor/logout', { method: 'POST', credentials: 'same-origin' });
-    } catch {
-      // Ignore network errors while clearing local view
+    investorAccessRef.current += 1;
+    const request = investorCallRef.current.then(() => lockInvestorSession());
+    investorCallRef.current = request;
+    const locked = await request;
+    if (locked) {
+      // What was asked for while the lock was on its way is out of date as well.
+      investorAccessRef.current += 1;
+      setInvestorBrief(null);
+    } else {
+      setInvestorUnlockError(getInvestorLockError(lang));
     }
   };
 
@@ -1009,6 +1025,11 @@ export function AboutStageHud({
                   {isKo ? '잠그기' : 'Lock'}
                 </button>
               </div>
+              {investorUnlockError && (
+                <p className="hud-ir-unlock-error" role="alert" aria-live="polite">
+                  {investorUnlockError}
+                </p>
+              )}
             </>
           ) : (
             <>

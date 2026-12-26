@@ -11,9 +11,14 @@ export function startSnowUpgrade(
   flat: HTMLCanvasElement,
   canvas: HTMLCanvasElement,
   waitReason: () => string,
-  onFatal: (reason: string) => void
+  onFatal: (reason: string) => void,
+  /** Told once the 3D canvas has taken over, and again if the flat pictures come back for good. */
+  onRenderer?: (renderer: '3d' | 'flat') => void
 ) {
-  if (failedThisPage) return;
+  if (failedThisPage) {
+    onRenderer?.('flat');
+    return;
+  }
   const abort = new AbortController();
   const { signal } = abort;
   let gl: WebGL2RenderingContext | null = null;
@@ -27,6 +32,7 @@ export function startSnowUpgrade(
     if (reason) {
       failedThisPage = true;
       startLog.fallback('snow', reason);
+      onRenderer?.('flat');
     }
     flat.style.transition = canvas.style.transition = 'none';
     flat.style.opacity = '1';
@@ -83,6 +89,7 @@ export function startSnowUpgrade(
     flat.style.opacity = '0';
     canvas.style.opacity = '1';
     startLog.mark('swapped');
+    onRenderer?.('3d');
   }
 
   void upgrade().catch(error => {

@@ -42,6 +42,8 @@ export interface SiteSnowLayerProps {
   readonly strikeRef: RefObject<MarbleStrikeController | null>;
   readonly reducedMotion: boolean;
   readonly onSnowmanGreet: (pillEl: HTMLElement | null) => void;
+  /** What the snow draws with: about to try its own WebGL canvas, drawing in it, or flat pictures for good. */
+  readonly onRendererChange?: (renderer: 'pending' | '3d' | 'flat') => void;
 }
 
 const OVERLAY_SELECTOR = [
@@ -88,7 +90,7 @@ function hasVisibleOverlay(): boolean {
 }
 
 const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function SiteSnowLayer(
-  { rootRef, theme, lang, activeStage, prefer2d, baseFrame, strikeRef, reducedMotion, onSnowmanGreet },
+  { rootRef, theme, lang, activeStage, prefer2d, baseFrame, strikeRef, reducedMotion, onSnowmanGreet, onRendererChange },
   ref
 ) {
   const snowLevel = useSnowLevel();
@@ -112,6 +114,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   const reducedMotionRef = useRef(reducedMotion);
   const obscuredRef = useRef(obscured);
   const onSnowmanGreetRef = useRef(onSnowmanGreet);
+  const onRendererChangeRef = useRef(onRendererChange);
 
   themeRef.current = theme;
   levelRef.current = snowLevel;
@@ -119,6 +122,7 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
   reducedMotionRef.current = reducedMotion;
   obscuredRef.current = obscured;
   onSnowmanGreetRef.current = onSnowmanGreet;
+  onRendererChangeRef.current = onRendererChange;
 
   const getDockButtons = useCallback((): HTMLElement[] => {
     const root = rootRef.current;
@@ -551,9 +555,12 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     const ctrl = controllerRef.current;
     const canvas = canvasRef.current;
     const gpu = gpuRef.current;
+    const report = (renderer: 'pending' | '3d' | 'flat') => onRendererChangeRef.current?.(renderer);
+    if (failed) report('flat');
     if (!ctrl || !canvas || !gpu || failed || !first2d) return;
     if (typeof baseFrame === 'string') {
       startLog.fallback('snow', baseFrame);
+      report('flat');
       return;
     }
     const reason = () => snowWaitReason({
@@ -569,16 +576,18 @@ const SiteSnowLayer = forwardRef<SiteSnowHandle, SiteSnowLayerProps>(function Si
     }, performance.now());
     if (reducedMotion || prefer2d) {
       startLog.fallback('snow', reason());
+      report('flat');
       return;
     }
     if (baseFrame === null) {
       startLog.reason('snow', 'waiting for base');
       return;
     }
+    report('pending');
     const upgrade = startSnowUpgrade(ctrl, canvas, gpu, reason, detail => {
       startLog.fallback('snow', detail);
       setFailed(true);
-    });
+    }, report);
     upgradeRef.current = upgrade;
     return () => {
       upgrade?.dispose();

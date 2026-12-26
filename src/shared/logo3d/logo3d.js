@@ -230,7 +230,7 @@ const api = {
   /* true = keep the last picture and draw nothing, for a page where something else needs the graphics chip for a while */
   freeze(v) { if (frozen === !!v) return; frozen = !!v; if (frozen) stop(); else { wake(); request(); } },
   pause() { held = true; mode(); }, resume() { held = false; mode(); },
-  destroy() { if (gone) return; gone = true; stop(); ac.abort(); ro.disconnect(); io.disconnect(); if (mo) mo.disconnect(); el.classList.remove('is-live', 'dragging', 'on-cloth'); if (canvas) canvas.remove(); if (logo && !building) logo.dispose(); else if (logo) logo.gone = true; logo = null; status('gone'); }
+  destroy() { if (gone) return; gone = true; stop(); ac.abort(); ro.disconnect(); io.disconnect(); if (mo) mo.disconnect(); el.classList.remove('is-live', 'dragging', 'on-cloth'); if (canvas) canvas.remove(); if (logo && !building) logo.dispose(); else if (logo) { logo.gone = true; logo.renderer.forceContextLoss(); /* its files may take a while yet: the graphics chip is given back now, the rest when they are here */ } logo = null; status('gone'); }
 };
 /*@test*/
 if (opt.fallback !== false && (remembered() || /** @type {any} */ (navigator).connection?.saveData)) held = true;

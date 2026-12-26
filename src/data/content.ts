@@ -693,6 +693,7 @@ export interface SiteCopy {
     readonly doneCta: string;
     readonly unsubscribeCta: string;
     readonly unsubscribedNotice: string;
+    readonly unsubscribedDeviceOnlyNotice: string;
     readonly unsubscribeConfirmationSentNotice: string;
     readonly unsubscribeLinkRequiredNotice: string;
     readonly unsubscribeInvalidLinkNotice: string;
@@ -2144,6 +2145,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       doneCta: 'Done',
       unsubscribeCta: 'Unsubscribe',
       unsubscribedNotice: 'Your email has been unsubscribed from Ainvtry updates.',
+      unsubscribedDeviceOnlyNotice:
+        'The address kept on this device has been removed. The server could not be reached from here, so we could not confirm that you are unsubscribed.',
       unsubscribeConfirmationSentNotice: 'We received your request. If this address gets our newsletter, a confirmation email is on its way. If it does not arrive within a few minutes, please try again.',
       unsubscribeLinkRequiredNotice: 'For your security, we cannot unsubscribe by email address alone. Please open the unsubscribe link in the newsletter emails you received.',
       unsubscribeInvalidLinkNotice: 'This unsubscribe link is no longer valid. Tap the button below to receive a fresh unsubscribe link.',
@@ -3627,6 +3630,8 @@ export const SITE_COPY: Readonly<Record<SiteLang, SiteCopy>> = {
       doneCta: '확인',
       unsubscribeCta: '수신 거부',
       unsubscribedNotice: '뉴스레터 수신 거부가 처리되었습니다.',
+      unsubscribedDeviceOnlyNotice:
+        '이 기기에 남은 주소를 지웠습니다. 여기서는 서버에 연결할 수 없어 수신 거부가 됐는지는 확인하지 못했습니다.',
       unsubscribeConfirmationSentNotice: '요청을 받았어요. 이 주소로 소식을 받고 있다면 확인 메일이 갑니다. 몇 분 안에 오지 않으면 다시 눌러 주세요.',
       unsubscribeLinkRequiredNotice: '보안을 위해 메일 주소만으로는 바로 수신 거부할 수 없어요. 받은 뉴스레터 메일 아래에 있는 수신 거부 링크를 이용해 주세요.',
       unsubscribeInvalidLinkNotice: '이 수신 거부 링크는 더 이상 사용할 수 없어요. 아래 버튼을 눌러 새 확인 메일을 받아 주세요.',
