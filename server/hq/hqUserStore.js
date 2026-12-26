@@ -49,27 +49,32 @@ export function toPublicUser(row) {
   };
 }
 
-/** True when this OAuth identity already has a live HQ account (used before signup checks). */
-export async function hqUserExists(db, provider, subject) {
+/** The live HQ account of this OAuth identity, or null. */
+export async function findHqUserId(db, provider, subject) {
   await ensureHqSchema(db);
   const row = await db
     .prepare('SELECT id FROM hq_users WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL')
     .get(String(provider || ''), String(subject || '').trim().slice(0, 128));
-  return Boolean(row);
+  return row ? String(row.id) : null;
 }
 
-/** Refreshes an existing HQ user for a verified OAuth profile; null when there is none. Never creates one. */
-export async function refreshHqUser(db, profile) {
+/** True when this OAuth identity already has a live HQ account (used before signup checks). */
+export async function hqUserExists(db, provider, subject) {
+  return (await findHqUserId(db, provider, subject)) !== null;
+}
+
+/** Refreshes an existing HQ user for a verified OAuth profile; null when there is none, or when it is not `onlyId`. Never creates one. */
+export async function refreshHqUser(db, profile, onlyId = null) {
   await ensureHqSchema(db);
   const p = normalizeProfile(profile);
   const row = await db.transaction((tx) =>
     tx
       .prepare(
         `UPDATE hq_users SET email = ?, display_name = ?
-         WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL
+         WHERE provider = ? AND provider_subject = ? AND deleted_at IS NULL${onlyId ? ' AND id = ?' : ''}
          RETURNING *`
       )
-      .get(p.email, p.displayName, p.provider, p.subject)
+      .get(p.email, p.displayName, p.provider, p.subject, ...(onlyId ? [onlyId] : []))
   );
   return row ? { user: toPublicUser(row), created: false } : null;
 }
@@ -138,6 +143,17 @@ export async function resolveHqSession(db, rawToken, nowMs = Date.now()) {
     .get(hashSessionToken(rawToken));
   if (!row || Number(row.expires_at_ms) <= nowMs) return null;
   return toPublicUser(row);
+}
+
+/** True when this very session was opened by a sign-in within the last `maxAgeMs`. */
+export async function isHqSessionFresh(db, rawToken, maxAgeMs, nowMs = Date.now()) {
+  if (!rawToken || typeof rawToken !== 'string' || rawToken.length > 128) return false;
+  const row = await db
+    .prepare('SELECT created_at, expires_at_ms FROM hq_sessions WHERE token_hash = ?')
+    .get(hashSessionToken(rawToken));
+  if (!row || Number(row.expires_at_ms) <= nowMs) return false;
+  const age = nowMs - Date.parse(String(row.created_at));
+  return age >= 0 && age <= maxAgeMs;
 }
 
 export async function revokeHqSession(db, rawToken) {

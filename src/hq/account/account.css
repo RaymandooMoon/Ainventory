@@ -1,0 +1,28 @@
+/* Account screen of the approved mockup B. Reuses the /connect tokens and buttons. */
+.hq-account { display:flex; flex-direction:column; gap:20px; word-break:keep-all; overflow-wrap:anywhere; }
+.hq-account p, .hq-account ul { margin:0; }
+.hq-account h1 { margin:0; font-size:26px; line-height:1.2; letter-spacing:-.02em; }
+.hq-account-top { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.hq-account-top a { min-height:44px; display:inline-flex; align-items:center; flex:none; color:var(--q-ink2); font-weight:700; text-underline-offset:3px; }
+.hq-account-who { display:flex; align-items:center; gap:12px; }
+.hq-account-who > div { min-width:0; }
+.hq-account-who strong, .hq-account-who small { display:block; }
+.hq-account-who small, .hq-account-row small { color:var(--q-ink2); font-size:13px; }
+.hq-account-rows { display:flex; flex-direction:column; gap:12px; }
+.hq-account-row { display:block; min-height:76px; padding:14px 16px; background:var(--q-card); color:var(--q-ink); border:2px solid var(--q-ink); border-radius:6px; text-decoration:none; }
+.hq-account-row strong { display:block; font-size:17px; }
+.hq-account-row small { display:block; }
+.hq-account-row:active { background:var(--q-paper); }
+.hq-account-card { display:flex; flex-direction:column; gap:14px; }
+.hq-account-card h2 { margin:0; font-size:19px; line-height:1.3; }
+.hq-account-card ul { padding-left:20px; display:flex; flex-direction:column; gap:6px; }
+.hq-account-counts { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:0; }
+.hq-account-counts > div { display:flex; flex-direction:column-reverse; padding:12px; background:var(--q-paper); border-radius:6px; }
+.hq-account-counts dt { font-size:13px; color:var(--q-ink2); }
+.hq-account-counts dd { margin:0; font:700 24px/1.2 var(--q-mono); font-variant-numeric:tabular-nums; }
+.hq-account-confirm { padding-top:20px; border-top:2px dashed var(--q-gray); }
+.hq-account-confirm, .hq-account-confirm form { display:flex; flex-direction:column; gap:12px; }
+.hq-account-confirm label { font-weight:700; }
+.hq-account-confirm input { min-height:48px; width:100%; padding:0 14px; border:2px solid var(--q-ink); border-radius:6px; background:var(--q-card); color:var(--q-ink); font-family:inherit; font-size:16px; }
+.hq-account-danger:not(:disabled) { background:#A8321F; color:#fff; }
+.hq-account a:focus-visible, .hq-account input:focus-visible { outline:3px solid var(--q-gold); outline-offset:2px; }
