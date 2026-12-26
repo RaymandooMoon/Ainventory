@@ -933,7 +933,7 @@ describe('CBT Floating Cloud Feedback Widget & WebGL Capture', () => {
       const routeEnd = apiSrc.indexOf("router.get('/admin/cbt-feedback/batch'", routeStart);
       assert.ok(routeStart >= 0 && routeEnd > routeStart);
       const routeBody = apiSrc.slice(routeStart, routeEnd);
-      assert.match(routeBody, /res\.status\(201\)\.json\(\{\s*ok:\s*true,\s*id:\s*result\.id,\s*notifiedImmediately:\s*result\.notifiedImmediately,\s*attachmentCount:\s*result\.attachmentCount \?\? 0,\s*\}\);/);
+      assert.match(routeBody, /res\.status\(result\.duplicate \? 200 : 201\)\.json\(\{\s*ok:\s*true,\s*id:\s*result\.id,\s*notifiedImmediately:\s*result\.notifiedImmediately,\s*attachmentCount:\s*result\.attachmentCount \?\? 0,/);
 
       assert.match(widgetSrc, /function isFeedbackSavedResponse\(body: unknown\): boolean/);
       assert.match(widgetSrc, /data\.ok === true/);

@@ -322,6 +322,13 @@ function isFeedbackSavedResponse(body: unknown): boolean {
   );
 }
 
+function createFeedbackIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `fb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function resolveApiUrl(path: string): string {
   const base = String(getConfiguredApiBaseUrl() || '/api').replace(/\/+$/, '');
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
@@ -576,6 +583,7 @@ export default function CbtFloatingCloudWidget({
   const mountedRef = useRef<boolean>(true);
   const accountKeyRef = useRef<string>(accountKey);
   const accountEpochRef = useRef<number>(0);
+  const submitKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   // 계정이 바뀌면(로그아웃 포함) 이전 회원의 초안, 오류 기록, 진행 중인 요청을 분리합니다.
   useEffect(() => {
@@ -585,6 +593,7 @@ export default function CbtFloatingCloudWidget({
     if (accountKeyRef.current === accountKey) return;
     accountKeyRef.current = accountKey;
     accountEpochRef.current += 1;
+    submitKeyRef.current = null;
     captureSeqRef.current += 1;
     if (autoCloseTimerRef.current !== null) {
       window.clearTimeout(autoCloseTimerRef.current);
@@ -806,6 +815,7 @@ export default function CbtFloatingCloudWidget({
         if (!mountedRef.current || accountEpochRef.current !== epoch) return;
         const validItems = compressed.filter((item): item is ExtraFeedbackImage => item !== null);
         if (validItems.length > 0) {
+          submitKeyRef.current = null;
           setExtraImages((prev) => {
             const next = [...prev, ...validItems].slice(0, MAX_EXTRA_FEEDBACK_ATTACHMENTS);
             extraImagesRef.current = next;
@@ -845,6 +855,9 @@ export default function CbtFloatingCloudWidget({
 
   const handleRemoveExtraImage = (imageId: string) => {
     const removed = extraImagesRef.current.find((item) => item.id === imageId);
+    if (removed) {
+      submitKeyRef.current = null;
+    }
     if (removed && expandedPreviewUrl === removed.dataUrl) {
       closePreviewLightbox();
     }
@@ -880,6 +893,9 @@ export default function CbtFloatingCloudWidget({
           if (!mountedRef.current || captureSeqRef.current !== seq || accountEpochRef.current !== epoch) return;
           if (instant.dataUrl) {
             receivedInstantPreview = true;
+            if (latestAutoShotRef.current !== instant.dataUrl) {
+              submitKeyRef.current = null;
+            }
             latestAutoShotRef.current = instant.dataUrl;
             setScreenshotDataUrl(instant.dataUrl);
             setCaptureWarning(null);
@@ -895,6 +911,9 @@ export default function CbtFloatingCloudWidget({
         setIsCapturing(false);
         if (result.dataUrl) {
           const previousAutoShot = latestAutoShotRef.current;
+          if (previousAutoShot !== result.dataUrl) {
+            submitKeyRef.current = null;
+          }
           latestAutoShotRef.current = result.dataUrl;
           setScreenshotDataUrl(result.dataUrl);
           if (previousAutoShot) {
@@ -918,6 +937,7 @@ export default function CbtFloatingCloudWidget({
   }, []);
 
   const handleToggleIncludeScreenshot = useCallback(() => {
+    submitKeyRef.current = null;
     if (includeScreenshot) {
       captureSeqRef.current += 1;
       setIsCapturing(false);
@@ -943,7 +963,12 @@ export default function CbtFloatingCloudWidget({
       initialCategory === 'improvement' ||
       initialCategory === 'other'
     ) {
-      setCategory(initialCategory);
+      setCategory((prev) => {
+        if (prev !== initialCategory) {
+          submitKeyRef.current = null;
+        }
+        return initialCategory;
+      });
     }
     latestAutoShotRef.current = null;
     setSubmitted(false);
@@ -1179,10 +1204,27 @@ export default function CbtFloatingCloudWidget({
       headers.Authorization = `Bearer ${token}`;
     }
 
+    const effectiveScreenshot = includeScreenshot && screenshotDataUrl ? screenshotDataUrl : null;
+    const draftSignature = JSON.stringify([
+      accountKey,
+      category,
+      trimmedMessage,
+      effectiveScreenshot || '',
+      extraImages.map((item) => item.id),
+    ]);
+    // Keep the same key across retries until the member changes the draft or receives confirmation.
+    if (!submitKeyRef.current || submitKeyRef.current.signature !== draftSignature) {
+      submitKeyRef.current = {
+        signature: draftSignature,
+        key: createFeedbackIdempotencyKey(),
+      };
+    }
+
     const payload = {
+      idempotencyKey: submitKeyRef.current.key,
       category,
       message: trimmedMessage,
-      screenshotDataUrl: includeScreenshot && screenshotDataUrl ? screenshotDataUrl : null,
+      screenshotDataUrl: effectiveScreenshot,
       attachments: extraImages.map((item) => item.dataUrl),
       route: buildCurrentRoute(activeTab),
       viewport:
@@ -1247,6 +1289,7 @@ export default function CbtFloatingCloudWidget({
         return;
       }
 
+      submitKeyRef.current = null;
       extraImagesRef.current = [];
       setSubmitted(true);
       setMessage('');
@@ -1571,7 +1614,12 @@ export default function CbtFloatingCloudWidget({
                         role="radio"
                         aria-checked={active}
                         className={`cbt-category-pill${active ? ' is-active' : ''}`}
-                        onClick={() => setCategory(option.id)}
+                        onClick={() => {
+                          if (category !== option.id) {
+                            submitKeyRef.current = null;
+                          }
+                          setCategory(option.id);
+                        }}
                       >
                         {isEn ? option.labelEn : option.labelKo}
                       </button>
@@ -1587,6 +1635,9 @@ export default function CbtFloatingCloudWidget({
                     value={message}
                     disabled={submitting}
                     onChange={(event) => {
+                      if (event.target.value !== message) {
+                        submitKeyRef.current = null;
+                      }
                       setMessage(event.target.value);
                       if (submitError) setSubmitError(null);
                     }}
