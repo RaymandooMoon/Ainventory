@@ -244,6 +244,15 @@ describe('marble hollow, ring and wake stay centred on the marble on screen', ()
     }
   });
 
+  it('reports the ripples the cloth really draws, so another picture can answer them', () => {
+    const call = sceneSource.indexOf('if (onWave && needsMarblePass) {');
+    // 첫 파동의 자리를 구슬에 맞춘 뒤, 물결을 다 쓰기 전에 알려요.
+    assert.ok(call > sceneSource.indexOf('if (pendingBurstU < 0) {'));
+    assert.ok(call < sceneSource.indexOf('PASS 1: Step 2D Wave Equation FBO'));
+    assert.match(sceneSource, /onWave\(pendingBurstU, pendingBurstV, Math\.min\(1, pendingBurstStrength\)\);/);
+    assert.match(sceneSource, /elapsed - lastRollWaveElapsed >= 0\.26/);
+  });
+
   it('keeps wake nodes on the marble path when the aspect changes', () => {
     for (const worldX of [-1.2, -0.3, 0, 0.45, 1.1]) {
       for (const [a0, a1] of [

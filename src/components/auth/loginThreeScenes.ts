@@ -777,13 +777,13 @@ const SILK_CLOTH_FRAG = /* glsl */ `
       float pitRimT = (mDist - uMarbleRadius * 1.92) / max(0.026, uMarbleRadius * 1.38);
       float pitRimRing = exp(-(pitRimT * pitRimT)) * mPress;
       // 어두운 화면에서는 빛 받는 쪽만 보여서 오목한 자리가 구슬 옆으로 밀려 보였어요.
-      // 고리를 한 바퀴 희미하게 이어서 구슬을 둘러싼 것으로 보이게 해요 (밝은 화면은 그대로예요).
+      // 고리를 한 바퀴 희미하게 이어서 구슬을 둘러싼 것으로 보이게 해요. 밝은 화면은 아래 그늘을 같은 식으로 이어요.
       float rimLit = mix(0.5 * uThemeDark, 1.0, pow(max(0.0001, rimFacingLight), 1.25));
       pitRimCatch = pitRimRing * rimLit * (0.58 + 0.42 * wrapDiff1);
       float pitWallT = (mDist - uMarbleRadius * 1.68) / max(0.028, uMarbleRadius * 1.48);
       pitShadowWall =
         exp(-(pitWallT * pitWallT)) *
-        pow(max(0.0001, wallAwayFromLight), 1.2) *
+        mix(0.5 * (1.0 - uThemeDark), 1.0, pow(max(0.0001, wallAwayFromLight), 1.2)) *
         mPress;
     }
 
@@ -1140,6 +1140,8 @@ export function createLoginThreeController(
     initialExternalMarbleHidden?: boolean;
     initialMarbleControlMode?: MarbleControlMode;
     onMarbleStep?: (snapshot: MarbleStepSnapshot) => void;
+    /** 천에 실제로 퍼지는 물결이 시작될 때 불러요 (화면 UV, 세기 0~1). 구를 때는 0.26초에 한 번이에요. */
+    onWave?: (u: number, v: number, strength: number) => void;
     onFloorBounce?: () => void;
     onOverlayRender?: (ctx: LoginThreeOverlayRenderContext) => boolean;
     onOverlayResize?: (
@@ -1160,6 +1162,7 @@ export function createLoginThreeController(
     safeMode = false,
     initialMarbleControlMode = 'free',
     onMarbleStep,
+    onWave,
     onFloorBounce,
     onOverlayRender,
     onOverlayResize,
@@ -1594,6 +1597,7 @@ export function createLoginThreeController(
   // 첫 잔물결이 시작한 시각이에요. 다른 물결이 생기거나 한 번 다시 시작하면 -1로 닫아요.
   let welcomeBurstElapsed = -1;
   let welcomeRestartLeft = true;
+  let lastRollWaveElapsed = -1;
   let queuedMarbleWaveU = 0.5;
   let queuedMarbleWaveV = 0.36;
   let queuedMarbleWaveStrength = 0;
@@ -2047,6 +2051,15 @@ export function createLoginThreeController(
     }
 
     const needsMarblePass = !isExternalMarbleHidden && marbleOpacity > 0.01;
+    if (onWave && needsMarblePass) {
+      if (pendingBurstStrength > 0.001) {
+        onWave(pendingBurstU, pendingBurstV, Math.min(1, pendingBurstStrength));
+      }
+      if (marbleWaveStrength >= 0.31 && elapsed - lastRollWaveElapsed >= 0.26) {
+        lastRollWaveElapsed = elapsed;
+        onWave(marbleU, marbleV, marbleWaveStrength * 0.85);
+      }
+    }
     const trailActive = needsMarblePass && maxAliveStrength > 0.004;
     clothMat.uniforms.uTrailActive.value = trailActive ? 1.0 : 0.0;
     if (trailActive) {
