@@ -9,6 +9,9 @@ import { describe, test, type TestContext } from 'node:test';
 import { buildAutoPrMarkdown, buildIssueMarkdown, runTriageBatch } from '../../scripts/cbt-triage-batch.mjs';
 import { runApprovedDevPipeline } from '../../scripts/cbt-approved-dev-runner.mjs';
 
+// Every call is mocked; the value only has to be present.
+const UNUSED = 'mock';
+
 // The repository, its issues, its pull requests and its Actions logs are public.
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const PRIVATE = /PRIVATE|private-|sig=|tester@example/;
@@ -85,9 +88,9 @@ describe('CBT reports on GitHub', () => {
     let posted = { title: '', body: '', labels: [] as string[] };
     const result = await runTriageBatch({
       apiBaseUrl: 'https://ainvtry.com',
-      batchApiToken: 'mock',
+      batchApiToken: UNUSED,
       geminiApiKey: '',
-      githubToken: 'mock',
+      githubToken: UNUSED,
       githubRepository: 'o/r',
       enableAutoPr: false,
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
@@ -128,11 +131,11 @@ describe('CBT reports on GitHub', () => {
       report: { ...report, githubIssueUrl: 'https://github.com/o/r/issues/888', triagePlan: { ...report.triagePlan, targetFiles: [file] } },
       approvalMode: 'auto_deploy',
       founderNote: 'PRIVATE-NOTE',
-      batchApiToken: 'mock',
-      geminiApiKey: 'mock',
-      githubToken: 'mock',
+      batchApiToken: UNUSED,
+      geminiApiKey: UNUSED,
+      githubToken: UNUSED,
       githubRepository: 'o/r',
-      resendApiKey: 'mock',
+      resendApiKey: UNUSED,
       toEmail: 'owner@example.com',
       runVerificationGate: () => ({ ok: true, failedStep: null, errorOutput: '' }),
       fetchImpl: (async (url: string | URL, init?: RequestInit) => {
@@ -176,7 +179,7 @@ describe('CBT reports on GitHub', () => {
     const outPath = path.join(dir, 'out.json');
     const { output } = await run(
       ['--import', stub, 'scripts/cbt-approved-dev-runner.mjs', '--fixture', fixture, '--dry-run', '--out', outPath],
-      { GEMINI_API_KEY: 'mock', GITHUB_STEP_SUMMARY: summary }
+      { GEMINI_API_KEY: UNUSED, GITHUB_STEP_SUMMARY: summary }
     );
     assert.match(JSON.parse(fs.readFileSync(outPath, 'utf8')).failureReason, /PRIVATE-WORDS/);
     assert.match(output, /Report #12 -> status=failed/);
