@@ -55,6 +55,8 @@ import {
 } from '../dev-hq/exec-slice/execSuiteSceneData.ts';
 import type { OfficePackManifest } from './officePackSchema.ts';
 
+/** Room pictures are cached for a year; raise this when the sign on the wall changes. */
+export const WALL_SIGN_VERSION = '?v=2';
 const ASSET_ROOT = '/assets/dev-hq/exec-slice';
 const BOARDROOM_ASSET_ROOT = '/assets/dev-hq/boardroom-slice';
 
@@ -91,14 +93,14 @@ export function createDefaultInvtryOfficePack(): OfficePackManifest {
           noir: '#0E0F12',
         },
         layers: {
-          bgDay: `${ASSET_ROOT}/suite-day-closed.webp`,
-          bgGolden: `${ASSET_ROOT}/suite-golden-closed.webp`,
-          bgNoir: `${ASSET_ROOT}/suite-noir-closed.webp`,
+          bgDay: `${ASSET_ROOT}/suite-day-closed.webp${WALL_SIGN_VERSION}`,
+          bgGolden: `${ASSET_ROOT}/suite-golden-closed.webp${WALL_SIGN_VERSION}`,
+          bgNoir: `${ASSET_ROOT}/suite-noir-closed.webp${WALL_SIGN_VERSION}`,
           doorOpenNoir: `${ASSET_ROOT}/door-open-noir.webp`,
           doorOpenDay: `${ASSET_ROOT}/door-open-day.webp`,
           curtainNoir: `${ASSET_ROOT}/curtain-noir.webp`,
           curtainDay: `${ASSET_ROOT}/curtain-day.webp`,
-          logoLightNoir: `${ASSET_ROOT}/light-logo-noir.webp`,
+          logoLightNoir: `${ASSET_ROOT}/light-logo-noir.webp${WALL_SIGN_VERSION}`,
           occDoorClosedNoir: `${ASSET_ROOT}/occ-door-wall-closed-noir.webp`,
           occDoorClosedDay: `${ASSET_ROOT}/occ-door-wall-closed-day.webp`,
           occDoorOpenNoir: `${ASSET_ROOT}/occ-door-wall-open-noir.webp`,
@@ -162,14 +164,14 @@ export function createDefaultInvtryOfficePack(): OfficePackManifest {
           noir: '#0E0F12',
         },
         layers: {
-          bgDay: `${BOARDROOM_ASSET_ROOT}/boardroom-day-closed.webp`,
-          bgGolden: `${BOARDROOM_ASSET_ROOT}/boardroom-golden-closed.webp`,
-          bgNoir: `${BOARDROOM_ASSET_ROOT}/boardroom-noir-closed.webp`,
+          bgDay: `${BOARDROOM_ASSET_ROOT}/boardroom-day-closed.webp${WALL_SIGN_VERSION}`,
+          bgGolden: `${BOARDROOM_ASSET_ROOT}/boardroom-golden-closed.webp${WALL_SIGN_VERSION}`,
+          bgNoir: `${BOARDROOM_ASSET_ROOT}/boardroom-noir-closed.webp${WALL_SIGN_VERSION}`,
           doorOpenNoir: `${BOARDROOM_ASSET_ROOT}/door-open-noir.webp`,
           doorOpenDay: `${BOARDROOM_ASSET_ROOT}/door-open-day.webp`,
           curtainNoir: `${BOARDROOM_ASSET_ROOT}/curtain-noir.webp`,
           curtainDay: `${BOARDROOM_ASSET_ROOT}/curtain-day.webp`,
-          logoLightNoir: `${BOARDROOM_ASSET_ROOT}/light-logo-noir.webp`,
+          logoLightNoir: `${BOARDROOM_ASSET_ROOT}/light-logo-noir.webp${WALL_SIGN_VERSION}`,
           oledActiveNoir: `${BOARDROOM_ASSET_ROOT}/oled-active-noir.webp`,
           oledActiveDay: `${BOARDROOM_ASSET_ROOT}/oled-active-day.webp`,
           occTableNoir: `${BOARDROOM_ASSET_ROOT}/occ-boardroom-table-noir.webp`,

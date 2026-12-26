@@ -26,6 +26,7 @@ export interface CutoutOptions {
   inferredBackdropRgb?: readonly [number, number, number] | null;
   studioKeyHex?: string | null;
   nativeAlpha?: boolean;
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_DIMENSION = 2048;
@@ -42,6 +43,143 @@ let imglyFailureCount = 0;
 let imglyCircuitOpenUntil = 0;
 let imglyWebGpuProbeResult: boolean | null = null;
 let imglyWebGpuCircuitBroken = false;
+let imglyQueueTail: Promise<void> | null = null;
+
+export interface ExclusiveImglyTaskResult<T> {
+  aborted: boolean;
+  value?: T;
+}
+
+export function createCutoutAbortError(signal?: AbortSignal, stage = 'aborted'): Error {
+  const rawReason = signal?.reason;
+  const detail =
+    typeof rawReason === 'string' && rawReason.trim()
+      ? rawReason.trim()
+      : rawReason instanceof Error && rawReason.message
+        ? rawReason.message
+        : stage;
+  const err = new Error(`Cutout aborted: ${detail}`);
+  err.name = 'AbortError';
+  return err;
+}
+
+export function isCutoutAbortError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError');
+}
+
+function createLinkedAbortController(parent?: AbortSignal, timeoutMs?: number) {
+  const controller = new AbortController();
+  let isTimedOut = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const onParentAbort = () => {
+    controller.abort(parent?.reason);
+  };
+  if (parent) {
+    if (parent.aborted) {
+      controller.abort(parent.reason);
+    } else {
+      parent.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  if (typeof timeoutMs === 'number' && timeoutMs > 0 && !controller.signal.aborted) {
+    timerId = setTimeout(() => {
+      isTimedOut = true;
+      controller.abort('timeout');
+    }, timeoutMs);
+  }
+  return {
+    controller,
+    timedOut: () => isTimedOut,
+    cleanup: () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      parent?.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
+/**
+ * Serializes on-device background removal so a second call never starts while
+ * an earlier uninterruptible main-thread inference is still running.
+ * An aborted caller stops waiting immediately, while the queue slot remains
+ * held until the underlying task promise settles.
+ */
+export function runExclusiveImglyTask<T>(
+  task: () => Promise<T>,
+  signal?: AbortSignal
+): Promise<ExclusiveImglyTaskResult<T>> {
+  if (signal?.aborted) {
+    return Promise.resolve({ aborted: true });
+  }
+
+  const prev = imglyQueueTail ?? Promise.resolve();
+  let release!: () => void;
+  const currentSlot = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const nextTail = prev.then(() => currentSlot);
+  imglyQueueTail = nextTail;
+
+  let slotReleased = false;
+  const releaseOnce = () => {
+    if (slotReleased) return;
+    slotReleased = true;
+    release();
+    if (imglyQueueTail === nextTail) {
+      imglyQueueTail = null;
+    }
+  };
+
+  const started = prev.then(() => {
+    if (signal?.aborted) {
+      releaseOnce();
+      return { aborted: true } as ExclusiveImglyTaskResult<T>;
+    }
+    let underlying: Promise<T>;
+    try {
+      underlying = task();
+    } catch (err) {
+      releaseOnce();
+      return Promise.reject(err);
+    }
+    underlying.then(releaseOnce, releaseOnce);
+    return underlying.then((value) => ({ aborted: false, value }));
+  });
+
+  if (!signal) {
+    return started;
+  }
+
+  return new Promise<ExclusiveImglyTaskResult<T>>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ aborted: true });
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    started.then(
+      (res) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(res);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
 
 export function parseStudioKeyHexToRgb(
   rawHex?: string | null
@@ -159,8 +297,12 @@ function resolveImglyPublicPath(): string | undefined {
 
 async function decodeImageSourceToCanvas(
   imageSource: string | Blob,
-  maxDimension = DEFAULT_MAX_DIMENSION
+  maxDimension = DEFAULT_MAX_DIMENSION,
+  signal?: AbortSignal
 ): Promise<{ canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }> {
+  if (signal?.aborted) {
+    throw createCutoutAbortError(signal, 'before-decode');
+  }
   let objectUrl: string | null = null;
   const srcUrl =
     typeof imageSource === 'string'
@@ -173,13 +315,38 @@ async function decodeImageSourceToCanvas(
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
+      let done = false;
+      const finish = () => {
+        if (done) return true;
+        done = true;
+        signal?.removeEventListener('abort', onAbort);
+        el.onload = null;
+        el.onerror = null;
+        return false;
+      };
+      const onAbort = () => {
+        if (finish()) return;
+        el.src = '';
+        reject(createCutoutAbortError(signal, 'decode'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       if (!srcUrl.startsWith('data:') && !srcUrl.startsWith('blob:')) {
         el.crossOrigin = 'anonymous';
       }
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Failed to decode model image for RGBA cutout'));
+      el.onload = () => {
+        if (finish()) return;
+        resolve(el);
+      };
+      el.onerror = () => {
+        if (finish()) return;
+        reject(new Error('Failed to decode model image for RGBA cutout'));
+      };
       el.src = srcUrl;
     });
+
+    if (signal?.aborted) {
+      throw createCutoutAbortError(signal, 'before-mask');
+    }
 
     const rawW = img.naturalWidth || img.width || 512;
     const rawH = img.naturalHeight || img.height || 512;
@@ -2882,6 +3049,7 @@ export function applyV4HoleAwareMattingOnCanvas(
   canvas: HTMLCanvasElement,
   options: CutoutOptions = {}
 ): { canvas: HTMLCanvasElement; modified: boolean; purgedHolePixels: number } {
+  if (options.signal?.aborted) return { canvas, modified: false, purgedHolePixels: 0 };
   const w = canvas.width;
   const h = canvas.height;
   if (w < 16 || h < 16) return { canvas, modified: false, purgedHolePixels: 0 };
@@ -2922,16 +3090,25 @@ export async function cornerBfsFloodFillCutout(
   imageSource: string | Blob,
   options: CutoutOptions = {}
 ): Promise<string> {
-  const { canvas } = await decodeImageSourceToCanvas(
-    imageSource,
-    options.maxDimension ?? DEFAULT_MAX_DIMENSION
-  );
+  if (options.signal?.aborted) return '';
   try {
-    applyV4HoleAwareMattingOnCanvas(canvas, options);
-    return canvas.toDataURL('image/png');
-  } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+    const { canvas } = await decodeImageSourceToCanvas(
+      imageSource,
+      options.maxDimension ?? DEFAULT_MAX_DIMENSION,
+      options.signal
+    );
+    try {
+      if (options.signal?.aborted) return '';
+      applyV4HoleAwareMattingOnCanvas(canvas, options);
+      if (options.signal?.aborted) return '';
+      return canvas.toDataURL('image/png');
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  } catch (err) {
+    if (options.signal?.aborted || isCutoutAbortError(err)) return '';
+    throw err;
   }
 }
 
@@ -2960,44 +3137,21 @@ async function probeImglyWebGpuAvailable(): Promise<boolean> {
   return imglyWebGpuProbeResult;
 }
 
-async function runImglyWithDevice(
-  removeFn: (blob: Blob, cfg: Record<string, unknown>) => Promise<Blob>,
-  inputBlob: Blob,
-  device: 'gpu' | 'cpu',
-  publicPath: string | undefined,
-  timeoutMs: number
-): Promise<Blob | null> {
-  let timerId: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const removalTask = removeFn(inputBlob, {
-      model: 'isnet_fp16',
-      device,
-      ...(publicPath ? { publicPath } : {}),
-      output: {
-        format: 'image/png',
-        quality: 0.92,
-      },
-    });
-    const timeoutTask = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => {
-        reject(new Error(`imgly_${device}_timeout`));
-      }, timeoutMs);
-    });
-    const outBlob = await Promise.race([removalTask, timeoutTask]);
-    return outBlob && outBlob.size > 0 ? outBlob : null;
-  } finally {
-    if (timerId) clearTimeout(timerId);
-  }
-}
+type ImglySemanticResult =
+  | { status: 'ok'; blob: Blob }
+  | { status: 'aborted' }
+  | { status: 'unavailable' };
 
 async function tryImglySemanticCutout(
   canvas: HTMLCanvasElement,
-  timeoutMs = DEFAULT_AI_TIMEOUT_MS
-): Promise<Blob | null> {
-  if (Date.now() < imglyCircuitOpenUntil) return null;
-  if (typeof navigator !== 'undefined' && navigator.webdriver) return null;
+  timeoutMs = DEFAULT_AI_TIMEOUT_MS,
+  signal?: AbortSignal
+): Promise<ImglySemanticResult> {
+  if (signal?.aborted) return { status: 'aborted' };
+  if (Date.now() < imglyCircuitOpenUntil) return { status: 'unavailable' };
+  if (typeof navigator !== 'undefined' && navigator.webdriver) return { status: 'unavailable' };
   // Skip ONNX model download on tiny synthetic test fixtures (<160px)
-  if (canvas.width < 160 || canvas.height < 160) return null;
+  if (canvas.width < 160 || canvas.height < 160) return { status: 'unavailable' };
 
   const inputBlob = await new Promise<Blob | null>((resolve) => {
     try {
@@ -3006,57 +3160,116 @@ async function tryImglySemanticCutout(
       resolve(null);
     }
   });
-  if (!inputBlob) return null;
+  if (signal?.aborted) return { status: 'aborted' };
+  if (!inputBlob) return { status: 'unavailable' };
 
+  const linked = createLinkedAbortController(signal, timeoutMs);
+  let gpuTimedOut = false;
+  let sawCpuError = false;
   try {
-    const publicPath = resolveImglyPublicPath();
-    const mod = await import('@imgly/background-removal');
-    const removeFn = (mod.removeBackground ?? mod.default) as unknown as
-      | ((blob: Blob, cfg: Record<string, unknown>) => Promise<Blob>)
-      | undefined;
-    if (typeof removeFn !== 'function') {
-      throw new Error('removeBackground export missing');
-    }
+    const taskRes = await runExclusiveImglyTask<ImglySemanticResult>(async () => {
+      if (linked.controller.signal.aborted) return { status: 'aborted' };
+      const publicPath = resolveImglyPublicPath();
+      const mod = await import('@imgly/background-removal');
+      if (linked.controller.signal.aborted) return { status: 'aborted' };
+      const removeFn = (mod.removeBackground ?? mod.default) as unknown as
+        | ((blob: Blob, cfg: Record<string, unknown>) => Promise<Blob>)
+        | undefined;
+      if (typeof removeFn !== 'function') {
+        throw new Error('removeBackground export missing');
+      }
 
-    // Option C: Prefer WebGPU (`device: 'gpu'`) when adapter is available, with instant safe CPU fallback.
-    const hasWebGpu = await probeImglyWebGpuAvailable();
-    const preferredDevice = resolvePreferredImglyDevice({ hasWebGpu });
-    if (preferredDevice === 'gpu') {
-      try {
-        const gpuBlob = await runImglyWithDevice(
-          removeFn,
-          inputBlob,
-          'gpu',
-          publicPath,
+      // Option C: Prefer WebGPU (`device: 'gpu'`) when adapter is available, with safe CPU fallback.
+      const hasWebGpu = await probeImglyWebGpuAvailable();
+      if (linked.controller.signal.aborted) return { status: 'aborted' };
+      const preferredDevice = resolvePreferredImglyDevice({ hasWebGpu });
+      if (preferredDevice === 'gpu') {
+        const gpuLinked = createLinkedAbortController(
+          linked.controller.signal,
           Math.min(timeoutMs, 3200)
         );
-        if (gpuBlob) {
+        try {
+          const gpuBlob = await removeFn(inputBlob, {
+            model: 'isnet_fp16',
+            device: 'gpu',
+            fetchArgs: { signal: gpuLinked.controller.signal },
+            ...(publicPath ? { publicPath } : {}),
+            output: {
+              format: 'image/png',
+              quality: 0.92,
+            },
+          });
+          if (linked.controller.signal.aborted) return { status: 'aborted' };
+          if (gpuBlob && gpuBlob.size > 0) {
+            imglyFailureCount = 0;
+            imglyCircuitOpenUntil = 0;
+            return { status: 'ok', blob: gpuBlob };
+          }
+        } catch {
+          if (signal?.aborted) return { status: 'aborted' };
+          // Trip WebGPU-only circuit breaker; skip CPU if GPU timed out and may still be running.
+          imglyWebGpuCircuitBroken = true;
+          if (gpuLinked.timedOut() || linked.controller.signal.aborted) {
+            gpuTimedOut = true;
+            return { status: 'unavailable' };
+          }
+        } finally {
+          gpuLinked.cleanup();
+        }
+        if (gpuLinked.timedOut() || linked.controller.signal.aborted) {
+          imglyWebGpuCircuitBroken = true;
+          gpuTimedOut = true;
+          return { status: 'unavailable' };
+        }
+      }
+
+      try {
+        const cpuBlob = await removeFn(inputBlob, {
+          model: 'isnet_fp16',
+          device: 'cpu',
+          fetchArgs: { signal: linked.controller.signal },
+          ...(publicPath ? { publicPath } : {}),
+          output: {
+            format: 'image/png',
+            quality: 0.92,
+          },
+        });
+        if (linked.controller.signal.aborted) return { status: 'aborted' };
+        if (cpuBlob && cpuBlob.size > 0) {
           imglyFailureCount = 0;
           imglyCircuitOpenUntil = 0;
-          return gpuBlob;
+          return { status: 'ok', blob: cpuBlob };
         }
+        return { status: 'unavailable' };
       } catch {
-        // Trip WebGPU-only circuit breaker and fall back seamlessly to CPU WASM
-        imglyWebGpuCircuitBroken = true;
+        if (signal?.aborted) return { status: 'aborted' };
+        sawCpuError = true;
+        return { status: 'unavailable' };
       }
-    }
+    }, linked.controller.signal);
 
-    const cpuBlob = await runImglyWithDevice(removeFn, inputBlob, 'cpu', publicPath, timeoutMs);
-    if (cpuBlob) {
-      imglyFailureCount = 0;
-      imglyCircuitOpenUntil = 0;
-      return cpuBlob;
+    if (signal?.aborted) return { status: 'aborted' };
+    if (taskRes.aborted || sawCpuError || gpuTimedOut) {
+      // Caller aborts return early above so they never trip the cooldown circuit.
+      imglyFailureCount += 1;
+      if (imglyFailureCount >= IMGLY_MAX_CONSECUTIVE_FAILURES) {
+        imglyCircuitOpenUntil = Date.now() + IMGLY_CIRCUIT_COOLDOWN_MS;
+      }
+      return { status: 'unavailable' };
     }
-    return null;
+    return taskRes.value ?? { status: 'unavailable' };
   } catch {
     // Open cooldown circuit after repeated failures so subpath/offline/WASM-constrained
     // environments fall back instantaneously to the V5 Pure-JS Hole-Aware Matting Engine,
     // while still recovering automatically after IMGLY_CIRCUIT_COOLDOWN_MS.
+    if (signal?.aborted) return { status: 'aborted' };
     imglyFailureCount += 1;
     if (imglyFailureCount >= IMGLY_MAX_CONSECUTIVE_FAILURES) {
       imglyCircuitOpenUntil = Date.now() + IMGLY_CIRCUIT_COOLDOWN_MS;
     }
-    return null;
+    return { status: 'unavailable' };
+  } finally {
+    linked.cleanup();
   }
 }
 
@@ -3072,16 +3285,28 @@ export async function removeModelBackgroundToPng(
   imageSource: string | Blob,
   options: CutoutOptions = {}
 ): Promise<string> {
+  if (options.signal?.aborted) {
+    return '';
+  }
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     return typeof imageSource === 'string' ? imageSource : '';
   }
 
-  const { canvas, ctx } = await decodeImageSourceToCanvas(
-    imageSource,
-    options.maxDimension ?? DEFAULT_MAX_DIMENSION
-  );
+  let canvas: HTMLCanvasElement;
+  let ctx: CanvasRenderingContext2D;
+  try {
+    ({ canvas, ctx } = await decodeImageSourceToCanvas(
+      imageSource,
+      options.maxDimension ?? DEFAULT_MAX_DIMENSION,
+      options.signal
+    ));
+  } catch (err) {
+    if (options.signal?.aborted || isCutoutAbortError(err)) return '';
+    throw err;
+  }
 
   try {
+    if (options.signal?.aborted) return '';
     let origPixels: Uint8ClampedArray | null = null;
     let mattingOptions = options;
     let alreadyNativeTransparent = false;
@@ -3129,17 +3354,23 @@ export async function removeModelBackgroundToPng(
       }
     }
 
+    if (options.signal?.aborted) return '';
+
     if (!options.skipAiModel && !alreadyNativeTransparent) {
-      const aiBlob = await tryImglySemanticCutout(
+      const aiRes = await tryImglySemanticCutout(
         canvas,
-        options.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS
+        options.aiTimeoutMs ?? DEFAULT_AI_TIMEOUT_MS,
+        options.signal
       );
-      if (aiBlob) {
+      if (aiRes.status === 'aborted' || options.signal?.aborted) return '';
+      if (aiRes.status === 'ok') {
         const { canvas: aiCanvas, ctx: aiCtx } = await decodeImageSourceToCanvas(
-          aiBlob,
-          options.maxDimension ?? DEFAULT_MAX_DIMENSION
+          aiRes.blob,
+          options.maxDimension ?? DEFAULT_MAX_DIMENSION,
+          options.signal
         );
         try {
+          if (options.signal?.aborted) return '';
           const aiImageData = aiCtx.getImageData(0, 0, aiCanvas.width, aiCanvas.height);
           const aiData = aiImageData.data;
           let opaquePixels = 0;
@@ -3152,6 +3383,7 @@ export async function removeModelBackgroundToPng(
           // Ensure AI segmentation did not wipe the subject, run V5 bidirectional reconciliation
           // (FN restore + FP chroma puddle erosion + universal despill), then enclosed-hole purge!
           if (opaqueRatio >= 0.025 && opaqueRatio <= 0.97) {
+            if (options.signal?.aborted) return '';
             if (origPixels && aiCanvas.width === canvas.width && aiCanvas.height === canvas.height) {
               const reconciled = reconcileAiCutoutWithStudioBackdrop(
                 origPixels,
@@ -3164,7 +3396,9 @@ export async function removeModelBackgroundToPng(
                 aiCtx.putImageData(aiImageData, 0, 0);
               }
             }
+            if (options.signal?.aborted) return '';
             applyV4HoleAwareMattingOnCanvas(aiCanvas, mattingOptions);
+            if (options.signal?.aborted) return '';
             return aiCanvas.toDataURL('image/png');
           }
         } finally {
@@ -3174,9 +3408,12 @@ export async function removeModelBackgroundToPng(
       }
     }
 
+    if (options.signal?.aborted) return '';
     applyV4HoleAwareMattingOnCanvas(canvas, mattingOptions);
+    if (options.signal?.aborted) return '';
     return canvas.toDataURL('image/png');
-  } catch {
+  } catch (err) {
+    if (options.signal?.aborted || isCutoutAbortError(err)) return '';
     return typeof imageSource === 'string' ? imageSource : '';
   } finally {
     canvas.width = 0;
@@ -3194,6 +3431,7 @@ export async function ensureTransparentCutout(
   imageSource: string | Blob,
   options: CutoutOptions = {}
 ): Promise<string> {
+  if (options.signal?.aborted) return '';
   if (!imageSource) return '';
   if (typeof imageSource === 'string') {
     if (
@@ -3222,9 +3460,11 @@ export async function ensureTransparentCutout(
   try {
     const { canvas, ctx } = await decodeImageSourceToCanvas(
       imageSource,
-      options.maxDimension ?? DEFAULT_MAX_DIMENSION
+      options.maxDimension ?? DEFAULT_MAX_DIMENSION,
+      options.signal
     );
     try {
+      if (options.signal?.aborted) return '';
       const w = canvas.width;
       const h = canvas.height;
       if (w < 16 || h < 16) {
@@ -3240,8 +3480,10 @@ export async function ensureTransparentCutout(
         if (options.nativeAlpha) {
           return imageSource;
         }
+        if (options.signal?.aborted) return '';
         // Even when outer corners are already transparent, purge any trapped enclosed holes & edge spill!
         const holeSweep = applyV4HoleAwareMattingOnCanvas(canvas, options);
+        if (options.signal?.aborted) return '';
         if (holeSweep.modified) {
           if (imageSource.startsWith('data:image/webp')) {
             const webpOut = canvas.toDataURL('image/webp', 0.9);
@@ -3262,7 +3504,8 @@ export async function ensureTransparentCutout(
       canvas.width = 0;
       canvas.height = 0;
     }
-  } catch {
+  } catch (err) {
+    if (options.signal?.aborted || isCutoutAbortError(err)) return '';
     return typeof imageSource === 'string' ? imageSource : '';
   }
 }

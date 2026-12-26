@@ -453,10 +453,16 @@ export function buildCalendarPickerGarments({
   return result;
 }
 
+export const ALL_INACTIVE_OUTFIT_KO =
+  '기부하거나 정리한 옷만 있는 코디예요. 지금 옷장에 있는 옷을 골라 주세요.';
+export const ALL_INACTIVE_OUTFIT_EN =
+  'This outfit only has clothes you donated, sold or archived. Choose pieces that are in your closet now.';
+
 /**
  * Splits an outfit's garment IDs into calendar-eligible (owned or unknown/deleted),
  * wishlist-only, and inactive (donated, sold, or archived) IDs so mixed outfits can
- * still be linked with active owned `item_ids`.
+ * still be linked with owned `item_ids`. Pass `{ keepInactive: true }` when editing
+ * a past entry so inactive garments remain in `ownedIds`.
  *
  * @param {Record<string, any> | null | undefined} outfit
  * @param {Map<number, any> | null} [garmentMap]
