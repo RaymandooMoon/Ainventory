@@ -2794,6 +2794,39 @@ describe('[UPM-AUTHGUARD-01] Phase 3 API Integration: Authenticity Guard (LegitG
       assert.equal(res3a.paymentOrderId, null);
       assert.equal(String(res3a.submission?.verdictNotes || '').includes('확인하지 못'), false);
 
+      // (3c) A normal partner answer after the webhook already refunded the Pro credit: the saved outcome counts, not the first one.
+      const g3c = await seedGarment(user, { name: 'SB8 Race 200', brand: 'Dior', category: 'bag' });
+      const angles3c = await Promise.all(
+        ['front_overall', 'brand_stamp', 'serial_date_code', 'hardware_clasp'].map((k) =>
+          mintFreshLiveProof(user, g3c, k, 'authenticity_check', 'sb8-3c')
+        )
+      );
+      const res3c = await authServiceMod.createAuthenticitySubmission(db, {
+        user: { id: user.id, role: 'member', subscriptionTier: 'premium' },
+        authorizedClosets: [user.defaultCloset],
+        garmentId: g3c,
+        partnerId: 'legitgrails',
+        turnaroundTier: 'standard',
+        useProCredit: true,
+        capturedAngles: angles3c,
+        fetchImpl: async (_url, init) => {
+          const parsed = JSON.parse(String(init?.body || '{}')) as { external_reference_id?: string };
+          await authServiceMod.applyAuthenticityVerdict(db, {
+            partnerId: 'legitgrails',
+            externalReferenceId: String(parsed.external_reference_id || ''),
+            verdict: 'inconclusive',
+          });
+          return new Response(JSON.stringify({ id: 'lg_sb8_3c', order_id: 'lg_sb8_3c' }), { status: 200 });
+        },
+      });
+      assert.equal(res3c.ok, true);
+      assert.equal(res3c.status, 201);
+      assert.equal(res3c.submission?.status, 'inconclusive');
+      assert.equal(res3c.proCreditsRemaining, 1);
+      assert.equal(res3c.refundPending, false);
+      assert.equal(res3c.paymentOrderId, null);
+      assert.equal(String(res3c.submission?.verdictNotes || '').includes('확인하지 못'), false);
+
       // (3b) Definite 422 dispatch after webhook finalized paid submission as 'inconclusive' returns stored final result & refundPending: true.
       const g3b = await seedGarment(user, { name: 'SB8 Race 422', brand: 'Gucci', category: 'bag' });
       const co3b = await authServiceMod.createAuthenticityCheckoutOrder(db, {

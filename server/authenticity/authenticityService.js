@@ -2072,6 +2072,18 @@ export async function createAuthenticitySubmission(
     submissionId: txResult.submissionId,
   });
 
+  if (created && !['submitted', 'in_review'].includes(created.status)) {
+    // A webhook settled the check before the partner's own answer came back: report the saved outcome.
+    return buildSettledSubmissionAnswer(db, {
+      user,
+      userId: uid,
+      storedSubmission: created,
+      txResult,
+      env,
+      nowMs,
+    });
+  }
+
   return {
     ok: true,
     status: 201,
